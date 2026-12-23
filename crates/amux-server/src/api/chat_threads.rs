@@ -333,6 +333,7 @@ fn view(id: &str, m: &Map<String, Value>) -> Value {
     }
     out.insert("provider".into(), json!(provider_of(m)));
     out.insert("model".into(), json!(model_of(m)));
+    out.insert("created_by".into(), super::attribution::made_by(m.get("created_by").unwrap_or(&Value::Null), "", ""));
     out.insert("model_is_default".into(), json!(meta_str(m, "model").trim().is_empty()));
     out.insert("dir".into(), json!(Some(picked_dir_of(m)).filter(|d| !d.is_empty()).unwrap_or_else(|| work_dir().to_string_lossy().into_owned())));
     out.insert("dir_is_default".into(), json!(picked_dir_of(m).is_empty()));
@@ -474,11 +475,16 @@ pub async fn create(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     }
     m.insert("created".into(), json!(now));
     m.insert("updated".into(), json!(now));
+    let made = super::attribution::origin();
+    m.insert("created_by".into(), made.clone());
     {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if !write(&id, &m) {
             return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not save the chat");
         }
+    }
+    if let Some(store) = super::crm_email::store() {
+        super::attribution::note(&store, "chat", &id, "created", made["by"].as_str().unwrap_or(""), None).await;
     }
     if let Err(e) = std::fs::create_dir_all(work_dir()) {
         // The turn creates it again before it runs; say so here in case it cannot.

@@ -321,7 +321,9 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
     let landing = landing_count(&crate::config::amux_home(), name);
     let status = with_landing(status, landing);
     json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep, "landing": landing,
-        "started_by": env.get("CC_SPAWNED_BY"), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
+        "started_by": env.get("CC_SPAWNED_BY"),
+        "created_by": super::attribution::made_by(sv::load_meta(name).get("created_by").unwrap_or(&Value::Null),
+            env.get("CC_CREATOR").unwrap_or(""), env.get("CC_SPAWNED_BY").unwrap_or("")), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
 }
 
 async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {

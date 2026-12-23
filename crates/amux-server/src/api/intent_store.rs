@@ -167,6 +167,9 @@ pub(crate) struct OutcomeRow {
     pub item_id: Option<String>,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// Who started it (`attribution::origin`); null on one started before that
+    /// was recorded.
+    pub created_by: Value,
 }
 
 /// One outcome from its thread's records, oldest first: the first record
@@ -188,6 +191,7 @@ pub(crate) fn outcome_of(id: &str, recs: &[&super::intent_record::Rec], updated_
         item_id: d["item_id"].as_str().map(str::to_string),
         created_ms: first.ts,
         updated_ms: updated_ms.max(first.ts),
+        created_by: d["created_by"].clone(),
     };
     for r in recs.iter().filter(|r| r.post_id > first.post_id) {
         if let Some(rt) = r.data.get("route") {
@@ -248,7 +252,7 @@ pub(crate) fn all_outcomes(state: &AppState) -> Result<Vec<OutcomeRow>, String> 
 pub(crate) async fn insert_outcome(state: &AppState, o: &OutcomeRow) -> Result<(), String> {
     remember(&o.id, &o.worker);
     let data = json!({"outcome": {"title": o.title, "worker": o.worker, "decision": o.decision,
-        "sources": o.sources, "item_id": o.item_id}});
+        "sources": o.sources, "item_id": o.item_id, "created_by": o.created_by}});
     super::intent_record::write(state, &format!("o:{}", o.id), &receipt(&o.decision, &o.worker), data).await.map(|_| ())
 }
 
@@ -305,6 +309,7 @@ fn summary(o: &OutcomeRow, posts: &[Value]) -> Value {
         "item_id": o.item_id,
         "overridden": o.overrides.as_array().is_some_and(|a| !a.is_empty()),
         "created_ms": o.created_ms,
+        "created_by": super::attribution::made_by(&o.created_by, "", ""),
         "updated_ms": o.updated_ms,
     })
 }
@@ -380,6 +385,7 @@ pub(crate) async fn start_outcome(state: &AppState, text: &str, outcome: Option<
     let o = OutcomeRow {
         id: id.clone(), title, worker: worker.clone(), decision: plan.clone(), sources,
         overrides: json!([]), item_id, created_ms: now_ms(), updated_ms: now_ms(),
+        created_by: super::attribution::origin(),
     };
     insert_outcome(state, &o).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     super::conversations::owner_post_to_outcome(state, &id, text).await

@@ -12909,6 +12909,15 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .ob-section { margin: var(--space-3) 0; }
 .ob-section-h { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; color: var(--dim); margin-bottom: var(--space-1); cursor: default; }
 details.ob-section > summary { cursor: pointer; }
+.home-menu-by { padding: var(--space-2) var(--space-3); color: var(--dim); font-size: var(--fs-sm); max-width: 280px; overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
+.home-row-by { color: var(--text); }
+.ob-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--fs-sm); }
+.ob-step { border-left: 2px solid var(--border); padding-left: var(--space-2); overflow-wrap: anywhere; }
+.ob-diff { font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); max-height: 360px; overflow-y: auto; }
+.ob-diff ins { background: color-mix(in srgb, var(--green) 18%, transparent); text-decoration: none; }
+.ob-diff del { background: color-mix(in srgb, var(--red) 14%, transparent); }
+.ob-edited summary { cursor: pointer; padding: var(--space-1) 0; }
+@media (max-width: 600px) { .ob-edited summary { min-height: 44px; display: flex; align-items: center; } }
 .ob-section-b { font-size: var(--fs-sm); line-height: 1.45; white-space: pre-wrap; }
 .ob-quote { border-left: 3px solid var(--border); padding: var(--space-1) var(--space-3); margin: var(--space-1) 0; font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-word; color: var(--dim); max-height: 240px; overflow-y: auto; }
 .ob-quote-who { font-weight: 600; color: var(--text); }

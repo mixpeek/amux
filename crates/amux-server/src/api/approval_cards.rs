@@ -399,10 +399,29 @@ pub async fn resolved_with(
     reason: Option<String>,
     standing_id: Option<i64>,
 ) {
+    let Some(store) = STORE.get().cloned() else { return };
+    // WHO DECIDED, IN THE LEDGER, whether or not cards are on (attribution.rs).
+    // A standing approval or a policy answers inside the asking worker's own
+    // request, so the decision is recorded as the policy's, never as that
+    // worker approving itself.
+    let policy = match (standing_id, by) {
+        (Some(id), _) => Some(format!("policy:standing-approval-{id}")),
+        (_, "policy") => Some("policy:publish".to_string()),
+        (_, "a scope grant") => Some("policy:scope-grant".to_string()),
+        _ => None,
+    };
+    let what = match (by, reason.as_deref()) {
+        ("cancelled", _) => "cancelled",
+        (_, Some(r)) if r.starts_with("withdrawn by") => "withdrawn",
+        _ => decision,
+    };
+    match &policy {
+        Some(p) => super::attribution::note_as(&store, kind, item_id, what, p, reason.clone()).await,
+        None => super::attribution::note(&store, kind, item_id, what, by, reason.clone()).await,
+    }
     if !enabled() {
         return;
     }
-    let Some(store) = STORE.get().cloned() else { return };
     let trace = super::trace::current();
     let item = item_id.to_string();
     let by = by.to_string();

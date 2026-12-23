@@ -1119,6 +1119,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0211_conversation_collab",
         sql: include_str!("../../migrations/0211_conversation_collab.sql"),
     },
+    Migration {
+        version: 212,
+        name: "0212_ledger_client",
+        sql: include_str!("../../migrations/0212_ledger_client.sql"),
+    },
 ];
 
 /// The migration that drops `interaction_log`. Before it runs,

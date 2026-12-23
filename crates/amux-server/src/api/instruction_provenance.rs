@@ -35,6 +35,9 @@ pub struct Source {
     /// The MCP client that drove the request (`mcp_lineage`), proven to have
     /// come through this server's own MCP hop. Attribution only.
     pub via: Option<String>,
+    /// What the server observed of a sender that proved nothing: the worker
+    /// whose process sent it, or that process. Evidence, never identity.
+    pub seen: Option<String>,
 }
 
 /// Where one delivered message came from.
@@ -60,6 +63,7 @@ pub fn current() -> Source {
 pub async fn with_actor<F: Future>(actor: String, fut: F) -> F::Output {
     let mut s = current();
     s.actor = Some(actor);
+    s.seen = super::attribution::seen_in_scope();
     SOURCE.scope(s, fut).await
 }
 
@@ -139,7 +143,15 @@ pub fn classify(ctype: &str, origin: &str, src: &Source) -> Provenance {
     if o.is_empty() || matches!(o, "owner" | "pane" | "chat-companion" | "converse-sidecar") || actor == "owner" {
         return p("owner", "owner".into());
     }
-    p("unknown", o.to_string())
+    // The owner's words through a worker's Chat tab, relayed by its companion.
+    if ctype == "chat" && o.ends_with("@chat") {
+        return p("chat", o.to_string());
+    }
+    // Nobody was named: keep what the server saw of the sender (attribution.rs).
+    match src.seen.as_deref() {
+        Some(seen) => p("unknown", format!("{o}; {seen}")),
+        None => p("unknown", o.to_string()),
+    }
 }
 
 /// The origin line a member's send to a non-isolated worker carries: the
@@ -253,6 +265,7 @@ mod tests {
             actor: (!actor.is_empty()).then(|| actor.to_string()),
             relayed_from: relayed.map(str::to_string),
             via: None,
+            seen: None,
         }
     }
 

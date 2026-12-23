@@ -116,7 +116,9 @@ pub struct Principal {
     pub claimed: Option<String>,
     pub on_behalf_of: Option<String>,
     /// What let the actor act: `owner_credential`, `member_session`,
-    /// `owner_policy`, `worker_token`, `app_token`, `unproven:<why>` or `none`.
+    /// `owner_policy`, `worker_token`, `app_token`, `unproven:<why>`,
+    /// `inferred:process` (nobody was named; the server found the sending
+    /// process and the worker it runs under) or `none`.
     pub authority: String,
 }
 
@@ -180,7 +182,10 @@ pub fn principal(home: &Path, headers: &HeaderMap) -> Principal {
             authority: format!("unproven:{}", match other {
                 Check::Unminted => "unminted",
                 Check::Unenforced => "unenforced",
-                _ => "invalid_token",
+                // Sent no token at all, or one that is not the worker's: the
+                // first is a client to fix, the second a stale or forged name.
+                _ if token.is_none_or(|t| t.trim().is_empty()) => "no_token",
+                _ => "wrong_token",
             }),
             ..Principal::anonymous(Some(format!("worker:{lane}")))
         },
@@ -215,10 +220,15 @@ pub async fn stamp(req: Request, next: Next) -> Response {
     if let Some(c) = super::mcp_lineage::current() {
         p.claimed = Some(super::mcp_lineage::origin_of(&c));
     }
+    let client = super::attribution::observe(&req, &mut p).await;
+    let who = super::attribution::Who { principal: p.clone(), client };
     // A message this request delivers records who the server proved sent it
     // (instruction_provenance), not a name the body or a header claimed.
-    let mut res = super::instruction_provenance::with_actor(p.actor.clone(), next.run(req)).await;
+    // `with_actor` reads the scope when it is polled, so it runs inside it.
+    let run = super::instruction_provenance::with_actor(p.actor.clone(), next.run(req));
+    let mut res = super::attribution::scope(who.clone(), run).await;
     res.extensions_mut().insert(Stamp(p));
+    res.extensions_mut().insert(who);
     res
 }
 
@@ -251,6 +261,8 @@ pub struct Event {
     pub span_id: Option<String>,
     pub parent_span_id: Option<String>,
     pub trace_source: Option<String>,
+    /// The device it came from, as JSON text (`attribution::Client`).
+    pub client: Option<String>,
 }
 
 impl Event {
@@ -278,15 +290,15 @@ pub fn append(conn: &Connection, ev: &Event) {
         "INSERT OR IGNORE INTO _amux_ledger
          (event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of, authority,
           policy_version, action, resource, input_hash, output_hash, decision, outcome,
-          cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
+          cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source, client)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
         rusqlite::params![
             ev.event_id, ev.ts_ms, ev.kind, ev.trace_id, ev.parent_event_id,
             if ev.actor.is_empty() { "anonymous" } else { ev.actor.as_str() },
             ev.claimed, ev.on_behalf_of, ev.authority, ev.policy_version, ev.action,
             ev.resource, ev.input_hash, ev.output_hash, ev.decision, ev.outcome,
             ev.cost_microusd, ev.source_table, ev.source_id,
-            ev.span_id, ev.parent_span_id, ev.trace_source
+            ev.span_id, ev.parent_span_id, ev.trace_source, ev.client
         ],
     );
     match res {
@@ -305,12 +317,14 @@ pub fn append(conn: &Connection, ev: &Event) {
 
 const COLS: &str = "seq, event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of,
     authority, policy_version, action, resource, input_hash, output_hash, decision, outcome,
-    cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source";
-const NCOLS: usize = 23;
+    cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source, client";
+const NCOLS: usize = 24;
 /// The columns every row has been hashed over since migration 0157. The trace
 /// columns (0158) join the hash only when one is set, so a row sealed before
 /// they existed keeps its hash and the chain still verifies.
 const V1_COLS: usize = 20;
+/// With the trace columns; `client` (0212) follows the same rule.
+const V2_COLS: usize = 23;
 
 fn fields(r: &rusqlite::Row) -> rusqlite::Result<Vec<Option<String>>> {
     use rusqlite::types::ValueRef;
@@ -328,6 +342,8 @@ fn fields(r: &rusqlite::Row) -> rusqlite::Result<Vec<Option<String>>> {
         .map(|mut f| {
             if f[V1_COLS..].iter().all(Option::is_none) {
                 f.truncate(V1_COLS);
+            } else if f[V2_COLS..].iter().all(Option::is_none) {
+                f.truncate(V2_COLS);
             }
             f
         })
@@ -651,7 +667,7 @@ pub struct ListQuery {
 
 const ROW_COLS: &str = "seq, event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of,
     authority, policy_version, action, resource, input_hash, output_hash, decision, outcome,
-    cost_microusd, source_table, source_id, hash IS NOT NULL, span_id, parent_span_id, trace_source";
+    cost_microusd, source_table, source_id, hash IS NOT NULL, span_id, parent_span_id, trace_source, client";
 
 fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let ts: i64 = r.get(2)?;
@@ -670,6 +686,7 @@ fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "sealed": r.get::<_, bool>(20)?,
         "span_id": r.get::<_, Option<String>>(21)?, "parent_span_id": r.get::<_, Option<String>>(22)?,
         "trace_source": r.get::<_, Option<String>>(23)?,
+        "client": r.get::<_, Option<String>>(24)?.and_then(|c| serde_json::from_str::<Value>(&c).ok()),
     }))
 }
 

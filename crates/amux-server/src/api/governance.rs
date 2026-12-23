@@ -189,7 +189,7 @@ pub fn export_rows(conn: &Connection, q: &ExportQuery) -> rusqlite::Result<(Vec<
     let mut st = conn.prepare(
         "SELECT seq, event_id, ts, kind, actor, claimed, on_behalf_of, authority, policy_version, action,
                 resource, decision, outcome, trace_id, span_id, parent_span_id, cost_microusd,
-                prev_hash, hash, redacted_at
+                prev_hash, hash, redacted_at, client
            FROM _amux_ledger
           WHERE ts >= ?1 AND ts <= ?2
             AND (?3 = '' OR actor = ?3 OR claimed = ?3 OR on_behalf_of = ?3)
@@ -216,7 +216,7 @@ pub fn export_rows(conn: &Connection, q: &ExportQuery) -> rusqlite::Result<(Vec<
                 "parent_span_id": r.get::<_, Option<String>>(15)?, "cost_microusd": r.get::<_, Option<i64>>(16)?,
                 "prev_hash": r.get::<_, Option<String>>(17)?, "hash": hash,
                 "redacted": r.get::<_, Option<i64>>(19)?.is_some(),
-                "chain_verified": verified,
+                "chain_verified": verified, "client": r.get::<_, Option<String>>(20)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -235,7 +235,7 @@ pub fn export_rows(conn: &Connection, q: &ExportQuery) -> rusqlite::Result<(Vec<
 const CSV_COLS: &[&str] = &[
     "seq", "event_id", "ts", "at", "kind", "actor", "claimed", "on_behalf_of", "authority", "policy_version",
     "action", "resource", "decision", "outcome", "trace_id", "span_id", "parent_span_id", "cost_microusd",
-    "prev_hash", "hash", "redacted", "chain_verified",
+    "prev_hash", "hash", "redacted", "chain_verified", "client",
 ];
 
 fn csv_cell(v: &Value) -> String {
@@ -635,7 +635,7 @@ pub fn erase(conn: &Connection, s: &Subject, p: &Principal, dry_run: bool) -> ru
     }
     let redact = |col: &str| format!("{col} = CASE WHEN {} THEN ?3 ELSE {col} END", names(col, "?2"));
     let sql = format!(
-        "UPDATE _amux_ledger SET {}, {}, {}, {}, redacted_at = ?4 WHERE seq = ?1",
+        "UPDATE _amux_ledger SET {}, {}, {}, {}, client = NULL, redacted_at = ?4 WHERE seq = ?1",
         redact("actor"), redact("claimed"), redact("on_behalf_of"), redact("resource"));
     let res: rusqlite::Result<()> = (|| {
         for seq in &seqs {

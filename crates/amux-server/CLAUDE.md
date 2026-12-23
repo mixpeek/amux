@@ -25,6 +25,23 @@ ran. Those two used to look the same, which was 41 of 83 frustration entries (AF
 diagnostic route without both fields fails `tests/diagnostic_contract.rs`. A window parameter
 is `since_h`.
 
+## Who did it (A4, A5)
+
+Every record names who acted, and never guesses (`api/attribution.rs`, owner 2026-12-23).
+
+- A request runs inside a `Who`: the proven principal and the device it came from. The ledger row
+  gets both without any code in your handler.
+- An endpoint where someone approves, rejects, edits, cancels or sends an item calls
+  `attribution::note(store, kind, id, step, by, reason)`; `approval_cards::resolved` already does.
+  `by` comes from `attribution::decider(&headers)`, never the literal `"owner"`.
+- Work handed to a spawned task goes through `db::interactions::spawn` or `carry`, or its writes
+  lose their actor. A background job registered in `runtime_jobs` writes as `system:<job>`.
+- Something a person can open later (a worker, a chat, a Work terminal) stores
+  `attribution::origin()` as `created_by` and serves it through `attribution::made_by`. It names
+  the human even when a worker made it. `CC_CREATOR` is a device name, not a person.
+- A script or hook that calls the API sends `X-Amux-Session` and `X-Amux-Worker-Token`.
+- `GET /api/audit/coverage?since_h=24` says how much is attributed and which caller to fix.
+
 ## tmux
 
 Every `-t` target comes from the exact-match helpers in `backend/tmux.rs`

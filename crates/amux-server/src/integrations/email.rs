@@ -2614,6 +2614,20 @@ pub fn email_log(home: &Path, mut record: Value) {
             record["span_id"] = json!(t.span_id);
         }
     }
+    // Who was behind the request, where they were, and whether the owner's
+    // credential came through a worker (api/attribution.rs). The address stays
+    // in the ledger: workers read this log.
+    if let Some(w) = crate::api::attribution::current() {
+        if let Some(d) = w.client.as_ref().map(|c| c.device.as_str()).filter(|d| !d.is_empty()) {
+            record["client"] = json!({ "device": d });
+        }
+        record["by_verified"] = json!(w.principal.actor != "anonymous");
+        if w.principal.actor == "owner" {
+            if let Some(c) = &w.principal.claimed {
+                record["decided_through"] = json!(c);
+            }
+        }
+    }
     let mut write = || -> std::io::Result<()> {
         if record.get("ts").is_none() {
             record["ts"] =

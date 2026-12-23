@@ -6978,6 +6978,11 @@ pub async fn create_session_legacy(
         )
             .into_response();
     }
+    // The person it is for, proven by this request (attribution.rs). `creator`
+    // above is a device name the page typed; it never said who.
+    let made = crate::api::attribution::origin();
+    crate::api::session_verbs::update_meta(&name, &[("created_by", made.clone())]);
+    crate::api::attribution::note(&_state.store, "worker", &name, "created", made["by"].as_str().unwrap_or(""), None).await;
     // The worker now exists on disk; the cached list must not outlive that
     // fact (AMUX-2960). Without this the creator's own next fetch — the
     // dashboard reloading after its Create dialog, the worker-card-counts
@@ -7085,6 +7090,7 @@ pub async fn create_session_legacy(
             "worker_type": worker_type,
             "renderer": descriptor.renderer,
             "creator": creator,
+            "created_by": crate::api::attribution::made_by(&made, "", ""),
             "running": false,
             "starting": autostart,
             "archived": false,
@@ -7618,6 +7624,8 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         }
         // Outside the literal above, which sits at json!'s recursion limit.
         if let Some(row) = out.last_mut() {
+            row["created_by"] = crate::api::attribution::made_by(&meta["created_by"],
+                env.get("CC_CREATOR").map(|v| v.as_str()).unwrap_or(""), env.get("CC_SPAWNED_BY").map(|v| v.as_str()).unwrap_or(""));
             row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
             row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
             if row["work"] == json!(true) {

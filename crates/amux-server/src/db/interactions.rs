@@ -2,6 +2,32 @@
 //! work must carry the scope too; a revision window is never evidence of cause.
 tokio::task_local! {
     pub static CURRENT: String;
+    /// Who the work is for, as the state journal names them: a worker's bare
+    /// name, `owner`, `member:<email>`, or `system:<job>` for a background job.
+    /// Set by `api::attribution::scope` and by the job registry.
+    pub static ACTOR: String;
+}
+
+pub fn current_actor() -> Option<String> {
+    ACTOR.try_with(Clone::clone).ok()
+}
+
+/// Carry the interaction and the actor into a future that will run on another
+/// task, captured now (like `api::trace::carry`).
+pub fn carry<F>(future: F) -> impl std::future::Future<Output = F::Output> + Send + 'static
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send,
+{
+    let (id, actor) = (current_id(), current_actor());
+    async move {
+        match (id, actor) {
+            (Some(i), Some(a)) => CURRENT.scope(i, ACTOR.scope(a, future)).await,
+            (Some(i), None) => CURRENT.scope(i, future).await,
+            (None, Some(a)) => ACTOR.scope(a, future).await,
+            (None, None) => future.await,
+        }
+    }
 }
 
 pub fn current_id() -> Option<String> {
@@ -15,13 +41,7 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    let id = current_id();
-    tokio::spawn(async move {
-        match id {
-            Some(id) => CURRENT.scope(id, future).await,
-            None => future.await,
-        }
-    })
+    tokio::spawn(carry(future))
 }
 
 pub fn spawn_blocking<F, R>(work: F) -> tokio::task::JoinHandle<R>
@@ -29,10 +49,16 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    let id = current_id();
-    tokio::task::spawn_blocking(move || match id {
-        Some(id) => CURRENT.sync_scope(id, work),
-        None => work(),
+    let (id, actor) = (current_id(), current_actor());
+    tokio::task::spawn_blocking(move || {
+        let work = move || match actor {
+            Some(a) => ACTOR.sync_scope(a, work),
+            None => work(),
+        };
+        match id {
+            Some(id) => CURRENT.sync_scope(id, work),
+            None => work(),
+        }
     })
 }
 

@@ -216,5 +216,6 @@ subj=$(git log -1 --format=%s 2>/dev/null | tr -d '"\' | cut -c1-120)
 # work as shipped under a sha it never created unless someone tells it.
 top=$(git rev-parse --show-toplevel 2>/dev/null)
 payload=$(printf '{"sha":"%s","subject":"%s","dir":"%s"}' "$sha" "$subj" "$top")
-curl -sk -m 3 -X POST -H 'Content-Type: application/json'   -H "X-Amux-Session: $AMUX_SESSION" -d "$payload"   "${AMUX_URL:-https://localhost:8824}/api/sessions/$AMUX_SESSION/commit-report" >/dev/null 2>&1
+# The token proves the name, so the report is this worker's and not a claim.
+curl -sk -m 3 -X POST -H 'Content-Type: application/json'   -H "X-Amux-Session: $AMUX_SESSION" ${AMUX_WORKER_TOKEN:+-H "X-Amux-Worker-Token: $AMUX_WORKER_TOKEN"} -d "$payload"   "${AMUX_URL:-https://localhost:8824}/api/sessions/$AMUX_SESSION/commit-report" >/dev/null 2>&1
 exit 0

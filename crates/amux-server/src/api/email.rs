@@ -2070,6 +2070,10 @@ pub async fn approve(
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert("body".into(), json!(edited));
             }
+            // The record keeps the words that went out, and the draft beside
+            // them. It kept only the draft, so Outbound showed an edited email
+            // as sent with the text the owner had replaced (2026-12-23).
+            crate::api::email_approval::keep_owner_edit(&home, &id, &before, &edited, &approver);
         }
     }
     let session = doc

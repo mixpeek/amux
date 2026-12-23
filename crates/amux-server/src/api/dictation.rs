@@ -844,6 +844,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
     let (slot_w, text_w, session_w, clip_w) = (slot.clone(), text.clone(), session.clone(), clip.clone());
     let (source_w, app_w) = (source.clone(), into_app.clone());
     let raw_w = raw_text.unwrap_or_else(|| text.clone());
+    let spoken_by = super::attribution::current().and_then(|w| super::attribution::journal_actor(&w.principal)).unwrap_or_else(|| "unknown".into());
     let write = state
         .store
         .write_async(move |conn| {
@@ -864,6 +865,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
                 rusqlite::params![text_w, session_w, ts],
             )?;
             let mid = conn.last_insert_rowid();
+            super::attribution::message_source(conn, mid, "dictation", &spoken_by);
             Ok(WriteOutcome {
                 applied: true,
                 events: vec![

@@ -106,7 +106,7 @@ async fn approve_route(State(state): State<AppState>, headers: HeaderMap, uri: U
     if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "bridge_approve_refused", "approve a reply to someone outside") {
         return *r;
     }
-    match crate::bridge::approve(&state, &id).await {
+    match crate::bridge::approve_by(&state, &id, &super::attribution::decider(&headers)).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => bad(StatusCode::NOT_FOUND, &e),
     }

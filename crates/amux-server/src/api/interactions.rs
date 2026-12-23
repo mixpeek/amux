@@ -246,6 +246,11 @@ pub async fn middleware(
         .get::<super::ledger::Stamp>()
         .map(|s| s.0.clone())
         .unwrap_or_else(|| super::ledger::Principal::anonymous(claimed));
+    let client = response
+        .extensions()
+        .get::<super::attribution::Who>()
+        .and_then(|w| w.client.as_ref())
+        .map(super::attribution::Client::to_text);
     let ledger_on = super::ledger::records(&path);
     let status = response.status().as_u16();
     // Only bounded, already-sized JSON. Never buffer an upload/download stream
@@ -330,6 +335,7 @@ pub async fn middleware(
                 span_id: trace.as_ref().map(|t| t.span_id.clone()),
                 parent_span_id: trace.as_ref().and_then(|t| t.parent_span_id.clone()),
                 trace_source: trace.as_ref().map(|t| t.source.to_string()),
+                client,
                 ..Default::default()
             }
             .with_principal(&principal);

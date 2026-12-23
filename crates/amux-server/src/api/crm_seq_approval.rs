@@ -391,6 +391,7 @@ pub(crate) async fn approve(state: &AppState, headers: &HeaderMap, uri: &axum::h
         return *r;
     }
     let by = actor(headers);
+    let (who, trace) = (super::attribution::current(), super::trace::current());
     let out: Arc<Mutex<Option<Decided>>> = Arc::new(Mutex::new(None));
     let w = out.clone();
     let (s, seen, by2) = (seq.to_string(), seen.trim().to_string(), by.clone());
@@ -422,6 +423,7 @@ pub(crate) async fn approve(state: &AppState, headers: &HeaderMap, uri: &axum::h
             // A held reason belongs to the last attempt; the next tick writes it again if it still holds.
             conn.execute("UPDATE crm_touches SET seq_held_reason='' WHERE sequence=?1 AND status IN ('planned','drafted')", [&s])?;
             log_row(conn, &s, "approved", &current, &by2, aud.len() as i64, &before)?;
+            super::attribution::note_in(conn, who.as_ref(), trace.as_ref(), "crm_sequence", &s, "approved", &by2, None);
             *slot(&w) = Some(Ok(summary(conn, &s).unwrap_or(Value::Null)));
             Ok(WriteOutcome { applied: true, events: vec![ev("crm_sequence", &s, MutationKind::Updated)] })
         })

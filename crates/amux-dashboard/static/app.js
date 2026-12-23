@@ -5037,6 +5037,18 @@ async function bulkSendContinueApiErr() {
     + (failed ? ` — ${failed} failed` : ''));
 }
 
+// WHO MADE IT (owner, 2026-12-23): the person, and through which worker when one
+// did it for them. The server proves it (api/attribution.rs); a device name
+// typed by the page is only where, never who.
+function _madeByText(cb) { return (cb && cb.text) || ''; }
+function _madeOn(s) {
+  const cb = s.created_by;
+  return (cb && cb.device) || (s.creator && !/[@:]/.test(s.creator) ? s.creator : '');
+}
+function _madeByTitle(cb) {
+  if (!_madeByText(cb)) return '';
+  return 'Started by ' + cb.text + (cb.device ? ' from ' + cb.device : '') + (cb.at ? ', ' + new Date(cb.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+}
 async function showSessionInfo(name) {
   const r = await fetch(API + '/api/sessions/' + name + '/meta');
   const m = await r.json();
@@ -5047,7 +5059,8 @@ async function showSessionInfo(name) {
   const html = `<div style="text-align:left;">
     <div style="font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-3);">${esc(name)}</div>
     ${row('Created', ts(m.created_at))}
-    ${row('Creator', m.creator)}
+    ${row('Created by', esc(_madeByText(m.created_by) || 'not recorded'))}
+    ${row('Created on', esc(_madeOn(m)))}
     ${row('Last started', ts(m.last_started))}
     ${row('Start count', m.start_count !== undefined ? m.start_count : '—')}
     ${row('Env updated', ts(m.env_updated))}
@@ -11550,12 +11563,13 @@ function _renderSessionCard(s) {
       </div>` : ''}
     </div>
     ${s.dir ? `<div class="card-dir"><span class="card-dir-path" title="${esc(s.worktree_active && s.worktree_path ? s.worktree_path : s.dir)}">${esc(s.worktree_active && s.worktree_path ? s.worktree_path : s.dir)}</span></div>` : ''}
-    ${/@/.test(s.creator || '') ? `<div class="card-dir card-creator">${esc(s.creator)}</div>` : ''}
+    ${s.created_by?.by_kind === 'person' && /^member:/.test(s.created_by.by) ? `<div class="card-dir card-creator">${esc(s.created_by.text)}</div>` : ''}
     ${isExp ? _cardTaskHTML : ''}
     ${isExp && s.desc ? `<div class="card-desc">${esc(s.desc)}</div>` : ''}
     ${isExp ? `<dl class="card-facts">
       ${s.preview ? `<dt>Latest</dt><dd>${esc(s.preview)}</dd>` : ''}
-      ${s.creator && !/@/.test(s.creator) ? `<dt>Created on</dt><dd>${esc(s.creator)}</dd>` : ''}
+      ${_madeByText(s.created_by) ? `<dt>Created by</dt><dd>${esc(_madeByText(s.created_by))}</dd>` : ''}
+      ${_madeOn(s) ? `<dt>Created on</dt><dd>${esc(_madeOn(s))}</dd>` : ''}
       ${s.running && s.session_created ? `<dt>Running for</dt><dd>${fmtDuration(Math.floor(Date.now()/1000) - s.session_created)}</dd>` : ''}
       ${s.task_time ? `<dt>This task</dt><dd>${esc(s.task_time)}</dd>` : ''}
       ${s.last_activity ? `<dt>Last used</dt><dd>${timeAgo(s.last_activity)}</dd>` : ''}
@@ -13937,7 +13951,7 @@ function _renderArchivedSectionBody() {
     (s.branch || '').toLowerCase().includes(q) ||
     (s.active_model || '').toLowerCase().includes(q) ||
     (s.provider || '').toLowerCase().includes(q) ||
-    (s.creator || '').toLowerCase().includes(q) ||
+    ((s.creator || '') + ' ' + _madeByText(s.created_by)).toLowerCase().includes(q) ||
     (s.tags || []).some(t => t.toLowerCase().includes(q))
   ) : allArchived;
   if (q && !archived.length) { el.innerHTML = ''; return; }
@@ -13968,7 +13982,7 @@ function _renderArchivedSectionBody() {
       if (ago) meta.push(`active ${ago}`);
       if (created) meta.push(`created ${created}`);
       if (tokens) meta.push(`${tokens} tok`);
-      if (s.creator) meta.push(`by ${esc(s.creator)}`);
+      if (_madeByText(s.created_by)) meta.push(`by ${esc(_madeByText(s.created_by))}`);
       (s.tags || []).forEach(t => meta.push(`<span class="archived-card-tag">#${esc(t)}</span>`));
       html += `<div class="archived-card${_workerSel.has(s.name) ? ' wsel-on' : ''}" data-session="${esc(s.name)}">
         <div class="archived-card-top">
@@ -15658,12 +15672,12 @@ function _homeRenderList() {
     const w = (sessions || []).find(x => x.name === o.worker), asked = o.status !== 'ready', fresh = Date.now() - o.updated_ms < 120000;
     const working = asked && (fresh || (!!w && !w.archived && ['working', 'starting'].includes(_sessStatusKey(w)))), held = !!(_home.heldConvs && _home.heldConvs.has('o:' + o.id));
     const snip = _homePlainReply(o.latest_reply || '').replace(/[#*_`>]/g, '').slice(0, 140);
-    return { at: o.updated_ms, needs: held, working, unseen: !asked && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', find: (o.latest_reply || '') + ' ' + (o.worker || ''),
+    return { at: o.updated_ms, needs: held, working, unseen: !asked && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', by: o.created_by, find: (o.latest_reply || '') + ' ' + (o.worker || ''),
       line: held ? 'An email is waiting for your OK' : working ? 'Working since ' + _homeDay(o.updated_ms) : asked ? 'No answer yet' : snip || 'Answered',
       attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"', menu: _homeMore('outcome', o.id) };
   }).concat(_chatx.list.map(c => {
     const at = (c.updated || 0) * 1000, sub = String(c.preview || '').replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
-    return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: c.title || 'New chat', find: c.preview || '',
+    return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: c.title || 'New chat', by: c.created_by, find: c.preview || '',
       line: c.busy ? 'Working since ' + _homeDay(at) : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id) };
   }));
   _homeListHtml(_homeGroupedHtml(items, 'outcomesAll', '_homeRenderList()'));
@@ -15675,7 +15689,10 @@ function _homeDay(ms) {
     : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 function _homeGroupedHtml(items, allKey, redraw) {
-  if (_home.q) items = items.filter(x => (x.title + ' ' + x.line + ' ' + (x.find || '')).toLowerCase().includes(_home.q));
+  // A name on every row only when more than one person starts things here; the
+  // row's menu always says who.
+  const several = new Set(items.map(x => x.by && x.by.human).filter(Boolean)).size > 1;
+  if (_home.q) items = items.filter(x => (x.title + ' ' + x.line + ' ' + (x.find || '') + ' ' + _madeByText(x.by)).toLowerCase().includes(_home.q));
   if (!items.length) return '<div class="home-none">Nothing matches</div>';
   const today = new Date().toDateString();
   const sorted = items.slice().sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.at - a.at));
@@ -15689,12 +15706,12 @@ function _homeGroupedHtml(items, allKey, redraw) {
   }
   const rows = groups.map(g => {
     return '<div class="home-group"><span>' + g.name + '</span></div>'
-      + g.rows.map(x => '<div class="home-line' + (x.working ? ' busy' : '') + '"><button type="button" class="home-row" ' + x.attrs + '>'
+      + g.rows.map(x => '<div class="home-line' + (x.working ? ' busy' : '') + '"><button type="button" class="home-row"' + (_madeByTitle(x.by) ? ' title="' + esc(_madeByTitle(x.by)) + '"' : '') + ' ' + x.attrs + '>'
       + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + esc(x.title) + '</span>'
       + (x.at && !x.working && !x.noWhen ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
       + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : '')
-      + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
+      + (several && _madeByText(x.by) ? '<span class="home-row-by">' + esc(x.by.human_name || x.by.text) + '</span> · ' : '') + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
   }).join('');
   return '<div class="home-lines">' + rows + '</div>' + (items.length > 30 ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
     + '=!_home.' + allKey + ';' + redraw + '">' + (_home[allKey] ? 'Show fewer' : 'See all ' + items.length) + '</button>' : '');
@@ -15703,12 +15720,13 @@ function _homeMore(kind, id) {
   return '<button type="button" class="home-more" data-kind="' + kind + '" data-id="' + esc(id) + '" aria-label="Actions" onclick="_homeMenu(event,this)">&#x22EF;</button>';
 }
 // A row's actions, in the page's one pointer menu.
-function _homeMenuShow(e, actions) {
+function _homeMenuShow(e, actions, by) {
   e.preventDefault(); e.stopPropagation();
   _fileCtxClose();
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'file-ctx-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = actions.map((a, i) => '<div class="card-menu-item' + (a.danger ? ' danger' : '') + '" role="menuitem" data-act="' + a.key + '" data-i="' + i + '"><span class="mi">' + a.icon + '</span> ' + esc(a.label) + '</div>').join('');
+  m.innerHTML = (_madeByTitle(by) ? '<div class="home-menu-by">' + esc(_madeByTitle(by)) + '</div>' : '')
+    + actions.map((a, i) => '<div class="card-menu-item' + (a.danger ? ' danger' : '') + '" role="menuitem" data-act="' + a.key + '" data-i="' + i + '"><span class="mi">' + a.icon + '</span> ' + esc(a.label) + '</div>').join('');
   m.addEventListener('click', ev => {
     const it = ev.target.closest('[data-i]'); if (!it) return;
     ev.stopPropagation(); _fileCtxClose(); actions[it.dataset.i].go();
@@ -15725,7 +15743,7 @@ function _homeMenu(e, b) {
       : { key: 'change', icon: _icon('send'), label: 'Move to another worker', go: () => _homeChange(id) },
     kind === 'chat' ? { key: 'archive', icon: _icon('package'), label: 'Archive', go: () => { open(); _chatxAct('archive'); } } : null,
     { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, go: () => kind === 'chat' ? (open(), _chatxAct('delete')) : _homeDelete(id) },
-  ].filter(Boolean));
+  ].filter(Boolean), (kind === 'chat' ? _chatx.list.find(c => c.id === id) : _home.outcomes.find(o => o.id === id))?.created_by);
 }
 async function _homeDelete(id) {
   const o = _home.outcomes.find(x => x.id === id) || {};
@@ -15789,7 +15807,7 @@ function _homeRenderWork() {
     // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
     const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
     const landing = !needs && !working && s.landing > 0;
-    return { at, needs, working, noWhen: true, title: s.work_title || s.name, find: s.name, line: landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, ''),
+    return { at, needs, working, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
@@ -15821,7 +15839,7 @@ function _homeTerm(name) {
 function _workMenu(e, name) {
   const s = _workRows().find(x => x.name === name); if (!s) return;
   const go = { rename: _workRename, model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
-  _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })));
+  _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })), s.created_by);
 }
 // The live list can trail a loaded server by half a minute, so what was just
 // started, ended or deleted here is shown at once and the list catches up.
@@ -23167,7 +23185,10 @@ function _chatMessageHtml(m) {
     // contract); the bubble's meta line already shows the time.
     const shown = _hasSendTimeStamp(m.text) ? (m.text || '').replace(/^\[[^\]]*\]\s/, '') : (m.text || '');
     // Your own message needs no name; one from amux or a job says who sent it.
-    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), (who === 'you' ? '' : esc(who) + ' · ') + _chatTime(m.ts),
+    // With several people in one chat, each message says whose it is.
+    const people = new Set(_chat.messages.map(x => x.by && x.by.human).filter(Boolean));
+    const person = who === 'you' && people.size > 1 && m.by ? _madeByText(m.by) : '';
+    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), (who === 'you' ? (person ? esc(person) + ' · ' : '') : esc(who) + ' · ') + _chatTime(m.ts),
       who === 'you' ? 'is-settled' : 'is-relayed');
   }
   const head = _chatWorkHtml(m);
@@ -55980,7 +56001,7 @@ function _chatxRenderHead() {
   if (activeView === 'home') _homeEnginePaint();
   const c = _chatxCur();
   const t = document.getElementById('chatx-title');
-  if (t) t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open');
+  if (t) { t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open'); t.title = c ? _madeByTitle(c.created_by) : ''; }
   const pushes = document.getElementById('chatx-pushes');
   if (pushes) {
     const p = (c && c.pushes) || [];
@@ -99296,7 +99317,7 @@ function _obRenderList(where = 'main') {
       + '<div class="ob-row-top"><span class="ob-row-worker">' + esc(it.worker_label || it.worker || 'unknown worker') + '</span>'
       + '<span class="ob-row-when">' + esc(_obWhen(it)) + '</span></div>'
       + '<div class="ob-row-title">' + esc((it.action ? it.action.charAt(0).toUpperCase() + it.action.slice(1) + ': ' : '') + _obTitle(it)) + '</div>'
-      + '<div class="ob-row-to">' + esc((it.account ? it.account + ' → ' : '') + _obWho(it))
+      + '<div class="ob-row-to">' + esc((it.account ? it.account + ' → ' : '') + _obWho(it) + _obRowDecided(it))
       + (route.ok === false ? ' <span class="ob-warn" title="' + esc(route.text) + '">' + (route.kind === 'whatsapp' ? 'not linked' : 'connector missing') + '</span>' : '')
       + (it.state !== 'needs' && _obState === 'all' ? ' <span class="cx-pill ' + pill[0] + '">' + esc(pill[1]) + '</span>' : '')
       + (it.blocked && it.state === 'needs' ? ' <span class="cx-pill cx-bad ob-blocked-pill" title="' + esc(it.blocked) + '">blocked</span>' : '')
@@ -99406,6 +99427,66 @@ function _obField(label, value) {
   return label && value ? '<div class="ob-field"><span class="ob-field-k">' + esc(label) + '</span><span class="ob-field-v">' + esc(value) + '</span></div>' : '';
 }
 
+// WHO DID WHAT TO THIS MESSAGE (owner, 2026-12-23: "Make sure outbound logs who
+// clicked approve, which user etc."). Every step the server recorded, oldest
+// first, with the person or worker, the device, and the time.
+const _OB_STEP = { requested: 'Asked', edited: 'Edited', approved: 'Approved', scheduled: 'Approved, to send later', rejected: 'Discarded',
+  withdrawn: 'Withdrawn', cancelled: 'Cancelled', sent: 'Sent', failed: 'Not sent', expired: 'Expired' };
+function _obStepWho(s) {
+  if (s.by_kind === 'unknown') return 'not recorded';
+  return s.name + (s.through ? ', through ' + s.through : '');
+}
+function _obStepTime(at) {
+  return at > 0 ? new Date(at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'time not recorded';
+}
+// The list says it too: who decided, and that the words were changed.
+function _obRowDecided(it) {
+  const d = it.decided_by;
+  const edited = it.draft_text || it.text_is_draft ? ' · edited' : '';
+  return (d && d.by_kind !== 'unknown' ? ' · ' + (_OB_STEP[d.step] || d.step).split(',')[0].toLowerCase() + ' by ' + d.name : '') + edited;
+}
+function _obHistoryHtml(it) {
+  const steps = Array.isArray(it.history) ? it.history : [];
+  if (!steps.length) return '';
+  return '<div class="ob-card ob-history"><div class="ob-card-h">History</div><ol class="ob-steps">' + steps.map(s =>
+    '<li class="ob-step" data-step="' + esc(s.step) + '"><div><b>' + esc(_OB_STEP[s.step] || s.step) + '</b> by ' + esc(_obStepWho(s)) + '</div>'
+      + '<div class="ob-dim">' + esc(_obStepTime(s.at) + (s.device ? ' · ' + s.device : '')
+        + (s.by_kind === 'person' && !s.verified ? ' · identity not verified' : '')) + '</div>'
+      + (s.note ? '<div class="ob-dim">' + esc(s.note) + '</div>' : '') + '</li>').join('') + '</ol></div>';
+}
+// WHAT WAS CHANGED BEFORE IT WENT (owner, 2026-12-23: "indications on what was
+// edited/sent"). Words, not lines: an edit to an email is usually a phrase.
+function _obWordDiff(before, after) {
+  const cut = s => String(s || '').split(/(\s+)/).filter(Boolean);
+  const A = cut(before), B = cut(after);
+  if (A.length * B.length > 4000000) return null;
+  const n = A.length, m = B.length, W = m + 1, L = new Uint16Array((n + 1) * W);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i * W + j] = A[i] === B[j] ? L[(i + 1) * W + j + 1] + 1 : Math.max(L[(i + 1) * W + j], L[i * W + j + 1]);
+  const out = [];
+  const put = (t, s) => { const l = out[out.length - 1]; if (l && l.t === t) l.s += s; else out.push({ t, s }); };
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { put('=', A[i]); i++; j++; }
+    else if (i < n && (j === m || L[(i + 1) * W + j] >= L[i * W + j + 1])) put('-', A[i++]);
+    else put('+', B[j++]);
+  }
+  return out;
+}
+function _obEditedHtml(it) {
+  const worker = it.worker || 'the worker';
+  if (it.text_is_draft) {
+    return '<div class="ob-section ob-edited"><div class="ob-section-h">Edited before it was sent</div><div class="ob-dim">The text above is ' + esc(worker)
+      + '\'s draft. The edited text was not kept on messages sent before December 23, 2026.</div></div>';
+  }
+  if (!it.draft_text) return '';
+  const gone = it.state === 'sent' ? 'sent' : 'approved';
+  const by = (it.history || []).filter(s => s.step === 'edited' && s.by_kind === 'person').pop();
+  const ops = _obWordDiff(it.draft_text, it.text);
+  return '<div class="ob-section ob-edited"><div class="ob-section-h">What ' + esc(by ? _obStepWho(by) : 'the approver') + ' changed before it was ' + gone + '</div>'
+    + (ops ? '<div class="ob-diff">' + ops.map(o => o.t === '=' ? esc(o.s) : o.t === '-' ? '<del>' + esc(o.s) + '</del>' : '<ins>' + esc(o.s) + '</ins>').join('') + '</div>' : '')
+    + '<details><summary class="ob-dim">' + esc(worker) + '\'s draft</summary><div class="ob-quote">' + esc(it.draft_text) + '</div></details></div>';
+}
+
 function _obRenderDetail(where = 'main') {
   const cx = _ob[where];
   const q2 = _obQ(where);
@@ -99505,7 +99586,7 @@ function _obRenderDetail(where = 'main') {
       + (it.worker ? (where === 'peek' ? '<span class="ob-tag">Worker: ' + esc(it.worker) + '</span>'
         : '<button class="ob-tag ob-tag-link" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Worker: ' + esc(it.worker) + '</button>') : '')
       + (it.card ? '<span class="ob-tag">Card ' + esc(it.card) + '</span>' : '') + '</div>'
-    + (it.draft_text ? '<details class="ob-section"><summary class="ob-section-h">' + esc(it.worker || 'The worker') + '\'s draft, before your edit</summary><div class="ob-quote">' + esc(it.draft_text) + '</div></details>' : '')
+    + _obEditedHtml(it)
     + (it.reason ? '<div class="ob-section"><div class="ob-section-h">Why ' + esc(it.worker || 'the worker') + ' is sending it</div><div class="ob-section-b">' + esc(it.reason) + '</div></div>' : '')
     + (parent ? '<div class="ob-section"><div class="ob-section-h">What it answers</div><div class="ob-quote">'
         + (parent.author ? '<div class="ob-quote-who">' + esc(parent.author) + (parent.subject ? ' · ' + esc(parent.subject) : '') + '</div>' : '')
@@ -99568,6 +99649,7 @@ function _obRenderSide(it, where = 'main') {
     + '<div class="ob-kv"><span>Asked</span><span>' + esc(new Date(it.created * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</span></div>'
     + (it.card ? '<div class="ob-kv"><span>Card</span><span><a href="#issue=' + encodeURIComponent(it.card) + '" onclick="_obLeavePeek(' + q + ')">' + esc(it.card) + '</a></span></div>' : '')
     + (it.worker && where !== 'peek' ? '<button class="btn ob-card-btn" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Open worker</button>' : '') + '</div>';
+  html += _obHistoryHtml(it);
   html += '<div class="ob-card"><div class="ob-card-h">Scheduling</div><div class="ob-dim">'
     + esc(it.scheduled_at ? (it.state === 'sent' ? 'Was due ' : 'Sends ') + _apprWhenText(it.scheduled_at)
       : (it.sent_at ? 'Sent ' + new Date(it.sent_at * 1000).toLocaleString() : 'Not scheduled')) + '</div></div>';

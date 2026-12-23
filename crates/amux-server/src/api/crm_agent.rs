@@ -543,7 +543,10 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
     let owner_proven = owner
         && (super::auth::has_owner_token(&state, &headers, &axum::http::Uri::from_static("/"))
             || matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Owner)));
-    if owner && !owner_proven && body.get("body").is_some() {
+    // A signed-in teammate's edit is told to the worker too; only the owner's
+    // is kept as an example of the owner's voice.
+    let person_proven = owner_proven || matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Member(_)));
+    if owner && !person_proven && body.get("body").is_some() {
         tracing::warn!(target: "amux::crm", touch = %id, measured = true, n_considered = 1, verdict = "crm_owner_edit_unproven_not_learned",
             "a touch edit with no worker header and no owner proof is saved but not taken as the owner's feedback or voice example");
     }
@@ -605,20 +608,26 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
         }));
     }
     let skipping = body.get("status").and_then(Value::as_str) == Some("skipped");
+    let why = body.get("result").and_then(Value::as_str).map(str::to_string);
+    let by = super::email::hdr_worker(&headers).unwrap_or_else(|| super::attribution::decider(&headers));
+    let (who, trace) = (super::attribution::current(), super::trace::current());
     let res = state
         .store
         .write_async(move |conn| {
-            if let (true, Some(after)) = (owner_proven, &new_text) {
+            if let (true, Some(after)) = (person_proven, &new_text) {
                 let prev: Option<(String, String, String, i64, String)> = conn
                     .query_row("SELECT body, status, channel, action, step, assignee FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
                         |r| Ok((r.get(0)?, r.get(1)?, format!("{}/{}", r.get::<_, String>(2)?, r.get::<_, String>(3)?), r.get(4)?, r.get(5)?))).ok();
                 if let Some((before, _, key, step, assignee)) = prev.filter(|p| matches!(p.1.as_str(), "drafted" | "approved") && !p.0.trim().is_empty()) {
                     let (ch, ac) = key.split_once('/').unwrap_or((&key, ""));
-                    super::crm_voice::keep_example(conn, &voice_id, &super::crm_voice::key_of(ch, ac, step.max(1)), "owner_edit", &before, after, &id)?;
+                    if owner_proven {
+                        super::crm_voice::keep_example(conn, &voice_id, &super::crm_voice::key_of(ch, ac, step.max(1)), "owner_edit", &before, after, &id)?;
+                    }
                     // The worker that drafted it hears the change too, not only the voice's examples.
                     super::edit_feedback::note(&assignee, &format!("CRM touch ({ch} {ac})"), &id, &before, after);
                 }
             }
+            let was: Option<String> = conn.query_row("SELECT body FROM crm_touches WHERE id=?1", [&id], |r| r.get(0)).ok();
             let mut params: Vec<SqlValue> = sets.iter().map(|(_, v)| v.clone()).collect();
             let set_sql: Vec<String> = sets.iter().enumerate().map(|(i, (f, _))| format!("{f}=?{}", i + 1)).collect();
             params.push(SqlValue::Integer(now_secs()));
@@ -628,6 +637,14 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
                     set_sql.join(", "), params.len() - 1, params.len()),
                 rusqlite::params_from_iter(params.iter()),
             )?;
+            // A first draft is the request itself; only a change to one is an edit.
+            let edited = new_text.as_ref().zip(was.as_ref()).is_some_and(|(a, b)| !b.trim().is_empty() && a.trim() != b.trim());
+            if n > 0 && edited {
+                super::attribution::note_in(conn, who.as_ref(), trace.as_ref(), "crm", &id, "edited", &by, None);
+            }
+            if n > 0 && skipping {
+                super::attribution::note_in(conn, who.as_ref(), trace.as_ref(), "crm", &id, "rejected", &by, why.as_deref());
+            }
             // A skipped sequence touch whose person cannot be reached frees them
             // to be enrolled again (amux-gtm, 2026-11-28).
             if n > 0 && skipping {
@@ -778,6 +795,8 @@ async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: Head
     if let Some(c) = unchecked {
         super::crm_close::check_and_store(&state, &c).await;
     }
+    let by = super::attribution::decider(&headers);
+    let (who, trace) = (super::attribution::current(), super::trace::current());
     let out: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let w = out.clone();
     let refused: Arc<Mutex<Option<super::crm_outbound::Refusal>>> = Arc::new(Mutex::new(None));
@@ -791,7 +810,7 @@ async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: Head
                     return Ok(WriteOutcome { applied: false, events: vec![] });
                 }
             }
-            let n = match approve_in(conn, &id)? {
+            let n = match approve_in_as(conn, &id, &by)? {
                 Ok(n) => n,
                 Err(r) => {
                     if from.is_some() {
@@ -804,6 +823,9 @@ async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: Head
             // The rest of this person's own copy is approved with it, as written
             // (an Instantly campaign's one activation; crm_outbound::plan_step_due).
             let later = if n > 0 { super::crm_outbound::approve_copy(conn, &id)? } else { 0 };
+            if n > 0 {
+                super::attribution::note_in(conn, who.as_ref(), trace.as_ref(), "crm", &id, "approved", &by, None);
+            }
             *slot(&w) = if n > 0 { touch_row(conn, &id)?.map(|mut t| { t["later_steps_approved"] = json!(later); t }) } else { None };
             // What the owner approves is the voice too.
             if let Some(t) = slot(&w).as_ref() {

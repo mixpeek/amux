@@ -66,6 +66,16 @@ GUARD_VERSION = 21
 STAGED_LARGE_LINES = 200
 
 
+def _amux_headers(sess):
+    """Who is asking: the worker's name and the token that proves it, so the
+    server's record names this worker rather than an unproven claim."""
+    h = {"Content-Type": "application/json", "X-Amux-Session": sess}
+    token = os.environ.get("AMUX_WORKER_TOKEN", "")
+    if token:
+        h["X-Amux-Worker-Token"] = token
+    return h
+
+
 def amux_base_url():
     """Where to reach the amux server, self-healing a STALE INHERITED PORT.
 
@@ -269,7 +279,7 @@ def _post_outcome(sess, top, resolution, basis, override=None,
         req = urllib.request.Request(
             amux_base_url() + "/api/git/guard-outcome",
             data=json.dumps(body).encode(), method="POST",
-            headers={"Content-Type": "application/json", "X-Amux-Session": sess})
+            headers=_amux_headers(sess))
         with urllib.request.urlopen(req, timeout=3, context=ctx) as r:
             d = json.loads(r.read().decode())
         if not d.get("attached"):
@@ -828,8 +838,7 @@ def main():
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    req = urllib.request.Request(url, data=body, method="POST", headers={
-        "Content-Type": "application/json", "X-Amux-Session": sess})
+    req = urllib.request.Request(url, data=body, method="POST", headers=_amux_headers(sess))
     # THREE distinct failure classes, three distinct messages. They used to be
     # one silent `except`, and the difference between them is the difference
     # between "start the server", "your server is too old / the route is gone",

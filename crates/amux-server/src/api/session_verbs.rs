@@ -30488,6 +30488,8 @@ async fn get_dispatch(
             if !out.contains_key("creator") {
                 out.insert("creator".into(), json!(cfg.get_or("CC_CREATOR", "")));
             }
+            let made = super::attribution::made_by(meta.get("created_by").unwrap_or(&Value::Null), cfg.get_or("CC_CREATOR", ""), cfg.get_or("CC_SPAWNED_BY", ""));
+            out.insert("created_by".into(), made);
             let configured = configured_model_for(
                 &provider,
                 cfg.get_or("CC_MODEL", ""),
@@ -33864,10 +33866,10 @@ async fn send_post_detached(
     let flight = InFlightSend::enter(name, &flight_id);
     // The send runs detached from the client, and still inside the request's
     // trace, so its delivery row descends from it (api/trace.rs).
-    let joined = tokio::spawn(crate::api::trace::carry(crate::api::instruction_provenance::carry(async move {
+    let joined = tokio::spawn(crate::api::attribution::carry(crate::db::interactions::carry(crate::api::trace::carry(crate::api::instruction_provenance::carry(async move {
         let _flight = flight;
         send_post(&st, &n, &h, &b).await
-    })))
+    })))))
     .await;
     watch.answered = true;
     match joined {

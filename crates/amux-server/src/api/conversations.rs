@@ -2484,9 +2484,14 @@ pub(crate) async fn seed_post(state: &AppState, from: &str, to: &SeedTo, body: &
 pub(crate) async fn owner_post_to_outcome(state: &AppState, id: &str, body: &str) -> Result<Value, String> {
     let conv = Conv::parse(&format!("o:{id}")).ok_or_else(|| format!("not an outcome: {id}"))?;
     let me = Who::Person { email: "owner".into(), scope: MemberScope::Global };
-    let name = display_for("owner", "");
+    // The access is the owner's; the name on the post is whoever is signed in.
+    // A teammate's Home chat used to read as the owner's words.
+    let (key, name) = match super::attribution::member_in_scope() {
+        Some(email) => (format!("person:{email}"), display_for(&email, "")),
+        None => (me.key(), display_for("owner", "")),
+    };
     let body: String = body.chars().take(MAX_BODY).collect();
-    post_inner(state, conv, &me, me.key(), name, body, HeaderMap::new(), None, None, json!([]), None, None).await
+    post_inner(state, conv, &me, key, name, body, HeaderMap::new(), None, None, json!([]), None, None).await
         .map_err(|_| format!("the post into outcome {id} was refused"))
 }
 

@@ -500,7 +500,9 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
     // AF-1790: started before the handler runs, so the caller's socket is
     // still open when lsof looks for it.
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0);
-    let infer_eligible = peer
+    // A command is looked up inside auth, where the answer reaches the ledger
+    // (attribution::observe); here only reads need one.
+    let infer_eligible = !super::interactions::tracks(&method, &path) && peer
         .is_some_and(|p| should_infer_caller(&amux_session, client.is_some(), p.ip(), &family));
     let inference = peer
         .filter(|_| infer_eligible)
@@ -559,6 +561,18 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
     };
 
     let mut meta = serde_json::Map::new();
+    // Who the server resolved for a command, and the process behind one that
+    // named nobody.
+    if let Some(w) = res.extensions().get::<super::attribution::Who>() {
+        meta.insert("actor".into(), json!(w.principal.actor));
+        meta.insert("authority".into(), json!(w.principal.authority));
+        if w.principal.authority == "inferred:process" {
+            meta.insert("caller_inferred".into(), json!(w.principal.claimed));
+        }
+        if let Some(p) = w.client.as_ref().map(|c| c.process.as_str()).filter(|p| !p.is_empty()) {
+            meta.insert("caller_lineage".into(), json!(truncate_chars(p, 120)));
+        }
+    }
     if let Some(id) = res
         .headers()
         .get("x-amux-interaction-id")
@@ -790,6 +804,20 @@ pub(crate) fn infer_local_caller(peer_port: u16) -> InferredCaller {
         return InferredCaller::verdict("no_process");
     };
     caller_of_pid(pid)
+}
+
+/// [`infer_local_caller`] off the runtime, bounded: at most [`INFER_WAIT`]-style
+/// `wait`, and `busy` when the lookup slots are taken.
+pub(crate) async fn infer_within(peer_port: u16, wait: Duration) -> InferredCaller {
+    let Some(slot) = InferSlot::take() else { return InferredCaller::verdict("busy") };
+    let task = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        infer_local_caller(peer_port)
+    });
+    match tokio::time::timeout(wait, task).await {
+        Ok(Ok(i)) => i,
+        _ => InferredCaller::verdict("timeout"),
+    }
 }
 
 /// The parent pid and a short name for `pid`, from `ps`: the command's base

@@ -353,8 +353,12 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
             Ok(r) => {
                 let gid = r["id"].as_str().unwrap_or("").to_string();
                 let tid = r["thread_id"].as_str().unwrap_or("").to_string();
+                // Who approved it, from the touch: the owner, a member, or the
+                // sequence whose approval covers it. This row said "owner" always.
+                let id = s.touch.clone();
+                let by = read(state, move |c| c.query_row("SELECT approved_by FROM crm_touches WHERE id=?1", [&id], |r| r.get::<_, String>(0)).unwrap_or_default()).await.unwrap_or_default();
                 crate::integrations::email::email_log(gmail.home(), json!({ "endpoint": "crm-sender", "via": "gmail", "from": s.mailbox, "to": s.to,
-                    "subject": s.subject, "gmail_id": gid, "thread_id": tid, "crm_touch": s.touch, "session": SENDER_SESSION, "approved_by": "owner" }));
+                    "subject": s.subject, "gmail_id": gid, "thread_id": tid, "crm_touch": s.touch, "session": SENDER_SESSION, "approved_by": by }));
                 tracing::info!(target: "amux::crm", touch = %s.touch, mailbox = %s.mailbox, measured = true, n_considered = 1, verdict = "crm_sender_sent",
                     one_off = s.one_off, "an approved CRM email was sent");
                 finish(state, &s, false, &format!("sent from {}", s.mailbox), &format!("gmail:{gid}"), &tid).await;

@@ -1774,6 +1774,8 @@ where
 /// just because its future panicked. Do not include panic payloads in logs.
 pub(crate) async fn guard_job(id: &str, fut: impl std::future::Future<Output = ()>) -> bool {
     use futures::FutureExt;
+    // What a job writes is journaled as the job's (attribution.rs).
+    let fut = crate::db::interactions::ACTOR.scope(format!("system:{id}"), fut);
     if std::panic::AssertUnwindSafe(fut).catch_unwind().await.is_ok() { return true; }
     let mut failures = 1;
     if let Ok(mut m) = reg().lock() {

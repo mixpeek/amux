@@ -1446,6 +1446,7 @@ impl LiveFleet {
                      VALUES (?1, 'pickup', ?2, ?3, 'board-drive', 'queued', ?3)",
                     rusqlite::params![text, lane, at_ms],
                 );
+                crate::api::attribution::message_source(conn, conn.last_insert_rowid(), "system", "board-drive");
                 Ok(crate::db::WriteOutcome {
                     applied: true,
                     events: vec![],

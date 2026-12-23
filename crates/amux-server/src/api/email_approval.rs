@@ -586,6 +586,27 @@ pub fn consume(home: &Path, id: &str) -> Consume {
     }
 }
 
+/// The approver changed the words as they released the draft: the claimed
+/// record's body becomes what goes out, and `owner_edit.draft` keeps what the
+/// worker wrote. A second release of the same draft keeps the first draft.
+pub fn keep_owner_edit(home: &Path, id: &str, draft: &str, sent: &str, by: &str) {
+    if !valid_id(id) {
+        return;
+    }
+    let dir = approvals_dir(home);
+    let path = dir.join(format!("{id}.approved.json"));
+    let Some(mut doc) = std::fs::read_to_string(&path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+        tracing::warn!(approval = %id, measured = false, verdict = "email_owner_edit_unrecorded",
+            "[email] the approver's edit goes out but its record could not be read, so Outbound shows the draft");
+        return;
+    };
+    let first = doc.pointer("/owner_edit/draft").and_then(Value::as_str).unwrap_or(draft).to_string();
+    doc["owner_edit"] = json!({ "draft": first, "by": by, "at": now_f64() });
+    doc["payload"]["body"] = json!(sent);
+    let tmp = dir.join(format!(".{id}.owner-edit.tmp"));
+    fs_logged("keep_owner_edit", id, std::fs::write(&tmp, doc.to_string()).and_then(|_| std::fs::rename(&tmp, &path)));
+}
+
 /// Put a just-consumed draft back to pending, untouched: the release was
 /// refused after the claim (the worker edited it after the approver opened it).
 pub fn unconsume(home: &Path, id: &str) -> bool {
@@ -1263,7 +1284,8 @@ pub fn list_pending(home: &Path) -> Vec<Value> {
                     sched.insert("edited".into(), json!(edit.is_some()));
                     if let (Some(Value::String(b)), true) = (edit, key == "scheduled") {
                         if let Some(review) = obj.get_mut("review").and_then(Value::as_object_mut) {
-                            review.insert("body".into(), json!(b));
+                            let draft = review.insert("body".into(), json!(b));
+                            review.insert("draft".into(), draft.unwrap_or(Value::Null));
                         }
                     }
                 }

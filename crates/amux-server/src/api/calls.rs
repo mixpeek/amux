@@ -502,8 +502,8 @@ async fn approve_route(State(state): State<AppState>, headers: HeaderMap, uri: U
     }
     let n = exec(
         &state,
-        "UPDATE calls SET status = 'approved', approved_at = ?2, approved_by = 'owner' WHERE id = ?1 AND status = 'held'",
-        vec![SqlValue::Text(id.clone()), SqlValue::Real(now_f64())],
+        "UPDATE calls SET status = 'approved', approved_at = ?2, approved_by = ?3 WHERE id = ?1 AND status = 'held'",
+        vec![SqlValue::Text(id.clone()), SqlValue::Real(now_f64()), SqlValue::Text(super::attribution::decider(&headers))],
     )
     .await
     .unwrap_or(0);
@@ -513,6 +513,7 @@ async fn approve_route(State(state): State<AppState>, headers: HeaderMap, uri: U
             None => bad(StatusCode::NOT_FOUND, "no such call"),
         };
     }
+    super::attribution::note(&state.store, "call", &id, "approved", &super::attribution::decider(&headers), None).await;
     tracing::info!(target: "amux::calls", call = %id, verdict = "call_approved", measured = true, n_considered = 1,
         "the owner approved a held call");
     super::calls_live::prepare_and_dial(&state, &id, false).await;
@@ -540,6 +541,7 @@ async fn decline_route(State(state): State<AppState>, headers: HeaderMap, uri: U
             None => bad(StatusCode::NOT_FOUND, "no such call"),
         };
     }
+    super::attribution::note(&state.store, "call", &id, "rejected", &super::attribution::decider(&headers), None).await;
     tracing::info!(target: "amux::calls", call = %id, verdict = "call_declined", measured = true, n_considered = 1,
         "the owner declined a held call");
     finish(&state, &id, &[], None).await;

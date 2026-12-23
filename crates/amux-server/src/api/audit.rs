@@ -28,6 +28,8 @@ use serde_json::{json, Value};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(audit))
+        // How much of what was recorded names who did it (attribution.rs).
+        .route("/coverage", get(super::attribution::coverage_route))
         // Export, legal hold, a person's data and the kill switch (governance PR 19).
         .merge(super::governance::routes())
 }

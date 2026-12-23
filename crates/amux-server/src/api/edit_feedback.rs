@@ -59,9 +59,75 @@ pub fn text(e: &Edit) -> String {
     format!(
         "[amux outbound] The owner edited your {} {} before it went out. Read the change as feedback on how they want it \
          written, and note it (your memory or notes) so your next drafts start where they ended. Do not resend it.\n\n\
-         Your draft:\n<<<\n{}\n>>>\n\nWhat the owner approved:\n<<<\n{}\n>>>",
-        e.what, e.id, clip(e.original.trim(), 4000), clip(e.edited.trim(), 4000)
+         {}\nYour draft:\n<<<\n{}\n>>>\n\nWhat the owner approved:\n<<<\n{}\n>>>",
+        e.what, e.id, changes_text(&e.original, &e.edited), clip(e.original.trim(), 4000), clip(e.edited.trim(), 4000)
     )
+}
+
+/// What a worker is asked to do with an edit told inside another message.
+pub const LEARN: &str = "Read the change as feedback on how the owner wants it written, and note it (your memory or notes) \
+    so your next drafts start where this one ended.";
+
+/// Past this many words a side, the texts speak for themselves.
+const DIFF_WORDS: usize = 1500;
+const DIFF_SHOWN: usize = 30;
+
+/// Each run of words the edit replaced: (removed, added), either may be empty.
+/// None when the texts are too long to compare word by word.
+pub fn changes(before: &str, after: &str) -> Option<Vec<(String, String)>> {
+    let a: Vec<&str> = before.split_whitespace().collect();
+    let b: Vec<&str> = after.split_whitespace().collect();
+    if a.len() > DIFF_WORDS || b.len() > DIFF_WORDS {
+        return None;
+    }
+    // Longest common subsequence, from the end.
+    let w = b.len() + 1;
+    let mut l = vec![0u16; (a.len() + 1) * w];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            l[i * w + j] = if a[i] == b[j] { l[(i + 1) * w + j + 1] + 1 } else { l[(i + 1) * w + j].max(l[i * w + j + 1]) };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut out = Vec::new();
+    let (mut del, mut add): (Vec<&str>, Vec<&str>) = (vec![], vec![]);
+    loop {
+        let same = i < a.len() && j < b.len() && a[i] == b[j];
+        if (same || (i == a.len() && j == b.len())) && !(del.is_empty() && add.is_empty()) {
+            out.push((del.join(" "), add.join(" ")));
+            del.clear();
+            add.clear();
+        }
+        if same {
+            i += 1;
+            j += 1;
+        } else if i < a.len() && (j == b.len() || l[(i + 1) * w + j] >= l[i * w + j + 1]) {
+            del.push(a[i]);
+            i += 1;
+        } else if j < b.len() {
+            add.push(b[j]);
+            j += 1;
+        } else {
+            return Some(out);
+        }
+    }
+}
+
+/// The changes as lines a worker reads first; empty when there are none to list.
+pub fn changes_text(before: &str, after: &str) -> String {
+    let Some(ch) = changes(before, after).filter(|c| !c.is_empty()) else { return String::new() };
+    let mut out = String::from("What changed:\n");
+    for (del, add) in ch.iter().take(DIFF_SHOWN) {
+        out.push_str(&match (del.is_empty(), add.is_empty()) {
+            (true, _) => format!("- added \"{}\"\n", clip(add, 300)),
+            (_, true) => format!("- removed \"{}\"\n", clip(del, 300)),
+            _ => format!("- \"{}\" became \"{}\"\n", clip(del, 300), clip(add, 300)),
+        });
+    }
+    if ch.len() > DIFF_SHOWN {
+        out.push_str(&format!("- and {} more\n", ch.len() - DIFF_SHOWN));
+    }
+    out
 }
 
 /// A stable id per draft and edited text, so the same edit is told once.
@@ -102,6 +168,16 @@ mod tests {
         assert_eq!(message_id(&e), message_id(&same), "the same edit is one message");
         let other = Edit { edited: "Hi Raj, Friday?".into(), ..e.clone() };
         assert_ne!(message_id(&e), message_id(&other), "a new edit is a new message");
+    }
+
+    #[test]
+    fn the_worker_is_told_which_words_changed() {
+        let ch = changes("Hi Raj, just circling back on this. Ethan", "Hi Raj, are you free Thursday? Ethan Steininger").unwrap();
+        assert_eq!(ch, vec![("just circling back on this.".into(), "are you free Thursday?".into()), (String::new(), "Steininger".into())]);
+        let t = changes_text("Hi Raj, thanks a lot", "Hi Raj, thanks");
+        assert_eq!(t, "What changed:\n- removed \"a lot\"\n");
+        assert_eq!(changes("same words", "same  words").unwrap(), vec![], "spacing alone is not a change of words");
+        assert_eq!(changes_text(&"x ".repeat(2000), "y"), "", "too long to compare says nothing rather than something wrong");
     }
 
     #[test]

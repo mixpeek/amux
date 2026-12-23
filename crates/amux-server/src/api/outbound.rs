@@ -939,6 +939,7 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     // The seen check is repeated inside the UPDATE, so an edit that lands
     // between the read above and this write cannot ride the approval out.
     let seen = if approve { edit.seen.as_deref().map(|t| t.trim().to_string()) } else { None };
+    let touch_by = super::attribution::decider(headers);
     let (by2, note2, nb, st2) = (by.clone(), note.clone().unwrap_or_default(), new_body.clone(), new_state);
     let checked = super::outbound_files::shas(&files);
     let files_moved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -962,9 +963,9 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
             if n_rows > 0 && approve {
                 // A CRM touch filed through here is approved with it.
                 conn.execute(
-                    "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?2, updated=?2
+                    "UPDATE crm_touches SET status='approved', approved_by=?3, approved_at=?2, updated=?2
                      WHERE id = (SELECT crm_touch FROM outbound_requests WHERE id = ?1) AND status IN ('planned','drafted')",
-                    rusqlite::params![n, at],
+                    rusqlite::params![n, at, touch_by],
                 )?;
             }
             Ok(crate::db::WriteOutcome { applied: n_rows > 0, events: if n_rows > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
@@ -988,6 +989,9 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
         return (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "not_held", "state": row["state"], "id": id}))).into_response();
     }
     let decision = if approve { "approved" } else { "rejected" };
+    if new_body.as_deref().zip(current.as_ref().and_then(|r| r["text"].as_str())).is_some_and(|(a, b)| a != b.trim()) {
+        super::attribution::note(&state.store, "outbound", id, "edited", &by, None).await;
+    }
     crate::api::approval_cards::resolved("outbound", id, decision, &by, note.clone()).await;
     let worker = row["worker"].as_str().unwrap_or("").to_string();
     let host = row["host"].as_str().unwrap_or("").to_string();
@@ -1059,7 +1063,9 @@ fn edited_notice(row: &Value) -> String {
     if draft.is_empty() {
         return String::new();
     }
-    format!("\nThe owner edited it. Your draft:\n<<<\n{draft}\n>>>\nWhat goes out:\n<<<\n{}\n>>>", row["text"].as_str().unwrap_or(""))
+    let sent = row["text"].as_str().unwrap_or("");
+    format!("\nThe owner edited it. Your draft:\n<<<\n{draft}\n>>>\nWhat goes out:\n<<<\n{sent}\n>>>\n{}{}",
+        super::edit_feedback::changes_text(draft, sent), super::edit_feedback::LEARN)
 }
 
 /// The server sent an approved message itself (a Telegram send): record it
@@ -1130,6 +1136,7 @@ async fn cancel_route(State(state): State<AppState>, headers: HeaderMap, AxPath(
                 tracing::warn!(worker = %worker, id = %id, error = %e, measured = true, n_considered = 1, verdict = "outbound_decision_undelivered",
                     "outbound: the cancel is recorded but the worker could not be told");
             }
+            super::attribution::note(&state.store, "outbound", &id, "cancelled", &super::attribution::decider(&headers), None).await;
             tracing::info!(id = %id, worker = %worker, measured = true, n_considered = 1, verdict = "outbound_cancelled",
                 "outbound: the owner cancelled a scheduled message before it was sent");
             Json(json!({"ok": true, "id": id, "state": "cancelled"})).into_response()
@@ -1291,6 +1298,7 @@ async fn edit_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id
         .await;
     match res {
         Ok(r) if r.applied => {
+            super::attribution::note(&state.store, "outbound", &id, "edited", &worker, None).await;
             tracing::info!(worker = %worker, id = %id, edits, before_chars = before.chars().count(), after_chars = new_text.chars().count(),
                 rescheduled = send_at.is_some(), refiled, files = super::outbound_files::of(&ctx).len(), measured = true, n_considered = 1, verdict = "outbound_worker_edited",
                 "outbound: the filing worker rewrote a held message before the owner decided");
@@ -1337,6 +1345,7 @@ async fn done(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxP
         .await;
     match res {
         Ok(r) if r.applied => {
+            super::attribution::note(&state.store, "outbound", &id, if failed { "failed" } else { "sent" }, &worker, None).await;
             tracing::info!(worker = %worker, id = %id, failed, measured = true, n_considered = 1,
                 verdict = if failed { "outbound_failed" } else { "outbound_sent" }, "outbound: the worker reported an approved message");
             Json(json!({"ok": true, "id": id, "state": if failed { "failed" } else { "sent" }, "sent_files": sent})).into_response()

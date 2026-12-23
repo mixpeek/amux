@@ -203,6 +203,8 @@ struct WriteRequest {
     site: &'static std::panic::Location<'static>,
     queued_at: std::time::Instant,
     interaction_id: Option<String>,
+    /// Who the write is for (`interactions::ACTOR`).
+    actor: Option<String>,
     reply: mpsc::Sender<rusqlite::Result<WriteReply>>,
 }
 
@@ -592,6 +594,7 @@ impl Store {
         self.write_correlated(
             f,
             interactions::current_id(),
+            interactions::current_actor(),
             std::panic::Location::caller(),
         )
     }
@@ -600,6 +603,7 @@ impl Store {
         &self,
         f: F,
         interaction_id: Option<String>,
+        actor: Option<String>,
         site: &'static std::panic::Location<'static>,
     ) -> anyhow::Result<WriteReply>
     where
@@ -610,6 +614,7 @@ impl Store {
             std::any::type_name::<F>(),
             site,
             interaction_id,
+            actor,
         )
     }
 
@@ -619,6 +624,7 @@ impl Store {
         origin: &'static str,
         site: &'static std::panic::Location<'static>,
         interaction_id: Option<String>,
+        actor: Option<String>,
     ) -> anyhow::Result<WriteReply> {
         use std::sync::atomic::Ordering;
         let (reply_tx, reply_rx) = mpsc::channel();
@@ -632,6 +638,7 @@ impl Store {
                 site,
                 queued_at: std::time::Instant::now(),
                 interaction_id,
+                actor,
                 reply: reply_tx,
             })
             .map_err(|_| anyhow::anyhow!("writer thread is gone"));
@@ -682,6 +689,7 @@ impl Store {
     {
         let this = self.clone();
         let interaction_id = interactions::current_id();
+        let actor = interactions::current_actor();
         let dispatch = self.blocking_dispatch_max_ms.clone();
         let queued = std::time::Instant::now();
         let site = std::panic::Location::caller();
@@ -700,7 +708,7 @@ impl Store {
                 // a 90s request with a small `queued_ms` and a large value here
                 // means the writer was never the problem.
                 record_blocking_dispatch(&dispatch, queued.elapsed());
-                this.write_correlated(f, interaction_id, site)
+                this.write_correlated(f, interaction_id, actor, site)
             })
             .await?
         }
@@ -1153,7 +1161,7 @@ fn writer_loop(
         // later mutation. The transaction guard rolls back during unwinding.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             match req.work {
-                WriteWork::Mutation(work) => apply_write(&conn, work, &events_tx, req.interaction_id.as_deref()),
+                WriteWork::Mutation(work) => apply_write(&conn, work, &events_tx, req.interaction_id.as_deref(), req.actor.as_deref()),
                 WriteWork::Maintenance(operation) => apply_maintenance(&conn, operation),
             }
         }))
@@ -1293,6 +1301,7 @@ fn apply_write(
     work: WriteFn,
     events_tx: &tokio::sync::broadcast::Sender<StateEvent>,
     interaction_id: Option<&str>,
+    actor: Option<&str>,
 ) -> rusqlite::Result<WriteReply> {
     // Roll back EVERY failure path, including revision/event writes, failed
     // COMMIT and unwinding. A bare BEGIN left the connection in a transaction
@@ -1363,8 +1372,8 @@ fn apply_write(
             };
             conn.execute(
                 "INSERT INTO _amux_state_events (rev, entity_type, entity_id, mutation, at, payload, actor)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT actor FROM _amux_interactions WHERE id = ?7))",
-                rusqlite::params![rev, entity_type_str, ev.entity_id, mutation_json, now.to_rfc3339(), payload_json, interaction_id],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?8, (SELECT NULLIF(actor, '') FROM _amux_interactions WHERE id = ?7)))",
+                rusqlite::params![rev, entity_type_str, ev.entity_id, mutation_json, now.to_rfc3339(), payload_json, interaction_id, actor],
             )?;
             if let Some(id) = interaction_id {
                 conn.execute("INSERT INTO _amux_interaction_effects (interaction_id,event_id,kind,entity_kind,entity_id,rev)

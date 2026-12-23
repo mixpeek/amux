@@ -443,7 +443,7 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
     let lane = lane(name);
     let len = {
         let mut q = lane.queue.lock().unwrap();
-        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, resent_turn: None });
+        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, resent_turn: None, by: None });
         persist_queue(name, &q);
         q.len()
     };
@@ -517,6 +517,8 @@ impl ChatAdapter {
                 .to_string(),
                 msg_id: msg_id.filter(|m| !m.is_empty()),
                 resent_turn: None,
+                // The person who sent it, for a chat several people use.
+                by: super::attribution::current().map(|_| super::attribution::origin()),
             });
             persist_queue(name, &q);
             q.len() - 1
@@ -557,6 +559,10 @@ struct Queued {
     /// not recorded twice, and a second loss is reported instead of re-sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resent_turn: Option<String>,
+    /// Who sent it (`attribution::origin`). Absent on queues persisted before
+    /// this field existed, and on what amux itself queues.
+    #[serde(default)]
+    by: Option<Value>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1119,7 +1125,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
         state,
         name,
         CHAT_EVENT,
-        Some(json!({"role": "user", "text": q.text, "turn_id": turn_id, "origin": q.origin, "msg_id": q.msg_id})),
+        Some(json!({"role": "user", "text": q.text, "turn_id": turn_id, "origin": q.origin, "msg_id": q.msg_id, "by": q.by})),
         Some(format!("chat:{turn_id}:user")),
         SOURCE,
     )
@@ -1127,6 +1133,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
     let waiting = lane.queue.lock().unwrap().len();
     lane.publish_with_queue(json!({
         "type": "user", "turn_id": turn_id, "text": q.text, "origin": q.origin, "msg_id": q.msg_id,
+        "by": q.by.as_ref().map(|b| super::attribution::made_by(b, "", "")),
         "ts": crate::config::now_f64(), "waiting": waiting,
     }));
     update_meta(
@@ -3125,6 +3132,9 @@ pub(crate) fn read_messages_conn(
                     .unwrap_or_else(|| json!({}));
                 v["id"] = json!(id);
                 v["ts"] = json!(ts);
+                if v["by"].is_object() {
+                    v["by"] = super::attribution::made_by(&v["by"], "", "");
+                }
                 v
             })
             .collect(),
