@@ -386,7 +386,7 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
     let lane = lane(name);
     let len = {
         let mut q = lane.queue.lock().unwrap();
-        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None });
+        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, resent_turn: None });
         persist_queue(name, &q);
         q.len()
     };
@@ -459,6 +459,7 @@ impl ChatAdapter {
                 }
                 .to_string(),
                 msg_id: msg_id.filter(|m| !m.is_empty()),
+                resent_turn: None,
             });
             persist_queue(name, &q);
             q.len() - 1
@@ -494,6 +495,11 @@ struct Queued {
     /// Absent on queues persisted before this field existed.
     #[serde(default)]
     msg_id: Option<String>,
+    /// Set when boot recovery re-sends a turn a restart cut off before its
+    /// provider started: the re-run keeps the turn id, so the user message is
+    /// not recorded twice, and a second loss is reported instead of re-sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resent_turn: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1043,7 +1049,7 @@ pub(crate) fn provider_bin(provider: &str) -> String {
 }
 
 async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
-    let turn_id = ulid::Ulid::new().to_string();
+    let turn_id = q.resent_turn.clone().unwrap_or_else(|| ulid::Ulid::new().to_string());
     let started = std::time::Instant::now();
     let provider = provider_of(name);
     lane.interrupt.store(false, Ordering::SeqCst);
@@ -1075,6 +1081,10 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
             // Where a Messages post asked to be answered (`amux post '<conv>'`),
             // kept whole: the text above is cut to 300 characters.
             ("chat_inflight_post", json!(reply_target(&q.text))),
+            // The whole message, so a restart that cuts this turn off before
+            // its provider starts can send it again (recover). The queue file
+            // held these same bytes until a moment ago.
+            ("chat_inflight_item", serde_json::to_value(&q).unwrap_or(Value::Null)),
         ],
     );
     report_state(state, name, "active", "UserPromptSubmit", &turn_id).await;
@@ -1213,6 +1223,7 @@ async fn finish_turn(
             ("chat_inflight_pgid", json!(0)),
             ("chat_inflight_provider", json!("")),
             ("chat_inflight_started", json!(0)),
+            ("chat_inflight_item", Value::Null),
         ],
     );
     // Removed only after the reply is persisted and the marker cleared, so a
@@ -1958,6 +1969,10 @@ async fn execute(
         companion_prompt_for(state, name, &companion_of, fresh, text).await
     };
     let files = TurnFiles::new(turn_id, u32::from(force_fresh));
+    // Recorded BEFORE the spawn: a restart can only find this turn's files if
+    // it knows their name, and the provider's output file is created by the
+    // launcher, so a stem with no `out` file means the provider never started.
+    update_meta(name, &[("chat_inflight_files", json!(files.stem.to_string_lossy()))]);
     let pgid = match spawn_detached(&files, &prelude, provider, &args, &work_dir, &text, &vault_env).await {
         Ok(p) => p,
         Err(why) => {
@@ -1970,7 +1985,6 @@ async fn execute(
     update_meta(
         name,
         &[
-            ("chat_inflight_files", json!(files.stem.to_string_lossy())),
             ("chat_inflight_pgid", json!(pgid)),
             ("chat_inflight_provider", json!(provider)),
         ],
@@ -2330,6 +2344,38 @@ async fn reattach_turn(state: &AppState, name: &str, turn_id: &str, files: TurnF
         verdict = "chat_turn_resumed", "a chat turn that outlived a server restart finished and was recorded");
 }
 
+/// The in-flight message to send again after a restart, when there is one to
+/// send: recorded by this version (`chat_inflight_item`), for this turn, and
+/// not itself a re-send (one automatic retry, then the error).
+fn resend_item(meta: &Value, turn: &str) -> Option<Queued> {
+    if turn.is_empty() {
+        return None;
+    }
+    let mut item: Queued = serde_json::from_value(meta.get("chat_inflight_item")?.clone()).ok()?;
+    if item.resent_turn.is_some() || item.text.trim().is_empty() {
+        return None;
+    }
+    item.resent_turn = Some(turn.to_string());
+    Some(item)
+}
+
+fn clear_inflight(name: &str) {
+    update_meta(
+        name,
+        &[
+            ("chat_inflight_turn", json!("")),
+            ("chat_inflight_origin", json!("")),
+            ("chat_inflight_text", json!("")),
+            ("chat_inflight_post", json!("")),
+            ("chat_inflight_files", json!("")),
+            ("chat_inflight_pgid", json!(0)),
+            ("chat_inflight_provider", json!("")),
+            ("chat_inflight_started", json!(0)),
+            ("chat_inflight_item", Value::Null),
+        ],
+    );
+}
+
 /// Boot recovery for one chat worker (see the durability note above).
 ///
 /// A turn marked in flight by a previous process is NOT re-run: its tools may
@@ -2369,6 +2415,24 @@ pub async fn recover(state: &AppState, name: &str) -> (usize, usize) {
             finished = files.path("exit").exists(), measured = true, n_considered = 1,
             verdict = "chat_turn_reattached",
             "a chat turn outlived a server restart; re-attaching to it instead of reporting it lost");
+    } else if let Some(item) = resend_item(&meta, &turn) {
+        // The restart came before the provider started (no turn files, or no
+        // output file: the launcher creates it), so nothing of this turn ran
+        // and sending it again cannot repeat a tool call. Owner, 2026-12-23,
+        // on "The amux server restarted during this turn, so the reply was
+        // lost. Send the message again to retry.": "should have auto re-sent".
+        // Once only: a second loss of the same turn is reported below.
+        if !stem.is_empty() {
+            TurnFiles::from_stem(&stem).remove();
+        }
+        let reason = if stem.is_empty() { "no_turn_files_recorded" } else { "turn_output_missing" };
+        let mut q = load_queue(name);
+        q.insert(0, item);
+        persist_queue(name, &q.into_iter().collect::<VecDeque<_>>());
+        clear_inflight(name);
+        tracing::warn!(session = %name, turn = %turn, reason, measured = true, n_considered = 1,
+            verdict = "chat_turn_resent",
+            "a restart cut off a chat turn before its provider started; sending the message again");
     } else if !turn.is_empty() {
         let reason = if stem.is_empty() { "no_turn_files_recorded" } else { "turn_output_missing" };
         tracing::warn!(session = %name, turn = %turn, reason, measured = true, n_considered = 1,
@@ -2386,7 +2450,7 @@ pub async fn recover(state: &AppState, name: &str) -> (usize, usize) {
             .await;
         update_meta(
         name,
-        &[("chat_inflight_turn", json!("")), ("chat_inflight_origin", json!("")), ("chat_inflight_text", json!(""))],
+        &[("chat_inflight_turn", json!("")), ("chat_inflight_origin", json!("")), ("chat_inflight_text", json!("")), ("chat_inflight_item", Value::Null)],
     );
         report_state(state, name, "idle", "StopFailure", &turn).await;
         tracing::warn!(session = %name, turn = %turn, measured = true, n_considered = 1,
