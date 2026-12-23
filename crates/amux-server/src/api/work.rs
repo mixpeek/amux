@@ -67,6 +67,13 @@ fn slug_of(title: &str) -> String {
     if s.is_empty() { "terminal".into() } else { s.chars().take(40).collect() }
 }
 
+/// Four letters and digits that are not misread for each other, always starting with a letter.
+fn short_code() -> String {
+    const A: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    let r = ulid::Ulid::new().random().to_le_bytes();
+    r[..4].iter().enumerate().map(|(i, b)| A[*b as usize % if i == 0 { 23 } else { A.len() }] as char).collect()
+}
+
 fn title_of(text: &str) -> String {
     if text.trim().is_empty() {
         return BLANK_TITLE.into();
@@ -174,10 +181,14 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     let taken = outcome_plan::taken_names(&crate::config::amux_home());
     // Named from what it is about, folder and all: "u-go-thru" was the first
     // words of "Can u go thru all the wt- folders" (owner, 2026-12-22).
-    let named = if text.is_empty() { None } else { sv::name_for_task(&text, std::time::Duration::from_secs(3)).await };
-    let title = named.clone().unwrap_or_else(|| title_of(&text));
+    // The words name it at once and the model's name follows: waiting for the
+    // model cost 2.4 s before anything had started.
+    let title = title_of(&text);
     let base = if text.is_empty() { "terminal".to_string() } else { slug_of(&title) };
-    let name = outcome_plan::unique(&base, &taken);
+    // The id, folder and tmux session are never reused: a short code follows the words
+    // ("speech-to-7k2f"), so an old terminal's folder, conversation or history is never
+    // taken for a new one's (owner, 2026-12-22). The title shows without it.
+    let name = outcome_plan::unique(&format!("{base}-{}", short_code()), &taken);
     let dir = scratch_dir(&name).to_string_lossy().into_owned();
     let engine = Engine::from_body(&body);
     let made = super::sessions_legacy::create_session_legacy(State(state), headers,
@@ -185,9 +196,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     if !made.status().is_success() {
         return made;
     }
-    if named.is_none() {
-        name_later(&name, &text);
-    }
+    name_later(&name, &text);
     if !request.is_empty() {
         sv::set_env_key(&name, REQUEST_KEY, &request);
     }
@@ -456,14 +465,20 @@ mod tests {
         let name = v["name"].as_str().unwrap().to_string();
         assert!(is_work(&name) && sv::session_is_isolated(&name));
         assert_eq!(sv::parse_env(&name).get(TITLE_KEY), Some("Rename photos"));
-        assert_eq!(name, "rename-photos");
+        let code = name.strip_prefix("rename-photos-").expect("the id is the words and a code");
+        assert!(code.len() == 4 && code.starts_with(|c: char| c.is_ascii_lowercase()), "{name}");
+        assert!(sv::parse_env(&name).get_or("CC_DIR", "").ends_with(&name), "the folder is the id");
+        let again = start(State(st.clone()), HeaderMap::new(), Json(json!({"text": "rename the photos"}))).await;
+        let again: Value = serde_json::from_slice(&axum::body::to_bytes(again.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_ne!(again["name"], v["name"], "the same words never share an id or a folder");
         assert_eq!(sv::parse_env(&name).get("CC_TAGS"), None);
 
         let mut peer = HeaderMap::new();
         peer.insert("x-amux-session", "someone".parse().unwrap());
         let body = |r: Response| async { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap() };
         let mine = body(list(State(st.clone()), HeaderMap::new()).await).await;
-        assert_eq!((mine["work"][0]["name"].as_str(), mine["measured"].as_bool()), (Some(name.as_str()), Some(true)));
+        assert!(mine["work"].as_array().unwrap().iter().any(|w| w["name"] == name.as_str()), "{mine}");
+        assert_eq!(mine["measured"], true);
         let theirs = body(list(State(st.clone()), peer.clone()).await).await;
         assert_eq!(theirs["work"], json!([]), "a worker does not see terminals it did not start");
         assert_eq!(read(State(st.clone()), peer.clone(), Path(name.clone()), Query(Default::default())).await.status(), StatusCode::NOT_FOUND);

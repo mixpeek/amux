@@ -88,6 +88,13 @@ test('the Dictation tab opens from the main tab strip and from its address', asy
   await page.goto('/#view=dictation');
   await page.addLocatorHandler(page.locator('#sw-fail-bar'), async (bar) => { await bar.locator('button').last().click(); });
   await expect(page.locator('#dictation-view')).toBeVisible();
+  // One part at a time: History first, the rest behind their tabs (owner, 2026-12-22).
+  const parts = page.locator('#dictation-view > .settings-section');
+  for (const [tab, id] of [['History', 'dictation-history-section'], ['Snippets', 'settings-snippets-section'], ['Settings', 'settings-dictation-section'], ['Dictionary', 'settings-dictionary-section']]) {
+    if (tab !== 'History') await page.locator('#dict-tabs').getByRole('tab', { name: tab }).click();
+    await expect(page.locator('#' + id)).toBeVisible();
+    expect(await parts.evaluateAll(els => els.filter(e => (e as HTMLElement).offsetParent).map(e => e.id))).toEqual([id]);
+  }
   await expect(page.locator('#dict-dict-body .dict-dictbar')).toBeVisible();
   await expect(page.locator('#dict-set-body #dict-mic')).toBeAttached();
   await page.evaluate(() => (window as any).switchView('sessions'));
@@ -115,4 +122,36 @@ test('the Dictation tab names the engine that runs and what it falls back to', a
   await page.evaluate(() => (globalThis as any).eval('_dictGlobalLoad')());
   await expect(page.locator('#dict-engine-now')).toHaveText("Gemini (gemini-2.5-flash, this server's key)");
   await expect(page.locator('#dict-engine-fallback')).toContainText('Local engine unavailable');
+});
+
+// Owner, 2026-12-22: "dictation page should be paginated". Every take is reachable, a page at a time.
+test('History comes in pages, searches every take, and folds a long one', async ({ page }) => {
+  const all = Array.from({ length: 60 }, (_, i) => ({ id: 60 - i, ts: Date.now() - i * 60_000, session: '', words: 3,
+    text: i === 1 ? 'a long take that goes on '.repeat(90) : 'take number ' + (60 - i) }));
+  const asked: string[] = [];
+  await page.route(/\/api\/dictation\/history\?/, r => {
+    const u = new URL(r.request().url()), at = Number(u.searchParams.get('offset')), n = Number(u.searchParams.get('limit')), q = u.searchParams.get('q') || '';
+    asked.push(u.search);
+    const hit = all.filter(x => x.text.includes(q));
+    return r.fulfill({ json: { items: hit.slice(at, at + n), matched: hit.length, offset: at, scopes: { '': all.length } } });
+  });
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/#view=dictation');
+  await page.addLocatorHandler(page.locator('#sw-fail-bar'), async (bar) => { await bar.locator('button').last().click(); });
+  const rows = page.locator('#dict-g-body .dict-row'), pager = page.locator('#dict-g-pager');
+  await expect(rows).toHaveCount(25);
+  await expect(pager).toContainText('1-25 of 60');
+  await expect(pager.getByRole('button', { name: 'Newer' })).toBeDisabled();
+  const long = rows.nth(1).locator('.dict-text'), short = (await long.boundingBox())!.height;
+  await rows.nth(1).getByRole('button', { name: 'Show all' }).click();
+  expect((await long.boundingBox())!.height).toBeGreaterThan(short * 2);
+  await pager.getByRole('button', { name: 'Older' }).click();
+  await pager.getByRole('button', { name: 'Older' }).click();
+  await expect(pager).toContainText('51-60 of 60');
+  await expect(rows).toHaveCount(10);
+  await expect(pager.getByRole('button', { name: 'Older' })).toBeDisabled();
+  await page.locator('#dict-g-search').fill('number 7');
+  await expect(rows).toHaveCount(1);
+  await expect(pager).toBeHidden();
+  expect(asked.at(-1)).toContain('offset=0');
 });

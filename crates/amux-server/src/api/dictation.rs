@@ -950,6 +950,36 @@ pub struct HistoryParams {
     limit: Option<String>,
     #[serde(default)]
     count: Option<String>,
+    /// `paged=1`: `offset`, `q` and `scope` apply, and the answer carries
+    /// `matched` and the number of takes per `scopes` entry ("" is global).
+    #[serde(default)]
+    paged: Option<String>,
+    #[serde(default)]
+    offset: Option<i64>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// One page of history, newest first, over every take rather than the newest 500.
+fn history_page(conn: &rusqlite::Connection, limit: i64, offset: i64, q: &str, scope: Option<&str>) -> anyhow::Result<Value> {
+    let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let filter = "(?1 IS NULL OR COALESCE(session,'')=?1) AND (?2='%%' OR text LIKE ?2 ESCAPE '\\')";
+    let matched: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM dictation_history WHERE {filter}"), rusqlite::params![scope, like], |r| r.get(0))?;
+    let items = query_rows_json(
+        conn,
+        &format!("SELECT {HISTORY_COLS} FROM dictation_history WHERE {filter} ORDER BY ts DESC, id DESC LIMIT ?3 OFFSET ?4"),
+        &[&scope, &like, &limit, &offset],
+    )?;
+    let mut scopes = serde_json::Map::new();
+    let mut st = conn.prepare("SELECT COALESCE(session,''), COUNT(*) FROM dictation_history GROUP BY 1")?;
+    for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let (name, n) = row?;
+        scopes.insert(name, json!(n));
+    }
+    Ok(json!({ "items": items, "matched": matched, "offset": offset, "scopes": scopes }))
 }
 
 const HISTORY_COLS: &str = "id, session, ts, text, raw_text, prev_text, ai_edited, words, dur_ms, source, app";
@@ -963,10 +993,15 @@ pub async fn history(State(state): State<AppState>, Query(p): Query<HistoryParam
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(200)
         .min(500);
+    let paged = p.paged.as_deref() == Some("1");
+    let (offset, q, scope) = (p.offset.unwrap_or(0).max(0), p.q.unwrap_or_default(), p.scope);
     let count_mode = p.count.as_deref().is_some_and(|c| !c.is_empty());
     let store = state.store.clone();
     let joined = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
         let conn = store.read()?;
+        if paged {
+            return history_page(&conn, limit.clamp(1, 200), offset, q.trim(), scope.as_deref());
+        }
         if count_mode {
             let n: i64 = if sess.is_empty() {
                 conn.query_row("SELECT COUNT(*) FROM dictation_history", [], |r| r.get(0))?
@@ -5114,5 +5149,27 @@ pub(crate) mod tests {
         assert_eq!(st, StatusCode::BAD_REQUEST);
         let (_, v) = send(&app, "GET", "/api/dictation/settings", None).await;
         assert_eq!(v["settings"]["context"], json!(""), "a refused write changes nothing");
+    }
+}
+
+#[cfg(test)]
+mod history_page_tests {
+    use super::*;
+
+    #[test]
+    fn a_page_reaches_every_take_and_counts_what_matches() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE dictation_history (id INTEGER PRIMARY KEY, session TEXT, ts INTEGER, text TEXT, raw_text TEXT, prev_text TEXT,
+            ai_edited INTEGER, words INTEGER, dur_ms INTEGER, source TEXT, app TEXT)").unwrap();
+        for i in 0..620 {
+            c.execute("INSERT INTO dictation_history (session, ts, text) VALUES (?1, ?2, ?3)",
+                rusqlite::params![if i % 10 == 0 { "desk" } else { "" }, i, if i == 3 { "100% done".to_string() } else { format!("take {i}") }]).unwrap();
+        }
+        let p = history_page(&c, 25, 600, "", None).unwrap();
+        assert_eq!((p["matched"].as_i64(), p["items"].as_array().unwrap().len()), (Some(620), 20), "past the newest 500");
+        assert_eq!(p["scopes"], json!({"": 558, "desk": 62}));
+        assert_eq!(history_page(&c, 25, 0, "", Some("desk")).unwrap()["matched"], 62);
+        assert_eq!(history_page(&c, 25, 0, "", Some("")).unwrap()["matched"], 558);
+        assert_eq!(history_page(&c, 25, 0, "0%", None).unwrap()["matched"], 1, "% is a character to find, not a wildcard");
     }
 }

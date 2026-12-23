@@ -37,6 +37,7 @@ test('worker takes and global takes are labelled and filtered apart', async ({ p
     // The Dictation tab: both, each labelled.
     await page.locator('#dict-open-settings').click();
     await expect(page.locator('#dictation-view')).toBeVisible();
+    await page.locator('#dict-tabs').getByRole('tab', { name: 'History' }).click();
     const body = page.locator('#dict-g-body');
     await expect(body).toContainText(said.global);
     await expect(body).toContainText(said.worker);

@@ -2345,6 +2345,23 @@ fn sessions_with_all_panes_dead(stdout: &str) -> std::collections::BTreeSet<Stri
         .collect()
 }
 
+/// What one worker's probe asks of each pane beside the session listing's fields.
+const LANE_PANE_FIELDS: &str = ":#{pane_dead}:#{pane_pid}:#{pane_current_command}";
+
+/// One worker's combined answer as the three listings the fleet probes print:
+/// `name:activity:created:window`, `name:dead` and `name:pid:command`.
+fn split_lane_probe(stdout: &str) -> (String, String, String) {
+    let (mut listing, mut dead, mut pid) = (String::new(), String::new(), String::new());
+    for l in stdout.lines() {
+        let f: Vec<&str> = l.trim().splitn(7, ':').collect();
+        let [name, activity, created, window, is_dead, pane_pid, command] = f[..] else { continue };
+        listing.push_str(&format!("{name}:{activity}:{created}:{window}\n"));
+        dead.push_str(&format!("{name}:{is_dead}\n"));
+        pid.push_str(&format!("{name}:{pane_pid}:{command}\n"));
+    }
+    (listing, dead, pid)
+}
+
 /// One `tmux list-sessions` line -> (name, last-painted, created).
 ///
 /// Pulled out of `load` so the ACTIVITY RULE is testable without a tmux
@@ -2958,14 +2975,24 @@ impl FleetSignals {
         let mut lsc = std::process::Command::new("tmux");
         let format = "#{session_name}:#{session_activity}:#{session_created}:#{window_activity}";
         if let Some(name) = lane {
+            // One worker: its pane's own facts come in the same answer. Two more tmux calls
+            // asked for them, and each is a process start that a send waited for.
             let pt = Self::lane_probe_target(name);
-            lsc.args(["display-message", "-p", "-t", &pt, format]);
+            lsc.args(["list-panes", "-t", &pt, "-F", &format!("{format}{LANE_PANE_FIELDS}")]);
         } else {
             lsc.args(["list-sessions", "-F", format]);
         }
         lsc.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        let tmux_out = run_bounded_output(lsc, probe_budget(), "list-sessions").ok_or(());
+        let mut tmux_out = run_bounded_output(lsc, probe_budget(), "list-sessions").ok_or(());
+        let lane_pane = match &mut tmux_out {
+            Ok(o) if lane.is_some() && o.status.success() => {
+                let (listing, dead, pid) = split_lane_probe(&String::from_utf8_lossy(&o.stdout));
+                o.stdout = listing.into_bytes();
+                Some((dead, pid))
+            }
+            _ => None,
+        };
         match &tmux_out {
             Ok(o) if !o.status.success() => tracing::warn!(
                 status = %o.status,
@@ -3004,20 +3031,11 @@ impl FleetSignals {
         // entirely an artifact. A liveness filter that can empty the fleet is
         // worse than the bug it fixes.
         // BOUNDED (AF-301) — was a bare `.output()`.
-        let all_panes_dead = {
+        let all_panes_dead = if lane.is_some() {
+            lane_pane.as_ref().map(|(dead, _)| sessions_with_all_panes_dead(dead)).unwrap_or_default()
+        } else {
             let mut c = std::process::Command::new("tmux");
-            if let Some(name) = lane {
-                let pt = Self::lane_probe_target(name);
-                c.args([
-                    "list-panes",
-                    "-t",
-                    &pt,
-                    "-F",
-                    "#{session_name}:#{pane_dead}",
-                ]);
-            } else {
-                c.args(["list-panes", "-a", "-F", "#{session_name}:#{pane_dead}"]);
-            }
+            c.args(["list-panes", "-a", "-F", "#{session_name}:#{pane_dead}"]);
             c.stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null());
             run_bounded(c, probe_budget(), "list-panes/dead")
@@ -3064,25 +3082,11 @@ impl FleetSignals {
         let mut background_jobs: BTreeMap<String, Vec<BackgroundJob>> = BTreeMap::new();
         let mut provider_children_measured = false;
         // BOUNDED (AF-301) — was a bare `.output()`.
-        let panes_probe = {
+        let panes_probe = if lane.is_some() {
+            lane_pane.map(|(_, pid)| pid)
+        } else {
             let mut c = std::process::Command::new("tmux");
-            if let Some(name) = lane {
-                let pt = Self::lane_probe_target(name);
-                c.args([
-                    "list-panes",
-                    "-t",
-                    &pt,
-                    "-F",
-                    "#{session_name}:#{pane_pid}:#{pane_current_command}",
-                ]);
-            } else {
-                c.args([
-                    "list-panes",
-                    "-a",
-                    "-F",
-                    "#{session_name}:#{pane_pid}:#{pane_current_command}",
-                ]);
-            }
+            c.args(["list-panes", "-a", "-F", "#{session_name}:#{pane_pid}:#{pane_current_command}"]);
             c.stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null());
             run_bounded(c, probe_budget(), "list-panes/pids")
@@ -6936,7 +6940,8 @@ pub async fn create_session_legacy(
                         "the create-time prompt was not accepted into durable delivery");
                 }
             }
-            let (ok, detail) = crate::api::session_verbs::start_session_as("api-create", &st, &n, "", false).await;
+            // Retried while tmux is stalled; an ordinary failure still answers at once.
+            let (ok, detail) = crate::api::session_verbs::start_until_tmux_answers("api-create", &st, &n, "").await;
             if ok {
                 tracing::info!(session = %n, measured = true, n_considered = 1,
                     verdict = "created_worker_autostarted", "worker started on create");
@@ -7514,6 +7519,10 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         if let Some(row) = out.last_mut() {
             row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
             row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
+            if row["work"] == json!(true) && row["running"] != json!(true) {
+                // Why its last start failed; empty once one works.
+                row["start_error"] = crate::api::session_verbs::load_meta(&name).get("start_error").cloned().unwrap_or(json!(""));
+            }
             row["worker_type"] = json!(worker_type);
             row["renderer"] = json!(worker_type.descriptor().renderer);
             row["auto_continue_raw"] = json!(crate::api::session_verbs::auto_continue_on(
@@ -13309,5 +13318,20 @@ mod sessions_body_memo_tests {
         let (b3, e3) = sessions_body_etag(r#"[{"name":"w","status":"active"}]"#.to_string(), true);
         assert_ne!(e1, e3, "a changed list gets a new validator");
         assert!(b3.contains("active"));
+    }
+}
+
+#[cfg(test)]
+mod lane_probe_tests {
+    use super::*;
+
+    #[test]
+    fn one_answer_reads_as_the_three_listings() {
+        let (listing, dead, pid) = split_lane_probe("amux-w:100:50:120:1:41:bash\namux-w:100:50:120:0:42:claude: x\n");
+        assert_eq!(parse_list_sessions_line(listing.lines().next().unwrap()), Some(("amux-w", Some(120), Some(50))));
+        assert!(sessions_with_all_panes_dead(&dead).is_empty(), "one live pane keeps the worker live");
+        assert_eq!(pid, "amux-w:41:bash\namux-w:42:claude: x\n");
+        assert_eq!(sessions_with_all_panes_dead(&split_lane_probe("amux-w:1:1:1:1:41:bash").1).len(), 1);
+        assert_eq!(split_lane_probe("can't find pane"), Default::default());
     }
 }

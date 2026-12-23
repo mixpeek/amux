@@ -523,7 +523,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Toggle | `_habitsToggle` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_hkDelete` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | … | `_hkSaveDialog` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
-| app.js | … | `_hkToggle` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
+| app.js | button | `_hkToggle` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Back to all chats | `_homeBack` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Change | `_homeChange` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Back to the conversation | `_homeCloseDetails` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1544,6 +1544,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
+| app.js | … | `` | onclick |
 | app.js | … Upload | `` | onclick |
 | index.html | Add file | `` | onclick |
 | index.html | Change your picture | `` | onclick |
@@ -1688,6 +1689,10 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … Play | `_dictPlay` | onclick |
 | app.js | Add snippet | `_dictSnipAdd` | onclick |
 | index.html | Done | `_dictStopRec` | onclick |
+| index.html | Dictionary | `_dictTabShow` | onclick |
+| index.html | History | `_dictTabShow` | onclick |
+| index.html | Settings | `_dictTabShow` | onclick |
+| index.html | Snippets | `_dictTabShow` | onclick |
 | index.html | Dismiss | `_dismissOrgBanner` | onclick |
 | app.js | _dpEl.querySelector('.amux-dp-clear') | `_dpClear` | addEventListener |
 | app.js | _dpBack | `_dpClose` | addEventListener |
@@ -1755,7 +1760,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `_hkCloseDialog` | onclick |
 | app.js | Edit  | `_hkOpenDialog` | onclick |
 | index.html | Add hotkey | `_hkOpenDialog` | onclick |
-| app.js | Record shortcut | `_hkRecord` | onclick |
+| app.js | + | `_hkRecord` | onclick |
+| app.js | Record | `_hkRecord` | onclick |
 | index.html | All | `_hkSetFilter` | onclick |
 | index.html | Keyboard | `_hkSetFilter` | onclick |
 | index.html | Off | `_hkSetFilter` | onclick |

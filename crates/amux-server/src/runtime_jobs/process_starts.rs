@@ -237,8 +237,60 @@ pub fn log(starts: &ProcessStarts) {
         "this machine starts {:.0} processes a second; the sources are what to make cheaper", starts.per_s);
 }
 
+/// Whether `pid` has a child that is running (a zombie is not). None when the
+/// kernel would not say. A send asks this of the worker's shell; `pgrep` and
+/// `ps` cost it two process starts.
+#[cfg(target_os = "macos")]
+pub(crate) fn has_live_child(pid: i32) -> Option<bool> {
+    const SZOMB: u32 = 5;
+    extern "C" {
+        fn proc_listchildpids(ppid: libc::pid_t, buffer: *mut libc::c_void, buffersize: libc::c_int) -> libc::c_int;
+    }
+    let mut buf = [0i32; 256];
+    // SAFETY: the buffer is ours and its size in bytes is passed with it.
+    let n = unsafe { proc_listchildpids(pid, buf.as_mut_ptr().cast(), std::mem::size_of_val(&buf) as i32) };
+    if n < 0 || (n == 0 && parent_of(pid).is_none()) {
+        return None;
+    }
+    Some(buf.iter().take((n as usize).min(buf.len())).filter(|c| **c > 0).any(|c| {
+        // SAFETY: as in `parent_of`.
+        unsafe {
+            let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+            let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+            let got = libc::proc_pidinfo(*c, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size);
+            got == size && info.pbi_ppid == pid as u32 && info.pbi_status != SZOMB
+        }
+    }))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn has_live_child(pid: i32) -> Option<bool> {
+    let kids = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    Some(kids.split_whitespace().any(|c| {
+        std::fs::read_to_string(format!("/proc/{c}/stat")).ok()
+            .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| !rest.starts_with(['Z', 'X'])))
+            .unwrap_or(false)
+    }))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn has_live_child(_pid: i32) -> Option<bool> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_running_child_is_seen_and_an_ended_one_is_not() {
+        let me = std::process::id() as i32;
+        let mut c = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let first = super::has_live_child(me);
+        assert_ne!(first, Some(false), "a running child reads as none");
+        assert_ne!(super::has_live_child(c.id() as i32), Some(true), "a process with no child reads as having one");
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+
     use super::*;
 
     fn proc(pid: u32, ppid: u32, comm: &str) -> Proc {

@@ -243,3 +243,41 @@ test('the Globe key records, saves and runs a hotkey, alone or with a key', asyn
   await page.evaluate(() => fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key: 'hotkeys', value: '' }) }));
 });
+
+// Owner, 2026-12-22: "hotkey should allow me to record any". One key, a modifier alone or twice,
+// and a combination all record; a plain key stays out of the way while you type.
+test('any key records, and a plain key runs only when nothing else takes it', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'a hardware keyboard');
+  await settle(page);
+  await page.evaluate("switchView('hotkeys')");
+  await page.locator('#hk-add').click();
+  const dlg = page.locator('#hk-dialog'), field = dlg.locator('#hk-trigger');
+  await dlg.locator('label.hk-type', { hasText: 'Keyboard shortcut' }).click();
+  for (const [press, saved] of [[['F6'], 'F6'], [['ArrowUp'], 'ArrowUp'], [['Alt+Semicolon'], 'Alt+;'], [['Alt', 'Alt'], 'Alt Alt'], [['Shift'], 'Shift'], [['j'], 'J']] as const) {
+    await field.click();
+    await expect(dlg.locator('#hk-record')).toHaveText('Stop');
+    for (const k of press) await page.keyboard.press(k);
+    await expect(field, press.join(' ')).toHaveValue(saved);
+    await expect(dlg.locator('#hk-record')).toHaveText('Record');
+  }
+  // Esc leaves what was there.
+  await field.click();
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveValue('J');
+  await expect(dlg).toBeVisible();
+  await dlg.locator('#hk-action').selectOption('open_board');
+  await dlg.locator('#hk-save').click();
+  await expect(dlg).toBeHidden();
+
+  const view = () => page.evaluate(() => (globalThis as any).eval('activeView'));
+  await page.evaluate("switchView('scheduler')");
+  await page.locator('#sched-search').click();
+  await page.keyboard.press('j');
+  await expect(page.locator('#sched-search')).toHaveValue('j');
+  expect(await view()).toBe('scheduler');
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('j');
+  await expect.poll(view).toBe('board');
+  await page.evaluate(() => fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'hotkeys', value: '' }) }));
+});

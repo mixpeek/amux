@@ -1047,31 +1047,34 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="hk-head">
     <div><h2>Dictation</h2><p class="ui-help">Every take, global and per worker, and the words and settings dictation uses everywhere: here, in the Mac app and on the phone.</p></div>
   </div>
+  <div class="hk-pills" id="dict-tabs" role="tablist" aria-label="Dictation">
+    <button class="hk-pill" role="tab" data-t="dictation-history-section" aria-selected="true" onclick="_dictTabShow(this.dataset.t)">History</button>
+    <button class="hk-pill" role="tab" data-t="settings-snippets-section" aria-selected="false" onclick="_dictTabShow(this.dataset.t)">Snippets</button>
+    <button class="hk-pill" role="tab" data-t="settings-dictionary-section" aria-selected="false" onclick="_dictTabShow(this.dataset.t)">Dictionary</button>
+    <button class="hk-pill" role="tab" data-t="settings-dictation-section" aria-selected="false" onclick="_dictTabShow(this.dataset.t)">Settings</button>
+  </div>
   <!-- History, global and per worker (owner, 2026-12-19: "if it's not scoped to a
        worker, it should be global and it should be explicitly indicated in the
        dictation tab for both global and worker"). -->
   <section class="settings-section" id="dictation-history-section">
-    <div class="settings-section-label">History</div>
     <div id="dict-stats" class="dict-stats"></div>
     <div class="dict-subtabs">
-      <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictRenderGHistory()"></select>
-      <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictRenderGHistory()">
+      <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictGPage=0;_dictGHistoryLoad()"></select>
+      <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictGPage=0;clearTimeout(_dictGWait);_dictGWait=setTimeout(_dictGHistoryLoad,200)">
       <button type="button" class="btn" id="dict-file-btn" onclick="document.getElementById('dict-file-input').click()" title="Transcribe an audio or video file (up to 25 MB) into Dictation history">Add file</button>
       <input type="file" id="dict-file-input" accept="audio/*,video/*" hidden onchange="_dictTranscribeFile(this)">
     </div>
     <div id="dict-g-outbox"></div>
     <div id="dict-g-body" class="dict-body"></div>
+    <nav id="dict-g-pager" class="pager" aria-label="Pages of dictations" hidden></nav>
   </section>
-  <section class="settings-section" id="settings-snippets-section">
-    <div class="settings-section-label">Snippets</div>
+  <section class="settings-section" id="settings-snippets-section" hidden>
     <div id="dict-snip-body"></div>
   </section>
-  <section class="settings-section" id="settings-dictionary-section">
-    <div class="settings-section-label">Dictionary</div>
+  <section class="settings-section" id="settings-dictionary-section" hidden>
     <div id="dict-dict-body"></div>
   </section>
-  <section class="settings-section" id="settings-dictation-section">
-    <div class="settings-section-label">Settings</div>
+  <section class="settings-section" id="settings-dictation-section" hidden>
     <div id="dict-set-body"></div>
   </section>
 </div>

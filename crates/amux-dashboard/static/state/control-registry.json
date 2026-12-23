@@ -2022,6 +2022,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictGGo": {
+      "kind": "command._dictGGo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictGHistoryLoad": {
       "kind": "command._dictGHistoryLoad",
       "feedback_required": true,

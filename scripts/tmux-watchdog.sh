@@ -31,6 +31,8 @@
 # it waits, then sends SIGUSR1, on which tmux makes its socket again.
 #
 # This script is called by com.amux.tmux-watchdog.plist on a 30s interval.
+# That plist needs ProcessType Interactive: the tmux started here inherits the job's
+# priority, and every worker inherits tmux's (install.sh says why).
 # It is idempotent. Test: scripts/test-tmux-watchdog.sh.
 
 set -uo pipefail

@@ -159,7 +159,7 @@ test('the dictionary exports to a file and imports one', async ({ page }) => {
     imported = route.request().postDataJSON();
     await route.fulfill({ json: { ok: true, added: 1, already: 0, snippets: 0, never_learn: 0 } });
   });
-  await openSettings(page);
+  await page.evaluate(() => (window as any)._dictOpenSettings('settings-dictionary-section'));
   const download = page.waitForEvent('download');
   await page.locator('#dict-dict-body').getByRole('button', { name: 'Export' }).click();
   expect((await download).suggestedFilename()).toBe('amux-dictionary.json');
@@ -173,7 +173,8 @@ test('on a phone the new controls are at least 44 px and the snippet row fits 37
   test.skip(info.project.name === 'desktop', 'phone layout');
   await settle(page, { snippets: [{ trigger: 'my sig', text: 'Ethan' }] });
   await openSettings(page);
-  for (const sel of ['.dict-snip-del', '#dict-file-btn']) {
+  for (const [part, sel] of [['dictation-history-section', '#dict-file-btn'], ['settings-dictation-section', '.dict-snip-del']]) {
+    await page.evaluate(p => (window as any)._dictTabShow(p), part);
     const box = await page.locator(sel).first().boundingBox();
     if (!box) continue;
     expect(box.height, sel).toBeGreaterThanOrEqual(44);

@@ -1598,6 +1598,9 @@ pub(crate) async fn tmux(args: &[&str]) -> Option<std::process::Output> {
     let t = std::time::Instant::now();
     let (out, control) = crate::backend::tmux_ctl::run_traced(args, OP_TIMEOUT).await;
     crate::api::send_profile::note_tmux(args.first().copied().unwrap_or(""), t.elapsed().as_micros() as u64, control);
+    if matches!(args.first(), Some(&("send-keys" | "paste-buffer" | "respawn-pane" | "kill-session" | "new-session"))) {
+        forget_look();   // the screen it saw is about to change
+    }
     out
 }
 
@@ -1672,6 +1675,11 @@ async fn tmux_capture_within(name: &str, lines: i64, budget: Duration) -> Option
     if session_backend(name) == "herdr" {
         return Some(herdr_capture(name, lines.max(1)).await);
     }
+    if (0..=PaneLook::SCROLLBACK as i64).contains(&lines) {
+        if let Some(look) = pane_look(name).await {
+            return Some(look.lines(lines as usize));
+        }
+    }
     let pt = pt(name);
     let start;
     let mut args = vec!["capture-pane", "-t", pt.as_str(), "-p", "-e"];
@@ -1686,6 +1694,79 @@ async fn tmux_capture_within(name: &str, lines: i64, budget: Duration) -> Option
         }
         Some(_) => Some(String::new()),
         None => None,
+    }
+}
+
+/// One look at a pane: its screen, some scrollback, and its shell's pid, from one
+/// tmux call. A send asked for the same screen up to six times, each a new
+/// process, before it typed a key (median send 5.7 s, owner, 2026-12-22:
+/// "optimize the same for sending messages/commands").
+#[derive(Clone)]
+struct PaneLook {
+    name: String,
+    at: std::time::Instant,
+    pid: Option<i32>,
+    dead: bool,
+    height: usize,
+    /// Scrollback lines at the top of `rows`.
+    above: usize,
+    rows: std::sync::Arc<Vec<String>>,
+}
+
+impl PaneLook {
+    const SCROLLBACK: usize = 30;
+    /// The checks of one send run back to back; a look older than this is retaken.
+    const FRESH: Duration = Duration::from_millis(250);
+    const FORMAT: &'static str = "#{pane_pid} #{pane_dead} #{pane_height} #{history_size}";
+
+    fn parse(name: &str, raw: &str) -> Option<Self> {
+        let (head, screen) = raw.split_once('\n')?;
+        let mut f = head.split_whitespace();
+        let pid = f.next()?.parse().ok();
+        let dead = f.next()? == "1";
+        let height: usize = f.next()?.parse().ok()?;
+        let above = f.next()?.parse::<usize>().ok()?.min(Self::SCROLLBACK);
+        let rows: Vec<String> = screen.lines().map(str::to_string).collect();
+        Some(Self { name: name.into(), at: std::time::Instant::now(), pid, dead, height, above, rows: std::sync::Arc::new(rows) })
+    }
+
+    /// What `capture-pane -S -<n>` prints: `n` lines of scrollback, then the screen.
+    fn lines(&self, n: usize) -> String {
+        let skip = self.above.saturating_sub(n).min(self.rows.len());
+        self.rows[skip..].iter().take(self.height + n).map(String::as_str).collect::<Vec<_>>().join("\n").trim().to_string()
+    }
+}
+
+tokio::task_local! {
+    /// The look the running send shares. Any key it sends drops it (`tmux`).
+    static LOOK: std::cell::RefCell<Option<PaneLook>>;
+}
+
+/// The shared look, taken now when there is none or it is old. None outside a
+/// send, or when tmux did not answer: the caller then asks in its own way.
+async fn pane_look(name: &str) -> Option<PaneLook> {
+    let held = LOOK.try_with(|l| l.borrow().clone()).ok()?;
+    if let Some(look) = held.filter(|l| l.name == name && l.at.elapsed() < PaneLook::FRESH) {
+        return Some(look);
+    }
+    let (pt, from) = (pt(name), format!("-{}", PaneLook::SCROLLBACK));
+    let out = tmux(&["display-message", "-p", "-t", &pt, PaneLook::FORMAT, ";", "capture-pane", "-t", &pt, "-p", "-e", "-S", &from]).await?;
+    if !out.status.success() {
+        return None;
+    }
+    let look = PaneLook::parse(name, &String::from_utf8_lossy(&out.stdout))?;
+    keep_look(Some(look.clone()));
+    Some(look)
+}
+
+fn forget_look() {
+    keep_look(None);
+}
+
+/// Only a send holds a look. Anywhere else there is nothing to keep or drop.
+fn keep_look(look: Option<PaneLook>) {
+    if LOOK.try_with(|l| *l.borrow_mut() = look).is_err() {
+        tracing::trace!(verdict = "pane_look_outside_send", "no send is running, so no screen is held");
     }
 }
 
@@ -12058,7 +12139,7 @@ async fn keep_live_conversation(name: &str) -> Option<String> {
     let mut meta = load_meta(name);
     let recorded = Some(meta_str(&meta, "cc_conversation_id")).filter(|c| !c.is_empty());
     let mut found = live_claude_conversation(name).await;
-    if found.is_none() && recorded.is_none() && super::work::is_work(name) {
+    if found.is_none() && super::work::is_work(name) {
         // Its folder is its own, so the newest conversation there is its own.
         found = Some(find_latest_session_id(&work_dir_of(&parse_env(name)))).filter(|c| !c.is_empty());
     }
@@ -12071,6 +12152,14 @@ async fn keep_live_conversation(name: &str) -> Option<String> {
 }
 
 async fn pane_has_live_child(name: &str) -> Option<bool> {
+    if let Some(look) = pane_look(name).await {
+        if look.dead {
+            return Some(false);
+        }
+        if let Some(live) = look.pid.and_then(crate::runtime_jobs::process_starts::has_live_child) {
+            return Some(live);
+        }
+    }
     let stq = st(name);
     let out = tmux(&["list-panes", "-t", &stq, "-F", "#{pane_pid}"]).await?;
     if !out.status.success() {
@@ -12084,6 +12173,10 @@ async fn pane_has_live_child(name: &str) -> Option<bool> {
         .to_string();
     if pid.is_empty() {
         return None;
+    }
+    // Asked of the kernel, not of two more processes.
+    if let Some(live) = pid.parse().ok().and_then(crate::runtime_jobs::process_starts::has_live_child) {
+        return Some(live);
     }
     let ch = run_cmd("pgrep", &["-P", &pid], OP_TIMEOUT).await?;
     let listed = String::from_utf8_lossy(&ch.stdout).to_string();
@@ -12124,7 +12217,8 @@ async fn running_measured(name: &str) -> Option<bool> {
         return Some(herdr_agent_running(name).await);
     }
     let tmux_sess = tmux_name(name);
-    if !tmux_sessions_measured().await?.contains(&tmux_sess) {
+    // A pane that just answered with its screen has a session.
+    if pane_look(name).await.is_none() && !tmux_sessions_measured().await?.contains(&tmux_sess) {
         return Some(false);
     }
     let output = tmux_capture(name, 10).await;
@@ -13954,6 +14048,43 @@ pub(crate) enum Submission {
     Unverified,
 }
 
+/// Watches the worker's own transcript for a message just sent. Its line there is
+/// the proof the slower screen checks stand in for, so it ends them at once.
+struct TranscriptWatch<'a> {
+    name: &'a str,
+    text: &'a str,
+    since: f64,
+    path: Option<PathBuf>,
+    len: u64,
+}
+
+impl<'a> TranscriptWatch<'a> {
+    fn new(name: &'a str, text: &'a str, since: f64) -> Self {
+        Self { name, text, since, path: (since > 0.0).then(|| session_jsonl_path(name)).flatten(), len: 0 }
+    }
+
+    /// Up to `ms`, reading the file only when it grew. Waits the full time when
+    /// there is no transcript, so the screen checks keep their pace.
+    async fn landed_within(&mut self, ms: u64) -> bool {
+        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
+        loop {
+            if let Some(len) = self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()) {
+                if len != self.len {
+                    self.len = len;
+                    if jsonl_submission_since(self.name, self.text, self.since) {
+                        return true;
+                    }
+                }
+            }
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            sleep_ms((left.as_millis() as u64).clamp(1, 25)).await;
+        }
+    }
+}
+
 /// Confirm a just-sent message actually SUBMITTED (py:25421 `_verify_submitted`).
 ///
 /// `send-keys` succeeding only means the keystrokes reached the pane. An
@@ -13985,8 +14116,12 @@ async fn verify_submitted(
     let mut cleared_once = false;
     let mut stuck_looks = 0;
     let mut no_ui_looks = 0;
+    let mut watch = TranscriptWatch::new(name, text, sent_at);
     for _ in 0..5 {
-        sleep_ms(300).await;
+        if watch.landed_within(300).await {
+            crate::api::send_profile::mark("transcript_confirmed");
+            return (Submission::Confirmed, retried);
+        }
         let raw = tmux_capture(name, 25).await;
         let frame = read_frame(&raw, &tail_sq);
         let confirmed = observe_submission_frame(frame, &mut cleared_once);
@@ -14068,7 +14203,9 @@ async fn verify_submitted(
                 if confirmed {
                     // Cool-off: two more frame reads to catch restorations
                     // up to ~900ms (200-800ms measured range).
-                    sleep_ms(300).await;
+                    if watch.landed_within(300).await {
+                        return (Submission::Confirmed, retried);
+                    }
                     let raw2 = tmux_capture(name, 25).await;
                     let frame2 = read_frame(&raw2, &tail_sq);
                     if final_frame_confirms(frame2) {
@@ -14081,7 +14218,9 @@ async fn verify_submitted(
                         // Frame says Cleared but JSONL has no record yet.
                         // One more read at the tail of the measured window
                         // before trusting the frame alone.
-                        sleep_ms(300).await;
+                        if watch.landed_within(300).await {
+                            return (Submission::Confirmed, retried);
+                        }
                         let raw3 = tmux_capture(name, 25).await;
                         let frame3 = read_frame(&raw3, &tail_sq);
                         if !final_frame_confirms(frame3) {
@@ -14384,6 +14523,93 @@ pub(crate) fn owner_message_author(headers: &HeaderMap) -> String {
 
 const LAUNCH_PROMPT: &str = "launch_prompt";
 
+/// How long a one-step launch may take to reach the CLI before it is a failure.
+const ONE_STEP_LIMIT: Duration = Duration::from_secs(30);
+/// Waits between tries when tmux does not answer: a stall under load passes.
+const START_RETRY_SECS: [u64; 6] = [1, 2, 4, 8, 15, 30];
+
+/// The whole start of a fresh terminal as one script (owner, 2026-12-22: "figure out
+/// why it takes so long to boot up a terminal"). The step-by-step start asks tmux
+/// about 45 questions and types each setup line; on a loaded Mac that was 45 s to
+/// a prompt a person gets in one. tmux runs this file as the pane's process:
+/// secrets, profile, scope, the CLI, then the shell the owner is left in. It
+/// removes itself first, so no secret outlives its read.
+struct OneStep<'a> {
+    script: &'a std::path::Path,
+    receipt: &'a std::path::Path,
+    secrets_before: &'a [(String, String)],
+    setup: &'a str,
+    secrets_after: &'a [(String, String)],
+    drop_api_key: bool,
+    launch: &'a str,
+    /// Run when the saved conversation cannot be resumed (the CLI exits at once).
+    fresh: Option<&'a str>,
+    shell: &'a str,
+}
+
+/// A random (version 4) UUID, the form `claude --session-id` takes.
+fn new_conversation_id() -> String {
+    let (a, b) = (ulid::Ulid::new().random(), ulid::Ulid::new().random());
+    let v = ((a << 64) | (b & u128::from(u64::MAX))) & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62);
+    let h = format!("{v:032x}");
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+fn one_step_script(p: &OneStep<'_>) -> String {
+    use std::fmt::Write as _;
+    let mut out = format!("rm -f -- {}\nHISTFILE=/dev/null\n", sh_quote(&p.script.to_string_lossy()));
+    for (k, v) in p.secrets_before {
+        let _ = writeln!(out, "export {k}={}", sh_quote(v));
+    }
+    let _ = writeln!(out, "{}", p.setup);
+    for (k, v) in p.secrets_after {
+        let _ = writeln!(out, "export {k}={}", sh_quote(v));
+    }
+    if p.drop_api_key {
+        out.push_str("unset ANTHROPIC_API_KEY\n");
+    }
+    let _ = writeln!(out, "printf 1 > {}", sh_quote(&p.receipt.to_string_lossy()));
+    match p.fresh {
+        Some(fresh) => {
+            let _ = writeln!(out, "_amux_t=$SECONDS\nif ! {{ {}; }} && [ $((SECONDS - _amux_t)) -lt 8 ]; then\n  echo 'The saved conversation could not be resumed, so this is a new one.'\n  {}\nfi\nunset _amux_t", p.launch, fresh);
+        }
+        None => {
+            let _ = writeln!(out, "{}", p.launch);
+        }
+    }
+    let _ = writeln!(out, "exec {}", sh_quote(p.shell));
+    out
+}
+
+/// Start again while tmux does not answer. One stall used to leave the terminal
+/// stopped for good, its request in a queue nothing read (owner, 2026-12-22).
+pub(crate) async fn start_until_tmux_answers(caller: &'static str, state: &AppState, name: &str, prompt: &str) -> (bool, String) {
+    let mut last = (false, String::new());
+    for (n, wait) in std::iter::once(0).chain(START_RETRY_SECS).enumerate() {
+        if !prompt.is_empty() {
+            update_meta(name, &[(LAUNCH_PROMPT, json!(prompt))]);
+        }
+        if wait > 0 {
+            // A server that restarts during the wait runs this start again, prompt and all.
+            let _pending = StartInProgress::begin(name);
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
+        last = start_session_as(caller, state, name, "", false).await;
+        if last.0 || !tmux_stalled(&last.1) {
+            break;
+        }
+        tracing::warn!(session = name, attempt = n + 1, detail = %last.1, measured = true, n_considered = 1,
+            verdict = "terminal_start_retry", "tmux did not answer a terminal's start; trying again");
+    }
+    last
+}
+
+fn tmux_stalled(detail: &str) -> bool {
+    detail == TMUX_UNANSWERED_START || detail == TMUX_TIMED_OUT || detail.starts_with(ONE_STEP_UNCONFIRMED)
+}
+const TMUX_TIMED_OUT: &str = "tmux not found or timed out";
+const ONE_STEP_UNCONFIRMED: &str = "the terminal did not reach its CLI";
+
 /// The prompt this start opens the CLI with, removed so no later start repeats it.
 fn take_launch_prompt(name: &str) -> String {
     let mut meta = load_meta(name);
@@ -14400,9 +14626,12 @@ fn take_launch_prompt(name: &str) -> String {
 /// loaded host, over an empty prompt (owner, 2026-12-22). A start that fails
 /// puts the prompt in that queue, so it is never lost.
 pub(crate) async fn start_with_prompt(state: &AppState, name: &str, prompt: &str, author: &str) -> (bool, String) {
-    cmd_hist_record_full(state, name, prompt, "user", author, true, DeliveryMeta::direct()).await;
-    update_meta(name, &[(LAUNCH_PROMPT, json!(prompt))]);
-    let (ok, detail) = start_session_as("api-create", state, name, "", false).await;
+    // The ledger row and the launch do not wait for each other: under load the row
+    // alone took 6 s, and the CLI had not been asked for yet.
+    let (_, (ok, detail)) = tokio::join!(
+        cmd_hist_record_full(state, name, prompt, "user", author, true, DeliveryMeta::direct()),
+        start_until_tmux_answers("api-create", state, name, prompt),
+    );
     if !ok {
         take_launch_prompt(name);
         let (queued, why) = queue_boot_prompt(state, name, prompt, SendOrigin::Owner).await;
@@ -15280,7 +15509,8 @@ async fn send_text_inner_bound(
     // a debug build copies a by-value send future at each move. Unboxed, a
     // board-drive pickup overflowed the 2 MiB maintenance stack (AF-1014).
     crate::api::send_profile::profiled(name, text.chars().count(),
-        Box::pin(send_text_inner_bound_body(state, name, text, mode, delivery, queue_id))).await
+        Box::pin(LOOK.scope(std::cell::RefCell::new(None),
+            Box::pin(send_text_inner_bound_body(state, name, text, mode, delivery, queue_id))))).await
 }
 
 async fn send_text_inner_bound_body(
@@ -15381,6 +15611,12 @@ async fn send_text_inner_bound_body(
     if backend_of_cfg(&cfg) == "herdr" {
         return herdr_send(name, text).await;
     }
+    // What the worker last reported about its turn. The lookup makes tmux calls of its own
+    // (0.3 s), so it runs beside the checks below and is read where it is needed.
+    let mut reported_turn = (!from_steering && !hook_confirmed_idle && !text.is_empty()).then(|| {
+        let (st, n) = (state.clone(), name.to_string());
+        tokio::spawn(async move { boundary_signals(&st, Some(&n)).await.and_then(|s| s.turn_boundary_status(&n)) })
+    });
     let boot_meta = load_meta(name);
     let boot_pending = boot_meta
         .get("boot_readiness_pending")
@@ -16082,9 +16318,10 @@ async fn send_text_inner_bound_body(
         } else {
             // The pane is one witness; the lane's own lifecycle report is the
             // other (D1). A report of a running turn keeps the Escape out of it.
-            let reported = boundary_signals(state, Some(name))
-                .await
-                .and_then(|signals| signals.turn_boundary_status(name));
+            let reported = match reported_turn.take() {
+                Some(asked) => asked.await.ok().flatten(),
+                None => boundary_signals(state, Some(name)).await.and_then(|signals| signals.turn_boundary_status(name)),
+            };
             let mid_turn = reported.as_deref() == Some("active");
             if mid_turn {
                 tracing::warn!(session = %name, from_steering, measured = true, n_considered = 1,
@@ -16192,16 +16429,20 @@ async fn send_text_inner_bound_body(
             );
         }
     }
-    send_key(name, "C-u").await;
-    sleep_ms(40).await;
+    // An empty box needs no clearing: that was three tmux calls and 40 ms a send.
+    let already_empty = matches!(composer_state(&tmux_capture(name, 15).await), ComposerState::Empty | ComposerState::Placeholder(_));
+    if !already_empty {
+        send_key(name, "C-u").await;
+        sleep_ms(40).await;
+    }
     // VERIFY THE COMPOSER IS ACTUALLY EMPTY AFTER C-u (chaos-test finding,
     // 2026-09-24). C-u is a readline binding that clears the input line, but
     // it does nothing when a picker, modal, or the background-conversation
     // manager is open. If it fails, the paste below APPENDS to whatever was
     // already there, creating a garbled concatenation that verify_submitted
     // may still confirm (the tail of the NEW text matches). One re-check
-    // adds 40ms to every send but prevents silent message corruption.
-    {
+    // adds 40ms to a send that had to clear but prevents silent corruption.
+    if !already_empty {
         // C-u clears ONE LINE (MSG-123492): twice on "header\n\nbody" removed
         // the body and the blank line and left the header, which the sweep then
         // submitted alone. Each round clears the line and joins the one above
@@ -17212,6 +17453,50 @@ async fn startup_shell_command(
     result
 }
 
+/// Create the terminal with everything it needs in ONE tmux call, and wait only for
+/// the script to say it reached the CLI: a file, so a busy tmux is not asked.
+#[allow(clippy::too_many_arguments)]
+async fn launch_in_one_step(
+    name: &str, mut args: Vec<String>, secrets_before: &[(String, String)], setup: &str,
+    secrets_after: &[(String, String)], drop_api_key: bool, launch: &str, fresh: Option<&str>,
+) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::io::Write as _;
+    let dir = tempfile::Builder::new().prefix("amux-start-").tempdir().map_err(|e| e.to_string())?;
+    let (script, receipt) = (dir.path().join("start"), dir.path().join("reached"));
+    let shell = user_shell();
+    let body = one_step_script(&OneStep { script: &script, receipt: &receipt, secrets_before, setup, secrets_after, drop_api_key, launch, fresh, shell: &shell });
+    std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&script)
+        .and_then(|mut f| f.write_all(body.as_bytes())).map_err(|e| format!("could not write the start script: {e}"))?;
+    if let Err(error) = std::fs::create_dir_all(logs_dir()) {
+        tracing::warn!(session = %name, %error, verdict = "start_log_dir_failed", "this terminal's output will not be logged");
+    }
+    let (st, pt, log) = (st(name), pt(name), log_pipe_command(&log_path(name)));
+    // `-i`: the owner's shell rc runs, as it does in a terminal he opens himself.
+    args.extend([shell, "-i".into(), script.to_string_lossy().into_owned()]);
+    args.extend([";".to_string(), "pipe-pane".into(), "-t".into(), pt, log]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let waited = std::time::Instant::now();
+    let made = run_cmd("tmux", &refs, ONE_STEP_LIMIT).await;
+    loop {
+        // The script speaks for itself even when the tmux client was slow to return.
+        if receipt.exists() {
+            return Ok(());
+        }
+        if let Some(o) = made.as_ref().filter(|o| !o.status.success()) {
+            return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+        }
+        if waited.elapsed() >= ONE_STEP_LIMIT {
+            // Leave nothing half-made for the next try to trip over.
+            if tmux(&["kill-session", "-t", &st]).await.is_none() {
+                tracing::warn!(session = %name, verdict = "start_cleanup_unanswered", "tmux did not answer the cleanup of an unconfirmed start");
+            }
+            return Err(if made.is_none() { TMUX_TIMED_OUT.into() } else { format!("{ONE_STEP_UNCONFIRMED} within {} s", ONE_STEP_LIMIT.as_secs()) });
+        }
+        sleep_ms(15).await;
+    }
+}
+
 const TMUX_UNANSWERED_START: &str = "tmux did not answer; worker left as it is, try again shortly";
 
 fn shell_start_failed(name: &str, error: &str) -> (bool, String) {
@@ -18034,7 +18319,20 @@ pub(crate) async fn start_session(
         );
     }
     note_project_env_ignored(name, &cfg);
-    match running_measured(name).await {
+    // A Work terminal with no tmux session is started in one step. This is the one
+    // question that start asks tmux before it.
+    let mut fleet: Option<std::collections::BTreeSet<String>> = None;
+    if super::work::is_work(name) && provider_of(&cfg) == "claude" {
+        fleet = tmux_sessions_measured().await;
+        if fleet.is_none() {
+            tracing::warn!(session = name, caller, measured = false, n_considered = 1,
+                verdict = "start_held_tmux_unanswered", "tmux did not answer, so the start left the terminal as it is");
+            return (false, TMUX_UNANSWERED_START.into());
+        }
+    }
+    let one_step = fleet.as_ref().is_some_and(|f| !f.contains(&tmux_name(name)));
+    let started_at = std::time::Instant::now();
+    match if one_step { Some(false) } else { running_measured(name).await } {
         Some(true) => return (true, "already running".into()),
         Some(false) => {}
         None => {
@@ -18047,7 +18345,7 @@ pub(crate) async fn start_session(
     if cfg.get("CC_ARCHIVED") == Some("1") {
         return (false, "session is archived; wake it first".into());
     }
-    let previous = boot_frame_fingerprint(&tmux_capture(name, 15).await);
+    let previous = if one_step { String::new() } else { boot_frame_fingerprint(&tmux_capture(name, 15).await) };
     update_meta(
         name,
         &[
@@ -18479,6 +18777,14 @@ pub(crate) async fn start_session(
         session_flag = claude_session_flag(name, &conv_id, resumable);
         let lost = conversation_lost_reason(&conv_id, resumable, meta_i64(&meta, "start_count"));
         note_conversation_lost(name, &mut meta, lost);
+    }
+    // A new Work terminal's conversation is named here, not found later, so a wake
+    // resumes it even when the terminal ended before anything recorded it.
+    if one_step && !session_flag.contains("--resume") {
+        let id = new_conversation_id();
+        session_flag.push_str(&format!(" --session-id {id}"));
+        meta.insert("cc_conversation_id".into(), json!(id));
+        update_meta(name, &[("cc_conversation_id", json!(id))]);
     }
     let defaults = EnvFile::load(&home().join("defaults.env"));
     let default_flags = defaults.get_or("CC_DEFAULT_FLAGS", "").to_string();
@@ -19124,7 +19430,7 @@ pub(crate) async fn start_session(
     };
 
     let tmux_sess = tmux_name(name);
-    let Some(tmux_sessions) = tmux_sessions_measured().await else {
+    let Some(tmux_sessions) = (match fleet.take().filter(|_| one_step) { Some(f) => Some(f), None => tmux_sessions_measured().await }) else {
         tracing::warn!(session = name, caller, measured = false, n_considered = 1,
             verdict = "start_held_tmux_unanswered",
             "tmux stopped answering during the start, so the worker was left as it is");
@@ -19257,6 +19563,8 @@ pub(crate) async fn start_session(
             }
         };
     }
+    // `new-session` up to its command, kept for the one-step launch below.
+    let mut one_step_args: Vec<String> = Vec::new();
     if tmux_exists {
         // Reuse the surviving tmux session (py:24589).
         let output = tmux_capture(name, 10).await;
@@ -19344,9 +19652,12 @@ pub(crate) async fn start_session(
         if let Err(error) = crate::backend::tmux_health::spawn_allowed_here() {
             return (false, error);
         }
-        let create_server = match crate::backend::tmux_health::may_create_server().await {
-            Ok(allowed) => allowed,
-            Err(error) => return (false, error),
+        // A server that just listed sessions exists: nothing to decide.
+        let create_server = if one_step && !tmux_sessions.is_empty() { false } else {
+            match crate::backend::tmux_health::may_create_server().await {
+                Ok(allowed) => allowed,
+                Err(error) => return (false, error),
+            }
         };
         let cols = tmux_cols();
         let rows = tmux_rows();
@@ -19390,12 +19701,15 @@ pub(crate) async fn start_session(
             }
         }
         args.extend(env_args.iter().cloned());
+        if one_step {
+            one_step_args = args;
+        } else {
         args.push(user_shell());
         let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
         match run_cmd("tmux", &args_ref, Duration::from_secs(10)).await {
             Some(o) if o.status.success() => {}
             Some(o) => return (false, String::from_utf8_lossy(&o.stderr).into_owned()),
-            None => return (false, "tmux not found or timed out".into()),
+            None => return (false, TMUX_TIMED_OUT.into()),
         }
         let stq = st(name);
         let _ = tmux(&["set-option", "-t", &stq, "remain-on-exit", "on"]).await;
@@ -19429,11 +19743,12 @@ pub(crate) async fn start_session(
         if !vault_line.is_empty() {
             shell_step!(&vault_line, false);
         }
+        }
     }
     // What this process now holds, by item id and version (never a value), so
     // the Vault can say which running workers need a restart after a rotation.
     super::vault_secrets::record_running(&home(), name, &vault_manifest);
-    if has_oauth && provider != "codex" && provider != "gemini" && provider != "grok" && provider != "muse" {
+    if !one_step && has_oauth && provider != "codex" && provider != "gemini" && provider != "grok" && provider != "muse" {
         shell_step!("unset ANTHROPIC_API_KEY", false);
     }
     // Startup profiles and scoped environment files may change directory.
@@ -19496,12 +19811,32 @@ pub(crate) async fn start_session(
     };
     // An observed childless shell -> live child transition proves this launch
     // is fresh even when a resumed provider redraws an identical transcript.
-    let launch_was_childless = pane_has_live_child(name).await == Some(false);
+    let launch_was_childless = one_step || pane_has_live_child(name).await == Some(false);
     // Launch the provider command.
-    shell_step!(&cmd, true);
-    // Wait for the agent UI (py:24717).
     let mut launched = false;
-    for i in 0..20 {
+    if one_step {
+        let fresh = session_flag.contains("--resume").then(|| {
+            let inner = format!("{observer_prefix}{otel_prefix}{}", build_claude_cmd(&cfg, &flags, &default_flags, &format!("--name {}", sh_quote(name)), extra_flags)
+                + &rules_opts + &sandbox_opts + &(if launch_prompt.is_empty() { String::new() } else { format!(" -- {}", sh_quote(&launch_prompt)) }));
+            super::customer_isolation::wrap(&home(), name, std::path::Path::new(&work_dir), &inner)
+                .map(|w| provider_command_in_workspace(&work_dir, &w.unwrap_or(inner), isolated.then_some(name)))
+        });
+        let fresh = match fresh.transpose() {
+            Ok(f) => f,
+            Err(why) => return (false, why),
+        };
+        if let Err(error) = launch_in_one_step(name, one_step_args, &deferred_secrets, &shell_rc, &vault_values, has_oauth, &cmd, fresh.as_deref()).await {
+            return shell_start_failed(name, &error);
+        }
+        launched = true;
+        tracing::info!(session = name, caller, ms = started_at.elapsed().as_millis() as u64, with_prompt = !launch_prompt.is_empty(),
+            resumed = fresh.is_some(), measured = true, n_considered = 1, verdict = "terminal_started_in_one_step",
+            "a terminal reached its CLI in one tmux call");
+    } else {
+        shell_step!(&cmd, true);
+    }
+    // Wait for the agent UI (py:24717).
+    for i in 0..(if one_step { 0 } else { 20 }) {
         sleep_ms(500).await;
         let out = tmux_capture(name, 10).await;
         if !out.is_empty() {
@@ -19706,7 +20041,7 @@ pub(crate) async fn start_session(
             }
         }
     }
-    if !provider_start_confirmed(launched, pane_has_live_child(name).await) {
+    if !one_step && !provider_start_confirmed(launched, pane_has_live_child(name).await) {
         // Quote what the provider printed as it died. Without it the owner saw
         // only this sentence and retried a resume 8 times while every launch
         // hit `spawn .../codex ENOENT` (short-form-videos, 2026-12-15).
@@ -19742,11 +20077,13 @@ pub(crate) async fn start_session(
     // fleet (29 of 60 panes) was sitting unpiped from exactly this. Plain
     // `pipe-pane` is what we want and is idempotent: tmux closes any existing
     // pipe before running the new command, so re-arming is always safe.
-    let _ = tmux(&["pipe-pane", "-t", &ptq, &pipe_cmd]).await;
+    if !one_step {
+        let _ = tmux(&["pipe-pane", "-t", &ptq, &pipe_cmd]).await;
+    }
     meta.remove("start_error");
     meta.insert(
         "boot_fresh_launch".into(),
-        json!(launch_was_childless && launched && pane_has_live_child(name).await == Some(true)),
+        json!(launch_was_childless && launched && (one_step || pane_has_live_child(name).await == Some(true))),
     );
     meta.insert(
         "last_started".into(),
@@ -33094,6 +33431,9 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     super::work::title_if_blank(name, &body_str(body, "text"));
     // A Work terminal shuts down when idle; the owner's next send brings it back.
     if env_flag_on(parse_env(name).get("CC_ARCHIVED")) && super::work::is_work(name) {
+        if let Some(answer) = wake_with_message(state, name, headers, body).await {
+            return answer;
+        }
         let woke = wake_verb(state, name).await;
         tracing::info!(session = name, status = woke.status().as_u16(), measured = true, n_considered = 1,
             verdict = "work_woken_by_send", "a send reached a Work terminal that had shut down");
@@ -33901,8 +34241,59 @@ pub(crate) async fn reset_verb(state: &AppState, name: &str) -> Response {
 pub(crate) async fn wake_verb(state: &AppState, name: &str) -> Response {
     let (ok, msg) = wake_session(state, name).await;
     if ok {
-        // Only restore from Archived. Paused workers keep their lifecycle
-        // on wake; explicit `resume` is required to unpause.
+        lifecycle_unarchived(state, name).await;
+    }
+    verb_resp(ok, msg)
+}
+
+/// Bring a sleeping Work terminal back already working on the message that woke it
+/// (`claude --resume <id> -- "<message>"`). Booting first and typing after took
+/// another 25 s on a loaded Mac. None when this message or terminal needs the
+/// ordinary send: a slash command, another provider, a paused worker.
+async fn wake_with_message(state: &AppState, name: &str, headers: &HeaderMap, body: &Value) -> Option<Response> {
+    let text = body_str(body, "text");
+    let text = text.trim();
+    let mut cfg = parse_env(name);
+    if text.is_empty() || text.starts_with('/') || provider_of(&cfg) != "claude" || cfg.get("CC_PAUSED") == Some("1") {
+        return None;
+    }
+    let msg_id: String = body_str(body, "msg_id").trim().chars().take(64).collect();
+    if let Some(repeat) = send_dedup_gate(state, name, &msg_id).await {
+        return Some(repeat);
+    }
+    cfg.remove("CC_ARCHIVED");
+    if cfg.write(&env_path(name)).is_err() {
+        send_dedup_forget(state, name, &msg_id).await;
+        return None;
+    }
+    let author = owner_message_author(headers);
+    let (_, _, (ok, detail)) = tokio::join!(
+        async {
+            sync_worker_row_archived(state, name, false).await;
+            lifecycle_unarchived(state, name).await;
+        },
+        cmd_hist_record_full(state, name, text, "user", &author, true, DeliveryMeta::direct()),
+        start_until_tmux_answers("api-wake", state, name, text),
+    );
+    let queued = if ok { true } else {
+        take_launch_prompt(name);
+        queue_boot_prompt(state, name, text, SendOrigin::Owner).await.0
+    };
+    tracing::info!(session = name, ok, queued, %detail, measured = true, n_considered = 1, verdict = "work_woken_with_message",
+        "a message to a sleeping terminal opened it on that message");
+    let id = send_response_id(name, &msg_id);
+    if !queued {
+        send_dedup_forget(state, name, &msg_id).await;
+        return Some(jresp(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false, "error": detail, "submitted": false, "retryable": true})));
+    }
+    send_dedup_accept(state, name, &msg_id, &id).await;
+    Some(j200(if ok { json!({"ok": true, "message": "sent (opened with it)", "id": id, "submitted": true, "submission": "confirmed"}) }
+        else { json!({"ok": true, "message": format!("queued: {detail}"), "id": id, "submitted": null, "submission": "deferred"}) }))
+}
+
+/// Only restore from Archived. Paused workers keep their lifecycle on wake;
+/// explicit `resume` is required to unpause.
+async fn lifecycle_unarchived(state: &AppState, name: &str) {
         let name_owned = name.to_string();
         let store = state.store.clone();
         let _ = store
@@ -33928,8 +34319,6 @@ pub(crate) async fn wake_verb(state: &AppState, name: &str) -> Response {
                 })
             })
             .await;
-    }
-    verb_resp(ok, msg)
 }
 
 /// `clear` as a callable verb, so the promoted `/api/workers/{id}/clear`
@@ -37849,8 +38238,9 @@ pub(crate) async fn plain_transcript(name: &str) -> String {
     }
     // Another CLI keeps its conversation elsewhere: its terminal's text, live or
     // as saved when it shut down.
+    let pt = pt(name);
     let live = match is_running(name).await {
-        true => run_cmd("tmux", &["capture-pane", "-t", &pt(name), "-p", "-S", "-20000"], CAPTURE_TIMEOUT).await
+        true => run_cmd("tmux", &["capture-pane", "-t", &pt, "-p", "-S", "-20000"], CAPTURE_TIMEOUT).await
             .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()),
         false => None,
     };
@@ -45598,10 +45988,13 @@ mod tests {
         // under UNIDENTIFIED_SEND_ORIGIN, also passing the computed `skip_board`.
         // 12 -> 13: the owner's words relayed by a Chat tab are recorded as
         // Chat from the companion (relayed_by), also passing `skip_board`.
+        // 13 -> 15: a Work terminal's first request (start_with_prompt) and the
+        // message that wakes one (wake_with_message). A raw terminal has no
+        // board, so both pass true.
         assert_eq!(
             sites.len(),
-            13,
-            "the scan must see all 13 production call sites. A LOWER number means the detector \
+            15,
+            "the scan must see all 15 production call sites. A LOWER number means the detector \
              stopped matching rather than that the call sites went away, which is exactly how \
              the first two versions of this test passed a broken tree: one scanned a window \
              that excluded the send handlers, the other missed the multi-line spelling and left \
@@ -63890,5 +64283,61 @@ mod pane_text_tests {
         let body = &src[src.find("async fn send_text_inner_bound_body(").unwrap()..];
         let first = &body[..body.find("// Serialise per lane.").unwrap()];
         assert!(first.contains("let cleaned = pane_text(text);"), "the delivery body filters before anything reads the text");
+    }
+}
+
+#[cfg(test)]
+mod fast_start_and_send_tests {
+    use super::*;
+
+    fn script(launch: &str, fresh: Option<&str>, dir: &std::path::Path) -> String {
+        one_step_script(&OneStep {
+            script: &dir.join("start.sh"), receipt: &dir.join("receipt"),
+            secrets_before: &[("A_KEY".into(), "it's $(touch pwned)".into())], setup: "true", secrets_after: &[],
+            drop_api_key: false, launch, fresh, shell: "/usr/bin/true",
+        })
+    }
+    fn run(dir: &std::path::Path, body: &str) -> String {
+        std::fs::write(dir.join("start.sh"), body).unwrap();
+        let out = std::process::Command::new("bash").arg(dir.join("start.sh")).current_dir(dir).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn the_start_script_removes_itself_first_quotes_secrets_and_leaves_a_receipt() {
+        let d = tempfile::tempdir().unwrap();
+        let out = run(d.path(), &script("printf '%s' \"$A_KEY\"", None, d.path()));
+        assert_eq!(out, "it's $(touch pwned)");
+        assert!(!d.path().join("start.sh").exists(), "the script holds secrets and must not stay");
+        assert!(!d.path().join("pwned").exists(), "a secret is a value, never code");
+        assert_eq!(std::fs::read_to_string(d.path().join("receipt")).unwrap(), "1");
+    }
+
+    #[test]
+    fn a_conversation_that_cannot_be_resumed_starts_fresh_and_a_good_one_does_not() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(run(d.path(), &script("false", Some("echo FRESH"), d.path())).contains("FRESH"));
+        assert!(!run(d.path(), &script("echo resumed", Some("echo FRESH"), d.path())).contains("FRESH"));
+    }
+
+    #[test]
+    fn a_new_conversation_id_is_a_version_4_uuid_and_never_the_same() {
+        let (a, b) = (new_conversation_id(), new_conversation_id());
+        assert!(cached_re!(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").is_match(&a), "{a}");
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn one_look_answers_every_depth_a_send_asks_for() {
+        let raw = format!("4242 0 3 500\n{}\ns1\ns2\ns3\n", (1..=30).map(|i| format!("h{i}")).collect::<Vec<_>>().join("\n"));
+        let l = PaneLook::parse("w", &raw).unwrap();
+        assert_eq!((l.pid, l.dead), (Some(4242), false));
+        assert_eq!(l.lines(0), "s1\ns2\ns3");
+        assert_eq!(l.lines(2), "h29\nh30\ns1\ns2\ns3");
+        assert_eq!(l.lines(30).lines().count(), 33);
+        // Less scrollback than asked for: all of it, and the whole screen.
+        let short = PaneLook::parse("w", "7 1 2 1\nold\na\nb\n").unwrap();
+        assert_eq!((short.dead, short.lines(15)), (true, "old\na\nb".to_string()));
+        assert!(PaneLook::parse("w", "can't find pane").is_none());
     }
 }

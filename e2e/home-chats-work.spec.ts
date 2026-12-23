@@ -446,3 +446,20 @@ test('one input everywhere: Home borrows the worker\'s own, at the same size, wi
   await page.evaluate(() => (window as any).closePeek());
   await expect(page.locator('#home-composer #peek-cmd-row'), 'back in Home').toBeVisible();
 });
+
+// Owner, 2026-12-22 (screenshot): Home drew itself again inside its own terminal pane, list and all.
+test('the terminal in Home never shows a second Home, even when it is closed inside', async ({ page }) => {
+  test.skip(narrow(page), 'a phone opens the terminal as the worker view, with no page inside the page');
+  await boot(page, 'work');
+  await page.evaluate(() => (window as any)._workOpen('zz-photos'));
+  const inner = () => page.frames().find(f => f.url().includes('peekEmbed='))!;
+  await expect.poll(() => !!inner()).toBe(true);
+  const pane = page.frameLocator('#home-term');
+  await expect(pane.locator('#peek-overlay')).toHaveClass(/active/);
+  await expect(pane.locator('#home-view')).toBeHidden();
+  await inner().evaluate(() => (window as any).closePeek());
+  await expect(pane.locator('#peek-overlay')).toHaveClass(/active/);
+  await inner().evaluate(() => (window as any).switchView('home'));
+  await expect(pane.locator('#home-view')).toBeHidden();
+  expect(page.frames().filter(f => f.url().includes('peekEmbed=')).length, 'one terminal, not one inside another').toBe(1);
+});

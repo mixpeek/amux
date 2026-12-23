@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync('crates/amux-dashboard/static/app.js','utf8');
 // The badge reads the one client status function, _workerStatus.
-const code=source.slice(source.indexOf('function _workerStatus('),source.indexOf('function _sessStatusKey('))
+const code=source.match(/^function _workStarting\(.*$/m)[0]+'\n'
+ +source.slice(source.indexOf('function _workerStatus('),source.indexOf('function _sessStatusKey('))
  +source.slice(source.indexOf('const _workerLifecyclePending ='),source.indexOf('function updatePeekStatus()'));
 function badge(worker) {
  const ctx=vm.createContext({esc:String,escJs:String,_icon:n=>`<svg data-ic="${n}"></svg>`,_agentsChip:()=>'',_waitingTitle:()=>'',_waitingLabel:()=> 'needs input',_idleMovedTitle:()=>'',_idleMovedSuffix:()=>''});
@@ -15,6 +16,11 @@ test('lifecycle overrides provider state and incomplete pause stays visible',()=
  assert.match(badge({lifecycle:'paused',running:false,status:'active'}),/>paused</);
  assert.match(badge({lifecycle:'paused',running:true,status:'active'}),/pause incomplete/);
  assert.match(badge({running:false,status:'active'}),/>stopped</);
+});
+test('a Work terminal reads starting until it runs, and stops saying so once a start has failed',()=>{
+ assert.match(badge({work:true,running:false}),/>starting</);
+ assert.doesNotMatch(badge({work:true,running:false,start_error:'tmux timed out'}),/>starting</);
+ assert.doesNotMatch(badge({work:true,running:false,archived:true}),/>starting</);
 });
 test('every observed runtime state exposes inspectable status evidence',()=>{
  for(const status of ['active','idle','waiting','blocked','error','rate_limited']) {

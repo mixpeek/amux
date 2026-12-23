@@ -735,6 +735,7 @@ cat > "$SERVER_PLIST" <<PLIST
     <key>HOME</key><string>$HOME</string>
     <key>PATH</key><string>$LAUNCHD_PATH</string>
   </dict>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><true/>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$AMUX_HOME/logs/server-rs.log</string>
@@ -795,6 +796,11 @@ fi
 # them by hand. Every service in this installer had an owner at boot except the
 # processes the whole system exists to run (AMUX-3887).
 #
+# ProcessType Interactive, here and on the server: launchd runs a job without it at
+# priority 20, below every ordinary program (31), and what the job starts inherits
+# that. tmux started so holds every worker at 20, and on a busy Mac each send and
+# start waited behind builds (measured 2026-12-22: 734 ms per tmux call, 20 -> 31).
+#
 # RunAtLoad + no KeepAlive: this is a cold-start, not a supervisor. A worker a
 # human deliberately stopped must stay stopped (ethos rule 8), and the watchdog
 # deliberately owns liveness for the server alone. Set AMUX_NO_FLEET_START=1 to
@@ -817,6 +823,7 @@ if [[ "${AMUX_NO_FLEET_START:-}" != "1" ]]; then
     <key>HOME</key><string>$HOME</string>
     <key>PATH</key><string>$LAUNCHD_PATH</string>
   </dict>
+  <key>ProcessType</key><string>Interactive</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><false/>
   <key>StandardOutPath</key><string>$AMUX_HOME/logs/fleet-boot.log</string>

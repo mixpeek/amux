@@ -6096,6 +6096,7 @@
   body.peek-embed .header-row,
   body.peek-embed .tab-bar-outer,
   body.peek-embed #session-view,
+  body.peek-embed #home-view,
   body.peek-embed #peek-close-btn,
   body.peek-embed #peek-focus-btn { display: none !important; }
   body.peek-embed #peek-overlay { top: 0 !important; padding-top: 0 !important; }
@@ -13991,3 +13992,42 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .btn.gm-tb, .btn.gm-snack-x { width: 36px; padding: 0; }
 .btn.gm-compose-btn { min-height: 44px; justify-content: flex-start; }
 .input.gm-cw-in, .input.gm-cw-body { box-shadow: none; }
+/* Hotkeys and Dictation on the shared page (owner, 2026-12-22: "heres an example of no consistency"):
+   the keys, the switch and the menu each keep their own column whatever the text beside them does. */
+.hk-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto auto; }
+.hk-row .hk-text b { font-size: var(--fs-md); font-weight: 500; }
+.hk-row .hk-text span { white-space: normal; }
+.hk-row .hk-keys { justify-self: end; }
+.hk-row .btn[role="switch"] { min-width: 76px; justify-content: flex-start; border-color: transparent; background: none; }
+.hk-row .hk-fixed { grid-column: 4 / -1; }
+.hk-more { min-width: var(--control-height); min-height: var(--control-height); padding: 0; display: inline-flex; align-items: center; justify-content: center; border-color: transparent; background: none; }
+.hk-pills { flex: 0 1 auto; }
+.hk-bar .hk-search { flex: 1 1 180px; max-width: 320px; margin-left: auto; }
+.hk-type { cursor: pointer; }
+.hk-type b { font-weight: 500; }
+.hk-modal .sx-check b { font-weight: 500; }
+#dictation-view > .settings-section { padding: 0; margin: 0; border: 0; }
+#dictation-view > .settings-section[hidden] { display: none; }
+#dictation-view .dict-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 0 0 var(--space-3); }
+#dictation-view .dict-stat { text-align: left; padding: var(--space-1) 0; background: none; }
+#dictation-view .dict-subtabs { padding-left: 0; padding-right: 0; }
+.dict-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.dict-textcol { flex: 1; min-width: 0; }
+.dict-more { margin-top: var(--space-1); }
+.hk-ico { background: var(--bg-inset); }
+.hk-modal .field-label .hk-keys { margin-left: var(--space-1); text-transform: none; }
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: var(--space-3) 0; }
+.pager[hidden] { display: none; }
+.pager .btn { min-width: var(--control-height); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.pager-at { color: var(--dim); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; margin-right: var(--space-1); }
+@media (max-width: 600px) {
+  .hk-row { grid-template-columns: 34px minmax(0, 1fr) auto auto; row-gap: var(--space-1); }
+  .hk-row .hk-keys { grid-column: 2; grid-row: 2; justify-self: start; }
+  .hk-row .btn[role="switch"] { min-width: 52px; grid-column: 3; grid-row: 1; }
+  .hk-row .hk-onoff { display: none; }
+  .hk-row .hk-more { grid-column: 4; grid-row: 1; }
+  .dict-textcol { order: 2; flex: 1 1 100%; }
+  .hk-bar .hk-pills { flex: 1 1 auto; }
+  .hk-bar .hk-search { flex: 0 1 110px; }
+  #dictation-view .dict-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

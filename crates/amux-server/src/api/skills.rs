@@ -458,6 +458,13 @@ fn table_skill_commands(conn: &rusqlite::Connection) -> Vec<(String, String)> {
 
 async fn list_slash_commands(State(state): State<AppState>) -> Response {
     let mut cmds = file_slash_commands();
+    for (cmd, file) in folder_skills(&claude_config_dir()) {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if skill_line(&text, "user-invocable:") == "false" || cmds.iter().any(|c| c["cmd"] == json!(cmd)) {
+            continue;
+        }
+        cmds.push(with_times(json!({ "cmd": cmd, "desc": skill_line(&text, "description:"), "source": "skill" }), file_times(&file)));
+    }
     if let Ok(conn) = state.store.read() {
         let mut seen: std::collections::BTreeSet<String> = cmds
             .iter()
@@ -471,6 +478,45 @@ async fn list_slash_commands(State(state): State<AppState>) -> Response {
         }
     }
     Json(serde_json::Value::Array(cmds)).into_response()
+}
+
+/// Skills that are folders (`<name>/SKILL.md`): the user's, the project's, and
+/// those of each enabled plugin, which run as `/<plugin>:<name>`. The / list
+/// read command files only, so none of these were offered.
+fn folder_skills(config: &std::path::Path) -> Vec<(String, std::path::PathBuf)> {
+    let read_json = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+    let mut roots = vec![(String::new(), config.join("skills")), (String::new(), std::path::PathBuf::from(".claude/skills"))];
+    let on = read_json(config.join("settings.json"))["enabledPlugins"].clone();
+    if let Some(all) = read_json(config.join("plugins/installed_plugins.json"))["plugins"].as_object() {
+        for (id, installs) in all {
+            if on[id.as_str()] != json!(true) {
+                continue;
+            }
+            let name = id.split('@').next().unwrap_or(id);
+            for path in installs.as_array().into_iter().flatten().filter_map(|i| i["installPath"].as_str()) {
+                roots.push((format!("{name}:"), std::path::Path::new(path).join("skills")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (prefix, root) in roots {
+        let mut dirs: Vec<_> = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for d in dirs {
+            let file = d.join("SKILL.md");
+            if let (true, Some(name)) = (file.is_file(), d.file_name().and_then(|n| n.to_str())) {
+                out.push((format!("/{prefix}{name}"), file));
+            }
+        }
+    }
+    out
+}
+
+/// `description:` from a skill's frontmatter, cut to one readable line.
+fn skill_line(text: &str, key: &str) -> String {
+    let head = text.strip_prefix("---").and_then(|t| t.split("\n---").next()).unwrap_or("");
+    let line = head.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("").trim().trim_matches('"');
+    line.chars().take(160).collect()
 }
 
 fn file_slash_commands() -> Vec<serde_json::Value> {
@@ -535,6 +581,22 @@ async fn get_slash_command(Path(name): Path<String>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_skills_are_offered_and_a_plugins_only_when_it_is_on() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |p: &str, t: &str| { let f = d.path().join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, t).unwrap(); };
+        put("skills/asset-library/SKILL.md", "---\nname: asset-library\ndescription: Find any visual\n---\nbody");
+        put("skills/not-a-skill/readme.md", "x");
+        put("on/skills/scan/SKILL.md", "---\ndescription: Scan\n---\n");
+        put("off/skills/hidden/SKILL.md", "---\ndescription: Hidden\n---\n");
+        put("settings.json", r#"{"enabledPlugins":{"sec@m":true}}"#);
+        put("plugins/installed_plugins.json", &json!({"plugins": {
+            "sec@m": [{"installPath": d.path().join("on")}], "dark@m": [{"installPath": d.path().join("off")}]}}).to_string());
+        let got: Vec<String> = folder_skills(d.path()).into_iter().filter(|(_, f)| f.starts_with(d.path())).map(|(c, _)| c).collect();
+        assert_eq!(got, ["/asset-library", "/sec:scan"]);
+        assert_eq!(skill_line("---\nname: a\ndescription: Find any visual\n---\nbody", "description:"), "Find any visual");
+    }
 
     #[tokio::test]
     async fn slash_commands_do_not_offer_claude_diff() {
