@@ -87294,8 +87294,13 @@ function _recShowPlayer(d, body) {
   const dur = Math.max(1, Number(d.dur_ms || 0)), by = {};
   segs.forEach(s => { const who = _recSpeaker(s.text).who; if (who) (by[who] = by[who] || []).push(s); });
   p.querySelector('.rec-lanes').innerHTML = Object.keys(by).map(who => '<div class="rec-lane"><span class="rec-lane-who">' + esc(who === 'Them' && d.them_name ? d.them_name : who) + '</span>'
-    + '<div class="rec-lane-bar" onclick="_recLaneSeek(event)">' + by[who].map(s => '<i class="' + (who === 'You' ? 'you' : '') + '" style="left:' + (100 * s.from_ms / dur).toFixed(2)
-      + '%;width:' + Math.max(0.3, 100 * ((s.to_ms || s.from_ms) - s.from_ms) / dur).toFixed(2) + '%"></i>').join('') + '<b></b></div></div>').join('');
+    + '<div class="rec-lane-bar" onclick="_recLaneSeek(event)">' + by[who].map(s => '<i class="' + (who === 'You' ? 'you' : '') + '" data-left="' + (100 * s.from_ms / dur).toFixed(2)
+      + '" data-width="' + Math.max(0.3, 100 * ((s.to_ms || s.from_ms) - s.from_ms) / dur).toFixed(2) + '"></i>').join('') + '<b></b></div></div>').join('');
+  _recPlaceBars(p);
+}
+// Bars drawn from numbers in the recording: where each starts and how long it is, in percent.
+function _recPlaceBars(root) {
+  root.querySelectorAll('i[data-width]').forEach(e => { e.style.width = e.dataset.width + '%'; if (e.dataset.left) e.style.left = e.dataset.left + '%'; });
 }
 function _recLaneSeek(e) {
   const r = e.currentTarget.getBoundingClientRect();
@@ -87434,7 +87439,7 @@ function _recTalkHtml(i, them) {
   const n = (x, one) => x + ' ' + one + (x === 1 ? '' : 's');
   return '<div class="rec-side-sub">Who talked</div><div class="rec-talk">' + i.speakers.map(s =>
     '<div><div class="rec-talk-head"><b>' + (s.name === 'Them' ? '<button type="button" class="btn btn-text rec-them" title="Change this name" onclick="_recNameThem()">' + esc(them || 'Them') + '</button>' : esc(s.name)) + '</b><span>' + s.share_pct + '% · ' + esc(_recClock(s.talk_ms)) + '</span></div>'
-    + '<div class="rec-talk-bar"><i class="' + (s.name === 'You' ? 'you' : '') + '" style="width:' + Number(s.share_pct) + '%"></i></div>'
+    + '<div class="rec-talk-bar"><i class="' + (s.name === 'You' ? 'you' : '') + '" data-width="' + Number(s.share_pct) + '"></i></div>'
     + '<div class="ui-help">' + esc([s.words_per_min ? s.words_per_min + ' words a minute' : '', 'longest turn ' + _recClock(s.longest_ms), n(s.questions, 'question'), n(s.fillers, 'filler word')].filter(Boolean).join(' · ')) + '</div></div>').join('') + '</div>';
 }
 async function _recEdit(body) {
@@ -87540,6 +87545,7 @@ function _recRenderSide() {
       : '<div class="ui-help">' + (d.live ? 'The calendar event is matched when the recording ends.' : 'No calendar event overlaps this recording. Events come from the amux calendar and connected Google calendars.') + '</div>';
   }
   box.innerHTML = h;
+  _recPlaceBars(box);
 }
 function _recAddWorker(raw) {
   const d = _recDetail; if (!d) return;
