@@ -164,6 +164,11 @@ def main():
         while True:
             # Wake periodically so the frame changes when a busy turn ends.
             if not select.select([fd], [], [], 0.2)[0]:
+                # Escape with nothing right behind it is the key, as in the real
+                # CLIs (they wait some milliseconds). Held open, it took the
+                # "[a" of a message pasted three seconds later for an arrow key.
+                if state == "esc":
+                    state = None
                 global pending_restore
                 if pending_restore and time.time() >= pending_restore[0]:
                     buf[:] = list(pending_restore[1])

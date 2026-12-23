@@ -52,7 +52,8 @@ const start = async name => {
   return launches(name).at(-1).argv || [];
 };
 const restartWorker = async name => {
-  await amux.req('POST', `/api/sessions/${name}/stop`);
+  const stopped = await amux.req('POST', `/api/sessions/${name}/stop`, undefined, 30000, OWNER());   // only the owner stops a worker
+  check('the owner stops ' + name, stopped.status < 300, stopped);
   await waitFor(name + ' stopped', async () => !(await amux.req('GET', `/api/sessions/${name}`)).body.running, 30000).catch(() => {});
   return start(name);
 };
