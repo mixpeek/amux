@@ -556,6 +556,11 @@ fi
 _target_guard="$(cd "$(dirname "$0")" && pwd)/cargo-target-guard.py"
 _budget="$(cd "$(dirname "$0")" && pwd)/cargo-budget.py"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}"
+# Which checkout is building, for build scripts to depend on
+# (crates/amux-server/build_script.rs): the shared folder holds one compiled
+# copy of each script and otherwise reuses another checkout's.
+AMUX_CARGO_CHECKOUT="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+export AMUX_CARGO_CHECKOUT
 _guard_cmd=(python3 "$_target_guard" run --target "$CARGO_TARGET_DIR")
 if [ "${1:-}" = "clean" ]; then _guard_cmd+=(--exclusive-run); fi
 # Cargo's explicit --target-dir wins over the environment. Lease both roots.

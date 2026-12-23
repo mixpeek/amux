@@ -1,8 +1,11 @@
 //! Migration runner (RR-0019).
 //!
-//! Migrations are numbered SQL files embedded at compile time from
+//! Migrations are SQL files embedded at compile time from
 //! `crates/amux-server/migrations/`. Applied in order inside one exclusive
-//! transaction each, tracked in `_amux_migrations`. Two special forms:
+//! transaction each, tracked in `_amux_migrations` by version, so one that
+//! lands after a later-dated one still runs. A new one is
+//! `YYYYMMDDHHMMSS_name.sql` and needs no entry here (migration_files.rs).
+//! Two special forms:
 //!
 //! - Plain SQL statements: executed as a batch.
 //! - `-- ADDCOL: <table> <column> <decl...>` directive lines: applied as
@@ -17,6 +20,7 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
+#[derive(Clone, Copy)]
 struct Migration {
     version: i64,
     name: &'static str,
@@ -49,7 +53,24 @@ fn known_name_alias(version: i64, recorded: &str, registered: &str) -> bool {
 
 // Embedded at compile time so the binary is self-contained (single-artifact
 // deploy is one of the four reasons this rewrite exists).
-const MIGRATIONS: &[Migration] = &[
+include!(concat!(env!("OUT_DIR"), "/timestamped_migrations.rs"));
+
+/// Every migration, in the order they apply: the numbered ones, then the
+/// timestamped ones.
+const MIGRATIONS: &[Migration] = &{
+    let mut all = [NUMBERED[0]; NUMBERED.len() + TIMESTAMPED.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < NUMBERED.len() { NUMBERED[i] } else { TIMESTAMPED[i - NUMBERED.len()] };
+        i += 1;
+    }
+    all
+};
+
+/// The migrations from before 2026-12-23, by number. Add no more here: this
+/// array is one line every waiting change edited, so each conflicted with the
+/// next. Name a new file by time instead.
+const NUMBERED: &[Migration] = &[
     Migration {
         version: 1,
         name: "0001_baseline",
@@ -1875,7 +1896,7 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> anyhow::Result
 
 #[cfg(test)]
 mod registration_guard {
-    use super::MIGRATIONS;
+    use super::{MIGRATIONS, NUMBERED, TIMESTAMPED};
 
     /// A `.sql` file nobody registered is a migration that NEVER RUNS, and
     /// nothing anywhere says so (AF-99).
@@ -1923,7 +1944,7 @@ mod registration_guard {
             "migration file(s) on disk but NOT in the MIGRATIONS array: {unregistered:?}. \
              An unregistered migration never runs: the server boots clean, the schema \
              silently lags the code, and the first symptom is a query failing somewhere \
-             far away. Add a Migration{{version, name, sql: include_str!(..)}} entry. \
+             far away. Name it YYYYMMDDHHMMSS_what.sql and it registers itself. \
              (If this is not your file, a peer is mid-work — tell them rather than \
              registering it for them.)"
         );
@@ -1933,11 +1954,22 @@ mod registration_guard {
         );
     }
 
-    /// Versions must be dense and ascending, or `apply_all`'s ordering and the
-    /// `_amux_migrations` bookkeeping stop lining up with the filenames.
+    /// A timestamped migration's version is its filename's time, after every
+    /// numbered one, so a fresh database applies them in the order written.
+    #[test]
+    fn timestamped_versions_ascend_and_match_their_filenames() {
+        assert_eq!(MIGRATIONS.len(), NUMBERED.len() + TIMESTAMPED.len());
+        assert!(MIGRATIONS.windows(2).all(|w| w[0].version < w[1].version), "applied in version order");
+        for m in TIMESTAMPED {
+            assert!(m.name.starts_with(&format!("{:014}_", m.version)), "{}", m.name);
+        }
+    }
+
+    /// Numbered versions must be dense and ascending, or `apply_all`'s ordering
+    /// and the `_amux_migrations` bookkeeping stop lining up with the filenames.
     #[test]
     fn versions_are_dense_and_match_their_filenames() {
-        for (i, m) in MIGRATIONS.iter().enumerate() {
+        for (i, m) in NUMBERED.iter().enumerate() {
             let expected = i as i64 + 1;
             assert_eq!(
                 m.version, expected,
@@ -1947,7 +1979,7 @@ mod registration_guard {
                  against origin/main, this branch runs ahead of it, and a number that is free \
                  from outside can already be taken here. CI cannot see it (their branch builds \
                  against origin/main, where there is no conflict), so this guard is the first \
-                 thing that can. Renumber the incoming migration and its MIGRATIONS entry; do \
+                 thing that can. Rename the incoming file by time and drop its NUMBERED entry; do \
                  not send it back as their bug. Twice on PR #160; see CONTRIBUTING.md.",
                 m.name
             );

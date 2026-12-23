@@ -3,6 +3,7 @@ name = "amux-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build_script.rs"
 description = "amux server binary: HTTP API, SQLite store, orchestrator runtime, backends."
 
 [dependencies]

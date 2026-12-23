@@ -385,13 +385,11 @@ if [ -n "$STAGED_MIG" ]; then
     done
   done
   if [ -n "$_mig_bad" ]; then
-    _mig_max=$(printf '%s\n%s\n' "$_mig_index" "$_mig_origin" | sed -n 's#.*/\([0-9]\{4\}\)_.*#\1#p' | sort -n | tail -1)
-    _mig_next=$(printf '%04d' $((10#${_mig_max:-0} + 1)))
     echo "" >&2
     echo "amux: verdict=migration_number_taken: a staged migration reuses a version number" >&2
     printf "  %b" "$_mig_bad" | sed '/^  $/d' >&2
-    echo "  The next free number (index and origin/main) is $_mig_next. Rename the file," >&2
-    echo "  then set its version and name in crates/amux-server/src/db/migrate.rs." >&2
+    echo "  Name it by time instead: $(date -u +%Y%m%d%H%M%S)_<what>.sql, and drop its entry" >&2
+    echo "  from crates/amux-server/src/db/migrate.rs. A timestamped file registers itself." >&2
     echo "  origin/main is read as last fetched; run git fetch origin main if it is old." >&2
     exit 1
   fi

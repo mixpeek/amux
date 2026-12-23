@@ -25,6 +25,8 @@ pub mod harness_store;
 pub mod interactions;
 pub mod memories;
 pub mod migrate;
+#[cfg(test)] // build.rs compiles it too, by path
+mod migration_files;
 pub mod queries;
 pub mod replay;
 pub mod task_graph_store;

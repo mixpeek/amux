@@ -12,6 +12,51 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class CargoWorktreeProvenance(unittest.TestCase):
+    def build_script(self, crate):
+        """The shipped build script, with what it reads."""
+        shutil.copyfile(REPO / 'crates/amux-server/build_script.rs', crate / 'build.rs')
+        (crate / 'src/db').mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / 'crates/amux-server/src/db/migration_files.rs', crate / 'src/db/migration_files.rs')
+        (crate / 'migrations').mkdir(exist_ok=True)
+        (crate / 'migrations/0001_first.sql').write_text('SELECT 1;\n')
+
+    def test_a_checkout_never_gets_anothers_build_script_or_migrations(self):
+        """2026-12-23: checkouts share one target, and one whose files were older
+        than the other's last build got the other's compiled script and output."""
+        with tempfile.TemporaryDirectory(prefix='amux-provenance-test-') as temp:
+            root = Path(temp).resolve()
+            env = dict(os.environ, CARGO_BUILD_JOBS='2', CARGO_TARGET_DIR=str(root / 'target'))
+            sides = {}
+            for name in ('a', 'b'):
+                crate = root / name / 'crates/probe'
+                (crate / 'src').mkdir(parents=True)
+                (root / name / 'Cargo.toml').write_text('[workspace]\nmembers=["crates/probe"]\nresolver="2"\n')
+                (crate / 'Cargo.toml').write_text('[package]\nname="amux-provenance-sides"\nversion="0.0.0"\nedition="2021"\n')
+                (crate / 'src/lib.rs').write_text(
+                    'pub struct Migration { pub version: i64, pub name: &\'static str, pub sql: &\'static str }\n'
+                    'include!(concat!(env!("OUT_DIR"), "/timestamped_migrations.rs"));\n'
+                    '#[test] fn names() { for m in TIMESTAMPED { println!("has {} {}", m.version, m.name); } }\n')
+                self.build_script(crate)
+                # The two scripts differ too, as an old and a new checkout's do.
+                script = crate / 'build.rs'
+                script.write_text(script.read_text().replace('fn main() {', f'fn main() {{\n    println!("cargo:rustc-env=PROBE_SIDE={name}");', 1))
+                (crate / 'src/lib.rs').write_text((crate / 'src/lib.rs').read_text() + '#[test] fn side() { println!("side {}", env!("PROBE_SIDE")); }\n')
+                (crate / f'migrations/2026122300000{len(sides)}_of_{name}.sql').write_text('SELECT 1;\n')
+                subprocess.run(['git', 'init', '-q', str(root / name)], check=True)
+                # Files older than any build: file time alone cannot tell the two apart.
+                for f in (root / name).rglob('*'):
+                    if f.is_file() and '.git' not in f.parts:
+                        os.utime(f, (1_700_000_000, 1_700_000_000))
+                sides[name] = root / name
+            for name in ('a', 'b', 'a', 'b'):
+                r = subprocess.run(['bash', str(REPO / 'scripts/safe-cargo.sh'), 'test', '-p', 'amux-provenance-sides',
+                                    '--lib', '--', '--nocapture', '--test-threads=1'], cwd=sides[name], env=env, text=True,
+                                   capture_output=True, timeout=1800)
+                self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+                self.assertIn(f'side {name}', r.stdout, f'checkout {name} ran the other build script')
+                self.assertIn(f'_of_{name}', r.stdout, f'checkout {name} did not embed its own migration')
+                self.assertNotIn('_of_' + ('b' if name == 'a' else 'a'), r.stdout, f'checkout {name} embedded the other migration')
+
     def test_detached_worktree_reuses_build_and_tracks_commits(self):
         with tempfile.TemporaryDirectory(prefix='amux-provenance-test-') as temp:
             root = Path(temp)
@@ -32,7 +77,7 @@ class CargoWorktreeProvenance(unittest.TestCase):
             (repo / '.gitignore').write_text('Cargo.lock\n')
             (crate / 'Cargo.toml').write_text('[package]\nname="amux-provenance-probe"\nversion="0.0.0"\nedition="2021"\n')
             (crate / 'src/lib.rs').write_text('pub const COMMIT: &str = env!("AMUX_BUILD_COMMIT_FULL");\n')
-            shutil.copyfile(REPO / 'crates/amux-server/build.rs', crate / 'build.rs')
+            self.build_script(crate)
             run(['git', 'add', '.']); run(['git', 'commit', '-qm', 'base'])
             worktree = root / 'worktree'
             run(['git', 'worktree', 'add', '-q', '--detach', str(worktree), 'HEAD'])

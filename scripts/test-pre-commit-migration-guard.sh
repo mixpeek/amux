@@ -34,7 +34,7 @@ git update-ref refs/remotes/origin/main HEAD
 git checkout -q --detach "$base"
 echo "-- new" >"$D/0116_new.sql" && git add "$D/0116_new.sql"
 out=$(run); expect "stale checkout reuses origin's number" refused $? "$out"
-grep -q "next free number (index and origin/main) is 0117" <<<"$out" || { fail=$((fail + 1)); echo "FAIL next free number not named"; }
+grep -qE "Name it by time instead: 20[0-9]{12}_" <<<"$out" || { fail=$((fail + 1)); echo "FAIL the timestamped name is not offered"; }
 git rm -q --cached "$D/0116_new.sql" && rm "$D/0116_new.sql"
 
 git checkout -q --detach refs/remotes/origin/main
@@ -42,6 +42,11 @@ git checkout -q --detach refs/remotes/origin/main
 echo "-- x" >"$D/0119_x.sql" && echo "-- y" >"$D/0119_y.sql" && git add "$D/0119_x.sql" "$D/0119_y.sql"
 out=$(run); expect "two staged migrations share a number" refused $? "$out"
 git rm -q --cached "$D/0119_x.sql" "$D/0119_y.sql" && rm "$D/0119_x.sql" "$D/0119_y.sql"
+
+# Named by time: two at once collide with nothing.
+echo "-- t" >"$D/20261223043000_t.sql" && echo "-- u" >"$D/20261223043001_u.sql" && git add "$D"
+out=$(run); expect "timestamped migrations" clear $? "$out"
+git rm -q --cached "$D/20261223043000_t.sql" "$D/20261223043001_u.sql" && rm "$D/20261223043000_t.sql" "$D/20261223043001_u.sql"
 
 echo "-- d" >"$D/0117_d.sql" && git add "$D/0117_d.sql"
 out=$(run); expect "the next free number" clear $? "$out"

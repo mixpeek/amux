@@ -3,7 +3,7 @@
 // (as clap's bare `version` did) answered "which amux is this?" wrongly on
 // every build.
 //
-// Same identity rules as crates/amux-server/build.rs, so the CLI and /health
+// Same identity rules as crates/amux-server/build_script.rs, so the CLI and /health
 // never disagree about what "dirty" or "unknown" mean:
 // - `git describe --tags --match 'v[0-9]*' --always` (release tag, commits
 //   since, sha; ios-build-*/desktop-latest tags never match). A shallow,
