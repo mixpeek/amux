@@ -24483,7 +24483,7 @@ function _peekBrowserRender() {
     head.innerHTML = (latest ? '<div class="pcu-now"><span class="pcu-now-label">Latest page · ' + esc(_pbtUrl(latest) || 'unknown page') + ' · ' + esc(timeAgo(latest.ts)) + '</span>' + _pbtShot(latest.data.screenshot, true) + '</div>' : '')
       + (profiles.length ? '<div class="pcu-apps"><span class="pcu-apps-label">Profiles used:</span>' + profiles.map(p => '<span class="pcu-chip">' + esc(p) + '</span>').join('') + '</div>' : '')
       + (pages.size ? '<div class="pcu-apps pbt-pages"><span class="pcu-apps-label">Pages (' + pages.size + '):</span>'
-        + [...pages.values()].sort((a, b) => b.steps - a.steps).slice(0, 30).map(p => '<button type="button" class="pcu-chip pbt-page' + (p.key === _peekBrowserPage ? ' active' : '') + '" aria-pressed="' + (p.key === _peekBrowserPage) + '" title="' + esc(p.url) + '" onclick="_peekBrowserPick(\'' + escJs(p.key) + '\')">'
+        + [...pages.values()].sort((a, b) => b.steps - a.steps).slice(0, 30).map(p => '<button type="button" class="btn btn-sm pbt-page' + (p.key === _peekBrowserPage ? ' active' : '') + '" aria-pressed="' + (p.key === _peekBrowserPage) + '" title="' + esc(p.url) + '" onclick="_peekBrowserPick(\'' + escJs(p.key) + '\')">'
           + esc(p.key.length > 60 ? p.key.slice(0, 57) + '…' : p.key) + ' <span class="pcu-ms">' + p.steps + '</span></button>').join('')
         + (_peekBrowserPage ? '<button type="button" class="btn" onclick="_peekBrowserPick(\'' + escJs(_peekBrowserPage) + '\')">Show every page</button>' : '') + '</div>' : '');
   }
