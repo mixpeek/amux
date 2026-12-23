@@ -926,7 +926,10 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     }
     // The owner's time wins; else the time the worker proposed; a time that
     // has already passed means now.
-    let send_at = edit.send_at.or_else(|| current.as_ref().and_then(|r| r["send_at"].as_i64())).filter(|t| *t > at);
+    // A message with a file goes when its worker runs the command again, so
+    // it takes no time (carries_file).
+    let file_row = carries_file(new_body.as_deref().or_else(|| current.as_ref().and_then(|r| r["text"].as_str())).unwrap_or(""));
+    let send_at = edit.send_at.or_else(|| current.as_ref().and_then(|r| r["send_at"].as_i64())).filter(|t| *t > at && !(direct && file_row));
     let new_state = match (approve, direct, send_at.is_some()) {
         (false, _, _) => "rejected",
         (true, true, true) => "scheduled",
@@ -989,7 +992,20 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     let worker = row["worker"].as_str().unwrap_or("").to_string();
     let host = row["host"].as_str().unwrap_or("").to_string();
     let edited = !row["draft_body"].as_str().unwrap_or("").is_empty();
-    let text = if approve && direct {
+    // A script-filed message with a file goes out only from the worker's own
+    // run of its command, which has the file (carries_file).
+    let by_script = approve && direct && carries_file(row["text"].as_str().unwrap_or(""));
+    if by_script {
+        tracing::info!(worker = %worker, id = %id, measured = true, n_considered = 1, verdict = "outbound_approved_for_script_resend",
+            "outbound: an approved message names a file only its worker's send script has; the worker sends it, not the server");
+    }
+    let text = if by_script {
+        format!(
+            "[amux outbound] {id} approved by {by}: amux cannot attach the file itself. Run the same send command again now, with the same text and the same file, and it goes out once.{}{}",
+            edited_notice(&row),
+            note.as_deref().map(|n| format!("\nOwner's note: {n}")).unwrap_or_default()
+        )
+    } else if approve && direct {
         format!(
             "[amux outbound] {id} approved by {by}: amux sends your {channel} message itself{}. Do not send it yourself.{}{}",
             send_at.map(|t| format!(" at {}", chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&chrono::Local).format("%a %b %-d %-I:%M %p").to_string()).unwrap_or_else(|| t.to_string()))).unwrap_or_else(|| " now".into()),
@@ -1016,10 +1032,10 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     }
     tracing::info!(worker = %worker, id = %id, decision, state = new_state, edited, by = %by, measured = true, n_considered = 1, verdict = "outbound_decided",
         "outbound: the owner decided a held outbound message");
-    if new_state == "approved" && direct {
+    if new_state == "approved" && direct && !by_script {
         crate::runtime_jobs::outbound_sender::kick();
     }
-    Json(json!({"ok": true, "id": id, "state": new_state, "send_at": row["send_at"], "edited": edited, "server_sends": direct,
+    Json(json!({"ok": true, "id": id, "state": new_state, "send_at": row["send_at"], "edited": edited, "server_sends": direct && !by_script,
         "window_until": row["window_until"], "worker_told": told.is_ok(), "worker_told_error": told.err()})).into_response()
 }
 
@@ -1353,6 +1369,75 @@ fn phone_key(s: &str) -> String {
     d[d.len().saturating_sub(10)..].to_string()
 }
 
+/// A text the server itself is sending right now through a send script, for
+/// an approval it already holds (the outbound sender claimed the row, or the
+/// CRM sender runs an approved touch). The script asks the text gate before it
+/// types, and by then the row reads `sending`, so the gate found no approved
+/// row and held the same words again as a new request under the script's
+/// fallback name (OUT-48 to OUT-51, 2026-12-23: approving a WhatsApp send
+/// re-held it and nothing went out). One release lets exactly one gate call
+/// through for this channel, recipient and text, and lapses with its guard.
+struct ServerRelease {
+    n: u64,
+    channel: String,
+    to: String,
+    text: String,
+}
+
+fn server_releases() -> &'static std::sync::Mutex<Vec<ServerRelease>> {
+    static R: std::sync::OnceLock<std::sync::Mutex<Vec<ServerRelease>>> = std::sync::OnceLock::new();
+    R.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn norm_text(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Held while the server's own send script runs; dropping it withdraws an
+/// unused release.
+pub struct ServerReleaseGuard(u64);
+
+impl Drop for ServerReleaseGuard {
+    fn drop(&mut self) {
+        if let Ok(mut r) = server_releases().lock() {
+            r.retain(|x| x.n != self.0);
+        }
+    }
+}
+
+/// Let the server's own send of this exact text to this recipient pass the
+/// text gate once, while the guard lives.
+pub fn release_server_send(channel: &str, to: &str, text: &str) -> ServerReleaseGuard {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut r) = server_releases().lock() {
+        r.push(ServerRelease { n, channel: channel.to_ascii_lowercase(), to: phone_key(to), text: norm_text(text) });
+    }
+    ServerReleaseGuard(n)
+}
+
+/// Spend a release that matches, if the server holds one.
+pub fn take_server_release(channel: &str, to: &str, text: &str) -> bool {
+    let (ch, k, t) = (channel.to_ascii_lowercase(), phone_key(to), norm_text(text));
+    let Ok(mut r) = server_releases().lock() else { return false };
+    match r.iter().position(|x| x.channel == ch && x.to == k && x.text == t && !k.is_empty()) {
+        Some(i) => {
+            r.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A text the send script filed for a message with a file: it ends with the
+/// `[file: <name>]` the script appends. The server cannot attach that file (it
+/// never had the path), so it does not send such a message itself; the
+/// worker's own run of the same command spends the approval and attaches it.
+pub fn carries_file(text: &str) -> bool {
+    let t = text.trim_end();
+    t.ends_with(']') && t.rfind("[file: ").is_some_and(|i| !t[i..].contains('\n'))
+}
+
 /// POST /api/outbound/text-gate {channel, to, text, reason?}: the check the
 /// send scripts (~/.amux/imessage/send-imessage.sh, ~/.amux/whatsapp/
 /// send-whatsapp.sh) make before a text leaves (owner, 12-04 via
@@ -1381,7 +1466,12 @@ async fn text_gate(State(state): State<AppState>, headers: HeaderMap, Json(b): J
             "outbound: a text to the owner's own number needs no approval");
         return Json(json!({"ok": true, "allowed": true, "why": "the owner's own number"})).into_response();
     }
-    let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if take_server_release(&channel, &to, &text) {
+        tracing::info!(channel = %channel, measured = true, n_considered = 1, verdict = "outbound_text_server_release",
+            "outbound: the server's own send of a message it holds an approval for passed the text gate once");
+        return Json(json!({"ok": true, "allowed": true, "why": "amux is sending a message the owner approved"})).into_response();
+    }
+    let norm = norm_text;
     let want = norm(&text);
     let rows: Vec<(i64, String, String)> = match state.store.read() {
         Ok(c) => c
@@ -2020,6 +2110,45 @@ mod tests {
         assert_eq!((code, v["allowed"].as_bool()), (StatusCode::OK, Some(true)), "the owner's own number is exempt: {v}");
         let (code, _) = json_of(gate(json!({"channel": "email", "to": "a@b.c", "text": "x"})).await).await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
+    }
+
+    /// OUT-48 to OUT-51, 2026-12-23: the owner approved a WhatsApp text the
+    /// send script had held; the sender claimed it (state `sending`) and ran
+    /// the script, whose text-gate check found no approved row and held the
+    /// same words again under the script's fallback name. Nothing went out.
+    /// The server's own run passes once; a photo's caption is left for the
+    /// worker's own run, which has the file.
+    #[tokio::test]
+    async fn an_approved_text_the_server_sends_is_not_held_again() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let gate = |h: HeaderMap, b: Value| text_gate(State(st.clone()), h, Json(b));
+        let msg = json!({"channel": "whatsapp", "to": "14155550123", "text": "hello there"});
+        let (code, v) = json_of(gate(worker("random"), msg.clone()).await).await;
+        assert_eq!(code, StatusCode::FORBIDDEN, "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let (code, d) = json_of(decide(&st, &HeaderMap::new(), &id, true, None).await).await;
+        assert_eq!((code, d["server_sends"].as_bool()), (StatusCode::OK, Some(true)), "{d}");
+        let n = parse_id(&id).unwrap();
+        st.store.write(move |c| {
+            c.execute("UPDATE outbound_requests SET state='sending' WHERE id=?1", [n])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let release = release_server_send("whatsapp", "14155550123", "hello there");
+        let (code, v) = json_of(gate(worker("whatsapp-script"), msg).await).await;
+        drop(release);
+        assert_eq!((code, v["allowed"].as_bool()), (StatusCode::OK, Some(true)), "the server's own send is not held again: {v}");
+        let rows: i64 = st.store.read().unwrap().query_row("SELECT COUNT(*) FROM outbound_requests", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1, "no second request was filed");
+
+        let photo = json!({"channel": "whatsapp", "to": "14155550124", "text": "a view [file: photo.jpg]"});
+        let (_, v) = json_of(gate(worker("random"), photo.clone()).await).await;
+        let pid = v["id"].as_str().unwrap().to_string();
+        let (code, d) = json_of(decide(&st, &HeaderMap::new(), &pid, true, None).await).await;
+        assert_eq!((code, d["state"].as_str(), d["server_sends"].as_bool()), (StatusCode::OK, Some("approved"), Some(false)),
+            "the server cannot attach the file, so the worker's run sends it: {d}");
+        let (code, v) = json_of(gate(worker("random"), photo).await).await;
+        assert_eq!((code, v["id"].as_str()), (StatusCode::OK, Some(pid.as_str())), "the worker's run spends the approval: {v}");
     }
 
     #[tokio::test]

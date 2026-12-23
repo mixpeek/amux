@@ -25,7 +25,7 @@ LOG="$HOME/.amux/imessage/send.log"
 U="${AMUX_URL:-$(amux url 2>/dev/null)}"
 G=$(mktemp)
 code=$(curl -sk --max-time 20 -o "$G" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-  -H "X-Amux-Session: ${AMUX_SESSION:-imessage-script}" "$U/api/outbound/text-gate" \
+  -H "X-Amux-Session: ${AMUX_SESSION:-${AMUX_ISOLATED_WORKER:-imessage-script}}" "$U/api/outbound/text-gate" \
   -d "$(python3 -c 'import json,sys; print(json.dumps({"channel":"imessage","to":sys.argv[1],"text":sys.argv[2]}))' "$1" "$2")")
 gate="$(cat "$G")"; rm -f "$G"
 if [ "$code" != 200 ]; then

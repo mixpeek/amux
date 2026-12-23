@@ -20,7 +20,8 @@
 //! Off with AMUX_WHATSAPP_APP=0. Needs AMUX_OWNER_PHONE (the self chat's
 //! number). Verdicts: bridge_whatsapp_app_filed,
 //! bridge_whatsapp_app_read_failed, bridge_whatsapp_app_launched,
-//! bridge_outbound_waiting.
+//! bridge_outbound_waiting; the script's text-gate check for a send the
+//! server holds an approval for logs outbound_text_server_release.
 
 use super::{setting, Inbound};
 use rusqlite::{params, OpenFlags, OptionalExtension};
@@ -275,9 +276,8 @@ pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
     if phone.is_empty() {
         return Err("final: no phone number".into());
     }
-    // AMUX_WHATSAPP_DIRECT: the script's own first step asks this server to
-    // send; from here it must type into the app, or it would loop.
-    let run = tokio::process::Command::new(script()).arg(&phone).arg(text).env("AMUX_WHATSAPP_DIRECT", "1").kill_on_drop(true).output();
+    let (mut cmd, _release) = script_send(&phone, text);
+    let run = cmd.output();
     let out = tokio::time::timeout(Duration::from_secs(240), run).await
         .map_err(|_| "send-whatsapp.sh took over 240 s".to_string())?.map_err(|e| e.to_string())?;
     let said = String::from_utf8_lossy(&out.stdout).to_string();
@@ -288,6 +288,21 @@ pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
     r?;
     remember_sent(text);
     Ok(format!("app:{}", super::now_ms()))
+}
+
+/// The send script run for a text the server holds an approval for, with
+/// the release that lets the script's own text-gate check through once while
+/// the guard lives. Without it the gate held the approved words again as a
+/// new request and nothing went out (OUT-48 to OUT-51, 2026-12-23). Every
+/// caller of [`send_to`] is already allowed to send: the owner's own number,
+/// a CRM touch the owner approved, or a claimed approved outbound row.
+fn script_send(phone: &str, text: &str) -> (tokio::process::Command, crate::api::outbound::ServerReleaseGuard) {
+    let release = crate::api::outbound::release_server_send("whatsapp", phone, text);
+    let mut cmd = tokio::process::Command::new(script());
+    // AMUX_WHATSAPP_DIRECT: the script's own first step asks this server to
+    // send; from here it must type into the app, or it would loop.
+    cmd.arg(phone).arg(text).env("AMUX_WHATSAPP_DIRECT", "1").kill_on_drop(true);
+    (cmd, release)
 }
 
 /// What amux sent, so the self-chat reader does not take its own answer as
@@ -348,6 +363,23 @@ mod tests {
         assert!(!classify(Some(4), "rc=4 error 1002: not allowed to send keystrokes").unwrap_err().starts_with("wait:"));
         assert!(classify(Some(5), "rc=5 Return pressed, not in the database").unwrap_err().starts_with("final:"), "possibly sent: never retyped");
         assert!(!classify(None, "").unwrap_err().starts_with("wait:"));
+    }
+
+    /// While the server runs the send script for a text it may send, the
+    /// script's text-gate check for those exact words passes once; another
+    /// text or recipient does not, and the release ends with the run.
+    #[test]
+    fn the_servers_own_script_run_passes_the_text_gate_once() {
+        use crate::api::outbound::take_server_release;
+        let (_cmd, guard) = script_send("15550007001", "approved words");
+        assert!(!take_server_release("whatsapp", "15550007001", "other words"));
+        assert!(!take_server_release("whatsapp", "15550007002", "approved words"));
+        assert!(take_server_release("whatsapp", "15550007001", "approved  words"), "the run's own check passes");
+        assert!(!take_server_release("whatsapp", "15550007001", "approved words"), "once");
+        drop(guard);
+        let (_cmd, guard) = script_send("15550007003", "later words");
+        drop(guard);
+        assert!(!take_server_release("whatsapp", "15550007003", "later words"), "no release outlives its run");
     }
 
     #[test]

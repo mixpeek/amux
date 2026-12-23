@@ -82,7 +82,10 @@ pub fn recover(conn: &rusqlite::Connection, at: i64) -> rusqlite::Result<usize> 
 }
 
 /// The next due row: approved, or scheduled and its time has come, not
-/// waiting out a retry. Claimed by moving it to `sending`.
+/// waiting out a retry. Claimed by moving it to `sending`. A text the send
+/// script filed for a message with a file (`outbound::carries_file`) is never
+/// claimed: the server has no file to attach, and typing the text alone would
+/// send the words without the photo. Its worker's own run spends it.
 /// A claimed row: id, channel, recipient, text, the state it was claimed
 /// from, and the time it was due.
 pub type Claimed = (i64, String, String, String, String, i64);
@@ -98,6 +101,7 @@ pub fn claim(conn: &rusqlite::Connection, at: i64) -> rusqlite::Result<Option<Cl
           WHERE channel IN ('whatsapp', 'imessage', 'sms')
             AND (state='approved' OR (state='scheduled' AND send_at <= ?1))
             AND COALESCE(next_try_at, 0) <= ?1
+            AND NOT (rtrim(body) LIKE '%[file: %]')
           ORDER BY COALESCE(send_at, decided_at) LIMIT 20",
     )?;
     let rows: Vec<_> = st
@@ -331,6 +335,22 @@ mod tests {
         assert_eq!(finish(&c, s, "approved", 100, &classify(Ok("wa:ABC".into())), 2000).unwrap(), "sent");
         let note: String = c.query_row("SELECT result_note FROM outbound_requests WHERE id=?1", [s], |r| r.get(0)).unwrap();
         assert_eq!(note, "sent: wa:ABC");
+    }
+
+    /// OUT-48, 2026-12-23: the send script filed a photo's caption as
+    /// "<text> [file: <name>]". The server cannot attach the file, so it never
+    /// claims that row; the worker's own run of the command spends it.
+    #[test]
+    fn a_message_with_a_file_is_left_for_the_worker_script() {
+        let c = conn();
+        let photo = add(&c, "whatsapp", "approved", None);
+        c.execute("UPDATE outbound_requests SET body='here it is [file: photo.jpg]' WHERE id=?1", [photo]).unwrap();
+        assert!(crate::api::outbound::carries_file("here it is [file: photo.jpg]"));
+        assert!(!crate::api::outbound::carries_file("a [file: note] and more words"));
+        assert!(claim(&c, 1000).unwrap().is_none(), "the server never types a file's caption alone");
+        assert_eq!(state(&c, photo), "approved", "left approved for the worker's own run");
+        let text = add(&c, "whatsapp", "approved", None);
+        assert_eq!(claim(&c, 1000).unwrap().map(|r| r.0), Some(text), "a plain text still goes");
     }
 
     /// A server that stopped mid-send leaves `sending`: it is never resent.

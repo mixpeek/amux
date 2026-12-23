@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 
 use super::AppState;
 
+/// The lane a send that names no worker is held to (shared with the mail routes).
+const UNATTRIBUTED: &str = super::email::UNATTRIBUTED_LANE;
+
 fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
@@ -63,6 +66,20 @@ async fn send(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<V
     }
     let owner = owner_digits();
     let to_owner = !owner.is_empty() && digits(&to) == owner;
+    let mut headers = headers;
+    // FAIL CLOSED, the same rule as the mail routes (AMUX-3510): a caller
+    // that names no worker and proves no owner is held as lane
+    // `unattributed`. On 2026-12-23 an isolated worker's send script (its
+    // shell has no AMUX_SESSION) reached this route with no header and was
+    // treated as the owner; only the linked device being down kept it from
+    // going out unapproved.
+    if worker(&headers).is_none() && !to_owner && !super::session_verbs::owner_ui_proof(&state, &headers)
+        && super::human_proof::proven(&headers).is_none()
+    {
+        tracing::warn!(measured = true, n_considered = 1, verdict = "whatsapp_send_unattributed_held",
+            "whatsapp: a send named no worker and carried no owner proof; it is held as lane `unattributed`");
+        headers.insert("x-amux-session", axum::http::HeaderValue::from_static(UNATTRIBUTED));
+    }
     if let Some(w) = worker(&headers) {
         if !to_owner {
             // A worker's message to someone else waits for the owner.
@@ -99,4 +116,32 @@ pub fn routes() -> Router<AppState> {
         .route("/api/whatsapp/link", post(link))
         .route("/api/whatsapp/link/qr.svg", get(qr))
         .route("/api/whatsapp/send", post(send))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2026-12-23: a send with no worker header and no owner proof was
+    /// treated as the owner's own. It is held in Outbound as `unattributed`,
+    /// and nothing reaches WhatsApp.
+    #[tokio::test]
+    async fn a_send_that_names_no_worker_and_proves_no_owner_is_held() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        // No linked device and no send script in this home, whatever happens.
+        std::fs::write(home.path().join("server.env"),
+            "AMUX_OWNER_PHONE=14105550100\nAMUX_WHATSAPP_NATIVE=0\nAMUX_WHATSAPP_APP_SEND=/nonexistent/send-whatsapp.sh\n").unwrap();
+        let store = std::sync::Arc::new(crate::db::Store::open(&home.path().join("amux.db")).unwrap());
+        let st = AppState { store, started: std::time::Instant::now(), build_hash: "test".into(),
+            auth_token: None, reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)) };
+        let r = send(State(st.clone()), HeaderMap::new(),
+            Json(json!({"to": "14155550199", "text": "hello from nobody", "reason": "test"}))).await;
+        let code = r.status();
+        let b: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap_or(Value::Null);
+        assert_eq!((code, b["state"].as_str()), (StatusCode::ACCEPTED, Some("held")), "{b}");
+        let id = b["id"].as_str().unwrap().trim_start_matches("OUT-").parse::<i64>().unwrap();
+        let row = crate::api::outbound::get_in(&st.store.read().unwrap(), id).unwrap().unwrap();
+        assert_eq!(row["worker"], UNATTRIBUTED);
+    }
 }
