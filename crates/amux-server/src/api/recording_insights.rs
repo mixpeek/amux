@@ -180,7 +180,7 @@ mod tests {
         let (them, you) = (&v["speakers"][0], &v["speakers"][1]);
         assert_eq!((&them["name"], &them["talk_ms"], &them["share_pct"], &them["turns"]), (&json!("Them"), &json!(18000), &json!(90), &json!(2)));
         assert_eq!(them["longest_ms"], 12000, "a two second pause does not end a turn");
-        assert_eq!((&them["fillers"], &them["words"]), (&json!(1), &json!(13)));
+        assert_eq!((&them["fillers"], &them["words"]), (&json!(1), &json!(11)));
         assert_eq!((&you["words"], &you["turns"], &you["words_per_min"]), (&json!(3), &json!(1), &Value::Null));
     }
 

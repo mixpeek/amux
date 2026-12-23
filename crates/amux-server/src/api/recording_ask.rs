@@ -240,7 +240,8 @@ mod tests {
     fn missed_looks_back_two_to_ten_minutes_and_always_has_the_latest_line() {
         let lines: Vec<Value> = (0..60).map(|i| line(&format!("l{i}"), i * 30_000, "words")).collect();
         let n = |since| { let (l, _) = pick(&lines, "missed", since); assert_eq!(l.last().unwrap()["id"], "l59"); l.len() };
-        assert_eq!((n(0), n(5 * 60_000), n(3_600_000)), (5, 11, 21));
+        // A line that ended exactly where the window starts was heard before it.
+        assert_eq!((n(0), n(5 * 60_000), n(3_600_000)), (4, 10, 20));
         assert_eq!(pick(&lines, "ask", 0).0.len(), 60);
     }
 

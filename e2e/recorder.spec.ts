@@ -210,7 +210,8 @@ test('a second window never takes over a recording another window is still makin
   await openRecord(other);
   await other.evaluate(() => (window as any)._recorderSync(true));
   // Still recording in the first window, untouched by the second's sync.
-  expect((await other.evaluate(async (rid) => _recorderGet(rid), id))!.state).toBe('recording');
+  const seen = await other.evaluate(async (rid) => _recorderGet(rid), id);
+  expect(seen!.state, JSON.stringify(seen)).toBe('recording');
   await expect.poll(() => liveChunks(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
   // The first window closes mid-recording: once its lease lapses, the second adopts it.
   await page.close();
