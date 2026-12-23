@@ -67,7 +67,7 @@ async function record(page: Page, seconds: number): Promise<string> {
   // Chunks reach IndexedDB WHILE recording, before any stop.
   await expect.poll(() => liveChunks(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(Math.max(1, seconds - 1));
   const id = await page.evaluate(() => _recorderLive!.id);
-  await page.locator('#recorder-btn').click();
+  await page.locator('#rec-stop').click();
   await expect(page.locator('#recorder-btn')).toHaveAttribute('aria-pressed', 'false');
   return id;
 }
@@ -133,7 +133,7 @@ test('the Record tab meets the shared control contract', async ({ page }) => {
   expect(result.n_considered).toBeGreaterThan(0);
   expect(result.issues).toEqual([]);
   const btn = await page.locator('#recorder-btn').boundingBox();
-  expect(btn!.width).toBeGreaterThanOrEqual(96);
+  expect(btn!.height).toBeGreaterThanOrEqual(44);
   const width = page.viewportSize()!.width;
   const overflow = await page.locator('#record-view').evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(overflow, `record view overflows a ${width}px screen`).toBeLessThanOrEqual(0);
@@ -159,7 +159,7 @@ test('seconds reach amux while recording, so stopping leaves only the last few t
     const r = await page.request.get(`/api/recordings/sessions/${id}`, { headers: { Authorization: `Bearer ${token}` } });
     return r.ok() ? Number((await r.json()).tracks?.mic?.received || 0) : 0;
   }, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
-  await page.locator('#recorder-btn').click();
+  await page.locator('#rec-stop').click();
   const row = page.locator(`.recorder-item[data-rec-id="${id}"]`);
   await expect(row).toHaveAttribute('data-sync-state', 'synced', { timeout: 30_000 });
   const sc = sidecarFor(dir, id);
