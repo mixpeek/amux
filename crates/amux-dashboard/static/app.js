@@ -71113,7 +71113,10 @@ if (!boardItems.length) {
 // blew quota and took sessions with it), restore from the IDB mirror.
 if (!sessions.length) {
   _idb.get('sessions_cache').then(data => {
-    if (Array.isArray(data) && data.length && !sessions.length) {
+    // Only until the server has answered. An empty list from it means no workers:
+    // the saved copy brought a deleted last worker back, and it stayed, because
+    // every later read was "unchanged" (2026-12-18).
+    if (Array.isArray(data) && data.length && !sessions.length && !_sessionsReadAt) {
       sessions = data;
       lastSessionsJSON = JSON.stringify(data);
       render();
