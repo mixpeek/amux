@@ -4,9 +4,7 @@
 # process's cwd, and keeps fresh ones and in-use ones (2026-10-03: 1,674
 # leaked repo extracts, 49 GB, in /var/folders/.../T).
 set -uo pipefail
-# Never the live worktrees: each full run spent up to 120 s on them and could remove one.
-export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
-export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"   # under a full disk each run hunted real files for 2 minutes
+. "$(dirname "$0")/mac-cleanup-test-env.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/ut.XXXXXX")"; R="$T/root"; mkdir -p "$R"
 mkdir -p "$R/tmp.oldidle1" "$R/tmp.fresh0001" "$R/tmp.oldinuse1" "$R/other.keepme"

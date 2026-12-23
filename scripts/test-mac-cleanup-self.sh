@@ -8,9 +8,7 @@
 # log, and adds a "self ..." constraint for each failing rule. Every input is a
 # fixture here: no cell reads the live database or logs.
 set -euo pipefail
-# Never the live worktrees: each full run spent up to 120 s on them and could remove one.
-export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
-export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"   # under a full disk each run hunted real files for 2 minutes
+. "$(dirname "$0")/mac-cleanup-test-env.sh"
 HERE=$(cd "$(dirname "$0")" && pwd)
 TICK="$HERE/mac-cleanup-tick.sh"
 FIX=$(mktemp -d "${TMPDIR:-/tmp}/self.XXXXXX")
