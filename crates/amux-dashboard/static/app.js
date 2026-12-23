@@ -33497,7 +33497,7 @@ function _linkifyWorkerNames(html, extra) {
         if (!at && !/[-_\d]/.test(name)) return all;
         made++;
         return '<a class="md-worker-link wk-name-link" href="#peek=' + encodeURIComponent(name) + '" data-worker="' + esc(name)
-          + '" title="Open ' + esc(name) + '" onclick="return _wkNameLinkClick(event,this)">'
+          + '" title="Open ' + esc(name) + '" draggable="false" onclick="return _wkNameLinkClick(event,this)">'
           + '<span class="md-worker-dot" data-status="' + esc(typeof _mdWorkerDotStatus === 'function' ? _mdWorkerDotStatus(name) : 'none') + '" aria-hidden="true"></span>'
           + at + esc(name) + '</a>';
       });
@@ -33508,20 +33508,56 @@ function _linkifyWorkerNames(html, extra) {
 // A plain click opens the worker; ⌘/Ctrl/middle click keeps the browser's own
 // new-tab behaviour (the href is the worker's #peek= deep link). The row or
 // post the link sits in never sees the click.
+//
+// A CLICK THAT SELECTS TEXT IS NOT A CLICK ON THE LINK (owner, 2026-12-23:
+// "When I highlight text in terminal and click cmd c it opens a new
+// terminal"). Worker names in terminal output are links, and the first click
+// of a double or triple click (select a word, select a line) landed on one and
+// opened that worker in place of the one he was reading, just before his
+// Cmd+C. Measured in his Mac app the same minute: worker-name-link "opened" at
+// 11:31:02Z, tubescience-decomp-app to mxp-tubescience, and no Cmd+C handler
+// opens anything. So the open waits out a second click, and is dropped when the
+// gesture became a selection. `draggable="false"` lets a drag that starts on a
+// name select text instead of dragging the link. Every outcome is a
+// worker-name-link beacon with its `how`, so a selection that still opens a
+// worker shows up as verdict "opened" beside selection_chars > 0.
+let _wkNameOpenTimer = null;
+const _WK_NAME_OPEN_WAIT_MS = 300;
+function _wkNameSelChars() {
+  try { return String(window.getSelection() || '').trim().length; } catch (e) { return 0; }
+}
+function _wkNameBeacon(verdict, extra) {
+  const body = Object.assign({ kind: 'worker-name-link', verdict, measured: true, n_considered: 1, ver: APP_VER }, extra || {});
+  if (verdict !== 'opened') console.info('[amux] worker-name-link ' + verdict, body);
+  fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) }).catch(err => console.warn('worker-name-link beacon failed', err));
+}
 function _wkNameLinkClick(e, a) {
   e.stopPropagation();
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return true;
   e.preventDefault();
+  clearTimeout(_wkNameOpenTimer);
+  _wkNameOpenTimer = null;
   const name = a.dataset.worker || '';
+  // The second and third clicks of a word or line select.
+  if (e.detail > 1) { _wkNameBeacon('selection_kept', { how: 'multi_click', clicks: e.detail }); return false; }
+  const selNow = _wkNameSelChars();
+  if (selNow) { _wkNameBeacon('selection_kept', { how: 'selection_at_click', selection_chars: selNow }); return false; }
+  _wkNameOpenTimer = setTimeout(() => {
+    _wkNameOpenTimer = null;
+    const sel = _wkNameSelChars();
+    if (sel) { _wkNameBeacon('selection_kept', { how: 'selection_after_click', selection_chars: sel }); return; }
+    _wkNameOpen(name);
+  }, _WK_NAME_OPEN_WAIT_MS);
+  return false;
+}
+function _wkNameOpen(name) {
   const known = _mdWorkerKnown(name);
-  fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: 'worker-name-link', verdict: known ? 'opened' : 'unknown-worker', measured: true, n_considered: 1, ver: APP_VER }) })
-    .catch(err => console.warn('worker-name-link beacon failed', err));
+  _wkNameBeacon(known ? 'opened' : 'unknown-worker', { selection_chars: _wkNameSelChars() });
   _wkHoverHide();
-  if (!known) { showToast('No worker named ' + name + ' is running here'); return false; }
+  if (!known) { showToast('No worker named ' + name + ' is running here'); return; }
   openPeek(name);
   if (typeof _navSoon === 'function') _navSoon();
-  return false;
 }
 
 // Schedule ids in Messages are navigation, not inert provenance. Scheduler
@@ -52046,8 +52082,27 @@ function _peekOpenLink(e) {
 }
 document.getElementById('peek-body').addEventListener('click', _peekOpenLink);
 document.getElementById('peek-body').addEventListener('touchend', _peekOpenLink, {passive: false});
-document.addEventListener('mouseup', () => { peekCheckSelection(); _peekShowSelPopover(); });
+document.addEventListener('mouseup', () => { _peekSelMouseDown = false; peekCheckSelection(); _peekShowSelPopover(); });
 document.addEventListener('touchend', () => { peekCheckSelection(); setTimeout(_peekShowSelPopover, 50); });
+// A PHONE CHANGES A SELECTION WITH NO TOUCH EVENT THE PAGE SEES (owner,
+// 2026-12-23: "make sure whenever I highlight text this appears on every
+// device"). iOS and Android select a word on a long press and move the
+// selection with their own handles; neither drag reaches touchend here, so the
+// menu followed only the gesture that started it. A settled selectionchange
+// shows (or moves, or hides) it, except mid mouse-drag on a desktop, where
+// mouseup already does.
+let _peekSelMouseDown = false, _peekSelChangeT = null;
+document.addEventListener('mousedown', (e) => { if (e.button === 0) _peekSelMouseDown = true; }, true);
+// Going into a text box: its own editing menu takes over. A selection inside a
+// box fires no document selectionchange in every engine, so the focus says it.
+document.addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (t && t.matches && t.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) _peekHideSelPopover();
+});
+document.addEventListener('selectionchange', () => {
+  clearTimeout(_peekSelChangeT);
+  _peekSelChangeT = setTimeout(() => { if (!_peekSelMouseDown) _peekShowSelPopover(); }, 250);
+});
 // OS gestures, focus changes and cancelled touches need not emit mouseup or
 // touchend. Reconcile from the actual selection instead of retaining a latch
 // that suppresses every subsequent terminal request until the page reloads.
@@ -52060,12 +52115,24 @@ window.addEventListener('blur', peekCheckSelection);
 function _peekShowSelPopover() {
   const sel = window.getSelection();
   const text = sel ? sel.toString().trim() : '';
-  const body = document.getElementById('peek-body');
-  // Only show when selection is inside peek body. The chat tab (_chatMount)
-  // reuses this same element (class 'peek-chat'), but this popover was built
-  // for raw terminal output — over a narrow chat bubble it just overlaps the
-  // text it's covering. Native selection already offers copy there.
-  if (!text || !body || !sel.anchorNode || !body.contains(sel.anchorNode) || body.classList.contains('peek-chat')) {
+  // Wherever a worker's words are read: any text in the worker view, the
+  // terminal, the Chat tab (which reuses #peek-body as 'peek-chat'), Outbound,
+  // Messages and the other tabs. It was the terminal alone; the owner, on his
+  // iPhone in Outbound (2026-12-23): selecting a message body gave only iOS's
+  // "Copy Link with Highlight", "this copy with highlights thing is wrong".
+  // The Chat tab was left out because the menu covered the bubble it was over;
+  // it is now placed by its measured size, clear of the selection. A text box
+  // keeps its own editing menu, so a selection inside one is not ours.
+  const view = document.getElementById('peek-overlay');
+  const node = sel && sel.anchorNode;
+  const el = node && (node.nodeType === 1 ? node : node.parentElement);
+  const inView = !!(view && el && view.contains(el) && view.classList.contains('active'));
+  const boxSel = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+  const ae = document.activeElement;
+  // A focused box reports its selection through getSelection() with the
+  // anchor on its parent, so the focused element is checked as well.
+  const editing = !!((el && el.closest && el.closest(boxSel + ', #peek-sel-popover')) || (ae && ae !== document.body && ae.matches && ae.matches(boxSel)));
+  if (!text || !inView || editing || !sel.rangeCount) {
     _peekHideSelPopover();
     return;
   }
@@ -52105,19 +52172,25 @@ function _peekShowSelPopover() {
     };
     pop.addEventListener('mousedown', (e) => e.preventDefault()); // don't kill selection
   }
-  // Position above the selection
   const range = sel.getRangeAt(0);
   const rect = range.getBoundingClientRect();
   pop.style.display = 'flex';
-  // Default above selection; if no room, put below
-  const popH = 36;
-  const popW = 320;   // four buttons: Look up · Copy · Read aloud · Pin
-  let top = rect.top - popH - 8;
-  if (top < 8) top = rect.bottom + 8;
+  // Placed by its MEASURED size. A fixed 36x320 guess put it over the line it
+  // was meant to sit above once the font or zoom made it taller (the owner's
+  // screenshot, 2026-12-23: the menu covered the selected text). With a mouse
+  // it sits above the selection; on a touch screen below it, because iOS and
+  // Android draw their own copy menu above, and both stay usable.
+  const popH = pop.offsetHeight || 36, popW = pop.offsetWidth || 320, gap = 8;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const above = rect.top - popH - gap, below = rect.bottom + gap;
+  let top = touch ? (below + popH <= vh - gap ? below : above) : (above >= gap ? above : below);
+  top = Math.max(gap, Math.min(top, vh - popH - gap));
   let left = rect.left + (rect.width / 2) - (popW / 2);
-  left = Math.max(8, Math.min(left, window.innerWidth - popW - 8));
+  left = Math.max(gap, Math.min(left, vw - popW - gap));
   pop.style.top = top + 'px';
   pop.style.left = left + 'px';
+  pop.dataset.place = top >= rect.bottom ? 'below' : top + popH <= rect.top ? 'above' : 'over';
 }
 function _peekHideSelPopover() {
   const pop = document.getElementById('peek-sel-popover');

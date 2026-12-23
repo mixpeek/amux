@@ -13193,6 +13193,12 @@ span.box-grants { padding-left:var(--space-2); }
   padding: var(--space-1-5) var(--space-2-5);
   cursor: pointer;
   border-radius: var(--radius-md);
+  white-space: nowrap;
+}
+#peek-sel-popover { max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; }
+/* A finger needs a 44px target; the menu shows on phones too (2026-12-23). */
+@media (pointer: coarse), (max-width: 600px) {
+  .peek-sel-btn { min-height: 44px; min-width: 44px; }
 }
 
 /* Dictation learned a correction (app.js _dictLearnedToast). */

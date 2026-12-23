@@ -844,11 +844,23 @@ final class AmuxWebView: WKWebView {
         systemMenuWanted ? super.canPerformAction(action, withSender: sender) : false
     }
 
+    /// Over page text the menu is emptied, WebKit's own "Copy Link with
+    /// Highlight" menu included: removing the standard identifiers alone left
+    /// that item as the only one (owner, 2026-12-23, Outbound on his iPhone).
+    /// In a text box the system menu stays, Copy and Paste with it, minus that
+    /// item (EditMenuFilter). Logs `edit_menu verdict=` with what was removed.
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
-        guard !systemMenuWanted else { return }
-        for menu: UIMenu.Identifier in [.standardEdit, .lookup, .share, .learn, .replace, .format, .speech] {
-            builder.remove(menu: menu)
+        let before = builder.menu(for: .root)?.children.count ?? 0
+        if systemMenuWanted {
+            builder.replaceChildren(ofMenu: .root) { EditMenuFilter.dropLinkWithHighlight($0) }
+        } else {
+            for menu: UIMenu.Identifier in [.standardEdit, .lookup, .share, .learn, .replace, .format, .speech] {
+                builder.remove(menu: menu)
+            }
+            builder.replaceChildren(ofMenu: .root) { _ in [] }
         }
+        let after = builder.menu(for: .root)?.children.count ?? 0
+        logger.debug("edit_menu verdict=built mode=\(self.systemMenuWanted ? "system" : "amux_only", privacy: .public) root_before=\(before) root_after=\(after)")
     }
 }

@@ -8694,8 +8694,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wkNameBeacon": {
+      "kind": "command._wkNameBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_wkNameLinkClick": {
       "kind": "command._wkNameLinkClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wkNameOpen": {
+      "kind": "command._wkNameOpen",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

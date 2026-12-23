@@ -183,6 +183,8 @@ targets:
       - path: AmuxApp/Sources/DashboardPage.swift
       - path: AmuxApp/Sources/OfflineCopy.swift
       - path: AmuxApp/Sources/ServerPanes.swift
+      # The dashboard text menu without "Copy Link with Highlight" (EditMenuFilterTests).
+      - path: AmuxApp/Sources/EditMenuFilter.swift
       # The native Converse conversation's event logic (ConverseCoreTests).
       - path: AmuxApp/Sources/ConverseCore.swift
       # Bluetooth hex encoding and properties (BluetoothParseTests).
