@@ -132,9 +132,12 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 shims "$H/shim" "$H/calls" ps head sed awk seq sleep; : > "$H/calls"
 PATH="$H/shim:$PATH" AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run true 2> "$H/long.err" & w=$!
-i=0; while ! grep -q 'place 9 of 9' "$H/long.err" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+i=0; while ! grep -q 'place 9 of 9' "$H/long.err" 2>/dev/null && [ "$i" -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
 grep -q 'place 9 of 9' "$H/long.err" && ok "eight live tickets put the ninth gate at place 9" || bad "place: $(cat "$H/long.err")"
-: > "$H/calls"; sleep 6
+# Counted over polls, not seconds: at load 90 one poll took most of the 6 s this
+# slept, so the check failed with the count well inside its limit (12-22).
+: > "$H/calls"; i=0
+while [ "$(grep -c sleep "$H/calls")" -lt 4 ] && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
 polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
 { [ "$polls" -ge 2 ] && [ "$others" -le $((polls * 3 + 3)) ]; } && ok "a poll behind eight others starts at most 3 processes ($others in $polls polls)" || bad "$others processes in $polls polls: $(sort "$H/calls" | uniq -c | tr '\n' ' ')"
 [ "$(ls "$H/.amux/locks/land-gate" | grep -c '^wait-')" = 9 ] && ok "and no live ticket is dropped" || bad "tickets: $(ls "$H/.amux/locks/land-gate")"
