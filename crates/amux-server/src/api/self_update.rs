@@ -450,12 +450,8 @@ async fn fetch_upstream_for_activation(dir: &Path) -> Result<String, String> {
 /// equivalent anchor is `current_exe`.
 fn install_channel() -> (&'static str, Option<PathBuf>) {
     let exe = std::env::current_exe().unwrap_or_default();
-    let mut d = exe.parent().map(Path::to_path_buf);
-    while let Some(dir) = d {
-        if dir.join(".git").exists() {
-            return ("source", Some(dir));
-        }
-        d = dir.parent().map(Path::to_path_buf);
+    if let Some(dir) = find_amux_checkout(exe.parent()) {
+        return ("source", Some(dir));
     }
     let p = exe.to_string_lossy().to_string();
     if p.contains("/Cellar/") || p.contains("/homebrew/") || p.contains("/Homebrew/") {
@@ -472,23 +468,66 @@ fn install_channel() -> (&'static str, Option<PathBuf>) {
 /// reports `standalone` on a perfectly normal source install. `AMUX_REPO_DIR`
 /// names the checkout explicitly; otherwise the server's own CWD is tried.
 pub(crate) fn repo_dir() -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("AMUX_REPO_DIR") {
-        let p = PathBuf::from(v);
-        if p.join(".git").exists() {
-            return Some(p);
-        }
-    }
-    if let ("source", Some(d)) = install_channel() {
-        return Some(d);
-    }
-    let mut d = std::env::current_dir().ok();
+    repo_dir_from(
+        std::env::var_os("AMUX_REPO_DIR").map(PathBuf::from),
+        install_channel().1,
+        std::env::current_dir().ok(),
+    )
+}
+
+/// An amux checkout, as opposed to any git repository. A host whose home
+/// directory is itself a git repository (a dotfiles or company repo) used to
+/// resolve to it: the binary in `~/.local/bin` walked up into `~/.git`, so
+/// `GET /api/pull` reported that repository, read its HEAD against amux's main
+/// and said `off_main`, and the Pull button would have pulled it. Only a tree
+/// that carries amux's own server crate counts.
+pub(crate) fn is_amux_checkout(dir: &Path) -> bool {
+    dir.join(".git").exists() && dir.join("crates/amux-server/Cargo.toml").is_file()
+}
+
+/// The nearest amux checkout at or above `start`, skipping any other repository.
+fn find_amux_checkout(start: Option<&Path>) -> Option<PathBuf> {
+    let mut d = start.map(Path::to_path_buf);
     while let Some(dir) = d {
-        if dir.join(".git").exists() {
+        if is_amux_checkout(&dir) {
             return Some(dir);
+        }
+        if dir.join(".git").exists() {
+            not_amux_warn(&dir, "found walking up from the binary or working directory");
         }
         d = dir.parent().map(Path::to_path_buf);
     }
     None
+}
+
+fn not_amux_warn(dir: &Path, how: &str) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::warn!(dir = %dir.display(), how, measured = true, n_considered = 1,
+            verdict = "repo_dir_not_amux",
+            "a git repository that is not an amux checkout was passed over; set AMUX_REPO_DIR to the amux checkout");
+    });
+}
+
+/// The resolution order, with its inputs passed in so a test can build the
+/// home-directory-is-a-repo host without touching the process environment.
+pub(crate) fn repo_dir_from(
+    env: Option<PathBuf>,
+    from_exe: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(p) = env {
+        if is_amux_checkout(&p) {
+            return Some(p);
+        }
+        if p.join(".git").exists() {
+            not_amux_warn(&p, "named by AMUX_REPO_DIR");
+        }
+    }
+    if let Some(d) = from_exe {
+        return Some(d);
+    }
+    find_amux_checkout(cwd.as_deref())
 }
 
 /// The refusals, extracted so they can be TESTED. Inline in the handler they
@@ -819,6 +858,36 @@ mod tests {
         );
         run(&["push", "-u", "origin", "main"], &work);
         d
+    }
+
+    /// A host whose HOME is itself a git repository (not amux): the binary in
+    /// ~/.local/bin and a cwd of ~ both walked up into ~/.git, and /api/pull
+    /// reported that repository as the checkout this server builds from.
+    #[test]
+    fn a_home_directory_repo_that_is_not_amux_is_never_the_checkout() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        std::fs::create_dir_all(home.join(".git")).unwrap();
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        assert!(!is_amux_checkout(&home));
+        assert_eq!(find_amux_checkout(Some(home.join(".local/bin").as_path())), None);
+        assert_eq!(repo_dir_from(None, None, Some(home.clone())), None);
+        assert_eq!(repo_dir_from(Some(home.clone()), None, Some(home.clone())), None);
+
+        // An amux checkout inside that home is found, named or walked into.
+        let amux = home.join("amux");
+        std::fs::create_dir_all(amux.join(".git")).unwrap();
+        std::fs::create_dir_all(amux.join("crates/amux-server")).unwrap();
+        std::fs::write(amux.join("crates/amux-server/Cargo.toml"), "[package]\n").unwrap();
+        assert!(is_amux_checkout(&amux));
+        assert_eq!(repo_dir_from(Some(amux.clone()), None, Some(home.clone())), Some(amux.clone()));
+        assert_eq!(repo_dir_from(None, None, Some(amux.join("crates"))), Some(amux.clone()));
+        // A worktree has a .git FILE, not a directory; it still counts.
+        let wt = d.path().join("wt");
+        std::fs::create_dir_all(wt.join("crates/amux-server")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: elsewhere\n").unwrap();
+        std::fs::write(wt.join("crates/amux-server/Cargo.toml"), "[package]\n").unwrap();
+        assert_eq!(repo_dir_from(Some(wt.clone()), None, None), Some(wt));
     }
 
     /// The refusal that matters most: a dirty tree on a SHARED checkout, where

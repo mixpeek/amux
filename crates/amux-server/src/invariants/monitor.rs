@@ -5230,6 +5230,9 @@ mod tests {
         // so a panic here cannot leak a temp repo dir into every later test.
         let repo = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+        // repo_dir() accepts only an amux checkout, which carries this file.
+        std::fs::create_dir_all(repo.path().join("crates/amux-server")).unwrap();
+        std::fs::write(repo.path().join("crates/amux-server/Cargo.toml"), "[package]\n").unwrap();
         std::fs::write(
             repo.path().join("frustrations.md"),
             // The header's own template is indented on purpose; entries start at
