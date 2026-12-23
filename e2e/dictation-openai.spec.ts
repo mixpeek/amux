@@ -43,23 +43,37 @@ const OPENAI_FAILING = {
   recordings: { uses: { engine: 'gemini', available: true }, local: { available: false } },
 };
 
-test('the engine is chosen in the Dictation tab, and OpenAI is one of them', async ({ page }, info) => {
-  test.skip(info.project.name !== 'desktop', 'server-wide setting; covered by desktop');
+// The engine is one server-wide value that transcription-settings.spec.ts also
+// writes, and the two specs run at once on one server: this one answers
+// /api/transcription itself, so it reads and writes only its own value.
+test('the engine is chosen in the Dictation tab, and OpenAI is one of them', async ({ page }) => {
+  let engine = 'auto';
+  const posted: unknown[] = [];
+  const state = () => ({ ...OPENAI_FAILING, engine,
+    openai: { configured: true, model: 'gpt-transcribe' },
+    dictate: { ...OPENAI_FAILING.dictate, uses: { ...OPENAI_FAILING.dictate.uses, engine: engine === 'auto' ? 'gemini' : engine } } });
+  await page.route('**/api/transcription', async (r) => {
+    if (r.request().method() === 'POST') {
+      const body = r.request().postDataJSON();
+      posted.push(body);
+      engine = body.engine;
+    }
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state()) });
+  });
   await settle(page);
   await openSettings(page);
   const sel = page.locator('#dict-engine');
   await expect(sel.locator('option')).toHaveText(['Gemini', 'GPT (OpenAI)', 'Local model', 'Automatic']);
-  try {
-    await sel.selectOption('openai');
-    await expect.poll(async () => page.evaluate(async () =>
-      (await (await fetch('/api/transcription', { headers: (window as any)._authHeaders() })).json()).engine)).toBe('openai');
-    await expect(page.locator('#dict-engine')).toHaveValue('openai');
-    // Settings > Connect > Transcription offers the same choice.
-    await expect(page.locator('#transcription-engine option[value="openai"]')).toHaveCount(1);
-  } finally {
-    await cleanup('put the engine back to Automatic', () => page.evaluate(async () => fetch('/api/transcription', { method: 'POST',
-      headers: (window as any)._authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ engine: 'auto' }) })), info);
-  }
+  await expect(sel).toHaveValue('auto');
+  await sel.selectOption('openai');
+  await expect.poll(() => posted).toEqual([{ engine: 'openai' }]);
+  await expect(page.locator('#dict-engine')).toHaveValue('openai');
+  await sel.selectOption('gemini');
+  await expect.poll(() => posted.length).toBe(2);
+  expect(posted[1]).toEqual({ engine: 'gemini' });
+  await expect(page.locator('#dict-engine')).toHaveValue('gemini');
+  // Settings > Connect > Transcription offers the same choice.
+  await expect(page.locator('#transcription-engine option[value="openai"]')).toHaveCount(1);
 });
 
 test('a failing OpenAI key says why beside the engine, and the Mac line says OpenAI', async ({ page }) => {
@@ -107,7 +121,9 @@ test('in the Mac app, the Dictation tab has the keys for dictating in any app, a
     await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.action === 'dictation' && m.name === 'doubleTap'))).toBe(true);
 
     await page.evaluate(() => { (window as any)._macSent.length = 0; });
-    await page.locator('#dict-mac-double').uncheck();
+    // The switch hides its checkbox behind the track: click what a person clicks.
+    await page.locator('label.theme-toggle:has(#dict-mac-double)').click();
+    await expect(page.locator('#dict-mac-double')).not.toBeChecked();
     await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'doubleTap')?.value)).toBe(false);
     const rule = await page.evaluate(async () => JSON.parse((await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value)
       .find((h: any) => h.id === 'hk-dictate-globe'));
