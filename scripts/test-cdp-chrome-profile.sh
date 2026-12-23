@@ -16,12 +16,21 @@ if [ -z "$CHROME" ]; then
   echo "SKIP: no full Playwright Chromium on this machine"; echo "  population: 0 cells (unmeasured)"; exit 0
 fi
 TMP=$(mktemp -d); CH_PID=""; WEB_PID=""
-stop() { [ -z "$1" ] || { kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }; }
+# Chromium has ignored TERM on a loaded Mac and held this test for 23 minutes.
+stop() {
+  [ -n "$1" ] || return 0
+  kill "$1" 2>/dev/null || true
+  for _ in $(seq 1 50); do kill -0 "$1" 2>/dev/null || break; sleep 0.2; done
+  kill -KILL "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
 cleanup() { local rc=$?; set +e; stop "$CH_PID"; stop "$WEB_PID"; rm -rf "$TMP" 2>/dev/null || { sleep 1; rm -rf "$TMP" 2>/dev/null; }; exit "$rc"; }
 trap cleanup EXIT
 launch() { # <profile dir>: Chromium on its own data dir, its port file written by itself
+  # The mock keychain, as Playwright does: with the Mac's own, Chromium waited on it
+  # and loaded no page at all (2026-12-23), and it can prompt on the owner's screen.
   rm -f "$TMP/data/DevToolsActivePort"
-  "$CHROME" --headless=new --no-sandbox --remote-debugging-port=0 --user-data-dir="$TMP/data" --profile-directory="$1" --no-first-run about:blank >"$TMP/chrome.log" 2>&1 &
+  "$CHROME" --headless=new --no-sandbox --use-mock-keychain --password-store=basic --remote-debugging-port=0 --user-data-dir="$TMP/data" --profile-directory="$1" --no-first-run about:blank >"$TMP/chrome.log" 2>&1 &
   CH_PID=$!
   for _ in $(seq 1 300); do [ -s "$TMP/data/DevToolsActivePort" ] && return 0; sleep 0.1; done
   echo "FAIL: Chromium wrote no port file within 30 s"; tail -5 "$TMP/chrome.log"; exit 1

@@ -627,10 +627,15 @@ async function navStr(cdp, sid, url) {
   }
   await cdp.send('Page.enable', {}, sid);
   const loadEvent = cdp.waitForEvent('Page.loadEventFired', NAVIGATION_TIMEOUT);
-  const result = await cdp.send('Page.navigate', { url }, sid);
-  if (result.errorText) {
+  let result;
+  try {
+    result = await cdp.send('Page.navigate', { url }, sid);
+    if (result.errorText) throw new Error(result.errorText);
+  } catch (e) {
+    // Left waiting, its own timeout rejects with nobody listening 15 s later
+    // and takes the tab's daemon down with it.
     loadEvent.cancel();
-    throw new Error(result.errorText);
+    throw e;
   }
   if (result.loaderId) {
     await loadEvent.promise;
@@ -836,8 +841,8 @@ async function evalRawStr(cdp, sid, method, paramsJson) {
 // the owner's Chrome (see `open`), and Chrome throttles a page that is not
 // focused: a Google sign-in hung, a page rendered blank and buttons did
 // nothing until `Emulation.setFocusEmulationEnabled {enabled:true}` was sent
-// by hand. Every tab daemon now sends it right after it attaches, so every
-// command on that tab runs as if the page had focus. CDP_FOCUS_EMULATION=0
+// by hand. The daemon of a tab a worker opened sends it right after it attaches
+// (see keepAwake), so every command there runs as if the page had focus. CDP_FOCUS_EMULATION=0
 // turns it off. Each attach writes its verdict (cdp_focus_emulation_on, _off
 // or _failed) to ~/.amux/logs/cdp-helper.log.
 export async function emulateFocus(cdp, sid, env = process.env) {
@@ -876,22 +881,14 @@ async function runDaemon(targetId) {
     cdp.close();
     process.exit(1);
   }
-  helperLog({ ...(await emulateFocus(cdp, sessionId)), target: targetId, session: process.env.AMUX_SESSION || '' });
 
-  // A worker's window is minimized, and Chrome throttles a page nobody sees:
-  // Google's sign-in hung after the password, and Stripe Atlas and Calendly
-  // rendered nothing (amux-consulting-ops, 2026-12-23). This tells the page it
-  // has focus, for tabs a worker opened or navigates. Never for a tab the
-  // owner has open: a chat there would mark his messages read.
+  // Focus for the tabs a worker opened or navigates, never for a tab the owner
+  // has open: told it has focus, a chat there would mark his messages read.
   let awake = false;
   async function keepAwake() {
     if (awake) return;
-    try {
-      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
-      awake = true;
-    } catch (e) {
-      syncLog({ verdict: 'cdp_focus_emulation_failed', target: targetId, error: e.message });
-    }
+    awake = true;
+    helperLog({ ...(await emulateFocus(cdp, sessionId)), target: targetId, session: process.env.AMUX_SESSION || '' });
   }
   if (workerTabs().includes(targetId)) await keepAwake();
 
