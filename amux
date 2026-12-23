@@ -9046,7 +9046,8 @@ ever enters your session.
                  and where the button is, then clear the page. Nothing is
                  charged. The card's rules still apply: above the approval
                  limit it asks the owner, and it uses that approval.
-  --item         vault item name filter (optional; uses the first active item)
+  --item         vault item id (vlt_...) or part of its name (optional; uses
+                 the first active item)
   --profile      Chrome profile to use (default: default)
   --session      override session (default: $AMUX_SESSION)
 HELP
@@ -9188,6 +9189,7 @@ for m in d.get("mismatched") or []:
   print("  did not take: %s (field %s, %s)" % (m.get("key"), m.get("field"),
     "no option selected" if m.get("selected_index") == -1 else "wanted %s chars, holds %s" % (m.get("expected_len"), m.get("actual_len"))))
 if d.get("submitted") is False: print("  nothing was submitted")
+for i in d.get("available") or []: print("  active item: %s  %s" % (i.get("id") or "?", i.get("name") or ""))
 if d.get("approval_restored"): print("  the owner'"'"'s one-shot approval was given back (the card reached no field); retry once the page is right (verdict=vault_approval_restored)")' 2>/dev/null || echo "$result")
     echo "amux order: $emsg" >&2
     return 1

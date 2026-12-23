@@ -62,5 +62,10 @@ reply='{"ok":false,"error":"the checkout is showing Link'"'"'s \"Confirm it'"'"'
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
 ok "and says the approval was given back" 'grep -q "verdict=vault_approval_restored" "$TMP/e"'
 
+# 12-23: an unknown --item lists the active items.
+reply='{"error":"no active vault item has the id or a name containing '"'"'vlt_x'"'"'","available":[{"id":"vlt_fake1","name":"Fake card"}]}'
+cmd_order --amount 25 --merchant M --purpose p --item vlt_x >"$TMP/o" 2>"$TMP/e"; rc=$?
+ok "an unknown --item lists the active items by id" '[ "$rc" = 1 ] && grep -q "active item: vlt_fake1  Fake card" "$TMP/e"'
+
 echo "VERDICT: $([[ $fail -eq 0 ]] && echo PASS || echo FAIL) ($pass passed, $fail failed)"
 [[ $fail -eq 0 ]]

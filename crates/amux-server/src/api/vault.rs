@@ -1702,24 +1702,20 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             "error": "url must be an http(s) address of the checkout or product page"}));
     }
     let items = load_items(&home);
-    let item = if item_name.is_empty() {
-        items
-            .iter()
-            .find(|i| i["status"].as_str() == Some("active") && i["kind"].as_str() != Some("login"))
-    } else {
-        items.iter().find(|i| {
-            i["status"].as_str() == Some("active")
-                && i["kind"].as_str() != Some("login")
-                && i["name"]
-                    .as_str()
-                    .is_some_and(|n| n.to_lowercase().contains(&item_name))
-        })
-    };
-    let Some(item) = item.cloned() else {
+    let Some(item) = pick_order_item(&items, &item_name).cloned() else {
+        // Which active payment items exist, by id and name (never a value),
+        // so a caller that named the wrong one can name the right one.
+        let available: Vec<Value> = items.iter().filter(|i| order_item_usable(i))
+            .map(|i| json!({"id": i["id"], "name": i["name"]})).collect();
+        tracing::warn!(session = %session, item = %item_name, n_considered = items.len(), measured = true,
+            available = available.len(), verdict = "order_item_not_found",
+            "complete-order: no active payment item matches the requested id or name");
         return err(
             StatusCode::NOT_FOUND,
-            json!({"error": "no active vault item found",
-                   "hint": "the owner activates items from the dashboard"}),
+            json!({"error": if item_name.is_empty() { "no active vault item found".to_string() }
+                       else { format!("no active vault item has the id or a name containing '{item_name}'") },
+                   "available": available,
+                   "hint": "--item takes an item id (vlt_...) or part of its name; the owner activates items from the dashboard"}),
         );
     };
     let id = item["id"].as_str().unwrap_or("").to_string();
@@ -1975,6 +1971,26 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     }
 }
 
+fn order_item_usable(i: &Value) -> bool {
+    i["status"].as_str() == Some("active") && i["kind"].as_str() != Some("login")
+}
+
+/// The payment item an order names. Empty: the first active one. Otherwise an
+/// exact id first (12-23: `--item vlt_...` answered "no active vault item
+/// found" because only names were compared), then a name containing the
+/// filter. Both compared without case; `filter` arrives lowercased.
+pub(crate) fn pick_order_item<'a>(items: &'a [Value], filter: &str) -> Option<&'a Value> {
+    let filter = filter.trim().to_lowercase();
+    let mut usable = items.iter().filter(|i| order_item_usable(i));
+    if filter.is_empty() {
+        return usable.next();
+    }
+    let usable: Vec<&Value> = usable.collect();
+    usable.iter().find(|i| i["id"].as_str().is_some_and(|id| id.to_lowercase() == filter))
+        .or_else(|| usable.iter().find(|i| i["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&filter))))
+        .copied()
+}
+
 /// Drive the full checkout flow: start browser, navigate, walk through
 /// add-to-cart and checkout pages, and return a connected CDP client on the
 /// checkout page ready for payment field filling.
@@ -2142,6 +2158,26 @@ mod tests {
         assert!(!card_reached_no_field(&typed));
         let written = fill_outcome(&json!({"filled": [], "not_found": [], "mismatched": [{"key": "number"}]}));
         assert!(!card_reached_no_field(&written));
+    }
+
+    /// `--item` takes an id or part of a name; an inactive or login item is
+    /// never picked.
+    #[test]
+    fn an_order_item_is_named_by_id_or_by_name() {
+        let items = vec![
+            json!({"id": "vlt_aaa1", "name": "Ops card", "status": "active", "kind": "card"}),
+            json!({"id": "vlt_bbb2", "name": "Travel card", "status": "active", "kind": "card"}),
+            json!({"id": "vlt_ccc3", "name": "Old card", "status": "pending", "kind": "card"}),
+            json!({"id": "vlt_ddd4", "name": "Portal login", "status": "active", "kind": "login"}),
+        ];
+        let id = |f: &str| pick_order_item(&items, f).map(|i| i["id"].as_str().unwrap().to_string());
+        assert_eq!(id("").as_deref(), Some("vlt_aaa1"));
+        assert_eq!(id("vlt_bbb2").as_deref(), Some("vlt_bbb2"), "an id names its item");
+        assert_eq!(id("VLT_BBB2").as_deref(), Some("vlt_bbb2"));
+        assert_eq!(id("travel").as_deref(), Some("vlt_bbb2"), "part of a name still works");
+        assert_eq!(id("vlt_ccc3"), None, "an inactive item is never picked");
+        assert_eq!(id("vlt_ddd4"), None, "a login is never a payment item");
+        assert_eq!(id("vlt_zzz9"), None);
     }
 
     /// An uncertain submit holds every retry at that merchant (any card, any
