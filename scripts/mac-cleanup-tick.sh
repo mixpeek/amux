@@ -752,6 +752,7 @@ HEALTH_PS_CMD=${AMUX_CLEANUP_HEALTH_PS_CMD:-ps -Ao pid=,ppid=,uid=,pcpu=,etime=,
 # 10 h made two ticks in a row likely. <pid> -> CPU seconds; the clock is
 # injectable for the tests.
 HOG_CPUTIME_CMD=${AMUX_CLEANUP_HOG_CPUTIME_CMD:-ps -o time= -p}
+HOG_NAME_CMD=${AMUX_CLEANUP_HOG_NAME_CMD:-ps -o comm= -p}
 HOG_CLOCK_CMD=${AMUX_CLEANUP_HOG_CLOCK_CMD:-date +%s}
 # Leftover test helpers: a process whose command runs out of a pytest temp dir,
 # whose parent has exited (ppid 1), and that is older than TEST_ORPHAN_MIN. On
@@ -1464,7 +1465,15 @@ check_cpu_hogs() { # <dry:0|1>
       if [ "$DRY" = 1 ]; then echo "mac-cleanup: cpu hog $name pid=$pid at ${pcpu}% for two ticks would be restarted (dry run)"; continue; fi
       kill -TERM "$pid" 2>/dev/null || true
       for i in 1 2 3; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-      if kill -0 "$pid" 2>/dev/null; then echo "mac-cleanup: FAILED to restart cpu hog $name pid=$pid (still running after TERM)"; continue; fi
+      # A stuck helper ignores TERM. ReportCrash spent 33 h and 162 CPU minutes on
+      # one crashed process while every tick asked it politely (2026-12-22). KILL
+      # goes only to the same pid still carrying the same name.
+      if kill -0 "$pid" 2>/dev/null && [ "$(basename "$($HOG_NAME_CMD "$pid" 2>/dev/null)" 2>/dev/null)" = "$name" ]; then
+        kill -KILL "$pid" 2>/dev/null || true
+        for i in 1 2 3; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        echo "mac-cleanup: cpu hog $name pid=$pid ignored TERM, sent KILL (verdict=cpu_hog_killed)"
+      fi
+      if kill -0 "$pid" 2>/dev/null; then echo "mac-cleanup: FAILED to restart cpu hog $name pid=$pid (still running after TERM and KILL)"; continue; fi
       cpu_restart=$((cpu_restart+1)); mkdir -p "$STATE_DIR"
       printf '%s\trestarted\t%s\t%s\t%s%%\n' "$(date '+%F %T')" "$pid" "$name" "$pcpu" >> "$STATE_DIR/cpu-restarts.log"
       echo "mac-cleanup: cpu hog $name pid=$pid at ${pcpu}% for two ticks: restarted (a macOS helper launchd starts again on demand)"
@@ -2886,6 +2895,20 @@ worktree_pass_bg() { # <checkouts left unjudged>
   echo "mac-cleanup: worktree pass: $over checkouts not judged, one background pass of up to ${WORKTREE_PASS_S}s started (pid $!, log $STATE_DIR/worktree-pass.log) (verdict=worktree_pass_started)"
 }
 
+# Did this checkout's HEAD move in the last <hours>? Read from HEAD's mtime and
+# the time WRITTEN IN the reflog's last line, never the reflog file's mtime: git's
+# own housekeeping (`git reflog expire`, run by gc) rewrites every worktree's
+# reflog at once. On 2026-12-22 it had stamped 175 of amux's 214 in one minute, so
+# all 214 read active while 147 had not moved in 6 h, and checkouts piled up.
+# What cannot be read counts as moved, so it is kept.
+wt_moved_within() { # <gitdir> <hours>
+  perl -e 'my ($g, $h) = @ARGV; my @s = stat "$g/HEAD" or exit 0; my $t = $s[9];
+    if (open my $f, "<", "$g/logs/HEAD") { my $l; while (<$f>) { $l = $_ if /\S/ }
+      if (defined $l) { $l =~ /^[^\t]*> (\d+) [-+]\d{4}(?:\t|$)/ or exit 0; $t = $1 if $1 > $t } }
+    elsif (-e "$g/logs/HEAD") { exit 0 }
+    exit(time - $t < $h * 3600 ? 0 : 1)' "$1" "$2"
+}
+
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   if [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 0 ] && worktree_pass_live; then
     WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0; WORKTREES_OVER=0
@@ -2931,7 +2954,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     # spent 178 s judging 43 of 120 while landed, idle ones waited for rotation
     # (Mac RCA 20261213-111226). The same check runs again below; this one only
     # moves it ahead of the cost.
-    if [ -n "$(find "$gitdir/HEAD" "$gitdir/logs/HEAD" -mmin "-$(( idle_h * 60 ))" -print 2>/dev/null | head -1)" ]; then
+    if wt_moved_within "$gitdir" "$idle_h"; then
       n_active=$((n_active+1)); n_active_early=$((n_active_early+1)); continue
     fi
     # The worktree's own admin dir names the real repo toplevel two levels up
@@ -2972,7 +2995,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
         if printf '%s\n' "$cherry" | grep -q '^+'; then
           # Rewritten on the way in: idle a day, and the commit kept under a ref,
           # because an amend after the landing has the same author time and subject.
-          if [ -n "$(find "$gitdir/HEAD" "$gitdir/logs/HEAD" -mmin "-$(( WORKTREE_REWRITTEN_IDLE_H * 60 ))" -print 2>/dev/null | head -1)" ]; then n_unmerged=$((n_unmerged+1)); continue; fi
+          if wt_moved_within "$gitdir" "$WORKTREE_REWRITTEN_IDLE_H"; then n_unmerged=$((n_unmerged+1)); continue; fi
           how="landed rewritten"
         fi
       fi
@@ -2984,7 +3007,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     # 80,906-file mixpeek checkout at load 70; edits deeper down show up as
     # dirty in the status check below, so the deep walk bought nothing.
     rc=0
-    if [ -n "$(find "$gitdir/HEAD" "$gitdir/logs/HEAD" -mmin "-$(( idle_h * 60 ))" -print 2>/dev/null | head -1)" ]; then rc=1
+    if wt_moved_within "$gitdir" "$idle_h"; then rc=1
     else WORKTREE_WALK_DEPTH=3 dir_idle "$d" "$idle_h" "$WORKTREE_WALK_S" || rc=$?; fi
     if [ "$rc" = 1 ]; then n_active=$((n_active+1)); continue; fi
     if [ "$rc" = 2 ]; then n_unk=$((n_unk+1)); continue; fi
