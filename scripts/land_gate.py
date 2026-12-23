@@ -945,6 +945,174 @@ def rust_leg(repo, tree, files, base_tree_fn):
     return dict(out, verdict="rust_fail" if mine else "rust_pass", failing=mine, flaky=flaky, inherited=inherited)
 
 
+# ---------- the Rust leg handed to CI ----------
+#
+# On 2026-12-23 every gate ran at pressure=critical (load 110 to 186 on 28
+# cores). 11 of 61 gates in 24 h failed as rust_unmeasured or e2e_unmeasured,
+# 32 gate-hours, and four of them had e2e, push hooks and review all passing
+# (AF-1920). The local Rust leg could not finish, so it said nothing about the
+# code and the land started over at the back of the line.
+#
+# When the host is critical, or the local leg ends unmeasured, the gate pushes
+# the composed commit (origin/main plus the change, the exact bytes it would
+# land) to refs/heads/land-ci/<id>, dispatches rust.yml on that ref, and takes
+# the run's `test` job (every Rust test shard) as the leg's verdict. The run is
+# matched on the sha the gate pushed, so its tree IS the composed tree; the
+# receipt records both and the run's url. The wait is bounded: no run, or no
+# conclusion within AMUX_LAND_GATE_CI_RUST_WAIT_S, is rust_unmeasured with the
+# reason, never a pass. The ref is the workflow's input only (the merge queue's
+# mq/<id> does the same), so it skips the push hook, and it is deleted when the
+# verdict is read, together with the rest of that run.
+#
+# AMUX_LAND_GATE_CI_RUST: auto (default: host critical or local unmeasured),
+# always, off.
+CI_RUST_MODE = os.environ.get("AMUX_LAND_GATE_CI_RUST", "auto").strip().lower() or "auto"
+CI_RUST_WORKFLOW = os.environ.get("AMUX_LAND_GATE_CI_RUST_WORKFLOW", "rust.yml")
+CI_RUST_JOB = os.environ.get("AMUX_LAND_GATE_CI_RUST_JOB", "test")
+CI_RUST_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_CI_RUST_WAIT_S", "3600"))
+# One runs-list call (and one jobs call once the run exists) per poll, with a
+# freshly minted App token: at 120 s that is at most ~60 calls an hour per gate.
+CI_RUST_POLL_S = int(os.environ.get("AMUX_LAND_GATE_CI_RUST_POLL_S", "120"))
+
+
+def ci_gh(args):
+    """gh with a per-call App token (a wait outlives one token). Returns
+    (returncode, stdout, stderr). Replaced in tests."""
+    env = dict(os.environ)
+    mint = os.path.expanduser("~/.amux/github-app/get-token.sh")
+    if os.access(mint, os.X_OK):
+        try:
+            tok = subprocess.run([mint, "--min-remaining", "600", "--raw"], capture_output=True,
+                                 text=True, timeout=60).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            tok = ""
+        if tok:
+            env["GH_TOKEN"] = tok
+    try:
+        r = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+    return r.returncode, r.stdout, r.stderr
+
+
+def ci_push(repo, refspec):
+    """Push one refspec to origin without the push hook. Returns (ok, why)."""
+    try:
+        r = sh(["git", "-C", repo, "push", "--no-verify", "-q", "origin", refspec], timeout=300)
+    except subprocess.TimeoutExpired:
+        return False, "git push timed out"
+    return r.returncode == 0, (r.stderr or r.stdout).strip()[-300:]
+
+
+def ci_slug(repo):
+    url = git(repo, "remote", "get-url", "origin", check=False).strip()
+    m = re.search(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else ""
+
+
+def ci_rust_reason(load, local):
+    """Why the Rust verdict goes to CI, or "" to keep the local one."""
+    if CI_RUST_MODE in ("off", "0", "false", "no"):
+        return ""
+    if CI_RUST_MODE == "always":
+        return "always"
+    if local is None:
+        return "host_critical" if (load or {}).get("pressure") == "critical" else ""
+    return "local_unmeasured" if local.get("verdict") == "rust_unmeasured" else ""
+
+
+def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time):
+    """The Rust verdict from CI's run on the composed commit. Bounded by
+    CI_RUST_WAIT_S; every way it ends is logged with verdict=rust_leg_ci_offload."""
+    t0 = clock()
+    tree = git(repo, "rev-parse", composed + "^{tree}", check=False).strip()
+    slug = ci_slug(repo)
+    ref = "land-ci/%s-%d" % (composed[:12], os.getpid())
+    out = {"via": "ci", "ci_reason": why, "ci_workflow": CI_RUST_WORKFLOW, "ci_job": CI_RUST_JOB,
+           "ci_commit": composed, "ci_tree": tree, "ci_ref": ref}
+
+    def done(verdict, result, **kw):
+        out.update(kw, verdict=verdict, secs=round(clock() - t0))
+        log("verdict=rust_leg_ci_offload result=%s reason=%s commit=%s tree=%s run=%s secs=%d lane=%s" % (
+            result, why, composed[:12], tree[:12], out.get("ci_run_url", "-"), out["secs"], lane() or "human"))
+        return out
+
+    if not slug:
+        return done("rust_unmeasured", "no_repo", why_unmeasured="origin is not a GitHub repository; CI cannot be asked")
+    ok, err = ci_push(repo, "%s:refs/heads/%s" % (composed, ref))
+    if not ok:
+        return done("rust_unmeasured", "push_failed", why_unmeasured="could not push %s for CI: %s" % (ref, err))
+    run = None
+    try:
+        rc, _, err = ci_gh(["workflow", "run", CI_RUST_WORKFLOW, "--repo", slug, "--ref", ref])
+        if rc != 0:
+            return done("rust_unmeasured", "dispatch_failed",
+                        why_unmeasured="could not dispatch %s on %s: %s" % (CI_RUST_WORKFLOW, ref, err.strip()[-300:]))
+        runs_api = "repos/%s/actions/workflows/%s/runs?branch=%s&event=workflow_dispatch&per_page=10" % (
+            slug, CI_RUST_WORKFLOW, ref)
+        while True:
+            if run is None:
+                rc, body, _ = ci_gh(["api", runs_api])
+                try:
+                    runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else []
+                except ValueError:
+                    runs = []
+                # The exact sha the gate pushed: the run's tree is the composed tree.
+                run = next((r for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True)
+                            if r.get("head_sha") == composed), None)
+                if run:
+                    out.update(ci_run_id=run.get("id"), ci_run_url=run.get("html_url") or "")
+            if run is not None:
+                rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (slug, run.get("id"))])
+                try:
+                    jobs = json.loads(body).get("jobs") or [] if rc == 0 else []
+                except ValueError:
+                    jobs = []
+                job = next((j for j in jobs if j.get("name") == CI_RUST_JOB), None)
+                if job and job.get("status") == "completed":
+                    co = job.get("conclusion") or "-"
+                    out["ci_job_url"] = job.get("html_url") or ""
+                    if co == "success":
+                        return done("rust_pass", "pass", summary="CI %s job passed on the composed tree" % CI_RUST_JOB)
+                    if co == "failure":
+                        return done("rust_fail", "fail", failing=["CI %s job failed: %s" % (
+                            CI_RUST_JOB, out["ci_job_url"] or out.get("ci_run_url", ""))])
+                    return done("rust_unmeasured", "job_" + co,
+                                why_unmeasured="CI %s job ended %s" % (CI_RUST_JOB, co))
+            if clock() - t0 >= CI_RUST_WAIT_S:
+                if run is None:
+                    return done("rust_unmeasured", "no_run",
+                                why_unmeasured="CI had no %s run for commit %s (tree %s) after %ds" % (
+                                    CI_RUST_WORKFLOW, composed[:12], tree[:12], CI_RUST_WAIT_S))
+                return done("rust_unmeasured", "no_conclusion",
+                            why_unmeasured="CI's %s job did not finish in %ds" % (CI_RUST_JOB, CI_RUST_WAIT_S))
+            sleep(CI_RUST_POLL_S)
+    finally:
+        if run is not None and run.get("id"):
+            ci_gh(["run", "cancel", str(run["id"]), "--repo", slug])
+        dropped, _ = ci_push(repo, ":refs/heads/%s" % ref)
+        if not dropped:
+            log("verdict=rust_leg_ci_ref_drop_failed ref=%s" % ref)
+
+
+def rust_verdict(repo, tree, files, base_tree_fn, composed, load):
+    """The Rust leg: local, unless the host is critical or the local run ends
+    unmeasured, when CI's run on the composed commit decides (see above)."""
+    why = ci_rust_reason(load, None)
+    if why:
+        expr, _ = rust_filter(files, crate_pkgs(tree), tree)
+        if not expr:
+            return {"verdict": "rust_not_affected"}
+        return ci_rust_leg(repo, composed, why)
+    local = rust_leg(repo, tree, files, base_tree_fn)
+    why = ci_rust_reason(load, local)
+    if not why:
+        return local
+    out = ci_rust_leg(repo, composed, why)
+    out["local"] = {k: (str(v)[-600:] if k == "detail" else v) for k, v in local.items()}
+    return out
+
+
 # ---------- e2e ----------
 
 def affected(tree, base):
@@ -1529,7 +1697,8 @@ def gate(a):
     t_legs = time.time()
     ts = threading.Thread(target=do_side)
     ts.start()
-    legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_leg(repo, tree, files, base_tree)
+    legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
+        repo, tree, files, base_tree, composed, legs["load"])
     ts.join()
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
     legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
@@ -1596,6 +1765,14 @@ def render(legs):
                        + v["base_unmeasured"][-300:])
         if v.get("detail") and v["verdict"].endswith("unmeasured"):
             out.append("  " + str(v["detail"])[-1500:])
+        if v.get("via") == "ci":
+            out.append("  decided by CI (%s): %s job of %s on commit %s, tree %s: %s" % (
+                v.get("ci_reason"), v.get("ci_job"), v.get("ci_workflow"), str(v.get("ci_commit"))[:12],
+                str(v.get("ci_tree"))[:12], v.get("ci_run_url") or "no run"))
+            if v.get("why_unmeasured"):
+                out.append("  unmeasured: " + v["why_unmeasured"])
+            if (v.get("local") or {}).get("detail"):
+                out.append("  local run first: %s %s" % (v["local"].get("verdict"), v["local"]["detail"][-300:]))
     ck = legs.get("checks") or {}
     if ck:
         out.append("checks: %s %s" % (ck["verdict"], " ".join("%s=%s" % (x["name"], "pass" if x["pass"] else "FAIL")

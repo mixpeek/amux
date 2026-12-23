@@ -29,7 +29,7 @@ check(g.revert_blocks_first({}) is None, "no revert leg skips nothing")
 
 src = inspect.getsource(g.gate)
 check("revert_blocks_first(legs)" in src, "gate() asks before the slow legs")
-i, j = src.find("revert_blocks_first(legs)"), src.find("rust_leg(")
+i, j = src.find("revert_blocks_first(legs)"), src.find("rust_verdict(")
 check(0 <= i < j, "the question comes before the Rust leg")
 check('"load_skipped"' in src and "a.no_rust = a.no_e2e = a.no_review = skip" in src,
       "gate() skips load, Rust, e2e and review on that reason")

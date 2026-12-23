@@ -311,9 +311,138 @@ def main():
     deleted_scratch_checkout(tmp)
     unbuilt_exclusions_are_pruned()
     e2e_serves_the_composed_tree(tmp)
+    rust_leg_goes_to_ci(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
+
+
+def rust_leg_goes_to_ci(tmp):
+    """AF-1920: when the host is critical or the local Rust leg ends unmeasured,
+    CI's rust.yml `test` job on the composed commit decides, within a bounded
+    wait, and the receipt names the run. A stand-in gh answers from a script."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+    repo = os.path.join(tmp, "ci-repo")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    subprocess.run(["git", "-C", repo, "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
+    open(os.path.join(repo, "f"), "w").write("x\n")
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", "-C", repo, "add", "f"], check=True, env=env)
+    subprocess.run(["git", "-C", repo, "commit", "-qm", "c"], check=True, env=env)
+    sha = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    tree = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+    saved = {k: getattr(lg, k) for k in ("ci_gh", "ci_push", "rust_leg", "rust_filter", "crate_pkgs", "LOG",
+                                         "CI_RUST_MODE", "CI_RUST_WAIT_S", "CI_RUST_POLL_S")}
+    lg.LOG = os.path.join(tmp, "ci-land-gate.log")
+    lg.CI_RUST_WAIT_S, lg.CI_RUST_POLL_S = 600, 120
+    lg.rust_filter = lambda files, pkgs, tree=None: ("package(=amux-server)", [])
+    lg.crate_pkgs = lambda tree: {}
+    state = {}
+
+    def reset(job=None, run_after=0, dispatch_rc=0, push_ok=True, local="rust_unmeasured"):
+        state.update(calls=[], pushes=[], job=job, run_after=run_after, polls=0, dispatch_rc=dispatch_rc,
+                     push_ok=push_ok, local_calls=0, local=local, clock=0.0)
+
+    def fake_gh(args):
+        state["calls"].append(args)
+        if args[:2] == ["workflow", "run"]:
+            return state["dispatch_rc"], "", "HTTP 403: Resource not accessible" if state["dispatch_rc"] else ""
+        if args[0] == "api" and "/workflows/" in args[1]:
+            state["polls"] += 1
+            runs = [] if state["polls"] <= state["run_after"] else [
+                {"id": 11, "head_sha": "0" * 40, "html_url": "u/other"},
+                {"id": 9, "head_sha": sha, "html_url": "https://github.com/o/r/actions/runs/9"}]
+            return 0, json.dumps({"workflow_runs": runs}), ""
+        if args[0] == "api" and "/runs/9/jobs" in args[1]:
+            j = state["job"]
+            jobs = [{"name": "check", "status": "completed", "conclusion": "failure"}]
+            if j:
+                jobs.append({"name": "test", "status": j[0], "conclusion": j[1], "html_url": "https://github.com/o/r/job/1"})
+            return 0, json.dumps({"jobs": jobs}), ""
+        return 0, "", ""
+
+    def fake_push(repo_, refspec):
+        state["pushes"].append(refspec)
+        return state["push_ok"], "" if state["push_ok"] else "remote: refused"
+
+    def fake_local(*a):
+        state["local_calls"] += 1
+        return {"verdict": state["local"], "detail": "nextest did not finish in 16200s", "secs": 16200}
+
+    def sleep(s):
+        state["clock"] += s
+
+    lg.ci_gh, lg.ci_push, lg.rust_leg = fake_gh, fake_push, fake_local
+    real_ci = lg.ci_rust_leg
+    lg.ci_rust_leg = lambda repo_, composed, why: real_ci(repo_, composed, why, sleep=sleep, clock=lambda: state["clock"])
+    calm, critical = {"pressure": "ok"}, {"pressure": "critical"}
+    try:
+        lg.CI_RUST_MODE = "auto"
+        reset(job=("completed", "success"))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, calm)
+        check("ci: a local leg that ends unmeasured is decided by CI's test job", v["verdict"], "rust_pass")
+        check("ci: the receipt names the run", v.get("ci_run_url"), "https://github.com/o/r/actions/runs/9")
+        check("ci: and the composed tree it ran on", v.get("ci_tree"), tree)
+        check("ci: and keeps the local run's verdict beside it", v.get("local", {}).get("verdict"), "rust_unmeasured")
+        check("ci: the run is matched on the pushed sha, not the newest run", v.get("ci_run_id"), 9)
+        check("ci: dispatched rust.yml on the land-ci ref it pushed",
+              [c for c in state["calls"] if c[:2] == ["workflow", "run"]][0][2:3] + [state["pushes"][0].split(":")[1]],
+              ["rust.yml", "refs/heads/" + v["ci_ref"]])
+        check("ci: the ref is deleted after the verdict", state["pushes"][-1], ":refs/heads/" + v["ci_ref"])
+        check("ci: the rest of the run is cancelled", ["run", "cancel", "9", "--repo", "o/r"] in state["calls"], True)
+        logged = open(lg.LOG).read()
+        check("ci: logs verdict=rust_leg_ci_offload with the run url",
+              "verdict=rust_leg_ci_offload result=pass reason=local_unmeasured" in logged
+              and "run=https://github.com/o/r/actions/runs/9" in logged, True, logged)
+
+        reset(job=("completed", "success"), local="rust_pass")
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, calm)
+        check("ci: a measured local leg on a calm host never asks CI", (v["verdict"], state["calls"]), ("rust_pass", []))
+
+        reset(job=("completed", "success"))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: on a critical host the local leg does not run", (state["local_calls"], v["verdict"], v["ci_reason"]),
+              (0, "rust_pass", "host_critical"))
+
+        reset(job=("completed", "failure"))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: a red test job is rust_fail, naming the job", (v["verdict"], v["failing"]),
+              ("rust_fail", ["CI test job failed: https://github.com/o/r/job/1"]))
+
+        reset(job=("in_progress", None), run_after=2)
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: a job that does not finish in the wait is unmeasured", v["verdict"], "rust_unmeasured")
+        check("ci: and says why", v.get("why_unmeasured"), "CI's test job did not finish in 600s")
+        check("ci: the wait is bounded (polls at 120 s over 600 s)", state["polls"] <= 3 and state["clock"] == 600, True,
+              str(state))
+
+        reset(job=("completed", "success"), run_after=99)
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: no run for the tree is unmeasured and says so",
+              (v["verdict"], "no rust.yml run for commit %s (tree %s)" % (sha[:12], tree[:12]) in v.get("why_unmeasured", "")),
+              ("rust_unmeasured", True))
+
+        reset(dispatch_rc=1)
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: a refused dispatch is unmeasured with GitHub's reason",
+              (v["verdict"], "HTTP 403" in v.get("why_unmeasured", "")), ("rust_unmeasured", True))
+        check("ci: and the ref is still deleted", state["pushes"][-1].startswith(":refs/heads/land-ci/"), True)
+
+        reset(push_ok=False)
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: a refused push never dispatches", (v["verdict"], [c for c in state["calls"] if c[0] == "workflow"]),
+              ("rust_unmeasured", []))
+
+        lg.CI_RUST_MODE = "off"
+        reset(job=("completed", "success"))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: AMUX_LAND_GATE_CI_RUST=off keeps the local verdict", (v["verdict"], state["calls"]),
+              ("rust_unmeasured", []))
+    finally:
+        lg.ci_rust_leg = real_ci
+        for k, val in saved.items():
+            setattr(lg, k, val)
 
 
 def e2e_serves_the_composed_tree(tmp):
