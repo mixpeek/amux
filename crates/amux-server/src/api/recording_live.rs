@@ -353,7 +353,9 @@ pub(crate) fn live_tick_in(dir: &Path, eng: &ClipEngine, now: i64, budget: Durat
             continue;
         }
         let tracks: Vec<String> = m["tracks"].as_array().cloned().unwrap_or_default().iter()
-            .filter_map(|t| t.as_str().map(str::to_string)).collect();
+            .filter_map(|t| t.as_str().map(str::to_string))
+            // The picture has no words, and `speaker` would call it You.
+            .filter(|t| t != super::recording_sessions::VIDEO).collect();
         let started = m["started_at"].as_i64().unwrap_or(0);
         let live = read_live(&sdir);
         for t in &tracks {
@@ -1111,7 +1113,7 @@ fn send_text(dir: &Path, v: &Value, instructions: &str) -> String {
     if let Some(m) = v["meeting"]["title"].as_str() {
         s.push_str(&format!("Calendar event: {m}{}\n", v["meeting"]["meeting_url"].as_str().map(|u| format!(" ({u})")).unwrap_or_default()));
     }
-    if let Some(p) = abs(v["file"].as_str()) { s.push_str(&format!("Audio: {p}\n")); }
+    if let Some(p) = abs(v["file"].as_str()) { s.push_str(&format!("{}: {p}\n", if v["media"] == "video" { "Video with sound" } else { "Audio" })); }
     for (t, f) in v["session"]["track_files"].as_object().cloned().unwrap_or_default() {
         if let Some(p) = abs(f.as_str()) { s.push_str(&format!("Audio, {} only: {p}\n", if t == "system" { "the other side" } else { "the microphone" })); }
     }
@@ -1208,6 +1210,25 @@ mod tests {
         assert_eq!(texts, ["You: hello", "Them: hi there", "You: bye"], "a window with no words is no line");
         let one = json!({"mic": {"segments": [{"from_ms": 0, "to_ms": 1, "text": "solo"}]}});
         assert_eq!(merged(one.as_object().unwrap())[0].text, "solo", "one track has no labels");
+    }
+
+    #[test]
+    fn the_picture_of_a_meeting_is_never_transcribed() {
+        let d = tempfile::tempdir().unwrap();
+        let sdir = d.path().join(".sessions/sess-live");
+        for t in ["mic", "video"] {
+            std::fs::create_dir_all(sdir.join(t)).unwrap();
+            std::fs::write(sdir.join(t).join("00000000.chunk"), b"x").unwrap();
+        }
+        let piece = json!({"0": {"start_ms": 1000, "dur_ms": 20_000}});
+        std::fs::write(sdir.join("manifest.json"), json!({"id": "sess-live", "state": "open", "started_at": 1000, "chunk_kind": "segment",
+            "tracks": ["mic", "video"], "chunks": {"mic": piece, "video": piece}}).to_string()).unwrap();
+        // An engine that cannot run marks every track it was asked to read.
+        let eng = ClipEngine::Gemini { ffmpeg: None, key: String::new(), vocab: String::new() };
+        live_tick_in(d.path(), &eng, 100_000, Duration::from_secs(5));
+        let live = read_live(&sdir);
+        assert!(live["tracks"]["mic"]["error"].is_string(), "the sound was read: {live}");
+        assert!(live["tracks"].get("video").is_none(), "the picture was not: {live}");
     }
 
     #[test]

@@ -16,6 +16,15 @@
 //!   segments); assembly concatenates them with ffmpeg, filling every gap
 //!   with silence so the tracks stay on one timeline.
 //!
+//! A `segment` session may also carry a `video` track (owner, 2026-12-21,
+//! MSG-160399: a meeting recording with the screen). Its chunks are one
+//! fragmented MP4 cut into pieces: seq 0 is the header, each later seq starts
+//! on a key frame. It can join a session already open (open it again with
+//! `video` in `tracks`). The sound is what a recording owes: whatever happens
+//! to the picture (a lost header, a refused piece, a failed join) the sound is
+//! filed as it always was, `session.video.error` says why, and the pieces are
+//! kept in `.sessions/<id>.video`.
+//!
 //! Every chunk lands in `<folder>/.sessions/<id>/<track>/<seq>.chunk` by
 //! temp file and rename, recorded in `manifest.json` with its sha256, start
 //! and duration. A missing sequence number is a gap by construction, so
@@ -30,7 +39,8 @@
 //!
 //! Verdicts: recording_session_opened, recording_session_finishing,
 //! recording_session_filed, recording_session_abandoned,
-//! recording_session_assembly_failed, recording_chunk_refused.
+//! recording_session_assembly_failed, recording_chunk_refused,
+//! recording_video_track_added, recording_video_joined, recording_video_join_failed.
 
 use super::recordings::{self, RecordingMeta};
 use super::AppState;
@@ -48,6 +58,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const SESSIONS_DIR: &str = ".sessions";
+/// The one track that is a picture. Every sound step skips it.
+pub(crate) const VIDEO: &str = "video";
+/// How many finishes name a missing video piece before it counts as lost: a
+/// picture the app can no longer send must not hold the sound.
+const VIDEO_FINISH_TRIES: i64 = 3;
 /// The prefix of the assembly error for a session with no audio at all.
 const EMPTY: &str = "empty";
 const MANIFEST: &str = "manifest.json";
@@ -155,6 +170,9 @@ async fn open_route(State(state): State<AppState>, Json(body): Json<Value>) -> R
     if kind == "bytes" && tracks.len() > 1 {
         return err(StatusCode::BAD_REQUEST, "a bytes session has one track");
     }
+    if tracks.iter().all(|t| t == VIDEO) {
+        return err(StatusCode::BAD_REQUEST, "a session needs a sound track; video joins it");
+    }
     let dir = match recordings::folder(&state).await {
         Ok(d) => d,
         Err(r) => return r,
@@ -166,7 +184,12 @@ async fn open_route(State(state): State<AppState>, Json(body): Json<Value>) -> R
             return Ok((json!({"state": "finished", "id": id, "recording": sidecar}), false));
         }
         let sdir = session_dir(&dir, &id);
-        if let Some(m) = read_manifest(&sdir) {
+        if let Some(mut m) = read_manifest(&sdir) {
+            if add_video_track(&mut m, &tracks) {
+                write_manifest(&sdir, &m).map_err(|e| e.to_string())?;
+                tracing::info!(id, measured = true, n_considered = 1, verdict = "recording_video_track_added",
+                    "recordings: an open session takes a picture from here on");
+            }
             return Ok((summary(&m), false));
         }
         std::fs::create_dir_all(&sdir).map_err(|e| e.to_string())?;
@@ -200,6 +223,19 @@ async fn open_route(State(state): State<AppState>, Json(body): Json<Value>) -> R
         }
         Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Opening a session again with `video` named adds it while the session is
+/// open, so a screen can join a meeting already being recorded.
+fn add_video_track(m: &mut Value, wanted: &[String]) -> bool {
+    let has = m["tracks"].as_array().is_some_and(|a| a.iter().any(|t| t == VIDEO));
+    if has || m["state"] != "open" || m["chunk_kind"] != "segment" || !wanted.iter().any(|t| t == VIDEO) {
+        return false;
+    }
+    match m["tracks"].as_array_mut() {
+        Some(a) if a.len() < MAX_TRACKS => { a.push(json!(VIDEO)); true }
+        _ => false,
     }
 }
 
@@ -390,6 +426,19 @@ async fn finish_route(State(state): State<AppState>, AxPath(id): AxPath<String>,
                 "recordings: a session finished capturing; assembling it");
             // Assemble now; the job tick is the recovery if this process dies.
             let id3 = id.clone();
+            // A picture can take longer to join than a client waits, so the
+            // answer is 202 at once; the client asks GET until it is filed.
+            if v["tracks"][VIDEO]["received"].as_u64().unwrap_or(0) > 0 {
+                tokio::task::spawn_blocking(move || {
+                    let ffmpeg = super::file_viewer::find_bin("ffmpeg");
+                    match assemble(&dir, &id3, ffmpeg.as_deref()) {
+                        Ok(_) => { crate::runtime_jobs::registry::trigger(crate::runtime_jobs::registry::ids::RECORDINGS_TRANSCRIBE); }
+                        Err(e) => tracing::warn!(id = %id3, error = %e, measured = true, n_considered = 1,
+                            verdict = "recording_session_assembly_failed", "recordings: a finished session could not be assembled yet; its chunks are kept and the next tick retries"),
+                    }
+                });
+                return (StatusCode::ACCEPTED, Json(json!({"ok": true, "id": id, "state": "finishing"}))).into_response();
+            }
             let assembled = tokio::task::spawn_blocking(move || {
                 let ffmpeg = super::file_viewer::find_bin("ffmpeg");
                 assemble(&dir, &id3, ffmpeg.as_deref())
@@ -429,6 +478,8 @@ pub(crate) fn mark_finishing(dir: &Path, id: &str, body: &Value, abandoned: bool
     }
     let mut holes = Map::new();
     let mut lost_all = Map::new();
+    let video_tries = m["video_finish_tries"].as_i64().unwrap_or(0) + 1;
+    let mut video_waits = false;
     for t in m["tracks"].as_array().cloned().unwrap_or_default() {
         let t = t.as_str().unwrap_or("").to_string();
         let have = seqs(&m, &t);
@@ -440,7 +491,9 @@ pub(crate) fn mark_finishing(dir: &Path, id: &str, body: &Value, abandoned: bool
             .map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
         let miss = missing(&have, through);
         let open: Vec<u64> = miss.iter().copied().filter(|s| !declared.contains(s)).collect();
-        if !open.is_empty() && !abandoned {
+        let given_up = t == VIDEO && video_tries > VIDEO_FINISH_TRIES;
+        if !open.is_empty() && !abandoned && !given_up {
+            video_waits |= t == VIDEO;
             holes.insert(t.clone(), json!(open));
         }
         if !miss.is_empty() {
@@ -448,6 +501,10 @@ pub(crate) fn mark_finishing(dir: &Path, id: &str, body: &Value, abandoned: bool
         }
     }
     if !holes.is_empty() {
+        if video_waits {
+            m["video_finish_tries"] = json!(video_tries);
+            write_manifest(&sdir, &m).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, json!({"ok": false, "error": e.to_string()})))?;
+        }
         return Err((StatusCode::CONFLICT, json!({"ok": false, "error": "chunks are missing; send them, or declare them in `lost`",
             "missing": holes})));
     }
@@ -577,6 +634,47 @@ fn assemble_track(sdir: &Path, m: &Value, track: &str, ext: &str, ff: Option<&Pa
     Ok((out, gaps))
 }
 
+/// Join the picture's pieces and lay them over `sound`, with no re-encode.
+/// Returns the file and where the picture starts on the recording's clock.
+fn join_video(sdir: &Path, m: &Value, sound: Option<&Path>, ff: Option<&Path>) -> Result<(PathBuf, i64), String> {
+    let ff = ff.ok_or("ffmpeg is needed to join a picture to its sound")?;
+    let have = seqs(m, VIDEO);
+    if !have.contains(&0) {
+        return Err("the picture's first piece (its header) never arrived".into());
+    }
+    let first = have.iter().copied().find(|s| *s > 0).ok_or("the picture has a header and no frames")?;
+    let started = m["started_at"].as_i64().unwrap_or(0);
+    let start_ms = (m["chunks"][VIDEO][first.to_string()]["start_ms"].as_i64().unwrap_or(started) - started).max(0);
+    let joined = sdir.join("video.joined.mp4");
+    {
+        let mut out = std::fs::File::create(&joined).map_err(|e| e.to_string())?;
+        for s in &have {
+            let mut f = std::fs::File::open(sdir.join(VIDEO).join(format!("{s:08}.chunk"))).map_err(|e| e.to_string())?;
+            std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+        }
+        out.sync_all().map_err(|e| e.to_string())?;
+    }
+    let out = sdir.join("with-video.mp4");
+    let mut a: Vec<String> = vec!["-itsoffset".into(), format!("{:.3}", start_ms as f64 / 1000.0), "-i".into(), joined.display().to_string()];
+    if let Some(s) = sound {
+        a.extend(["-i".into(), s.display().to_string()]);
+    }
+    a.extend(["-map", "0:v:0"].map(String::from));
+    if sound.is_some() {
+        a.extend(["-map", "1:a:0"].map(String::from));
+    }
+    a.extend(["-c", "copy", "-movflags", "+faststart"].map(String::from));
+    a.push(out.display().to_string());
+    ffmpeg_run(ff, &a, 3600)?;
+    if let Err(e) = std::fs::remove_file(&joined) {
+        tracing::debug!(file = %joined.display(), error = %e, "recordings: the picture's working copy was not removed; the session folder goes with it");
+    }
+    if std::fs::metadata(&out).map(|x| x.len()).unwrap_or(0) == 0 {
+        return Err("ffmpeg wrote an empty video".into());
+    }
+    Ok((out, start_ms))
+}
+
 fn sha_file(p: &Path) -> std::io::Result<(String, u64)> {
     let mut f = std::fs::File::open(p)?;
     let mut h = sha2::Sha256::new();
@@ -602,12 +700,13 @@ pub(crate) fn assemble(dir: &Path, id: &str, ff: Option<&Path>) -> Result<Value,
     if segment {
         mv["mime"] = json!("audio/mp4");
     }
-    let meta = meta_of(&mv, ended, now_ms()).map_err(|(_, e)| e)?;
+    let mut meta = meta_of(&mv, ended, now_ms()).map_err(|(_, e)| e)?;
     let tracks: Vec<String> = m["tracks"].as_array().cloned().unwrap_or_default().iter()
         .filter_map(|t| t.as_str().map(str::to_string)).collect();
     let mut gaps: Vec<Value> = m["gaps"].as_array().cloned().unwrap_or_default();
     let mut files = Vec::new();
-    for t in &tracks {
+    let has_video = m["chunks"][VIDEO].as_object().is_some_and(|o| !o.is_empty());
+    for t in tracks.iter().filter(|t| *t != VIDEO) {
         if m["chunks"][t].as_object().is_none_or(|o| o.is_empty()) {
             gaps.push(gap(t, 0, meta.dur_ms, "no_audio"));
             continue;
@@ -616,7 +715,7 @@ pub(crate) fn assemble(dir: &Path, id: &str, ff: Option<&Path>) -> Result<Value,
         gaps.extend(g);
         files.push((t.clone(), f));
     }
-    if files.is_empty() {
+    if files.is_empty() && !has_video {
         // Nothing to file: the session is closed as empty, with the reason and
         // its manifest kept, instead of waiting in `finishing` for audio that
         // will never come (a microphone that gave nothing, 2026-10-28).
@@ -633,8 +732,10 @@ pub(crate) fn assemble(dir: &Path, id: &str, ff: Option<&Path>) -> Result<Value,
             "recordings: a session finished with no audio on any track; closed as empty, its manifest kept");
         return Err(format!("{EMPTY}: {why}"));
     }
-    let main = if files.len() == 1 {
-        files[0].1.clone()
+    let sound = if files.is_empty() {
+        None
+    } else if files.len() == 1 {
+        Some(files[0].1.clone())
     } else {
         let ff = ff.ok_or("ffmpeg is needed to mix tracks")?;
         let out = sdir.join("mix.m4a");
@@ -646,14 +747,49 @@ pub(crate) fn assemble(dir: &Path, id: &str, ff: Option<&Path>) -> Result<Value,
         args.extend(["-filter_complex".into(), format!("amix=inputs={}:duration=longest:normalize=0", files.len()),
             "-c:a".into(), "aac".into(), "-b:a".into(), "128k".into(), out.display().to_string()]);
         ffmpeg_run(ff, &args, 3600)?;
-        out
+        Some(out)
     };
+    // The picture last, on top of sound that is already whole.
+    let mut video = Value::Null;
+    let mut joined = None;
+    if has_video {
+        let have = seqs(&m, VIDEO);
+        let bytes: u64 = m["chunks"][VIDEO].as_object().map(|o| o.values().filter_map(|c| c["bytes"].as_u64()).sum()).unwrap_or(0);
+        let lost_v = m["finish"]["lost"][VIDEO].as_array().map(Vec::len).unwrap_or(0);
+        video = json!({"chunks": have.len(), "bytes": bytes, "lost_chunks": lost_v});
+        match join_video(&sdir, &m, sound.as_deref(), ff) {
+            Ok((p, start_ms)) => {
+                video["start_ms"] = json!(start_ms);
+                mv["mime"] = json!("video/mp4");
+                meta = meta_of(&mv, ended, now_ms()).map_err(|(_, e)| e)?;
+                joined = Some(p);
+                tracing::info!(id, chunks = have.len(), bytes, lost = lost_v, start_ms, measured = true, n_considered = have.len(),
+                    verdict = "recording_video_joined", "recordings: the picture was joined to the meeting's sound");
+            }
+            Err(e) => {
+                tracing::warn!(id, error = %e, chunks = have.len(), bytes, lost = lost_v, measured = true, n_considered = have.len(),
+                    verdict = "recording_video_join_failed", "recordings: the picture could not be joined; the sound is filed without it and the pieces are kept");
+                if sound.is_none() {
+                    return Err(format!("the picture could not be joined and there is no sound: {e}"));
+                }
+                video["error"] = json!(e);
+                let keep = dir.join(SESSIONS_DIR).join(format!("{id}.video"));
+                if std::fs::rename(sdir.join(VIDEO), &keep).is_ok() {
+                    video["parts"] = json!(keep.display().to_string());
+                }
+            }
+        }
+    }
+    let with_picture = joined.is_some();
+    let main = joined.or(sound).ok_or("nothing to file")?;
     let lost: usize = m["finish"]["lost"].as_object().map(|o| o.values().filter_map(Value::as_array).map(Vec::len).sum()).unwrap_or(0);
     let abandoned = m["finish"]["abandoned"].as_bool().unwrap_or(false);
     let partial = abandoned || lost > 0;
     let base = recordings::base_name(&meta);
     let mut track_files = Map::new();
-    if files.len() > 1 {
+    // With a picture the sound is kept apart even when it is one track: the
+    // transcript is made from it.
+    if files.len() > 1 || with_picture {
         for (t, f) in &files {
             let dest = dir.join(format!("{base}.{t}.m4a"));
             std::fs::rename(f, &dest).map_err(|e| e.to_string())?;
@@ -664,7 +800,7 @@ pub(crate) fn assemble(dir: &Path, id: &str, ff: Option<&Path>) -> Result<Value,
     let mut extra = json!({"session": {
         "chunk_kind": m["chunk_kind"], "tracks": tracks, "track_files": track_files, "chunks": n_chunks,
         "gaps": gaps, "gap_ms": gaps.iter().filter_map(|g| g["dur_ms"].as_i64()).sum::<i64>(),
-        "lost_chunks": lost, "partial": partial, "abandoned": abandoned,
+        "lost_chunks": lost, "partial": partial, "abandoned": abandoned, "video": video,
     }, "partial": partial});
     // The live transcript and the notes typed during the meeting travel with
     // the recording: the session folder is removed once it is filed.
@@ -863,6 +999,118 @@ mod tests {
         let m = read_manifest(&session_dir(d.path(), "sess-008")).unwrap();
         assert_eq!(m["state"], "empty", "closed, with its manifest kept as evidence");
         assert_eq!(finish_sessions_in(d.path(), None, now_ms()), (0, 0), "and not assembled again");
+    }
+
+    fn tone(ff: &Path, p: &Path, secs: i64) {
+        ffmpeg_run(ff, &["-f".into(), "lavfi".into(), "-i".into(), format!("sine=frequency=440:sample_rate=48000:duration={secs}"),
+            "-ac".into(), "1".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "64k".into(), "-f".into(), "adts".into(),
+            p.display().to_string()], 60).unwrap();
+    }
+
+    /// A stand-in screen, cut the way the Mac app cuts it: a header piece,
+    /// then `n` 10 s fragments of one MP4.
+    fn picture(ff: &Path, d: &Path, n: usize) -> Vec<Vec<u8>> {
+        ffmpeg_run(ff, &["-f".into(), "lavfi".into(), "-i".into(), format!("testsrc=size=320x180:rate=10:duration={}", n * 10),
+            "-c:v".into(), "libx264".into(), "-preset".into(), "ultrafast".into(), "-g".into(), "100".into(), "-pix_fmt".into(), "yuv420p".into(),
+            "-f".into(), "hls".into(), "-hls_time".into(), "10".into(), "-hls_list_size".into(), "0".into(),
+            "-hls_segment_type".into(), "fmp4".into(), "-hls_segment_filename".into(), d.join("v%d.m4s").display().to_string(),
+            d.join("v.m3u8").display().to_string()], 60).unwrap();
+        std::iter::once("init.mp4".to_string()).chain((0..n).map(|i| format!("v{i}.m4s")))
+            .map(|f| std::fs::read(d.join(f)).unwrap()).collect()
+    }
+
+    fn probe(ff: &Path, file: &Path, stream: &str, what: &str) -> f64 {
+        let o = std::process::Command::new(ff.with_file_name("ffprobe"))
+            .args(["-v", "error", "-select_streams", stream, "-show_entries", what, "-of", "csv=p=0"]).arg(file).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).lines().next().and_then(|l| l.trim().trim_end_matches(',').parse().ok()).unwrap_or(-1.0)
+    }
+
+    /// 40 s of sound with a screen shared from 0:20 to 0:40.
+    fn meeting_with_picture(ff: &Path, d: &Path, id: &str, pieces: &[Vec<u8>]) {
+        let t0 = 1_793_000_000_000;
+        open(d, id, "segment", &["mic"], t0);
+        for seq in 0..4u64 {
+            let p = d.join("t.aac");
+            tone(ff, &p, 10);
+            put(d, id, "mic", seq, &std::fs::read(&p).unwrap(), t0 + seq as i64 * 10_000, 10_000).unwrap();
+        }
+        let sdir = session_dir(d, id);
+        let mut m = read_manifest(&sdir).unwrap();
+        assert!(add_video_track(&mut m, &["mic".into(), VIDEO.into()]), "a screen joins a meeting already open");
+        assert!(!add_video_track(&mut m, &[VIDEO.into()]), "once");
+        write_manifest(&sdir, &m).unwrap();
+        for (i, b) in pieces.iter().enumerate() {
+            let at = t0 + 20_000 + (i as i64 - 1).max(0) * 10_000;
+            put(d, id, VIDEO, i as u64, b, at, if i == 0 { 0 } else { 10_000 }).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_meeting_with_a_screen_is_one_video_whose_picture_starts_when_it_was_shared() {
+        let Some(ff) = crate::api::file_viewer::find_bin("ffmpeg") else {
+            eprintln!("SKIPPED a_meeting_with_a_screen_is_one_video_whose_picture_starts_when_it_was_shared: no ffmpeg on this host");
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        let pieces = picture(&ff, d.path(), 2);
+        meeting_with_picture(&ff, d.path(), "sess-vid", &pieces);
+        mark_finishing(d.path(), "sess-vid", &json!({"last_seq": {"mic": 3, "video": 2}, "ended_at": 1_793_000_040_000i64}), false).unwrap();
+        let sc = assemble(d.path(), "sess-vid", Some(&ff)).unwrap();
+        assert_eq!((sc["media"].clone(), sc["mime"].clone()), (json!("video"), json!("video/mp4")), "{sc}");
+        let f = d.path().join(sc["file"].as_str().unwrap());
+        let len = probe(&ff, &f, "a:0", "stream=duration");
+        assert!((len - 40.0).abs() < 0.5, "the sound is whole: {len} s");
+        let at = probe(&ff, &f, "v:0", "packet=pts_time");
+        assert!((at - 20.0).abs() < 0.3, "the first frame plays at 0:20, got {at}");
+        assert_eq!(sc["session"]["video"]["start_ms"], 20_000);
+        // The transcript is made from the sound on its own.
+        let mic = sc["session"]["track_files"]["mic"].as_str().expect("the sound is kept apart");
+        assert!(d.path().join(mic).is_file());
+        assert!(sc["session"]["track_files"].get(VIDEO).is_none());
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_joined_never_costs_the_sound() {
+        let Some(ff) = crate::api::file_viewer::find_bin("ffmpeg") else {
+            eprintln!("SKIPPED a_picture_that_cannot_be_joined_never_costs_the_sound: no ffmpeg on this host");
+            return;
+        };
+        for (id, pieces, why) in [
+            ("sess-bad1", vec![b"not a header".to_vec(), b"not a fragment".to_vec()], "ffmpeg"),
+            ("sess-bad2", vec![b"a header and nothing after".to_vec()], "no frames"),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            meeting_with_picture(&ff, d.path(), id, &pieces);
+            mark_finishing(d.path(), id, &json!({"last_seq": {"mic": 3}, "ended_at": 1_793_000_040_000i64}), false).unwrap();
+            let sc = assemble(d.path(), id, Some(&ff)).unwrap();
+            assert_eq!(sc["media"], "audio", "{sc}");
+            let len = probe(&ff, &d.path().join(sc["file"].as_str().unwrap()), "a:0", "stream=duration");
+            assert!((len - 40.0).abs() < 0.5, "all the sound: {len} s");
+            assert!(sc["session"]["video"]["error"].as_str().unwrap().contains(why), "{}", sc["session"]["video"]);
+            let parts = PathBuf::from(sc["session"]["video"]["parts"].as_str().unwrap());
+            assert!(parts.join("00000000.chunk").is_file(), "the pieces are kept");
+        }
+    }
+
+    #[test]
+    fn a_missing_piece_of_picture_is_asked_for_three_times_and_then_let_go() {
+        let d = tempfile::tempdir().unwrap();
+        let t0 = 1_793_000_000_000;
+        open(d.path(), "sess-010", "segment", &["mic", VIDEO], t0);
+        put(d.path(), "sess-010", "mic", 0, b"AA", t0, 1000).unwrap();
+        put(d.path(), "sess-010", VIDEO, 0, b"H", t0, 0).unwrap();
+        let body = json!({"last_seq": {"mic": 0, "video": 2}, "ended_at": t0 + 1000});
+        for _ in 0..VIDEO_FINISH_TRIES {
+            let (st, v) = mark_finishing(d.path(), "sess-010", &body, false).unwrap_err();
+            assert_eq!((st, v["missing"].clone()), (StatusCode::CONFLICT, json!({"video": [1, 2]})));
+        }
+        assert_eq!(mark_finishing(d.path(), "sess-010", &body, false).unwrap()["state"], "finishing");
+        // Sound is never let go this way.
+        open(d.path(), "sess-011", "segment", &["mic", VIDEO], t0);
+        put(d.path(), "sess-011", "mic", 1, b"AA", t0, 1000).unwrap();
+        for _ in 0..6 {
+            assert!(mark_finishing(d.path(), "sess-011", &json!({}), false).is_err());
+        }
     }
 
     #[test]
