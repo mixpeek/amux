@@ -163,7 +163,10 @@ pub(crate) fn update_live(sdir: &Path, m: &Value, f: impl FnOnce(&mut Value)) ->
     f(&mut live);
     live["updated_at"] = json!(now_ms());
     super::recording_live::write_atomic(&sdir.join(LIVE_FILE), &serde_json::to_vec_pretty(&live).unwrap_or_default()).ok()?;
-    let _ = super::recording_live::write_atomic(&sdir.join(LIVE_MD), render_live(m, &live).as_bytes());
+    if let Err(e) = super::recording_live::write_atomic(&sdir.join(LIVE_MD), render_live(m, &live).as_bytes()) {
+        tracing::warn!(error = %e, measured = true, n_considered = 1, verdict = "recording_live_md_not_written",
+            "recordings: the live transcript's readable copy was not written; the lines themselves are saved");
+    }
     Some(live)
 }
 
@@ -282,7 +285,10 @@ pub(crate) fn missed_payload() -> String {
 
 fn send(id: &str, segments: &[Value]) {
     if !segments.is_empty() {
-        let _ = channel().send(json!({"type": "recording_live", "id": id, "segments": segments}).to_string());
+        // Err means nobody has the Record tab open, which is the usual case.
+        if channel().send(json!({"type": "recording_live", "id": id, "segments": segments}).to_string()).is_err() {
+            tracing::trace!(id, "recordings: no page is listening for live words");
+        }
     }
 }
 
