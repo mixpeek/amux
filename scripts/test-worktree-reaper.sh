@@ -118,5 +118,13 @@ run --apply
 check "branch worktree removed" removed "$(v branchwt)"
 check "branch survives" "1" "$(git -C "$R" branch --list feat | grep -c feat)"
 
+echo "[8] --max-remove bounds a run; the rest wait for the next one"
+for w in cap1 cap2; do mk $w; age "$W/$w"; done
+run --apply --max-remove 1
+check "one removed under the cap" "1" "$(grep -c 'verdict=removed ' "$T/log.txt")"
+check "the other deferred" "1" "$(grep -c 'verdict=remove_deferred ' "$T/log.txt")"
+run --apply
+check "the deferred one goes on the next run" "1" "$(grep -c 'verdict=removed ' "$T/log.txt")"
+
 echo
 if [ "$fails" = 0 ]; then echo "worktree-reaper suite: PASS"; else echo "worktree-reaper suite: FAIL ($fails)"; exit 1; fi

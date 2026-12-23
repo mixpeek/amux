@@ -151,7 +151,7 @@ def process_cwds():
         # /usr/sbin is not on a launchd or schedule PATH, and a missing lsof must
         # read as unmeasured, never as "no process is in any worktree".
         exe = shutil.which("lsof") or "/usr/sbin/lsof"
-        p = subprocess.run([exe, "-n", "-P", "-w", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=120)
+        p = subprocess.run([exe, "-n", "-P", "-w", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=45)
     except (OSError, subprocess.TimeoutExpired):
         return None
     cwds = {line[1:] for line in p.stdout.splitlines() if line.startswith("n/")}
@@ -222,7 +222,7 @@ _landed_ids = {}
 def landed_ids(top, up):
     key = (top, up)
     if key not in _landed_ids:
-        rc, out = git(top, "log", "--since=60 days ago", "--format=%at%x09%s", up, timeout=60)
+        rc, out = git(top, "log", "--since=60 days ago", "--format=%at%x09%s", up, timeout=30)
         _landed_ids[key] = set(out.splitlines()) if rc == 0 else None
     return _landed_ids[key]
 
@@ -234,7 +234,7 @@ def landed_state(top, path, head, up):
         return "merged", []
     if rc not in (0, 1):
         return "unmeasured", []
-    rc, out = git(path, "cherry", up, head, timeout=60)
+    rc, out = git(path, "cherry", up, head, timeout=25)
     if rc != 0:
         return "unmeasured", []
     plus = [l[2:] for l in out.splitlines() if l.startswith("+ ")]
@@ -292,7 +292,7 @@ def judge(e, ctx):
     if unlanded:
         r["unlanded"] = unlanded[:40]
         r["n_unlanded"] = len(unlanded)
-    rc, out = git(path, "status", "--porcelain", "--untracked-files=normal", timeout=60)
+    rc, out = git(path, "status", "--porcelain", "--untracked-files=normal", timeout=25)
     if rc != 0:
         return {**r, "verdict": "keep_unmeasured", "reason": f"git status rc={rc}"}
     lines = [l for l in out.splitlines() if l.strip()]
@@ -300,7 +300,7 @@ def judge(e, ctx):
     r["untracked"] = sum(1 for l in lines if l.startswith("??"))
     if ctx["size"]:
         try:
-            du = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=60).stdout.split()
+            du = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=20).stdout.split()
             r["size_mb"] = int(du[0]) // 1024 if du else None
         except (OSError, subprocess.TimeoutExpired, ValueError):
             r["size_mb"] = None
@@ -336,7 +336,7 @@ def do_remove(r):
         name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(path).name)
         if rc != 0 or git(top, "update-ref", f"refs/amux/retired/{name}-{head.strip()[:9]}", head.strip())[0] != 0:
             return "remove_failed", "could not keep the replayed commit under refs/amux/retired"
-    rc, _ = git(top, "worktree", "remove", path, timeout=120)
+    rc, _ = git(top, "worktree", "remove", path, timeout=60)
     if rc != 0:
         return "remove_failed", "git worktree remove refused (changed since judged, or untracked files)"
     return "removed", ""
@@ -377,7 +377,13 @@ def main(argv=None):
     ap.add_argument("--grace-h", type=float, default=float(os.environ.get("AMUX_WT_REAPER_GRACE_H", 6)))
     ap.add_argument("--grace-running-h", type=float, default=float(os.environ.get("AMUX_WT_REAPER_GRACE_RUNNING_H", 24)))
     ap.add_argument("--orphan-h", type=float, default=48, help="a stopped owner idle this long counts as gone")
-    ap.add_argument("--budget-s", type=float, default=float(os.environ.get("AMUX_WT_REAPER_BUDGET_S", 600)))
+    # The judging budget. A schedule's shell run is killed at 600 s (SCHED-5558's
+    # first run, 16:10 on 2026-12-23, judged 518 worktrees at 900 s and was killed
+    # with nothing written), so the whole run is bounded: judging stops starting
+    # new worktrees at --budget-s, removals stop at --budget-s + 90, and every
+    # git call has its own timeout. What was not judged goes first next run.
+    ap.add_argument("--budget-s", type=float, default=float(os.environ.get("AMUX_WT_REAPER_BUDGET_S", 150)))
+    ap.add_argument("--max-remove", type=int, default=40, help="removals per run; the rest wait for the next run")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--sessions-json", default="")
     ap.add_argument("--no-sessions", action="store_true")
@@ -390,6 +396,11 @@ def main(argv=None):
     ap.add_argument("--json", default="", help="write every verdict to this file")
     ap.add_argument("--quiet", action="store_true", help="print only removals, handoffs and the summary")
     args = ap.parse_args(argv)
+    # Line-buffered, so a run killed from outside still leaves its verdicts in the log.
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
     now = time.time()
 
     sessions = fetch_sessions(args)
@@ -438,6 +449,7 @@ def main(argv=None):
 
     results, over = [], 0
     deadline = now + args.budget_s
+    hard_deadline = deadline + 90
     with cf.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futs = {}
         for e in entries:
@@ -466,6 +478,9 @@ def main(argv=None):
                 r["verdict"] = "would_remove"
             elif only and not (real(r["path"]) + "/").startswith(only.rstrip("/") + "/"):
                 r["verdict"] = "would_remove_outside_scope"
+            elif removed + failed >= args.max_remove or time.time() >= hard_deadline:
+                r["verdict"] = "remove_deferred"
+                judged_at.pop(r["path"], None)
             else:
                 r["verdict"], why = do_remove(r)
                 if why:
@@ -482,7 +497,7 @@ def main(argv=None):
                 if cid and 200 <= code < 300:
                     carded[key] = cid
                     cards += 1
-        loud = r["verdict"] in ("removed", "remove_failed", "would_remove", "handoff_unlanded", "handoff_dirty")
+        loud = r["verdict"] in ("removed", "remove_failed", "remove_deferred", "would_remove", "handoff_unlanded", "handoff_dirty")
         if not args.quiet or loud:
             extra = " ".join(f"{k}={r[k]}" for k in ("owner", "owner_state", "mechanism", "landed", "idle_h",
                                                      "dirty_tracked", "untracked", "n_unlanded", "in_use", "card", "reason")
