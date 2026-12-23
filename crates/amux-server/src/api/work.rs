@@ -11,7 +11,8 @@
 //! (`board_drive::retire_intent_workers`), which ends its processes and keeps
 //! its conversation. The owner's next send wakes it (`session_verbs::send_post`).
 //!
-//! - `POST /api/work {text?, yolo?}`: start one, already working on `text`. A
+//! - `POST /api/work {text?, yolo?, dir?}`: start one, already working on `text`, in
+//!   `dir` or a scratch folder of its own. A
 //!   person, an MCP client or a worker may; a worker's is the owner's to read.
 //! - `GET  /api/work`: every one, newest first.
 //! - `GET  /api/work/{name}`: its state, its last answer and `tail` of the conversation.
@@ -164,6 +165,27 @@ fn create_body(name: &str, title: &str, text: &str, yolo: bool, dir: &str, engin
     b
 }
 
+/// The folder the owner picked for a new terminal or chat: absolute, there, and
+/// one amux may open. `Ok(None)` when none was picked.
+pub(crate) fn picked_dir(body: &Value) -> Result<Option<String>, String> {
+    let raw = body["dir"].as_str().unwrap_or("").trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let p = super::fs::expanduser(raw);
+    let why = if !p.is_absolute() {
+        "is not a full path"
+    } else if !super::fs::is_path_allowed(&p) {
+        "is not a folder amux may open"
+    } else if !p.is_dir() {
+        "is not a folder on this machine"
+    } else {
+        return Ok(Some(p.to_string_lossy().into_owned()));
+    };
+    tracing::warn!(dir = raw, why, measured = true, n_considered = 1, verdict = "home_start_dir_refused", "a start named a folder it cannot run in");
+    Err(format!("{raw} {why}"))
+}
+
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     crate::config::amux_home().join("work").join(name)
 }
@@ -178,6 +200,10 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
         tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_start_repeated", "a repeated start was answered with the terminal it already made");
         return Json(json!({"ok": true, "name": name, "title": title, "repeated": true})).into_response();
     }
+    let picked = match picked_dir(&body) {
+        Ok(d) => d,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
+    };
     let taken = outcome_plan::taken_names(&crate::config::amux_home());
     // Named from what it is about, folder and all: "u-go-thru" was the first
     // words of "Can u go thru all the wt- folders" (owner, 2026-12-22).
@@ -189,7 +215,8 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     // ("speech-to-7k2f"), so an old terminal's folder, conversation or history is never
     // taken for a new one's (owner, 2026-12-22). The title shows without it.
     let name = outcome_plan::unique(&format!("{base}-{}", short_code()), &taken);
-    let dir = scratch_dir(&name).to_string_lossy().into_owned();
+    let in_picked = picked.is_some();
+    let dir = picked.unwrap_or_else(|| scratch_dir(&name).to_string_lossy().into_owned());
     let engine = Engine::from_body(&body);
     let made = super::sessions_legacy::create_session_legacy(State(state), headers,
         Some(Json(create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir, &engine)))).await;
@@ -200,7 +227,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     if !request.is_empty() {
         sv::set_env_key(&name, REQUEST_KEY, &request);
     }
-    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
+    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, in_picked_dir = in_picked, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
     (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title}))).into_response()
 }
 
@@ -493,6 +520,28 @@ mod tests {
         let e = Engine::from_body(&json!({"provider": " Codex ", "model": " gpt-6.3-astra "}));
         let b = create_body("x", "X", "", false, "/h/work/x", &e);
         assert_eq!((b["provider"].as_str(), b["model"].as_str()), (Some("codex"), Some("gpt-6.3-astra")));
+    }
+
+    #[tokio::test]
+    async fn a_terminal_starts_in_the_folder_picked_and_a_bad_one_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let dir = repo.path().to_string_lossy().into_owned();
+        let st = super::super::standing_approvals::tests::test_state();
+        let r = start(State(st.clone()), HeaderMap::new(), Json(json!({"text": "rename the photos", "dir": dir}))).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(sv::parse_env(v["name"].as_str().unwrap()).get("CC_DIR"), Some(dir.as_str()));
+        let envs = || std::fs::read_dir(home.path().join("sessions")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "env")).count();
+        let before = envs();
+        for bad in ["not/absolute", "/no/such/folder/here", "~/.ssh"] {
+            let r = start(State(st.clone()), HeaderMap::new(), Json(json!({"text": "sort the notes", "dir": bad}))).await;
+            assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        assert_eq!(envs(), before, "a refused start makes nothing");
+        assert_eq!(picked_dir(&json!({"dir": "  "})), Ok(None));
     }
 
     #[test]

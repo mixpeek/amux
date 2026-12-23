@@ -26,6 +26,11 @@ pub(crate) fn personal_key(key: &str, actor: &str) -> String {
     format!("{key}@{actor}")
 }
 
+/// Settings, "new workers start in YOLO mode": tools run without asking.
+pub(crate) fn yolo_default(conn: &rusqlite::Connection) -> bool {
+    conn.query_row("SELECT value FROM prefs WHERE key='yolo_default'", [], |r| r.get::<_, String>(0)).is_ok_and(|v| v.trim() == "1")
+}
+
 /// One pref as the person behind this request has it.
 pub(crate) fn for_person(conn: &rusqlite::Connection, headers: &HeaderMap, key: &str) -> Option<String> {
     let get = |k: &str| conn.query_row("SELECT value FROM prefs WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();

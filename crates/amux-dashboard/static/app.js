@@ -14522,6 +14522,9 @@ function _ocHistRecord(cfg, preset) {
     h.last_preset = preset || '';
   });
 }
+function _ocHistRecordDir(dir) {
+  return _ocHistEdit(h => { h.dirs = _ocFront(h.dirs, dir); h.hidden.dirs = h.hidden.dirs.filter(x => x !== dir); });
+}
 function _ocFleet(field) {
   const out = [];
   for (const s of (sessions || [])) {
@@ -14560,6 +14563,18 @@ function _ocComboHtml(kind, id, value, placeholder, extra) {
     + ` role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-list"`
     + ` onfocus="_ocComboShow('${kind}')" oninput="_ocComboShow('${kind}')" onkeydown="_ocComboKey(event,'${kind}')" onblur="_ocComboBlur('${kind}')">`
     + (extra || '') + `</div><div class="oc-combo-list" id="${id}-list" role="listbox" hidden></div></div>`;
+}
+// The folder box with Browse: the outcome form's, and Home's folder picker.
+function _ocDirHtml(value, placeholder) {
+  return `${_ocComboHtml('dir', 'outcome-dir', value, placeholder,
+          '<button type="button" class="btn" id="outcome-browse-btn" aria-expanded="false" aria-controls="outcome-browse" onclick="_ocBrowseToggle()">Browse</button>')}
+        <div class="oc-browse" id="outcome-browse" hidden>
+          <div class="oc-browse-crumbs"></div>
+          <div class="oc-browse-rows"></div>
+          <div class="oc-browse-btns"><button type="button" class="btn primary oc-browse-use" onclick="_ocBrowseUse()">Use this folder</button>
+            <button type="button" class="btn" onclick="_ocBrowseClose()">Close</button></div>
+        </div>
+`;
 }
 const _ocComboInput = kind => document.getElementById(kind === 'dir' ? 'outcome-dir' : 'outcome-model');
 function _ocComboRender(kind, sections) {
@@ -14959,14 +14974,7 @@ async function openOutcome() {
         <div class="oc-chip-row" id="outcome-group-known" aria-label="Known groups" onclick="_ocGroupsClick(event)" onmousedown="_ocGroupsPress(event)" hidden></div>
       </div>
       <div class="outcome-field"><label for="outcome-dir">Working directory</label>
-        ${_ocComboHtml('dir', 'outcome-dir', d.dir, 'Chosen from your description',
-          '<button type="button" class="btn" id="outcome-browse-btn" aria-expanded="false" aria-controls="outcome-browse" onclick="_ocBrowseToggle()">Browse</button>')}
-        <div class="oc-browse" id="outcome-browse" hidden>
-          <div class="oc-browse-crumbs"></div>
-          <div class="oc-browse-rows"></div>
-          <div class="oc-browse-btns"><button type="button" class="btn primary oc-browse-use" onclick="_ocBrowseUse()">Use this folder</button>
-            <button type="button" class="btn" onclick="_ocBrowseClose()">Close</button></div>
-        </div>
+        ${_ocDirHtml(d.dir, 'Chosen from your description')}
       </div>
       <div class="outcome-row2">
         <label class="outcome-field">Provider<select id="outcome-provider" class="input" onchange="_ocProviderChanged()">
@@ -15817,10 +15825,51 @@ function _workActions(s) {
 const _HOME_ENGINE_KEY = { chats: 'amux_chat_engine', work: 'amux_work_engine' };
 function _homeEngine() { try { return localStorage.getItem(_HOME_ENGINE_KEY[_home.mode]) || ''; } catch (e) { console.warn('[home] storage unreadable', e); return ''; } }
 function _homeEngineParts() { const [provider, model] = (_homeEngine() || '|').split('|'); return provider ? { provider, model } : {}; }
+// THE FOLDER beside the model (owner, 2026-12-22: "I need to be able to change the
+// default dir in home chat/work when I start a session beside where I select the
+// model"). Kept on this device per side, like the model, until it is changed;
+// empty is what it was: a folder of its own for a terminal, a neutral one for a chat.
+const _HOME_DIR_KEY = { chats: 'amux_chat_dir', work: 'amux_work_dir' };
+function _homeDir() { try { return localStorage.getItem(_HOME_DIR_KEY[_home.mode]) || ''; } catch (e) { console.warn('[home] storage unreadable', e); return ''; } }
+function _homeDirParts() { const dir = _homeDir(); return dir ? { dir } : {}; }
+function _homeDirPaint(place) {
+  const b = document.getElementById('home-dir'), open = _home.mode === 'chats' && _chatx.open;
+  if (b.parentElement !== place) place.appendChild(b);
+  // An open chat stays in the folder it started in: its conversation belongs to it.
+  const dir = open ? (_chatxCur() || {}).dir || '' : _homeDir();
+  b.hidden = _home.mode === 'chats' && !!_home.open || !!open && !dir;
+  b.disabled = !!open;
+  b.classList.toggle('set', !!dir);
+  b.title = open ? 'This chat works in ' + dir : dir ? 'New ' + (_home.mode === 'work' ? 'terminals' : 'chats') + ' start in ' + dir : 'Folder: default. Choose where new ' + (_home.mode === 'work' ? 'terminals' : 'chats') + ' start';
+  b.setAttribute('aria-label', b.title);
+  const html = _icon('folder') + '<span>' + esc(dir ? dir.replace(/\/+$/, '').split('/').pop() || '/' : 'Default folder') + '</span>';
+  if (b._html !== html) { b._html = html; b.innerHTML = html; }
+}
+async function _homeDirPick() {
+  const mode = _home.mode, key = _HOME_DIR_KEY[mode], what = mode === 'work' ? 'terminals' : 'chats';
+  let typed = _homeDir();
+  _ocHistLoad();   // the recent folders, shared with the outcome form
+  for (;;) {
+    const ok = await showFormModal('Folder for new ' + what, '<div class="outcome-field"><label for="outcome-dir">New ' + what + ' start here until you change it. Leave it empty for '
+      + (mode === 'work' ? 'a new folder for each one' : 'the default') + '.</label>' + _ocDirHtml(typed, 'Default') + '</div>', 'Use');
+    if (!ok) return;
+    typed = document.getElementById('outcome-dir').value.trim();
+    let dir = '';
+    if (typed) {
+      const r = await _homeJson('/api/ls?path=' + encodeURIComponent(typed));
+      if (!r.ok || r.v.error || !r.v.path) { showToast('Not a folder amux can open: ' + typed + (r.v.error ? ' (' + r.v.error + ')' : ''), 'error'); continue; }
+      dir = r.v.path;
+      _ocHistRecordDir(dir);
+    }
+    try { if (dir) localStorage.setItem(key, dir); else localStorage.removeItem(key); } catch (e) { showToast('This browser did not keep the folder', 'error'); console.warn('[home] storage unwritable', e); }
+    return _homeEnginePaint();
+  }
+}
 async function _homeEnginePaint() {
   const sel = document.getElementById('home-engine'), mode = _home.mode, open = mode === 'chats' && _chatx.open;
   const place = document.getElementById(open ? 'chatx-engine' : window.matchMedia('(max-width: 760px)').matches ? 'home-engine-phone' : 'home-top');
-  if (sel.parentElement !== place) place.appendChild(sel);
+  _homeDirPaint(place);   // before the model in the row
+  if (sel.parentElement !== place || sel.previousElementSibling?.id !== 'home-dir') place.appendChild(sel);
   sel.hidden = mode === 'chats' && !!_home.open;   // a worker's thread runs on that worker's model
   if (sel.hidden) return;
   let models = [];
@@ -15895,7 +15944,7 @@ const _WORK_STARTS = 'amux_work_starts';
 function _workStarts() { try { return JSON.parse(localStorage.getItem(_WORK_STARTS) || '[]'); } catch (e) { return []; } }
 function _workStartsSave(list) { try { localStorage.setItem(_WORK_STARTS, JSON.stringify(list)); } catch (e) { console.warn('[home] a starting terminal is not kept for a reload', e); } }
 function _workStart(text) {
-  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine: _homeEngineParts() };
+  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine: _homeEngineParts(), ..._homeDirParts() };
   _workStartsSave(_workStarts().concat([st]));
   _home.starting = st.id;
   _homeTerm('');
@@ -15912,7 +15961,7 @@ async function _workStartRun(st) {
     let r = null, v = {};
     try {
       r = await fetch(API + '/api/work', { method: 'POST', _skipOutbox: true, signal: ctl.signal, headers: _authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id, ...(st.engine || {}) }) });
+        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id, ...(st.engine || {}), ...(st.dir ? { dir: st.dir } : {}) }) });
       v = await r.json().catch(() => ({}));
     } catch (e) { console.warn('[home] starting a terminal: no answer yet', e); } finally { clearTimeout(t); }
     if (!_workStarts().some(x => x.id === st.id)) return;   // cancelled
@@ -55659,7 +55708,7 @@ function _chatxBack() {
 }
 async function _chatxNew() {
   try {
-    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(_homeEngineParts()), _skipOutbox: true });
+    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ ..._homeEngineParts(), ..._homeDirParts() }), _skipOutbox: true });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
     _chatx.list = [d, ..._chatx.list];

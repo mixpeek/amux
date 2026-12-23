@@ -1987,6 +1987,16 @@ async fn execute(
             "Codex chat uses the terminal provider default instead of global desktop configuration");
     }
     let flags = follow_running_model(state, name, provider, flags);
+    let flags = if thread_id(name).is_some() {
+        let yolo = state.store.read_async(|c| Ok(super::prefs::yolo_default(c))).await.unwrap_or_else(|error| {
+            tracing::warn!(session = %name, %error, measured = false, n_considered = 0, verdict = "chat_yolo_default_unread",
+                "the tool-approval default could not be read; this chat turn runs without it");
+            false
+        });
+        super::chat_threads::tool_flags(&flags, yolo)
+    } else {
+        flags
+    };
     let asked_model = model_flag(&flags);
     let mut args = turn_args(provider, &flags, &cc_model, &conv, fresh);
     // Binding rules, composed at every turn (AH-233). A Chat tab is part of its
@@ -2031,8 +2041,8 @@ async fn execute(
     // The companion context is computed before the spawn: the prompt reaches
     // the provider through the turn's stdin file.
     let companion_of = cfg.get_or("CC_COMPANION_OF", "").trim().to_string();
-    let mut text: String = if thread_id(name).is_some() {
-        super::chat_threads::turn_prompt(fresh, text)
+    let mut text: String = if let Some(id) = thread_id(name) {
+        super::chat_threads::turn_prompt(id, fresh, text)
     } else if companion_of.is_empty() {
         text.to_string()
     } else {

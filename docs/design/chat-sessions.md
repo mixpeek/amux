@@ -52,7 +52,8 @@ mounted in the Chat tab's own pane instead of the worker peek.
   provider, model, pushes, plus the engine's `chat_*` keys). Written atomically
   (temp file and rename) under one process lock. No migration.
 - Messages: `session_events` under `<id>@thread`, as for every chat lane.
-- Turns run in one neutral folder, `<amux home>/chat/home`, with Claude Code's
+- Turns run in the folder picked beside the model when the chat started (`dir`), else in
+  one neutral folder, `<amux home>/chat/home`, with Claude Code's
   auto-memory off (a chat reads amux memory with `amux memory`; it does not
   write private notes beside it).
 
@@ -62,7 +63,9 @@ A new chat takes the owner's default model (`get_default_model`) on Claude, or
 the provider and model chosen in the tab. It runs on the owner's own account
 and the global scope environment, like a worker's headless turn. Its tools: the
 amux CLI (`Bash(amux:*)`), Read, Grep and Glob, the amux logs and uploads
-folders. `AMUX_CHAT_THREAD_FLAGS` (global scope) adds launch flags, such as a
+folders, web search and web fetch. When Settings starts new workers in YOLO mode
+(`yolo_default`), a chat runs every tool without asking too: a headless turn has nobody
+to answer a permission prompt. `AMUX_CHAT_THREAD_FLAGS` (global scope) adds launch flags, such as a
 permission mode, for every chat.
 
 Each turn's prompt starts, on a fresh conversation, with a short block saying

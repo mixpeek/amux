@@ -4026,6 +4026,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeDirPick": {
+      "kind": "command._homeDirPick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeDrop": {
       "kind": "command._homeDrop",
       "feedback_required": true,
@@ -5540,6 +5546,12 @@
     },
     "_ocHistRecord": {
       "kind": "command._ocHistRecord",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ocHistRecordDir": {
+      "kind": "command._ocHistRecordDir",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

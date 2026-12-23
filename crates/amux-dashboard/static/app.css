@@ -12671,6 +12671,11 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .chatx-engine { flex: none; display: inline-flex; }
 .home-engine { flex: none; max-width: 220px; height: 32px; padding: 0 var(--space-2); border: 1px solid var(--border); background: var(--bg); color: var(--dim); font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; border-radius: var(--radius-md); cursor: pointer; }
 .home-engine[hidden], .chatx-engine:empty { display: none; }
+.home-dir { display: inline-flex; align-items: center; gap: var(--space-1-5); margin-right: var(--space-2); cursor: pointer; }
+.home-dir > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-dir .ic { flex: none; }
+.home-dir.set { color: var(--text); }
+.home-dir:disabled { cursor: default; opacity: 1; }
 .home-engine:hover { color: var(--text); }
 .home-engine:focus-visible { outline: 2px solid var(--accent); }
 .home-pane-body:empty { display: none; }
@@ -13799,6 +13804,9 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .chatx-bar .btn, .chatx-head .btn, .chatx-title { min-height: 44px; min-width: 44px; }
   .home-top, .chatx-head .chatx-push { display: none; }   /* To worker is in the chat's own menu */
   .home-engine { max-width: 120px; min-height: 44px; }
+  .home-dir { min-width: 44px; justify-content: center; margin-right: var(--space-1); }
+  .home-dir > span { display: none; }   /* the search box keeps its room; the folder is in the label */
+  .home-dir.set { border-color: var(--accent); color: var(--accent); }
   .chatx-pushes { display: none; }
   .chatx-body { padding: var(--space-2-5) var(--space-2); }
   .chatx-input { font-size: var(--fs-2xl); }

@@ -46,7 +46,7 @@ use std::sync::Mutex;
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// The record keys a reader sees. Everything else in the file is the engine's.
-const RECORD_KEYS: &[&str] = &["title", "pinned", "archived", "shared", "provider", "model", "created", "updated", "preview", "turns", "pushes"];
+const RECORD_KEYS: &[&str] = &["title", "pinned", "archived", "shared", "provider", "model", "dir", "created", "updated", "preview", "turns", "pushes"];
 
 fn dir() -> PathBuf {
     home().join("chat").join("threads")
@@ -58,7 +58,8 @@ fn transcript_path(id: &str) -> PathBuf {
     dir().join(format!("{id}.md"))
 }
 
-/// Where every chat's turns run: one neutral folder, never a checkout.
+/// Where a chat's turns run unless the owner picked a folder for it: one neutral
+/// folder, never a checkout.
 pub(crate) fn work_dir() -> PathBuf {
     home().join("chat").join("home")
 }
@@ -181,12 +182,22 @@ fn model_of(m: &Map<String, Value>) -> String {
     if own.is_empty() { sv::default_model_for_provider(&provider_of(m)) } else { own }
 }
 
-/// A chat's engine settings: the neutral folder, its provider and model, and
+/// The folder the owner picked when the chat started; empty for the neutral one.
+fn picked_dir_of(m: &Map<String, Value>) -> String {
+    meta_str(m, "dir").trim().to_string()
+}
+
+/// A chat's engine settings: its folder, its provider and model, and
 /// any flags the owner set for every chat (`AMUX_CHAT_THREAD_FLAGS`, global scope).
 pub(crate) fn thread_env(id: &str) -> sv::EnvFile {
     let m = load(id);
     let mut env = sv::EnvFile::default();
-    env.set("CC_DIR", &work_dir().to_string_lossy());
+    let picked = picked_dir_of(&m);
+    if picked.is_empty() {
+        env.set("CC_DIR", &work_dir().to_string_lossy());
+    } else {
+        env.set("CC_DIR", &picked);
+    }
     env.set("CC_PROVIDER", &provider_of(&m));
     let extra = sv::scoped_setting_in(&home(), "", "AMUX_CHAT_THREAD_FLAGS").unwrap_or_default();
     let model = model_of(&m);
@@ -196,15 +207,38 @@ pub(crate) fn thread_env(id: &str) -> sv::EnvFile {
     env
 }
 
+/// A chat's launch flags with its tool access. Nobody can answer a permission
+/// prompt in a headless turn, so a tool that would ask is refused: a chat could not
+/// search the web while the owner's workers did (owner, 2026-12-22: "Chat should be
+/// able to do tool calls"). It follows the same default new workers do; looking
+/// something up on the web is allowed either way, like Read. A permission mode set
+/// in `AMUX_CHAT_THREAD_FLAGS` wins over the default.
+pub(crate) fn tool_flags(flags: &str, yolo_default: bool) -> String {
+    let set = |f: &str| flags.split_whitespace().any(|t| t == f || t.starts_with(&format!("{f}=")));
+    let mut out = format!("{flags} --allowedTools WebSearch,WebFetch");
+    if yolo_default && !set("--permission-mode") {
+        // One for each CLI; each turn's builder takes its own.
+        for f in ["--dangerously-skip-permissions", "--yolo"] {
+            if !set(f) {
+                out.push(' ');
+                out.push_str(f);
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
 /// What a chat is told on a fresh conversation, before the owner's words.
-pub(crate) fn turn_prompt(fresh: bool, text: &str) -> String {
+pub(crate) fn turn_prompt(id: &str, fresh: bool, text: &str) -> String {
     if !fresh {
         return text.to_string();
     }
+    let picked = picked_dir_of(&load(id));
+    let place = if picked.is_empty() { "you run in a neutral folder".to_string() } else { format!("you run in {picked}, the folder the owner picked for this chat") };
     let uploads = home().join("uploads");
     format!(
         "[amux chat] You are a conversation in amux's Chat tab, talking with the owner. You are not a worker: \
-no board of your own, no schedule, no checkout; you run in a neutral folder.\n\
+no board of your own, no schedule; {place}.\n\
 - amux: the `amux` CLI is on your PATH and reaches the owner's board, files, memory (`amux memory`), schedules, \
 messages, calendar, CRM, groups and environment. `amux help` lists its verbs.\n\
 - workers: `@name` in the owner's message names an amux worker. Read it with `amux peek name` (`amux workers` lists \
@@ -420,6 +454,13 @@ pub async fn create(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     }
     if let Some(model) = body["model"].as_str().map(str::trim).filter(|s| !s.is_empty() && valid_model(s)) {
         m.insert("model".into(), json!(model));
+    }
+    match super::work::picked_dir(&body) {
+        Ok(Some(d)) => {
+            m.insert("dir".into(), json!(d));
+        }
+        Ok(None) => {}
+        Err(e) => return bad(StatusCode::BAD_REQUEST, &e),
     }
     m.insert("created".into(), json!(now));
     m.insert("updated".into(), json!(now));
@@ -865,9 +906,45 @@ mod tests {
 
     #[test]
     fn a_fresh_turn_says_what_a_chat_is_and_a_later_one_is_the_owners_words() {
-        let p = turn_prompt(true, "what is on the board?");
-        assert!(p.contains("not a worker") && p.contains("amux peek") && p.ends_with("what is on the board?"), "{p}");
-        assert_eq!(turn_prompt(false, "again"), "again");
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        let id = ulid::Ulid::new().to_string().to_lowercase();
+        let p = turn_prompt(&id, true, "what is on the board?");
+        assert!(p.contains("not a worker") && p.contains("amux peek") && p.contains("neutral folder") && p.ends_with("what is on the board?"), "{p}");
+        assert_eq!(turn_prompt(&id, false, "again"), "again");
+    }
+
+    #[test]
+    fn a_chat_uses_tools_as_new_workers_do_and_always_reads_the_web() {
+        let has = |f: &str, t: &str| f.split_whitespace().any(|x| x == t);
+        let on = tool_flags("--model m", true);
+        assert!(has(&on, "--dangerously-skip-permissions") && has(&on, "--yolo") && has(&on, "WebSearch,WebFetch"), "{on}");
+        let off = tool_flags("--model m", false);
+        assert!(!has(&off, "--dangerously-skip-permissions") && !has(&off, "--yolo") && has(&off, "WebSearch,WebFetch"), "{off}");
+        let own = tool_flags("--permission-mode plan --model m", true);
+        assert!(!has(&own, "--dangerously-skip-permissions"), "a mode the owner set wins: {own}");
+        let once = tool_flags("--dangerously-skip-permissions --model m", true);
+        assert_eq!(once.matches("--dangerously-skip-permissions").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_chat_runs_in_the_folder_picked_for_it_and_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        let repo = tempfile::tempdir().unwrap();
+        let dir = repo.path().to_string_lossy().into_owned();
+        let body = |r: Response| async { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap() };
+        let v = body(create(HeaderMap::new(), Some(Json(json!({"dir": dir})))).await).await;
+        let id = v["id"].as_str().unwrap().to_string();
+        assert_eq!(v["dir"], json!(dir));
+        assert_eq!(thread_env(&id).get("CC_DIR"), Some(dir.as_str()));
+        assert!(turn_prompt(&id, true, "hi").contains(&dir));
+
+        let v = body(create(HeaderMap::new(), None).await).await;
+        assert!(v.get("dir").is_none(), "none picked is the neutral folder: {v}");
+        assert_eq!(thread_env(v["id"].as_str().unwrap()).get("CC_DIR"), Some(work_dir().to_string_lossy().as_ref()));
+        let r = create(HeaderMap::new(), Some(Json(json!({"dir": "/no/such/folder/here"})))).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

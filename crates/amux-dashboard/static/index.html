@@ -904,8 +904,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="home-grip" class="home-grip" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0" title="Drag to resize · double-click to reset"></div>
   </aside>
   <div class="home-pane-col">
-  <!-- The model picker sits at the top right: here with nothing open, in the chat's own header with one open. -->
-  <div id="home-top" class="home-top"><select id="home-engine" class="home-engine" aria-label="Model" title="Model" onchange="_homeEngineSet(this.value)"><option value="">Default model</option></select></div>
+  <!-- The folder and model pickers sit at the top right: here with nothing open, in the chat's own header with one open. -->
+  <div id="home-top" class="home-top"><button type="button" id="home-dir" class="home-engine home-dir" onclick="_homeDirPick()"></button><select id="home-engine" class="home-engine" aria-label="Model" title="Model" onchange="_homeEngineSet(this.value)"><option value="">Default model</option></select></div>
   <div class="home-main">
     <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1></header>
     <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>

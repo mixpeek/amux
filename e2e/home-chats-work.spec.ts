@@ -414,6 +414,67 @@ test('the model picker chooses what a new terminal and a new chat start on', asy
   expect(box.width, 'the picker leaves room to type').toBeGreaterThan(120);
 });
 
+test('the folder beside the model is where a new terminal and a new chat start, until it is changed', async ({ page }, info) => {
+  await page.route(/\/api\/models$/, r => r.fulfill({ json: CATALOG }));
+  await page.route(/\/api\/ls\?/, r => {
+    const p = new URL(r.request().url()).searchParams.get('path')!;
+    return p === '/nope' ? r.fulfill({ status: 400, json: { error: 'not a directory' } }) : r.fulfill({ json: { path: p === '~' ? '/Users/zz' : p, parent: '/Users', entries: [{ name: 'photos', type: 'dir' }] } });
+  });
+  await page.route(/\/api\/autocomplete\/dir/, r => r.fulfill({ json: [] }));
+  allowUnusedRoute(page, /\/api\/autocomplete\/dir/);   // asked only once typing pauses
+  let work: any = null, chat: any = null;
+  await page.route(/\/api\/work$/, r => { if (r.request().method() === 'POST') { work = r.request().postDataJSON(); return r.fulfill({ status: 400, json: { error: 'stop here' } }); } return r.fulfill({ json: { work: [] } }); });
+  await boot(page, 'work');
+  const btn = page.locator('#home-dir'), field = page.locator('#outcome-dir'), use = page.locator('#modal-btns .btn.primary');
+  await expect(btn).toHaveAttribute('aria-label', /Folder: default/);
+  const b = (await btn.boundingBox())!, m = (await page.locator('#home-engine').boundingBox())!;
+  expect(Math.abs(b.y + b.height / 2 - m.y - m.height / 2), 'on the model\'s row').toBeLessThan(4);
+  expect(b.x + b.width, 'beside it').toBeLessThanOrEqual(m.x);
+  if (narrow(page)) expect(Math.min(b.width, b.height), 'a thumb can hit it').toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  await btn.click();
+  await field.fill('/nope');
+  await use.click();
+  await expect(page.getByText(/Not a folder amux can open: \/nope/)).toBeVisible();
+  await expect(field, 'what was typed is kept').toHaveValue('/nope');
+  await field.fill('/Users/zz/Dev/amux');
+  await page.screenshot({ path: info.outputPath('home-folder-pick.png') });
+  await use.click();
+  await expect(btn).toHaveAttribute('aria-label', 'New terminals start in /Users/zz/Dev/amux');
+  if (!narrow(page)) await expect(btn).toHaveText('amux');
+  await page.screenshot({ path: info.outputPath('home-folder.png') });
+  await page.reload();
+  await page.waitForFunction(() => typeof (window as any)._homeSetMode === 'function' && (window as any).eval('sessions').length === 4);
+  await page.evaluate(() => (window as any).switchView('home'));
+  await expect(btn, 'kept').toHaveAttribute('aria-label', /amux$/);
+  await page.locator('#home-composer #peek-cmd-input').fill('look at this');
+  await page.locator('#home-composer .send-split-main').click();
+  await expect.poll(() => work && work.dir).toBe('/Users/zz/Dev/amux');
+
+  await page.evaluate(() => (window as any)._homeSetMode('chats'));
+  await expect(btn, 'each side keeps its own').toHaveAttribute('aria-label', /Folder: default/);
+  await btn.click();
+  await page.locator('#outcome-browse-btn').click();
+  await page.locator('#outcome-browse .fe-row', { hasText: 'photos' }).click();
+  await page.locator('.oc-browse-use').click();
+  await use.click();
+  await expect(btn).toHaveAttribute('aria-label', 'New chats start in /Users/zz/photos');
+  await page.route(/\/api\/chats$/, r => { if (r.request().method() === 'POST') { chat = r.request().postDataJSON(); return r.fulfill({ status: 500, json: { error: 'stop here' } }); } return r.fallback(); });
+  await page.locator('#home-composer #peek-cmd-input').fill('hello');
+  await page.locator('#home-composer .send-split-main').click();
+  await expect.poll(() => chat).toEqual({ dir: '/Users/zz/photos' });
+
+  // Cleared, it is the default again; an open chat shows its own folder and cannot change it.
+  await btn.click();
+  await field.fill('');
+  await use.click();
+  await expect(btn).toHaveAttribute('aria-label', /Folder: default/);
+  await page.evaluate(() => { const w = window as any; w.eval('_chatx').list = [{ id: 'zz-c', title: 'A chat', provider: 'claude', model: 'claude-opus-5-6', model_is_default: true, dir: '/Users/zz/photos', updated: Date.now() / 1000 }]; w._homeShowThread('zz-c'); });
+  await expect(btn).toBeDisabled();
+  await expect(btn).toHaveAttribute('aria-label', 'This chat works in /Users/zz/photos');
+});
+
 test('an open chat and an open terminal can change model', async ({ page }) => {
   await page.route(/\/api\/models$/, r => r.fulfill({ json: CATALOG }));
   await boot(page);
