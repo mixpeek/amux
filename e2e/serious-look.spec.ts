@@ -59,6 +59,10 @@ for (const theme of ['light', 'dark'] as const) {
 
   test(`${theme}: every main tab reads at WCAG AA`, async ({ page }) => {
     test.setTimeout(120_000);
+    // Some files to list, so the counts on the Artifacts switch are always on screen: they
+    // failed only when another spec had left files behind.
+    await page.route(/\/api\/artifacts(\?.*)?$/, r => r.fulfill({ json: { measured: true, complete: true, days: 90,
+      artifacts: ['doc', 'deck'].map(kind => ({ path: `/tmp/repo/${kind}.x`, name: `The ${kind}`, kind, ext: 'x', size: 10, modified: now - 60, workers: ['zz-busy'] })) } }));
     await boot(page, theme);
     const tabs = await page.evaluate(() => [...document.querySelectorAll('.tab-bar button[id^="tab-"]')].map(b => b.id.slice(4)));
     expect(tabs.length).toBeGreaterThan(30);
