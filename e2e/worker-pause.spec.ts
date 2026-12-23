@@ -106,6 +106,55 @@ test('pause refresh keeps shared Resume disabled until lifecycle operation settl
   await expect(page.locator('#peek-more-dropdown [data-worker-action="pause"]')).toHaveAttribute('aria-disabled','false');
 });
 
+test('a resume still running on the server keeps the button on resuming, not Pause', async ({page}) => {
+  const worker:any = {name:'pause-probe',provider:'claude',running:false,status:'idle',lifecycle:'active',lifecycle_pending:'resuming',dir:'/tmp'};
+  let calls = 0;
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done','1'));
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json:[worker]}));
+  await page.route('**/api/sessions/pause-probe/peek?*', r => r.fulfill({json:{name:worker.name,live:'Starting',pane_cols:80}}));
+  await page.route(/\/api\/workers\/pause-probe\/(pause|resume)$/, r => { calls++; return r.fulfill({json:{applied:true,lifecycle:'paused',running:false}}); });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function');
+  const show = () => page.evaluate(worker => {
+    eval('sessions=['+JSON.stringify(worker)+']; render();');
+    (window as any).openPeek(worker.name); (window as any)._stopPeekPoll();
+  }, worker);
+  await show();
+  await expect(page.locator('#peek-session-status')).toContainText('resuming');
+  await page.locator('#peek-worker-menu-btn').click();
+  const item = page.locator('#peek-more-dropdown [data-worker-action="pause"]');
+  await expect(item).toHaveAttribute('aria-disabled','true');
+  await expect(item).toContainText('resuming');
+  await item.dispatchEvent('click');
+  await page.evaluate(() => (window as any).pauseWorker('pause-probe'));
+  expect(calls).toBe(0);
+  worker.lifecycle_pending = null; worker.running = true; worker.status = 'active';
+  await page.evaluate(() => (window as any).fetchSessions());
+  await expect(page.locator('#peek-session-status')).not.toContainText('resuming');
+  await page.evaluate(() => (window as any).pauseWorker('pause-probe'));
+  expect(calls).toBe(1);
+});
+
+test('a resume that takes 20 seconds is sent once', async ({page}) => {
+  test.setTimeout(60_000);
+  const worker:any = {name:'pause-probe',provider:'claude',running:false,status:'idle',lifecycle:'paused',dir:'/tmp'};
+  let calls = 0;
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done','1'));
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json:[worker]}));
+  await page.route('**/api/workers/pause-probe/resume', async r => {
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 20_000));
+    worker.lifecycle = 'active'; worker.running = true;
+    await r.fulfill({json:{applied:true,lifecycle:'active',running:true,session:'started'}}).catch(() => {});
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).resumeWorker === 'function');
+  await page.evaluate(worker => { eval('sessions=['+JSON.stringify(worker)+']; render();'); void (window as any).resumeWorker(worker.name); }, worker);
+  await expect.poll(() => calls).toBe(1);
+  await page.waitForFunction(() => eval('sessions.find(s=>s.name==="pause-probe").lifecycle') === 'active', null, {timeout: 40_000});
+  expect(calls).toBe(1);
+});
+
 // The service-worker bar these cases measured was retired (f154d030): offline
 // mode off is now a dot on the badge, and e2e/sw-offline-notice.spec.ts pins
 // that Send and Create stay tappable with it.

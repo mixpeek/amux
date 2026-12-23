@@ -1322,7 +1322,7 @@ function _lastSeen(s) {
 function _workStarting(s) { return !!(s.work && !s.running && !s.archived && !s.start_error); }
 function _workerStatus(s) {
   const g = (key, group) => ({ key, group: group || key });
-  if (_workerLifecyclePending.has(s.name)) return g('pending', 'starting');
+  if (_workerLifecyclePendingLabel(s)) return g('pending', 'starting');
   if (s.lifecycle === 'paused') return s.running ? g('pause_incomplete', 'blocked') : g('paused', 'stopped');
   if (s.status === 'starting' || _workStarting(s)) return g('starting');
   if (!s.running) return g('stopped');
@@ -7100,7 +7100,10 @@ async function _boundedMutationFetch(input, init) {
   const controller = new AbortController();
   // A provider or folder change answers when the worker is back, which takes
   // 10 to 30 s. Cut at 15 it read as "queued" while the server finished it.
-  const secs = /\/api\/sessions\/[^/?]+\/config$/.test(String(input)) && /"(provider|dir|model|toggle_yolo)":/.test(String(init && init.body || '')) ? 60 : 15;
+  // A resume answers when the worker is up: up to 60 s of shell setup, then the
+  // provider's own start. Cut at 15 it was sent again, 8 times (2026-12-18).
+  const secs = /\/api\/workers\/[^/?]+\/(pause|resume)$/.test(String(input)) ? 120
+    : /\/api\/sessions\/[^/?]+\/config$/.test(String(input)) && /"(provider|dir|model|toggle_yolo)":/.test(String(init && init.body || '')) ? 60 : 15;
   const timer = setTimeout(() => controller.abort('Request timed out (' + secs + 's)'), secs * 1000);
   const signal = init && init.signal
     ? AbortSignal.any([init.signal, controller.signal]) : controller.signal;
@@ -9870,6 +9873,13 @@ async function _openStatusDetail(name) {
 }
 
 const _workerLifecyclePending = new Map();
+// "pausing" / "resuming": pressed here, or still running on the server for a
+// press made earlier or on another device. Without the server's half the button
+// turned into Pause while a slow Resume was still starting, and the next press
+// of the same button paused the worker (mixpeek-frustrations, 2026-12-18).
+function _workerLifecyclePendingLabel(w) {
+  return (w && (_workerLifecyclePending.get(w.name) || w.lifecycle_pending)) || '';
+}
 function _workerLifecycleInactive(s) {
   return !!(s && (s.archived || ['paused','archived','expired'].includes(s.lifecycle)));
 }
@@ -9882,7 +9892,7 @@ function _stoppedWhy(s) {
 }
 function _workerExecutionBadge(s, runtimeBoard, opts) {
   const k = _workerStatus(s).key;
-  if (k === 'pending') return '<span class="status-badge idle">' + _workerLifecyclePending.get(s.name) + '…</span>';
+  if (k === 'pending') return '<span class="status-badge idle">' + _workerLifecyclePendingLabel(s) + '…</span>';
   if (k === 'pause_incomplete') return '<span class="status-badge blocked" title="Pause has not finished stopping this worker. Retry Pause.">pause incomplete</span>';
   if (k === 'paused') return '<span class="status-badge paused">paused</span>';
   let badge = '';
@@ -10551,7 +10561,7 @@ async function _grpSchedFetch(g) {
 // changes both surfaces in the same edit.
 function _workerActionDefinitions(s) {
   const name = escJs(s.name);
-  const pending = _workerLifecyclePending.get(s.name);
+  const pending = _workerLifecyclePendingLabel(s);
   const provider = sessionProvider(s);
   const model = sessionConfiguredModel(s);
   const effort = provider === 'claude' ? flagValue(s.flags || '', '--effort') : '';
@@ -13789,7 +13799,7 @@ function _renderPausedSection() {
           ${model ? `<span class="paused-card-chip model">${esc(model)}</span>` : ''}
           <span class="paused-card-spacer"></span>
           <div class="paused-card-actions">
-            <button class="paused-resume-btn" ${_workerLifecyclePending.has(s.name) ? 'disabled' : ''} onclick="${s.running ? 'pauseWorker' : 'resumeWorker'}('${escJs(s.name)}')">${_workerLifecyclePending.get(s.name) || (s.running ? 'Retry Pause' : 'Resume')}</button>
+            <button class="paused-resume-btn" ${_workerLifecyclePendingLabel(s) ? 'disabled' : ''} onclick="${s.running ? 'pauseWorker' : 'resumeWorker'}('${escJs(s.name)}')">${_workerLifecyclePendingLabel(s) || (s.running ? 'Retry Pause' : 'Resume')}</button>
             <button class="paused-archive-btn" onclick="archiveSession('${escJs(s.name)}')">Archive</button>
           </div>
         </div>
@@ -13895,7 +13905,7 @@ function _renderExpiredSection() {
       const primary = [...w.cards].sort((a,b) => (b.updated || 0) - (a.updated || 0))[0];
       const epicCard = boardItems.find(c => w.cards.some(ch => ch.epic === c.id));
       const workerTitle = primary ? `${primary.id} · ${primary.title}` : w.name;
-      const pending = _workerLifecyclePending.get(w.name);
+      const pending = _workerLifecyclePendingLabel(sessions.find(s => s.name === w.name) || w);
       html += `<div class="paused-card${_workerSel.has(w.name) ? ' wsel-on' : ''}" data-session="${esc(w.name)}">
         <div class="paused-card-top">
           ${_wselBox(w.name)}
@@ -17125,7 +17135,7 @@ function _applyLifecycleAcks(list) {
 }
 
 async function _changeWorkerPaused(session, paused) {
-  if (_workerLifecyclePending.has(session)) return;
+  if (_workerLifecyclePendingLabel(sessions.find(s => s.name === session) || { name: session })) return;
   closeAllMenus();
   const label = paused ? 'Pausing' : 'Resuming';
   _workerLifecyclePending.set(session, label.toLowerCase());
@@ -17152,7 +17162,8 @@ async function _changeWorkerPaused(session, paused) {
         _expiredWorkerInventory.delete(session);
         _expiredWorkerInventoryAttemptAt = 0;
       }
-      showToast(session + (paused ? ' paused — work stopped' : ' resuming'));
+      showToast(body.superseded ? session + ': a later ' + (paused ? 'Resume' : 'Pause') + ' replaced this one'
+        : session + (paused ? ' paused — work stopped' : ' resuming'));
     }
     await fetchSessions();
   } finally {

@@ -12,6 +12,7 @@
 //! changes (Invariant 43), and `PendingEvent`s for every real change so
 //! SSE/delta-sync consumers see it (Invariant 35).
 
+use super::lifecycle_turns::{Ticket, Turn};
 use super::aliases::{alias_fields, FieldStyle};
 use super::health::{Admission, AdmissionOverride};
 use super::worker_projection;
@@ -1776,8 +1777,27 @@ async fn change_pause(
         Ok(n) => n,
         Err(r) => return r,
     };
+    // Taken before the lock, so a request that waits knows what came after it.
+    let ticket = Ticket::arrive(&name, crate::db::interactions::current_id().as_deref(), paused);
+    crate::api::sessions_legacy::invalidate_sessions_cache();
     let lock = lifecycle_lock(&name);
     let _guard = lock.lock().await;
+    let turn = ticket.turn();
+    if turn != Turn::Act {
+        let superseded = turn == Turn::Superseded;
+        tracing::info!(session = name, paused, superseded, measured = true, n_considered = 1,
+            verdict = "lifecycle_request_stood_aside",
+            "a newer pause or resume for this worker came in while this one waited; it did nothing");
+        let newest_pauses = paused != superseded;
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "applied": false, "name": name, "superseded": superseded,
+                "lifecycle": if newest_pauses { "paused" } else { "active" },
+            })),
+        )
+            .into_response();
+    }
     if !paused {
         if let Err(error) = restore_retired_legacy_for_resume(&name) {
             return err(
@@ -3413,6 +3433,41 @@ mod tests {
             Some("1"),
             "resume must not leave archived outranking paused"
         );
+    }
+
+    /// Requests that waited behind a slow start do not all run: the newest one
+    /// does. Driven through the routes, with the lock held as a start holds it.
+    #[tokio::test]
+    async fn only_the_newest_of_several_waiting_requests_acts() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let (app, _dir) = app();
+        let id = create(&app, "turns-probe").await;
+        let held = lifecycle_lock("turns-probe").lock_owned().await;
+        let press = |verb: &'static str| {
+            let (app, id) = (app.clone(), id.clone());
+            tokio::spawn(async move { send(&app, "POST", &format!("/api/workers/{id}/{verb}"), None).await })
+        };
+        let mut waiting = vec![];
+        for (verb, shown) in [("pause", "pausing"), ("resume", "resuming"), ("pause", "pausing")] {
+            waiting.push(press(verb));
+            while crate::api::lifecycle_turns::pending("turns-probe") != Some(shown) {
+                tokio::task::yield_now().await;
+            }
+        }
+        drop(held);
+        let mut answers = vec![];
+        for w in waiting {
+            let (status, _, body) = w.await.unwrap();
+            answers.push((status, body));
+        }
+        assert_eq!(answers[0].0, StatusCode::ACCEPTED, "an older copy of the same wish: {answers:?}");
+        assert_eq!(answers[0].1["superseded"], false);
+        assert_eq!(answers[1].1["superseded"], true, "the resume was replaced: {answers:?}");
+        assert_eq!(answers[1].1["lifecycle"], "paused");
+        assert_eq!(answers[2].0, StatusCode::OK);
+        assert_eq!(answers[2].1["applied"], true, "only the newest acted: {answers:?}");
+        assert_eq!(crate::api::lifecycle_turns::pending("turns-probe"), None);
     }
 
     #[tokio::test]

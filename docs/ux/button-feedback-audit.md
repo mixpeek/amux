@@ -1550,7 +1550,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 |---|---|---|---|
 | app.js | ${_icon(paperclip)} Attach a recording or files | `` | onclick |
 | app.js | ${_psel ? Unselect : Select} | `` | onclick |
-| app.js | ${_workerLifecyclePending.get(s.name) \|\| (s.runn | `` | onclick |
+| app.js | ${_workerLifecyclePendingLabel(s) \|\| (s.running  | `` | onclick |
 | app.js | ${caret} | `` | onclick |
 | app.js | ${editing ?  | `` | onclick |
 | app.js | ${esc(label)}${note ? | `` | onclick |

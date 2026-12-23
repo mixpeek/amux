@@ -7582,6 +7582,10 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
                 env.get("CC_BACKEND").map(String::as_str),
             ),
         }));
+        // Set here: the literal above is at the macro's recursion limit.
+        if let Some(row) = out.last_mut() {
+            row["lifecycle_pending"] = json!(crate::api::lifecycle_turns::pending(&name));
+        }
         // Set apart from the literal above: that macro is at its recursion limit.
         if let Some(row) = out.last_mut() {
             row["model_confirmed_at"] = if confirmed_model.is_empty() { serde_json::Value::Null } else { meta["active_model_confirmed_at"].clone() };
@@ -7782,6 +7786,9 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
             "running": live > 0,
             "archived": archived,
             "lifecycle": lifecycle,
+            // A pause or resume still running, for every device, not only the one
+            // that pressed it.
+            "lifecycle_pending": crate::api::lifecycle_turns::pending(&name),
             "provider": provider,
             "goal": if provider == "claude" { crate::runtime_jobs::goal_keeper::goal_payload(&name) } else { serde_json::Value::Null },
             "worker_type": worker_type,

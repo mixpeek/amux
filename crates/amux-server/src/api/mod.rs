@@ -309,6 +309,7 @@ pub mod work;
 pub mod intent_items;
 pub mod intent_record;
 pub mod worker_exec;
+pub(crate) mod lifecycle_turns;
 pub mod workers;
 mod worker_messaging;
 mod mention_grants;
