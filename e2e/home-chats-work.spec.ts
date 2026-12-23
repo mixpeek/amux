@@ -502,8 +502,8 @@ test('one input everywhere: Home borrows the worker\'s own, at the same size, wi
   expect(view.x + view.width - pick.x - pick.width, 'and on the right').toBeLessThan(40);
   await page.evaluate(() => (window as any).openPeek('zz-photos'));
   await expect(page.locator('#peek-overlay #peek-cmd-row')).toBeVisible();
-  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-  expect(await look(), 'the same box in the worker').toEqual(home);
+  // Opening a worker focuses the box a moment later, so the blur is asked for until it holds.
+  await expect.poll(async () => { await page.evaluate(() => (document.activeElement as HTMLElement)?.blur()); return look(); }, { message: 'the same box in the worker' }).toEqual(home);
   await page.evaluate(() => (window as any).closePeek());
   await expect(page.locator('#home-composer #peek-cmd-row'), 'back in Home').toBeVisible();
 });

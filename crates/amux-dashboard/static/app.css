@@ -10997,6 +10997,8 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
   border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
   padding: var(--space-1) 0; text-align: left; }
 .oc-combo-list[hidden] { display: none; }
+/* A short dialog: over the page the list would cover its buttons. */
+.home-dir-form .oc-combo-list { position: static; margin-top: var(--space-1); max-height: 220px; box-shadow: none; }
 .oc-combo-head { padding: var(--space-1) var(--space-2-5); font-size: var(--fs-xs); font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
 .oc-opt { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-2-5); cursor: pointer; color: var(--text); font-size: var(--fs-md); min-height: 32px; }
 .oc-opt:hover, .oc-opt.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -12666,12 +12668,12 @@ body.intent-simple { --chrome-tab-h: 0px; }
 @media (prefers-reduced-motion: reduce) { .home-dot.working { animation: none; } }
 .home-greet { font-size: var(--fs-4xl); font-weight: 600; margin: 0; line-height: 1.2; }
 /* On the list the greeting and the ask box scroll away with the sections. */
-.home-top { display: flex; justify-content: flex-end; flex: none; padding: var(--space-2) var(--space-3) 0; }
+.home-top { display: flex; align-items: center; justify-content: flex-end; flex: none; padding: var(--space-2) var(--space-3) 0; }
 .home-view.open .home-top { display: none; }
-.chatx-engine { flex: none; display: inline-flex; }
+.chatx-engine { flex: none; display: inline-flex; align-items: center; }
 .home-engine { flex: none; max-width: 220px; height: 32px; padding: 0 var(--space-2); border: 1px solid var(--border); background: var(--bg); color: var(--dim); font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; border-radius: var(--radius-md); cursor: pointer; }
 .home-engine[hidden], .chatx-engine:empty { display: none; }
-.home-dir { display: inline-flex; align-items: center; gap: var(--space-1-5); margin-right: var(--space-2); cursor: pointer; }
+.home-dir { display: inline-flex; align-items: center; gap: var(--space-1-5); margin: 0 var(--space-2) 0 0; cursor: pointer; }
 .home-dir > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-dir .ic { flex: none; }
 .home-dir.set { color: var(--text); }

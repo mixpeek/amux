@@ -15850,7 +15850,7 @@ async function _homeDirPick() {
   let typed = _homeDir();
   _ocHistLoad();   // the recent folders, shared with the outcome form
   for (;;) {
-    const ok = await showFormModal('Folder for new ' + what, '<div class="outcome-field"><label for="outcome-dir">New ' + what + ' start here until you change it. Leave it empty for '
+    const ok = await showFormModal('Folder for new ' + what, '<div class="outcome-field home-dir-form"><label for="outcome-dir">New ' + what + ' start here until you change it. Leave it empty for '
       + (mode === 'work' ? 'a new folder for each one' : 'the default') + '.</label>' + _ocDirHtml(typed, 'Default') + '</div>', 'Use');
     if (!ok) return;
     typed = document.getElementById('outcome-dir').value.trim();
