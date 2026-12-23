@@ -254,6 +254,12 @@ pub fn is_session_bound(site: &str) -> bool {
 /// profile DB, the source a snapshot). Pure over the two databases, so the
 /// tests drive it with fixtures.
 pub fn mirror_sites(source_db: &Path, target_db: &Path, sites: &[String], now: i64) -> rusqlite::Result<(usize, usize, usize)> {
+    mirror_where(source_db, target_db, &|host: &str| bl::site_of(host).is_some_and(|s| sites.iter().any(|w| w == &s)), now)
+}
+
+/// [`mirror_sites`] over any set of cookie hosts: the rows `in_scope` accepts
+/// are replaced in the target by the source's.
+fn mirror_where(source_db: &Path, target_db: &Path, in_scope: &dyn Fn(&str) -> bool, now: i64) -> rusqlite::Result<(usize, usize, usize)> {
     let src = rusqlite::Connection::open(source_db)?;
     let tgt = rusqlite::Connection::open(target_db)?;
     // The target may be a fresh profile with no cookies table yet: create it
@@ -297,7 +303,6 @@ pub fn mirror_sites(source_db: &Path, target_db: &Path, sites: &[String], now: i
         return Ok((0, 0, 0));
     };
     let i_has = idx("has_expires");
-    let in_scope = |host: &str| bl::site_of(host).is_some_and(|s| sites.iter().any(|w| w == &s));
     let collist = shared.join(", ");
     let mut stmt = src.prepare(&format!("SELECT {collist} FROM cookies"))?;
     let mut rows: Vec<Vec<rusqlite::types::Value>> = Vec::new();
@@ -478,6 +483,166 @@ pub fn give_back(home: &Path, profile: &str, before: &Path, sites: &[String], no
     Ok(back)
 }
 
+// ---- one URL, on demand (AF-1947) -------------------------------------------
+//
+// The owner said "I signed in" to two portals and every rung still showed the
+// sign-in page. The pass above copies only LISTED sites every 6 h, so a site
+// he just signed in to never reached a profile, and nothing said which browser
+// held his session, or that none did. [`locate_login`] answers that from every
+// cookie store amux can read (names and counts only, never values), and
+// [`sync_host`] copies one URL's cookies from the Chrome profile that holds the
+// login, scoped to the cookies a browser would send to that host.
+
+/// Does a cookie stored for `cookie_host` go to `url_host`? The host rule a
+/// browser applies, so a copy carries exactly what that URL would see.
+pub fn cookie_reaches(cookie_host: &str, url_host: &str) -> bool {
+    let c = cookie_host.trim().trim_start_matches('.').to_ascii_lowercase();
+    let u = url_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    c.contains('.') && (u == c || u.ends_with(&format!(".{c}")))
+}
+
+/// A profile directory's cookie DB, where Chrome keeps it (newer builds use
+/// `Network/Cookies`).
+pub fn cookie_db(profile_dir: &Path) -> Option<PathBuf> {
+    [profile_dir.join("Network").join("Cookies"), profile_dir.join("Cookies")].into_iter().find(|p| p.is_file())
+}
+
+/// One cookie store's evidence for one URL. Names and counts only.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LoginHolder {
+    /// "chrome" (the owner's Chrome) or "amux" (a saved amux browser profile).
+    pub browser: String,
+    /// The Chrome profile directory or the amux profile name.
+    pub profile: String,
+    /// The account the Chrome profile is signed in to Chrome as, if any.
+    pub account: Option<String>,
+    /// Unexpired cookies a browser would send to the URL.
+    pub cookies: usize,
+    /// Of those, the names that look like a login.
+    pub login_cookie_names: Vec<String>,
+    /// True when any login-looking cookie is present. Cookie names are
+    /// evidence, not proof: only a page load proves a login.
+    pub login: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn host_jar(db: &Path, url_host: &str, now: i64) -> Result<(usize, Vec<String>), String> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let snap = snapshot_db(db, tmp.path()).map_err(|e| e.to_string())?;
+    let rows = bl::read_rows(&snap).map_err(|e| e.to_string())?;
+    let site = bl::site_of(url_host).unwrap_or_default();
+    let mut n = 0;
+    let mut names = std::collections::BTreeSet::new();
+    for r in rows.iter().filter(|r| r.live(now) && cookie_reaches(&r.host, url_host)) {
+        n += 1;
+        if bl::is_login_cookie(&site, &r.name) {
+            names.insert(r.name.clone());
+        }
+    }
+    Ok((n, names.into_iter().collect()))
+}
+
+/// Every profile in the owner's Chrome, with the account each is signed in
+/// as, from `Local State`.
+pub fn chrome_profiles(chrome_dir: &Path) -> Vec<(String, Option<String>)> {
+    let v: serde_json::Value = std::fs::read_to_string(chrome_dir.join("Local State"))
+        .ok()
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default();
+    let mut out: Vec<(String, Option<String>)> = v["profile"]["info_cache"]
+        .as_object()
+        .map(|c| {
+            c.iter()
+                .map(|(k, e)| (k.clone(), e["user_name"].as_str().filter(|u| !u.is_empty()).map(str::to_string)))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Where a login for `url_host` lives: every Chrome profile, then every amux
+/// profile in `amux` (name, profile directory holding the cookie DB). A store
+/// with no cookie for the host is still listed, so the answer says what was
+/// checked.
+pub fn locate_login(chrome_dir: &Path, amux: &[(String, PathBuf)], url_host: &str, now: i64) -> Vec<LoginHolder> {
+    let one = |browser: &str, profile: &str, account: Option<String>, dir: &Path| {
+        let mut h = LoginHolder {
+            browser: browser.into(),
+            profile: profile.into(),
+            account,
+            cookies: 0,
+            login_cookie_names: vec![],
+            login: false,
+            error: None,
+        };
+        match cookie_db(dir).map(|db| host_jar(&db, url_host, now)) {
+            Some(Ok((n, names))) => {
+                h.cookies = n;
+                h.login = !names.is_empty();
+                h.login_cookie_names = names;
+            }
+            Some(Err(e)) => h.error = Some(e),
+            None => h.error = Some("no cookie DB".into()),
+        }
+        h
+    };
+    let mut out: Vec<LoginHolder> =
+        chrome_profiles(chrome_dir).into_iter().map(|(p, acct)| one("chrome", &p, acct, &chrome_dir.join(&p))).collect();
+    out.extend(amux.iter().map(|(name, dir)| one("amux", name, None, dir)));
+    out
+}
+
+/// Pick the Chrome profile to copy `url_host` from: the one signed in as
+/// `identity` when it holds a login, else the only one that does. Err names
+/// why none can be chosen.
+pub fn choose_source(holders: &[LoginHolder], identity: Option<&str>) -> Result<String, String> {
+    let with: Vec<&LoginHolder> = holders.iter().filter(|h| h.browser == "chrome" && h.login).collect();
+    if let Some(id) = identity {
+        if let Some(h) = with.iter().find(|h| h.account.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(id))) {
+            return Ok(h.profile.clone());
+        }
+    }
+    match with.as_slice() {
+        [one] => Ok(one.profile.clone()),
+        [] => Err("no_login_in_chrome".into()),
+        many => Err(format!(
+            "several Chrome profiles hold a login ({}); pass \"from\" to choose one",
+            many.iter().map(|h| h.profile.as_str()).collect::<Vec<_>>().join(", ")
+        )),
+    }
+}
+
+/// Copy the cookies a browser sends to `url_host` from Chrome profile `source`
+/// into the amux profile DB `target_db`, replacing the target's rows for that
+/// host. The target's DB as it stood is kept in `before` for
+/// [`give_back_host`]. Returns (copied, removed, sessions made persistent).
+pub fn sync_host(chrome_dir: &Path, source: &str, target_db: &Path, url_host: &str, now: i64, before: &Path) -> Result<(usize, usize, usize), String> {
+    let src = cookie_db(&chrome_dir.join(source)).ok_or_else(|| format!("Chrome profile {source} has no cookie DB"))?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let snap = snapshot_db(&src, tmp.path()).map_err(|e| format!("could not read Chrome's cookie DB: {e}"))?;
+    if let Some(dir) = target_db.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create the profile: {e}"))?;
+    }
+    if target_db.is_file() {
+        snapshot_db(target_db, before).map_err(|e| format!("could not keep a copy of the profile's own cookies first: {e}"))?;
+    }
+    mirror_where(&snap, target_db, &|h: &str| cookie_reaches(h, url_host), now).map_err(|e| format!("cookie copy failed: {e}"))
+}
+
+/// Put back the cookies `url_host` had in the profile before [`sync_host`].
+pub fn give_back_host(before: &Path, target_db: &Path, url_host: &str, now: i64) -> Result<(), String> {
+    let kept = before.join("Cookies");
+    if !kept.is_file() {
+        // The profile had no DB: an empty source clears the copied rows.
+        let empty = before.join("empty");
+        mirror_where(target_db, &empty, &|_: &str| false, now).map_err(|e| e.to_string())?;
+        return mirror_where(&empty, target_db, &|h: &str| cookie_reaches(h, url_host), now).map(|_| ()).map_err(|e| e.to_string());
+    }
+    mirror_where(&kept, target_db, &|h: &str| cookie_reaches(h, url_host), now).map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -599,6 +764,82 @@ mod tests {
         assert_eq!(copied, 1);
         assert_eq!(removed, 2, "both GitHub cookies are gone from the profile");
         assert_eq!(hosts_names(&tgt), vec![("dash.cloudflare.com".into(), "CF_Authorization".into(), 1)]);
+    }
+
+    // AF-1947: the owner said he signed in; amux must name the store that
+    // holds the login (or that none does) and copy only that URL's cookies.
+    fn local_state(chrome: &Path, profiles: &[(&str, &str)]) {
+        let cache: serde_json::Map<String, serde_json::Value> =
+            profiles.iter().map(|(d, u)| (d.to_string(), serde_json::json!({"user_name": u}))).collect();
+        std::fs::create_dir_all(chrome).unwrap();
+        std::fs::write(chrome.join("Local State"), serde_json::json!({"profile": {"info_cache": cache}}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn the_store_holding_a_urls_login_is_named_and_a_signed_out_jar_is_not() {
+        let t = tempfile::tempdir().unwrap();
+        let now = 1_800_000_000i64;
+        let future = (now + 86_400 + CHROME_EPOCH_OFFSET_S) * 1_000_000;
+        let chrome = t.path().join("chrome");
+        local_state(&chrome, &[("Profile 14", "owner@mixpeek.com"), ("Profile 11", "me@gmail.com"), ("Profile 4", "")]);
+        std::fs::create_dir_all(chrome.join("Profile 14")).unwrap();
+        std::fs::create_dir_all(chrome.join("Profile 11/Network")).unwrap();
+        // Profile 14 shows only the sign-in page's cookies; Profile 11 is signed in.
+        jar(&chrome.join("Profile 14/Cookies"), &[("nsfgov.my.site.com", "BrowserId", future, 1), ("nsfgov.my.site.com", "renderCtx", 0, 0),
+            ("cdao.appiancloud.us", "JSESSIONID", 0, 0), ("cdao.appiancloud.us", "__appianCsrfToken", 0, 0)]);
+        jar(&chrome.join("Profile 11/Network/Cookies"), &[("nsfgov.my.site.com", "sid", 0, 0), ("other.my.site.com", "sid", 0, 0)]);
+        let amux_dir = t.path().join("amux-ethan");
+        std::fs::create_dir_all(&amux_dir).unwrap();
+        jar(&amux_dir.join("Cookies"), &[("nsfgov.my.site.com", "BrowserId", future, 1)]);
+        let amux = vec![("ethan".to_string(), amux_dir)];
+
+        let h = locate_login(&chrome, &amux, "nsfgov.my.site.com", now);
+        assert_eq!(h.len(), 4, "every Chrome profile and every amux profile is listed as checked: {h:?}");
+        let p11 = h.iter().find(|x| x.profile == "Profile 11").unwrap();
+        assert!(p11.login && p11.login_cookie_names == vec!["sid"] && p11.cookies == 1, "a sibling site's sid is not this host's: {p11:?}");
+        assert!(h.iter().filter(|x| x.profile != "Profile 11").all(|x| !x.login), "tracking cookies are not a login: {h:?}");
+        assert_eq!(h.iter().find(|x| x.profile == "Profile 4").unwrap().error.as_deref(), Some("no cookie DB"));
+        assert_eq!(choose_source(&h, Some("owner@mixpeek.com")).unwrap(), "Profile 11", "the only holder, even when the identity's profile lacks it");
+
+        let a = locate_login(&chrome, &amux, "cdao.appiancloud.us", now);
+        let p14 = a.iter().find(|x| x.profile == "Profile 14").unwrap();
+        assert_eq!(p14.login_cookie_names, vec!["JSESSIONID"], "the sign-in form's CSRF token is not login evidence (JSESSIONID is, by name, so the page load decides): {p14:?}");
+    }
+
+    #[test]
+    fn a_source_is_chosen_by_identity_and_none_names_the_gap() {
+        let holder = |p: &str, acct: &str, login: bool| LoginHolder {
+            browser: "chrome".into(), profile: p.into(), account: Some(acct.into()), cookies: 1,
+            login_cookie_names: if login { vec!["sid".into()] } else { vec![] }, login, error: None,
+        };
+        let both = [holder("Profile 11", "me@gmail.com", true), holder("Profile 14", "owner@mixpeek.com", true)];
+        assert_eq!(choose_source(&both, Some("Owner@Mixpeek.com")).unwrap(), "Profile 14");
+        assert!(choose_source(&both, None).unwrap_err().contains("Profile 11, Profile 14"));
+        assert_eq!(choose_source(&[holder("Profile 14", "owner@mixpeek.com", false)], None).unwrap_err(), "no_login_in_chrome");
+    }
+
+    #[test]
+    fn a_url_sync_copies_only_that_hosts_cookies_and_can_be_undone() {
+        let t = tempfile::tempdir().unwrap();
+        let now = 1_800_000_000i64;
+        let future = (now + 86_400 + CHROME_EPOCH_OFFSET_S) * 1_000_000;
+        let chrome = t.path().join("chrome");
+        std::fs::create_dir_all(chrome.join("Profile 14")).unwrap();
+        jar(&chrome.join("Profile 14/Cookies"), &[("nsfgov.my.site.com", "sid", 0, 0), (".my.site.com", "x", future, 1),
+            ("other.my.site.com", "sid", 0, 0), (".capitalone.com", "session", future, 1)]);
+        let target = t.path().join("ethan/Default/Cookies");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        jar(&target, &[("nsfgov.my.site.com", "old", future, 1), (".github.com", "user_session", future, 1)]);
+        let before = tempfile::tempdir().unwrap();
+        let (copied, removed, persisted) = sync_host(&chrome, "Profile 14", &target, "nsfgov.my.site.com", now, before.path()).unwrap();
+        assert_eq!((copied, removed, persisted), (2, 1, 1));
+        let got = hosts_names(&target);
+        assert!(got.iter().any(|r| r.0 == "nsfgov.my.site.com" && r.1 == "sid" && r.2 == 1), "the session cookie lands, made persistent: {got:?}");
+        assert!(!got.iter().any(|r| r.0.contains("other.") || r.0.contains("capitalone")), "nothing the URL would not be sent: {got:?}");
+        assert!(got.iter().any(|r| r.1 == "user_session"), "other sites in the profile are untouched");
+        give_back_host(before.path(), &target, "nsfgov.my.site.com", now).unwrap();
+        let back = hosts_names(&target);
+        assert!(back.iter().any(|r| r.1 == "old") && !back.iter().any(|r| r.1 == "sid" || r.1 == "x"), "undone: {back:?}");
     }
 
     #[test]

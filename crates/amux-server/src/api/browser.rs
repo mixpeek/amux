@@ -96,6 +96,9 @@ pub fn routes() -> Router<AppState> {
         .route("/profile-for", get(profile_for))
         .route("/profile/meta", post(profile_meta))
         .route("/sync-logins", post(sync_logins))
+        .route("/login-where", get(login_where))
+        .route("/sync-site", post(sync_site))
+        .route("/login-check", post(login_check))
         .route("/navigate", post(navigate))
         .route("/screenshot", get(screenshot))
         .route("/screenshot/file", get(screenshot_file))
@@ -3007,6 +3010,99 @@ async fn sync_logins(body: Option<Json<SyncLoginsBody>>) -> Response {
         Ok(reports) => Json(json!({ "ok": true, "measured": true, "n_considered": reports.len(), "profiles": reports })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": with_cause(&e) })),
     }
+}
+
+#[derive(Deserialize, Default)]
+struct LoginWhereQuery {
+    #[serde(default)]
+    url: String,
+}
+
+/// GET /login-where?url= : which browser and profile holds a login for this
+/// URL (AF-1947). Every Chrome profile and every saved amux profile, by
+/// cookie names and counts; values are never read out.
+async fn login_where(headers: HeaderMap, Query(q): Query<LoginWhereQuery>) -> Response {
+    let url = q.url.clone();
+    let Ok(Some((host, holders))) = tokio::task::spawn_blocking(move || crate::runtime_jobs::browser_login_sync::locate(&url)).await else {
+        return err(StatusCode::BAD_REQUEST, json!({"error": "url must be an http(s) URL", "measured": false}));
+    };
+    let worker = explicit_session(None, &headers).unwrap_or_default();
+    let (profile, _) = default_browser_profile(&worker);
+    let reg = chrome::registry_load(&chrome::amux_home());
+    let identity = reg.get(&profile).and_then(|e| e["sync"]["chrome_identity"].as_str().or(e["identity"].as_str())).map(str::to_string);
+    let chrome_with: Vec<&crate::integrations::browser_login_sync::LoginHolder> = holders.iter().filter(|h| h.browser == "chrome" && h.login).collect();
+    let amux_with: Vec<&crate::integrations::browser_login_sync::LoginHolder> = holders.iter().filter(|h| h.browser == "amux" && h.login).collect();
+    let (verdict, advice) = if !chrome_with.is_empty() {
+        ("login_in_chrome", format!(
+            "Chrome profile {} holds login cookies for {host}. Copy it into the amux profile and prove it: amux browser sync {}",
+            chrome_with.iter().map(|h| format!("{}{}", h.profile, h.account.as_deref().map(|a| format!(" ({a})")).unwrap_or_default())).collect::<Vec<_>>().join(", "),
+            q.url))
+    } else if !amux_with.is_empty() {
+        ("login_in_amux_profile", format!(
+            "amux profile {} holds login cookies for {host} (cookie names only; the page decides). Try: amux browser route start '{{\"profile\":\"{}\",\"url\":\"{}\"}}'",
+            amux_with.iter().map(|h| h.profile.as_str()).collect::<Vec<_>>().join(", "), amux_with[0].profile, q.url))
+    } else {
+        ("no_login_anywhere", crate::runtime_jobs::browser_login_sync::where_to_sign_in(&holders, identity.as_deref(), &host))
+    };
+    tracing::info!(target: "amux::browser", host = %host, worker = %worker, verdict, chrome_with = chrome_with.len(), amux_with = amux_with.len(),
+        measured = true, n_considered = holders.len(), "browser_login_where");
+    Json(json!({
+        "measured": true, "n_considered": holders.len(), "host": host, "verdict": verdict, "advice": advice,
+        "evidence": "unexpired cookie names a browser would send to this host; only a page load proves a login",
+        "holders": holders.iter().filter(|h| h.login).collect::<Vec<_>>(),
+        "checked": holders,
+    })).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct LoginCheckBody {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    profile: Option<String>,
+}
+
+/// POST /login-check {url, profile?} : load the URL in the amux profile and
+/// say whether its session there is live (AF-1947). Cached 10 minutes.
+async fn login_check(headers: HeaderMap, Json(b): Json<LoginCheckBody>) -> Response {
+    let worker = explicit_session(None, &headers).unwrap_or_default();
+    let profile = b.profile.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| default_browser_profile(&worker).0);
+    let out = crate::runtime_jobs::browser_login_sync::check_live(&profile, &b.url).await;
+    let code = if out["verdict"] == "bad_url" { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+    (code, Json(out)).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct SyncSiteBody {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// POST /sync-site {url, profile?, from?, reason} : copy this URL's login from
+/// the owner's Chrome into an amux profile now and load the page to prove it
+/// (AF-1947). For the moment the owner says "I signed in to X", which the 6 h
+/// pass of listed sites never reached.
+async fn sync_site(headers: HeaderMap, Json(b): Json<SyncSiteBody>) -> Response {
+    let worker = explicit_session(None, &headers).unwrap_or_default();
+    let reason = b.reason.clone().unwrap_or_default();
+    if reason.trim().len() < 12 {
+        return err(StatusCode::BAD_REQUEST, json!({"error": "say why (reason, 12+ characters), such as the owner's message saying he signed in; it is logged with the copy", "verdict": "reason_required"}));
+    }
+    let profile = b.profile.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| default_browser_profile(&worker).0);
+    let out = crate::runtime_jobs::browser_login_sync::sync_url(&profile, &b.url, b.from.as_deref(), &worker, reason.trim()).await;
+    let code = match out["verdict"].as_str() {
+        Some("bad_url") => StatusCode::BAD_REQUEST,
+        Some("profile_not_allowed") | Some("held_for_scope") | Some("session_bound") => StatusCode::FORBIDDEN,
+        Some("profile_running") => StatusCode::CONFLICT,
+        _ => StatusCode::OK,
+    };
+    (code, Json(out)).into_response()
 }
 
 async fn profiles(headers: HeaderMap, Query(q): Query<ProfilesQuery>) -> Response {

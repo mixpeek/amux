@@ -76,6 +76,12 @@ pub fn is_auth_cookie(name: &str) -> bool {
     if NOT_AUTH.contains(&n.as_str()) || n.starts_with("_ga_") || n.starts_with("_hj") || n.starts_with("optimizely") || n.starts_with("cjuser") {
         return false;
     }
+    // A CSRF token is set on the signed-out sign-in form too: Appian's
+    // `__appianCsrfToken` matched "token", and a profile holding only the
+    // sign-in page's cookies read as signed in (AF-1947).
+    if n.contains("xsrf") || (n.contains("csrf") && n.contains("token")) {
+        return false;
+    }
     const MARKERS: &[&str] = &[
         "sess", "auth", "token", "login", "logged", "sid", "jwt", "remember", "li_at", "access",
         "refresh", "user", "account", "identity", "csrf_state", "_secure-",

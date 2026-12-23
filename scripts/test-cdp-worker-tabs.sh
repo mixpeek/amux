@@ -23,7 +23,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 # --no-sandbox: Ubuntu's CI runners refuse Chromium's user-namespace sandbox,
 # and Chromium then exits before it opens the port (checks red 11-30). This
 # drives a local test page only, never the owner's Chrome.
-"$CHROME" --headless --no-sandbox --remote-debugging-port="$PORT" --user-data-dir="$TMP/profile" about:blank >"$TMP/chrome.log" 2>&1 &
+"$CHROME" --headless --no-sandbox --disable-popup-blocking --remote-debugging-port="$PORT" --user-data-dir="$TMP/profile" about:blank >"$TMP/chrome.log" 2>&1 &
 CH_PID=$!
 # Cleanup must never change the verdict. The run's own status is kept and
 # re-raised: under set -e any failing command in an EXIT trap becomes the
@@ -113,6 +113,18 @@ cdp w2 eval "$t3" '1' >/dev/null 2>&1 && r=0 || r=1; check "another worker's tab
 gone=$(cdp w1 eval "$t1" '1' 2>&1) || true
 echo "$gone" | grep -q "is not open in Chrome any more" && r=0 || r=1; check "a closed tab is named as gone" $r "$gone"
 asked=$(curl -s "${WEB}asked"); [ "${asked:-0}" -gt 0 ] && r=0 || r=1; check "the writes asked this test's outbound hold, not a live amux" $r "asked=$asked"
+
+# AF-1947: a sign-in popup the worker's tab opened is a target it never
+# recorded; close-mine used to leave it open, where it looked like the owner's.
+t4=$(cdp w3 open "$WEB" 2>/dev/null | awk '{print $4}') || true
+cdp w3 eval "$t4" "window.open('${WEB}?popup', 'login', 'popup'); 1" >/dev/null 2>&1 || true
+sleep 1
+popups=$(curl -s "http://127.0.0.1:$PORT/json/list" | python3 -c 'import json,sys; print(sum(1 for t in json.load(sys.stdin) if t["type"]=="page" and "popup" in t["url"]))')
+closed=$(cdp w3 close-mine 2>"$TMP/err4") || true
+after=$(curl -s "http://127.0.0.1:$PORT/json/list" | python3 -c 'import json,sys; print(sum(1 for t in json.load(sys.stdin) if t["type"]=="page" and "popup" in t["url"]))')
+[ "$popups" = 1 ] && [ "$after" = 0 ] && echo "$closed" | grep -q "Closed 2 tab" && r=0 || r=1
+check "close-mine also closes a popup the worker's tab opened" $r "popups before=$popups after=$after: $closed $(cat "$TMP/err4")"
+cdp w2 eval "$t3" '1' >/dev/null 2>&1 && r=0 || r=1; check "and still leaves another worker's tab" $r "w2 tab closed"
 
 echo "cdp worker tabs: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -7737,18 +7737,74 @@ for s in w.get("steps") or []:
           ("= %s" % s["value"]) if "value" in s else "", ("  [%s]" % s["key"]) if s.get("key") else ""))
 '
       return $? ;;
+    where|login-where)
+      # AF-1947: which browser and profile holds a login for this URL. Reads
+      # every Chrome profile and every saved amux profile (cookie names and
+      # counts, never values), and says where the owner should sign in when
+      # none does.
+      local target="${1:-}"
+      [[ -n "$target" ]] || die "usage: amux browser where <url>"
+      local q resp; q=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.urlencode({"url":sys.argv[1]}))' "$target")
+      resp=$(_curl -sk -m 60 -H "X-Amux-Session: ${AMUX_SESSION:-${AMUX_WORKER:-}}" "$AMUX_API/api/browser/login-where?$q" 2>/dev/null) || resp=""
+      [[ -z "$resp" ]] && die "amux server unreachable at ${AMUX_API}"
+      RESP="$resp" python3 - <<'PYEOF'
+import json, os, sys
+d = json.loads(os.environ["RESP"])
+if d.get("error"): sys.exit("amux browser where: %s" % d["error"])
+print("%s: %s" % (d.get("host"), d.get("verdict")))
+for h in d.get("holders") or []:
+    print("  %-6s %-20s %-32s login cookies: %s" % (h["browser"], h["profile"], h.get("account") or "", ", ".join(h["login_cookie_names"])))
+print(d.get("advice", ""))
+print("checked %d cookie store(s); %s" % (d.get("n_considered", 0), d.get("evidence", "")), file=sys.stderr)
+sys.exit(0 if d.get("holders") else 3)
+PYEOF
+      return $? ;;
+    sync)
+      # AF-1947: the owner said "I signed in to <url>". Copy that URL's login
+      # from his Chrome into an amux profile now and load the page to prove it.
+      local target="${1:-}"; shift || true
+      [[ -n "$target" ]] || die "usage: amux browser sync <url> [--profile P] [--from 'Profile 14'] --reason \"<why, e.g. owner MSG-123 says he signed in>\""
+      local sprofile="" sfrom="" sreason="${AMUX_BROWSER_SYNC_REASON:-}"
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --profile) sprofile="${2:?--profile needs a name}"; shift 2 ;;
+          --from) sfrom="${2:?--from needs a Chrome profile directory}"; shift 2 ;;
+          --reason) sreason="${2:?--reason needs text}"; shift 2 ;;
+          *) die "unknown browser sync option: $1" ;;
+        esac
+      done
+      local body resp
+      body=$(python3 -c 'import json,sys; print(json.dumps({k:v for k,v in zip(["url","profile","from","reason"],sys.argv[1:]) if v}))' "$target" "$sprofile" "$sfrom" "$sreason")
+      resp=$(_curl -sk -m 180 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-${AMUX_WORKER:-}}" -d "$body" "$AMUX_API/api/browser/sync-site" 2>/dev/null) || resp=""
+      [[ -z "$resp" ]] && die "amux server unreachable at ${AMUX_API}"
+      RESP="$resp" python3 - <<'PYEOF'
+import json, os, sys
+d = json.loads(os.environ["RESP"])
+v = d.get("verdict")
+if d.get("ok"):
+    print("signed in: %s copied from Chrome %s (%s) into amux profile %s, %d cookie(s); the page loaded signed in." % (d["host"], d["source"], d.get("source_account") or "", d["profile"], d.get("copied", 0)))
+    print("next: %s" % d.get("next"))
+    sys.exit(0)
+print("not signed in (%s): %s" % (v, d.get("error") or ""))
+if v == "signed_out": print("copied %d cookie(s) from Chrome %s, and %s still showed a sign-in page; the copy was undone (given_back=%s). The session in Chrome is not a working login." % (d.get("copied", 0), d.get("source"), d.get("host"), d.get("given_back")))
+if v == "unproven": print("copied %d cookie(s) from Chrome %s; the page could not be checked (%s). Try: %s" % (d.get("copied", 0), d.get("source"), d.get("proof_error"), d.get("next")))
+if d.get("advice"): print(d["advice"])
+sys.exit(3)
+PYEOF
+      return $? ;;
     for|profile-for)
       # The one profile to use for a site, for THIS worker, and whether it is
       # signed in there (2026-10-07). Prints the name alone on stdout's first
       # line so `P=$(amux browser for URL | head -1)` works in a script.
       local target="${1:-}"
-      [[ -n "$target" ]] || die "usage: amux browser for <url-or-domain> [--identity EMAIL] [--role ROLE]"
+      [[ -n "$target" ]] || die "usage: amux browser for <url-or-domain> [--identity EMAIL] [--role ROLE] [--no-live]"
       shift
-      local identity="" role=""
+      local identity="" role="" live="${AMUX_BROWSER_FOR_LIVE:-1}"
       while [[ $# -gt 0 ]]; do
         case "$1" in
           --identity) identity="${2:?--identity needs an account}"; shift 2 ;;
           --role) role="${2:?--role needs a role}"; shift 2 ;;
+          --no-live) live=0; shift ;;
           *) die "unknown browser for option: $1" ;;
         esac
       done
@@ -7757,7 +7813,7 @@ for s in w.get("steps") or []:
       resp=$(_curl -sk -m 60 -H "X-Amux-Session: ${AMUX_SESSION:-${AMUX_WORKER:-}}" \
         "$AMUX_API/api/browser/profile-for?$q" 2>/dev/null) || resp=""
       [[ -z "$resp" ]] && die "amux server unreachable at ${AMUX_API}"
-      TARGET="$target" RESP="$resp" python3 - <<'PYEOF'
+      TARGET="$target" RESP="$resp" LIVE="$live" API="$AMUX_API" SESS="${AMUX_SESSION:-${AMUX_WORKER:-}}" python3 - <<'PYEOF'
 import json, os, sys
 try:
     d = json.loads(os.environ["RESP"])
@@ -7798,6 +7854,27 @@ if d.get("session_bound"):
           "amux cdp evalraw <tab> Network.setCookie '<cookie json>', then amux cdp nav <tab> <consent url>", file=sys.stderr)
 else:
     print("  start it: amux browser route start " + shlex.quote(json.dumps({"url":url,"profile":d["profile"]})), file=sys.stderr)
+# AF-1947: cookie names are not a login. `for app.slack.com` named `ethan`
+# from a Slack cookie, exit 0, while the profile landed on the workspace
+# sign-in page. Load the page in the profile and let it decide
+# (AMUX_BROWSER_FOR_LIVE=0 or --no-live skips; a running profile is not checked).
+if d.get("signed_in") and not d.get("session_bound") and os.environ.get("LIVE", "1") != "0":
+    import subprocess
+    try:
+        r = subprocess.run(["curl", "-sk", "-m", "90", "-X", "POST", "-H", "Content-Type: application/json",
+                            "-H", "X-Amux-Session: " + os.environ.get("SESS", ""),
+                            "-d", json.dumps({"url": url, "profile": d["profile"]}), os.environ["API"] + "/api/browser/login-check"],
+                           capture_output=True, text=True, timeout=100)
+        lc = json.loads(r.stdout or "{}")
+    except Exception as e:
+        lc = {"verdict": "unchecked", "why": str(e)}
+    if lc.get("signed_in") is False:
+        print(f"  {lc.get('advice')} (verdict=browser_for_signed_out)", file=sys.stderr)
+        sys.exit(3)
+    if lc.get("signed_in") is True:
+        print(f"  live check: the page loaded signed in ({lc.get('why')})", file=sys.stderr)
+    else:
+        print(f"  live check: not run ({lc.get('why') or lc.get('error') or lc.get('verdict')}); the cookies above are unproven", file=sys.stderr)
 sys.exit(0 if d.get("signed_in") else 3)
 PYEOF
       return $?
@@ -7956,6 +8033,8 @@ amux browser stop [profile]       : stop your browser (attributed to $AMUX_SESSI
 amux browser status               : what is running, who started it
 amux browser delete <name>        : delete a saved profile
 amux browser for <url>            : the profile to use for a site, and whether it is signed in
+amux browser where <url>          : which browser and profile holds a login for this URL, or where to sign in
+amux browser sync <url> --reason  : the owner signed in: copy that URL's login from his Chrome and prove it
 amux browser route start '{"url":"https://..."}'   : open a page to drive (public pages need no profile)
 amux browser route state | shot   : read the page / screenshot it (http(s) incl. localhost; serve a
                                     local file over http first, file:// is refused)
@@ -8667,6 +8746,8 @@ ${BOLD}Computer use (rung 3, after amux browser and CDP):${RESET}
 
 ${BOLD}Browser:${RESET}
   amux browser for <url>         Recommend with identity, purpose and cookie evidence
+  amux browser where <url>       Which browser/profile holds this URL's login (or where to sign in)
+  amux browser sync <url>        Copy that URL's login from the owner's Chrome now, and prove it
                                  Optional: --identity EMAIL --role ROLE; verify live access
   amux browser route start JSON  Amux → selected Chrome CDP → CUA
   amux browser route state|shot  Observe; route action JSON; route stop when done

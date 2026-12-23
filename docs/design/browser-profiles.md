@@ -93,6 +93,44 @@ cookies from the owner's Chrome into each opted-in profile:
   removed, signed in and not signed in. A site the owner is not signed in to in
   Chrome is reported as `not_signed_in`: signing in there once fixes it.
 
+### When the owner says "I signed in" (AF-1947)
+
+The pass above copies listed sites only, every 6 h, so a site the owner just
+signed in to reached no profile and nothing said where his session was.
+
+- `amux browser where <url>` (`GET /api/browser/login-where?url=`) reads every
+  Chrome profile in `Local State` and every saved amux profile, and lists which
+  hold unexpired login-looking cookies a browser would send to that host
+  (names and counts, never values). With none, it names the Chrome profiles
+  checked and the one to sign in to (the default profile's identity). A
+  sign-in on another device or in another browser does not reach amux, and
+  the answer says so.
+- `amux browser sync <url> --reason "<the owner's message>"`
+  (`POST /api/browser/sync-site {url, profile?, from?, reason}`) copies that
+  host's cookies from the Chrome profile holding the login (the one signed in
+  as the target profile's identity first) into the amux profile, then loads
+  the URL there. A page that still asks for a sign-in undoes the copy
+  (`signed_out`, `given_back`). The owner naming the site is what lets an
+  unlisted site be copied; the copy is scoped to the one host, refused for
+  Google and YouTube, for restricted or personal profiles every worker can
+  use, and for a running profile. Log: `verdict=browser_login_sync_url`
+  (who, why, source, counts, signed_in) and `browser_login_sync_url_no_source`.
+- `amux cdp open` on a sign-in page prints `verdict=cdp_signin_page
+  signed_in=false` from the page itself, then `amux browser where`'s answer.
+  An automatic CDP save refuses a page that shows a password box, and a CSRF
+  token is no longer login evidence (Appian's signed-out `/suite/` had saved an
+  `appiancloud` profile that read as signed in).
+- `amux browser for <url>` no longer trusts cookie names alone. When the
+  chosen profile has login cookies for the site, it asks
+  `POST /api/browser/login-check {url, profile}` to load the page in that
+  profile (cached 10 minutes, skipped for a running profile), and exits 3
+  with "signed out of <site> in profile <p>; sign in at <url> in ..." when the
+  page asks for a sign-in (`verdict=browser_login_live_check`). `--no-live`
+  or `AMUX_BROWSER_FOR_LIVE=0` skips the load.
+- `amux cdp close-mine` closes the tabs a worker opened, every popup or tab
+  they opened in turn, and every page in the windows they opened, and warns
+  (`cdp_worker_window_left`) about a recorded window that is still open.
+
 `signed_in_to` now counts only unexpired session or auth cookies, and `logins`
 gives each site's expiry, so a dead session reads as not signed in without
 launching anything.

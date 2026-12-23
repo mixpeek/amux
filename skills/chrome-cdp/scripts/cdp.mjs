@@ -59,6 +59,48 @@ function workerTabs() {
 function saveWorkerTabs(ids) {
   if (TABS_FILE) writeFileSync(TABS_FILE, JSON.stringify(ids), { mode: 0o600 });
 }
+// The windows a worker's tabs opened in. A sign-in popup or a target=_blank
+// tab is a NEW target the worker never recorded, so close-mine left "Login"
+// and "Appian" windows open off-screen, where they looked like the owner's own
+// sign-in (AF-1947). close-mine closes every page in these windows too.
+const WINDOWS_FILE = WORKER ? resolve(RUNTIME_DIR, `windows-${WORKER}.json`) : '';
+function workerWindows() {
+  try { return JSON.parse(readFileSync(WINDOWS_FILE, 'utf8')); } catch { return []; }
+}
+function saveWorkerWindows(ids) {
+  if (WINDOWS_FILE) writeFileSync(WINDOWS_FILE, JSON.stringify(ids), { mode: 0o600 });
+}
+
+// Which page targets close-mine closes: the tabs the worker opened, every
+// page they opened in turn (openerId, followed to any depth), and every page
+// in a window the worker's tabs opened. Pure, so it is tested without Chrome.
+export function targetsToClose(pages, mine, windows = [], windowOf = {}) {
+  const close = new Set(mine.filter(id => pages.some(p => p.targetId === id)));
+  const wins = new Set(windows);
+  for (const p of pages) if (wins.has(windowOf[p.targetId])) close.add(p.targetId);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of pages) {
+      if (!close.has(p.targetId) && p.openerId && close.has(p.openerId)) { close.add(p.targetId); grew = true; }
+    }
+  }
+  return [...close];
+}
+
+// What `open` says when the page it loaded is a sign-in form. signed_in comes
+// from THIS page, which just asked for a sign-in, never from a saved profile
+// merely existing: "verdict=cdp_signin_page_saved_profile signed_in=true" was
+// printed over Appian's Username/Password form because an "appiancloud"
+// profile had been auto-saved from a signed-out tab (AF-1947). Where the login
+// lives, if anywhere, is `amux browser where`'s answer, quoted as evidence.
+export function signinReport(url, where) {
+  const lines = [`[amux] verdict=cdp_signin_page signed_in=false: ${url} shows a sign-in page in the owner's Chrome.`];
+  const out = (where && where.stdout || '').trim();
+  if (out) lines.push(...out.split('\n').map(l => `[amux]   ${l}`));
+  if (where && where.status === 0) lines.push(`[amux] A store above holds login cookies (names only, unproven). Copy and prove it: amux browser sync '${url}' --reason "<the owner's message>"`);
+  else lines.push(`[amux] No profile proves a login here. Check ~/.amux/server.env for a login, then ask the owner to sign in where 'amux browser where' says.`);
+  return lines.join('\n') + '\n';
+}
 
 // The daemon protocol's version, in its socket name. A tab daemon outlives
 // the script it started from (20 min idle, forever on a busy tab), so a
@@ -1286,6 +1328,7 @@ async function main() {
       desktop = 'owner Chrome, background window';
       try {
         const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId });
+        saveWorkerWindows([...new Set([...workerWindows(), windowId])]);
         await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
         desktop = 'owner Chrome, minimized window';
       } catch (e) {
@@ -1339,16 +1382,8 @@ async function main() {
         login = await sendCommand(await getOrStartTabDaemon(targetId), { cmd: 'eval', args: [SIGNIN_PROBE] });
       }
       if (login.ok && String(login.result) === 'true') {
-        const r = spawnSync('amux', ['browser', 'for', url], { encoding: 'utf8', timeout: 20000 });
-        const profile = (r.stdout || '').trim().split('\n')[0];
-        if (profile) {
-          const signedIn = r.status === 0;
-          process.stderr.write(`[amux] verdict=cdp_signin_page_saved_profile profile=${profile} signed_in=${signedIn}: this page asks for a sign-in; `
-            + (signedIn ? `the saved profile "${profile}" has a session here. Use it: amux browser route start '{"profile":"${profile}","url":"${url}"}'\n`
-                        : `the saved profile "${profile}" is for this site but has no live session either; check ~/.amux/server.env for a login before asking the owner.\n`));
-        } else {
-          process.stderr.write(`[amux] verdict=cdp_signin_page_no_profile: this page asks for a sign-in and no saved profile covers it; check ~/.amux/server.env for a login before asking the owner.\n`);
-        }
+        const where = spawnSync('amux', ['browser', 'where', url], { encoding: 'utf8', timeout: 60000 });
+        process.stderr.write(signinReport(url, where));
       }
     } else {
       console.log(`Opened new tab: ${targetId.slice(0, 8)}  ${url}`);
@@ -1361,20 +1396,38 @@ async function main() {
   if (cmd === 'close-mine') {
     if (!WORKER) { console.error('close-mine needs AMUX_SESSION (the worker whose tabs to close)'); process.exit(1); }
     const mine = workerTabs();
+    const windows = workerWindows();
     const cdp = new CDP();
     await cdp.connect(getWsUrl());
-    const live = new Set((await getPages(cdp)).map(p => p.targetId));
+    // Every page, chrome:// ones included: a window the worker opened is closed whole.
+    const pages = (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
+    const windowOf = {};
+    if (windows.length) {
+      for (const p of pages) {
+        try { windowOf[p.targetId] = (await cdp.send('Browser.getWindowForTarget', { targetId: p.targetId })).windowId; } catch {}
+      }
+    }
+    const doomed = targetsToClose(pages, mine, windows, windowOf);
     let closed = 0;
-    for (const id of mine) {
-      if (!live.has(id)) continue;
+    for (const id of doomed) {
       try { await cdp.send('Target.closeTarget', { targetId: id }); closed++; } catch {}
     }
-    const closedSet = new Set(mine);
+    const opened = doomed.filter(id => mine.includes(id)).length;
+    // A recorded window still answering after its pages closed holds tabs this
+    // connection cannot see: name it rather than report it closed.
+    await new Promise(r => setTimeout(r, 300));
+    const left = [];
+    for (const w of windows) {
+      try { await cdp.send('Browser.getWindowBounds', { windowId: w }); left.push(w); } catch {}
+    }
+    const closedSet = new Set(doomed);
     writeFileSync(PAGES_CACHE, JSON.stringify((await getPages(cdp)).filter(p => !closedSet.has(p.targetId))), { mode: 0o600 });
     cdp.close();
     saveWorkerTabs([]);
-    process.stderr.write(`[amux] verdict=cdp_tabs_closed worker=${WORKER} closed=${closed} recorded=${mine.length}\n`);
-    console.log(`Closed ${closed} tab(s) ${WORKER} opened (${mine.length - closed} were already gone)`);
+    saveWorkerWindows(left);
+    process.stderr.write(`[amux] verdict=cdp_tabs_closed worker=${WORKER} closed=${closed} recorded=${mine.length} opened_by_them=${closed - opened} windows_left=${left.length}\n`);
+    if (left.length) process.stderr.write(`[amux] WARN ${left.length} window(s) this worker opened are still open and show no tab over CDP (verdict=cdp_worker_window_left): windowId ${left.join(', ')}\n`);
+    console.log(`Closed ${closed} tab(s) ${WORKER} opened (${opened} recorded, ${closed - opened} popups or tabs they opened; ${mine.length - opened} were already gone)`);
     setTimeout(() => process.exit(0), 100);
     return;
   }
