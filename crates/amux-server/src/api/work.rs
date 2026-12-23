@@ -237,6 +237,32 @@ fn worker_status(status: &str, background: bool) -> Option<&'static str> {
     }
 }
 
+/// This terminal's detached lands still on their way to main (owner,
+/// 2026-12-23: "set and forget"; docs/design/set-and-forget-landing.md).
+/// `amux land --detach` writes ~/.amux/locks/detached/<pid> with the lane on
+/// line 1 and removes it when the land ends, landed or refused. A file whose
+/// pid is gone is a land that died, so it is not counted.
+pub(crate) fn landing_count(home: &std::path::Path, name: &str) -> usize {
+    let Ok(rd) = std::fs::read_dir(home.join("locks").join("detached")) else { return 0 };
+    rd.flatten()
+        .filter(|e| {
+            let Some(pid) = e.file_name().to_str().and_then(|f| f.parse::<i32>().ok()) else { return false };
+            let lane = std::fs::read_to_string(e.path()).ok().and_then(|t| t.lines().next().map(|l| l.trim().to_string()));
+            lane.as_deref() == Some(name) && crate::runtime_jobs::shell_detached::pid_alive(pid)
+        })
+        .count()
+}
+
+/// The row's status with its lands counted: a terminal that has nothing left
+/// to do but whose work is still being landed reads `landing`, never
+/// `finished` or `ready`, so `finished` means nothing of it is on its way.
+fn with_landing(status: &'static str, landing: usize) -> &'static str {
+    match status {
+        "finished" | "ready" if landing > 0 => "landing",
+        s => s,
+    }
+}
+
 fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::sessions_legacy::FleetSignals>) -> Value {
     let event = last_event(state, name);
     let running = signals.map(|s| s.agent_running(&format!("amux-{name}")));
@@ -253,7 +279,9 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
         None if claude => "starting",
         None => seen.unwrap_or("starting"),
     };
-    json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep,
+    let landing = landing_count(&crate::config::amux_home(), name);
+    let status = with_landing(status, landing);
+    json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep, "landing": landing,
         "started_by": env.get("CC_SPAWNED_BY"), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
 }
 
@@ -275,7 +303,9 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
-    Json(json!({"work": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(), "measured": true, "n_considered": n})).into_response()
+    let n_landing: u64 = rows.iter().map(|r| r.1["landing"].as_u64().unwrap_or(0)).sum();
+    Json(json!({"work": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(), "measured": true, "n_considered": n,
+        "n_landing": n_landing})).into_response()
 }
 
 async fn read(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>,
@@ -412,6 +442,26 @@ mod tests {
         assert_eq!(title_of("Can u go thru all the wt- folders in /Dev"), "Wt folders", "with no model, its telling words");
         assert_eq!(slug_of(&title_of("Can u go thru all the wt- folders")), "wt-folders");
         assert_eq!(title_of("do it"), "Do it");
+    }
+
+    #[test]
+    fn a_terminal_with_a_land_in_flight_reads_landing_until_it_ends() {
+        let home = tempfile::tempdir().unwrap();
+        let d = home.path().join("locks").join("detached");
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(landing_count(home.path(), "fix-it-ab12"), 0, "no detached dir entries: nothing landing");
+        let me = std::process::id();
+        std::fs::write(d.join(me.to_string()), "fix-it-ab12\n/tmp/log\n/tmp/tree\n").unwrap();
+        std::fs::write(d.join(format!("{me}.requeue")), "fix-it-ab12\n").unwrap();
+        std::fs::write(d.join("2147483000"), "fix-it-ab12\n").unwrap(); // a land whose process is gone
+        std::fs::write(d.join("1"), "someone-else\n").unwrap();
+        assert_eq!(landing_count(home.path(), "fix-it-ab12"), 1, "only the live land of this terminal counts");
+        assert_eq!(with_landing("finished", 1), "landing", "a retired terminal with a land in flight is not finished");
+        assert_eq!(with_landing("ready", 1), "landing");
+        assert_eq!(with_landing("working", 1), "working", "a terminal still working says so");
+        assert_eq!(with_landing("finished", 0), "finished", "finished once nothing is on its way");
+        std::fs::remove_file(d.join(me.to_string())).unwrap();
+        assert_eq!(landing_count(home.path(), "fix-it-ab12"), 0, "the land ended: nothing landing");
     }
 
     #[test]

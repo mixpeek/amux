@@ -7620,6 +7620,10 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         if let Some(row) = out.last_mut() {
             row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
             row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
+            if row["work"] == json!(true) {
+                // Its detached lands in flight: Home reads "Landing", not "Finished".
+                row["landing"] = json!(crate::api::work::landing_count(&crate::config::amux_home(), &name));
+            }
             if row["work"] == json!(true) && row["running"] != json!(true) {
                 // Why its last start failed; empty once one works.
                 row["start_error"] = crate::api::session_verbs::load_meta(&name).get("start_error").cloned().unwrap_or(json!(""));

@@ -15714,7 +15714,8 @@ function _homeRenderWork() {
     const k = s.pending || ((s.steering || []).length ? 'starting' : _sessStatusKey(s)), off = k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
     const at = Number(s.last_activity || 0) * 1000;
     return { at, needs, working: !off && (k === 'working' || k === 'starting'), title: s.work_title || s.name, find: s.name,
-      line: off ? (s.start_error && !s.archived ? 'Did not start' : 'Finished') : needs ? 'Waiting for you' : k === 'starting' ? 'Starting' : k === 'working' ? 'Working' : 'Ready for more',
+      // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
+      line: !needs && k !== 'working' && k !== 'starting' && s.landing > 0 ? 'Landing' : off ? (s.start_error && !s.archived ? 'Did not start' : 'Finished') : needs ? 'Waiting for you' : k === 'starting' ? 'Starting' : k === 'working' ? 'Working' : 'Ready for more',
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
