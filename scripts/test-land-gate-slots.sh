@@ -103,8 +103,11 @@ echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=4 land_gate_run bash -c 'gate old' 2> "$H/old.err" &
 seen "$H/old.err" 'verdict=land_gate_slot_wait'
 ls "$H/.amux/locks/land-gate"/wait-* >/dev/null 2>&1 && ok "a waiting gate leaves a ticket" || bad "no wait ticket: $(ls "$H/.amux/locks/land-gate")"
-kill "$holder"; wait "$holder" 2>/dev/null || true; rm -rf "$H/.amux/locks/land-gate/slot-1"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run bash -c 'gate new' 2> "$H/new.err" &
+# The slot is freed once both are in line, not after a fixed time: at load 120
+# the newer one took longer to start than the older one's whole gate (12-22).
+for _ in $(seq 1 120); do ! grep -q 'land_gate_slot_wait' "$H/new.err" 2>/dev/null || break; sleep 0.5; done
+kill "$holder"; wait "$holder" 2>/dev/null || true; rm -rf "$H/.amux/locks/land-gate/slot-1"
 wait
 o=$(awk '$1=="start" && $2=="old"{print $3}' "$H/runs"); n=$(awk '$1=="start" && $2=="new"{print $3}' "$H/runs")
 { [ -n "$o" ] && [ -n "$n" ] && [ "$o" -le "$n" ] && grep -q 'place 2 of 2 in line' "$H/new.err"; } && ok "FIFO: the older waiter runs first and the newer one waits at place 2" || bad "not FIFO: $(cat "$H/runs") new: $(cat "$H/new.err")"
@@ -191,8 +194,13 @@ grep -q 'place 9 of 9' "$H/long.err" && ok "eight live tickets put the ninth gat
 # slept, so the check failed with the count well inside its limit (12-22).
 : > "$H/calls"; i=0
 while [ "$(grep -c sleep "$H/calls")" -lt 4 ] && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
-polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
+polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls" || true)"   # none is a pass, and grep calls it a failure
 { [ "$polls" -ge 2 ] && [ "$others" -le $((polls * 3 + 3)) ]; } && ok "a poll behind eight others starts at most 3 processes ($others in $polls polls)" || bad "$others processes in $polls polls: $(sort "$H/calls" | uniq -c | tr '\n' ' ')"
+# Too far back to take a slot, it starts nothing but its sleep, five polls in six
+# (12-22: 25 waiters kept 9 ps running at any moment on a Mac at load 125).
+: > "$H/calls"; i=0; while [ "$(grep -c sleep "$H/calls" || true)" -lt 8 ] && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
+polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls" || true)"
+{ [ "$polls" -ge 8 ] && [ "$others" -le "$polls" ]; } && ok "a waiter past the last slot mostly only sleeps ($others other processes in $polls polls)" || bad "$others other processes in $polls polls: $(sort "$H/calls" | uniq -c | tr '\n' ' ')"
 [ "$(ls "$H/.amux/locks/land-gate" | grep -c '^wait-')" = 9 ] && ok "and no live ticket is dropped" || bad "tickets: $(ls "$H/.amux/locks/land-gate")"
 kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
 wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"

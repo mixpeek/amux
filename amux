@@ -15720,6 +15720,7 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
   local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp memf busy narrowed=0
   local prio=normal head=0 prio_who="" passed=""
   local pids alive start now_start nl=$'\n' claim="" ident="${fold_ident:-}" solo=0 hpid hslot opid gone res sha told=0 unnamed=0
+  local polls=0 full place_was=0 cw_was=0
   mkdir -p "$dir"
   while :; do
     if [ -n "$claim" ] && [ -d "$claim" ]; then
@@ -15772,9 +15773,21 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     # (kern.memorystatus_vm_pressure_level 2 or more) or less than
     # AMUX_LAND_GATE_ONE_SLOT_FREE_PCT (40) of memory free. A host with neither
     # reading goes by swap, as before. AMUX_LAND_GATE_MEM_FREE_PCT: tests.
+    #
+    # A WAITER THAT CANNOT TAKE A SLOT STARTS NOTHING BUT ITS sleep (12-22). With
+    # its place past the last slot (the extra ones a CI wait opens included), no reading of swap or start times changes
+    # what it does, yet each poll ran ps, sysctl and awk: with some 25 lands
+    # waiting in two lines, 9 ps were running at any moment on a Mac at load 125,
+    # and that load is what held every build to one job. It asks kill -0 (a
+    # builtin) who is still there. Every 6th poll is a full one, which is what
+    # drops a ticket whose pid was reused; and a waiter that finds itself near
+    # the front looks again in full at once, before it takes anything.
+    full=1
+    if [ -n "$ticket" ] && [ "$place_was" -gt $((slots + cw_was)) ] && [ $((polls % 6)) -ne 0 ]; then full=0; fi
+    polls=$((polls + 1))
     eff=$slots
     swp="${AMUX_LAND_GATE_SWAP_PCT:-}"
-    if [ -z "$swp" ]; then
+    if [ -z "$swp" ] && [ "$full" = 1 ]; then
       swp=$(sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub(/M/,"",t); sub(/M/,"",u); if (t+0>0) printf "%d", u*100/t}')
       [ -n "$swp" ] || swp=$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{if (t>0) printf "%d", (t-f)*100/t}' /proc/meminfo 2>/dev/null)
     fi
@@ -15835,13 +15848,16 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       pid=""; [ ! -f "$w" ] || { read -r pid < "$w"; } 2>/dev/null || true
       case "$pid" in ''|*[!0-9]*) ;; *) pids="$pids,$pid" ;; esac
     done
-    alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
+    alive=""
+    [ "$full" = 0 ] || alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
     while case "$alive" in *"$nl "*) true ;; *) false ;; esac; do alive="${alive//$nl /$nl}"; done
     for w in "$dir"/wait-*; do
       [ -f "$w" ] || continue
       # pid and start time, so a reused pid does not hold a place forever.
       pid=""; start=""
       { { read -r pid; IFS= read -r start; } < "$w"; } 2>/dev/null || true
+      # Not counted, and not dropped either: only a full poll drops a ticket.
+      [ "$full" = 1 ] || { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; } || continue
       case "$alive" in
         *"$nl$$ "*)
           now_start="${alive#*"$nl${pid:-none} "}"
@@ -15868,6 +15884,8 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     done
     # A newcomer joins the line behind every live ticket.
     [ -n "$ticket" ] || place=$((live_w + 1))
+    place_was=$place; cw_was=$cw
+    [ "$full" = 1 ] || [ "$place" -gt $((slots + cw)) ] || continue
     for ((i = 1; i <= slots + cw; i++)); do
       s="$dir/slot-$i"
       # mkdir only where no slot stands: a waiter at the front tried every held
@@ -15919,6 +15937,7 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       # Everyone in line came first, so a ticket behind this one was passed.
       [ -z "$passed" ] || echo "amux land: ${prio_who:--} has $prio priority, so this gate takes place $place of $live_w in line, ahead of the gates of pid ${passed}, which came earlier (verdict=land_gate_priority_ahead worker=${prio_who:--} priority=$prio passed=$passed)" >&2
       [ "$head" -ge 0 ] || echo "amux land: ${prio_who:--} has $prio priority, so gates that join this line in the next $(( -head / 60 )) min go ahead of this one (verdict=land_gate_priority_yields worker=${prio_who:--} priority=$prio bound_s=${head#-})" >&2
+      place_was=$place
     fi
     if [ "$said" = 0 ] || [ $(( waited % 300 )) -lt "${AMUX_LAND_GATE_SLOT_POLL_S:-10}" ]; then
       echo "amux land: $free of $slots ${kind}land gate slots on this machine are free and this gate is at place $place of $live_w in line; held by $(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}'); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2
