@@ -2997,19 +2997,26 @@ pub async fn approval_fate(
     let fate = crate::api::email_approval::fate(home, &id);
     // The state is DERIVED FROM THE SAME SENTENCE the human reads, so a reader
     // matching on `state` and a reader quoting `fate` can never disagree.
-    let state = if fate.contains("EXPIRED") {
-        "expired"
-    } else if fate.contains("DISCARDED") {
+    // RELEASED is the one word that means approved, so it is the one that is
+    // matched: it used to be what was left over, and a draft its own worker had
+    // WITHDRAWN read `status: approved` (proposal-research, 2026-12-23).
+    // Refusals first: the sentence quotes a worker's name, which could hold it.
+    let state = if fate.contains("DISCARDED") || fate.contains("WITHDRAWN") {
         "rejected"
-    } else if fate.contains("no approval with that id") {
-        "unknown"
-    } else {
+    } else if fate.contains("EXPIRED") {
+        "expired"
+    } else if fate.contains("already RELEASED") {
         "released"
+    } else {
+        "unknown"
     };
     // `state` keeps the file's four values for the callers matching on it;
     // `status` adds what the ledger knows (AF-1812): sent and when, who
     // decided and when, a schedule, a withdrawal.
-    let (status, parked_at, decided_at, decided_by, sent_at, message_id) = approval_status(state, &history);
+    let (mut status, parked_at, decided_at, decided_by, sent_at, message_id) = approval_status(state, &history);
+    if fate.contains("WITHDRAWN") {
+        status = "withdrawn".into(); // also when the ledger has no row for it
+    }
     Json(json!({
         "ok": true,
         "approval_id": id,
@@ -4883,7 +4890,7 @@ mod tests {
     #[tokio::test]
     async fn one_waiting_email_per_recipient_and_the_parking_lane_withdraws() {
         use crate::api::human_proof::OWNER_PROOF_HEADER;
-        let (app, _d, _home, id) = held("gtm-campaigns").await;
+        let (app, _d, home, id) = held("gtm-campaigns").await;
         let send = |lane: &'static str, subject: &'static str| {
             let app = app.clone();
             async move {
@@ -4912,6 +4919,15 @@ mod tests {
         let (st, e) = withdraw(&[("x-amux-session", "gtm-campaigns")]).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "after the decision: {e}");
         assert!(e["error"].as_str().unwrap_or("").contains("WITHDRAWN"), "{e}");
+        // What a caller acts on says so too, with and without the ledger's row.
+        for ledger in ["kept", "gone"] {
+            if ledger == "gone" {
+                std::fs::write(crate::integrations::email::email_log_path(home.path()), "").unwrap();
+            }
+            let (st, v) = send_req(&app, "GET", &format!("/api/email/approval/{id}"), None, &[]).await;
+            assert_eq!((st, v["status"].as_str(), v["state"].as_str(), v["sent_at"].is_null()),
+                (StatusCode::OK, Some("withdrawn"), Some("rejected"), true), "ledger {ledger}: {v}");
+        }
         let (st, e) = send("gtm-ticker", "A different subject").await;
         assert_eq!((st, e["code"].clone()), (StatusCode::FORBIDDEN, json!("approval_required")), "recipient free again: {e}");
     }
