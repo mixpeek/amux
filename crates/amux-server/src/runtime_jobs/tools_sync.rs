@@ -119,6 +119,10 @@ pub fn apps_in(home: &Path, process_value: Option<&str>) -> Option<String> {
     use crate::environment::{resolve_in, Scope};
     let v = match resolve_in(home, Scope::Global, APPS, process_value) {
         Some(r) => r.value,
+        // Present but empty in server.env means the operator cleared it: every app.
+        None if crate::config::parse_env_file(&home.join("server.env")).contains_key(APPS) => {
+            return None
+        }
         None => crate::api::session_verbs::EnvFile::load(&home.join("amux.env")).get(APPS)?.to_string(),
     };
     let v = v.trim().to_string();
@@ -426,6 +430,8 @@ mod tests {
         assert_eq!(apps_in(h, None).as_deref(), Some("vectorcraft,pdfcraft"), "global scope");
         std::fs::write(h.join("server.env"), "AMUX_TOOLS_APPS=filmcraft\n").unwrap();
         assert_eq!(apps_in(h, Some("x")).as_deref(), Some("filmcraft"), "server.env wins");
+        std::fs::write(h.join("server.env"), "AMUX_TOOLS_APPS=\n").unwrap();
+        assert_eq!(apps_in(h, None), None, "an empty server.env entry clears the global subset");
     }
 
     #[test]
