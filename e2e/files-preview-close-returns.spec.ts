@@ -66,7 +66,13 @@ test('closing an image opened from Files returns to its folder, with selection a
     }
 
     // 3. A reload with the image open (a deploy, an iOS resume), then ✕: still Files.
+    // Files is in the page's history, the image opens, and the reload comes once the image is
+    // there too, a third of a second later, as any person's is: that entry used to forget the
+    // file was opened from Files.
+    const place = () => page.evaluate(() => { const n = (0, eval)('_nav'); return n.list[n.pos]?.k; });
+    await expect.poll(place).toBe('view');
     await openFromRow(page, 'img-35.png');
+    await expect.poll(place).toBe('file');
     await page.reload();
     await expect(page.locator('#file-overlay')).toHaveClass(/active/, { timeout: 15_000 });
     await expect(page.locator('#file-body img').first()).toBeVisible();

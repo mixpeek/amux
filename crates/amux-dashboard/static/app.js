@@ -43433,11 +43433,13 @@ function closeFilePreview() {
   // the link was clicked.
   const dismissed = _fileDismissPath !== null && _fileDismissPath === (closingPath || '');
   _fileDismissPath = null;
-  const boot = _fileBootLinkPath;
-  if (boot && boot === closingPath) _fileBootLinkPath = null;   // closed by any means, the link is spent
+  // The link's own path or the server's name for the same file: which one this
+  // holds depends on whether the open had finished.
+  const boot = _fileBootLinkPath, ofLink = !!boot && (boot === closingPath || boot === viewed);
+  if (ofLink) _fileBootLinkPath = null;   // closed by any means, the link is spent
   if (!dismissed) return;
   if (_linkViewer) { _linkViewerReturn(); return; }
-  if (boot && boot === closingPath) _fileBootLinkClose();
+  if (ofLink) _fileBootLinkClose();
 }
 // THE FILE A PAGE WAS OPENED ON LEAVES NO ADDRESS WHEN CLOSED (owner,
 // 2026-11-23: "if I close the file, the path param ... remains in my browser
@@ -74336,7 +74338,13 @@ function _navNote() {
   _nav.pos = _nav.list.length - 1;
   try {
     if (first) history.replaceState(Object.assign({}, history.state, { amuxNav: 0 }), '', location.href);
-    else history.pushState({ amuxNav: _nav.base + _nav.pos }, '', location.href);
+    else {
+      // Who opened the file at this address goes with it (_fileHashSync). This
+      // new entry dropped it a third of a second after every open, so a reload
+      // took the file for a pasted link and its X went to the worker view.
+      const from = history.state && history.state.amuxFileFrom;
+      history.pushState(Object.assign({ amuxNav: _nav.base + _nav.pos }, from ? { amuxFileFrom: from } : {}), '', location.href);
+    }
   } catch (e) {}
   _navRender();
 }
@@ -74795,9 +74803,15 @@ async function _handleDeeplink(hash) {
       // returns to its folder like any file opened there (see _fileHashSync).
       const mark = history.state && history.state.amuxFileFrom;
       const fromFiles = !!(mark && mark.from === 'files' && mark.path === dpath);
+      // Known before the open: the open finishes only once the file is also saved
+      // on this device, and a file closed before that was not taken for the link's,
+      // so its folder stayed in the address (WebKit, 2026-12-23).
+      _fileBootLinkPath = fromFiles ? null : dpath;
       await openFilePreview(dpath);
-      _fileBootLinkPath = fromFiles ? null : ((_fileData && _fileData.path) || null);
-      if (!fromFiles && _fileBootLinkPath) {
+      const still = document.getElementById('file-overlay');
+      const stillOpen = _fileBootLinkPath === dpath && still.classList.contains('active') && still.dataset.path === dpath;
+      _fileBootLinkPath = stillOpen ? ((_fileData && _fileData.path) || dpath) : null;
+      if (stillOpen) {
         // Still a link after another reload: the open above wrote 'files'.
         try { history.replaceState(Object.assign({}, history.state, { amuxFileFrom: { path: _fileBootLinkPath, from: 'link' } }), '', location.href); } catch (e) { console.warn('[amux] file link: state not kept', e); }
       }
