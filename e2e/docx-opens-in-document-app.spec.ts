@@ -35,7 +35,7 @@ const menuTool = async (page: Page, name: string) => {
   await page.locator('#file-actions .file-tab-tool').click();
 };
 
-test('a Word file opens in the document app; Quick view and back; slides unchanged', async ({ page }, info) => {
+test('a Word file opens in the document app; Quick view and back; slides with no app stay built in', async ({ page }, info) => {
   test.setTimeout(90_000);
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
@@ -53,7 +53,7 @@ test('a Word file opens in the document app; Quick view and back; slides unchang
   await menuTool(page, 'Open in Documents');
   await expect(app.locator('#status')).toHaveText('opened review.docx');
 
-  // PowerPoint was not asked for: the built-in slides, no app.
+  // No installed app takes PowerPoint here: the built-in slides.
   await open(page, path.join(dir, 'deck.pptx'));
   await expect(page.locator('#file-body')).toHaveClass(/file-office/);
   await expect(frameOf(page)).toHaveCount(0);

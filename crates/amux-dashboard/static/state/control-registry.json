@@ -8406,6 +8406,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_toolLeaveFor": {
+      "kind": "command._toolLeaveFor",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_toolMount": {
       "kind": "command._toolMount",
       "feedback_required": true,

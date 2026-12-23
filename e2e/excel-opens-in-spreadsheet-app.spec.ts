@@ -2,7 +2,7 @@
 // them ... with the corresponding craft app", then "only do excel"). An .xlsx or
 // .xls file opens in the installed app that takes it (gridcraft), not in amux's
 // own spreadsheet viewer. The built-in viewer is still there: when the app never
-// answers, and from the ⋯ menu's Quick view. A CSV is not Excel and is unchanged.
+// answers, and from the ⋯ menu's Quick view. CSV: files-open-in-their-app.spec.ts.
 //
 // The app is a stand-in speaking craft-web-host (craft-fixture.ts), added in
 // this page only: the project's home is shared with specs that open .xlsx in the
@@ -31,11 +31,11 @@ function samples(home: string, tag: string) {
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'fixtures/office/budget.xlsx'), path.join(dir, 'budget.xlsx'));
   fs.writeFileSync(path.join(dir, 'old.xls'), 'an old workbook');
-  fs.writeFileSync(path.join(dir, 'sales.csv'), 'Region,Revenue\nNorth,12\nSouth,9\n');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'plain words\n');
   return dir;
 }
 
-test('an Excel file opens in the spreadsheet app; Quick view and back; CSV unchanged', async ({ page }, info) => {
+test('an Excel file opens in the spreadsheet app; Quick view and back', async ({ page }, info) => {
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
   const dir = samples(home, info.project.name);
@@ -61,9 +61,9 @@ test('an Excel file opens in the spreadsheet app; Quick view and back; CSV uncha
   await page.locator('#file-actions .file-tab-tool', { hasText: 'Open in Spreadsheets' }).click();
   await expect(app.locator('#status')).toHaveText('opened old.xls');
 
-  // A CSV is not Excel: the built-in table, no app.
-  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'sales.csv'));
-  await expect(page.locator('#file-body')).toHaveClass(/file-csv/);
+  // A text file is not a spreadsheet: amux's own view, no app.
+  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'notes.txt'));
+  await expect(page.locator('#file-body')).toHaveClass(/file-code|file-raw/);
   await expect(frame).toHaveCount(0);
 
   // Quick view is for that one opening: after another file, the workbook opens in its app again.
@@ -72,8 +72,8 @@ test('an Excel file opens in the spreadsheet app; Quick view and back; CSV uncha
   await page.locator('#file-menu-btn').click();
   await page.locator('#file-actions .file-tab-tool', { hasText: 'Quick view' }).click();
   await expect(frame).toHaveCount(0);
-  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'sales.csv'));
-  await expect(page.locator('#file-body')).toHaveClass(/file-csv/);
+  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'notes.txt'));
+  await expect(page.locator('#file-body')).toHaveClass(/file-code|file-raw/);
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'old.xls'));
   await expect(app.locator('#status')).toHaveText('opened old.xls');
 });

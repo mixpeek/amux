@@ -39850,14 +39850,22 @@ function _toolsFor(path) {
   const e = _toolExt(path), ts = (_toolsCache || []).filter(t => t.web && t.web_url);
   return { own: ts.filter(t => (t.native || []).includes(e)), other: ts.filter(t => (t.also || []).includes(e)) };
 }
-// EXCEL AND WORD OPEN IN THEIR APP (owner, 2026-12-19: "replace how we view them
-// ... with the corresponding craft app", then "only do excel"; 2026-12-21: "make
-// sure docx files open as the craft docx editor"). A file in one of these formats
-// opens in the installed app that takes it instead of the built-in viewer
-// (_openXlsxPreview, _renderOffice). That viewer stays: it shows when no app takes
-// the format, when the app never answers (_toolMount's onSilent), in the Files
-// drawer, and from the ⋯ menu's Quick view.
-const _TOOL_VIEW_EXTS = ['.xlsx', '.xls', '.docx'];
+// A FILE OPENS IN THE APP MADE FOR IT (owner, 2026-12-19 for Excel, 2026-12-21
+// for Word, 2026-12-22: "go thru all file extensions and see which craft makes
+// the most sense"). These formats open in the installed app that lists them
+// (tools/registry.json) instead of the built-in viewer. That viewer stays: it
+// shows when no app takes the format, when the app never answers (_toolMount's
+// onSilent), in the Files drawer, and from the ⋯ menu's Quick view.
+// Left out on purpose, with "Edit" in the ⋯ menu where an app takes them:
+// pictures, video and sound (opened to be looked at or played, which the
+// built-in viewers do at once) and text, code, Markdown and HTML (amux's editors).
+const _TOOL_VIEW_EXTS = [
+  '.xlsx', '.xls', '.xlsm', '.xlsb', '.ods', '.csv', '.tsv',
+  '.docx', '.docm', '.dotx', '.doc', '.odt', '.rtf',
+  '.pptx', '.pptm', '.ppsx', '.potx', '.ppt', '.pps', '.pot',
+  '.pdf', '.psd', '.psb', '.ai', '.fig', '.sketch', '.xd', '.idml', '.indd',
+  '.dxf', '.dwg', '.dng', '.lottie',
+];
 let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
 // ON A PHONE THE BUILT-IN VIEWER IS THE DEFAULT (owner, 2026-12-23: "on mobile it
 // should use the lightweight non craft version of everything with an option to
@@ -39875,6 +39883,19 @@ function _toolViewerFor(path) {
   const { own, other } = _toolsFor(path);
   return own[0] || other[0] || null;
 }
+// A CSV has no types, so opening one as a spreadsheet can change it: 01234
+// becomes 1234 and a 20-digit id is rounded, and the next save writes that back.
+// `same` says whether what the app would write holds the cells the file holds.
+function _csvSameCells(a, b, delimiter) {
+  if (!window.Papa) return false;
+  const rows = t => {
+    const out = Papa.parse(t, { delimiter }).data.map(r => { const c = r.slice(); while (c.length && c[c.length - 1] === '') c.pop(); return c; });
+    while (out.length && !out[out.length - 1].length) out.pop();
+    return out;
+  };
+  const x = rows(a), y = rows(b);
+  return x.length === y.length && x.every((r, i) => r.length === y[i].length && r.every((c, k) => c.replace(/\r\n/g, '\n') === y[i][k].replace(/\r\n/g, '\n')));
+}
 // Draws the open file again, in its app or (`quick`) the built-in viewer. The
 // app's unsaved edits are only dropped when the owner says so.
 async function _toolViewSwitch(path, quick) {
@@ -39886,9 +39907,22 @@ async function _toolViewSwitch(path, quick) {
   }
   _fileQuickView = quick ? path : '';
   _fileAppView = quick ? '' : path;
-  if (/\.xlsx?$/i.test(path)) _openXlsxPreview(path);
+  if (/\.(xlsx|xls|ods)$/i.test(path)) _openXlsxPreview(path);
   else if (_fileData && _fileData.path === path) _renderFileBody(_fileData, _fileViewMode);
   else openFilePreview(path);
+}
+// Raw or Edit on a text file its app is showing (CSV): the app may have saved
+// since the text was loaded, so the text is read again first.
+async function _toolLeaveFor(mode) {
+  const s = _toolSess, data = _fileData;
+  if (s.dirty && !await showConfirm('This file has unsaved changes. Switch without saving?', 'Discard changes', true)) return;
+  let d = null;
+  try { d = await (await fetch(API + '/api/file?path=' + encodeURIComponent(data.path), { headers: _authHeaders() })).json(); } catch (e) { console.warn('[tools] text not read again', e); }
+  if (_toolSess !== s || _fileData !== data) return;
+  if (!d || typeof d.content !== 'string') { showToast('Could not read the file again; still in the app'); return; }
+  Object.assign(data, { content: d.content, truncated: d.truncated, etag: d.etag });
+  _toolTeardown();
+  setFileViewMode(mode);
 }
 function _toolBeacon(verdict, extra) {
   try { window._clientDebug && window._clientDebug('tool-editor', Object.assign({ measured: true, n_considered: 1, verdict }, extra || {})); } catch (e) { console.warn('[tools] beacon not sent', verdict, e); }
@@ -39957,7 +39991,7 @@ function _toolsMenuSync(data) {
     };
     if (anchor && anchor.parentNode === menu) menu.insertBefore(b, anchor.nextSibling); else menu.appendChild(b);
   });
-  // While the app shows an Excel or Word file, the built-in viewer is one tap away.
+  // While the app shows the file, the built-in viewer is one tap away.
   if (viewing) {
     const q = document.createElement('button');
     q.className = 'file-view-tab file-tab-tool';
@@ -39999,32 +40033,86 @@ function _toolMount(data, body, tool, create, opts) {
     if (!r.ok) throw new Error('could not read the file (HTTP ' + r.status + ')');
     s.etag = r.headers.get('ETag') || '';
     const buf = await r.arrayBuffer();
+    if (csv) { await openCsv(buf); return; }
     post('open', { name: s.name, bytes: buf }, [buf]);
+  };
+  // CSV and TSV go through the app's page API, which can say "keep every value
+  // as text" and hand back CSV; its own Save makes a workbook. Numbers stay
+  // numbers when that writes back the same cells, else every value is text, and
+  // when neither is exact the built-in table shows it.
+  const csvKind = path => ({ '.csv': ['csv', ','], '.tsv': ['tsv', '\t'] }[_toolExt(path)]);
+  let csv = create ? undefined : csvKind(data.path);
+  const run = (command, params) => {
+    const api = frame.contentWindow && frame.contentWindow[app];
+    if (!api || typeof api.execute !== 'function') throw new Error('this build cannot write ' + csv[0].toUpperCase());
+    return api.execute(command, params);
+  };
+  const csvText = async () => {
+    const out = await run('file.saveBytes', { format: csv[0] });
+    return { text: new TextDecoder().decode(Uint8Array.from(atob(out.base64), c => c.charCodeAt(0))), warnings: out.warnings || [] };
+  };
+  const openCsv = async (buf) => {
+    const head = new Uint8Array(buf, 0, Math.min(3, buf.byteLength)), text = new TextDecoder().decode(buf), base64 = _toolB64(buf);
+    const like = { bom: head[0] === 0xEF && head[1] === 0xBB && head[2] === 0xBF, crlf: text.includes('\r\n'), end: /\n$/.test(text) };
+    let why = 'values_change';
+    try {
+      for (const csvAsText of [false, true]) {
+        if (s.csvLike) await run('file.close', { force: true, document: true });
+        await run('file.open', { name: s.name, base64, csvAsText });
+        s.csvLike = like;
+        if (_csvSameCells(text, (await csvText()).text, csv[1])) { _toolBeacon('tool_csv_opened', { app, as_text: csvAsText }); return; }
+      }
+    } catch (e) { why = String(e.message || e); }
+    _toolBeacon('tool_csv_not_exact', { app, error: why });
+    if (!(opts && opts.onSilent)) throw new Error('This file cannot be edited here without changing its values.');
+    if (_toolSess !== s) return;
+    _toolDrop(s); opts.onSilent();
+  };
+  // The app's cells as this file writes them: its line endings, last newline and BOM.
+  const csvContent = async () => {
+    const { text, warnings } = await csvText(), like = s.csvLike || {};
+    let t = like.crlf ? text : text.replace(/\r\n/g, '\n');
+    if (!like.end) t = t.replace(/\r?\n$/, '');
+    return { content: (like.bom ? '\uFEFF' : '') + t, warnings };
   };
   // `s.name` is the document's name as the app knows it, `s.path` the file it is
   // kept in. A save of that document replaces it, checked against the version
   // opened. Anything else (the first save, a Save As, an export) makes a new file
   // and never replaces one: a taken name gets a number.
+  // `bytes` is base64, or { content } for a text file.
   const put = async (target, bytes, opts) => {
     const r = await fetch(API + '/api/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ path: target, content_base64: bytes }, opts)) });
+      body: JSON.stringify(Object.assign({ path: target }, bytes.content === undefined ? { content_base64: bytes } : bytes, opts)) });
     return { status: r.status, ok: r.ok, d: await r.json().catch(() => ({})) };
   };
+  const putNew = async (file, bytes) => {
+    const ext = _toolExt(file), base = file.slice(0, file.length - ext.length);
+    let target, res;
+    for (let n = 1; n <= 50; n++) {
+      target = dir + base + (n > 1 ? ' ' + n : '') + ext;
+      res = await put(target, bytes, { create_only: true });
+      if (!(res.status === 409 && res.d.code === 'file_exists')) break;
+    }
+    return { target, res };
+  };
   const save = async (m) => {
-    const wanted = String(m.name || s.name || 'Untitled').split('/').pop(), bytes = _toolB64(m.bytes);
-    const same = !m.saveAs && !!s.path && wanted === s.name;
-    const adopt = same || !!m.saveAs || (!s.path && [...(tool.native || []), ...(tool.also || [])].includes(_toolExt(wanted)));
+    const wanted = String(m.name || s.name || 'Untitled').split('/').pop();
+    let bytes = _toolB64(m.bytes), lost = null;
+    // The app names a CSV's Save as a workbook; it is this CSV being saved.
+    const asCsv = !!csv && !m.saveAs && !m.export && (wanted === s.name || wanted === s.name.replace(/\.[^.]+$/, '.xlsx'));
+    if (asCsv) { const book = bytes, out = await csvContent(); bytes = { content: out.content }; if (out.warnings.length) lost = book; }
+    const same = asCsv || (!m.saveAs && !!s.path && wanted === s.name);
+    // A Save the app can only make in a newer format (.xls to .xlsx) moves the
+    // document to that new file, so the next Save does not make another one.
+    const ours = [...(tool.native || []), ...(tool.also || [])].includes(_toolExt(wanted));
+    const adopt = same || !!m.saveAs || (ours && (!s.path || m.export === false));
     let target = s.path, res;
     if (same) res = await put(target, bytes, { expected_etag: s.etag || undefined });
-    else {
-      const file = create && !s.path ? create.nameFor(wanted) : wanted, ext = _toolExt(file), base = file.slice(0, file.length - ext.length);
-      for (let n = 1; n <= 50; n++) {
-        target = dir + base + (n > 1 ? ' ' + n : '') + ext;
-        res = await put(target, bytes, { create_only: true });
-        if (!(res.status === 409 && res.d.code === 'file_exists')) break;
-      }
-    }
+    else ({ target, res } = await putNew(create && !s.path ? create.nameFor(wanted) : wanted, bytes));
     const d = res.d;
+    // The app counts a save as done once it hands it over; one that was not
+    // written leaves edits here that a reload or a close must still ask about.
+    if (!res.ok || !d.ok) s.dirty = true;
     if (res.status === 409) {
       _toolBeacon('tool_save_conflict', { app, code: d.code || '' });
       if (same) say('Someone saved this file after you opened it, so your save was not written. Reload to see theirs (your edits here are lost on reload; export a copy first if you need them).',
@@ -40035,13 +40123,19 @@ function _toolMount(data, body, tool, create, opts) {
     if (!res.ok || !d.ok) { _toolBeacon('tool_save_failed', { app, error: d.error || ('HTTP ' + res.status) }); say('Save failed: ' + (d.error || ('HTTP ' + res.status))); return; }
     if (adopt) {
       const moved = s.path !== target;
-      Object.assign(s, { path: target, name: wanted, etag: d.etag || s.etag });
+      Object.assign(s, { path: target, name: asCsv ? s.name : wanted, etag: d.etag || s.etag });
+      if (moved) csv = undefined;   // a Save As holds what the app wrote, a workbook included
       if (create) create.onSaved(target);
       else if (moved) { const t = document.getElementById('file-title'); if (t) t.textContent = target.split('/').pop(); document.getElementById('file-overlay').dataset.path = target; }
     }
     if (m.id) post('saved', { id: m.id });
     _toolBeacon('tool_saved', { app, kind: same ? 'save' : adopt ? 'new' : 'export' });
     showToast(same ? 'Saved' : 'Saved ' + target.split('/').pop());
+    if (lost) say(csv[0].toUpperCase() + ' keeps one sheet of plain values, so formatting, formulas or charts here are not in the file.',
+      ['Keep an Excel copy', async () => {
+        const c = await putNew(s.name.replace(/\.[^.]+$/, '.xlsx'), lost);
+        if (c.res.ok && c.res.d.ok) { say(''); showToast('Saved ' + c.target.split('/').pop()); } else say('The Excel copy was not saved: ' + (c.res.d.error || ('HTTP ' + c.res.status)));
+      }]);
   };
   s.onMsg = (ev) => {
     if (ev.origin !== location.origin || ev.source !== frame.contentWindow) return;
@@ -40054,7 +40148,9 @@ function _toolMount(data, body, tool, create, opts) {
         if (!s.path) break;
         send().catch(e => { _toolBeacon('tool_open_failed', { app, error: String(e.message || e) }); say(String(e.message || e)); });
         break;
-      case 'save': save(m).catch(e => say('Save failed: ' + (e.message || e))); break;
+      // While a save is on its way the file on disk is newer than s.etag, and
+      // it is ours: the disk check below must not reopen it.
+      case 'save': s.saving = (s.saving || 0) + 1; save(m).catch(e => { s.dirty = true; _toolBeacon('tool_save_failed', { app, error: String(e.message || e) }); say('Save failed: ' + (e.message || e)); }).finally(() => { s.saving--; }); break;
       case 'dirty': s.dirty = !!m.dirty; if (create) create.onDirty(s.dirty); break;
       case 'failed': _toolBeacon('tool_reported_failure', { app, error: String(m.error || '') }); say('The editor stopped: ' + (m.error || 'something failed')); break;
       case 'handoff': say(String(m.name || 'This file') + ' opens in a different editor; save it and open it from Files.'); break;
@@ -40064,10 +40160,11 @@ function _toolMount(data, body, tool, create, opts) {
   // A worker's save: reopen when nothing here is unsaved, else say so.
   s.poll = setInterval(async () => {
     if (!frame.isConnected) { _toolDrop(s); return; }
-    if (document.hidden || !s.etag) return;
+    if (document.hidden || !s.etag || s.saving) return;
+    const had = s.etag;
     let r; try { r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(s.path), { headers: _authHeaders({ 'If-None-Match': s.etag }), cache: 'no-store' }); } catch (e) { return; }
     const now = r.headers.get('ETag') || '';
-    if (r.status === 304 || !now || now === s.etag) return;
+    if (r.status === 304 || !now || now === s.etag || s.saving || s.etag !== had) return;
     if (s.dirty) { say('This file changed on disk (a worker or another window saved it). Save under another name to keep both, or reload.', ['Reload', () => { s.dirty = false; say(''); send(); }]); return; }
     _toolBeacon('tool_reopened_after_disk_change', { app });
     send().catch(() => {});
@@ -40397,9 +40494,11 @@ function _renderFileBody(data, mode) {
   // Tear down any active markdown-search highlights before re-rendering
   if (_mdSearchHits && _mdSearchHits.length) { _mdSearchHits = []; _mdSearchIdx = -1; }
   const body = document.getElementById('file-body');
-  // A Word file waits for the app list once, like Excel, so the built-in viewer
-  // does not draw first and then get replaced.
-  const inApp = !!(data && data.path) && _TOOL_VIEW_EXTS.includes(_toolExt(data.path)) && !_toolQuick(data.path);
+  // Such a file waits for the app list once, like Excel, so the built-in viewer
+  // does not draw first and then get replaced. A text one (CSV) is still text in
+  // Raw and Edit, and a file read out of git is not on disk for an app to open.
+  const asText = !!data && typeof data.content === 'string' && (mode === 'raw' || mode === 'edit');
+  const inApp = !!(data && data.path) && !asText && data.source !== 'git' && _TOOL_VIEW_EXTS.includes(_toolExt(data.path)) && !_toolQuick(data.path);
   if (inApp && _toolsCache === null) {
     _toolTeardown();
     body.className = 'file-overlay-body';
@@ -40413,6 +40512,8 @@ function _renderFileBody(data, mode) {
   if (viewer && _toolSess && _toolSess.app === viewer.id && _toolSess.path === data.path && body.contains(_toolSess.frame)) return;
   _toolTeardown();
   if (viewer) {
+    document.getElementById('file-edit-wrap').style.display = 'none';
+    body.style.display = '';
     _toolMount(data, body, viewer, null, { onSilent: () => {
       if (!_fileData || _fileData.path !== data.path) return;
       _fileQuickView = data.path;
@@ -41960,6 +42061,7 @@ function setFileViewMode(mode) {
     return;
   }
   if (_fileData?.readOnly) return;
+  if (_toolSess && _fileData && typeof _fileData.content === 'string' && mode !== 'preview') { _toolLeaveFor(mode); return; }
   _fileViewMode = mode;
   document.getElementById('file-tab-preview').classList.toggle('active', mode === 'preview');
   document.getElementById('file-tab-raw').classList.toggle('active', mode === 'raw');

@@ -47,6 +47,36 @@ row there still gets a tile from its registry entry.
   only, so a newer release is tried again. On 2026-12-18 that was DesignCraft, EffectCraft,
   LoopCraft, MaterialCraft, SoundCraft and TextureCraft.
 
+## Which app opens a file
+
+Owner, 2026-12-22: "go thru all file extensions and see which craft makes the most sense for and use
+it". `_TOOL_VIEW_EXTS` (app.js) lists the formats that open in their app when it is installed; the
+registry's `native` and `also` say which app. With no app, or one that does not answer, the built-in
+viewer shows the file.
+
+| Formats | App | Without it |
+|---|---|---|
+| xlsx, xls, xlsm, xlsb, ods, csv, tsv | GridCraft | amux's spreadsheet and CSV views |
+| docx, docm, dotx, doc, odt, rtf | WordCraft | amux's Word view, or download |
+| pptx, pptm, ppsx, potx, ppt, pps, pot | DeckCraft | amux's slides view, or download |
+| pdf | PdfCraft; on a phone the built-in reader first | amux's PDF reader |
+| psd, psb | PhotoCraft | download |
+| ai | VectorCraft | download |
+| fig, sketch, xd | FigCraft | download |
+| idml, indd | DesignCraft | download |
+| dxf, dwg | CADCraft | text or download |
+| dng | LightCraft | download |
+| lottie | EffectCraft | download |
+
+Pictures, SVG, video and sound open in amux's viewers, which show or play them at once; the ⋯ menu
+has Edit where an app takes them. Text, code, Markdown and HTML stay in amux's editors.
+
+**CSV keeps its values.** A plain open turns `01234` into `1234` and rounds a 20-digit id, and
+GridCraft's Save makes a workbook. So amux opens a CSV through the app's page API, checks that what
+the app would write holds the same cells, reopens it with every value as text when it does not, and
+falls back to the built-in table when neither is exact (`tool_csv_opened` with `as_text`,
+`tool_csv_not_exact`). A save writes CSV to the same file with its line endings kept.
+
 ## Staying current
 
 An app's release is the unit: when upstream publishes a release (a nightly counts), its commit is
