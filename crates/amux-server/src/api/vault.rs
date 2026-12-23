@@ -1800,6 +1800,11 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
         tracing::info!(session = %session, clicked = %link_gate["clicked"], cleared = %link_gate["cleared"],
             place = %link_gate["where"], measured = true, n_considered = link_gate["documents"].as_u64().unwrap_or(0),
             verdict = "order_link_gate", "the checkout showed Link's confirm step; clicked Pay without Link where found");
+        // The card frames mount only after the click: give them time
+        // before the fill attaches to them (AF-1948 addendum).
+        if link_gate["clicked"] == true {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
     }
     // A CAPTCHA, or a form inside an own-site frame, is read before the fill
     // and reported if the fill falls short (12-23: hCaptcha before an
