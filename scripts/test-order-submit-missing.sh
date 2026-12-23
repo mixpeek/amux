@@ -76,5 +76,10 @@ ok "--ticket is sent as ticket_label" 'grep -q "\"ticket_label\": \"VIP Pass\"" 
 ok "a CAPTCHA returns 1 with its hand-off steps" '[ "$rc" = 1 ] && grep -q "verdict=order_captcha_blocked" "$TMP/e" && grep -q "2. run amux order again WITHOUT --url" "$TMP/e"'
 _curl() { printf '%s' "$reply"; }
 
+# AF-1948: a short fill names its case and the next step.
+reply='{"ok":false,"error":"no payment field","filled":[],"case":"link_saved_card","next":"click Pay without Link, then rerun without --url"}'
+cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
+ok "a short fill prints its case and next step" '[ "$rc" = 1 ] && grep -q "case:       link_saved_card (verdict=order_case)" "$TMP/e" && grep -q "next:       click Pay without Link" "$TMP/e"'
+
 echo "VERDICT: $([[ $fail -eq 0 ]] && echo PASS || echo FAIL) ($pass passed, $fail failed)"
 [[ $fail -eq 0 ]]

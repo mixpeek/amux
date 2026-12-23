@@ -1804,7 +1804,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     // A CAPTCHA, or a form inside an own-site frame, is read before the fill
     // and reported if the fill falls short (12-23: hCaptcha before an
     // Eventbrite checkout). Nothing here clicks or types.
-    let blockers = cdp.eval(ORDER_BLOCKERS_JS, 10).await.unwrap_or_else(|_| json!({}));
+    let blockers = scan_order_page(&mut cdp, &payment_frame_hosts()).await;
     if blockers["captcha"].as_array().is_some_and(|c| !c.is_empty()) {
         tracing::warn!(session = %session, captcha = %blockers["captcha"], measured = true, n_considered = 1,
             verdict = "order_captcha_showing", "a CAPTCHA is on show; amux never solves one");
@@ -1991,6 +1991,14 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                     ]);
                     body["verdict"] = json!("order_form_in_frame");
                 }
+                // Say WHICH case this was (AF-1948), beside the raw lists.
+                let case = classify_order_case(&blockers, &link_gate, card_reached_no_field(&o));
+                tracing::warn!(session = %session, case, documents = %blockers["documents"], measured = true,
+                    n_considered = blockers["documents"].as_u64().unwrap_or(0), verdict = "order_case",
+                    "what kind of page kept the order from filling");
+                body["case"] = json!(case);
+                body["next"] = json!(order_case_next(case));
+                body["page_scan"] = blockers.clone();
                 return err(StatusCode::UNPROCESSABLE_ENTITY, body);
             }
             tracing::info!(item = %id, session = %session, amount, merchant = %merchant,
@@ -2164,8 +2172,102 @@ pub(crate) const ORDER_BLOCKERS_JS: &str = r#"(() => {
   for (const f of document.querySelectorAll('iframe')) {
     try { const d = f.contentDocument; if (d && shown(f) && d.querySelector('input:not([type="hidden"]), select')) form_frames.push((f.src || '').slice(0, 300)); } catch (e) {}
   }
-  return { captcha: [...new Set(captcha)], form_frames };
+  // Which kind of page this is, so a fill that falls short can say WHICH
+  // case it hit (AF-1948): a sign-in wall, an add-credits dialog opener, a
+  // Link checkout offering a saved card, a ticket picker. Names only.
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const t = e => (e.innerText || e.textContent || '').trim();
+  const clickables = docs.flatMap(d => [...d.querySelectorAll('button, a, [role="button"]')]).filter(vis);
+  const text = docs.map(d => (d.body && d.body.innerText) || '').join('\n');
+  const card_field = docs.some(d => [...d.querySelectorAll('[autocomplete="cc-number"], input[name*="cardnumber" i], input[name="number"][inputmode="numeric"]')].some(vis));
+  const sign_in = docs.some(d => [...d.querySelectorAll('input[type="password"]')].some(vis))
+    || clickables.some(b => /^\s*(sign in|log in)( with \w+)?\s*$/i.test(t(b))) && !card_field && /sign in|log in/i.test(text.slice(0, 400));
+  const add_credits = clickables.filter(b => /^\s*(\+\s*)?(add|buy|purchase) credits?\s*$|^\s*top ?up\s*$|^\s*add funds\s*$/i.test(t(b))).map(b => t(b).slice(0, 40));
+  const saved_card = /(•|\*){4}\s?\d{4}|ending in \d{4}/i.test(text) && clickables.some(b => /^\s*pay\b/i.test(t(b)));
+  const ticket_ui = clickables.some(b => /^\s*((get|buy|reserve) (a )?tickets?|tickets)\s*$/i.test(t(b))
+    || /increase|increment/i.test(b.getAttribute('aria-label') || ''));
+  return { captcha: [...new Set(captcha)], form_frames, card_field, sign_in, add_credits: [...new Set(add_credits)], saved_card, ticket_ui };
 })()"#;
+
+/// ORDER_BLOCKERS_JS on the page and in each payment provider's frame (a
+/// hosted Stripe checkout keeps its fields, and Link's saved card, in
+/// js.stripe.com frames), merged: a flag is set if any document set it.
+async fn scan_order_page(cdp: &mut crate::integrations::browser::CdpClient, allowed: &[String]) -> Value {
+    let mut scans = Vec::new();
+    if let Ok(v) = cdp.eval(ORDER_BLOCKERS_JS, 10).await {
+        scans.push(v);
+    }
+    if let Ok(frames) = cdp.attach_frames(std::time::Duration::from_millis(400)).await {
+        for (sid, url) in &frames {
+            if payment_frame_host(url, allowed).is_none() { continue; }
+            if let Ok(v) = cdp.eval_in(sid, ORDER_BLOCKERS_JS, 5).await {
+                scans.push(v);
+            }
+        }
+    }
+    merge_scans(&scans)
+}
+
+pub(crate) fn merge_scans(scans: &[Value]) -> Value {
+    let mut out = json!({"documents": scans.len()});
+    for s in scans {
+        let Some(o) = s.as_object() else { continue };
+        for (k, v) in o {
+            match v {
+                Value::Bool(b) => { if *b || out.get(k).is_none() { out[k] = json!(*b); } }
+                Value::Array(a) => {
+                    let mut cur = out[k].as_array().cloned().unwrap_or_default();
+                    for x in a { if !cur.contains(x) { cur.push(x.clone()); } }
+                    out[k] = json!(cur);
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// What a payment page was, from the page scan, the Link step and the fill,
+/// in the order a person would deal with them (AF-1948: "no payment field"
+/// said nothing about which wall it hit). Pure, so every case is tested.
+pub(crate) fn classify_order_case(scan: &Value, link_gate: &Value, card_reached_nothing: bool) -> &'static str {
+    let yes = |k: &str| scan[k] == true || scan[k].as_array().is_some_and(|a| !a.is_empty());
+    if yes("captcha") {
+        "captcha"
+    } else if link_gate["gate"] == true && link_gate["cleared"] != true {
+        "link_confirm_code"
+    } else if !card_reached_nothing {
+        "card_form"
+    } else if yes("sign_in") && !yes("card_field") {
+        "sign_in_wall"
+    } else if yes("saved_card") && !yes("card_field") {
+        "link_saved_card"
+    } else if yes("add_credits") {
+        "add_credits_dialog"
+    } else if yes("ticket_ui") {
+        "ticket_picker"
+    } else if yes("form_frames") {
+        "form_in_frame"
+    } else {
+        "no_payment_field"
+    }
+}
+
+/// One line per case: what the worker does next. Never "solve" a CAPTCHA,
+/// never read a code from anywhere but the owner.
+pub(crate) fn order_case_next(case: &str) -> &'static str {
+    match case {
+        "captcha" => "a CAPTCHA is showing; amux never solves one. Follow manual_steps: the owner solves it in a headed browser, then rerun without --url",
+        "link_confirm_code" => "Link wants a one-time code sent to the owner. Do not look for the code yourself. Ask the owner to finish Link in a headed amux browser (or click Pay without Link), then rerun without --url",
+        "sign_in_wall" => "the page wants a sign-in first. Sign in (a vault login item fills it without you seeing the password) or ask the owner, then rerun",
+        "link_saved_card" => "the checkout offers a card saved in Link, with no card form. amux does not pay with a Link-saved card yet: click Pay without Link (or another way to enter a card), then rerun without --url, or ask the owner",
+        "add_credits_dialog" => "the site pays through an add-credits dialog. Open it, enter the amount, continue to its checkout page, then rerun without --url",
+        "ticket_picker" => "this is an event page. Rerun with --ticket \"<ticket name>\" so amux picks the ticket and continues to checkout",
+        "form_in_frame" => "the form is inside a frame of the merchant's own site. Open that frame's address (form_frames) in your browser, then rerun without --url",
+        "card_form" => "a card field was reached but the form is not complete; see filled, not_found and mismatched",
+        _ => "no payment field was found on this page or in a payment provider's frame; check you are on the payment step",
+    }
+}
 
 /// The hand-off when a CAPTCHA blocks the page: the owner solves it in a
 /// browser they can see, the worker walks to the payment page, and
@@ -2383,6 +2485,34 @@ mod tests {
             "Your card has insufficient funds."]);
         assert_eq!(r.len(), 6, "{r:?}");
         assert!(n.is_empty());
+    }
+
+    /// AF-1948: a fill that falls short names the case it hit, in the order a
+    /// person would deal with them, and frame scans merge into one.
+    #[test]
+    fn a_short_fill_names_the_case_it_hit() {
+        let none = json!({});
+        let c = |scan: Value, gate: Value, nothing: bool| classify_order_case(&scan, &gate, nothing);
+        assert_eq!(c(json!({"captcha": ["hcaptcha.com"], "sign_in": true}), none.clone(), true), "captcha");
+        assert_eq!(c(json!({"saved_card": true}), json!({"gate": true, "cleared": false}), true), "link_confirm_code");
+        assert_eq!(c(json!({"saved_card": true}), json!({"gate": true, "cleared": true}), true), "link_saved_card");
+        assert_eq!(c(json!({"sign_in": true}), none.clone(), true), "sign_in_wall");
+        assert_eq!(c(json!({"sign_in": true, "card_field": true}), none.clone(), true), "no_payment_field");
+        assert_eq!(c(json!({"add_credits": ["Add credits"]}), none.clone(), true), "add_credits_dialog");
+        assert_eq!(c(json!({"add_credits": []}), none.clone(), true), "no_payment_field");
+        assert_eq!(c(json!({"ticket_ui": true}), none.clone(), true), "ticket_picker");
+        assert_eq!(c(json!({"form_frames": ["https://shop.example/f"]}), none.clone(), true), "form_in_frame");
+        assert_eq!(c(json!({"sign_in": true}), none.clone(), false), "card_form", "a card that reached a field is a form problem");
+        for case in ["captcha", "link_confirm_code", "sign_in_wall", "link_saved_card", "add_credits_dialog", "ticket_picker", "form_in_frame", "card_form"] {
+            assert_ne!(order_case_next(case), order_case_next("no_payment_field"), "{case} has its own next step");
+        }
+        assert!(!order_case_next("captcha").contains("solve it yourself"));
+        let m = merge_scans(&[json!({"saved_card": false, "captcha": [], "add_credits": ["Add credits"]}),
+            json!({"saved_card": true, "captcha": ["x"], "add_credits": ["Add credits"]})]);
+        assert_eq!(m["saved_card"], true);
+        assert_eq!(m["captcha"], json!(["x"]));
+        assert_eq!(m["add_credits"], json!(["Add credits"]));
+        assert_eq!(m["documents"], 2);
     }
 
     /// An approval comes back only when no field holds or held the card: a

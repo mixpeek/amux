@@ -9437,6 +9437,8 @@ for m in d.get("mismatched") or []:
   print("  did not take: %s (field %s, %s)" % (m.get("key"), m.get("field"),
     "no option selected" if m.get("selected_index") == -1 else "wanted %s chars, holds %s" % (m.get("expected_len"), m.get("actual_len"))))
 if d.get("submitted") is False: print("  nothing was submitted")
+if d.get("case"): print("  case:       %s (verdict=order_case)" % d["case"])
+if d.get("next"): print("  next:       " + d["next"])
 steps=d.get("manual_steps") or []
 if steps: print("  do this by hand, then retry (verdict=%s):" % (d.get("verdict") or "order_manual_steps"))
 for n, st in enumerate(steps, 1): print("    %d. %s" % (n, st))
