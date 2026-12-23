@@ -1683,6 +1683,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     let auto_submit = body["auto_submit"].as_bool().unwrap_or(false);
     let dry_run = body["dry_run"].as_bool().unwrap_or(false);
     let profile = body["profile"].as_str().unwrap_or("default").to_string();
+    let ticket_label = body["ticket_label"].as_str().unwrap_or("").trim().to_string();
     if merchant.is_empty() || purpose.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
@@ -1700,6 +1701,10 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             verdict = "order_url_not_web", "complete-order refused: url is not an http(s) address");
         return err(StatusCode::BAD_REQUEST, json!({"ok": false,
             "error": "url must be an http(s) address of the checkout or product page"}));
+    }
+    if !ticket_label.is_empty() && url.is_empty() {
+        return err(StatusCode::BAD_REQUEST, json!({"ok": false,
+            "error": "a ticket label picks a ticket on the event page, so it needs --url; on a page you already walked to checkout, leave it out"}));
     }
     let items = load_items(&home);
     let Some(item) = pick_order_item(&items, &item_name).cloned() else {
@@ -1733,7 +1738,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
 
     // If a URL is provided, drive the full checkout flow server-side
     let cdp_result = if !url.is_empty() {
-        checkout_with_url(&home, &session, &url, &profile, quantity).await
+        checkout_with_url(&home, &session, &url, &profile, quantity, &ticket_label).await
     } else {
         // Legacy path: this session's own browser only (AF-1831), never the
         // only running browser, which can be another session's checkout.
@@ -1795,6 +1800,14 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
         tracing::info!(session = %session, clicked = %link_gate["clicked"], cleared = %link_gate["cleared"],
             place = %link_gate["where"], measured = true, n_considered = link_gate["documents"].as_u64().unwrap_or(0),
             verdict = "order_link_gate", "the checkout showed Link's confirm step; clicked Pay without Link where found");
+    }
+    // A CAPTCHA, or a form inside an own-site frame, is read before the fill
+    // and reported if the fill falls short (12-23: hCaptcha before an
+    // Eventbrite checkout). Nothing here clicks or types.
+    let blockers = cdp.eval(ORDER_BLOCKERS_JS, 10).await.unwrap_or_else(|_| json!({}));
+    if blockers["captcha"].as_array().is_some_and(|c| !c.is_empty()) {
+        tracing::warn!(session = %session, captcha = %blockers["captcha"], measured = true, n_considered = 1,
+            verdict = "order_captcha_showing", "a CAPTCHA is on show; amux never solves one");
     }
     let fill_result = fill_with_frames(&mut cdp, &values, &payment_frame_hosts())
         .await
@@ -1955,6 +1968,28 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                     body["link_gate"] = link_gate.clone();
                     body["error"] = json!(format!("the checkout is showing Link's \"Confirm it's you\" step, which hides the card form ({})", o.why));
                     body["manual_steps"] = json!(LINK_GATE_STEPS);
+                    body["verdict"] = json!("order_link_gate_blocked");
+                }
+                let captcha = blockers["captcha"].as_array().cloned().unwrap_or_default();
+                let frames_with_forms = strs(&blockers["form_frames"]).into_iter()
+                    .filter(|s| s.starts_with("http")).map(str::to_string).collect::<Vec<_>>();
+                if !captcha.is_empty() {
+                    tracing::warn!(session = %session, captcha = %json!(captcha), measured = true, n_considered = 1,
+                        verdict = "order_captcha_blocked", "a CAPTCHA kept the payment form out of reach; hand-off steps returned");
+                    body["captcha"] = json!(captcha);
+                    body["error"] = json!(format!("a CAPTCHA is showing ({}); amux does not solve CAPTCHAs, so the payment form was not reached ({})",
+                        strs(&json!(captcha)).join(", "), o.why));
+                    body["manual_steps"] = json!(CAPTCHA_STEPS);
+                    body["verdict"] = json!("order_captcha_blocked");
+                } else if !frames_with_forms.is_empty() && body["manual_steps"].is_null() {
+                    tracing::warn!(session = %session, frames = ?frames_with_forms, measured = true, n_considered = frames_with_forms.len(),
+                        verdict = "order_form_in_frame", "the form is inside an own-site frame the fill does not reach");
+                    body["form_frames"] = json!(frames_with_forms);
+                    body["manual_steps"] = json!([
+                        format!("the form is inside a frame of the merchant's own site. Open that frame's address in your own amux browser: {}", frames_with_forms[0]),
+                        "run amux order again WITHOUT --url, so it fills the page your browser is on".to_string(),
+                    ]);
+                    body["verdict"] = json!("order_form_in_frame");
                 }
                 return err(StatusCode::UNPROCESSABLE_ENTITY, body);
             }
@@ -2049,6 +2084,99 @@ async fn pass_link_gate(cdp: &mut crate::integrations::browser::CdpClient, allow
     seen
 }
 
+/// Pick a ticket type on an event page whose tickets each have their own
+/// +/- stepper (12-23, Eventbrite: "Get tickets" opens a modal, one stepper
+/// per ticket type, then "Continue"; there is no quantity input and no
+/// add-to-cart for the generic script). Opens the ticket list if the label is
+/// not on show, clicks the matching row's + button `qty` times, then the
+/// row's Continue / Check out button. Reads the page and its own-site frames
+/// (the modal is one); a cross-site frame is out of its reach. Clicks only
+/// steppers and those buttons: no field is typed and nothing is paid here.
+pub(crate) const TICKET_PICK_JS: &str = r#"(async () => {
+  const LABEL = __LABEL__, QTY = __QTY__;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const txt = e => (e.innerText || e.textContent || '').trim();
+  const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const docs = () => { const out = [document];
+    for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body) out.push(f.contentDocument); } catch (e) {} }
+    return out; };
+  const PLUS = b => /increase|increment|plus|add (one|a |ticket)/i.test([b.getAttribute('aria-label'), b.getAttribute('data-testid'), b.title].join(' '))
+    || /^\s*\+\s*$/.test(txt(b));
+  const rows = () => { const out = [];
+    for (const d of docs()) {
+      const pluses = [...d.querySelectorAll('button')].filter(b => PLUS(b) && shown(b));
+      for (const b of pluses) {
+        // The row: the widest ancestor holding this + button and no other.
+        let row = b;
+        while (row.parentElement && row.parentElement !== d.body && pluses.filter(p => row.parentElement.contains(p)).length === 1) row = row.parentElement;
+        // Its name: the first text leaf with words that is not a button.
+        const leaf = [...row.querySelectorAll('*')].find(e => !e.children.length && e.tagName !== 'BUTTON' && /[a-z]{3}/i.test(txt(e)));
+        const name = leaf ? txt(leaf) : (txt(row).split('\n').map(s => s.trim()).find(s => /[a-z]{3}/i.test(s)) || '');
+        out.push({ doc: d, btn: b, row, name });
+      }
+    }
+    return out; };
+  const want = LABEL.toLowerCase();
+  const find = () => rows().find(r => r.name.toLowerCase().includes(want)) || rows().find(r => txt(r.row).toLowerCase().includes(want));
+  let hit = find(), opened = null;
+  if (!hit) {
+    const opener = [...document.querySelectorAll('button, a, [role="button"]')]
+      .find(b => shown(b) && /^\s*((get|buy|reserve) (a )?tickets?|tickets|register|reserve a spot)\s*$/i.test(txt(b)));
+    if (opener) { opener.click(); opened = txt(opener).slice(0, 40); for (let i = 0; i < 50 && !(hit = find()); i++) await sleep(200); }
+  }
+  if (!hit) return { found: false, opened, clicks: 0, labels: rows().map(r => r.name.slice(0, 60)).filter(Boolean).slice(0, 12) };
+  let clicks = 0;
+  for (let i = 0; i < QTY; i++) {
+    const h = find() || hit;
+    if (h.btn.disabled || h.btn.getAttribute('aria-disabled') === 'true') break;
+    h.btn.click(); clicks++; hit = h;
+    await sleep(300);
+  }
+  let continued = null;
+  if (clicks === QTY) {
+    const cont = [...hit.doc.querySelectorAll('button, a, [role="button"]')]
+      .find(b => shown(b) && !b.disabled && /^\s*(continue|check ?out|register|next|proceed( to checkout)?)\s*$/i.test(txt(b)));
+    if (cont) { cont.click(); continued = txt(cont).slice(0, 40); await sleep(3000); }
+  }
+  return { found: true, ticket: hit.name.slice(0, 80), opened, clicks, continued, labels: rows().map(r => r.name.slice(0, 60)).filter(Boolean).slice(0, 12) };
+})()"#;
+
+pub(crate) fn ticket_pick_script(label: &str, qty: u64) -> String {
+    TICKET_PICK_JS.replacen("__LABEL__", &serde_json::to_string(label).unwrap_or_else(|_| "\"\"".into()), 1)
+        .replacen("__QTY__", &qty.to_string(), 1)
+}
+
+/// What stands between the harness and a payment form, read before the
+/// fill: a CAPTCHA on show (never solved or bypassed by amux; it is the
+/// owner's), and own-site frames that hold a form, which the fill script
+/// cannot reach from the page.
+pub(crate) const ORDER_BLOCKERS_JS: &str = r#"(() => {
+  const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 40 && r.height > 40 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) {} }
+  const captcha = [];
+  for (const d of docs) for (const f of d.querySelectorAll('iframe')) {
+    if (!/hcaptcha|recaptcha|captcha|challenges\.cloudflare|turnstile|arkoselabs|funcaptcha/i.test([f.src, f.title, f.name].join(' ')) || !shown(f)) continue;
+    try { captcha.push(new URL(f.src).host); } catch (e) { captcha.push((f.title || 'captcha').slice(0, 60)); }
+  }
+  const form_frames = [];
+  for (const f of document.querySelectorAll('iframe')) {
+    try { const d = f.contentDocument; if (d && shown(f) && d.querySelector('input:not([type="hidden"]), select')) form_frames.push((f.src || '').slice(0, 300)); } catch (e) {}
+  }
+  return { captcha: [...new Set(captcha)], form_frames };
+})()"#;
+
+/// The hand-off when a CAPTCHA blocks the page: the owner solves it in a
+/// browser they can see, the worker walks to the payment page, and
+/// `amux order` without --url fills that page.
+pub(crate) const CAPTCHA_STEPS: [&str; 4] = [
+    "amux never solves or bypasses a CAPTCHA. Open the checkout in a browser window the owner can see: amux browser start <profile> <url> --headed",
+    "pick the ticket and continue toward checkout in that window; ask the owner to solve the CAPTCHA there",
+    "once the payment form shows, run amux order again WITHOUT --url (same --amount, --merchant, --purpose), so it fills the page that browser is on",
+    "without --auto-submit, check the page and click the final pay button yourself; with it, amux clicks it and checks the result",
+];
+
 fn order_item_usable(i: &Value) -> bool {
     i["status"].as_str() == Some("active") && i["kind"].as_str() != Some("login")
 }
@@ -2078,6 +2206,7 @@ async fn checkout_with_url(
     url: &str,
     profile: &str,
     quantity: u64,
+    ticket_label: &str,
 ) -> Result<crate::integrations::browser::CdpClient, String> {
     use crate::integrations::browser as chrome;
 
@@ -2125,6 +2254,36 @@ async fn checkout_with_url(
         .await
         .map_err(|e| format!("navigation failed: {e}"))?;
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+
+    // A named ticket type: its own row's + stepper, then Continue (12-23,
+    // Eventbrite). The generic script below would click whatever submit
+    // button the page has, so it is skipped once a ticket was chosen.
+    if !ticket_label.trim().is_empty() {
+        let t = cdp.eval(&ticket_pick_script(ticket_label, quantity), 40).await
+            .map_err(|e| format!("choosing the ticket failed: {e}"))?;
+        let ok = t["found"] == true && t["clicks"].as_u64() == Some(quantity);
+        tracing::info!(session, url, ticket = %ticket_label, found = %t["found"], clicks = %t["clicks"],
+            continued = %t["continued"], opened = %t["opened"], labels = %t["labels"], measured = true,
+            n_considered = t["labels"].as_array().map_or(1, Vec::len),
+            verdict = if ok { "order_ticket_chosen" } else { "order_ticket_not_chosen" },
+            "ticket type chosen by its row's + stepper");
+        if !ok {
+            let seen = strs(&t["labels"]).join("; ");
+            return Err(if t["found"] == true {
+                format!("ticket '{ticket_label}' was found but its + stepper took {} of {quantity} clicks (sold out or a per-order limit?)",
+                    t["clicks"].as_u64().unwrap_or(0))
+            } else {
+                format!("no ticket row matching '{ticket_label}' with a + stepper{} (verdict=order_ticket_not_chosen)",
+                    if seen.is_empty() { " was found on the page or in its own-site frames".to_string() } else { format!("; ticket rows seen: {seen}") })
+            });
+        }
+        if t["continued"].is_null() {
+            tracing::warn!(session, url, ticket = %ticket_label, measured = true, n_considered = 1,
+                verdict = "order_ticket_no_continue", "ticket chosen, but no Continue/Check out button was found");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        return Ok(cdp);
     }
 
     // Run the checkout navigation script
@@ -2491,6 +2650,105 @@ setInterval(()=>{if(n.value&&!n.dataset.t)n.value=''},0);n.addEventListener('bef
                 assert_eq!(card_shown, json!(true), "the card form shows after Pay without Link");
             }
         }
+        let _ = child.kill().await;
+    }
+
+    /// A headless Chromium on fake pages served from 127.0.0.1, for the page
+    /// scripts. None (and a SKIPPED note) when no Chromium is installed.
+    async fn fake_site(name: &str, routes: Vec<(&'static str, String)>)
+        -> Option<(tokio::process::Child, tempfile::TempDir, crate::integrations::browser::CdpClient, u16)> {
+        let Some(chrome) = test_chrome() else {
+            eprintln!("SKIPPED {name}: no headless Chromium (set AMUX_TEST_CHROME)");
+            return None;
+        };
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut c in l.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                let body = routes.iter().find(|(p, _)| *p == path).map(|(_, b)| b.clone()).unwrap_or_default();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = tokio::process::Command::new(&chrome)
+            .args(["--headless", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check"])
+            .arg(format!("--user-data-dir={}", dir.path().display()))
+            .arg("about:blank")
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let port = {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+            let mut port = 0u16;
+            while let Ok(Ok(Some(l))) = tokio::time::timeout(std::time::Duration::from_secs(20), lines.next_line()).await {
+                if let Some(rest) = l.split("ws://127.0.0.1:").nth(1) {
+                    port = rest.split('/').next().unwrap().parse().unwrap();
+                    break;
+                }
+            }
+            port
+        };
+        assert!(port > 0, "chrome did not report its DevTools port");
+        let tab = crate::integrations::browser::cdp_new_tab(port, "about:blank").await.unwrap();
+        let cdp = crate::integrations::browser::CdpClient::connect(tab["webSocketDebuggerUrl"].as_str().unwrap()).await.unwrap();
+        Some((child, dir, cdp, p))
+    }
+
+    async fn open_fake(cdp: &mut crate::integrations::browser::CdpClient, url: &str, ready: &str) {
+        cdp.call("Page.navigate", json!({"url": url}), std::time::Duration::from_secs(10)).await.unwrap();
+        for _ in 0..50 {
+            if cdp.eval(ready, 5).await.ok() == Some(json!(true)) { return; }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("{url} did not become ready ({ready})");
+    }
+
+    /// 12-23, Eventbrite: tickets sit in a modal (an own-site frame) behind
+    /// "Get tickets", one +/- stepper per ticket type, then Continue. The
+    /// picker opens it, clicks only the named row's + the asked number of
+    /// times, and continues; an unknown name lists the rows it saw. A
+    /// visible hCaptcha frame is reported, never touched.
+    #[tokio::test]
+    async fn a_ticket_type_is_chosen_by_its_own_stepper_and_a_captcha_is_reported() {
+        let modal = r#"<div class="list"><div class="row"><span>General Admission</span><b id="ga">0</b>
+<button aria-label="Decrease quantity" onclick="ga.textContent--">-</button><button aria-label="Increase quantity" onclick="ga.textContent++">+</button></div>
+<div class="row"><span>VIP Pass</span><b id="vip">0</b>
+<button aria-label="Decrease quantity" onclick="vip.textContent--">-</button><button aria-label="Increase quantity" onclick="vip.textContent++">+</button></div></div>
+<button onclick="parent.__continued=[ga.textContent, vip.textContent].join(',')">Continue</button>"#;
+        let event = r#"<h1>Fake event</h1><button id="get" onclick="document.getElementById('m').style.display='block'">Get tickets</button>
+<iframe id="m" src="/modal" style="display:none;width:600px;height:400px"></iframe>"#;
+        let blocked = r#"<h1>Checkout</h1><iframe src="/hcaptcha-checkbox.html" title="Widget containing checkbox for hCaptcha security challenge" style="width:300px;height:80px"></iframe>"#;
+        let Some((mut child, _dir, mut cdp, p)) = fake_site("a_ticket_type_is_chosen_by_its_own_stepper_and_a_captcha_is_reported",
+            vec![("/event", event.to_string()), ("/modal", modal.to_string()), ("/blocked", blocked.to_string()),
+                 ("/hcaptcha-checkbox.html", "<input type=checkbox>".to_string())]).await else { return };
+        let frame_ready = "!!(document.getElementById('m') && document.getElementById('m').contentDocument && document.getElementById('m').contentDocument.getElementById('vip'))";
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event"), frame_ready).await;
+        let r = cdp.eval(&ticket_pick_script("vip", 2), 30).await.unwrap();
+        assert_eq!(r["found"], true, "{r}");
+        assert_eq!(r["opened"], "Get tickets", "{r}");
+        assert_eq!(r["clicks"], 2, "{r}");
+        assert_eq!(r["continued"], "Continue", "{r}");
+        assert_eq!(cdp.eval("window.__continued", 5).await.unwrap(), json!("0,2"), "only the VIP row's + was clicked, twice");
+
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event"), frame_ready).await;
+        let r = cdp.eval(&ticket_pick_script("Balcony", 1), 30).await.unwrap();
+        assert_eq!(r["found"], false, "{r}");
+        assert_eq!(r["labels"], json!(["General Admission", "VIP Pass"]), "{r}");
+        assert_eq!(cdp.eval("window.__continued === undefined", 5).await.unwrap(), json!(true), "nothing continued");
+
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/blocked"), "document.querySelectorAll('iframe').length === 1").await;
+        let b = cdp.eval(ORDER_BLOCKERS_JS, 10).await.unwrap();
+        assert_eq!(b["captcha"], json!([format!("127.0.0.1:{p}")]), "{b}");
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event"), frame_ready).await;
+        let b = cdp.eval(ORDER_BLOCKERS_JS, 10).await.unwrap();
+        assert_eq!(b["captcha"], json!([]), "no CAPTCHA on the event page: {b}");
         let _ = child.kill().await;
     }
 

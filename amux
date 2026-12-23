@@ -9013,7 +9013,7 @@ print("%d item(s); values are never shown here" % len(d.get("items") or []), fil
 
 cmd_order() {
   local amount="" merchant="" purpose="" session="${AMUX_SESSION:-}" item_name=""
-  local url="" quantity="1" auto_submit="" dry_run="" profile="default"
+  local url="" quantity="1" auto_submit="" dry_run="" profile="default" ticket=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --amount)      amount="${2:-}"; shift 2 ;;
@@ -9023,6 +9023,7 @@ cmd_order() {
       --item)        item_name="${2:-}"; shift 2 ;;
       --url)         url="${2:-}"; shift 2 ;;
       --quantity)    quantity="${2:-}"; shift 2 ;;
+      --ticket|--item-label) ticket="${2:-}"; shift 2 ;;
       --auto-submit) auto_submit="true"; shift ;;
       --dry-run)     dry_run="true"; shift ;;
       --profile)     profile="${2:-}"; shift 2 ;;
@@ -9041,6 +9042,9 @@ ever enters your session.
   --purpose      what for (required)
   --url          product/event page URL (harness drives full checkout)
   --quantity     ticket/item quantity (default: 1)
+  --ticket       ticket type to buy on an event page whose tickets each have a
+                 +/- stepper (Eventbrite): clicks that row's + --quantity
+                 times, then Continue. Needs --url. Alias: --item-label
   --auto-submit  click the submit/place-order button after filling
   --dry-run      do everything up to the submit button, report what was filled
                  and where the button is, then clear the page. Nothing is
@@ -9050,6 +9054,11 @@ ever enters your session.
                  the first active item)
   --profile      Chrome profile to use (default: default)
   --session      override session (default: $AMUX_SESSION)
+
+A CAPTCHA is never solved by amux. When one blocks the page, the reply
+prints the hand-off: open the checkout headed (amux browser start <profile>
+<url> --headed), the owner solves the CAPTCHA, walk to the payment form,
+then run amux order again WITHOUT --url to fill the page your browser is on.
 HELP
         return 0
         ;;
@@ -9062,7 +9071,7 @@ HELP
   [[ -z "$dry_run" || -z "$auto_submit" ]] || die "amux order: --dry-run and --auto-submit exclude each other"
   local body result
   body=$(A="$amount" M="$merchant" P="$purpose" S="$session" I="$item_name" \
-    U="$url" Q="$quantity" AS="$auto_submit" DR="$dry_run" PR="$profile" python3 -c '
+    U="$url" Q="$quantity" AS="$auto_submit" DR="$dry_run" PR="$profile" T="$ticket" python3 -c '
 import json, os
 d = {
   "amount_usd": float(os.environ["A"]),
@@ -9076,6 +9085,8 @@ d = {
 }
 if os.environ["U"]:
   d["url"] = os.environ["U"]
+if os.environ["T"]:
+  d["ticket_label"] = os.environ["T"]
 if os.environ["AS"]:
   d["auto_submit"] = True
 if os.environ["DR"]:
@@ -9190,7 +9201,7 @@ for m in d.get("mismatched") or []:
     "no option selected" if m.get("selected_index") == -1 else "wanted %s chars, holds %s" % (m.get("expected_len"), m.get("actual_len"))))
 if d.get("submitted") is False: print("  nothing was submitted")
 steps=d.get("manual_steps") or []
-if steps: print("  do this by hand, then retry (verdict=order_link_gate_blocked):")
+if steps: print("  do this by hand, then retry (verdict=%s):" % (d.get("verdict") or "order_manual_steps"))
 for n, st in enumerate(steps, 1): print("    %d. %s" % (n, st))
 for i in d.get("available") or []: print("  active item: %s  %s" % (i.get("id") or "?", i.get("name") or ""))
 if d.get("approval_restored"): print("  the owner'"'"'s one-shot approval was given back (the card reached no field); retry once the page is right (verdict=vault_approval_restored)")' 2>/dev/null || echo "$result")

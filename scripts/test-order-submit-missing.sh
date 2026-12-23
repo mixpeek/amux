@@ -59,13 +59,22 @@ ok "a click the form refused returns 1 and quotes the form" '[ "$rc" = 1 ] && gr
 
 # 12-23: an empty fill that gave the approval back says so; a Link confirm
 # step prints the manual steps; an unknown --item lists the active items.
-reply='{"ok":false,"error":"the checkout is showing Link'"'"'s \"Confirm it'"'"'s you\" step","filled":[],"not_found":["number"],"submitted":false,"approval_restored":true,"manual_steps":["click \"Pay without Link\"","choose Card"]}'
+reply='{"ok":false,"error":"the checkout is showing Link'"'"'s \"Confirm it'"'"'s you\" step","filled":[],"not_found":["number"],"submitted":false,"approval_restored":true,"verdict":"order_link_gate_blocked","manual_steps":["click \"Pay without Link\"","choose Card"]}'
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
 ok "a blocked Link step returns 1 with numbered manual steps" '[ "$rc" = 1 ] && grep -q "verdict=order_link_gate_blocked" "$TMP/e" && grep -q "1. click \"Pay without Link\"" "$TMP/e" && grep -q "2. choose Card" "$TMP/e"'
 ok "and says the approval was given back" 'grep -q "verdict=vault_approval_restored" "$TMP/e"'
 reply='{"error":"no active vault item has the id or a name containing '"'"'vlt_x'"'"'","available":[{"id":"vlt_fake1","name":"Fake card"}]}'
 cmd_order --amount 25 --merchant M --purpose p --item vlt_x >"$TMP/o" 2>"$TMP/e"; rc=$?
 ok "an unknown --item lists the active items by id" '[ "$rc" = 1 ] && grep -q "active item: vlt_fake1  Fake card" "$TMP/e"'
+
+# 12-23 (Eventbrite): --ticket reaches the server as ticket_label; a CAPTCHA
+# prints the hand-off steps with its own verdict.
+_curl() { printf '%s' "$*" >"$TMP/req"; printf '%s' "$reply"; }
+reply='{"ok":false,"error":"a CAPTCHA is showing (hcaptcha.com)","filled":[],"captcha":["hcaptcha.com"],"verdict":"order_captcha_blocked","manual_steps":["amux never solves or bypasses a CAPTCHA","run amux order again WITHOUT --url"]}'
+cmd_order --amount 25 --merchant M --purpose p --url https://x.test --ticket "VIP Pass" --quantity 2 >"$TMP/o" 2>"$TMP/e"; rc=$?
+ok "--ticket is sent as ticket_label" 'grep -q "\"ticket_label\": \"VIP Pass\"" "$TMP/req" && grep -q "\"quantity\": 2" "$TMP/req"'
+ok "a CAPTCHA returns 1 with its hand-off steps" '[ "$rc" = 1 ] && grep -q "verdict=order_captcha_blocked" "$TMP/e" && grep -q "2. run amux order again WITHOUT --url" "$TMP/e"'
+_curl() { printf '%s' "$reply"; }
 
 echo "VERDICT: $([[ $fail -eq 0 ]] && echo PASS || echo FAIL) ($pass passed, $fail failed)"
 [[ $fail -eq 0 ]]
