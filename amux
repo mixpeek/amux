@@ -11283,6 +11283,9 @@ _land_regenerate() {
     if [ "$_declared" = 0 ]; then chain="all"
     elif [ -z "$chain" ]; then chain="leg$n_leg"
     fi
+    if [ -n "${_LAND_REGEN_ONLY:-}" ]; then
+      case "$_LAND_REGEN_ONLY" in *" $chain "*) ;; *) continue ;; esac
+    fi
     if [ -n "$own" ] && [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
       # A generator may name its own inputs: it runs only when one of THOSE
       # changed between origin and the stack. The union check above let one
@@ -11310,13 +11313,14 @@ _land_regenerate() {
       printf '%s\t%ss %s\n' "$i" "$(( $(date +%s) - t1 ))" "${line:0:40}" >> "$wd/times.$c"
       if [ "$rc1" != 0 ]; then printf '%s\n%s\n' "$rc1" "$line" > "$wd/fail.$c"; return "$rc1"; fi
     done < "$wd/chain.$c"
+    : > "$wd/ok.$c"
   }
   local par="${AMUX_LAND_REGEN_PARALLEL:-4}" c
   case "$par" in ''|*[!0-9]*|0) par=4 ;; esac
   if [ "${#chains[@]}" -gt 0 ]; then
     _ran=1
     if [ "${#chains[@]}" = 1 ] || [ "$par" = 1 ]; then
-      for c in "${chains[@]}"; do _land_regen_chain "$c" || break; done
+      for c in "${chains[@]}"; do _land_regen_chain "$c" || true; done
     else
       # Count and wait on the chains' own pids. `jobs` and a bare `wait` also
       # see whatever else this shell has in the background (the lease
@@ -11339,7 +11343,9 @@ _land_regenerate() {
   fi
   # Legs in declared order, whichever chain ran them, as the log always read.
   _times="$(cat "$wd"/times "$wd"/times.* 2>/dev/null | sort -n -k1,1 | cut -f2- | paste -sd, - | sed 's/,/, /g')"
+  local _okc="" _badc=""
   for c in ${chains[@]+"${chains[@]}"}; do
+    if [ -f "$wd/ok.$c" ]; then _okc="$_okc $c"; else _badc="$_badc $c"; fi
     # $(...) drops the trailing newline; put it back so chains do not fuse.
     [ -f "$wd/out.$c" ] && out="$out$(cat "$wd/out.$c")"$'\n'
     if [ -f "$wd/fail.$c" ] && [ "$rc" = 0 ]; then
@@ -11354,11 +11360,27 @@ _land_regenerate() {
     [ "$reused" = 1 ] || rm -rf -- "${tmp:?}"
     _land_regen_unlock
     _land_log "regenerate failed (rc $rc after $(( $(date +%s) - t0 ))s: $cmd). Output: $log"
+    # KEEP THE CHAINS THAT FINISHED (mixpeek-cicd, 2026-12-23 00:06Z). One leg
+    # timing out threw away five finished chains, and main went red on a
+    # stale planes MANIFEST.json that its own generator had just rendered.
+    # The chains share one extract and do not say which files are theirs, so
+    # the failed one may have left a half-written file there. The finished
+    # chains run once more on a clean extract, and only that render is kept.
+    # rc 3 with a commit printed: rendered in part. It still counts as a
+    # failure, and the ahead store must not keep it as this tree's render.
+    if [ -n "$_okc" ] && [ -z "${_LAND_REGEN_ONLY:-}" ] && [ "${AMUX_LAND_REGEN_PARTIAL:-1}" = 1 ]; then
+      local part
+      if part="$(_LAND_REGEN_ONLY="$_okc " _LAND_REGEN_LEFT="$_badc" _land_regenerate "$tip")" && [ -n "$part" ]; then
+        _land_log "WARN regenerate kept the finished chain(s):$_okc; not rendered:$_badc (verdict=land_regen_partial changed=$([ "$part" = "$tip" ] && echo 0 || echo 1))"
+        printf '%s\n' "$part"; return 3
+      fi
+      _land_log "WARN regenerate could not render the finished chain(s) again:$_okc (verdict=land_regen_partial_failed)"
+    fi
     return 1
   fi
   # Every declared generator ran and exited 0: the caller resets the failure
   # streak on this marker ($$ is the land process inside this substitution).
-  [ -n "$_ran" ] && : > "${TMPDIR:-/tmp}/amux-land-regen-ran.$$"
+  [ -n "$_ran" ] && [ -z "${_LAND_REGEN_ONLY:-}" ] && : > "${TMPDIR:-/tmp}/amux-land-regen-ran.$$"
   after="$(_land_regen_list)"
   idx="$(mktemp "${TMPDIR:-/tmp}/amux-land-regen-idx.XXXXXX")"
   GIT_INDEX_FILE="$idx" git read-tree "$tip"
@@ -11405,8 +11427,12 @@ _land_regenerate() {
   # commit had no Amux-Session trailer and Mixpeek's session-stamp leg refused
   # it at the END of the gate (planes 22:11Z, retrievers 21:53Z, 2026-10-02),
   # marking a dozen innocent tickets "solo after refusals".
+  local _left=""
+  [ -z "${_LAND_REGEN_LEFT:-}" ] || _left="
+Not rendered here, because a generator failed: chain(s)$_LAND_REGEN_LEFT. Their files are as committed.
+"
   new="$(git commit-tree "$tree" -p "$tip" -m "amux land: regenerate $n derived file(s) on the composed tree
-
+$_left
 Commands:
 $cmd
 
@@ -15131,7 +15157,7 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
       if [ "$m" = 0 ]; then tip="$3"
       else tip="$(printf '%s\n' "$stack_map" | grep . | sed -n "${m}p" | awk '{print $(NF-1)}')"; fi
       # A failing generator leaves the prefix unrendered, as the full stack would be.
-      v="$(_land_regenerate "$tip")" && [ -n "$v" ] && tip="$v"
+      { v="$(_land_regenerate "$tip")" || [ $? = 3 ]; } && [ -n "$v" ] && tip="$v"
       v="$(_land_mq_start "$2-b$m" "$1" "$tip" "bisect: prefix of $((m + 1)) of $((n + 1)) landings")"
       if [ -n "$v" ]; then
         for (( k = 0; k < ${#ids[@]}; k++ )); do _land_mq_abandon "${ids[k]}" "${tips[k]}"; done
@@ -17967,7 +17993,12 @@ $f"
         rm -f "${TMPDIR:-/tmp}/amux-land-regen-ran.$$"
         stack_tip="$_rg"
       else
+        local _rg_rc=$? _rg_as="unrendered"
         local _rg_n _rg_src=".git/config" _rg_refuse
+        if [ "$_rg_rc" = 3 ] && [ -n "$_rg" ]; then
+          _land_heal_core_worktree "regenerate"
+          stack_tip="$_rg"; _rg_as="with only the finished generators' files rendered"
+        fi
         _rg_n="$(_land_regen_streak "$lock" fail)"
         git config --blob "$stack_tip:.amux/land.conf" --get-all amux.landRegenerate >/dev/null 2>&1 && _rg_src=".amux/land.conf"
         _rg_refuse="${AMUX_LAND_REGEN_FAIL_REFUSE_AFTER:-$([ "$_rg_src" = .amux/land.conf ] && echo 3 || echo 0)}"
@@ -17980,7 +18011,7 @@ $f"
           _land_log "refused: regenerate failed $_rg_n lands in a row (AMUX_LAND_REGEN_FAIL_REFUSE_AFTER=$_rg_refuse, source $_rg_src); nothing pushed. Fix the command in .amux/land.conf in this land's commits, or set AMUX_LAND_REGEN_FAIL_REFUSE_AFTER=0 to push unrendered"
           return 5
         fi
-        _land_log "WARN regenerate failed on the composed stack (failure $_rg_n in a row); pushing it unrendered, the gate judges the render (see the regenerate log above)"
+        _land_log "WARN regenerate failed on the composed stack (failure $_rg_n in a row); pushing it $_rg_as, the gate judges the render (see the regenerate log above)"
       fi
     fi
     # A batch can fail only once COMPOSED (the ops registry goes stale from two
