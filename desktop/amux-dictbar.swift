@@ -84,7 +84,7 @@ final class GlobalDictation {
     }
     /// What the recognizer is told to expect: the dictionary first, then the
     /// pages' words. A Mac where no page had dictated yet had none.
-    private var expected: [String] {
+    var expected: [String] {
         var seen = Set<String>()
         return Array((dictionary.map { $0.written.isEmpty ? $0.heard : $0.written } + hints).filter { seen.insert($0).inserted }.prefix(200))
     }

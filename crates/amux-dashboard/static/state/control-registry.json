@@ -6672,6 +6672,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recNameThem": {
+      "kind": "command._recNameThem",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recRename": {
       "kind": "command._recRename",
       "feedback_required": true,
@@ -6708,6 +6714,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recSetFormat": {
+      "kind": "command._recSetFormat",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recSetQuery": {
       "kind": "command._recSetQuery",
       "feedback_required": true,
@@ -6732,6 +6744,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recStop": {
+      "kind": "command._recStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recToggleAction": {
       "kind": "command._recToggleAction",
       "feedback_required": true,
@@ -6740,6 +6758,18 @@
     },
     "_recTrim": {
       "kind": "command._recTrim",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recWordsDraw": {
+      "kind": "command._recWordsDraw",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recWordsPut": {
+      "kind": "command._recWordsPut",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -6834,6 +6864,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recorderLivePoll": {
+      "kind": "command._recorderLivePoll",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recorderLiveSync": {
       "kind": "command._recorderLiveSync",
       "feedback_required": true,
@@ -6896,6 +6932,12 @@
     },
     "_recorderScheduleSync": {
       "kind": "command._recorderScheduleSync",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recorderSetCall": {
+      "kind": "command._recorderSetCall",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

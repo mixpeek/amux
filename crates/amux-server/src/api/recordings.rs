@@ -1249,8 +1249,12 @@ pub(crate) fn transcribe_pending_with(dir: &Path, budget: Duration, plan: &Plan,
     let (engine, local) = plan.engine();
     let local = match engine {
         Engine::Unavailable(why) => {
-            mark_unavailable(&owed, &why);
-            return 0;
+            // Words the app heard need no engine here.
+            let (whole, rest): (Vec<_>, Vec<_>) = owed.into_iter().partition(|(_, v)| super::recording_live::needs_no_engine(v));
+            mark_unavailable(&rest, &why);
+            if whole.is_empty() { return 0; }
+            owed = whole;
+            None
         }
         Engine::Local => local.ok(),
         Engine::Gemini => None,
@@ -1292,8 +1296,7 @@ pub(crate) fn transcribe_pending_with(dir: &Path, budget: Duration, plan: &Plan,
             continue;
         }
         // Transcribed live: the pieces are kept and only the tail is new work.
-        let from_live = super::recording_live::ClipEngine::from_plan(plan).ok()
-            .and_then(|eng| super::recording_live::transcribe_with_live(dir, &v, &eng));
+        let from_live = super::recording_live::transcribe_with_live(dir, &v, super::recording_live::ClipEngine::from_plan(plan).ok().as_ref());
         let result = match (from_live, &local, &plan.gemini) {
             (Some(r), _, _) => r,
             (None, Some((ffmpeg, tr)), _) => transcribe_one(dir, &v, tr, ffmpeg),
@@ -1513,8 +1516,13 @@ async fn get_one(State(state): State<AppState>, AxPath(id): AxPath<String>) -> R
         if let Some(f) = v["transcript"]["segments_file"].as_str().map(str::to_string) {
             if let Some(j) = read_json(&dir.join(f)) {
                 v["transcript"]["segments"] = j["segments"].clone();
+                if let Some(i) = super::recording_insights::of(&j["segments"]) {
+                    v["insights"] = i;
+                }
             }
         }
+        v["them_name"] = json!(super::recording_insights::them_name(&v));
+        v["formats"] = json!(super::recording_insights::FORMATS.iter().map(|f| json!({"id": f.0, "name": f.1})).collect::<Vec<_>>());
         if let Some(md) = v["notes"]["md"].as_str().map(str::to_string) {
             if let Ok(text) = std::fs::read_to_string(dir.join(md)) {
                 v["notes"]["text"] = json!(text);

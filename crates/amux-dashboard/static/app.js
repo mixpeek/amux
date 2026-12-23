@@ -70230,7 +70230,7 @@ function connectSSE() {
       _outboxServerBack('sse_reconnect');
       setTimeout(_runDeltaSync, 200);
       _stateSync.catchUp().catch(error => _interactionDiagnostic({verdict:'sync_catchup_failed', error:String(error), measured:true, n_considered:1}));
-      setTimeout(() => { fetchSessions(); fetchBoard(); }, 250);
+      setTimeout(() => { fetchSessions(); fetchBoard(); _recorderLivePoll(); }, 250);
       // And the open conversation: a post made before the stream (re)opened
       // has no event coming, and with SSE live Messages polls only every 15 s.
       if (typeof _cvViewOn === 'function' && _cvViewOn()) setTimeout(() => _cvPoll(false), 250);
@@ -70320,6 +70320,8 @@ function connectSSE() {
         _cvOnLive(ev);
       } else if (msg.type === 'typing') {
         _typingOnEvent(msg);
+      } else if (msg.type === 'recording_live') {
+        _recLiveOnEvent(msg);
       } else if (msg.type === 'invalidate') {
         _stateSync.invalidate(msg).catch(error => _interactionDiagnostic({verdict:'query_invalidation_failed', error:String(error), measured:true, n_considered:1}));
         for (const key of (msg.keys || [])) {
@@ -85785,19 +85787,40 @@ function _recorderHex(buf) { return Array.from(new Uint8Array(buf), x => x.toStr
 function _recorderToggle() {
   if (_nativeRecorderAvailable()) {
     const active = _nativeRecorderActive();
-    let system = false;
-    try { system = localStorage.getItem('amux_recorder_system') === '1'; } catch (e) {}
-    const msg = active ? {op: 'stop'} : {op: 'start', sources: system ? ['mic', 'system'] : ['mic']};
-    if (!active && _nativeRec && _nativeRec.video_available && _scrPref('video', false)) {
-      // The sound starts either way; a window not chosen yet can be added after.
-      const v = _scrTarget();
-      if (v) msg.video = v; else _scr.msg = 'Recording the sound. Choose a window, then add it.';
-    }
-    _nativeRecorderPost(msg);
+    _nativeRecorderPost(active ? {op: 'stop'} : {op: 'start', sources: _recSystemOn() ? ['mic', 'system'] : ['mic']});
     return;
   }
   if (_recorderLive) _recorderStop('stopped');
   else _recorderStart();
+}
+
+// The Mac's own sound, with the microphone: the other side of a call. On
+// until it is turned off in Settings (owner, 2026-12-23).
+function _recSystemOn() {
+  if (!_nativeRec || !_nativeRec.system_audio_available) return false;
+  try { return localStorage.getItem('amux_recorder_system') !== '0'; } catch (e) { return true; }
+}
+// The one Stop: whatever is running.
+function _recStop() {
+  if (_scrActive()) _scrToggle();
+  if (_recorderLive || _nativeRecorderActive()) _recorderToggle();
+}
+// The strip: two buttons, or what is being recorded and Stop.
+function _recPaintStrip() {
+  const strip = document.getElementById('rec-screen');
+  if (!strip) return;
+  const sound = !!_recorderLive || _nativeRecorderActive(), screen = _scrActive(), on = sound || screen;
+  const show = (id, yes) => { const e = document.getElementById(id); if (e) e.hidden = !yes; };
+  strip.classList.toggle('on', on);
+  strip.classList.toggle('paused', !!_nativeRec && _nativeRec.state === 'paused');
+  show('rec-now', on);
+  show('rec-stop', on && !(screen && _scr.state === 'saving'));
+  show('recorder-btn', !on);
+  // Beside running sound it adds the screen, where the app can do that.
+  show('rec-screen-btn', !on || _scrInRecording());
+  show('recorder-wave', sound);
+  const at = screen && !sound && (_scrKind() === 'mac' ? _scr.native && _scr.native.started_at : _scr.started);
+  if (at) document.getElementById('recorder-elapsed').textContent = _recorderClock(Date.now() - at);
 }
 
 // ── The Mac app's native recorder (desktop/amux-recorder.swift) ────────────
@@ -85858,6 +85881,9 @@ function _recorderSetSystem(on) {
   try { localStorage.setItem('amux_recorder_system', on ? '1' : '0'); } catch (e) {}
   if (_nativeRecorderAvailable()) _nativeRecorderPost({op: 'settings', system: !!on});
 }
+function _recorderSetCall(k, on) {
+  if (_nativeRecorderAvailable()) _nativeRecorderPost({op: 'settings', [k]: on});
+}
 function _recorderSetInput(name) {
   if (_nativeRecorderAvailable()) _nativeRecorderPost({op: 'settings', input: String(name || '')});
 }
@@ -85906,20 +85932,25 @@ function _nativeRecorderPaint() {
   if (btn) {
     btn.classList.toggle('recording', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.setAttribute('aria-label', on ? 'Stop recording' : 'Start recording');
   }
   const tab = document.getElementById('tab-record');
   if (tab) tab.classList.toggle('recording', on);
   _recorderLiveSync();
   const pause = document.getElementById('recorder-pause');
   if (pause) { pause.hidden = !on; pause.textContent = st.state === 'paused' ? 'Resume' : 'Pause'; }
-  const stopBtn = document.getElementById('rec-stop');
-  if (stopBtn) stopBtn.hidden = !on;
   _recPaintMeters();
   const meetRow = document.getElementById('recorder-meeting-row');
   if (meetRow) meetRow.hidden = !('meeting' in st);
   const meet = document.getElementById('recorder-meeting');
   if (meet && st.meeting && document.activeElement !== meet) meet.value = st.meeting;
+  const check = (id, k) => { const e = document.getElementById(id); if (e) { e.closest('label').hidden = !(k in st); e.checked = !!st[k]; } };
+  check('recorder-auto-stop', 'auto_stop');
+  check('recorder-pill', 'pill');
+  const muted = document.getElementById('recorder-muted'), sig = JSON.stringify(st.muted || []);
+  if (muted && muted.dataset.sig !== sig) {
+    muted.dataset.sig = sig;
+    muted.innerHTML = (st.muted || []).map(m => '<span class="ui-help">Never asks about ' + esc(m.name) + '</span><button type="button" class="btn" onclick="_recorderSetCall(\'unmute\',\'' + escJs(m.id) + '\')">Ask again</button>').join('');
+  }
   const inRow = document.getElementById('recorder-input-row');
   if (inRow) inRow.hidden = !Array.isArray(st.inputs);
   const inSel = document.getElementById('recorder-input');
@@ -85934,11 +85965,9 @@ function _nativeRecorderPaint() {
   }
   const sysRow = document.getElementById('recorder-system-row');
   if (sysRow) sysRow.hidden = !st.system_audio_available;
-  const vidRow = document.getElementById('rec-video-row');
-  if (vidRow) { vidRow.hidden = on || !st.video_available; vidRow.querySelector('input').checked = _scrPref('video', false); }
   _scrRender();
   const sys = document.getElementById('recorder-system');
-  if (sys) { try { sys.checked = localStorage.getItem('amux_recorder_system') === '1'; } catch (e) {} }
+  if (sys) sys.checked = _recSystemOn();
   const el = document.getElementById('recorder-elapsed');
   if (el) el.textContent = _recorderClock(on ? Number(st.elapsed_ms || 0) : 0);
   if (!on && _recWave.levels.length) _recWaveClear();
@@ -85954,7 +85983,7 @@ function _nativeRecorderPaint() {
     text = 'Paused. The microphone is off until you resume.';
   } else {
     text = st.spooled ? st.spooled + ' recording' + (st.spooled === 1 ? '' : 's') + ' saved in the app, uploading when amux is reachable.'
-      : 'Tap to record. The amux app keeps recording if this window closes.';
+      : '';
   }
   if (st.error) text += ' ' + st.error;
   _recorderStatus(text);
@@ -86210,7 +86239,7 @@ function _recorderTick() {
   if (!_recorderLive) { if (el) el.textContent = '0:00'; return; }
   const ms = Date.now() - _recorderLive.started_at;
   if (el) el.textContent = _recorderClock(ms);
-  if (!_recorderLive.write_error) _recorderStatus('Recording · ' + _recorderSize(_recorderLive.bytes) + ' saved on this device · tap to stop');
+  if (!_recorderLive.write_error) _recorderStatus('Recording · ' + _recorderSize(_recorderLive.bytes) + ' saved on this device');
 }
 
 // A recording left 'recording' by a reload or a crash is finished with what it
@@ -86489,9 +86518,11 @@ async function _recorderLoadConfig() {
 }
 
 // ── Live transcript, your notes, meeting notes (server: api/recording_live.rs) ──
-// While a recording runs the server transcribes it in ~30 s windows; this
-// panel shows those words as they land and saves what you type beside the
-// recording (and in this browser, so a crash cannot take it).
+// While a recording runs, this panel shows its words and saves what you type
+// beside the recording (and in this browser, so a crash cannot take it). The
+// words come from the Mac app as they are said (window._nativeRecorderLive),
+// from the server's broadcast (type recording_live on /api/events), and from a
+// poll that covers both when either is away.
 let _recorderOptions = null;
 let _recorderLiveT = null, _recorderLiveId = '', _recorderNotesT = null;
 async function _recorderLoadOptions() {
@@ -86536,10 +86567,11 @@ function _recorderLiveSync() {
     let saved = '';
     try { saved = localStorage.getItem('amux_recorder_notes_' + id) || ''; } catch (e) {}
     if (ta) ta.value = saved;
-    const box = document.getElementById('recorder-live-text');
-    if (box) box.innerHTML = '';
+    _recLiveView(id);
     clearInterval(_recorderLiveT);
-    _recorderLiveT = setInterval(_recorderLivePoll, 4000);
+    // With the event stream up, the poll only repairs: every 16 s.
+    let turn = 0;
+    _recorderLiveT = setInterval(() => { if (!_liveSSE || ++turn % 4 === 0) _recorderLivePoll(); }, 4000);
     _recorderLivePoll();
   } else if (!id && _recorderLiveId) {
     // Stopped: send the last of the notes, then let the list take over.
@@ -86552,21 +86584,162 @@ async function _recorderLivePoll() {
   let d;
   try {
     const r = await fetch(API + '/api/recordings/sessions/' + encodeURIComponent(id) + '/live', {cache: 'no-store'});
-    if (r.status === 404) { _recorderLiveState('Starting. The first words appear about 20 seconds in.'); return; }
+    if (r.status === 404) { _recorderLiveState('Starting.'); return; }
     d = await r.json();
   } catch (e) { _recorderLiveState('Offline: the transcript catches up when amux is reachable.'); return; }
   if (id !== _recorderLiveId) return;
-  const segs = d.segments || [];
-  const box = document.getElementById('recorder-live-text');
-  if (box) {
-    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    box.innerHTML = segs.length ? segs.map(s => '<div class="recorder-live-line"><span class="recorder-live-at">' + esc(_recorderClock(s.from_ms)) + '</span> ' + esc(s.text) + '</div>').join('')
-      : '<div class="ui-help">Nothing transcribed yet. Words appear in windows of about 15 seconds.</div>';
-    if (near) box.scrollTop = box.scrollHeight;
+  const v = _recLiveView(id);
+  if ((d.tracks || []).filter(t => t !== 'video').length > 1) v.two = true;
+  _recWordsPut(v, d.segments || [], 'poll');
+  if (JSON.stringify(_recAsks[id] || []) !== JSON.stringify(d.asks || []) && !_recAsking[id]) {
+    _recAsks[id] = d.asks || [];
+    if (_recSideTab === 'ask' && _recDetail && _recDetail.id === id) _recRenderSide();
   }
   const errs = (d.errors || []).map(e => e.track + ': ' + e.error);
   _recorderLiveState(errs.length ? 'Behind: ' + errs.join('; ') + '. Retrying; the finished transcript covers it either way.'
-    : (_recorderOptions && _recorderOptions.live === false ? 'Live transcription is off in Settings below.' : segs.length + ' line' + (segs.length === 1 ? '' : 's') + ' so far'));
+    : _recorderOptions && _recorderOptions.live === false ? 'Live transcription is off in Settings below.'
+    : d.streaming || v.native ? 'Words show as they are said.' : 'Words show about every 15 seconds.');
+}
+// ---- a transcript on the page: live and finished are drawn by the same code ----
+// A line is {id, rev, track, from_ms, to_ms, text, final, echo}. The highest rev
+// of an id wins, so the same line arriving from the app, the broadcast and the
+// poll is one bubble whose text is replaced in place.
+const _recViews = {};
+function _recWordsMount(box, k, id) {
+  const old = _recViews[k];
+  if (old && old.id === id && old.list.isConnected) return old;
+  const live = k === 'live';
+  box.innerHTML = '<div class="rec-wbar"><input class="input rec-tsearch" type="search" placeholder="Search transcript" aria-label="Search transcript">'
+    + '<span class="rec-hits ui-help" role="status"></span>'
+    + '<button type="button" class="btn rec-echo-btn" aria-pressed="false" hidden></button>'
+    + '<button type="button" class="btn rec-copy">Copy</button></div>'
+    + '<div class="rec-words-wrap"><div id="' + (live ? 'recorder-live-text' : 'rec-lines') + '" class="rec-lines' + (live ? ' rec-lines-live' : '') + '"' + (live ? ' tabindex="0" role="region" aria-label="Live transcript"' : '') + '></div>'
+    + '<button type="button" class="btn rec-jump" hidden>Jump to latest</button></div>';
+  const v = _recViews[k] = {k, id, live, box, segs: new Map(), els: new Map(), two: false, native: false, follow: true, showEcho: !!(old && old.id === id && old.showEcho),
+    query: '', list: box.querySelector('.rec-lines'), jump: box.querySelector('.rec-jump')};
+  const search = box.querySelector('.rec-tsearch');
+  search.oninput = () => { v.query = search.value; _recWordsFilter(v); };
+  box.querySelector('.rec-copy').onclick = () => _recWordsCopy(v);
+  box.querySelector('.rec-echo-btn').onclick = () => { v.showEcho = !v.showEcho; _recWordsFilter(v); };
+  v.jump.onclick = () => { v.follow = true; _recWordsFollow(v); };
+  // Within 48 px of the end is at the end: new words keep the end in view.
+  if (live) v.list.onscroll = () => { v.follow = v.list.scrollHeight - v.list.scrollTop - v.list.clientHeight <= 48; if (v.follow) v.jump.hidden = true; };
+  return v;
+}
+function _recLiveView(id) { return _recWordsMount(document.getElementById('recorder-live-words'), 'live', id); }
+function _recWordsFollow(v) {
+  if (!v.live) return;
+  if (v.follow && !v.query) { v.list.scrollTop = v.list.scrollHeight; v.jump.hidden = true; }
+  else v.jump.hidden = v.list.scrollHeight - v.list.scrollTop - v.list.clientHeight <= 48;
+}
+function _recSide(v, s) {
+  const old = _recSpeaker(s.text);   // recordings filed before lines named their track
+  const text = s.said || old.text;
+  const who = s.track ? (v.two ? (s.track === 'system' ? 'Them' : 'You') : '') : old.who;
+  return {who, name: who === 'Them' && v.them ? v.them : who, text};
+}
+function _recWordsPut(v, segs, from) {
+  const now = Date.now();
+  if (from === 'app') v.native = true;
+  if (!v.two && segs.some(s => s.track === 'system')) {
+    v.two = true;
+    for (const s of v.segs.values()) _recWordsDraw(v, s);
+  }
+  for (const n of segs) {
+    const id = n.id || ((n.track || '') + '-' + n.from_ms), had = v.segs.get(id), rev = Number(n.rev || 0);
+    if (had && (had.rev > rev || (had.final && n.final === false))) continue;
+    const s = Object.assign({}, n, {id, rev, final: n.final !== false, at: now, app: from === 'app' && !(had && !had.app)});
+    // The app's own push says nothing about echoes: the server's verdict stands.
+    if (s.echo === undefined && had) s.echo = had.echo;
+    if (!(s.text || '').trim()) { v.segs.set(id, s); _recWordsDrop(v, id); continue; }
+    v.segs.set(id, s);
+    _recWordsDraw(v, s);
+  }
+  // What the server no longer has, and unsettled words nobody refreshed.
+  if (from === 'poll') {
+    const have = new Set(segs.map(s => s.id));
+    for (const [id, s] of v.segs) {
+      if (have.has(id)) continue;
+      if (!s.final ? now - s.at > 6000 : !s.app && now - s.at > 6000) { _recWordsDrop(v, id); v.segs.delete(id); }
+    }
+  }
+  _recWordsFilter(v);
+  _recWordsFollow(v);
+}
+function _recWordsDrop(v, id) { const e = v.els.get(id); if (e) { e.remove(); v.els.delete(id); } }
+// On speakers the microphone hears the call too. Until the server says whether
+// an unsettled microphone line repeats it, one said over the call waits.
+function _recWordsHeld(v, s) {
+  if (s.final || s.track !== 'mic' || s.echo !== undefined) return false;
+  for (const o of v.segs.values()) if (o.track === 'system' && o.to_ms > s.from_ms - 500 && o.from_ms < s.to_ms + 500) return true;
+  return false;
+}
+function _recWordsDraw(v, s) {
+  let e = v.els.get(s.id);
+  if (!(s.text || '').trim() || (!e && _recWordsHeld(v, s))) return;
+  if (!e) {
+    e = document.createElement('div');
+    e.innerHTML = '<div class="rec-line-head"><span class="rec-line-who"></span><button type="button" class="rec-line-at" title="Play from here"></button></div><div class="rec-line-body"></div>';
+    e.dataset.id = s.id;
+    const at = e.querySelector('.rec-line-at');
+    at.disabled = v.live;
+    if (v.live) at.removeAttribute('title');
+    at.onclick = () => _recSeek(Number(e.dataset.from));
+    v.els.set(s.id, e);
+  }
+  const side = _recSide(v, s);
+  e.className = 'rec-line' + (side.who === 'You' ? ' you' : side.who === 'Them' ? ' them' : '') + (s.final ? '' : ' partial') + (s.echo ? ' echo' : '');
+  const body = e.querySelector('.rec-line-body');
+  if (body.textContent !== side.text) body.textContent = side.text;
+  e.querySelector('.rec-line-who').textContent = side.name + (s.echo ? ', a repeat of the call' : '');
+  e.querySelector('.rec-line-at').textContent = _recClock(s.from_ms);
+  const moved = e.dataset.from !== String(s.from_ms);
+  e.dataset.from = s.from_ms;
+  if (e.isConnected && !moved) return;
+  // In time order; nearly every line belongs at the end.
+  let after = v.list.lastElementChild;
+  while (after && (after === e || Number(after.dataset.from) > s.from_ms)) after = after.previousElementSibling;
+  if (after) after.after(e); else v.list.prepend(e);
+}
+function _recWordsFilter(v) {
+  const q = v.query.trim().toLowerCase();
+  let hits = 0, echoes = 0;
+  for (const [id, e] of v.els) {
+    const s = v.segs.get(id), hide = s && s.echo && !v.showEcho;
+    if (s && s.echo) echoes++;
+    const hit = !q || e.textContent.toLowerCase().includes(q);
+    e.hidden = hide || !hit;
+    if (!e.hidden) hits++;
+  }
+  v.box.querySelector('.rec-hits').textContent = q ? hits + ' found' : '';
+  const b = v.box.querySelector('.rec-echo-btn');
+  b.hidden = !echoes;
+  b.setAttribute('aria-pressed', v.showEcho ? 'true' : 'false');
+  b.textContent = (v.showEcho ? 'Hide ' : 'Show ') + echoes + ' repeat' + (echoes === 1 ? '' : 's');
+  b.title = 'Your microphone also heard the call through the speakers. Those lines are kept and hidden.';
+  let none = v.list.querySelector('.rec-none');
+  if (v.live && !v.els.size) {
+    if (!none) { none = document.createElement('div'); none.className = 'rec-none ui-help'; none.textContent = 'Nothing said yet.'; v.list.append(none); }
+  } else if (none) none.remove();
+}
+function _recWordsCopy(v) {
+  const lines = [...v.list.querySelectorAll('.rec-line')].filter(e => !e.hidden).map(e => {
+    const s = v.segs.get(e.dataset.id), side = _recSide(v, s);
+    return '[' + _recClock(s.from_ms) + '] ' + (side.who ? side.name + ': ' : '') + side.text;
+  });
+  if (!lines.length) { showToast('Nothing to copy yet'); return; }
+  _copyTextWithToast(lines.join('\n'), 'Copied ' + lines.length + ' line' + (lines.length === 1 ? '' : 's'));
+}
+// The Mac app's recognizer, before the words have been anywhere else.
+window._nativeRecorderLive = function(m) {
+  if (!m || !m.id || m.id !== (_recorderLiveId || _recorderCurrentId())) return;
+  _recWordsPut(_recLiveView(m.id), m.segments || [], 'app');
+  if (m.ended && Object.keys(m.ended).length) _recorderBeacon('native_live_ended', {why: Object.values(m.ended).join(',')});
+};
+// The same words from the server: another window, or a browser recording.
+function _recLiveOnEvent(m) {
+  if (m.missed) { _recorderLivePoll(); return; }
+  if (m.id && m.id === _recorderLiveId) _recWordsPut(_recLiveView(m.id), m.segments || [], 'event');
 }
 function _recorderLiveState(t) { const el = document.getElementById('recorder-live-state'); if (el) el.textContent = t; }
 function _recorderNotesInput(v) {
@@ -86648,7 +86821,6 @@ function _recSetSide(t) {
 }
 function _recBack() { document.getElementById('record-view').classList.remove('rec-open'); }
 async function _recSelect(id) {
-  if (id !== _recSel) _recLineQuery = '';
   _recSel = id;
   document.getElementById('record-view').classList.add('rec-open');
   document.querySelectorAll('#recorder-list .recorder-item').forEach(e => e.classList.toggle('selected', e.dataset.recId === id));
@@ -86658,6 +86830,8 @@ async function _recLoadDetail(id) {
   if (!id) { _recDetail = null; _recRenderDetail(); _recRenderSide(); return; }
   if (id === _recorderCurrentId()) {
     _recDetail = {id, live: true};
+    // There is no summary yet; questions can be asked from the first minute.
+    if (_recSideTab === 'summary') _recSetSide('ask');
   } else {
     try {
       const r = await fetch(API + '/api/recordings/' + encodeURIComponent(id), {cache: 'no-store'});
@@ -86672,12 +86846,6 @@ function _recClock(ms) { return _recorderClock(Math.max(0, Number(ms) || 0)); }
 function _recSpeaker(text) {
   const m = /^(You|Them):\s*/.exec(text || '');
   return m ? {who: m[1], text: text.slice(m[0].length)} : {who: '', text: text || ''};
-}
-function _recLineHtml(s) {
-  const sp = _recSpeaker(s.text);
-  return '<div class="rec-line" data-from="' + Number(s.from_ms || 0) + '"><button type="button" class="rec-line-at" onclick="_recSeek(' + Number(s.from_ms || 0) + ')" title="Play from here">' + esc(_recClock(s.from_ms)) + '</button>'
-    + (sp.who ? '<span class="cv-av rec-line-av ' + (sp.who === 'You' ? 'you' : 'them') + '">' + esc(sp.who[0]) + '</span>' : '')
-    + '<div class="rec-line-body">' + (sp.who ? '<div class="rec-line-who">' + esc(sp.who === 'You' ? 'You' : 'Them') + '</div>' : '') + esc(sp.text) + '</div></div>';
 }
 function _recMeta(d) {
   // Text is escaped as it goes in; the link is the one piece of markup.
@@ -86708,7 +86876,7 @@ function _recRenderDetail() {
   }
   if (d.live) {
     if (title) { title.value = 'Recording now'; title.disabled = true; }
-    if (meta) meta.textContent = 'Live: the transcript fills in about every 15 seconds.';
+    if (meta) meta.textContent = 'Recording. The audio is saved as it records.';
     if (live) live.hidden = false;
     _recDropPlayer();
     body.innerHTML = '';
@@ -86729,19 +86897,20 @@ function _recRenderDetail() {
       body.innerHTML = '<div class="recorder-empty">' + esc(_recorderTranscriptWords(row) || 'No transcript yet.') + '</div>';
       return;
     }
-    const searching = document.activeElement && document.activeElement.classList.contains('rec-tsearch');
-    body.innerHTML = '<input class="input rec-tsearch" type="search" placeholder="Search transcript" aria-label="Search transcript" oninput="_recFilterLines(this.value)">'
-      + '<div id="rec-lines" class="rec-lines" onwheel="_recFollow(false)" ontouchmove="_recFollow(false)">' + segs.map(_recLineHtml).join('') + '</div>';
-    // A re-render keeps the search someone is typing, and the lines it hides.
-    const search = body.querySelector('.rec-tsearch');
-    search.value = _recLineQuery;
-    if (searching) search.focus();
-    _recFilterLines(_recLineQuery);
+    // The same mount across re-renders: it keeps the search someone is typing.
+    const v = _recWordsMount(body, 'done', d.id);
+    v.two = segs.some(x => x.track === 'system');
+    if (v.them !== d.them_name) { v.them = d.them_name || ''; for (const s of v.segs.values()) _recWordsDraw(v, s); }
+    _recWordsPut(v, segs, 'file');
+    // Reading elsewhere stops the film from pulling the transcript back.
+    v.list.onwheel = v.list.ontouchmove = () => _recFollow(false);
     _recMarkLine(true);
   } else if (_recTab === 'notes') {
     const n = d.notes || {};
     let h = '';
-    if (n.status === 'done' && n.text) h += '<div class="rec-notes md-body">' + renderMarkdown(n.text) + '</div>';
+    if (body.querySelector('.rec-block-input')) return;   // someone is editing a line
+    if (n.status === 'done' && (n.blocks || []).length) h += (n.summary ? '<div class="rec-summary">' + esc(n.summary) + '</div>' : '') + _recBlocksHtml(n.blocks);
+    else if (n.status === 'done' && n.text) h += '<div class="rec-notes md-body">' + renderMarkdown(n.text) + '</div>';
     else if (n.status === 'pending') h += '<div class="recorder-empty">Writing meeting notes…</div>';
     else h += '<div class="recorder-empty">' + esc(n.status === 'failed' ? 'Notes failed: ' + (n.error || '') : 'No meeting notes yet.') + '</div>'
       + (t.status === 'done' ? '<button type="button" class="btn primary" onclick="_recorderWriteNotes(\'' + escJs(d.id) + '\')">Write notes</button>' : '');
@@ -86829,12 +86998,6 @@ function _recShare() {
   }
   _fileMakePublic(d.trim && d.trim.path ? d.trim.path : d.path);
 }
-let _recLineQuery = '';
-function _recFilterLines(q) {
-  _recLineQuery = q || '';
-  q = _recLineQuery.toLowerCase();
-  document.querySelectorAll('#rec-lines .rec-line').forEach(e => { e.hidden = !!q && !e.textContent.toLowerCase().includes(q); });
-}
 function _recGapWords(gaps) {
   return gaps.length ? gaps.length + ' (' + _recClock(gaps.reduce((n, g) => n + Number(g.dur_ms || 0), 0)) + ')' : '0';
 }
@@ -86894,7 +87057,7 @@ function _recShowPlayer(d, body) {
   }
   const dur = Math.max(1, Number(d.dur_ms || 0)), by = {};
   segs.forEach(s => { const who = _recSpeaker(s.text).who; if (who) (by[who] = by[who] || []).push(s); });
-  p.querySelector('.rec-lanes').innerHTML = Object.keys(by).map(who => '<div class="rec-lane"><span class="rec-lane-who">' + esc(who) + '</span>'
+  p.querySelector('.rec-lanes').innerHTML = Object.keys(by).map(who => '<div class="rec-lane"><span class="rec-lane-who">' + esc(who === 'Them' && d.them_name ? d.them_name : who) + '</span>'
     + '<div class="rec-lane-bar" onclick="_recLaneSeek(event)">' + by[who].map(s => '<i class="' + (who === 'You' ? 'you' : '') + '" style="left:' + (100 * s.from_ms / dur).toFixed(2)
       + '%;width:' + Math.max(0.3, 100 * ((s.to_ms || s.from_ms) - s.from_ms) / dur).toFixed(2) + '%"></i>').join('') + '<b></b></div></div>').join('');
 }
@@ -86937,6 +87100,137 @@ function _recSeek(ms) {
   const go = () => { a.currentTime = ms / 1000; a.play().catch(() => {}); };
   if (a.readyState >= 1) go(); else a.addEventListener('loadedmetadata', go, {once: true});
 }
+// Show the line something came from: the transcript opens at it. A line filed
+// under another id since (a transcript written again) is found by its time.
+function _recGoLine(src, at) {
+  const d = _recDetail; if (!d) return;
+  if (!d.live) _recSetTab('transcript');
+  const v = _recViews[d.live ? 'live' : 'done'];
+  if (!v || v.id !== d.id) return;
+  let e = (src || []).map(i => v.els.get(i)).find(Boolean);
+  if (!e && at != null) for (const x of v.els.values()) if (Number(x.dataset.from) <= at + 500 && (!e || Number(x.dataset.from) > Number(e.dataset.from))) e = x;
+  if (!e) { showToast('That line is not in the transcript any more'); return; }
+  const s = v.segs.get(e.dataset.id);
+  if (v.query) { v.query = ''; v.box.querySelector('.rec-tsearch').value = ''; }
+  if (s && s.echo) v.showEcho = true;
+  _recWordsFilter(v);
+  v.follow = false;
+  e.scrollIntoView({block: 'center'});
+  _recWordsFollow(v);
+  v.list.querySelectorAll('.rec-line.at').forEach(x => x.classList.remove('at'));
+  e.classList.add('at');
+}
+function _recSrcBtn(src, at) {
+  return at == null ? '' : '<button type="button" class="btn btn-text rec-src" title="Show where this was said" onclick="_recGoLine(' + esc(JSON.stringify(src || [])) + ',' + Number(at) + ')">' + esc(_recClock(at)) + '</button>';
+}
+// ---- "What did I miss?" and questions about a meeting ----
+const _recAsks = {}, _recAsking = {};
+let _recAwayAt = 0, _recLooking = true, _recAskDraft = '';
+// When you last stopped looking: another app in front, or another tab.
+function _recLook(on) { if (_recLooking && !on) _recAwayAt = Date.now(); _recLooking = on; }
+window.addEventListener('blur', () => _recLook(false));
+window.addEventListener('focus', () => _recLook(true));
+document.addEventListener('visibilitychange', () => _recLook(!document.hidden));
+const _REC_ASKS = [['missed', '', 'What did I miss?'], ['ask', 'Summarize the meeting so far in five short points or fewer.', 'Summarize so far'], ['actions', '', 'Action items so far'], ['ask', 'What should I ask next?', 'What should I ask?']];
+function _recAskHtml(d) {
+  const all = (d.live ? _recAsks[d.id] : d.asks) || [], busy = _recAsking[d.id];
+  let h = '<div class="rec-ask-quick">' + _REC_ASKS.map((a, i) => '<button type="button" class="btn"' + (busy ? ' disabled' : '') + ' onclick="_recAsk(_REC_ASKS[' + i + '][0],_REC_ASKS[' + i + '][1])">' + esc(a[2]) + '</button>').join('') + '</div><div class="rec-asks">';
+  if (busy) h += '<div class="rec-ask-one"><div class="rec-ask-q">' + esc(busy) + '</div><div class="ui-help">Reading the transcript…</div></div>';
+  for (const a of all.slice().reverse()) {
+    const name = a.question || (_REC_ASKS.find(x => x[0] === a.mode) || [])[2] || a.mode;
+    h += '<div class="rec-ask-one"><div class="rec-ask-q">' + esc(name) + '</div>'
+      + ((a.answers || []).length ? '<ul class="rec-points">' + a.answers.map(x => '<li>' + esc(x.text) + ' ' + _recSrcBtn(x.src, x.at_ms) + '</li>').join('') + '</ul>' : '<div class="ui-help">' + esc(a.note || 'The transcript does not say.') + '</div>') + '</div>';
+  }
+  if (!busy && !all.length) h += '<div class="ui-help">Answers come from this transcript, each with the moment it was said. Each press is one call to the helper model.</div>';
+  return h + '</div><div class="rec-ask-row"><input id="rec-ask-q" class="input" placeholder="Ask about this meeting" aria-label="Ask about this meeting" value="' + esc(_recAskDraft) + '" oninput="_recAskDraft=this.value" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_recAsk(\'ask\',this.value)}">'
+    + '<button type="button" class="btn primary"' + (busy ? ' disabled' : '') + ' onclick="_recAsk(\'ask\',_recAskDraft)">Ask</button></div>';
+}
+async function _recAsk(mode, question) {
+  const d = _recDetail; question = String(question || '').trim();
+  if (!d || _recAsking[d.id] || (mode === 'ask' && !question)) return;
+  const id = d.id;
+  _recAsking[id] = question || _REC_ASKS.find(x => x[0] === mode)[2];
+  _recRenderSide();
+  try {
+    const r = await fetch(API + '/api/recordings/' + encodeURIComponent(id) + '/ask', {method: 'POST', _skipOutbox: true, headers: _authHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({mode, question, since_ms: _recAwayAt ? Date.now() - _recAwayAt : 0})});
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok || !out.ask) throw new Error(out.error || ('HTTP ' + r.status));
+    if (question === _recAskDraft.trim()) _recAskDraft = '';
+    (_recAsks[id] = _recAsks[id] || []).push(out.ask);
+    if (_recDetail && _recDetail.id === id && !_recDetail.live) (_recDetail.asks = _recDetail.asks || []).push(out.ask);
+  } catch (e) { showToast('No answer: ' + ((e && e.message) || 'offline'), 'error'); }
+  finally { delete _recAsking[id]; if (_recDetail && _recDetail.id === id && _recSideTab === 'ask') _recRenderSide(); }
+}
+// ---- notes you can edit, each line with who wrote it and where it was said ----
+function _recBlocksHtml(blocks) {
+  return '<div class="ui-help">Your lines are in full ink, added ones are grey. Select a line to edit it; it becomes yours. A time opens the transcript there.</div><div class="rec-blocks">'
+    + blocks.map(b => '<div class="rec-block ' + (b.by === 'you' ? 'you' : 'model') + ' ' + esc(b.kind || 'bullet') + '" data-id="' + esc(b.id) + '"><button type="button" class="btn btn-text rec-block-text" title="'
+      + (b.orig ? 'Edited. It said: ' + esc(b.orig) : 'Edit this line') + '" onclick="_recBlockEdit(this)">' + esc(b.text) + '</button>' + _recSrcBtn(b.src, b.at_ms) + '</div>').join('') + '</div>';
+}
+function _recBlockEdit(btn) {
+  const row = btn.closest('.rec-block'), was = btn.textContent, d = _recDetail;
+  const ta = document.createElement('textarea');
+  ta.className = 'input rec-block-input'; ta.value = was; ta.rows = 1; ta.setAttribute('aria-label', 'Edit this line');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
+  let over = false;
+  const end = async save => {
+    if (over) return; over = true;
+    const text = ta.value.trim();
+    if (!save || !text || text === was) { ta.replaceWith(btn); return; }
+    try {
+      const r = await fetch(API + '/api/recordings/' + encodeURIComponent(d.id) + '/edit', {method: 'PATCH', _skipOutbox: true, headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify({block: {id: row.dataset.id, text}})});
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(out.error || ('HTTP ' + r.status));
+      d.notes = Object.assign({}, d.notes, out.notes);
+      ta.replaceWith(btn);
+      if (_recDetail === d && _recTab === 'notes') _recRenderDetail();
+    } catch (e) { over = false; showToast('Not saved: ' + ((e && e.message) || 'offline'), 'error'); }
+  };
+  ta.oninput = grow;
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); end(true); } else if (e.key === 'Escape') { e.stopPropagation(); end(false); } };
+  ta.onblur = () => end(true);
+  btn.replaceWith(ta); grow(); ta.focus();
+}
+// Who talked and how: counted from the transcript by the server, no model.
+function _recTalkHtml(i, them) {
+  if (!i || !(i.speakers || []).length) return '';
+  const n = (x, one) => x + ' ' + one + (x === 1 ? '' : 's');
+  return '<div class="rec-side-sub">Who talked</div><div class="rec-talk">' + i.speakers.map(s =>
+    '<div><div class="rec-talk-head"><b>' + (s.name === 'Them' ? '<button type="button" class="btn btn-text rec-them" title="Change this name" onclick="_recNameThem()">' + esc(them || 'Them') + '</button>' : esc(s.name)) + '</b><span>' + s.share_pct + '% · ' + esc(_recClock(s.talk_ms)) + '</span></div>'
+    + '<div class="rec-talk-bar"><i class="' + (s.name === 'You' ? 'you' : '') + '" style="width:' + Number(s.share_pct) + '%"></i></div>'
+    + '<div class="ui-help">' + esc([s.words_per_min ? s.words_per_min + ' words a minute' : '', 'longest turn ' + _recClock(s.longest_ms), n(s.questions, 'question'), n(s.fillers, 'filler word')].filter(Boolean).join(' · ')) + '</div></div>').join('') + '</div>';
+}
+async function _recEdit(body) {
+  const d = _recDetail;
+  const r = await fetch(API + '/api/recordings/' + encodeURIComponent(d.id) + '/edit', {method: 'PATCH', headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify(body)});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
+}
+// The other side of the call, when it is one person. Empty goes back to the
+// calendar's guest, or to "Them".
+async function _recNameThem() {
+  const d = _recDetail;
+  if (!d) return;
+  const t = await showPrompt('Who is on the other side?', 'Their name', d.them || d.them_name || '');
+  if (t === null || t === undefined) return;
+  try { await _recEdit({them: t.trim()}); } catch (e) { showToast('Not saved: ' + ((e && e.message) || 'offline'), 'error'); return; }
+  await _recLoadDetail(d.id);
+}
+async function _recSetFormat(sel) {
+  const d = _recDetail;
+  if (!d) return;
+  try { await _recEdit({format: sel.value}); } catch (e) { showToast('Not saved: ' + ((e && e.message) || 'offline'), 'error'); return; }
+  await _recorderWriteNotes(d.id);
+  await _recLoadDetail(d.id);
+}
+function _recFind(q) {
+  _recSetTab('transcript');
+  const v = _recViews.done;
+  if (!v || !_recDetail || v.id !== _recDetail.id) return;
+  v.query = q;
+  v.box.querySelector('.rec-tsearch').value = q;
+  _recWordsFilter(v);
+}
 function _recWorkerInfo(name) {
   return ((_recorderOptions && _recorderOptions.workers) || []).find(w => w.name === name) || {name, desc: ''};
 }
@@ -86947,15 +87241,28 @@ function _recRenderSide() {
   if (!d || d.missing) { box.innerHTML = '<div class="recorder-empty">Summary, action items and workers appear once a recording is transcribed.</div>'; return; }
   const n = d.notes || {};
   let h = '';
+  if (_recSideTab === 'ask') {
+    // A re-render keeps the question being typed.
+    const q = document.getElementById('rec-ask-q'), typing = q && document.activeElement === q, at = typing ? q.selectionStart : 0;
+    box.innerHTML = _recAskHtml(d);
+    if (typing) { const i = document.getElementById('rec-ask-q'); i.focus(); i.setSelectionRange(at, at); }
+    return;
+  }
   if (_recSideTab === 'summary') {
     if (d.live) h = '<div class="ui-help">The summary is written when the recording ends' + (_recorderOptions && _recorderOptions.notes ? '.' : ', if meeting notes are on in Settings.') + '</div>';
     else if (n.status === 'done') {
       h = '<div class="rec-side-head"><b>Summary</b><button type="button" class="btn" onclick="_recorderWriteNotes(\'' + escJs(d.id) + '\')">Regenerate</button></div>'
+        + ((d.formats || []).length ? '<label class="rec-format"><span class="ui-help">Format</span><select class="input" aria-label="Notes format" onchange="_recSetFormat(this)">'
+          + '<option value="">Automatic' + (d.format ? '' : ': ' + esc((d.formats.find(f => f.id === n.format) || d.formats[0]).name)) + '</option>'
+          + d.formats.map(f => '<option value="' + esc(f.id) + '"' + (d.format === f.id ? ' selected' : '') + '>' + esc(f.name) + '</option>').join('') + '</select></label>' : '')
         + '<div class="rec-summary">' + esc(n.summary || '') + '</div>'
         + ((n.key_points || []).length ? '<div class="rec-side-sub">Key points</div><ul class="rec-points">' + n.key_points.map(k => '<li>' + esc(k) + '</li>').join('') + '</ul>' : '')
-        + ((n.decisions || []).length ? '<div class="rec-side-sub">Decisions</div><ul class="rec-points">' + n.decisions.map(k => '<li>' + esc(k) + '</li>').join('') + '</ul>' : '');
+        + ((n.decisions || []).length ? '<div class="rec-side-sub">Decisions</div><ul class="rec-points">' + n.decisions.map(k => '<li>' + esc(k) + '</li>').join('') + '</ul>' : '')
+        + ((n.chapters || []).length ? '<div class="rec-side-sub">Chapters</div>' + n.chapters.map(c => '<div class="rec-chapter">' + _recSrcBtn(c.src, c.at_ms) + '<div><span>' + esc(c.title) + '</span>' + ((c.points || []).length ? '<ul class="rec-ch-points">' + c.points.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul>' : '') + '</div></div>').join('') : '')
+        + ((n.topics || []).length ? '<div class="rec-side-sub">Topics</div><div class="rec-topics">' + n.topics.map(t => '<button type="button" class="btn" title="Find in the transcript" onclick="_recFind(this.textContent)">' + esc(t) + '</button>').join('') + '</div>' : '');
     } else h = '<div class="ui-help">' + esc(n.status === 'pending' ? 'Writing the summary…' : n.status === 'failed' ? 'The summary failed: ' + (n.error || '') : 'No summary yet.') + '</div>'
       + (d.transcript && d.transcript.status === 'done' && n.status !== 'pending' ? '<button type="button" class="btn primary" onclick="_recorderWriteNotes(\'' + escJs(d.id) + '\')">Write summary and notes</button>' : '');
+    h += _recTalkHtml(d.insights, d.them_name);
   } else if (_recSideTab === 'actions') {
     const items = n.action_items || [];
     h = items.length ? '<div class="rec-actions-list">' + items.map((it, i) => '<label class="rec-action"><input type="checkbox" ' + (it.done ? 'checked ' : '')
@@ -87183,14 +87490,12 @@ async function _recorderRender() {
   if (btn) {
     btn.classList.toggle('recording', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.setAttribute('aria-label', on ? 'Stop recording' : 'Start recording');
   }
   const tab = document.getElementById('tab-record');
   if (tab) tab.classList.toggle('recording', on);
   if (!on && !_nativeRecorderAvailable()) _recorderTick();
-  const stopB = document.getElementById('rec-stop');
-  if (stopB && !_nativeRecorderAvailable()) stopB.hidden = !on;
   _nativeRecorderPaint();
+  _recPaintStrip();
   _recorderLiveSync();
   _recPaintHotkey();
   const summary = document.getElementById('recorder-sync-summary');
@@ -87506,6 +87811,21 @@ function _scrToggle() {
       _scrRender();
       return;
     }
+    // One recording holds the picture and the sound, with live words and notes.
+    if (_nativeRec && _nativeRec.video_available) {
+      const v = _scrTarget();
+      _scr.msg = !v ? 'Choose a window first.' : v.mode === 'region' ? 'Drag over the part of the screen to record. Esc cancels.' : '';
+      if (v) {
+        const sources = _scrPref('mic', true) ? ['mic'] : [];
+        if (_nativeRec.system_audio_available) sources.push('system');
+        const start = {op: 'start', sources: sources.length ? sources : ['mic'], video: Object.assign(v, {camera: _scrPref('camera', false)})};
+        // Choosing a portion takes as long as it takes: no "did not answer".
+        if (v.mode === 'region') _scrPost('amuxRecorder', start); else _nativeRecorderPost(start);
+      }
+      _scrRender();
+      return;
+    }
+    // A Mac app from before one recording could hold both.
     const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false), camera: _scrPref('camera', false)};
     if (_scr.mode === 'window') {
       const sel = document.getElementById('rec-screen-window');
@@ -87673,12 +87993,13 @@ function _scrDownload() {
 }
 
 function _scrHelp(k) {
-  if (k === 'mac') return 'Records the picture with this Mac\'s sound (the other side of a call and anything they share) and your microphone. '
-    + 'amux leaves its own windows out and shows nothing to anyone on the call; macOS shows its own recording indicator.';
+  const both = 'Record screen takes the screen, your microphone and this ' + (k === 'mac' ? 'Mac' : 'computer') + '\'s sound together. ';
+  if (k === 'mac') return both + 'Record mic listens in the background to you and the call, with no picture; close this window and it keeps going. '
+    + 'amux leaves its own windows out and shows nothing to anyone on the call.';
   if (k === 'ios') return 'Opens iOS screen recording with amux chosen: the screen, app sound and, if you turn it on in the sheet, your microphone. '
     + 'iOS shows its red indicator. The video is saved to the recordings folder when it stops.';
-  if (k === 'browser') return 'In a browser you pick a tab, window or screen. Chrome and Edge can include a tab\'s sound, and the whole system\'s sound on Windows; '
-    + 'a browser on a Mac cannot hear other apps, so use the amux Mac app to capture a call in Zoom or Teams. Your microphone is mixed in. The browser shows its own sharing bar.';
+  if (k === 'browser') return 'Record screen takes the screen and your microphone together; Record mic takes your microphone while you work elsewhere. In a browser you pick a tab, window or screen. Chrome and Edge can include a tab\'s sound, and the whole system\'s sound on Windows; '
+    + 'a browser on a Mac cannot hear other apps, so use the amux Mac app to capture a call in Zoom or Teams.';
   if (_scrInOldIosApp()) return 'This copy of the amux app is from before screen recording. Update it (TestFlight or the App Store) to record the screen here; '
     + 'until then, the amux Mac app or a computer browser can.';
   return 'This browser cannot record the screen. On an iPhone or iPad, use the amux app; on a computer, Chrome, Edge, Firefox or Safari, or the amux Mac app.';
@@ -87719,7 +88040,7 @@ function _scrRender() {
   if (btn) {
     const saving = (k === 'browser' && (_scr.state === 'saving' || _scr.state === 'starting')) || (k === 'mac' && _scr.native && _scr.native.state === 'finishing');
     btn.disabled = k === 'none' || saving;
-    btn.textContent = _scrInRecording() ? (_nativeFilming() ? 'Stop filming' : 'Add screen to this recording') : k === 'ios' ? (active ? 'Stop screen recording' : 'Record screen') : saving ? 'Saving…' : active ? 'Stop' : 'Record screen';
+    btn.textContent = _scrInRecording() ? (_nativeFilming() ? 'Stop filming' : 'Add screen') : k === 'ios' ? (active ? 'Stop screen recording' : 'Record screen') : saving ? 'Saving…' : active ? 'Stop' : 'Record screen';
     const film = _scrInRecording() && _nativeFilming();
     btn.classList.toggle('danger', active || film);
     btn.classList.toggle('primary', !active && !film);
@@ -87730,7 +88051,7 @@ function _scrRender() {
     const started = k === 'mac' ? (_scr.native && _scr.native.started_at) : _scr.started;
     const film = _scrInRecording() && _nativeRec.video;
     if (film && film.state && film.state !== 'off') t = {starting: 'Starting', live: '● Filming', hidden: 'Window minimized', paused: 'Paused', lost: 'No picture'}[film.state] || '';
-    else if (active && started) t = '● ' + _recorderClock(Date.now() - started);
+    else if (active && started) t = '● Screen';
     else if (k === 'ios' && _scr.ios && Number(_scr.ios.pending_uploads)) t = _scr.ios.pending_uploads + ' waiting to upload';
     else if (k === 'mac' && _scr.native && Number(_scr.native.pending_upload)) t = _scr.native.pending_upload + ' waiting to upload';
     state.textContent = t;
@@ -87743,6 +88064,7 @@ function _scrRender() {
     help.textContent = (_scr.msg ? _scr.msg + ' ' : '') + (err ? err + ' ' : '') + (active || _scrInRecording() ? '' : _scrHelp(k));
   }
   if (acts) acts.hidden = !_scr.failedBlob;
+  _recPaintStrip();
   const tab = document.getElementById('tab-record');
   if (tab && active) tab.classList.add('recording');
   if (k === 'mac' && active && !_scr.timer) _scr.timer = setInterval(_scrRender, 1000);

@@ -30,7 +30,7 @@ extension AppDelegate {
         r.host = self
         r.onChange = { [weak self] in
             // The camera is on only while a recording runs.
-            if CameraBubble.shared.live && !r.isActive { CameraBubble.shared.close(why: r.lastError == nil ? "stopped" : "failed") }
+            if CameraBubble.shared.live && !r.isActive && !NativeRecorder.shared.isActive { CameraBubble.shared.close(why: r.lastError == nil ? "stopped" : "failed") }
             self?.pushScreenRecStatus()
         }
         r.startShipping()
@@ -95,19 +95,30 @@ extension AppDelegate {
     }
 
     /// Film `d`'s display, window or region into the recording that is
-    /// running, or move its picture there. No camera bubble: a call shows the
+    /// running, or move its picture there. The camera bubble only when asked: a call shows the
     /// person already.
     func addPicture(_ d: [String: Any]) {
         guard #available(macOS 13.0, *) else { NativeRecorder.shared.lastError = "recording the screen needs macOS 13"; return }
         var o = screenOptions(d)
         o.fps = 15
-        let go: (ScreenRecOptions) -> Void = { o in
+        let film: (ScreenRecOptions) -> Void = { o in
             // A test copy films a drawn clock, never the owner's screen.
             if let e = NativeRecorder.shared.addVideo(o, source: desktopTestMode ? StandInPicture() : nil) {
                 NativeRecorder.shared.lastError = e
                 NSLog("amux-desktop: verdict=recorder_video_refused error=%@", e)
+                CameraBubble.shared.close(why: "start_failed")
             }
             self.recorderChanged()
+        }
+        let camera = d["camera"] as? Bool ?? false
+        let go: (ScreenRecOptions) -> Void = { o in
+            guard camera, !desktopTestMode else { film(o); return }
+            CameraBubble.shared.open(for: o) { wid in
+                var o = o
+                o.cameraWindowID = wid
+                CameraBubble.shared.live = wid != nil
+                film(o)
+            }
         }
         guard o.mode == "region", o.rect == nil else { go(o); return }
         pickRegion { picked in
@@ -135,15 +146,12 @@ extension AppDelegate {
     @objc func recordWholeScreen(_ sender: Any?) {
         guard #available(macOS 13.0, *) else { return }
         if NativeRecorder.shared.isActive { addPicture(["mode": "display"]); return }
-        ScreenRecorder.shared.start(ScreenRecOptions(mode: "display")) { _ in }
+        startWithPicture(["mode": "display"], sources: recorderSources)
     }
     @objc func recordScreenRegion(_ sender: Any?) {
         guard #available(macOS 13.0, *) else { return }
         if NativeRecorder.shared.isActive { addPicture(["mode": "region"]); return }
-        pickRegion { picked in
-            guard let (display, rect) = picked else { return }
-            ScreenRecorder.shared.start(ScreenRecOptions(mode: "region", displayID: display, rect: rect)) { _ in }
-        }
+        startWithPicture(["mode": "region"], sources: recorderSources)
     }
     @objc func dropPicture(_ sender: Any?) {
         if #available(macOS 13.0, *) { NativeRecorder.shared.dropVideo() }
