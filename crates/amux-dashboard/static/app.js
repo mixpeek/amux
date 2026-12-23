@@ -41998,6 +41998,8 @@ function _mdxHighlight(force) {
 function _mdxSyncScroll() {
   const ta = document.getElementById('file-edit-ta'), hl = document.getElementById('mdx-hl');
   if (ta && hl) hl.scrollTop = ta.scrollTop;
+  const peers = document.getElementById('mdx-peers');
+  if (ta && peers) peers.scrollTop = ta.scrollTop;
 }
 function _mdxStatus() {
   const ta = document.getElementById('file-edit-ta');
@@ -42016,7 +42018,7 @@ function _mdxStatus() {
   const dirty = _fileEditDirty();
   if (!dirty) _mdx.base = ta.value;
   const live = _mdxLiveOn() ? _mdxLive.h.peers().length : -1;
-  // A worker (or another caller) reading or editing through /api/doc right now.
+  // Who last moved or edited, by name, for a few seconds.
   const by = live >= 0 && _mdxLive.by && _mdxLive.by.until > Date.now() ? _mdxLive.by : null;
   d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : by ? 'Live · ' + by.text : live > 0 ? 'Live · ' + (live + 1) + ' here' : live === 0 ? (_mdxLive.saved && _mdxLive.saved.text === v ? 'Live · saved' : 'Live · saving…') : 'Saved';
   d.classList.toggle('on', dirty);
@@ -98295,6 +98297,7 @@ async function rtJoinY(room, handlers) {
 const _mdxLive = { h: null, path: null, text: '', rel: null, saved: null, recent: [], retry: 0 };
 function _mdxLiveStop() {
   if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) { console.warn('[rt] leaving the markdown room failed', e); } }
+  _mdxPeersClear();
   _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = ''; _mdxLive.saved = null; _mdxLive.recent = []; _mdxLive.by = null;
   if (_fileData) delete _fileData.rtLive;
 }
@@ -98340,6 +98343,151 @@ function _mdxLiveRetry() {
 }
 setInterval(_mdxLiveRetry, 3000);
 function _mdxLiveOn() { return !!(_mdxLive.h && _mdxLive.h.isReady() && _fileData && _fileData.path === _mdxLive.path); }
+// ── Who else is in the document, and where ──
+//
+// Every participant has a caret and selection in one colour, a name beside the
+// caret while it moves, and an initial that stays: in the row in the status
+// line, and beside the line they are on. Name, colour and whether it is a
+// worker come from the server (`from`, `members`), never from what a page
+// sends about itself. A page sends only its place, as Yjs relative positions,
+// so it stays put while others type. A worker editing through /api/doc has no
+// page: the server sends its place, and it fades when the edit is old.
+const _MDX_PEER_NAME_MS = 2500;
+const _mdxPeers = { map: new Map(), sentAt: 0, timer: null, raf: 0, sweep: null };
+function _mdxPeerFrom(from) {
+  const actor = String(from.actor || ''), worker = from.is_worker === true || actor.startsWith('worker:');
+  return { label: String(from.label || actor || 'someone'), worker, color: /^#[0-9a-f]{6}$/i.test(from.color || '') ? from.color : 'var(--accent)' };
+}
+function _mdxPeersClear() {
+  _mdxPeers.map.clear();
+  clearTimeout(_mdxPeers.timer); clearTimeout(_mdxPeers.sweep); _mdxPeers.timer = null;
+  document.getElementById('mdx-peers')?.remove();
+  _mdxPeersRow();
+}
+// Where this page's caret is, a few times a second while it moves.
+function _mdxPeersSend(now) {
+  if (_mdxPeers.timer && !now) return;
+  clearTimeout(_mdxPeers.timer);
+  const wait = now ? 0 : Math.max(0, 80 - (Date.now() - _mdxPeers.sentAt));
+  _mdxPeers.timer = setTimeout(() => {
+    _mdxPeers.timer = null;
+    const ta = document.getElementById('file-edit-ta'), h = _mdxLive.h;
+    if (!ta || !_mdxLiveOn() || !h.peers().length) return;
+    _mdxPeers.sentAt = Date.now();
+    if (document.hidden) { h.presence({ away: true }); return; }
+    const yt = h.doc.getText('content'), rel = i => h.Y.relativePositionToJSON(h.Y.createRelativePositionFromTypeIndex(yt, Math.min(i, yt.length)));
+    const back = ta.selectionDirection === 'backward';
+    h.presence({ cursor: { anchor: rel(back ? ta.selectionEnd : ta.selectionStart), head: rel(back ? ta.selectionStart : ta.selectionEnd) } });
+  }, wait);
+}
+document.addEventListener('selectionchange', () => { if (_mdxLive.h && document.activeElement && document.activeElement.id === 'file-edit-ta') _mdxPeersSend(); });
+document.addEventListener('visibilitychange', () => { if (_mdxLive.h) _mdxPeersSend(true); });
+function _mdxPeersMembers() {
+  const h = _mdxLive.h; if (!h) return;
+  const here = new Map(h.peers().map(p => [String(p.cid), p]));
+  for (const [k, p] of _mdxPeers.map) if (!p.until && !here.has(k)) _mdxPeers.map.delete(k);
+  let joined = false;
+  for (const [k, m] of here) {
+    const p = _mdxPeers.map.get(k);
+    if (!p) joined = true;
+    _mdxPeers.map.set(k, Object.assign(p || {}, _mdxPeerFrom(m)));
+  }
+  if (joined) _mdxPeersSend(true);   // they have not heard where this page is
+  _mdxPeersRow(); _mdxPeersDraw();
+}
+function _mdxPeerMoved(m) {
+  const from = m.from || {}, d = m.data || {}, h = _mdxLive.h;
+  if (!_mdxLive.h.isReady() || from.actor === 'server') return;
+  // cid 0 is the server speaking for a caller with no page: known by who it is.
+  const k = from.cid ? String(from.cid) : 'a:' + from.actor;
+  if (from.cid && !_mdxPeers.map.has(k)) return;   // not in `members`: already gone
+  const p = Object.assign(_mdxPeers.map.get(k) || {}, _mdxPeerFrom(from));
+  const now = Date.now(), ttl = Math.min(Number(d.ttl_ms) || 0, 30000);
+  if (!from.cid) p.until = now + (ttl || 8000);
+  try {
+    const yt = h.doc.getText('content');
+    if (d.away) p.head = p.anchor = null;
+    else if (d.cursor) { p.anchor = h.Y.createRelativePositionFromJSON(d.cursor.anchor); p.head = h.Y.createRelativePositionFromJSON(d.cursor.head); p.moved = now; }
+    else if (Number.isInteger(d.at)) {
+      const at = i => h.Y.createRelativePositionFromTypeIndex(yt, Math.max(0, Math.min(i, yt.length)));
+      p.anchor = p.head = at(d.at); p.moved = now;
+    }
+  } catch (e) { console.warn('[rt] a participant sent a place this page cannot read', e); return; }
+  _mdxPeers.map.set(k, p);
+  if (!d.away) {
+    _mdxLive.by = { text: p.label.slice(0, 24) + (d.doing === 'reading' ? ' is reading' : d.doing === 'editing' ? ' is editing' : ' is here'), until: now + _MDX_PEER_NAME_MS };
+  }
+  _mdxPeersRow(); _mdxStatus(); _mdxPeersDraw();
+  _mdxPeersSweep();
+}
+// Names fade and a worker's place goes away on a clock, not on a message.
+function _mdxPeersSweep() {
+  clearTimeout(_mdxPeers.sweep);
+  const now = Date.now();
+  let next = Infinity, gone = false;
+  for (const [k, p] of _mdxPeers.map) {
+    if (p.until && p.until <= now) { _mdxPeers.map.delete(k); gone = true; continue; }
+    if (p.until) next = Math.min(next, p.until);
+    if (p.moved && p.moved + _MDX_PEER_NAME_MS > now) next = Math.min(next, p.moved + _MDX_PEER_NAME_MS);
+  }
+  if (gone) _mdxPeersRow();
+  _mdxPeersDraw(); _mdxStatus();
+  if (next < Infinity) _mdxPeers.sweep = setTimeout(_mdxPeersSweep, next - now + 20);
+}
+// The row of initials in the status line: pictures and the worker icon as in Messages.
+function _mdxPeersRow() {
+  const row = document.getElementById('mdx-who'); if (!row) return;
+  const all = [..._mdxPeers.map.values()], show = all.slice(0, 4);
+  row.hidden = !all.length;
+  row.title = all.map(p => p.label + (p.worker ? ' (worker)' : '')).join(', ');
+  row.setAttribute('aria-label', all.length ? 'Also here: ' + row.title : '');
+  row.innerHTML = show.map(p => '<span class="mdx-who-i" style="--who:' + p.color + '">' + _cvAvatar(p.label, p.worker, '') + '</span>').join('')
+    + (all.length > show.length ? '<span class="mdx-who-more">+' + (all.length - show.length) + '</span>' : '');
+}
+function _mdxPeersDraw() {
+  if (!_mdxPeers.raf) _mdxPeers.raf = requestAnimationFrame(_mdxPeersPaint);
+}
+// The same text as the source, unseen, laid out the same way, with each place
+// marked in it: the browser puts carets where the words are at any width.
+function _mdxPeersPaint() {
+  _mdxPeers.raf = 0;
+  const { ta, wrap } = _mdxEls();
+  let layer = document.getElementById('mdx-peers');
+  const h = _mdxLive.h;
+  const at = r => { const x = r && h.Y.createAbsolutePositionFromRelativePosition(r, h.doc); return x ? x.index : null; };
+  const spots = !ta || !wrap || !_mdxLiveOn() || ta.value.length > 300000 ? [] : [..._mdxPeers.map.values()].map(p => ({ p, head: at(p.head), anchor: at(p.anchor) })).filter(s => s.head != null);
+  if (!spots.length) { layer?.remove(); return; }
+  if (!layer) {
+    layer = document.createElement('pre');
+    layer.id = 'mdx-peers'; layer.setAttribute('aria-hidden', 'true');
+    wrap.appendChild(layer);
+  }
+  layer.style.width = ta.clientWidth + 'px';
+  const v = ta.value, now = Date.now(), cuts = new Set([0, v.length]);
+  for (const s of spots) { s.head = Math.min(s.head, v.length); s.anchor = Math.min(s.anchor == null ? s.head : s.anchor, v.length); cuts.add(s.head); cuts.add(s.anchor); }
+  const points = [...cuts].sort((a, b) => a - b);
+  let html = '';
+  points.forEach((x, i) => {
+    for (const s of spots) if (s.head === x) {
+      const name = esc(s.p.label.slice(0, 24)), idle = now - (s.p.moved || 0) >= _MDX_PEER_NAME_MS;
+      html += '<span class="mdx-pc' + (idle ? ' idle' : '') + (s.p.worker ? ' worker' : '') + '" style="--who:' + s.p.color + '" data-name="' + name + '">'
+        + '<i class="mdx-pc-tag">' + (s.p.worker ? _icon('bot') : esc((s.p.label || '?').charAt(0).toUpperCase())) + '</i><i class="mdx-pc-bar"></i><b class="mdx-pc-name">' + name + '</b></span>';
+    }
+    if (i + 1 === points.length) return;
+    const text = esc(v.slice(x, points[i + 1]));
+    const sel = spots.find(s => Math.min(s.anchor, s.head) <= x && Math.max(s.anchor, s.head) >= points[i + 1]);
+    html += sel ? '<span class="mdx-ps" style="--who:' + sel.p.color + '">' + text + '</span>' : text;
+  });
+  layer.innerHTML = html + '\n';
+  layer.scrollTop = ta.scrollTop;
+  // A name at the right edge moves left to stay whole.
+  const edge = layer.getBoundingClientRect().right - 4;
+  for (const b of layer.querySelectorAll('.mdx-pc:not(.idle) .mdx-pc-name')) {
+    const over = b.getBoundingClientRect().right - edge;
+    if (over > 0) b.style.marginLeft = -Math.ceil(over) + 'px';
+  }
+}
+
 // Make the Y.Text equal the textarea with the smallest middle edit.
 function _mdxLivePush(ta) {
   const h = _mdxLive.h; if (!h || !h.isReady()) return;
@@ -98354,6 +98502,8 @@ function _mdxLivePush(ta) {
   _mdxLive.text = nu;
   _mdxLiveSeen(nu);
   _fileData.content = nu;   // the server saves it: nothing is unsaved here
+  _mdxPeersDraw();
+  _mdxPeersSend();
 }
 async function _mdxLiveStart(data) {
   // Only a file that is on disk goes live. One the viewer shows from git
@@ -98424,17 +98574,11 @@ async function _mdxLiveStart(data) {
         _mdxLiveSeen(text);
         if (_fileData && _fileData.path === path) _fileData.content = text;
         _mdxHighlight(); _mdxStatus();
+        _mdxPeersDraw();
         clearTimeout(_mdx.timer); _mdx.timer = setTimeout(_mdxRenderPreview, 150);
       },
-      onMembers: () => _mdxStatus(),
-      onPresence: m => {
-        const doing = m.data && m.data.doing, ttl = Math.min(Number(m.data && m.data.ttl_ms) || 0, 30000);
-        if (_mdxLive.h !== h || !doing || !ttl) return;
-        _mdxLive.by = { text: String(m.from && m.from.label || 'someone').slice(0, 24) + ' is ' + (doing === 'editing' ? 'editing' : 'reading'), until: Date.now() + ttl };
-        clearTimeout(_mdxLive.byTimer);
-        _mdxLive.byTimer = setTimeout(_mdxStatus, ttl + 50);
-        _mdxStatus();
-      },
+      onMembers: () => { if (_mdxLive.h === h) { _mdxPeersMembers(); _mdxStatus(); } },
+      onPresence: m => { if (_mdxLive.h === h) _mdxPeerMoved(m); },
       // The file was deleted or moved: leave the room, and the follow check
       // reads it once and says so.
       onYGone: () => { if (_mdxLive.h !== h) return; _mdxLiveStop(); _mdxFollow(); },

@@ -294,6 +294,16 @@ pub(crate) struct Ident {
 }
 
 impl Ident {
+    /// The name others see. What the connection proved, else the name it gave,
+    /// marked as unproven on a server that could have proved it.
+    fn label(&self) -> String {
+        if self.who.actor != "anonymous" {
+            return self.who.label();
+        }
+        let name = super::typing::label(&self.actor);
+        if super::human_proof::owner_credential_configured() { format!("{name} (unverified)") } else { name }
+    }
+
     pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
         Self {
             actor: super::typing::actor(headers),
@@ -437,8 +447,20 @@ pub(crate) fn hub() -> &'static Hub {
     H.get_or_init(Hub::default)
 }
 
+/// Whether this caller is a worker, proven or by the name it gave.
+fn is_worker(who: &super::doc_api::Who) -> bool {
+    who.claimed.as_deref().filter(|_| who.actor == "anonymous").unwrap_or(&who.actor).starts_with("worker:")
+}
+
+/// The same person or worker keeps one colour, and two who are here together
+/// get different ones while there are enough.
+fn color_for(actor: &str, taken: &[&str]) -> &'static str {
+    let first = actor.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b.into())) % COLORS.len();
+    (0..COLORS.len()).map(|i| COLORS[(first + i) % COLORS.len()]).find(|c| !taken.contains(c)).unwrap_or(COLORS[first])
+}
+
 fn from_of(cid: u64, c: &Client) -> Value {
-    json!({"cid": cid, "actor": c.ident.actor, "label": c.label, "color": c.color})
+    json!({"cid": cid, "actor": c.ident.actor, "label": c.label, "color": c.color, "is_worker": is_worker(&c.ident.who)})
 }
 
 impl Inner {
@@ -559,8 +581,9 @@ impl Hub {
         g.next += 1;
         let cid = g.next;
         let out = Arc::new(Outbox::new());
-        let label = super::typing::label(&ident.actor);
-        let color = COLORS[(cid as usize) % COLORS.len()];
+        let label = ident.label();
+        let taken: Vec<&str> = g.clients.values().filter(|c| c.ident.actor != ident.actor).map(|c| c.color).collect();
+        let color = color_for(&ident.actor, &taken);
         match transport {
             "ws" => g.stats.opened_ws += 1,
             _ => g.stats.opened_sse += 1,
@@ -1153,10 +1176,12 @@ pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_m
         let update = d.edit(&changes, who);
         drop(docs);
         g.stats.y_updates += 1;
-        let from = from_who(who);
+        let from = from_who(who, &room, &g.clients);
         g.relay_y(&room, from, &update);
         drop(g);
-        doc_presence(path, who, json!({"doing": "editing"}));
+        // Where its last change ends, in the text as it is after all of them.
+        let end = changes.iter().map(|(_, del, ins)| i64::from(super::doc_merge::units(ins)) - i64::from(*del)).sum::<i64>() + changes.last().map_or(0, |(at, del, _)| i64::from(at + del));
+        doc_presence(path, who, json!({"doing": "editing", "at": end}));
         // On disk before the caller is answered: it may read the file next. A
         // change found on disk first takes a pass of its own.
         for _ in 0..3 {
@@ -1226,16 +1251,16 @@ pub(crate) fn file_saved(path: &Path, was: Option<String>, now: Option<&str>, wh
 }
 
 /// The `from` of a change the server makes for a caller, from what it proved.
-fn from_who(who: &super::doc_api::Who) -> Value {
-    let color = COLORS[who.actor.bytes().map(usize::from).sum::<usize>() % COLORS.len()];
-    json!({"cid": 0, "actor": who.actor, "label": who.label(), "color": color, "on_behalf_of": who.on_behalf_of})
+fn from_who(who: &super::doc_api::Who, room: &str, clients: &HashMap<u64, Client>) -> Value {
+    let taken: Vec<&str> = clients.values().filter(|c| c.rooms.contains_key(room)).map(|c| c.color).collect();
+    json!({"cid": 0, "actor": who.actor, "label": who.label(), "color": color_for(&who.actor, &taken), "is_worker": is_worker(who), "on_behalf_of": who.on_behalf_of})
 }
 
 /// Tell the pages in a document's room that `who` is `doing` something in it.
 pub(crate) fn doc_presence(path: &Path, who: &super::doc_api::Who, mut data: Value) -> usize {
     data["ttl_ms"] = json!(8000);
     let room = file_room(path);
-    let from = from_who(who);
+    let from = from_who(who, &room, &hub().inner.lock().unwrap_or_else(|p| p.into_inner()).clients);
     presence_from(&room, from, &format!("p:{}", who.actor), data)
 }
 

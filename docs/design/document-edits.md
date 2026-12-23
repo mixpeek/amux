@@ -94,3 +94,14 @@ age. `AMUX_DOC_EDITS=off` records nothing, and the read says so.
 
 **Not recorded.** A worker writing a file directly while no page has it open: file versions
 have it, and authorship is read from them.
+
+## Who is who
+
+Each person or worker in an open markdown file has a caret and selection in one colour, their
+name beside it while it moves, and an initial (the robot icon for a worker) in the margin of
+their line and in the status line. On a phone the name shows in the status line instead of over
+the text. Name, colour and `is_worker` come from the server.
+
+**Members.** A member with Global access edits like the owner. A member whose access is one
+group or worker can open the file and watch: `rt::room_access` gives any non-global scope read
+only, the same as the file routes (`org::authorize_local_member_request`: GET only).
