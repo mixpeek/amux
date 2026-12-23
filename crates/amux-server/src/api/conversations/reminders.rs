@@ -93,6 +93,7 @@ async fn mark_unread(State(state): State<AppState>, Path(conv): Path<String>, he
 }
 
 /// A person and the post they may read, or the refusal to send.
+#[allow(clippy::result_large_err)]
 fn person_and_post(state: &AppState, headers: &HeaderMap, id: i64) -> Result<(String, String), Response> {
     let lanes = fleet(state);
     let me = identify(headers, &lanes).map_err(|m| err(StatusCode::FORBIDDEN, m))?;
