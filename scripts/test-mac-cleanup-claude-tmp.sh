@@ -212,7 +212,7 @@ any_recent() { if [ "$1" = 48 ]; then sleep 2; fi; real_any_recent "$@"; }   # t
 out=$(reap_claude_tmp "$R" 48 0)
 eval "$(declare -f real_any_recent | sed 's/^real_any_recent/any_recent/')"
 CLAUDE_TMP_BUDGET_S=$saved_b; CLAUDE_TMP_QUOTA_BUDGET_S=$saved_q
-check "the session pass did not reach it"            yes  "$(printf '%s' "$out" | grep -q 'the next tick starts at .*/late/b' && echo yes || echo no)"
+check "the session pass did not reach it"            yes  "$(printf '%s' "$out" | grep -q 'the next tick starts at .*/late/[ab]$' && echo yes || echo no)"
 check "its idle entry is removed all the same"       gone "$(has "$R/late/zbig/scratchpad/old-big")"
 check "the file in use stays"                        present "$(has "$R/late/zbig/scratchpad/now")"
 check "the line counts what it sized and names the largest" yes "$(printf '%s' "$out" | grep -q 'sized 3 of 3 .*zbig .*verdict=claude_tmp_quota_sized measured=true n_considered=3' && echo yes || echo no)"
@@ -237,6 +237,36 @@ rm -rf -- "${R:?}/ord/a"
 CLAUDE_TMP_SIZE_TTL_S=0 reap_claude_tmp "$R" 48 0 > /dev/null
 check "a session that is gone is forgotten"           0 "$(grep -c '/ord/a$' "$STATE_DIR/claude-tmp.sizes" || true)"
 eval "$(declare -f real_du_kb | sed 's/^real_du_kb/du_kb/')"
+
+echo "14. sessions past the budget cost no process each (2026-12-24: 1,840 of them, 64 s over the share)"
+build
+rm -rf -- "${R:?}/proj"
+for n in $(seq 1 80); do mkdir -p "$R/many/s$n/scratchpad"; echo x > "$R/many/s$n/scratchpad/f"; done
+CLAUDE_TMP_BUDGET_S=2; CLAUDE_TMP_QUOTA_BUDGET_S=1; CLAUDE_TMP_QUOTA_KB=3072
+eval "real_$(declare -f any_recent)"; eval "real_$(declare -f du_kb)"
+any_recent() { if [ "$1" = 48 ]; then sleep 2; fi; real_any_recent "$@"; }   # one session spends each rule's budget
+du_kb() { sleep 2; real_du_kb "$@"; }
+clock="$FIX/clock"; : > "$clock"
+date() { echo x >> "$clock"; command date "$@"; }
+out=$(reap_claude_tmp "$R" 48 0)
+unset -f date
+eval "$(declare -f real_any_recent | sed 's/^real_any_recent/any_recent/')"
+eval "$(declare -f real_du_kb | sed 's/^real_du_kb/du_kb/')"
+CLAUDE_TMP_BUDGET_S=$saved_b; CLAUDE_TMP_QUOTA_BUDGET_S=$saved_q
+over=$(printf '%s' "$out" | sed -n 's/.*over budget \([0-9]*\),.*/\1/p' | tail -1)
+check "nearly every session was past the budget (${over:-none})" yes "$([ "${over:-0}" -ge 70 ] && echo yes || echo no)"
+left=$(printf '%s' "$out" | sed -n 's/.*session dir(s), \([0-9]*\) left for the next tick.*/\1/p')
+check "in the quota pass too (${left:-none})" yes "$([ "${left:-0}" -ge 70 ] && echo yes || echo no)"
+calls=$(wc -l < "$clock" | tr -d ' ')
+check "and the clock was not a process for each ($calls)" yes "$([ "$calls" -ge 1 ] && [ "$calls" -le 10 ] && echo yes || echo no)"
+
+echo "15. a session that cannot be sized does not take every tick's budget"
+now=$(date +%s); L="$FIX/order-in"; printf '%s\n' /s/never /s/stuck /s/big > "$L"
+order_with() { printf '%s\t%s\t/s/stuck\n%s\t%s\t/s/big\n' 3073 "$1" 9000 "$now" > "$STATE_DIR/claude-tmp.sizes"
+  claude_tmp_quota_order "$L" 3072 "$now" | tr '\n' ' ' | sed 's/ $//'; }
+check "just tried: after the ones nobody sized" "/s/big /s/never /s/stuck" "$(order_with $((now - 3600)))"
+check "not tried for four hours: first again"    "/s/big /s/stuck /s/never" "$(order_with $((now - 14400)))"
+check "short of disk it is tried every tick"     "/s/big /s/stuck /s/never" "$(CLAUDE_TMP_UNSIZABLE_WAIT_S=0; order_with "$now")"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "PASS: mac-cleanup-claude-tmp — all checks passed"; exit 0; fi

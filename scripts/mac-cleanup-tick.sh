@@ -2349,7 +2349,7 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands eligible lsofsnap t0 d kb rc n_active=0 n_open=0 n_unk=0 n_shared=0 n_over=0 n_fail=0 n_elig_kb=0 handles=measured
   TARGETS_FOUND=0; TARGETS_ELIGIBLE=0; TARGETS_REAPED=0; TARGETS_REAPED_KB=0
-  t0=$(date +%s)
+  t0=$SECONDS
   cands=$(mktemp "${TMPDIR:-/tmp}/cargo-cands.XXXXXX"); eligible=$(mktemp "${TMPDIR:-/tmp}/cargo-elig.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/cargo-lsof.XXXXXX")
   find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" > "$cands"
   # Overlapping roots list a target twice. `find` on a path that is already gone prints nothing,
@@ -2368,7 +2368,7 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
     if is_kept_target "$d" "$TARGET_KEEP"; then n_shared=$((n_shared+1)); continue; fi
     # The walk phase needs its own guard: a hundred candidates at the per-walk budget each
     # would outlast the tick's schedule even though every single walk is bounded.
-    if [ $(( $(date +%s) - t0 )) -ge "$TARGET_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
+    if [ $(( SECONDS - t0 )) -ge "$TARGET_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
     rc=0; dir_idle "$d" "$idle_h" "$TARGET_WALK_S" || rc=$?
     if [ "$rc" = 1 ]; then n_active=$((n_active+1)); continue; fi
     if [ "$rc" = 2 ]; then n_unk=$((n_unk+1)); continue; fi
@@ -2380,7 +2380,7 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
   # Biggest first, so a spent budget has already taken the wins that matter.
   sort -rn "$eligible" -o "$eligible"
   while IFS=$'\t' read -r kb d; do
-    if [ $(( $(date +%s) - t0 )) -ge "$TARGET_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
+    if [ $(( SECONDS - t0 )) -ge "$TARGET_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
     if [ "$dry" = 1 ]; then
       echo "mac-cleanup:   would reap $(fmt_kb "$kb") $d (idle >= ${idle_h}h, dry run)"
       continue
@@ -2866,7 +2866,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local judged_db="${STATE_DIR:-${TMPDIR:-/tmp}}/worktree-judged.tsv" judged_now
   local n_active_early=0
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
-  t0=$(date +%s)
+  t0=$SECONDS
   cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
   # One `git worktree list` per repository per tick, not per candidate: 1.1 s
   # each on mixpeek's 208 worktrees, a third of a judgment (RCA 20261213-071129).
@@ -2889,7 +2889,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   fi
   while IFS= read -r d; do
     [ -d "$d" ] || continue
-    if [ $(( $(date +%s) - t0 )) -ge "$WORKTREE_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
+    if [ $(( SECONDS - t0 )) -ge "$WORKTREE_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
     printf '%s\t%s\n' "$(date +%s)" "$d" >> "$judged_now"
     gitdir=$(sed -n 's/^gitdir: //p' "$d/.git" 2>/dev/null)
     [ -n "$gitdir" ] && [ -d "$gitdir" ] || { n_notreal=$((n_notreal+1)); continue; }
@@ -3068,17 +3068,26 @@ quota_try_remove() { # <kb> <path> <dry>
 # was under half the quota within CLAUDE_TMP_SIZE_TTL_S is left out. A session costs up to
 # CLAUDE_TMP_PROBE_S to size, so in folder order hundreds of small ones spend the budget.
 CLAUDE_TMP_SIZE_TTL_S=${AMUX_CLEANUP_CLAUDE_TMP_SIZE_TTL_S:-21600}
+CLAUDE_TMP_UNSIZABLE_WAIT_S=${AMUX_CLEANUP_CLAUDE_TMP_UNSIZABLE_WAIT_S:-14400}
 claude_tmp_quota_order() { # <sessions file> <quota kb> <now>
   touch "$STATE_DIR/claude-tmp.sizes" 2>/dev/null || true
-  awk -F'\t' -v q="$2" -v now="$3" -v ttl="$CLAUDE_TMP_SIZE_TTL_S" '
+  awk -F'\t' -v q="$2" -v now="$3" -v ttl="$CLAUDE_TMP_SIZE_TTL_S" -v wait="$CLAUDE_TMP_UNSIZABLE_WAIT_S" '
     FILENAME == ARGV[1] { kb[$3] = $1; at[$3] = $2; next }
     !($1 in kb)                              { print "1\t0\t" $1; next }
+    # One never sized in time (recorded as just over quota) goes first once per
+    # CLAUDE_TMP_UNSIZABLE_WAIT_S. First on every tick, it spent the whole budget for
+    # nothing: one session of a live lane was the only one sized for a day.
+    kb[$1] == q + 1 && now - at[$1] < wait   { print "3\t" at[$1] "\t" $1; next }
     kb[$1] > q                               { print "0\t" (-kb[$1]) "\t" $1; next }
     kb[$1] * 2 < q && now - at[$1] < ttl     { next }
                                              { print "2\t" at[$1] "\t" $1 }' \
     "$STATE_DIR/claude-tmp.sizes" "$1" 2>/dev/null | sort -t "$(printf '\t')" -k1,1n -k2,2n | cut -f3-
 }
 
+# The clock in these loops is SECONDS, bash's own. Asked with `date`, each session past
+# the budget cost a process start, and both rules walk all of them: on 2026-12-24, with
+# 1,840 session dirs (580 a day before), that was 32 s a rule and the arm took 153 s of
+# its 90 s share, so three runs in a day left out the arms after it.
 # Sets CLAUDE_TMP_REAPED / CLAUDE_TMP_REAPED_KB. Fails closed like the arms above:
 # no lsof snapshot means nothing is removed, and a walk that runs out of time keeps.
 reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
@@ -3089,7 +3098,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
   local quota_kb=${CLAUDE_TMP_QUOTA_KB:-$(( CLAUDE_TMP_QUOTA_GB * 1048576 ))}   # KB override: the suite's fixtures are megabytes
   CLAUDE_TMP_REAPED=0; CLAUDE_TMP_REAPED_KB=0
   if [ ! -d "$root" ]; then echo "mac-cleanup: claude tmp: no root at $root (not present)"; return 0; fi
-  t0=$(date +%s)
+  t0=$SECONDS
   lsofsnap=$(mktemp "${TMPDIR:-/tmp}/ctmp-lsof.XXXXXX"); live=$(mktemp "${TMPDIR:-/tmp}/ctmp-live.XXXXXX")
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
@@ -3113,7 +3122,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
     [ -d "$sess" ] || continue
     n_sess=$((n_sess+1))
     uuid=${sess##*/}; proj=${sess%/*}; proj=${proj##*/}
-    if [ $(( $(date +%s) - t0 )) -ge "$sess_budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$sess; printf '%s\n' "$sess" >> "$live"; continue; fi
+    if [ $(( SECONDS - t0 )) -ge "$sess_budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$sess; printf '%s\n' "$sess" >> "$live"; continue; fi
     if [ "$idle_h" -le 0 ]; then printf '%s\n' "$sess" >> "$live"; n_live=$((n_live+1)); continue; fi
     rc=0; any_recent "$idle_h" "$CLAUDE_TMP_WALK_S" "$CLAUDE_PROJECTS/$proj/$uuid.jsonl" "$CLAUDE_PROJECTS/$proj/$uuid" "$sess" || rc=$?
     if [ "$rc" = 0 ]; then printf '%s\n' "$sess" >> "$live"; n_live=$((n_live+1)); continue; fi
@@ -3135,15 +3144,15 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
   fi
   # Rule 2: the quota on live sessions, biggest idle entries first.
   if [ "$quota_kb" -gt 0 ]; then
-    qt0=$(date +%s)
+    qt0=$SECONDS
     local order sized n_all n_sized=0 n_unsized=0 top_kb=0 top_sess="" skb
     mkdir -p "$STATE_DIR" 2>/dev/null
     order=$(mktemp "${TMPDIR:-/tmp}/ctmp-order.XXXXXX"); sized=$(mktemp "${TMPDIR:-/tmp}/ctmp-sized.XXXXXX")
-    claude_tmp_quota_order "$live" "$quota_kb" "$qt0" > "$order"
+    claude_tmp_quota_order "$live" "$quota_kb" "$(date +%s)" > "$order"
     n_all=$(wc -l < "$live" | tr -d ' ')
     while IFS= read -r sess; do
       [ -d "$sess" ] || continue
-      if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then n_unsized=$((n_unsized+1)); continue; fi
+      if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then n_unsized=$((n_unsized+1)); continue; fi
       # A session too big to sum inside the walk budget is measured by its entries
       # instead: skipping it would exempt exactly the sessions the quota is for
       # (gs12-cicd's 45.8G did not finish a 15s walk on 2026-10-02).
@@ -3166,14 +3175,14 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
       local qunk=0 c ckb q_recent=0 q_local=0 q_small=0
       for e in "$sess"/scratchpad/* "$sess"/scratchpad/.[!.]*; do
         [ -e "$e" ] || continue
-        if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then qunk=$((qunk+1)); break; fi
+        if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then qunk=$((qunk+1)); break; fi
         ekb=$(du_kb "$e" "$CLAUDE_TMP_PROBE_S")
         # A file, or a checkout, that the probe could not size gets the full walk.
         if [ -z "$ekb" ] && { [ ! -d "$e" ] || [ -e "$e/.git" ]; }; then ekb=$(du_kb "$e" "$CLAUDE_TMP_WALK_S"); fi
         if [ -d "$e" ] && [ ! -e "$e/.git" ] && { [ -z "$ekb" ] || { [ "$ekb" -gt "$quota_kb" ] && any_recent "$CLAUDE_TMP_ENTRY_IDLE_H" "$CLAUDE_TMP_WALK_S" "$e"; }; }; then
           for c in "$e"/* "$e"/.[!.]*; do
             [ -e "$c" ] || continue
-            if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then qunk=$((qunk+1)); break; fi
+            if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then qunk=$((qunk+1)); break; fi
             # A copy in use cannot go, so it is not worth a size walk: judging
             # recency first is what lets the budget reach the idle ones.
             rc=0; any_recent "$CLAUDE_TMP_ENTRY_IDLE_H" "$CLAUDE_TMP_PROBE_S" "$c" || rc=$?
@@ -3185,7 +3194,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
             if [ "$qall" = 1 ] && [ "$ckb" -ge $(( CLAUDE_TMP_ENTRY_MIN_MB * 1024 )) ]; then quota_try_remove "$ckb" "$c" "$dry" || true; continue; fi
             printf '%s\t%s\n' "$ckb" "$c" >> "$ents"
           done
-          if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then break; fi
+          if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then break; fi
           continue
         fi
         if [ -n "$ekb" ]; then printf '%s\t%s\n' "$ekb" "$e" >> "$ents"; sum=$((sum+ekb)); else qunk=$((qunk+1)); fi
@@ -3199,7 +3208,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
         if [ "$ekb" -lt $(( CLAUDE_TMP_ENTRY_MIN_MB * 1024 )) ]; then q_small=$((q_small+1)); break; fi   # sorted biggest first: everything after is smaller
         # Each candidate can cost a find and a git status per checkout (up to the
         # walk budget each); without this the arm could outlast the tick's 600s kill.
-        if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then qunk=$((qunk+1)); break; fi
+        if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then qunk=$((qunk+1)); break; fi
         if quota_try_remove "$ekb" "$e" "$dry"; then total=$((total-ekb)); fi
       done < "$ents"
       rm -f -- "${ents:?}"
@@ -4635,6 +4644,7 @@ fi
 # left 4 of 9 runs, so the arm over the largest tree (101G) was the one skipped.
 ctmp_idle=$CLAUDE_TMP_IDLE_H
 if [ "$tgt_idle" != "$TARGET_IDLE_H" ] && [ "$ctmp_idle" -gt 0 ] && [ "$CLAUDE_TMP_TIGHT_IDLE_H" -lt "$ctmp_idle" ]; then ctmp_idle=$CLAUDE_TMP_TIGHT_IDLE_H; fi
+[ "$tgt_idle" = "$TARGET_IDLE_H" ] || CLAUDE_TMP_UNSIZABLE_WAIT_S=0   # short of disk: the session too big to size is tried every tick
 if tick_arm "claude tmp"; then
   # The quota pass is a share of the arm's budget, so shrink both in proportion.
   ct_left=$TICK_ARM_SHARE
