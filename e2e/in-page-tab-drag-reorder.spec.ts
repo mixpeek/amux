@@ -133,9 +133,10 @@ test('the close button and a plain click still work on a draggable tab', async (
   await expect.poll(() => page.evaluate(STRIP)).toEqual([one]);
 });
 
-// Owner, 2026-11-23: the hide chevron sat below the middle of the tabs, and
-// once the strip was hidden it was "very very small and hard to press".
-test('the hide chevron is centred on the tabs, a line runs under the strip, and the pull tab is easy to hit', async ({page}) => {
+// Owner, 2026-11-23: the hide chevron sat below the middle of the tabs.
+// Owner, 2026-12-24: once the strip is hidden, nothing of it stays over the
+// top of the page; the command palette's "Show tabs" brings it back.
+test('the hide chevron is centred on the tabs, a hidden strip leaves no pull tab, and the palette shows it again', async ({page}) => {
   const btn = page.locator('.chrome-tab-collapse');
   // Centred with one tab (no ✕) and with two.
   for (const n of [1, 2]) {
@@ -147,12 +148,15 @@ test('the hide chevron is centred on the tabs, a line runs under the strip, and 
 
   await btn.click();
   await expect.poll(() => page.evaluate('_chromeCollapsed')).toBe(true);
-  const p = (await btn.boundingBox())!;
-  expect(p.width, 'the pull tab is wide enough to catch').toBeGreaterThanOrEqual(60);
-  expect(Number(await btn.evaluate(e => getComputedStyle(e).opacity)), 'the pull tab is not faded out').toBeGreaterThanOrEqual(0.7);
-  // Its hit area reaches below what it shows.
-  await page.mouse.click(p.x + p.width / 2, p.y + p.height + 6);
-  await expect.poll(() => page.evaluate('_chromeCollapsed'), 'a click just below the pull tab shows the strip').toBe(false);
+  await expect(btn, 'no pull tab over the page').toBeHidden();
+  expect(await page.evaluate("document.getElementById('chrome-tabs-bar').getBoundingClientRect().height"), 'the hidden strip takes no height').toBe(0);
+
+  const titles = () => page.evaluate("_cmdkActions().map(a => a.title)");
+  expect(await titles()).toContain('Show tabs');
+  await page.evaluate("_cmdkActions().find(a => a.title === 'Show tabs').run()");
+  await expect.poll(() => page.evaluate('_chromeCollapsed'), 'the palette shows the strip again').toBe(false);
+  await expect(btn).toBeVisible();
+  expect(await titles()).toContain('Hide tabs');
 });
 
 // Sortable shares the drag in progress across every instance, and destroying

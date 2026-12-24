@@ -55965,8 +55965,8 @@ function _chromeRender() {
     h += '<div class="chrome-tab'+cls+'" onclick="_chromeSwitchTab('+t.id+')" onmousedown="if(event.button===1){event.preventDefault();_chromeCloseTab('+t.id+')}" ondblclick="event.stopPropagation();_chromeRenameTab('+t.id+')" data-tab-id="'+t.id+'"><span class="chrome-tab-label">'+label+'</span>'+close+'</div>';
   }
   h += '<button class="chrome-tab-add" onclick="_chromeAddTab()" title="New tab" style="margin:0 var(--space-1) var(--space-1) var(--space-1);">+</button>';
-  // One chevron, turned by CSS: up hides the strip, down (on the pull tab
-  // left at the top edge) shows it again.
+  // The chevron hides the strip. A hidden strip leaves nothing over the page
+  // (owner, 2026-12-24) and comes back from the command palette, "Show tabs".
   h += '<button class="chrome-tab-collapse" onclick="_chromeToggleCollapse()" title="'+(_chromeCollapsed?'Show tabs':'Hide tabs')+'" aria-label="'+(_chromeCollapsed?'Show tabs':'Hide tabs')+'"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 7.5 6 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
   bar.innerHTML = h;
   _chromeShowActive();
@@ -98667,6 +98667,10 @@ function _cmdkActions() {
     // Last, so the index-based ids above keep their recent/frequent history.
     // On a phone the top bar's "a" (About) is the 🔍 now (2026-12-11).
     { title: 'About amux', sub: 'Version and token stats', run: () => openAbout() },
+    // The tab strip's only way back once hidden: no pull tab sits over a page.
+    ...(!_isInTab && document.getElementById('chrome-tabs-bar')
+      ? [{ title: _chromeCollapsed ? 'Show tabs' : 'Hide tabs', sub: 'The tab strip at the top of the page', run: () => _chromeToggleCollapse() }]
+      : []),
   ].map((a, i) => ({ kind: 'action', id: 'action-' + i, body: a.sub, ...a }));
 }
 
