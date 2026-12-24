@@ -2,7 +2,7 @@ import { test, expect } from './fixtures';
 import { cleanup } from './teardown';
 
 // A public link to an HTML app (POST /api/page-links {kind:"page"}, public_links.rs) shows in Apps
-// waiting on you, with Approve and Decline (black-spruce, 2026-12-23: a worker's link to
+// waiting on you, with Approve and Decline (an isolated worker, 2026-12-23: a worker's link to
 // bsp-tenant-desk came back pending and never appeared, "All 12" beside 15 links, so it could not
 // be approved). The Apps grid listed internal, app, endpoint and file links only.
 test('a pending link to an HTML app is a card in Apps that can be approved', async ({ page, request }, testInfo) => {

@@ -64,6 +64,9 @@ test('a sequence shows each person by step with per-step totals, and opens and c
 
   // On a phone the table scrolls inside its own frame; the page does not widen.
   const vw = page.viewportSize()!.width;
+  // boundingBox() does not wait, and a drawer refresh between the asserts above
+  // and this read left it null (CI, 2026-12-23).
+  await expect(rec.locator('.crm-prog-wrap')).toBeVisible();
   const wrap = await rec.locator('.crm-prog-wrap').boundingBox();
   expect(wrap!.x + wrap!.width).toBeLessThanOrEqual(vw + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

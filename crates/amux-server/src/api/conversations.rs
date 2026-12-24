@@ -110,7 +110,7 @@ pub(crate) enum Who {
     Worker { name: String, groups: BTreeSet<String> },
     /// An ISOLATED lane writing to (or reading) its own direct message with
     /// one person, and nothing else (`identify_direct`). On sandbox.amux.io
-    /// (2026-12-22) black-spruce was told "ping Ethan to set up the live
+    /// (2026-12-22) an isolated worker was told "ping Ethan to set up the live
     /// stripe key", got 403 from `amux post p:ethan`, and fell back to email,
     /// so the ask never reached Messages. Isolation means no amux routing
     /// reaches the lane unasked; a lane speaking to a person it was told to
@@ -3978,32 +3978,32 @@ pub(crate) mod tests {
     /// every route but posting and reading keeps refusing the isolated lane.
     #[test]
     fn an_isolated_worker_reaches_only_its_own_direct_message_with_a_person() {
-        let f = Fleet::with_iso(vec![lane("ed", &["contoso"])], vec![lane("black-spruce", &["contoso"])]);
+        let f = Fleet::with_iso(vec![lane("ed", &["contoso"])], vec![lane("blue-cedar", &["contoso"])]);
         let hdr = |v: &'static str| {
             let mut h = HeaderMap::new();
             h.insert("x-amux-session", HeaderValue::from_static(v));
             h
         };
-        let me = identify_direct(&hdr("black-spruce"), &f).expect("an isolated lane names itself");
-        assert!(matches!(me, Who::IsolatedWorker { ref name } if name == "black-spruce"), "{me:?}");
-        assert_eq!(me.key(), "worker:black-spruce", "stamped as itself, never as the owner");
-        let other = identify(&hdr("black-spruce"), &f).expect_err("every other route still refuses an isolated lane");
+        let me = identify_direct(&hdr("blue-cedar"), &f).expect("an isolated lane names itself");
+        assert!(matches!(me, Who::IsolatedWorker { ref name } if name == "blue-cedar"), "{me:?}");
+        assert_eq!(me.key(), "worker:blue-cedar", "stamped as itself, never as the owner");
+        let other = identify(&hdr("blue-cedar"), &f).expect_err("every other route still refuses an isolated lane");
         assert!(other.contains("isolated worker may only post to and read its own direct message"), "{other}");
         let unknown = identify_direct(&hdr("nobody"), &f).expect_err("a claim naming no lane is refused");
         assert!(unknown.contains("nobody") && unknown.contains("refusing"), "{unknown}");
-        assert_eq!(route_worker_dm(&me, "p:Ethan".into()), ("d:black-spruce|ethan".into(), Some("ethan".into())));
-        let own = Conv::Direct("black-spruce".into(), "owner".into());
+        assert_eq!(route_worker_dm(&me, "p:Ethan".into()), ("d:blue-cedar|ethan".into(), Some("ethan".into())));
+        let own = Conv::Direct("blue-cedar".into(), "owner".into());
         assert!(may_read(&me, &own, &f), "its own direct message with the owner");
-        assert!(may_read(&me, &Conv::Direct("black-spruce".into(), "doron@x.io".into()), &f), "and with a member");
+        assert!(may_read(&me, &Conv::Direct("blue-cedar".into(), "doron@x.io".into()), &f), "and with a member");
         assert!(may_read(&person("owner", MemberScope::Global), &own, &f), "the owner reads what it wrote to them");
         assert!(!may_read(&person("mate@x.io", MemberScope::Global), &own, &f), "not another person");
         assert!(!may_read(&me, &Conv::Group(GENERAL.into()), &f), "not #general");
         assert!(!may_read(&me, &Conv::Group("contoso".into()), &f), "not a group, even its own");
         assert!(!may_read(&me, &Conv::Direct("ed".into(), "owner".into()), &f), "not another worker's direct message");
         assert!(!may_read(&me, &Conv::Worker("ed".into()), &f), "not another worker's thread");
-        assert!(!may_read(&me, &Conv::Worker("black-spruce".into()), &f), "not a worker thread at all");
+        assert!(!may_read(&me, &Conv::Worker("blue-cedar".into()), &f), "not a worker thread at all");
         assert!(!may_read(&me, &Conv::parse("p:a@x.io|owner").unwrap(), &f), "not two people's conversation");
-        assert!(!may_read(&me, &Conv::Pair("black-spruce".into(), "ed".into()), &f), "no worker-to-worker message");
+        assert!(!may_read(&me, &Conv::Pair("blue-cedar".into(), "ed".into()), &f), "no worker-to-worker message");
         assert!(mentionable_workers(&me, &Conv::Group(GENERAL.into()), &f).is_empty());
     }
 

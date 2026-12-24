@@ -67034,18 +67034,20 @@ async function saveSchedModal() {
     if (j && j.code === 'schedule_trigger_invalid') {
       _sxCreateSection('basic');
       _sxInvalid(j.field === 'trigger_criteria' ? 'sched-trigger-criteria' : 'sched-trigger-on', j.error);
-      return;
+      return 'shown';
     }
     if (j && (j.code === 'pass_check_required' || j.code === 'pass_check_invalid')) {
       _sxCreateSection('basic');
       _sxInvalid('sched-pass-check', j.error);
-      return;
+      return 'shown';
     }
     if (!j || j.error !== 'unparseable schedule_expr') return;
     const field = ['sched-expr-adv', 'sched-expr'].find(id => _sxVal(id) && _sxVal(id) === j.schedule_expr) || 'sched-expr';
     if (field === 'sched-expr-adv') _sxCreateSection('advanced'); else _sxCreateSection('basic');
     _sxInvalid(field, 'Could not read "' + (j.schedule_expr || '') + '"' + (j.detail ? ' (' + j.detail + ')' : '')
       + '. Try a 5-field cron like 0 9 * * 1, or: every 15m, daily at 09:00, weekly on monday at 09:00.');
+    // Its own toast says more than the status line apiCall would put over it.
+    return 'shown';
   };
   const r = await apiCall(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), _onRefused: onRefused });
   if (r) {

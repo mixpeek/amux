@@ -53,6 +53,7 @@ const ALLOW: &[(&str, &str)] = &[
     ("crates/amux-server/src/api/vault_secrets.rs", "owner-gated ([owner] in review-tiers.txt): a test lane name, for the owner to rename"),
     (".github/workflows/cloud-exec-check.yml", "reads a live container path; renaming it needs the container moved first"),
     ("crates/amux-dashboard/static/vendor/", "third-party bundle"),
+    ("frustrations.md", "an entry's SESSION names the live lane that filed it, and AF-780 keeps it as written until that lane signs off"),
 ];
 
 fn fnv(s: &str) -> u64 {

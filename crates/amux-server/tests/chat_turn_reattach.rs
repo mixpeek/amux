@@ -24,6 +24,8 @@ use tower::ServiceExt;
 // Slow on purpose: the reply's second half is written AFTER recovery starts
 // following the turn, so a passing test proves the follower kept reading.
 const SLOW_CLAUDE: &str = r#"#!/bin/sh
+# The server asks `--help` once whether the CLI takes --prompt-suggestions; that is no turn.
+[ "$1" = "--help" ] && exit 0
 echo "$*" >> "$FAKE_ARGS_LOG"
 sid=""
 while [ $# -gt 0 ]; do

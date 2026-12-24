@@ -371,7 +371,7 @@ handler can be removed.
 
 ## 15. A call that cannot connect says why
 
-Found 2026-12-22 (the owner's 6:15 PM screenshot: a call on primis-live that
+Found 2026-12-22 (the owner's 6:15 PM screenshot: a call on a customer worker that
 showed "Nothing has happened yet"). The OpenAI account amux uses ran out of
 credits. OpenAI still mints the session key, then sends `insufficient_quota` /
 `credit_balance_exhausted` on the socket and closes it with code 1013. The

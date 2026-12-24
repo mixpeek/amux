@@ -290,6 +290,14 @@ impl Rig {
         (code, r.json().await.unwrap_or(Value::Null))
     }
 
+    /// The owner's own DELETE: no worker named on it. Removing a connector is
+    /// the owner's alone (d116e6ea7), so a worker-named delete is refused.
+    async fn owner_delete(&self, path: &str) -> (u16, Value) {
+        let r = self.client.delete(self.url(path)).send().await.expect("owner DELETE");
+        let code = r.status().as_u16();
+        (code, r.json().await.unwrap_or(Value::Null))
+    }
+
     /// The owner's own POST: no worker named on it. Connector credentials are
     /// the owner's to set (ef3cb3ea7), so a worker-named post is refused.
     async fn owner_post(&self, path: &str, body: Value) -> (u16, Value) {
@@ -1440,13 +1448,7 @@ async fn declared_oauth_connector_lifecycle_survives_sigkill() {
     assert_eq!(row["accounts"], json!(["alice"]));
     // Forgetting and re-declaring cannot silently resurrect a saved grant.
     assert_eq!(
-        rig.send(
-            reqwest::Method::DELETE,
-            "/api/connectors/fixture-oauth",
-            json!({})
-        )
-        .await
-        .0,
+        rig.owner_delete("/api/connectors/fixture-oauth").await.0,
         200
     );
     // Its keys outlive it, so a worker cannot pick them up under a new declaration.

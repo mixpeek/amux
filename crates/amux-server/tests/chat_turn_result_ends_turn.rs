@@ -23,6 +23,8 @@ use tower::ServiceExt;
 // Writes its reply and its final result, then stays alive the way a provider
 // waiting on a background command does.
 const LINGERING_CLAUDE: &str = r#"#!/bin/sh
+# The server asks `--help` once whether the CLI takes --prompt-suggestions; that is no turn.
+[ "$1" = "--help" ] && exit 0
 echo "$*" >> "$FAKE_ARGS_LOG"
 input=$(cat)
 python3 -c 'import json,sys; print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"all done: "+sys.argv[1]}}}))' "$input"
