@@ -714,6 +714,10 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                 webView.evaluateJavaScript("typeof _cmdkFocusAck === 'function' && _cmdkFocusAck('\(t)', \(found))", completionHandler: nil)
                 return
             }
+            if (d?["op"] as? String) == "bringToFront" {
+                if let w = self.window { w.makeKeyAndOrderFront(nil) }
+                return
+            }
             // ⌘K asks which places the other tabs and panes show, to mark
             // those rows Open (owner, 2026-11-07).
             if (d?["op"] as? String) == "places", let token = d?["token"] as? String {
@@ -2414,6 +2418,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             if w.isMiniaturized { w.deminiaturize(nil) }
             w.tabGroup?.selectedWindow = w
             w.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.async { w.makeKeyAndOrderFront(nil) }
         }
         dlog("verdict=palette_focus_existing place=\(want) pane=\(c.paneHost != nil ? 1 : 0) unloaded=\(c.deferredURL != nil ? 1 : 0)")
         return true

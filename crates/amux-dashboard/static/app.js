@@ -99382,6 +99382,10 @@ function _cmdkOpen(r) {
     case 'skill': switchView('skills'); _cmdkFill('skills-search', r.id); break;
     case 'chat': _chatxOpen(r.id); break;
   }
+  if (r.kind !== 'pin') {
+    const h = typeof _nativePaneBridge === 'function' && _nativePaneBridge();
+    if (h) try { h.postMessage({ op: 'bringToFront' }); } catch (e) {}
+  }
 }
 
 document.addEventListener('keydown', e => {
