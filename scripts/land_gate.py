@@ -1175,7 +1175,9 @@ def ci_register(ref, slug, sha, workflow=None, name=None):
     except OSError:
         pass
     with open(os.path.join(d, "out", _ci_key(ref) + ".json"), "w") as f:
-        json.dump({"ref": ref, "slug": slug, "sha": sha, "workflow": workflow or CI_RUST_WORKFLOW, "name": name}, f)
+        json.dump({"ref": ref, "slug": slug, "sha": sha, "workflow": workflow or CI_RUST_WORKFLOW, "name": name,
+                   "pid": os.getpid()}, f)
+    slot_ci_wait(ref, True)
 
 
 def ci_unregister(ref):
@@ -1185,6 +1187,42 @@ def ci_unregister(ref):
             os.remove(os.path.join(d, sub, _ci_key(ref) + ".json"))
         except OSError:
             pass
+    slot_ci_wait(ref, False)
+
+
+# A GATE WAITING ON CI HOLDS NO LOCAL SLOT'S PLACE (2026-12-24, amux-cicd, the owner's
+# 12:43 ask). The light line has one slot, and a light gate whose change touches CI
+# config sends its tests to CI and waits up to CI_RUST_WAIT_S plus queue time: from
+# 11:53 one such gate held that slot 50+ min at 0% CPU with 9 lands behind it, and the
+# one before held it 3690 s. While a gate waits on CI it leaves ci-wait-<ref> in its
+# slot (AMUX_LAND_GATE_SLOT, exported by the amux CLI's land_gate_run), and the light
+# line counts that slot as not busy and opens one more, so local work stays bounded
+# while CI waits stop blocking it. Log: verdict=land_gate_slot_ci_wait.
+def slot_ci_wait(ref, waiting):
+    slot = os.environ.get("AMUX_LAND_GATE_SLOT", "")
+    if not slot or not os.path.isdir(slot):
+        return
+    mark = os.path.join(slot, "ci-wait-" + _ci_key(ref))
+    try:
+        if waiting:
+            with open(mark, "w") as f:
+                f.write("%d\n" % os.getpid())
+            log("verdict=land_gate_slot_ci_wait state=waiting slot=%s ref=%s lane=%s" % (
+                os.path.basename(slot), ref, lane() or "human"))
+        elif os.path.exists(mark):
+            os.remove(mark)
+            log("verdict=land_gate_slot_ci_wait state=done slot=%s ref=%s lane=%s" % (
+                os.path.basename(slot), ref, lane() or "human"))
+    except OSError:
+        pass
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _ci_read(path):
@@ -1199,7 +1237,22 @@ def ci_poll_all(clock=time.time):
     """One runs-list call per repository for every registered ref, then one
     jobs call per matched run; each ref's state is written for its gate."""
     d = ci_poll_dir()
-    outs = [x for x in (_ci_read(os.path.join(d, "out", n)) for n in sorted(os.listdir(os.path.join(d, "out")))) if x]
+    outs, dropped = [], 0
+    for n in sorted(os.listdir(os.path.join(d, "out"))):
+        x = _ci_read(os.path.join(d, "out", n))
+        if not x:
+            continue
+        # A gate that died never unregistered: on 12-24 the poller was still reading 14 refs,
+        # one for a run cancelled 15 h before. A ref names its gate's pid since then.
+        if x.get("pid") and not _pid_alive(x["pid"]):
+            for sub in ("out", "state"):
+                try:
+                    os.remove(os.path.join(d, sub, n))
+                except OSError:
+                    pass
+            dropped += 1
+            continue
+        outs.append(x)
     calls = 0
     for slug, wf in sorted({(o["slug"], o.get("workflow") or CI_RUST_WORKFLOW) for o in outs}):
         rc, body, _ = ci_gh(["api", "repos/%s/actions/workflows/%s/runs?event=workflow_dispatch&per_page=100" % (
@@ -1230,7 +1283,7 @@ def ci_poll_all(clock=time.time):
             with open(tmp, "w") as f:
                 json.dump({"run": run, "jobs": jobs_list, "verdict": verdict, "at": clock()}, f)
             os.replace(tmp, os.path.join(d, "state", _ci_key(o["ref"]) + ".json"))
-    log("verdict=land_ci_poll outstanding=%d calls=%d lane=%s" % (len(outs), calls, lane() or "human"))
+    log("verdict=land_ci_poll outstanding=%d calls=%d dropped_dead=%d lane=%s" % (len(outs), calls, dropped, lane() or "human"))
 
 
 def ci_state(ref, clock=time.time):
@@ -1702,6 +1755,16 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=Non
                                     why_unmeasured="CI's %s job went red first, so %s was not waited for" % (
                                         ",".join(n for n, v in out["ci_jobs"].items() if v["conclusion"] == "failure"), CI_RUST_JOB))
                     return rust_from(rj)
+                # A completed run's jobs are final (the poller reads them in the same pass as the run), so a
+                # job it never ran will not come: 20 of 36 offloads on 12-24 read no_conclusion only after
+                # waiting out CI_RUST_WAIT_S, some an hour past their run's end.
+                if run.get("status") == "completed":
+                    if CI_RUST_JOB in out["ci_jobs"]:
+                        out["why_unmeasured"] = "CI's run ended without %s" % ",".join(n for n in jobs if n not in out["ci_jobs"])
+                        return rust_from(out["ci_jobs"][CI_RUST_JOB])
+                    return done("rust_unmeasured", "run_ended_without_job",
+                                why_unmeasured="CI's run of %s ended %s without a %s job" % (
+                                    composed[:12], run.get("conclusion") or "-", CI_RUST_JOB))
             if run is not None and started is None:
                 if clock() - t0 >= CI_QUEUE_MAX_S:
                     return done("rust_unmeasured", "queued",

@@ -506,3 +506,21 @@ side: set `amux-land` in `ci/runner/gke/render.py` on a second `ci-eph-spot` nod
 spot, about 0.17 USD an hour while a check runs). mixpeek-dev, which earlier sections name, was
 deleted around 12-07 and is no longer an option. Before and after numbers for the pool leg go here
 once real checks have run on it.
+
+**The land queue (owner, 12:43: "Make sure this worker is responsible for optimizing cicd").** At
+12:41 local, 14 lands waited on gate slots. `land-gate-light` has one slot, and its holder had sat
+there since 11:53 at 0% CPU with 9 lands behind it; the holder before it held it 3690 s. Both were
+light gates (their changes compile nothing) whose tests went to CI, so each waited on GitHub for up to
+`CI_RUST_WAIT_S` while it kept the only light slot. Three fixes:
+
+- While a gate waits on CI it leaves `ci-wait-<ref>` in its slot (`slot_ci_wait`, logged
+  `verdict=land_gate_slot_ci_wait`). The light line doesn't count that slot as busy and opens one
+  more beside it (at most `AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX`, 4), so local work stays one light gate
+  at a time and a CI wait never blocks the line. `test-land-gate-slots.sh` checks both sides.
+- A CI run that completed without the awaited job ends the wait at once
+  (`run_ended_without_job`). Of the last 36 offloads, 20 read `no_conclusion` after 3635 to 5889 s.
+- The shared CI poller drops refs whose gate has died (`dropped_dead=` on `verdict=land_ci_poll`).
+  At 12:45 it was re-reading 14 refs, one for a run cancelled 15 h before.
+
+Before: the light slot held 3690 s and 50+ min by gates waiting on CI. After: to be measured on the
+next audit, from `land_gate_slot_wait` lines in the light line.

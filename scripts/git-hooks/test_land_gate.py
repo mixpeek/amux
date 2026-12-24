@@ -397,6 +397,8 @@ def rust_leg_goes_to_ci(tmp):
             mine = {"id": 9, "head_sha": sha, "html_url": "https://github.com/o/r/actions/runs/9"}
             if state.get("queued_polls", 0) >= state["polls"]:
                 mine["status"] = "queued"
+            if state.get("run_status"):
+                mine["status"] = state["run_status"]
             runs = [] if state["polls"] <= state["run_after"] else [
                 {"id": 11, "head_sha": "0" * 40, "html_url": "u/other"}, mine]
             return 0, json.dumps({"workflow_runs": runs}), ""
@@ -458,6 +460,14 @@ def rust_leg_goes_to_ci(tmp):
         v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
         check("ci: a red test job is rust_fail, naming the job", (v["verdict"], v["failing"]),
               ("rust_fail", ["CI test job failed: https://github.com/o/r/job/1"]))
+
+        reset(job=None)
+        state["run_status"] = "completed"
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("ci: a run that ended without a test job ends the wait at once, not after CI_RUST_WAIT_S",
+              (v["verdict"], v["ci_result"] if "ci_result" in v else lg.LOG and "run_ended_without_job" in open(lg.LOG).read(),
+               state["clock"] < lg.CI_RUST_WAIT_S), ("rust_unmeasured", True, True), str(state))
+        state["run_status"] = None
 
         reset(job=("in_progress", None), run_after=2)
         v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)

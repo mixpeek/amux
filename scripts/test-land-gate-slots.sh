@@ -230,5 +230,19 @@ a() { (cd "$H/arch" && GIT_CEILING_DIRECTORIES="$H" AMUX_LAND_GATE_PRESSURE=ok A
 rm -f "$H/arch/crates/amux-server/Cargo.toml"
 [ "$(a crates/amux-dashboard/static/app.js)" = build ] && ok "no crate list: any crates/ file reads build" || bad "no crate list: $(a crates/amux-dashboard/static/app.js)"
 
+# CI WAIT. A light gate waiting on CI (a ci-wait-* marker in its slot) runs nothing here, so
+# the light line opens another slot beside it; without the marker the line still waits
+# (2026-12-24: one CI-waiting gate held the only light slot 50+ min with 9 lands behind it).
+LD="$H/.amux/locks/land-gate-light"; mkdir -p "$LD/slot-1"; sleep 120 & hold=$!
+printf '%s lgs-hold %s\n' "$hold" "$(date +%s)" > "$LD/slot-1/owner"
+: > "$H/runs"
+AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 timeout 8 bash -c 'source "$1"; land_gate_run bash -c "gate cw1"' _ "$H/fns.sh" 2> "$H/cw1.err" || true
+grep -q '^start cw1' "$H/runs" && bad "a light gate ran while the slot's holder was busy: $(cat "$H/runs")" || ok "a busy light slot still holds the line"
+: > "$LD/slot-1/ci-wait-land-ci_x"
+AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 timeout 30 bash -c 'source "$1"; land_gate_run bash -c "gate cw2"' _ "$H/fns.sh" 2> "$H/cw2.err" || true
+grep -q '^end cw2' "$H/runs" && grep -q 'in slot-2 of 1' "$H/cw2.err" && ok "a holder waiting on CI leaves the line open: the next light gate ran in slot-2" || bad "CI-waiting holder still blocked: $(cat "$H/runs" "$H/cw2.err")"
+AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 bash -c 'source "$1"; land_gate_run bash -c "env" ' _ "$H/fns.sh" 2>/dev/null | grep -q "^AMUX_LAND_GATE_SLOT=$LD/slot-" && ok "the gate is told its slot (AMUX_LAND_GATE_SLOT)" || bad "AMUX_LAND_GATE_SLOT not exported"
+kill "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true; rm -rf "${LD:?}"
+
 [ "$fail" = 0 ] && echo "PASS: land gate slots" || echo "FAIL: land gate slots"
 exit $fail

@@ -14840,8 +14840,22 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
         narrowed=1
       fi
     fi
+    # A light gate waiting on CI (its ci-wait-* marker, scripts/land_gate.py slot_ci_wait)
+    # runs nothing here: its slot is not busy, and the line opens one more for each such
+    # gate, so a CI wait never blocks the line (2026-12-24: one held the only light slot
+    # 50+ min at 0% CPU with 9 lands behind it).
+    cw=0
+    if [ "${kind% }" = light ]; then
+      for s in "$dir"/slot-*; do [ -d "$s" ] && compgen -G "$s/ci-wait-*" >/dev/null && cw=$((cw + 1)); done
+      [ "$cw" -le "${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}" ] || cw=${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}
+    fi
+    # Every slot directory counts, an extra one included, unless it is a light gate waiting on CI.
     busy=0
-    for ((i = 1; i <= slots; i++)); do [ ! -d "$dir/slot-$i" ] || busy=$((busy + 1)); done
+    for s in "$dir"/slot-*; do
+      [ -d "$s" ] || continue
+      [ "$cw" -gt 0 ] && compgen -G "$s/ci-wait-*" >/dev/null && continue
+      busy=$((busy + 1))
+    done
     free=$((eff - busy)); [ "$free" -ge 0 ] || free=0
     place=1; live_w=0
     # ONE ps FOR THE WHOLE LINE (MSG-160038, 12-21). Each waiter ran head, ps and
@@ -14882,7 +14896,7 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     done
     # A newcomer joins the line behind every live ticket.
     [ -n "$ticket" ] || place=$((live_w + 1))
-    for ((i = 1; i <= slots; i++)); do
+    for ((i = 1; i <= slots + cw; i++)); do
       s="$dir/slot-$i"
       # mkdir only where no slot stands: a waiter at the front tried every held
       # slot on every poll.
@@ -15026,6 +15040,8 @@ land_gate_run() {
       trap 'rm -rf "$slot"' EXIT
       trap 'rm -rf "$slot"; exit 143' TERM INT HUP
     fi
+    # land_gate.py marks the slot while it waits on CI (slot_ci_wait), so the light line can open another.
+    [ -z "$slot" ] || [ "$slot" = folded ] || export AMUX_LAND_GATE_SLOT="$slot"
     echo "amux land: the gate runs at nice 10 with $jobs build jobs and $threads test threads${slot:+, in ${slot##*/} of $slots on this machine} (verdict=land_gate_capped)" >&2
     if [ -n "$fold_ident" ] && [ ! -e "$slot/solo" ] && land_gate_fold_run "$slot" "$dir" "$me" "$kind" "$@"; then exit 0; fi
     CARGO_BUILD_JOBS=$jobs NEXTEST_TEST_THREADS=$threads nice -n 10 "$@"
