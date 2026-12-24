@@ -562,6 +562,19 @@ check "the root after the slow one is still scanned"   "yes" "$(yn grep -qx "$R/
 check "both roots count as scanned"                    "2"   "$TARGET_ROOTS_SCANNED"
 check "the cut-off scan still says incomplete"         "no"  "$TARGET_SCAN_COMPLETE"
 
+echo "a short budget over many roots: the first root still gets time to finish, and the rest take turns"
+fresh_root need; NEED=$R; mk_target "$NEED/p/target" old
+many=$NEED; i=0
+while [ "$i" -lt 10 ]; do fresh_root "many$i"; mk_target "$R/p/target" old; many="$many:$R"; i=$((i+1)); done
+printf '#!/bin/sh\ncase "$1" in %s) sleep 4 ;; */root.many*) sleep 2 ;; esac\nexec /usr/bin/find "$@"\n' "$NEED" > "$FIX/slowbin/find"
+TARGET_SCAN_TURN=0; PATH="$FIX/slowbin:$PATH" find_cargo_targets "$many" 8 12 > "$FIX/found0.txt"
+check "the first root is found although it needs 4 s of 12"  "yes" "$(yn grep -qx "$NEED/p/target" "$FIX/found0.txt")"
+check "the cut-off scan says incomplete"               "no"  "$TARGET_SCAN_COMPLETE"
+check "some other root was reached too"                "yes" "$(yn test "$(grep -c /root.many "$FIX/found0.txt")" -ge 1)"
+TARGET_SCAN_TURN=5; PATH="$FIX/slowbin:$PATH" find_cargo_targets "$many" 8 12 > "$FIX/found5.txt"
+check "the next turn reaches a root the last one did not" "yes" "$(sort "$FIX/found0.txt" > "$FIX/f0"; sort "$FIX/found5.txt" > "$FIX/f5"; [ -n "$(comm -13 "$FIX/f0" "$FIX/f5")" ] && echo yes || echo no)"
+unset TARGET_SCAN_TURN
+
 echo
 if [ "$fails" -eq 0 ]; then echo "PASS: mac-cleanup-targets — all checks passed"; exit 0; fi
 echo "mac-cleanup-targets: $fails check(s) FAILED"; exit 1

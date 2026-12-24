@@ -1158,6 +1158,13 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   # Each root gets an equal share of what is left, so one slow root cannot spend the
   # whole budget and leave every root after it unscanned (2026-10-12: 5 of 8 reached,
   # tick after tick, always the same 5). Time a fast root does not use goes to the rest.
+  # A SHARE HAS TO BE LONG ENOUGH TO FIND ANYTHING (2026-12-24). With 11 roots and the
+  # 13 s a capped arm gives the scan, the first root had 1 s and needs 6 with a cold
+  # cache: 12 ticks in a row found only the shared targets while 55G of idle ones sat
+  # in ~/.amux/tmp and the disk fell to 101G free. The first root (shallow, highest
+  # yield) may use two thirds; the others get at least TARGET_ROOT_MIN_S each and take
+  # turns by the hour at going next. What a tick finds is remembered, so the roots a
+  # short tick does not reach are reached by the ones after it.
   for r in ${rootarr[@]+"${rootarr[@]}"}; do r=${r%@*}; if [ -n "$r" ] && [ -d "$r" ]; then todo=$((todo+1)); fi; done
   # Remembered roots first, so a scan the budget cuts short still reaches them.
   # Only those under one of this call's roots, and only while they still carry
@@ -1180,12 +1187,22 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
       done
     done < "$known"
   fi
-  for r in ${rootarr[@]+"${rootarr[@]}"}; do
+  local n=${#rootarr[@]} i first=1
+  local -a order
+  if [ "$n" -gt 0 ]; then order=("${rootarr[0]}"); fi
+  for ((i = 0; i < n - 1; i++)); do
+    order+=("${rootarr[$(( 1 + (i + ${TARGET_SCAN_TURN:-$(( $(date +%s) / 3600 ))}) % (n - 1) ))]}")
+  done
+  for r in ${order[@]+"${order[@]}"}; do
     rdepth=$depth
     case "$r" in *@[0-9]*) rdepth=${r##*@}; r=${r%@*} ;; esac
     [ -n "$r" ] && [ -d "$r" ] || continue
     left=$(( deadline - $(date +%s) ))
-    slice=$(( left / todo )); todo=$((todo-1))
+    slice=$(( left / todo ))
+    if [ "$first" = 1 ] && [ "$todo" -gt 1 ] && [ $(( left * 2 / 3 )) -gt "$slice" ]; then slice=$(( left * 2 / 3 )); fi
+    if [ "$slice" -lt "${TARGET_ROOT_MIN_S:-4}" ]; then slice=${TARGET_ROOT_MIN_S:-4}; fi
+    if [ "$slice" -gt "$left" ]; then slice=$left; fi
+    first=0; todo=$((todo-1))
     if [ "$slice" -le 0 ]; then TARGET_SCAN_COMPLETE=no; continue; fi
     left=$slice
     TARGET_ROOTS_SCANNED=$((TARGET_ROOTS_SCANNED+1))
