@@ -31,6 +31,16 @@ test('an edited approval, a plain one, a refusal with its reason and a withdrawa
   await page.evaluate("switchView('outbound')");
   await page.locator(`#ob-list .ob-row[data-ref="outbound:${edited}"]`).click();
   const detail = page.locator('#ob-detail');
+  // Reading time counts while the message is on the screen, and stops on another view.
+  await expect(detail.locator('.ob-body')).toContainText('circling back');
+  await page.waitForTimeout(1500);
+  await page.evaluate("switchView('sessions')");
+  await expect(detail).toBeHidden();
+  const before = await page.evaluate("Math.round(_obRead.seen.get(_obRead.ref) || 0)") as number;
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate("Math.round(_obRead.seen.get(_obRead.ref) || 0)"), 'no time counts on another view').toBe(before);
+  await page.evaluate("switchView('outbound')");
+  if (!await detail.locator('.ob-edit-btn').isVisible()) await page.locator(`#ob-list .ob-row[data-ref="outbound:${edited}"]`).click();
   await detail.locator('.ob-edit-btn').click();
   await page.locator('#ob-edit-box').fill(`Hi Ada, are you free Thursday? ${run}`);
   await detail.locator('.ob-approve').click();
@@ -54,6 +64,10 @@ test('an edited approval, a plain one, a refusal with its reason and a withdrawa
   expect(at(edited)).toMatchObject({ action: 'edited', authority: 'person', content_captured: true, workflow: 'outbound/x/dm' });
   expect(at(edited).proposal).toContain('circling back');
   expect(at(edited).final).toContain('free Thursday');
+  expect(at(edited).review.shown_ms, JSON.stringify(at(edited).review)).toBeGreaterThan(1400);
+  expect(at(edited).review.queue_len).toBeGreaterThanOrEqual(4);
+  // Decided over the API, without the page: nothing is claimed about reading it.
+  expect(at(plain).review).toEqual({});
   expect(at(plain)).toMatchObject({ action: 'approved', authority: 'person' });
   expect(at(plain).final).toBe(at(plain).proposal);
   expect(at(refused)).toMatchObject({ action: 'rejected', authority: 'person', reason: 'too pushy for a first message', final: '' });

@@ -101797,6 +101797,41 @@ function _obNewCx(where) {
 const _ob = { main: _obNewCx('main'), peek: _obNewCx('peek') };
 let _obConnectors = {};      // connector id -> connector, for "how it goes out"
 const _obBusy = new Map();       // ref -> action in flight
+// HOW LONG A MESSAGE WAS READ BEFORE IT WAS DECIDED, sent with the decision as
+// X-Amux-Review and kept on its record (api/decision_record.rs): an approval in
+// one second and one after a minute of reading say different things. Time counts
+// only while the message is on the screen: the window in front, the detail pane
+// visible (not another tab, not behind the list on a phone). Decided without
+// being opened, it says 0.
+const _obRead = { ref: '', since: 0, seen: new Map(), visible: new Map(), watch: null };
+function _obReadStop() {
+  const r = _obRead;
+  if (r.ref && r.since) r.seen.set(r.ref, (r.seen.get(r.ref) || 0) + performance.now() - r.since);
+  r.since = 0;
+}
+function _obReadSync(ref) {
+  const r = _obRead;
+  if (ref !== undefined && ref !== r.ref) { _obReadStop(); r.ref = ref; }
+  const reading = !!r.ref && !document.hidden && [...r.visible.values()].some(Boolean);
+  if (reading && !r.since) r.since = performance.now();
+  else if (!reading) _obReadStop();
+}
+function _obReadWatch(pane) {
+  const r = _obRead;
+  if (!r.watch) {
+    r.watch = new IntersectionObserver(es => { for (const e of es) r.visible.set(e.target, e.isIntersecting); _obReadSync(); });
+    document.addEventListener('visibilitychange', () => _obReadSync());
+  }
+  if (!r.visible.has(pane)) { r.visible.set(pane, false); r.watch.observe(pane); }
+}
+function _obReviewHeader(ref, where) {
+  _obReadStop();
+  const rows = _obVisible(where), at = rows.findIndex(x => x.ref === ref);
+  const v = { shown_ms: Math.round(_obRead.seen.get(ref) || 0), queue_len: rows.length };
+  if (at >= 0) v.position = at + 1;
+  _obReadSync();
+  return { 'X-Amux-Review': JSON.stringify(v) };
+}
 // Element ids: the main tab keeps its `ob-*` ids; the peek copy is `obp-*`.
 function _obId(where, name) { return (where === 'peek' ? 'obp-' : 'ob-') + name; }
 function _obEl(where, name) { return document.getElementById(_obId(where, name)); }
@@ -102307,6 +102342,8 @@ function _obRenderDetail(where = 'main') {
   const side = _obEl(where, 'side');
   if (!pane || !side) return;
   const it = _obItem(cx.open, where);
+  _obReadWatch(pane);
+  _obReadSync(it ? it.ref : '');
   if (!it) {
     pane.innerHTML = '<div class="ob-empty">Pick a message to see everything about it before it goes out.</div>';
     side.innerHTML = '';
@@ -102593,18 +102630,19 @@ async function _obScheduleSend(it, body, where) {
     }
     return err ? { error: err.why || err } : { send_at: body.send_at };
   }
-  let r = await _obEmailRelease(it.id, body);
+  const review = _obReviewHeader(it.ref, where);
+  let r = await _obEmailRelease(it.id, body, review);
   if (!r.ok && r.d && r.d.code === 'repeat_needs_override'
       && await showConfirm(_obRepeatText({ repeat: r.d.repeats || [], why: r.d.error }), 'Send anyway', true)) {
-    r = await _obEmailRelease(it.id, { ...body, override_duplicate: true });
+    r = await _obEmailRelease(it.id, { ...body, override_duplicate: true }, review);
   }
   return r.ok && r.d.scheduled ? { send_at: r.d.send_at } : { error: r.d.error || ('HTTP ' + r.status) };
 }
 
 // The owner's release of a held email, the same request the approvals strip
 // makes: the X-Amux-Approver marker names the dashboard as the approver.
-async function _obEmailRelease(id, body) {
-  const headers = { ..._authHeaders(), 'X-Amux-Approver': 'dashboard' };
+async function _obEmailRelease(id, body, review) {
+  const headers = { ..._authHeaders(), 'X-Amux-Approver': 'dashboard', ...review };
   if (body) headers['Content-Type'] = 'application/json';
   const r = await fetch(API + _OB_EMAIL_ROUTE + encodeURIComponent(id), { method: 'POST', headers, body: body ? JSON.stringify(body) : undefined });
   return { ok: r.ok, status: r.status, d: await r.json().catch(() => ({})) };
@@ -102616,6 +102654,7 @@ async function _obEmailRelease(id, body) {
 async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   const cx = _ob[where];
   const _obEditing = cx.editing, _obEditText = cx.editText;
+  const review = _obReviewHeader(it.ref, where);
   // A CRM touch is decided with the CRM's own approve and skip, the same calls
   // and the same note the CRM record's Approve and Decline make (owner,
   // 2026-11-30: drafted touches were missing from this flow).
@@ -102641,12 +102680,12 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   if (it.kind === 'email') {
     if (verb === 'approve') {
       const rel = { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...((extra && extra.override_duplicate) ? { override_duplicate: true } : {}) };
-      const r = await _obEmailRelease(it.id, Object.keys(rel).length ? rel : null);
+      const r = await _obEmailRelease(it.id, Object.keys(rel).length ? rel : null, review);
       if (!r.ok && r.d && r.d.code === 'repeat_needs_override') return { repeat: r.d.repeats || [], why: r.d.error };
       return r.ok && r.d.ok !== false ? '' : (r.d.error || ('HTTP ' + r.status));
     }
     const r = await fetch(API + '/api/email/reject/' + encodeURIComponent(it.id), {
-      method: 'POST', headers: { ..._authHeaders(), 'X-Amux-Approver': 'dashboard', 'Content-Type': 'application/json' },
+      method: 'POST', headers: { ..._authHeaders(), 'X-Amux-Approver': 'dashboard', 'Content-Type': 'application/json', ...review },
       body: JSON.stringify(reason ? { reason } : {}),
     });
     const d = await r.json().catch(() => ({}));
@@ -102665,7 +102704,7 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
     edit.seen_files = (it.attachments || []).map(a => String(a.sha256 || ''));
   }
   const r = await _directInteractionFetch(API + '/api/approvals/decide', {
-    method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
+    method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json', ...review },
     // The kind's own fields travel in `body` (approval_cards DecideBody).
     body: JSON.stringify({ approval_ref: it.ref, decision: verb, reason: reason || undefined, body: Object.keys(edit).length ? edit : undefined }),
   });
