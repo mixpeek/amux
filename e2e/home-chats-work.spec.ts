@@ -304,6 +304,31 @@ test('Work is tracked under a worker, in its own copy of the repo, and the worke
   expect(messaged).toEqual([]);
 });
 
+test('Work opened before the workers load offers them once they arrive, and keeps what is picked', async ({ page }) => {
+  // MSG-163049: with nothing cached the list stayed at "no worker" until Chats and back.
+  let release = () => {}, rows = SESSIONS;
+  const held = new Promise<void>(done => { release = done; });
+  await page.route(/\/api\/chats(\?.*)?$/, r => r.request().method() === 'GET' ? r.fulfill({ json: { chats: [], measured: true, n_considered: 0 } }) : r.fallback());
+  allowUnusedRoute(page, /\/api\/chats(\?.*)?$/);
+  await page.route(/\/api\/sessions(?:\?.*)?$/, async r => { await held; await r.fulfill({ json: rows }); });
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_home_mode', 'work'); });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._homeSetMode === 'function');
+  await page.evaluate(() => (window as any).switchView('home'));
+  const pick = page.locator('#work-for');
+  await expect(pick).toBeVisible();
+  await expect(pick.locator('option'), 'nothing has loaded yet').toHaveText(['no worker']);
+  release();
+  await expect(pick.locator('option')).toHaveText(['no worker', 'zz-crm']);
+  await pick.selectOption('zz-crm');
+  await page.locator('#work-in').selectOption('scratch');
+  rows = [{ ...base, name: 'zz-books', running: true, status: 'idle' }, ...SESSIONS];
+  await page.evaluate(() => (window as any).fetchSessions());
+  await expect(pick.locator('option')).toHaveText(['no worker', 'zz-books', 'zz-crm']);
+  await expect(pick, 'a refresh keeps the worker').toHaveValue('zz-crm');
+  await expect(page.locator('#work-in'), 'and where it works').toHaveValue('scratch');
+});
+
 test('a tracked job uses the chosen folder only when it is not a copy of the repo', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('amux_work_dir', '/tmp/zz-picked'));
   await boot(page, 'work');

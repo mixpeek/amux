@@ -16024,6 +16024,7 @@ function _homeModePaint() {
 // ── Work: raw terminals for one piece of work (server: api/work.rs). They are
 // rows of the live worker list flagged `work`, so nothing here is fetched.
 function _homeRenderWork() {
+  _homeTrackFill();   // Work can open before the workers arrive; keeps what is picked
   const list = _workRows();
   if (_home.term && !list.some(s => s.name === _home.term)) _homeTerm('');
   const starts = _workStarts();
