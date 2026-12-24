@@ -10,6 +10,22 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 
+# In a push hook git's own variables name the repository being pushed. With them
+# set, `git init` here rewrites THAT repository's settings: on 2026-12-23 a run by
+# hand made the shared checkout bare for a moment, under every worker.
+for _k in [k for k in os.environ if k.startswith('GIT_') and k not in ('GIT_SSH_COMMAND', 'GIT_EXEC_PATH')]:
+    del os.environ[_k]
+
+
+def own_line(root):
+    """An environment with its own home, so these tiny builds stand in no line. In
+    the shared one they waited behind real builds until the test's time ran out."""
+    real = Path.home()
+    (root / 'home').mkdir()
+    return dict(os.environ, HOME=str(root / 'home'), AMUX_CARGO_LOAD_PER_CORE='1.0', AMUX_CARGO_MAX_CONCURRENT='1',
+                CARGO_HOME=os.environ.get('CARGO_HOME') or str(real / '.cargo'),
+                RUSTUP_HOME=os.environ.get('RUSTUP_HOME') or str(real / '.rustup'))
+
 
 class CargoWorktreeProvenance(unittest.TestCase):
     def build_script(self, crate):
@@ -25,13 +41,7 @@ class CargoWorktreeProvenance(unittest.TestCase):
         than the other's last build got the other's compiled script and output."""
         with tempfile.TemporaryDirectory(prefix='amux-provenance-test-') as temp:
             root = Path(temp).resolve()
-            # Its own home, so its four tiny builds stand in no line: in the shared
-            # one they waited behind real builds until the test's time ran out.
-            real = Path.home()
-            (root / 'home').mkdir()
-            env = dict(os.environ, HOME=str(root / 'home'), AMUX_CARGO_LOAD_PER_CORE='1.0', AMUX_CARGO_MAX_CONCURRENT='1',
-                       CARGO_HOME=os.environ.get('CARGO_HOME') or str(real / '.cargo'),
-                       RUSTUP_HOME=os.environ.get('RUSTUP_HOME') or str(real / '.rustup'),
+            env = dict(own_line(root),
                        CARGO_BUILD_JOBS='2', CARGO_TARGET_DIR=str(root / 'target'))
             sides = {}
             for name in ('a', 'b'):
@@ -68,7 +78,7 @@ class CargoWorktreeProvenance(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='amux-provenance-test-') as temp:
             root = Path(temp)
             repo = root / 'repo'
-            env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+            env = dict(own_line(root), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                        GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.test',
                        GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.test',
                        CARGO_BUILD_JOBS='2')

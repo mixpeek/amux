@@ -559,7 +559,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}"
 # Which checkout is building, for build scripts to depend on
 # (crates/amux-server/build_script.rs): the shared folder holds one compiled
 # copy of each script and otherwise reuses another checkout's.
-AMUX_CARGO_CHECKOUT="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+# Asked without git's own variables: in a hook they name the repository being
+# pushed, so every checkout built from one would read as that one.
+AMUX_CARGO_CHECKOUT="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
 export AMUX_CARGO_CHECKOUT
 _guard_cmd=(python3 "$_target_guard" run --target "$CARGO_TARGET_DIR")
 if [ "${1:-}" = "clean" ]; then _guard_cmd+=(--exclusive-run); fi
