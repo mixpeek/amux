@@ -742,7 +742,7 @@ mod tests {
         let app = app();
         std::fs::create_dir_all(dir.path().join("branding")).unwrap();
         std::fs::write(dir.path().join("branding/icon.png"), PNG_MAGIC).unwrap();
-        let res = app.clone().oneshot(Request::builder().uri("/api/branding/icon.png").body(Body::empty()).unwrap()).await.unwrap();
+        let res = app.clone().oneshot(Request::builder().uri("/api/branding/asset/icon.png").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let h = res.headers();
         assert_eq!(h.get("content-type").unwrap(), "image/png");

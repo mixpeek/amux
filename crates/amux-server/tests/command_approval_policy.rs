@@ -45,6 +45,16 @@ async fn needs_you_requires_budget_or_customer_outbound_at_every_write_boundary(
         auth_token: None,
         reconciled: Arc::new(AtomicBool::new(true)),
     });
+    store
+        .write_async(|c| {
+            c.execute_batch(
+                "INSERT INTO outbound_requests (id, worker, channel, action, recipient, body, context, state, created_at)
+                 VALUES (7, 'approval-fixture', 'slack', 'post', '#fixture', 'Hello', '{}', 'pending', 1000);",
+            )?;
+            Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+        })
+        .await
+        .unwrap();
     for kind in [
         "decision",
         "access",
@@ -54,10 +64,21 @@ async fn needs_you_requires_budget_or_customer_outbound_at_every_write_boundary(
         "budget",
         "customer_outbound",
     ] {
-        let body = json!({"title":format!("Policy fixture {kind}"),"session":"approval-fixture","type":"chore",
+        let mut body = json!({"title":format!("Policy fixture {kind}"),"session":"approval-fixture","type":"chore",
             "status":"needsyou","tags":["test"],"gate_ack":true,"ask_type":kind,"ask_actor":"Ethan",
             "ask_question":"Approve the explicitly described action for this fixture?",
             "ask_unblocks":"Approval permits this fixture's described action"});
+        if ["budget", "customer_outbound"].contains(&kind) {
+            // Allowed, once it says what the owner decides on (needs_you_head::ask_gaps).
+            let (status, result) = call(&app, "POST", "/api/board", body.clone()).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{kind}: {result}");
+            assert_eq!(result["code"], "needsyou_ask_incomplete", "{kind}: {result}");
+            body["waiting_on"] = if kind == "budget" {
+                json!({"amount": "$40 a month", "payee": "Fixture Co", "purpose": "the fixture's plan"})
+            } else {
+                json!({"message": "OUT-7"})
+            };
+        }
         let (status, result) = call(&app, "POST", "/api/board", body).await;
         if ["budget", "customer_outbound"].contains(&kind) {
             assert!(status.is_success(), "{kind}: {result}");

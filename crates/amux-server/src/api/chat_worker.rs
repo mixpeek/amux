@@ -521,6 +521,12 @@ async fn claude_takes_suggestions(prelude: &str) -> bool {
     if let Some(v) = CLAUDE_SUGGESTS.get() {
         return *v;
     }
+    // A program named in AMUX_CHAT_CLAUDE_BIN is run for the turn and nothing
+    // else: asked for its help first, a stand-in took that call for the turn
+    // and answered an empty chat (2026-12-24).
+    if std::env::var_os("AMUX_CHAT_CLAUDE_BIN").is_some() {
+        return false;
+    }
     let script = format!("{prelude}{} --help", sh_quote(&provider_bin("claude")));
     let probe = tokio::time::timeout(
         Duration::from_secs(20),
