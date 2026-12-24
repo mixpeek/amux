@@ -6813,28 +6813,23 @@ cmd_config() {
   local sub="${1:-}"; shift || true
   case "$sub" in
     export)
-      _curl -sk "${AMUX_API:-https://localhost:8824}/api/config/export" \
-      | python3 -c '
-import sys, json, yaml
-d = json.load(sys.stdin)
-d.pop("note", None)
-sys.stdout.write(yaml.safe_dump(d, sort_keys=False, allow_unicode=True, default_flow_style=False))
-'
+      _curl -sk "${AMUX_API:-https://localhost:8824}/api/env/export"
       ;;
     apply)
       local f="${1:-}"
-      [[ -n "$f" && -r "$f" ]] || die "usage: amux iac apply <file.yaml>   (reads a file; use - for stdin)"
-      local body
-      body=$(python3 -c '
-import sys, json, yaml
-raw = sys.stdin.read() if sys.argv[1] == "-" else open(sys.argv[1]).read()
-doc = yaml.safe_load(raw) or {}
-if not isinstance(doc, dict):
-    sys.stderr.write("config must be a YAML mapping (got %s)\n" % type(doc).__name__); sys.exit(2)
-print(json.dumps(doc))
-' "$f") || die "could not parse $f as YAML"
-      _curl -sk -X PUT -H 'Content-Type: application/json' -d "$body" \
-        "${AMUX_API:-https://localhost:8824}/api/config/apply" \
+      local dry="${2:-}"
+      [[ -n "$f" && -r "$f" ]] || die "usage: amux iac apply <file.yaml> [--dry-run]   (reads a file; use - for stdin)"
+      local q=""
+      [[ "$dry" == "--dry-run" ]] && q="?dry_run=1"
+      local ct="text/yaml"
+      local raw
+      if [[ "$f" == "-" ]]; then
+        raw=$(cat)
+      else
+        raw=$(cat "$f")
+      fi
+      echo "$raw" | _curl -sk -X POST -H "Content-Type: $ct" --data-binary @- \
+        "${AMUX_API:-https://localhost:8824}/api/env/apply${q}" \
       | python3 -c '
 import sys, json
 try: d = json.load(sys.stdin)
@@ -6842,12 +6837,25 @@ except Exception:
     sys.stderr.write("apply failed: server sent no JSON\n"); sys.exit(1)
 if d.get("error"):
     sys.stderr.write("apply refused: %s\n" % d["error"]); sys.exit(1)
-print(d.get("summary", "applied"))
-for c in d.get("changed", []): print("  changed   %s" % c)
-for u in d.get("unchanged", []): print("  unchanged %s" % u)
+rpt = d.get("report") or []
 errs = d.get("errors") or []
-for e in errs: sys.stderr.write("  ERROR %s: %s\n" % (e.get("item"), e.get("error")))
-sys.exit(1 if errs else 0)
+dry = d.get("dry_run", False)
+prefix = "[dry-run] " if dry else ""
+for item in rpt:
+    kind = item.get("kind", "?")
+    action = item.get("action", "?")
+    name = item.get("name", item.get("id", item.get("title", item.get("key", item.get("worker", "")))))
+    detail = item.get("detail", "")
+    line = "%s%s %s %s" % (prefix, action.ljust(10), kind, name)
+    if detail: line += "  (%s)" % detail[:80]
+    print(line)
+for e in errs:
+    sys.stderr.write("  ERROR %s: %s\n" % (e.get("kind", "?"), e.get("error", e.get("detail", "?"))))
+n_changed = sum(1 for r in rpt if r.get("action") not in ("unchanged", "exists", "not-applied", "skipped", "error"))
+n_unchanged = sum(1 for r in rpt if r.get("action") in ("unchanged", "exists"))
+n_err = len(errs) + sum(1 for r in rpt if r.get("action") == "error")
+print("%s%d applied, %d unchanged, %d errors" % (prefix, n_changed, n_unchanged, n_err))
+sys.exit(1 if n_err else 0)
 '
       ;;
     skin)
@@ -6863,11 +6871,15 @@ sys.stdout.write(yaml.safe_dump(d.get("skin") or {}, sort_keys=False, allow_unic
       ;;
     *)
       cat <<'USAGE'
-amux iac — the instance as declarative YAML
+amux iac — the whole workspace as declarative YAML
 
-  amux iac export             dump skins, columns and worker declarations
-  amux iac apply <file.yaml>  apply it (idempotent; says what changed)
-  amux iac skin [worker]      the RESOLVED skin, and which layers made it
+  amux iac export                     dump the full workspace config
+  amux iac apply <file.yaml>          apply it (idempotent; says what changed)
+  amux iac apply <file.yaml> --dry-run  report what would change, write nothing
+  amux iac skin [worker]              the RESOLVED skin, and which layers made it
+
+Covers: view, resources, groups, workers, schedules, cards, messages,
+columns, skins, global env, and scope (per-group/worker settings).
 
 Apply DECLARES workers; it does not start them. `amux workers start <name>`
 is the separate verb, so a mistyped apply cannot spawn a fleet.

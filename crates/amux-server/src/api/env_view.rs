@@ -578,15 +578,153 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
     }).collect()).unwrap_or_default();
     workers.sort_by_key(|w| w["name"].as_str().unwrap_or("").to_string());
     let schedules: Vec<Value> = state.store.read().ok().map(|c| crate::runtime_jobs::scheduler::list_schedules(&c, None).unwrap_or_default().iter()
-        .filter(|s| !leads.iter().any(|l| l == s.str_field("session")) && s.str_field("kind") != "shell" && !s.str_field("schedule_expr").is_empty())
-        .map(|s| json!({"worker": s.str_field("session"), "title": s.str_field("title"), "expr": s.str_field("schedule_expr"), "command": s.str_field("command")})).collect()).unwrap_or_default();
+        .filter(|s| {
+            if leads.iter().any(|l| l == s.str_field("session")) { return false; }
+            !s.str_field("schedule_expr").is_empty() || s.str_field("sched_type") == "once"
+        })
+        .map(|s| {
+            let mut m = serde_json::Map::new();
+            m.insert("worker".into(), json!(s.str_field("session")));
+            m.insert("title".into(), json!(s.str_field("title")));
+            let expr = s.str_field("schedule_expr");
+            if !expr.is_empty() { m.insert("expr".into(), json!(expr)); }
+            m.insert("command".into(), json!(s.str_field("command")));
+            let kind = s.str_field("kind");
+            if !kind.is_empty() && kind != "tmux" { m.insert("kind".into(), json!(kind)); }
+            let enabled = s.raw().get("enabled").and_then(Value::as_i64).unwrap_or(0) != 0;
+            if enabled { m.insert("enabled".into(), json!(true)); }
+            let when = s.str_field("when");
+            if !when.is_empty() { m.insert("when".into(), json!(when)); }
+            if let Some(max) = s.raw().get("max_runs").and_then(Value::as_i64) { m.insert("max_runs".into(), json!(max)); }
+            let until = s.str_field("until");
+            if !until.is_empty() { m.insert("until".into(), json!(until)); }
+            if s.str_field("sched_type") == "once" && expr.is_empty() {
+                let run_at = s.str_field("run_at");
+                if !run_at.is_empty() { m.insert("once".into(), json!(run_at)); }
+            }
+            Value::Object(m)
+        }).collect()).unwrap_or_default();
+
+    // ---- columns: board statuses --------------------------------------------
+    let columns: Vec<Value> = state.store.read().ok().map(|conn| {
+        let mut cols = Vec::new();
+        if let Ok(mut st) = conn.prepare(
+            "SELECT id, label, position, gate, mode, COALESCE(gate_custom,0) FROM statuses ORDER BY position",
+        ) {
+            if let Ok(rows) = st.query_map([], |r| {
+                let gate_custom = r.get::<_, i64>(5)? == 1;
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?,
+                    "label": r.get::<_, Option<String>>(1)?,
+                    "position": r.get::<_, Option<i64>>(2)?,
+                    "gate": if gate_custom {
+                        r.get::<_, Option<String>>(3)?
+                            .and_then(|g| serde_json::from_str::<Value>(&g).ok())
+                    } else { None },
+                    "mode": r.get::<_, Option<String>>(4)?,
+                }))
+            }) {
+                cols.extend(rows.flatten());
+            }
+        }
+        cols
+    }).unwrap_or_default();
+
+    // ---- skins: all three scope levels --------------------------------------
+    let skins: Value = state.store.read().ok().map(|conn| {
+        let mut skins = serde_json::Map::new();
+        if let Ok(mut st) = conn.prepare("SELECT key, value FROM prefs WHERE key LIKE 'skin:%'") {
+            if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for (k, v) in rows.flatten() {
+                    let parsed: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
+                    let rest = k.trim_start_matches("skin:");
+                    match rest.split_once(':') {
+                        Some((lvl, name)) => {
+                            skins.entry(lvl.to_string())
+                                .or_insert_with(|| json!({}))
+                                .as_object_mut()
+                                .map(|m| m.insert(name.to_string(), parsed));
+                        }
+                        None => { skins.insert(rest.to_string(), parsed); }
+                    }
+                }
+            }
+        }
+        Value::Object(skins)
+    }).unwrap_or(json!({}));
+
+    // ---- global: server.env key-value pairs ---------------------------------
+    let global: Value = {
+        let env = crate::config::parse_env_file(&home.join("server.env"));
+        let mut m = serde_json::Map::new();
+        for (k, v) in &env {
+            if !k.starts_with('#') && !v.is_empty() {
+                m.insert(k.clone(), json!(v));
+            }
+        }
+        Value::Object(m)
+    };
+
+    // ---- scope: per-group and per-worker env vars ---------------------------
+    let mut scope: Vec<Value> = vec![];
+    if let Ok(rd) = std::fs::read_dir(home.join("env")) {
+        let mut names: Vec<String> = rd
+            .flatten()
+            .filter_map(|e| {
+                e.file_name().to_string_lossy().strip_suffix(".env")?.to_string().into()
+            })
+            .collect();
+        names.sort();
+        for name in names {
+            let env = crate::config::parse_env_file(&home.join("env").join(format!("{name}.env")));
+            if !env.is_empty() {
+                let m: serde_json::Map<String, Value> = env.into_iter()
+                    .filter(|(k, v)| !k.starts_with('#') && !v.is_empty())
+                    .map(|(k, v)| (k, json!(v)))
+                    .collect();
+                if !m.is_empty() {
+                    scope.push(json!({"name": name, "level": "group", "env": Value::Object(m)}));
+                }
+            }
+        }
+    }
+
     let mut out = serde_json::Map::new();
     out.insert("view".into(), Value::Object(view));
     out.insert("resources".into(), Value::Object(res));
     out.insert("factories".into(), json!(facs));
+    out.insert("groups".into(), export_groups(state));
     out.insert("workers".into(), json!(workers));
     out.insert("schedules".into(), json!(schedules));
+    out.insert("columns".into(), json!(columns));
+    if skins.as_object().map_or(false, |o| !o.is_empty()) {
+        out.insert("skins".into(), skins);
+    }
+    if global.as_object().map_or(false, |o| !o.is_empty()) {
+        out.insert("global".into(), global);
+    }
+    if !scope.is_empty() {
+        out.insert("scope".into(), json!(scope));
+    }
     Value::Object(out)
+}
+
+fn export_groups(state: &AppState) -> Value {
+    state.store.read().ok().map(|conn| {
+        let mut groups = Vec::new();
+        if let Ok(mut st) = conn.prepare("SELECT name, department, goal FROM group_config ORDER BY name") {
+            if let Ok(rows) = st.query_map([], |r| {
+                Ok(json!({
+                    "name": r.get::<_, String>(0)?,
+                    "department": r.get::<_, String>(1)?,
+                    "goal": r.get::<_, String>(2)?,
+                }))
+            }) {
+                groups.extend(rows.flatten());
+            }
+        }
+        json!(groups)
+    }).unwrap_or(json!([]))
 }
 
 /// The export as a person reads it: what they see first, then limits, then who does the work, each
@@ -596,11 +734,22 @@ pub(crate) fn as_yaml(all: &Value) -> Result<String, serde_yaml::Error> {
         ("view", "What people see. level: results, builder or everything; people: a level each, by email. Or home (a tab, or \"app: <name>\") and tabs (a list, or all). Also theme, dark_mode, name, tagline, color."),
         ("resources", "Limits and models. worker_model, helper_model, card_max_usd, boxes_usd_per_day."),
         ("factories", "Each is an outcome: name, about, template, rhythm, approvals (hold or never), sources, checks, samples. Over what already exists: workers, apps, results, reads."),
+        ("groups", "Each: name, department, goal."),
         ("workers", "Each: name, dir, desc, model, groups."),
-        ("schedules", "Each: worker, title, expr, command."),
+        ("schedules", "Each: worker, title, expr, command, kind (tmux or shell), when, max_runs, once, until."),
+        ("columns", "Board statuses. Each: id, label, position, gate, mode."),
+        ("skins", "UI themes at global, group and worker scope. global: {...}, group: {ops: {...}}, worker: {backend-dev: {...}}."),
+        ("global", "Server-wide env vars (server.env). Key-value pairs."),
+        ("scope", "Per-group and per-worker settings. Each: name, level (group or worker), env (key-value), skin."),
     ];
     let mut out = String::new();
     for (key, about) in PARTS {
+        if all.get(key).is_none() || all[key].is_null()
+            || all[key].as_object().map_or(false, |o| o.is_empty())
+            || all[key].as_array().map_or(false, |a| a.is_empty())
+        {
+            continue;
+        }
         let mut one = serde_json::Map::new();
         one.insert((*key).into(), all[*key].clone());
         out.push_str(&format!("{}# {about}\n{}", if out.is_empty() { "" } else { "\n" }, serde_yaml::to_string(&one)?));
