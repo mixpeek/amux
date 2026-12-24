@@ -9,6 +9,7 @@
 //! relayed to every open page under the caller's proven identity, and saved.
 //!
 //! - `GET /api/doc?path=`: the text and its `version`.
+//! - `GET /api/doc/edits?path=|actor=`: who changed what (`doc_edits.rs`).
 //! - `POST /api/doc/edit`: `{path, version?, edits: [...]}`, each edit
 //!   `{find, replace, all?}` or `{start, end, text}` (UTF-16 offsets into that
 //!   version). All of them apply or none does. An edit whose target text is
@@ -18,7 +19,7 @@ use super::doc_merge::{Edit, Refused};
 use super::fs::{expanduser, j, parse_body, parse_qs, pystr};
 use super::rt::{Access, Ident};
 use super::AppState;
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -26,6 +27,7 @@ use axum::Router;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Most edits in one call.
@@ -47,20 +49,16 @@ pub(crate) struct Who {
     pub request_id: Option<String>,
     /// The name file versions are kept under (`versions::actor`).
     pub name: String,
+    /// How the change came: `room`, `doc_edit`, `save`, `restore`, `upload`
+    /// or `disk`.
+    pub via: &'static str,
 }
 
 impl Who {
-    pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
+    pub(crate) fn from_headers(headers: &HeaderMap, via: &'static str) -> Self {
         let home = crate::config::amux_home();
         let p = super::ledger::principal(&home, headers);
-        // A worker acts for whoever sent the message it is working on, as its
-        // commits already say (agent_commit.rs).
-        let on_behalf_of = p.on_behalf_of.or_else(|| {
-            let lane = p.actor.strip_prefix("worker:")?;
-            let who = std::fs::read_to_string(super::agent_commit::on_behalf_file(&home, lane)?).ok()?;
-            let who = who.trim();
-            (who == "owner" || who.starts_with("member:")).then(|| who.to_string())
-        });
+        let on_behalf_of = p.on_behalf_of.or_else(|| working_for(&home, p.actor.strip_prefix("worker:")?));
         Who {
             actor: p.actor,
             proven_by: p.authority,
@@ -69,6 +67,23 @@ impl Who {
             trace_id: super::trace::current().map(|t| t.trace_id),
             request_id: crate::db::interactions::current_id(),
             name: super::versions::actor(headers),
+            via,
+        }
+    }
+
+    /// A change found in the file, by nobody amux saw make it.
+    pub(crate) fn unknown_on_disk() -> Self {
+        Who {
+            actor: super::doc_edits::UNATTRIBUTED.into(), proven_by: "none".into(), claimed: None, on_behalf_of: None,
+            trace_id: None, request_id: None, name: String::new(), via: "disk",
+        }
+    }
+
+    /// `worker` wrote a file directly, as its own hook reported.
+    pub(crate) fn from_hook(worker: &str, source: &str) -> Self {
+        Who {
+            actor: format!("worker:{worker}"), proven_by: format!("worker_hook:{source}"),
+            on_behalf_of: working_for(&crate::config::amux_home(), worker), name: worker.to_string(), ..Self::unknown_on_disk()
         }
     }
 
@@ -80,6 +95,14 @@ impl Who {
             (_, a) => short(a),
         }
     }
+}
+
+/// The person whose message a worker is working on, as its commits already say
+/// (agent_commit.rs).
+fn working_for(home: &Path, lane: &str) -> Option<String> {
+    let who = std::fs::read_to_string(super::agent_commit::on_behalf_file(home, lane)?).ok()?;
+    let who = who.trim();
+    (who == "owner" || who.starts_with("member:")).then(|| who.to_string())
 }
 
 // ── Versions a caller may edit against ──────────────────────────────────────
@@ -178,14 +201,14 @@ async fn read(req: Request) -> Response {
     let qs = parse_qs(req.uri().query().unwrap_or(""));
     let raw = qs.into_iter().find(|(k, _)| k == "path").map(|(_, v)| v).unwrap_or_default();
     let headers = req.headers().clone();
-    let who = Who::from_headers(&headers);
+    let who = Who::from_headers(&headers, "doc_edit");
     blocking(move || {
         let p = target(&headers, &raw, Access::Read)?;
         let (text, open) = super::rt::doc_text(&p).map_err(|e| no(500, json!({"error": e})))?;
         let version = version_of(&text);
         remember(&p, &version, &text);
         if open {
-            super::rt::doc_presence(&p, &who, "reading");
+            super::rt::doc_presence(&p, &who, json!({"doing": "reading"}));
         }
         Ok(j(200, json!({"path": pystr(&p), "version": version, "length": super::doc_merge::units(&text), "content": text, "open": open})))
     })
@@ -233,7 +256,7 @@ async fn edit(req: Request) -> Response {
         Ok(e) => e,
         Err(e) => return j(400, json!({"error": e})),
     };
-    let who = Who::from_headers(&headers);
+    let who = Who::from_headers(&headers, "doc_edit");
     blocking(move || {
         let p = target(&headers, body.get("path").and_then(Value::as_str).unwrap_or(""), Access::Write)?;
         let version = body.get("version").and_then(Value::as_str).filter(|v| !v.is_empty());
@@ -268,8 +291,69 @@ fn answer(p: &Path, done: Result<super::rt::Edited, super::rt::NotEdited>, who: 
     }
 }
 
+/// `GET /api/doc/edits?path=` or `?actor=`: the record, newest first
+/// (`doc_edits.rs`). `corrections=1` answers only a person changing or removing
+/// text a worker wrote, oldest first, after `after=<edit id>`.
+async fn edits(State(state): State<AppState>, req: Request) -> Response {
+    let qs = parse_qs(req.uri().query().unwrap_or(""));
+    let get = |k: &str| qs.iter().find(|(x, _)| x == k).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+    let num = |k: &str, d: i64| get(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
+    let (path, actor) = (get("path"), get("actor"));
+    if path.is_none() && actor.is_none() {
+        return j(400, json!({"error": "name a file (path=) or an actor (actor=owner, member:<email> or worker:<name>)"}));
+    }
+    let path = match path.map(|p| expanduser(&p)) {
+        Some(p) if !p.is_absolute() => return j(400, json!({"error": "absolute path required"})),
+        p => p.map(|p| super::fs::resolve_nonstrict(&p)),
+    };
+    let ident = Ident::from_headers(req.headers());
+    let may_read = move |p: &str| super::rt::room_access(&ident, &format!("file:{p}")).is_ok();
+    let key = path.as_ref().map(|p| pystr(p));
+    if let Some(k) = key.as_deref().filter(|k| !may_read(k)) {
+        return j(403, json!({"error": "access denied", "path": k}));
+    }
+    // A worker asking about an actor and not a file learns about itself: its
+    // folder boundary is checked on the path a request names.
+    if let (None, Some(lane)) = (&key, super::capabilities::acting_worker(&crate::config::amux_home(), req.headers())) {
+        if actor.as_deref() != Some(format!("worker:{lane}").as_str()) {
+            return j(403, json!({"error": "a worker may ask about its own edits, or name a file with path=", "code": "doc_edits_own_only"}));
+        }
+    }
+    let limit = num("limit", 100).clamp(1, 500);
+    let (before, after) = (num("before", i64::MAX), num("after", 0));
+    let only_corrections = matches!(get("corrections").as_deref(), Some("1" | "true"));
+    let (k, a) = (key.clone(), actor.clone());
+    let read = state
+        .store
+        .read_async(move |c| {
+            if only_corrections {
+                let rows = super::doc_edits::corrections(c, after, k.as_deref(), limit)?;
+                let rows: Vec<Value> = rows.into_iter().filter(|r| a.as_ref().is_none_or(|a| *a == r.person || *a == r.worker)).map(|r| json!(r)).collect();
+                let n = rows.len() as i64;
+                return Ok((rows, n));
+            }
+            Ok(super::doc_edits::list(c, k.as_deref(), a.as_deref(), before, limit)?)
+        })
+        .await;
+    let on = super::doc_edits::enabled();
+    match read {
+        Ok((rows, n)) => {
+            let rows: Vec<Value> = rows.into_iter().filter(|r| key.is_some() || r["path"].as_str().is_some_and(&may_read)).collect();
+            j(200, json!({
+                "path": key, "actor": actor, "edits": rows, "measured": on, "n_considered": n,
+                "why_unmeasured": (!on).then_some("AMUX_DOC_EDITS=off: edits made now are not recorded"),
+                // Made, and recorded when the burst they are in ends.
+                "pending": path.as_deref().map(super::rt::doc_edits_pending),
+                "since_start": {"recorded": super::doc_edits::RECORDED.load(Ordering::Relaxed), "failed": super::doc_edits::FAILED.load(Ordering::Relaxed)},
+            }))
+        }
+        Err(e) => j(500, json!({"error": e.to_string(), "measured": false, "n_considered": 0, "why_unmeasured": "the edit record could not be read"})),
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(read))
+        .route("/edits", get(edits))
         .route("/edit", post(edit).layer(axum::extract::DefaultBodyLimit::max(MAX_BODY)))
 }

@@ -164,7 +164,7 @@ pub(crate) fn actor(headers: &HeaderMap) -> String {
 }
 
 /// Why this path's content must not be copied into the store, if it must not.
-fn never_store_reason(p: &Path) -> Option<&'static str> {
+pub(crate) fn never_store_reason(p: &Path) -> Option<&'static str> {
     let home = crate::config::amux_home();
     if p.starts_with(home.join("vault")) {
         return Some("vault: content never kept");
@@ -236,6 +236,36 @@ pub(crate) fn text_by_sha(p: &Path, sha: &str) -> Option<String> {
         .flatten();
     kept?;
     String::from_utf8(read_blob(sha).ok()?).ok()
+}
+
+/// A kept version of a text file, for telling who wrote which part of it.
+pub(crate) struct KeptText {
+    pub text: String,
+    pub actor: String,
+    pub source: String,
+    /// The first version amux has of the file.
+    pub first: bool,
+}
+
+/// The newest `limit` kept versions of `p` after `since`, oldest first.
+pub(crate) fn kept_texts(p: &Path, since: f64, limit: usize) -> Vec<KeptText> {
+    let rows = open().and_then(|c| {
+        // Bound first: the rows borrow the connection, which ends with this closure.
+        let rows = c.prepare(
+            "SELECT sha256, actor, source, seq = (SELECT MIN(seq) FROM versions WHERE asset=?1) FROM versions
+             WHERE asset=?1 AND stored=1 AND sha256 IS NOT NULL AND at > ?2 AND size <= ?3 ORDER BY seq DESC LIMIT ?4",
+        )?
+        .query_map(params![file_asset(p), since, super::rt_y::MAX_MD_BYTES as i64, limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>();
+        rows
+    });
+    rows.unwrap_or_default()
+        .into_iter()
+        .rev()
+        .filter_map(|(sha, actor, source, first)| Some(KeptText { text: String::from_utf8(read_blob(&sha).ok()?).ok()?, actor, source, first }))
+        .collect()
 }
 
 fn now() -> f64 {
@@ -958,6 +988,7 @@ pub(crate) fn record_worker_writes(paths: Vec<PathBuf>, worker: String, source: 
         let mut kept = 0usize;
         let mut skipped = 0usize;
         for p in paths.into_iter().take(REPORT_CAP) {
+            super::rt::wrote_by_hook(&p, &worker, source);
             let s = pystr(&p);
             if SKIP_DIRS.iter().any(|d| s.contains(d)) {
                 skipped += 1;
@@ -1119,6 +1150,7 @@ async fn restore(req: Request) -> Response {
     if req.method() != Method::POST {
         return j(405, json!({"error": "POST only"}));
     }
+    let who_did = super::doc_api::Who::from_headers(req.headers(), "restore");
     let who = actor(req.headers());
     let bytes = match axum::body::to_bytes(req.into_body(), 8 << 20).await {
         Ok(b) => b,
@@ -1165,12 +1197,14 @@ async fn restore(req: Request) -> Response {
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = p.with_file_name(format!(".{name}.amux-restore-{}", std::process::id()));
     // Going back is the point: nothing newer is merged into it (rt_y.rs).
-    super::rt_y::expect_write(&p, &data);
+    super::rt_y::expect_write(&p, &data, &who_did, true);
+    let was = std::fs::read_to_string(&p).ok();
     let written = std::fs::write(&tmp, &data).and_then(|_| std::fs::rename(&tmp, &p));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return j(500, json!({"error": e.to_string()}));
     }
+    super::rt::file_saved(&p, was, std::str::from_utf8(&data).ok(), &who_did);
     // Restoring the bytes the newest version already holds still says so.
     let rec = match open().and_then(|c| {
         insert(&c, &file_asset(&p), v["sha256"].as_str(), data.len() as u64, true, false, &who, "restore",

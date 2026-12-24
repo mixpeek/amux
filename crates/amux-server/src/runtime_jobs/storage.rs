@@ -416,6 +416,24 @@ pub const SPECS: &[SweepSpec] = &[
         env: "AMUX_STEERING_HISTORY_RETAIN_DAYS",
         default_days: 30.0,
     },
+    // Who changed what in a document (api/doc_edits.rs), kept a year because it
+    // is read to learn from: at most 64 KB a row, a few hundred bytes for a
+    // line. Pruned by age alone; nothing else deletes a row.
+    SweepSpec {
+        table: "doc_edits",
+        ts_col: "ts",
+        unit: TsUnit::Secs,
+        env: crate::api::doc_edits::RETAIN_ENV,
+        default_days: crate::api::doc_edits::RETAIN_DAYS,
+    },
+    // Who wrote a file's text, one row per file not edited in that long.
+    SweepSpec {
+        table: "doc_authorship",
+        ts_col: "ts",
+        unit: TsUnit::Secs,
+        env: crate::api::doc_edits::RETAIN_ENV,
+        default_days: crate::api::doc_edits::RETAIN_DAYS,
+    },
     // _amux_invariant_result is not listed: invariants/store.rs already trims
     // it to 7 days (1 hour for passing rows) on every monitor pass.
     // ~1.2M rows, 187MB. Policy receipt records. 30d is enough for audit.

@@ -63,3 +63,34 @@ writer changed since is taken and the typed text stays. The log says
 - The memory is the server's: a restart forgets it, and a stale write after that is taken whole.
   File versions still hold what it replaced.
 - `AMUX_DOC_STALE_GUARD_MINS` sets the 30 minutes; 0 turns this off.
+
+## The record
+
+`doc_edits` (migration `20261224110021_doc_edits`) holds one row for each place one actor changed in one burst.
+Edits by one actor join until a 3 second pause; an edit call, a save and a change found on disk
+are each their own. A row has the file, when, who and what proved it, `on_behalf_of`, the trace
+and request ids, `via` (`room`, `doc_edit`, `save`, `restore`, `upload`, `disk`), the line, the
+whole lines before and after, and `previous_authors`: who wrote the text it removed.
+`inserted_into` names whose line an insertion went into.
+
+**Who wrote the old text.** The room keeps an author for every run of the text. Between opens
+it is kept as lengths and names (`doc_authorship`). For a file with none, or changed since, the
+kept file versions say who wrote what, which covers the files workers have written directly;
+`proven_by` then reads `file_version:<how>`. A change found on disk is named by the worker's own
+status hook when it reports within seconds (`worker_hook:<tool>`), and is `unattributed` otherwise.
+
+**Reading it.** `GET /api/doc/edits?path=` or `?actor=` (newest first, `measured`,
+`n_considered`, `pending`). `corrections=1` gives only a person changing or removing text a
+worker wrote. In code that is `doc_edits::corrections(conn, after_id, path, limit)`, oldest first
+and resumable by id, for a decision record to read. "A person" is only the owner's credential or
+a member's session.
+
+**What is never kept.** Text of a file the version store never keeps (vault, credential files),
+and text inside a private key block: the row stays and `withheld` says why. Other secrets are
+masked by the message redactor. Each side is cut at 32 KB.
+
+**Bounds.** Append-only: a trigger refuses UPDATE. `AMUX_DOC_EDITS_RETAIN_DAYS` (365) prunes by
+age. `AMUX_DOC_EDITS=off` records nothing, and the read says so.
+
+**Not recorded.** A worker writing a file directly while no page has it open: file versions
+have it, and authorship is read from them.

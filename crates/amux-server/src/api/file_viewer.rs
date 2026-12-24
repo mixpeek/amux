@@ -947,6 +947,7 @@ pub(crate) fn editable_as_text(p: &std::path::Path) -> bool {
 
 async fn put_file(req: Request) -> Response {
     let who = super::versions::actor(req.headers());
+    let who_did = super::doc_api::Who::from_headers(req.headers(), "save");
     let bytes = match axum::body::to_bytes(req.into_body(), usize::MAX).await {
         Ok(b) => b,
         Err(e) => return j(500, json!({"error": e.to_string()})),
@@ -1027,9 +1028,12 @@ async fn put_file(req: Request) -> Response {
     }
     // Keep what is on disk before replacing it (docs/design/universal-versioning.md).
     super::versions::record_pre_image(&p);
-    if let (Some(_), Some(text)) = (body.get("expected_etag").and_then(Value::as_str), body.get("content").and_then(Value::as_str)) {
-        // Checked above: this save had the newest text, so what it leaves out it deleted.
-        super::rt_y::expect_write(&p, text.as_bytes());
+    let was = std::fs::read_to_string(&p).ok();
+    let new_text = body.get("content").and_then(Value::as_str).filter(|_| binary.is_none());
+    if let Some(text) = new_text {
+        // A save that named the version it edited was checked above: it had
+        // the newest text, so what it leaves out it deleted.
+        super::rt_y::expect_write(&p, text.as_bytes(), &who_did, body.get("expected_etag").and_then(Value::as_str).is_some());
     }
     let written = match binary {
         Some(b64) => match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
@@ -1046,6 +1050,7 @@ async fn put_file(req: Request) -> Response {
     };
     match written {
         Ok(()) => {
+            super::rt::file_saved(&p, was, new_text, &who_did);
             let version = super::versions::record_file(&p, &who, "viewer", None);
             j(
                 200,

@@ -280,3 +280,43 @@ async fn a_stale_whole_file_write_after_the_page_closed_keeps_the_typing() {
     let t = on_disk(&p, |t| t.contains("typed by the owner") && t.contains("by a worker")).await;
     assert_eq!(t, "# Plan\n\nline one\ntyped by the owner\nline two, by a worker\n");
 }
+
+/// The question the record is for: a worker wrote this and a person changed it
+/// to that. Asked of the file, of each actor, and as corrections alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_record_says_a_person_changed_what_a_worker_wrote() {
+    let s = serve().await;
+    let p = seed("record.md", "# Plan\n\n");
+    let mut page = s.page().await;
+    page.open(&p).await;
+    let (code, r) = s.call(As::Worker, "POST", "/api/doc/edit", Some(json!({"path": p,
+        "edits": [{"find": "# Plan\n\n", "replace": "# Plan\n\nWe ship on Friday.\n"}]}))).await;
+    assert_eq!(code, 200, "{r}");
+    page.until("y").await;
+    page.change("Friday", "Monday").await;
+    let ask = format!("/api/doc/edits?path={}&corrections=1", p.display());
+    let mut got = Value::Null;
+    for _ in 0..60 {
+        got = s.call(As::Owner, "GET", &ask, None).await.1;
+        if got["edits"].as_array().is_some_and(|a| !a.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let e = &got["edits"][0];
+    assert_eq!((got["measured"].as_bool(), got["n_considered"].as_i64()), (Some(true), Some(1)), "{got}");
+    assert_eq!((e["person"].as_str(), e["proven_by"].as_str(), e["worker"].as_str(), e["worker_proven_by"].as_str()),
+        (Some("owner"), Some("owner_credential"), Some("worker:doc-lane"), Some("worker_token")), "{e}");
+    assert_eq!((e["before"].as_str(), e["after"].as_str()), (Some("We ship on Friday."), Some("We ship on Monday.")));
+
+    let (_, all) = s.call(As::Worker, "GET", &format!("/api/doc/edits?path={}", p.display()), None).await;
+    assert_eq!(all["n_considered"], 2, "{all}");
+    assert_eq!(all["pending"], 0);
+    let first = &all["edits"][1];
+    assert_eq!((first["actor"].as_str(), first["on_behalf_of"].as_str(), first["via"].as_str()), (Some("worker:doc-lane"), Some("member:ann@x.com"), Some("doc_edit")));
+    assert!(first["request_id"].is_string() || first["trace_id"].is_string(), "{first}");
+    let (_, mine) = s.call(As::Worker, "GET", "/api/doc/edits?actor=worker:doc-lane", None).await;
+    assert!(mine["n_considered"].as_i64() >= Some(1), "{mine}");
+    assert_eq!(s.call(As::Worker, "GET", "/api/doc/edits?actor=owner", None).await.0, 403, "a worker may not read what the owner did across every file");
+    assert_eq!(s.call(As::Owner, "GET", "/api/doc/edits", None).await.0, 400);
+}
