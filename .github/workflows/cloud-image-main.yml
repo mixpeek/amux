@@ -29,10 +29,13 @@ on:
       - 'scripts/**'
   workflow_dispatch:
 
-# Only the newest commit matters: a push supersedes the build of the one before it.
+# A build that started finishes; of those waiting behind it, only the newest is
+# kept. Cancelling the one in progress built nothing for hours on 2026-12-23:
+# pushes came faster than a runner, so each push cancelled the last build and
+# the sandbox stayed 52 commits behind, without a security fix that had landed.
 concurrency:
   group: cloud-image-main
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/mixpeek/amux
