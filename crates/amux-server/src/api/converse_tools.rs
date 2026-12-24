@@ -781,6 +781,12 @@ fn voice_cap(result: &Value) -> usize {
 
 /// The earlier result `read_more` continues: the latest call of this conversation
 /// (of `tool`, when named), never another `read_more`.
+/// Whether a member's call wrote this tool-log entry. Entries from before the
+/// field existed were the owner's.
+fn logged_by_member(e: &Value) -> bool {
+    e["member"].as_bool().unwrap_or(false)
+}
+
 fn earlier_result(log: &[Value], tool: &str) -> Option<Value> {
     let e = log.iter().rev().find(|e| e["name"] != "read_more" && (tool.is_empty() || e["name"] == tool))?;
     // Kept past the log's size limit, a result is its text.
@@ -918,7 +924,7 @@ pub(crate) async fn run_once(state: &AppState, caller: &Caller, worker: &str, co
     let Some(cid) = conversation_id.filter(|_| !call_id.is_empty()) else {
         return run_tool(state, caller, worker, conversation_id, name, call_id, raw_args).await;
     };
-    let key = format!("{worker}/{cid}/{call_id}");
+    let key = format!("{worker}/{cid}/{call_id}/{}", if caller.member { "member" } else { "owner" });
     let dir = super::converse::store_root(&crate::config::amux_home()).join(worker);
     let fut = {
         let mut q = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
@@ -927,7 +933,11 @@ pub(crate) async fn run_once(state: &AppState, caller: &Caller, worker: &str, co
         } else {
             let (st, ca, w, c, n, id, a) = (state.clone(), caller.clone(), worker.to_string(), cid.to_string(), name.to_string(), call_id.to_string(), raw_args.clone());
             let task = tokio::spawn(async move {
-                if let Some(e) = read_tool_log(&dir, &c).into_iter().rev().find(|e| e["call_id"] == id.as_str()) {
+                // A replay serves only an entry this class of caller wrote, for
+                // the same tool: conversation ids are not bound to a caller, so
+                // a member naming the owner's call got the owner's result back.
+                if let Some(e) = read_tool_log(&dir, &c).into_iter().rev()
+                    .find(|e| e["call_id"] == id.as_str() && e["name"] == n.as_str() && logged_by_member(e) == ca.member) {
                     let (output, truncated, full_chars) = voice_output(&e["result"]);
                     return json!({"ok": e["ok"], "refused": e["refused"], "code": e["code"], "status": e["status"], "tool": n, "call_id": id,
                         "output": output, "truncated": truncated, "full_chars": full_chars, "ms": e["ms"], "repeated": true});
@@ -976,6 +986,8 @@ pub(crate) async fn run_tool(state: &AppState, caller: &Caller, worker: &str, co
             let code = out["body"]["code"].as_str().or_else(|| out["code"].as_str()).unwrap_or("").to_string();
             (!is_err, false, code, status, out)
         }
+        Plan::Status if member => (false, true, "converse_tool_member_refused".into(), 0,
+            json!({"error": "a worker's status is the owner's; a member can ask or tell the worker", "code": "converse_tool_member_refused"})),
         Plan::Status => {
             let (st, w) = (state.clone(), worker.clone());
             let facts = tokio::task::spawn_blocking(move || super::converse::live_facts(&st, &w)).await.unwrap_or_default();
@@ -1010,6 +1022,8 @@ pub(crate) async fn run_tool(state: &AppState, caller: &Caller, worker: &str, co
         Plan::More { part, tool } => {
             let log = conversation_id.as_deref()
                 .map(|c| read_tool_log(&super::converse::store_root(&crate::config::amux_home()).join(&worker), c)).unwrap_or_default();
+            // A member reads more only of results a member's call stored.
+            let log: Vec<Value> = log.into_iter().filter(|e| logged_by_member(e) == member).collect();
             match earlier_result(&log, &tool) {
                 Some(r) => {
                     more = Some(voice_part(&r, voice_cap(&r), part));
@@ -1106,6 +1120,7 @@ pub(crate) async fn run_tool(state: &AppState, caller: &Caller, worker: &str, co
         append_tool_log(&dir, cid, &json!({
             "t": super::converse::now_ms(), "call_id": call_id, "name": name, "arguments": parse_args(&raw_args),
             "ok": ok, "refused": refused, "code": code, "status": status, "ms": ms, "result": kept,
+            "member": member,
         }));
     }
     json!({
@@ -1412,3 +1427,7 @@ mod tests {
         assert!(asked.starts_with("why did it fail?") && asked.contains("Owner: the deploy one"), "{asked}");
     }
 }
+
+#[cfg(test)]
+#[path = "converse_tools_member_indep_tests.rs"]
+mod converse_tools_member_indep_tests;
