@@ -4995,6 +4995,87 @@ pub async fn session_bindings() -> Vec<(String, String, bool)> {
     out
 }
 
+/// One open page and the session it belongs to: a tab in the dashboard's Browser tab.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct OpenPage {
+    pub session: String,
+    pub profile: String,
+    pub title: String,
+    pub url: String,
+}
+
+/// Name every session's page from what Chrome lists. `browsers` is
+/// (profile, started_by, its `/json/list`). A browser whose starter has driven
+/// nothing yet still gets a row, so a page that is open is never missing.
+fn name_pages(
+    browsers: &[(String, String, serde_json::Value)],
+    bound: &std::collections::HashMap<String, String>,
+) -> Vec<OpenPage> {
+    let text = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out: Vec<OpenPage> = Vec::new();
+    for (profile, _, list) in browsers {
+        for t in list.as_array().into_iter().flatten() {
+            let id = text(t, "id");
+            for (session, _) in bound.iter().filter(|(_, tid)| **tid == id) {
+                out.push(OpenPage { session: session.clone(), profile: profile.clone(), title: text(t, "title"), url: text(t, "url") });
+            }
+        }
+    }
+    for (profile, by, _) in browsers {
+        if !by.is_empty() && !out.iter().any(|o| &o.session == by) {
+            out.push(OpenPage { session: by.clone(), profile: profile.clone(), title: String::new(), url: String::new() });
+        }
+    }
+    out.sort_by(|a, b| a.session.cmp(&b.session));
+    out.dedup_by(|a, b| a.session == b.session);
+    out
+}
+
+/// Every open page, by session.
+pub async fn open_pages() -> Vec<OpenPage> {
+    let running: Vec<(String, String, u16)> = RUNNING
+        .lock()
+        .expect("browser registry poisoned")
+        .values()
+        .map(|r| (r.profile.clone(), r.started_by.clone(), r.cdp_port))
+        .collect();
+    let lists = futures::future::join_all(running.iter().map(|r| cdp_list(r.2))).await;
+    let browsers: Vec<_> = running.into_iter().zip(lists)
+        .map(|((profile, by, _), l)| (profile, by, l.unwrap_or(Value::Null))).collect();
+    let bound = NATIVE_TARGETS.lock().expect("native targets poisoned").clone();
+    name_pages(&browsers, &bound)
+}
+
+#[cfg(test)]
+mod open_page_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_ends_when_the_page_has_reacted_and_gone_quiet() {
+        let pre = json!({"url": "u", "title": "t", "gen": "g", "mc": 1});
+        let post = |mc: i64, ready: &str| json!({"url": "u", "title": "t", "gen": "g", "mc": mc, "ready": ready});
+        assert!(came_to_rest(&pre, &post(4, "complete"), EFFECT_QUIET_MS));
+        assert!(!came_to_rest(&pre, &post(4, "complete"), EFFECT_QUIET_MS - 1), "still changing");
+        assert!(!came_to_rest(&pre, &post(4, "loading"), 500), "still loading");
+        assert!(!came_to_rest(&pre, &post(1, "complete"), 500), "nothing yet: it waits out the budget");
+    }
+
+    #[test]
+    fn every_open_page_is_named_once_by_its_session() {
+        let list = json!([
+            {"id": "T1", "type": "page", "title": "Orders", "url": "https://shop.test/orders"},
+            {"id": "T2", "type": "page", "title": "Docs", "url": "https://docs.test/"},
+            {"id": "T9", "type": "page", "title": "nobody's", "url": "about:blank"},
+        ]);
+        let browsers = vec![("work".to_string(), "seller".to_string(), list), ("home".into(), "idle".into(), Value::Null)];
+        let bound = [("seller", "T1"), ("owner-tab-2", "T2"), ("gone", "T7")].iter()
+            .map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let got = name_pages(&browsers, &bound);
+        assert_eq!(got.iter().map(|o| (o.session.as_str(), o.profile.as_str(), o.title.as_str())).collect::<Vec<_>>(),
+            [("idle", "home", ""), ("owner-tab-2", "work", "Docs"), ("seller", "work", "Orders")]);
+    }
+}
+
 // ---- observation caps (Python `_obs_cap`, D4: policy lives in env) --------
 
 pub fn obs_eval_cap() -> usize {
@@ -5766,9 +5847,23 @@ pub fn observed_effect(pre: &Value, post: Option<&Value>) -> Value {
            "title_changed": title_changed, "dom_mutations": mutations, "none_observed": none})
 }
 
+/// How often the page is read after an action, and how long it must have been
+/// still for the step to be over.
+const EFFECT_POLL_MS: u64 = 40;
+const EFFECT_QUIET_MS: u64 = 120;
+
+/// Has the page reacted and come to rest? `quiet_ms` is how long two reads have
+/// agreed. A page that has shown nothing yet is not at rest: it may be about to.
+fn came_to_rest(pre: &Value, post: &Value, quiet_ms: u64) -> bool {
+    quiet_ms >= EFFECT_QUIET_MS
+        && post["ready"] == "complete"
+        && observed_effect(pre, Some(post))["none_observed"] == json!(false)
+}
+
 /// Read the post-action state until `expect` holds or the time runs out. With
-/// no expectation it settles briefly and reads once, so `observed_effect` is
-/// still reported. Evals that fail (a navigation tears the context down) are
+/// no expectation it returns once the page has reacted and gone quiet, and
+/// never later than 600 ms (it used to sleep all 600 on every click), so
+/// `observed_effect` is still reported. Evals that fail (a navigation tears the context down) are
 /// retried, never read as success.
 pub async fn verify_effect(
     c: &mut CdpClient,
@@ -5787,19 +5882,24 @@ pub async fn verify_effect(
     let js = effect_post_js(exp, index);
     let mut post: Option<Value> = None;
     let mut results = serde_json::Map::new();
+    let mut still_since = started;
     loop {
-        tokio::time::sleep(std::time::Duration::from_millis(if expect.is_some() { 150 } else { budget_ms })).await;
+        tokio::time::sleep(std::time::Duration::from_millis(EFFECT_POLL_MS)).await;
         if let Ok(v) = c.eval(&js, 5).await {
             if v.is_object() {
                 results = expect_results(exp, pre, &v);
+                if post.as_ref() != Some(&v) {
+                    still_since = std::time::Instant::now();
+                }
                 post = Some(v);
             }
         }
-        let all_met = expect.is_some() && !results.is_empty() && results.values().all(|b| b == &json!(true));
-        if expect.is_none() && post.is_some() {
-            break;
-        }
-        if all_met || started.elapsed().as_millis() as u64 >= budget_ms {
+        let done = if expect.is_some() {
+            !results.is_empty() && results.values().all(|b| b == &json!(true))
+        } else {
+            post.as_ref().is_some_and(|p| came_to_rest(pre, p, still_since.elapsed().as_millis() as u64))
+        };
+        if done || started.elapsed().as_millis() as u64 >= budget_ms {
             break;
         }
     }

@@ -3,9 +3,12 @@
 //! owner's mouse and keys back.
 //!
 //! Chrome sends a picture only when the page changes (`Page.startScreencast`)
-//! and waits for each to be acknowledged. The acknowledgement comes from the
-//! viewer once it has drawn the picture, so a slow phone gets fewer pictures
-//! instead of late ones. When this cannot open, the tab goes on fetching
+//! and waits for each to be acknowledged. Up to `WINDOW` pictures may be on
+//! their way to the viewer at once: waiting for each one to come back made the
+//! picture rate one per round trip, which over a phone's link is a slide show.
+//! Past that, the acknowledgement waits for the viewer to draw, so a slow link
+//! gets fewer pictures instead of late ones. Pictures are asked for at the size
+//! the viewer shows them. When this cannot open, the tab goes on fetching
 //! screenshots as it did before.
 //!
 //! OWNER ONLY. Input here skips the per-action checks a worker's verbs pass,
@@ -26,6 +29,22 @@ use tokio_tungstenite::tungstenite::Message as Cdp;
 
 /// How often the control line is refreshed and the tab checked for a change.
 const TICK: Duration = Duration::from_secs(2);
+/// Pictures on their way to the viewer before Chrome is asked to hold back.
+const WINDOW: usize = 3;
+/// How often the pointer's shape is read while the mouse moves.
+const POINTER: Duration = Duration::from_millis(80);
+
+/// Chrome's screencast for a viewer `w` by `h` device pixels.
+fn cast(w: i64, h: i64) -> Value {
+    json!({ "format": "jpeg", "quality": 75, "maxWidth": w.clamp(320, 2560), "maxHeight": h.clamp(320, 2560), "everyNthFrame": 1 })
+}
+
+/// What the pointer looks like at a point (a hand over a link, a bar over text).
+fn pointer_js(x: f64, y: f64) -> String {
+    format!("(()=>{{let e=document.elementFromPoint({x},{y});while(e&&e.shadowRoot){{const n=e.shadowRoot.elementFromPoint({x},{y});if(!n||n===e)break;e=n}}if(!e)return 'default';\
+        const c=getComputedStyle(e).cursor.split(',').pop().trim();if(c!=='auto')return c;\
+        return e.closest('a[href]')?'pointer':e.matches('input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable]')?'text':'default'}})()")
+}
 
 pub async fn live(
     State(state): State<AppState>,
@@ -185,12 +204,13 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
             to_chrome.send(Cdp::Text(json!({ "id": next_id, "method": $method, "params": $params }).to_string())).await
         }};
     }
-    let cast = json!({ "format": "jpeg", "quality": 70, "maxWidth": 1600, "maxHeight": 1600, "everyNthFrame": 1 });
-    if chrome_call!("Page.enable", json!({})).is_err() || chrome_call!("Page.startScreencast", cast).is_err() {
+    if chrome_call!("Page.enable", json!({})).is_err() || chrome_call!("Page.startScreencast", cast(1600, 1600)).is_err() {
         give_up!("the tab closed".into());
     }
     let mut tick = tokio::time::interval(TICK);
-    let (mut frames, mut size, mut unacked) = (0u64, (0i64, 0i64), VecDeque::new());
+    let (mut frames, mut size, mut unacked) = (0u64, (0i64, 0i64), VecDeque::<Value>::new());
+    // Pictures the viewer has not drawn yet, and the read of the pointer's shape.
+    let (mut in_flight, mut shape_id, mut shape_at, mut shape) = (0usize, 0u64, None::<Instant>, String::new());
     let why: String = loop {
         tokio::select! {
             m = from_viewer.next() => {
@@ -201,10 +221,25 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
                 };
                 let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                 if v["t"] == "ack" {
+                    in_flight = in_flight.saturating_sub(1);
                     if let Some(id) = unacked.pop_front() {
                         if chrome_call!("Page.screencastFrameAck", json!({ "sessionId": id })).is_err() { break "tab closed".into(); }
                     }
                     continue;
+                }
+                if v["t"] == "view" {
+                    // Asking again replaces the running screencast.
+                    let ask = cast(v["w"].as_i64().unwrap_or(1600), v["h"].as_i64().unwrap_or(1600));
+                    unacked.clear();
+                    if chrome_call!("Page.startScreencast", ask).is_err() { break "tab closed".into(); }
+                    continue;
+                }
+                if v["t"] == "move" && hand.held == 0 && shape_at.is_none_or(|t| t.elapsed() >= POINTER) {
+                    if let (Some(x), Some(y)) = (v["x"].as_f64(), v["y"].as_f64()) {
+                        shape_at = Some(Instant::now());
+                        if chrome_call!("Runtime.evaluate", json!({ "expression": pointer_js(x, y), "returnByValue": true })).is_err() { break "tab closed".into(); }
+                        shape_id = next_id;
+                    }
                 }
                 match hand.take(&v) {
                     Ok(calls) => {
@@ -222,6 +257,14 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
                     Some(Ok(_)) => continue,
                 };
                 let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+                if shape_id != 0 && v["id"] == shape_id {
+                    let now = v["result"]["result"]["value"].as_str().unwrap_or("default");
+                    if now != shape {
+                        shape = now.to_string();
+                        if to_viewer.send(text(json!({ "t": "pointer", "pointer": shape }))).await.is_err() { break "viewer closed".into(); }
+                    }
+                    continue;
+                }
                 let p = &v["params"];
                 let say = match v["method"].as_str() {
                     Some("Page.screencastFrame") => {
@@ -232,7 +275,12 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
                             if to_viewer.send(text(json!({ "t": "size", "w": size.0, "h": size.1 }))).await.is_err() { break "viewer closed".into(); }
                         }
                         let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(p["data"].as_str().unwrap_or("")) else { continue };
-                        unacked.push_back(p["sessionId"].clone());
+                        in_flight += 1;
+                        if in_flight < WINDOW {
+                            if chrome_call!("Page.screencastFrameAck", json!({ "sessionId": p["sessionId"] })).is_err() { break "tab closed".into(); }
+                        } else {
+                            unacked.push_back(p["sessionId"].clone());
+                        }
                         if frames == 0 {
                             tracing::info!(session, first_frame_ms = started.elapsed().as_millis() as u64, width = size.0, height = size.1,
                                 measured = true, n_considered = 1, verdict = "browser_live_started", "[browser] the owner is watching this tab live");
@@ -280,6 +328,12 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_are_asked_for_at_the_viewers_size_within_bounds() {
+        assert_eq!(cast(390, 700)["maxWidth"], 390);
+        assert_eq!((cast(9999, 1)["maxWidth"].clone(), cast(9999, 1)["maxHeight"].clone()), (json!(2560), json!(320)));
+    }
 
     fn kinds(calls: &[Call]) -> Vec<String> {
         calls.iter().map(|(m, p)| p["type"].as_str().map(str::to_string).unwrap_or_else(|| format!("{m}:{}", p["enabled"]))).collect()

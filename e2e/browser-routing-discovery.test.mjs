@@ -25,7 +25,7 @@ async function fixture(run){
 test('late saved default preserves explicit Work and logs the discarded selection',()=>fixture(async({p,reports,hold,release})=>{
  const {pending}=await hold();await p.selectOption('#bw-profile','work');release();await pending;
  assert.equal(await p.inputValue('#bw-profile'),'work');assert.equal(await p.inputValue('#bw-cdp-profile'),'Profile Work');assert(await p.locator('#bw-cua-enabled').isChecked());
- await p.waitForFunction(()=>document.querySelector('#bw-routing-status').textContent.includes('Profile Work'));
+ await p.waitForFunction(()=>document.querySelector('#bw-cdp-profile').value==='Profile Work');
  assert(reports.some(r=>r.reason==='owner_selected_profile_during_load'&&r.measured&&r.n_considered===1));
 }));
 test('older GET cannot replace the newer owner save',()=>fixture(async({p,reports,hold,release})=>{

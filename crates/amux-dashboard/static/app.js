@@ -484,7 +484,7 @@ function _icon(name, cls, label) {
 
 // Populate tab-ico spans from data-ic attributes at load time
 (function () {
-  const fill = () => document.querySelectorAll('.tab-ico[data-ic]').forEach(el => {
+  const fill = () => document.querySelectorAll('.tab-ico[data-ic], .bw-ic[data-ic]').forEach(el => {
     const n = el.dataset.ic; const b = _LUCIDE[n];
     if (b) el.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + b + '</svg>';
   });
@@ -24323,6 +24323,7 @@ function openPeek(name, opts) {
 
 function closePeek() {
   if (_frozenWorker(null)) return;
+  _peekBrowserStop();   // the browser goes back to its own tab
   // The terminal is all an embedded page has. When nothing else opened in its place, it stays.
   if (window._peekEmbed && peekSession) setTimeout(() => {
     if (!peekSession && activeView === 'sessions') { _peekEmbedOpened = false; _maybeAutoOpenEmbedPeek(); }
@@ -25002,20 +25003,40 @@ let _peekBrowserRows = [];        // newest first, as loaded (the poll's page pl
 let _peekBrowserMore = false;     // the server has rows older than the last one loaded
 let _peekBrowserPage = '';        // a page chosen in the head: only its steps are listed
 const _PBT_LIMIT = 80;
-function _peekBrowserStart() {
-  _peekBrowserStop();
+// The steps panel of whichever browser is on screen, in either home.
+function _pbtRestart() {
+  if (_peekBrowserTimer) clearInterval(_peekBrowserTimer);
   _peekBrowserSig = null;
   _peekBrowserRows = [];
   _peekBrowserMore = false;
   _peekBrowserPage = '';
+  const list = document.getElementById('peek-browser-list'), head = document.getElementById('peek-browser-head');
+  if (list) list.innerHTML = '';
+  if (head) head.innerHTML = '';
+  document.getElementById('peek-browser-count').textContent = '';
   _peekBrowserLoad();
   _peekBrowserTimer = setInterval(() => {
-    if (document.hidden || _peekTab !== 'browser') return;
+    if (document.hidden || !_bwShown() || document.getElementById('bw-shell').dataset.side !== 'steps') return;
     _peekBrowserLoad();
   }, 3000);
 }
+function _peekBrowserStart() {
+  if (_bwHost !== 'peek') _bwBefore = _bwSession;
+  _bwHostTo('peek');
+  _bwSession = '';                   // so the same worker opened again starts clean
+  _bwWatch(peekSession);
+  _bwLoadProfiles();
+  if (!_bwPhone()) _bwSide('steps');
+}
+// Every other worker tab, and closing the worker, lands here.
 function _peekBrowserStop() {
+  if (_bwHost !== 'peek') return;
+  _bwStopLive();
   if (_peekBrowserTimer) { clearInterval(_peekBrowserTimer); _peekBrowserTimer = null; }
+  _bwHostTo('tab');
+  _bwSide(false);
+  _bwSession = _bwBefore || 'amux';
+  if (activeView === 'browser') { const s = _bwSession; _bwSession = ''; _bwWatch(s); }
 }
 async function _pbtFetch(w, before) {
   const q = 'limit=' + _PBT_LIMIT + '&session=' + encodeURIComponent(w) + (before ? '&before=' + before : '');
@@ -25026,10 +25047,10 @@ async function _pbtFetch(w, before) {
 }
 async function _peekBrowserLoad() {
   const list = document.getElementById('peek-browser-list');
-  const w = peekSession;
+  const w = _bwSession;
   if (!list || !w) return;
   const d = await _pbtFetch(w, 0);
-  if (w !== peekSession) return;
+  if (w !== _bwSession) return;
   if (!d || !d.measured) {
     if (!list.children.length) list.innerHTML = '<li class="pcu-empty">Could not read the browser trace.</li>';
     return;
@@ -25043,18 +25064,18 @@ async function _peekBrowserLoad() {
   if (sig === _peekBrowserSig) return;
   _peekBrowserSig = sig;
   const badge = document.getElementById('peek-tab-browser-count');
-  if (badge) badge.textContent = d.n_considered ? String(d.n_considered) : '';
+  if (badge && _bwHost === 'peek') badge.textContent = d.n_considered ? String(d.n_considered) : '';
   const count = document.getElementById('peek-browser-count');
-  if (count) count.textContent = d.n_considered ? d.n_considered + ' steps' : '';
+  if (count) count.textContent = d.n_considered ? String(d.n_considered) : '';
   _peekBrowserRender();
 }
 async function _peekBrowserOlder(btn) {
-  const w = peekSession;
+  const w = _bwSession;
   const last = _peekBrowserRows[_peekBrowserRows.length - 1];
   if (!w || !last) return;
   if (btn) btn.disabled = true;
   const d = await _pbtFetch(w, last.id);
-  if (w !== peekSession) return;
+  if (w !== _bwSession) return;
   if (!d || !d.measured) { showToast('Could not read older steps'); if (btn) btn.disabled = false; return; }
   _peekBrowserRows = _peekBrowserRows.concat(d.rows || []);
   _peekBrowserMore = !!d.truncated;
@@ -25186,8 +25207,8 @@ function _peekBrowserRender() {
       + (d.detail ? '<span class="pcu-detail">' + esc(d.detail) + '</span>' : '') + page + ms
       + (d.verdict ? '<span class="pcu-verdict">' + esc(d.verdict) + '</span>' : '') + '</div>' + shot + '</li>';
   }).join('') + (_peekBrowserMore ? '<li class="pcu-empty"><button type="button" class="btn" onclick="_peekBrowserOlder(this)">Load older steps</button></li>' : '');
-  const root = list.closest('.peek-computer-panel') || list;
-  root.querySelectorAll('.pcu-shot').forEach(b => { b.onclick = () => openFilePreview(b.dataset.path); });
+  document.querySelectorAll('#bw-steps .pcu-shot').forEach(b => { b.onclick = () => openFilePreview(b.dataset.path); });
+  if (!_bwOpenHere() && !_bwHasFrame) _bwStart();   // the last picture stands in for a closed browser
 }
 
 function togglePeekSplit() {
@@ -56886,7 +56907,7 @@ function switchView(view) {
   if (view === 'metrics') { _metricsLoad(); _metricsApplySidebarState(); try { const m = localStorage.getItem('amux_metrics_mode'); if (m && ['system','host','resources','velocity','disk'].includes(m)) _metricsSetMode(m); } catch(e) {} } // always refresh on tab switch
   if (view === 'cost') _costLoad();
   if (view === 'disk') _reclaimLoad(); else { if (typeof _reclaimStopPolling === 'function') _reclaimStopPolling(); if (typeof _tierStopPolling === 'function') _tierStopPolling(); }
-  if (view === 'browser') _bwInit(); else if (typeof _bwStopLive === 'function') _bwStopLive();
+  if (view === 'browser') _bwInit(); else if (_bwHost !== 'peek' && typeof _bwStopLive === 'function') _bwStopLive();
 
   if (view === 'journal') _journalInit();
   if (view === 'habits') _habitsLoad();
@@ -77980,7 +78001,6 @@ async function _handleDeeplink(hash) {
       if (document.getElementById('browser-view') && document.getElementById('tab-browser')) {
         if (sess) { try { _bwSession = sess; } catch(e) {} }
         try { switchView('browser'); } catch(e) {}   // calls _bwInit()
-        try { _bwSessionLabelSync(); } catch(e) {}
         setTimeout(() => { try { _bwSetLive(true); } catch(e) {} }, 250);
         return;
       }
@@ -87288,7 +87308,32 @@ let _bwWantFrame = false;      // we've navigated and EXPECT a live frame — a 
                                // viewport now is a failure, not the initial state
 let _bwHasFrame = false;       // a frame has actually painted since the last nav
 let _bwShotFails = 0;          // consecutive silent live-tick failures (for backoff msg)
-let _bwAgentCtl = null;        // AbortController for the running agent task
+
+// Where the shell is ('tab' or 'peek'). var: a worker's tab can be restored
+// before this line of the script has run.
+var _bwHost, _bwBefore = '';
+let _bwOpen = [];              // every open page, from GET /api/browser/control
+let _bwPollTimer = null;
+let _bwProfileRows = [];
+let _bwOffer = true;           // the import offer, until Not now
+function _bwPhone() { return matchMedia('(max-width: 600px)').matches; }
+function _bwShown() { return _bwHost === 'peek' ? !!peekSession && _peekTab === 'browser' : activeView === 'browser'; }
+function _bwOwn(session) { return session === 'amux' || /^owner-tab-/.test(session); }
+function _bwOpenHere() { return _bwOpen.find(o => o.session === _bwSession); }
+function _bwHostTo(where) {
+  const shell = document.getElementById('bw-shell'), home = document.getElementById(where === 'peek' ? 'peek-browser-panel' : 'browser-view');
+  if (shell.parentElement !== home) home.appendChild(shell);
+  shell.dataset.host = _bwHost = where;
+  _bwPoll();
+}
+// Who has a page open, every few seconds while a browser is on screen.
+function _bwPoll() {
+  if (_bwPollTimer) clearInterval(_bwPollTimer);
+  _bwPollTimer = setInterval(() => {
+    if (!_bwShown()) { if (_bwHost !== 'peek') { clearInterval(_bwPollTimer); _bwPollTimer = null; } return; }
+    if (!document.hidden) _bwLoadWatch();
+  }, 4000);
+}
 
 async function _bwInit() {
   // Reload the profile list on EVERY switch to the tab, not once per page load.
@@ -87298,29 +87343,238 @@ async function _bwInit() {
   // and the dropdown showed only "Auto profile". It is one small GET; a stale
   // picker costs far more than re-fetching it.
   _bwInited = true;
-  _bwSessionLabelSync();
+  if (_bwHost === 'peek') return;
+  _bwHostTo('tab');
+  _bwTabs();
+  _bwStart();
   _bwLoadWatch();
   await _bwLoadProfiles();
   await _bwLoadTargets();
   await _bwLoadRouting();
 }
 
-// Show WHICH session's browser is on screen. The view defaults to 'amux' and
-// there is no session picker, so a human arriving via a #browser=<session>
-// deep link (AMUX-3073) would otherwise have no way to tell they are looking at
-// another session's browser rather than amux's. Named non-amux sessions get a
-// visible chip; the default stays quiet so nothing changes for the common case.
-function _bwSessionLabelSync() {
-  const el = document.getElementById('bw-session');
-  if (!el) return;
-  if (_bwSession && _bwSession !== 'amux') {
-    el.textContent = _bwSession;
-    el.style.display = '';
-  } else {
-    el.textContent = '';
-    el.style.display = 'none';
-  }
+// ── Tabs: your own pages first, then each worker's ──
+function _bwTabName(o) {
+  if (o.title) return o.title;
+  try { return new URL(o.url).host || 'New tab'; } catch (e) { return 'New tab'; }
 }
+function _bwTabRows() {
+  const rows = _bwOpen.slice();
+  if (!rows.some(o => o.session === 'amux')) rows.push({ session: 'amux', title: '', url: '' });
+  if (!rows.some(o => o.session === _bwSession)) rows.push({ session: _bwSession, title: '', url: '' });
+  return rows.sort((a, b) => (_bwOwn(b.session) - _bwOwn(a.session)) || a.session.localeCompare(b.session, undefined, { numeric: true }));
+}
+function _bwTabs() {
+  const el = document.getElementById('bw-tabs');
+  if (!el) return;
+  const html = _bwTabRows().map(o => {
+    const own = _bwOwn(o.session), on = o.session === _bwSession, name = _bwTabName(o);
+    return '<div class="bw-tab"' + (on ? ' data-on' : '') + '>'
+      + '<button type="button" role="tab" class="btn btn-text bw-tab-name" aria-selected="' + on + '" data-session="' + esc(o.session) + '" title="' + esc((own ? '' : o.session + ': ') + name) + '" onclick="_bwWatch(this.dataset.session)">'
+      + (o.worker_active ? '<span class="bw-dot" role="img" aria-label="' + esc(o.session) + ' is using this page"></span>' : '')
+      + (own ? '' : '<span class="bw-tab-who">' + esc(o.session) + '</span>') + '<span>' + esc(name) + '</span></button>'
+      + (own && (_bwOpen.some(x => x.session === o.session) || o.session !== 'amux') ? '<button type="button" class="btn btn-text bw-tool" data-session="' + esc(o.session) + '" aria-label="Close ' + esc(name) + '" title="Close" onclick="_bwCloseTab(this.dataset.session)">' + _icon('x') + '</button>' : '') + '</div>';
+  }).join('') + '<button type="button" class="btn btn-text bw-tool" onclick="_bwNewTab()" title="New tab" aria-label="New tab">' + _icon('plus') + '</button>';
+  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+}
+function _bwNewTab() {
+  let n = 2;
+  while (_bwTabRows().some(o => o.session === 'owner-tab-' + n)) n++;
+  _bwWatch('owner-tab-' + n);
+  document.getElementById('bw-url').focus();
+}
+async function _bwCloseTab(session) {
+  const open = _bwOpen.find(o => o.session === session);
+  if (open) {
+    try {
+      const r = await fetch('/api/browser/routing/request', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ verb: 'stop', session, body: { profile: open.profile } }) });
+      const d = await r.json();
+      if (!r.ok || d.error) { showToast('Not closed: ' + (d.error || 'HTTP ' + r.status)); return; }
+    } catch (e) { showToast('Not closed: ' + e.message); return; }
+  }
+  _bwOpen = _bwOpen.filter(o => o.session !== session);
+  if (session === _bwSession) _bwWatch('amux'); else _bwTabs();
+}
+
+// ── The address ──
+// What Athena does with it: a host becomes https, localhost http, and anything
+// else is a search.
+function _bwAddressUrl(text) {
+  const t = text.trim();
+  if (!t) return '';
+  if (/^(https?|about|file):/i.test(t)) return t;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/i.test(t)) return 'http://' + t;
+  if (!/\s/.test(t) && /^[^/?#]+\.[a-z][a-z0-9-]+(:\d+)?([/?#]|$)/i.test(t)) return 'https://' + t;
+  return 'https://www.google.com/search?q=' + encodeURIComponent(t);
+}
+function _bwAddress(force) {
+  const el = document.getElementById('bw-url');
+  if (!force && document.activeElement === el) return;   // not under the owner's typing
+  el.value = _bwCurrentUrl === 'about:blank' ? '' : _bwCurrentUrl;
+}
+function _bwNav(action) { _bwAction({ action }, action === 'reload' ? 'Reloading…' : 'Going forward…'); }
+function _bwOpenOut() {
+  if (!/^https?:/.test(_bwCurrentUrl)) { showToast('No page is open here yet'); return; }
+  window.open(_bwCurrentUrl, '_blank', 'noopener');
+}
+
+// ── The page before there is one ──
+function _bwStart() {
+  const ph = document.getElementById('bw-placeholder');
+  if (!ph || _bwHasFrame || _bwWantFrame) return;
+  ph.style.display = '';
+  let html;
+  if (!_bwOwn(_bwSession)) {
+    const last = _peekBrowserRows.find(x => x.data && x.data.screenshot);
+    html = '<h2>' + esc(_bwSession) + ' has no page open</h2><p>'
+      + (last ? 'This is the last one it saw, ' + esc(timeAgo(last.ts)) + '.' : 'When it opens one, it shows here live, and you can take over.') + '</p>'
+      + (last ? _pbtShot(last.data.screenshot, true) : '')
+      + '<button type="button" class="btn" onclick="_bwSide(\'steps\')">See its steps</button>';
+  } else {
+    const pick = document.getElementById('bw-profile').value;
+    const rows = _bwProfileRows.slice().sort((a, b) => (b.signed_in_to || []).length - (a.signed_in_to || []).length).slice(0, 12);
+    html = '<h2>Browser</h2><p>Search or enter an address above, or ask a worker to find something for you.</p>'
+      + (_bwOffer && !_bwOfferOff() ? '<section class="bw-offer" aria-label="Stay signed in to your sites"><p><strong>Stay signed in to your sites.</strong> Bring your sign-ins from Chrome or another browser. Passwords are not imported, and nothing leaves this Mac.</p>'
+        + '<button type="button" class="btn" onclick="_bwOfferNo(true)">Don&#39;t show again</button><button type="button" class="btn" onclick="_bwOfferNo()">Not now</button><button type="button" class="btn primary" onclick="_bwImportProfile()">Import&hellip;</button></section>' : '')
+      + '<div class="bw-profiles" role="group" aria-label="Open the page as">'
+      + rows.map(p => '<button type="button" class="btn bw-prof" aria-pressed="' + (p.name === pick) + '" data-name="' + esc(p.name) + '" onclick="_bwPickProfile(this.dataset.name)"><span>' + esc(p.label || p.name) + '</span><span class="s">'
+        + esc((p.signed_in_to || []).length ? 'Signed in to ' + (p.signed_in_to || []).slice(0, 3).join(', ') : (p.domains || []).slice(0, 3).join(', ') || 'No sign-ins yet') + '</span></button>').join('')
+      + '<button type="button" class="btn bw-prof" onclick="_bwNewProfile()"><span>New profile&hellip;</span><span class="s">Sign in once, use it every time</span></button></div>';
+  }
+  if (ph._html !== html || !ph.firstChild) { ph._html = html; ph.innerHTML = html; }
+  ph.querySelectorAll('.pcu-shot').forEach(b => { b.onclick = () => openFilePreview(b.dataset.path); });
+}
+function _bwOfferOff() { try { return localStorage.getItem('amux_bw_offer') === 'off'; } catch (e) { return false; } }
+function _bwOfferNo(always) {
+  _bwOffer = false;
+  if (always) try { localStorage.setItem('amux_bw_offer', 'off'); } catch (e) { console.warn('[browser] choice not kept', e); }
+  _bwStart();
+}
+function _bwPickProfile(name) {
+  const sel = document.getElementById('bw-profile');
+  sel.value = sel.value === name ? '' : name;
+  _bwRoutingProfileChanged();
+  _bwStart();
+  document.getElementById('bw-url').focus();
+}
+
+// ── More, setup and the side panel ──
+function _bwMore(e) {
+  const chrome = !_bwBackend().startsWith('ios:'), own = _bwOwn(_bwSession);
+  const keys = document.getElementById('bw-keys');
+  _homeMenuShow(e, [
+    _bwPhone() ? { key: 'reload', icon: _icon('refresh-cw'), label: 'Reload', go: () => _bwNav('reload') } : null,
+    _bwPhone() ? { key: 'forward', icon: _icon('arrow-right'), label: 'Forward', go: () => _bwNav('forward') } : null,
+    _bwPhone() ? { key: 'out', icon: _icon('external-link'), label: 'Open in your browser', go: _bwOpenOut } : null,
+    _bwPhone() && _bwHost !== 'peek' ? { key: 'newtab', icon: _icon('plus'), label: 'New tab', go: _bwNewTab } : null,
+    { key: 'keys', icon: _icon('keyboard'), label: keys.hidden ? 'Type and press keys' : 'Hide the typing row', go: () => { keys.hidden = !keys.hidden; _bwStreamFit(); } },
+    { key: 'picture', icon: _icon('camera'), label: 'Refresh the picture', go: () => _bwScreenshot() },
+    { key: 'live', icon: _icon(_bwLive ? 'pause' : 'play'), label: _bwLive ? 'Pause live view' : 'Resume live view', go: _bwToggleLive },
+    chrome && own ? { key: 'new', icon: _icon('user'), label: 'New profile…', go: _bwNewProfile } : null,
+    chrome && own ? { key: 'import', icon: _icon('download'), label: 'Import sign-ins…', go: _bwImportProfile } : null,
+    chrome ? { key: 'save', icon: _icon('save'), label: 'Save this site to a profile…', go: _bwSaveProfile } : null,
+    { key: 'elements', icon: _icon('list'), label: 'Elements on the page', go: _bwToggleElements },
+    chrome ? { key: 'inspect', icon: _icon('wrench'), label: 'Console, network and errors', go: _bwToggleInspect } : null,
+    chrome && own ? { key: 'window', icon: _icon('app-window'), label: 'Point out the amux window', go: _bwIdentify } : null,
+    _bwHost !== 'peek' ? { key: 'setup', icon: _icon('settings'), label: 'Browser setup', go: () => _bwSetup(true) } : null,
+  ].filter(Boolean));
+}
+function _bwSetup(on) { document.getElementById('bw-setup').hidden = !on; _bwStreamFit(); }
+function _bwSide(tab) {
+  const shell = document.getElementById('bw-shell');
+  const next = tab === false ? '' : tab || (shell.dataset.side ? '' : (_bwHost === 'peek' ? 'steps' : 'ask'));
+  const was = shell.dataset.side;
+  shell.dataset.side = next;
+  document.getElementById('bw-side-btn').setAttribute('aria-pressed', String(!!next));
+  for (const t of ['ask', 'steps']) document.getElementById('bw-side-' + t).setAttribute('aria-selected', String(next === t));
+  if (next === 'steps' && was !== 'steps') _pbtRestart();
+  if (next === 'ask') _bwAskFill();
+  _bwStreamFit();
+}
+function _bwSideTab(tab) { _bwSide(tab); }
+
+// ── Ask a worker about this page ──
+function _bwAskWho() {
+  if (!_bwOwn(_bwSession)) return _bwSession;
+  const el = document.getElementById('bw-ask-worker');
+  return el.value;
+}
+function _bwAskPick(name) { try { localStorage.setItem('amux_bw_ask', name); } catch (e) { console.warn('[browser] choice not kept', e); } }
+function _bwAskFill() {
+  const el = document.getElementById('bw-ask-worker'), row = el.closest('.bw-ask-who'), own = _bwOwn(_bwSession);
+  row.hidden = !own;
+  const who = own ? null : _bwSession;
+  if (own) {
+    let last = el.value; try { last = last || localStorage.getItem('amux_bw_ask') || ''; } catch (e) { console.warn('[browser] choice not read', e); }
+    const names = sessions.filter(s => !s.archived).map(s => s.name).sort((a, b) => a.localeCompare(b));
+    el.innerHTML = '<option value="">Choose a worker</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+    if (names.includes(last)) el.value = last;
+  }
+  document.getElementById('bw-ask-text').placeholder = who ? 'What should ' + who + ' do with this page?' : 'What should it do with this page?';
+  _bwCommentsShow();
+}
+async function _bwAsk() {
+  const box = document.getElementById('bw-ask-text'), btn = document.getElementById('bw-ask-send'), who = _bwAskWho();
+  const said = box.value.trim(), notes = _bwComments.filter(c => c.text.trim());
+  if (!who) { showToast('Choose a worker to ask'); document.getElementById('bw-ask-worker').focus(); return; }
+  if (!said && !notes.length) { box.focus(); return; }
+  const here = _bwOpenHere(), page = /^https?:/.test(_bwCurrentUrl) ? _bwCurrentUrl : '';
+  const text = [said || 'Please act on my comments on this page.',
+    page ? 'Page: ' + (here && here.title ? here.title + ' ' : '') + page : '',
+    page ? (_bwOwn(_bwSession)
+      ? 'It is open in my Browser tab' + (_bwActiveProfile ? ' under the browser profile "' + _bwActiveProfile + '"' : '') + '. Open it in your own amux browser to work on it.'
+      : 'It is the page open in your amux browser.') : '',
+    notes.length ? 'My comments on it:\n' + notes.map(c => c.n + '. On ' + c.el + ': ' + c.text.trim()).join('\n') : ''].filter(Boolean).join('\n\n');
+  btn.disabled = true;
+  try {
+    const r = await doSend(who, text);
+    if (r !== 'sent' && r !== 'queued') { showToast('Not sent. Your words are kept.'); return; }
+    const log = document.getElementById('bw-ask-log'), row = document.createElement('div');
+    row.innerHTML = esc(said || notes.length + (notes.length === 1 ? ' comment' : ' comments')) + '<div class="ui-help">' + (r === 'sent' ? 'Sent to ' : 'Waiting to reach ') + esc(who) + ' <button type="button" class="btn btn-sm">Open the conversation</button></div>';
+    row.querySelector('button').onclick = () => { if (_bwHost === 'peek') setPeekTab('terminal'); else openPeek(who); };
+    log.appendChild(row); log.scrollTop = log.scrollHeight;
+    box.value = '';
+    _bwCommentsClear();
+  } finally { btn.disabled = false; }
+}
+
+// ── Comments on the page ──
+let _bwComments = [];
+function _bwCommentMode(on) {
+  const shell = document.getElementById('bw-shell'), next = on === undefined ? !('commenting' in shell.dataset) : on;
+  if (next && !_bwHasFrame) { showToast('Open a page first'); return; }
+  if (next) shell.dataset.commenting = ''; else delete shell.dataset.commenting;
+  document.getElementById('bw-comment-btn').setAttribute('aria-pressed', String(next));
+  if (next) _bwStatus('Click what you want to comment on');
+}
+// Names the element without reading what is typed in it.
+const _BW_AT = '(()=>{const e=document.elementFromPoint(X,Y);if(!e)return "";const n=e.closest("a,button,input,select,textarea,[role=button],h1,h2,h3,img,label")||e;'
+  + 'const w=(n.getAttribute("aria-label")||n.getAttribute("alt")||n.getAttribute("placeholder")||(/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName)?"":n.innerText)||"").replace(/\\s+/g," ").trim().slice(0,80);'
+  + 'return n.tagName.toLowerCase()+(n.id?"#"+n.id:"")+(w?" \\""+w+"\\"":"")})()';
+async function _bwCommentAt(event) {
+  if (!_bwViewport) return;
+  const p = _bwPoint(event), c = { n: (_bwComments.at(-1)?.n || 0) + 1, x: p.x / _bwViewport.w * 100, y: p.y / _bwViewport.h * 100, el: 'the point ' + p.x + ', ' + p.y, text: '' };
+  _bwComments.push(c);
+  _bwCommentMode(false);
+  _bwSide('ask');
+  document.querySelector('#bw-comments li:last-child textarea')?.focus();
+  try {
+    const d = await (await _bwFetch('/api/browser/action', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'eval', script: _BW_AT.replace('X', p.x).replace('Y', p.y), session: _bwSession }) })).json();
+    const got = (d.data || {}).result ?? d.result;
+    if (typeof got === 'string' && got) { c.el = got; const el = document.querySelector('#bw-comments [data-n="' + c.n + '"] .el'); if (el) el.textContent = got; }
+  } catch (e) { _bwStatus('The comment keeps its place on the page; the element could not be read: ' + e.message); }
+}
+function _bwCommentsShow() {
+  document.getElementById('bw-comments').innerHTML = _bwComments.map(c => '<li data-n="' + c.n + '"><span class="n">' + c.n + '</span><div><div class="el">' + esc(c.el) + '</div>'
+    + '<textarea class="input" rows="2" placeholder="What should change here?" aria-label="Comment ' + c.n + '" oninput="_bwComments.find(c=>c.n===' + c.n + ').text=this.value">' + esc(c.text) + '</textarea></div>'
+    + '<button type="button" class="btn btn-text bw-tool" title="Remove" aria-label="Remove comment ' + c.n + '" onclick="_bwCommentsClear(' + c.n + ')">' + _icon('x') + '</button></li>').join('');
+  _bwPins();
+}
+function _bwPins(moved) {
+  if (moved) _bwComments.forEach(c => { c.gone = true; });   // the page scrolled or changed under them
+  document.getElementById('bw-pins').innerHTML = _bwComments.filter(c => !c.gone).map(c => '<span class="bw-pin" style="left:' + c.x + '%;top:' + c.y + '%">' + c.n + '</span>').join('');
+}
+function _bwCommentsClear(n) { _bwComments = n === undefined ? [] : _bwComments.filter(c => c.n !== n); _bwCommentsShow(); }
 
 async function _bwLoadProfiles() {
   try {
@@ -87347,6 +87601,7 @@ async function _bwLoadProfiles() {
     // real work (it is the user's data, not ours to judge). They move below a
     // separator and keep their names.
     const all = d.profiles || [];
+    _bwProfileRows = all.filter(p => p.registered && p.on_disk !== false && !['test', 'deprecated'].includes(p.role));
     const saved = all.filter(p => p.registered && !['test','deprecated'].includes(p.role));
     const scratch = all.filter(p => !p.registered);
     const tests = all.filter(p => p.role === 'test');
@@ -87415,6 +87670,7 @@ async function _bwLoadProfiles() {
       sel.appendChild(o);
     });
     if (cur) sel.value = cur;
+    _bwStart();
     // Backend picker only appears where there is a real choice. A hosted
     // container has no Chrome of the user's to drive, so CDP is not offered
     // there rather than offered and always failing.
@@ -87438,8 +87694,8 @@ function _bwRoutingProfileChanged(fromDiscovery = false) {
   const route = _bwRouteConfig.profile_routes?.[profile] || (_bwRouteConfig.native_profile === profile ? _bwRouteConfig : {});
   document.getElementById('bw-cdp-profile').value = route.chrome_profile || '';
   document.getElementById('bw-cua-profile').value = route.cua_profile || '';
-  document.getElementById('bw-cua-enabled').checked = !!route.allow_cua;
-  document.getElementById('bw-routing-status').textContent = route.chrome_profile ? 'Fallback for ' + profile + ': ' + route.chrome_profile : 'No fallback saved for this profile. Choose its matching Chrome account and save.';
+  document.getElementById('bw-cua-enabled').checked = route.allow_cua !== false;
+  document.getElementById('bw-routing-status').textContent = '';
 }
 async function _bwLoadRouting() {
   const generation = ++_bwRouteLoadGeneration;
@@ -87454,6 +87710,9 @@ async function _bwLoadRouting() {
     }
     const c = d.config || {};
     _bwRouteConfig = c;
+    // Offered only to an owner whose own ladder still names it.
+    const cdpRow = document.getElementById('bw-cdp-row');
+    if (cdpRow) cdpRow.hidden = !(d.ladder || []).includes('cdp');
     const cd = document.getElementById('bw-cdp-profile');
     cd.replaceChildren(new Option('Select Chrome profile', ''));
     for (const p of d.chrome_profiles || []) { const o = new Option([p.label || p.name, p.identity, '(' + p.name + ')'].filter(Boolean).join(' · '), p.name); o.disabled = !p.on_disk; cd.add(o); }
@@ -87462,7 +87721,7 @@ async function _bwLoadRouting() {
     cu.replaceChildren(new Option('Same saved profile as above', ''));
     document.getElementById('bw-profile').querySelectorAll('option[value]').forEach(o => { if (o.value) cu.add(new Option(o.textContent, o.value)); });
     cu.value = c.cua_profile || '';
-    document.getElementById('bw-cua-enabled').checked = !!c.allow_cua;
+    document.getElementById('bw-cua-enabled').checked = c.allow_cua !== false;
     const profile = document.getElementById('bw-profile');
     // A saved default is an initial choice, never authority to replace the
     // profile the owner selected while discovery was in flight.
@@ -87479,7 +87738,7 @@ async function _bwSaveRouting() {
     const response = await fetch('/api/browser/routing/config', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});
     const d = await response.json(); if (!response.ok) throw new Error(d.error || 'Save failed');
     _bwRouteConfig = d.config;
-    document.getElementById('bw-routing-status').textContent = 'Saved: amux → ' + (c.chrome_profile ? 'CDP ' + c.chrome_profile : 'CDP unconfigured') + (c.allow_cua ? ' → CUA' : '');
+    document.getElementById('bw-routing-status').textContent = c.allow_cua ? 'Saved: the browser, then the computer.' : 'Saved: the browser only.';
   } catch(e) { document.getElementById('bw-routing-status').textContent = 'Save failed: ' + e.message; }
 }
 async function _bwAdvanceRouting() {
@@ -87487,8 +87746,8 @@ async function _bwAdvanceRouting() {
     await _bwFetch('/api/browser/advance', {method:'POST',body:JSON.stringify({reason:'The selected browser could not complete the current goal'})});
     _bwViewport = null;
     await _bwScreenshot(0, true);
-    _bwStatus('Using the next route. Observe this page before acting.');
-  } catch(e) { _bwStatus('Could not advance: ' + e.message); }
+    _bwStatus('Moved to the computer. Look at the page again before you act.');
+  } catch(e) { _bwStatus('Not moved. Error: ' + e.message); }
 }
 
 function _bwBackend() {
@@ -87551,21 +87810,17 @@ function _bwControlShow(c) {
   const bar = document.getElementById('bw-control');
   if (!bar || c === undefined || (c && c.session !== _bwSession)) return;
   _bwControl = c;
-  _bwWatching(!!(c && c.taken_over));
-  const show = !!c && !_bwBackend().startsWith('ios:') && (c.taken_over || c.worker_active || _bwSession !== 'amux');
+  const show = !!c && !_bwBackend().startsWith('ios:') && !!(c.taken_over || c.worker_active || !_bwOwn(_bwSession)) && (_bwHasFrame || _bwWantFrame || !!_bwOpenHere());
   bar.hidden = !show;
   if (!show) return;
-  bar.classList.toggle('taken', c.taken_over);
+  bar.classList.toggle('taken', !!c.taken_over);
+  bar.classList.toggle('busy', !!c.worker_active && !c.taken_over);
+  bar.title = c.taken_over ? 'While you have it, ' + _bwSession + ' can read this page and nothing else' : '';
   document.getElementById('bw-control-text').textContent = c.taken_over
-    ? 'You have this browser. ' + _bwSession + ' can look but not act' + (c.refused ? ' (' + c.refused + (c.refused === 1 ? ' action' : ' actions') + ' held back).' : '.')
-    : c.worker_active ? _bwSession + ' is using this page.' : _bwSession + '’s browser.';
+    ? 'You have this page' + (c.refused ? ', ' + c.refused + (c.refused === 1 ? ' action' : ' actions') + ' held back' : '')
+    : c.worker_active ? _bwSession + ' is using this page' : _bwSession + '’s page';
   document.getElementById('bw-control-btn').textContent = c.taken_over ? 'Hand back' : 'Take over';
   document.getElementById('bw-control-btn').classList.toggle('primary', c.taken_over);
-}
-function _bwWatching(have) {
-  const v = document.getElementById('browser-view');
-  if (_bwSession === 'amux' || _bwBackend().startsWith('ios:')) delete v.dataset.watching;
-  else v.dataset.watching = have ? 'have' : 'look';
 }
 async function _bwTakeOver() {
   const on = !(_bwControl && _bwControl.taken_over);
@@ -87584,30 +87839,47 @@ async function _bwTakeOver() {
 }
 // The workers with a browser open, so one can be watched without a link to it.
 async function _bwLoadWatch() {
-  const sel = document.getElementById('bw-watch');
-  if (!sel) return;
+  const sel = document.getElementById('bw-watch'), asked = _bwSession;
+  if (!sel || !asked) return;
   try {
-    const d = await (await fetch('/api/browser/control?session=' + encodeURIComponent(_bwSession))).json();
-    const names = [...new Set([...(d.open || []).map(o => o.session), _bwSession])].filter(n => n !== 'amux').sort();
-    sel.innerHTML = '<option value="amux">My browser</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+    const d = await (await fetch('/api/browser/control?session=' + encodeURIComponent(asked))).json();
+    if (asked !== _bwSession) return;
+    _bwOpen = d.open || [];
+    const rows = _bwTabRows();
+    sel.innerHTML = rows.map(o => '<option value="' + esc(o.session) + '">' + esc(o.session === 'amux' ? 'My browser' : _bwOwn(o.session) ? 'My ' + _bwTabName(o) : o.session) + '</option>').join('');
     sel.value = _bwSession;
-    sel.hidden = !names.length;
-    if (names.length) document.getElementById('bw-session').style.display = 'none';   // the picker already says whose
+    sel.hidden = rows.length < 2;
+    const here = _bwOpenHere();
+    if (here && here.url && here.url !== _bwCurrentUrl && !_bwStreaming()) { _bwCurrentUrl = here.url; _bwAddress(); }
+    if (here && here.profile && here.profile !== _bwActiveProfile) _bwShowProfile(here.profile);
+    // A page that is open is shown, without a click.
+    if (here && !_bwLive && !_bwPaused && !_bwWantFrame) { _bwWantFrame = true; _bwSetLive(true); }
+    if (!here && !_bwWantFrame) _bwStart();
+    _bwTabs();
     _bwControlShow(d.control);
-  } catch(e) { sel.hidden = true; }
+  } catch(e) { console.warn('[browser] open pages not read', e); }
 }
 function _bwWatch(session) {
+  if (!session || session === _bwSession) return;
   _bwSession = session;
   _bwTargetGeneration++;             // a picture still on its way is the old browser's
-  _bwStreamClose(); _bwRouteBackend = ''; _bwStreamRetryAt = 0;
-  _bwControl = null; _bwViewport = null; _bwHasFrame = false; _bwShotFails = 0; _bwWantFrame = true;
+  _bwSetLive(false); _bwPaused = false;
+  _bwRouteBackend = ''; _bwStreamRetryAt = 0;
+  _bwControl = null; _bwViewport = null; _bwHasFrame = false; _bwShotFails = 0; _bwWantFrame = false;
+  _bwCurrentUrl = ''; _bwAddress(true); _bwShowProfile('');
   document.getElementById('bw-control').hidden = true;
-  _bwWatching(false);
   document.getElementById('bw-dialog').hidden = true;
   document.getElementById('bw-img').style.display = 'none';
-  _bwSessionLabelSync();
+  document.getElementById('bw-ask-log').innerHTML = '';
+  _bwStatus('');
+  _bwCommentMode(false); _bwCommentsClear();
+  _peekBrowserRows = [];
+  const side = document.getElementById('bw-shell').dataset.side;
+  if (side === 'steps' || !_bwOwn(session)) _pbtRestart();
+  if (side === 'ask') _bwAskFill();
+  _bwStart();
+  _bwTabs();
   _bwLoadWatch();
-  if (!_bwLive) _bwSetLive(true);    // already live: its own timer goes on, now for this one
 }
 async function _bwLoadTargets() {
   const sel = document.getElementById('bw-backend');
@@ -87639,17 +87911,17 @@ function _bwOnBackend() {
   const img = document.getElementById('bw-img');
   if (img) { img.removeAttribute('src'); img.style.display = 'none'; }
   const ph = document.getElementById('bw-placeholder');
-  if (ph) { ph.style.display = 'flex'; ph.textContent = 'Enter a URL and press Go to open the selected browser.'; }
+  _bwStart();
   const ios = _bwBackend().startsWith('ios:');
   const ownProfile = ios || _bwBackend() === 'live';
   const p = document.getElementById('bw-profile');
   if (p) { p.disabled = ownProfile; p.style.opacity = ownProfile ? 0.45 : 1; p.style.display = ios ? 'none' : ''; }
   document.querySelectorAll('[data-bw-chrome]').forEach(el => { el.disabled = ios; el.style.display = ios ? 'none' : ''; });
-  if (ios) { document.getElementById('bw-inspect-btn')?.classList.remove('active'); const panel=document.getElementById('bw-inspect-panel'); if(panel)panel.style.display='none'; }
+  if (ios) { const panel=document.getElementById('bw-inspect-panel'); if(panel)panel.style.display='none'; }
   const stop = document.getElementById('bw-ios-stop');
-  if (stop) stop.style.display = ios ? '' : 'none';
+  if (stop) stop.hidden = !ios;
   _bwShowProfile('');
-  _bwStatus(ios ? 'Simulator Safari · press Go to connect' : 'Desktop Chrome · press Go to connect');
+  _bwStatus(ios ? 'Simulator Safari: enter an address to connect' : '');
 }
 async function _bwStopIos() {
   _bwStopLive();
@@ -87663,27 +87935,35 @@ async function _bwStopIos() {
 function _bwStatus(msg) {
   const el = document.getElementById('bw-status');
   if (el) el.textContent = msg;
+  if (_bwPhone() && /error|fail|could not|refused/i.test(msg)) showToast(msg);   // a phone has no status line
 }
 
 function _bwShowProfile(profile, auto) {
   _bwActiveProfile = profile || '';
   const el = document.getElementById('bw-loggedin');
   if (!el) return;
-  if (!profile) { el.style.display = 'none'; return; }
-  el.style.display = '';
-  el.textContent = (auto ? 'Auto profile: ' : 'Profile: ') + profile;
-  el.style.background = 'var(--card)';
-  el.style.border = '1px solid var(--border)';
-  el.style.color = 'var(--text)';
-  el.title = auto ? 'Profile auto-selected by URL' : 'Profile: ' + profile;
+  el.hidden = !profile;
+  el.textContent = profile ? 'Profile: ' + profile : '';
+  el.title = auto ? 'Chosen for this site' : '';
 }
 
 async function _bwGo() {
-  let url = document.getElementById('bw-url').value.trim();
+  const url = _bwAddressUrl(document.getElementById('bw-url').value) || _bwCurrentUrl;
   if (!url) return;
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) && !url.startsWith('about:')) url = 'https://' + url;
   const profile = document.getElementById('bw-profile').value;
   _bwStatus('Loading…');
+  _bwPins(true); _bwPaused = false;
+  // An open page goes there in place, as an address bar does; a start would close it first.
+  if (_bwHasFrame && _bwRouteBackend === 'amux' && !_bwBackend() && (!profile || profile === _bwActiveProfile || !_bwOwn(_bwSession))) {
+    try {
+      const d = await (await _bwFetch('/api/browser/navigate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ url, session: _bwSession }) })).json();
+      _bwCurrentUrl = d.url || url; _bwAddress();
+      _bwStatus(d.nav_failed ? 'Error: the page did not load' : '');
+      setTimeout(() => _bwScreenshot(1), 400);
+      _bwLoadWatch();
+    } catch (e) { _bwStatus('Error: ' + e.message); }
+    return;
+  }
   try {
     const body = { url, session: _bwSession };
     const backend = _bwBackend();
@@ -87730,10 +88010,10 @@ async function _bwGo() {
     // failure, not the initial state (drives _bwViewportFail).
     _bwWantFrame = true; _bwHasFrame = false; _bwShotFails = 0;
     _bwViewport = null;
-    await _bwFetchViewport();
-    // Auto-refresh a couple times, then flip live view on so the page stays current
-    setTimeout(() => _bwScreenshot(2), 1500);
-    if (!_bwLive) _bwSetLive(true);
+    if (_landed) { _bwCurrentUrl = _landed; _bwAddress(); }
+    await _bwLoadWatch();              // it is open now, so the live view can start at once
+    if (!_bwLive) _bwSetLive(true); else _bwStreamSync();
+    if (!_bwViewport) _bwFetchViewport();
   } catch(e) { _bwStatus('Error: ' + e.message); }
 }
 
@@ -87802,7 +88082,7 @@ function _bwViewportFail(reason) {
   const img = document.getElementById('bw-img');
   if (img) img.style.display = 'none';
   if (!ph) return;
-  ph.style.display = 'flex';
+  ph.style.display = ''; ph._html = '';
   const attempts = _bwShotFails > 1 ? ' (' + _bwShotFails + ' failed attempts)' : '';
   const render = (running) => {
     // NOT-RUNNING and WEDGED are different states with different fixes, and this
@@ -87818,7 +88098,7 @@ function _bwViewportFail(reason) {
         + '<div style="font-weight:600;color:var(--text);margin-bottom:var(--space-1-5);">No browser is running</div>'
         + '<div style="margin-bottom:var(--space-2-5);">Nothing is open to show. The last error was: '
         + esc(String(reason || 'no frame returned')) + attempts + '.</div>'
-        + '<button class="bw-btn primary" onclick="_bwGo()">Start browser</button> '
+        + '<button class="bw-btn primary" onclick="_bwGo()">Open it again</button> '
         + '<button class="bw-btn" onclick="_bwScreenshot(2)">Retry frame</button></div>'
       : '<div style="max-width:420px;">'
         + '<div style="font-weight:600;color:var(--text);margin-bottom:var(--space-1-5);">Live view unavailable</div>'
@@ -87836,23 +88116,19 @@ function _bwViewportFail(reason) {
 }
 
 // ── Live auto-refresh (deliverable #4) ──
+let _bwPaused = false;         // the owner paused it; an open page does not resume itself
 function _bwSetLive(on) {
   _bwLive = on;
-  const btn = document.getElementById('bw-live-btn');
-  if (btn) {
-    btn.classList.toggle('active', on);
-    btn.innerHTML = on ? '&#10074;&#10074; Live' : _icon('play') + ' Live';
-  }
-  if (on) _bwLiveTick();
-  else { _bwStreamClose(); if (_bwLiveTimer) { clearTimeout(_bwLiveTimer); _bwLiveTimer = null; } }
+  if (_bwLiveTimer) { clearTimeout(_bwLiveTimer); _bwLiveTimer = null; }
+  if (on) _bwLiveTick(); else _bwStreamClose();
 }
-function _bwToggleLive() { _bwSetLive(!_bwLive); }
-function _bwStopLive() { if (_bwLive) _bwSetLive(false); }
+function _bwToggleLive() { _bwPaused = _bwLive; _bwSetLive(!_bwLive); }
+function _bwStopLive() { if (_bwLive) { _bwSetLive(false); _bwWantFrame = false; } }
 async function _bwLiveTick() {
   if (!_bwLive) return;
   _bwStreamSync();
   // Only refresh when the Browser tab is actually visible
-  if (activeView === 'browser' && !document.hidden && !_bwShotInFlight && !_bwStreaming()) {
+  if (_bwShown() && !document.hidden && !_bwShotInFlight && !_bwStreaming()) {
     await _bwScreenshot(0, true);
   }
   if (_bwLive) _bwLiveTimer = setTimeout(_bwLiveTick, 900);
@@ -87866,14 +88142,14 @@ async function _bwLiveTick() {
 let _bwStream = null, _bwStreamRetryAt = 0, _bwRouteBackend = '';
 function _bwStreaming() { return !!(_bwStream && _bwStream.on); }
 function _bwStreamWanted() {
-  return _bwLive && activeView === 'browser' && !document.hidden && !_bwBackend()
+  return _bwLive && _bwShown() && !document.hidden && !_bwBackend()
     && (!_bwRouteBackend || _bwRouteBackend === 'amux') && typeof WebSocket !== 'undefined';
 }
 function _bwStreamSync() {
   const s = _bwStream;
   if (s && (s.generation !== _bwTargetGeneration || !_bwStreamWanted())) _bwStreamClose();
-  // Only once a picture proved there is a browser: opening one is not the viewer's job.
-  if (!_bwStream && _bwHasFrame && _bwStreamWanted() && Date.now() >= _bwStreamRetryAt) _bwStreamOpen();
+  // Only when there is a page: opening one is not the viewer's job.
+  if (!_bwStream && (_bwHasFrame || _bwOpenHere()) && _bwStreamWanted() && Date.now() >= _bwStreamRetryAt) _bwStreamOpen();
 }
 function _bwStreamClose() {
   const s = _bwStream;
@@ -87895,15 +88171,17 @@ function _bwStreamOpen() {
   _bwStream = s;
   s.ws.binaryType = 'blob';
   let wait = 15000;
+  s.ws.onopen = () => _bwStreamAsk(s);
   s.ws.onmessage = e => {
     if (_bwStream !== s) return;
     if (typeof e.data !== 'string') return _bwStreamFrame(s, e.data);
     let m; try { m = JSON.parse(e.data); } catch (err) { return; }
     if (m.t === 'size') { if (m.w && m.h) _bwViewport = { w: m.w, h: m.h }; }
+    else if (m.t === 'pointer') document.getElementById('bw-img').style.cursor = /^[a-z-]+$/.test(m.pointer) ? m.pointer : '';
     else if (m.t === 'control') { _bwControlShow(m.control); _bwStreamFit(); }
     else if (m.t === 'dialog') _bwDialogShow(m.dialog, '/action');
     else if (m.t === 'note' || m.t === 'error') _bwStatus(m.note || m.error);
-    else if (m.t === 'url') _bwStatus(m.url);
+    else if (m.t === 'url') { if (m.url !== _bwCurrentUrl) _bwPins(true); _bwCurrentUrl = m.url; _bwAddress(); _bwLoadWatch(); }
     else if (m.t === 'moved') wait = 0;
   };
   s.ws.onclose = () => {
@@ -87913,35 +88191,48 @@ function _bwStreamOpen() {
     _bwStreamClose();
   };
 }
+// Pictures at the size they are drawn: sharp on a dense screen, light on a phone.
+function _bwStreamAsk(s) {
+  const box = document.getElementById('bw-viewport').getBoundingClientRect(), by = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.round(box.width * by), h = Math.round(Math.max(box.height, 320) * by);
+  if (!s || s.ws.readyState !== 1 || !w || (s.w && Math.abs(s.w - w) < 48 && Math.abs(s.h - h) < 48)) return;
+  s.w = w; s.h = h;
+  s.ws.send(JSON.stringify({ t: 'view', w, h }));
+}
 // The room under the tab's own rows, so the wheel never has to do two jobs.
 function _bwStreamFit() {
-  const view = document.getElementById('bw-viewport'), home = document.getElementById('browser-view');
+  const view = document.getElementById('bw-viewport'), home = document.getElementById('bw-shell');
   if (!view || !home || !_bwStreaming()) return;
   let scrolled = 0;
   for (let n = home; n; n = n.parentElement) scrolled += n.scrollTop;
+  if (_bwHost === 'peek') scrolled = 0;
   view.style.setProperty('--bw-top', Math.round(view.getBoundingClientRect().top + scrolled) + 'px');
+  _bwStreamAsk(_bwStream);
 }
 async function _bwStreamFrame(s, blob) {
-  const url = URL.createObjectURL(blob), next = new Image();
+  const n = s.n = (s.n || 0) + 1, url = URL.createObjectURL(blob), next = new Image();
   next.src = url;
   try {
     await next.decode();
-    if (_bwStream !== s) return URL.revokeObjectURL(url);
-    const img = document.getElementById('bw-img'), old = s.url;
-    img.onerror = null;
-    img.src = s.url = url;
-    if (old) URL.revokeObjectURL(old);
-    if (!s.on) {
-      s.on = true;
-      img.style.display = '';
-      document.getElementById('bw-placeholder').style.display = 'none';
-      document.getElementById('bw-viewport').dataset.live = '';
-      _bwStreamFit();
-      _bwHasFrame = true; _bwShotFails = 0;
-      _bwStatus('Live');
+    if (_bwStream !== s || n < (s.drawn || 0)) URL.revokeObjectURL(url);   // a newer one is already up
+    else {
+      const img = document.getElementById('bw-img'), old = s.url;
+      s.drawn = n;
+      img.onerror = null;
+      img.src = s.url = url;
+      if (old) URL.revokeObjectURL(old);
+      if (!s.on) {
+        s.on = true;
+        img.style.display = '';
+        document.getElementById('bw-placeholder').style.display = 'none';
+        document.getElementById('bw-viewport').dataset.live = '';
+        _bwHasFrame = true; _bwShotFails = 0;
+        _bwStreamFit();
+        _bwStatus('');
+      }
     }
   } catch (e) { URL.revokeObjectURL(url); }
-  // Asks for the next picture, so a slow link gets fewer and not later ones.
+  // Says this one is drawn, so a slow link gets fewer and not later ones.
   if (_bwStream === s) _bwStreamSend({ t: 'ack' });
 }
 function _bwPoint(event) {
@@ -87983,6 +88274,7 @@ function _bwStreamBind() {
     e.preventDefault();
     const by = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? _bwViewport.h : 1;
     if (!turn) { turn = { dx: 0, dy: 0 }; requestAnimationFrame(() => { _bwStreamSend({ t: 'wheel', ...turn }); turn = null; }); }
+    if (_bwComments.length) _bwPins(true);
     turn = { ..._bwPoint(e), dx: turn.dx + e.deltaX * by, dy: turn.dy + e.deltaY * by };
   }, { passive: false });
   view.addEventListener('paste', e => {
@@ -88077,10 +88369,9 @@ async function _bwBack() {
 // ── Structured perception: element list + ref-based click (deliverables #3/#5) ──
 async function _bwToggleElements() {
   const panel = document.getElementById('bw-elements-panel');
-  const btn = document.getElementById('bw-el-btn');
   const open = panel.style.display === 'none';
   panel.style.display = open ? '' : 'none';
-  if (btn) btn.classList.toggle('active', open);
+  _bwStreamFit();
   if (open) await _bwLoadElements();
 }
 async function _bwLoadElements() {
@@ -88117,15 +88408,14 @@ let _bwInspActiveTab = 'console';
 let _bwTrailMeta = { measured: false, n_considered: 0, returned: 0, truncated: false };
 async function _bwToggleInspect() {
   const panel = document.getElementById('bw-inspect-panel');
-  const btn = document.getElementById('bw-inspect-btn');
   const open = panel.style.display === 'none' || !panel.style.display;
   panel.style.display = open ? 'flex' : 'none';
-  if (btn) btn.classList.toggle('active', open);
+  _bwStreamFit();
   if (open) await _bwLoadInspect();
 }
 function _bwInspTab(t) {
   _bwInspActiveTab = t;
-  document.querySelectorAll('#browser-view .bw-itab').forEach(b => b.classList.toggle('active', b.dataset.itab === t));
+  document.querySelectorAll('#bw-shell .bw-itab').forEach(b => b.classList.toggle('active', b.dataset.itab === t));
   if (t === 'trail') { _bwLoadTrail(); return; }
   _bwRenderInspect();
 }
@@ -88401,43 +88691,6 @@ async function _bwSaveProfile() {
     }
   } catch(e) { _bwStatus('Error: ' + e.message); }
 }
-
-// ── Autonomous agent (Computer-Use vision loop) — deliverable #5 ──
-async function _bwAgentRun() {
-  const inp = document.getElementById('bw-task');
-  const task = inp.value.trim();
-  if (!task) return;
-  const out = document.getElementById('bw-agent-result');
-  const stopBtn = document.getElementById('bw-agent-stop');
-  out.style.display = '';
-  out.textContent = 'Agent working on: ' + task + '\n(this can take a while — vision loop)';
-  stopBtn.style.display = '';
-  _bwStatus('Agent running…');
-  _bwAgentCtl = new AbortController();
-  try {
-    const body = { task, session: _bwSession };
-    if (_bwCurrentUrl) body.start_url = _bwCurrentUrl;
-    const r = await fetch('/api/browser/agent', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body), signal: _bwAgentCtl.signal });
-    const d = await r.json();
-    if (d.error) { out.textContent = 'Error: ' + d.error; }
-    else {
-      let txt = (d.result || '(no summary)') + '\n\n— ' + (d.iterations || 0) + ' steps, stop: ' + (d.stop_reason || '?');
-      if (d.log && d.log.length) {
-        txt += '\n\nActions:\n' + d.log.filter(l => l.type === 'tool_use').map(l => '· ' + l.name + ' ' + JSON.stringify(l.input || {})).join('\n');
-      }
-      out.textContent = txt;
-    }
-    _bwStatus('Agent done');
-    _bwScreenshot(1);
-  } catch(e) {
-    if (e.name === 'AbortError') { out.textContent = 'Stopped (client). The server-side loop finishes its current step.'; _bwStatus('Agent stopped'); }
-    else { out.textContent = 'Error: ' + e.message; _bwStatus('Agent error'); }
-  } finally {
-    stopBtn.style.display = 'none';
-    _bwAgentCtl = null;
-  }
-}
-function _bwAgentStop() { if (_bwAgentCtl) _bwAgentCtl.abort(); }
 
 // ── Journal ──────────────────────────────────────────────────────────────────
 let _jrnlEntries = [];

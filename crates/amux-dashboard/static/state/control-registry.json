@@ -792,8 +792,8 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_bwAgentRun": {
-      "kind": "command._bwAgentRun",
+    "_bwAsk": {
+      "kind": "command._bwAsk",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -822,6 +822,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwCloseTab": {
+      "kind": "command._bwCloseTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwCommentAt": {
+      "kind": "command._bwCommentAt",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwDialogAnswer": {
       "kind": "command._bwDialogAnswer",
       "feedback_required": true,
@@ -842,6 +854,12 @@
     },
     "_bwGo": {
       "kind": "command._bwGo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwHostTo": {
+      "kind": "command._bwHostTo",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -888,6 +906,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwLoadProfiles": {
+      "kind": "command._bwLoadProfiles",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwLoadRouting": {
       "kind": "command._bwLoadRouting",
       "feedback_required": true,
@@ -900,14 +924,56 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwLoadWatch": {
+      "kind": "command._bwLoadWatch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwMore": {
+      "kind": "command._bwMore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwNav": {
+      "kind": "command._bwNav",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwNewProfile": {
       "kind": "command._bwNewProfile",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwNewTab": {
+      "kind": "command._bwNewTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwOfferNo": {
+      "kind": "command._bwOfferNo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwOnBackend": {
       "kind": "command._bwOnBackend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwPickProfile": {
+      "kind": "command._bwPickProfile",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwPoll": {
+      "kind": "command._bwPoll",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -954,6 +1020,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwSide": {
+      "kind": "command._bwSide",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwSideTab": {
+      "kind": "command._bwSideTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwStart": {
+      "kind": "command._bwStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwStopIos": {
       "kind": "command._bwStopIos",
       "feedback_required": true,
@@ -962,6 +1046,18 @@
     },
     "_bwStopLive": {
       "kind": "command._bwStopLive",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwStreamOpen": {
+      "kind": "command._bwStreamOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwStreamSync": {
+      "kind": "command._bwStreamSync",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -6258,6 +6354,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pbtRestart": {
+      "kind": "command._pbtRestart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pcuAddApp": {
       "kind": "command._pcuAddApp",
       "feedback_required": true,
@@ -6320,6 +6422,12 @@
     },
     "_peekBrowserStart": {
       "kind": "command._peekBrowserStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekBrowserStop": {
+      "kind": "command._peekBrowserStop",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

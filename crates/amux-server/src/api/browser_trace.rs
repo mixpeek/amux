@@ -40,7 +40,7 @@ pub const KEEP_SHOTS: usize = 300;
 /// and `wait` read the page (27k of 28.5k actions in the week to
 /// 2026-12-22 were `eval`), so a picture after each would be cost with
 /// nothing new in it.
-pub const SHOT_VERBS: [&str; 8] = ["click", "type", "input", "key", "scroll", "back", "viewport", "files"];
+pub const SHOT_VERBS: [&str; 10] = ["click", "type", "input", "key", "scroll", "back", "forward", "reload", "viewport", "files"];
 
 pub fn shot_dir() -> PathBuf {
     chrome::amux_home().join("browser-screenshots").join("trace")

@@ -185,12 +185,14 @@ pub fn view(session: &str) -> Value {
     }))
 }
 
-/// `GET /api/browser/control[?session=]`: the switch, and the workers with a browser open.
+/// `GET /api/browser/control[?session=]`: the switch, and every open page with whose it is.
 pub async fn get_control(Query(q): Query<HashMap<String, String>>) -> Response {
-    let mut open: Vec<Value> = crate::integrations::browser::running_all().into_iter()
-        .filter(|r| !r.1.is_empty())
-        .map(|r| json!({ "session": r.1, "profile": r.0 })).collect();
-    open.dedup_by(|a, b| a["session"] == b["session"]);
+    // Titles and addresses are the tabs' names; an address keeps no credential.
+    let open: Vec<Value> = crate::integrations::browser::open_pages().await.into_iter().map(|p| {
+        let v = view(&p.session);
+        json!({ "session": p.session, "profile": p.profile, "title": p.title, "url": super::browser::audit_url(&p.url),
+            "worker_active": v["worker_active"], "taken_over": v["taken_over"] })
+    }).collect();
     let control = q.get("session").map(|s| s.trim()).filter(|s| !s.is_empty()).map(view);
     Json(json!({ "measured": true, "n_considered": open.len(), "control": control, "open": open })).into_response()
 }

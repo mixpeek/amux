@@ -27,7 +27,8 @@ test('the Browser tab shows the page live and sends the mouse and keys to it', a
   await page.waitForFunction(() => typeof (window as any)._bwStreamOpen === 'function');
   const red = await picture('#c00'), blue = await picture('#00c');
   await page.evaluate(() => (window as any).switchView('browser'));
-  await page.locator('#bw-watch').selectOption('seller');
+  if (phone) await page.locator('#bw-watch').selectOption('seller');
+  else await page.locator('#bw-tabs [data-session="seller"][role="tab"]').click();
   await expect.poll(() => opened).toBe(1);
   socket.send(JSON.stringify({ t: 'size', w: 800, h: 600 }));
   socket.send(red);
@@ -47,7 +48,11 @@ test('the Browser tab shows the page live and sends the mouse and keys to it', a
   const win = page.viewportSize()!;
   expect(box.y + box.height, 'the whole page is in the window').toBeLessThanOrEqual(win.height);
   if (phone) expect(box.width, 'as wide as the phone allows').toBeGreaterThan(win.width * 0.8);
-  const inputs = () => sent.filter(m => m.t !== 'ack' && m.t !== 'move');
+  // It said how big to make the pictures: no wider than this window can show.
+  const view = sent.find(m => m.t === 'view');
+  expect(view.w).toBeGreaterThan(win.width * 0.5);
+  expect(view.w).toBeLessThanOrEqual(win.width * 2);
+  const inputs = () => sent.filter(m => !['ack', 'move', 'view'].includes(m.t));
 
   const px = box.width / 4, py = box.height / 4;
   if (hasTouch) await img.tap({ position: { x: px, y: py } });

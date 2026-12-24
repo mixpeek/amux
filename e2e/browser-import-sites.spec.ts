@@ -20,9 +20,8 @@ async function openImport(page: any, sent: any[]) {
   });
   await page.goto('/#view=browser');
   await page.waitForFunction(() => typeof (window as any)._bwImportProfile === 'function');
-  const btn = page.locator('button[onclick="_bwImportProfile()"]');
-  await btn.scrollIntoViewIfNeeded();
-  await btn.click();
+  await page.locator('#bw-more').click();
+  await page.locator('#file-ctx-menu [data-act="import"]').click();
   await expect(page.locator('#bwi-sites')).toBeVisible();
 }
 

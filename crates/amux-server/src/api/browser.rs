@@ -487,9 +487,50 @@ pub(crate) async fn record_browser_event(
 /// A step that can change the page also gets a picture of where it left the
 /// page (`screenshot`), for the worker's Browser tab (api/browser_trace.rs).
 /// `latency_ms` is measured before the capture, so it stays the action's own.
+/// Steps whose record is still being written, by session.
+static CLOSING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, tokio::task::JoinHandle<()>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Write the step's record. The trace picture takes as long as a small step
+/// does, so a step that takes one answers its worker first and is recorded
+/// behind it; `action_closed` keeps the session's next step from changing the
+/// page before the picture of this one is taken.
+async fn close_action(
+    state: &AppState,
+    actor: Option<&str>,
+    session: &str,
+    mut cdp: chrome::CdpClient,
+    mut audit: Value,
+    started: std::time::Instant,
+    status: StatusCode,
+) {
+    let pictured = super::browser_trace::wants_shot(audit.get("action").and_then(Value::as_str).unwrap_or(""));
+    let (state, actor, name) = (state.clone(), actor.map(str::to_string), session.to_string());
+    let write = async move {
+        finish_action_audit(&mut cdp, &mut audit, started, actor.as_deref().unwrap_or(&name)).await;
+        record_action_response(&state, actor.as_deref(), &name, audit, status).await;
+    };
+    if !pictured {
+        return write.await;
+    }
+    let task = tokio::spawn(write);
+    CLOSING.lock().unwrap_or_else(|p| p.into_inner()).insert(session.to_string(), task);
+}
+
+/// Wait for the last step's picture, which is itself bounded (6 s at worst).
+pub(crate) async fn action_closed(session: &str) {
+    let task = CLOSING.lock().unwrap_or_else(|p| p.into_inner()).remove(session);
+    if let Some(t) = task {
+        if let Err(e) = t.await {
+            tracing::warn!(session, error = %e, measured = true, n_considered = 1, verdict = "browser_step_record_lost",
+                "the record of a browser step was not written");
+        }
+    }
+}
+
 async fn finish_action_audit(cdp: &mut chrome::CdpClient, audit: &mut Value, started: std::time::Instant, worker: &str) {
-    let after = cdp.eval("location.href", 2).await.ok().and_then(|v| v.as_str().map(audit_url));
     let latency = started.elapsed().as_millis() as u64;
+    let after = cdp.eval("location.href", 2).await.ok().and_then(|v| v.as_str().map(audit_url));
     let action = audit.get("action").and_then(Value::as_str).unwrap_or("").to_string();
     let shot = if super::browser_trace::wants_shot(&action) {
         super::browser_trace::capture(cdp, worker).await
@@ -3822,6 +3863,7 @@ async fn navigate(
         return r;
     }
     let actor = explicit_session(b.session.as_deref(), &headers);
+    action_closed(&session).await;
     let (page, mut cdp) = match connect_session(&session, Some(&url)).await {
         Ok(x) => x,
         Err(r) => return r,
@@ -4279,6 +4321,8 @@ pub(crate) const BROWSER_ACTIONS: &[(&str, &str)] = &[
     ("wait", "selector or text"),
     ("extract", "page text and elements"),
     ("back", ""),
+    ("forward", ""),
+    ("reload", "loads the page again"),
     ("dialog", "accept: true or false, optional text for a prompt: answers the pop-up (alert, confirm, prompt, leave page) the page is showing"),
     ("viewport", "width+height, or device=iphone|iphone-se|ipad|desktop"),
     ("files", "selector + files[]: absolute paths for an <input type=file>"),
@@ -4581,7 +4625,7 @@ async fn action_inner(
                 return err(StatusCode::BAD_REQUEST, json!({ "error": "dialog needs accept: true (OK) or false (Cancel)" }));
             }
         }
-        "type" | "key" | "scroll" | "back" | "extract" | "hover" | "drag" => {}
+        "type" | "key" | "scroll" | "back" | "forward" | "reload" | "extract" | "hover" | "drag" => {}
         other => return err(StatusCode::BAD_REQUEST, actions_help(other)),
     }
 
@@ -4592,6 +4636,7 @@ async fn action_inner(
     if let Some(r) = super::browser_takeover::gate(&headers, &session, "action", &action) {
         return r;
     }
+    action_closed(&session).await;
     let connected = if action == "dialog" {
         connect_session_any(&session, None).await
     } else {
@@ -4620,8 +4665,7 @@ async fn action_inner(
         ($response:expr) => {{
             let response = $response;
             let status = response.status();
-            finish_action_audit(&mut cdp, &mut audit, action_started, actor.as_deref().unwrap_or(&session)).await;
-            record_action_response(&state, actor.as_deref(), &session, audit.clone(), status).await;
+            close_action(&state, actor.as_deref(), &session, cdp, audit, action_started, status).await;
             return response;
         }};
     }
@@ -4973,7 +5017,11 @@ async fn action_inner(
                 Err(e) => err(StatusCode::CONFLICT, json!({ "error": e, "code": "no_dialog" })),
             }
         }
-        "back" => match cdp.eval("history.back()", 10).await {
+        "back" | "forward" | "reload" => match cdp.eval(match action.as_str() {
+            "back" => "history.back()",
+            "forward" => "history.forward()",
+            _ => "location.reload()",
+        }, 10).await {
             Ok(_) => Json(json!({ "ok": true })).into_response(),
             Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
         },
@@ -5080,8 +5128,7 @@ async fn action_inner(
         None => response,
     };
     let status = response.status();
-    finish_action_audit(&mut cdp, &mut audit, action_started, actor.as_deref().unwrap_or(&session)).await;
-    record_action_response(&state, actor.as_deref(), &session, audit, status).await;
+    close_action(&state, actor.as_deref(), &session, cdp, audit, action_started, status).await;
     response
 }
 

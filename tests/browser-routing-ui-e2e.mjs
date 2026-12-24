@@ -30,12 +30,12 @@ const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1
 const p=await context.newPage();
 try{
  await p.goto(base+'/?view=browser');if(await p.getByText('Skip',{exact:true}).isVisible())await p.getByText('Skip',{exact:true}).click();await p.waitForFunction(()=>typeof window.switchView==='function');await p.evaluate(()=>window.switchView('browser'));
- await p.locator('#bw-routing summary').click();await p.waitForFunction(value=>Array.from(document.querySelector('#bw-cdp-profile').options).some(o=>o.value===value),chromeProfile);
+ await p.evaluate(()=>window._bwSetup(true));await p.locator('#bw-routing summary').click();await p.waitForFunction(value=>Array.from(document.querySelector('#bw-cdp-profile').options).some(o=>o.value===value),chromeProfile);
  await p.selectOption('#bw-profile','routing-work');await p.selectOption('#bw-cdp-profile',chromeProfile);await p.selectOption('#bw-cua-profile','routing-work');await p.locator('#bw-cua-enabled').check();
  await p.locator('#bw-routing').getByRole('button',{name:'Save route',exact:true}).click();await p.waitForFunction(()=>document.querySelector('#bw-routing-status').textContent.startsWith('Saved:'));
  const config=await api(base,'/api/browser/routing/config');prove('Browser tab saves selected native/CDP/CUA profiles',config.config.native_profile==='routing-work'&&config.config.chrome_profile===chromeProfile&&config.config.cua_profile==='routing-work'&&config.config.allow_cua);
  await p.reload();await p.waitForFunction(value=>document.querySelector('#bw-profile')?.value==='routing-work'&&document.querySelector('#bw-cdp-profile')?.value===value,chromeProfile);
- if(!(await p.locator('#bw-routing').evaluate(e=>e.open)))await p.locator('#bw-routing summary').click();
+ await p.evaluate(()=>window._bwSetup(true));if(!(await p.locator('#bw-routing').evaluate(e=>e.open)))await p.locator('#bw-routing summary').click();
  prove('Browser tab reload restores saved profile and fallback choices',await p.inputValue('#bw-cdp-profile')===chromeProfile&&await p.inputValue('#bw-cua-profile')==='routing-work'&&await p.locator('#bw-cua-enabled').isChecked());
  await p.selectOption('#bw-profile','routing-personal');
  prove('unconfigured profile does not inherit the previous account fallback',await p.inputValue('#bw-cdp-profile')===''&&!(await p.locator('#bw-cua-enabled').isChecked()));

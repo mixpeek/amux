@@ -38,7 +38,8 @@ test('Browser Trail renders attributed actions without sensitive inputs', async 
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._bwInspTab === 'function');
   await page.evaluate(() => (window as any).switchView('browser'));
-  await page.locator('#bw-inspect-btn').click();
+  await page.locator('#bw-more').click();
+  await page.locator('#file-ctx-menu [data-act="inspect"]').click();
   await page.locator('button[data-itab="trail"]').click();
 
   const panel = page.locator('#bw-inspect-list');
@@ -66,7 +67,8 @@ test('Browser Trail distinguishes measured-empty history', async ({ page }) => {
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._bwInspTab === 'function');
   await page.evaluate(() => (window as any).switchView('browser'));
-  await page.locator('#bw-inspect-btn').click();
+  await page.locator('#bw-more').click();
+  await page.locator('#file-ctx-menu [data-act="inspect"]').click();
   await page.locator('button[data-itab="trail"]').click();
 
   await expect(page.locator('#bw-inspect-list')).toContainText(

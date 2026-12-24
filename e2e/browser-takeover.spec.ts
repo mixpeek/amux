@@ -28,25 +28,25 @@ test('the owner picks a worker, takes over its browser and hands it back', async
   await page.evaluate(() => (window as any).switchView('browser'));
 
   const bar = page.locator('#bw-control'), btn = page.locator('#bw-control-btn');
-  await expect(page.locator('#bw-watch')).toBeVisible();
+  // A phone has a picker where a wide window has tabs.
+  const show = (who: string) => phone ? page.locator('#bw-watch').selectOption(who) : page.locator(`#bw-tabs [data-session="${who}"][role="tab"]`).click();
+  await expect(page.locator(phone ? '#bw-watch' : '#bw-tabs [data-session="seller"]')).toBeVisible();
   await expect(bar).toBeHidden();
-  await page.locator('#bw-watch').selectOption('seller');
-  await expect(bar).toContainText('seller is using this page.');
+  await show('seller');
+  await expect(bar).toContainText('seller is using this page');
   await expect.poll(() => asked.includes('screenshot:seller')).toBe(true);
 
-  // On a phone the setup and typing rows give their room to the picture.
+  // The page has most of the window: one row above it on a phone, two on a desktop.
   const height = page.viewportSize()!.height;
-  if (phone) {
-    await expect(page.locator('#bw-url')).toBeHidden();
-    expect((await page.locator('#bw-viewport').boundingBox())!.y).toBeLessThan(height / 2);
-  } else await expect(page.locator('#bw-url')).toBeVisible();
+  const room = async () => (await page.locator('#bw-viewport').boundingBox())!.height;
+  await expect(page.locator('#bw-url')).toBeVisible();
+  expect(await room()).toBeGreaterThan(height / 2);
 
   await btn.click();
   await expect.poll(() => posts).toEqual([{ session: 'seller', taken_over: true }]);
-  await expect(bar).toContainText('You have this browser. seller can look but not act.');
+  await expect(bar).toContainText('You have this page');
   await expect(btn).toHaveText('Hand back');
-  await expect(page.locator('#bw-url')).toBeVisible();
-  if (phone) expect((await page.locator('#bw-viewport').boundingBox())!.y).toBeLessThan(height / 2);
+  expect(await room()).toBeGreaterThan(height / 2);
 
   control.refused = 2;   // the next live picture says the worker tried
   await expect(bar).toContainText('2 actions held back');
@@ -54,7 +54,7 @@ test('the owner picks a worker, takes over its browser and hands it back', async
   await expect(btn).toHaveText('Take over');
   await expect(page.locator('#bw-status')).toContainText('seller was told');
 
-  await page.locator('#bw-watch').selectOption('amux');
+  await show('amux');
   await expect(bar).toBeHidden();
   await expect(page.locator('#bw-profile')).toBeVisible();
 });
