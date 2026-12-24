@@ -36856,8 +36856,11 @@ function _dictEngineRows() {
   const last = oa.last || {};
   const oaNote = tx.engine === 'openai' && last.measured && !last.ok
     ? '<div class="dict-set-row"><b>OpenAI</b><span id="dict-engine-openai-error" data-refused="1">Last take fell back: ' + esc(last.error || 'no answer') + '</span></div>' : '';
-  const mac = uses.engine === 'openai'
-    ? 'Heard on the Mac as you speak, then OpenAI hears the take and its words are typed; Apple\'s if OpenAI is slow or offline'
+  // The Mac app sends the take to the server first for OpenAI and Gemini
+  // (amux-dictbar.swift serverFirst), so the row names the engine it uses.
+  const macServer = uses.engine === 'openai' ? 'OpenAI' : uses.engine === 'gemini' ? 'Gemini' : '';
+  const mac = macServer
+    ? 'Heard on the Mac as you speak, then ' + macServer + ' hears the take and its words are typed; Apple\'s if ' + macServer + ' is slow or offline'
     : 'Apple on-device speech, then the same name and dictionary pass';
   return pick
     + '<div class="dict-set-row"><b>Browser and phone</b><span id="dict-engine-now">' + now + '</span></div>'
