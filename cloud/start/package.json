@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "amux Cloud accounts (account.mjs). The rest of the Worker has no dependencies.",
+  "scripts": {
+    "test:account": "node test-account.mjs"
+  },
+  "dependencies": {
+    "@better-auth/oauth-provider": "^1.7.31",
+    "better-auth": "^1.7.31"
+  }
+}

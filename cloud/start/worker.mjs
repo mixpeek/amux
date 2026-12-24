@@ -17,6 +17,7 @@
 //   POST /webhooks/stripe    checkout.session.completed: create the server and its DNS record
 //                            customer.subscription.deleted: snapshot it, then (cron) delete it
 //                            charge.dispute.created on a server payment: end that subscription
+//   GET  /account            one sign-in for a customer's servers (account.mjs; only with ACCOUNTS=on)
 //   GET  /admin              the operator's page: create and delete concierge servers (admin.mjs)
 //
 // Customers bring their own AI: each signs in to Claude, ChatGPT or Gemini, or adds an API key, on
@@ -1054,10 +1055,10 @@ async function entryKey(env, slug) {
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('amux-entry|' + slug)));
   return [...mac].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-async function entryLink(env, slug, email) {
+async function entryLink(env, slug, email, via = 'apple') {
   const key = await entryKey(env, slug);
   if (!key) return '';
-  const body = b64u(new TextEncoder().encode(JSON.stringify({ sub: email, aud: slug, exp: Math.floor(Date.now() / 1000) + 120, via: 'apple' })));
+  const body = b64u(new TextEncoder().encode(JSON.stringify({ sub: email, aud: slug, exp: Math.floor(Date.now() / 1000) + 120, via })));
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return `https://${host(slug)}/_door/enter?t=${body}.${b64u(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(body)))}`;
 }
@@ -1121,6 +1122,11 @@ async function route(req, env, ctx) {
   if (p === '/admin' || p.startsWith('/api/admin/'))
     return adminRoute(req, env, p, { log, host, plans, hetzner, sendMail, mailLimited, signToken, verifyToken, slugProblem, slugTaken, paidOrder, userData, entryKey,
                                      goldenImage, ensureDns, deprovision, EMAIL_RE, PW_HASH_RE });
+
+  // One amux Cloud account (account.mjs), only where it is turned on. Off, its module is not even uploaded.
+  if (env.ACCOUNTS === 'on' && env.ACCOUNT_DB && (p === '/account' || p.startsWith('/account/')))
+    return (await import('./account.mjs')).accountRoute(req, env, p, { log, json, host, accountSubs, entryLink, sendMail, mailLimited, mailCounted },
+                                                        w => (ctx?.waitUntil ? ctx.waitUntil(w) : w));
 
   if (p === '/api/slug' && req.method === 'GET') {
     const name = (url.searchParams.get('name') || '').toLowerCase();
