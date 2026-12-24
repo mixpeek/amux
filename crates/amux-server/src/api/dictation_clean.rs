@@ -776,6 +776,8 @@ pub(crate) fn after_model(text: &str, s: &DictSettings) -> (String, usize) {
 pub(crate) enum ModelWhen {
     Always,
     IfUseful,
+    /// The engine that heard the take laid it out already (Gemini).
+    Never,
 }
 
 /// Can the model's pass change this take beyond what the rules already did?
@@ -924,7 +926,9 @@ pub(crate) async fn clean(
     when: ModelWhen,
 ) -> Cleaned {
     let ruled = before_model(text, &s.formatting);
-    let pass = if when == ModelWhen::IfUseful && !model_can_change(&s.formatting, ctx) {
+    let pass = if when == ModelWhen::Never {
+        Err("dictation_format_done_by_engine")
+    } else if when == ModelWhen::IfUseful && !model_can_change(&s.formatting, ctx) {
         Err("dictation_format_not_needed")
     } else {
         super::dictation::format_with_helper_ctx(&ruled, s, ctx, budget, min_words).await
@@ -1275,6 +1279,7 @@ mod tests {
     #[tokio::test]
     async fn a_rules_only_clean_returns_at_once_and_the_model_runs_only_when_it_can_help() {
         use super::super::dictation::TEST_HELPER_DELAY;
+        let _guard = super::super::dictation::tests::ENGINE_LOCK.lock().await;
         let set_delay = |d: Option<std::time::Duration>| *TEST_HELPER_DELAY.lock().unwrap_or_else(|p| p.into_inner()) = d;
         let s = DictSettings {
             snippets: vec![Snippet { trigger: "my sig".into(), text: "Ethan".into() }],

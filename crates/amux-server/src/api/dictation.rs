@@ -507,8 +507,12 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             (Some(_), None) => {}
         }
     }
+    // Where the words go, for Gemini's one pass and for the layout model below.
+    let ctx = sent_ctx.unwrap_or_default().allowed(&settings.context_kinds);
     let device_engine: String;
     let mut final_pass_used = false;
+    // Gemini wrote the take, so the layout is done: its prompt asks for it.
+    let mut laid_out = false;
     if let Some((t, e)) = device_text {
         // THE FINAL PASS (research §3.2): the server's engine hears the whole
         // take again and its words replace the device's. The device's words
@@ -530,7 +534,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         };
         let mut better: Option<(String, &'static str)> = None;
         if let (Some(allow_gemini), Some(audio)) = (want, keep_audio.clone()) {
-            better = final_pass(&state, audio, &mime, allow_gemini, language.clone(), &t, dur_ms).await;
+            better = final_pass(&state, audio, &mime, allow_gemini, language.clone(), &t, dur_ms, &ctx).await;
         }
         if let Some(cleaned_raw) = pre_cleaned.clone().filter(|_| better.is_none()) {
             text = t.clone();
@@ -555,6 +559,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             device_engine = match better {
                 Some((_, by)) => {
                     final_pass_used = true;
+                    laid_out = by == "gemini";
                     pre_cleaned = None;
                     by.to_string()
                 }
@@ -667,11 +672,12 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
     if text.is_empty() && engine.is_empty() {
         let store = state.store.clone();
         let sess = session.clone();
+        let ctx_p = ctx.clone();
         let keyed = tokio::task::spawn_blocking(
             move || -> anyhow::Result<(String, &'static str, String)> {
                 let conn = store.read()?;
                 let (key, src) = dictation_key(&conn);
-                let prompt = dictation_prompt(&conn, &sess);
+                let prompt = dictation_prompt(&conn, &sess, &ctx_p);
                 Ok((key, src, prompt))
             },
         )
@@ -730,6 +736,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             .and_then(Result::ok)
             .unwrap_or(t);
         engine = "gemini";
+        laid_out = true;
     }
 
     // Spoken lists come out as lists (owner, 2026-11-17: "the formatting stuff
@@ -740,7 +747,9 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
     // we've configured") within a short limit, with where the words go as
     // context when the client sent it and its switches allow, then snippets.
     // A take the client cleaned already (/api/dictation/clean) is stored as sent.
-    let ctx = sent_ctx.unwrap_or_default().allowed(&settings.context_kinds);
+    // Gemini lays the take out in the request that hears it, so its takes skip
+    // the second model: on 2026-12-23 that pass ran out its 8 s on a take that
+    // was already written, and the person waited 13.8 s for the plain text.
     let mut snippets = 0usize;
     if pre_cleaned.is_none() {
         let listed = format_spoken_list(&text);
@@ -752,8 +761,8 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         // Context earns the model's pass on a short take too: it is what fits
         // "and ship it" into the sentence already in the field.
         let min_words = if ctx.is_empty() { FORMAT_MIN_WORDS } else { 3 };
-        let out = super::dictation_clean::clean(&text, &settings, &ctx,
-            Duration::from_secs(format_timeout_s()), min_words, super::dictation_clean::ModelWhen::Always).await;
+        let when = if laid_out { super::dictation_clean::ModelWhen::Never } else { super::dictation_clean::ModelWhen::Always };
+        let out = super::dictation_clean::clean(&text, &settings, &ctx, Duration::from_secs(format_timeout_s()), min_words, when).await;
         snippets = out.snippets;
         text = out.text;
     }
@@ -849,7 +858,8 @@ fn final_pass_timeout_s() -> u64 {
 /// keep what the device heard. Runs on its own task so a deadline that passes
 /// mid-transcription leaves the warm worker to finish its answer rather than
 /// leaving that answer for the next take to read.
-async fn final_pass(state: &AppState, audio: Vec<u8>, mime: &str, allow_gemini: bool, language: Option<String>, device: &str, dur_ms: i64) -> Option<(String, &'static str)> {
+#[allow(clippy::too_many_arguments)]
+async fn final_pass(state: &AppState, audio: Vec<u8>, mime: &str, allow_gemini: bool, language: Option<String>, device: &str, dur_ms: i64, ctx: &super::dictation_clean::TargetContext) -> Option<(String, &'static str)> {
     let t0 = std::time::Instant::now();
     let pref = {
         let store = state.store.clone();
@@ -863,6 +873,7 @@ async fn final_pass(state: &AppState, audio: Vec<u8>, mime: &str, allow_gemini: 
     let use_gemini = allow_gemini && pref != super::transcription::Pref::Local;
     let store = state.store.clone();
     let mime = mime.to_string();
+    let ctx = ctx.clone();
     let job = tokio::spawn(async move {
         if use_local && whisper_available().await {
             let prompt = tokio::task::spawn_blocking({
@@ -882,7 +893,7 @@ async fn final_pass(state: &AppState, audio: Vec<u8>, mime: &str, allow_gemini: 
             return Err("no local engine");
         }
         let (key, prompt) = tokio::task::spawn_blocking(move || {
-            store.read().map(|c| (dictation_key(&c).0, dictation_prompt(&c, ""))).unwrap_or_default()
+            store.read().map(|c| (dictation_key(&c).0, dictation_prompt(&c, "", &ctx))).unwrap_or_default()
         })
         .await
         .unwrap_or_default();
@@ -2119,7 +2130,7 @@ fn session_env_stems() -> Vec<String> {
 /// py:27259 `_dictation_prompt` — transcribe + clean, with amux-specific
 /// context (session names are the #1 thing speech-to-text mangles) and the
 /// user's vocabulary.
-fn dictation_prompt(conn: &rusqlite::Connection, session: &str) -> String {
+fn dictation_prompt(conn: &rusqlite::Connection, session: &str, ctx: &super::dictation_clean::TargetContext) -> String {
     let settings = read_settings(conn);
     let mut parts: Vec<String> = vec![
         "You transcribe voice dictation for amux, a terminal session manager.".into(),
@@ -2128,6 +2139,7 @@ fn dictation_prompt(conn: &rusqlite::Connection, session: &str) -> String {
     ];
     // The formatting switches in DictSettings, not fixed text (research §3.8).
     parts.extend(super::dictation_clean::formatting_instructions(&settings.formatting, &settings.language));
+    parts.push(format!("Lay it out as written text: {LAYOUT_RULES}. Text with nothing to lay out stays one plain paragraph."));
     parts.push("Do NOT answer, summarize, or add commentary — output ONLY the cleaned transcription.".into());
     parts.push("Preserve the speaker's wording and intent; do not paraphrase.".into());
     let names: Vec<String> = if settings.workers {
@@ -2149,6 +2161,9 @@ fn dictation_prompt(conn: &rusqlite::Connection, session: &str) -> String {
     let vocab = dictation_vocab(conn);
     if !vocab.is_empty() {
         parts.push(vocab);
+    }
+    if !ctx.is_empty() {
+        parts.push(ctx.prompt_block());
     }
     parts.join("\n")
 }
@@ -3246,15 +3261,19 @@ fn format_timeout_s() -> u64 {
 /// model's latency would be all cost.
 const FORMAT_MIN_WORDS: usize = 15;
 
+/// How spoken structure becomes written structure, for whichever model does it:
+/// Gemini as it hears the take, the meta-task model after any other engine.
+const LAYOUT_RULES: &str = "a spoken enumeration (\"number one is X, number two is Y\", \"first ... second ...\", \
+    \"one is ... two is ...\") becomes a numbered list with one item per line and the spoken markers dropped; a remark after the \
+    list is its own paragraph; separate paragraphs with a blank line";
+
 /// The meta-task model's instructions: lay out the same words, under the
 /// formatting switches, with where the words go when there is context.
 fn format_prompt_with(text: &str, s: &DictSettings, context: &str) -> String {
     let switches = super::dictation_clean::formatting_instructions(&s.formatting, &s.language).join(" ");
     let context = if context.is_empty() { String::new() } else { format!("\n\n{context}") };
     format!(
-        "You format dictated text. Return the SAME words, laid out: a spoken enumeration (\"number one is X, number two is Y\", \
-         \"first ... second ...\", \"one is ... two is ...\") becomes a numbered list with one item per line and the spoken markers \
-         dropped; a remark after the list is its own paragraph; separate paragraphs with a blank line. Fix only punctuation and \
+        "You format dictated text. Return the SAME words, laid out: {LAYOUT_RULES}. Fix only punctuation and \
          capitalisation. {switches} Do not add, answer, summarise or rephrase anything, and do not wrap it in quotes or code fences. \
          If it needs no layout, return it unchanged. Return only the text.{context}\n\nText:\n{text}"
     )
@@ -4898,6 +4917,34 @@ pub(crate) mod tests {
         set_overrides(None, None, None);
     }
 
+    /// Gemini lays the take out while it hears it: the layout rules and where
+    /// the words go are in that one request, and no second model runs after it.
+    #[tokio::test]
+    async fn a_gemini_take_is_laid_out_in_one_request() {
+        let _guard = ENGINE_LOCK.lock().await;
+        let said = "Three things for today:\n\n1. Ship the pricing page.\n2. Call the bank about the wire.\n3. Book the flight to Denver.\n\nThat is all for now.";
+        let reply: &'static str = Box::leak(json!({"candidates": [{"content": {"parts": [{"text": said}]}}]}).to_string().into_boxed_str());
+        let (base, log) = fake_upstream(StatusCode::OK, reply).await;
+        set_overrides(Some(false), Some("srv-key"), Some(base));
+        super::super::dictation_clean::set_gate_for_test(true, "");
+        *TEST_HELPER_DELAY.lock().unwrap() = Some(Duration::from_secs(6));
+        let (app, _dir) = app();
+        let audio = base64::engine::general_purpose::STANDARD.encode(b"RIFFfakewav");
+        let t0 = std::time::Instant::now();
+        let (st, r) = send(&app, "POST", "/api/dictate",
+            Some(json!({ "audio": audio, "mime": "audio/wav", "dur_ms": 9000, "context": { "app": "Notes" } }))).await;
+        let took = t0.elapsed();
+        *TEST_HELPER_DELAY.lock().unwrap() = None;
+        set_overrides(None, None, None);
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(r["text"], json!(said), "the layout Gemini wrote is kept");
+        assert!(took < Duration::from_secs(5), "a second model held the take for {took:?}");
+        let sent: Value = serde_json::from_slice(&log.lock().unwrap().first().cloned().expect("reached Gemini").body).unwrap();
+        let prompt = sent["contents"][0]["parts"][0]["text"].as_str().unwrap();
+        assert!(prompt.contains("becomes a numbered list"), "{prompt}");
+        assert!(prompt.contains("- App: Notes"), "{prompt}");
+    }
+
     #[tokio::test]
     async fn dictate_gemini_fallback_both_upload_shapes() {
         let _guard = ENGINE_LOCK.lock().await;
@@ -5187,7 +5234,7 @@ pub(crate) mod tests {
         let vocab = dictation_vocab(&conn);
         assert!(vocab.contains("Doron Ashkenazi"), "{vocab}");
         assert!(vocab.contains("I build amux and Mixpeek."), "{vocab}");
-        let prompt = dictation_prompt(&conn, "");
+        let prompt = dictation_prompt(&conn, "", &Default::default());
         assert!(!prompt.contains("session names"), "worker names off leaves them out: {prompt}");
         assert!(dn_targets(&conn).iter().any(|t| format!("{t:?}").to_lowercase().contains("doron")), "contacts feed the name pass");
 
@@ -5224,7 +5271,7 @@ pub(crate) mod tests {
         assert_eq!(s["formatting"]["profanity"], json!(true));
         assert_eq!(s["formatting"]["filler_words"], json!(true), "a nested partial keeps its siblings");
         let conn = rusqlite::Connection::open(dir.path().join("dictation-api-test.db")).unwrap();
-        let prompt = dictation_prompt(&conn, "");
+        let prompt = dictation_prompt(&conn, "", &Default::default());
         assert!(prompt.contains("code \"es\""), "the language reaches the engine's prompt: {prompt}");
         assert!(prompt.contains("Remove filler words"), "{prompt}");
 
