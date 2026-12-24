@@ -40,7 +40,7 @@ pub const KEEP_SHOTS: usize = 300;
 /// and `wait` read the page (27k of 28.5k actions in the week to
 /// 2026-12-22 were `eval`), so a picture after each would be cost with
 /// nothing new in it.
-pub const SHOT_VERBS: [&str; 10] = ["click", "type", "input", "key", "scroll", "back", "forward", "reload", "viewport", "files"];
+pub const SHOT_VERBS: [&str; 11] = ["click", "drag", "type", "input", "key", "scroll", "back", "forward", "reload", "viewport", "files"];
 
 pub fn shot_dir() -> PathBuf {
     chrome::amux_home().join("browser-screenshots").join("trace")
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn page_changing_verbs_get_a_picture_and_reads_do_not() {
-        for v in ["click", "type", "key", "scroll", "back", "viewport", "input", "files"] {
+        for v in ["click", "drag", "type", "key", "scroll", "back", "forward", "reload", "viewport", "input", "files"] {
             assert!(wants_shot(v), "{v} changes the page");
         }
         for v in ["eval", "extract", "wait", "download", ""] {

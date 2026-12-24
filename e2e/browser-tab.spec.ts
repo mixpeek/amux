@@ -96,7 +96,14 @@ test('a comment names its element and goes to the worker with the page', async (
   await expect.poll(() => state.verbs !== undefined && state.sockets).toBeGreaterThan(0);
   await expect.poll(async () => page.evaluate(() => (0, eval)('!!_bwStream && _bwSession'))).toBe('seller');
   await draw(page, state);
-  await page.locator('#bw-comment-btn').click();
+  // A phone keeps its row for the address, so Comment is under More there.
+  if (info.project.name === 'desktop') await page.locator('#bw-comment-btn').click();
+  else {
+    await expect(page.locator('#bw-comment-btn')).toBeHidden();
+    await page.locator('#bw-more').click();
+    await page.getByText('Comment on the page', { exact: true }).click();
+  }
+  await expect(page.locator('#bw-shell')).toHaveAttribute('data-commenting', '');
   await page.locator('#bw-pins').click({ position: { x: 40, y: 40 } });
   await expect(page.locator('#bw-comments .el')).toHaveText('button#buy "Buy now"');
   await page.locator('#bw-comments textarea').fill('Make this green');

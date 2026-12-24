@@ -49,7 +49,10 @@ fn step(v: &Value) -> Result<(String, Value), String> {
     Ok(("action".into(), Value::Object(body)))
 }
 
-fn read(b: &Batch) -> Result<(Vec<(String, Value)>, Option<String>), String> {
+/// The steps as (verb, body), and what to read once they have run.
+type Plan = (Vec<(String, Value)>, Option<String>);
+
+fn read(b: &Batch) -> Result<Plan, String> {
     if b.steps.is_empty() || b.steps.len() > MAX_STEPS {
         return Err(format!("steps takes 1 to {MAX_STEPS} steps, got {}", b.steps.len()));
     }

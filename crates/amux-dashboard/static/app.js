@@ -87472,6 +87472,7 @@ function _bwMore(e) {
   const chrome = !_bwBackend().startsWith('ios:'), own = _bwOwn(_bwSession);
   const keys = document.getElementById('bw-keys');
   _homeMenuShow(e, [
+    _bwPhone() ? { key: 'comment', icon: _icon('message-square'), label: 'commenting' in document.getElementById('bw-shell').dataset ? 'Stop commenting' : 'Comment on the page', go: () => _bwCommentMode() } : null,
     _bwPhone() ? { key: 'reload', icon: _icon('refresh-cw'), label: 'Reload', go: () => _bwNav('reload') } : null,
     _bwPhone() ? { key: 'forward', icon: _icon('arrow-right'), label: 'Forward', go: () => _bwNav('forward') } : null,
     _bwPhone() ? { key: 'out', icon: _icon('external-link'), label: 'Open in your browser', go: _bwOpenOut } : null,
@@ -87554,7 +87555,8 @@ function _bwCommentMode(on) {
   if (next && !_bwHasFrame) { showToast('Open a page first'); return; }
   if (next) shell.dataset.commenting = ''; else delete shell.dataset.commenting;
   document.getElementById('bw-comment-btn').setAttribute('aria-pressed', String(next));
-  if (next) _bwStatus('Click what you want to comment on');
+  if (next && _bwPhone()) showToast('Tap what you want to comment on');
+  else if (next) _bwStatus('Click what you want to comment on');
 }
 // Names the element without reading what is typed in it.
 const _BW_AT = '(()=>{const e=document.elementFromPoint(X,Y);if(!e)return "";const n=e.closest("a,button,input,select,textarea,[role=button],h1,h2,h3,img,label")||e;'
