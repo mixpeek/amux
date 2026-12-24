@@ -120,6 +120,7 @@ pub mod email_intel;
 pub mod env_config;
 pub(crate) mod env_view;
 pub mod file_pins;
+pub mod file_openers;
 pub mod file_viewer;
 pub mod media_hls;
 pub mod files;
@@ -512,6 +513,9 @@ pub fn router_with_connector_transport(
         // streaming + vtt + ffmpeg prepare/transcode with durable job state
         // (api/file_viewer.rs; was PROXIED_FAMILIES' /api/file namespace row).
         .nest("/api/file", file_viewer::routes())
+        // File opener routing: which app or viewer to use (api/file_openers.rs).
+        // Separate prefix because file_viewer has a /{*rest} catch-all.
+        .nest("/api/file-openers", file_openers::routes())
         // Outside apps the installer put on this machine (api/tools.rs).
         .nest("/api/tools", tools::routes())
         // Ebook library index (calibre metadata.db / opf scan) — top-level

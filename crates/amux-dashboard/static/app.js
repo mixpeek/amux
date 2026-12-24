@@ -40582,6 +40582,31 @@ function _toolViewerFor(path) {
   const { own, other } = _toolsFor(path);
   return own[0] || other[0] || null;
 }
+// File opener routing: the server ranks every way to open a file (craft apps,
+// native Mac apps, built-in viewer) by what is installed and resource pressure.
+let _openersCache = {};
+let _openersAt = 0;
+async function _fetchFileOpeners(path) {
+  const key = path + ':' + (_nativeTabs ? 'mac' : _toolPhone() ? 'ios' : 'browser');
+  if (_openersCache[key] && Date.now() - _openersAt < 60000) return _openersCache[key];
+  try {
+    const platform = _nativeTabs ? 'mac' : _toolPhone() ? 'ios' : 'browser';
+    const r = await fetch(API + '/api/file-openers?path=' + encodeURIComponent(path) + '&platform=' + platform, { headers: _authHeaders() });
+    const d = await r.json();
+    if (d && d.openers) { _openersCache[key] = d; _openersAt = Date.now(); }
+    return d;
+  } catch (e) { return null; }
+}
+function _openInNativeApp(path, bundleId) {
+  const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxFileOpen;
+  if (h) {
+    try { h.postMessage({ path: path, bundleId: bundleId || '' }); }
+    catch (e) { console.warn('open-native: bridge failed', e); }
+  } else if (_nativeTabs) {
+    window.location.href = 'amux://open-native?path=' + encodeURIComponent(path)
+      + (bundleId ? '&app=' + encodeURIComponent(bundleId) : '');
+  }
+}
 // A CSV has no types, so opening one as a spreadsheet can change it: 01234
 // becomes 1234 and a 20-digit id is rounded, and the next save writes that back.
 // `same` says whether what the app would write holds the cells the file holds.
@@ -40732,6 +40757,24 @@ function _toolsMenuSync(data) {
     q.title = 'Show this file in the simple built-in viewer';
     q.onclick = () => _toolViewSwitch(data.path, true);
     if (anchor && anchor.parentNode === menu) menu.insertBefore(q, anchor.nextSibling); else menu.appendChild(q);
+  }
+  // Native Mac apps from the file opener routing (only on the desktop app).
+  if (_nativeTabs && data.path) {
+    _fetchFileOpeners(data.path).then(d => {
+      if (!d || !d.openers) return;
+      const natives = d.openers.filter(o => o.kind === 'native_mac');
+      natives.forEach(n => {
+        if (menu.querySelector('[data-native-app="' + n.id + '"]')) return;
+        const b = document.createElement('button');
+        b.className = 'file-view-tab file-tab-tool';
+        b.type = 'button';
+        b.dataset.nativeApp = n.id;
+        b.textContent = 'Open in ' + n.label;
+        b.title = n.reason || 'Open this file in ' + n.label;
+        b.onclick = () => _openInNativeApp(data.path, n.bundle_id || '');
+        menu.appendChild(b);
+      });
+    });
   }
 }
 // `create` ({dir, nameFor, onSaved, onDirty}) starts a new file instead of opening

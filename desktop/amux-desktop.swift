@@ -597,6 +597,9 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // Settings > This Mac (app.js _macSettings*, amux-settings.swift settingsAction).
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxSettings")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxSettings")
+        // Open a file in a native Mac app (file opener routing, api/file_openers.rs).
+        cfg.userContentController.removeScriptMessageHandler(forName: "amuxFileOpen")
+        cfg.userContentController.add(WeakScriptHandler(self), name: "amuxFileOpen")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         themeObservation = webView.observe(\.themeColor, options: [.initial, .new]) { [weak self] wv, _ in
@@ -639,6 +642,19 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         if message.name == "amuxBluetooth" {
             if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any] {
                 BluetoothBridge.shared.handle(d, from: webView)
+            }
+            return
+        }
+        if message.name == "amuxFileOpen" {
+            if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any],
+               let path = d["path"] as? String, !path.isEmpty {
+                let fileURL = URL(fileURLWithPath: path)
+                if let bundleId = d["bundleId"] as? String, !bundleId.isEmpty,
+                   let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+                    NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                } else {
+                    NSWorkspace.shared.open(fileURL)
+                }
             }
             return
         }
@@ -1635,6 +1651,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
                 "next-display": #selector(arrangeNextDisplay(_:)),
             ]
             if let sel = actions[arg] { perform(sel, with: nil) }
+        case "open-native":
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if let path = items.first(where: { $0.name == "path" })?.value, !path.isEmpty {
+                let fileURL = URL(fileURLWithPath: path)
+                if let bid = items.first(where: { $0.name == "app" })?.value, !bid.isEmpty,
+                   let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+                    NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                } else {
+                    NSWorkspace.shared.open(fileURL)
+                }
+            }
         case "quit": NSApp.terminate(nil)
         case "settings": showSettings(nil)
         default: openWindow(url: nil, frame: nil)
