@@ -6,6 +6,7 @@ The namespace holds:
 
 - a collection named `photos`, one document per photo or video;
 - a retriever named `photo_search` with one text input, `query`.
+- optionally, a retriever named `photo_similar` with one text input, `document_id`. The viewer's Similar strip asks it for photos that look like the open one. Without it the strip goes by shared labels, place and time. Importing any folder again adds it to an older library.
 
 A document's fields. Only `document_id` and a picture are required. A missing field shows as "Not available", and a filter on it leaves the item out.
 

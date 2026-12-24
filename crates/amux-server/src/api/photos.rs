@@ -17,6 +17,7 @@
 //! - `DELETE /api/photos/{provider}`           forget it
 //! - `GET    /api/photos/library?provider=&offset=`   one page of items, newest first
 //! - `GET    /api/photos/search?provider=&q=&tz=`     items for a plain-language search, and what it was read as
+//! - `GET    /api/photos/similar?provider=&id=`       items that look like this document's picture, nearest first
 //! - `GET    /api/photos/media?provider=&ref=`        a local library's picture or video, by range
 use crate::api::AppState;
 use crate::integrations::email::{urlencode, HttpTransport, ReqwestTransport};
@@ -49,6 +50,7 @@ pub fn routes_with(ctx: Arc<PhotosCtx>) -> Router<AppState> {
         .route("/api/photos/active", post(activate))
         .route("/api/photos/library", get(library))
         .route("/api/photos/search", get(search))
+        .route("/api/photos/similar", get(similar))
         .route("/api/photos/media", get(media))
         .route("/api/photos/{provider}", get(view).post(connect).delete(disconnect))
         .merge(super::photos_import::routes())
@@ -206,6 +208,20 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
     let items = with_originals(&ctx, p, &client.namespace, items);
     tracing::info!(provider = p, n_considered = docs.len(), kept = items.len(), measured = true, verdict = "photos_searched", "photo search");
     Json(json!({"provider": p, "items": items, "read_as": read, "considered": docs.len()})).into_response()
+}
+
+async fn similar(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let (p, client) = match reading(&ctx, &q) { Ok(x) => x, Err(r) => return r };
+    let Some(id) = q.get("id").filter(|i| !i.is_empty()) else { return StatusCode::BAD_REQUEST.into_response() };
+    let docs = match client.similar(ctx.http.as_ref(), id).await { Ok(d) => d, Err(e) => return failed(p, e) };
+    // The photo itself comes first, and a video by each of its moments: each
+    // photo or video once, and never the one asked about.
+    let own = docs.iter().find(|d| d["document_id"].as_str() == Some(id)).and_then(|d| d["photo_id"].as_str()).map(str::to_string);
+    let mut seen: std::collections::HashSet<String> = own.into_iter().chain([id.clone()]).collect();
+    let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r)))
+        .filter(|i| seen.insert(i["photo_id"].as_str().or(i["id"].as_str()).unwrap_or("").to_string())).collect();
+    let items = with_originals(&ctx, p, &client.namespace, items);
+    Json(json!({"provider": p, "items": items, "considered": docs.len()})).into_response()
 }
 
 /// At most this much of a file per answer. A player asks for the rest.
@@ -447,6 +463,12 @@ mod tests {
         assert_eq!((v["read_as"]["media"].as_str(), v["items"].as_array().unwrap().len()), (Some("video"), 1));
         let (_, v) = at(&a, "GET", "/api/photos/search?q=videos%20of%20the%20beach&without=media", None).await;
         assert_eq!(v["items"].as_array().unwrap().len(), 2);
+
+        // Like d1: not d1, nor d2, another moment of the same video.
+        let (_, v) = at(&a, "GET", "/api/photos/similar?id=d1", None).await;
+        assert_eq!(v["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap()).collect::<Vec<_>>(), ["d3"]);
+        assert!(m.0.lock().unwrap().last().unwrap().0.contains("/v1/retrievers/photo_similar/execute"));
+        assert_eq!(at(&a, "GET", "/api/photos/similar", None).await.0, StatusCode::BAD_REQUEST);
 
         assert_eq!(at(&a, "DELETE", "/api/photos/minipeek", None).await.0, StatusCode::OK);
         let (_, v) = at(&a, "GET", "/api/photos/connections", None).await;
