@@ -15214,9 +15214,11 @@ pub(crate) fn is_schedule_guard(guard: &str) -> bool {
 /// rather than amux steering: a schedule (`sched:`) and the goal keeper
 /// continuing an owner-set /goal (`goal:`, the owner 2026-09-26: "this needs to
 /// have been continued automatically on the harness level. especially since
-/// its a /goal"). Both reach isolated workers, as owner input.
+/// its a /goal"). Both reach isolated workers, as owner input. So does a
+/// subscription the owner made, or the worker made for itself (PR #584,
+/// `signals::OWN_SEND_GUARD`); a peer's subscription stays automation.
 pub(crate) fn is_owner_configured_guard(guard: &str) -> bool {
-    is_schedule_guard(guard) || guard.starts_with("goal:")
+    is_schedule_guard(guard) || guard.starts_with("goal:") || guard == super::signals::OWN_SEND_GUARD
 }
 
 pub(crate) async fn deliver_automated(

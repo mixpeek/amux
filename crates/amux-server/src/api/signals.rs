@@ -725,20 +725,37 @@ fn refusal_for(creator: &str, action: &str, target: &str) -> Option<String> {
     None
 }
 
-/// Why a subscription could never deliver, or `None`. A send into an isolated
-/// worker is refused at every fire ([`super::session_verbs::isolation_refusal`]),
+/// The steering guard of a subscription's send when the subscription is the
+/// owner's, or the target worker's own (it subscribed itself). That is standing
+/// configuration of the worker, like a schedule on it, so it reaches an
+/// isolated worker as owner input ([`super::session_verbs::is_owner_configured_guard`]).
+/// PR #584 (2026-12-24): the owner asked an isolated customer worker to draft
+/// held replies to one customer's email; the worker subscribed itself, and all
+/// 9 fires were refused as automation, so the customer's mail sat unanswered.
+/// Outbound mail stays held for the owner's approval either way.
+pub(crate) const OWN_SEND_GUARD: &str = "sub:own";
+
+/// Whether a subscription is the owner's or its target's own. Same test as
+/// [`send_sender`], which makes these sends speak as the harness.
+pub(crate) fn own_subscription(owner: &str, target: &str) -> bool {
+    owner.is_empty() || owner == "owner" || owner == target
+}
+
+/// Why a subscription could never deliver, or `None`. A peer's send into an
+/// isolated worker is refused at every fire ([`super::session_verbs::isolation_refusal`]),
 /// so it was accepted with "Subscribed" and then dropped every event it matched
-/// (a worker's subscription #2, 2026-12-23: its events never reached it).
-pub(crate) fn undeliverable_reason(action: &str, target: &str, target_isolated: bool) -> Option<String> {
-    (action == "send" && target_isolated).then(|| format!(
-        "{target} is an isolated worker: amux never delivers a subscription's message into it, so this would \
-         match and send nothing. Use action notify (the owner gets it in Messages with a push), or turn off \
-         {target}'s isolation first."
+/// (a worker's subscription #2, 2026-12-23: its events never reached it). The
+/// owner's subscription, or the worker's own, is delivered ([`OWN_SEND_GUARD`]).
+pub(crate) fn undeliverable_reason(action: &str, target: &str, target_isolated: bool, creator: &str) -> Option<String> {
+    (action == "send" && target_isolated && !own_subscription(creator, target)).then(|| format!(
+        "{target} is an isolated worker: amux delivers only the owner's subscriptions, or {target}'s own, into it, \
+         so this one would match and send nothing. Use action notify (the owner gets it in Messages with a push), \
+         have {target} subscribe itself, or turn off {target}'s isolation."
     ))
 }
 
-fn undeliverable(action: &str, target: &str) -> Option<String> {
-    let why = undeliverable_reason(action, target, super::session_verbs::session_is_isolated(target))?;
+fn undeliverable(action: &str, target: &str, creator: &str) -> Option<String> {
+    let why = undeliverable_reason(action, target, super::session_verbs::session_is_isolated(target), creator)?;
     tracing::warn!(target: "amux::signals", action, session = target, measured = true, n_considered = 1,
         verdict = "subscription_target_isolated_refused", "{why}");
     Some(why)
@@ -803,7 +820,7 @@ async fn create_subscription(
     if let Some(why) = refusal_for(&creator, &body.action, body.action_target.trim()) {
         return reply(StatusCode::FORBIDDEN, json!({"error": why}));
     }
-    if let Some(why) = undeliverable(&body.action, body.action_target.trim()) {
+    if let Some(why) = undeliverable(&body.action, body.action_target.trim(), &creator) {
         return reply(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": why, "code": "target_isolated"}));
     }
     let filter = if body.filter.is_null() { json!({}) } else { body.filter.clone() };
@@ -951,13 +968,13 @@ async fn update_subscription(
     if new_action.is_some() || new_target.is_some() {
         let current = state.store.read_async(move |conn| {
             ensure_subscription_tables(conn)?;
-            Ok(conn.query_row("SELECT action, action_target FROM signal_subscriptions WHERE id = ?1", [id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?)
+            Ok(conn.query_row("SELECT action, action_target, COALESCE(NULLIF(owner, ''), created_by) FROM signal_subscriptions WHERE id = ?1", [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional()?)
         }).await;
-        if let Ok(Some((action, target))) = current {
+        if let Ok(Some((action, target, owner))) = current {
             let action = new_action.unwrap_or(action);
             let target = new_target.map(|t| t.trim().to_string()).unwrap_or(target);
-            if let Some(why) = undeliverable(&action, &target) {
+            if let Some(why) = undeliverable(&action, &target, &owner) {
                 return reply(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": why, "code": "target_isolated"}));
             }
         }
@@ -1551,7 +1568,10 @@ async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_t
                 "a deploy of this worker's own commit already woke it with its deploy-wake; the subscription did not send it again");
             "skipped_author_already_woken".to_string()
         }
-        "send" => execute_send_action(state, sub.id, &sub.action_target, &send_sender(&sub.owner, &sub.action_target), &text).await,
+        "send" => {
+            let guard = if own_subscription(&sub.owner, &sub.action_target) { OWN_SEND_GUARD } else { "signal-subscription" };
+            execute_send_action(state, sub.id, &sub.action_target, &send_sender(&sub.owner, &sub.action_target), &text, guard).await
+        }
         "board" => execute_board_action(state, &sub.action_target, event_type, &text).await,
         "schedule" => execute_schedule_action(state, &sub.action_target, ev).await,
         "shell" => execute_shell_action(&sub.action_target, &text).await,
@@ -1707,7 +1727,7 @@ pub(crate) fn signal_settle_s() -> f64 {
     crate::environment::process("AMUX_SIGNAL_SETTLE_S").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(45.0).max(0.0)
 }
 
-async fn execute_send_action(state: &AppState, sub_id: i64, target: &str, sender: &str, text: &str) -> String {
+async fn execute_send_action(state: &AppState, sub_id: i64, target: &str, sender: &str, text: &str, guard: &str) -> String {
     let home = crate::config::amux_home();
     let sessions_dir = home.join("sessions");
     if !sessions_dir.join(format!("{target}.env")).exists() {
@@ -1733,7 +1753,7 @@ async fn execute_send_action(state: &AppState, sub_id: i64, target: &str, sender
         state,
         target,
         text,
-        "signal-subscription",
+        guard,
         sender,
         &row_id,
     )
@@ -1919,12 +1939,21 @@ pub(crate) mod tests {
     // "Subscribed", then every fire was refused, logged and counted as a fire.
     #[test]
     fn a_send_into_an_isolated_worker_is_refused_at_creation_and_never_counted() {
-        let why = undeliverable_reason("send", "isolated-lane", true).expect("refused");
+        let why = undeliverable_reason("send", "isolated-lane", true, "peer").expect("refused");
         assert!(why.contains("isolated-lane is an isolated worker") && why.contains("action notify"), "{why}");
-        assert!(undeliverable_reason("send", "gtm", false).is_none(), "a worker that is not isolated still gets sends");
+        assert!(undeliverable_reason("send", "gtm", false, "peer").is_none(), "a worker that is not isolated still gets sends");
         for action in ["notify", "board", "schedule", "shell"] {
-            assert!(undeliverable_reason(action, "isolated-lane", true).is_none(), "{action} does not type into the worker");
+            assert!(undeliverable_reason(action, "isolated-lane", true, "peer").is_none(), "{action} does not type into the worker");
         }
+        // PR #584: the owner's subscription, or the worker's own, is standing
+        // configuration of that worker and reaches it, like a schedule does.
+        for own in ["", "owner", "isolated-lane"] {
+            assert!(undeliverable_reason("send", "isolated-lane", true, own).is_none(), "{own:?} subscription is delivered");
+            assert!(own_subscription(own, "isolated-lane"));
+        }
+        assert!(!own_subscription("peer", "isolated-lane"));
+        assert!(crate::api::session_verbs::is_owner_configured_guard(OWN_SEND_GUARD), "the own-send guard passes the isolation gate");
+        assert!(!crate::api::session_verbs::is_owner_configured_guard("signal-subscription"), "a peer's send stays automation");
         assert!(!fire_counts("refused:target is an isolated (raw-agent) worker"));
         assert!(!fire_counts("judge_no"));
         assert!(fire_counts("queued") && fire_counts("coalesced") && fire_counts("posted:12:push=1"));
