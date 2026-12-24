@@ -1,7 +1,7 @@
 // The look is Athena's, and it reads (owner, 2026-12-22: "way too colorful and
 // playful it needs to be more serious", "evaluate against ada compliance/contrast").
 // Every token pair and every main tab, in both themes, at WCAG AA.
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 
 const now = Date.now() / 1000;
 const base = { tags: ['infra', 'ops'], flags: '--model claude-opus-5-6 --effort high', dir: '/tmp/repo', branch: 'main', creator: 'Mac', last_activity: now, sched_on: 3, sched_off: 9 };

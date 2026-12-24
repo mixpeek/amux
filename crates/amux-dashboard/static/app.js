@@ -34219,7 +34219,7 @@ function _linkifyWorkerNames(html, extra) {
 // of a double or triple click (select a word, select a line) landed on one and
 // opened that worker in place of the one he was reading, just before his
 // Cmd+C. Measured in his Mac app the same minute: worker-name-link "opened" at
-// 11:31:02Z, tubescience-decomp-app to mxp-tubescience, and no Cmd+C handler
+// 11:31:02Z, contosolabs-decomp-app to mxp-contosolabs, and no Cmd+C handler
 // opens anything. So the open waits out a second click, and is dropped when the
 // gesture became a selection. `draggable="false"` lets a drag that starts on a
 // name select text instead of dragging the link. Every outcome is a
@@ -98678,7 +98678,7 @@ function _sqCardMenu(e, id) {
   if (!items.length) items.push(['Nothing to change', '', '']);
   const m = document.createElement('div');
   m.id = 'sq-menu'; m.className = 'sq-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = items.map(([t, fn, cls]) => '<button role="menuitem" class="btn' + cls + '"' + (fn ? ' onclick="_sqCardMenuClose();' + fn + '(\'' + esc(String(r.id)) + '\')"' : ' disabled') + '>' + esc(t) + '</button>').join('');
+  m.innerHTML = items.map(([t, fn, cls]) => '<button role="menuitem" class="btn' + cls + '"' + (fn ? ' onclick="_sqCardMenuClose();' + fn + '(\'' + escJs(String(r.id)) + '\')"' : ' disabled') + '>' + esc(t) + '</button>').join('');
   document.body.appendChild(m);
   const b = e.currentTarget.getBoundingClientRect();
   const w = m.offsetWidth, h = m.offsetHeight;

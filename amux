@@ -224,7 +224,7 @@ fi
 # The same correction for AMUX_WORKER, which the launch sets beside
 # AMUX_SESSION and a rename leaves just as stale. Sends put it in X-Amux-Worker,
 # which the server reads FIRST, so correcting AMUX_SESSION alone changed
-# nothing: tubescience-tenant (renamed from mxp-tubescience) sent as the old
+# nothing: contosolabs-tenant (renamed from mxp-contosolabs) sent as the old
 # name, a name with no groups, and every send to its own group was refused
 # (2026-12-23). Same narrowness: only a name with no session file, replaced by
 # the pane's own name when that one has a file.

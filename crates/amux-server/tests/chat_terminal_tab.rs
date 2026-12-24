@@ -49,6 +49,8 @@ async fn call(app: &axum::Router, method: &str, path: &str, body: Option<Value>)
 /// pipeline reads "the CLI exited, back at a shell" (`at_shell_prompt`), and
 /// the routed message is queued for a boot that never comes instead of typed.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+# The server asks once which options this CLI takes; that is not a turn.
+[ "$*" = "--help" ] && exit 0
 echo "$*" >> "$FAKE_ARGS_LOG"
 sid=""
 headless=""

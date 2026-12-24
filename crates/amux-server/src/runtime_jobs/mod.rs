@@ -158,8 +158,9 @@ const BOOT_STAGGER: &[(&str, u64)] = &[
     (BOOT_CODEX_LEDGER, 240),
     // The storage sweep, which runs log retention and its reference scan.
     ("storage", 300),
-    // Optional tools (AMUX_TOOLS): the first sync waits two minutes after a start.
-    ("tools-sync", 120),
+    // Optional tools (AMUX_TOOLS): the first sync waits about two minutes after a
+    // start, in a slot of its own.
+    ("tools-sync", 150),
 ];
 pub(crate) const BOOT_ROUTE_WINDOW: &str = "route-window";
 pub(crate) const BOOT_CODEX_LEDGER: &str = "codex-ledger";

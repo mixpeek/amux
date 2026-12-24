@@ -2,7 +2,7 @@
 # A renamed worker keeps its old AMUX_SESSION and AMUX_WORKER until it restarts.
 # The CLI corrects AMUX_SESSION from the pane name; AMUX_WORKER, which sends put
 # in X-Amux-Worker and the server reads first, stayed stale, so the renamed
-# worker sent as a name with no groups (tubescience-tenant, 2026-12-23).
+# worker sent as a name with no groups (contosolabs-tenant, 2026-12-23).
 # Runs the real CLI with a stub tmux that names the pane, and a throwaway CC_HOME.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1

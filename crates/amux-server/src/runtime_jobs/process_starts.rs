@@ -265,7 +265,13 @@ pub(crate) fn has_live_child(pid: i32) -> Option<bool> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn has_live_child(pid: i32) -> Option<bool> {
-    let kids = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    // Each thread lists only the children it started itself.
+    let mut kids = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    for t in std::fs::read_dir(format!("/proc/{pid}/task")).ok()?.flatten() {
+        // A thread that ended since the listing has no children to add.
+        kids.push(' ');
+        kids.push_str(&std::fs::read_to_string(t.path().join("children")).unwrap_or_default());
+    }
     Some(kids.split_whitespace().any(|c| {
         std::fs::read_to_string(format!("/proc/{c}/stat")).ok()
             .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| !rest.starts_with(['Z', 'X'])))

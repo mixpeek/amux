@@ -32755,7 +32755,7 @@ pub(crate) fn paired_reply_path(origin: &str, name: &str, paired_and_isolated: b
 /// The name a lane's env file is under. A renamed worker keeps sending as its
 /// old name until it restarts (its `$AMUX_SESSION` is the old one), and the
 /// env file moved with the rename, so a lookup by the old name read no groups
-/// and no peers: mxp-tubescience, renamed tubescience-tenant, was refused
+/// and no peers: mxp-contosolabs, renamed contosolabs-tenant, was refused
 /// `[{}] -> mixpeek-security [{"admin","ops"}]` while both were in `admin`
 /// (2026-12-23). A name with no env file resolves through the rename journal,
 /// the lookup that already lets the old name peek and report
@@ -54082,26 +54082,26 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert!(src.contains("if let Some(line) = paired_reply_path(&send_origin, name,"), "a paired message must carry its reply path");
     }
 
-    /// mxp-tubescience (renamed tubescience-tenant, still sending as the old
+    /// mxp-contosolabs (renamed contosolabs-tenant, still sending as the old
     /// name) read no groups and no peers and was refused a send to a worker it
     /// shares `admin` with and names in CC_PEERS (2026-12-23).
     #[test]
     fn a_renamed_workers_old_name_reads_its_current_groups_and_peers() {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join("sessions")).unwrap();
-        std::fs::write(home.path().join("sessions/tubescience-tenant.env"),
+        std::fs::write(home.path().join("sessions/contosolabs-tenant.env"),
             "CC_TAGS=\"customers,admin\"\nCC_PEERS=\"mixpeek-security\"\n").unwrap();
         std::fs::write(home.path().join("sessions/mixpeek-security.env"),
-            "CC_TAGS=\"ops,admin\"\nCC_PEERS=\"tubescience-tenant\"\n").unwrap();
+            "CC_TAGS=\"ops,admin\"\nCC_PEERS=\"contosolabs-tenant\"\n").unwrap();
         let _home = crate::api::settings::test_env::set_home(home.path());
-        assert_eq!(canonical_lane_with("mxp-tubescience", || Some("tubescience-tenant".into())), "tubescience-tenant",
+        assert_eq!(canonical_lane_with("mxp-contosolabs", || Some("contosolabs-tenant".into())), "contosolabs-tenant",
             "an old name resolves to the worker's current one");
         assert_eq!(canonical_lane_with("ghost", || None), "ghost", "an unknown name stays as given");
         assert_eq!(canonical_lane("mixpeek-security"), "mixpeek-security", "a name with an env file is used as is");
-        let groups = parse_env(&canonical_lane_with("mxp-tubescience", || Some("tubescience-tenant".into())))
+        let groups = parse_env(&canonical_lane_with("mxp-contosolabs", || Some("contosolabs-tenant".into())))
             .get("CC_TAGS").map(String::from).unwrap_or_default();
         assert!(groups.contains("admin"), "the current name's groups: {groups}");
-        assert!(bilateral_peers("tubescience-tenant", "mixpeek-security"));
+        assert!(bilateral_peers("contosolabs-tenant", "mixpeek-security"));
         // The live path resolves before it reads the env file.
         let src = include_str!("session_verbs.rs");
         assert!(src.contains("    parse_env(&canonical_lane(lane))\n        .get(\"CC_TAGS\")"), "lane_groups resolves the name");

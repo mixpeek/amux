@@ -57,6 +57,8 @@ fn row<'a>(list: &'a Value, name: &str) -> &'a Value {
 }
 
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+# The server asks once which options this CLI takes; that is not a turn.
+[ "$*" = "--help" ] && exit 0
 echo "$*" >> "$FAKE_ARGS_LOG"
 sid=""
 while [ $# -gt 0 ]; do

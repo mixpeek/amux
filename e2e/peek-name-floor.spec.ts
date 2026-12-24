@@ -62,7 +62,7 @@ test.describe('peek header name', () => {
 // with background agents on a cardless turn showed "Working", "agents" and
 // "Cardless tu..." beside its name, and the model chip shrank to "c...".
 test('a working worker with agents on a cardless turn shows one status and a gear, and the model fits', async ({ page }) => {
-  const NAME2 = 'tubescience-decomp-app';
+  const NAME2 = 'contosolabs-decomp-app';
   const busy = { ...worker, name: NAME2, status: 'active', waiting_reason: null, owner_block: null, agents_working: true,
     runtime_board: { measured: true, status: 'cardless-allowed' }, task_name: 'Review specialty extractor scoring methodology' };
   await page.route('**/api/sessions', r => r.fulfill({ json: [busy] }));
