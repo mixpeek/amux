@@ -330,7 +330,8 @@ mod tests {
              INSERT INTO outbound_requests VALUES (5,'linkedin','connect','b', 'sent',    0, 970, 980);
              INSERT INTO outbound_requests VALUES (6,'linkedin','connect','',  'held',    0, NULL, NULL);
              INSERT INTO outbound_requests VALUES (7,'linkedin','connect','',  'rejected',0, 990, NULL);
-             ALTER TABLE outbound_requests ADD COLUMN window_until INTEGER;",
+             ALTER TABLE outbound_requests ADD COLUMN window_until INTEGER;
+             ALTER TABLE outbound_requests ADD COLUMN body TEXT NOT NULL DEFAULT 'hi';",
         )
         .unwrap();
         let rows = outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap();
@@ -342,6 +343,10 @@ mod tests {
         c.execute("UPDATE outbound_requests SET window_until = 999 WHERE id = 2", []).unwrap();
         assert_eq!(outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap(), vec![(1, "sent".to_string(), 950)],
             "an approval whose window closed takes no slot");
+        c.execute("UPDATE outbound_requests SET window_until = NULL, body = 'here [file: a.jpg]' WHERE id = 2", []).unwrap();
+        assert_eq!(outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap(), vec![(1, "sent".to_string(), 950)],
+            "an approved message with a file waits for its worker and takes no slot");
+        c.execute("UPDATE outbound_requests SET body = 'hi' WHERE id = 2", []).unwrap();
         c.execute("UPDATE outbound_requests SET window_until = 1_500 WHERE id = 2", []).unwrap();
         assert_eq!(outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap().len(), 2, "an open window still counts");
     }

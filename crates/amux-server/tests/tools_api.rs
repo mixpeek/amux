@@ -31,6 +31,11 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     let home = dir.path().join("amux");
     // One test function: AMUX_HOME is process-wide and this binary holds only this test.
     std::env::set_var("AMUX_HOME", &home);
+    // An amux checkout on this machine (AMUX_REPO_DIR, ~/Dev/amux) has an app
+    // list of its own, and the first read below is of a machine with none.
+    std::env::set_var("HOME", dir.path());
+    std::env::remove_var("AMUX_REPO_DIR");
+    std::env::remove_var("AMUX_REPO");
     let state = AppState {
         store: Arc::new(Store::open(&dir.path().join("amux-test.db")).unwrap()),
         started: std::time::Instant::now(),
