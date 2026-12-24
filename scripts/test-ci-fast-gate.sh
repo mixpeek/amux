@@ -27,6 +27,8 @@ echo 'if' > scripts/widget.sh; step badsh
 run "bad shell fails" 1 'SYNTAX scripts/widget.sh'
 echo 'true' > scripts/widget.sh; step good
 run "a changed script runs the test naming it" 0 '1 script test(s) selected'
+chmod -x scripts/test-widget.sh; echo 'true # y' > scripts/widget.sh; step nomode
+run "a test without its executable bit still runs" 0 'failed=0'
 touch fail-me; echo '# x' >> scripts/widget.sh; step red
 run "a red selected test fails" 1 'FAILED test-widget.sh'
 rm fail-me; echo '{' > b.json; step badjson

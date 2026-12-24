@@ -39,9 +39,11 @@ if [ -n "$tests" ]; then
   # bytes and ran nothing.
   printf '%s' "$tests" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 1 bash -c '
     t=$3; log="$1/$(basename "$t").log"
+    # Through bash: a test committed without its executable bit cannot start
+    # on its own, and that turned every deploy gate selecting it red.
     # No GNU timeout on macOS (the builder runs this gate there): Perl alarm,
     # which ends the test with SIGALRM (142) where timeout says 124.
-    if command -v timeout >/dev/null 2>&1; then timeout "$2" "$t"; else perl -e "alarm shift; exec @ARGV or exit 127" "$2" "$t"; fi \
+    if command -v timeout >/dev/null 2>&1; then timeout "$2" bash "$t"; else perl -e "alarm shift; exec @ARGV or exit 127" "$2" bash "$t"; fi \
       > "$log" 2>&1; echo $? > "$log.rc"' _ "$out" "$budget"
   for rc in "$out"/*.rc; do
     ran=$((ran+1)); log=${rc%.rc}
