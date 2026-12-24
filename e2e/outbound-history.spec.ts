@@ -32,7 +32,12 @@ test('Outbound shows who asked, edited and approved a message, from which device
     await page.evaluate("switchView('outbound')");
     const phone = page.viewportSize()!.width <= 600;
     const row = (id: string) => page.locator(`#ob-list .ob-row[data-ref="outbound:${id}"]`);
-    const toList = async () => { if (await page.locator('.ob-back').isVisible()) await page.locator('.ob-back').click(); };
+    // Back is redrawn with the card, so a press can land on a button that just went.
+    const back = page.locator('.ob-back');
+    const toList = () => expect(async () => {
+      if (await back.isVisible()) await back.click({ timeout: 1000 });
+      await expect(back).toBeHidden({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
     const detail = page.locator('#ob-detail');
     await expect(row(changed)).toBeVisible();
     await page.locator('#ob-worker').selectOption(worker);
