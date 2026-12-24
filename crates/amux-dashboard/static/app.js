@@ -40477,8 +40477,11 @@ function _toolMount(data, body, tool, create, opts) {
   if (!data || !body || !tool) return null;
   if (!create && data.path && _toolCrashLoop(tool.id, data.path)) {
     showToast(_craftKindOf(tool).name + ' closed this page twice, so this is the simple viewer. Open it from the ⋯ menu to try again.');
+    // Held for the file, not this one draw: an opening draws twice (this
+    // device's copy, then the server's) and the second must not mount it again.
+    _fileQuickView = data.path;
     if (opts && opts.onSilent) opts.onSilent();
-    else { _fileQuickView = data.path; if (_fileData === data) _renderFileBody(data, _fileViewMode); }
+    else if (_fileData === data) _renderFileBody(data, _fileViewMode);
     return null;
   }
   const app = tool.id, what = _craftKindOf(tool).one, name = create ? '' : data.path.split('/').pop();
