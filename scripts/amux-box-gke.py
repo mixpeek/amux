@@ -16,6 +16,7 @@ namespace named on every call.
                 [--command ARG ... --args ARG ...] [--env KEY=VALUE ...] [--working-dir DIR|image]
                 [--host-alias IP=name[,name] ...] [--automount-token true|false] [--pod-label k=v ...]
                 [--run-as-user UID] [--image-pull-policy P] [--shm-size 2Gi] [--scratch-size 10Gi]
+                [--annotation k=v ...] [--pod-annotation k=v ...]
                 [--cpu-limit N] [--memory-limit NGi] [--ephemeral-storage 5Gi] [--completions 1]
     amux box up NAME --provider gke --target T [any flag above]  (a named target from the config file)
     amux box up --provider gke --from-request DIR                (start exactly what a request folder holds)
@@ -46,7 +47,9 @@ context, namespace, image, service_account, cpu, memory, gpu, gpu_resource, node
 tolerations ["key=value:Effect"], labels {k: v}, env_from_secret [names], scratch_path, scratch_size,
 pull_allow [paths], kubectl, prices {cpu_hour, memory_gib_hour, gpu_hour {type: usd}, machine_hour
 {type: usd}, node_hour}, mutation_gate_cmd, mutation_gate_namespaces [globs], host_aliases {ip: [names]},
-automount_token, pod_labels {k: v}, run_as_user, image_pull_policy, command [argv], args [argv],
+automount_token, pod_labels {k: v}, annotations {k: v}, pod_annotations {k: v}, ttl_annotation (an
+annotation this provider fills with the box's end time, RFC 3339 UTC), max_ttl (like 168h),
+required_labels [keys a Job must carry, from a flag or the target], run_as_user, image_pull_policy, command [argv], args [argv],
 working_dir, env {KEY: value}, shm_size, cpu_limit, memory_limit, ephemeral_storage,
 ephemeral_storage_limit, enable_service_links, grace_s, dns_options {name: value}, security_context
 {container securityContext}, require_digest, result_allow [gs:// prefixes], impersonate (the Kubernetes
@@ -456,13 +459,17 @@ def render(o: dict) -> dict:
     pod["volumes"] = volumes
     return {
         "apiVersion": "batch/v1", "kind": "Job",
-        "metadata": {"name": o["id"], "namespace": o["namespace"], "labels": labels},
+        "metadata": {"name": o["id"], "namespace": o["namespace"], "labels": labels,
+                     **({"annotations": dict(o["annotations"])} if o.get("annotations") else {})},
         "spec": {
             "backoffLimit": 0,
             "completions": int(o.get("completions") or 1),
             "activeDeadlineSeconds": int(o["ttl_s"]),
             "ttlSecondsAfterFinished": int(o["keep_finished_s"]),
-            "template": {"metadata": {"labels": {**labels, **(o.get("pod_labels") or {})}}, "spec": pod},
+            "template": {"metadata": {"labels": {**labels, **(o.get("pod_labels") or {})},
+                                      **({"annotations": {**(o.get("annotations") or {}), **(o.get("pod_annotations") or {})}}
+                                         if o.get("annotations") or o.get("pod_annotations") else {})},
+                         "spec": pod},
         },
     }
 
@@ -874,6 +881,9 @@ def build(a, cfg: dict) -> dict:
     if cfg.get("require_digest") and not DIGEST.search(image):
         stop(f"image {image} is named by tag; this target takes an image by digest (name@sha256:...)")
     ttl = B.parse_ttl(pick(a, cfg, "ttl", default="4h"))
+    if cfg.get("max_ttl") and ttl > B.parse_ttl(cfg["max_ttl"]):
+        stop(f"--ttl {pick(a, cfg, 'ttl', default='4h')} is over this target's longest run, {cfg['max_ttl']} (max_ttl). "
+             "Nothing was created.")
     keep = B.parse_ttl(pick(a, cfg, "keep_finished", default="1h"))
     now = int(time.time())
     today = dt.datetime.now(dt.timezone.utc).date()
@@ -890,6 +900,26 @@ def build(a, cfg: dict) -> dict:
         stop(f"--label {reserved[0]} is set by amux box itself")
     check_labels(labels, "--label")
     check_labels(pod_labels, "--pod-label")
+    absent = [x for x in cfg.get("required_labels") or [] if not labels.get(x)]
+    if absent:
+        stop(f"this target needs label {', '.join(absent)} on every Job, and neither a --label nor the target sets it. "
+             f"Pass --label {absent[0]}=<value>. Nothing was created.")
+    annotations = {**(cfg.get("annotations") or {}), **kv_pairs(a.annotation, "--annotation")}
+    pod_annotations = {**(cfg.get("pod_annotations") or {}), **kv_pairs(a.pod_annotation, "--pod-annotation")}
+    for k in list(annotations) + list(pod_annotations):
+        if not LABEL_KEY_OK.match(k):
+            stop(f"--annotation {k!r} is not a valid Kubernetes annotation key")
+    ttl_key = cfg.get("ttl_annotation") or ""
+    if ttl_key:
+        if ttl_key in annotations or ttl_key in pod_annotations:
+            stop(f"annotation {ttl_key} is set by amux box from --ttl, so it cannot disagree with the Job's deadline; "
+                 "change --ttl instead")
+        # On the Job and its pod: the same end the Job's own deadline gives, counted from now. A request
+        # is started later by somebody else, so it adds the time allowed for that (--start-within).
+        wait = B.parse_ttl(a.start_within) if getattr(a, "start_within", "") else 0
+        if cfg.get("max_ttl") and wait + ttl > B.parse_ttl(cfg["max_ttl"]):
+            stop(f"--start-within {a.start_within} plus --ttl is over this target's longest run, {cfg['max_ttl']} (max_ttl)")
+        annotations[ttl_key] = dt.datetime.fromtimestamp(now + wait + ttl, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     selector = {**(cfg.get("node_selector") or {}), **kv_pairs(a.node_selector, "--node-selector")}
     check_labels(selector, "--node-selector")
     script = ""
@@ -944,7 +974,8 @@ def build(a, cfg: dict) -> dict:
         "working_dir": pick(a, cfg, "working_dir"),
         "env": plain_env(cfg.get("env"), a.env, {"{name}": a.name, "{id}": bid, "{image}": image, "{namespace}": namespace}),
         "env_from_secret": list(a.env_from_secret or cfg.get("env_from_secret") or []),
-        "labels": labels, "pod_labels": pod_labels, "delete_after": delete_after, "ttl_s": ttl, "keep_finished_s": keep,
+        "labels": labels, "pod_labels": pod_labels, "annotations": annotations, "pod_annotations": pod_annotations,
+        "ttl_annotation": ttl_key, "delete_after": delete_after, "ttl_s": ttl, "keep_finished_s": keep,
         "scratch_path": cfg.get("scratch_path") or "/scratch", "scratch_size": q("scratch_size", "--scratch-size", "Gi"),
         "shm_size": q("shm_size", "--shm-size", "Gi"), "completions": completions,
         "script": script, "shell": a.shell,
@@ -994,6 +1025,15 @@ def cmd_up(a):
         b = build(a, cfg)
     o, manifest, owner, context, namespace = b["o"], b["manifest"], b["owner"], b["context"], b["namespace"]
     ttl, keep, now, delete_after, gpu, q = b["ttl"], b["keep"], b["now"], b["delete_after"], b["gpu"], b["quote"]
+    if request and o.get("ttl_annotation"):
+        # A request written a while ago states an end that is now nearer than its deadline, or past.
+        until = ts((manifest["metadata"].get("annotations") or {}).get(o["ttl_annotation"]))
+        if until is not None and until <= now:
+            stop(f"this request's {o['ttl_annotation']} ({manifest['metadata']['annotations'][o['ttl_annotation']]}) has "
+                 "passed. Write the request again. Nothing was created.", 3)
+        if until is not None and until - now < ttl:
+            note(f"note: {o['ttl_annotation']} is {(until - now) / 60:.0f} minutes away and the Job's deadline is "
+                 f"{ttl / 60:g} minutes; whichever comes first ends it")
     if a.dry_run:
         # The manifest alone on stdout, so it can be read or piped; no kubectl call is made.
         print(json.dumps(manifest, indent=2))
@@ -1053,9 +1093,6 @@ def cmd_up(a):
 
 
 # ── a request: the Job written up for the identity that may start it ─────────
-
-REQUEST_ONLY = {"--out": 1, "--input-list": 1, "--expect-output": 1, "--check": 0, "--force": 0, "--goal": 1}
-
 
 def read_inputs(path: str) -> list:
     """One input per line: a name (a gs:// object or a path) and, when known, its sha256, in either
@@ -1152,6 +1189,8 @@ def cmd_request(a):
            f"- Asks for {o['cpu']} CPU, {o['memory']} memory" + (f", {b['gpu']} GPU" if b["gpu"] else "")
            + (f", on node pool `{pool}`" if pool else ""),
            f"- The cluster stops it after {b['ttl'] / 60:g} minutes and removes the finished Job {b['keep'] / 60:g} minutes later",
+           *([f"- Start it before `{o['annotations'][o['ttl_annotation']]}` less the run time: that is its "
+              f"`{o['ttl_annotation']}`, and `up --from-request` refuses once it has passed"] if o.get("ttl_annotation") else []),
            "- " + price_line(q, b["ttl"]), ""]
     md += ["## Who starts it", "",
            (f"`{expect}`" + (f" (amux worker {', '.join(cfg['starters'])})" if cfg.get("starters") else "")
@@ -1657,6 +1696,8 @@ def job_flags(up):
     up.add_argument("--host-alias", action="append", default=[], metavar="IP=name[,name]", help="an /etc/hosts line in the pod")
     up.add_argument("--automount-token", default="", choices=["", "true", "false"], help="mount the service account's API token")
     up.add_argument("--pod-label", action="append", default=[], metavar="k=v", help="a label on the pod only")
+    up.add_argument("--annotation", action="append", default=[], metavar="k=v", help="an annotation on the Job and its pod")
+    up.add_argument("--pod-annotation", action="append", default=[], metavar="k=v", help="an annotation on the pod only")
     up.add_argument("--run-as-user", default=None, metavar="UID")
     up.add_argument("--image-pull-policy", default="", help="Always, IfNotPresent or Never")
     up.add_argument("--shm-size", default="", help="a memory-backed /dev/shm of this size, like 2Gi")
@@ -1697,6 +1738,8 @@ def parser() -> argparse.ArgumentParser:
     rq.add_argument("--expect-output", action="append", default=[], metavar="URI", help="an output the run should leave")
     rq.add_argument("--check", action="store_true", help="also read the namespace and whether you could start it")
     rq.add_argument("--force", action="store_true")
+    rq.add_argument("--start-within", default="24h", metavar="TIME",
+                    help="how long the starter has; a target's end-time annotation is now plus this plus --ttl (default 24h)")
 
     tg = common(sub.add_parser("targets"), target=False)
     tg.add_argument("--json", action="store_true")

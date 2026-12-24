@@ -188,7 +188,8 @@ d = json.load(open(sys.argv[1]))
 d["targets"]["research-a"]["mutation_gate_cmd"] = sys.argv[2] + " {context} {namespace} {what}"
 print(json.dumps(d))
 PY
-TG=(--provider gke --config "$T/targets.json" --target research-a)
+TN=(--provider gke --config "$T/targets.json" --target research-a)
+TG=("${TN[@]}" --label example.com/build=0123abc)
 : > "$T/log"; gke up smoke-1 "${TG[@]}" --args smoke --delete-after 2099-01-31 --dry-run
 python3 - "$T/out" > "$T/render" 2>&1 <<'PY' || true
 import json, sys
@@ -323,7 +324,7 @@ j["status"] = {"succeeded": 1, "startTime": "2020-01-01T00:00:00Z", "completionT
                "conditions": [{"type": "Complete", "status": "True"}]}
 json.dump(j, open(sys.argv[1], "w")); json.dump({"items": [j]}, open(sys.argv[2], "w"))
 PY
-: > "$T/log"; gke ls "${TG[@]}"
+: > "$T/log"; gke ls "${TN[@]}"
 ok "ls --target shows the finished Job as Succeeded with its age" 'grep -q "^box-smoke-1 .*Succeeded .*age=[0-9]*d" "$T/out" && ! grep -q -- "--as " "$T/log"'
 : > "$T/log"; gke logs smoke-1 --target research-a --config "$T/targets.json" --tail 5
 ok "logs reads the pod log of the Job with kubectl logs" 'grep -q "kubectl --context gke_my-project_us-east1_my-cluster -n research-a logs job/box-smoke-1 -c box --tail=5" "$T/log" && grep -q "a line of the log" "$T/out"'
@@ -362,6 +363,56 @@ ok "down by a caller the target does not name deletes nothing" '[[ $(cat "$T/rc"
 mv "$T/box-smoke-1.record" "$T/boxes/box-smoke-1.json"
 : > "$T/log"; : > "$T/gate.calls"; AMUX_SESSION=team-a-lane gke down smoke-1 --why "smoke read"
 ok "the down of a starter previews then deletes as the identity of the target, through the gate" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "as team-a:starter -n research-a delete job box-smoke-1") == 2 ]] && grep -q "gate saw .* amux box down box-smoke-1" "$T/gate.calls" && [[ ! -f "$FAKE_JOB" ]]'
+
+# 18. Annotations, the end-time annotation, the longest run and the labels a target requires.
+gke up smoke-2 "${TN[@]}" --dry-run
+ok "a target's required label that nobody set is refused, naming it" '[[ $(cat "$T/rc") == 2 ]] && grep -q "needs label example.com/build on every Job" "$T/out" && grep -q "Pass --label example.com/build=<value>" "$T/out"'
+: > "$T/log"; gke request smoke-2 "${TN[@]}" --out "$T/req2"
+ok "request refuses the same way and writes no folder" '[[ $(cat "$T/rc") == 2 ]] && [[ ! -e "$T/req2" ]] && [[ ! -s "$T/log" ]]'
+sed 's/"168h"/"6h"/' "$T/targets.json" > "$T/targets-short.json"
+gke up smoke-2 --provider gke --config "$T/targets-short.json" --target research-a --label example.com/build=0123abc --dry-run --ttl 7h
+ok "a --ttl over the target's longest run is refused" '[[ $(cat "$T/rc") == 2 ]] && grep -q "ttl 7h is over this target.s longest run, 6h" "$T/out"'
+gke up smoke-2 "${TG[@]}" --dry-run --annotation example.com/ttl-until=2099-01-01T00:00:00Z
+ok "a caller cannot state the end-time annotation" '[[ $(cat "$T/rc") == 2 ]] && grep -q "example.com/ttl-until is set by amux box from --ttl" "$T/out"'
+gke up smoke-2 "${TG[@]}" --dry-run --ttl 2h --annotation example.com/ticket=T-1 --pod-annotation example.com/pod-only=yes
+python3 - "$T/out" > "$T/render" 2>&1 <<'PY' || true
+import datetime as dt, json, sys
+text = open(sys.argv[1]).read()
+d = json.loads(text[:text.rindex("\n}") + 2])
+ja, pa = d["metadata"]["annotations"], d["spec"]["template"]["metadata"]["annotations"]
+until = dt.datetime.strptime(ja["example.com/ttl-until"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+off = (until - dt.datetime.now(dt.timezone.utc)).total_seconds()
+print("annotations", ja["example.com/ticket"] == "T-1" and pa["example.com/ticket"] == "T-1")
+print("pod_only", pa["example.com/pod-only"] == "yes" and "example.com/pod-only" not in ja)
+print("ttl_until", 7200 - 120 < off <= 7200 and pa["example.com/ttl-until"] == ja["example.com/ttl-until"]
+      and d["spec"]["activeDeadlineSeconds"] == 7200)
+print("build_label", d["metadata"]["labels"]["example.com/build"] == "0123abc"
+      and d["spec"]["template"]["metadata"]["labels"]["example.com/build"] == "0123abc")
+PY
+ok "--annotation is on the Job and its pod" 'grep -q "^annotations True$" "$T/render"'
+ok "--pod-annotation is on the pod only" 'grep -q "^pod_only True$" "$T/render"'
+ok "the end-time annotation is now plus --ttl in RFC 3339 UTC, on the Job and its pod, and agrees with the deadline" 'grep -q "^ttl_until True$" "$T/render"'
+ok "a required label given by a flag is on the Job and its pod" 'grep -q "^build_label True$" "$T/render"'
+gke request smoke-2 "${TG[@]}" --args smoke --ttl 1h --start-within 2h --out "$T/req2"
+ok "a request's end time allows for the wait before its start" 'python3 -c "
+import datetime as dt, json, sys
+u = json.load(open(sys.argv[1]))[\"metadata\"][\"annotations\"][\"example.com/ttl-until\"]
+off = (dt.datetime.strptime(u, \"%Y-%m-%dT%H:%M:%SZ\").replace(tzinfo=dt.timezone.utc) - dt.datetime.now(dt.timezone.utc)).total_seconds()
+assert 10800 - 120 < off <= 10800, off" "$T/req2/job.json" && grep -q "Start it before" "$T/req2/START.md"'
+gke request smoke-3 "${TG[@]}" --ttl 100h --start-within 100h --out "$T/req3"
+ok "a wait plus a run over the longest run is refused" '[[ $(cat "$T/rc") == 2 ]] && grep -q "plus --ttl is over this target.s longest run" "$T/out" && [[ ! -e "$T/req3" ]]'
+python3 - "$T/req2" <<'PY'
+import hashlib, json, sys
+root = sys.argv[1]
+j = json.load(open(root + "/job.json")); r = json.load(open(root + "/request.json"))
+j["metadata"]["annotations"]["example.com/ttl-until"] = "2020-01-01T00:00:00Z"
+raw = (json.dumps(j, indent=2) + "\n").encode()
+open(root + "/job.json", "wb").write(raw)
+r["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+json.dump(r, open(root + "/request.json", "w"))
+PY
+: > "$T/log"; AMUX_SESSION=team-a-lane gke up --provider gke --from-request "$T/req2"
+ok "a request whose end time has passed is refused before any call" '[[ $(cat "$T/rc") == 3 ]] && grep -q "has passed. Write the request again" "$T/out" && [[ ! -s "$T/log" ]]'
 
 echo
 echo "$n cases, $([[ $fail == 0 ]] && echo "all passed" || echo "FAILURES")"

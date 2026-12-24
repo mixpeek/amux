@@ -403,6 +403,10 @@ rules may ask of a pod:
 | `--host-alias IP=name[,name]` | `host_aliases` | `hostAliases`, for a pod with no DNS |
 | `--automount-token true\|false` | `automount_token` | `automountServiceAccountToken` |
 | `--pod-label k=v` | `pod_labels` | a label on the pod only |
+| `--annotation k=v`, `--pod-annotation k=v` | `annotations`, `pod_annotations` | annotations on the Job and its pod, or on the pod only |
+| | `ttl_annotation` | names an annotation the provider fills, on the Job and its pod, with the box's end time (now plus `--ttl`, RFC 3339 UTC). A caller cannot set it, so it cannot disagree with the deadline. `request --start-within T` (24h) adds the time the starter has, and `up --from-request` refuses a request whose end time has passed |
+| | `max_ttl` | refuses a `--ttl` above it |
+| | `required_labels` | label keys every Job must carry; `up` and `request` stop when a flag or the target sets none |
 | `--run-as-user UID` | `run_as_user` | the pod's `runAsUser`, and `runAsNonRoot` for any UID but 0 |
 | `--image-pull-policy P` | `image_pull_policy` | `imagePullPolicy` |
 | `--cpu-limit`, `--memory-limit` | `cpu_limit`, `memory_limit` | limits above the requests |
