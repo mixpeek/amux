@@ -14441,3 +14441,14 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
   .bd-prop-v > :is(.btn, .input, select) { min-height: 44px; }
   .board-sel-bar kbd, .board-pick kbd { display: none; }
 }
+
+/* Settings > Connect > Transcription: provider and model per use. */
+.transcription-uses { display: grid; gap: var(--space-3); margin: var(--space-2) 0; }
+.transcription-use { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); padding: var(--space-2-5); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.transcription-use-label { grid-column: 1 / -1; font-weight: 600; }
+.transcription-use .ui-help, .transcription-use-warn { grid-column: 1 / -1; }
+.transcription-use-warn { color: var(--yellow); font-size: var(--fs-sm); }
+.transcription-use select { min-width: 0; width: 100%; }
+.transcription-providers { display: grid; gap: var(--space-1); font-size: var(--fs-sm); }
+.transcription-provider.is-off { opacity: .75; }
+@media (max-width: 600px) { .transcription-use { grid-template-columns: 1fr; } }

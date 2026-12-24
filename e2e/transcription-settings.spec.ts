@@ -38,7 +38,7 @@ function startStub(port: number): Promise<{ seen: string[]; close: () => Promise
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
-      seen.push(`${req.url} ${body.slice(0, 2000)}`);
+      seen.push(`${req.url} key=${req.headers['x-goog-api-key'] || ''} ${body.slice(0, 2000)}`);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: STUB_TEXT }] } }] }));
     });

@@ -656,16 +656,20 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="settings-sep"></div>
         <section class="settings-section" id="settings-transcription-section">
           <div class="settings-section-label">Transcription</div>
-          <p class="connection-help ui-help">One setting for Dictate and Recordings: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else Gemini. Local only sends nothing off this server. OpenAI uses gpt-transcribe with this server's OPENAI_API_KEY and falls back as Automatic does.</p>
+          <p class="connection-help ui-help">One setting for Dictate, Recordings and Converse: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else the first cloud engine with a key. Local model sends nothing off this server. GPT (OpenAI) and ElevenLabs use this server's OPENAI_API_KEY and ELEVENLABS_API_KEY and fall back as Automatic does. Changing it sets every use below.</p>
           <label class="ui-field">Engine
             <select id="transcription-engine" class="input" onchange="_transcriptionSave(this.value)">
               <option value="auto">Automatic</option>
               <option value="local">Local model</option>
               <option value="gemini">Gemini</option>
               <option value="openai">GPT (OpenAI)</option>
+              <option value="elevenlabs">ElevenLabs</option>
             </select>
           </label>
           <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>
+          <p class="connection-help ui-help">Each use can pick its own provider and model. The engine you pick goes first; if it fails (out of credits, a refused key, a rate limit), the next engine with a key takes over and the take says so.</p>
+          <div id="transcription-uses" class="transcription-uses"></div>
+          <div id="transcription-providers" class="ui-help transcription-providers" aria-live="polite"></div>
         </section>
         <div class="settings-sep"></div>
         <section class="settings-section" id="settings-readaloud-section">

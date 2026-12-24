@@ -847,17 +847,21 @@ pub(crate) fn local_status() -> Result<String, String> {
 /// job so the pass itself runs without a connection.
 #[derive(Clone, Debug)]
 pub(crate) struct Plan {
+    /// The Recordings setting (Settings > Connect > Transcription).
     pub pref: super::transcription::Pref,
-    /// (key, vocabulary prompt) when a Gemini key is configured.
-    pub gemini: Option<(String, String)>,
+    /// The cloud engines a recording may go to, in order: the chosen one
+    /// first, then each other one with a key (api/stt.rs). Empty: none.
+    pub cloud: Vec<super::stt::Cloud>,
+    /// The vocabulary prompt cloud engines are given.
+    pub vocab: String,
 }
 
 impl Plan {
     pub(crate) fn read(conn: &rusqlite::Connection) -> Plan {
-        let (key, _) = super::transcription::gemini_key(conn);
         Plan {
-            pref: super::transcription::pref(conn),
-            gemini: (!key.is_empty()).then(|| (key, super::dictation::dictation_vocab(conn))),
+            pref: super::transcription::pref_for(conn, super::stt::Use::Recordings),
+            cloud: super::stt::cloud_chain(conn, super::stt::Use::Recordings),
+            vocab: super::dictation::dictation_vocab(conn),
         }
     }
     /// The engine this plan resolves to on this host.
@@ -868,7 +872,7 @@ impl Plan {
         let e = super::transcription::choose(
             self.pref,
             local.as_ref().map(|_| ()).map_err(String::as_str),
-            self.gemini.is_some(),
+            !self.cloud.is_empty(),
         );
         (e, local)
     }
@@ -890,13 +894,14 @@ pub(crate) fn block_on<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 
-/// Transcribe one stored recording with Gemini, the engine Dictate uses on a
-/// server without a local one. One segment: Gemini returns text, not offsets.
-pub(crate) fn transcribe_one_gemini(
+/// Transcribe one stored recording with the cloud engines the Recordings
+/// setting allows, in order (api/stt.rs): the chosen one first, the next one
+/// on a provider error. One segment per piece: they return text, not offsets.
+pub(crate) fn transcribe_one_cloud(
     dir: &Path,
     sidecar: &Value,
     ffmpeg: Option<&Path>,
-    key: &str,
+    cloud: &[super::stt::Cloud],
     vocab: &str,
 ) -> Result<Value, String> {
     let t0 = Instant::now();
@@ -939,31 +944,49 @@ pub(crate) fn transcribe_one_gemini(
             super::transcription::SETTING
         ));
     }
-    let mut prompt = String::from(
-        "Transcribe this audio recording verbatim, in the language spoken. Output only the transcript text: \
-         no commentary, headings or timestamps. If nobody speaks, output nothing.",
-    );
-    if !vocab.is_empty() {
-        prompt.push('\n');
-        prompt.push_str(vocab);
-    }
     let total_ms = sidecar["dur_ms"].as_i64().unwrap_or(0);
     let piece_ms = (GEMINI_PIECE_S * 1000) as i64;
     let n = pieces.len();
     let mut segments: Vec<Segment> = Vec::new();
+    // The chain is reordered as it goes: an engine that failed a piece is
+    // asked last for the rest, so one empty account costs one request.
+    let mut chain: Vec<super::stt::Cloud> = cloud.to_vec();
+    let mut fallback: Vec<Value> = Vec::new();
+    let mut used: Option<(super::stt::Provider, String)> = None;
     for (i, (bytes, mime)) in pieces.iter().enumerate() {
         let piece_s = if n > 1 { GEMINI_PIECE_S } else { dur_s };
         let timeout = (90 + piece_s / 2).min(600);
-        let text = block_on(super::transcription::gemini_transcribe(key, mime, bytes, &prompt, timeout))
+        let heard = block_on(super::stt::transcribe_chain(super::stt::Use::Recordings, &chain, mime, bytes, vocab, timeout))
             .map_err(|e| if n > 1 { format!("piece {} of {n}: {e}", i + 1) } else { e })?;
-        if !text.trim().is_empty() {
+        for (p, m, why) in &heard.fallback {
+            if !fallback.iter().any(|f| f["engine"] == p.id()) {
+                fallback.push(json!({"engine": p.id(), "model": m, "why": why}));
+            }
+            if let Some(pos) = chain.iter().position(|c| c.provider == *p) {
+                let failed = chain.remove(pos);
+                chain.push(failed);
+            }
+        }
+        used = Some((heard.provider, heard.model.clone()));
+        if !heard.text.trim().is_empty() {
             let from = i as i64 * piece_ms;
             let to = if i + 1 == n { total_ms.max(from) } else { from + piece_ms };
-            segments.push(Segment { from_ms: from, to_ms: to, text: text.trim().to_string() });
+            segments.push(Segment { from_ms: from, to_ms: to, text: heard.text.trim().to_string() });
         }
     }
-    let model = super::dictation::dictation_model();
-    write_transcript(dir, sidecar, &segments, "gemini", &model, Value::Null, t0)
+    let (engine, model) = used
+        .map(|(p, m)| (p.id(), m))
+        .or_else(|| chain.first().map(|c| (c.provider.id(), c.model.clone())))
+        .unwrap_or(("none", String::new()));
+    let mut t = write_transcript(dir, sidecar, &segments, engine, &model, Value::Null, t0)?;
+    // The take says which engine it fell back from, and why.
+    if !fallback.is_empty() {
+        let whys: Vec<&str> = fallback.iter().filter_map(|f| f["why"].as_str()).collect();
+        let label = super::stt::Provider::ALL.into_iter().find(|p| p.id() == engine).map(|p| p.label()).unwrap_or(engine);
+        t["note"] = json!(format!("{label} transcribed this because {}.", whys.join(", and ")));
+        t["fallback"] = Value::Array(fallback);
+    }
+    Ok(t)
 }
 
 /// whisper-cli's `-oj` output as segments, blank ones dropped.
@@ -1257,9 +1280,9 @@ pub(crate) fn transcribe_pending_with(dir: &Path, budget: Duration, plan: &Plan,
             None
         }
         Engine::Local => local.ok(),
-        Engine::Gemini => None,
+        Engine::Cloud => None,
     };
-    let ffmpeg_for_gemini = super::file_viewer::find_bin("ffmpeg");
+    let ffmpeg_for_cloud = super::file_viewer::find_bin("ffmpeg");
     LAST_UNAVAILABLE
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -1297,11 +1320,11 @@ pub(crate) fn transcribe_pending_with(dir: &Path, budget: Duration, plan: &Plan,
         }
         // Transcribed live: the pieces are kept and only the tail is new work.
         let from_live = super::recording_live::transcribe_with_live(dir, &v, super::recording_live::ClipEngine::from_plan(plan).ok().as_ref());
-        let result = match (from_live, &local, &plan.gemini) {
+        let result = match (from_live, &local, plan.cloud.is_empty()) {
             (Some(r), _, _) => r,
             (None, Some((ffmpeg, tr)), _) => transcribe_one(dir, &v, tr, ffmpeg),
-            (None, None, Some((key, vocab))) => transcribe_one_gemini(dir, &v, ffmpeg_for_gemini.as_deref(), key, vocab),
-            (None, None, None) => Err("no transcription engine".to_string()),
+            (None, None, false) => transcribe_one_cloud(dir, &v, ffmpeg_for_cloud.as_deref(), &plan.cloud, &plan.vocab),
+            (None, None, true) => Err("no transcription engine".to_string()),
         };
         match result {
             Ok(mut t) => {
@@ -1389,8 +1412,11 @@ async fn config_json(state: &AppState) -> anyhow::Result<Value> {
             "model": model_name, "model_path": t.model.display().to_string(), "threads": t.threads,
             "setting": setting,
         }),
-        (Engine::Gemini, _) => json!({
-            "available": true, "engine": "gemini", "model": super::dictation::dictation_model(),
+        (Engine::Cloud, _) => json!({
+            "available": true,
+            "engine": plan.cloud.first().map(|c| c.provider.id()).unwrap_or("none"),
+            "model": plan.cloud.first().map(|c| c.model.clone()).unwrap_or_default(),
+            "fallback": plan.cloud.iter().skip(1).map(|c| c.provider.id()).collect::<Vec<_>>(),
             "setting": setting,
         }),
         (Engine::Unavailable(why), _) => json!({
@@ -2592,16 +2618,14 @@ mod tests {
             r#"{"candidates":[{"content":{"parts":[{"text":"Pick up the van keys."}]}}]}"#,
         )
         .await;
-        *super::super::dictation::tests::GEMINI_BASE_OVERRIDE.lock().unwrap() = Some(base);
         let dir = tempfile::tempdir().unwrap();
         let mut m = meta("rGem01");
         m.mime = "audio/wav".into();
         m.ext = "wav";
         store_upload(dir.path(), &m, &wav(), None).unwrap();
         let d = dir.path().to_path_buf();
-        let gemini = Plan { pref: super::super::transcription::Pref::Gemini, gemini: Some(("test-key".into(), String::new())) };
+        let gemini = Plan { pref: super::super::transcription::Pref::Gemini, cloud: vec![cloud(super::super::stt::Provider::Gemini, &base)], vocab: String::new() };
         let done = tokio::task::spawn_blocking(move || transcribe_pending_in(&d, TICK_BUDGET, &gemini)).await.unwrap();
-        *super::super::dictation::tests::GEMINI_BASE_OVERRIDE.lock().unwrap() = None;
         assert_eq!(done, 1);
         let (_, v) = find_sidecar(dir.path(), "rGem01").unwrap();
         assert_eq!(v["transcript"]["status"], "done", "{v}");
@@ -2611,13 +2635,14 @@ mod tests {
         {
             let req = seen.lock().unwrap();
             assert_eq!(req.len(), 1);
-            assert!(req[0].path_and_query.contains("key=test-key"), "Dictate's key is the one used");
+            assert!(req[0].headers.iter().any(|(k, v)| k == "x-goog-api-key" && v == "test-key"), "Dictate's key is the one used");
+            assert!(!req[0].path_and_query.contains("test-key"), "the key is never in the URL");
             assert!(String::from_utf8_lossy(&req[0].body).contains("inline_data"), "the audio is sent inline");
         }
 
         // Local only, on a host whose local engine is missing: the reason names the setting.
         store_upload(dir.path(), &meta("rLoc01"), b"x", None).unwrap();
-        let local = Plan { pref: super::super::transcription::Pref::Local, gemini: Some(("test-key".into(), String::new())) };
+        let local = Plan { pref: super::super::transcription::Pref::Local, cloud: vec![], vocab: String::new() };
         if local_status().is_err() {
             let d = dir.path().to_path_buf();
             tokio::task::spawn_blocking(move || transcribe_pending_in(&d, TICK_BUDGET, &local)).await.unwrap();
@@ -2629,6 +2654,46 @@ mod tests {
         } else {
             eprintln!("SKIPPED the Local only half: this host has whisper.cpp");
         }
+    }
+
+    fn cloud(p: super::super::stt::Provider, base: &str) -> super::super::stt::Cloud {
+        let model = match p {
+            super::super::stt::Provider::Gemini => "gemini-2.5-flash",
+            super::super::stt::Provider::ElevenLabs => "scribe_v1",
+            _ => "gpt-4o-transcribe",
+        };
+        super::super::stt::Cloud { provider: p, model: model.into(), key: "test-key".into(), base: base.into() }
+    }
+
+    /// A recording (a voice note included) set to OpenAI, on an account out of
+    /// credits: ElevenLabs transcribes it, and the transcript says so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recording_falls_back_from_an_empty_account_and_says_why() {
+        let _g = super::super::stt::tests::LAST_LOCK.lock().await;
+        use super::super::stt::{tests::stub, Provider};
+        let (oa, oa_seen) = stub(StatusCode::TOO_MANY_REQUESTS,
+            r#"{"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}}"#).await;
+        let (el, el_seen) = stub(StatusCode::OK, r#"{"text": "Call the dentist at four."}"#).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = meta("rFb01");
+        m.mime = "audio/wav".into();
+        m.ext = "wav";
+        store_upload(dir.path(), &m, &wav(), None).unwrap();
+        let d = dir.path().to_path_buf();
+        // OpenAI is chosen; a local engine must not take the recording first.
+        let plan = Plan { pref: super::super::transcription::Pref::Gemini,
+            cloud: vec![cloud(Provider::OpenAI, &oa), cloud(Provider::ElevenLabs, &el)], vocab: String::new() };
+        let done = tokio::task::spawn_blocking(move || transcribe_pending_in(&d, TICK_BUDGET, &plan)).await.unwrap();
+        super::super::stt::note(Provider::OpenAI, None);
+        assert_eq!(done, 1);
+        let (_, v) = find_sidecar(dir.path(), "rFb01").unwrap();
+        let t = &v["transcript"];
+        assert_eq!((t["status"].as_str(), t["engine"].as_str(), t["model"].as_str()), (Some("done"), Some("elevenlabs"), Some("scribe_v1")), "{v}");
+        assert_eq!(t["fallback"][0]["engine"], "openai", "{v}");
+        assert_eq!(t["note"], "ElevenLabs transcribed this because the OpenAI account is out of credits.", "{v}");
+        assert_eq!((oa_seen.lock().unwrap().len(), el_seen.lock().unwrap().len()), (1, 1));
+        let md = std::fs::read_to_string(dir.path().join(t["md"].as_str().unwrap())).unwrap();
+        assert!(md.contains("Call the dentist at four."), "{md}");
     }
 
     #[test]

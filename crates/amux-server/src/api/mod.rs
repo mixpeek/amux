@@ -225,6 +225,7 @@ pub mod recording_live;
 pub mod recording_sessions;
 pub mod recording_stream;
 pub mod recordings;
+pub(crate) mod stt;
 pub(crate) mod transcription;
 pub mod reports;
 pub mod request_log;
@@ -680,6 +681,7 @@ pub fn router_with_connector_transport(
         .merge(converse::routes())
         .nest("/api/dictation", dictation::routes())
         .merge(transcription::routes())
+        .merge(stt::routes())
         // Transcription lives at the TOP-LEVEL /api/dictate (python parity);
         // the dictation module owns it and answers NATIVELY (AMUX-2598:
         // whisper worker + gemini fallback in this process). Body limit off:

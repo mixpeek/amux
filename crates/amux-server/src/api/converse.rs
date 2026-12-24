@@ -268,7 +268,7 @@ fn knob(home: &Path, key: &str, dflt: &str) -> String {
         .unwrap_or_else(|| dflt.to_string())
 }
 
-async fn config() -> Response {
+async fn config(State(state): State<AppState>) -> Response {
     let home = crate::config::amux_home();
     let (days, days_source) = retention_days(&home);
     let has_key = openai_key(&home).is_some();
@@ -276,23 +276,47 @@ async fn config() -> Response {
     let voice = knob(&home, VOICE_KEY, DEFAULT_VOICE);
     let live = super::converse_live::is_live(&model);
     let backend = knob(&home, super::converse_live::BACKEND_KEY, super::converse_live::DEFAULT_BACKEND);
-    Json(json!({
-        "measured": true,
-        "n_considered": 2,
-        "engines": [
-            {"id": "openai", "label": if live { "OpenAI GPT-Live" } else { "OpenAI Realtime" }, "available": has_key, "default": true,
+    // Speech to text through the Converse use's engines (api/stt.rs), with the
+    // browser's voice for replies: the alternative to OpenAI that needs no
+    // OpenAI credits.
+    let store = state.store.clone();
+    let stt = tokio::task::spawn_blocking(move || {
+        store.read().ok().map(|c| (super::stt::cloud_chain(&c, super::stt::Use::Converse), super::stt::keys(&c), super::stt::choice(&c, super::stt::Use::Converse).0))
+    })
+    .await
+    .ok()
+    .flatten();
+    let (chain, keys, choice) = stt.unwrap_or_default();
+    let local_ok = super::dictation::local_status().await.is_ok();
+    let stt_first = match (choice.provider, local_ok, chain.first()) {
+        (Some(super::stt::Provider::Local) | None, true, _) => Some("the local model".to_string()),
+        (_, _, Some(c)) => Some(format!("{} {}", c.provider.label(), c.model)),
+        (_, _, None) => None,
+    };
+    let mut engines = vec![
+            json!({"id": "openai", "label": if live { "OpenAI GPT-Live" } else { "OpenAI Realtime" }, "available": has_key, "default": true,
              "api": if live { "live" } else { "realtime" }, "native_model": if live { REALTIME_MODEL } else { model.as_str() },
-             "model": model, "voice": voice,
+             "model": model, "voice": voice, "provider": "openai",
              "reason": if has_key && live {
                  format!("{model} talks and can see a camera or screen you share; {backend} runs the worker's tools. Billed per minute of call, plus the tool model.")
              } else if has_key {
                  format!("Speech to speech over WebRTC with {model}; billed per audio minute.")
              } else {
                  format!("{OPENAI_KEY} is not set in ~/.amux/server.env, so browser speech is used.")
-             }},
-            {"id": "browser", "label": "Browser speech", "available": true,
-             "reason": "Free fallback: speech recognition and synthesis built into this browser."},
-        ],
+             }}),
+            json!({"id": "stt", "label": "Speech to text (Settings)", "available": stt_first.is_some(),
+             "reason": match &stt_first {
+                 Some(first) => format!("Your words go to {first} ({}), and replies use this browser's voice.", super::transcription::SETTING),
+                 None => format!("No speech to text engine for Converse: add a key or a local engine in {}.", super::transcription::SETTING),
+             }}),
+            json!({"id": "browser", "label": "Browser speech", "available": true,
+             "reason": "Free fallback: speech recognition and synthesis built into this browser."}),
+    ];
+    engines.extend(super::stt::realtime_alternatives(&keys));
+    Json(json!({
+        "measured": true,
+        "n_considered": 2,
+        "engines": engines,
         "retention_days": days,
         "retention_source": days_source,
         "retention_key": RETENTION_KEY,

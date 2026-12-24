@@ -430,27 +430,47 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             .unwrap_or_default()
     };
     let language = super::dictation_clean::engine_language(&settings.language);
-    // The shared transcription setting (Settings > Connect > Transcription)
-    // decides which engines may run; Recordings follow the same one.
+    // The Dictate setting (Settings > Connect > Transcription: its own
+    // provider and model, else the shared engine) decides which engines may
+    // run (api/stt.rs).
     let pref = {
         let store = state.store.clone();
-        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref(&c)))
+        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref_for(&c, super::stt::Use::Dictate)))
             .await
             .ok()
             .and_then(Result::ok)
             .unwrap_or(super::transcription::Pref::Auto)
     };
+    // The model chosen for Dictate, when the chosen provider has one picked.
+    let chosen_model: String = {
+        let store = state.store.clone();
+        tokio::task::spawn_blocking(move || store.read().map(|c| super::stt::choice(&c, super::stt::Use::Dictate).0.model))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    };
+    // Which chosen engine failed this take, and why: the answer's `fallback`
+    // and `note` (owner, 2026-12-23: fall back "and say so in the take's result").
+    let mut stt_fallback: Vec<Value> = Vec::new();
     // OPENAI FIRST when it is the chosen engine (owner, 2026-12-22: "set up
     // GPT latest speech to text model for dictation"). Every take with audio
     // goes to it, a take the Mac or phone already heard on device included,
     // because its words are the better ones. When it fails, or hears nothing
     // where the device heard words, the take goes on exactly as before: the
     // device's words, then the local engine, then Gemini. A take the client
-    // already cleaned and showed (`cleaned`) is kept as shown.
+    // already cleaned and showed (`cleaned`) is kept as shown. An empty
+    // account or a refused key seen in the last half hour is not asked again
+    // on every take (api/stt.rs recent_block).
     if pref == super::transcription::Pref::OpenAI && pre_cleaned.is_none() {
         let key = super::transcription::openai_key();
-        match (key, keep_audio.as_ref()) {
-            (Some(key), Some(audio)) => {
+        let model = if chosen_model.is_empty() { super::transcription::openai_model() } else { chosen_model.clone() };
+        let blocked = super::stt::recent_block(super::stt::Provider::OpenAI);
+        match (key, keep_audio.as_ref(), blocked) {
+            (Some(_), Some(_), Some(b)) => {
+                stt_fallback.push(json!({"engine": "openai", "model": model, "why": b.why}));
+            }
+            (Some(key), Some(audio), None) => {
                 let store = state.store.clone();
                 let sess = session.clone();
                 let (prompt, keywords) = tokio::task::spawn_blocking(move || store.read().map(|c| openai_vocab(&c, &sess)))
@@ -460,20 +480,20 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
                     .unwrap_or_default();
                 let started = std::time::Instant::now();
                 let heard = super::transcription::openai_transcribe(
-                    &key, &mime, audio, &prompt, &keywords, language.as_deref(), openai_timeout_s(dur_ms),
+                    &key, &model, &mime, audio, &prompt, &keywords, language.as_deref(), openai_timeout_s(dur_ms),
                 )
                 .await;
                 let ms = started.elapsed().as_millis() as u64;
                 let device_words = device_text.as_ref().map(|(t, _)| t.split_whitespace().count()).unwrap_or(0);
                 match heard {
                     Ok(t) if t.is_empty() && device_words > 0 => {
-                        tracing::warn!(ms, dur_ms, device_words, model = %super::transcription::openai_model(),
+                        tracing::warn!(ms, dur_ms, device_words, model = %model,
                             measured = true, n_considered = 1, verdict = "dictation_openai_empty_kept_device",
                             "[dictation] OpenAI heard nothing where the device heard words; the device's words are kept");
                     }
                     Ok(t) => {
                         tracing::info!(ms, dur_ms, words = t.split_whitespace().count(), device_words,
-                            keywords = keywords.len(), model = %super::transcription::openai_model(),
+                            keywords = keywords.len(), model = %model,
                             measured = true, n_considered = 1, verdict = "dictation_openai_heard",
                             "[dictation] OpenAI transcribed the take");
                         let store = state.store.clone();
@@ -497,14 +517,66 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
                         tracing::warn!(ms, dur_ms, error = %e, device_words, measured = true, n_considered = 1,
                             verdict = "dictation_openai_failed",
                             "[dictation] OpenAI could not transcribe the take; falling back");
+                        stt_fallback.push(json!({"engine": "openai", "model": model, "why": e}));
                     }
                 }
             }
-            (None, _) => {
+            (None, _, _) => {
                 tracing::warn!(measured = true, n_considered = 1, verdict = "dictation_openai_no_key",
                     "[dictation] the engine is OpenAI but OPENAI_API_KEY is not set; falling back");
+                stt_fallback.push(json!({"engine": "openai", "model": model, "why": "OPENAI_API_KEY is not set"}));
             }
-            (Some(_), None) => {}
+            (Some(_), None, _) => {}
+        }
+    }
+    // ELEVENLABS FIRST when it is the chosen engine (owner, 2026-12-23: "We
+    // could also use models like 11 Labs, Gemini, GPT, etc., for dictation"),
+    // the same way: its words replace the device's, and a failure keeps the
+    // take going and says why.
+    if let (super::transcription::Pref::ElevenLabs, Some(audio), None) = (pref, keep_audio.as_ref(), pre_cleaned.as_ref()) {
+        let p = super::stt::Provider::ElevenLabs;
+        let store = state.store.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            store.read().map(|c| (super::stt::cloud_chain(&c, super::stt::Use::Dictate), local_vocab_prompt(&c)))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+        let (chain, vocab) = read;
+        let cloud = chain.iter().find(|c| c.provider == p);
+        match (cloud, super::stt::recent_block(p)) {
+            (None, _) => stt_fallback.push(json!({"engine": p.id(), "model": "", "why": format!("{} is not set", p.key_env())})),
+            (Some(c), Some(b)) => stt_fallback.push(json!({"engine": p.id(), "model": c.model, "why": b.why})),
+            (Some(c), None) => {
+                let timeout = openai_timeout_s(dur_ms);
+                match super::stt::transcribe_chain(super::stt::Use::Dictate, std::slice::from_ref(c), &mime, audio, &vocab, timeout).await {
+                    Ok(h) if h.text.is_empty() && device_text.as_ref().is_some_and(|(t, _)| !t.trim().is_empty()) => {
+                        tracing::warn!(engine = p.id(), measured = true, n_considered = 1, verdict = "dictation_chosen_engine_empty_kept_device",
+                            "[dictation] the chosen engine heard nothing where the device heard words; the device's words are kept");
+                    }
+                    Ok(h) => {
+                        let store = state.store.clone();
+                        let heard = h.text.clone();
+                        let fixed = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+                            let conn = store.read()?;
+                            let t = correct_words(&heard, &dict_rows(&conn), &dn_targets(&conn));
+                            Ok(expand_snippets(&t, &snippet_rows(&conn)))
+                        })
+                        .await;
+                        text = match fixed {
+                            Ok(Ok(t)) => t,
+                            Ok(Err(e)) => return internal(e),
+                            Err(e) => return internal(e),
+                        };
+                        raw_text = Some(h.text);
+                        engine = p.id();
+                        device_text = None;
+                    }
+                    Err(why) => stt_fallback.push(json!({"engine": p.id(), "model": c.model,
+                        "why": why.trim_start_matches("every engine failed: ")})),
+                }
+            }
         }
     }
     // Where the words go, for Gemini's one pass and for the layout model below.
@@ -811,8 +883,19 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         final_pass = final_pass_used, snippets, context = %ctx.summary(), language = %settings.language,
         measured = true, n_considered = 1, verdict = "dictation_take_stored",
         "[dictation] {words}w in {secs:.1}s via {engine}");
+    // The take says which chosen engine failed, and why.
+    let note = (!stt_fallback.is_empty()).then(|| {
+        let whys: Vec<&str> = stt_fallback.iter().filter_map(|f| f["why"].as_str()).collect();
+        let who = match engine {
+            "apple" => "The device's own speech recognition".to_string(),
+            "whisper" | "mlx-whisper" => "The local model".to_string(),
+            e => super::stt::Provider::parse(e).map(|p| p.label().to_string()).unwrap_or_else(|| e.to_string()),
+        };
+        format!("{who} transcribed this because {}.", whys.join(", and "))
+    });
     Json(json!({ "id": id, "text": text, "words": words, "engine": engine, "secs": secs, "audio": audio,
-        "final_pass": final_pass_used, "snippets": snippets, "context_used": ctx.kinds() }))
+        "final_pass": final_pass_used, "snippets": snippets, "context_used": ctx.kinds(),
+        "fallback": stt_fallback, "note": note }))
         .into_response()
 }
 
@@ -863,7 +946,7 @@ async fn final_pass(state: &AppState, audio: Vec<u8>, mime: &str, allow_gemini: 
     let t0 = std::time::Instant::now();
     let pref = {
         let store = state.store.clone();
-        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref(&c)))
+        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref_for(&c, super::stt::Use::Dictate)))
             .await
             .ok()
             .and_then(Result::ok)
@@ -987,10 +1070,28 @@ fn audio_rejected(e: &str) -> bool {
     e.starts_with("gemini 400:") && e.contains("input audio")
 }
 
+/// The local engine alone on one clip (Converse's speech to text when the
+/// local model is chosen, api/stt.rs): `(text, engine)`, or why it could not.
+pub(crate) async fn local_clip(state: &AppState, raw: &[u8], mime: &str) -> Result<(String, &'static str), String> {
+    if !whisper_available().await {
+        return Err(local_status().await.err().unwrap_or_else(|| "the local engine is not available".into()));
+    }
+    let store = state.store.clone();
+    let prompt = tokio::task::spawn_blocking(move || store.read().map(|c| local_vocab_prompt(&c)).unwrap_or_default())
+        .await
+        .unwrap_or_default();
+    let (t, e, engine) = whisper_transcribe(raw, mime, &prompt, Some("en")).await;
+    match read_local_result(&t, &e) {
+        LocalResult::Text(t) => Ok((t, engine)),
+        LocalResult::NoSpeech => Ok((String::new(), engine)),
+        LocalResult::Failed(e) => Err(e),
+    }
+}
+
 pub(crate) async fn transcribe_clip(state: &AppState, raw: &[u8], mime: &str) -> Result<(String, &'static str), String> {
     let pref = {
         let store = state.store.clone();
-        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref(&c)))
+        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref_for(&c, super::stt::Use::Dictate)))
             .await
             .ok()
             .and_then(Result::ok)
@@ -1004,10 +1105,24 @@ pub(crate) async fn transcribe_clip(state: &AppState, raw: &[u8], mime: &str) ->
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default();
-            match super::transcription::openai_transcribe(&key, mime, raw, &prompt, &keywords, Some("en"), 180).await {
+            let model = super::transcription::openai_model();
+            match super::transcription::openai_transcribe(&key, &model, mime, raw, &prompt, &keywords, Some("en"), 180).await {
                 Ok(t) => return Ok((t, "openai")),
                 Err(e) => tracing::warn!(error = %e, measured = true, n_considered = 1, verdict = "transcribe_clip_openai_failed",
                     "[dictation] OpenAI could not transcribe the clip; falling back"),
+            }
+        }
+    }
+    if pref == super::transcription::Pref::ElevenLabs {
+        let store = state.store.clone();
+        let chain = tokio::task::spawn_blocking(move || store.read().map(|c| super::stt::cloud_chain(&c, super::stt::Use::Dictate)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        if let Some(c) = chain.iter().find(|c| c.provider == super::stt::Provider::ElevenLabs) {
+            if let Ok(h) = super::stt::transcribe_chain(super::stt::Use::Dictate, std::slice::from_ref(c), mime, raw, "", 180).await {
+                return Ok((h.text, "elevenlabs"));
             }
         }
     }
@@ -4106,6 +4221,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn openai_hears_the_take_first_and_never_costs_the_take() {
         let _guard = ENGINE_LOCK.lock().await;
+        let _last = crate::api::stt::tests::LAST_LOCK.lock().await;
         set_overrides(Some(false), Some(""), None); // no local engine, no Gemini
         let set_openai = |base: String| *crate::api::transcription::OPENAI_OVERRIDE.lock().unwrap() = Some(("sk-test".into(), base));
         let (app, dir) = app();
@@ -4835,6 +4951,55 @@ pub(crate) mod tests {
         let (st, e) = send(&app, "DELETE", "/api/dictation/history/abc", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
         assert_eq!(e["error"], json!("dictation route not found"));
+        set_overrides(None, None, None);
+    }
+
+    /// Dictate set to ElevenLabs (api/stt.rs): its words replace the device's;
+    /// an empty account keeps the device's words and the answer says why; for
+    /// the next half hour that account is not asked again.
+    #[tokio::test]
+    async fn the_chosen_engine_hears_the_take_and_a_failure_says_why() {
+        use crate::api::stt::{self, tests as st, Provider};
+        let _guard = ENGINE_LOCK.lock().await;
+        let _last = st::LAST_LOCK.lock().await;
+        set_overrides(Some(false), Some(""), None); // no local engine, no Gemini
+        let (app, dir) = app();
+        let conn = rusqlite::Connection::open(dir.path().join("dictation-api-test.db")).unwrap();
+        conn.execute("INSERT INTO prefs (key, value) VALUES ('transcription_dictate', 'elevenlabs:scribe_v2')", []).unwrap();
+        conn.execute("INSERT INTO dictation_dict (word, correct, created) VALUES ('mixed peak', 'Mixpeek', 1)", []).unwrap();
+        let set = |base: &str| {
+            *st::KEY_OVERRIDE.lock().unwrap() = Some([(Provider::ElevenLabs, "el-test-key".to_string())].into_iter().collect());
+            *st::BASE_OVERRIDE.lock().unwrap() = Some([(Provider::ElevenLabs, base.to_string())].into_iter().collect());
+        };
+        let audio = base64::engine::general_purpose::STANDARD.encode(b"FAKE-M4A");
+        let take = |clip: &str| (format!("/api/dictate?clip={clip}"),
+            json!({"audio": audio, "mime": "audio/mp4", "text": "ship mix peek", "engine": "apple", "dur_ms": 1500}));
+
+        let (base, log) = st::stub(StatusCode::OK, r#"{"text": "ship mixed peak"}"#).await;
+        set(&base);
+        let (path, body) = take("el1");
+        let (code, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        assert_eq!((v["engine"].as_str(), v["text"].as_str()), (Some("elevenlabs"), Some("ship Mixpeek")), "the dictionary still applies: {v}");
+        assert_eq!(v["fallback"], json!([]));
+        let sent = String::from_utf8_lossy(&log.lock().unwrap()[0].body).to_string();
+        assert!(sent.contains("name=\"model_id\"\r\n\r\nscribe_v2\r\n"), "the chosen model: {sent}");
+
+        let (base, log) = st::stub(StatusCode::UNAUTHORIZED, r#"{"detail": {"status": "quota_exceeded", "message": "over quota"}}"#).await;
+        set(&base);
+        let (path, body) = take("el2");
+        let (_, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!((v["engine"].as_str(), v["text"].as_str()), (Some("apple"), Some("ship Mixpeek")), "the device's words, corrected: {v}");
+        assert_eq!(v["fallback"][0]["why"], "the ElevenLabs account is out of credits", "{v}");
+        assert_eq!(v["note"], "The device's own speech recognition transcribed this because the ElevenLabs account is out of credits.", "{v}");
+        let (path, body) = take("el3");
+        let (_, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!(log.lock().unwrap().len(), 1, "an empty account is not asked on every take");
+        assert_eq!(v["fallback"][0]["why"], "the ElevenLabs account is out of credits", "{v}");
+
+        stt::note(Provider::ElevenLabs, None);
+        *st::KEY_OVERRIDE.lock().unwrap() = None;
+        *st::BASE_OVERRIDE.lock().unwrap() = None;
         set_overrides(None, None, None);
     }
 

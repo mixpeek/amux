@@ -408,6 +408,10 @@ export default defineConfig({
       // the real billed API; a spec that needs an answer listens there
       // (e2e/transcription-settings.spec.ts). Nothing listening is a failure.
       AMUX_GEMINI_BASE: `http://127.0.0.1:${geminiStubPort(t.port)}`,
+      // The other speech-to-text providers (api/stt.rs) go to the same stub
+      // port, so a fallback from Gemini never reaches a billed API either.
+      AMUX_OPENAI_BASE: `http://127.0.0.1:${geminiStubPort(t.port)}/v1`,
+      AMUX_ELEVENLABS_BASE: `http://127.0.0.1:${geminiStubPort(t.port)}`,
       // An app's own port (static_files/app_ports.rs) comes from the gap
       // between this target and the next (10 apart). The default, the 32 after
       // the apps port, runs into the next target's server.

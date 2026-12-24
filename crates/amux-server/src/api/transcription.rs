@@ -45,6 +45,7 @@ pub(crate) enum Pref {
     Local,
     Gemini,
     OpenAI,
+    ElevenLabs,
 }
 
 impl Pref {
@@ -54,6 +55,7 @@ impl Pref {
             "local" => Some(Pref::Local),
             "gemini" => Some(Pref::Gemini),
             "openai" | "gpt" => Some(Pref::OpenAI),
+            "elevenlabs" => Some(Pref::ElevenLabs),
             _ => None,
         }
     }
@@ -63,7 +65,30 @@ impl Pref {
             Pref::Local => "local",
             Pref::Gemini => "gemini",
             Pref::OpenAI => "openai",
+            Pref::ElevenLabs => "elevenlabs",
         }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Pref::Auto => "Automatic",
+            Pref::Local => "Local model",
+            Pref::Gemini => "Gemini",
+            Pref::OpenAI => "GPT (OpenAI)",
+            Pref::ElevenLabs => "ElevenLabs",
+        }
+    }
+}
+
+/// One use's setting (api/stt.rs) in the shape the engine rule reads: its
+/// own `transcription_<use>` pref, else the shared one.
+pub(crate) fn pref_for(conn: &rusqlite::Connection, u: super::stt::Use) -> Pref {
+    use super::stt::Provider;
+    match super::stt::choice(conn, u).0.provider {
+        None => Pref::Auto,
+        Some(Provider::Local) => Pref::Local,
+        Some(Provider::Gemini) => Pref::Gemini,
+        Some(Provider::OpenAI) => Pref::OpenAI,
+        Some(Provider::ElevenLabs) => Pref::ElevenLabs,
     }
 }
 
@@ -78,23 +103,27 @@ pub(crate) fn pref(conn: &rusqlite::Connection) -> Pref {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Engine {
     Local,
-    Gemini,
+    /// A cloud engine: the use's chain in api/stt.rs, chosen one first.
+    Cloud,
     /// Nothing can transcribe, in words that name the setting and the fix.
     Unavailable(String),
 }
 
 /// THE rule: which engine a caller uses, from the setting, whether the
-/// caller's local engine is usable (and why not), and whether a Gemini key is
-/// configured.
-pub(crate) fn choose(pref: Pref, local: Result<(), &str>, gemini: bool) -> Engine {
-    // OpenAI is asked before this rule runs (Dictate); what it falls back to,
-    // and what Recordings use, is Automatic's answer.
-    let pref = if pref == Pref::OpenAI { Pref::Auto } else { pref };
-    match (pref, local, gemini) {
-        (Pref::Gemini, _, true) | (Pref::Auto, Err(_), true) => Engine::Gemini,
+/// caller's local engine is usable (and why not), and whether any cloud
+/// engine has a key (`cloud`; for Gemini only, the Gemini key).
+pub(crate) fn choose(pref: Pref, local: Result<(), &str>, cloud: bool) -> Engine {
+    match (pref, local, cloud) {
+        (Pref::Gemini | Pref::OpenAI | Pref::ElevenLabs, _, true) | (Pref::Auto, Err(_), true) => Engine::Cloud,
         (Pref::Local | Pref::Auto, Ok(()), _) => Engine::Local,
         (Pref::Gemini, _, false) => Engine::Unavailable(format!(
             "{SETTING} is set to Gemini, and no Gemini key is set. Add one there, or set GOOGLE_API_KEY in server.env."
+        )),
+        // A chosen cloud engine with no key falls back to the local engine.
+        (Pref::OpenAI | Pref::ElevenLabs, Ok(()), false) => Engine::Local,
+        (p @ (Pref::OpenAI | Pref::ElevenLabs), Err(why), false) => Engine::Unavailable(format!(
+            "{SETTING} is set to {}, no cloud engine has a key, and this server has no local engine ({why}). Add a key in server.env, or install a local engine.",
+            p.label()
         )),
         (Pref::Local, Err(why), _) => Engine::Unavailable(format!(
             "{SETTING} is set to Local model, and this server has no local engine ({why}). Choose Automatic or Gemini there, or install one."
@@ -102,7 +131,6 @@ pub(crate) fn choose(pref: Pref, local: Result<(), &str>, gemini: bool) -> Engin
         (Pref::Auto, Err(why), false) => Engine::Unavailable(format!(
             "No transcriber: this server has no local engine ({why}) and no Gemini key. Add a Gemini key in {SETTING} (or GOOGLE_API_KEY in server.env), or install a local engine."
         )),
-        (Pref::OpenAI, ..) => unreachable!("mapped to Auto above"),
     }
 }
 
@@ -230,6 +258,19 @@ fn openai_note(ok: bool, why: &str) {
     if let Ok(mut l) = OPENAI_LAST.lock() {
         *l = Some((chrono::Utc::now().timestamp_millis(), ok, why.to_string()));
     }
+    // The provider catalog (api/stt.rs) reads the same answer, so an empty
+    // account seen by Dictate marks OpenAI unavailable in every picker.
+    let code = if why.contains("out of credits") {
+        "out_of_credits"
+    } else if why.contains("was refused") {
+        "bad_key"
+    } else if why.contains("rate limiting") {
+        "rate_limited"
+    } else {
+        "error"
+    };
+    let failure = (!ok).then(|| super::stt::Failure { code, why: why.to_string() });
+    super::stt::note(super::stt::Provider::OpenAI, failure.as_ref());
 }
 
 /// OpenAI's error in words a person can act on.
@@ -243,8 +284,10 @@ fn openai_why(status: u16, code: &str, msg: &str) -> String {
 }
 
 /// One take through OpenAI. `Ok("")` is a take with no speech in it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn openai_transcribe(
     key: &str,
+    model: &str,
     mime: &str,
     audio: &[u8],
     prompt: &str,
@@ -256,7 +299,7 @@ pub(crate) async fn openai_transcribe(
         return Err("no audio".into());
     }
     let boundary = format!("amux{:016x}", rand_u64());
-    let body = openai_form(&boundary, &openai_model(), audio, mime, prompt, keywords, language);
+    let body = openai_form(&boundary, model, audio, mime, prompt, keywords, language);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(timeout_s))
         .build()
@@ -313,31 +356,22 @@ pub(crate) fn install_hint(brew: &str, elsewhere: &str) -> String {
     }
 }
 
-/// Transcribe audio with Gemini. `Ok("")` is an empty transcript.
-pub(crate) async fn gemini_transcribe(key: &str, mime: &str, audio: &[u8], prompt: &str, timeout_s: u64) -> Result<String, String> {
-    use base64::Engine as _;
-    let parts = json!([
-        { "text": prompt },
-        { "inline_data": { "mime_type": mime, "data": base64::engine::general_purpose::STANDARD.encode(audio) } },
-    ]);
-    let (text, e) = super::dictation::gemini_generate(key, parts, timeout_s).await;
-    if e.is_empty() {
-        Ok(text)
-    } else {
-        Err(e)
-    }
-}
-
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/transcription", axum::routing::get(get_config).post(post_config))
 }
 
 /// What each caller uses right now and why, for the Settings section.
+///
+/// `engine` is what Dictate is set to (its own pref, else the shared one), the
+/// value the Dictation tab and the Mac app read; `shared_engine` is the one
+/// setting every use without its own follows. `providers` and `uses` carry
+/// each provider's models and what each use runs (api/stt.rs).
 async fn status(state: &AppState) -> anyhow::Result<Value> {
+    use super::stt::Use;
     let store = state.store.clone();
-    let (p, (key, src)) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    let (p, pd, pr, (key, src)) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let conn = store.read()?;
-        Ok((pref(&conn), gemini_key(&conn)))
+        Ok((pref(&conn), pref_for(&conn, Use::Dictate), pref_for(&conn, Use::Recordings), gemini_key(&conn)))
     })
     .await??;
     let gemini = !key.is_empty();
@@ -346,16 +380,49 @@ async fn status(state: &AppState) -> anyhow::Result<Value> {
     let engine_name = |e: &Engine, local_name: &str| -> Value {
         match e {
             Engine::Local => json!({"engine": local_name, "available": true}),
-            Engine::Gemini => json!({"engine": "gemini", "available": true}),
+            Engine::Cloud => json!({"engine": "gemini", "available": true}),
             Engine::Unavailable(why) => json!({"engine": "none", "available": false, "why_unavailable": why}),
         }
     };
-    let d = choose(p, dictate_local.as_ref().map(|_| ()).map_err(String::as_str), gemini);
-    let r = choose(p, rec_local.as_ref().map(|_| ()).map_err(String::as_str), gemini);
+    // Dictate asks a chosen OpenAI or ElevenLabs engine first and then falls
+    // back as Automatic does (dictation.rs), so its rule reads Automatic for
+    // those two.
+    let pd_rule = if matches!(pd, Pref::OpenAI | Pref::ElevenLabs) { Pref::Auto } else { pd };
+    let d = choose(pd_rule, dictate_local.as_ref().map(|_| ()).map_err(String::as_str), gemini);
+    let (providers, uses, realtime) = super::stt::status_fields(
+        state,
+        super::stt::LocalEngines { dictate: dictate_local.clone(), recordings: rec_local.clone() },
+    )
+    .await?;
+    let local_name = super::dictation::local_engine_name().await;
+    let chosen_first = |id: &str| -> Option<Value> {
+        let first = &uses["dictate"]["first"];
+        (first["engine"] == id).then(|| first.clone())
+    };
+    let dictate_uses = match pd {
+        Pref::OpenAI | Pref::ElevenLabs => match chosen_first(pd.as_str()) {
+            Some(first) => json!({"engine": pd.as_str(), "available": true, "model": first["model"].clone(), "fallback": engine_name(&d, local_name)}),
+            None => engine_name(&d, local_name),
+        },
+        _ => engine_name(&d, local_name),
+    };
+    // Recordings run the first engine of their own chain.
+    let rf = &uses["recordings"]["first"];
+    let recordings_uses = match rf["engine"].as_str() {
+        Some("local") => json!({"engine": "whisper.cpp", "available": true, "model": rf["model"].clone()}),
+        Some(e) => json!({"engine": e, "available": true, "model": rf["model"].clone()}),
+        None => json!({"engine": "none", "available": false,
+            "why_unavailable": uses["recordings"]["why_unavailable"].as_str().map(String::from)
+                .or_else(|| match choose(pr, rec_local.as_ref().map(|_| ()).map_err(String::as_str), false) { Engine::Unavailable(w) => Some(w), _ => None })}),
+    };
     Ok(json!({
-        "engine": p.as_str(),
+        "providers": providers,
+        "uses": uses,
+        "realtime": realtime,
+        "engine": pd.as_str(),
+        "shared_engine": p.as_str(),
         "setting": SETTING,
-        "choices": ["auto", "local", "gemini", "openai"],
+        "choices": ["auto", "local", "gemini", "openai", "elevenlabs"],
         "openai": {"configured": openai_key().is_some(), "model": openai_model(),
             // measured=false: no take has reached OpenAI since the server started.
             "last": match OPENAI_LAST.lock().ok().and_then(|l| l.clone()) {
@@ -363,12 +430,8 @@ async fn status(state: &AppState) -> anyhow::Result<Value> {
                 None => json!({"measured": false}),
             }},
         "gemini": {"configured": gemini, "source": if gemini { src } else { "none" }, "model": super::dictation::dictation_model()},
-        // OpenAI answers Dictate first when it is chosen and has a key; the
-        // rule's answer is then only its fallback.
-        "dictate": {"uses": if p == Pref::OpenAI && openai_key().is_some() {
-                json!({"engine": "openai", "available": true, "model": openai_model(), "fallback": engine_name(&d, super::dictation::local_engine_name().await)})
-            } else { engine_name(&d, super::dictation::local_engine_name().await) }, "local": match &dictate_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
-        "recordings": {"uses": engine_name(&r, "whisper.cpp"), "local": match &rec_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
+        "dictate": {"uses": dictate_uses, "local": match &dictate_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
+        "recordings": {"uses": recordings_uses, "local": match &rec_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
     }))
 }
 
@@ -381,8 +444,16 @@ async fn get_config(State(state): State<AppState>) -> Response {
 
 async fn post_config(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    // One use's provider and model (Settings > Connect > Transcription).
+    if v.get("use").is_some() {
+        if let Err((st, e)) = super::stt::set_use(&state, &v).await {
+            return (st, Json(json!({"error": e}))).into_response();
+        }
+        crate::runtime_jobs::registry::trigger(crate::runtime_jobs::registry::ids::RECORDINGS_TRANSCRIBE);
+        return get_config(State(state)).await;
+    }
     let Some(p) = v["engine"].as_str().and_then(Pref::parse) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "engine must be auto, local, gemini or openai"}))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "engine must be auto, local, gemini, openai or elevenlabs"}))).into_response();
     };
     let write = state
         .store
@@ -391,6 +462,10 @@ async fn post_config(State(state): State<AppState>, body: axum::body::Bytes) -> 
                 "INSERT INTO prefs (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=?2",
                 rusqlite::params![PREF, p.as_str()],
             )?;
+            // The one shared setting applies to every use again.
+            for u in super::stt::Use::ALL {
+                conn.execute("DELETE FROM prefs WHERE key=?1", [u.pref_key()])?;
+            }
             Ok(WriteOutcome {
                 applied: true,
                 events: vec![PendingEvent {
@@ -421,14 +496,19 @@ mod tests {
         let none: Result<(), &str> = Err("whisper-cli is not installed");
         // Automatic: local first, Gemini when there is no local engine.
         assert_eq!(choose(Pref::Auto, Ok(()), true), Engine::Local);
-        assert_eq!(choose(Pref::Auto, none, true), Engine::Gemini, "the sandbox: no whisper-cli, Dictate's Gemini key");
+        assert_eq!(choose(Pref::Auto, none, true), Engine::Cloud, "the sandbox: no whisper-cli, Dictate's Gemini key");
         assert!(matches!(choose(Pref::Auto, none, false), Engine::Unavailable(w) if w.contains(SETTING) && w.contains("GOOGLE_API_KEY") && w.contains("whisper-cli is not installed")));
         // Local only never reaches Gemini.
         assert_eq!(choose(Pref::Local, Ok(()), true), Engine::Local);
         assert!(matches!(choose(Pref::Local, none, true), Engine::Unavailable(w) if w.contains("Local model") && w.contains(SETTING)));
         // Gemini only never runs the local engine.
-        assert_eq!(choose(Pref::Gemini, Ok(()), true), Engine::Gemini);
+        assert_eq!(choose(Pref::Gemini, Ok(()), true), Engine::Cloud);
         assert!(matches!(choose(Pref::Gemini, Ok(()), false), Engine::Unavailable(w) if w.contains("set to Gemini, and") && w.contains("GOOGLE_API_KEY")));
+        // A chosen OpenAI or ElevenLabs engine goes first; with no key at all, the local engine.
+        assert_eq!(choose(Pref::ElevenLabs, Ok(()), true), Engine::Cloud);
+        assert_eq!(choose(Pref::OpenAI, Ok(()), true), Engine::Cloud);
+        assert_eq!(choose(Pref::OpenAI, Ok(()), false), Engine::Local);
+        assert!(matches!(choose(Pref::ElevenLabs, none, false), Engine::Unavailable(w) if w.contains("set to ElevenLabs") && w.contains(SETTING)));
     }
 
     #[test]
@@ -451,8 +531,9 @@ mod tests {
     #[test]
     fn openai_falls_back_as_automatic_does() {
         let none: Result<(), &str> = Err("no whisper");
-        assert_eq!(choose(Pref::OpenAI, Ok(()), true), Engine::Local);
-        assert_eq!(choose(Pref::OpenAI, none, true), Engine::Gemini);
+        // Chosen for a use, OpenAI goes first (api/stt.rs keeps the next engines).
+        assert_eq!(choose(Pref::OpenAI, Ok(()), true), Engine::Cloud);
+        assert_eq!(choose(Pref::OpenAI, none, true), Engine::Cloud);
         assert!(matches!(choose(Pref::OpenAI, none, false), Engine::Unavailable(_)));
     }
 

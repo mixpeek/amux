@@ -55,9 +55,10 @@ const OPENAI_FAILING = {
   recordings: { uses: { engine: 'gemini', available: true }, local: { available: false } },
 };
 
-// The engine is one server-wide value that transcription-settings.spec.ts also
-// writes, and the two specs run at once on one server: this one answers
-// /api/transcription itself, so it reads and writes only its own value.
+// The Dictation tab sets the Dictate use's provider (api/stt.rs), a value
+// transcription-settings.spec.ts also writes, and the two specs run at once on
+// one server: this one answers /api/transcription itself, so it reads and
+// writes only its own value.
 test('the engine is chosen in the Dictation tab, and OpenAI is one of them', async ({ page }) => {
   let engine = 'auto';
   const posted: unknown[] = [];
@@ -68,21 +69,21 @@ test('the engine is chosen in the Dictation tab, and OpenAI is one of them', asy
     if (r.request().method() === 'POST') {
       const body = r.request().postDataJSON();
       posted.push(body);
-      engine = body.engine;
+      engine = body.provider;
     }
     await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state()) });
   });
   await settle(page);
   await openSettings(page);
   const sel = page.locator('#dict-engine');
-  await expect(sel.locator('option')).toHaveText(['Gemini', 'GPT (OpenAI)', 'Local model', 'Automatic']);
+  await expect(sel.locator('option')).toHaveText(['Gemini', 'GPT (OpenAI)', 'ElevenLabs', 'Local model', 'Automatic']);
   await expect(sel).toHaveValue('auto');
   await sel.selectOption('openai');
-  await expect.poll(() => posted).toEqual([{ engine: 'openai' }]);
+  await expect.poll(() => posted).toEqual([{ use: 'dictate', provider: 'openai' }]);
   await expect(page.locator('#dict-engine')).toHaveValue('openai');
   await sel.selectOption('gemini');
   await expect.poll(() => posted.length).toBe(2);
-  expect(posted[1]).toEqual({ engine: 'gemini' });
+  expect(posted[1]).toEqual({ use: 'dictate', provider: 'gemini' });
   await expect(page.locator('#dict-engine')).toHaveValue('gemini');
   // The Mac app sends the take to Gemini first too, and the row says so.
   await expect(page.locator('#dict-engine-mac')).toContainText('Gemini hears the take');

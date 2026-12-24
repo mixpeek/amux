@@ -8550,6 +8550,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_transcriptionUseSave": {
+      "kind": "command._transcriptionUseSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_trendsFocusTheme": {
       "kind": "command._trendsFocusTheme",
       "feedback_required": true,
@@ -9164,6 +9170,30 @@
     },
     "_vxStart": {
       "kind": "command._vxStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxSttBegin": {
+      "kind": "command._vxSttBegin",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxSttEnd": {
+      "kind": "command._vxSttEnd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxSttSend": {
+      "kind": "command._vxSttSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxSttStart": {
+      "kind": "command._vxSttStart",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

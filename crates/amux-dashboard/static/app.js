@@ -37330,16 +37330,19 @@ function _dictEngineLabel(engine, model) {
   if (engine === 'whisper') return 'Whisper ' + m + ' on this Mac (CPU)';
   if (engine === 'gemini') return 'Gemini (' + (_dictTx?.gemini?.model || 'cloud') + ')';
   if (engine === 'openai') return 'OpenAI ' + (_dictTx?.openai?.model || 'gpt-transcribe');
+  if (engine === 'elevenlabs') return 'ElevenLabs ' + (_dictTx?.dictate?.uses?.model || 'Scribe');
   return '';
 }
 // The engine is chosen here as well as in Settings > Connect > Transcription
 // (owner, 2026-12-22: "This should all be configurable in the dictation tab"):
-// one server value (POST /api/transcription), so both always agree.
-const _DICT_ENGINES = [['gemini', 'Gemini'], ['openai', 'GPT (OpenAI)'], ['local', 'Local model'], ['auto', 'Automatic']];
+// it is the Dictate use's provider there (POST /api/transcription with
+// use=dictate, api/stt.rs), so both always agree and Recordings and Converse
+// keep their own.
+const _DICT_ENGINES = [['gemini', 'Gemini'], ['openai', 'GPT (OpenAI)'], ['elevenlabs', 'ElevenLabs'], ['local', 'Local model'], ['auto', 'Automatic']];
 async function _dictEngineSet(engine) {
   try {
     const r = await fetch(API + '/api/transcription', { method: 'POST',
-      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ engine }) });
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ use: 'dictate', provider: engine }) });
     const d = await r.json().catch(() => ({ error: 'HTTP ' + r.status }));
     if (!r.ok || d.error) { showToast('Engine not saved: ' + (d.error || ('HTTP ' + r.status))); return; }
     _dictTx = d;
@@ -74200,12 +74203,80 @@ function _transcriptionRender(d) {
   const st = document.getElementById('transcription-status');
   if (!st) return;
   if (!d || d.error) { st.textContent = 'Transcription settings unavailable: ' + ((d && d.error) || 'no answer'); return; }
-  if (sel && document.activeElement !== sel) sel.value = d.engine || 'auto';
+  if (sel && document.activeElement !== sel) sel.value = d.shared_engine || d.engine || 'auto';
   const key = d.gemini && d.gemini.configured
     ? 'Gemini key: ' + (d.gemini.source === 'byo' ? 'your own (Dictation tab)' : "this server's GOOGLE_API_KEY") + '.'
     : 'No Gemini key: add your own in the Dictation tab, or set GOOGLE_API_KEY in server.env.';
   st.textContent = 'Dictate uses ' + _transcriptionUsesText(d.dictate && d.dictate.uses)
     + '. Recordings use ' + _transcriptionUsesText(d.recordings && d.recordings.uses) + '. ' + key;
+  _transcriptionRenderUses(d);
+}
+// PROVIDER AND MODEL PER USE (owner, 2026-12-23: "We could also use models like
+// 11 Labs, Gemini, GPT, etc., for dictation, for speech to text, and for
+// converse, based off of which providers have which models available").
+// GET /api/transcription lists each provider's models (`providers`, read live
+// from each provider and cached) and what each use runs (`uses`). A provider or
+// model that cannot be used is shown disabled with its reason.
+const _TRANSCRIPTION_USES = [
+  ['dictate', 'Dictate'],
+  ['recordings', 'Recordings and voice notes'],
+  ['converse', 'Converse speech to text'],
+];
+function _transcriptionEngineLabel(id) {
+  return ({ local: 'Local model', gemini: 'Gemini', elevenlabs: 'ElevenLabs', openai: 'OpenAI' })[id] || id;
+}
+function _transcriptionChainText(u) {
+  if (!u || !u.available) return 'Nothing can transcribe: ' + ((u && u.why_unavailable) || 'no engine') + '.';
+  const steps = (u.chain || []).map(s => _transcriptionEngineLabel(s.engine) + (s.model ? ' ' + s.model : ''));
+  return 'Runs ' + steps[0] + (steps.length > 1 ? ', then ' + steps.slice(1).join(', then ') : '') + '.';
+}
+function _transcriptionRenderUses(d) {
+  const host = document.getElementById('transcription-uses');
+  const list = document.getElementById('transcription-providers');
+  if (!host || !d || !Array.isArray(d.providers) || !d.uses) return;
+  const provs = d.providers;
+  host.innerHTML = _TRANSCRIPTION_USES.map(([id, label]) => {
+    const u = d.uses[id] || {};
+    const chosen = u.provider || 'auto';
+    const p = provs.find(x => x.id === chosen);
+    const opts = ['<option value="auto"' + (chosen === 'auto' ? ' selected' : '') + '>Automatic</option>'].concat(provs.map(x =>
+      '<option value="' + esc(x.id) + '"' + (x.id === chosen ? ' selected' : '') + (x.available || x.id === chosen ? '' : ' disabled') + '>'
+      + esc(x.label) + (x.available ? '' : ' (unavailable)') + '</option>')).join('');
+    const models = (p && p.id !== 'local' && Array.isArray(p.models)) ? p.models : [];
+    const cur = u.model || (p && p.default_model) || '';
+    const mopts = models.length
+      ? models.map(m => '<option value="' + esc(m.id) + '"' + (m.id === cur ? ' selected' : '') + (m.available || m.id === cur ? '' : ' disabled') + '>'
+        + esc(m.id) + (m.default ? ' (default)' : '') + '</option>').join('')
+      : '<option value="">' + (chosen === 'auto' ? 'Each engine\'s default' : chosen === 'local' ? 'The local model found' : 'No models') + '</option>';
+    const warn = u.chosen_unavailable ? '<div class="transcription-use-warn">' + esc(u.chosen_unavailable) + '. The next engine with a key is used.</div>' : '';
+    return '<div class="transcription-use" data-use="' + esc(id) + '">'
+      + '<div class="transcription-use-label">' + esc(label) + '</div>'
+      + '<label class="ui-field">Provider <select class="input" id="transcription-use-' + id + '-provider" onchange="_transcriptionUseSave(\'' + id + '\', true)">' + opts + '</select></label>'
+      + '<label class="ui-field">Model <select class="input" id="transcription-use-' + id + '-model" onchange="_transcriptionUseSave(\'' + id + '\', false)"' + (models.length ? '' : ' disabled') + '>' + mopts + '</select></label>'
+      + '<div class="ui-help" id="transcription-use-' + id + '-status">' + esc(_transcriptionChainText(u)) + '</div>' + warn
+      + '</div>';
+  }).join('');
+  if (list) {
+    list.innerHTML = provs.map(x => '<div class="transcription-provider' + (x.available ? '' : ' is-off') + '" data-provider="' + esc(x.id) + '">'
+      + '<b>' + esc(x.label) + '</b>: ' + (x.available
+        ? esc(((x.models || []).filter(m => m.available).map(m => m.id).join(', ')) || 'available')
+        : 'unavailable, ' + esc(x.reason || 'no reason given'))
+      + '</div>').join('');
+  }
+}
+async function _transcriptionUseSave(use, providerChanged) {
+  const ps = document.getElementById('transcription-use-' + use + '-provider');
+  const ms = document.getElementById('transcription-use-' + use + '-model');
+  if (!ps) return;
+  const body = { use, provider: ps.value, model: providerChanged || !ms ? '' : ms.value };
+  try {
+    const r = await fetch(API + '/api/transcription', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({ error: 'HTTP ' + r.status }));
+    if (!r.ok || d.error) { showToast('Transcription not saved: ' + (d.error || ('HTTP ' + r.status))); _transcriptionLoad(); return; }
+    _transcriptionRender(d);
+    showToast('Transcription for ' + ((_TRANSCRIPTION_USES.find(x => x[0] === use) || [use, use])[1]) + ' saved');
+  } catch (e) { showToast('Transcription not saved: amux is unreachable'); }
 }
 async function _transcriptionLoad() {
   try {
@@ -92088,7 +92159,7 @@ async function _vxLoadConfig(worker) {
   const dflt = (engines.find(e => e.default && e.available) || { id: 'browser' }).id;
   const want = _vxPref('engine', dflt);
   sel.innerHTML = engines.map(e => '<option value="' + esc(e.id) + '"' + (e.available ? '' : ' disabled') + '>'
-    + esc(e.label) + (e.available ? '' : ' (unavailable)') + '</option>').join('');
+    + esc(e.label) + (e.available ? '' : ' (' + esc(e.realtime ? (e.reason || 'not built yet') : 'unavailable') + ')') + '</option>').join('');
   const ok = engines.find(e => e.id === want && e.available);
   sel.value = ok ? want : 'browser';
   _vxEngineNote();
@@ -92193,9 +92264,10 @@ function _vxEngineNote() {
   const oa = engines.find(e => e.id === 'openai');
   const sel = document.getElementById('vx-engine');
   const chosen = (_vx && _vx.active && _vx.engine) || (sel ? sel.value : 'browser');
+  const stt = engines.find(e => e.id === 'stt');
   if (badge) badge.innerHTML = chosen === 'openai'
     ? 'Powered by <b>' + esc((oa && oa.label) || 'OpenAI Realtime') + '</b>' + (oa && oa.model ? ' (' + esc(oa.model) + ')' : '')
-    : 'Engine: <b>Browser speech</b>';
+    : chosen === 'stt' ? 'Engine: <b>Speech to text</b>' : 'Engine: <b>Browser speech</b>';
   if (!note) return;
   let html = '<div>With OpenAI the voice works as this worker: it reads its files, terminal and board, uses amux, and messages the worker or others in its groups. Browser speech asks the worker\'s chat, which never interrupts the worker. Each call is logged in Messages, in your direct message with the worker.</div>';
   if (chosen === 'openai' && _vxNativeAvail()) html += '<div>In this app the call runs natively' + (oa && oa.native_model ? ' with ' + esc(oa.native_model) : '') + ', so it keeps going with the phone locked.</div>';
@@ -92203,6 +92275,12 @@ function _vxEngineNote() {
   // Keyed to the engine picked, not the one running: after a fallback the call runs on browser speech.
   const lastErr = (sel ? sel.value : chosen) === 'openai' && _vxLastError('openai');
   if (lastErr) html += '<div class="vx-engine-err" role="alert">Last call: ' + esc(lastErr.text) + '</div>';
+  // OPENAI UNAVAILABLE: name the engines that work here instead.
+  if ((sel ? sel.value : chosen) === 'openai' && (lastErr || (oa && !oa.available))) {
+    const alts = engines.filter(e => e.available && e.id !== 'openai').map(e => e.label);
+    if (alts.length) html += '<div class="vx-engine-alt">Works without OpenAI: ' + esc(alts.join(', ')) + '. Pick one in Engine above.</div>';
+  }
+  if (chosen === 'stt' && stt) html += '<div>' + esc(stt.reason || '') + '</div>';
   if (chosen === 'openai' && oa && oa.available) html += '<div>' + esc(oa.reason || '') + '</div>';
   if (chosen === 'browser' && !_vxRecognitionCtor()) html += '<div>This device has no speech recognition of its own, so amux writes down what you say.</div>';
   note.innerHTML = html;
@@ -92376,7 +92454,10 @@ async function _vxStart() {
   _vx.engine = engine;
   if (engine === 'openai') _vxCtxStart(_vx);
   _vxEvent('note', _vx.idleMs ? 'Ends by itself after ' + _vxIdleLabel(_vx.idleMs / 60000) + ' with no one talking' : 'Auto end is off for this worker');
-  if (engine === 'browser') _vxListen();
+  // Speech to text (Settings): each utterance goes through the Converse
+  // use's engine (api/stt.rs).
+  if (want === 'stt') { engine = 'stt'; _vx.engine = 'stt'; _vxSttStart(); }
+  else if (engine === 'browser') _vxListen();
   _vxSetState('Listening...');
   _vxPaintLive();
   _vxEngineNote();
@@ -92778,9 +92859,84 @@ function _vxAskChat(text, onDelta) {
 }
 
 // ── browser engine: Web Speech in, sentence-chunked speech out ─────────────
+// CONVERSE ON THE SPEECH TO TEXT SETTING (owner, 2026-12-23: "We could also use
+// models like 11 Labs, Gemini, GPT, etc., for dictation, for speech to text,
+// and for converse"). Engine `stt` hears each utterance with the Converse
+// engine from Settings > Connect > Transcription instead of the browser's
+// recognizer: the microphone level marks where speech starts and ends, each
+// utterance is recorded and sent to POST /api/transcription/transcribe
+// ?use=converse, and replies are spoken as Browser speech speaks them. It needs
+// no OpenAI credits, so it is the alternative when OpenAI is out of them.
+const _VX_STT_LEVEL = 0.02, _VX_STT_SILENCE_MS = 900, _VX_STT_MIN_SPEECH_MS = 300;
+function _vxSttStart() {
+  if (!_vx.active || !_vx.stream || !window.MediaRecorder || !_vx.analyser) {
+    _vxNote('Speech to text needs the microphone. Type below instead.');
+    return;
+  }
+  const id = _vx.id, c = _vx;
+  const buf = new Uint8Array(c.analyser.fftSize);
+  const st = c.stt = { rec: null, chunks: [], startedAt: 0, lastLoud: 0, timer: null };
+  st.timer = setInterval(() => {
+    if (_vx.id !== id || !c.active) { clearInterval(st.timer); return; }
+    c.analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+    const now = Date.now();
+    // The worker's own voice from the speaker is not the person talking.
+    const loud = Math.sqrt(sum / buf.length) > _VX_STT_LEVEL && !c.muted && !c.speaking;
+    if (loud) { st.lastLoud = now; if (!st.rec) _vxSttBegin(c, st); }
+    else if (st.rec && now - st.lastLoud > _VX_STT_SILENCE_MS) _vxSttEnd(c, st, id);
+  }, 100);
+}
+function _vxSttBegin(c, st) {
+  const mime = _vxPickMime();
+  try { st.rec = new MediaRecorder(c.stream, mime ? { mimeType: mime } : undefined); }
+  catch (e) { st.rec = null; _vxTrack('converse_stt_recorder_failed', { error: String(e && e.message || e) }); return; }
+  st.chunks = [];
+  st.startedAt = Date.now();
+  st.rec.ondataavailable = e => { if (e.data && e.data.size) st.chunks.push(e.data); };
+  st.rec.start(250);
+}
+function _vxSttEnd(c, st, id) {
+  const rec = st.rec, endAt = st.lastLoud, spoke = st.lastLoud - st.startedAt;
+  st.rec = null;
+  rec.onstop = () => {
+    if (spoke < _VX_STT_MIN_SPEECH_MS || !st.chunks.length) return;
+    _vxSttSend(new Blob(st.chunks, { type: rec.mimeType || 'audio/webm' }), endAt, id);
+  };
+  try { rec.stop(); } catch (e) { console.warn('[converse] the speech to text recorder did not stop', e); }
+}
+async function _vxSttSend(blob, endAt, id) {
+  const type = (blob.type || 'audio/webm').split(';')[0];
+  _vxSetState('Transcribing...');
+  try {
+    const r = await fetch(API + '/api/transcription/transcribe?use=converse&mime=' + encodeURIComponent(type), {
+      method: 'POST', headers: _authHeaders({ 'Content-Type': type }), body: blob });
+    const d = await r.json().catch(() => ({ error: 'HTTP ' + r.status }));
+    if (_vx.id !== id || !_vx.active) return;
+    if (!r.ok || d.error) {
+      _vxEvent('error', 'Speech to text failed: ' + (d.error || ('HTTP ' + r.status)));
+      _vxSetState('Listening...');
+      return;
+    }
+    if (d.note) _vxEvent('note', d.note);
+    const text = String(d.text || '').trim();
+    if (text) _vxSendUtterance(text, endAt);
+    else _vxSetState('Listening...');
+  } catch (e) {
+    if (_vx.id === id) { _vxEvent('error', 'Speech to text failed: amux is unreachable'); _vxSetState('Listening...'); }
+  }
+}
+function _vxSttStop(c) {
+  const st = c && c.stt;
+  if (!st) return;
+  clearInterval(st.timer);
+  if (st.rec) { st.rec.onstop = null; try { st.rec.stop(); } catch (e) { console.warn('[converse] the speech to text recorder did not stop', e); } }
+  c.stt = null;
+}
 function _vxRecStart() {
   const Ctor = _vxRecognitionCtor();
-  if (!Ctor || !_vx.active || _vx.muted || _vx.rec || _vx.engine === 'openai') return;
+  if (!Ctor || !_vx.active || _vx.muted || _vx.rec || _vx.engine === 'openai' || _vx.engine === 'stt') return;
   const id = _vx.id;
   let r;
   try { r = new Ctor(); } catch (e) { _vxNote('Speech recognition could not start: ' + e.message); return; }
@@ -93934,6 +94090,7 @@ async function _vxEnd() {
   c.active = false;
   c.ending = true;
   clearInterval(c.timer);
+  _vxSttStop(c);
   try { if (c.rec) c.rec.abort(); } catch (e) {}
   c.rec = null;
   c.speaking = false;

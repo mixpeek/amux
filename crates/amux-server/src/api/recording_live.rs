@@ -179,7 +179,8 @@ async fn post_options(State(state): State<AppState>, Json(b): Json<Value>) -> Re
 /// would use on this host.
 pub(crate) enum ClipEngine {
     Local { ffmpeg: PathBuf, tr: Transcriber },
-    Gemini { ffmpeg: Option<PathBuf>, key: String, vocab: String },
+    /// The cloud engines the Recordings setting allows, in order (api/stt.rs).
+    Cloud { ffmpeg: Option<PathBuf>, chain: Vec<super::stt::Cloud>, vocab: String },
 }
 
 impl ClipEngine {
@@ -189,10 +190,11 @@ impl ClipEngine {
         match engine {
             Engine::Unavailable(why) => Err(why),
             Engine::Local => local.map(|(ffmpeg, tr)| ClipEngine::Local { ffmpeg, tr }),
-            Engine::Gemini => {
-                let (key, vocab) = plan.gemini.clone().ok_or("no Gemini key")?;
-                Ok(ClipEngine::Gemini { ffmpeg: super::file_viewer::find_bin("ffmpeg"), key, vocab })
-            }
+            Engine::Cloud => Ok(ClipEngine::Cloud {
+                ffmpeg: super::file_viewer::find_bin("ffmpeg"),
+                chain: plan.cloud.clone(),
+                vocab: plan.vocab.clone(),
+            }),
         }
     }
     fn name(&self) -> (&'static str, String) {
@@ -201,13 +203,15 @@ impl ClipEngine {
                 "whisper.cpp",
                 tr.model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             ),
-            ClipEngine::Gemini { .. } => ("gemini", super::dictation::dictation_model()),
+            ClipEngine::Cloud { chain, .. } => {
+                chain.first().map(|c| (c.provider.id(), c.model.clone())).unwrap_or(("none", String::new()))
+            }
         }
     }
     fn ffmpeg(&self) -> Option<&Path> {
         match self {
             ClipEngine::Local { ffmpeg, .. } => Some(ffmpeg),
-            ClipEngine::Gemini { ffmpeg, .. } => ffmpeg.as_deref(),
+            ClipEngine::Cloud { ffmpeg, .. } => ffmpeg.as_deref(),
         }
     }
 }
@@ -246,23 +250,15 @@ pub(crate) fn transcribe_clip(eng: &ClipEngine, input: &Path, from_s: f64, for_s
             let v: Value = serde_json::from_slice(&raw).map_err(|e| format!("whisper-cli JSON is unreadable: {e}"))?;
             Ok(recordings::parse_whisper_json(&v))
         }
-        ClipEngine::Gemini { key, vocab, .. } => {
+        ClipEngine::Cloud { chain, vocab, .. } => {
             let mp3 = work.join("clip.mp3");
             a.extend(["-ac", "1", "-ar", "16000", "-b:a", "32k"].iter().map(|s| s.to_string()));
             a.push(mp3.display().to_string());
             recordings::run_bounded(ff, &a, Duration::from_secs(300))?;
             let bytes = std::fs::read(&mp3).map_err(|e| e.to_string())?;
             let dur_ms = (bytes.len() as i64 * 8 * 1000) / 32_000;
-            let mut prompt = String::from(
-                "Transcribe this audio verbatim, in the language spoken. Output only the transcript text: \
-                 no commentary, headings or timestamps. If nobody speaks, output nothing.",
-            );
-            if !vocab.is_empty() {
-                prompt.push('\n');
-                prompt.push_str(vocab);
-            }
-            let text = recordings::block_on(super::transcription::gemini_transcribe(key, "audio/mpeg", &bytes, &prompt, 120))?;
-            let text = text.trim().to_string();
+            let heard = recordings::block_on(super::stt::transcribe_chain(super::stt::Use::Recordings, chain, "audio/mpeg", &bytes, vocab, 120))?;
+            let text = heard.text.trim().to_string();
             Ok(if text.is_empty() { vec![] } else { vec![Segment { from_ms: 0, to_ms: dur_ms, text }] })
         }
     }
@@ -1224,7 +1220,7 @@ mod tests {
         std::fs::write(sdir.join("manifest.json"), json!({"id": "sess-live", "state": "open", "started_at": 1000, "chunk_kind": "segment",
             "tracks": ["mic", "video"], "chunks": {"mic": piece, "video": piece}}).to_string()).unwrap();
         // An engine that cannot run marks every track it was asked to read.
-        let eng = ClipEngine::Gemini { ffmpeg: None, key: String::new(), vocab: String::new() };
+        let eng = ClipEngine::Cloud { ffmpeg: None, chain: Vec::new(), vocab: String::new() };
         live_tick_in(d.path(), &eng, 100_000, Duration::from_secs(5));
         let live = read_live(&sdir);
         assert!(live["tracks"]["mic"]["error"].is_string(), "the sound was read: {live}");
