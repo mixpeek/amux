@@ -50949,10 +50949,17 @@ function _showFilesMenu(path, btn, type, opts) {
 function _filesMenuPlace(popup, btn) {
   document.body.appendChild(popup);
   const r = _cssRect(btn);
-  const pw = popup.offsetWidth || 160;
-  const ph = popup.offsetHeight || 140;
   const z = _uiZoomFactor();   // measured, engine-agnostic (see _cssRect)
   const vw = window.innerWidth / z, vh = window.innerHeight / z;
+  // The tab strip is drawn over everything at the top: a menu that opened upward
+  // lost its first items under it. It stays below the strip and scrolls when it
+  // is taller than what is left.
+  const bar = document.getElementById('chrome-tabs-bar');
+  const floor = Math.max(8, (bar && bar.offsetHeight ? _cssRect(bar).bottom : 0) + 4);
+  popup.style.maxHeight = Math.max(120, vh - floor - 8) + 'px';
+  popup.style.overflowY = 'auto';
+  const pw = popup.offsetWidth || 160;
+  const ph = popup.offsetHeight || 140;
   // Open beside the ⋯ button: align the menu's right edge to the button's
   // right edge (drops down from the button). If that would clip off the left,
   // flip to open rightward from the button's left edge. Then clamp fully
@@ -50962,7 +50969,7 @@ function _filesMenuPlace(popup, btn) {
   left = Math.max(8, Math.min(left, vw - pw - 8));
   let top = r.bottom + 4;
   if (top + ph > vh - 8) top = r.top - ph - 4;   // flip above if it overflows
-  top = Math.max(8, Math.min(top, vh - ph - 8));
+  top = Math.max(floor, Math.min(top, vh - ph - 8));
   popup.style.left = left + 'px';
   popup.style.top = top + 'px';
   // Listening at once: the menu opens on the click, after its own press. A timer
