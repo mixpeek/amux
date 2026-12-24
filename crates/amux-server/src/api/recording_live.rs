@@ -280,6 +280,41 @@ pub(crate) fn speaker(track: &str) -> &'static str {
     if track == "system" { "Them" } else { "You" }
 }
 
+/// Who said a line: the name the notetaker saw speaking, else the track's side.
+pub(crate) fn who(s: &Value) -> &str {
+    s["who"].as_str().filter(|w| !w.is_empty()).unwrap_or_else(|| speaker(s["track"].as_str().unwrap_or("")))
+}
+
+/// A cut shorter than this goes with its neighbour: a word is not a turn.
+const MIN_TURN_MS: i64 = 700;
+
+/// `stretches` cut where the speaker changes, each piece with its speaker.
+/// `turns` is `[[from_ms, to_ms, name], ...]` (notetaker.rs). The cut falls
+/// halfway through the silence between two people. Without turns a stretch
+/// comes back whole, with no name.
+pub(crate) fn by_turn(stretches: &[(i64, i64)], turns: &Value) -> Vec<(i64, i64, String)> {
+    let mut ts: Vec<(i64, i64, &str)> = turns.as_array().into_iter().flatten()
+        .filter_map(|t| Some((t[0].as_i64()?, t[1].as_i64()?, t[2].as_str()?))).filter(|t| t.1 - t.0 >= MIN_TURN_MS).collect();
+    ts.sort_by_key(|t| t.0);
+    let mut out = Vec::new();
+    for &(a, b) in stretches {
+        let mut at = a;
+        let mut last: Option<(i64, &str)> = None;
+        for &(from, to, name) in ts.iter().filter(|t| t.1 > a && t.0 < b) {
+            if let Some((end, was)) = last.filter(|l| l.1 != name) {
+                let cut = if from > end { (from + end) / 2 } else { from };
+                if cut - at >= MIN_TURN_MS && b - cut >= MIN_TURN_MS {
+                    out.push((at, cut, was.to_string()));
+                    at = cut;
+                }
+            }
+            last = Some((to, name));
+        }
+        out.push((at, b, last.map(|l| l.1.to_string()).unwrap_or_default()));
+    }
+    out
+}
+
 /// Every track's lines on one timeline, as they are read in a file: labelled by
 /// speaker when there is more than one track, and without the microphone lines
 /// that only repeat the call's sound (recording_stream.rs).
@@ -296,9 +331,9 @@ pub(crate) fn merged(tracks: &Map<String, Value>) -> Vec<Segment> {
 fn labelled(lines: &[Value], two_sides: bool) -> Vec<Value> {
     lines.iter().map(|s| {
         let mut s = s.clone();
-        if two_sides {
+        if two_sides || s["who"].is_string() {
             s["said"] = s["text"].clone();
-            s["text"] = json!(format!("{}: {}", speaker(s["track"].as_str().unwrap_or("")), s["text"].as_str().unwrap_or("")));
+            s["text"] = json!(format!("{}: {}", who(&s), s["text"].as_str().unwrap_or("")));
         }
         s
     }).collect()
@@ -418,12 +453,12 @@ pub(crate) fn live_tick_in(dir: &Path, eng: &ClipEngine, now: i64, budget: Durat
             let whole_run = vec![(offset_ms, last_end - started)];
             let holes = if streamed { covered.holes(run[0].1 - started, last_end - started) } else { whole_run };
             let mut got: Result<Vec<Value>, String> = Ok(Vec::new());
-            for &(a, b) in &holes {
+            for (a, b, name) in by_turn(&holes, &st["turns"]) {
                 let whole = a <= offset_ms && b >= last_end - started;
                 let at = if whole { offset_ms } else { a };
                 let secs = if whole { None } else { Some((b - a) as f64 / 1000.0) };
                 match transcribe_clip(eng, &input, from_s + (at - offset_ms) as f64 / 1000.0, secs, work.path()) {
-                    Ok(segs) => { if let Ok(v) = got.as_mut() { v.extend(stream::own_segments(t, segs, at)); } }
+                    Ok(segs) => { if let Ok(v) = got.as_mut() { v.extend(stream::said_by(stream::own_segments(t, segs, at), &name)); } }
                     Err(e) => { got = Err(e); break; }
                 }
             }
@@ -565,7 +600,7 @@ pub(crate) fn needs_no_engine(sidecar: &Value) -> bool {
 pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&ClipEngine>) -> Option<Result<Value, String>> {
     let live_tracks = sidecar["live"]["tracks"].as_object()?.clone();
     if !live_tracks.values().any(|v| v["segments"].as_array().is_some_and(|a| !a.is_empty()) || v["through_ms"].as_i64().unwrap_or(0) > 0
-        || stream::streamed(v)) {
+        || stream::streamed(v) || v["turns"].is_array()) {
         return None;
     }
     let t0 = Instant::now();
@@ -578,10 +613,10 @@ pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&Cli
         let (Some(file), false) = (file, owed.is_empty()) else { continue };
         let eng = eng?;
         let mut all = v["segments"].as_array().cloned().unwrap_or_default();
-        for (a, b) in owed {
+        for (a, b, name) in by_turn(&owed, &v["turns"]) {
             let work = match tempfile::tempdir() { Ok(w) => w, Err(e) => return Some(Err(e.to_string())) };
             match transcribe_clip(eng, &dir.join(file), a as f64 / 1000.0, Some((b - a) as f64 / 1000.0), work.path()) {
-                Ok(segs) => { all.extend(stream::own_segments(t, segs, a)); filled += 1; }
+                Ok(segs) => { all.extend(stream::said_by(stream::own_segments(t, segs, a), &name)); filled += 1; }
                 Err(e) => return Some(Err(format!("the {t} track from {} s, which the live transcript does not cover: {e}", a / 1000))),
             }
         }
@@ -831,7 +866,7 @@ pub(crate) fn mentioned_workers(text: &str, names: &[String]) -> Vec<String> {
 fn prompt_for(transcript: &str, user_notes: &str, meeting: &Value, format: &str, fleet: &[(String, Vec<String>, String)]) -> String {
     let mut p = String::from(
         "You turn a meeting recording into notes. Below is the transcript (each line starts with its [id]; You: and Them: are \
-         the two sides of a call), the calendar event it matched if any, and the notes the person typed during \
+         the two sides of a call, or a line starts with the name of who said it), the calendar event it matched if any, and the notes the person typed during \
          it. Write notes the way a careful colleague would: what the meeting was about, what was decided, who \
          will do what. Use the typed notes as the spine and fill them in from the transcript; never invent \
          anything the transcript does not say.\n\n\

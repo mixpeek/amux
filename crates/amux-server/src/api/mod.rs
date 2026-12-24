@@ -190,6 +190,7 @@ pub mod decision_digest;
 pub mod directive;
 pub mod needs_input;
 pub mod needs_input_auto;
+pub mod notetaker;
 pub mod memories;
 pub mod accountability;
 pub(crate) mod native_status;

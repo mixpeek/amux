@@ -88903,6 +88903,7 @@ function _recWordsFollow(v) {
 function _recSide(v, s) {
   const old = _recSpeaker(s.text);   // recordings filed before lines named their track
   const text = s.said || old.text;
+  if (s.who) return {who: s.who, name: s.who, text};   // the notetaker saw who was speaking
   const who = s.track ? (v.two ? (s.track === 'system' ? 'Them' : 'You') : '') : old.who;
   return {who, name: who === 'Them' && v.them ? v.them : who, text};
 }
@@ -89324,7 +89325,7 @@ function _recShowPlayer(d, body) {
     if (was === 'showing') track.mode = was;
   }
   const dur = Math.max(1, Number(d.dur_ms || 0)), by = {};
-  segs.forEach(s => { const who = _recSpeaker(s.text).who; if (who) (by[who] = by[who] || []).push(s); });
+  segs.forEach(s => { const who = s.who || _recSpeaker(s.text).who; if (who) (by[who] = by[who] || []).push(s); });
   p.querySelector('.rec-lanes').innerHTML = Object.keys(by).map(who => '<div class="rec-lane"><span class="rec-lane-who">' + esc(who === 'Them' && d.them_name ? d.them_name : who) + '</span>'
     + '<div class="rec-lane-bar" onclick="_recLaneSeek(event)">' + by[who].map(s => '<i class="' + (who === 'You' ? 'you' : '') + '" data-left="' + (100 * s.from_ms / dur).toFixed(2)
       + '" data-width="' + Math.max(0.3, 100 * ((s.to_ms || s.from_ms) - s.from_ms) / dur).toFixed(2) + '"></i>').join('') + '<b></b></div></div>').join('');
@@ -89964,12 +89965,68 @@ async function _recorderDeleteLocal(id) {
   _recorderRender();
 }
 
+// ── The meeting notetaker (server: api/notetaker.rs) ────────────────────────
+// Paste a Google Meet link and amux joins the call by itself, records it and
+// puts a name on every line. Its recording is an ordinary one in the list.
+const _NT_PREF = 'recordings_notetaker_account';
+let _ntTimer = 0, _ntSig = '';
+async function _ntAsk() {
+  const url = await showPrompt('Join a Google Meet as a notetaker', 'https://meet.google.com/abc-defg-hij', '');
+  if (!url) return;
+  const r = await _ntPost('', {url});
+  if (r) { showToast(r.already ? 'The notetaker is already in that meeting' : 'The notetaker is on its way'); _ntWatch(); }
+}
+async function _ntPost(path, body) {
+  try {
+    const r = await fetch(API + '/api/recordings/notetaker' + path, {method: 'POST', headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify(body || {})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    return d;
+  } catch (e) { showToast(String(e && e.message || e), 'error'); return null; }
+}
+async function _ntAct(id, action) { if (await _ntPost('/' + encodeURIComponent(id) + '/' + action)) _ntWatch(); }
+async function _ntSetAccount(v) {
+  try {
+    const r = await fetch(API + '/api/prefs', {method: 'POST', headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify({key: _NT_PREF, value: v.trim()})});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    showToast('Saved');
+  } catch (e) { showToast('Not saved: ' + (e && e.message || e), 'error'); }
+}
+// Asked every 2 seconds only while one is out and the tab is open.
+async function _ntWatch() {
+  clearTimeout(_ntTimer);
+  const box = document.getElementById('rec-notetakers');
+  if (!box || activeView !== 'record') return;
+  let rows;
+  try {
+    const r = await fetch(API + '/api/recordings/notetaker', {headers: _authHeaders()});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json(), acct = document.getElementById('rec-nt-account');
+    rows = d.notetakers || [];
+    if (acct && document.activeElement !== acct) acct.value = d.account || '';
+  } catch (e) { console.warn('[amux] notetaker status not read', e); _ntTimer = setTimeout(_ntWatch, 10000); return; }
+  const out = rows.filter(n => !['done', 'failed'].includes(n.state));
+  // One that ended stays up a minute, so its last word is seen.
+  const show = rows.filter(n => out.includes(n) || Date.now() - n.updated_at < 60000);
+  const sig = JSON.stringify(show.map(n => [n.id, n.state, n.say, n.paused, n.people]));
+  if (sig !== _ntSig) {
+    if (_ntSig && !out.length) _recorderLoadServer().then(_recorderRender);
+    _ntSig = sig;
+    box.hidden = !show.length;
+    box.innerHTML = show.map(n => '<div class="rec-nt"' + (n.state === 'failed' ? ' data-bad' : '') + '><div class="rec-nt-text"><b>' + esc(n.title || n.code) + '</b><span>' + esc(n.say)
+      + (n.people.length ? ' · heard ' + esc(n.people.join(', ')) : '') + '</span></div>'
+      + (n.state === 'recording' ? '<button class="btn" type="button" onclick="_ntAct(\'' + escJs(n.id) + '\',\'' + (n.paused ? 'resume' : 'pause') + '\')">' + (n.paused ? 'Resume' : 'Pause') + '</button>' : '')
+      + (out.includes(n) ? '<button class="btn danger" type="button" onclick="_ntAct(\'' + escJs(n.id) + '\',\'leave\')">Leave</button>' : '') + '</div>').join('');
+  }
+  if (show.length) _ntTimer = setTimeout(_ntWatch, 2000);
+}
 async function _recorderInit() {
   if (!_recorderInited) {
     _recorderInited = true;
     try { await _recorderRecover(); } catch (e) {}
   }
   _scrInit();
+  _ntWatch();
   _recorderRender();
   _recorderLoadConfig();
   _recorderLoadOptions();

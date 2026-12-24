@@ -5478,6 +5478,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_ntAct": {
+      "kind": "command._ntAct",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ntAsk": {
+      "kind": "command._ntAsk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ntPost": {
+      "kind": "command._ntPost",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ntSetAccount": {
+      "kind": "command._ntSetAccount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_nudgeWorkersOnBoardChange": {
       "kind": "command._nudgeWorkersOnBoardChange",
       "feedback_required": true,

@@ -113,6 +113,26 @@ name typed over it (`them`). `format` picks the shape of the notes (`FORMATS`); 
 choose and `notes.format` says which it took. The study
 behind these is `research/fireflies-vs-amux-2026-12-23.md`.
 
+### The notetaker (`api/notetaker.rs`, MSG-164643)
+
+"Join a meeting" on the Record tab takes a Google Meet link. amux opens it in a
+minimized window of the owner's Chrome, asks to join, posts one notice in the chat,
+and records until it is told to leave, the call ends, or everyone else has been gone a
+minute. `/amux pause`, `/amux resume` and `/amux leave` work from the chat for anyone in the call.
+
+- The recording is an ordinary session with one `system` track, so live words, notes,
+  questions and filing need nothing new.
+- Meet decodes the call in its own code. Its WebRTC tracks carry no sound a recorder
+  can read (0 samples decoded in 7,097 packets, 2026-12-23), so the script records what
+  the page plays through Web Audio.
+- Names: the voice mark on a tile moves while that person talks. The script turns the
+  movement into turns (`[from_ms, to_ms, name]`), kept on the live track.
+  `recording_live::by_turn` cuts the sound halfway through the silence between two people
+  and stores the name as `who` on each line.
+- Account: a signed-in Google account is needed. A signed-out browser is refused by
+  Meet, and amux does not work around that. The setting is `recordings_notetaker_account`.
+- Only the owner can send one. Zoom and Teams links are refused with what to use instead.
+
 ### Native Mac recorder (`desktop/amux-recorder.swift`)
 
 Owned by the app delegate, not a window, so closing, hiding or reloading windows

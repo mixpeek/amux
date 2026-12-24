@@ -96,6 +96,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}/trim", post(trim))
         .merge(super::recording_sessions::routes())
         .merge(super::recording_live::routes())
+        .merge(super::notetaker::routes())
 }
 
 // ---- folder ----------------------------------------------------------------

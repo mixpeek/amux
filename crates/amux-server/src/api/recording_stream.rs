@@ -552,6 +552,14 @@ pub(crate) fn own_segments(track: &str, segs: Vec<super::recordings::Segment>, a
     }).collect()
 }
 
+/// The same lines with who said them, when that is known.
+pub(crate) fn said_by(mut segs: Vec<Value>, name: &str) -> Vec<Value> {
+    if !name.is_empty() {
+        for s in &mut segs { s["who"] = json!(name); }
+    }
+    segs
+}
+
 /// What a filed recording's transcript came from, for its engine line.
 pub(crate) fn engines(tracks: &Map<String, Value>, server: &str) -> String {
     let mut n: BTreeMap<bool, usize> = BTreeMap::new();

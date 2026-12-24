@@ -28,6 +28,9 @@ struct Voice {
 /// The side a line is from and its words without the label.
 fn side(s: &Value) -> (&str, &str) {
     let text = s["text"].as_str().unwrap_or("").trim();
+    if let Some(name) = s["who"].as_str().filter(|n| !n.is_empty()) {
+        return (name, s["said"].as_str().unwrap_or(text).trim());
+    }
     for who in ["You", "Them"] {
         if let Some(rest) = text.strip_prefix(who).and_then(|r| r.strip_prefix(':')) {
             return (who, rest.trim());
