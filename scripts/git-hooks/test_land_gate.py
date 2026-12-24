@@ -1023,6 +1023,32 @@ def pool_decides_the_ci_line(tmp):
         lg.pool_round(repo, fake_check)
         check("batch: a request whose gate has ended is dropped unchecked",
               (probes, os.path.exists(os.path.join(qd, "req", "gone"))), ([], False))
+        # Across bases: a request composed on an older main rides the newer base's round
+        # (12-24: 14 requests on 11 bases ran one check each, about 5 h on one runner).
+        g("checkout", "-q", "--detach", base)
+        open(os.path.join(repo, "e"), "w").write("main moved\n")
+        g("add", "-A"); g("commit", "-qm", "main moved")
+        newer = g("rev-parse", "HEAD")
+        open(os.path.join(repo, "b"), "w").write("b\n")
+        g("add", "-A"); g("commit", "-qm", "b on the newer main")
+        b_new = g("rev-parse", "HEAD")
+        g("checkout", "-q", "main")
+        json.dump({"base": base, "head": heads["a"], "pid": os.getpid(), "at": 0}, open(os.path.join(qd, "req", "1-old"), "w"))
+        json.dump({"base": newer, "head": b_new, "pid": os.getpid(), "at": 0}, open(os.path.join(qd, "req", "2-new"), "w"))
+        seen = []
+        real = fake_check
+
+        def on_base(repo_, base_, head, **kw):
+            seen.append(base_)
+            return real(repo_, base_, head, **kw)
+        probes.clear()
+        lg.pool_round(repo, on_base)
+        check("batch: requests on an older and a newer main share one check, on the newer base",
+              (len(probes), probes[0], seen, res("1-old"), res("2-new")), (1, ["a", "b"], [newer], "pool_pass", "pool_pass"))
+        check("batch: the older request's change is replayed, not main's move undone",
+              "e" in g("ls-tree", "--name-only", lg.pool_stack(repo, newer, [(heads["a"], base)])[0][0][1]).split(), True)
+        for n in os.listdir(os.path.join(qd, "res")):
+            os.remove(os.path.join(qd, "res", n))
         probes.clear()
         v = lg.pool_leg(repo, base, heads["b"], sleep=sleep, clock=clock, check=fake_check)
         check("batch: a gate files its request, leads the round and gets its verdict", (v["verdict"], probes), ("pool_pass", [["b"]]))

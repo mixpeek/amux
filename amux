@@ -14896,7 +14896,8 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     # gate, so a CI wait never blocks the line (2026-12-24: one held the only light slot
     # 50+ min at 0% CPU with 9 lands behind it).
     cw=0
-    if [ "${kind% }" = light ]; then
+    # The ci line too: a gate waiting on the runner pool marks its slot the same way.
+    if [ "${kind% }" = light ] || [ "${kind% }" = ci ]; then
       for s in "$dir"/slot-*; do [ -d "$s" ] && compgen -G "$s/ci-wait-*" >/dev/null && cw=$((cw + 1)); done
       [ "$cw" -le "${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}" ] || cw=${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}
     fi

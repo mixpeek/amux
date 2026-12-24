@@ -1471,11 +1471,14 @@ def pool_batch_message(repo, base, head, tiers):
 
 
 def pool_stack(repo, base, heads, tiers=None):
-    """Chain each head's change (base..head) onto base in order with
-    merge-tree, no worktree. Returns ([(head, stack commit)], [heads left out])."""
+    """Chain each head's change (its own base..head) onto base in order with
+    merge-tree, no worktree. A head is a sha, whose change is base..head, or a
+    (head, head_base) pair for a request composed on an older base.
+    Returns ([(head, stack commit)], [heads left out])."""
     tip, chain, left = base, [], []
     for h in heads:
-        r = sh(["git", "-C", repo, "merge-tree", "--write-tree", "--merge-base", base, tip, h])
+        h, hb = h if isinstance(h, tuple) else (h, base)
+        r = sh(["git", "-C", repo, "merge-tree", "--write-tree", "--merge-base", hb, tip, h])
         if r.returncode != 0:
             left.append(h)
             continue
@@ -1489,6 +1492,22 @@ def pool_stack(repo, base, heads, tiers=None):
         tip = c.stdout.strip()
         chain.append((h, tip))
     return chain, left
+
+
+def is_ancestor(repo, a, b):
+    return sh(["git", "-C", repo, "merge-base", "--is-ancestor", a, b]).returncode == 0
+
+
+def pool_newest_base(repo, reqs):
+    """The base every other waiting request's base is an ancestor of, if one is;
+    else the first request's base (bases on diverged lines batch separately)."""
+    bases = list(dict.fromkeys(r["base"] for r in reqs))
+    for b in reversed(bases):
+        if all(o == b or is_ancestor(repo, o, b) for o in bases):
+            return b
+    first = reqs[0]["base"]
+    return max((b for b in bases if b == first or is_ancestor(repo, first, b)),
+               key=lambda b: sum(1 for o in bases if o == b or is_ancestor(repo, o, b)))
 
 
 def pool_round(repo, check=None):
@@ -1509,9 +1528,13 @@ def pool_round(repo, check=None):
         reqs.append(r)
     if not reqs:
         return 0
-    base = reqs[0]["base"]
-    batch = [r for r in reqs if r["base"] == base][:POOL_BATCH_MAX]
-    chain, left = pool_stack(repo, base, [r["head"] for r in batch], load_tiers(repo)[0])
+    base = pool_newest_base(repo, reqs)
+    # Every request whose base main has since moved past rides the same round,
+    # replayed onto the newest base: 12-24, 14 requests with 11 different bases
+    # ran one 17-31 min check each on the single runner, about 5 h of queue,
+    # while their gates each held a ci line slot.
+    batch = [r for r in reqs if r["base"] == base or is_ancestor(repo, r["base"], base)][:POOL_BATCH_MAX]
+    chain, left = pool_stack(repo, base, [(r["head"], r["base"]) for r in batch], load_tiers(repo)[0])
     by_head = {}
     for r in batch:
         by_head.setdefault(r["head"], []).append(r)
@@ -1581,6 +1604,9 @@ def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None
         json.dump({"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": clock()}, f)
     os.replace(os.path.join(d, "req", ".tmp-" + rid), os.path.join(d, "req", rid))
     t0 = clock()
+    # Waiting on the pool runs nothing here and holds no GitHub runner, so the slot says so
+    # (12-24: two gates held ci line slots 3 h and 3.5 h in this wait while 5 lands queued).
+    slot_ci_wait("pool-" + rid, True)
     try:
         while True:
             res = _ci_read(os.path.join(d, "res", rid))
@@ -1603,6 +1629,7 @@ def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None
                 return {"verdict": "pool_fallback", "why": "no pool verdict in %ds" % (clock() - t0)}
             sleep(CI_RUST_POLL_S)
     finally:
+        slot_ci_wait("pool-" + rid, False)
         for sub in ("req", "res"):
             try:
                 os.remove(os.path.join(d, sub, rid))

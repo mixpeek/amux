@@ -242,6 +242,12 @@ grep -q '^start cw1' "$H/runs" && bad "a light gate ran while the slot's holder 
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 timeout 30 bash -c 'source "$1"; land_gate_run bash -c "gate cw2"' _ "$H/fns.sh" 2> "$H/cw2.err" || true
 grep -q '^end cw2' "$H/runs" && grep -q 'in slot-2 of 1' "$H/cw2.err" && ok "a holder waiting on CI leaves the line open: the next light gate ran in slot-2" || bad "CI-waiting holder still blocked: $(cat "$H/runs" "$H/cw2.err")"
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 bash -c 'source "$1"; land_gate_run bash -c "env" ' _ "$H/fns.sh" 2>/dev/null | grep -q "^AMUX_LAND_GATE_SLOT=$LD/slot-" && ok "the gate is told its slot (AMUX_LAND_GATE_SLOT)" || bad "AMUX_LAND_GATE_SLOT not exported"
+# The ci line honours the marker too: a gate waiting on the runner pool (12-24: two held ci slots 3 h).
+CD="$H/.amux/locks/land-gate-ci"; mkdir -p "$CD/slot-1"; printf '%s lgs-hold %s\n' "$hold" "$(date +%s)" > "$CD/slot-1/owner"; : > "$CD/slot-1/ci-wait-pool-x"
+: > "$H/runs"
+AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 AMUX_LAND_GATE_PRESSURE=critical timeout 30 bash -c 'source "$1"; land_gate_run bash -c "gate cw4"' _ "$H/fns.sh" 2> "$H/cw4.err" || true
+grep -q '^end cw4' "$H/runs" && ok "a ci gate waiting on the pool leaves the ci line open" || bad "pool-waiting ci holder still blocks the ci line: $(cat "$H/runs" "$H/cw4.err")"
+rm -rf "${CD:?}"
 # Past the cap: slot-1 and slot-2 wait on CI, the cap is 1, so the line has 1 + 1 slots and both
 # are taken. The next gate must wait, not see a free slot it can't create (land review F1, 12-24).
 mkdir -p "$LD/slot-2"; printf '%s lgs-hold %s\n' "$hold" "$(date +%s)" > "$LD/slot-2/owner"; : > "$LD/slot-2/ci-wait-land-ci_y"
