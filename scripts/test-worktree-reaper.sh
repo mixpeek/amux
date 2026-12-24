@@ -2,7 +2,7 @@
 # scripts/worktree-reaper.py and scripts/git-hooks/post-checkout, against temp git
 # repos. Every case names the verdict it expects, so a mutation of one rule reddens
 # the case that names it.
-set -uo pipefail
+set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REAPER="$HERE/worktree-reaper.py"
 HOOK="$HERE/git-hooks/post-checkout"

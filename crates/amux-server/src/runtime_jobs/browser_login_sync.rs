@@ -293,7 +293,8 @@ pub async fn sync_url(profile: &str, url: &str, from: Option<&str>, worker: &str
 
 /// Recent live checks, so `amux browser for` in a loop does not relaunch the
 /// profile's browser every call: (profile, host) -> (when, signed_in).
-static LIVE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(String, String), (i64, Option<bool>)>>> =
+type LiveChecks = std::collections::HashMap<(String, String), (i64, Option<bool>)>;
+static LIVE: std::sync::LazyLock<std::sync::Mutex<LiveChecks>> =
     std::sync::LazyLock::new(Default::default);
 const LIVE_TTL_S: i64 = 600;
 

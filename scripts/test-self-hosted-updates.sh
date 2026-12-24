@@ -8,7 +8,7 @@
 #      against a copy that drifted from what ships.
 #   2. site/install.sh, run over an existing checkout, says how far behind it is
 #      and how to update, and changes nothing in it.
-set -u
+set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d) || exit 2

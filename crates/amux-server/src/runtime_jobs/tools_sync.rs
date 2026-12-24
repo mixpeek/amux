@@ -525,7 +525,7 @@ mod tests {
         let new = checkout("new", serde_json::json!({"figcraft": {}, "blender": {}}));
         let ids = ["figcraft".to_string(), "blender".to_string()];
         assert_eq!(pick_script(&[old.clone(), new.clone()], &ids), Some(new.clone()), "the one that knows Blender");
-        assert_eq!(pick_script(&[old.clone()], &ids), Some(old.clone()), "an old one is better than none");
+        assert_eq!(pick_script(std::slice::from_ref(&old), &ids), Some(old.clone()), "an old one is better than none");
         assert_eq!(pick_script(&[old.clone(), new], &ids[..1]), Some(old), "order holds when both know every app");
         assert_eq!(pick_script(&[], &ids), None);
         // ~/.amux/tools/lib keeps the list beside the script.

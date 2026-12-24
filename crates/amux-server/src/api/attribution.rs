@@ -241,6 +241,7 @@ pub fn resource(kind: &str, id: &str) -> String {
 /// Write one step of an item's life (`approved`, `rejected`, `scheduled`,
 /// `edited`, `cancelled`, ...) to the ledger. The actor is the request's proven
 /// one; outside a request it is `by`, with authority `recorded`.
+#[allow(clippy::too_many_arguments)]
 pub fn note_in(conn: &Connection, who: Option<&Who>, trace: Option<&super::trace::TraceCtx>, kind: &str, id: &str, step: &str, by: &str, note: Option<&str>) {
     let p = who.map(|w| w.principal.clone()).filter(|p| p.actor != "anonymous" || p.claimed.is_some()).unwrap_or_else(|| Principal {
         actor: if by.is_empty() { "anonymous".into() } else { by.to_string() },

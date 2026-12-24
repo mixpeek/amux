@@ -2288,7 +2288,6 @@ pub(crate) async fn pick_ticket(cdp: &mut crate::integrations::browser::CdpClien
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     let Some((sid, place, found)) = hit else {
-        drop(note);
         return json!({"found": false, "opened": opened, "clicks": 0, "labels": labels, "timeouts": timeouts, "errors": errors});
     };
     let plus_js = ticket_step_script(label, "plus");
@@ -2308,7 +2307,6 @@ pub(crate) async fn pick_ticket(cdp: &mut crate::integrations::browser::CdpClien
             Err(e) => note(&mut timeouts, "continue", &place, &e),
         }
     }
-    drop(note);
     json!({"found": true, "ticket": found["ticket"], "where": place, "opened": opened, "clicks": clicks,
         "stopped": stopped, "continued": continued, "labels": labels, "timeouts": timeouts, "errors": errors})
 }
@@ -2887,7 +2885,7 @@ setInterval(()=>{if(n.value&&!n.dataset.t)n.value=''},0);n.addEventListener('bef
 <button id="skip" onclick="document.getElementById('g').remove();document.getElementById('f').style.display='block'">Pay without Link</button></div>
 <div id="f" style="display:none"><input autocomplete="cc-number" id="n"></div>"#;
         let plain = r#"<button id="wl" onclick="window.__withLink=1">Pay with Link</button><input autocomplete="cc-number" id="n">"#;
-        let routes = vec![("/gated", gated.to_string()), ("/plain", plain.to_string())];
+        let routes = [("/gated", gated.to_string()), ("/plain", plain.to_string())];
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             for mut c in l.incoming().flatten() {
