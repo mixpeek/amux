@@ -8,7 +8,7 @@
 
 use super::AppState;
 use axum::extract::Path;
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -372,6 +372,20 @@ pub fn writable_exts() -> Vec<String> {
     out
 }
 
+/// What an app exports, beside the formats it opens. Such a file may be written
+/// as bytes only as a new one (`create_only`), never over what is there.
+const EXPORTS: &[&str] = &[
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff", ".exr", ".hdr", ".tga", ".svg", ".pdf",
+    ".mp4", ".mov", ".webm", ".wav", ".mp3", ".flac", ".ogg", ".mid", ".midi", ".json", ".lottie", ".zip",
+    ".obj", ".mtl", ".gltf", ".glb", ".stl", ".step", ".stp", ".dxf", ".ply", ".usdz",
+];
+
+/// Whether a new file of this type may be written for an app: some app's browser
+/// build is installed, and it is a picture, film, sound, model or document.
+pub fn exportable(ext: &str) -> bool {
+    EXPORTS.contains(&ext) && !writable_exts().is_empty()
+}
+
 fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8",
@@ -395,12 +409,12 @@ fn content_type(path: &str) -> &'static str {
 }
 
 /// GET /tools/{id}/ and /tools/{id}/{*rest}: the app's installed browser build.
-pub async fn serve_root(Path(id): Path<String>, headers: HeaderMap) -> Response {
-    serve_file(&id, "index.html", &headers).await
+pub async fn serve_root(Path(id): Path<String>, uri: Uri, headers: HeaderMap) -> Response {
+    serve_file(&id, "index.html", &uri, &headers).await
 }
 
-pub async fn serve(Path((id, rest)): Path<(String, String)>, headers: HeaderMap) -> Response {
-    serve_file(&id, if rest.is_empty() { "index.html" } else { &rest }, &headers).await
+pub async fn serve(Path((id, rest)): Path<(String, String)>, uri: Uri, headers: HeaderMap) -> Response {
+    serve_file(&id, if rest.is_empty() { "index.html" } else { &rest }, &uri, &headers).await
 }
 
 /// Set on a response the router's gzip layer must leave alone (api/mod.rs).
@@ -448,8 +462,10 @@ fn hashed_name(rest: &str) -> bool {
 
 /// Whether the browser asking is on this machine, by the name it asked for.
 /// Bytes sent to itself cost less than compressing and inflating them.
-fn same_machine(headers: &HeaderMap) -> bool {
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+/// A browser speaks HTTP/2 here, which names the host in the address, not a header.
+fn same_machine(uri: &Uri, headers: &HeaderMap) -> bool {
+    let host = super::static_files::request_authority(headers, uri).unwrap_or_default();
+    let host = host.as_str();
     let name = if host.starts_with('[') { host.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
     let name = name.trim_start_matches('[');
     name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -462,7 +478,7 @@ fn accepts(headers: &HeaderMap, coding: &str) -> bool {
     })
 }
 
-async fn serve_file(id: &str, rest: &str, req: &HeaderMap) -> Response {
+async fn serve_file(id: &str, rest: &str, uri: &Uri, req: &HeaderMap) -> Response {
     let not_found = || (StatusCode::NOT_FOUND, "not found").into_response();
     if !valid_id(id) || rest.split('/').any(|seg| seg == ".." || seg.starts_with('.')) || rest.contains('\\') {
         return not_found();
@@ -514,7 +530,7 @@ async fn serve_file(id: &str, rest: &str, req: &HeaderMap) -> Response {
         if let Some(e) = etag { resp.headers_mut().insert(header::ETAG, e); }
         return resp;
     }
-    let local = same_machine(req);
+    let local = same_machine(uri, req);
     // The builder leaves `<file>.br` beside each large file.
     let packed = PathBuf::from(format!("{}.br", file.display()));
     let br = !local && accepts(req, "br") && packed.is_file();
@@ -551,7 +567,7 @@ mod tests {
         assert!(valid_id("figcraft"));
         assert!(!valid_id("../x") && !valid_id("Fig") && !valid_id(""));
         for bad in ["../state.json", "a/../../x", ".hidden", "a\\b"] {
-            let r = serve_file("figcraft", bad, &HeaderMap::new()).await;
+            let r = serve_file("figcraft", bad, &Uri::from_static("/"), &HeaderMap::new()).await;
             assert_eq!(r.status(), StatusCode::NOT_FOUND, "{bad}");
         }
     }
@@ -581,8 +597,11 @@ mod tests {
     #[test]
     fn this_machine_is_told_by_the_name_it_asked_for() {
         let h = |host: &str| { let mut m = HeaderMap::new(); m.insert(header::HOST, HeaderValue::from_str(host).unwrap()); m };
-        for yes in ["localhost:8824", "127.0.0.1:8824", "[::1]:8824", "LOCALHOST"] { assert!(same_machine(&h(yes)), "{yes}"); }
-        for no in ["mac.tail1234.ts.net", "192.168.1.4:8824", "localhost.example.com", ""] { assert!(!same_machine(&h(no)), "{no}"); }
+        for yes in ["localhost:8824", "127.0.0.1:8824", "[::1]:8824", "LOCALHOST"] { assert!(same_machine(&Uri::from_static("/x"), &h(yes)), "{yes}"); }
+        for no in ["mac.tail1234.ts.net", "192.168.1.4:8824", "localhost.example.com", ""] { assert!(!same_machine(&Uri::from_static("/x"), &h(no)), "{no}"); }
+        // HTTP/2: no Host header at all.
+        assert!(same_machine(&Uri::from_static("https://localhost:8824/x"), &HeaderMap::new()));
+        assert!(!same_machine(&Uri::from_static("https://mac.tail1234.ts.net/x"), &HeaderMap::new()));
         let mut m = HeaderMap::new();
         m.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip, br;q=0.9, zstd;q=0"));
         assert!(accepts(&m, "br") && accepts(&m, "gzip") && !accepts(&m, "zstd") && !accepts(&m, "deflate"));
