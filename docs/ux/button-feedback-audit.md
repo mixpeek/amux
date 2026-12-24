@@ -1228,7 +1228,6 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Open ${esc(a.title \|\| its app)} | `closeBoardDetail` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Open ${esc(f.name)} | `closeBoardDetail` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `closeBoardDetail` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | button | `closeBoardDetail` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Return to worker | `closeExplore` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | button | `closeExplore` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | files-back-oitem | `closeExplore` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1293,6 +1292,9 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Sign in with Google (Gemini) | `modelLogin` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | index.html | Choose another way | `modelLoginCancel` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Continue | `modelLoginSubmitCode` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | b | `navBack` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | bd-back | `navBack` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | button | `navBack` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | About | `openAbout` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | About  token stats | `openAbout` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Manage billing | `openBillingPortal` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -2248,7 +2250,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Close settings | `closeSettings` | onclick |
 | index.html | Your view… | `closeSettings` | onclick |
 | index.html | button | `closeSettings` | onclick |
-| index.html | button | `closeSettings` | onclick |
 | index.html | span | `closeSettings` | onclick |
 | index.html | button | `closeSkillEdit` | onclick |
 | index.html | skill-edit-modal | `closeSkillEdit` | onclick |
@@ -2298,7 +2299,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | iframe.contentDocument | `function` | addEventListener |
 | app.js | / | `go` | onclick |
 | app.js | … | `go` | onclick |
-| app.js | b | `navBack` | addEventListener |
 | index.html | Continue all limited workers | `openBulkActions` | onclick |
 | app.js | + | `openChipPicker` | onclick |
 | app.js | + | `openCustomChipForm` | onclick |

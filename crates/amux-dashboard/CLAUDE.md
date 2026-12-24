@@ -31,6 +31,16 @@ shared piece the change renders through, or why none fits. Two more specimens fr
 Home's "Folder for new chats" dialog had its own folder browser beside the file view, and a
 worker's Files tab left the worker view instead of opening inside it.
 
+## A new layer gets Back, an address and a crumb (A8)
+
+A view below a tab (a folder, a section, an open record, a conversation) registers one entry in
+`_navSubs` in `app.js`: `get()`, `set(sub)` and `crumbs(sub)`. That gives it a history entry, an
+address (`&at=`) that a reload opens, a crumb in the shared trail (`_navTrail`) and the header ‹,
+and wraps its open function in the list beside `_navSoon`. A dialog needs nothing: Back closes any
+full-backdrop dialog on `<body>` (`_topModal`). Never add a second back button, a hand-rolled
+`pushState` or a breadcrumb of your own. Model and audit: `docs/ux/navigation-audit.md`; proof:
+`e2e/navigation-back.spec.ts`.
+
 ## Every UX change: test it on desktop and on a phone
 
 The owner, 2026-11-19: "whenever you introduce something that changes amux ux you test it on

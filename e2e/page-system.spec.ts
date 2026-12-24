@@ -30,7 +30,8 @@ for (const width of [360, 390, 768, 1100, 1440, 1920]) {
       }, t);
       seen++;
       if (r.over > 1) bad.push(`${t}: ${r.over}px wider than the window`);
-      if (wide && r.title !== r.label) bad.push(`${t}: titled "${r.title}"`);
+      // A layer below the tab (a folder in Files) titles it as a trail that starts with the tab.
+      if (wide && (r.title || '').split('›')[0] !== r.label) bad.push(`${t}: titled "${r.title}"`);
       if (!wide && r.title !== null) bad.push(`${t}: a second title on a narrow window`);
       if (wide && r.twice) bad.push(`${t}: names itself again`);
     }

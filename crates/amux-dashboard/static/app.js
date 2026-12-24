@@ -24399,13 +24399,20 @@ function _syncUrlHash() {
   if (cur && cur !== '#' && !/^#(view|peek)=/.test(cur) && !folderOnly) return;
   try {
     let hash = '';
+    // The layer below the tab rides along as &at= (_navSubs), so a reload
+    // lands on the folder, the section or the chat, not the tab's top.
+    const at = key => { const v = typeof _navSubGet === 'function' ? _navSubGet(key) : ''; return v ? '&at=' + encodeURIComponent(v) : ''; };
     if (peekSession) {
       hash = '#peek=' + encodeURIComponent(peekSession);
-      if (_peekTab && _peekTab !== 'terminal') hash += '&tab=' + encodeURIComponent(_peekTab);
+      if (_peekTab && _peekTab !== 'terminal') hash += '&tab=' + encodeURIComponent(_peekTab) + at('peek:' + _peekTab);
+    } else if (activeView === 'files') {
+      // Files' own address is #path= (loadFiles); its top is the bare view.
+      const p = _navSubGet('files');
+      hash = p && p !== '/' ? '#path=' + _encodeHashPath(p) : '#view=files';
     } else if (activeView && activeView !== 'sessions') {
       // The Apps tab keeps the internal view id 'pages' (saved tab order,
       // hidden tabs and prefs name it), but its address is #view=apps.
-      hash = '#view=' + encodeURIComponent(_viewHashName(activeView));
+      hash = '#view=' + encodeURIComponent(_viewHashName(activeView)) + at(activeView);
     }
     history.replaceState(null, '', location.pathname + location.search + hash);
   } catch (_) {}
@@ -54211,38 +54218,56 @@ document.addEventListener('keydown', _hkFindKey);
 //
 // Runs only when the handler above did not already preventDefault, so the
 // five ids it owns keep their specific close functions.
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.defaultPrevented) return;
-  // Overlays with a dedicated handler, or deliberately not dismissable
-  // (upgrade/apikey are gates their authors chose to make sticky — rule 8:
-  // do not quietly overturn someone else's decision).
-  const OWNED = ['peek-overlay', 'wt-overlay', 'video-overlay', 'teleprompter-overlay',
-                 'upgrade-modal', 'apikey-setup-modal'];
+// The topmost dialog on screen, or null. Back uses the same finder
+// (_navModalPop), so a dialog Escape can close is a dialog Back closes.
+// Overlays with a dedicated handler, or deliberately not dismissable
+// (upgrade/apikey are gates their authors chose to make sticky — rule 8:
+// do not quietly overturn someone else's decision).
+const _TOP_MODAL_OWNED = ['peek-overlay', 'wt-overlay', 'video-overlay', 'teleprompter-overlay',
+                          'upgrade-modal', 'apikey-setup-modal'];
+// A file and a card are places with their own history entry (_navCurrent).
+const _TOP_MODAL_PLACES = ['file-overlay', 'board-detail-overlay'];
+function _topModal(forBack) {
   const vw = window.innerWidth, vh = window.innerHeight;
   let best = null, bestZ = -1;
   for (const el of document.body.children) {
-    if (OWNED.indexOf(el.id) !== -1) continue;
+    if (_TOP_MODAL_OWNED.indexOf(el.id) !== -1) continue;
+    if (forBack && _TOP_MODAL_PLACES.indexOf(el.id) !== -1) continue;
     const cs = getComputedStyle(el);
     if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') continue;
     if (parseFloat(cs.opacity || '1') < 0.05) continue;
+    // A closed overlay that stays in the page, clear and click-through (.board-edit-overlay).
+    if (cs.pointerEvents === 'none') continue;
     const r = el.getBoundingClientRect();
-    if (r.width < vw - 4 || r.height < vh - 4) continue;   // must be a full backdrop
+    // A full backdrop. It may start below the in-page tab bar (--chrome-tab-h):
+    // measured 2026-12-24, #modal-backdrop was 762 of 800 px tall there, so a
+    // whole-window test missed it and Escape left showConfirm open.
+    if (r.width < vw - 4 || r.bottom < vh - 4 || r.top > Math.max(80, vh * 0.15)) continue;
     const z = parseInt(cs.zIndex, 10) || 0;
     if (z >= bestZ) { bestZ = z; best = el; }              // ties: later in DOM wins
   }
-  if (!best) return;
+  return best;
+}
+// Close it the way its own Cancel does (see the Escape note below).
+function _topModalClose(best) {
   const CANCEL = /^(cancel|close|dismiss|not now|later)$/i;
   const btn = Array.prototype.slice.call(best.querySelectorAll('button, .btn')).find((b) => {
     const cs = getComputedStyle(b);
     return cs.display !== 'none' && cs.visibility !== 'hidden' &&
-           CANCEL.test((b.textContent || '').trim());
+           (CANCEL.test((b.textContent || '').trim()) || CANCEL.test((b.getAttribute('aria-label') || '').trim()));
   });
-  e.preventDefault();
   if (btn) { btn.click(); return; }
   if (best.classList.contains('active')) { best.classList.remove('active'); return; }
   if (best.classList.contains('open')) { best.classList.remove('open'); return; }
   if (!best.id) { best.remove(); return; }                 // anonymous, no cancel
   best.style.display = 'none';
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const best = _topModal(false);
+  if (!best) return;
+  e.preventDefault();
+  _topModalClose(best);
 });
 
 // ═══════ LAYOUT MODES (list / grid) ═══════
@@ -76291,30 +76316,272 @@ toggleSettings = function() {
 // Browser history entries store an ABSOLUTE index (base + position). When the
 // list is capped and its oldest place dropped, base moves instead of every
 // stored index going stale (land review F1, 2026-10-28).
-const _nav = { list: [], pos: -1, base: 0, restoring: false, timer: 0, suppressHash: false };
+const _nav = { list: [], pos: -1, base: 0, restoring: false, timer: 0, suppressHash: false, inputAt: 0, notedAt: 0, replaceNext: false, cardSeen: '', settingsSeen: false };
 let _NAV_MAX = 50;   // let, so a test can lower the cap
 
-function _navEnabled() { return !(window._peekSplitChild || window._peekEmbed); }
+function _navEnabled() { return !(window._peekSplitChild || window._peekEmbed || (typeof _settingsWindowMode === 'function' && _settingsWindowMode())); }
+
+// ── Layers below a tab (owner, 2026-12-24: "Implement proper breadcrumbs/back
+// handling across amux ui"). A place was a tab, a worker, a card or a file, so a
+// folder in Files, a worker's tab, a Settings pane, a Craft folder, a Social
+// section or a Home chat changed nothing Back could see: Back left the tab. Each
+// of those views names its layer here, once, and the same entry drives the
+// history entry, the address (&at=), the breadcrumb and the reload:
+//   get()        the layer on screen, '' at the view's top
+//   set(sub)     show that layer (Back, a crumb, a reload)
+//   crumbs(sub)  [{label, sub}] from the top down, the last one being `sub`
+// The model and its audit: docs/ux/navigation-audit.md.
+const _NAV_SUB_MAX = 3;   // crumbs kept below a view's own; the rest fold into "…"
+function _navPathCrumbs(path, root) {
+  const p = String(path || '/').replace(/\/+$/, '') || '/';
+  const base = root && root !== '/' ? String(root).replace(/\/+$/, '') : '';
+  const inside = base && (p === base || p.startsWith(base + '/'));
+  const parts = (inside ? p.slice(base.length) : p).split('/').filter(Boolean);
+  let cum = inside ? base : '';
+  return parts.map(part => { cum += '/' + part; return { label: part, sub: cum }; });
+}
+const _navSubs = {
+  files: {
+    // A folder picked for another view (_filesPick) is that view's question, not a place.
+    get: () => (_peekFilesMounted() || _filesPick ? '' : (_filesPath || '/')),
+    set: s => loadFiles(s || '/'),
+    crumbs: s => _navPathCrumbs(s, ''),
+  },
+  'peek:files': {
+    get: () => (_peekFilesMounted() ? (_filesPath || '') : ''),
+    set: s => { if (s) _peekFiles.path = s; if (_peekFilesMounted()) loadFiles(s || peekSessionDir || '/'); },
+    crumbs: s => _navPathCrumbs(s, peekSessionDir || ''),
+    root: () => peekSessionDir || '',
+  },
+  craft: {
+    get: () => {
+      if (typeof _craft === 'undefined') return '';
+      if (!_craft.kind) return _craft.tab === 'apps' ? 'apps' : '';
+      return _craft.kind + '\n' + (_craft.path || '') + (_craft.edit ? '\nnew' : '');
+    },
+    set: async s => {
+      const [kind, path, edit] = String(s || '').split('\n');
+      if (_craft.edit && edit !== 'new') { await _craftLeaveEditor(); if (_craft.edit) return; }
+      if (s === 'apps' || (!s && _craft.tab === 'apps')) { if (_craft.kind) _craftGo(''); _craftSet('tab', s === 'apps' ? 'apps' : 'make'); return; }
+      if (!_toolsCache) { _craft.kind = kind || ''; _craft.path = path || ''; return; }
+      _craftGo(kind || '', path || '');
+    },
+    crumbs: s => {
+      if (s === 'apps') return [{ label: 'Apps', sub: 'apps' }];
+      const [kind, path, edit] = String(s || '').split('\n');
+      const k = typeof _craftKinds === 'function' ? _craftKinds().find(x => x.id === kind) : null;
+      if (!kind) return [];
+      const out = [{ label: (k && k.name) || kind, sub: kind + '\n' + ((k && k.app.folder) || '') }];
+      const root = k && k.app.folder;
+      if (root && path && path !== root) for (const c of _navPathCrumbs(path, root)) out.push({ label: c.label, sub: kind + '\n' + c.sub });
+      if (edit === 'new') out.push({ label: 'New ' + ((k && k.one) || 'file'), sub: s });
+      return out;
+    },
+  },
+  social: {
+    get: () => (typeof _sqSection !== 'undefined' && _sqSection !== 'schedule' ? _sqSection : ''),
+    set: s => { if (_sqData) _sqSectionSet(s || 'schedule'); else _sqSection = s || 'schedule'; },
+    crumbs: s => { const r = (typeof _SQ_SECTIONS !== 'undefined' ? _SQ_SECTIONS : []).find(x => x[0] === s); return r ? [{ label: r[1], sub: s }] : []; },
+  },
+  home: {
+    get: () => {
+      if (_home.mode === 'work') return _home.term ? 'work:' + _home.term : 'work';
+      if (_chatx.open) return 'chat:' + _chatx.open;
+      return _home.open ? 'o:' + _home.open : '';
+    },
+    set: s => {
+      const v = String(s || ''), i = v.indexOf(':'), kind = i < 0 ? v : v.slice(0, i), id = i < 0 ? '' : v.slice(i + 1);
+      if (kind === 'work') { if (_home.mode !== 'work') _homeSetMode('work'); _homeTerm(id); return; }
+      if (_home.mode !== 'chats') _homeSetMode('chats');
+      if (kind === 'chat' && id) _chatxOpen(id, true);
+      else if (kind === 'o' && id) _homeOpenOutcome(id);
+      else _homeBack();
+    },
+    crumbs: s => {
+      const v = String(s || ''), i = v.indexOf(':'), kind = i < 0 ? v : v.slice(0, i), id = i < 0 ? '' : v.slice(i + 1);
+      if (kind === 'work') {
+        const w = id ? (_workRows().find(r => r.name === id) || {}) : null;
+        return [{ label: 'Work', sub: 'work' }].concat(id ? [{ label: w.work_title || id, sub: v }] : []);
+      }
+      if (kind === 'chat') { const c = (_chatx.list || []).find(x => x.id === id) || _chatxCur() || {}; return [{ label: c.title || 'Chat', sub: v }]; }
+      if (kind === 'o') return [{ label: 'Conversation', sub: v }];
+      return [];
+    },
+  },
+};
+function _navSubKey(p) { return p.k === 'peek' ? 'peek:' + (p.tab || 'terminal') : p.id; }
+function _navSubGet(key) {
+  const s = _navSubs[key];
+  if (!s) return '';
+  try { return s.get() || ''; } catch (e) { return ''; }
+}
+function _navSettingsOpen() { const m = document.getElementById('settings-menu'); return !!(m && m.classList.contains('open')); }
+function _navSettingsPane() {
+  const a = document.querySelector('#settings-menu .settings-tab-panel.active');
+  return (a && a.dataset.stab) || 'account';
+}
 
 function _navCurrent() {
+  if (_navSettingsOpen() && !_settingsWindowMode()) return { k: 'settings', id: _navSettingsPane() };
   const fo = document.getElementById('file-overlay');
   if (fo && fo.classList.contains('active') && _fileData && _fileData.path) return { k: 'file', id: _fileData.path };
-  if (peekSession) return { k: 'peek', id: peekSession, tab: _peekTab };
+  if (peekSession) { const p = { k: 'peek', id: peekSession, tab: _peekTab || 'terminal' }; p.sub = _navSubGet(_navSubKey(p)); return p; }
   if (boardDetailId) return { k: 'card', id: boardDetailId };
-  return { k: 'view', id: activeView || 'sessions' };
+  const v = { k: 'view', id: activeView || 'sessions' };
+  v.sub = _navSubGet(v.id);
+  return v;
 }
-function _navSame(a, b) { return !!a && !!b && a.k === b.k && a.id === b.id; }
+// Same entry: the same layer at every depth. A worker on another tab, or a
+// folder deeper in Files, is a new place.
+function _navSame(a, b) {
+  return !!a && !!b && a.k === b.k && a.id === b.id && (a.k !== 'peek' || (a.tab || 'terminal') === (b.tab || 'terminal')) && (a.sub || '') === (b.sub || '');
+}
+// The same thing at the top, whatever the layer below.
+function _navSameTop(a, b) { return !!a && !!b && a.k === b.k && a.id === b.id; }
+
+function _navTabLabel(view) {
+  const t = document.getElementById('tab-' + view);
+  const lbl = t && t.querySelector('.tab-lbl');
+  const name = ((lbl && lbl.textContent) || (t && (t.getAttribute('aria-label') || t.title || t.textContent)) || view).trim();
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+function _navPeekTabLabel(tab) {
+  const b = document.getElementById('peek-tab-' + tab), l = b && b.querySelector('.tab-lbl');
+  return ((l && l.textContent) || (b && (b.getAttribute('aria-label') || b.textContent)) || tab).trim().replace(/\s+/g, ' ') || tab;
+}
+function _navSettingsLabel(pane) {
+  const b = document.querySelector('#settings-menu .settings-sidebar-item[data-stab="' + pane + '"]')
+    || document.querySelector('#settings-menu .settings-tab-btn[data-stab="' + pane + '"]');
+  return ((b && b.textContent) || pane).trim();
+}
+function _navCardLabel(id) {
+  const it = (typeof boardItems !== 'undefined' && boardItems || []).find(i => i.id === id);
+  return id + (it && it.title ? ' · ' + it.title : '');
+}
+function _navSubLabel(key, sub) {
+  const s = _navSubs[key];
+  if (!s || !sub) return '';
+  try { const c = s.crumbs(sub); return c.length ? c[c.length - 1].label : ''; } catch (e) { return ''; }
+}
 
 function _navLabel(p) {
   if (p.k === 'file') return 'File ' + String(p.id).split('/').pop();
-  if (p.k === 'peek') return '▸ ' + p.id;
-  if (p.k === 'card') {
-    const it = (typeof boardItems !== 'undefined' && boardItems || []).find(i => i.id === p.id);
-    return 'Card ' + p.id + (it && it.title ? ' · ' + it.title : '');
+  if (p.k === 'settings') return 'Settings › ' + _navSettingsLabel(p.id);
+  if (p.k === 'peek') {
+    const sub = _navSubLabel(_navSubKey(p), p.sub);
+    const tab = p.tab && p.tab !== 'terminal' ? _navPeekTabLabel(p.tab) : '';
+    return p.id + (tab ? ' › ' + tab : '') + (sub ? ' › ' + sub : '');
   }
-  const t = document.getElementById('tab-' + p.id);
-  const name = (t && (t.getAttribute('aria-label') || t.title || t.textContent) || p.id).trim();
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  if (p.k === 'card') return 'Card ' + _navCardLabel(p.id);
+  const sub = _navSubLabel(p.id, p.sub);
+  return _navTabLabel(p.id) + (sub ? ' › ' + sub : '');
+}
+// The last word of a place, for the phone's "‹ Files" (the rest does not fit).
+function _navShortLabel(p) {
+  if (!p) return '';
+  if (p.k === 'file') return String(p.id).split('/').pop();
+  if (p.k === 'settings') return _navSettingsLabel(p.id);
+  if (p.k === 'card') return p.id;
+  if (p.k === 'peek') return _navSubLabel(_navSubKey(p), p.sub) || (p.tab && p.tab !== 'terminal' ? _navPeekTabLabel(p.tab) : p.id);
+  return _navSubLabel(p.id, p.sub) || _navTabLabel(p.id);
+}
+
+// THE TRAIL: where you are, from the tab down, built from what is on screen.
+// Each crumb names the place it opens. Back's fallback (a deep link with no
+// history) is the crumb above the last one.
+function _navTrail() {
+  const t = [];
+  const push = (label, place, part) => t.push({ label: String(label || ''), place, part: part || 'view' });
+  const subCrumbs = (key, sub, mk) => {
+    const s = _navSubs[key];
+    if (!s || !sub) return;
+    let list = [];
+    try { list = s.crumbs(sub) || []; } catch (e) { list = []; }
+    const skip = Math.max(0, list.length - _NAV_SUB_MAX);
+    if (skip) push('…', mk(list[skip - 1].sub), 'sub');
+    list.slice(skip).forEach(c => push(c.label, mk(c.sub), 'sub'));
+  };
+  if (peekSession) {
+    const embedded = window._peekEmbed;
+    if (!embedded) push(_navTabLabel('sessions'), { k: 'view', id: 'sessions', sub: '' }, 'root');
+    const tab = _peekTab || 'terminal';
+    push(peekSession, { k: 'peek', id: peekSession, tab: 'terminal', sub: '' }, 'peek');
+    if (tab !== 'terminal') {
+      const key = 'peek:' + tab, root = _navSubs[key] && _navSubs[key].root ? _navSubs[key].root() : '';
+      push(_navPeekTabLabel(tab), { k: 'peek', id: peekSession, tab, sub: root }, 'tab');
+      subCrumbs(key, _navSubGet(key), sub => ({ k: 'peek', id: peekSession, tab, sub }));
+    }
+  } else {
+    const view = activeView || 'sessions';
+    push(_navTabLabel(view), { k: 'view', id: view, sub: '' }, 'root');
+    const sub = _navSubGet(view);
+    // Files' top is the server's root: its own crumb, so "Files" is one step up from any folder.
+    if (view === 'files') t[0].place.sub = '/';
+    subCrumbs(view, sub, s => ({ k: 'view', id: view, sub: s }));
+  }
+  if (boardDetailId) push(_navCardLabel(boardDetailId), { k: 'card', id: boardDetailId }, 'card');
+  const fo = document.getElementById('file-overlay');
+  if (fo && fo.classList.contains('active') && _fileData && _fileData.path) push(String(_fileData.path).split('/').pop(), { k: 'file', id: _fileData.path }, 'file');
+  if (_navSettingsOpen() && !_settingsWindowMode()) {
+    // Settings opens on Account, so that is its top; another pane is one below.
+    const pane = _navSettingsPane();
+    push('Settings', { k: 'settings', id: 'account' }, 'settings');
+    if (pane !== 'account') push(_navSettingsLabel(pane), { k: 'settings', id: pane }, 'settings');
+  }
+  return t;
+}
+// Every trail on the page: the header's, the worker's (before and after its
+// name) and Settings'. One renderer, so the crumbs read the same everywhere.
+function _navCrumbsHtml(trail, from, to, lead) {
+  let html = '';
+  for (let i = from; i < to; i++) {
+    const c = trail[i], last = i === trail.length - 1;
+    if (html || lead) html += '<span class="nav-crumb-sep" aria-hidden="true">›</span>';
+    html += last
+      ? '<span class="nav-crumb nav-crumb-cur" aria-current="page">' + esc(c.label) + '</span>'
+      : '<button type="button" class="nav-crumb" data-i="' + i + '" title="' + esc('Go to ' + c.label) + '">' + esc(c.label) + '</button>';
+  }
+  return html;
+}
+function _navTrailRender(trail) {
+  const deep = trail.length > 1;
+  const head = document.getElementById('page-title');
+  if (head) {
+    head._trail = trail;
+    head.classList.toggle('has-trail', deep);
+    if (deep) head.innerHTML = _navCrumbsHtml(trail, 0, trail.length);
+    else _pageTitleSync(activeView);
+  }
+  const pi = trail.findIndex(c => c.part === 'peek');
+  const up = document.getElementById('peek-trail'), down = document.getElementById('peek-trail-tail');
+  if (up) { up._trail = trail; up.innerHTML = pi > 0 ? _navCrumbsHtml(trail, 0, pi) + '<span class="nav-crumb-sep" aria-hidden="true">›</span>' : ''; up.hidden = pi <= 0; }
+  if (down) {
+    down._trail = trail;
+    const end = trail.findIndex((c, i) => i > pi && (c.part === 'card' || c.part === 'file' || c.part === 'settings'));
+    const stop = end < 0 ? trail.length : end;
+    down.innerHTML = pi >= 0 && stop > pi + 1 ? _navCrumbsHtml(trail, pi + 1, stop, true) : '';
+    down.hidden = !(pi >= 0 && stop > pi + 1);
+  }
+  const st = document.getElementById('settings-trail');
+  if (st) { st._trail = trail; const si = trail.findIndex(c => c.part === 'settings'); st.innerHTML = si >= 0 ? _navCrumbsHtml(trail, si, trail.length) : ''; }
+}
+// A crumb opens its place. When that is where Back would go, it IS Back, so the
+// history does not grow a loop of the same two places.
+function _navCrumbClick(e) {
+  const b = e.target.closest && e.target.closest('.nav-crumb[data-i]');
+  if (!b) return;
+  const host = b.closest('.nav-trail, #page-title');
+  const c = host && host._trail && host._trail[+b.dataset.i];
+  if (!c) return;
+  e.preventDefault(); e.stopPropagation();
+  _navOpen(c.place, 'crumb');
+}
+function _navOpen(place, why) {
+  const prev = _nav.pos > 0 ? _nav.list[_nav.pos - 1] : null;
+  if (prev && _navSame(prev, place)) { history.back(); return; }
+  _nav.inputAt = Date.now();
+  _navBeacon('nav_crumb', { place: place.k, why });
+  _navRestore(place);
 }
 
 function _navBeacon(verdict, extra) {
@@ -76329,11 +76596,27 @@ function _navBeacon(verdict, extra) {
 // Every ‹ button: the header's, and the worker's and the file's, whose
 // overlays cover the header (owner, 2026-10-29). One history drives them all.
 function _navRender() {
+  if (!_navEnabled()) return;
   const prev = _nav.pos > 0 ? _nav.list[_nav.pos - 1] : null;
+  const trail = _navTrail();
+  const parent = trail.length > 1 ? trail[trail.length - 2] : null;
+  // A tab is the top: the tab bar is how you leave it, so its header shows no
+  // ‹ (the browser's Back, a swipe and ⌘[ still walk the history). Any layer
+  // below a tab shows one, and with no history it goes up a layer.
+  const top = trail.length <= 1;
+  const to = prev ? _navShortLabel(prev) : parent ? parent.label : '';
+  const keys = ' (' + (_HK_IS_MAC ? '⌘[' : 'Ctrl+[') + '). Hold for history';
   document.querySelectorAll('.nav-back-btn').forEach(b => {
-    b.hidden = !prev;
-    if (prev) b.title = 'Back to ' + _navLabel(prev) + ' (' + (_HK_IS_MAC ? '⌘[' : 'Ctrl+[') + '). Hold for history';
+    const show = !top && !!(prev || parent);
+    b.hidden = !show;
+    if (!show) return;
+    b.title = 'Back to ' + (prev ? _navLabel(prev) : parent.label) + keys;
+    b.setAttribute('aria-label', 'Back to ' + to);
+    let l = b.querySelector('.nav-back-lbl');
+    if (!l) { l = document.createElement('span'); l.className = 'nav-back-lbl'; b.appendChild(l); }
+    l.textContent = to;
   });
+  _navTrailRender(trail);
 }
 
 // Record the current place once the action that changed it has settled.
@@ -76342,15 +76625,63 @@ function _navSoon() {
   clearTimeout(_nav.timer);
   _nav.timer = setTimeout(_navNote, 350);
 }
+// The address names the layer on screen, so a reload, a copied link and the
+// Mac and phone apps' restore land on it. Only addresses navigation owns are
+// rewritten: '', #view=, #peek=, and the #issue= or #settings= this wrote for a
+// card or Settings that has since closed. Anything else (#path=, #task=, a
+// deep link still opening) is left to its owner.
+function _navHashFor(cur) {
+  if (cur.k === 'settings') return '#settings=' + encodeURIComponent(cur.id);
+  if (cur.k === 'card') return '#issue=' + encodeURIComponent(cur.id);
+  return null;
+}
+function _navHashSync(cur) {
+  try {
+    const h = location.hash || '';
+    const want = _navHashFor(cur);
+    const ownIssue = /^#issue=/.test(h) && _nav.cardSeen && h === '#issue=' + encodeURIComponent(_nav.cardSeen) && cur.k !== 'card';
+    const ownSettings = /^#settings=/.test(h) && _nav.settingsSeen && cur.k !== 'settings';
+    if (want) {
+      if (cur.k === 'card') _nav.cardSeen = cur.id;
+      if (cur.k === 'settings') _nav.settingsSeen = true;
+      const mine = !h || h === '#' || /^#(view|peek|settings)=/.test(h) || (cur.k === 'card' && /^#issue=/.test(h));
+      // A card's link may carry its tab (#issue=X:edit); the same card keeps it.
+      if (mine && h !== want && !(cur.k === 'card' && h.startsWith(want + '%3A'))) history.replaceState(history.state, '', location.pathname + location.search + want);
+      return;
+    }
+    if (ownIssue || ownSettings) {
+      _nav.cardSeen = ''; _nav.settingsSeen = false;
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    _syncUrlHash();
+  } catch (e) { console.warn('[nav] address not updated to the place on screen', e); }
+}
 function _navNote() {
   if (_nav.restoring || !_navEnabled()) return;
   const cur = _navCurrent();
-  if (_navSame(cur, _nav.list[_nav.pos])) { _nav.list[_nav.pos] = cur; _navRender(); return; }
+  _navHashSync(cur);
+  const here = _nav.list[_nav.pos];
+  // A deeper layer of the same place that nobody asked for (Files settling on
+  // the home folder, a worker reopening on its saved tab, a reload restoring
+  // a chat) updates the entry; only a move made by a click or a key adds one.
+  const asked = _nav.inputAt > _nav.notedAt && Date.now() - _nav.inputAt < 5000;
+  const settle = here && (_navSameTop(cur, here) || (_nav.pos === 0 && !_nav.inputAt && Date.now() < (_nav.bootUntil || 0))) && !asked;
+  if (_navSame(cur, here) || settle || _nav.replaceNext) {
+    const replaced = _nav.replaceNext && !_navSame(cur, here);
+    _nav.replaceNext = false;
+    if (_nav.pos < 0) { _nav.list = [cur]; _nav.pos = 0; }
+    else _nav.list[_nav.pos] = cur;
+    if (replaced || settle) { try { history.replaceState(history.state, '', location.href); } catch (e) { console.warn('[nav] entry not updated in place', e); } }
+    _nav.notedAt = Date.now();
+    _navRender();
+    return;
+  }
   _nav.list = _nav.list.slice(0, _nav.pos + 1);
   _nav.list.push(cur);
   const first = _nav.list.length === 1 && _nav.base === 0;
   if (_nav.list.length > _NAV_MAX) { _nav.list.shift(); _nav.base++; }
   _nav.pos = _nav.list.length - 1;
+  _nav.notedAt = Date.now();
   try {
     if (first) history.replaceState(Object.assign({}, history.state, { amuxNav: 0 }), '', location.href);
     else {
@@ -76364,19 +76695,34 @@ function _navNote() {
   _navRender();
 }
 
-// Show `p` by closing whatever sits above it, then opening it if needed.
+// Show `p` by closing whatever sits above it, then opening it if needed, down
+// to the layer it names.
 function _navRestore(p) {
   _nav.restoring = true;
   try {
+    if (_navSettingsOpen() && p.k !== 'settings') closeSettings();
     const fo = document.getElementById('file-overlay');
     if (fo && fo.classList.contains('active') && !(p.k === 'file' && _fileData && _fileData.path === p.id)) closeFilePreview();
     if (boardDetailId && !(p.k === 'card' && boardDetailId === p.id)) closeBoardDetail();
     if (peekSession && !(p.k === 'peek' && peekSession === p.id)) closePeek();
-    if (p.k === 'view' && activeView !== p.id) switchView(p.id);
-    else if (p.k === 'peek' && peekSession !== p.id) {
-      openPeek(p.id);
-      if (p.tab && p.tab !== 'terminal') setTimeout(() => { try { setPeekTab(p.tab); } catch (e) {} }, 0);
-    } else if (p.k === 'card' && boardDetailId !== p.id) { if (activeView !== 'board') switchView('board'); openBoardDetail(p.id); }
+    if (p.k === 'settings') {
+      if (!_navSettingsOpen()) toggleSettings();
+      if (_navSettingsPane() !== p.id) _settingsTab(p.id);
+    } else if (p.k === 'view') {
+      if (activeView !== p.id) switchView(p.id);
+      const s = _navSubs[p.id];
+      if (s && (p.sub || '') !== _navSubGet(p.id) && (p.sub || p.id !== 'files')) s.set(p.sub || '');
+    } else if (p.k === 'peek') {
+      const tab = p.tab || 'terminal', s = _navSubs['peek:' + tab];
+      if (peekSession !== p.id) {
+        if (s && p.sub && tab === 'files') { _peekFiles.session = p.id; _peekFiles.path = p.sub; }
+        openPeek(p.id);
+        setTimeout(() => { try { if (_peekTab !== tab) setPeekTab(tab); } catch (e) { _navBeacon('nav_restore_failed', { place: 'peek_tab', error: String(e && e.message || e).slice(0, 200) }); } }, 0);
+      } else if (_peekTab !== tab) {
+        if (s && p.sub && tab === 'files') { _peekFiles.session = p.id; _peekFiles.path = p.sub; }
+        setPeekTab(tab);
+      } else if (s && (p.sub || '') !== _navSubGet('peek:' + tab)) s.set(p.sub || '');
+    } else if (p.k === 'card' && boardDetailId !== p.id) { if (activeView !== 'board' && !peekSession) switchView('board'); openBoardDetail(p.id); }
     else if (p.k === 'file' && !(_fileData && _fileData.path === p.id && fo && fo.classList.contains('active'))) openFilePreview(p.id);
   } catch (e) {
     _navBeacon('nav_restore_failed', { place: p.k, error: String(e && e.message || e).slice(0, 200) });
@@ -76388,8 +76734,24 @@ function _navRestore(p) {
 }
 
 // Back and forward go through the browser's history, so the ‹ button, ⌘[,
-// the browser's own Back and a phone's swipe are one mechanism.
-function navBack() { if (_nav.pos > 0) history.back(); }
+// the browser's own Back and a phone's swipe are one mechanism. With nothing
+// behind (a link or a reload landed here), the ‹ goes up one layer in place
+// of the entry, and says so: verdict=nav_back_fallback. Nothing above either
+// is verdict=nav_back_nowhere; neither leaves amux.
+function navBack() {
+  if (_nav.pos > 0) { history.back(); return; }
+  const trail = _navEnabled() ? _navTrail() : [];
+  const parent = trail.length > 1 ? trail[trail.length - 2] : null;
+  const fields = { measured: true, n_considered: _nav.list.length, depth: trail.length, from: (trail[trail.length - 1] || {}).part || 'none' };
+  if (!parent) {
+    try { window._clientDebug?.('nav', Object.assign({ verdict: 'nav_back_nowhere' }, fields)); } catch (e) { console.warn('[nav] verdict=nav_back_nowhere not sent', e); }
+    return;
+  }
+  try { window._clientDebug?.('nav', Object.assign({ verdict: 'nav_back_fallback', to: parent.place.k }, fields)); } catch (e) { console.warn('[nav] verdict=nav_back_fallback not sent', e); }
+  _nav.replaceNext = true;
+  _nav.inputAt = Date.now();
+  _navRestore(parent.place);
+}
 function navForward() { if (_nav.pos < _nav.list.length - 1) history.forward(); }
 function _navGo(i) { if (i >= 0 && i < _nav.list.length && i !== _nav.pos) history.go(i - _nav.pos); }
 
@@ -76417,6 +76779,8 @@ window.addEventListener('popstate', e => {
   if (!_navEnabled() || _nav.pos < 0) return;
   const st = e.state || {};
   if (st.amuxPresent) return;   // the presentation's own entry (_presentOpen)
+  // Back with a dialog open closes the dialog and goes nowhere else.
+  if (_navModalPop(st)) return;
   // An entry with no index is a NEW one: a hash change (a #task= link, a
   // deep link, the address bar) pushes it and fires popstate before
   // hashchange. Reading it as one step back restored the previous place and
@@ -76436,6 +76800,49 @@ window.addEventListener('popstate', e => {
   _navBeacon(to < from ? 'nav_back' : 'nav_forward', { place: _nav.list[to].k, steps: to - from });
   _navRestore(_nav.list[to]);
 });
+
+// A DIALOG CLOSES ON BACK. Opening one adds an entry at the same address, so
+// the browser's Back, a phone's swipe and ⌘[ close it and go nowhere else;
+// closing it any other way takes that entry off again. Which element is a
+// dialog is the Escape handler's question (_topModal), asked the same way.
+const _navModal = { pushed: false, popping: false, timer: 0 };
+function _navModalCheck() {
+  _navModal.timer = 0;
+  if (!_navEnabled() || _nav.pos < 0) return;
+  const m = _topModal(true);
+  if (m && !_navModal.pushed) {
+    try {
+      history.pushState(Object.assign({}, history.state, { amuxModal: 1, amuxNav: _nav.base + _nav.pos }), '', location.href);
+      _navModal.pushed = true;
+    } catch (e) { console.warn('[nav] dialog not given a history entry', e); }
+  } else if (!m && _navModal.pushed) {
+    _navModal.pushed = false;
+    if (history.state && history.state.amuxModal) { _navModal.popping = true; history.back(); }
+  }
+}
+function _navModalSoon() { if (!_navModal.timer) _navModal.timer = setTimeout(_navModalCheck, 60); }
+function _navModalPop(st) {
+  if (_navModal.popping) { _navModal.popping = false; return true; }   // the entry a closed dialog left
+  if (_navModal.pushed && !st.amuxModal) {
+    _navModal.pushed = false;
+    const m = _topModal(true);
+    _navBeacon('nav_modal_closed', { place: 'dialog', closed: m ? 1 : 0 });
+    if (m) _topModalClose(m);
+    return true;
+  }
+  if (st.amuxModal) {
+    // Forward onto a dialog that has closed: nothing to show, so the entry stops being a dialog's.
+    try { const n = Object.assign({}, st); delete n.amuxModal; history.replaceState(n, '', location.href); } catch (e) { console.warn('[nav] stale dialog entry not cleared', e); }
+    return true;
+  }
+  return false;
+}
+(function _navModalWatch() {
+  const start = () => new MutationObserver(recs => {
+    for (const r of recs) if (r.type === 'childList' ? r.target === document.body : r.target.parentNode === document.body) { _navModalSoon(); return; }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 
 function _navMenu(anchor) {
   document.getElementById('nav-history-menu')?.remove();
@@ -76481,7 +76888,10 @@ function _navBindOne(b) {
 // Wrap the functions that change place. Top-level function declarations are
 // properties of window, so inline onclick handlers and internal calls both go
 // through the wrapper.
-for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail']) {
+// The layers below a tab (_navSubs) are wrapped the same way, as are Settings and its panes.
+for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail',
+  'setPeekTab', 'loadFiles', '_craftGo', '_craftNew', '_craftLeaveEditor', '_craftSet', '_sqSectionSet',
+  '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
   const orig = window[fn];
   if (typeof orig !== 'function') { _navBeacon('nav_hook_missing', { fn }); continue; }
   window[fn] = function () {
@@ -76491,10 +76901,17 @@ for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'clo
     return r;
   };
 }
+// A move a person made (a click, a tap, a key) is what a new entry needs when
+// only the layer below changed (_navNote).
+for (const ev of ['pointerdown', 'keydown', 'change']) document.addEventListener(ev, e => { if (e.isTrusted) _nav.inputAt = Date.now(); }, true);
+document.addEventListener('click', _navCrumbClick, true);
 document.addEventListener('DOMContentLoaded', () => { _navBindButton(); _navSoon(); });
 if (document.readyState !== 'loading') setTimeout(() => { _navBindButton(); _navSoon(); }, 0);
 
 async function _handleDeeplink(hash) {
+  // A link or a reload that lands on a layer: the boot's first place gives way
+  // to it, so the ‹ goes up from it rather than back to a place never seen.
+  try { if (!_nav.inputAt && _nav.pos <= 0 && _nav.base === 0 && hash && hash.indexOf('=') > 0) _nav.bootUntil = Date.now() + 8000; } catch (e) { /* called before the history exists */ }
   // #view=<tab> (or ?view=<tab>) — land on a top-level view directly. Rig
   // deeplink like #peek= below: simulator verification needs to reach a TAB on
   // real WebKit without tap automation (the Groups tab shipped with no way to
@@ -76534,6 +76951,21 @@ async function _handleDeeplink(hash) {
     tryReconnect(0);
     return;
   }
+  // #settings=<pane>: Settings open on one pane (_navHashFor writes it).
+  if (hash && hash.startsWith('#settings=')) {
+    let pane = '';
+    try { pane = decodeURIComponent(hash.slice(10)); } catch (e) { pane = ''; }
+    const trySettings = (attempt) => {
+      if (document.getElementById('settings-menu') && document.getElementById('grid-view')) {
+        if (!_navSettingsOpen()) toggleSettings();
+        if (pane && document.querySelector('#settings-menu .settings-tab-panel[data-stab="' + CSS.escape(pane) + '"]')) _settingsTab(pane);
+        return;
+      }
+      if (attempt < 25) setTimeout(() => trySettings(attempt + 1), 200);
+    };
+    trySettings(0);
+    return;
+  }
   if (hash && hash.startsWith('#view=')) {
     // The view is up to the first '&': the rest are that view's own parameters
     // (#view=apps&open=<id>, &add-internal=<port>), read by the view itself.
@@ -76556,6 +76988,9 @@ async function _handleDeeplink(hash) {
         if (document.getElementById('board-detail-overlay')?.classList.contains('active')) closeBoardDetail();
         let opened = false;
         try { switchView(v); opened = true; } catch(e) { console.warn('[deeplink] ' + v + ' did not open on try ' + attempt, e); }
+        // The layer below the tab (&at=, _syncUrlHash), shown once the tab is.
+        const at = opened && _navSubs[v] ? new URLSearchParams(hash.slice(1)).get('at') : null;
+        if (at) { try { _navSubs[v].set(at); } catch (e) { console.warn('[deeplink] ' + v + ' did not open ' + at, e); _navBeacon('nav_deeplink_layer_failed', { place: v }); } }
         if (opened) { amuxTrack('deeplink_surface_changed', {to:v, measured:true, n_considered:1}); return; }
       }
       // Five seconds, or as long as the page is still loading: on a slow device
@@ -76575,11 +77010,15 @@ async function _handleDeeplink(hash) {
     const raw = hash.slice(6);
     const amp = raw.indexOf('&');
     const target = decodeURIComponent(amp < 0 ? raw : raw.slice(0, amp));
-    let tab = '';
+    let tab = '', at = '';
     if (amp >= 0) {
       const m = raw.slice(amp + 1).match(/(?:^|&)tab=([^&]+)/);
       if (m) tab = decodeURIComponent(m[1]);
+      const a = raw.slice(amp + 1).match(/(?:^|&)at=([^&]+)/);
+      if (a) at = decodeURIComponent(a[1]);
     }
+    // A worker's folder in its Files tab (&at=, _syncUrlHash) opens there.
+    if (tab === 'files' && at) { _peekFiles.session = target; _peekFiles.path = at; }
     const tryOpen = (attempt) => {
       // `sessions` (b009f6e's THIRD casualty): `typeof workers` was undefined
       // forever, so tryOpen polled out its 20 attempts and every #peek= link

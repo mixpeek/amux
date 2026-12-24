@@ -339,7 +339,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="settings-menu" id="settings-menu">
         <div class="settings-sidebar" id="settings-sidebar">
           <div class="settings-sidebar-header">
-            <button class="settings-sidebar-back" onclick="event.stopPropagation();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Back</button>
+            <button class="settings-sidebar-back" onclick="event.stopPropagation();navBack()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Back</button>
+          <nav class="nav-trail settings-trail" id="settings-trail" aria-label="Where you are"></nav>
           </div>
           <div class="settings-sidebar-group-label">App</div>
           <button class="settings-sidebar-item active" data-stab="device" onclick="event.stopPropagation();_settingsTab('device')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> General</button>
@@ -3526,7 +3527,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="board-detail-overlay" class="overlay">
   <div class="overlay-header">
     <div style="display:flex;align-items:center;gap:var(--space-2-5);min-width:0;">
-      <button class="btn" onclick="closeBoardDetail()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Back</button>
+      <!-- The same Back as the header's (app.js navBack): to where the card was opened from, or up to its board. -->
+      <button class="btn" id="bd-back" onclick="navBack()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Back</button>
       <span id="bd-key" class="board-detail-key" onclick="_bdCopyLink()" title="Copy link to this card"></span>
     </div>
     <div class="bd-steps"><span id="bd-pos" class="bd-pos"></span>
@@ -3794,7 +3796,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <!-- The same Back as the header's, which this overlay covers (owner,
            2026-10-29: "make sure the back button is throughout amux"). -->
       <button class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
+      <!-- Where this worker sits, before and after its name (app.js _navTrailRender). A phone shows the ‹ with its label instead. -->
+      <nav class="nav-trail peek-trail" id="peek-trail" aria-label="Where you are" hidden></nav>
       <h2 id="peek-title" style="margin:0;font-size:var(--fs-xl);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;">peek</h2>
+      <nav class="nav-trail peek-trail peek-trail-tail" id="peek-trail-tail" aria-label="Layer" hidden></nav>
       <span id="peek-session-status" style="flex-shrink:0;display:flex;align-items:center;gap:var(--space-1);"></span>
       <span id="peek-model-badge" role="button" tabindex="0" title="Change the model" onclick="_peekModelEdit()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_peekModelEdit()}" style="cursor:pointer;font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:color-mix(in srgb, var(--on-solid) 6%, transparent);color:var(--dim);border:1px solid var(--border);white-space:nowrap;flex-shrink:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;"></span>
     </div>

@@ -27,21 +27,20 @@ async function go(page: Page, v: string) {
   await page.waitForFunction(x => !_nav.restoring && _nav.list[_nav.pos] && _nav.list[_nav.pos].id === x, v);
 }
 
-test('back returns to the previous tab, and the button shows only when there is one', async ({page}) => {
+// A tab is the top layer (docs/ux/navigation-audit.md, 2026-12-24): its header
+// shows no ‹, since the tab bar is how you leave it. The history between tabs
+// is still there: navBack, ⌘[ and the browser's Back walk it.
+test('back returns to the previous tab, and a tab itself shows no back button', async ({page}) => {
   const back = page.locator('#nav-back-btn');
   await expect(back).toBeHidden();
   const start = await view(page);
   await go(page, 'board');
   await go(page, 'scheduler');
-  await expect(back).toBeVisible();
-  // It takes no row of its own: it sits in the header row beside the brand.
-  const [b, h] = await Promise.all([back.boundingBox(), page.locator('#page-title:visible, #brand-header:visible, #cmdk-btn:visible').first().boundingBox()]);
-  expect(Math.abs((b!.y + b!.height / 2) - (h!.y + h!.height / 2))).toBeLessThan(12);
-  await back.click();
-  await expect.poll(() => view(page)).toBe('board');
-  await back.click();
-  await expect.poll(() => view(page)).toBe(start);
   await expect(back).toBeHidden();
+  await page.evaluate(() => (window as any).navBack());
+  await expect.poll(() => view(page)).toBe('board');
+  await page.evaluate(() => (window as any).navBack());
+  await expect.poll(() => view(page)).toBe(start);
   // Forward goes the other way.
   await page.evaluate(() => (window as any).navForward());
   await expect.poll(() => view(page)).toBe('board');
@@ -62,16 +61,22 @@ test('back closes a file and returns to where it was opened from', async ({page}
 });
 
 test('a long press lists recent places, newest first, and picking one goes there', async ({page}) => {
+  const dir = await mkdtemp(join(tmpdir(), 'amux-nav-'));
+  const f = join(dir, 'menu.md');
+  await writeFile(f, '# Menu\n');
   const start = await view(page);
   await go(page, 'board');
   await go(page, 'scheduler');
-  await go(page, 'calendar');
-  await page.locator('#nav-back-btn').click({button: 'right'});
+  // The ‹ shows on a layer below a tab: the file's.
+  await page.evaluate(p => (window as any).openFilePreview(p), f);
+  await page.waitForFunction(() => !_nav.restoring && _nav.list[_nav.pos] && _nav.list[_nav.pos].k === 'file');
+  await page.locator('#file-overlay .nav-back-btn').click({button: 'right'});
   const items = page.locator('#nav-history-menu .nav-history-item');
   await expect(items).toHaveCount(4);
   await expect(items.nth(0)).toHaveClass(/current/);
   await items.nth(3).click();
   await expect.poll(() => view(page)).toBe(start);
+  await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
   await expect(page.locator('#nav-history-menu')).toHaveCount(0);
 });
 

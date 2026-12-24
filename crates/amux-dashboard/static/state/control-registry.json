@@ -5298,8 +5298,44 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_navBindOne": {
+      "kind": "command._navBindOne",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navCrumbClick": {
+      "kind": "command._navCrumbClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navHashSync": {
+      "kind": "command._navHashSync",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_navLoad": {
       "kind": "command._navLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navModalPop": {
+      "kind": "command._navModalPop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navNote": {
+      "kind": "command._navNote",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_navOpen": {
+      "kind": "command._navOpen",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -10160,6 +10196,12 @@
     },
     "moveBoardItem": {
       "kind": "command.moveBoardItem",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "navBack": {
+      "kind": "command.navBack",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

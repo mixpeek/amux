@@ -11805,6 +11805,32 @@ body.nav-side .cv-me-name { display:inline; }
 .nav-back-btn:hover { border-color: var(--border); }
 .nav-back-btn[hidden] { display: none; }
 @media (max-width: 600px) { .nav-back-btn { min-width: 44px; min-height: 44px; } }
+/* The breadcrumb (owner, 2026-12-24: "proper breadcrumbs/back handling"): one
+   trail, built by app.js _navTrail, in the header's page title, beside a
+   worker's name and in Settings. Every crumb above the last opens its layer.
+   Below the side-tab frame (a phone, a narrow window) there is no room for it:
+   the trail folds into the ‹ and the name of where it goes ("‹ Files"), still
+   one row. docs/ux/navigation-audit.md */
+.nav-trail { display: inline-flex; align-items: center; gap: var(--space-0-5); min-width: 0; overflow: hidden; white-space: nowrap; }
+.nav-trail[hidden] { display: none; }
+.nav-crumb { background: none; border: 0; padding: 0 var(--space-0-5); color: var(--dim); font: inherit; line-height: inherit; cursor: pointer;
+  border-radius: var(--radius-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16em; min-width: 0; flex: 0 1 auto; }
+.nav-crumb:hover { color: var(--text); text-decoration: underline; }
+.nav-crumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.nav-crumb-cur { color: var(--text); cursor: default; }
+.nav-crumb-cur:hover { text-decoration: none; }
+.nav-crumb-sep { color: var(--dim); flex-shrink: 0; }
+.peek-trail { font-size: var(--fs-md); flex: 0 1 auto; }
+.peek-trail .nav-crumb-cur { font-weight: 600; }
+.settings-trail { display: flex; padding: var(--space-0-5) var(--space-1-5); font-size: var(--fs-sm); }
+.settings-trail:empty { display: none; }
+.nav-back-lbl { display: none; }
+body.nav-side .page-title.has-trail { display: flex; }
+/* Below the side-tab frame (a phone, a narrow window) there is no page title,
+   so no trail: the ‹ names where it goes. */
+body:not(.nav-side) :is(.peek-trail, .settings-trail) { display: none !important; }
+body:not(.nav-side) .nav-back-btn:not([hidden]) { gap: var(--space-0-5); }
+body:not(.nav-side) .nav-back-lbl { display: inline; font-size: var(--fs-md); max-width: 28vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-history-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 200px; max-width: min(360px, 90vw);
   max-height: 60vh; overflow-y: auto; padding: var(--space-1); background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius-lg); box-shadow: var(--shadow-md); }
