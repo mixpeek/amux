@@ -25,6 +25,17 @@ meet() {
   while [ "$(grep -c '^start' "$H/runs")" -lt 2 ] && [ "$i" -lt 180 ]; do sleep 0.5; i=$((i + 1)); done
   sleep 2; echo "end $1 $(date +%s)" >> "$H/runs"
 }
+# A gate that stays until another one is waiting for it (its log says so), 120 s
+# at most. At load 80 the second gate started 18 s late, found the slot free and
+# never waited, which read as an overlap (2026-12-24).
+until_waited() { # NAME LOG
+  local i=0
+  echo "start $1 $(date +%s)" >> "$H/runs"
+  while ! grep -q 'verdict=land_gate_slot_wait' "$2" 2>/dev/null && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
+  echo "end $1 $(date +%s)" >> "$H/runs"
+}
+started() { local i=0; while ! grep -q "^start $1 " "$H/runs" && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done; }
+export -f until_waited
 export -f meet
 export -f gate; export H
 
@@ -153,6 +164,21 @@ polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls" || true
 kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
 wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"
 
+# 5b2. A land that is killed takes its waiter with it (12-24: the subshell that
+# polls outlived it, and one was still polling after 32 h).
+rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; L="$H/.amux/locks/land-gate"
+sleep 600 & holder=$!; echo "$holder busy 1" > "$L/slot-1/owner"
+AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 bash -c 'source "$1"; land_gate_run true' _ "$H/fns.sh" 2> "$H/orph.err" & w=$!
+i=0; while ! grep -q 'verdict=land_gate_slot_wait' "$H/orph.err" 2>/dev/null && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
+kids="$(pgrep -P "$w" | tr '\n' ' ' || true)"
+kill -9 "$w" 2>/dev/null || true; wait "$w" 2>/dev/null || true
+left() { local k; for k in $kids; do kill -0 "$k" 2>/dev/null && return 0; done; return 1; }
+i=0; while left && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done
+{ [ -n "$kids" ] && ! left && grep -q 'verdict=land_gate_waiter_orphaned' "$H/orph.err"; } && ok "a killed land leaves no waiter behind" || bad "waiter of a killed land: kids=[$kids] $(cat "$H/orph.err")"
+for k in $kids; do kill "$k" 2>/dev/null || true; done
+[ -z "$(ls "$L" | grep '^wait-' || true)" ] && ok "and no ticket" || bad "its ticket stayed: $(ls "$L")"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+
 # 5c. A waiter whose ticket is gone puts it back at its place, and a pid that ps
 # leaves out while it is alive keeps its ticket (desktop, 12-22: a land waited
 # 4 h with no ticket while later lands took the slots).
@@ -187,8 +213,8 @@ if ! grep -q 'slot' "$H/z.err"; then ok "0 slots: no limit, no slot"; else bad "
 sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
-AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l1' 2> "$H/l1.err" & l1=$!
-sleep 0.5
+AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'until_waited l1 "$H/l2.err"' 2> "$H/l1.err" & l1=$!
+started l1
 AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l2' 2> "$H/l2.err" & l2=$!
 AMUX_LAND_GATE_WEIGHT=build land_gate_run bash -c 'gate h1' 2> "$H/h1.err" & h1=$!
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_LIGHT_SLOTS=0 land_gate_run bash -c 'gate h2' 2> "$H/h2.err" & h2=$!
@@ -208,8 +234,8 @@ unset AMUX_LAND_GATE_SLOTS
 sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
-AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c1' 2> "$H/c1.err" & c1=$!
-sleep 0.5
+AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'until_waited c1 "$H/c2.err"' 2> "$H/c1.err" & c1=$!
+started c1
 AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c2' 2> "$H/c2.err" & c2=$!
 wait "$c1" "$c2"
 c1_end=$(awk '$1=="end" && $2=="c1"{print $3}' "$H/runs"); c2_start=$(awk '$1=="start" && $2=="c2"{print $3}' "$H/runs")

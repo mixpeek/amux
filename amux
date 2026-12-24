@@ -15000,6 +15000,15 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
   local polls=0 full place_was=0 cw_was=0
   mkdir -p "$dir"
   while :; do
+    # Its land was killed: this runs in subshells, which a kill of the land
+    # leaves behind, and they polled on for as long as the machine stayed up (a
+    # waiter was found 32 h old on 2026-12-24). $$ is the land itself, in any
+    # subshell; $me is one of those left behind. kill -0 is a builtin.
+    if ! kill -0 "$$" 2>/dev/null; then
+      echo "amux land: the land this gate waited for (pid $$) is gone, so it leaves the line after ${waited}s (verdict=land_gate_waiter_orphaned)" >&2
+      [ -z "$ticket" ] || rm -f -- "$ticket"
+      return 1
+    fi
     if [ -n "$claim" ] && [ -d "$claim" ]; then
       # Claimed by a gate of this worker. Whether that gate is gone is read
       # BEFORE its result: it writes the result first and frees its slot after.
