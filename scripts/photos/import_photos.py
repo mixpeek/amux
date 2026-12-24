@@ -70,6 +70,8 @@ class Stopped(Exception):
 
 
 class Api:
+    provider = "minipeek"
+
     def __init__(self, endpoint, namespace, key, tick=lambda **k: None):
         self.base, self.ns, self.key, self.tick = endpoint.rstrip("/"), namespace, key, tick
 
@@ -153,6 +155,18 @@ class Api:
                         {"feature_uri": URI, "top_k": 200, "query": {"input_mode": "text", "value": "{{INPUT.query}}"}}]}}},
                     {"stage_name": "good_enough", "stage_id": "score_threshold", "stage_type": "filter", "config": {
                         "stage_id": "score_threshold", "parameters": {"min_score": MIN_SCORE}}}]})
+        if not self.has("/retrievers/photo_similar"):
+            # A stored photo's own vector is the query. Mixpeek takes a document_ref; minipeek 0.3 ignores that, finds
+            # nothing and says so to nobody, and reads the id from value.
+            ask = {"input_mode": "document", "value": "{{INPUT.document_id}}"} if self.provider == "minipeek" else {
+                "input_mode": "document", "document_ref": {"document_id": "{{INPUT.document_id}}",
+                                                           "collection_id": self.call("GET", "/collections/photos")["collection_id"]}}
+            self.call("POST", "/retrievers", {
+                "retriever_name": "photo_similar", "description": "Photos that look like one already in the library.",
+                "collection_identifiers": ["photos"], "input_schema": {"document_id": {"type": "text", "required": True}},
+                "stages": [{"stage_name": "find", "stage_id": "feature_search", "stage_type": "filter", "config": {
+                    "stage_id": "feature_search", "parameters": {"final_top_k": 40, "searches": [
+                        {"feature_uri": URI, "top_k": 40, "query": ask}]}}}]})
 
     def add(self, name, jpeg, fields):
         up = self.call("POST", "/buckets/photos/uploads", {"filename": name, "content_type": "image/jpeg", "file_size_bytes": len(jpeg),
@@ -397,6 +411,7 @@ def main():
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
     api = Api(a.endpoint, a.namespace, os.environ.get("PHOTOS_API_KEY"), st.write)
+    api.provider = a.provider
     bulk, size = a.provider == "mixpeek", BATCH[a.provider]
     index_path = os.path.join(a.home, "index.jsonl")
     done = set()

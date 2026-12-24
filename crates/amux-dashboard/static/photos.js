@@ -191,6 +191,7 @@
   function LibrarySource(provider) {
     let items = [];
     const byId = new Map();
+    const alike = new Map(); // id -> ids of the photos that look like it, nearest first
     const found = new Map(); // query (and what was taken off it) -> {ids, read_as} | {error}
     const url = (path, q) => API + '/api/photos/' + path + '?' + new URLSearchParams(Object.assign({ provider }, q));
     async function get(path, q) {
@@ -253,10 +254,23 @@
           && (!f.place || it.place === f.place) && (!f.theme || it.tags.includes(f.theme)) && (!f.kind || it.kind === f.kind) && (!f.ids || f.ids.has(it.id)));
       },
       item: (id) => byId.get(id),
-      // Shared labels, then the same place, nearest in time.
+      // The library compares the pictures themselves. Until it has answered, or
+      // when it cannot: shared labels, then the same place, nearest in time.
+      async look(id) {
+        const a = byId.get(id);
+        if (!a || alike.has(id)) return false;
+        alike.set(id, null);
+        try {
+          const d = await get('similar', { id: a.doc });
+          alike.set(id, d.items.map((raw) => take(raw).id));
+          return d.items.length > 0;
+        } catch (e) { return false; }
+      },
       similar(id, k) {
         const a = byId.get(id);
         if (!a) return [];
+        const seen = alike.get(id);
+        if (seen && seen.length) return seen.slice(0, k || 24).map((x) => byId.get(x));
         const score = (b) => b.tags.filter((t) => a.tags.includes(t)).length * 2 + (a.place && b.place === a.place ? 1 : 0) - Math.abs(b.taken - a.taken) / 3.15e10;
         return items.filter((b) => b.id !== id).map((b) => [b, score(b)]).sort((x, y) => y[1] - x[1]).slice(0, k || 24).map((x) => x[0]);
       },
@@ -1185,6 +1199,8 @@
     const tile = id && S.el.querySelector('.ph-tile[data-id="' + id + '"]');
     if (tile) tile.focus({ preventScroll: false }); else if (from && from.focus) from.focus({ preventScroll: true });
   }
+  const strip = (list) => list.map((s) => '<button data-open="' + s.id + '"><img alt="" src="' + esc(pic(s)) + '"></button>').join('');
+
   function paintViewer() {
     const v = S.viewer;
     const it = v.list[v.i];
@@ -1212,7 +1228,7 @@
         : '<img class="ph-v-img" alt="' + esc([titleOf(it), it.place].filter(Boolean).join(' at ')) + '" src="' + esc(it.src || pic(it)) + '" draggable="false">')
       + (it.type === 'video' && !it.src ? '<div class="ph-v-video"><button class="ph-v-play" data-act="v-play" aria-label="Play">' + ICON.play + '</button><div class="ph-v-bar"><i></i></div><span class="ph-v-time">0:00 / ' + fmtDuration(it.duration) + '</span></div>' : '')
       + '</div>'
-      + '<div class="ph-v-similar"><b>Similar</b><div class="ph-v-strip">' + sim.map((s) => '<button data-open="' + s.id + '"><img alt="" src="' + esc(pic(s)) + '"></button>').join('') + '</div>'
+      + '<div class="ph-v-similar"><b>Similar</b><div class="ph-v-strip">' + strip(sim) + '</div>'
       + '<div class="ph-v-related">' + (it.theme ? '<button class="ph-chip" data-col="theme|' + it.theme + '|' + esc(THEME[it.theme].label) + '">' + esc(THEME[it.theme].label) + '</button>'
         : it.tags.slice(0, 4).map((t) => '<button class="ph-chip" data-col="theme|' + esc(t) + '|' + esc(t) + '">' + esc(t) + '</button>').join(''))
       + (it.place ? '<button class="ph-chip" data-col="place|' + esc(it.place) + '|' + esc(it.place.split(',')[0]) + '">' + esc(it.place.split(',')[0]) + '</button>' : '') + '</div></div>'
@@ -1221,6 +1237,11 @@
     // The attribute alone can leave a player that was drawn in place waiting. Refused (a phone saving power), it keeps its controls.
     const player = layer.querySelector('.ph-v-media video');
     if (player) player.play().catch(() => {});
+    // Only the strip is redrawn, so a playing video keeps playing.
+    if (S.src.look) S.src.look(it.id).then((got) => {
+      const el = layer.querySelector('.ph-v-strip');
+      if (got && el && S.viewer && S.viewer.list[S.viewer.i] === it) el.innerHTML = strip(S.src.similar(it.id, 18));
+    });
     layer.querySelector('.ph-viewer').focus && layer.querySelector('.ph-viewer').setAttribute('tabindex', '-1');
     layer.querySelector('.ph-viewer').focus();
   }

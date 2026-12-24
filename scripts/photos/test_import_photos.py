@@ -34,10 +34,10 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if p == "/v1/buckets" and self.command == "GET": return self.answer({"results": []})
         if p == "/v1/collections" and not any(x["feature_extractor_name"] == body["feature_extractor"]["feature_extractor_name"] for x in s.extractors):
             return self.answer({"error": {"message": "not available in namespace"}}, 422)
-        if self.command == "GET" and p.split("/v1/")[1] in ("buckets/photos", "collections/photos", "retrievers/photo_search"):
-            return self.answer({"bucket_id": "bkt"}) if p in s.made else self.answer({}, 404)
+        if self.command == "GET" and p.split("/v1/")[1] in ("buckets/photos", "collections/photos", "retrievers/photo_search", "retrievers/photo_similar"):
+            return self.answer({"bucket_id": "bkt", "collection_id": "col"}) if p in s.made else self.answer({}, 404)
         if p in ("/v1/buckets", "/v1/collections", "/v1/retrievers"):
-            s.made.add({"/v1/buckets": "/v1/buckets/photos", "/v1/collections": "/v1/collections/photos", "/v1/retrievers": "/v1/retrievers/photo_search"}[p]); return self.answer({})
+            s.made.add({"/v1/buckets": "/v1/buckets/photos", "/v1/collections": "/v1/collections/photos", "/v1/retrievers": "/v1/retrievers/" + body.get("retriever_name", "")}[p]); s.asks = getattr(s, "asks", {}); s.asks[body.get("retriever_name")] = body; return self.answer({})
         if p.endswith("/uploads"):
             uid = f"u{len(s.up)}"; s.up[uid] = body["object_metadata"]
             return self.answer({"upload_id": uid, "presigned_url": f"http://127.0.0.1:{s.server_address[1]}/put/{uid}"})
@@ -114,10 +114,15 @@ class Import(unittest.TestCase):
         code, d = self.go("--provider", "mixpeek")
         self.assertEqual((code, d["indexed"], sorted((f["file"], f["error"]) for f in d["failures"])), (0, 28, [("p07.png", "too dark"), ("p09.png", "never arrived")]))
         self.assertEqual((self.s.bulk, len(self.s.batches), set(self.s.puts)), (1, 1, {b"\xff\xd8"}))
+        self.assertEqual(self.similar_asks(), {"input_mode": "document", "document_ref": {"document_id": "{{INPUT.document_id}}", "collection_id": "col"}})
+
+    def similar_asks(self):
+        return self.s.asks["photo_similar"]["stages"][0]["config"]["parameters"]["searches"][0]["query"]
 
     def test_a_namespace_that_does_not_exist_is_made_and_an_error_is_its_sentence(self):
         self.s.extractors = []; self.put("a.png", png(1))
         self.assertEqual(self.go()[1]["indexed"], 1)
+        self.assertEqual(self.similar_asks(), {"input_mode": "document", "value": "{{INPUT.document_id}}"}, "minipeek's own form")
         self.assertEqual(ip.reason('{"error": {"message": "Not here."}}'), "Not here.")
         self.assertEqual((ip.reason('{"detail": "gone"}'), ip.reason("<html>")), ("gone", "<html>"))
 

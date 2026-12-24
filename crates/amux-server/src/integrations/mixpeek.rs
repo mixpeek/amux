@@ -138,10 +138,18 @@ impl MixpeekClient {
         let v = self.post(http, &format!("/retrievers/{RETRIEVER}/execute"), &body).await?;
         rows(&v)
     }
+
+    /// The documents that look most like one already in the library, itself first.
+    pub async fn similar(&self, http: &dyn HttpTransport, document_id: &str) -> Result<Vec<Value>, String> {
+        let body = json!({"inputs": {"document_id": document_id}, "return_presigned_urls": true});
+        let v = self.post(http, &format!("/retrievers/{SIMILAR}/execute"), &body).await?;
+        rows(&v)
+    }
 }
 
 pub const COLLECTION: &str = "photos";
 pub const RETRIEVER: &str = "photo_search";
+pub const SIMILAR: &str = "photo_similar";
 
 /// A list answer's rows. An answer with neither key is an error: read as an
 /// empty library it would say the owner has no photos.
