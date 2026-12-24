@@ -73,7 +73,7 @@ test('an edited approval, a plain one, a refusal with its reason and a withdrawa
   expect(at(refused)).toMatchObject({ action: 'rejected', authority: 'person', reason: 'too pushy for a first message', final: '' });
   expect(at(taken)).toMatchObject({ action: 'withdrawn', authority: 'worker', final: '' });
 
-  // A worker reads none of it, and exports none of it.
+  // A worker reads none of it, and exports none of it, even with the owner's bearer beside its name.
   expect((await request.get('/api/decisions', { headers: asWorker })).status()).toBe(403);
   const want = { workflow: 'outbound/x/dm', format: 'edits', use: 'own' };
   expect((await request.post('/api/decisions/export', { headers: asWorker, data: want })).status()).toBe(403);

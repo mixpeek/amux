@@ -489,8 +489,17 @@ fn bad(status: StatusCode, code: &str, why: impl Into<String>) -> Response {
     (status, Json(json!({"ok": false, "code": code, "error": why.into()}))).into_response()
 }
 
+/// A request that names a worker is that worker's, whatever credential came with
+/// it: one that also carried the owner's bearer read the whole record
+/// (decision-record.spec.ts, 2026-12-24). A member's requests name them as
+/// `member:<email>`, which is a person.
+fn names_a_worker(h: &HeaderMap) -> bool {
+    super::org::local_member_actor(h).is_none()
+        && ["x-amux-session", "x-amux-worker"].iter().any(|k| h.get(*k).and_then(|v| v.to_str().ok()).is_some_and(|v| !v.trim().is_empty()))
+}
+
 fn refuse_reader(h: &HeaderMap) -> Option<Response> {
-    (!super::governance::can_read(h)).then(|| bad(StatusCode::FORBIDDEN, "decisions_read_refused",
+    (names_a_worker(h) || !super::governance::can_read(h)).then(|| bad(StatusCode::FORBIDDEN, "decisions_read_refused",
         "the owner, an auditor or an admin reads the decision record; it holds the text of what was decided"))
 }
 
@@ -719,7 +728,7 @@ fn example(v: &Value, b: &ExportBody, consent_now: &str) -> Result<Value, &'stat
 }
 
 async fn export(State(state): State<AppState>, headers: HeaderMap, Json(mut b): Json<ExportBody>) -> Response {
-    if !matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Owner)) {
+    if names_a_worker(&headers) || !matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Owner)) {
         return bad(StatusCode::FORBIDDEN, "owner_only", "only the owner exports training data");
     }
     if !matches!(b.format.as_str(), "labels" | "edits" | "judged") {
@@ -807,7 +816,7 @@ fn write_private(dir: &std::path::Path, file: &std::path::Path, text: &str) -> s
 /// Delete a decision's text everywhere amux holds it: the row and the export
 /// files that carry it. A model already trained on it is named, not fixed.
 async fn remove(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>) -> Response {
-    if !matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Owner)) {
+    if names_a_worker(&headers) || !matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Owner)) {
         return bad(StatusCode::FORBIDDEN, "owner_only", "only the owner deletes a decision record");
     }
     let found = std::sync::Arc::new(Mutex::new(Vec::<(String, String)>::new()));
