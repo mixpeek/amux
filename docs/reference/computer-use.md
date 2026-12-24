@@ -1,10 +1,13 @@
 # Computer use (CUA sandboxes)
 
-Rung 3 of the access ladder (AMUX-5300). Try these in order:
+There are two surfaces (AMUX-5300; owner, 2026-12-24: "just computer and browser use"):
 
-1. **amux browser**: `/api/browser/*` on an amux Chrome profile.
-2. **CDP into the owner's real Chrome**: the `chrome-cdp` skill.
-3. **amux computer**: a disposable Linux desktop driven by screenshots, clicks and keystrokes. Use it only when rungs 1 and 2 cannot reach the thing.
+1. **The browser**: `amux browser route`, on a saved profile, for any web page.
+2. **The computer**: a disposable Linux desktop with a real browser window, driven by screenshots, clicks and keystrokes. For what the browser cannot do: a bot check, a page that needs a real window, a native file dialog.
+
+`amux browser route advance '{"reason":"..."}'` moves the page the browser has open to the computer. A page that opens on a bot check moves by itself, once, if the computer is already running and nothing was typed or clicked yet; the reply says `moved`, or `bot_check.not_moved` with the reason. A CAPTCHA, a password or a 2-step prompt stays the owner's on both.
+
+An app on the owner's Mac is `amux computer mac`, for the apps the owner allows.
 
 `amux help computer` prints the verbs plus the live context: limits, and which saved profile holds cookies for which sites (a cookie is not proof of a login; the screenshot is).
 

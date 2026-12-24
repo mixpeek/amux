@@ -388,7 +388,7 @@ fn owner_action_asks_go_back_to_the_worker_unless_the_boundary_holds_them() {
     let off = Policy { send_back: false, ..Policy::default() };
     assert!(matches!(decide(&off, &item("card", "credential", "credential", "Can you mint a key?")), Decision::Never(_)));
     let t = send_back_text("MM-83", "Can you mint a key?");
-    assert!(t.contains("CDP") && t.contains("amux computer") && t.contains("revoke the old") && !t.contains('\u{2014}'));
+    assert!(!t.contains("CDP") && t.contains("amux browser route") && t.contains("amux computer") && t.contains("revoke the old") && !t.contains('\u{2014}'));
 }
 
 #[tokio::test]
@@ -416,7 +416,7 @@ async fn send_back_once_then_the_reask_is_the_owners_and_stale_pending_is_retrie
     st.store
         .write(move |conn| {
             conn.execute(
-                "UPDATE issues SET status='needsyou', ask_question='Studio sign-in failed on all three rungs (browser: no profile, CDP: Chrome closed, CUA: no Studio session). Can you mint the key?' WHERE id='KEY-1'",
+                "UPDATE issues SET status='needsyou', ask_question='Studio sign-in failed on both (browser: no profile, computer: no Studio session). Can you mint the key?' WHERE id='KEY-1'",
                 [],
             )?;
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })

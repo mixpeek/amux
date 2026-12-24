@@ -1,5 +1,7 @@
-//! Shared browser ladder: owned Amux profile, selected Chrome snapshot via
-//! direct CDP, then the existing CUA desktop. Decisions stay with the worker.
+//! Two surfaces for a web page: the amux browser on a saved profile, then the
+//! computer (the CUA desktop). A page that turns the browser away moves to the
+//! computer once by itself; every other decision stays with the worker.
+//! What a failed call says to do next is `browser_next.rs`.
 use super::AppState;
 use axum::{
     extract::State,
@@ -22,8 +24,10 @@ pub struct Config {
     pub chrome_profile: String,
     #[serde(default)]
     pub cua_profile: String,
+    /// Whether the computer may take over a page. Unset means yes; `false` is
+    /// the owner turning it off, and is kept.
     #[serde(default)]
-    pub allow_cua: bool,
+    pub allow_cua: Option<bool>,
     /// Owner choices, retained independently for each saved Amux profile.
     #[serde(default)]
     pub profile_routes: std::collections::BTreeMap<String, ProfileRoute>,
@@ -36,9 +40,12 @@ pub struct ProfileRoute {
     #[serde(default)]
     pub cua_profile: String,
     #[serde(default)]
-    pub allow_cua: bool,
+    pub allow_cua: Option<bool>,
 }
 impl Config {
+    fn computer_on(&self) -> bool {
+        self.allow_cua != Some(false)
+    }
     fn selected(&self, profile: &str) -> Self {
         let mut selected = self.clone();
         selected.native_profile = profile.to_owned();
@@ -50,7 +57,7 @@ impl Config {
             // Another account's last-saved fallback is not this account's choice.
             selected.chrome_profile.clear();
             selected.cua_profile.clear();
-            selected.allow_cua = false;
+            selected.allow_cua = None;
         }
         selected
     }
@@ -130,7 +137,7 @@ pub fn methods() -> (Value, Vec<String>) {
         }
     }
     let out = json!({
-        "ladder": v.get("ladder").cloned().unwrap_or(json!(["amux","cdp","cua"])),
+        "ladder": v.get("ladder").cloned().unwrap_or(json!(["amux","cua"])),
         "backends": v.get("backend").cloned().unwrap_or(json!([])),
         "agents": v.get("agent").cloned().unwrap_or(json!([])),
     });
@@ -190,15 +197,26 @@ mod tests {
         assert_eq!(d(json!({"ok": false})), None, "no backend ran, so no desktop is claimed");
     }
 
-    /// AF-1023: a Cloudflare challenge page is named with the headed start
-    /// that passes it; an ordinary page is not.
     #[test]
-    fn a_cloudflare_challenge_names_the_headed_start() {
+    fn only_an_untouched_page_a_worker_just_opened_moves_by_itself() {
+        let v = serde_json::json!({"route": {"backend": "amux"}});
+        let t = serde_json::json!({"route": {"backend": "amux", "touched": true}});
+        assert!(super::may_move(true, false, false, &v));
+        assert!(!super::may_move(true, false, false, &t), "something was typed or clicked");
+        assert!(!super::may_move(true, true, false, &v), "the owner is looking at it");
+        assert!(!super::may_move(true, false, true, &v), "the caller asked to stay");
+        assert!(!super::may_move(false, false, false, &v), "a read or an action never moves");
+    }
+
+    /// AF-1023: a Cloudflare challenge page is named with a step the worker
+    /// may take; an ordinary page is not.
+    #[test]
+    fn a_cloudflare_challenge_names_the_computer() {
         let challenged = serde_json::json!({"ok":true,"state":{"url":"https://platform.openai.com/apps","title":"Just a moment..."}});
         let c = super::bot_check(&challenged).expect("challenge recognised");
         assert_eq!(c["provider"], "cloudflare");
         let next = c["next"].as_str().unwrap();
-        assert!(next.contains("\"headless\":false") && next.contains("platform.openai.com/apps"), "{next}");
+        assert!(next.contains("route advance") && !next.contains("headless"), "a window is refused, so it is not suggested: {next}");
         let by_frame = serde_json::json!({"url":"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x","title":""});
         assert!(super::bot_check(&by_frame).is_some());
         let plain = serde_json::json!({"ok":true,"state":{"url":"https://platform.openai.com/apps","title":"Apps | OpenAI"}});
@@ -254,7 +272,7 @@ mod tests {
     fn the_committed_methods_registry_parses_with_its_ladder_and_a_disabled_opagent() {
         let t = super::methods_layer(super::METHODS_DEFAULT).expect("browser-methods.toml parses");
         let ladder: Vec<&str> = t["ladder"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-        assert_eq!(ladder, ["amux", "cdp", "cua"]);
+        assert_eq!(ladder, ["amux", "cua"], "two surfaces: browser, then computer");
         let agents = t["agent"].as_array().unwrap();
         let op = agents.iter().find(|a| a["id"].as_str() == Some("opagent")).expect("opagent agent");
         assert_eq!(op["protocol"].as_str(), Some("opagent-v1"));
@@ -274,13 +292,77 @@ mod tests {
         let mut personal: Config = serde_json::from_value(serde_json::json!({"native_profile":"personal","chrome_profile":"Profile 11","cua_profile":"personal","allow_cua":false})).unwrap();
         personal.retain_choices(work);
         assert_eq!(personal.selected("work").chrome_profile, "Profile 14");
-        assert!(personal.selected("work").allow_cua);
+        assert_eq!(personal.selected("work").allow_cua, Some(true));
         assert_eq!(personal.selected("personal").chrome_profile, "Profile 11");
-        assert!(!personal.selected("unconfigured").allow_cua);
+        assert_eq!(personal.selected("personal").allow_cua, Some(false), "an owner's off stays off");
+        assert!(!personal.selected("personal").computer_on());
+        assert_eq!(personal.selected("unconfigured").allow_cua, None);
+        assert!(personal.selected("unconfigured").computer_on() && Config::default().computer_on(), "never set means on");
         assert!(personal.selected("unconfigured").chrome_profile.is_empty());
         let saved = serde_json::to_vec(&personal).unwrap();
         let reloaded: Config = serde_json::from_slice(&saved).unwrap();
         assert_eq!(reloaded.selected("work").cua_profile, "work");
+    }
+
+    /// One fixture, two paths: tests/browser-methods.test.mjs asserts the driver
+    /// gives these replies, and this asserts the server does.
+    #[test]
+    fn the_server_answers_as_the_driver_does() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../tests/fixtures/route-parity.json")).unwrap();
+        assert!(cases.len() >= 6);
+        for c in cases {
+            let got = super::as_route_reply(c["status"].as_u64().unwrap() as u16, &c["browser"], &c["route"]);
+            assert_eq!(got, c["reply"], "{}", c["name"]);
+        }
+        assert_eq!(super::verb_and_body("action", &serde_json::json!({"action": "goto", "url": "https://a.example/"})),
+            ("navigate".to_string(), serde_json::json!({"url": "https://a.example/"})));
+        assert_eq!(super::verb_and_body("action", &serde_json::json!({"action": "click", "url": "x"})).0, "action");
+        for a in ["wait", "extract", "scroll", "hover", "viewport"] { assert!(super::only_looks(a)); }
+        for a in ["click", "type", "key", "eval", "input", "back", "drag", "files"] { assert!(!super::only_looks(a), "{a}"); }
+    }
+
+    /// The fast path refuses what the driver's path refuses. Nothing here opens
+    /// a browser: each case must be refused before one is needed.
+    #[tokio::test]
+    async fn the_fast_path_still_refuses() {
+        use axum::extract::State;
+        use axum::http::{HeaderMap, StatusCode};
+        let dir = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        let session = "fast-path-refusal-test";
+        std::fs::create_dir_all(super::root().join("sessions")).unwrap();
+        super::save_receipt(session, &serde_json::json!({"backend": "amux", "profile": "shop", "selected_profile": "shop", "url": "https://a.example/", "attempts": []}));
+        // With the computer off there is nowhere to move on to, so nothing here
+        // can reach the driver's HTTP calls (which go to the running amux).
+        std::fs::write(super::root().join("config.json"), r#"{"native_profile":"shop","allow_cua":false}"#).unwrap();
+        let state = crate::api::browser::tests::test_state();
+        let ask = |verb: &str, body: serde_json::Value| {
+            let mut h = HeaderMap::new();
+            h.insert("x-amux-session", session.parse().unwrap());
+            let r = super::Request { verb: verb.into(), body, session: session.into() };
+            super::request(State(state.clone()), h, axum::Json(r))
+        };
+        let read = |resp: axum::response::Response| async move {
+            let s = resp.status();
+            let b = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+            (s, serde_json::from_slice::<serde_json::Value>(&b).unwrap())
+        };
+        // No browser is running, so an allowed step answers with the way on.
+        let (s, v) = read(ask("action", serde_json::json!({"action": "click", "ref": "e1"})).await).await;
+        assert!(!s.is_success() && v["next"].as_str().is_some_and(|n| n.contains("amux ")), "{s} {v}");
+        assert_eq!(super::receipt_of(session)["touched"], true, "a click marks the route");
+        // Taken over: an action is refused, by the same code as before.
+        std::fs::write(super::root().join("takeover.json"),
+            serde_json::json!({session: {"since": chrono::Utc::now().timestamp()}}).to_string()).unwrap();
+        for (verb, body) in [("action", serde_json::json!({"action": "click", "ref": "e1"})), ("navigate", serde_json::json!({"url": "https://b.example/"}))] {
+            let (s, v) = read(ask(verb, body).await).await;
+            assert_eq!((s, v["code"].as_str()), (StatusCode::CONFLICT, Some("owner_took_over")), "{verb} {v}");
+        }
+        assert_eq!(super::receipt_of(session)["url"], "https://a.example/", "a refused navigate moves nothing");
+        std::fs::remove_file(super::root().join("takeover.json")).unwrap();
+        // The outbound gate reads the worker from the same header the driver sent.
+        let gate = crate::api::outbound::browser_gate(&state, session, "https://www.linkedin.com/feed/", "type", &serde_json::json!({"text": "hi"}));
+        assert_eq!(gate.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
     }
 
     #[tokio::test]
@@ -327,7 +409,7 @@ async fn config() -> Response {
         .and_then(|s| serde_json::from_slice(&s).ok())
         .unwrap_or(Value::Null);
     let profiles:Vec<Value>=v.pointer("/profile/info_cache").and_then(Value::as_object).map(|cache|cache.iter().map(|(name,m)|json!({"name":name,"label":m.get("name"),"identity":m.get("user_name"),"on_disk":chrome_root.join(name).is_dir()})).collect()).unwrap_or_default();
-    Json(json!({"config":load(),"chrome_profiles":profiles,"measured":true,"n_considered":profiles.len(),"ladder":methods().0["ladder"],"methods":methods().0,"methods_errors":methods().1,"note":"CDP uses a persistent isolated copy of the selected Chrome profile. CUA uses the selected saved Amux profile; sandbox transfer currently covers cookies only."})).into_response()
+    Json(json!({"config":load(),"chrome_profiles":profiles,"measured":true,"n_considered":profiles.len(),"ladder":methods().0["ladder"],"methods":methods().0,"methods_errors":methods().1,"computer_default":true,"note":"The amux browser first, then the computer (a sandboxed desktop) with the same profile's cookies. allow_cua null means never set, which is on; false is the owner's off."})).into_response()
 }
 async fn save(headers: HeaderMap, Json(mut c): Json<Config>) -> Response {
     // The fallback identity is an owner choice, never a worker's silent edit.
@@ -376,7 +458,7 @@ async fn save(headers: HeaderMap, Json(mut c): Json<Config>) -> Response {
     })();
     match out {
         Ok(()) => {
-            tracing::info!(verdict="browser_routing_config_saved",native_profile=%c.native_profile,chrome_profile=%c.chrome_profile,cua_profile=%c.cua_profile,allow_cua=c.allow_cua,"browser route configuration saved");
+            tracing::info!(verdict="browser_routing_config_saved",native_profile=%c.native_profile,chrome_profile=%c.chrome_profile,cua_profile=%c.cua_profile,allow_cua=c.computer_on(),"browser route configuration saved");
             Json(json!({"ok":true,"config":c})).into_response()
         }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
@@ -399,13 +481,16 @@ struct Request {
 async fn request(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(r): Json<Request>,
+    Json(mut r): Json<Request>,
 ) -> Response {
     let started = std::time::Instant::now();
+    // `"move": false`: a caller that can only use this browser (a job that
+    // runs a script in the page) is told about a bot check and not moved.
+    let stay = r.body.as_object_mut().and_then(|o| o.remove("move")) == Some(json!(false));
     let (session, verb, body) = (r.session.clone(), r.verb.clone(), r.body.clone());
     let owner = super::standing_approvals::is_owner_request(&headers);
-    let response = request_inner(State(state.clone()), headers, Json(r)).await;
-    let (parts, b) = response.into_parts();
+    let response = request_inner(State(state.clone()), headers.clone(), Json(r)).await;
+    let (mut parts, b) = response.into_parts();
     let bytes = axum::body::to_bytes(b, 256 << 20).await.unwrap_or_default();
     let mut v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     // The Browser tab asks for a picture every second; the switch rides along.
@@ -414,16 +499,34 @@ async fn request(
             o.insert("control".into(), super::browser_takeover::view(&session));
         }
     }
+    // A start or a navigate says where it landed: the reply had no title, so a
+    // bot check was only seen on the worker's next read.
+    let opened = matches!(verb.as_str(), "start" | "navigate") && parts.status.is_success() && v.get("error").is_none()
+        && v.pointer("/route/backend").and_then(Value::as_str) == Some("amux");
+    let landed = if opened { look(&session).await } else { None };
+    if let (Some(p), Some(o)) = (&landed, v.as_object_mut()) {
+        o.insert("page".into(), json!({"url": p["url"], "title": p["title"]}));
+    }
     let event = route_audit_event(&verb, &body, &v, parts.status, started.elapsed().as_millis() as u64);
     super::browser::record_browser_event(&state, Some(&session), &session, &format!("route.{verb}"), event).await;
     if v.is_null() {
         return Response::from_parts(parts, axum::body::Body::from(bytes));
     }
-    let check = bot_check(&v);
+    let mut check = landed.as_ref().and_then(bot_check).or_else(|| bot_check(&v));
     if let Some(check) = &check {
         tracing::info!(session = %session, verb = %verb, provider = check["provider"].as_str().unwrap_or(""),
             measured = true, n_considered = 1, verdict = "browser_route_bot_check",
-            "route landed on a bot check; the response names the headed start that passes it");
+            "route landed on a bot check; the response names the computer as the next step");
+    }
+    if let Some(c) = check.as_mut().filter(|_| may_move(opened, owner, stay, &v)) {
+        match move_to_computer(&state, &headers, &session, c).await {
+            Ok((code, moved)) => {
+                parts.status = code;
+                v = moved;
+                check = None;
+            }
+            Err(why) => c["not_moved"] = json!(why),
+        }
     }
     // A page the worker cannot get past by itself is an event, so an owner
     // or worker subscribed to it hears about it (docs/design/event-subscriptions.md).
@@ -433,10 +536,18 @@ async fn request(
             verdict = "browser_route_blocked", "route landed on a page it cannot pass by itself");
         super::browser::record_browser_event(&state, Some(&session), &session, "blocked", blocked).await;
     }
+    if captcha_check(&v).is_some() || check.is_some() {
+        if let Some(o) = v.as_object_mut() {
+            o.insert("owner_step".into(), json!(super::browser_next::owner_step(&session)));
+        }
+    }
     if let Some(check) = check {
         if let Some(o) = v.as_object_mut() {
             o.insert("bot_check".into(), check);
         }
+    }
+    if !owner {
+        say_what_next(&session, &verb, &body, parts.status, &mut v);
     }
     // A route hands back the CDP port of the browser it drove; the raw port
     // is withheld unless the caller says why the route cannot do the job.
@@ -450,21 +561,127 @@ async fn request(
 /// a worker would (`runtime_jobs::linkedin_events`). It goes through
 /// `request`, so the job gets the same ladder, profile choice, audit event and
 /// bot-check reading as a worker's call. Returns the status and the JSON body.
-pub(crate) async fn run_verb(state: &AppState, session: &str, verb: &str, body: Value) -> (u16, Value) {
+pub(crate) async fn run_verb(state: &AppState, session: &str, verb: &str, mut body: Value) -> (u16, Value) {
+    // A server job reads the page by script, which the computer cannot do.
+    if let Some(o) = body.as_object_mut() {
+        o.insert("move".into(), json!(false));
+    }
     let r = Request { verb: verb.into(), body, session: session.into() };
     let (parts, b) = request(State(state.clone()), HeaderMap::new(), Json(r)).await.into_parts();
     let bytes = axum::body::to_bytes(b, 64 << 20).await.unwrap_or_default();
     (parts.status.as_u16(), serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// This session's route as last saved (which backend, page and profile).
+fn receipt_of(session: &str) -> Value {
+    use sha2::{Digest, Sha256};
+    let key = format!("{:x}", Sha256::digest(session.as_bytes()));
+    std::fs::read(root().join("sessions").join(format!("{}.json", &key[..24]))).ok()
+        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// The page this session's browser is on, for the reply and the bot check.
+/// Cloudflare's own check often passes by itself within seconds, so a page
+/// that shows one is read again before anything is decided.
+async fn look(session: &str) -> Option<Value> {
+    const PAGE: &str = "({url:location.href,title:document.title,text:((document.body&&document.body.innerText)||'').slice(0,600)})";
+    let mut seen = None;
+    for wait_ms in [0u64, 1500, 2000, 2500] {
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+        let (_page, mut cdp) = super::browser::connect_session(session, None).await.ok()?;
+        let p = cdp.eval(PAGE, 5).await.ok()?;
+        let blocked = bot_check(&p).is_some();
+        seen = Some(p);
+        if !blocked {
+            break;
+        }
+    }
+    seen
+}
+
+/// Only a page just opened by a worker moves by itself. Once anything was
+/// clicked or typed on the route (`touched`, set by the driver) a move could
+/// lose or repeat it, so the worker decides.
+fn may_move(opened: bool, owner: bool, stay: bool, v: &Value) -> bool {
+    opened && !owner && !stay && v.pointer("/route/touched") != Some(&json!(true))
+}
+
+/// One move from the browser to the computer. `Err` says why it did not
+/// happen; the browser's route is then unchanged.
+async fn move_to_computer(state: &AppState, headers: &HeaderMap, session: &str, check: &Value) -> Result<(StatusCode, Value), String> {
+    let provider = check["provider"].as_str().unwrap_or("").to_string();
+    let refused = |why: String| {
+        tracing::warn!(session, provider = %provider, why = %why, measured = true, n_considered = 1,
+            verdict = "browser_not_moved_to_computer", "a bot check stopped the browser and the computer could not take over");
+        why
+    };
+    // A first start can build an image for half an hour; a worker's `start`
+    // must not turn into that without being asked.
+    crate::integrations::computer::ready_now(&crate::config::amux_home(), session).await.map_err(&refused)?;
+    let r = Request {
+        verb: "advance".into(),
+        body: json!({"reason": format!("{provider} bot check on opening the page")}),
+        session: session.into(),
+    };
+    let (parts, b) = request_inner(State(state.clone()), headers.clone(), Json(r)).await.into_parts();
+    let bytes = axum::body::to_bytes(b, 64 << 20).await.unwrap_or_default();
+    let mut v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if !parts.status.is_success() || v.get("error").is_some() || !v.is_object() {
+        return Err(refused(v["error"].as_str().unwrap_or("the computer did not open the page").to_string()));
+    }
+    let moved = json!({
+        "from": "browser", "to": "computer",
+        "why": format!("{provider} turned the browser away"),
+        "next": "amux browser route shot   then Read the picture and act by x,y. If the check is still there, it is the owner's.",
+        "owner_step": super::browser_next::owner_step(session),
+    });
+    tracing::info!(session, provider = %provider, measured = true, n_considered = 1,
+        verdict = "browser_moved_to_computer", "a bot check stopped the browser, so the page was opened on the computer");
+    super::browser::record_browser_event(state, Some(session), session, "moved_to_computer",
+        json!({"provider": provider, "url": check["url"]})).await;
+    v["moved"] = moved;
+    Ok((parts.status, v))
+}
+
+/// Put `next` on a failure and `repeating` on a loop (`browser_next.rs`).
+fn say_what_next(session: &str, verb: &str, body: &Value, status: StatusCode, v: &mut Value) {
+    use super::browser_next as next;
+    let error = match v.get("error") {
+        Some(e) => e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()),
+        None if status.is_success() => {
+            if verb != "status" {
+                next::worked(session);
+            }
+            return;
+        }
+        None => format!("HTTP {}", status.as_u16()),
+    };
+    let receipt = receipt_of(session);
+    let s = |k: &str| receipt.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let asked = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);
+    let (backend, url, profile) = (s("backend"), asked("url").unwrap_or_else(|| s("url")), asked("profile").unwrap_or_else(|| s("selected_profile")));
+    let code = v.get("code").and_then(Value::as_str).unwrap_or("").to_string();
+    let f = next::Failed { verb, status: status.as_u16(), code: &code, error: &error, backend: &backend, url: &url, profile: &profile };
+    let n = next::count_failure(session, verb, body, &error);
+    let loop_ = next::repeating(n, &f);
+    tracing::info!(session, verb, status = status.as_u16(), code = %code, times = n, measured = true, n_considered = 1,
+        verdict = if loop_.is_some() { "browser_route_repeating" } else { "browser_route_next_named" },
+        "a failed route call was answered with what to run next");
+    if let Some(o) = v.as_object_mut() {
+        o.entry("next").or_insert_with(|| json!(next::next_for(&f)));
+        if let Some(l) = loop_ {
+            o.insert("repeating".into(), l);
+        }
+    }
+}
+
 /// A bot check the route landed on, and the step that gets past it (AF-1023).
 ///
-/// A headless Chrome never clears Cloudflare's managed challenge: the ethan
-/// profile sat on "Just a moment..." with a challenges.cloudflare.com
-/// turnstile frame on platform.openai.com (2026-10-12 and 10-13), and the
-/// worker handed the OpenAI plugin portal (MG-1988) to the owner. A HEADED
-/// start was always available (`"headless": false` reaches the native start)
-/// and nothing said so. The route now does, on the page where it matters.
+/// A headless Chrome does not clear Cloudflare's managed challenge: a worker
+/// sat on "Just a moment..." on platform.openai.com (2026-10-12) and handed
+/// the task to the owner. From then to 2026-12-24 this told the worker to open
+/// a visible window, which the owner's screen rule refuses, so the advice
+/// could not be followed. The computer has a real, visible browser of its own.
 fn bot_check(v: &Value) -> Option<Value> {
     let field = |k: &str| {
         ["", "/state", "/data", "/page"].iter().find_map(|p| v.pointer(&format!("{p}/{k}")).and_then(Value::as_str))
@@ -480,14 +697,11 @@ fn bot_check(v: &Value) -> Option<Value> {
     if !cloudflare {
         return None;
     }
-    let target = if url.is_empty() || url.contains("challenges.cloudflare.com") { "<the same url>" } else { url };
     Some(json!({
         "provider": "cloudflare",
-        "why": "a headless browser does not pass Cloudflare's managed challenge",
-        "next": format!(
-            "try a headed window: amux browser route start '{}' (add \"join\":false if another worker holds this profile headless); if it still shows the check, the challenge needs a person",
-            json!({"url": target, "headless": false})
-        ),
+        "why": "a browser with no window does not pass Cloudflare's managed challenge",
+        "url": super::browser::audit_url(url),
+        "next": super::browser_next::TO_COMPUTER,
     }))
 }
 
@@ -605,6 +819,149 @@ pub(crate) fn route_desktop(v: &Value) -> Option<&'static str> {
             _ => DESKTOP_HEADLESS,
         },
     })
+}
+
+/// A route answer as its HTTP reply, whichever path produced it.
+fn reply(r: &Request, mut v: Value, served: &'static str) -> Response {
+    if let Some(d) = route_desktop(&v) {
+        if let Some(route) = v.get_mut("route").and_then(Value::as_object_mut) {
+            route.insert("desktop".into(), json!(d));
+        }
+    }
+    let code = v
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|n| StatusCode::from_u16(n as u16).ok())
+        .unwrap_or(StatusCode::OK);
+    let backend = v.pointer("/route/backend").and_then(Value::as_str).unwrap_or("none");
+    tracing::info!(verdict="browser_route_result",session=%r.session,verb=%r.verb,backend,served,status=code.as_u16(),attempts=?v.get("attempts").or_else(||v.pointer("/route/attempts")),cleanup_verdict=?v.get("cleanup_verdict"),cleanup_events=?v.get("cleanup_events"),"browser ladder request completed");
+    (code, Json(v)).into_response()
+}
+
+enum Fast {
+    /// The whole answer, in the driver's shape.
+    Answered(Value),
+    /// The browser failed in a way that moves the route on: the driver does
+    /// that, given this failure instead of running the verb again.
+    Failed(Value),
+    Driver,
+}
+
+/// Statuses the driver treats as an answer and never moves on from
+/// (`terminal` in the driver).
+fn is_answer(status: u16) -> bool {
+    matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
+}
+
+/// `action {"action":"navigate","url":...}` is the navigate verb (GitHub #468).
+fn verb_and_body(verb: &str, body: &Value) -> (String, Value) {
+    let act = body.get("action").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    match body.get("url").filter(|u| u.as_str().is_some_and(|u| !u.is_empty())) {
+        Some(url) if verb == "action" && matches!(act.as_str(), "navigate" | "goto" | "open" | "go") => ("navigate".into(), json!({"url": url})),
+        _ => (verb.to_string(), body.clone()),
+    }
+}
+
+/// Actions that cannot change the page (`LOOKS` in the driver).
+fn only_looks(action: &str) -> bool {
+    matches!(action, "wait" | "extract" | "scroll" | "hover" | "viewport")
+}
+
+/// What the driver answers for this reply of the browser's: `run()` and the end
+/// of `route()` there. Pure, and pinned beside the driver by a shared fixture.
+fn as_route_reply(status: u16, v: &Value, route: &Value) -> Value {
+    let error = v.get("error").filter(|e| !e.is_null() && *e != &json!(false) && *e != &json!(""));
+    if status < 400 && error.is_none() {
+        let mut out = v.as_object().cloned().unwrap_or_default();
+        out.insert("route".into(), route.clone());
+        return Value::Object(out);
+    }
+    let said = match error {
+        Some(e) => e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()),
+        None => format!("HTTP {status}"),
+    };
+    let mut out = json!({"error": said, "status": status});
+    for k in ["actions", "dialog", "code", "next"] {
+        if let Some(x) = v.get(k).filter(|x| !x.is_null()) {
+            out[k] = x.clone();
+        }
+    }
+    out
+}
+
+/// Answer a verb of a route that is on the amux browser without starting Node.
+/// start, stop, advance, goal and every verb on the computer stay with the
+/// driver. `route` is the receipt, or the browser this session has running;
+/// only a receipt is written back.
+async fn in_process(state: &AppState, r: &Request, route: &Value, saved: bool, pass: Option<&str>) -> Fast {
+    if route.is_null() && r.verb == "status" {
+        return Fast::Answered(json!({"running": false}));
+    }
+    if route.get("backend").and_then(Value::as_str) != Some("amux") || matches!(r.verb.as_str(), "start" | "stop" | "advance" | "goal") {
+        return Fast::Driver;
+    }
+    let mut route = route.clone();
+    let (verb, body) = verb_and_body(&r.verb, &r.body);
+    let acts = verb == "action" && !only_looks(body.get("action").and_then(Value::as_str).unwrap_or(""));
+    let mut changed = false;
+    if acts && route.get("touched") != Some(&json!(true)) {
+        // Before the action runs: one that never answers may still have acted.
+        route["touched"] = json!(true);
+        if saved {
+            save_receipt(&r.session, &route);
+        }
+    }
+    // The driver's own limit on one call to the browser.
+    let served = Box::pin(super::browser::serve_for_route(state, &r.session, pass, &verb, &body));
+    let (status, v) = match tokio::time::timeout(Duration::from_secs(180), served).await {
+        Ok(None) => return Fast::Driver,
+        Ok(Some(resp)) => {
+            let (parts, b) = resp.into_parts();
+            match axum::body::to_bytes(b, 16 << 20).await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                Some(v) => (parts.status.as_u16(), v),
+                None => (502, json!({"error": "the browser's reply was not JSON, or was over 16 MiB"})),
+            }
+        }
+        Err(_) => (502, json!({"error": "browser request timed out"})),
+    };
+    let out = as_route_reply(status, &v, &route);
+    if out.get("error").is_some() {
+        return if saved && !is_answer(status) {
+            Fast::Failed(json!({"status": status, "error": out["error"], "payload": v}))
+        } else {
+            Fast::Answered(out)
+        };
+    }
+    // The page the route is on, so moving to the computer opens this one.
+    if verb == "navigate" {
+        if let Some(u) = v.get("url").and_then(Value::as_str).filter(|u| u.starts_with("http")).or_else(|| body.get("url").and_then(Value::as_str)) {
+            route["url"] = json!(u);
+            changed = true;
+        }
+    }
+    if saved && changed {
+        save_receipt(&r.session, &route);
+    }
+    Fast::Answered(as_route_reply(status, &v, &route))
+}
+
+/// The receipt, written whole or not at all, as the driver writes it.
+fn save_receipt(session: &str, route: &Value) {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::OpenOptionsExt;
+    let key = format!("{:x}", Sha256::digest(session.as_bytes()));
+    let path = root().join("sessions").join(format!("{}.json", &key[..24]));
+    let tmp = path.with_extension(format!("json.{}", ulid::Ulid::new()));
+    let done = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(route.to_string().as_bytes())?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&tmp);
+        tracing::warn!(session, error = %e, measured = true, n_considered = 1, verdict = "browser_route_receipt_unsaved",
+            "the route's receipt could not be written; the last saved one stands");
+    }
 }
 
 async fn request_inner(
@@ -786,6 +1143,23 @@ async fn request_inner(
             "route":receipt
         }))).into_response();
     }
+    let mut running = Value::Null;
+    if receipt.is_null() && r.verb != "start" {
+        // A worker that started its browser with POST /api/browser/start has no
+        // route yet; the Browser tab must still be able to show and drive it.
+        if let Some(b) = crate::integrations::browser::running_all().into_iter().find(|b| b.1 == r.session) {
+            running = json!({"backend": "amux", "profile": b.0, "selected_profile": b.0, "attempts": []});
+        }
+    }
+    // The browser's own verbs are answered here. Starting Node for each one
+    // cost 173 ms at the median for a step the browser answers in 16 (parent
+    // measurement, last 3,000 `eval` steps, 2026-12-24).
+    let mut native_failed = Value::Null;
+    match in_process(&state, &r, if receipt.is_null() { &running } else { &receipt }, !receipt.is_null(), owner_pass.as_ref().map(|p| p.0.as_str())).await {
+        Fast::Answered(v) => return reply(&r, v, "in_process"),
+        Fast::Failed(v) => native_failed = v,
+        Fast::Driver => {}
+    }
     // Serialize publication/launch of the shared Chrome snapshot across workers.
     // Unlike a filesystem lease, this recovers on driver/server termination.
     let mut chrome_profiles = std::collections::BTreeSet::new();
@@ -839,12 +1213,13 @@ async fn request_inner(
     if let Some(p) = &owner_pass {
         context["owner_pass"] = json!(p.0);
     }
-    // A worker that started its browser with POST /api/browser/start has no
-    // route yet; the Browser tab must still be able to show and drive it.
-    if receipt.is_null() && r.verb != "start" {
-        if let Some(b) = crate::integrations::browser::running_all().into_iter().find(|b| b.1 == r.session) {
-            context["running"] = json!({"backend": "amux", "profile": b.0, "selected_profile": b.0, "attempts": []});
-        }
+    if !running.is_null() {
+        context["running"] = running;
+    }
+    // The browser already failed this verb above: the driver moves the route
+    // on from there and never runs the verb a second time.
+    if !native_failed.is_null() {
+        context["native_failed"] = native_failed;
     }
     // An unused fallback must not prevent an allowed native profile from
     // opening. Enforce each fallback's quiet policy verdict when it is tried.
@@ -917,7 +1292,7 @@ async fn request_inner(
     // CUA may provision the exact desktop image (Docker's bounded 30-minute
     // build). An outer 240s limit otherwise repeatedly cancels every cold build.
     // Ordinary driver calls retain their own shorter transport/action limits.
-    let deadline_s = if r.verb == "goal" || (c.allow_cua && r.verb != "stop") {
+    let deadline_s = if r.verb == "goal" || (c.computer_on() && r.verb != "stop") {
         2700
     } else {
         240
@@ -926,24 +1301,7 @@ async fn request_inner(
         tokio::time::timeout(Duration::from_secs(deadline_s), child.wait_with_output()).await;
     match result {
         Ok(Ok(out)) => match serde_json::from_slice::<Value>(&out.stdout) {
-            Ok(mut v) => {
-                if let Some(d) = route_desktop(&v) {
-                    if let Some(route) = v.get_mut("route").and_then(Value::as_object_mut) {
-                        route.insert("desktop".into(), json!(d));
-                    }
-                }
-                let code = v
-                    .get("status")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| StatusCode::from_u16(n as u16).ok())
-                    .unwrap_or(StatusCode::OK);
-                let backend = v
-                    .pointer("/route/backend")
-                    .and_then(Value::as_str)
-                    .unwrap_or("none");
-                tracing::info!(verdict="browser_route_result",session=%r.session,verb=%r.verb,backend,status=code.as_u16(),attempts=?v.get("attempts").or_else(||v.pointer("/route/attempts")),cleanup_verdict=?v.get("cleanup_verdict"),cleanup_events=?v.get("cleanup_events"),"browser ladder request completed");
-                (code, Json(v)).into_response()
-            }
+            Ok(v) => reply(&r, v, "driver"),
             Err(e) => {
                 // Driver input and output can contain credentials and page
                 // data. Retain process/size evidence without logging either.

@@ -39,7 +39,8 @@ use tokio_tungstenite::tungstenite::Message as TMsg;
 pub const MIN_REASON_CHARS: usize = 12;
 
 pub const WITHHELD_NOTE: &str = "cdp_port is withheld: drive the browser with `amux browser route` (state, shot, action). \
-Only if a route cannot do the job, ask again with cdp_reason=<why the route cannot do it>; you will get a logged CDP proxy port.";
+If the browser cannot do the job, move the page to the computer: `amux browser route advance`. \
+A test harness that needs the port itself says why in cdp_reason and gets a logged proxy.";
 
 #[derive(Clone)]
 struct Proxy {

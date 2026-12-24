@@ -1,5 +1,5 @@
 ---
-description: Fallback only. Drive web pages with `amux browser route` (start, state, shot, action) first; use this raw Chrome DevTools Protocol CLI only when a route cannot do the job, and say why. Connects to real Chrome tabs with existing logins.
+description: For the owner's own use, when the owner asks for their real Chrome by name. Workers drive web pages with `amux browser route`, and move to the computer with `amux browser route advance` when the browser cannot do it.
 allowed-tools: Bash, Read
 argument-hint: <command> [args...]
 ---
@@ -8,12 +8,12 @@ argument-hint: <command> [args...]
 
 Control the user's **live Chrome browser** via Chrome DevTools Protocol. Connects to real tabs with existing cookies/logins — no fresh browser needed.
 
-## Route first, CDP only when a route cannot do it
+## Browser, then computer; this only when the owner asks for it
 
-The owner, 2026-10-27: "i prefer using amux browser and only cdp if we cannot accomplish".
-`amux browser route start|state|shot|action` covers clicking, typing, reading,
-screenshots, eval and downloads on amux's saved profiles, and every verb is
-audited. Use this CLI only for what a route cannot do, and say so:
+The owner, 2026-12-24: "Ideally no cdp just computer and browser use". Use
+`amux browser route start|state|shot|action`, then `amux browser route advance`
+to move the page to the computer. Run this CLI only when the owner asks for
+their own Chrome, and say so:
 
 ```bash
 AMUX_CDP_REASON="<why the route cannot do it>" AMUX_PROFILE=<profile> node skills/chrome-cdp/scripts/cdp.mjs list

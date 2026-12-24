@@ -1,5 +1,5 @@
 ---
-description: Use when the user asks to interact with a web page, take a screenshot of a site, click or type in Chrome, scrape content, or debug a web UI. Connects to real Chrome tabs with existing logins.
+description: For the owner's own use, when the owner asks for their real Chrome by name. Web pages go through `amux browser route`, then the computer (`amux browser route advance`).
 allowed-tools: Bash, Read
 argument-hint: <command> [args...]
 context: fork

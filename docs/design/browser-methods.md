@@ -14,8 +14,9 @@ commands actually sent across amux.
 `boundaries-self`).
 
 - **Backends** are where the browser runs: `amux` (the server's Chrome for a
-  saved profile), `cdp` (a headless copy of the Chrome profile chosen in
-  Browser route settings) and `cua` (the sandboxed desktop). A route tries them
+  saved profile) and `cua` (the computer, a sandboxed desktop with a real
+  window). `cdp` (a headless copy of a Chrome profile) left the ladder on
+  2026-12-24; see "Two surfaces" below. A route tries them
   in `ladder` order. The driver holds them in one registry
   (`BACKENDS` in `scripts/browser-route-driver.mjs`), so a new backend is one
   entry with `start` and `verb`.
@@ -88,6 +89,53 @@ profile always opened the saved default. `amux browser for` named
 landed on a sign-in page. Now a start with no profile uses the same selector
 as `amux browser for` (`site_choice` in `api/browser.rs`), and the receipt
 records `profile_chosen_by` (`named`, `site` or `default`).
+
+## Two surfaces (2026-12-24)
+
+Owner: workers get "stuck when they could've just tried a different
+computer/browser/cdp r whatever approach. Ideally no cdp just computer and
+browser use".
+
+Measured over 2026-12-10 to 12-24, from `session_events`: 376 of 1,450 route
+starts were refused for asking for a visible window, and 323 of those were
+followed by the same start, refused again (median 0.6 s later). 368 came from
+one caller, the Claude account reader (`scripts/claude-rotate.py`). The advice
+shown on a bot check was itself to open a visible window. `advance` was used 47
+times, and could reach the computer only for profiles where someone had
+switched it on.
+
+What changed:
+
+- The ladder is `amux`, then `cua`. The `cdp` backend's code stays for an owner
+  whose own `ladder` names it and for routes opened before the change, which
+  now advance to the computer.
+- The computer is on unless the owner turned it off. `allow_cua` is true, false
+  or unset. A saved `false` is kept as off: the settings form always wrote the
+  checkbox, so an old `false` may only mean nobody ticked it, and that cannot be
+  told apart.
+- A worker's `headless:false` runs without a window and says so
+  (`window_note`). Nothing opens on the owner's screen, as before.
+- A page that opens on a bot check moves to the computer once, if nothing was
+  typed or clicked and the computer is already running. It never builds the
+  computer inside a worker's `start`.
+- Every failed call carries `next`, one command. The same call failing the same
+  way three times carries `repeating`, naming the other surface. A refusal that
+  is a rule (scope, an approval, the owner holding the browser) names none.
+
+- `advance` opens the page the browser is on now. It used to open the page the
+  route was started on.
+- While a route is on the amux browser, the server answers `state`,
+  `screenshot`, `action`, `navigate`, `status`, `keepalive` and `inspect` itself.
+  Before, each one started a Node process (an `eval` step took 16 ms in the
+  browser and 173 ms through the route, at the median of 3,000). `start`,
+  `stop`, `advance`, `goal` and everything on the computer still go through the
+  driver, and so does moving on from a failed step, which is never run twice.
+  `browser_route_result` logs `served=in_process` or `served=driver`.
+
+Verdicts: `browser_window_not_opened`, `browser_moved_to_computer`,
+`browser_not_moved_to_computer`, `browser_route_next_named`,
+`browser_route_repeating`. Which surface a model picks from these instructions
+is measured by `evals/surface-choice/`.
 
 ## Verification
 

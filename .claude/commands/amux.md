@@ -430,11 +430,14 @@ amux browser route action '{"action":"click","selector":"<observed-selector>"}'
 amux browser route stop
 ```
 
-The shared route uses Amux, then direct CDP with the Chrome identity preselected
-in Browser → Browser route settings, then CUA if enabled. Replies identify the
-actual backend/profile and attempted routes. A failed mutation is never replayed
-on a fallback: observe again before retrying. Scope refusals stay refusals. An occupied native profile uses the configured isolated CDP copy; its current worker keeps its browser and tabs. CUA currently transfers cookies; localStorage and IndexedDB stay in
-full Chrome snapshots. A worker owns its tab, never an arbitrary existing tab.
+There are two surfaces: the browser, then the computer (a sandboxed desktop with
+a real window). `amux browser route advance '{"reason":"..."}'` moves the page to
+the computer; a page that opens on a bot check moves by itself and says `moved`.
+Every failure carries `next`, the command to run: never repeat a refused call
+unchanged. A failed action is never replayed after a move, so observe first. Scope
+refusals stay refusals on both. A busy profile is joined in a tab of your own.
+Cookies move to the computer; localStorage and IndexedDB do not. A CAPTCHA, a
+password or a 2-step prompt is the owner's.
 
 ---
 

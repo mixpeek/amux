@@ -7,8 +7,12 @@
 # moves to the next only when one cannot serve the request. Today:
 #   amux  the server's own Chrome for a saved profile (joins the running
 #         browser in a tab of its own when another session holds the profile)
-#   cdp   a headless copy of the selected Chrome profile (Browser route settings)
-#   cua   the sandboxed desktop (only when CUA is enabled for the profile)
+#   cua   the computer: a sandboxed desktop with a real browser window. On for
+#         every profile unless the owner turned it off there.
+# `cdp`, a headless copy of a Chrome profile, left the ladder on 2026-12-24
+# (owner: "just computer and browser use"). Its copies aged, and it was a second
+# windowless browser, so it failed where the first one had. An owner's own
+# `ladder` can still name it.
 #
 # AGENTS are methods that take a natural-language goal and drive whichever
 # backend the route is on, through the same state, screenshot and action verbs
@@ -31,19 +35,15 @@
 # included) to that host, which is why every agent starts disabled.
 
 version = 1
-ladder = ["amux", "cdp", "cua"]
+ladder = ["amux", "cua"]
 
 [[backend]]
 id = "amux"
 description = "The amux-managed Chrome for the saved profile; a second session joins it in its own tab."
 
 [[backend]]
-id = "cdp"
-description = "Headless copy of the Chrome profile chosen in Browser route settings."
-
-[[backend]]
 id = "cua"
-description = "The sandboxed desktop (amux computer), when CUA is enabled for the profile."
+description = "The computer: a sandboxed desktop (amux computer), with the profile's cookies."
 
 # OpAgent (codefuse-ai, Apache-2.0): a vision-language web agent that reads a
 # screenshot and answers with one tool call per step, coordinates on a

@@ -1,8 +1,8 @@
-//! Computer-use sandboxes (AMUX-5300): rung 3 of the access ladder.
+//! Computer-use sandboxes (AMUX-5300): the second of two surfaces, after the browser.
 //!
-//! The owner, 2026-09-27: "if u cant access something via amux browser, then use
-//! cdp, if cdp doesnt work use https://github.com/trycua/cua". This module is
-//! that third rung: a disposable Linux desktop in a Docker container, driven
+//! The owner, 2026-09-27: "if u cant access something via amux browser [...] use
+//! https://github.com/trycua/cua", and 2026-12-24: "just computer and browser
+//! use". This module is the computer: a disposable Linux desktop in a Docker container, driven
 //! by pixels and keystrokes, one per worker lane.
 //!
 //! ARCHITECTURE: amux speaks CUA's `computer-server` HTTP API directly. The
@@ -829,6 +829,29 @@ pub async fn find(lane: &str) -> anyhow::Result<Option<Sandbox>> {
         .find(|b| b.name == name && b.running()))
 }
 
+/// Whether a page could move here now, without creating a VM or building the
+/// image. `Err` says what is missing and the command that fixes it.
+pub async fn ready_now(home: &Path, lane: &str) -> Result<(), String> {
+    const FIX: &str = "amux computer start sets it up (the first time can take up to 30 minutes), then amux browser route advance";
+    if !enabled_for(home, lane) {
+        return Err("computer use is off for this worker (AMUX_COMPUTER=0)".into());
+    }
+    let probe = probe_docker().await;
+    if !probe.up {
+        return Err(format!("the computer is not running: {}. {FIX}", probe.error.unwrap_or_default()));
+    }
+    let boxes = list().await.map_err(|e| format!("the computer could not be read: {e}"))?;
+    let lim = limits();
+    if let Some(holders) = cap_refusal(&boxes, lane, lim.max) {
+        return Err(format!("every computer is in use ({}); one frees up after it is idle, then amux browser route advance", holders.join(", ")));
+    }
+    let tag = image_tag(&lim.base_image);
+    match docker(&["image", "inspect", &tag, "--format", "{{.Id}}"], Duration::from_secs(15)).await {
+        Ok(o) if o.ok => Ok(()),
+        _ => Err(format!("the computer's image is not built yet. {FIX}")),
+    }
+}
+
 pub async fn start(home: &Path, lane: &str) -> Result<Started, Refusal> {
     if !enabled_for(home, lane) {
         return Err(refuse(
@@ -1309,14 +1332,14 @@ pub async fn export_profile_cookies(
 // Context: what a worker needs to know, derived live
 // ---------------------------------------------------------------------------
 
-/// The ladder and the verbs, as text a worker reads once. Profiles are
+/// The two surfaces and the verbs, as text a worker reads once. Profiles are
 /// passed in so the rendering is pure.
 pub fn context_text(profiles: &[(String, Vec<String>)], lim: &Limits) -> String {
     let mut s = String::new();
     s.push_str("amux computer: a disposable Linux desktop (XFCE/Kasm, Chromium, Firefox, terminal) driven by pixels.\n");
-    s.push_str("Access ladder: 1) amux browser (/api/browser, amux Chrome profiles)  2) CDP through the Chrome profile selected in Browser tab → fallback settings  3) this sandbox, only when 1 and 2 cannot reach it.\n");
+    s.push_str("Two surfaces. 1) The browser (amux browser route) for any web page.  2) The computer (this sandbox desktop) when the browser cannot do it: a bot check, a page that needs a real window, a native file dialog. amux browser route advance moves the page the browser has open to here.\n");
     s.push_str("A native app on the owner's Mac (not a web page): amux computer mac (list_apps, list_windows, get_window_state, click, type_text, set_value, run_steps), in the background through the amux Mac app, only for the apps the owner lists in AMUX_MAC_APPS for you.\n");
-    s.push_str("Choose identity and purpose first with amux browser profiles / amux browser for URL. Use amux browser route for the shared ladder. Cookie evidence needs a live site check; observe again after any handoff.\n");
+    s.push_str("Choose identity and purpose first with amux browser profiles / amux browser for URL. Cookie evidence needs a live site check; observe again after any handoff.\n");
     s.push_str("Verbs: amux computer start | screenshot (then Read the path) | click X Y | double-click X Y | move X Y | type TEXT | key KEY (enter, ctrl+l) | scroll DX DY | open URL [--profile NAME] | stop\n");
     s.push_str("Loop: screenshot, read coordinates off the image, act, screenshot again to confirm. Stop when done.\n");
     s.push_str(&format!(

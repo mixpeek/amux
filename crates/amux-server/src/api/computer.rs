@@ -323,9 +323,8 @@ async fn context_payload() -> Value {
         "profiles": profiles.iter().map(|(n, h)| json!({"name": n, "top_sites": h})).collect::<Vec<_>>(),
         "profiles_note": "top six sites per profile by cookie count; full lists at GET /api/browser/profiles",
         "ladder": [
-            "1. amux browser: /api/browser/* on amux Chrome profiles",
-            "2. CDP using the owner-selected Chrome fallback in Browser tab",
-            "3. amux computer: this sandbox, only when 1 and 2 cannot reach it",
+            "1. browser: amux browser route on a saved profile, for any web page",
+            "2. computer: this sandbox, when the browser cannot do it (amux browser route advance moves the page here)",
         ],
         "routes": CATALOG,
         "limits": lim,

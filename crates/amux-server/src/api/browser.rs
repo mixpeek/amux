@@ -1389,12 +1389,22 @@ async fn start(
     let reason = body.as_ref().and_then(|Json(b)| b.cdp_reason.clone());
     let session = explicit_session(body.as_ref().and_then(|Json(b)| b.session.as_deref()), &headers)
         .unwrap_or_else(|| "owner".to_string());
+    let mut body = body;
+    let no_window = body.as_mut().is_some_and(|Json(b)| {
+        let worker = explicit_session(b.session.as_deref(), &headers).unwrap_or_default();
+        !worker.trim().is_empty() && keep_off_owner_screen(&worker, &b.profile, &mut b.headless)
+    });
     let resp = start_inner(State(state.clone()), headers, body).await;
     let (parts, b) = resp.into_parts();
     let bytes = axum::body::to_bytes(b, 16 << 20).await.unwrap_or_default();
     let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
         return Response::from_parts(parts, axum::body::Body::from(bytes));
     };
+    if let (true, Some(o)) = (no_window && parts.status.is_success(), v.as_object_mut()) {
+        o.insert("window_note".into(), json!(format!("No window was opened: a worker's window would land on the owner's screen. \
+            The page runs without one. To sign in, the owner uses the dashboard Browser tab (#browser={session}). \
+            A page that needs a real window goes to the computer: {}", super::browser_next::TO_COMPUTER)));
+    }
     super::cdp_proxy::gate(&state, &session, reason.as_deref(), &mut v, &[("/cdp_port", "/profile")]).await;
     (parts.status, Json(v)).into_response()
 }
@@ -1459,36 +1469,6 @@ async fn start_inner(
         super::browser_scope::profile_allowed(attrib.as_deref().unwrap_or(""), &body.profile)
     {
         return denied.response();
-    }
-    // NEVER ON THE OWNER'S SCREEN BY DEFAULT (owner, 12-11: "worker clicks
-    // and typing never land on the screen the owner is using"). A worker's start
-    // is headless unless it asks for a window; asking is refused unless that
-    // worker is switched on with AMUX_BROWSER_OWNER_SCREEN=1. The owner's own
-    // starts (no worker attribution) are unchanged.
-    if let Some(worker) = attrib.as_deref().filter(|w| !w.trim().is_empty()) {
-        // The server's own publisher (social posts through a signed-in page)
-        // is not a worker: it needs a real, headed Chrome, because a page
-        // that reads "HeadlessChrome" in the user agent gets a sign-in
-        // challenge (LinkedIn signed the owner out on 2026-12-15). Its window
-        // launches minimized to the Dock, so it is never on the owner's
-        // screen. This refusal failed every LinkedIn page post from 12-11.
-        let server_minimized = SERVER_DRIVE.try_with(|_| ()).is_ok() && chrome::start_minimized_by_default();
-        if server_minimized && body.headless == Some(false) {
-            tracing::info!(session = worker, profile = %body.profile, measured = true, n_considered = 1,
-                verdict = "browser_server_publisher_minimized",
-                "browser: the server's own publisher opens a headed window, minimized to the Dock");
-        }
-        if headed_refused(body.headless, server_minimized, || owner_screen_allowed(&home, worker)) {
-            tracing::warn!(worker, profile = %body.profile, measured = true, n_considered = 1,
-                verdict = "browser_owner_screen_refused",
-                "browser: a worker asked for a visible window on the owner's screen; refused");
-            return err(StatusCode::FORBIDDEN, json!({
-                "ok": false, "code": "owner_screen_refused", "desktop": DESKTOP_OWNER_SCREEN,
-                "error": "a visible window opens on the owner's screen; workers run headless",
-                "next": format!("Drop headless:false (the page runs headless; the owner signs in through the dashboard Browser tab's live view), \
-                    use the sandbox desktop (amux computer), or ask the owner to set {OWNER_SCREEN_KEY}=1 for {worker}."),
-            }));
-        }
     }
     // A CHROME-SYNCED PROFILE NEEDS THE REAL KEYCHAIN (#568). Its copied
     // cookies are encrypted with the owner's "Chrome Safe Storage" key. Chrome
@@ -2117,14 +2097,44 @@ pub(crate) fn start_desktop(headless: bool, minimized: bool) -> &'static str {
     }
 }
 
-/// Process env first, then worker > group > global, like every scoped switch.
-/// Whether a start that asked for a window is refused: a headed start that is
-/// neither the server's own minimized publisher nor a worker the owner
-/// switched on for his screen.
-fn headed_refused(headless: Option<bool>, server_minimized: bool, owner_screen: impl FnOnce() -> bool) -> bool {
-    headless == Some(false) && !server_minimized && !owner_screen()
+/// NEVER ON THE OWNER'S SCREEN BY DEFAULT (owner, 12-11: "worker clicks and
+/// typing never land on the screen the owner is using"). A worker's start that
+/// asks for a window runs without one, unless the owner switched that worker
+/// on (AMUX_BROWSER_OWNER_SCREEN=1). True when a window was asked for and not
+/// given. This was a 403 until 2026-12-24: 376 of 1,450 starts in 14 days, 323
+/// of them followed by the same start again.
+fn keep_off_owner_screen(worker: &str, profile: &str, headless: &mut Option<bool>) -> bool {
+    // The server's own publisher (social posts through a signed-in page) is
+    // not a worker: it needs a real, headed Chrome, because a page that reads
+    // "HeadlessChrome" in the user agent gets a sign-in challenge (LinkedIn
+    // signed the owner out on 2026-12-15). Its window launches minimized to
+    // the Dock, so it is never on the owner's screen.
+    let server_minimized = SERVER_DRIVE.try_with(|_| ()).is_ok() && chrome::start_minimized_by_default();
+    if server_minimized && *headless == Some(false) {
+        tracing::info!(session = worker, profile, measured = true, n_considered = 1,
+            verdict = "browser_server_publisher_minimized",
+            "browser: the server's own publisher opens a headed window, minimized to the Dock");
+    }
+    let off = window_off(headless, server_minimized, || owner_screen_allowed(&chrome::amux_home(), worker));
+    if off {
+        tracing::warn!(worker, profile, measured = true, n_considered = 1, verdict = "browser_window_not_opened",
+            "browser: a worker asked for a visible window; started without one");
+    }
+    off
 }
 
+/// Pure half: turns a worker's window request into a start with no window,
+/// unless it is the server's minimized publisher or a worker the owner
+/// switched on for his screen.
+fn window_off(headless: &mut Option<bool>, server_minimized: bool, owner_screen: impl FnOnce() -> bool) -> bool {
+    let off = *headless == Some(false) && !server_minimized && !owner_screen();
+    if off {
+        *headless = Some(true);
+    }
+    off
+}
+
+/// Process env first, then worker > group > global, like every scoped switch.
 fn owner_screen_allowed(home: &std::path::Path, worker: &str) -> bool {
     crate::environment::resolve_in(home, crate::environment::Scope::Lane(worker), OWNER_SCREEN_KEY,
         crate::environment::process(OWNER_SCREEN_KEY).as_deref())
@@ -4397,6 +4407,54 @@ async fn drive_status_inner(state: &AppState, session: &str, verb: &str, body: V
     }
 }
 
+/// One verb of a route that is on the amux browser, answered without the Node
+/// driver. The same handlers the driver reaches over HTTP, called with the
+/// same identity, so every check in them (profile scope, the outbound
+/// approval, the take over) and every audit event is the same one. `None`
+/// means the driver must serve it. Keep in step with `native()` in
+/// scripts/browser-route-driver.mjs; tests/fixtures/route-parity.json pins both.
+pub(crate) async fn serve_for_route(state: &AppState, session: &str, pass: Option<&str>, verb: &str, body: &Value) -> Option<Response> {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-amux-session", axum::http::HeaderValue::from_str(session).ok()?);
+    if let Some(p) = pass {
+        headers.insert(super::browser_takeover::PASS_HEADER, axum::http::HeaderValue::from_str(p).ok()?);
+    }
+    let own = Some(session.to_string());
+    let st = || State(state.clone());
+    let mut body = if body.is_null() { json!({}) } else { body.clone() };
+    body.as_object_mut()?.insert("session".into(), json!(session));
+    Some(match verb {
+        "state" => state_verb(st(), headers, Query(SessionQuery { session: own })).await,
+        "screenshot" => screenshot(st(), headers, Query(ShotQuery { session: own, url: None })).await,
+        "status" => status(st(), headers, Query(Default::default())).await,
+        "inspect" => inspect(headers, Query(InspectQuery::default())).await,
+        "inspect/clear" => inspect_clear(headers, Some(Json(body))).await,
+        "keepalive" => keepalive(headers, Query(SessionQuery::default())).await,
+        "navigate" => navigate(st(), headers, Some(Json(serde_json::from_value(body).ok()?))).await,
+        "action" => {
+            // The driver turns a selector click into the point it is at.
+            let selector = body.get("selector").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            if let (Some("click"), Some(sel)) = (body.get("action").and_then(Value::as_str), selector) {
+                let script = format!("(()=>{{const e=document.querySelector({});if(!e)throw Error('selector missing');e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height/2}};}})()", json!(sel));
+                let seen = action(st(), headers.clone(), Some(Json(json!({"action": "eval", "script": script, "session": session})))).await;
+                if !seen.status().is_success() {
+                    return Some(seen);
+                }
+                let bytes = axum::body::to_bytes(seen.into_body(), 1 << 20).await.ok()?;
+                let v: Value = serde_json::from_slice(&bytes).ok()?;
+                if v.get("error").is_some_and(|e| !e.is_null()) {
+                    return Some(Json(v).into_response());
+                }
+                let o = body.as_object_mut()?;
+                o.extend(v.pointer("/data/result").and_then(Value::as_object).cloned().unwrap_or_default());
+                o.remove("selector");
+            }
+            action(st(), headers, Some(Json(body))).await
+        }
+        _ => return None,
+    })
+}
+
 async fn action_inner(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -5524,7 +5582,7 @@ mod unsynced_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// MHC-816, reported by mixpeek-homepage-claude with two measured incidents
     /// on 2026-09-14: `/api/browser/stop` killed another lane's browser while
     /// the caller's stayed alive, and the second time the body named the
@@ -5656,7 +5714,7 @@ mod tests {
     use std::sync::Arc;
     use tower::ServiceExt;
 
-    fn test_state() -> AppState {
+    pub(crate) fn test_state() -> AppState {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(crate::db::Store::open(&dir.path().join("t.db")).unwrap());
         crate::test_tempdirs::keep(dir);
@@ -5675,27 +5733,27 @@ mod tests {
             .with_state(test_state())
     }
 
-    /// Owner, 12-11: worker clicks never land on the owner's screen. A
-    /// worker asking for a visible window is refused before any launch.
-    #[tokio::test]
-    async fn a_workers_visible_window_is_refused_before_launch() {
-        // Headless is never refused; a worker's window is, unless the owner
-        // switched that worker on; the server's minimized publisher is not.
-        assert!(!headed_refused(Some(true), false, || false));
-        assert!(!headed_refused(None, false, || false));
-        assert!(headed_refused(Some(false), false, || false), "a worker's window");
-        assert!(!headed_refused(Some(false), false, || true), "a worker the owner switched on");
-        assert!(!headed_refused(Some(false), true, || false), "the server's minimized publisher");
+    /// Owner, 12-11: worker clicks never land on the owner's screen. A worker
+    /// asking for a visible window gets the page without one.
+    #[test]
+    fn a_workers_visible_window_never_opens() {
+        let run = |asked: Option<bool>, publisher: bool, switched_on: bool| {
+            let mut h = asked;
+            let off = window_off(&mut h, publisher, || switched_on);
+            (off, h)
+        };
+        assert_eq!(run(Some(false), false, false), (true, Some(true)), "a worker's window becomes headless");
+        assert_eq!(run(Some(true), false, false), (false, Some(true)));
+        assert_eq!(run(None, false, false), (false, None), "unset already launches headless");
+        assert_eq!(run(Some(false), false, true), (false, Some(false)), "a worker the owner switched on");
+        assert_eq!(run(Some(false), true, false), (false, Some(false)), "the server's minimized publisher");
         assert_eq!(start_desktop(true, false), DESKTOP_HEADLESS);
         assert_eq!(start_desktop(false, true), DESKTOP_OWNER_SCREEN_MINIMIZED);
-        if std::env::var(OWNER_SCREEN_KEY).is_ok() {
-            return; // the process env would allow it; nothing to assert here
+        if std::env::var(OWNER_SCREEN_KEY).is_err() {
+            let mut h = Some(false);
+            assert!(keep_off_owner_screen("owner-screen-test-worker", "owner-screen-test", &mut h));
+            assert_eq!(h, Some(true), "through the scoped switch too");
         }
-        let (st, v, _) = send(&app(), "POST", "/api/browser/start",
-            Some(r#"{"session":"owner-screen-test-worker","profile":"owner-screen-test","headless":false,"url":"about:blank"}"#)).await;
-        assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
-        assert_eq!(v["code"], "owner_screen_refused", "{v}");
-        assert!(v["next"].as_str().unwrap_or("").contains(OWNER_SCREEN_KEY), "{v}");
     }
 
     async fn send(

@@ -231,13 +231,19 @@ const BACKENDS={
     verb:(ctx,state,verb,b)=>cua(ctx,state,verb,b),
   },
 };
-// The configured order (browser-methods.toml `ladder`), restricted to
-// backends this driver implements; CUA only when enabled for the profile.
+// The configured order (the methods registry's `ladder`), restricted to
+// backends this driver implements. The computer (cua) is on unless the owner
+// turned it off for the profile. `cdp` runs only where an owner's own ladder
+// still names it.
 export function ladder(ctx) {
-  const wanted=Array.isArray(ctx.methods?.ladder)&&ctx.methods.ladder.length?ctx.methods.ladder:['amux','cdp','cua'];
-  return wanted.filter((n,i)=>BACKENDS[n]&&wanted.indexOf(n)===i&&(n!=='cua'||ctx.config.allow_cua));
+  const wanted=Array.isArray(ctx.methods?.ladder)&&ctx.methods.ladder.length?ctx.methods.ladder:['amux','cua'];
+  return wanted.filter((n,i)=>BACKENDS[n]&&wanted.indexOf(n)===i&&(n!=='cua'||ctx.config.allow_cua!==false));
 }
-const nextRung=(ctx,backend)=>{const l=ladder(ctx);const i=l.indexOf(backend);return i<0?l.length:i+1;};
+// A route opened on `cdp` before it left the ladder moves on to the computer.
+const nextRung=(ctx,backend)=>{const l=ladder(ctx);const i=l.indexOf(backend);return i<0?(backend==='cdp'&&l.includes('cua')?l.indexOf('cua'):l.length):i+1;};
+// Actions that cannot change the page. Any other one marks the route touched,
+// so a bot check no longer moves it by itself (api/browser_routing.rs).
+const LOOKS=new Set(['wait','extract','scroll','hover','viewport']);
 async function launch(ctx,b,attempts=[],from=0) {
   if(!b.url)throw new RouteError('start requires a URL',400);
   if(!/^https?:|^about:/.test(b.url))throw new RouteError('route URL must be HTTP(S) or about:',400);
@@ -398,6 +404,8 @@ export async function route(ctx,verb,b={},reopened=false) {
     const reason=typeof b.reason==='string'?b.reason.trim():'';
     if(!reason)throw new RouteError('advance requires a reason describing the unmet goal',400);
     if(nextRung(ctx,state.backend)>=ladder(ctx).length)throw new RouteError(`${state.backend} is the final configured route; report the unmet goal instead of switching accounts`,409);
+    // Links and scripts move the page too, so ask the browser where it is.
+    if(state.backend==='amux'){const at=await native(ctx,'action',{action:'eval',script:'location.href'}).then(r=>r?.data?.result,()=>null);if(/^https?:/.test(at||''))state.url=at;}
     ctx.previous_routes.push({...state,previous_routes:undefined});
     return launch(ctx,{url:state.url,profile:state.selected_profile||state.profile,selected_profile:state.selected_profile||state.profile},[...state.attempts,{backend:state.backend,verdict:'goal_unmet',reason:reason.slice(0,500)}],nextRung(ctx,state.backend));
   }
@@ -427,7 +435,12 @@ export async function route(ctx,verb,b={},reopened=false) {
     // The amux backend's actions pass the server's outbound gate on their own;
     // a CDP or CUA write on an outbound site asks it first (api/outbound.rs).
     if(verb==='action'&&state.backend!=='amux')await outboundCheck(ctx,state,b);
+    if(verb==='action'&&!state.touched&&!LOOKS.has(b.action)){state.touched=true;keep();}
+    // The server already ran this verb in the browser and it failed
+    // (api/browser_routing.rs in_process): go on from there, never run it twice.
+    if(ctx.native_failed){const f=ctx.native_failed;ctx.native_failed=null;throw Object.assign(new RouteError(f.error,f.status),{payload:f.payload});}
     const result=await backend.verb(ctx,state,verb,b);
+    if(verb==='navigate'&&state.backend==='amux')state.url=/^http/.test(result.url||'')?result.url:b.url;
     if(verb==='stop')rmSync(ctx.receipt,{force:true});else keep();return {...result,route:state,...(ctx.cleanup_events.length?{cleanup_events:ctx.cleanup_events}:{})};
   } catch(e) {
     // A closed CDP browser (released after inactivity, stopped, or gone with a

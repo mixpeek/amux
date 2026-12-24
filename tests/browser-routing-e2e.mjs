@@ -30,7 +30,7 @@ let page=fixture.pages()[0];await page.goto(siteUrl+'/seed');await page.evaluate
 const cookies=await fixture.cookies();await fixture.close();
 writeFileSync(join(profileDir,'cookies.json'),JSON.stringify(cookies),{mode:0o600});writeFileSync(join(profileDir,'state.json'),JSON.stringify({cookies,origins:[]}),{mode:0o600});
 const primary={native_profile:profile,chrome_profile:'Default',cua_profile:profile,allow_cua:false};
-const ctx={base,home,session,config:primary,chrome_root:source,chrome_binary:chrome};
+const ctx={base,home,session,config:primary,methods:{ladder:['amux','cdp','cua']},chrome_root:source,chrome_binary:chrome};
 const request=(verb,body={},context=ctx)=>run({context,verb,body});
 const poll=async(fn)=>{const end=Date.now()+10000;let v;do{v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,100));}while(Date.now()<end);throw Error('condition did not become true');};
 const getText=async context=>{const d=await request('state',{},context);return JSON.stringify(d.data||d);};

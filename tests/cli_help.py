@@ -18,7 +18,7 @@ CLI = ROOT / "amux"
 HIDDEN = {
     "tunnel": "retired: prints the `amux publish` replacement and exits 2",
     "order": "owner-configured harness capability for agents (.claude/rules/harness-order.md)",
-    "cdp": "agent browser rung below `amux browser`; driven through the chrome-cdp skill",
+    "cdp": "the owner's real Chrome, for the owner's own use; workers use `amux browser route` and `amux computer`",
 }
 
 

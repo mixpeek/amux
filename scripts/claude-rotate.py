@@ -1194,12 +1194,16 @@ def claude_ai(email, js):
     """Run `js` inside claude.ai in `email`'s browser profile; its JSON result, or
     {"error": ...}."""
     profile = reset_profile(email)
-    start = _route("start", json.dumps({"profile": profile, "url": "https://claude.ai/settings/usage",
-                                        "headless": False}))
+    # No window: amux never opens one on the owner's screen for this, and asking
+    # was refused every time (368 of 376 refusals, 2026-12-10 to 12-23). `move`
+    # false: this reads the page by script, which the computer cannot do.
+    start = _route("start", json.dumps({"profile": profile, "url": "https://claude.ai/settings/usage", "move": False}))
     if not start.get("ok"):
         return {"error": "browser %s did not start: %s" % (profile, str(start.get("error") or start)[:200])}
     try:
-        # Wait out Cloudflare's check and claude.ai's own redirect
+        if start.get("bot_check"):
+            return {"error": "claude.ai shows a bot check to profile %s, so its page cannot be read here" % profile}
+        # Wait out claude.ai's own redirect
         # (/settings/usage -> /new#settings/usage): an eval mid-navigation runs
         # in a page with no origin and its fetch fails (2026-11-11).
         settled = 0

@@ -1,0 +1,178 @@
+[
+ {
+  "name": "a page read",
+  "status": 200,
+  "browser": {
+   "ok": true,
+   "url": "https://shop.example/cart",
+   "title": "Cart",
+   "elements": []
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "ok": true,
+   "url": "https://shop.example/cart",
+   "title": "Cart",
+   "elements": [],
+   "route": {
+    "backend": "amux",
+    "profile": "shop",
+    "selected_profile": "shop",
+    "url": "https://shop.example/cart",
+    "attempts": []
+   }
+  }
+ },
+ {
+  "name": "an action's result",
+  "status": 200,
+  "browser": {
+   "ok": true,
+   "data": {
+    "result": 42
+   }
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "ok": true,
+   "data": {
+    "result": 42
+   },
+   "route": {
+    "backend": "amux",
+    "profile": "shop",
+    "selected_profile": "shop",
+    "url": "https://shop.example/cart",
+    "attempts": []
+   }
+  }
+ },
+ {
+  "name": "a refusal keeps its code and next step",
+  "status": 403,
+  "browser": {
+   "ok": false,
+   "code": "outbound_needs_approval",
+   "error": "needs the owner's approval",
+   "next": "POST /api/outbound",
+   "host": "x.com"
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "error": "needs the owner's approval",
+   "status": 403,
+   "code": "outbound_needs_approval",
+   "next": "POST /api/outbound"
+  }
+ },
+ {
+  "name": "a pop-up is passed on",
+  "status": 409,
+  "browser": {
+   "error": "the page is showing a pop-up",
+   "code": "dialog_open",
+   "dialog": {
+    "type": "alert",
+    "message": "hi"
+   }
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "error": "the page is showing a pop-up",
+   "status": 409,
+   "dialog": {
+    "type": "alert",
+    "message": "hi"
+   },
+   "code": "dialog_open"
+  }
+ },
+ {
+  "name": "an unknown action lists the known ones",
+  "status": 400,
+  "browser": {
+   "error": "unknown action: dance",
+   "actions": [
+    {
+     "action": "click"
+    }
+   ]
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "error": "unknown action: dance",
+   "status": 400,
+   "actions": [
+    {
+     "action": "click"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a refusal with no words",
+  "status": 404,
+  "browser": {
+   "ok": false
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "error": "HTTP 404",
+   "status": 404
+  }
+ },
+ {
+  "name": "an error on a 200 is an error",
+  "status": 200,
+  "browser": {
+   "error": "not loaded"
+  },
+  "route": {
+   "backend": "amux",
+   "profile": "shop",
+   "selected_profile": "shop",
+   "url": "https://shop.example/cart",
+   "attempts": []
+  },
+  "reply": {
+   "error": "not loaded",
+   "status": 200
+  }
+ }
+]

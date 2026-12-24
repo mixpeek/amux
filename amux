@@ -7922,13 +7922,10 @@ import shlex
 target = os.environ["TARGET"]
 url = target if "://" in target else "https://" + target
 if d.get("session_bound"):
-    # mxp-brand-a-day, 12-07: route start on this profile always stopped at
-    # Google's password page, because a device-bound session never syncs. The
-    # owner's Chrome holds the live session, so that is where to act.
-    print("  start it: amux cdp open " + shlex.quote(url) + "   (the owner's Chrome holds the live session; "
-          "route start on " + d["profile"] + " stops at the sign-in page) verdict=browser_for_session_bound", file=sys.stderr)
-    print("  an OAuth consent whose state is bound to a cookie: set that cookie in the same tab first, "
-          "amux cdp evalraw <tab> Network.setCookie '<cookie json>', then amux cdp nav <tab> <consent url>", file=sys.stderr)
+    # A device-bound session never syncs, so the profile opens on a sign-in
+    # page until the owner signs in there once (mxp-brand-a-day, 12-07).
+    print("  start it: amux browser route start " + shlex.quote(json.dumps({"url":url,"profile":d["profile"]}))
+          + "   (expect a sign-in page: the owner signs in there once, in the dashboard Browser tab) verdict=browser_for_session_bound", file=sys.stderr)
 else:
     print("  start it: amux browser route start " + shlex.quote(json.dumps({"url":url,"profile":d["profile"]})), file=sys.stderr)
 # AF-1947: cookie names are not a login. `for app.slack.com` named `ethan`
@@ -7979,21 +7976,24 @@ it. Read back values before submitting. amux browser actions lists every action;
 eval runs JavaScript; download '{"action":"download","url":"..."}' saves a file
 with the profile's sign-in. amux browser hold <profile> --for 2h keeps it open.
 A start whose page has not loaded says page_ready:false with a note; run state again.
-Drive the browser with route verbs. Raw CDP is a fallback for what a route
-cannot do: add "cdp_reason":"<why>" to start (or ?cdp_reason= on status) to get
-a logged CDP proxy port; without a reason cdp_port is withheld.
-Native refs and CDP indices require a fresh state; CUA uses screenshot x,y.
+Two surfaces: the browser, and the computer (a sandboxed desktop with a real
+window) for what the browser cannot do. Refs need a fresh state; the computer
+takes x,y from route shot.
+A failed call carries "next", the command to run. "repeating" means the same
+call failed the same way three times: do what it says instead.
+A page that opens on a bot check moves to the computer by itself and says
+"moved". A CAPTCHA, a password or a 2-step prompt is the owner's.
 Verify the intended page effect after each action; ok means dispatch only.
-If the session cannot accomplish the goal:
+If the browser cannot accomplish the goal, move the page to the computer:
 amux browser route advance '{"reason":"describe the unmet goal"}'
 Hand a whole task to a browser agent method (browser-methods.toml), which
 drives this route itself and returns its answer and a trajectory:
 amux browser route goal '{"task":"what to do","agent":"opagent"}'
-Cold CUA provisioning can take up to 30 minutes. Use amux browser route status
+The computer's first start can take up to 30 minutes. Use amux browser route status
 while a background request runs. pending means wait for that task; do not queue
 another state/action request. Never kill processes; route stop cleans your lane.
 Observe again after advancing. Never replay an uncertain submission.
-CUA is the final route. If it fails, report the unmet goal honestly.
+If the computer fails too, report the unmet goal honestly.
 ROUTE_HELP
         return 0
       fi
@@ -8105,7 +8105,7 @@ PYEOF
 amux browser profiles [--all]     — relevant profiles first; --all includes QA/recovery; '+' marks the ones you may use
 amux browser identify [profile]   — make the amux Chrome window say it is the amux window
 amux browser create <name> [url]  : create a saved profile (logins persist on disk)
-amux browser start <profile> [url] [--headed] : launch a profile (headless by default)
+amux browser start <profile> [url] : launch a profile (no window; a worker's --headed runs without one)
 amux browser stop [profile]       : stop your browser (attributed to $AMUX_SESSION)
 amux browser status               : what is running, who started it
 amux browser delete <name>        : delete a saved profile
@@ -8216,13 +8216,13 @@ PYEOF
 }
 
 # ── computer use (AMUX-5300) ────────────────────────────────────────────────
-# Rung 3 of the access ladder: amux browser, then CDP into the real Chrome,
-# then a CUA Docker desktop driven by pixels. A thin client of
+# The second of two surfaces, after the browser: a CUA Docker desktop driven by
+# pixels. A thin client of
 # /api/computer/*; every call carries X-Amux-Session because the server keys
 # one sandbox per lane and refuses unattributed calls.
 _computer_usage() {
   cat <<'EOF'
-amux computer — a disposable Linux desktop (CUA) for sites rungs 1-2 cannot reach
+amux computer: a disposable Linux desktop (CUA) for what the browser cannot do
 
   amux computer start                  Launch (or reuse) this lane's sandbox; prints the context
   amux computer status                 Every sandbox fleet-wide, idle clocks, caps
@@ -8236,7 +8236,7 @@ amux computer — a disposable Linux desktop (CUA) for sites rungs 1-2 cannot re
   amux computer open URL [--profile NAME]
                                        Chromium in the sandbox; --profile copies that
                                        amux profile's cookies in first (read-only)
-  amux computer context                Ladder, verbs, and which profile has cookies for which site
+  amux computer context                Surfaces, verbs, and which profile has cookies for which site
   amux computer stop                   Remove the sandbox (idle ones stop after 15 min anyway)
 
 This Mac's own apps (the amux Mac app runs trycua's cua-driver; owner turns it on):
@@ -8257,7 +8257,8 @@ This Mac's own apps (the amux Mac app runs trycua's cua-driver; owner turns it o
     needs the owner's OK for 30 minutes (outside_content; reads still work).
   amux computer mac activity           (GET /api/computer/mac/activity) what workers did, newest first
 
-Ladder: 1) amux browser  2) CDP into the owner's real Chrome  3) amux computer.
+Two surfaces: 1) the browser (amux browser route)  2) the computer, for a bot check, a page
+that needs a real window, or a native file dialog (amux browser route advance moves a page here).
 Loop: screenshot, read coordinates off the image, act, screenshot to confirm.
 EOF
 }
@@ -8818,21 +8819,21 @@ ${BOLD}Board:${RESET}
   amux board todo <ID>           Mark issue as todo
   amux board status <ID> <s>     Set any status
 
-${BOLD}Computer use (rung 3, after amux browser and CDP):${RESET}
+${BOLD}Computer use (when the browser cannot do it):${RESET}
   amux computer start|status     A CUA Linux desktop per lane (Docker via colima)
   amux computer screenshot       Then click X Y | type TEXT | key KEY | scroll DX DY
   amux computer open URL [--profile NAME]   Chromium, signed in with an amux profile
-  amux help computer             Verbs, ladder, and which profile has which site's cookies
+  amux help computer             Verbs, and which profile has which site's cookies
 
 ${BOLD}Browser:${RESET}
   amux browser for <url>         Recommend with identity, purpose and cookie evidence
   amux browser where <url>       Which browser/profile holds this URL's login (or where to sign in)
   amux browser sync <url>        Copy that URL's login from the owner's Chrome now, and prove it
                                  Optional: --identity EMAIL --role ROLE; verify live access
-  amux browser route start JSON  Amux → selected Chrome CDP → CUA
+  amux browser route start JSON  Open a page; a bot check moves it to the computer
   amux browser route state|shot  Observe; route action JSON; route stop when done
-  amux browser route config     Read profile-specific Chrome/CUA choices and identities
-  amux browser route advance JSON  Goal blocked? Next configured route; reason required
+  amux browser route config     Read which surfaces each profile may use
+  amux browser route advance JSON  Goal blocked? Move the page to the computer; reason required
   amux browser profiles [--all]  Relevant profiles; --all includes QA/recovery;
                                  '+' marks access allowed for this worker
   amux browser identify [prof]   Make the amux Chrome window say it IS the amux
@@ -19574,8 +19575,9 @@ $f"
   return 1
 }
 
-# `amux cdp ...`: rung 2 of the access ladder (The owner's real Chrome over CDP),
-# from ANY checkout. The helper lives in the amux repo's skills/, which lanes
+# `amux cdp ...`: the owner's real Chrome over CDP, from ANY checkout. For the
+# owner's own use and amux's sign-in sync; workers use the browser and the
+# computer (owner, 2026-12-24). The helper lives in the amux repo's skills/, which lanes
 # in other repos never see; they probed fixed ports (9222, 9223, 9229) and
 # filed "no CDP port" while Chrome listened on 9333 (2026-10-02: GS-146,
 # GS-159, GS-169, GM-25 sat in needsyou on that). The helper finds the port
@@ -19625,7 +19627,8 @@ cmd_cdp() {
     node "$script" 2>&1 | sed -n '1,30p'
     echo
     echo "The owner's Chrome carries his live sign-ins. Start with: amux cdp list; then amux cdp open <url>, amux cdp eval <target> <js>, amux cdp shot <target>."
-    echo "Stop at any password, CAPTCHA or 2-step prompt: that rung is the owner's."
+    echo "Stop at any password, CAPTCHA or 2-step prompt: that is the owner's."
+    echo "Workers: use amux browser route, then amux browser route advance (the computer)."
     return 0
   fi
   node "$script" "$@"

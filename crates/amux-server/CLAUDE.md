@@ -114,15 +114,17 @@ An owner message always reaches the worker. Holding one for the board dispatcher
 `amux browser route start '{"profile":"<saved-profile>","url":"https://..."}'`, then
 `amux browser route state`, `amux browser route shot` and
 `amux browser route action '{"action":"click","selector":"..."}'`. Omit `profile` and the route
-uses the profile `amux browser for <url>` picks. Backends are tried in the `ladder` of
-`browser-methods.toml` (Amux, then a CDP copy of the Chrome profile, then CUA when enabled).
+uses the profile `amux browser for <url>` picks. There are two surfaces, in the `ladder` of
+`browser-methods.toml`: the browser (`amux`), then the computer (`cua`, on unless the owner
+turned it off). A page that opens on a bot check moves to the computer once by itself. Every
+failure carries `next`, and a loop carries `repeating` (`api/browser_next.rs`).
 When another worker holds the profile, the Amux backend joins its browser in a tab of your own;
-it falls to the CDP copy only if joining fails, or with `"join":false`. The result's `route`
+it moves to the computer only if joining fails, or with `"join":false`. The result's `route`
 names the backend, the profile, how it was chosen and every attempt. After a handoff, observe
 again before acting; uncertain actions are never replayed. Scope refusals remain refusals.
 Login-cookie evidence is not live auth proof. `amux browser route goal '{"task":"..."}'` hands a
-whole task to an agent method from `browser-methods.toml`. Raw CDP is a fallback only when a
-route cannot do the job (owner, 2026-10-27): `cdp_port` is withheld unless the caller passes
+whole task to an agent method from `browser-methods.toml`. Workers do not drive raw CDP
+(owner, 2026-12-24); tests and the sign-in sync still may: `cdp_port` is withheld unless the caller passes
 `cdp_reason`, and what it gets is a logging proxy (`api/cdp_proxy.rs`), so the grant and every
 page-acting command land in `amux audit <worker>`.
 

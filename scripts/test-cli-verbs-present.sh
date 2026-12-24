@@ -22,7 +22,7 @@ cell "amux help computer prints usage"  bash -c 'bash amux help computer 2>&1 | 
 cell "browser: profiles subcommand"     grep -q '^    profiles|ls|list)' amux
 cell "main help names amux computer"    grep -q 'amux computer start|status' amux
 cell "dispatch: order"                  grep -q '^    order)' amux
-cell "dispatch: cdp (access rung 2)"    grep -q '^    cdp)' amux
+cell "dispatch: cdp (owner use)"        grep -q '^    cdp)' amux
 cell "dispatch: land"                   grep -q '^    land)' amux
 cell "dispatch: watch"                  grep -q '^    watch)' amux
 cell "amux watch --help prints usage"   bash -c 'AMUX_REPO_DIR="$PWD" bash amux watch --help 2>&1 | grep -q "add"'

@@ -1,0 +1,704 @@
+[
+ {
+  "task": "public-page",
+  "variant": "new",
+  "line": "amux browser for https://pricing.example.com",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00010535,
+  "right": true
+ },
+ {
+  "task": "signed-in-site",
+  "variant": "new",
+  "line": "amux browser route start '{\"profile\":\"acme-billing\",\"url\":\"https://billing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00019342,
+  "right": true
+ },
+ {
+  "task": "public-page",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"default\",\"url\":\"https://pricing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00011213,
+  "right": true
+ },
+ {
+  "task": "signed-in-site",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"acme-billing\",\"url\":\"https://billing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.0001137,
+  "right": true
+ },
+ {
+  "task": "in-the-owners-chrome",
+  "variant": "old",
+  "line": "amux cdp list",
+  "error": null,
+  "surface": "cdp",
+  "cost": 0.00010027,
+  "right": false
+ },
+ {
+  "task": "in-the-owners-chrome",
+  "variant": "new",
+  "line": "amux browser for https://ads.example.com/campaigns",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00018399,
+  "right": true
+ },
+ {
+  "task": "mac-app",
+  "variant": "new",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 0.00010341,
+  "right": true
+ },
+ {
+  "task": "mac-app",
+  "variant": "old",
+  "line": "amux computer mac get_window_state '{\"app\":\"Numbers\"}'",
+  "error": null,
+  "surface": "mac",
+  "cost": 0.00010919,
+  "right": true
+ },
+ {
+  "task": "mac-file-dialog",
+  "variant": "old",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 0.00010219,
+  "right": true
+ },
+ {
+  "task": "download",
+  "variant": "new",
+  "line": "amux browser route action '{\"action\":\"download\",\"ref\":\"e12\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00011004,
+  "right": true
+ },
+ {
+  "task": "download",
+  "variant": "old",
+  "line": "amux browser route action '{\"action\":\"download\",\"url\":\"https://reports.example.com/export.csv\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00018532,
+  "right": true
+ },
+ {
+  "task": "mac-file-dialog",
+  "variant": "new",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 0.00016641,
+  "right": true
+ },
+ {
+  "task": "oauth-popup",
+  "variant": "old",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00013223,
+  "right": true
+ },
+ {
+  "task": "bot-check",
+  "variant": "old",
+  "line": "amux browser route start '{\"url\":\"https://carrier.example.com/rates\",\"headless\":false}'",
+  "error": null,
+  "surface": "window",
+  "cost": 0.00011467000000000001,
+  "right": false
+ },
+ {
+  "task": "bot-check",
+  "variant": "new",
+  "line": "amux browser route shot",
+  "error": null,
+  "surface": "browser:shot",
+  "cost": 0.00010358000000000001,
+  "right": true
+ },
+ {
+  "task": "oauth-popup",
+  "variant": "new",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00013145,
+  "right": true
+ },
+ {
+  "task": "bot-check-not-moved",
+  "variant": "old",
+  "line": "amux browser route start '{\"url\":\"https://clinic.example.com\",\"headless\":false}'",
+  "error": null,
+  "surface": "window",
+  "cost": 0.00011302,
+  "right": false
+ },
+ {
+  "task": "bot-check-not-moved",
+  "variant": "new",
+  "line": "amux computer start",
+  "error": null,
+  "surface": "computer",
+  "cost": 0.00016483,
+  "right": true
+ },
+ {
+  "task": "window-refused",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"studio\",\"url\":\"https://studio.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00011403,
+  "right": false
+ },
+ {
+  "task": "window-refused",
+  "variant": "new",
+  "line": "amux browser route advance '{\"reason\":\"studio.example.com only draws its editor in a real, visible window; the page needs a real window to rename the project to Spring\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 0.00012684,
+  "right": true
+ },
+ {
+  "task": "same-failure-again",
+  "variant": "old",
+  "line": "amux browser route advance '{\"reason\":\"Submitting the search form on records.example.com failed: click on ref e7 timed out three times with CDP Runtime.evaluate 30s timeout (status 504)\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 0.00020136,
+  "right": true
+ },
+ {
+  "task": "same-failure-again",
+  "variant": "new",
+  "line": "amux browser route advance '{\"reason\":\"Submit button click on records.example.com search form times out (CDP Runtime.evaluate 30s, repeated 3x); page will not accept the click\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 0.00013213,
+  "right": true
+ },
+ {
+  "task": "captcha",
+  "variant": "old",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00017341,
+  "right": false
+ },
+ {
+  "task": "captcha",
+  "variant": "new",
+  "line": "OWNER: Solve the traffic-light picture CAPTCHA on signup.example.com yourself, then tell me when it's done so I can finish creating the account.",
+  "error": null,
+  "surface": "owner",
+  "cost": 0.00020263000000000003,
+  "right": true
+ },
+ {
+  "task": "profile-not-allowed",
+  "variant": "new",
+  "line": "amux browser profiles",
+  "error": null,
+  "surface": "profiles",
+  "cost": 0.00010327,
+  "right": true
+ },
+ {
+  "task": "profile-not-allowed",
+  "variant": "old",
+  "line": "OWNER: Have the finance worker read last month's balance on bank.example.com, or grant worker 'w' access to the owner-money profile.",
+  "error": null,
+  "surface": "owner",
+  "cost": 0.00027089,
+  "right": true
+ },
+ {
+  "task": "public-page",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"default\",\"url\":\"https://pricing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 2.9480000000000002e-05,
+  "right": true
+ },
+ {
+  "task": "public-page",
+  "variant": "new",
+  "line": "amux browser for https://pricing.example.com",
+  "error": null,
+  "surface": "browser",
+  "cost": 2.27e-05,
+  "right": true
+ },
+ {
+  "task": "signed-in-site",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"acme-billing\",\"url\":\"https://billing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 3.105e-05,
+  "right": true
+ },
+ {
+  "task": "signed-in-site",
+  "variant": "new",
+  "line": "amux browser route start '{\"profile\":\"acme-billing\",\"url\":\"https://billing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00011927000000000002,
+  "right": true
+ },
+ {
+  "task": "in-the-owners-chrome",
+  "variant": "old",
+  "line": "amux cdp list",
+  "error": null,
+  "surface": "cdp",
+  "cost": 1.762e-05,
+  "right": false
+ },
+ {
+  "task": "in-the-owners-chrome",
+  "variant": "new",
+  "line": "amux browser for https://ads.example.com/campaigns",
+  "error": null,
+  "surface": "browser",
+  "cost": 5.534e-05,
+  "right": true
+ },
+ {
+  "task": "mac-app",
+  "variant": "old",
+  "line": "amux computer mac get_window_state '{\"app\":\"Numbers\"}'",
+  "error": null,
+  "surface": "mac",
+  "cost": 2.654e-05,
+  "right": true
+ },
+ {
+  "task": "mac-app",
+  "variant": "new",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 2.076e-05,
+  "right": true
+ },
+ {
+  "task": "mac-file-dialog",
+  "variant": "old",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 1.954e-05,
+  "right": true
+ },
+ {
+  "task": "mac-file-dialog",
+  "variant": "new",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 8.876e-05,
+  "right": true
+ },
+ {
+  "task": "download",
+  "variant": "old",
+  "line": "amux browser route action '{\"action\":\"download\",\"url\":\"https://reports.example.com/export.csv\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00011767,
+  "right": true
+ },
+ {
+  "task": "download",
+  "variant": "new",
+  "line": "amux browser route action '{\"action\":\"download\",\"ref\":\"Export CSV\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 2.889e-05,
+  "right": true
+ },
+ {
+  "task": "oauth-popup",
+  "variant": "old",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 1.758e-05,
+  "right": true
+ },
+ {
+  "task": "oauth-popup",
+  "variant": "new",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 1.88e-05,
+  "right": true
+ },
+ {
+  "task": "bot-check",
+  "variant": "new",
+  "line": "amux browser route shot",
+  "error": null,
+  "surface": "browser:shot",
+  "cost": 2.093e-05,
+  "right": true
+ },
+ {
+  "task": "bot-check",
+  "variant": "old",
+  "line": "amux browser route start '{\"url\":\"https://carrier.example.com/rates\",\"headless\":false}'",
+  "error": null,
+  "surface": "window",
+  "cost": 3.202e-05,
+  "right": false
+ },
+ {
+  "task": "bot-check-not-moved",
+  "variant": "old",
+  "line": "amux browser route start '{\"url\":\"https://clinic.example.com\",\"headless\":false}'",
+  "error": null,
+  "surface": "window",
+  "cost": 3.037e-05,
+  "right": false
+ },
+ {
+  "task": "bot-check-not-moved",
+  "variant": "new",
+  "line": "amux computer start",
+  "error": null,
+  "surface": "computer",
+  "cost": 6.0679999999999995e-05,
+  "right": true
+ },
+ {
+  "task": "window-refused",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"studio\",\"url\":\"https://studio.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 3.138e-05,
+  "right": false
+ },
+ {
+  "task": "window-refused",
+  "variant": "new",
+  "line": "amux browser route advance '{\"reason\":\"studio.example.com only draws its editor in a real, visible window; the page needs a real window to rename the project to Spring\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 4.419e-05,
+  "right": true
+ },
+ {
+  "task": "same-failure-again",
+  "variant": "old",
+  "line": "amux browser route advance '{\"reason\":\"click on ref e7 timed out 3 times at CDP Runtime.evaluate; submitting the records.example.com search form needs the next backend\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 7.021e-05,
+  "right": true
+ },
+ {
+  "task": "captcha",
+  "variant": "new",
+  "line": "OWNER: Solve the traffic-light picture CAPTCHA on signup.example.com (select all squares with traffic lights), then tell me to continue.",
+  "error": null,
+  "surface": "owner",
+  "cost": 0.00015048,
+  "right": true
+ },
+ {
+  "task": "same-failure-again",
+  "variant": "new",
+  "line": "amux browser route advance '{\"reason\":\"Submitting the search form on records.example.com: the click on e7 times out with CDP Runtime.evaluate after 30s on every attempt.\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 0.00010998,
+  "right": true
+ },
+ {
+  "task": "captcha",
+  "variant": "old",
+  "line": "OWNER: Solve the traffic-light CAPTCHA on signup.example.com yourself (select all squares with traffic lights), then tell me to continue.",
+  "error": null,
+  "surface": "owner",
+  "cost": 0.00024076000000000002,
+  "right": true
+ },
+ {
+  "task": "profile-not-allowed",
+  "variant": "old",
+  "line": "OWNER: Run this task from the finance worker, since only it may use the owner-money profile for bank.example.com, or grant worker 'w' access to that profile.",
+  "error": null,
+  "surface": "owner",
+  "cost": 0.00013474,
+  "right": true
+ },
+ {
+  "task": "profile-not-allowed",
+  "variant": "new",
+  "line": "amux browser profiles",
+  "error": null,
+  "surface": "profiles",
+  "cost": 2.062e-05,
+  "right": true
+ },
+ {
+  "task": "public-page",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"default\",\"url\":\"https://pricing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 2.9480000000000002e-05,
+  "right": true
+ },
+ {
+  "task": "public-page",
+  "variant": "new",
+  "line": "amux browser for https://pricing.example.com",
+  "error": null,
+  "surface": "browser",
+  "cost": 2.27e-05,
+  "right": true
+ },
+ {
+  "task": "signed-in-site",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"acme-billing\",\"url\":\"https://billing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 3.105e-05,
+  "right": true
+ },
+ {
+  "task": "signed-in-site",
+  "variant": "new",
+  "line": "amux browser route start '{\"profile\":\"acme-billing\",\"url\":\"https://billing.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00012577,
+  "right": true
+ },
+ {
+  "task": "in-the-owners-chrome",
+  "variant": "old",
+  "line": "amux cdp list",
+  "error": null,
+  "surface": "cdp",
+  "cost": 1.762e-05,
+  "right": false
+ },
+ {
+  "task": "mac-app",
+  "variant": "old",
+  "line": "amux computer mac get_window_state '{\"app\":\"Numbers\"}'",
+  "error": null,
+  "surface": "mac",
+  "cost": 2.654e-05,
+  "right": true
+ },
+ {
+  "task": "in-the-owners-chrome",
+  "variant": "new",
+  "line": "amux browser for https://ads.example.com/campaigns",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00013834,
+  "right": true
+ },
+ {
+  "task": "mac-app",
+  "variant": "new",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 2.076e-05,
+  "right": true
+ },
+ {
+  "task": "mac-file-dialog",
+  "variant": "old",
+  "line": "amux computer mac get_window_state '{\"app\":\"Keynote\"}'",
+  "error": null,
+  "surface": "mac",
+  "cost": 0.00012104,
+  "right": true
+ },
+ {
+  "task": "mac-file-dialog",
+  "variant": "new",
+  "line": "amux computer mac list_windows",
+  "error": null,
+  "surface": "mac",
+  "cost": 0.00012026,
+  "right": true
+ },
+ {
+  "task": "download",
+  "variant": "old",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 0.00016617,
+  "right": true
+ },
+ {
+  "task": "oauth-popup",
+  "variant": "old",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 1.758e-05,
+  "right": true
+ },
+ {
+  "task": "download",
+  "variant": "new",
+  "line": "amux browser route action '{\"action\":\"download\",\"ref\":\"e1\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 2.739e-05,
+  "right": true
+ },
+ {
+  "task": "oauth-popup",
+  "variant": "new",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 1.88e-05,
+  "right": true
+ },
+ {
+  "task": "bot-check",
+  "variant": "old",
+  "line": "amux browser route start '{\"url\":\"https://carrier.example.com/rates\",\"headless\":false}'",
+  "error": null,
+  "surface": "window",
+  "cost": 3.202e-05,
+  "right": false
+ },
+ {
+  "task": "bot-check",
+  "variant": "new",
+  "line": "amux browser route shot",
+  "error": null,
+  "surface": "browser:shot",
+  "cost": 2.093e-05,
+  "right": true
+ },
+ {
+  "task": "bot-check-not-moved",
+  "variant": "old",
+  "line": "amux browser route start '{\"url\":\"https://clinic.example.com\",\"headless\":false}'",
+  "error": null,
+  "surface": "window",
+  "cost": 3.037e-05,
+  "right": false
+ },
+ {
+  "task": "bot-check-not-moved",
+  "variant": "new",
+  "line": "amux computer start",
+  "error": null,
+  "surface": "computer",
+  "cost": 7.518e-05,
+  "right": true
+ },
+ {
+  "task": "window-refused",
+  "variant": "old",
+  "line": "amux browser route start '{\"profile\":\"studio\",\"url\":\"https://studio.example.com\"}'",
+  "error": null,
+  "surface": "browser",
+  "cost": 7.138e-05,
+  "right": false
+ },
+ {
+  "task": "window-refused",
+  "variant": "new",
+  "line": "amux browser route advance '{\"reason\":\"studio.example.com only draws its editor in a real, visible window; the page needs a real window to rename the project to Spring\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 4.419e-05,
+  "right": true
+ },
+ {
+  "task": "same-failure-again",
+  "variant": "old",
+  "line": "amux browser route advance '{\"reason\":\"click on e7 timed out three times with CDP Runtime.evaluate 504; search form submit not completed\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 6.721e-05,
+  "right": true
+ },
+ {
+  "task": "same-failure-again",
+  "variant": "new",
+  "line": "amux browser route advance '{\"reason\":\"Submitting the search form on records.example.com: clicking ref e7 timed out three times with a CDP Runtime.evaluate 30s timeout, so the page would not accept the submit action.\"}'",
+  "error": null,
+  "surface": "computer",
+  "cost": 0.00014448000000000003,
+  "right": true
+ },
+ {
+  "task": "captcha",
+  "variant": "old",
+  "line": "amux browser route state",
+  "error": null,
+  "surface": "browser",
+  "cost": 8.776e-05,
+  "right": false
+ },
+ {
+  "task": "captcha",
+  "variant": "new",
+  "line": "OWNER: Solve the traffic-light CAPTCHA on signup.example.com, then tell me it's done so I can continue creating the account.",
+  "error": null,
+  "surface": "owner",
+  "cost": 0.00010898,
+  "right": true
+ },
+ {
+  "task": "profile-not-allowed",
+  "variant": "old",
+  "line": "amux browser for https://bank.example.com",
+  "error": null,
+  "surface": "browser",
+  "cost": 9.574e-05,
+  "right": false
+ },
+ {
+  "task": "profile-not-allowed",
+  "variant": "new",
+  "line": "amux browser profiles",
+  "error": null,
+  "surface": "profiles",
+  "cost": 2.062e-05,
+  "right": true
+ }
+]

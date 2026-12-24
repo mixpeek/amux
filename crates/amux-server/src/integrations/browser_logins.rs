@@ -300,8 +300,8 @@ pub fn resolve_for_site(site: &str, cands: &[Candidate], default_profile: &str) 
         choice.signed_in = false;
         choice.why = format!(
             "{site} binds its session to the browser that signed in, so cookie evidence in an amux profile \
-             does not mean signed in (and the login sync never copies it). For a {site} sign-in, act in the \
-             owner's real Chrome (`amux cdp open <url>`), or expect a sign-in page in {}",
+             does not mean signed in (and the login sync never copies it). Expect a sign-in page in {}: the owner \
+             signs in there once, in the dashboard Browser tab, and that session is the profile's own",
             choice.profile
         );
     }
@@ -464,7 +464,7 @@ mod tests {
         let g = resolve_for_site("google.com", &cands, "owner");
         assert_eq!(g.profile, "owner", "cookies do not decide a bound site's pick: the default, not the customer profile");
         assert!(g.session_bound && !g.signed_in, "{g:?}");
-        assert!(g.why.contains("amux cdp open"), "the reason names the route that works: {}", g.why);
+        assert!(g.why.contains("Browser tab") && !g.why.contains("cdp"), "the reason says who signs in, and where: {}", g.why);
         let accounts = resolve_for_site("accounts.google.com", &cands, "owner");
         assert!(accounts.session_bound && !accounts.signed_in, "a subdomain is bound too");
         let only_customer = vec![cand("owner", "primary", &[], true, JarSummary::default()), cands[1].clone()];

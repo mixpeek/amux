@@ -2636,8 +2636,8 @@ def apply_config(g, st, include):
     return ok, detail
 
 
-# The sign-in browser runs ON THE BOX: claude.ai turns headless Chrome away, and this server refuses
-# to open a visible window on the owner's screen (owner_screen_refused). Xvfb gives the box's Chrome
+# The sign-in browser runs ON THE BOX: claude.ai turns headless Chrome away, and this server never
+# opens a visible window on the owner's screen (browser_window_not_opened). Xvfb gives the box's Chrome
 # a display; its DevTools port binds the box's 127.0.0.1 and reaches this machine only through an
 # SSH forward. The same port number on both ends, because Chrome writes the Host it was asked on
 # into every webSocketDebuggerUrl. The browser runs in its own session (setsid), so stopping it
