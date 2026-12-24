@@ -524,7 +524,7 @@ fn queue_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let draft: Draft = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default();
     Ok(json!({
         "id": r.get::<_, i64>(0)?, "group_id": r.get::<_, String>(1)?, "platform": r.get::<_, String>(2)?,
-        "account": r.get::<_, String>(3)?, "file": draft.file, "title": draft.title, "caption": draft.caption,
+        "account": r.get::<_, String>(3)?, "file": draft.file, "title": draft.title, "caption": draft.caption, "trial": draft.trial, "files": draft.files.len(),
         "scheduled_at": r.get::<_, i64>(5)?, "status": r.get::<_, String>(6)?, "attempts": r.get::<_, i64>(7)?,
         "next_attempt_at": r.get::<_, i64>(8)?, "error": r.get::<_, Option<String>>(9)?,
         "post_row": r.get::<_, Option<i64>>(10)?, "post_id": r.get::<_, String>(11)?, "url": r.get::<_, String>(12)?,

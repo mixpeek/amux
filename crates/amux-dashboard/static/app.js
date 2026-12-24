@@ -100014,6 +100014,20 @@ const _SQ_LOGO = {
   tiktok: ['#25ece7', '#fd2148', 'currentColor'].map((c, i) => '<path transform="translate(' + [-0.8, 0.9, 0][i] + ' ' + [-0.8, 0.8, 0][i] + ')" fill="' + c + '" d="M13.2 2h3.46c.21 2.74 1.82 4.63 4.58 4.95v3.52a9.76 9.76 0 0 1-4.61-1.51v6.18a6.42 6.42 0 1 1-6.55-6.42h.83v3.65a2.88 2.88 0 1 0 2.29 2.81Z"/>').join(''),   // design-tokens: allow (a platform logo keeps its brand colors)
 };
 function _sqPlat(p) { return _SQ_PLATFORM[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : 'Other'); }
+// What an Instagram post goes out as (social_native.rs decides it the same way):
+// several files a carousel, one video a Reel, one image a feed post.
+function _sqFormat(r) {
+  if (r.platform !== 'instagram') return '';
+  if ((r.files || 0) > 1) return 'Carousel';
+  if (!/\.(mp4|mov|m4v)$/i.test(r.file || '')) return r.file ? 'Image' : '';
+  return r.trial ? 'Trial Reel' : 'Reel';
+}
+// The Instagram choice shows only while Instagram is picked.
+function _sqNewSync() {
+  const ig = document.querySelector('input[name="sq-net"][value="instagram"]');
+  const f = document.getElementById('sq-new-ig');
+  if (f) f.hidden = !(ig && ig.checked);
+}
 function _sqAcctKey(p, a) { return p + '/' + (a || ''); }
 function _sqLogo(p, size) {
   const s = size || 20, body = _SQ_LOGO[p];
@@ -100190,7 +100204,7 @@ function _sqCardHtml(r, opts) {
     : '';
   return '<article class="sq-card' + (o.row ? ' sq-card-row' : '') + (r.status === 'held' ? ' sq-held' : '') + (r.status === 'cancelled' ? ' sq-off' : '')
     + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '" data-platform="' + esc(r.platform) + '">'
-    + '<header class="sq-card-h">' + _sqLogo(r.platform, 20) + '<span class="sq-acct-n" title="' + esc(_sqPlat(r.platform) + (r.account ? ' · ' + r.account : '')) + '">' + esc(who) + '</span>'
+    + '<header class="sq-card-h">' + _sqLogo(r.platform, 20) + '<span class="sq-acct-n" title="' + esc(_sqPlat(r.platform) + (r.account ? ' · ' + r.account : '')) + '">' + esc(who) + '</span>' + (_sqFormat(r) ? '<span class="sq-fmt">' + esc(_sqFormat(r)) + '</span>' : '')
     + '<button class="btn sq-card-more" data-id="' + esc(String(r.id)) + '" aria-label="More options for this ' + esc(_sqPlat(r.platform)) + ' post" aria-haspopup="menu" onclick="_sqCardMenu(event,this.dataset.id)">' + _icon('ellipsis') + '</button></header>'
     + _sqMediaHtml(r)
     + '<div class="sq-cap">' + esc(text || '(no caption)') + '</div>'
@@ -100423,10 +100437,14 @@ async function _sqNew(dayMs) {
   const p2 = n => String(n).padStart(2, '0');
   const local = at.getFullYear() + '-' + p2(at.getMonth() + 1) + '-' + p2(at.getDate()) + 'T' + p2(at.getHours()) + ':' + p2(at.getMinutes());
   const html = '<div class="sq-form">'
-    + '<fieldset class="sq-nets"><legend>Networks</legend>' + plats.map(p => '<label class="sq-net"><input type="checkbox" name="sq-net" value="' + esc(p) + '"' + (pre.includes(p) ? ' checked' : '') + '>'
+    + '<fieldset class="sq-nets"><legend>Networks</legend>' + plats.map(p => '<label class="sq-net"><input type="checkbox" name="sq-net" value="' + esc(p) + '"' + (pre.includes(p) ? ' checked' : '') + ' onchange="_sqNewSync()">'
       + _sqLogo(p, 18) + '<span>' + esc(_sqPlat(p)) + '</span></label>').join('') + '</fieldset>'
     + '<label for="sq-new-acct">Account <span class="sq-hint">(blank: each network\'s default)</span></label><input id="sq-new-acct" class="input" autocomplete="off">'
     + '<label for="sq-new-cap">Caption</label><textarea id="sq-new-cap" class="input" rows="5"></textarea>'
+    + '<div id="sq-new-ig" class="sq-form"' + (pre.includes('instagram') ? '' : ' hidden') + '><label for="sq-new-reel">Instagram video</label><select id="sq-new-reel" class="input">'
+    + '<option value="">Reel</option><option value="MANUAL">Trial Reel: non-followers first, you share it with followers</option>'
+    + '<option value="SS_PERFORMANCE">Trial Reel: shared with followers if it does well</option></select>'
+    + '<span class="sq-hint">Instagram needs a video, or a JPEG for a feed post.</span></div>'
     + '<label for="sq-new-title">Title <span class="sq-hint">(YouTube)</span></label><input id="sq-new-title" class="input">'
     + '<label for="sq-new-file">Media</label><input id="sq-new-file" type="file" accept="image/*,video/*" class="input">'
     + '<input id="sq-new-path" class="input" placeholder="or a file path on this Mac" aria-label="Media file path">'
@@ -100445,6 +100463,9 @@ async function _sqNew(dayMs) {
   const whenStr = ((g('sq-new-when') || {}).value || '').trim();
   if (!nets.length) { showToast('Not scheduled: pick a network'); return; }
   if (!caption.trim() && !file && !path) { showToast('Not scheduled: add a caption or media'); return; }
+  // Said before an upload, not after it: Instagram takes no text-only post.
+  const mediaName = file ? file.name : path;
+  if (nets.includes('instagram') && !/\.(mp4|mov|m4v|jpe?g)$/i.test(mediaName)) { showToast('Not scheduled: Instagram needs a video (mp4 or mov) or a JPEG'); return; }
   let scheduled_at = 'next';
   if (!slot) {
     const t = whenStr ? new Date(whenStr).getTime() : NaN;
@@ -100460,6 +100481,8 @@ async function _sqNew(dayMs) {
   if (account) body.account = account;
   if (title) body.title = title;
   if (path) body.file = path;
+  const trial = nets.includes('instagram') ? (g('sq-new-reel') || {}).value || '' : '';
+  if (trial) body.trial = trial;
   const res = await _sqPost('/api/social/posts', body);
   showToast(res.ok ? 'Scheduled on ' + nets.map(_sqPlat).join(', ') : 'Not scheduled: ' + (res.d.error || ('HTTP ' + res.status)));
   if (res.ok && scheduled_at !== 'next') { _sqDay = _sqMidnight(scheduled_at * 1000); if (_sqDay < _sqStart || _sqDay >= _sqAddDays(_sqStart, _sqColumns())) _sqStart = _sqDay; }
