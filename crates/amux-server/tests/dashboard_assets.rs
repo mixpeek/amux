@@ -744,7 +744,7 @@ fn only_the_explicitly_claimed_card_is_live_without_a_synthetic_unclaimed_state(
         .unwrap();
     let badge_tail = &app[badge_start..];
     let badge = &badge_tail[..badge_tail.find("function updatePeekStatus()").unwrap()];
-    assert!(badge.contains("runtimeBoard.syncing") && badge.contains("_runtimeBoardSyncBadge()"));
+    assert!(badge.contains("runtimeBoard.syncing") && badge.contains("_runtimeBoardSyncBadge(s)"));
     assert!(
         !render.contains("_cardDoingItem(s.name)"),
         "the worker card must not rebuild runtime truth from an independently refreshed boardItems snapshot"
