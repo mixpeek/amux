@@ -30,6 +30,8 @@
 #   amux-remote remotes                list named remotes (* = in use)
 #   amux-remote use <name>             switch to a named remote
 #   amux-remote -r <name> <command>    run one command against a named remote
+#   amux-remote -r <name> --person <who> <command>
+#                                      the same, as that person instead of the box's owner
 #   amux-remote ls                     list sessions
 #   amux-remote attach <name> [--cc|--plain]   SSH in and attach (native iTerm2 tabs in -CC mode)
 #   amux-remote peek <name> [lines]    print a session's recent output (default 80)
@@ -38,7 +40,9 @@
 #   amux-remote stop <name>            stop a session
 #   amux-remote info <name>            session status/meta as JSON
 #   amux-remote url                    print the configured server URL
-#   amux-remote curl <path> [args...]  raw authenticated curl against the API
+#   amux-remote curl <path> [args...]  raw authenticated curl against the API (-X POST, -d ...)
+#   amux-remote whoami                 who the remote's amux takes you for
+#   amux-remote dm <who> [--stdin | text...]   a direct message to a person, from --person
 
 set -euo pipefail
 
@@ -54,6 +58,13 @@ REMOTES_DIR="${HOME}/.amux/remotes"
 if [[ "${1:-}" == "-r" || "${1:-}" == "--remote" ]]; then
   [[ -n "${2:-}" ]] || die "usage: amux-remote -r <name> <command>"
   AMUX_REMOTE_NAME="$2"; shift 2
+fi
+# `--person WHO`: act as one person in the box's Team settings. Named on each command and never
+# saved in the remote, so a command that does not say so is still the owner.
+AMUX_REMOTE_PERSON=""
+if [[ "${1:-}" == "--person" ]]; then
+  [[ "${2:-}" =~ ^[A-Za-z0-9._@+-]+$ ]] || die "usage: amux-remote -r <name> --person <sign-in name> <command>"
+  AMUX_REMOTE_PERSON="$2"; shift 2
 fi
 if [[ -z "${AMUX_REMOTE_NAME:-}" && -f "$REMOTES_DIR/current" ]]; then
   AMUX_REMOTE_NAME="$(head -1 "$REMOTES_DIR/current")"
@@ -110,9 +121,30 @@ _remote_cmd() {
   fi
 }
 
+# Runs on the box, as the SSH user: curl with one person's own member token, the one the sign-in
+# door gives amux for them. The token is read there, reaches curl on a file descriptor, and never
+# leaves the box or shows in a process list. A person removed in Team settings stops working here too.
+# shellcheck disable=SC2016
+PERSON_CURL='who=$1; shift; f=${DOOR_MEMBERS:-/etc/amux-door/members}
+[ -r "$f" ] || { echo "cannot read $f as $(id -un): --person needs an SSH user that can (root)" >&2; exit 3; }
+t=; all=
+while read -r n v; do all="$all $n"; [ "$n" = "$who" ] && t=$v; done < "$f"
+[ -n "$t" ] || { echo "no member $who on this box; its members:$all" >&2; exit 4; }
+exec 3< <(printf "cookie = \"amux_member=%s\"\n" "$t")
+exec curl -K /dev/fd/3 "$@"'
+
 # api <METHOD> <path> [curl args...]
 api() {
   local method="$1" path="$2"; shift 2
+  if [[ -n "$AMUX_REMOTE_PERSON" ]]; then
+    [[ "${AMUX_VIA_SSH:-0}" == 1 ]] || die "--person needs a named remote reached over SSH (amux-remote connect)"
+    local phost line prc=0; phost=$(_ssh_host); _ssh_opts
+    line=$(AMUX_SSH_AS="" _remote_cmd bash -c "$PERSON_CURL" person "$AMUX_REMOTE_PERSON" \
+      -sk -m 30 -X "$method" "$@" "https://127.0.0.1:${AMUX_REMOTE_PORT:-8824}${path}")
+    ssh "${SSH_OPTS[@]}" -o BatchMode=yes "${AMUX_SSH_USER:-$USER}@${phost}" "$line" || prc=$?
+    [[ $prc -eq 255 ]] && _ssh_unreachable "$phost"
+    return $prc
+  fi
   if [[ "${AMUX_VIA_SSH:-0}" == 1 ]]; then
     # The box's own loopback API: no door, no token (a cloud box's amux sits
     # behind its sign-in door and trusts loopback).
@@ -197,6 +229,41 @@ cmd_curl() {
   [[ -n "$path" ]] || die "usage: amux-remote curl <path> [curl args...]"
   [[ "$path" == /* ]] || path="/$path"
   api GET "$path" "$@"
+}
+
+cmd_whoami() {
+  require_config
+  api GET /api/conversations | python3 -c 'import json,sys
+try: me = json.load(sys.stdin)["me"]
+except Exception: sys.exit("the remote did not say who you are")
+print(me["email"])'
+}
+
+# dm <who> [--stdin | text...]: a direct message from --person to someone in the workspace, in the
+# thread those two already have. The person is matched on their whole email or name.
+cmd_dm() {
+  require_config
+  local to="${1:-}" text people conv out code
+  [[ -n "$to" ]] || die "usage: amux-remote -r <name> --person <you> dm <person> [--stdin | text...]"
+  [[ -n "$AMUX_REMOTE_PERSON" ]] || die "dm needs --person <you>: without it the message comes from 'owner', in a different thread. Nothing was sent."
+  shift
+  if [[ $# -eq 0 || "${1:-}" == --stdin ]]; then text=$(cat); else text="$*"; fi
+  [[ -n "${text//[[:space:]]/}" ]] || die "nothing to send"
+  people=$(api GET /api/conversations </dev/null) || die "nothing was sent: could not read who is in the workspace"
+  conv=$(printf '%s' "$people" | TO="$to" python3 -c 'import json,os,sys,urllib.parse
+to = os.environ["TO"].lower()
+try: people = [p for p in json.load(sys.stdin)["people"] if not p.get("me")]
+except Exception: sys.exit("the remote did not list its people")
+hit = [p for p in people if to in (p["email"].lower(), (p.get("name") or "").lower())]
+if len(hit) != 1:
+    sys.exit("%d people match %r; people: %s" % (len(hit), to, ", ".join(p["email"] for p in people)))
+print(urllib.parse.quote(hit[0]["conv"], safe=":@"))') || die "nothing was sent"
+  out=$(printf '%s' "$text" | api POST "/api/conversations/${conv}/posts" -H 'Content-Type: text/plain' --data-binary @- -w '\n%{http_code}') \
+    || die "no answer from the remote; read the thread before sending again"
+  code="${out##*$'\n'}"; out="${out%$'\n'*}"
+  [[ "$code" == 2* ]] || die "not sent (HTTP ${code}): ${out:0:300}"
+  printf '%s' "$out" | python3 -c 'import json,sys
+d = json.load(sys.stdin); print("sent as %s in %s (post %s)" % (d.get("author_name") or d.get("author"), d.get("conv"), d.get("id")))'
 }
 
 # SSH itself failed. A name behind Cloudflare resolves to the proxy, which
@@ -367,6 +434,7 @@ ${BOLD}Named remotes${RESET} (~/.amux/remotes; everything runs over SSH, no toke
   ${CYAN}remotes${RESET}                 list them (* = in use)
   ${CYAN}use${RESET} <name>              switch (--none: back to remote.env)
   ${CYAN}-r${RESET} <name> <command>     one command against a named remote
+  ${CYAN}-r${RESET} <name> ${CYAN}--person${RESET} <who> <command>  the same, as that person in Team settings
 
 ${BOLD}Commands${RESET}
   ${CYAN}ls${RESET}                      list sessions
@@ -377,7 +445,9 @@ ${BOLD}Commands${RESET}
   ${CYAN}stop${RESET} <name>             stop a session
   ${CYAN}info${RESET} <name>             session status/meta as JSON
   ${CYAN}url${RESET}                     print the configured server URL
-  ${CYAN}curl${RESET} <path> [args...]   raw authenticated GET against the API
+  ${CYAN}curl${RESET} <path> [args...]   raw authenticated curl against the API (-X POST, -d ...)
+  ${CYAN}whoami${RESET}                  who the remote's amux takes you for
+  ${CYAN}dm${RESET} <who> [--stdin | text...]  direct message to a person, from --person
 EOF
 }
 
@@ -394,6 +464,8 @@ case "$cmd" in
   stop)          cmd_simple_post stop "$@" ;;
   info|meta)     cmd_info "$@" ;;
   curl)          cmd_curl "$@" ;;
+  whoami)        cmd_whoami ;;
+  dm)            cmd_dm "$@" ;;
   url)           require_config; echo "$AMUX_URL" ;;
   ""|help|-h|--help) usage ;;
   *)             die "unknown command: $cmd (try: amux-remote help)" ;;
