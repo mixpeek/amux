@@ -6858,8 +6858,68 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recAfterList": {
+      "kind": "command._recAfterList",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recAsk": {
+      "kind": "command._recAsk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recBlockEdit": {
+      "kind": "command._recBlockEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recEdit": {
+      "kind": "command._recEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recFind": {
+      "kind": "command._recFind",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recGoLine": {
+      "kind": "command._recGoLine",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recLaneSeek": {
+      "kind": "command._recLaneSeek",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recLiveOnEvent": {
+      "kind": "command._recLiveOnEvent",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recLoadDetail": {
+      "kind": "command._recLoadDetail",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recMenu": {
       "kind": "command._recMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recNameThem": {
+      "kind": "command._recNameThem",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -6872,12 +6932,6 @@
     },
     "_recOpenFolder": {
       "kind": "command._recOpenFolder",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_recNameThem": {
-      "kind": "command._recNameThem",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
