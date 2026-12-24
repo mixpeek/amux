@@ -504,11 +504,65 @@ fn browser_leg(site: &str, profile: &str, jar: Option<&crate::integrations::brow
     })
 }
 
+/// The last reading of each browser leg taken while its profile was closed,
+/// as (unix seconds, leg). Chrome holds a profile's logins in memory while
+/// it runs, and the cookie file on disk then lacks them: on 2026-12-24 TikTok
+/// and Threads read "signed out" each time a worker had `ethan` open, and
+/// signed in again once it closed.
+static LAST_CLOSED_LEG: Mutex<std::collections::BTreeMap<String, (f64, Value)>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// The leg while the profile is open: the last closed reading, marked as
+/// such, or unmeasured when there is none. Never a fresh "signed out".
+fn leg_while_open(site: &str, profile: &str, last: Option<(f64, Value)>) -> Value {
+    match last {
+        Some((at, mut leg)) => {
+            if let Some(o) = leg.as_object_mut() {
+                o.insert("from_last_reading".into(), json!(true));
+                o.insert("measured_at".into(), json!(at));
+                o.insert("note".into(), json!(format!(
+                    "the `{profile}` profile is open in a browser, so this is its last reading while closed")));
+            }
+            leg
+        }
+        None => json!({
+            "profile": profile, "site": site, "measured": false, "signed_in": Value::Null,
+            "why_unmeasured": format!("the `{profile}` profile is open in a browser right now, and its cookie file is read once it closes"),
+        }),
+    }
+}
+
+/// The browser leg now: read from the jar when the profile is closed (and
+/// remembered), else the last closed reading.
+fn browser_leg_now(site: &str, profile: &str, in_use: bool, jar: Option<&crate::integrations::browser_logins::JarSummary>) -> Value {
+    let key = format!("{profile}|{site}");
+    if in_use {
+        let last = LAST_CLOSED_LEG.lock().ok().and_then(|m| m.get(&key).cloned());
+        return leg_while_open(site, profile, last);
+    }
+    let leg = browser_leg(site, profile, jar);
+    if leg["measured"] == json!(true) {
+        if let Ok(mut m) = LAST_CLOSED_LEG.lock() {
+            m.insert(key, (now_ts(), leg.clone()));
+        }
+    }
+    leg
+}
+
 /// Where a row's credential was found, in words that name the real store.
 /// The old fallback called every non-server.env key "gmail-oauth-client.json
 /// (reused)", so X, LinkedIn and Instagram, whose keys are named accounts,
 /// pointed at a Google file (connectors-consolidation.md, discrepancy 3).
 fn cred_source_label(category: &str, all_set: bool, in_server_env: bool, named: &[String], browser: Option<&Value>) -> Value {
+    cred_source_label_keys(category, all_set, in_server_env, false, named, browser)
+}
+
+/// As [`cred_source_label`], for a row whose key list may be empty (a
+/// device row has no credential, so it names no store).
+fn cred_source_label_keys(category: &str, all_set: bool, in_server_env: bool, keys_empty: bool, named: &[String], browser: Option<&Value>) -> Value {
+    if keys_empty {
+        return Value::Null;
+    }
     if !all_set {
         return match browser {
             Some(b) if b["signed_in"] == json!(true) => json!(format!(
@@ -519,7 +573,7 @@ fn cred_source_label(category: &str, all_set: bool, in_server_env: bool, named: 
             _ => Value::Null,
         };
     }
-    if in_server_env {
+    if in_server_env && !keys_empty {
         json!("server.env")
     } else if !named.is_empty() {
         json!(format!("server.env, named account{} {}", if named.len() == 1 { "" } else { "s" }, named.join(", ")))
@@ -1487,18 +1541,19 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
     // The browser publishers' profile jar, read once (a copy of the cookie
     // database), off the async runtime. None when it could not be read.
     let publisher = super::social_browser::PROFILE;
-    let jar = tokio::task::spawn_blocking(move || {
+    // A running Chrome holds the profile's SingletonLock (a symlink).
+    let (in_use, jar) = tokio::task::spawn_blocking(move || {
         let home = amux_home();
         let dir = crate::integrations::browser::resolve_profile_dir(
             &home,
             &crate::integrations::browser::chrome_user_data_dir(),
             publisher,
         );
-        super::browser::profile_jar(&dir)
+        let in_use = std::fs::symlink_metadata(dir.join("SingletonLock")).is_ok();
+        (in_use, if in_use { None } else { super::browser::profile_jar(&dir) })
     })
     .await
-    .ok()
-    .flatten();
+    .unwrap_or((false, None));
     // Bounded: a link in progress holds the session lock, and the whole list
     // must not wait on it. A timeout reads as unmeasured, never as unlinked.
     let wa = tokio::time::timeout(std::time::Duration::from_secs(2), crate::bridge::whatsapp_native::status())
@@ -1524,7 +1579,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 _ => Vec::new(),
             };
             let all_creds_set = key_status.iter().all(|k| k["set"].as_bool().unwrap_or(false)) || !named.is_empty();
-            let browser = browser_site(p.id).map(|site| browser_leg(site, publisher, jar.as_ref()));
+            let browser = browser_site(p.id).map(|site| browser_leg_now(site, publisher, in_use, jar.as_ref()));
             let browser_ok = browser.as_ref().is_some_and(|b| b["signed_in"] == json!(true));
             // Where the credential came from, so the tab can say "reusing the
             // existing Google client" rather than looking un-configured (AMUX-3341).
@@ -1532,7 +1587,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
             let cred_source = if let Some(google) = google_cred_source(&ctx.home, p.category) {
                 google
             } else {
-                cred_source_label(p.category, all_creds_set, in_server_env, &named, browser.as_ref())
+                cred_source_label_keys(p.category, all_creds_set, in_server_env, keys.is_empty(), &named, browser.as_ref())
             };
             let (kind, oauth) = match p.auth {
                 // A social row is key-based (the token is the credential) and
@@ -5260,6 +5315,28 @@ mod tests {
         assert!(b["signed_in"].is_null(), "an unread jar must not read as signed out");
     }
 
+    /// While the publisher profile is open its cookie file lacks the logins:
+    /// the leg is the last closed reading, marked, or unmeasured, never "signed out".
+    #[test]
+    fn an_open_profile_reports_its_last_closed_reading_or_unmeasured() {
+        use serde_json::json;
+        let b = super::leg_while_open("tiktok.com", "ethan", None);
+        assert_eq!(b["measured"], json!(false));
+        assert!(b["signed_in"].is_null());
+        let last = json!({"profile": "ethan", "site": "tiktok.com", "measured": true, "signed_in": true});
+        let b = super::leg_while_open("tiktok.com", "ethan", Some((1.0, last)));
+        assert_eq!(b["signed_in"], json!(true));
+        assert_eq!(b["from_last_reading"], json!(true));
+        assert_eq!(b["measured_at"], json!(1.0));
+        // Through the wrapper: a closed reading is remembered for the open one.
+        use crate::integrations::browser_logins::{JarSummary, SiteLogin};
+        let jar = JarSummary { logins: vec![SiteLogin { site: "leg-test.example".into(), expires_at: None, days_left: None, login_cookies: 1 }], ..Default::default() };
+        assert_eq!(super::browser_leg_now("leg-test.example", "p-test", false, Some(&jar))["signed_in"], json!(true));
+        let open = super::browser_leg_now("leg-test.example", "p-test", true, None);
+        assert_eq!(open["signed_in"], json!(true));
+        assert_eq!(open["from_last_reading"], json!(true));
+    }
+
     /// A named account's key is labelled as a named account, never as the
     /// Google client file; a browser login is named as the browser profile.
     #[test]
@@ -5274,6 +5351,8 @@ mod tests {
         assert_eq!(super::cred_source_label("Social", false, false, &[], Some(&b)), json!("amux browser profile `ethan` (login for tiktok.com)"));
         let b = json!({"profile": "ethan", "site": "tiktok.com", "signed_in": false});
         assert!(super::cred_source_label("Social", false, false, &[], Some(&b)).is_null());
+        // A device row (Apple Health, the owner's WhatsApp) names no store.
+        assert!(super::cred_source_label_keys("Chat", true, true, true, &[], None).is_null());
     }
 
     /// 2026-12-10: an OAuth grant for @mixpeek stored X_ACCESS_TOKEN_MIXPEEK and the
