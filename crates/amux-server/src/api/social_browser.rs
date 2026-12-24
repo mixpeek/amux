@@ -549,11 +549,11 @@ async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure>
             discard(state).await;
             return Err(Failure::retry("LinkedIn's media picker did not open"));
         }
-        // THE EDITOR HAS TO TAKE THE FILE. Handed over as soon as a file box
-        // existed, it was dropped: the editor still said "Select files to begin"
-        // while this waited three minutes for an upload that never began (queue
-        // posts 230 and 261, 2026-12-24). So it is handed over again, to each box
-        // in turn, until that screen is gone.
+        // THE EDITOR HAS TO TAKE THE FILE. On 2026-12-24 it held the file and kept
+        // saying "Select files to begin", because the minimized window's page was
+        // not drawing (`browser::keep_awake` is the cure). The file is handed over
+        // until that screen is gone, so a page that never moves on says so in
+        // seconds instead of after a three-minute wait for an upload.
         let (mut boxes, mut took) = (json!(0), false);
         for k in 0..ATTACH_TRIES {
             boxes = eval(state, &FILE_BOX_JS.replace('K', &k.to_string())).await.map_err(Failure::retry)?;
@@ -732,6 +732,7 @@ fn page_metrics(rows: &Value, urn: &str) -> Result<Value, String> {
 async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Failure> {
         {
             let t = target(&d.account).expect("checked");
+            super::social_publish::mark_unsent(state, true).await?;
             compose(state, t, d).await?;
             // The last read before anything is sent: the post goes out only
             // with the caption in the box (amux-gtm, 2026-10-30).
@@ -754,6 +755,10 @@ async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Fail
             if let Err(e) = eval(state, "(()=>{window.__amuxSeenUrns=[...document.querySelectorAll('[data-urn^=\"urn:li:\"]')].map(e=>e.getAttribute('data-urn'));return true})()").await {
                 tracing::warn!(platform = "linkedin", account = t.account, error = %e, verdict = "social_browser_post_list_unread", measured = false,
                     "could not note the page's posts before Post; a post without its caption cannot be found by being new");
+            }
+            if let Err(f) = super::social_publish::mark_unsent(state, false).await {
+                discard(state).await;
+                return Err(f);
             }
             let clicked = eval(state, &format!("(()=>{{const b={POST_BUTTON_JS};if(!b)return false;b.click();return true}})()"))
                 .await

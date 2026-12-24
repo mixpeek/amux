@@ -643,6 +643,38 @@ struct Claimed {
     session: String,
 }
 
+tokio::task_local! {
+    /// The queue row being published, so a publisher can say how far it got.
+    static QUEUE_ROW: i64;
+}
+
+/// The mark on a row whose publisher has not sent anything yet.
+const UNSENT: &str = "composing; nothing sent yet";
+/// A post interrupted before it was sent is tried again this long after its
+/// time, then left for a person.
+const RESUME_WITHIN_S: i64 = 6 * 3600;
+
+/// Say whether the row being published is still unsent. A browser publisher
+/// calls it with `true` before it opens the composer and with `false` right
+/// before it presses Post, and must not press Post when that fails: a restart
+/// in between then sends the post again instead of asking the owner to go and
+/// look (rows 230, 261 and 262 on 2026-12-24, none of which was sent).
+pub(crate) async fn mark_unsent(state: &AppState, unsent: bool) -> Result<(), Failure> {
+    let Ok(id) = QUEUE_ROW.try_with(|id| *id) else { return Ok(()) };
+    state
+        .store
+        .write_async(move |conn| {
+            let n = conn.execute(
+                "UPDATE social_queue SET notes = ?2 WHERE id = ?1 AND status = 'publishing' AND claimed_by = ?3",
+                rusqlite::params![id, unsent.then_some(UNSENT), boot_id()],
+            )?;
+            Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+        })
+        .await
+        .map_err(|e| Failure::retry(format!("could not record how far the post got: {e}")))
+        .and_then(|r| if r.applied { Ok(()) } else { Err(Failure::retry("this post is no longer this publisher's to send")) })
+}
+
 /// A publish still running after this long is reported uncertain.
 const PUBLISH_HUNG_S: i64 = 1800;
 
@@ -659,6 +691,15 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
         .write_async({
             let me = me.clone();
             move |conn| {
+                let again = conn.execute(
+                    "UPDATE social_queue SET status = 'queued', next_attempt_at = ?2, updated_at = ?2, notes = NULL, claimed_by = NULL
+                     WHERE status = 'publishing' AND COALESCE(claimed_by, '') != ?1 AND notes = ?3 AND scheduled_at > ?2 - ?4",
+                    rusqlite::params![me, at, UNSENT, RESUME_WITHIN_S],
+                )?;
+                if again > 0 {
+                    tracing::warn!(job = "social-publish", verdict = "social_queue_resumed", measured = true, n_considered = again,
+                        "the server stopped before a post was sent; it is tried again now");
+                }
                 let n = conn.execute(
                     "UPDATE social_queue SET status = 'uncertain', updated_at = ?2,
                        error = 'the server stopped while this post was being published, so it may be live; check the platform, then cancel it or reschedule it with force'
@@ -744,7 +785,7 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
         }
         let result = match publisher(&c.draft.platform) {
             Some(p) => match p.check(ctx, &c.draft) {
-                Ok(()) => p.publish(ctx, state, headers.clone(), &c.draft).await,
+                Ok(()) => QUEUE_ROW.scope(c.id, p.publish(ctx, state, headers.clone(), &c.draft)).await,
                 Err(f) => Err(f),
             },
             None => Err(Failure::refused(StatusCode::NOT_IMPLEMENTED, format!("{} has no publisher", c.draft.platform))),

@@ -150,7 +150,7 @@ jobs:
     needs: affected
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       RUST_SCOPE: ${{ needs.affected.outputs.rust }}
     steps:
@@ -189,6 +189,8 @@ jobs:
           echo "skipped: clippy and doctests already passed on identical Rust inputs (key ${{ steps.key.outputs.key }})."
       - uses: Swatinem/rust-cache@v2
         if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # No separate `cargo check`: clippy --all-targets compiles the same targets
       # and fails on the same errors. Running both cost 189s (c71df3ef9).
       - name: clippy (deny warnings)
@@ -228,7 +230,9 @@ jobs:
     needs: affected
     if: ${{ !cancelled() && needs.affected.outputs.rust != 'none' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # A build whose saved libraries are gone compiles all 402 crates: 22 min on
+    # 2026-12-24, cut off at 25 while it uploaded, so no test ran.
+    timeout-minutes: 45
     outputs:
       archive: ${{ steps.which.outputs.archive }}
       key: ${{ steps.key.outputs.key }}
@@ -298,6 +302,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         with:
+          # Only main saves: a copy saved by any other ref can be read by that ref
+          # alone. Six of them (464 MB each) pushed the shared one out of the
+          # 10 GB store on 2026-12-24 and every build compiled from scratch.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: deps-opt2
       - uses: taiki-e/install-action@nextest
       - name: Build all workspace test binaries into a nextest archive
@@ -546,7 +554,7 @@ jobs:
     needs: affected
     if: ${{ !cancelled() && needs.affected.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     outputs:
       source: ${{ steps.which.outputs.source }}
       key: ${{ steps.key.outputs.key }}
@@ -576,6 +584,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: server-bin
       - name: Build the server the e2e shards boot
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}

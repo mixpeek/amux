@@ -2059,6 +2059,27 @@ pub fn headed_unavailable_reason() -> Option<&'static str> {
     }
 }
 
+/// A headless Chrome on macOS cannot read logins copied from the owner's Chrome
+/// and deletes them on load, so a profile holding them never starts headless,
+/// whoever asks. The API refused it, but the login check starts here: on
+/// 2026-12-24 it dropped 598 and then 620 of `ethan`'s cookies while checking
+/// whether they worked.
+fn keep_synced_logins(home: &Path, profile: &str, headless: bool) -> anyhow::Result<bool> {
+    use crate::api::browser::{keychain_launch, KeychainLaunch};
+    let synced = crate::integrations::browser_login_sync::synced_from_chrome(&registry_load(home), profile);
+    let how = keychain_launch(headless, synced, cfg!(target_os = "macos"), start_minimized_by_default(), headed_unavailable_reason().is_some());
+    if how != KeychainLaunch::AsAsked {
+        tracing::info!(profile, measured = true, n_considered = 1, verdict = "browser_synced_profile_not_headless", how = ?how,
+            "a headless start would delete this profile's copied logins");
+    }
+    match how {
+        KeychainLaunch::AsAsked => Ok(headless),
+        KeychainLaunch::HeadedMinimized => Ok(false),
+        KeychainLaunch::Refuse => anyhow::bail!(
+            "'{profile}' holds logins copied from the owner's Chrome; a headless Chrome on this host deletes them, and minimized starts are off"),
+    }
+}
+
 pub async fn start(
     home: &Path,
     profile: &str,
@@ -2086,6 +2107,7 @@ pub async fn start(
         }
         _ => headless,
     };
+    let headless = keep_synced_logins(home, profile, headless)?;
     // A Chrome from a PREVIOUS server process may still hold this profile. The
     // RUNNING registry is in-memory and does not survive the builder's constant
     // re-exec, so start() used to be blind to that orphan: it checked only
@@ -6059,6 +6081,61 @@ pub async fn minimize_window(c: &mut CdpClient) -> anyhow::Result<u64> {
     Ok(id)
 }
 
+/// How long a page stays awake after the last amux action on it. Shorter than the
+/// reaper's idle window, which reads a held page as one somebody is driving.
+const AWAKE_S: u64 = 120;
+
+/// Pages being kept awake, by socket, and until when.
+static AWAKE: Mutex<std::collections::BTreeMap<String, std::time::Instant>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// Keep the page an action is about to drive awake while its window is minimized.
+///
+/// Chrome calls such a page hidden and stops drawing it, so anything waiting for a
+/// frame waits forever: from 319c0c933, which minimized every Chrome-synced
+/// profile, LinkedIn's editor held each video and never moved on (measured
+/// 2026-12-24: hidden, 0 frames a second; held, visible, 51). The emulation ends
+/// with the connection that asked for it, so one is held open.
+pub fn keep_awake(ws_url: &str) {
+    let until = std::time::Instant::now() + Duration::from_secs(AWAKE_S);
+    if AWAKE.lock().unwrap_or_else(|e| e.into_inner()).insert(ws_url.to_string(), until).is_some() {
+        return;
+    }
+    let ws = ws_url.to_string();
+    tokio::spawn(async move {
+        if let Err(e) = hold_awake(&ws, Duration::from_secs(1)).await {
+            // The page closed, or its window cannot be asked about. The next action
+            // on it starts over. On a normal end the hold removed its own entry.
+            tracing::debug!(error = %e, "browser: a page is no longer kept awake");
+            AWAKE.lock().unwrap_or_else(|e| e.into_inner()).remove(&ws);
+        }
+    });
+}
+
+/// Hold the page on `ws` awake while its window is minimized, until its time in
+/// [`AWAKE`] runs out or it closes. A window somebody opens is left alone.
+async fn hold_awake(ws: &str, poll: Duration) -> anyhow::Result<()> {
+    let mut c = CdpClient::connect(ws).await?;
+    let mut held = false;
+    loop {
+        let (_, state) = window_state(&mut c).await.ok_or_else(|| anyhow::anyhow!("the page closed or has no window"))?;
+        let want = state == "minimized";
+        if want != held {
+            c.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": want }), Duration::from_secs(5)).await?;
+            held = want;
+            if held {
+                tracing::info!(target: "amux::browser", verdict = "browser_page_kept_awake", measured = true, n_considered = 1,
+                    "a page in a minimized window is kept drawing while it is driven");
+            }
+        }
+        tokio::time::sleep(poll).await;
+        let mut leases = AWAKE.lock().unwrap_or_else(|e| e.into_inner());
+        if leases.get(ws).is_none_or(|until| std::time::Instant::now() >= *until) {
+            leases.remove(ws);
+            return Ok(());
+        }
+    }
+}
+
 /// Default ON. `AMUX_BROWSER_START_MINIMIZED=0` (or `false`) in server.env
 /// keeps a headed launch on screen, for a box whose owner wants to watch it.
 pub fn start_minimized_by_default() -> bool {
@@ -6732,6 +6809,25 @@ mod tests {
     /// `navigate` escaped, because it passes a URL and re-targets. The reporter
     /// read that asymmetry as "screenshot resolves differently from action";
     /// their own follow-up disproved it when eval hit the blank origin too.
+    #[test]
+    fn a_profile_holding_copied_logins_never_starts_headless() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("playwright-auth");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("profiles.json"),
+            r#"{"copied":{"sync":{"from":"chrome","sites":["linkedin.com"],"every_hours":1}},"plain":{}}"#).unwrap();
+        let synced = crate::integrations::browser_login_sync::synced_from_chrome(&registry_load(home.path()), "copied");
+        assert!(synced, "the fixture is a synced profile");
+        assert!(keep_synced_logins(home.path(), "plain", true).unwrap(), "others start as asked");
+        assert!(!keep_synced_logins(home.path(), "copied", false).unwrap());
+        let r = keep_synced_logins(home.path(), "copied", true);
+        if cfg!(target_os = "macos") {
+            assert!(!matches!(r, Ok(true)), "never headless on a Mac: {r:?}");
+        } else {
+            assert!(r.unwrap(), "a headless Chrome reads them elsewhere");
+        }
+    }
+
     #[test]
     fn a_rebind_prefers_a_real_page_over_a_blank_one() {
         let t = |id: &str, url: &str| {
@@ -8628,5 +8724,76 @@ mod running_file_ownership_tests {
         assert_eq!(after.len(), 1, "single-profile retirements changed their peer population");
         assert_eq!(after["keep"]["pid"], 9001);
         assert_eq!(after["keep"]["started_by"], "peer");
+    }
+}
+
+#[cfg(test)]
+mod keep_awake_tests {
+    use super::*;
+
+    /// A page whose window goes through `states`, one per look, and the
+    /// emulation calls it gets.
+    async fn page(states: &'static [&'static str]) -> (String, std::sync::Arc<Mutex<Vec<bool>>>) {
+        use tokio_tungstenite::tungstenite::Message;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws = format!("ws://127.0.0.1:{}/devtools/page/P", l.local_addr().unwrap().port());
+        let calls = std::sync::Arc::new(Mutex::new(vec![]));
+        let seen = calls.clone();
+        tokio::spawn(async move {
+            let mut sock = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            let mut look = 0;
+            while let Some(Ok(Message::Text(t))) = sock.next().await {
+                let m: Value = serde_json::from_str(&t).unwrap();
+                let result = match m["method"].as_str().unwrap() {
+                    "Browser.getWindowForTarget" => json!({"windowId": 1}),
+                    "Browser.getWindowBounds" => {
+                        look += 1;
+                        json!({"bounds": {"windowState": states[(look - 1).min(states.len() - 1)]}})
+                    }
+                    "Emulation.setFocusEmulationEnabled" => {
+                        seen.lock().unwrap().push(m["params"]["enabled"] == json!(true));
+                        json!({})
+                    }
+                    other => panic!("unexpected {other}"),
+                };
+                sock.send(Message::Text(json!({"id": m["id"], "result": result}).to_string())).await.unwrap();
+            }
+        });
+        (ws, calls)
+    }
+
+    fn lease(ws: &str, ms: u64) {
+        AWAKE.lock().unwrap().insert(ws.into(), std::time::Instant::now() + Duration::from_millis(ms));
+    }
+
+    /// 2026-12-24: LinkedIn's editor never took a video in a minimized window.
+    #[tokio::test]
+    async fn a_minimized_page_is_held_awake_and_let_go_when_its_window_opens() {
+        let (ws, calls) = page(&["normal", "minimized", "minimized", "normal"]).await;
+        lease(&ws, 600);
+        hold_awake(&ws, Duration::from_millis(40)).await.unwrap();
+        assert_eq!(*calls.lock().unwrap(), [true, false], "held once while minimized, released when shown");
+        assert!(!AWAKE.lock().unwrap().contains_key(&ws), "the hold ends with its time, so an idle browser can close");
+    }
+
+    #[tokio::test]
+    async fn a_window_on_screen_is_left_alone_and_the_next_action_renews_the_hold() {
+        let (ws, calls) = page(&["normal"]).await;
+        keep_awake(&ws);
+        let first = AWAKE.lock().unwrap()[&ws];
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        keep_awake(&ws);
+        assert!(AWAKE.lock().unwrap()[&ws] > first, "a second action extends it");
+        assert!(calls.lock().unwrap().is_empty());
+        // A page that cannot be reached leaves nothing behind.
+        let gone = "ws://127.0.0.1:9/devtools/page/gone";
+        keep_awake(gone);
+        for _ in 0..50 {
+            if !AWAKE.lock().unwrap().contains_key(gone) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the unreachable page is still listed");
     }
 }
