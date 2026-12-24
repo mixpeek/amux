@@ -227,10 +227,7 @@ jobs:
             rm -f "${DIST:?}"/*-web-*.zip   # packaged with the unoptimized wasm
             bash "${{ matrix.web }}" --skip-build
           fi
-          mkdir -p "$RUNNER_TEMP/out"
-          zip=$(ls "$DIST"/*-web-*.zip | head -1)
-          (cd "$RUNNER_TEMP/out" && unzip -q "$zip" && mv "$(ls -d *-web-*/ | head -1)" web)
-          test -f "$RUNNER_TEMP/out/web/index.html"
+          python3 "$GITHUB_WORKSPACE/amux-src/scripts/tools/amux_tools.py" web-unpack "$DIST" "$RUNNER_TEMP/out/web"
       - name: Describe the build
         env:
           ID: ${{ matrix.id }}

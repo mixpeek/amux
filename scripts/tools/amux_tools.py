@@ -9,6 +9,7 @@ functions what it should be running.
     amux_tools.py plan [--own-repo OWNER/NAME] [--force]   # the build matrix, as JSON
     amux_tools.py resolve [ID...]                     # each tool's upstream tag and commit
     amux_tools.py web-inputs SRC                      # trunk and fonts SRC's own release uses
+    amux_tools.py web-unpack DIST OUT                 # the site in DIST's *-web-*.zip, as OUT
 
 A tool's build is named by its upstream commit, never by a date or a run, so
 "is this built?" is a lookup by name and a rebuild of the same commit is a no-op.
@@ -313,10 +314,40 @@ def web_inputs(release_yml):
     return {"trunk_version": trunk, "trunk_sha256": TRUNK_SHA256[trunk], "fonts_ref": fonts or ""}
 
 
+def web_unpack(dist, out):
+    """Put the site an app's package.sh zipped into `out`. Most apps zip one
+    folder (<app>-web-<version>/); AniCraft zips the site itself. Anything else
+    is refused by name, so a changed layout never installs as an empty app."""
+    import glob
+    import shutil
+    import zipfile
+    zips = sorted(glob.glob(os.path.join(dist, "*-web-*.zip")))
+    if len(zips) != 1:
+        raise LookupError(f"expected one *-web-*.zip in {dist}, found {[os.path.basename(z) for z in zips]}")
+    tmp = out + ".unpack"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    with zipfile.ZipFile(zips[0]) as z:
+        z.extractall(tmp)
+    tops = os.listdir(tmp)
+    site = tmp if "index.html" in tops else os.path.join(tmp, tops[0]) if len(tops) == 1 else ""
+    if not site or not os.path.isfile(os.path.join(site, "index.html")):
+        raise LookupError(f"{os.path.basename(zips[0])} has no index.html at its top or in its one folder: {sorted(tops)[:8]}")
+    os.rename(site, out)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main(argv):
-    if not argv or argv[0] not in ("plan", "resolve", "web-inputs"):
+    if not argv or argv[0] not in ("plan", "resolve", "web-inputs", "web-unpack"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
+    if argv[0] == "web-unpack":
+        try:
+            web_unpack(argv[1], argv[2])
+        except LookupError as e:
+            print(f"::error::{e}", file=sys.stderr)
+            return 1
+        return 0
     if argv[0] == "web-inputs":
         path = os.path.join(argv[1], ".github", "workflows", "release.yml")
         text = ""
