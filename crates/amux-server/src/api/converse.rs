@@ -102,7 +102,9 @@ pub fn routes() -> Router<AppState> {
             "/api/converse/{worker}/conversations/{id}/audio",
             get(get_audio)
                 .put(put_audio)
-                .layer(axum::extract::DefaultBodyLimit::disable()),
+                // Refused at the extractor, before the body is buffered: with
+                // the limit off, any caller could hold gigabytes in memory.
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_AUDIO_BYTES)),
         )
 }
 
@@ -171,6 +173,20 @@ fn ext_for_mime(mime: &str) -> &'static str {
         "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
         "audio/mpeg" => "mp3",
         _ => "bin",
+    }
+}
+
+/// The one Content-Type a stored recording is served as, chosen from its file
+/// extension, never from what an uploader sent: a stored `text/html` replayed
+/// on the dashboard origin ran as a page there. None for anything not audio.
+fn audio_mime_for_file(file: &str) -> Option<&'static str> {
+    match file.rsplit_once('.').map(|(_, e)| e)? {
+        "webm" => Some("audio/webm"),
+        "ogg" => Some("audio/ogg"),
+        "m4a" => Some("audio/mp4"),
+        "wav" => Some("audio/wav"),
+        "mp3" => Some("audio/mpeg"),
+        _ => None,
     }
 }
 
@@ -1180,7 +1196,10 @@ fn list_dir(dir: &Path, worker: &str, days: u32, now: i64) -> std::io::Result<Li
     Ok(out)
 }
 
-async fn list(AxPath(worker): AxPath<String>, Query(q): Query<ListQuery>) -> Response {
+async fn list(AxPath(worker): AxPath<String>, Query(q): Query<ListQuery>, headers: HeaderMap) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "list") {
+        return refused;
+    }
     if !valid_worker(&worker) {
         return err(StatusCode::BAD_REQUEST, "invalid worker name");
     }
@@ -1220,7 +1239,10 @@ async fn list(AxPath(worker): AxPath<String>, Query(q): Query<ListQuery>) -> Res
     }
 }
 
-async fn get_one(AxPath((worker, id)): AxPath<(String, String)>) -> Response {
+async fn get_one(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "get") {
+        return refused;
+    }
     if !valid_worker(&worker) || !valid_id(&id) {
         return err(StatusCode::NOT_FOUND, "no such conversation");
     }
@@ -1466,6 +1488,9 @@ fn spoken(rec: &Value, prev: Option<&Value>, origin: &str) -> Vec<super::history
 }
 
 async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "save") {
+        return refused;
+    }
     if !valid_worker(&worker) {
         return err(StatusCode::BAD_REQUEST, "invalid worker name");
     }
@@ -1572,7 +1597,10 @@ pub(crate) fn audio_files_for_test(dir: &Path, id: &str) -> Vec<PathBuf> {
     audio_files(dir, id)
 }
 
-async fn delete_one(State(state): State<AppState>, AxPath((worker, id)): AxPath<(String, String)>) -> Response {
+async fn delete_one(State(state): State<AppState>, AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "delete") {
+        return refused;
+    }
     if !valid_worker(&worker) || !valid_id(&id) {
         return err(StatusCode::NOT_FOUND, "no such conversation");
     }
@@ -1613,6 +1641,9 @@ async fn put_audio(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "audio-put") {
+        return refused;
+    }
     if !valid_worker(&worker) || !valid_id(&id) {
         return err(StatusCode::NOT_FOUND, "no such conversation");
     }
@@ -1622,11 +1653,12 @@ async fn put_audio(
     if body.len() > MAX_AUDIO_BYTES {
         return err(StatusCode::PAYLOAD_TOO_LARGE, format!("audio is over {} MB", MAX_AUDIO_BYTES >> 20));
     }
-    let mime = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
+    let sent = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ext = ext_for_mime(sent);
+    let Some(mime) = audio_mime_for_file(&format!("x.{ext}")) else {
+        return err(StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "a recording is audio: send it as audio/webm, audio/ogg, audio/mp4, audio/wav or audio/mpeg");
+    };
     let has_worker_voice = headers
         .get("x-converse-worker-voice")
         .and_then(|v| v.to_str().ok())
@@ -1644,7 +1676,6 @@ async fn put_audio(
         for p in previous_audio(&dir, &id) {
             let _ = std::fs::remove_file(p);
         }
-        let ext = ext_for_mime(&mime);
         let file = format!("{id}.{ext}");
         write_atomic(&dir.join(&file), &body)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("could not store audio: {e}")))?;
@@ -1673,7 +1704,10 @@ async fn put_audio(
     }
 }
 
-async fn get_audio(AxPath((worker, id)): AxPath<(String, String)>) -> Response {
+async fn get_audio(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "audio-get") {
+        return refused;
+    }
     if !valid_worker(&worker) || !valid_id(&id) {
         return err(StatusCode::NOT_FOUND, "no such conversation");
     }
@@ -1689,11 +1723,17 @@ async fn get_audio(AxPath((worker, id)): AxPath<(String, String)>) -> Response {
     let Some(file) = rec["audio"]["file"].as_str().filter(|f| !f.contains('/') && !f.contains("..")) else {
         return err(StatusCode::NOT_FOUND, "this conversation has no recorded audio");
     };
-    let mime = rec["audio"]["mime"].as_str().unwrap_or("application/octet-stream").to_string();
+    // Served as the type its extension names, whatever the record says: a
+    // record stored before 2026-12-24 can carry an uploader's text/html.
+    let Some(mime) = audio_mime_for_file(file) else {
+        return err(StatusCode::NOT_FOUND, "this conversation has no recorded audio");
+    };
     match tokio::fs::read(dir.join(file)).await {
         Ok(bytes) => (
             [
-                (header::CONTENT_TYPE, mime),
+                (header::CONTENT_TYPE, mime.to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'".to_string()),
                 (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
                 (
                     header::CONTENT_DISPOSITION,
@@ -1832,7 +1872,10 @@ pub async fn sweep(trigger: &'static str) -> SweepReport {
     rep
 }
 
-async fn sweep_now(State(_state): State<AppState>) -> Response {
+async fn sweep_now(State(_state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, "*", "sweep") {
+        return refused;
+    }
     let rep = sweep("manual").await;
     let status = if rep.measured { StatusCode::OK } else { StatusCode::INTERNAL_SERVER_ERROR };
     (status, Json(json!(rep))).into_response()
@@ -2113,3 +2156,9 @@ mod tests {
         assert_eq!(ext_for_mime("audio/mp4"), "m4a");
     }
 }
+
+/// Independent exploit tests and controls for the converse caller, audio-type and body-limit fixes,
+/// written by a checker given the findings and the pre-fix code only (mixpeek-security, 2026-12-24).
+#[cfg(test)]
+#[path = "converse_sec_indep_tests.rs"]
+mod converse_sec_indep_tests;
