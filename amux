@@ -2589,9 +2589,13 @@ def chain_from_db(path):
     upto, prev = c.execute("SELECT upto_seq, anchor_hash FROM _amux_ledger_anchor WHERE id=1").fetchone()
     cols = ("seq, event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of, authority, policy_version, action, "
             "resource, input_hash, output_hash, decision, outcome, cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source")
+    # `client` came with migration 0212; a copy from before it has none. Columns past
+    # the first 20, then past 23, join the hash only when one is set (ledger.rs `fields`).
+    if any(r[1] == "client" for r in c.execute("PRAGMA table_info(_amux_ledger)")): cols += ", client"
+    else: cols += ", NULL"
     hashes, bad = {}, None
     for row in c.execute("SELECT %s, prev_hash, hash FROM _amux_ledger ORDER BY seq" % cols):
-        f, rp, rh = list(row[:23]), row[23], row[24]
+        f, rp, rh = list(row[:24]), row[24], row[25]
         if rh is None: break
         def s(v):
             if v is None: return None
@@ -2600,6 +2604,7 @@ def chain_from_db(path):
             return str(v)
         f = [s(v) for v in f]
         if all(v is None for v in f[20:]): f = f[:20]
+        elif f[23] is None: f = f[:23]
         buf = prev + "".join("\x1e" + (v if v is not None else "\x00") for v in f)
         h = sha(buf.encode())
         if rp != prev or h != rh:

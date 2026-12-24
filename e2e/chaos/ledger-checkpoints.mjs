@@ -182,12 +182,13 @@ c=sqlite3.connect(sys.argv[1],timeout=30)
 seq=int(sys.argv[2])
 for t in ("amux_ledger_no_update","amux_ledger_seal_once","amux_ledger_erase_only"): c.execute("DROP TRIGGER IF EXISTS "+t)
 c.execute("UPDATE _amux_ledger SET resource='worker:not-who-it-was' WHERE seq=?", (seq,))
-cols="seq, event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of, authority, policy_version, action, resource, input_hash, output_hash, decision, outcome, cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source"
+cols="seq, event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of, authority, policy_version, action, resource, input_hash, output_hash, decision, outcome, cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source, client"
 prev=c.execute("SELECT hash FROM _amux_ledger WHERE seq<? AND hash IS NOT NULL ORDER BY seq DESC LIMIT 1",(seq,)).fetchone()
 prev=prev[0] if prev else c.execute("SELECT anchor_hash FROM _amux_ledger_anchor").fetchone()[0]
 for row in c.execute("SELECT "+cols+" FROM _amux_ledger WHERE seq>=? AND hash IS NOT NULL ORDER BY seq",(seq,)).fetchall():
     f=[None if v is None else str(v) for v in row]
     if all(v is None for v in f[20:]): f=f[:20]
+    elif f[23] is None: f=f[:23]
     h=hashlib.sha256((prev+"".join("\\x1e"+(v if v is not None else "\\x00") for v in f)).encode()).hexdigest()
     c.execute("UPDATE _amux_ledger SET prev_hash=?, hash=? WHERE seq=?",(prev,h,row[0])); prev=h
 c.commit()`, target);

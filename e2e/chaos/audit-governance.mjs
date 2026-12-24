@@ -138,7 +138,9 @@ try {
   check('c. CSV export: 200, header row, chain verdict in the headers',
     r.status === 200 && lines[0].startsWith('seq,event_id,ts,at,kind,actor') && r.headers['x-amux-ledger-chain-ok'] === 'true'
       && Number(r.headers['x-amux-ledger-rows']) === lines.length - 1 && lines.length > 5, {h: r.headers, head: lines.slice(0, 2)});
-  check('c. every exported row is chain-verified', lines.slice(1).every(l => l.endsWith(',true')), lines.slice(-3));
+  // chain_verified is the column before the last, `client`, which is empty or quoted JSON.
+  check('c. every exported row is chain-verified', lines[0].trim().endsWith(',chain_verified,client')
+    && lines.slice(1).every(l => /,true,(?:"(?:[^"]|"")*"|[^",]*)$/.test(l.trim())), [lines[0], ...lines.slice(-3)]);
   check('c. the CSV names the member', r.text.includes('member:' + ANN), lines.slice(0, 4));
   r = await raw('/api/audit/export?format=ocsf&worker=contoso', OWNER());
   const ev = r.text.trim().split('\n').map(l => JSON.parse(l));
