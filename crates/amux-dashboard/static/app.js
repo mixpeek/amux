@@ -97873,7 +97873,22 @@ function _cmdkQueryServer(retry = 0, firstStaleAt = 0) {
   }, retry ? 500 : 90);
 }
 
+// The palette is the page's, never a worker frame's (owner, 2026-12-24: "If I
+// cmd k and open a window inside home -> worker view it opens it inside that
+// home worker view"). Home's worker view is this dashboard in an iframe
+// (?peekEmbed=), so with focus in it, Cmd-K opened the frame's own palette and
+// whatever was picked opened inside the frame. A frame hands it to the page
+// around it when that page is the dashboard.
+function _cmdkParent() {
+  if (!window._peekEmbed || window.parent === window) return null;
+  try { return typeof window.parent.openCmdk === 'function' ? window.parent : null; } catch (e) { return null; }
+}
 function openCmdk() {
+  const up = _cmdkParent();
+  if (up) {
+    console.info('[cmdk] verdict=cmdk_opened_in_parent from=peekEmbed worker=' + window._peekEmbed);
+    try { up.focus(); up.openCmdk(); return; } catch (e) { console.warn('[cmdk] the page around this worker did not open its search; opening it here', e); }
+  }
   let ov = document.getElementById('cmdk-overlay');
   if (!ov) {
     ov = document.createElement('div');
