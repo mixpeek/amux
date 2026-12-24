@@ -9083,11 +9083,12 @@ after --hours (default 12) saying it is still high. Returns at once: end your tu
   if [[ -z "$self" ]] || ! grep -q '^_wait_resources()' "$self" 2>/dev/null; then
     self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
   fi
-  local mark="$dir/$worker.$below.$(date +%s).$$" now_h end end_s
+  local mark now_h end end_s
+  mark="$dir/$worker.$below.$(date +%s).$$"
   now_h="$(date +%H:%M)"
   end_s=$(( $(date +%s) + hours * 3600 ))
   end="$(python3 -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1])).strftime("%Y-%m-%dT%H:%M"))' "$end_s")"
-  local body1 body2 r1 r2 id1 id2
+  local body1 body2 id1 id2
   body1="$(W="$worker" B="$below" E="$end" C="$self wait resources --check $below $mark" T="$now_h" H="$hours" python3 -c '
 import json, os
 e = os.environ

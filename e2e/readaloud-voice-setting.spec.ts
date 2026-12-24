@@ -4,6 +4,7 @@
 // "Server default" sends none. /api/tts and its voice list are stubbed so
 // nothing is synthesized or billed.
 import { test, expect } from './fixtures';
+import { cleanup } from './teardown';
 
 const VOICES = { voices: [
   { voice_id: 'AAAAAAAAAAAAAAAAAAA1', name: 'Steady', category: 'premade' },
@@ -49,6 +50,6 @@ test('the voice picked in Settings is the one read aloud asks for, on reload too
     await expect.poll(() => sent.length).toBe(2);
     expect(sent[1].voice_id).toBeUndefined();
   } finally {
-    await reset();
+    await cleanup('put the voice setting back', reset);
   }
 });

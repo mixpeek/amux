@@ -11,6 +11,7 @@ import { test, expect, Page } from './fixtures';
 import * as fs from 'fs';
 import * as path from 'path';
 import { useRecordingsDir } from './recordings-dir';
+import { cleanup } from './teardown';
 
 declare const _recorderLive: { id: string } | null;
 declare function _recorderChunks(id: string): Promise<unknown[]>;
@@ -142,7 +143,7 @@ test('changing the folder in the Record tab moves where the next note lands, and
     await expect(page.locator('#files-view')).toBeVisible();
     await expect.poll(() => page.evaluate(() => String(_filesPath || ''))).toMatch(new RegExp(`/${path.basename(moved)}/?$`));
   } finally {
-    await useRecordingsDir(page);
+    await cleanup('put the recordings folder back', () => useRecordingsDir(page));
   }
 });
 });

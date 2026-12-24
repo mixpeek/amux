@@ -996,6 +996,8 @@ def compose_replays_like_rebase(tmp):
         g("add", "-A"); g("commit", "-qm", msg)
         return g("rev-parse", "HEAD")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    # compose() replays with git's own identity, and a CI runner has none.
+    g("config", "user.name", "t"); g("config", "user.email", "t@t")
     base = commit("f", "1\n", "base")
     commit("f", "2\n", "X landed by a batch")      # X' on main
     main = commit("f", "3\n", "W after it")         # and a later change to the same line

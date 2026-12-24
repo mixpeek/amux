@@ -44,7 +44,9 @@ mk scoped
 g "$R" fetch -q origin
 # main gets the cherry and the rewrite
 g "$R" checkout -q -B tmpmain origin/main
-git -C "$R" cherry-pick "$(git -C "$W/cherry" rev-parse HEAD)" >/dev/null 2>&1
+# Another committer: picked in the same second as the original, the copy was the
+# same commit, and the reaper rightly said merged.
+GIT_COMMITTER_NAME=picker git -C "$R" cherry-pick "$(git -C "$W/cherry" rev-parse HEAD)" >/dev/null 2>&1
 at=$(git -C "$W/rewritten" log -1 --format=%at)
 echo DIFFERENT > "$R/h"; g "$R" add h; GIT_AUTHOR_DATE="@$at +0000" git -C "$R" commit -qm rewritten-subject
 g "$R" push -q origin HEAD:main; g "$R" fetch -q origin; g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain

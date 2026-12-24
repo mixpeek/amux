@@ -16,7 +16,7 @@
 #   - `amux resources` on a critical machine names the verb
 #
 # Exit 0 = all pass. Wired into .github/workflows/checks.yml.
-set -uo pipefail
+set -euo pipefail
 cd "$(dirname "$0")/.."
 # This checkout's CLI, never an inherited AMUX_BIN (workers set it to the installed copy).
 AMUX_BIN=./amux
@@ -100,7 +100,7 @@ has "a second ask reuses the open wait" "verdict=wait_resources_reused" "$out"
 echo ok > "$TMP/level"
 out=$(run wait resources --below strained)
 has "a machine already below the threshold registers nothing" "verdict=wait_resources_already_clear" "$out"
-out=$(run wait resources --below loud)
+out=$(run wait resources --below loud) || true  # refused: it exits non-zero
 has "an unknown threshold is refused" "--below takes critical or strained" "$out"
 
 echo critical > "$TMP/level"
