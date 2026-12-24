@@ -44,6 +44,7 @@ chk() { first="$1"; shift; two "$@"; }
 chk "clippy --workspace --lib --quiet -- -D warnings" clippy --workspace --all-targets --quiet -- -D warnings
 grep -q 'verdict=cargo_lib_check_first' "$T/out" && ok "it says so (verdict=cargo_lib_check_first)" || bad "no verdict: $(tail -3 "$T/out")"
 chk "check -p amux-server --lib" check -p amux-server --lib --tests
+grep -c 'build(s) at a time, each capped' "$T/out" | grep -qx 1 && ok "both steps run in one turn of the build line" || bad "turns taken: $(grep -c 'build(s) at a time, each capped' "$T/out")"
 one check -p amux-core --all-targets
 one clippy --workspace --all-targets --release
 one check --workspace -- --all-targets

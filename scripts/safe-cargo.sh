@@ -109,7 +109,7 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # which builds the library test harnesses alone; the full build then reuses
 # them and compiles the plain library, so at most one heavy compile runs at a
 # time (measured 2026-12-01: step 2 compiled lib and bins, and lib --test was
-# fresh). Its own call through this script holds and releases its own slot.
+# fresh).
 # `test -p amux-server` does the same pair unless it asks for only one of them:
 # `--lib --test vault_spend_limits` ran 11.3 GB beside 8.5 GB (family RCA
 # 20261223-191820). It is split the same way, with `-p amux-server` for
@@ -121,7 +121,11 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # first; its result is the one the full command then finds fresh.
 # On by default when two ~10 GB compiles would pass 15% of this host's RAM
 # (under 133 GB); AMUX_CARGO_SPLIT_LIB_TESTS=1 forces it, 0 turns it off.
+# The first step runs right before the full command, in the turn that command
+# holds: as a call of its own it stood in the build line twice, 2,608 s and then
+# 2,142 s on 2026-12-24.
 _split="${AMUX_CARGO_SPLIT_LIB_TESTS:-auto}"
+_first=(); _first_says=""
 if [ "$_split" != 0 ]; then
   _sub=""; _ws=0; _lib=0; _srv=0; _other=0; _own=0; _all=0; _prev=""
   for _a in "$@"; do
@@ -152,7 +156,7 @@ if [ "$_split" != 0 ]; then
     [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
   fi
   if [ "$_sub" = check ]; then
-    _t0=$(date +%s); _src=0; _first=(); _put=0; _past=0
+    _put=0; _past=0
     for _a in "$@"; do
       if [ "$_past" = 0 ]; then
         case "$_a" in
@@ -162,14 +166,11 @@ if [ "$_split" != 0 ]; then
       fi
       _first[${#_first[@]}]="$_a"
     done
-    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" "${_first[@]}" >/dev/null 2>&1 || _src=$?
-    echo "safe-cargo.sh: ran ${1} on the libraries first in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=cargo_lib_check_first)" >&2
+    _first_says="ran ${1} on the libraries first|cargo_lib_check_first"
   elif [ -n "$_sub" ] && { [ "$_ws$_lib" = 10 ] || [ "$_pair" = 1 ]; }; then
-    _t0=$(date +%s)
-    _src=0
     if [ "$_pair" = 1 ]; then _scope=(-p amux-server); else _scope=(--workspace); fi
-    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" test --no-run "${_scope[@]}" --lib --quiet >/dev/null 2>&1 || _src=$?
-    echo "safe-cargo.sh: built the library test harnesses first in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=cargo_lib_tests_first)" >&2
+    _first=(test --no-run "${_scope[@]}" --lib --quiet)
+    _first_says="built the library test harnesses first|cargo_lib_tests_first"
   fi
 fi
 
@@ -695,6 +696,12 @@ esac
 # No more `exec` here (see the throttle comment above) -- the EXIT trap that
 # releases this invocation's concurrency slot has to actually run, and `exec`
 # would replace this process before it could.
+if [ -n "$_first_says" ]; then
+  # CMD ends with the caller's own arguments; the first step has its own.
+  _t0=$(date +%s); _src=0
+  "${CMD[@]:0:$(( ${#CMD[@]} - $# ))}" "${_first[@]}" >/dev/null 2>&1 || _src=$?
+  echo "safe-cargo.sh: ${_first_says%%|*} in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=${_first_says##*|})" >&2
+fi
 rc=0
 "${CMD[@]}" || rc=$?
 if [ -n "$_receipt" ]; then
