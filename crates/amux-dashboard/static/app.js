@@ -79601,7 +79601,7 @@ function _hostSpark(title, pick, unit, dp, second) {
   };
   const last = seen[seen.length - 1];
   return '<div class="metrics-card" data-host-spark="' + esc(title) + '"><div class="metrics-card-title">' + esc(title) + '</div>'
-    + '<svg viewBox="0 0 200 40" preserveAspectRatio="none" style="width:100%;height:40px;display:block;" role="img" aria-label="' + esc(title + ' over the last day, now ' + last.toFixed(dp) + unit) + '">'
+    + '<svg class="metrics-spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label="' + esc(title + ' over the last day, now ' + last.toFixed(dp) + unit) + '">'
     + (second ? line(more, 'var(--dim)') : '') + line(vals, 'var(--accent)') + '</svg>'
     + '<div class="metrics-card-sub">now ' + last.toFixed(dp) + unit + ' \u00b7 peak ' + Math.max(...seen).toFixed(dp) + unit + (second ? ' \u00b7 grey: ' + esc(second.label) : '') + '</div></div>';
 }
@@ -79621,11 +79621,11 @@ function _hostRatesHtml() {
     + (db ? card('amux database', n(db.size_mb / 1000, 1), 'GB', 'write log file ' + n(db.wal_mb) + ' MB') : '')
     + '</div>';
   const table = (title, rows, disk) => {
-    const cell = (t, right) => '<td style="padding:var(--space-1) var(--space-3) var(--space-1) 0;' + (right ? 'text-align:right;white-space:nowrap;' : '') + '">' + t + '</td>';
+    const cell = (t, right) => '<td' + (right ? ' class="num"' : '') + '>' + t + '</td>';
     const head = ['', 'Got', 'Wanted', 'Waiting', 'Memory'].concat(disk ? ['Disk'] : []);
-    return '<div class="metrics-section-title">' + title + '</div><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);"><tr style="color:var(--dim);font-size:var(--fs-xs);">'
+    return '<div class="metrics-section-title">' + title + '</div><div class="metrics-table-wrap"><table class="metrics-table"><tr>'
       + head.map((t, i) => cell(t, i)).join('') + '</tr>'
-      + rows.map(w => '<tr style="border-top:1px solid var(--border);">' + cell(esc(w.name)) + cell(n(w.cores, 1), 1) + cell(n(w.wanted_cores, 1), 1)
+      + rows.map(w => '<tr>' + cell(esc(w.name)) + cell(n(w.cores, 1), 1) + cell(n(w.wanted_cores, 1), 1)
         + cell(n(w.waiting_percent) + '%', 1) + cell(n(w.memory_mb / 1000, 1) + ' GB', 1) + (disk ? cell(n(w.read_mb_s + w.write_mb_s, 1) + ' MB/s', 1) : '') + '</tr>').join('') + '</table></div>';
   };
   const ws = (r.workers || []).filter(w => w.wanted_cores >= 0.05).slice(0, 12);

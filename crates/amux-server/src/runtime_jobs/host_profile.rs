@@ -323,10 +323,10 @@ pub fn sample(procs: &[Proc], panes: &HashMap<u32, String>) -> Profile {
     let now = Reading { at: Instant::now(), procs: os::processes(), ticks: os::ticks(), disk: os::disk(), net: os::net() };
     let mut slot = PREV.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     let database = database(&crate::config::amux_home());
-    let Some(before) = slot.replace(now) else {
+    let Some(before) = slot.take() else {
+        *slot = Some(now);
         return Profile { why_unmeasured: Some("first reading; rates need two".into()), database, ..Default::default() };
     };
-    let now = slot.as_ref().expect("just stored");
     let secs = now.at.duration_since(before.at).as_secs_f64();
     let rate = |a: Option<(f64, f64)>, b: Option<(f64, f64)>| {
         a.zip(b).map(|(a, b)| ((b.0 - a.0).max(0.0) / secs.max(0.001), (b.1 - a.1).max(0.0) / secs.max(0.001)))
@@ -338,6 +338,7 @@ pub fn sample(procs: &[Proc], panes: &HashMap<u32, String>) -> Profile {
     enforce_memory(&now.procs, procs, panes);
     let mut p = build(&deltas(&before.procs, &now.procs), procs, panes, secs, cpu, io);
     p.database = database;
+    *slot = Some(now);
     if p.n_considered == 0 && p.cpu.is_none() {
         p.measured = false;
         p.why_unmeasured = Some("neither CPU ticks nor process counters could be read".into());

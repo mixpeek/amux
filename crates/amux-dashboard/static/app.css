@@ -6733,6 +6733,13 @@
   .metrics-gauge-fill.low { background: var(--green); }
   .metrics-gauge-fill.mid { background: color-mix(in srgb, var(--yellow) 84%, var(--on-solid)); }
   .metrics-gauge-fill.high { background: var(--red); }
+  .metrics-spark { display: block; width: 100%; height: var(--space-10); }
+  .metrics-table-wrap { overflow-x: auto; margin-bottom: var(--space-3-5); }
+  .metrics-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+  .metrics-table td { padding: var(--space-1) var(--space-3) var(--space-1) 0; }
+  .metrics-table td.num { text-align: right; white-space: nowrap; }
+  .metrics-table tr + tr { border-top: 1px solid var(--border); }
+  .metrics-table tr:first-child { color: var(--dim); font-size: var(--fs-xs); }
   .metrics-section-title { font-size: var(--fs-xs); font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: var(--space-2-5); }
   /* Metrics sub-tabs (System / Disk Cleanup) */
   .metrics-modebar { display: flex; gap: var(--space-1-5); margin-bottom: var(--space-3-5); flex-wrap: wrap; }

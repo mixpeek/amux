@@ -304,6 +304,27 @@ fn send_reply(mut s: &UnixStream, r: &Reply) -> std::io::Result<()> {
     s.write_all(&b)
 }
 
+/// Tell the caller; one that has gone needs no answer, and the host's log says so.
+fn reply(s: &UnixStream, r: &Reply) {
+    if let Err(e) = send_reply(s, r) {
+        host_log("tool_host_reply", &e);
+    }
+}
+
+/// A line in the host's own log (launchd's stderr file, ~/.amux/run/tools).
+fn host_log(verdict: &str, error: &std::io::Error) {
+    eprintln!("{} tool-host verdict={verdict} error={error}", now());
+}
+
+/// Remove a file that may already be gone.
+fn remove(p: &Path) {
+    if let Err(e) = std::fs::remove_file(p) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            host_log("tool_host_remove", &e);
+        }
+    }
+}
+
 /// Send the request length, its bytes and fds 0, 1 and 2.
 fn send_request(s: &UnixStream, req: &Request, fds: [RawFd; 3]) -> std::io::Result<()> {
     let body = serde_json::to_vec(req)?;
@@ -382,8 +403,7 @@ fn same_user(s: &UnixStream) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = s;
-        true
+        s.as_raw_fd() >= 0 // the folder's 0700 mode is the check here
     }
 }
 
@@ -397,13 +417,11 @@ fn serve(s: UnixStream) {
         Ok(v) if same_user(&s) => v,
         Ok(_) => return,
         Err(error) => {
-            let _ = send_reply(&s, &Reply::Refused(error.to_string()));
-            return;
+            return reply(&s, &Reply::Refused(error.to_string()));
         }
     };
     let Some((prog, args)) = req.argv.split_first() else {
-        let _ = send_reply(&s, &Reply::Refused("no command".into()));
-        return;
+        return reply(&s, &Reply::Refused("no command".into()));
     };
     let os = |b: &Vec<u8>| OsString::from_vec(b.clone());
     let mut cmd = Command::new(os(prog));
@@ -427,13 +445,12 @@ fn serve(s: UnixStream) {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(error) => {
-            let _ = send_reply(&s, &Reply::Refused(error.to_string()));
-            return;
+            return reply(&s, &Reply::Refused(error.to_string()));
         }
     };
     drop(cmd); // its copies of the three files, so a reader sees the end when the command ends
     let pid = child.id() as i32;
-    let _ = send_reply(&s, &Reply::Started(pid));
+    reply(&s, &Reply::Started(pid));
     // Zero once the command is reaped: its id may then belong to another process.
     let live = Arc::new(Mutex::new(pid));
     let kill = |live: &Mutex<i32>, sig: i32| {
@@ -466,12 +483,15 @@ fn serve(s: UnixStream) {
         {}
     }
     *live.lock().unwrap_or_else(|e| e.into_inner()) = 0;
-    let reply = match child.wait() {
+    let end = match child.wait() {
         Ok(st) => st.signal().map(Reply::Signaled).unwrap_or(Reply::Exited(st.code().unwrap_or(1))),
         Err(_) => Reply::Exited(1),
     };
-    let _ = send_reply(&s, &reply);
-    let _ = s.shutdown(std::net::Shutdown::Both);
+    reply(&s, &end);
+    // Ends the reader thread's wait; a caller that already left has closed it.
+    if let Err(e) = s.shutdown(std::net::Shutdown::Both) {
+        host_log("tool_host_close", &e);
+    }
 }
 
 fn host_main(home: &Path, worker: &str) -> i32 {
@@ -481,7 +501,7 @@ fn host_main(home: &Path, worker: &str) -> i32 {
     if UnixStream::connect(&sock).is_ok() {
         return 0; // another host already serves this worker
     }
-    let _ = std::fs::remove_file(&sock);
+    remove(&sock);
     let listener = match UnixListener::bind(&sock) {
         Ok(l) => l,
         Err(e) => {
@@ -489,7 +509,10 @@ fn host_main(home: &Path, worker: &str) -> i32 {
             return 1;
         }
     };
-    let _ = std::fs::write(&pidfile, format!("{} {worker}\n", std::process::id()));
+    if let Err(e) = std::fs::write(&pidfile, format!("{} {worker}\n", std::process::id())) {
+        // Without it the commands still run; the census cannot name whose they are.
+        host_log("tool_host_pidfile", &e);
+    }
     eprintln!("{} tool-host verdict=tool_host_started worker={worker} pid={}", now(), std::process::id());
     let running = Arc::new(AtomicUsize::new(0));
     let last = Arc::new(AtomicI64::new(now()));
@@ -499,8 +522,8 @@ fn host_main(home: &Path, worker: &str) -> i32 {
             std::thread::sleep(Duration::from_secs(30));
             if running.load(Ordering::SeqCst) == 0 && now() - last.load(Ordering::SeqCst) >= IDLE_EXIT.as_secs() as i64 {
                 // The socket goes first, so a command arriving now starts a new host.
-                let _ = std::fs::remove_file(&sock);
-                let _ = std::fs::remove_file(&pidfile);
+                remove(&sock);
+                remove(&pidfile);
                 eprintln!("{} tool-host verdict=tool_host_idle_exit worker={worker}", now());
                 std::process::exit(0);
             }
@@ -585,7 +608,7 @@ fn connect(home: &Path, worker: &str) -> Result<UnixStream, String> {
     let mut loaded = launchctl(&["bootstrap", &domain, &file.to_string_lossy()]);
     while t.elapsed() < START_WAIT {
         if let Ok(s) = UnixStream::connect(&sock) {
-            let _ = std::fs::remove_file(&down);
+            remove(&down);
             return Ok(s);
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -594,8 +617,8 @@ fn connect(home: &Path, worker: &str) -> Result<UnixStream, String> {
             loaded = launchctl(&["bootstrap", &domain, &file.to_string_lossy()]);
         }
     }
-    let _ = std::fs::write(&down, "");
-    Err(format!("no tool host answered within {} s (loaded: {loaded})", START_WAIT.as_secs()))
+    let marked = std::fs::write(&down, "").map_or_else(|e| format!("; not remembered: {e}"), |()| String::new());
+    Err(format!("no tool host answered within {} s (loaded: {loaded}){marked}", START_WAIT.as_secs()))
 }
 
 fn recently(marker: &Path) -> bool {
@@ -681,8 +704,10 @@ fn stopped_file(home: &Path, worker: &str) -> PathBuf {
 /// Leave the reason a worker's command is about to be stopped, for the command's
 /// own output: a bare "Killed" sends the agent looking for a crash.
 pub fn note_stopped(home: &Path, worker: &str, why: &str) {
-    let _ = std::fs::create_dir_all(tools_dir(home));
-    let _ = std::fs::write(stopped_file(home, worker), why);
+    let wrote = std::fs::create_dir_all(tools_dir(home)).and_then(|()| std::fs::write(stopped_file(home, worker), why));
+    if let Err(error) = wrote {
+        tracing::warn!(session = worker, %error, verdict = "tool_stop_reason_unwritten", "the stopped command will not say why it was stopped");
+    }
 }
 
 fn why_stopped(home: &Path, worker: &str) -> Option<String> {
@@ -752,11 +777,12 @@ fn client_main(argv: Vec<Vec<u8>>) -> i32 {
 /// Said in a file, not on stderr: the command's output belongs to the agent.
 fn note_fallback(home: &Path, worker: &str, why: &str) {
     let p = tools_dir(home).join("fallback.log");
-    if std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20) {
-        let _ = std::fs::rename(&p, p.with_extension("log.1"));
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-        let _ = writeln!(f, "{} verdict=tool_group_fallback worker={worker} why={why}", now());
+    let rotate = std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20);
+    let rotated = if rotate { std::fs::rename(&p, p.with_extension("log.1")) } else { Ok(()) };
+    let wrote = rotated.and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(p))
+        .and_then(|mut f| writeln!(f, "{} verdict=tool_group_fallback worker={worker} why={why}", now()));
+    if let (Err(e), true) = (wrote, std::env::var_os("AMUX_TOOL_DEBUG").is_some()) {
+        eprintln!("amux: tool group fallback ({why}) not logged: {e}");
     }
 }
 
