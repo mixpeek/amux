@@ -954,6 +954,41 @@ def pool_decides_the_ci_line(tmp):
         check("pool: the ref is pushed and then deleted",
               (st["pushes"][0].endswith(":refs/heads/land-ci/" + v["pool_id"]), st["pushes"][-1]),
               (True, ":refs/heads/land-ci/" + v["pool_id"]))
+        # The push checks the runner ran are recorded as run: read as "skipped",
+        # every push ran them again here (2026-12-24, over 20 min a push).
+        ok = {"push_hooks": {"verdict": "push_hooks_pass", "secs": 9}}
+        reset([{"verdict": "land_pass", "legs": ok}])
+        side = lg.pool_side(lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock))
+        check("pool: the runner's passing push checks reach the receipt",
+              (side["push_hooks"]["verdict"], side["push_hooks"].get("measured"), side["rust"]["verdict"]),
+              ("push_hooks_pass", True, "rust_skipped"))
+        for name, res in (("a runner that says nothing", {"verdict": "pool_pass"}),
+                          ("push checks that did not run", {"verdict": "pool_pass", "legs": {"push_hooks": {"verdict": "push_hooks_unmeasured"}}}),
+                          ("a failed round", {"verdict": "pool_fail", "legs": ok})):
+            check("pool: %s is not a pass of the push checks" % name, lg.pool_side(res)["push_hooks"]["verdict"], "push_hooks_skipped")
+        # The hook's own reader, on a receipt holding that leg.
+        import importlib.machinery, importlib.util
+        ld = importlib.machinery.SourceFileLoader("pre_push_hook", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pre-push"))
+        hook = importlib.util.module_from_spec(importlib.util.spec_from_loader("pre_push_hook", ld))
+        ld.exec_module(hook)
+        rh = tempfile.mkdtemp()
+        os.makedirs(os.path.join(rh, "receipts"))
+        show = subprocess.run(["git", "-C", repo, "show", heads["a"]], capture_output=True)
+        pid = subprocess.run(["git", "patch-id", "--stable"], input=show.stdout, capture_output=True).stdout.decode().split()[0]
+        old_home, old_cwd = os.environ.get("AMUX_LAND_GATE_HOME"), os.getcwd()
+        os.environ["AMUX_LAND_GATE_HOME"] = rh
+        os.chdir(repo)
+        try:
+            for leg, want in ((side["push_hooks"], True), ({"verdict": "push_hooks_skipped"}, False)):
+                with open(os.path.join(rh, "receipts", "r.json"), "w") as f:
+                    json.dump({"pass": True, "commit_patch_ids": [pid], "legs": {"push_hooks": leg}}, f)
+                check("pool: the push hook reads %s" % leg["verdict"], hook._gate_already_ran([(heads["a"], base, "")]), want)
+        finally:
+            os.chdir(old_cwd)
+            if old_home is None:
+                os.environ.pop("AMUX_LAND_GATE_HOME", None)
+            else:
+                os.environ["AMUX_LAND_GATE_HOME"] = old_home
         reset([{"verdict": "land_fail", "failing": ["rust::srv::y"]}])
         v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
         check("pool: land_fail fails and names the failing test", (v["verdict"], v.get("failing")), ("pool_fail", ["rust::srv::y"]))

@@ -1594,7 +1594,7 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
             ci_push(repo, ":refs/heads/%s" % ref)
         if v is None:
             continue
-        out.update({k: v.get(k) for k in ("blocked_by", "failing", "flaky", "inherited", "run_url") if v.get(k) is not None})
+        out.update({k: v.get(k) for k in ("blocked_by", "failing", "flaky", "inherited", "run_url", "legs") if v.get(k) is not None})
         if v.get("verdict") == "land_pass":
             return done("pool_pass", "pass")
         if v.get("verdict") == "land_fail":
@@ -1766,6 +1766,20 @@ def shell_pid_alive(pid):
         return True
     except (OSError, TypeError, ValueError):
         return False
+
+
+def pool_side(pool):
+    """The legs a pool round decided, as this gate's receipt records them. The
+    push checks keep the verdict the runner measured: the pre-push hook skips
+    them only for a receipt that says they passed, and read as "skipped" every
+    push ran them again on this Mac, over 20 min on 2026-12-24, while main
+    moved and refused it (reading-time change, three pushes)."""
+    why = "decided by the runner pool: %s" % (pool.get("run_url") or pool.get("pool_id"))
+    side = {leg: {"verdict": "%s_skipped" % leg, "why": why} for leg in ("rust", "e2e", "checks", "push_hooks")}
+    ran = ((pool.get("legs") or {}).get("push_hooks") or {}).get("verdict")
+    if pool.get("verdict") == "pool_pass" and ran == "push_hooks_pass":
+        side["push_hooks"] = {"verdict": ran, "measured": True, "via": "pool", "why": why}
+    return side
 
 
 def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
@@ -2820,9 +2834,7 @@ def gate(a):
         pool = pool_leg(repo, main, composed)
     if pool["verdict"] != "pool_fallback":
         legs["pool"] = pool
-        why = "decided by the runner pool: %s" % (pool.get("run_url") or pool.get("pool_id"))
-        for leg in ("rust", "e2e", "checks", "push_hooks"):
-            side[leg] = {"verdict": "%s_skipped" % leg, "why": why}
+        side.update(pool_side(pool))
         legs["rust"] = side.pop("rust")
         ts = threading.Thread(target=lambda: None)
     else:
