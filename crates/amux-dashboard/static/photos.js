@@ -544,7 +544,7 @@
     const run = j.state === 'running';
     const pct = j.found ? Math.min(100, Math.round((j.done || 0) / j.found * 100)) : 0;
     const eta = !run || j.eta_s == null ? '' : j.eta_s < 60 ? 'under a minute left' : j.eta_s < 5400 ? 'about ' + Math.round(j.eta_s / 60) + ' min left' : 'about ' + Math.round(j.eta_s / 3600) + ' h left';
-    const head = run ? PHASE[j.phase] || 'Working' : j.state === 'done' ? 'Your photos are in' : j.state === 'stopped' ? 'Import stopped' : j.state === 'interrupted' ? 'Import interrupted' : 'The import could not finish';
+    const head = run ? (j.waiting ? 'Waiting ' + j.waiting + ' s, at Mixpeek’s rate limit' : (PHASE[j.phase] || 'Working') + (j.phase === 'indexing' && j.batch_percent != null ? ' ' + j.batch_percent + '%' : '')) : j.state === 'done' ? 'Your photos are in' : j.state === 'stopped' ? 'Import stopped' : j.state === 'interrupted' ? 'Import interrupted' : 'The import could not finish';
     const facts = [j.found ? n(j.done) + ' of ' + n(j.found) : '', j.indexed ? n(j.indexed) + ' searchable' : '', j.skipped ? n(j.skipped) + ' already here' : '', j.failed ? n(j.failed) + ' failed' : '', eta].filter(Boolean).join(' · ');
     return '<b>' + head + '</b><span class="ph-job-facts">' + facts + '</span><span class="ph-grow"></span>'
       + (run ? (j.phase === 'copying' ? '' : '<button class="ph-link" data-act="job-stop">Stop</button>') : (['stopped', 'interrupted'].includes(j.state) && j.dir ? '<button class="ph-link" data-act="job-resume">Resume</button>' : '') + '<button class="ph-link" data-act="job-close">Dismiss</button>')

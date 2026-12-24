@@ -152,7 +152,7 @@ async fn start(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Value
     if status(&home)["state"] == json!("running") {
         return say(StatusCode::CONFLICT, "An import into this library is already running.");
     }
-    match spawn(&home, &dir, &client) {
+    match spawn(&home, &dir, provider, &client) {
         Ok(mut child) => {
             tracing::info!(provider, namespace = %client.namespace, dir = %dir.display(), pid = child.id(), verdict = "photos_import_started", "photo import started");
             // Waited on so it does not linger as a zombie that still looks alive.
@@ -170,7 +170,7 @@ fn dirs_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-fn spawn(home: &Path, dir: &Path, client: &crate::integrations::mixpeek::MixpeekClient) -> std::io::Result<tokio::process::Child> {
+fn spawn(home: &Path, dir: &Path, provider: &str, client: &crate::integrations::mixpeek::MixpeekClient) -> std::io::Result<tokio::process::Child> {
     std::fs::create_dir_all(home)?;
     let script = home.join("import_photos.py");
     std::fs::write(&script, SCRIPT)?;
@@ -183,6 +183,7 @@ fn spawn(home: &Path, dir: &Path, client: &crate::integrations::mixpeek::Mixpeek
     // -I: the folder being read is not on Python's import path.
     cmd.args(["-n", "15", "python3", "-I"]).arg(&script)
         .arg("--endpoint").arg(&client.endpoint).arg("--namespace").arg(&client.namespace).arg("--dir").arg(dir).arg("--home").arg(home)
+        .arg("--provider").arg(provider)
         .env("PATH", path).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log).process_group(0);
     // By environment: an argument is visible to every process on the machine.
     if let Some(k) = client.api_key.as_deref().filter(|k| !k.is_empty()) {

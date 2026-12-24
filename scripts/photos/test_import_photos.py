@@ -25,6 +25,15 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if p.startswith("/put/"):
             s.puts.append(raw[:2]); return self.answer({})
         body = json.loads(raw or b"{}")
+        if p.startswith("/v1/namespaces"):
+            if self.command == "GET": return self.answer({"feature_extractors": s.extractors}) if s.extractors else self.answer({}, 404)
+            s.lag = 0 if s.extractors else 2
+            s.extractors = body["feature_extractors"]; return self.answer({})
+        if s.lag:  # a new namespace is not known everywhere at once
+            s.lag -= 1; return self.answer({"error": {"message": "no namespace"}}, 403)
+        if p == "/v1/buckets" and self.command == "GET": return self.answer({"results": []})
+        if p == "/v1/collections" and not any(x["feature_extractor_name"] == body["feature_extractor"]["feature_extractor_name"] for x in s.extractors):
+            return self.answer({"error": {"message": "not available in namespace"}}, 422)
         if self.command == "GET" and p.split("/v1/")[1] in ("buckets/photos", "collections/photos", "retrievers/photo_search"):
             return self.answer({"bucket_id": "bkt"}) if p in s.made else self.answer({}, 404)
         if p in ("/v1/buckets", "/v1/collections", "/v1/retrievers"):
@@ -34,6 +43,20 @@ class Fake(http.server.BaseHTTPRequestHandler):
             return self.answer({"upload_id": uid, "presigned_url": f"http://127.0.0.1:{s.server_address[1]}/put/{uid}"})
         if p.endswith("/confirm"):
             return self.answer({"object_id": p.split("/")[-2]})
+        if p.endswith("/uploads/batch"):
+            if s.limit:
+                s.limit -= 1; return self.answer({"error": {"message": "slow down", "details": {"retry_after_seconds": 0.2}}}, 429)
+            out = []
+            for u in body["uploads"]:
+                uid = f"u{len(s.up)}"; s.up[uid] = u["object_metadata"]
+                out.append({"upload_id": uid, "presigned_url": f"http://127.0.0.1:{s.server_address[1]}/put/{uid}"})
+            s.bulk += 1; return self.answer({"uploads": out})
+        if p.endswith("/confirm/batch"):
+            s.confirm = [c["upload_id"] for c in body["confirmations"]]; return self.answer({"task_id": "t", "status": "PENDING"})
+        if p == "/v1/tasks/t":
+            lost = [u for u in s.confirm if s.up[u]["file_name"] in s.lose]
+            return self.answer({"status": "COMPLETED", "outputs": [{"upload_id": u, "object_id": u} for u in s.confirm if u not in lost],
+                                "additional_data": {"failed_uploads": [{"upload_id": u, "error": "never arrived"} for u in lost]}})
         if p.endswith("/batches"):
             s.batches.append(body["object_ids"]); return self.answer({"batch_id": str(len(s.batches) - 1)})
         if p.endswith("/submit"):
@@ -41,7 +64,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         ids = s.batches[int(p.rsplit("/", 1)[1])]
         bad = [{"object_id": i, "error": "too dark"} for i in ids if s.up[i]["file_name"] in s.refuse]
         self.answer({"status": "COMPLETED", "failed_objects": bad, "documents_written": len(ids) - len(bad)})
-    do_GET = do_POST = do_PUT = do
+    do_GET = do_POST = do_PUT = do_PATCH = do
 
 
 class Import(unittest.TestCase):
@@ -49,14 +72,17 @@ class Import(unittest.TestCase):
         self.t = tempfile.TemporaryDirectory(); self.dir = os.path.join(self.t.name, "in"); self.home = os.path.join(self.t.name, "home"); os.mkdir(self.dir)
         self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         self.s.made, self.s.up, self.s.batches, self.s.puts, self.s.refuse = set(), {}, [], [], set()
+        self.s.lose = set()
+        self.s.lag = self.s.limit = self.s.bulk = 0
+        self.s.extractors = [{"feature_extractor_name": "universal_extractor", "version": "v1"}]
         threading.Thread(target=self.s.serve_forever, daemon=True).start()
     def tearDown(self):
         self.s.shutdown(); self.s.server_close(); self.t.cleanup()
     def put(self, name, data):
         with open(os.path.join(self.dir, name), "wb") as f: f.write(data)
-    def go(self):
+    def go(self, *more):
         r = subprocess.run([sys.executable, os.path.join(HERE, "import_photos.py"), "--endpoint", f"http://127.0.0.1:{self.s.server_address[1]}",
-                            "--namespace", "n", "--dir", self.dir, "--home", self.home], capture_output=True, text=True, timeout=120)
+                            "--namespace", "n", "--dir", self.dir, "--home", self.home, *more], capture_output=True, text=True, timeout=120)
         with open(os.path.join(self.home, "status.json")) as f: return r.returncode, json.load(f)
 
     def test_every_file_is_accounted_for_and_a_second_run_does_nothing_twice(self):
@@ -70,6 +96,7 @@ class Import(unittest.TestCase):
         self.assertEqual(sorted(f["file"] for f in d["failures"]), ["broken.jpg", "dark.png"])
         self.assertEqual(len(self.s.batches), 2)
         self.assertEqual(set(self.s.puts), {b"\xff\xd8"}, "every upload is a JPEG")
+        self.assertEqual([x["feature_extractor_name"] for x in self.s.extractors], ["universal_extractor", "image_extractor"], "the one that was there stays")
         one = next(m for m in self.s.up.values() if m["file_name"] == "p01.png")
         self.assertEqual((one["taken_at"], one["latitude"], one["description"], one["width"], one["height"]), (1500000000000, 38.7, "tram", 40, 30))
         before = len(self.s.up)
@@ -80,6 +107,19 @@ class Import(unittest.TestCase):
     def test_an_empty_folder_and_an_instance_that_is_down_say_so(self):
         code, d = self.go()
         self.assertEqual((code, d["state"]), (1, "failed")); self.assertIn("no photos", d["error"])
+
+    def test_on_mixpeek_pictures_go_in_bulk_as_one_batch_and_a_rate_limit_is_waited_out(self):
+        for i in range(30): self.put(f"p{i:02}.png", png(i))
+        self.s.limit = 5; self.s.refuse = {"p07.png"}; self.s.lose = {"p09.png"}
+        code, d = self.go("--provider", "mixpeek")
+        self.assertEqual((code, d["indexed"], sorted((f["file"], f["error"]) for f in d["failures"])), (0, 28, [("p07.png", "too dark"), ("p09.png", "never arrived")]))
+        self.assertEqual((self.s.bulk, len(self.s.batches), set(self.s.puts)), (1, 1, {b"\xff\xd8"}))
+
+    def test_a_namespace_that_does_not_exist_is_made_and_an_error_is_its_sentence(self):
+        self.s.extractors = []; self.put("a.png", png(1))
+        self.assertEqual(self.go()[1]["indexed"], 1)
+        self.assertEqual(ip.reason('{"error": {"message": "Not here."}}'), "Not here.")
+        self.assertEqual((ip.reason('{"detail": "gone"}'), ip.reason("<html>")), ("gone", "<html>"))
 
     def test_takeout_sidecar_names(self):
         def facts(photo, side):
