@@ -48347,7 +48347,7 @@ async function _emailLoad() {
   } catch (e) { /* fall through: the list below will say it found nothing */ }
   if (!_gm.accounts.length) {
     _emailRenderSubtabs();
-    host.innerHTML = '<div class="conn-empty">No connected email accounts. Connect one in the Connectors tab.</div>';
+    host.innerHTML = '<div class="conn-empty">No connected email accounts. <button class="btn" data-test="email-connector" onclick="_connGoto(\'google-gmail\')">Connect one in Connectors</button></div>';
     return;
   }
   if (!_emailAccount || _gm.accounts.indexOf(_emailAccount) < 0) _emailAccount = _gm.accounts[0];
@@ -49417,6 +49417,41 @@ function _connAgo(ts) {
 }
 
 function _connIsGoogle(c) { return !!c.group || String(c.id || '').indexOf('google-') === 0; }
+// The category a card shows. YouTube's registry category is Google (it shares
+// the client), and the feature it serves is Social.
+function _connCat(c) { return c.id === 'google-youtube' ? 'Social' : c.category; }
+
+// Open one connector's card from anywhere (Social, Calls, Email, Calendar,
+// CRM, Outbound): the feature links to its connection instead of keeping a
+// second setup surface. A Google service opens the Google card it lives in.
+function _connGoto(id) {
+  _connOpenId = /^google-/.test(id || '') && id !== 'google-youtube' ? 'google' : (id || '');
+  _connOpenTab = 'overview';
+  switchView('connectors');
+}
+
+// The features that use a connector, as links (GET /api/connectors used_by).
+function _connUsedByHtml(c) {
+  const seen = new Set(), out = [];
+  for (const u of [].concat(...(c.group ? c.services : [c]).map(x => x.used_by || []))) {
+    if (seen.has(u.feature)) continue;
+    seen.add(u.feature);
+    out.push(u.view ? '<button class="btn cx-mini" data-view="' + esc(u.view) + '" onclick="_connClose();switchView(this.dataset.view)">' + esc(u.feature) + '</button>'
+      : '<span class="cx-pill cx-idle">' + esc(u.feature) + '</span>');
+  }
+  return out.length ? '<div class="cx-sec">Used by</div><div class="cx-actions" data-test="conn-used-by">' + out.join('') + '</div>' : '';
+}
+
+// How a key-or-browser connector reaches the service right now: its API key,
+// and for TikTok, Threads, X and LinkedIn the amux browser profile the
+// publisher posts from. An unread profile says so rather than "signed out".
+function _connRouteText(c) {
+  const b = c.browser;
+  if (!b) return '';
+  if (b.measured === false) return 'Browser route: not measured (' + (b.why_unmeasured || 'the profile could not be read') + ').';
+  return b.signed_in ? 'Browser route: the amux profile ' + b.profile + ' is signed in to ' + b.site + (b.days_left != null ? ' (login cookie, ' + Math.round(b.days_left) + ' days left)' : ' (login cookie)') + '.'
+    : 'Browser route: the amux profile ' + b.profile + ' has no login for ' + b.site + '.';
+}
 
 // One account's state for ONE Google service, or null when the account has no
 // Google grant at all.
@@ -49496,7 +49531,7 @@ function _connAccountsFor(c) {
       out.push({ a, st, svcs, checked: (can.gmail || can.youtube || {}).checked_at, family: 'google' });
     } else if (_connIsGoogle(c)) {
       const st = _cxGoogleSvcState(c, a);
-      if (st) out.push({ a, st, checked: (can[_CONN_LEG[c.id]] || can.gmail || {}).checked_at, family: 'google' });
+      if (st) out.push({ a, st, checked: (can[_CONN_LEG[c.id]] || can.youtube || can.gmail || {}).checked_at, family: c.id === 'google-youtube' ? c.id : 'google' });
     } else if (fam[c.id]) {
       const l = can[c.id] || {};
       const st = fam[c.id] === 'needs_reauth' ? ['Expired', 'bad', 'reconnect']
@@ -49517,7 +49552,9 @@ function _connTestMark(t) { return t.ok ? '✓ ' : t.status === 'untested' ? '�
 function _connTestText(t) { return t.status === 'untested' ? 'No live test for this connector' : (t.detail || t.status || ''); }
 let _cxGroup = null;
 function _cxGroupGoogle(list) {
-  const services = list.filter(c => String(c.id || '').indexOf('google-') === 0);
+  // YouTube shares Google's OAuth client but is a Social channel, so it keeps
+  // its own card under Social (MSG-165372: "YouTube has connectors in gmail").
+  const services = list.filter(c => String(c.id || '').indexOf('google-') === 0 && c.id !== 'google-youtube');
   if (!services.length) { _cxGroup = null; return list; }
   const tests = services.map(sv => sv.last_test).filter(Boolean);
   _cxGroup = {
@@ -49539,6 +49576,7 @@ function _cxState(c) {
   if (active) return { kind: 'connected', label: rows.length > active ? 'Needs attention' : 'Connected', cls: rows.length > active ? 'warn' : 'ok', rows };
   if (c.status === 'connected') return { kind: 'connected', label: 'Connected', cls: 'ok', rows };
   // A device connector (Apple Health): the phone pushes; nothing to paste or grant.
+  if (c.auth === 'device' && c.id === 'whatsapp-native') return { kind: 'available', label: (c.device || {}).measured === false ? 'Not measured' : 'Not linked', cls: 'idle', rows };
   if (c.auth === 'device') return c.status === 'stale' ? { kind: 'connected', label: 'No upload in 2 days', cls: 'warn', rows }
     : { kind: 'available', label: 'Connect on iPhone', cls: 'idle', rows };
   if (rows.length || c.status === 'error') return { kind: 'connected', label: 'Needs attention', cls: 'bad', rows };
@@ -49552,7 +49590,7 @@ function _connPill(label, cls) {
 function _connAcctRow(c, r, wide) {
   const a = r.a;
   const reAcct = a.account === '(default)' ? '' : a.account;
-  const action = r.st[2] === 'reconnect' || r.st[2] === 'connect' ? '<button class="btn cx-mini" title="' + esc(r.note || '') + '" onclick="event.stopPropagation();_connReconnect(\'' + escJs(r.family === 'google' ? 'google' : r.family) + '\',\'' + escJs(reAcct) + '\')">' + (r.st[2] === 'connect' ? 'Connect' : 'Reconnect') + '</button>'
+  const action = r.st[2] === 'reconnect' || r.st[2] === 'connect' ? '<button class="btn cx-mini" title="' + esc(r.note || '') + '" onclick="event.stopPropagation();_connReconnect(\'' + escJs(r.family) + '\',\'' + escJs(reAcct) + '\')">' + (r.st[2] === 'connect' ? 'Connect' : 'Reconnect') + '</button>'
     : r.st[2] === 'grant' ? '<button class="btn cx-mini" onclick="event.stopPropagation();_connReconnect(\'google\',\'' + escJs(a.account) + '\')">Grant</button>' : '';
   const chips = r.svcs ? '<span class="cx-svcs">' + r.svcs.map(x => '<span class="cx-svc cx-' + x.st[1] + '" title="' + esc(x.sv.label + ': ' + x.st[0]) + '">'
     + (x.st[1] === 'ok' ? (_icon('check') + ' ') : x.st[1] === 'warn' ? '– ' : (_icon('x') + ' ')) + esc(x.sv.label.replace(/^Google /, '')) + '</span>').join('') + '</span>' : '';
@@ -49569,7 +49607,7 @@ function _connAcctRow(c, r, wide) {
 function _connMatches(c) {
   if (!_connQuery) return true;
   const q = _connQuery.toLowerCase();
-  return (c.label + ' ' + c.category + ' ' + c.id).toLowerCase().indexOf(q) >= 0;
+  return (c.label + ' ' + c.category + ' ' + _connCat(c) + ' ' + c.id).toLowerCase().indexOf(q) >= 0;
 }
 
 function _connectorsRender(d) {
@@ -49591,7 +49629,7 @@ function _connectorsRender(d) {
   let h = '<div class="cx-grid">';
   for (const { c, s } of shown) {
     h += '<div class="cx-card' + (_connOpenId === c.id ? ' sel' : '') + '" role="button" tabindex="0" onclick="_connOpen(\'' + escJs(c.id) + '\')" onkeydown="if(event.key===\'Enter\')_connOpen(\'' + escJs(c.id) + '\')">';
-    h += '<div class="cx-head">' + _connIcon(c) + '<span class="cx-title"><span class="cx-name">' + esc(c.label) + '</span><span class="cx-cat">' + esc(c.category) + '</span></span>';
+    h += '<div class="cx-head" data-conn="' + esc(c.id) + '">' + _connIcon(c) + '<span class="cx-title"><span class="cx-name">' + esc(c.label) + '</span><span class="cx-cat">' + esc(_connCat(c)) + '</span></span>';
     if (s.kind === 'connected') {
       h += s.rows.length ? '<span class="cx-count">' + s.rows.length + (s.rows.length === 1 ? ' connection' : ' connections') + '</span>' : _connPill(s.label, s.cls);
     } else {
@@ -49605,7 +49643,8 @@ function _connectorsRender(d) {
       h += _connAcctsNote();
     } else {
       const failed = _connTestFailed(c.last_test);
-      const blurb = s.kind === 'connected' && failed ? 'Last live test failed ' + _connAgo(c.last_test.at) + '. Open for details.' : c.setup_note;
+      const blurb = s.kind === 'connected' && failed ? 'Last live test failed ' + _connAgo(c.last_test.at) + '. Open for details.'
+        : c.via === 'browser' ? 'Posts through the amux browser: no API token is set. ' + _connRouteText(c) : c.setup_note;
       if (blurb) h += '<div class="cx-blurb">' + esc(blurb) + '</div>';
     }
     h += '</div>';
@@ -49662,6 +49701,7 @@ function _connById(id) {
 function _connConnect(id) {
   const c = _connById(id);
   if (!c) return;
+  if (c.auth === 'device') { _connOpen(id, 'overview'); return; }
   const keysSet = (c.env_keys || []).every(k => k.set);
   if (c.auth === 'oauth2' && keysSet) { _connAddAccount(id); return; }
   // x, linkedin, instagram: key-based, and also connectable by browser grant
@@ -49720,12 +49760,23 @@ async function _connDisconnect(id, account) {
 // this page opens it; elsewhere it says where to go. `health` turns it on and
 // asks iOS for access; an app from before that shows its settings, switch included.
 function _connDeviceConnect(c) {
+  if (c.id === 'whatsapp-native') return '<p class="cx-p">' + esc((c.oauth && c.oauth.connect) || '') + '</p>'
+    + '<div class="cx-actions"><button class="btn btn-primary" onclick="_obWaLink(_connectorsTabLoad)">' + (c.status === 'connected' ? 'Link again' : 'Link WhatsApp') + '</button></div>';
   if (_appBridgeHere()) return '<p class="cx-p">amux asks iOS which kinds of data it may read, then uploads them to this server.</p>'
     + '<div class="cx-actions"><button class="btn btn-primary" onclick="_appBridge(\'health\')">Turn on Apple Health</button></div>';
   return '<p class="cx-p">' + esc((c.oauth && c.oauth.connect) || '') + '</p>';
 }
 function _connDeviceOverview(c) {
   const d = c.device || {};
+  if (c.id === 'whatsapp-native') {
+    const st = d.measured === false ? 'Not measured: ' + (d.why_unmeasured || 'no answer')
+      : d.logged_in ? 'Linked and signed in.' : d.linked_on_disk ? 'Linked earlier, but not signed in now' + (d.logged_out ? ' (WhatsApp signed this device out).' : '.') : 'Not linked yet.';
+    return '<div class="cx-sec">Status</div><div class="cx-p" data-test="device-last">' + esc(st) + '</div>'
+      + '<div class="cx-sec">Connect</div>' + _connDeviceConnect(c)
+      + _connUsedByHtml(c)
+      + '<p class="cx-dim cx-small">' + esc(d.readers_note || '') + ' ' + esc(c.setup_note || '') + '</p>'
+      + '<div class="cx-actions"><button class="btn" onclick="_connectorsTabLoad()">Refresh</button></div>';
+  }
   let h = '<div class="cx-sec">Connect</div>' + _connDeviceConnect(c);
   h += '<div class="cx-sec">Status</div>';
   if (d.last_upload) {
@@ -49778,16 +49829,19 @@ function _connDrawerRender() {
   }
   const tab = (k, label) => '<button class="cx-tab' + (_connOpenTab === k ? ' on' : '') + '" onclick="_connTab(\'' + k + '\')">' + label + '</button>';
   let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(c.label) + '">';
-  h += '<div class="cx-dhead">' + _connIcon(c) + '<span class="cx-title"><span class="cx-name">' + esc(c.label) + '</span><span class="cx-cat">' + esc(c.category) + '</span></span>'
+  h += '<div class="cx-dhead">' + _connIcon(c) + '<span class="cx-title"><span class="cx-name">' + esc(c.label) + '</span><span class="cx-cat">' + esc(_connCat(c)) + '</span></span>'
     + _connPill(s.label, s.cls) + '<button class="cx-x" aria-label="Close" onclick="_connClose()"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>';
   h += '<div class="cx-tabs">' + tab('overview', 'Overview') + tab('connections', 'Connections' + (_connAcctsState === 'ok' ? ' (' + s.rows.length + ')' : '')) + tab('config', 'Configuration') + tab('perms', 'Permissions') + '</div>';
   h += '<div class="cx-dbody">';
   if (_connOpenTab === 'overview' && c.auth === 'device') {
     h += _connDeviceOverview(c);
   } else if (_connOpenTab === 'config' && c.auth === 'device') {
-    h += '<p class="cx-p">Nothing to paste here: the amux iPhone app reads Apple Health and uploads to this server.</p>' + _connDeviceConnect(c);
+    h += (c.id === 'whatsapp-native' ? '<p class="cx-p">Nothing to paste here: amux links to your WhatsApp as a device.</p>'
+      : '<p class="cx-p">Nothing to paste here: the amux iPhone app reads Apple Health and uploads to this server.</p>') + _connDeviceConnect(c);
   } else if (_connOpenTab === 'overview') {
     if (c.setup_note) h += '<p class="cx-p">' + esc(c.setup_note) + (c.create_app ? ' <a href="' + esc(c.create_app) + '" target="_blank" rel="noopener">Create the app ' + _icon('external-link') + '</a>' : '') + (c.docs ? ' <a href="' + esc(c.docs) + '" target="_blank" rel="noopener">Docs ' + _icon('external-link') + '</a>' : '') + '</p>';
+    if (c.browser) h += '<div class="cx-sec">How it connects</div><p class="cx-p" data-test="conn-route">API key: ' + ((c.env_keys || []).some(k => k.set) || c.via === 'api' ? 'set' : 'not set') + '. ' + esc(_connRouteText(c)) + '</p>';
+    h += _connUsedByHtml(c);
     const caps = c.group ? [].concat(...c.services.map(sv => _CONN_CAPS[sv.id] || [])) : (_CONN_CAPS[c.id] || []);
     for (const cap of caps) h += '<div class="cx-cap"><span class="cx-cap-dot">●</span><span><b>' + esc(cap[0]) + '</b><br><span class="cx-dim">' + esc(cap[1]) + '</span></span></div>';
     if (c.group) {
@@ -49816,7 +49870,7 @@ function _connDrawerRender() {
     if (_connAcctsState !== 'ok') h += _connAcctsNote();
     else if (!s.rows.length) h += '<div class="cx-dim cx-small">No accounts yet.' + (_connCanAdd(c) ? ' Add one to grant access.' : ' This connector authenticates with its key, set under Configuration.') + '</div>';
     for (const r of s.rows) h += _connAcctRow(c, r, true);
-    if (_connIsGoogle(c) && s.rows.length) h += '<div class="cx-dim cx-small" style="margin-top:var(--space-2)">One Google approval per account covers Gmail, Calendar, Drive and Docs, and every worker mints its token from it.</div>';
+    if (_connIsGoogle(c) && c.id !== 'google-youtube' && s.rows.length) h += '<div class="cx-dim cx-small" style="margin-top:var(--space-2)">One Google approval per account covers Gmail, Calendar, Drive and Docs, and every worker mints its token from it.</div>';
   } else if (_connOpenTab === 'config') {
     h += '<div class="conn-card cx-cfg" data-id="' + esc(c.id) + '"><div class="conn-creds">';
     const grantKeys = (c.oauth && c.oauth.browser_grant) ? (c.oauth.client_env || []) : [];
@@ -49855,7 +49909,7 @@ function _connDrawerRender() {
           + '<span class="cx-dim cx-small">' + (_CONN_LEG[sv.id] || granted.length ? (granted.length ? 'Granted: ' + esc(granted.join(', ')) : 'No account has granted this yet') : 'Service account only (no per-account grant)') + '</span></span></div>';
       }
     }
-    if (_connIsGoogle(c)) h += '<p class="cx-p">Connecting an account asks Google for one grant covering every Google connector: calendar, documents, drive, gmail.modify, gmail.send, gmail.settings.basic and userinfo.email. Workers can act on it without asking again.</p>';
+    if (_connIsGoogle(c) && c.id !== 'google-youtube') h += '<p class="cx-p">Connecting an account asks Google for one grant covering every Google connector: calendar, documents, drive, gmail.modify, gmail.send, gmail.settings.basic and userinfo.email. Workers can act on it without asking again.</p>';
     if (scopes.length) {
       h += '<div class="cx-sec">This connector uses</div>';
       for (const sc of scopes) h += '<div class="cx-scope"><code>' + esc(sc) + '</code></div>';
@@ -57031,7 +57085,7 @@ function _callsRender(where = 'main') {
   const rows = all.filter(c => (!cx.worker || (c.worker || 'owner') === cx.worker) && (!cx.status || c.status === cx.status));
   let msg = '';
   if (d.error) msg = 'Could not load calls: ' + esc(d.error);
-  else if (d.bridge_configured === false) msg = 'Calls cannot be placed yet. Still needed: ' + esc((d.missing || []).join(', ')) + '. <button class="btn" onclick="switchView(\'connectors\')">Open Connectors</button>';
+  else if (d.bridge_configured === false) msg = 'Calls cannot be placed yet. Still needed: ' + esc((d.missing || []).join(', ')) + '. <button class="btn" data-test="calls-connector" onclick="_connGoto(\'phone\')">Set up in Connectors</button>';
   note.innerHTML = msg;
   note.classList.toggle('calls-hidden', !msg);
   if (where === 'peek') {
@@ -58233,14 +58287,10 @@ async function _crmSaveSchedule(path, part, value) {
 
 // An inbox in the pool that is not a connected Google account cannot send:
 // Connect opens Google's sign-in for that address; amux keeps the grant.
+// The same grant the Connectors tab starts (one approval covers Gmail,
+// Calendar and Drive), rather than a second Gmail-only flow (MSG-165372).
 async function _crmMailboxConnect(address) {
-  try {
-    const r = await fetch(API + '/api/gmail/auth?account=' + encodeURIComponent(address));
-    const d = await r.json();
-    if (!r.ok || !d.url) throw new Error(d.error || 'no sign-in link');
-    window.open(d.url, '_blank', 'noopener');
-    showToast('Sign in as ' + address + ' in the new tab. It reads connected once Google sends you back.');
-  } catch (e) { showToast('Could not start the sign-in: ' + e.message, true); }
+  await _connReconnect('google', address);
 }
 
 // A campaign's sending inboxes from the pool (api/crm_mailboxes.rs): each
@@ -69901,8 +69951,9 @@ function _calPanelHtml() {
       + '<button class="cal-only" title="Display this only" onclick="_gcalOnly(\'' + escJs(_gcalKey(c)) + '\')">Only</button></div>';
   }
   const bad = (_gcalAccounts || []).filter(a => !a.ok);
-  for (const a of bad) h += '<div class="cal-warn">' + esc(a.account) + ': ' + esc(a.status || 'unavailable') + ' (Connectors &rarr; Google)</div>';
-  if (!byAcct.size && !bad.length) h += '<div class="cal-warn">No Google account connected. Connect one under Connectors.</div>';
+  for (const a of bad) h += '<div class="cal-warn">' + esc(a.account) + ': ' + esc(a.status || 'unavailable') + '</div>';
+  if (!byAcct.size && !bad.length) h += '<div class="cal-warn">No Google account connected.</div>';
+  h += '<button class="btn cal-accounts" data-test="calendar-connector" onclick="_calPanelClose();_connGoto(\'google-calendar\')">Google accounts in Connectors</button>';
   return h;
 }
 function _calPanelToggle() {
@@ -100050,7 +100101,7 @@ let _sqMode = 'calendar';    // calendar | list (Schedule only)
 let _sqStart = null;         // first day shown (local midnight, ms)
 let _sqDay = null;           // the phone's selected day (local midnight, ms)
 const _SQ_RECENT_DAYS = 14;
-const _SQ_SECTIONS = [['schedule', 'Schedule', 'calendar'], ['review', 'Needs review', 'inbox'], ['history', 'History', 'clock-3'], ['analytics', 'Analytics', 'chart-column']];
+const _SQ_SECTIONS = [['schedule', 'Schedule', 'calendar'], ['review', 'Needs review', 'inbox'], ['history', 'History', 'clock-3'], ['analytics', 'Analytics', 'chart-column'], ['accounts', 'Accounts', 'link']];
 const _SQ_STATUS = {
   queued: ['cx-idle', 'queued'], held: ['cx-warn', 'awaiting approval'], publishing: ['cx-warn', 'publishing'],
   posted: ['cx-ok', 'published'], failed: ['cx-bad', 'failed'], uncertain: ['cx-bad', 'uncertain'], cancelled: ['cx-idle', 'cancelled'],
@@ -100100,11 +100151,12 @@ async function _sqLoad() {
   // Enough history for what is on screen: the last two weeks, or further back
   // when the calendar was moved there.
   const since = Math.floor(Math.min(Date.now() - _SQ_RECENT_DAYS * 86400000, _sqStart, _sqDay) / 1000);
-  const [q, a, s, p] = await Promise.allSettled([
+  const [q, a, s, p, cn] = await Promise.allSettled([
     _sqGet('/api/social/queue?status=all&limit=1000&since=' + since),
     _sqGet('/api/social/analytics?days=30'),
     _sqGet('/api/social/slots'),
     _sqGet('/api/social'),
+    _sqGet('/api/connectors'),
   ]);
   const errs = [[q, 'queue'], [a, 'analytics'], [s, 'slots']].filter(([x]) => x.status === 'rejected').map(([x, n]) => n + ': ' + x.reason.message);
   _sqData = {
@@ -100112,6 +100164,7 @@ async function _sqLoad() {
     analytics: a.status === 'fulfilled' ? a.value : null,
     slots: s.status === 'fulfilled' ? (s.value.slots || []) : [],
     platforms: p.status === 'fulfilled' ? (p.value.platforms || []) : [],
+    connectors: cn.status === 'fulfilled' ? (cn.value.connectors || []) : null,
     error: errs.join('; '),
     since,
   };
@@ -100167,6 +100220,29 @@ function _sqAccounts() {
   return [...m.values()].sort((x, y) => _sqAcctKey(x.platform, x.account).localeCompare(_sqAcctKey(y.platform, y.account)));
 }
 function _sqSlotsFor(p, a) { return ((_sqData || {}).slots || []).find(s => s.platform === p && (s.account || '') === (a || '')); }
+
+// Each platform's connection, read from Settings > Connectors (the one place
+// it is set up), with a link to its card. Status uses the Connectors tab's
+// own state and pill, so the two tabs cannot disagree.
+function _sqConnectionsHtml() {
+  const d = _sqData || {};
+  if (d.connectors === null) return '<div class="sq-empty">Could not read Connectors, so connection status is unknown.</div>';
+  const byId = new Map((d.connectors || []).map(c => [c.id, c]));
+  const rows = (d.platforms || []).map(p => {
+    // GET /api/social names the connector; a server from before that field
+    // posts YouTube through google-youtube and every other platform by its id.
+    const id = p.connector || (p.platform === 'youtube' ? 'google-youtube' : p.platform);
+    const c = byId.get(id);
+    const st = c ? _cxState(c) : { label: 'Not in Connectors', cls: 'bad' };
+    const how = !c ? '' : c.via === 'browser' ? 'Posts through the amux browser' : c.via === 'api' ? 'Posts through the API' : '';
+    return '<div class="sq-conn" data-platform="' + esc(p.platform) + '" data-conn="' + esc(id) + '">' + _sqLogo(p.platform, 18)
+      + '<span class="sq-conn-name">' + esc(_sqPlat(p.platform)) + (how ? '<small>' + esc(how) + '</small>' : '') + '</span>'
+      + _connPill(st.label, st.cls)
+      + '<button class="btn" data-conn="' + esc(id) + '" onclick="_connGoto(this.dataset.conn)">Open in Connectors</button></div>';
+  }).join('');
+  return '<div class="sq-sec">Connections</div><div class="sq-conns">' + (rows || '<div class="sq-empty">No platforms reported.</div>') + '</div>'
+    + '<div class="sq-dim">Accounts are connected and checked in Connectors. Every platform above has its card there.</div>';
+}
 
 function _sqSummaryHtml() {
   const an = (_sqData || {}).analytics;
@@ -100359,6 +100435,7 @@ function _sqRender() {
   const rows = all.filter(_sqInChannel);
   let h = '';
   if (_sqSection === 'analytics') h = _sqSummaryHtml();
+  else if (_sqSection === 'accounts') h = _sqConnectionsHtml();
   else if (_sqSection === 'review') {
     const held = rows.filter(r => r.status === 'held').sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
     h = held.length ? '<div class="sq-rows">' + held.map(r => _sqCardHtml(r, { row: true, withDay: true })).join('') + '</div>'
@@ -101292,8 +101369,8 @@ function _obRenderSide(it, where = 'main') {
   }
   html += '<div class="ob-card"><div class="ob-card-h">How it goes out</div>'
     + '<div class="ob-route' + (route.ok === false ? ' bad' : '') + '">' + esc(route.text) + '</div>'
-    + (route.ok === false && route.kind === 'whatsapp' ? '<button class="btn ob-card-btn" onclick="_obWaLink()">Link WhatsApp</button>'
-      : (route.ok === false ? '<button class="btn ob-card-btn" onclick="_obLeavePeek(' + q + ');switchView(\'connectors\')">Connect it</button>' : ''))
+    + (route.ok === false && route.kind === 'whatsapp' ? '<button class="btn ob-card-btn" onclick="_obLeavePeek(' + q + ');_connGoto(\'whatsapp-native\')">Link WhatsApp in Connectors</button>'
+      : (route.ok === false ? '<button class="btn ob-card-btn" data-conn="' + esc(route.connector || '') + '" onclick="_obLeavePeek(' + q + ');_connGoto(this.dataset.conn)">Connect it</button>' : ''))
     + (it.via === 'browser' && it.state === 'approved' && it.window_until ? '<div class="ob-dim">The worker may post until ' + esc(new Date(it.window_until * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '</div>' : '')
     + '</div>';
   // The worker's name is the card's headline, like the recipient's above, so
@@ -101618,7 +101695,7 @@ function _obReloadOther(where) {
 
 // Link amux to the owner's WhatsApp as a device: WhatsApp issues a code the
 // owner types on the phone (Linked devices > Link with phone number instead).
-async function _obWaLink() {
+async function _obWaLink(after) {
   const phone = await showPrompt('Your WhatsApp phone number, with country code. WhatsApp will give you a code to type on your phone.', '+1 555 123 4567');
   if (phone === null || !String(phone).trim()) return;
   const r = await fetch(API + '/api/whatsapp/link', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: String(phone).trim() }) });
@@ -101626,7 +101703,9 @@ async function _obWaLink() {
   const code = d.status && d.status.pair_code;
   if (code) await showConfirm('On your phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead, then type ' + code + '.', 'Done', false);
   else showToast('No code yet: ' + ((d.status && d.status.pair_error) || d.error || ('HTTP ' + r.status)));
-  _obWa = null; await _obLoad(false, _obShown('peek') ? 'peek' : 'main');
+  _obWa = null;
+  if (typeof after === 'function') { after(); return; }
+  await _obLoad(false, _obShown('peek') ? 'peek' : 'main');
 }
 
 // Call off a scheduled (or approved, not yet sent) WhatsApp, iMessage or SMS

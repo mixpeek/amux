@@ -111,7 +111,9 @@ test('people loaded with their own copy are approved once for every step, and a 
   await page.locator('#crm-list .crm-row', { hasText: 'Assets ' + R }).click();
   const mbox = rec.locator('.crm-mbox[data-address="' + inbox + '"]');
   await expect(mbox).toBeVisible();
-  const asked = page.waitForRequest((r) => r.url().includes('/api/gmail/auth?account=' + encodeURIComponent(inbox)));
+  // Connect goes through the connector broker, the same grant the Connectors tab starts (MSG-165372).
+  await page.route(/\/api\/connectors\/google\/auth\?/, (r) => r.fulfill({ json: { ok: false, error: 'stubbed in e2e' } }));
+  const asked = page.waitForRequest((r) => r.url().includes('/api/connectors/google/auth?account=' + encodeURIComponent(inbox)));
   await page.evaluate(() => { (window as any).open = () => null; });
   await mbox.locator('button', { hasText: 'Connect' }).click();
   await asked;
