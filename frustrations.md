@@ -7254,3 +7254,14 @@ CARD: AF-1967
 SYMPTOM: at critical load the boundary guard refuses a heavy command with "Wait and retry, lower parallelism, or move the work to remote hardware." Workers read that as an instruction to poll. want-craft-mut6 and file-type each sleep-looped on `amux resources` until the level dropped, and those watchers exited after about 30 minutes with nothing left to wake them. At 14:35 four of the 21 Home Work items were sleep loops on load.
 COST: work that waits on load stalls until the owner notices and pokes it. Each poll is also a turn spent on nothing. `amux wait resources` now exists and nothing at the refusal names it.
 FIX: proposed. The guard's owner adds one line to the resources refusal: "Or run `amux wait resources` and end your turn; it wakes you once when the machine leaves critical." amux-frustrations did not edit the guard text: it belongs to the owner.
+
+## An owner's email subscription to an isolated worker is refused every time and nothing reroutes it
+AREA: notices
+SEVERITY: costs-trust
+STATUS: open
+DATE: 2026-12-24
+SESSION: black-spruce
+CARD: none (the reporting lane has no board; a direct message to amux-helper is refused by the worker-group boundary)
+SYMPTOM: the owner asked a customer worker to draft held replies to every email from one customer, so the worker created signal subscription #2 (`email.received` at hello@, filtered to that customer's two domains, action `send` to that worker). It has fired 9 times since 2026-12-23 15:19Z, and all 9 `signal_fires` rows (43, 45, 47, 49, 55, 57, 59, 62, 67) have the outcome "refused:target is an isolated (raw-agent) worker: amux automation is not delivered into it". The latest, #67 at 2026-12-24 03:47:54Z, was a customer asking what to send before a kickoff call. Nothing drafted a reply overnight. The general inbox subscription (#1, to gtm) excludes those domains on purpose so the two don't both reply. amux let the subscription be created with an action it will always refuse. First reported to amux-helper on 2026-12-23 (msg-amux-helper-1798045991743); nothing has changed since.
+COST: customer emails sit unanswered until the owner notices. The owner believes the auto-reply works because they asked for it and the worker set it up. The refusal does post an owner notice (`owner_told:posted:289`), but only after the email has already been missed.
+FIX: proposed. (1) Deliver events from a subscription the owner asked for into an isolated worker, or add a per-worker owner setting that allows subscription delivery. Outbound mail stays held for approval either way, so the isolation still protects what goes out. (2) Refuse at `subscriptions` create time when the target can never receive the event, and name the fix, so a worker can't set up an automation that is dead from the start. (3) Until then, after a refusal, wake the target on the owner's next message with the missed events attached, so the worker can catch up without the owner having to find them.
