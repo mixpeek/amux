@@ -40359,12 +40359,44 @@ function _toolB64(buf) {
 }
 function _toolDrop(s) {
   if (!s) return;
+  _toolMarkClear(s.path);
   if (_toolSess === s) _toolSess = null;
   window.removeEventListener('message', s.onMsg);
   clearInterval(s.poll);
   clearInterval(s.silent);
 }
 function _toolTeardown() { _toolDrop(_toolSess); }
+// A PAGE THAT DIES WITH AN APP OPEN COMES BACK OPENING IT AGAIN (owner,
+// 2026-12-24: "When I use craft excel it keeps refreshing"). The Mac app's web
+// process ended about two seconds after Spreadsheets opened a CSV; the app loads
+// the page again on the same #path=, which opened Spreadsheets again: seven
+// reloads in 17 s (kind=desktop-web-process-ended). Each open leaves a mark that
+// a normal close or unload removes; a mark still here from an open under a
+// minute old means that page ended with the app up. After two such ends in a
+// row the file opens in the built-in viewer, and "Open in" from the ⋯ menu
+// (_fileAppView) still opens the app.
+const _TOOL_OPEN_MARK = 'amux_tool_open_mark';
+function _toolMarkClear(path) {
+  try {
+    const m = JSON.parse(localStorage.getItem(_TOOL_OPEN_MARK) || 'null');
+    if (m && (!path || m.path === path)) localStorage.removeItem(_TOOL_OPEN_MARK);
+  } catch (e) { console.warn('[tools] open mark not cleared', e); }
+}
+addEventListener('pagehide', () => _toolMarkClear(''));
+function _toolCrashLoop(app, path) {
+  let m = null;
+  try { m = JSON.parse(localStorage.getItem(_TOOL_OPEN_MARK) || 'null'); } catch (e) { console.warn('[tools] open mark not read', e); }
+  const now = Date.now(), asked = _fileAppView === path;
+  const died = !!m && m.app === app && m.path === path && now - (m.at || 0) < 60000;
+  const n = died && !asked ? (m.n || 1) + 1 : 1;
+  if (n > 2) {
+    _toolMarkClear(path);
+    _toolBeacon('tool_crash_loop_quick_view', { app, ends: n - 1, ext: _toolExt(path) });
+    return true;
+  }
+  try { localStorage.setItem(_TOOL_OPEN_MARK, JSON.stringify({ app, path, at: now, n })); } catch (e) { console.warn('[tools] open mark not saved', e); }
+  return false;
+}
 // Builds that came up but never said they can take a file (their release has no
 // craft-web-host yet), by app and build, so the next open says so at once. A
 // build that answers later clears its mark. The clock starts when the app's
@@ -40412,6 +40444,7 @@ function _toolsMenuSync(data) {
     b.title = 'Edit this file here; saves go back to this file';
     b.onclick = () => {
       if (inApp) { _toolViewSwitch(data.path, false); return; }
+      _fileAppView = data.path; _fileQuickView = '';   // asked for by name: no fallback holds it back
       _toolMount(_fileData, document.getElementById('file-body'), t);
     };
     if (anchor && anchor.parentNode === menu) menu.insertBefore(b, anchor.nextSibling); else menu.appendChild(b);
@@ -40434,6 +40467,12 @@ function _toolsMenuSync(data) {
 function _toolMount(data, body, tool, create, opts) {
   if (!create) _toolTeardown();
   if (!data || !body || !tool) return null;
+  if (!create && data.path && _toolCrashLoop(tool.id, data.path)) {
+    showToast(_craftKindOf(tool).name + ' closed this page twice, so this is the simple viewer. Open it from the ⋯ menu to try again.');
+    if (opts && opts.onSilent) opts.onSilent();
+    else { _fileQuickView = data.path; if (_fileData === data) _renderFileBody(data, _fileViewMode); }
+    return null;
+  }
   const app = tool.id, what = _craftKindOf(tool).one, name = create ? '' : data.path.split('/').pop();
   const dir = create ? create.dir.replace(/\/$/, '') + '/' : data.path.slice(0, data.path.length - name.length);
   body.className = (create ? 'craft-body' : 'file-overlay-body') + ' file-tool';
@@ -71553,8 +71592,46 @@ async function _cdcBoardUpdate() {
 // reload re-reads the board and the fleet (2026-10-22: 24 page loads in ten
 // minutes from one laptop). Shown, it reloads at once, before you act on it.
 let _verReloadWhenShown = '';
+// WHAT THE PERSON IS IN THE MIDDLE OF, or '' (owner, 2026-12-24: "When I use
+// craft excel it keeps refreshing when I do shit"). A page reload drops an open
+// editor's unsaved work and its place, so every refresh amux starts by itself
+// (a new server build, a new service worker) asks this first. A Craft app is an
+// iframe: its keys never reach this page, so focus inside it counts on its own.
+let _lastTypedAt = 0;
+document.addEventListener('keydown', () => { _lastTypedAt = Date.now(); }, true);
+function _editingNow() {
+  try {
+    const a = document.activeElement;
+    if ((_toolSess && _toolSess.dirty) || (_craft.edit && _craft.edit.dirty)) return 'craft_unsaved';
+    // Focus alone holds a refresh only while the page is on screen; unsaved work holds it always.
+    if (!document.hidden && a && a.tagName === 'IFRAME' && a.classList.contains('file-tool-frame')) return 'craft_focus';
+    if (_xlsxEd && _xlsxEd.dirty) return 'spreadsheet_unsaved';
+    if (_fileEditDirty()) return 'file_unsaved';
+    if (_drawDirty()) return 'draw_unsaved';
+    const text = a && (a.isContentEditable || a.tagName === 'TEXTAREA'
+      || (a.tagName === 'INPUT' && !/^(search|checkbox|radio|button|submit|range|color|file)$/.test(a.type || '')));
+    if (!document.hidden && text && Date.now() - _lastTypedAt < 30000) return 'typing';
+  } catch (e) { console.warn('[amux] editing check failed', e); }
+  return '';
+}
+// Runs `run` now, or once the person stops editing (checked every 3 s). Says
+// so once per wait: kind=editor-refresh verdict=editor_refresh_deferred.
+const _refreshWaits = {};
+function _refreshWhenNotEditing(source, run) {
+  const why = _editingNow();
+  if (!why) { delete _refreshWaits[source]; run(); return; }
+  const w = _refreshWaits[source] = _refreshWaits[source] || { since: Date.now(), timer: 0 };
+  w.run = run;
+  if (!w.timer) {
+    console.info('[amux] verdict=editor_refresh_deferred source=' + source + ' editing=' + why);
+    try { window._clientDebug && window._clientDebug('editor-refresh', { verdict: 'editor_refresh_deferred', measured: true, n_considered: 1, source, editing: why }); } catch (e) { console.warn('[amux] refresh deferral not reported', e); }
+  }
+  clearTimeout(w.timer);
+  w.timer = setTimeout(() => { w.timer = 0; _refreshWhenNotEditing(source, w.run); }, 3000);
+}
 function _reloadForServerVersion(v, delayMs) {
   if (document.hidden) { _verReloadWhenShown = v; return; }
+  if (_editingNow()) { _refreshWhenNotEditing('version', () => _reloadForServerVersion(v, 0)); return; }
   // Throttled PER TARGET VERSION: the same version is tried at most once in
   // 10 minutes (a reload that did not pick it up must not loop), but a newer
   // deploy inside that window still reloads. A flat 10-minute throttle left a
@@ -71571,7 +71648,8 @@ function _reloadForServerVersion(v, delayMs) {
   const _upd = (navigator.serviceWorker && navigator.serviceWorker.getRegistration)
     ? navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {})
     : Promise.resolve();
-  _upd.finally(() => setTimeout(() => location.reload(), delayMs));
+  // The person may have started editing during the delay.
+  _upd.finally(() => setTimeout(() => _refreshWhenNotEditing('version', () => location.reload()), delayMs));
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !_verReloadWhenShown) return;
@@ -72214,6 +72292,8 @@ if ('serviceWorker' in navigator) {
     } catch (e) { console.warn('[amux] draft not kept across the service worker reload', e); }
     location.reload();
   };
+  // Not under an open editor: a new worker's code can wait for the save.
+  const _swReloadSoon = () => _refreshWhenNotEditing('service_worker', _swReloadNow);
   // A first visit has no controller yet: the new worker claiming this page fires
   // controllerchange, and reloading then threw away whatever the visitor had started.
   // A new amux Cloud customer's "Sign in with Claude" click was lost to it about 5 s
@@ -72251,12 +72331,12 @@ if ('serviceWorker' in navigator) {
           if (document.hidden) return;
           document.removeEventListener('visibilitychange', onShown);
           console.info('[amux] sw_reload_deferred_until_shown');
-          _swReloadNow();
+          _swReloadSoon();
         });
       }
       return;
     }
-    _swReloadNow();
+    _swReloadSoon();
   });
   }).catch(err => {
     // NEVER swallow this. A failed registration is the difference between a
