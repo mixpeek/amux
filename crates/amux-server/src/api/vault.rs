@@ -749,7 +749,9 @@ pub(crate) async fn fill_with_frames(
     let mut want = serde_json::Map::new();
     for k in FRAME_KEYS {
         let v = &values[k];
-        if !done.iter().any(|d| d == k || (k.starts_with("exp") && d.starts_with("exp")))
+        // The billing ZIP goes to a card frame even when the page took one:
+        // a card frame asks for its own postal code (12-23, Eventbrite).
+        if (k == "zip" || !done.iter().any(|d| d == k || (k.starts_with("exp") && d.starts_with("exp"))))
             && v.as_str().is_some_and(|s| !s.is_empty())
         {
             want.insert(k.to_string(), v.clone());
@@ -863,22 +865,37 @@ pub(crate) const FRAME_SUBMIT_JS: &str = r#"(async () => {
 pub(crate) const PAGE_SUBMIT_JS: &str = r#"(async () => {
   const LIVE = false;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const btn = document.querySelector(
+  // The page and its own-site frames, two levels deep: Eventbrite's "Place
+  // Order" sits in its widget-modal frame, beside the card frame (12-23).
+  const docs = [document];
+  for (let i = 0; i < docs.length && docs.length < 12; i++)
+    for (const f of docs[i].querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body && !docs.includes(f.contentDocument)) docs.push(f.contentDocument); } catch (e) {} }
+  const label = b => (b.innerText || b.textContent || b.value || '').trim();
+  const shown = b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  // Exact whole labels only for a button that is not a form submit.
+  const EXACT = /^\s*(place (your )?order|pay now|complete (order|purchase|payment)|submit order|confirm (and|&) pay|buy now)\s*$/i;
+  const inDoc = d => d.querySelector(
     '#place_order, button[name="woocommerce_checkout_place_order"], ' +
     'input[type="submit"][name="woocommerce_checkout_place_order"], ' +
     'button[type="submit"][class*="place-order"], ' +
     'button[type="submit"][class*="checkout"]'
-  ) || [...document.querySelectorAll('button[type="submit"]')].find(
+  ) || [...d.querySelectorAll('button[type="submit"]')].find(
     b => /place order|complete|pay now|submit order|confirm/i.test(b.textContent)
-  );
-  if (!btn) return { submitted: false, reason: "no submit button found" };
-  if (!LIVE) return { submitted: false, located: true, button: (btn.innerText || btn.textContent || btn.value || '').trim().slice(0, 40),
-    errors: [...new Set([...document.querySelectorAll('[role="alert"], .woocommerce-error, .Error')]
+  ) || [...d.querySelectorAll('button, [role="button"]')].find(b => shown(b) && !b.disabled && EXACT.test(label(b)));
+  let btn = null, where = 'page';
+  for (const d of docs) {
+    btn = inDoc(d);
+    if (btn) { if (d !== document) { try { where = 'frame:' + d.location.pathname.slice(0, 60); } catch (e) { where = 'frame'; } } break; }
+  }
+  if (!btn) return { submitted: false, reason: "no submit button found on the page or its own-site frames (" + docs.length + " documents)" };
+  if (btn.disabled) return { submitted: false, reason: "the submit button is disabled", where };
+  if (!LIVE) return { submitted: false, located: true, button: label(btn).slice(0, 40), where,
+    errors: [...new Set(docs.flatMap(d => [...d.querySelectorAll('[role="alert"], .woocommerce-error, .Error')])
       .map(e => (e.innerText || e.textContent || '').trim()).filter(t => t && t.length < 300))].slice(0, 6),
     reason: "dry run: stopped before the click" };
   btn.click();
   await sleep(2000);
-  return { submitted: true, url: location.href };
+  return { submitted: true, url: location.href, button: label(btn).slice(0, 40), where };
 })()"#;
 
 /// A submit script that clicks. The scripts ship unable to click, so a missed
@@ -920,9 +937,13 @@ fn dry_run_untouched(seen: &Value, filled_at: &str) -> bool {
 /// as an alert or field error, and whether a heading reads as a confirmation.
 pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
   const txt = e => (e.innerText || e.textContent || '').trim();
-  const errors = [...new Set([...document.querySelectorAll('[role="alert"], .p-FieldError, .p-Error, .FieldError, .Error')]
+  // The page and its own-site frames: a checkout in a modal frame shows
+  // its errors and its confirmation there (12-23, Eventbrite).
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) {} }
+  const errors = [...new Set(docs.flatMap(d => [...d.querySelectorAll('[role="alert"], .p-FieldError, .p-Error, .FieldError, .Error')])
     .map(txt).filter(t => t && t.length < 300))].slice(0, 6);
-  const heading = [...document.querySelectorAll('h1, h2, [role="status"]')].map(txt).filter(t => t).join(' | ').slice(0, 300);
+  const heading = docs.flatMap(d => [...d.querySelectorAll('h1, h2, [role="status"]')]).map(txt).filter(t => t).join(' | ').slice(0, 300);
   const success = /thank|success|confirmed|you('| a)re subscribed|payment (complete|received|successful)|order (received|complete)/i.test(heading);
   const failed = /declin|fail|unsuccessful|denied|cancel|could not|try again|went wrong|expired/i.test(heading);
   // The form's visible fields by name and label, with whether each is empty
@@ -1827,7 +1848,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             let hit = |t: &Value| t["submitted"].as_bool() == Some(true) || t["located"].as_bool() == Some(true);
             let r = if top.as_ref().is_some_and(hit) {
                 top.map(|mut t| {
-                    t["where"] = json!("page");
+                    if t["where"].is_null() { t["where"] = json!("page"); }
                     t
                 })
             } else {
@@ -2098,16 +2119,20 @@ async fn pass_link_gate(cdp: &mut crate::integrations::browser::CdpClient, allow
 }
 
 /// Pick a ticket type on an event page whose tickets each have their own
-/// +/- stepper (12-23, Eventbrite: "Get tickets" opens a modal, one stepper
-/// per ticket type, then "Continue"; there is no quantity input and no
-/// add-to-cart for the generic script). Opens the ticket list if the label is
-/// not on show, clicks the matching row's + button `qty` times, then the
-/// row's Continue / Check out button. Reads the page and its own-site frames
-/// (the modal is one); a cross-site frame is out of its reach. Clicks only
-/// steppers and those buttons: no field is typed and nothing is paid here.
-pub(crate) const TICKET_PICK_JS: &str = r#"(async () => {
-  const LABEL = __LABEL__, QTY = __QTY__;
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+/// +/- stepper (12-23, Eventbrite: "Get tickets" opens a modal frame, one
+/// stepper per ticket type, then "Continue"; there is no quantity input and
+/// no add-to-cart for the generic script).
+///
+/// One short synchronous step per call, chosen by MODE, so no single
+/// evaluate can hang: `find` (the row matching LABEL and the rows seen),
+/// `open` (click the "Get tickets" opener), `plus` (one click on the row's +),
+/// `continue` (the row's Continue / Check out). The live run on 12-23 timed
+/// out after 40 s inside one long script with nothing to say which part.
+/// Each step reads its document and that document's own-site frames; a
+/// cross-site frame is reached by running the step inside it (pick_ticket).
+/// Only steppers and those buttons are clicked: nothing is typed or paid.
+pub(crate) const TICKET_STEP_JS: &str = r#"(() => {
+  const LABEL = __LABEL__, MODE = __MODE__;
   const txt = e => (e.innerText || e.textContent || '').trim();
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const docs = () => { const out = [document];
@@ -2130,33 +2155,162 @@ pub(crate) const TICKET_PICK_JS: &str = r#"(async () => {
     }
     return out; };
   const want = LABEL.toLowerCase();
-  const find = () => rows().find(r => r.name.toLowerCase().includes(want)) || rows().find(r => txt(r.row).toLowerCase().includes(want));
-  let hit = find(), opened = null;
-  if (!hit) {
+  const find = () => { const rs = rows(); return rs.find(r => r.name.toLowerCase().includes(want)) || rs.find(r => txt(r.row).toLowerCase().includes(want)); };
+  const labels = () => rows().map(r => r.name.slice(0, 60)).filter(Boolean).slice(0, 12);
+  if (MODE === 'find') { const h = find(); return { found: !!h, ticket: h ? h.name.slice(0, 80) : null, labels: labels() }; }
+  if (MODE === 'open') {
     const opener = [...document.querySelectorAll('button, a, [role="button"]')]
       .find(b => shown(b) && /^\s*((get|buy|reserve) (a )?tickets?|tickets|register|reserve a spot)\s*$/i.test(txt(b)));
-    if (opener) { opener.click(); opened = txt(opener).slice(0, 40); for (let i = 0; i < 50 && !(hit = find()); i++) await sleep(200); }
+    if (!opener) return { opened: null };
+    opener.click();
+    return { opened: txt(opener).slice(0, 40) };
   }
-  if (!hit) return { found: false, opened, clicks: 0, labels: rows().map(r => r.name.slice(0, 60)).filter(Boolean).slice(0, 12) };
-  let clicks = 0;
-  for (let i = 0; i < QTY; i++) {
-    const h = find() || hit;
-    if (h.btn.disabled || h.btn.getAttribute('aria-disabled') === 'true') break;
-    h.btn.click(); clicks++; hit = h;
-    await sleep(300);
+  if (MODE === 'plus') {
+    const h = find();
+    if (!h) return { clicked: false, reason: 'the ticket row is gone' };
+    if (h.btn.disabled || h.btn.getAttribute('aria-disabled') === 'true') return { clicked: false, reason: 'the + button is disabled' };
+    h.btn.click();
+    return { clicked: true };
   }
-  let continued = null;
-  if (clicks === QTY) {
-    const cont = [...hit.doc.querySelectorAll('button, a, [role="button"]')]
+  if (MODE === 'continue') {
+    const h = find();
+    const cont = [...(h ? h.doc : document).querySelectorAll('button, a, [role="button"]')]
       .find(b => shown(b) && !b.disabled && /^\s*(continue|check ?out|register|next|proceed( to checkout)?)\s*$/i.test(txt(b)));
-    if (cont) { cont.click(); continued = txt(cont).slice(0, 40); await sleep(3000); }
+    if (!cont) return { continued: null };
+    cont.click();
+    return { continued: txt(cont).slice(0, 40) };
   }
-  return { found: true, ticket: hit.name.slice(0, 80), opened, clicks, continued, labels: rows().map(r => r.name.slice(0, 60)).filter(Boolean).slice(0, 12) };
+  return { error: 'unknown mode' };
 })()"#;
 
-pub(crate) fn ticket_pick_script(label: &str, qty: u64) -> String {
-    TICKET_PICK_JS.replacen("__LABEL__", &serde_json::to_string(label).unwrap_or_else(|_| "\"\"".into()), 1)
-        .replacen("__QTY__", &qty.to_string(), 1)
+pub(crate) fn ticket_step_script(label: &str, mode: &str) -> String {
+    TICKET_STEP_JS.replacen("__LABEL__", &serde_json::to_string(label).unwrap_or_else(|_| "\"\"".into()), 1)
+        .replacen("__MODE__", &serde_json::to_string(mode).unwrap_or_else(|_| "\"\"".into()), 1)
+}
+
+/// Where a ticket step runs: `None` is the page, `"ctx:<id>"` an isolated
+/// world in a cross-site frame that shares the page's process, anything else
+/// the session of an attached out-of-process frame.
+async fn eval_on(cdp: &mut crate::integrations::browser::CdpClient, target: Option<&str>, js: &str, secs: u64) -> anyhow::Result<Value> {
+    match target {
+        None => cdp.eval(js, secs).await,
+        Some(t) => match t.strip_prefix("ctx:").and_then(|n| n.parse::<i64>().ok()) {
+            Some(ctx) => {
+                let r = cdp.call_in(None, "Runtime.evaluate",
+                    json!({"expression": js, "returnByValue": true, "awaitPromise": true, "contextId": ctx}),
+                    std::time::Duration::from_secs(secs), None).await?;
+                if let Some(ex) = r.get("exceptionDetails") {
+                    anyhow::bail!("frame threw: {}", ex.pointer("/exception/description").and_then(Value::as_str)
+                        .or_else(|| ex.get("text").and_then(Value::as_str)).unwrap_or("page threw"));
+                }
+                Ok(r.pointer("/result/value").cloned().unwrap_or(Value::Null))
+            }
+            None => cdp.eval_in(t, js, secs).await,
+        },
+    }
+}
+
+/// Cross-site frames that run in the page's own process (no site
+/// isolation), each with an isolated world a step can run in: the page
+/// script cannot read them and they have no target of their own to attach.
+async fn in_process_frames(cdp: &mut crate::integrations::browser::CdpClient) -> Vec<(String, String)> {
+    let d = std::time::Duration::from_secs(5);
+    let Ok(tree) = cdp.call_in(None, "Page.getFrameTree", json!({}), d, None).await else { return Vec::new() };
+    let origin = |u: &str| reqwest::Url::parse(u).ok().map(|x| x.origin().ascii_serialization());
+    let top = origin(tree.pointer("/frameTree/frame/url").and_then(Value::as_str).unwrap_or(""));
+    let mut stack: Vec<Value> = tree.pointer("/frameTree/childFrames").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    while let Some(f) = stack.pop() {
+        stack.extend(f["childFrames"].as_array().cloned().unwrap_or_default());
+        let (id, url) = (f.pointer("/frame/id").and_then(Value::as_str).unwrap_or(""), f.pointer("/frame/url").and_then(Value::as_str).unwrap_or(""));
+        if id.is_empty() || origin(url).is_none() || origin(url) == top || out.len() >= 8 { continue; }
+        // An out-of-process frame is not in this target's tree; one that is
+        // and fails to give a world is skipped, never fatal.
+        if let Ok(w) = cdp.call_in(None, "Page.createIsolatedWorld", json!({"frameId": id, "worldName": "amux_ticket"}), d, None).await {
+            if let Some(ctx) = w["executionContextId"].as_i64() {
+                out.push((format!("ctx:{ctx}"), url.split('?').next().unwrap_or("").chars().take(120).collect()));
+            }
+        }
+    }
+    out
+}
+
+/// Choose `qty` of the ticket named `label`, step by step, in whichever
+/// document holds its stepper: the page with its own-site frames, or a
+/// cross-site frame such as a widget modal. Each step is one evaluate of at
+/// most 5 s; a step that times out is logged by name
+/// (verdict=order_ticket_step_timeout) and named in `timeouts`.
+pub(crate) async fn pick_ticket(cdp: &mut crate::integrations::browser::CdpClient, label: &str, qty: u64) -> Value {
+    const STEP_S: u64 = 5;
+    let mut timeouts: Vec<String> = Vec::new();
+    let mut labels: Vec<Value> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut note = |timeouts: &mut Vec<String>, step: &str, place: &str, e: &anyhow::Error| {
+        let why = e.to_string();
+        if errors.len() < 6 { errors.push(format!("{step} in {place}: {}", why.chars().take(160).collect::<String>())); }
+        if why.contains("timed out") {
+            tracing::warn!(step, place, error = %why, measured = true, n_considered = 1,
+                verdict = "order_ticket_step_timeout", "a ticket step did not answer in time");
+            timeouts.push(format!("{step} in {place}"));
+        }
+    };
+    // Every document a stepper can be in: the page, then each frame.
+    async fn targets(cdp: &mut crate::integrations::browser::CdpClient) -> Vec<(Option<String>, String)> {
+        let mut t = vec![(None, "page".to_string())];
+        if let Ok(frames) = cdp.attach_frames(std::time::Duration::from_millis(300)).await {
+            t.extend(frames.into_iter().map(|(sid, url)| (Some(sid), url.split('?').next().unwrap_or("").chars().take(120).collect())));
+        }
+        t.extend(in_process_frames(cdp).await.into_iter().map(|(ctx, url)| (Some(ctx), url)));
+        t
+    }
+    let find_js = ticket_step_script(label, "find");
+    let mut hit: Option<(Option<String>, String, Value)> = None;
+    let mut opened = Value::Null;
+    for round in 0..21 {
+        for (sid, place) in targets(cdp).await {
+            match eval_on(cdp, sid.as_deref(), &find_js, STEP_S).await {
+                Ok(v) => {
+                    for l in v["labels"].as_array().cloned().unwrap_or_default() {
+                        if !labels.contains(&l) { labels.push(l); }
+                    }
+                    if v["found"] == true { hit = Some((sid, place, v)); break; }
+                }
+                Err(e) => note(&mut timeouts, "find", &place, &e),
+            }
+        }
+        if hit.is_some() { break; }
+        if round == 0 {
+            match eval_on(cdp, None, &ticket_step_script(label, "open"), STEP_S).await {
+                Ok(v) => { opened = v["opened"].clone(); if opened.is_null() { break; } }
+                Err(e) => { note(&mut timeouts, "open", "page", &e); }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let Some((sid, place, found)) = hit else {
+        drop(note);
+        return json!({"found": false, "opened": opened, "clicks": 0, "labels": labels, "timeouts": timeouts, "errors": errors});
+    };
+    let plus_js = ticket_step_script(label, "plus");
+    let (mut clicks, mut stopped) = (0u64, Value::Null);
+    for _ in 0..qty {
+        match eval_on(cdp, sid.as_deref(), &plus_js, STEP_S).await {
+            Ok(v) if v["clicked"] == true => clicks += 1,
+            Ok(v) => { stopped = v["reason"].clone(); break; }
+            Err(e) => { note(&mut timeouts, "plus", &place, &e); break; }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    let mut continued = Value::Null;
+    if clicks == qty {
+        match eval_on(cdp, sid.as_deref(), &ticket_step_script(label, "continue"), STEP_S).await {
+            Ok(v) => continued = v["continued"].clone(),
+            Err(e) => note(&mut timeouts, "continue", &place, &e),
+        }
+    }
+    drop(note);
+    json!({"found": true, "ticket": found["ticket"], "where": place, "opened": opened, "clicks": clicks,
+        "stopped": stopped, "continued": continued, "labels": labels, "timeouts": timeouts, "errors": errors})
 }
 
 /// What stands between the harness and a payment form, read before the
@@ -2367,8 +2521,7 @@ async fn checkout_with_url(
     // Eventbrite). The generic script below would click whatever submit
     // button the page has, so it is skipped once a ticket was chosen.
     if !ticket_label.trim().is_empty() {
-        let t = cdp.eval(&ticket_pick_script(ticket_label, quantity), 40).await
-            .map_err(|e| format!("choosing the ticket failed: {e}"))?;
+        let t = pick_ticket(&mut cdp, ticket_label, quantity).await;
         let ok = t["found"] == true && t["clicks"].as_u64() == Some(quantity);
         tracing::info!(session, url, ticket = %ticket_label, found = %t["found"], clicks = %t["clicks"],
             continued = %t["continued"], opened = %t["opened"], labels = %t["labels"], measured = true,
@@ -2377,12 +2530,16 @@ async fn checkout_with_url(
             "ticket type chosen by its row's + stepper");
         if !ok {
             let seen = strs(&t["labels"]).join("; ");
+            let slow = strs(&t["timeouts"]).join("; ");
+            let mut slow = if slow.is_empty() { String::new() } else { format!("; steps that timed out: {slow} (verdict=order_ticket_step_timeout)") };
+            let failed = strs(&t["errors"]).join("; ");
+            if !failed.is_empty() { slow.push_str(&format!("; step errors: {failed}")); }
             return Err(if t["found"] == true {
-                format!("ticket '{ticket_label}' was found but its + stepper took {} of {quantity} clicks (sold out or a per-order limit?)",
-                    t["clicks"].as_u64().unwrap_or(0))
+                format!("ticket '{ticket_label}' was found but its + stepper took {} of {quantity} clicks ({}){slow}",
+                    t["clicks"].as_u64().unwrap_or(0), t["stopped"].as_str().unwrap_or("sold out or a per-order limit?"))
             } else {
-                format!("no ticket row matching '{ticket_label}' with a + stepper{} (verdict=order_ticket_not_chosen)",
-                    if seen.is_empty() { " was found on the page or in its own-site frames".to_string() } else { format!("; ticket rows seen: {seen}") })
+                format!("no ticket row matching '{ticket_label}' with a + stepper{}{slow} (verdict=order_ticket_not_chosen)",
+                    if seen.is_empty() { " was found on the page or in any of its frames".to_string() } else { format!("; ticket rows seen: {seen}") })
             });
         }
         if t["continued"].is_null() {
@@ -2856,27 +3013,53 @@ setInterval(()=>{if(n.value&&!n.dataset.t)n.value=''},0);n.addEventListener('bef
 <button aria-label="Decrease quantity" onclick="ga.textContent--">-</button><button aria-label="Increase quantity" onclick="ga.textContent++">+</button></div>
 <div class="row"><span>VIP Pass</span><b id="vip">0</b>
 <button aria-label="Decrease quantity" onclick="vip.textContent--">-</button><button aria-label="Increase quantity" onclick="vip.textContent++">+</button></div></div>
-<button onclick="parent.__continued=[ga.textContent, vip.textContent].join(',')">Continue</button>"#;
-        let event = r#"<h1>Fake event</h1><button id="get" onclick="document.getElementById('m').style.display='block'">Get tickets</button>
+<button onclick="parent.postMessage([ga.textContent, vip.textContent].join(','), '*')">Continue</button>"#;
+        let event = r#"<script>addEventListener('message', e => window.__continued = e.data)</script>
+<h1>Fake event</h1><button id="get" onclick="document.getElementById('m').style.display='block'">Get tickets</button>
 <iframe id="m" src="/modal" style="display:none;width:600px;height:400px"></iframe>"#;
+        // The modal from another site, as a widget frame: a separate process
+        // the page script cannot reach, so the steps run inside it.
+        let event_x = r#"<script>addEventListener('message', e => window.__continued = e.data)</script>
+<h1>Fake event</h1><button id="get" onclick="document.getElementById('m').style.display='block'">Get tickets</button>
+<iframe id="m" onload="window.__loaded=1" style="display:none;width:600px;height:400px"></iframe>
+<script>document.getElementById('m').src = 'http://localhost:' + location.port + '/modal'</script>"#;
         let blocked = r#"<h1>Checkout</h1><iframe src="/hcaptcha-checkbox.html" title="Widget containing checkbox for hCaptcha security challenge" style="width:300px;height:80px"></iframe>"#;
         let Some((mut child, _dir, mut cdp, p)) = fake_site("a_ticket_type_is_chosen_by_its_own_stepper_and_a_captcha_is_reported",
-            vec![("/event", event.to_string()), ("/modal", modal.to_string()), ("/blocked", blocked.to_string()),
+            vec![("/event", event.to_string()), ("/event-x", event_x.to_string()), ("/modal", modal.to_string()), ("/blocked", blocked.to_string()),
                  ("/hcaptcha-checkbox.html", "<input type=checkbox>".to_string())]).await else { return };
         let frame_ready = "!!(document.getElementById('m') && document.getElementById('m').contentDocument && document.getElementById('m').contentDocument.getElementById('vip'))";
         open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event"), frame_ready).await;
-        let r = cdp.eval(&ticket_pick_script("vip", 2), 30).await.unwrap();
+        let r = pick_ticket(&mut cdp, "vip", 2).await;
         assert_eq!(r["found"], true, "{r}");
+        assert_eq!(r["where"], "page", "{r}");
         assert_eq!(r["opened"], "Get tickets", "{r}");
         assert_eq!(r["clicks"], 2, "{r}");
         assert_eq!(r["continued"], "Continue", "{r}");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert_eq!(cdp.eval("window.__continued", 5).await.unwrap(), json!("0,2"), "only the VIP row's + was clicked, twice");
 
         open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event"), frame_ready).await;
-        let r = cdp.eval(&ticket_pick_script("Balcony", 1), 30).await.unwrap();
+        let r = pick_ticket(&mut cdp, "Balcony", 1).await;
         assert_eq!(r["found"], false, "{r}");
         assert_eq!(r["labels"], json!(["General Admission", "VIP Pass"]), "{r}");
         assert_eq!(cdp.eval("window.__continued === undefined", 5).await.unwrap(), json!(true), "nothing continued");
+
+        // 12-23 live: the ticket modal was a cross-site frame and one long
+        // script timed out. The steps run inside the frame that has them.
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event-x"), "window.__loaded === 1").await;
+        let r = pick_ticket(&mut cdp, "vip", 3).await;
+        assert_eq!(r["found"], true, "{r}");
+        assert!(r["where"].as_str().unwrap_or("").contains("localhost"), "the steps ran in the widget frame: {r}");
+        assert_eq!(r["clicks"], 3, "{r}");
+        assert_eq!(r["continued"], "Continue", "{r}");
+        assert_eq!(r["timeouts"], json!([]), "{r}");
+        let mut got = Value::Null;
+        for _ in 0..20 {
+            got = cdp.eval("window.__continued || null", 5).await.unwrap();
+            if !got.is_null() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(got, json!("0,3"), "only the VIP row's + was clicked, three times");
 
         open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/blocked"), "document.querySelectorAll('iframe').length === 1").await;
         let b = cdp.eval(ORDER_BLOCKERS_JS, 10).await.unwrap();
@@ -2884,6 +3067,38 @@ setInterval(()=>{if(n.value&&!n.dataset.t)n.value=''},0);n.addEventListener('bef
         open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/event"), frame_ready).await;
         let b = cdp.eval(ORDER_BLOCKERS_JS, 10).await.unwrap();
         assert_eq!(b["captcha"], json!([]), "no CAPTCHA on the event page: {b}");
+        let _ = child.kill().await;
+    }
+
+    /// 12-23 live, Eventbrite without --url: the card frame's ZIP field was
+    /// left empty, and the "Place Order" button sat in the widget-modal frame,
+    /// so the run ended order_submit_missing. A ZIP named only by aria-label
+    /// that appears after the number is typed is filled, and the submit is
+    /// found in an own-site frame, clicked only by a live script.
+    #[tokio::test]
+    async fn a_late_zip_is_filled_and_place_order_is_found_in_the_modal_frame() {
+        let card = r#"<input autocomplete="cc-number" id="n">
+<script>n.addEventListener('input', () => setTimeout(() => { if (!document.getElementById('z')) {
+  const z = document.createElement('input'); z.id = 'z'; z.setAttribute('aria-label', 'ZIP'); document.body.appendChild(z); } }, 500));</script>"#;
+        let checkout = r#"<h1>Checkout</h1><iframe id="m" src="/modal-checkout" style="width:600px;height:300px"></iframe>"#;
+        let modal = r#"<h2>Order summary</h2><button type="button" onclick="parent.__placed=(parent.__placed||0)+1">Place Order</button>"#;
+        let Some((mut child, _dir, mut cdp, p)) = fake_site("a_late_zip_is_filled_and_place_order_is_found_in_the_modal_frame",
+            vec![("/card", card.to_string()), ("/checkout", checkout.to_string()), ("/modal-checkout", modal.to_string())]).await else { return };
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/card"), "!!document.getElementById('n')").await;
+        let r = cdp.eval(&fill_script(&json!({"number": "4242424242424242", "zip": "10001"})), 15).await.unwrap();
+        assert!(keys_of(&r["filled"]).contains(&"zip".to_string()), "the late ZIP was filled: {r}");
+        assert_eq!(cdp.eval("document.getElementById('z').value", 5).await.unwrap(), json!("10001"));
+
+        open_fake(&mut cdp, &format!("http://127.0.0.1:{p}/checkout"),
+            "!!(document.getElementById('m').contentDocument && document.getElementById('m').contentDocument.querySelector('button'))").await;
+        let dry = cdp.eval(&live_script(PAGE_SUBMIT_JS, false), 15).await.unwrap();
+        assert_eq!(dry["located"], true, "{dry}");
+        assert_eq!(dry["button"], "Place Order", "{dry}");
+        assert_eq!(dry["where"], "frame:/modal-checkout", "{dry}");
+        assert_eq!(cdp.eval("window.__placed || 0", 5).await.unwrap(), json!(0), "a dry run clicks nothing");
+        let live = cdp.eval(&live_script(PAGE_SUBMIT_JS, true), 15).await.unwrap();
+        assert_eq!(live["submitted"], true, "{live}");
+        assert_eq!(cdp.eval("window.__placed || 0", 5).await.unwrap(), json!(1), "Place Order clicked once");
         let _ = child.kill().await;
     }
 

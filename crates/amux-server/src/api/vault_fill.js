@@ -45,7 +45,10 @@
     address: ['[autocomplete~="address-line1"]', '[autocomplete~="street-address"]'].concat(by(INP, ['address1', 'address-1', 'address_1', 'address-one', 'address_one', 'line1', 'street'])),
     city: ['[autocomplete~="address-level2"]'].concat(by(INP, ['city', 'locality']), by(SEL, ['city', 'locality']), ph(['city'])),
     state: ['[autocomplete~="address-level1"]'].concat(by(SEL, ['state', 'region', 'province', 'administrativearea']), by(INP, ['state', 'region', 'province', 'administrativearea'])),
-    zip: ['[autocomplete~="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode']), ph(['zip', 'postal code', 'postcode'])),
+    // A card frame's postal field can be named only by its aria-label
+    // ("ZIP", "Postal code"); 12-23, Eventbrite's card frame.
+    zip: ['[autocomplete~="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode']), ph(['zip', 'postal code', 'postcode']),
+      ['input[aria-label*="zip" i]', 'input[aria-label*="postal" i]', 'input[aria-label*="postcode" i]']),
     country: ['[autocomplete~="country"]', '[autocomplete~="country-name"]'].concat(by(SEL, ['country'])),
     email: ['[autocomplete="email"]', 'input[type="email"]'],
   };
@@ -143,12 +146,9 @@
   }
   const filled = [], not_found = [], mismatched = [], used = new Set();
   const wantsSplit = !pick(F.exp);
-  for (const [k, sels] of Object.entries(F)) {
-    if (v[k] == null || v[k] === '') continue;
-    if (k === 'exp' && wantsSplit) continue;
-    if ((k === 'exp_month' || k === 'exp_year') && !wantsSplit) continue;
+  const fillOne = async (k, sels) => {
     const el = pick(sels.map(s => s));
-    if (!el || used.has(el)) { not_found.push(k); continue; }
+    if (!el || used.has(el)) return false;
     used.add(el);
     const val = String(v[k]);
     if (el.tagName === 'SELECT') {
@@ -162,7 +162,21 @@
     else mismatched.push({ key: k, field: el.id || el.name || el.tagName.toLowerCase(),
       tag: el.tagName.toLowerCase(), expected_len: val.length, actual_len: el.tagName === 'SELECT' ? null : String(el.value).length,
       selected_index: el.tagName === 'SELECT' ? el.selectedIndex : undefined });
+    return true;
+  };
+  const missing = [];
+  for (const [k, sels] of Object.entries(F)) {
+    if (v[k] == null || v[k] === '') continue;
+    if (k === 'exp' && wantsSplit) continue;
+    if ((k === 'exp_month' || k === 'exp_year') && !wantsSplit) continue;
+    if (!(await fillOne(k, sels))) missing.push(k);
   }
+  // A field some forms show only after the card number is typed (a postal
+  // code under the number, 12-23): one more look, at most 1.5 s.
+  if (missing.length && filled.length) {
+    for (let i = 0; i < 5 && !missing.some(k => pick(F[k])); i++) await new Promise(r => setTimeout(r, 300));
+  }
+  for (const k of missing) if (!(filled.length && await fillOne(k, F[k]))) not_found.push(k);
   const iframes = [...document.querySelectorAll('iframe')].filter(f => /stripe|braintree|adyen|checkout|payment|card/i.test(f.src || f.name || '')).length;
   return { filled, not_found, mismatched, payment_iframes: iframes, revealed, url: location.href };
 })()
