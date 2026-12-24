@@ -3871,7 +3871,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="peek-tabs" onwheel="_peekTabsWheel(event)">
     <button class="peek-tab active" id="peek-tab-terminal" onclick="setPeekTab('terminal')"><span class="tab-ico" data-ic="terminal"></span><span class="tab-lbl">Terminal</span></button>
     <button class="peek-tab" id="peek-tab-cli" onclick="setPeekTab('cli')" title="This chat worker's own conversation in its terminal CLI. While it is open, messages go to it." style="display:none;"><span class="tab-ico" data-ic="terminal"></span><span class="tab-lbl">Terminal</span></button>
-    <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico" data-ic="folder-open"></span><span class="tab-lbl">Files</span></button>
+    <button class="peek-tab" id="peek-tab-files" onclick="setPeekTab('files')" title="This worker's directory, opened here under its tabs (the same as clicking its path)"><span class="tab-ico" data-ic="folder-open"></span><span class="tab-lbl">Files</span></button>
     <button class="peek-tab" id="peek-tab-outbound" onclick="setPeekTab('outbound')" title="Every message this worker wants to send outside, to approve, edit or discard: the Outbound tab, for this worker"><span class="tab-ico" data-ic="send"></span><span class="tab-lbl">Outbound</span><span class="peek-tab-count" id="peek-tab-outbound-count"></span></button>
     <button class="peek-tab" id="peek-tab-calls" onclick="setPeekTab('calls')" title="Phone calls made for this worker. A call starts from what the worker knows, can ask it mid-call, and reports back to it"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span><span class="peek-tab-count" id="peek-tab-calls-count"></span></button>
     <button class="peek-tab" id="peek-tab-sidecars" onclick="setPeekTab('sidecars')" title="Named terminals beside this worker: its CLI and folder, each with its own history; nothing is delivered to them"><span class="tab-ico" data-ic="columns-2"></span><span class="tab-lbl">Sidecars</span><span class="peek-tab-count" id="peek-tab-sidecars-count"></span></button>
@@ -4434,6 +4434,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="peek-schedules-runs" style="max-height:38vh;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>
     </details>
   </div>
+  <div id="peek-files-panel" class="peek-tasks-panel peek-files-panel"></div>
   <div id="peek-logs-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
     <div style="padding:var(--space-2) var(--space-3) var(--space-1-5);display:flex;align-items:center;gap:var(--space-2);border-bottom:1px solid var(--border);flex-shrink:0;">
       <span style="font-weight:600;font-size:var(--fs-lg);">Request Log</span>

@@ -6210,6 +6210,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekFilesMount": {
+      "kind": "command._peekFilesMount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekFilesShow": {
+      "kind": "command._peekFilesShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekFilesUnmount": {
+      "kind": "command._peekFilesUnmount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekFilterContentSelect": {
       "kind": "command._peekFilterContentSelect",
       "feedback_required": true,
@@ -6602,6 +6620,12 @@
     },
     "_peekTabObserve": {
       "kind": "command._peekTabObserve",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekTabsCloseOpened": {
+      "kind": "command._peekTabsCloseOpened",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

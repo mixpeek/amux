@@ -10707,8 +10707,9 @@ function _renderPeekWorkerActions(s) {
 }
 
 // Both menu Browse actions and the displayed directory path land here. One
-// function owns the session/root selection and always enters the full Files
-// route; the old peek-only branch toggled an unrelated split pane on desktop.
+// function owns the session/root selection and opens the worker's own Files
+// tab, under its tab row (owner, 2026-12-24: "when I click files or open file
+// dir the tabs go away"). From a card, the worker opens on that tab.
 function _browseWorkerFiles(name, source) {
   const s = (sessions || []).find(row => row.name === name);
   const root = (peekSession === name && peekSessionDir) || (s && s.dir) || '';
@@ -10718,12 +10719,14 @@ function _browseWorkerFiles(name, source) {
   try {
     fetch(API + '/api/client-debug', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-      body: JSON.stringify({ kind: 'worker-file-entry', verdict: 'canonical-files-route',
+      body: JSON.stringify({ kind: 'worker-file-entry', verdict: 'worker-files-tab',
         source: source || 'unknown', session: name, root, measured: true,
         n_considered: 1, ver: APP_VER }),
     }).catch(() => {});
   } catch (e) {}
-  openExplore(root, name);
+  if (peekSession === name && _peekShown()) { _peekFilesShow(root); return; }
+  openPeek(name);
+  if (peekSession === name) _peekFilesShow(root);
 }
 
 function _reportWorkerActionParity(s) {
@@ -19808,6 +19811,9 @@ function setPeekTab(tab) {
   }
   if (tab === 'cli' && !(peekSession && _workerRenderer(peekSession) === 'chat')) tab = 'terminal';
   const _cliWas = _peekTab === 'cli';
+  if (tab === 'files' && _peekTab !== 'files') _peekFiles.prev = _peekTab;
+  // A file or card opened under the tab row closes when a tab is chosen.
+  _peekTabsCloseOpened();
   _peekTab = tab;
   // CSS reads this to drop chrome a tab does not use (phone real estate).
   const _po = document.getElementById('peek-overlay'); if (_po) _po.dataset.peekTab = tab;
@@ -19988,6 +19994,12 @@ function setPeekTab(tab) {
   if (shellP) {
     if (tab === 'shell') { shellP.classList.add('active'); _peekShellLoad(); }
     else { shellP.classList.remove('active'); _peekShellStop(); }
+  }
+  document.getElementById('peek-tab-files')?.classList.toggle('active', tab === 'files');
+  const filesP = document.getElementById('peek-files-panel');
+  if (filesP) {
+    if (tab === 'files') { filesP.classList.add('active'); _peekFilesMount(); }
+    else { filesP.classList.remove('active'); _peekFilesUnmount(); }
   }
   document.getElementById('peek-tab-logs')?.classList.toggle('active', tab === 'logs');
   const logsP = document.getElementById('peek-logs-panel');
@@ -24074,6 +24086,7 @@ function closePeek() {
     if (!peekSession && activeView === 'sessions') { _peekEmbedOpened = false; _maybeAutoOpenEmbedPeek(); }
   }, 0);
   _chatUnmount('peek-body');
+  _peekFilesUnmount();   // the Files view goes back to its own page
   _vxOnPeekClose();   // a live Converse conversation must not keep the mic open
   _peekFollowBottom = false;
   _workerRoomJoin(null);
@@ -24117,6 +24130,7 @@ function closePeek() {
   ov.classList.remove('active', 'vv-compact', 'peek-focus');
   ov.hidden = true;
   ov.inert = true;
+  _fileOverlayPlace();   // a file or card left open takes the whole window again
   ov.setAttribute('aria-hidden', 'true');
   delete ov.dataset.session;
   delete ov.dataset.generation;
@@ -44004,7 +44018,7 @@ let _fileOpenCardCtx = null;   // {worker, at}
 function _fileOpenWorker() {
   if (typeof peekSession === 'string' && peekSession) return peekSession;
   if (_fileOpenCardCtx && Date.now() - _fileOpenCardCtx.at < 15000) return _fileOpenCardCtx.worker;
-  if (typeof activeView === 'string' && activeView === 'files' && _exploreSession) return _exploreSession;
+  if (_filesViewShown() && _exploreSession) return _exploreSession;
   return '';
 }
 function _feRecordOpen(path) {
@@ -44460,7 +44474,7 @@ function _fnavDir(p) { return String(p || '').slice(0, String(p || '').lastIndex
 // when the file did not come from the list that is showing.
 function _fnavList(path, re) {
   re = re || _FNAV_MEDIA;
-  if (!path || !re.test(path) || activeView !== 'files') return [];
+  if (!path || !re.test(path) || !_filesViewShown()) return [];
   const body = document.getElementById('files-body');
   if (!body) return [];
   const dir = _fnavDir(path), out = [];
@@ -44932,7 +44946,7 @@ function _fdStep(delta) {
 }
 function _fdOpenFull() { if (!_fd.path) return; _fdPauseMedia(); openFilePreview(_fd.path); }
 document.addEventListener('keydown', (e) => {
-  if (!_fd.path || activeView !== 'files' || e.defaultPrevented) return;
+  if (!_fd.path || !_filesViewShown() || e.defaultPrevented) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const fo = document.getElementById('file-overlay');
   if (fo && fo.classList.contains('active')) return;
@@ -46666,7 +46680,7 @@ document.addEventListener('keydown', (e) => {
   // the selection, so the folder comes back as it was left.
   const fo = document.getElementById('file-overlay');
   if (e.key === 'Escape' && fo && fo.classList.contains('active')) return;
-  if (e.key === 'Escape' && _fd.path && activeView === 'files') { e.preventDefault(); e.stopImmediatePropagation(); _fdClose(); return; }
+  if (e.key === 'Escape' && _fd.path && _filesViewShown()) { e.preventDefault(); e.stopImmediatePropagation(); _fdClose(); return; }
   if (e.key === 'Escape' && _fsel.paths.size) { e.preventDefault(); e.stopImmediatePropagation(); _fselClear(); return; }
   if (root && (e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); _fselSelectAll(root); }
 }, true);
@@ -51217,8 +51231,116 @@ async function cacheFilesDir(rootPath, maxDepth = 2) {
   setTimeout(() => setStatus(''), 5000);
 }
 
+// THE WORKER'S FILES TAB IS THE FILES VIEW, MOVED UNDER THE WORKER'S TAB ROW
+// (owner, 2026-12-24: "In worker details when I click files or open file dir
+// the tabs go away ... we should have a consistent ux"). The same #files-view
+// node, with its list, drawer, search, pins and "Only this worker's files",
+// moves into #peek-files-panel while the tab is open and back to its page when
+// the tab or the worker closes. The global Files view keeps its own folder and
+// worker: both are put back on the way out.
+const _peekFiles = { session: null, path: '', prev: 'terminal', home: null, saved: null };
+function _peekShown() {
+  const ov = document.getElementById('peek-overlay');
+  return !!(ov && ov.classList.contains('active') && !ov.hidden);
+}
+function _peekFilesMounted() {
+  const v = document.getElementById('files-view');
+  return !!(v && v.parentNode && v.parentNode.id === 'peek-files-panel');
+}
+function _filesViewShown() { return activeView === 'files' || _peekFilesMounted(); }
+function _peekFilesPrevTab() {
+  const t = _peekFiles.prev;
+  return t && t !== 'files' && document.getElementById('peek-tab-' + t) ? t : 'terminal';
+}
+function _peekFilesShow(path) {
+  _peekFiles.session = peekSession;
+  _peekFiles.path = path || '';
+  if (_peekTab === 'files' && _peekFilesMounted()) { loadFiles(_peekFiles.path || peekSessionDir || '/'); return; }
+  setPeekTab('files');
+}
+function _peekFilesMount() {
+  const view = document.getElementById('files-view'), panel = document.getElementById('peek-files-panel');
+  if (!view || !panel || !peekSession) return;
+  if (_peekFiles.session !== peekSession) { _peekFiles.session = peekSession; _peekFiles.path = ''; }
+  const s = (sessions || []).find(r => r.name === peekSession);
+  const root = _peekFiles.path || peekSessionDir || (s && s.dir) || '/';
+  const fresh = view.parentNode !== panel;
+  if (fresh) {
+    _peekFiles.home = { parent: view.parentNode, next: view.nextSibling };
+    _peekFiles.saved = { path: _filesPath, session: _exploreSession, only: _filesWorkerOnly };
+    panel.appendChild(view);
+  }
+  view.style.display = 'flex';
+  if (_exploreSession !== peekSession) _filesWorkerOnly = false;
+  _exploreSession = peekSession;
+  _updateFilesSessionBtn();
+  if (fresh) _filesLoadBookmarks();
+  if (fresh || _filesPath !== root) loadFiles(root);
+  _filesRenderBookmarks();
+  _filesFit();
+  console.info('[peek] verdict=files_tab_inline worker=' + peekSession + ' fresh=' + fresh);
+}
+function _peekFilesUnmount() {
+  const view = document.getElementById('files-view');
+  if (!view || !_peekFilesMounted()) return;
+  if (_fd.path) _fdClose();
+  _peekFiles.path = _filesPath;
+  const h = _peekFiles.home;
+  if (h && h.parent) {
+    if (h.next && h.next.parentNode === h.parent) h.parent.insertBefore(view, h.next);
+    else h.parent.appendChild(view);
+  }
+  const was = _peekFiles.saved || {};
+  _filesPath = was.path || '/';
+  _exploreSession = was.session || null;
+  _filesWorkerOnly = !!was.only;
+  _filesWorkerCache = null;
+  _peekFiles.home = null; _peekFiles.saved = null;
+  view.style.display = activeView === 'files' ? 'flex' : 'none';
+  _updateFilesSessionBtn();
+  if (activeView === 'files') { _filesLoadBookmarks(); loadFiles(_filesPath); }
+}
+// A file or a board card opened while a worker is shown sits below the
+// worker's tab row, so the tabs stay and choosing one closes what was opened.
+// One observer per page covers every path that opens them.
+const _UNDER_PEEK_TABS = ['file-overlay', 'board-detail-overlay'];
+function _fileOverlayPlace() {
+  const ov = document.getElementById('peek-overlay');
+  const tabs = ov && ov.querySelector('.peek-tabs');
+  const shown = !!(_peekShown() && tabs && tabs.getClientRects().length);
+  const bottom = shown ? Math.round(tabs.getBoundingClientRect().bottom) + 'px' : '';
+  for (const id of _UNDER_PEEK_TABS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const on = shown && el.classList.contains('active');
+    if (on) el.style.setProperty('--peek-tabs-bottom', bottom);
+    el.classList.toggle('under-peek-tabs', on);
+  }
+}
+function _peekTabsCloseOpened() {
+  const fo = document.getElementById('file-overlay');
+  if (fo && fo.classList.contains('active') && fo.classList.contains('under-peek-tabs')) closeFilePreview();
+  const bd = document.getElementById('board-detail-overlay');
+  if (bd && bd.classList.contains('active') && bd.classList.contains('under-peek-tabs')) closeBoardDetail();
+}
+(function _fileOverlayWatch() {
+  const start = () => {
+    const mo = new MutationObserver(_fileOverlayPlace);
+    for (const id of _UNDER_PEEK_TABS) {
+      const el = document.getElementById(id);
+      if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+    }
+    addEventListener('resize', _fileOverlayPlace);
+  };
+  if (document.getElementById('board-detail-overlay')) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 function openExplore(startPath, session) {
   const path = startPath || '/';
+  // A folder of the worker on screen opens in its Files tab, so its tab row
+  // stays (owner, 2026-12-24). This used to close the worker and switch to the
+  // global Files view, which is how Files, the directory path, a worktree, an
+  // output folder and a folder link in its chat all lost the tabs.
+  if (session && session === peekSession && _peekShown()) { _peekFilesShow(path); return; }
   _filesPath = path;
   // Each worker's Files opens as the plain folder; "Only this worker" is a
   // choice for this visit, never carried to the next.
@@ -51303,12 +51425,15 @@ function _updateFilesSessionBtn() {
   if (lbl && _exploreSession) lbl.textContent = 'Set dir for ' + _exploreSession;
   if (oitem) oitem.style.display = show ? 'flex' : 'none';
   if (backBtn) backBtn.style.display = show ? 'inline-flex' : 'none';
-  if (backLbl && _exploreSession) backLbl.textContent = _exploreSession;
+  // Inside the worker's Files tab, Back returns to the tab it came from.
+  const inPeek = _peekFilesMounted();
+  const prevLbl = inPeek ? ((document.querySelector('#peek-tab-' + _peekFilesPrevTab() + ' .tab-lbl') || {}).textContent || 'Terminal').trim() : '';
+  if (backLbl && _exploreSession) backLbl.textContent = inPeek ? prevLbl : _exploreSession;
   if (olbl && _exploreSession) olbl.textContent = 'Set dir for ' + _exploreSession;
   const backItem = document.getElementById('files-back-oitem');
   if (backItem) backItem.style.display = show ? 'flex' : 'none';
   const backItemLbl = document.getElementById('files-back-oitem-label');
-  if (backItemLbl && _exploreSession) backItemLbl.textContent = 'Back to ' + _exploreSession;
+  if (backItemLbl && _exploreSession) backItemLbl.textContent = 'Back to ' + (inPeek ? prevLbl : _exploreSession);
   const onlyItem = document.getElementById('files-only-oitem');
   if (onlyItem) onlyItem.style.display = show ? 'flex' : 'none';
   const onlyItemLbl = document.getElementById('files-only-oitem-label');
@@ -51345,6 +51470,7 @@ async function setFilesSessionDir() {
   } catch(e) { console.error('setFilesSessionDir:', e); }
 }
 function closeExplore() {
+  if (_peekFilesMounted()) { setPeekTab(_peekFilesPrevTab()); return; }
   const sess = _exploreSession;
   _exploreSession = null;
   document.getElementById('explore-overlay').classList.remove('active');

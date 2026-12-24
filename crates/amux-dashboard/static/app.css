@@ -14475,3 +14475,26 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .transcription-providers { display: grid; gap: var(--space-1); font-size: var(--fs-sm); }
 .transcription-provider.is-off { opacity: .75; }
 @media (max-width: 600px) { .transcription-use { grid-template-columns: 1fr; } }
+
+/* The worker's Files tab holds the Files view itself (app.js _peekFilesMount).
+   The panel has no padding of its own, and the view fills it: the list scrolls
+   inside, under the worker's tab row, on a phone as on a desktop. */
+.peek-files-panel { padding: 0; gap: 0; overflow: auto; }
+#peek-files-panel > #files-view { flex: 1; min-height: 0; }
+@media (min-width: 601px) {
+  #peek-files-panel > #files-view { height: auto; }
+}
+/* A file or a board card opened while a worker is shown starts below the
+   worker's tab row (app.js _fileOverlayPlace), so the tabs stay visible and
+   usable. It wins over .amux-dialog-viewport's top and height (both
+   !important, an id outranks .amux-dialog-viewport.overlay) and keeps that
+   rule's keyboard offset: the larger top applies.
+   The file viewer is zoomed against --root-zoom, so its offset is too. */
+:is(#file-overlay, #board-detail-overlay).under-peek-tabs {
+  --peek-tabs-top: max(var(--dialog-viewport-top, 0px), calc(var(--peek-tabs-bottom, 0px) * var(--peek-tabs-scale, 1)));
+  top: var(--peek-tabs-top) !important;
+  height: max(0px, calc(var(--dialog-viewport-height, 100dvh) + var(--dialog-viewport-top, 0px) - var(--peek-tabs-top))) !important;
+  bottom: auto !important;
+}
+#file-overlay.under-peek-tabs { --peek-tabs-scale: var(--root-zoom, 1); padding-top: var(--space-3); }
+#file-overlay.under-peek-tabs.active::before { top: var(--peek-tabs-top); }

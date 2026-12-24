@@ -428,9 +428,11 @@ fn worker_card_and_peek_share_actions_and_the_canonical_file_entry() {
         .find("function _reportWorkerActionParity")
         .expect("file entry must precede the parity diagnostic");
     let browse = &browse_tail[..browse_end];
+    // Owner, 2026-12-24: the worker's files open in its own Files tab, under
+    // its tab row, never by leaving the worker for the global Files page.
     assert!(
-        browse.contains("openExplore(root, name)"),
-        "worker file entry must use full Files route"
+        browse.contains("_peekFilesShow(root)") && !browse.contains("openExplore("),
+        "worker file entry must open the worker's Files tab"
     );
     assert!(
         !browse.contains("togglePeekSplit"),
