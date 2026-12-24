@@ -125,9 +125,36 @@ pub fn sweep_dir(dir: &Path, retain_days: u64, now: std::time::SystemTime, dest:
     (w.n, w.bytes)
 }
 
+/// May this home's sweep move files out of `dir`? Only when `dir` is inside the
+/// amux home, or the home is the real one (`<HOME>/.amux`).
+///
+/// 2026-12-24: the owner's Scratchpad lost 20 notes over December (4 on
+/// 2026-12-17) with "Keep forever" saved and nothing in the live log. A server
+/// started on a temporary amux home (dozens of test harnesses do this; only
+/// e2e/playwright.config.ts seeds its own folder) has no scratchpad.json, so a
+/// Keep choice saved there (a PUT with only `retain_days`, which the tab sends)
+/// writes the default `~/Vault/Scratchpad`. `~` is the process HOME, the
+/// owner's, so that throwaway home could sweep the real folder into its own
+/// scratchpad-expired/, which went when the temp home was deleted.
+pub fn sweep_allowed(home: &Path, dir: &Path, real_home: Option<&Path>) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home_c = canon(home);
+    if canon(dir).starts_with(&home_c) {
+        return true;
+    }
+    real_home.is_some_and(|h| canon(&h.join(".amux")) == home_c)
+}
+
 /// The storage sweep's entry point.
 pub fn sweep(home: &Path) -> (usize, u64) {
     let Some((days, dir)) = plan(home) else { return (0, 0) };
+    let real_home = std::env::var_os("HOME").map(PathBuf::from);
+    if !sweep_allowed(home, &dir, real_home.as_deref()) {
+        tracing::warn!(home = %home.display(), dir = %dir.display(), retain_days = days,
+            verdict = "scratchpad_sweep_refused_foreign_dir",
+            "scratchpad expiry skipped: this amux home is not the real one and its folder is outside it, so the sweep would move another home's files");
+        return (0, 0);
+    }
     let dest = expired_root(home).join(chrono::Local::now().format("%Y-%m-%d").to_string());
     let (n, b) = sweep_dir(&dir, days, std::time::SystemTime::now(), &dest);
     if n > 0 {
@@ -208,5 +235,38 @@ mod tests {
         assert!(plan(home.path()).is_none(), "keep forever is saved as 0");
         std::fs::write(home.path().join("scratchpad.json"), r#"{"retain_days":7,"dir":"/nowhere"}"#).unwrap();
         assert_eq!(plan(home.path()).map(|p| p.0), Some(7));
+    }
+
+    #[test]
+    fn a_temporary_home_never_sweeps_a_folder_outside_it() {
+        // The 2026-12-17 shape: a throwaway amux home whose saved setting
+        // names the owner's folder, with HOME the owner's.
+        let real = tempfile::tempdir().unwrap();
+        let pad = real.path().join("Notes/Scratchpad");
+        std::fs::create_dir_all(&pad).unwrap();
+        let note = pad.join("old-note.md");
+        std::fs::write(&note, "keep me").unwrap();
+        let month_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
+        std::fs::File::open(&note).unwrap().set_modified(month_ago).unwrap();
+        let temp_home = tempfile::tempdir().unwrap();
+        assert!(!sweep_allowed(temp_home.path(), &pad, Some(real.path())), "a temp home must not sweep the real folder");
+        // The real home may sweep its folder, wherever it is.
+        let live = real.path().join(".amux");
+        std::fs::create_dir_all(&live).unwrap();
+        assert!(sweep_allowed(&live, &pad, Some(real.path())));
+        // A temp home may sweep a folder inside itself (e2e seeds one).
+        let own = temp_home.path().join("scratchpad");
+        std::fs::create_dir_all(&own).unwrap();
+        assert!(sweep_allowed(temp_home.path(), &own, Some(real.path())));
+        // End to end through sweep(): the process HOME is not this temp
+        // home's parent, so a saved folder outside it stays put.
+        std::fs::write(
+            temp_home.path().join("scratchpad.json"),
+            serde_json::json!({"retain_days": 7, "dir": pad.to_string_lossy()}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(sweep(temp_home.path()), (0, 0));
+        assert!(note.exists(), "the owner's note is still in the folder");
+        assert!(!temp_home.path().join("scratchpad-expired").exists());
     }
 }
