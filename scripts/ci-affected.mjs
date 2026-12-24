@@ -104,13 +104,18 @@ export const TREE_GUARDS = {
   // Walks the repository for Electron fuses, loosened entitlements and Swift
   // that stores a credential; the empty prefix matches any path.
   native_app_guards: { prefixes: [''], lines: /forKey|\.write\(to|electron|RunAsNode|EnableNodeCliInspect|EnableEmbeddedAsar|allow-dyld-environment|disable-library-validation|--entitlements/i },
+  // Reads the dashboard's own .js, .mjs and .html for native dialogs.
+  dashboard_assets: { prefixes: ['crates/amux-dashboard/'] },
+  // Reads the tree for a table migration 0178 dropped. The brackets keep this
+  // line from being a match itself.
+  telegram_links_are_bridge_links: { prefixes: ['crates/', 'scripts/', 'e2e/', '.claude/commands/', 'amux'], lines: /telegram[_]mappings/ },
 };
 export const RUST_ONLY_WALKERS = [
   'dead_pub_api', 'kill_on_drop_guard', 'no_ollama_cli', 'schema_fixtures', 'runtime_tick_bracketing',
   'raw_status_write_guard',
   'tmux_target_audit',
   // read_dir over a temp dir the test made, not the repository:
-  'chat_delegate', 'chat_threads', 'restart_persistence', 'worker_integration_e2e',
+  'chat_delegate', 'chat_threads', 'restart_persistence', 'worker_integration_e2e', 'rt_yjs',
 ];
 
 // The SMOKE set runs on every PR that runs e2e at all. Fast (~72s planned over

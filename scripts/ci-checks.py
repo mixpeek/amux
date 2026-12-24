@@ -11,9 +11,12 @@ runs this script once per shard; the `checks` job runs `verify`.
   ci-checks.py run   K/N --out FILE      run shard K of N, record each check's result
   ci-checks.py verify DIR                every catalogue check ran exactly once and passed
   ci-checks.py durations DIR             measured seconds per check, for ci-checks-durations.json
+  ci-checks.py refresh [RUN_ID]          rewrite ci-checks-durations.json from main's last green runs,
+                                         or from one run (needs gh)
 
 The plan is longest-first bin packing over ci-checks-durations.json (a check with
-no measurement counts as the median), so it is a pure function of the catalogue
+no measurement counts as the 90th percentile, so a new slow check does not share a
+shard with the longest one), so it is a pure function of the catalogue
 and that file: every shard computes the same plan without talking to the others.
 `verify` does not trust that. It recomputes the catalogue and refuses a check that
 ran nowhere, ran twice, or failed, and a result file for a shard count other than
@@ -77,7 +80,7 @@ def durations(path=DURATIONS):
 
 def plan(checks, n, secs):
     known = [secs[c["name"]] for c in checks if c["name"] in secs]
-    default = statistics.median(known) if known else 10.0
+    default = sorted(known)[int(len(known) * 0.9)] if known else 10.0
     cost = {c["name"]: secs.get(c["name"], default) for c in checks}
     order = {c["name"]: i for i, c in enumerate(checks)}
     bins = [[0.0, k, []] for k in range(n)]
@@ -140,6 +143,59 @@ def load_results(d):
     return list(newest.values())
 
 
+STALE_MIN_S = 30
+
+
+def stale_timings(ran, secs):
+    """Checks slow enough to shape the plan whose recorded seconds are missing or off by 2x."""
+    out = []
+    for name, took in ran.items():
+        rec = secs.get(name)
+        if max(took, rec or 0) < STALE_MIN_S:
+            continue
+        if rec is None or took > 2 * rec or rec > 2 * took:
+            out.append((name, rec, took))
+    return sorted(out, key=lambda x: -x[2])
+
+
+def refresh(run_id=None, repo="mixpeek/amux", runs=3):
+    """Median seconds per check over main's last green runs, written to DURATIONS."""
+    def gh(*a):
+        return subprocess.run(["gh", *a, "-R", repo], capture_output=True, text=True, timeout=120)
+    if run_id:
+        ids = [run_id]
+    else:
+        r = gh("run", "list", "--workflow", "checks.yml", "--branch", "main", "--status", "success",
+               "--limit", str(runs), "--json", "databaseId")
+        if r.returncode != 0:
+            sys.exit("ci-checks: could not list runs (verdict=checks_timings_unmeasured): " + r.stderr.strip()[:200])
+        ids = [str(x["databaseId"]) for x in json.loads(r.stdout)]
+    seen = {}
+    read = 0
+    for i in ids:
+        with tempfile.TemporaryDirectory() as d:
+            if gh("run", "download", i, "-n", "ci-checks-durations", "-D", d).returncode != 0:
+                continue
+            read += 1
+            for k, v in durations(os.path.join(d, "ci-checks-durations.json")).items():
+                seen.setdefault(k, []).append(v)
+    if not read:
+        sys.exit("ci-checks: no green run had a timings artifact (verdict=checks_timings_unmeasured)")
+    # A check no run has measured yet keeps what the file says; one that left the catalogue goes.
+    names = [c["name"] for c in catalogue()]
+    old = durations()
+    new = {k: round(statistics.median(seen[k]), 1) if k in seen else old[k]
+           for k in names if k in seen or k in old}
+    n = shard_count()
+    before = max(b["estimate_s"] for b in plan(catalogue(), n, {**old, **{k: v for k, v in new.items() if k not in old}}))
+    after = max(b["estimate_s"] for b in plan(catalogue(), n, new))
+    with open(DURATIONS, "w") as f:
+        f.write(json.dumps({"seconds": dict(sorted(new.items()))}, indent=1) + "\n")
+    print(f"verdict=checks_timings_refreshed runs={read} checks={len(new)}/{len(names)} "
+          f"planned_longest_shard_s={after} (was {before}) measured=true")
+    return 0
+
+
 def verify(d, n=None):
     n = n or shard_count()
     names = [c["name"] for c in catalogue()]
@@ -172,11 +228,17 @@ def verify(d, n=None):
         print(f"shard {x['shard']}/{x['total']}: {len(x['results'])} checks in {x['seconds']}s")
     for r in slow:
         print(f"slowest: {r['seconds']}s {r['name']}")
+    stale = stale_timings({nm: rs[0]["seconds"] for nm, rs in ran.items()}, durations())
+    if stale:
+        what = "; ".join(f"{nm} took {took}s, recorded {'nothing' if rec is None else f'{rec}s'}" for nm, rec, took in stale[:5])
+        msg = (f"{len(stale)} slow check(s) have wrong recorded timings, so the shards are packed badly: {what}. "
+               "Run `python3 scripts/ci-checks.py refresh` and land the file.")
+        print(f"::warning title=checks timings are stale::{msg}" if os.environ.get("GITHUB_ACTIONS") == "true" else f"WARN: {msg}")
     for p in problems:
         print(f"::error title=checks::{p}" if os.environ.get("GITHUB_ACTIONS") == "true" else f"FAIL: {p}")
     longest = max((x["seconds"] for x in docs), default=0)
     print(f"verdict=checks_verify catalogue={len(names)} passed={passed} problems={len(problems)} "
-          f"shards={len(docs)}/{n} longest_shard_s={longest} measured={'true' if docs else 'false'}")
+          f"shards={len(docs)}/{n} longest_shard_s={longest} stale_timings={len(stale)} measured={'true' if docs else 'false'}")
     return 1 if problems or not docs else 0
 
 
@@ -200,6 +262,8 @@ def main(argv):
                 secs[r["name"]] = r["seconds"]
         print(json.dumps({"seconds": dict(sorted(secs.items()))}, indent=1))
         return 0
+    if argv and argv[0] == "refresh" and len(argv) <= 2:
+        return refresh(*argv[1:])
     print(__doc__, file=sys.stderr)
     return 2
 

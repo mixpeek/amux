@@ -69,6 +69,11 @@ cat > "$CC/sessions/af78smoke.env" <<ENVEOF
 CC_DIR="$WORK/workdir"
 CC_PROVIDER="claude"
 ENVEOF
+# The local launch path runs only when no server answers (amux start asks
+# /api/health first). A closed port in the fake home's endpoint.json makes that
+# true everywhere: with no file the CLI falls back to localhost:8824, and on a Mac
+# running amux this test asked the live server to start af78smoke and failed.
+printf '{"canonical_url":"https://127.0.0.1:1"}\n' > "$CC/endpoint.json"
 # Stub tmux. has-session must answer DIFFERENTLY before and after the launch, the
 # way the real thing does:
 #   before new-session  exit 1, so cmd_start proceeds past its already-running

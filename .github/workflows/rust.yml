@@ -196,8 +196,12 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       # nextest (the `test` shards below) cannot run doctests, so they run
       # here, beside check and clippy, rather than on the test critical path.
+      # Two-hourly runs only (2026-12-23). It builds the whole workspace
+      # again, 255 to 357 s, to run 0 tests (one doctest exists, marked ignore), so a
+      # push paid five minutes for nothing. A doctest somebody adds still runs within
+      # two hours.
       - name: cargo test --doc (workspace)
-        if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
+        if: github.event_name == 'schedule'
         run: cargo test --doc --workspace
       - name: Record the passed verdict (push to main only)
         if: github.event_name == 'push' && steps.key.outputs.key != '' && steps.passed.outputs.cache-hit != 'true'
@@ -208,110 +212,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/rust-gates-passed
           key: rust-gates-passed-${{ steps.key.outputs.key }}
-      # AF-74. The `amux` bash CLI is a shipped client with no compiler behind
-      # it, and `bash -n` (the pre-commit gate) proves the file PARSES, not that
-      # its names resolve. This catches the classes shellcheck CAN see.
-      #
-      # IT DOES NOT COVER AMUX-3145, the incident that motivated the card, and
-      # that is measured, not assumed: I rebuilt the specimen (deleted the
-      # `local AMUX_API=...` decl from cmd_start so the later use is unbound)
-      # and this gate exits 0 on it. SC2154 only fires for a name assigned
-      # NOWHERE in the file; `AMUX_API` is assigned in other functions, and
-      # shellcheck does not do per-function `local` scope analysis. A comment
-      # here claiming it guards the unbound-var class would be exactly the
-      # theatre ethos rule 7 is about. That class needs a runtime smoke test
-      # (mocked tmux, AMUX_API unset, reach the real inject) -- filed as AF-78.
-      #
-      # -e excludes the 9 findings present when this landed, each deliberate:
-      #   SC1090 dynamic `source`; SC2016 single-quoted python heredocs (the
-      #   whole point is NOT expanding); SC2221/SC2222 overlapping case globs in
-      #   the sign-in matcher; SC2015 two intentional A && B || C; SC1039 an
-      #   indented heredoc terminator.
-      # A DENY-LIST on purpose: a new code fails the build instead of being
-      # silently absorbed, which is what an allow-list would do.
-      - name: shellcheck the amux CLI (new classes only; NOT the AMUX-3145 scope shape)
-        run: shellcheck -S warning -e SC1090,SC2016,SC2221,SC2222,SC2015,SC1039 amux
-      # AF-78. The shellcheck step above says in its own name what it cannot see: the
-      # AMUX-3145 scope shape, a `local` USED outside the function that declared it.
-      # SC2154 fires only for a name assigned NOWHERE in the file, and AMUX_API is
-      # `local`-assigned in five other functions, so shellcheck exits 0 on it while
-      # `set -euo pipefail` makes the out-of-scope use a hard "unbound variable" at
-      # launch. This runtime smoke runs the REAL non-dry-run launch path (tmux stubbed,
-      # AMUX_API unset, no fleet touched) so that shape surfaces as a non-zero exit, and
-      # it carries its own negative control (a deliberately-broken copy with the
-      # declaration deleted) so the check provably CAN fail (ethos rule 7). It
-      # complements the static gate; it does not replace it.
-      - name: runtime smoke -- CLI launch unbound-var (the AMUX-3145 scope shape shellcheck cannot see)
-        run: bash scripts/test-cli-launch-unbound.sh
-      # M0 for the OpenCode provider. The bash start path builds an `opencode`
-      # command for CC_PROVIDER=opencode and rewrites amux's --yolo into
-      # opencode's --auto; before that branch existed the run fell through to
-      # `claude` (the D6 divergence the CLI's own comments warn about). Dry-run
-      # only, so no tmux/fleet is touched. Carries a claude positive control.
-      - name: runtime smoke -- OpenCode provider command build (M0)
-        run: bash scripts/test-cli-opencode-provider.sh
-      # AF-120: the frustrations audit existed, detected its failure class
-      # precisely (a headingless append folds into the previous entry and
-      # vanishes from every census), and NOTHING RAN IT — six malformed
-      # entries landed on main while the purpose-built check sat unread.
-      # This step is its CI consumer; the pre-commit hook is the local one.
-      # Exit contract (the script's own docstring, which the first wiring of
-      # this step did not read): 0 clean, 1 structural problems (decidable
-      # with NO board, so it must fail here), 2 board unreachable with
-      # structure clean — CI never has a board, so 2 is this environment's
-      # green. Failing on 2 turned the consumer red on every push (33b92a5).
-      - name: frustrations.md structural audit + its own test suite (AF-120)
-        run: |
-          set +e
-          python3 scripts/frustrations_audit.py > /dev/null
-          rc=$?
-          set -e
-          if [ "$rc" != "0" ] && [ "$rc" != "2" ]; then
-            python3 scripts/frustrations_audit.py | head -20
-            exit "$rc"
-          fi
-          bash scripts/test-frustrations-audit.sh
-
-      # MHC-377. `amux board status-update <ID> --outcome-file <path>` used to
-      # record the literal flag string, print "status update posted" and exit 0,
-      # losing the file. Silent, on the success path, and shellcheck cannot see
-      # it because `local text="$*"` is valid shell. Sixteen writes were lost to
-      # it across two sessions before anyone read a field back. Pins both
-      # directions: the flag shapes must refuse without POSTing, and prose,
-      # --stdin and --file must reach the wire byte-for-byte.
-      - name: runtime smoke -- board status-update refuses flag-shaped prose (MHC-377 data loss)
-        run: bash scripts/test-cli-status-update-flags.sh
-
-      # AF-195. The guard refuses a commit whose staged bytes are not the bytes
-      # on disk, and must NOT refuse `git commit -a` or `git commit -- <path>`,
-      # which resolve through a temporary index built FROM the working tree.
-      # That second half is a claim about git's behaviour rather than about our
-      # code, so it needs a real repo and a real `git commit` — reading the hook
-      # cannot settle it, and getting it wrong makes the guard fire on every
-      # ordinary commit, which is how a guard becomes a thing people bypass.
-      - name: runtime smoke -- staged-guard refuses an index that is not the worktree (AF-195)
-        run: bash scripts/test-index-worktree-divergence.sh
-
-      # AMUX-3667. CI has no `.cargo/config.toml` (install.sh writes it and it
-      # is gitignored), so this SKIPS here and exits 0. That is deliberate and
-      # it is not theatre: the half CI can genuinely break is the CONTROL —
-      # this job sets CARGO_TARGET_DIR itself, serve-head.sh exports its own
-      # (AMUX-2961), and a future change that let `build.target-dir` win over
-      # the env would move both silently. The script asserts that precedence
-      # empirically, so when a config IS present the control runs; keeping the
-      # step wired means the day someone commits a config, or CI starts running
-      # install.sh, the assertion is already here rather than remembered.
-      - name: runtime smoke -- a bare cargo does not build into the checkout (AMUX-3667)
-        run: bash scripts/test-cargo-target-dir-pinned.sh
-
-      # AMUX-3682. Two runtime hooks ran uncommitted for four days each because
-      # install.sh copied the WORKTREE while its own comments claimed the
-      # committed copy was authoritative. CI is the right home for this: the
-      # dirty-worktree cell builds its own throwaway repo, so it needs no
-      # fixture from this checkout and cannot pass for the wrong reason on a
-      # clean CI tree.
-      - name: runtime smoke -- hooks install from HEAD, not the worktree (AMUX-3682)
-        run: bash scripts/test-hook-install-from-head.sh
 
   # Compile every test binary ONCE and hand the shards a nextest archive, so
   # no shard pays the ~7 min compile. The env below applies to this job only.
@@ -379,7 +279,7 @@ jobs:
       # binaries. It still runs the full suite, from the restored archive.
       - name: Restore main's nextest archive (push to main, or rust=targeted PR)
         id: restore
-        if: ${{ steps.key.outputs.key != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && needs.affected.outputs.rust == 'targeted')) }}
+        if: ${{ steps.key.outputs.key != '' && (github.event_name == 'push' || startsWith(github.ref, 'refs/heads/land-ci/') || (github.event_name == 'pull_request' && needs.affected.outputs.rust == 'targeted')) }}
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/nextest.tar.zst

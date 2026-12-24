@@ -8,6 +8,8 @@ Cells:
   4. verify refuses a missing shard, a duplicate, a failure, a foreign name and a wrong total
   5. after a re-run, the newest attempt of a shard is the one judged
   6. the catalogue refuses a step it could not run faithfully (a `uses` or `if`)
+  7. verify names slow checks whose recorded timings are wrong, and stays quiet when they are right
+  8. a check nobody has timed is planned as a slow one
 Exit 0 = all pass.
 """
 import json
@@ -120,6 +122,32 @@ check("verify with no results at all is red and says unmeasured", (r.returncode,
 root = fake_root([{"name": "x", "run": "true", "if": "always()"}], 1)
 r = cc(["plan", "1"], root)
 check("a catalogue step with `if` is refused", r.returncode != 0 and "exactly `name` and `run`" in r.stderr, True)
+
+# 7. stale timings: a warning, never a failure
+def timed(seconds, recorded):
+    root = fake_root([{"name": "slow", "run": "true"}, {"name": "quick", "run": "true"}], 1)
+    json.dump({"seconds": recorded}, open(os.path.join(root, "scripts", "ci-checks-durations.json"), "w"))
+    d = os.path.join(root, "res")
+    os.makedirs(d)
+    json.dump({"shard": 1, "total": 1, "attempt": 1, "seconds": seconds + 1, "results": [
+        {"name": "slow", "rc": 0, "seconds": seconds}, {"name": "quick", "rc": 0, "seconds": 1}]},
+        open(os.path.join(d, "s.json"), "w"))
+    r = cc(["verify", d], root)
+    return r.returncode, "WARN" in r.stdout, "stale_timings=1" in r.stdout
+
+
+check("a check 9x slower than recorded is named, and the run still passes", timed(619, {"slow": 65, "quick": 1}), (0, True, True))
+check("a slow check with no recorded time is named", timed(80, {"quick": 1}), (0, True, True))
+check("right timings are quiet", timed(80, {"slow": 70, "quick": 1}), (0, False, False))
+check("a quick check that doubled is not worth a warning", timed(8, {"slow": 2, "quick": 1}), (0, False, False))
+
+# 8. an untimed check is planned at the 90th percentile, not the median
+root = fake_root([{"name": f"c{i}", "run": "true"} for i in range(11)], 2)
+json.dump({"seconds": {f"c{i}": (100 if i == 9 else 1) for i in range(10)}},
+          open(os.path.join(root, "scripts", "ci-checks-durations.json"), "w"))
+shards = json.loads(cc(["plan", "2"], root).stdout)
+home = {c: b["shard"] for b in shards for c in b["checks"]}
+check("an untimed check does not join the shard that holds the longest one", home["c10"] != home["c9"], True)
 
 print(f"verdict=test_ci_checks failures={fails} measured=true")
 sys.exit(1 if fails else 0)

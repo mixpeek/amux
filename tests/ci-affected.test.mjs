@@ -67,10 +67,13 @@ test('push to main runs everything at full width, whatever changed', () => {
   assert.equal(o.none, 'false');
 });
 
-test('docs only: nothing runs and the verdict says none', () => {
+// customer_names_guard reads every tracked file, so it is the one Rust test any change selects.
+const NAMES_ONLY = '(package(=amux-server) & binary(=customer_names_guard))';
+
+test('docs only: just the guard that reads every file runs', () => {
   const v = pr([change('docs/ux/notes.md', ['x']), change('frustrations.md', ['y'])], fakeRepo({}));
-  assert.equal(v.none, true);
-  assert.equal(v.rust.scope, 'none');
+  assert.equal(v.rust.scope, 'targeted');
+  assert.equal(v.rust.filter, NAMES_ONLY);
   assert.equal(v.e2e.run, false);
   assert.equal(v.spa, false);
   assert.equal(outputs(v).e2e, 'false');
@@ -261,7 +264,7 @@ test('rust targeted: tests that read a changed non-Rust file, by include_str!, b
   const org = pr([change('cloud/tests/x.py', ['"org' + '_0123456789abcdef"'])], fakeRepo({}));
   assert.match(org.rust.filter, /binary\(=public_identifiers_guard\)/);
   const noPort = pr([change('scripts/x.sh', ['echo hi'])], fakeRepo({}));
-  assert.equal(noPort.rust.scope, 'none');
+  assert.equal(noPort.rust.filter, NAMES_ONLY);
 });
 
 test('rustClause maps files to nextest clauses', () => {
