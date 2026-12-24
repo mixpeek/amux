@@ -26,6 +26,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is a self-hosted control plane for running an AI engineering team. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agents in parallel on one shared task board, and you steer them from the web dashboard, the iPhone app or the Mac app. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause."}},{"@type":"Question","name":"Can I run my coding agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The iPhone and iPad app and the installable web dashboard show every worker's live status. From your phone you can type into any session, approve actions and answer the prompts that block an agent."}},{"@type":"Question","name":"How do several agents avoid stepping on each other?","acceptedAnswer":{"@type":"Answer","text":"They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review."}},{"@type":"Question","name":"Do my agents keep running when my laptop sleeps?","acceptedAnswer":{"@type":"Answer","text":"Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone."}},{"@type":"Question","name":"What does amux cost?","acceptedAnswer":{"@type":"Answer","text":"Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo."}},{"@type":"Question","name":"Can Muse, Dots or Instinct use amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux works as the system of record for any agent that can reach your amux server. The /muse skill sends Muse a command and returns its answer to the worker that asked. ChatGPT, and Dots inside it, connect through amux's MCP connector after you approve the connection. Instinct, or any agent on your Tailscale network, can call the REST API with your token."}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"Opening time: amux builds a pickup page for a café","description":"A café owner asks amux for a pickup page. The agent team designs the menu, builds the page, fixes the opening hours, runs the checks and schedules a check every morning. The café is fictional.","thumbnailUrl":"https://amux.io/home/opening-time.jpg","contentUrl":"https://amux.io/home/opening-time.mp4","uploadDate":"2026-12-24","duration":"PT1M28S"}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"amux in 47 seconds: an AI engineering team on one dashboard","description":"The real amux dashboard: start workers, watch a live terminal, answer the one question that needs you, let agents brief each other, tile their terminals and watch the board drain itself.","thumbnailUrl":"https://amux.io/home/demo-desktop.jpg","contentUrl":"https://amux.io/home/demo-desktop.mp4","uploadDate":"2026-10-18","duration":"PT47S"}</script>
 <style>
   /* amux homepage v4 (2026-11-03): quiet and demo-led. A short hero, the real
@@ -148,6 +149,9 @@
 
   /* what it does */
   section { padding: 136px 0 0; }
+  .film { margin: 32px auto 8px; max-width: 1050px; }
+  .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line, rgba(0,0,0,.1)); background: #f3f6f4; }
+  .film figcaption { font: 400 12px/1.4 var(--mono, 'IBM Plex Mono', monospace); color: var(--fg-2, #6b7079); margin-top: 8px; text-align: center; }
   .points { display: grid; grid-template-columns: repeat(5, 1fr); gap: 32px; max-width: 1080px; margin: 0 auto; text-align: center; }
   .point h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
   .point p { margin: 0; color: var(--fg-2); font-size: 15px; }
@@ -348,6 +352,24 @@
 
 
 
+<!-- =================== FILM: Opening time (2026-12-24) =================== -->
+<section id="film" data-cta-loc="home-film">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>Ask once. It builds, tests and keeps watch.</h2>
+      <p class="sec-lede">A café owner asks amux for a pickup page. The team builds it, fixes the opening hours and checks it every morning.</p>
+      <figure class="film">
+        <video id="film-opening" controls playsinline preload="none" poster="/home/opening-time.jpg" width="1920" height="1080"
+          title="Opening time: amux builds a pickup page for a café, tests it and checks it every morning">
+          <source src="/home/opening-time.mp4" type="video/mp4">
+          <track kind="captions" src="/home/opening-time.vtt" srclang="en" label="English">
+        </video>
+        <figcaption>1:28 with music. Earlybird Coffee is a made-up café for this example.</figcaption>
+      </figure>
+      <p class="sec-links"><a href="/concierge/?source=home-film">Have us set it up for your business &rarr;</a></p>
+    </div>
+  </div>
+</section>
 <!-- =================== ALWAYS ON (EXP-170) =================== -->
 <section id="always-on" data-cta-loc="home-always-on">
   <div class="container">
