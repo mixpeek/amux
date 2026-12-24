@@ -9908,6 +9908,7 @@ button.cv-sec:hover { color:var(--text); }
 .vx-sel select { min-height:40px; width:100%; min-width:0; }
 .vx-engine-note { font-size:var(--fs-sm); color:var(--dim); display:flex; flex-direction:column; gap:var(--space-1); }
 .vx-engine-note:empty { display:none; }
+.vx-engine-err { color:var(--red); font-weight:600; }
 .vx-foot { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2-5); flex-wrap:wrap; font-size:var(--fs-base); color:var(--dim); background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-xl); padding:var(--space-2) var(--space-2-5); }
 .vx-foot .btn { min-height:44px; }
 .vx-retention { font-size:var(--fs-md); color:var(--dim); display:flex; flex-direction:column; gap:var(--space-2); align-items:flex-start; padding:var(--space-1) var(--space-0-5); }
@@ -9969,6 +9970,9 @@ button.cv-sec:hover { color:var(--text); }
   /* One slim status row (clock, wave, state); the engine badge and the
      retention note live in the Voice settings. */
   .vx-top, .vx-engine-note { display:none; }
+  /* A provider failure still shows on a phone, alone: it is why a call will not start. */
+  .vx-engine-note:has(.vx-engine-err) { display:flex; }
+  .vx-engine-note:has(.vx-engine-err) > :not(.vx-engine-err) { display:none; }
   .vx-type { display:none; }
   .vx-wrap.vx-typing .vx-type { display:flex; }
   .vx-wrap.vx-typing .vx-controls { display:none; }

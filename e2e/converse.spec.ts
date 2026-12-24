@@ -383,7 +383,7 @@ test('Converse (OpenAI Realtime): ask_worker goes to the chat companion, usage a
     engines: [{ id: 'openai', label: 'OpenAI Realtime', available: true, default: true, model: 'gpt-realtime-2.1', voice: 'marin', reason: 'stub' },
               { id: 'browser', label: 'Browser speech', available: true }] }) }));
   await page.route(`**/api/converse/${worker}/realtime-session`, r => mintFails
-    ? r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ ok: false, fallback: 'browser', reason: 'OpenAI refused the session (401): stub' }) })
+    ? r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ ok: false, fallback: 'browser', reason: 'You have no credits remaining. Add credits to continue using the API.' }) })
     : r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
         ok: true, client_secret: 'ek_e2e_stub', expires_at: 0, model: 'gpt-realtime-2.1', voice: 'marin',
         calls_url: 'https://api.openai.com/v1/realtime/calls', tool: 'ask_worker' }) }));
@@ -402,8 +402,12 @@ test('Converse (OpenAI Realtime): ask_worker goes to the chat companion, usage a
     // ── a failed mint falls back to browser speech ───────────────────────
     await page.locator('#vx-call').click();
     // A fallback is something that happened, so it is in the log, not the transcript.
-    await expect(page.locator('#vx-log')).toContainText('Using browser speech instead', { timeout: 10_000 });
-    await expect(page.locator('#vx-live')).not.toContainText('Using browser speech instead');
+    // OpenAI's own sentence becomes what to do (owner, 2026-12-23: "it just
+    // says it doesn't work"), and the next call is warned before it starts.
+    await expect(page.locator('#vx-log')).toContainText('OpenAI is out of credits. Add credits at platform.openai.com', { timeout: 10_000 });
+    await expect(page.locator('#vx-log')).toContainText('Using browser speech for now');
+    await expect(page.locator('#vx-live')).not.toContainText('Using browser speech');
+    await expect(panel.locator('#vx-engine-note .vx-engine-err')).toContainText('Last call: OpenAI is out of credits');
     await expect(panel.locator('#vx-powered')).toContainText('Browser speech');
     await page.waitForFunction(() => (window as any).__rec?.started === true);
     await page.locator('#vx-call').click();
@@ -417,6 +421,8 @@ test('Converse (OpenAI Realtime): ask_worker goes to the chat companion, usage a
       throw e;
     });
     await expect(panel.locator('#vx-powered')).toContainText('OpenAI Realtime');
+    // A call that connects clears the remembered failure.
+    expect(await page.evaluate(() => (0, eval)('_vxLastError')('openai'))).toBeNull();
     expect(sdp[0], 'the SDP offer goes to OpenAI with the minted client secret').toEqual({ auth: 'Bearer ek_e2e_stub', type: 'application/sdp' });
     expect(await page.evaluate(() => (window as any).__answer)).toBe('v=0 e2e-answer');
     expect(await page.evaluate(() => (window as any).__rec?.started === true), 'browser recognition is off under Realtime').toBe(false);

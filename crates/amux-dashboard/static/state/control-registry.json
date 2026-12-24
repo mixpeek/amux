@@ -8532,6 +8532,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxRememberError": {
+      "kind": "command._vxRememberError",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxRemotePlay": {
       "kind": "command._vxRemotePlay",
       "feedback_required": true,

@@ -89678,7 +89678,10 @@ function _vxEngineNote() {
   if (!note) return;
   let html = '<div>With OpenAI the voice works as this worker: it reads its files, terminal and board, uses amux, and messages the worker or others in its groups. Browser speech asks the worker\'s chat, which never interrupts the worker. Each call is logged in Messages, in your direct message with the worker.</div>';
   if (chosen === 'openai' && _vxNativeAvail()) html += '<div>In this app the call runs natively' + (oa && oa.native_model ? ' with ' + esc(oa.native_model) : '') + ', so it keeps going with the phone locked.</div>';
-  if (oa && !oa.available) html += '<div>' + esc(oa.label || 'OpenAI Realtime') + ': ' + esc(oa.reason || 'unavailable') + '</div>';
+  if (oa && !oa.available) html += '<div class="vx-engine-err" role="alert">' + esc(_vxExplain(oa.reason || 'unavailable').text) + '</div>';
+  // Keyed to the engine picked, not the one running: after a fallback the call runs on browser speech.
+  const lastErr = (sel ? sel.value : chosen) === 'openai' && _vxLastError('openai');
+  if (lastErr) html += '<div class="vx-engine-err" role="alert">Last call: ' + esc(lastErr.text) + '</div>';
   if (chosen === 'openai' && oa && oa.available) html += '<div>' + esc(oa.reason || '') + '</div>';
   if (chosen === 'browser' && !_vxRecognitionCtor()) html += '<div>This browser has no speech recognition, so speak-to-send is off. Type below instead, or use Chrome, Edge or Safari.</div>';
   note.innerHTML = html;
@@ -89903,6 +89906,42 @@ async function _vxStart() {
 // arguments and results, sends to the worker, refusals with the reason,
 // reconnects and errors go here, each with its time, and are saved beside the
 // turns as the record's `events`.
+// A PROVIDER FAILURE SAYS WHAT TO DO (owner, 2026-12-23: "when I use converse,
+// it just says it doesn't work, but I suspect it's because I no longer have the
+// OpenAI API key"). The key was fine; the account had no credits, and OpenAI's
+// sentence reached only the log. _vxExplain turns the failures we know into one
+// line with the fix, and the last one is kept per engine so the next call warns
+// before it starts.
+const _VX_ERR_RULES = [
+  [/no credits|insufficient_quota|exceeded your current quota|billing/i, 'out_of_credits',
+    p => p + ' is out of credits. Add credits at ' + (p === 'OpenAI' ? 'platform.openai.com/settings/organization/billing' : "the provider's billing page") + ', or pick another engine in Converse settings.'],
+  [/invalid[_ ]api[_ ]key|incorrect api key|401|unauthori[sz]ed/i, 'bad_key',
+    p => p + ' refused the API key. Set a working key in ~/.amux/server.env (OPENAI_API_KEY for OpenAI) and restart amux, or pick another engine.'],
+  [/rate.?limit|429|too many requests/i, 'rate_limited',
+    p => p + ' is rate limiting this account. Wait a minute and try again.'],
+  [/model.*(not found|does not exist|access)|model_not_found/i, 'no_model_access',
+    p => p + ' says this account cannot use the chosen model. Pick another model or engine in Converse settings.'],
+  [/not set in|no key|OPENAI_API_KEY is not set/i, 'no_key',
+    p => p + ' has no API key on this server. Add OPENAI_API_KEY to ~/.amux/server.env and restart amux, or use Browser speech.'],
+];
+function _vxExplain(raw, provider) {
+  const text = String(raw || ''), p = provider || 'OpenAI';
+  for (const [re, code, say] of _VX_ERR_RULES) if (re.test(text)) return { code, text: say(p) };
+  return { code: 'unknown', text: p + ' failed: ' + (text || 'no reason given') + '. Try again, or pick another engine in Converse settings.' };
+}
+function _vxRememberError(engine, raw) {
+  const x = _vxExplain(raw);
+  try { localStorage.setItem('amux_vx_err_' + engine, JSON.stringify({ at: Date.now(), code: x.code, text: x.text })); } catch (e) {}
+  _vxTrack('converse_error_explained', { engine, code: x.code });
+  return x;
+}
+function _vxLastError(engine) {
+  try {
+    const d = JSON.parse(localStorage.getItem('amux_vx_err_' + engine) || 'null');
+    return d && Date.now() - d.at < 12 * 3600 * 1000 ? d : null;
+  } catch (e) { return null; }
+}
+function _vxClearError(engine) { try { localStorage.removeItem('amux_vx_err_' + engine); } catch (e) {} }
 function _vxNote(text, kind) {
   if (!_vx.active) { showToast(text); return; }
   _vxEvent(kind || 'error', text);
@@ -90430,16 +90469,19 @@ async function _vxRtStart(id, resume) {
       await pc.setLocalDescription(offer);
       const ans = await fetch(d.calls_url, { method: 'POST', body: offer.sdp,
         headers: { Authorization: 'Bearer ' + d.client_secret, 'Content-Type': 'application/sdp' } });
-      if (!ans.ok) throw new Error('OpenAI answered HTTP ' + ans.status);
+      if (!ans.ok) throw new Error('OpenAI answered HTTP ' + ans.status + ': ' + String(await ans.text().catch(() => '')).slice(0, 300));
       await pc.setRemoteDescription({ type: 'answer', sdp: await ans.text() });
     }
     _vx.model = d.model;
+    _vxClearError('openai');
     return true;
   } catch (e) {
     _vxTrack('converse_realtime_fallback', { stage, error: String(e && e.message || e) });
     if (_vx.id !== id) { if (pc) pc.close(); return false; }
     const name = oa.label || 'OpenAI Realtime';
-    if (!_vx.rtReconnecting) _vxNote((stage === 'mint' ? name + ' is unavailable (' : 'Could not connect to ' + name + ' (') + (e.message || e) + '). Using browser speech instead.');
+    const why = _vxRememberError('openai', e && e.message || e);
+    if (!_vx.rtReconnecting) _vxNote(why.text + ' Using browser speech for now.');
+    _vxEngineNote();
     _vxRtClose();
     return false;
   }
@@ -90730,7 +90772,12 @@ window._nativeConverseStatus = function(st) {
   // read as zero audio with no cause (2026-12-22).
   if ((st.reconnect_tries || 0) > (_vx.nativeTries || 0)) _vxTrack('converse_native_reconnect', { tries: st.reconnect_tries, why: String(st.reconnect_why || '').slice(0, 300) });
   _vx.nativeTries = st.reconnect_tries || 0;
-  if (st.error && st.error !== _vx.nativeError) _vxTrack('converse_native_error', { error: String(st.error).slice(0, 300) });
+  if (st.error && st.error !== _vx.nativeError) {
+    _vxTrack('converse_native_error', { error: String(st.error).slice(0, 300) });
+    const why = _vxRememberError('openai', st.error);
+    if (_vx.active) _vxEvent('error', why.text);
+    _vxEngineNote();
+  }
   _vx.muted = !!st.muted;
   if (Array.isArray(st.caps)) _vx.nativeCaps = st.caps;
   if (st.error) _vx.nativeError = st.error;
@@ -90741,7 +90788,7 @@ window._nativeConverseStatus = function(st) {
     // The app ended it (hung up from the lock screen, or gave up reconnecting).
     _vx.active = false;
     _vx.lastTurns = _vx.turns;
-    if (st.error) _vxNote('The app ended the call: ' + st.error);
+    if (st.error) _vxNote('The call ended. ' + _vxExplain(st.error).text);
     _vxMediaSession(false);
     _vxSetState('Ready');
     const w = _vx.worker, cid = _vx.id;
