@@ -7,11 +7,14 @@
 // the owner cleared from the header is kept too. A fake agent on a private tmux
 // server takes the sends: no model, no live worker.
 import fs from 'node:fs';
+import path from 'node:path';
 import { startAmux, waitFor } from './harness.mjs';
 const checks = [];
 const check = (name, ok, detail) => { checks.push({ name, ok: !!ok, detail }); if (!ok) throw new Error(name + ': ' + JSON.stringify(detail)); };
 const amux = await startAmux({ binary: process.env.AMUX_CHAOS_BINARY, env: { AMUX_ISOLATED: '0' } });
 const W = 'beside';
+const ownerToken = () => fs.readFileSync(path.join(amux.home, 'auth_token'), 'utf8').trim();
+const OWNER = () => ({Authorization: 'Bearer ' + ownerToken()});
 const history = async (q = '') => (await amux.req('GET', `/api/history?session=${W}&limit=200${q}`)).body;
 const texts = rows => rows.map(r => r.text).sort();
 const sidecars = async (q = '') => (await amux.req('GET', `/api/sessions/${W}/sidecars${q}`)).body;
@@ -58,7 +61,9 @@ try {
   const t0 = Date.now() - 60000;
   const conv = { id: 'cv-restart-1', engine: 'openai', started_at: t0, rev: 1,
     turns: [{ role: 'user', text: 'how is the deploy', t_ms: 1000 }, { role: 'worker', text: 'It finished.', t_ms: 3000 }, { role: 'user', text: 'yes', t_ms: 5000 }] };
-  const save = b => amux.req('POST', `/api/converse/${W}/conversations`, b);
+  // A saved conversation is the owner's: a caller that proves no owner is refused (1881b453f).
+  check('a save that proves no owner is refused', (await amux.req('POST', `/api/converse/${W}/conversations`, conv)).status === 403);
+  const save = b => amux.req('POST', `/api/converse/${W}/conversations`, b, 10000, OWNER());
   check('conversation saved', (await save(conv)).status === 200);
   await save({ ...conv, rev: 2 });
   rows = await history('&kind=chat');
