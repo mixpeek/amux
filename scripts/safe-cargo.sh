@@ -115,12 +115,17 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # 20261223-191820). It is split the same way, with `-p amux-server` for
 # `--workspace`. A command with its own profile or features is left whole: the
 # first step would build something the second cannot reuse.
+# `check` and `clippy` with `--all-targets` (or `--tests`) compile the same pair:
+# 10.6 GB beside 7.4 GB from a commit hook's workspace clippy (family RCA
+# 20261224-041728). The same command with `--lib` in place of its targets goes
+# first; its result is the one the full command then finds fresh.
 # On by default when two ~10 GB compiles would pass 15% of this host's RAM
 # (under 133 GB); AMUX_CARGO_SPLIT_LIB_TESTS=1 forces it, 0 turns it off.
 _split="${AMUX_CARGO_SPLIT_LIB_TESTS:-auto}"
 if [ "$_split" != 0 ]; then
-  _sub=""; _ws=0; _lib=0; _srv=0; _other=0; _own=0; _prev=""
+  _sub=""; _ws=0; _lib=0; _srv=0; _other=0; _own=0; _all=0; _prev=""
   for _a in "$@"; do
+    case "$_a" in --all-targets|--tests) _all=1 ;; esac
     case "$_a" in
       --) break ;;
       --workspace|--all) _ws=1 ;;
@@ -136,13 +141,30 @@ if [ "$_split" != 0 ]; then
   # (--lib), the plain library alone (--test x), or both (both, or neither named).
   _pair=0
   [ "$_srv" = 1 ] && [ "$_ws" = 0 ] && [ "$_own" = 0 ] && [ "$_lib" = "$_other" ] && _pair=1
-  case "${1:-}" in test) _sub=test ;; nextest) [ "${2:-}" = run ] && _sub=nextest ;; esac
+  case "${1:-}" in
+    test) _sub=test ;;
+    nextest) [ "${2:-}" = run ] && _sub=nextest ;;
+    check|clippy) [ "$_all" = 1 ] && [ "$_own" = 0 ] && [ "$_ws$_srv" != 00 ] && _sub=check ;;
+  esac
   if [ "$_split" = auto ]; then
     _hm="${AMUX_CARGO_HOST_MB:-$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || awk '/^MemTotal:/ {printf "%.0f", $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
     case "$_hm" in ''|*[!0-9]*) _hm=0 ;; esac
     [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
   fi
-  if [ -n "$_sub" ] && { [ "$_ws$_lib" = 10 ] || [ "$_pair" = 1 ]; }; then
+  if [ "$_sub" = check ]; then
+    _t0=$(date +%s); _src=0; _first=(); _put=0; _past=0
+    for _a in "$@"; do
+      if [ "$_past" = 0 ]; then
+        case "$_a" in
+          --) _past=1 ;;
+          --all-targets|--tests|--lib|--bins|--examples|--benches) [ "$_put" = 1 ] || _first[${#_first[@]}]=--lib; _put=1; continue ;;
+        esac
+      fi
+      _first[${#_first[@]}]="$_a"
+    done
+    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" "${_first[@]}" >/dev/null 2>&1 || _src=$?
+    echo "safe-cargo.sh: ran ${1} on the libraries first in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=cargo_lib_check_first)" >&2
+  elif [ -n "$_sub" ] && { [ "$_ws$_lib" = 10 ] || [ "$_pair" = 1 ]; }; then
     _t0=$(date +%s)
     _src=0
     if [ "$_pair" = 1 ]; then _scope=(-p amux-server); else _scope=(--workspace); fi

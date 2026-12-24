@@ -39,4 +39,12 @@ one test -p amux-server --test board_api
 one test -p amux-core
 one test -p amux-server --release
 one test -p amux-server --lib -- --test
+# Family RCA 20261224-041728: a commit hook's workspace clippy, 10.6 GB beside 7.4.
+chk() { first="$1"; shift; two "$@"; }
+chk "clippy --workspace --lib --quiet -- -D warnings" clippy --workspace --all-targets --quiet -- -D warnings
+grep -q 'verdict=cargo_lib_check_first' "$T/out" && ok "it says so (verdict=cargo_lib_check_first)" || bad "no verdict: $(tail -3 "$T/out")"
+chk "check -p amux-server --lib" check -p amux-server --lib --tests
+one check -p amux-core --all-targets
+one clippy --workspace --all-targets --release
+one check --workspace -- --all-targets
 [ "$fail" = 0 ] && echo "test-safe-cargo-split: all checks passed" || { echo "test-safe-cargo-split: FAILED"; exit 1; }
