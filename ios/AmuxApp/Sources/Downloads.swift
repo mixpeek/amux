@@ -45,10 +45,25 @@ enum DownloadPlacement {
     }
 
     /// Whether a response should be saved rather than shown: the server marks
-    /// it an attachment, or the web view cannot display its type.
-    static func isAttachment(contentDisposition: String?, canShow: Bool) -> Bool {
+    /// it an attachment, the web view cannot display its type, or it is a
+    /// video or audio file opened as the whole page. The dashboard plays media
+    /// in its own <video> and <audio> elements, so a page-level load of one is
+    /// someone opening or downloading the file. WebKit handed that load to its
+    /// media plug-in, left the dashboard behind, and reported it as a failure
+    /// (WebKitErrorDomain 204 "Plug-in handled load"), which the app showed as
+    /// "Can't reach server" (owner, 2026-12-24, downloading a video to send it
+    /// on WhatsApp).
+    static func isAttachment(contentDisposition: String?, canShow: Bool,
+                             mimeType: String? = nil, mainFrame: Bool = false) -> Bool {
         if let cd = contentDisposition?.lowercased(), cd.hasPrefix("attachment") { return true }
+        if mainFrame, let m = mimeType?.lowercased(), m.hasPrefix("video/") || m.hasPrefix("audio/") { return true }
         return !canShow
+    }
+
+    /// WebKit's "Plug-in handled load": a load WebKit gave to a plug-in (its
+    /// media player). Not a failure, and never a reason for "Can't reach server".
+    static func isPluginHandledLoad(_ error: NSError) -> Bool {
+        error.domain == "WebKitErrorDomain" && error.code == 204
     }
 
     /// The page's toast text: a JS string literal, escaped.

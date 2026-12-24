@@ -30,6 +30,14 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(DownloadPlacement.isAttachment(contentDisposition: nil, canShow: false))
         XCTAssertFalse(DownloadPlacement.isAttachment(contentDisposition: "inline", canShow: true))
         XCTAssertFalse(DownloadPlacement.isAttachment(contentDisposition: nil, canShow: true))
+        // A video or audio file opened as the page is saved, not handed to
+        // WebKit's media plug-in; the same file in a frame still plays.
+        XCTAssertTrue(DownloadPlacement.isAttachment(contentDisposition: nil, canShow: true, mimeType: "video/mp4", mainFrame: true))
+        XCTAssertTrue(DownloadPlacement.isAttachment(contentDisposition: "inline", canShow: true, mimeType: "audio/mpeg", mainFrame: true))
+        XCTAssertFalse(DownloadPlacement.isAttachment(contentDisposition: nil, canShow: true, mimeType: "video/mp4", mainFrame: false))
+        XCTAssertFalse(DownloadPlacement.isAttachment(contentDisposition: nil, canShow: true, mimeType: "text/html", mainFrame: true))
+        XCTAssertTrue(DownloadPlacement.isPluginHandledLoad(NSError(domain: "WebKitErrorDomain", code: 204)))
+        XCTAssertFalse(DownloadPlacement.isPluginHandledLoad(NSError(domain: NSURLErrorDomain, code: 204)))
     }
 
     func testTheToastIsAnEscapedLiteral() {

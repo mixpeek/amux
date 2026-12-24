@@ -545,7 +545,9 @@ struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
             let cd = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
-            let save = DownloadPlacement.isAttachment(contentDisposition: cd, canShow: navigationResponse.canShowMIMEType)
+            let save = DownloadPlacement.isAttachment(contentDisposition: cd, canShow: navigationResponse.canShowMIMEType,
+                                                      mimeType: navigationResponse.response.mimeType,
+                                                      mainFrame: navigationResponse.isForMainFrame)
             decisionHandler(save ? .download : .allow)
         }
 
@@ -719,6 +721,10 @@ struct WebView: UIViewRepresentable {
             refreshControl?.endRefreshing()
             let nsError = error as NSError
             logger.error("Navigation failed: \(error.localizedDescription)")
+            if DownloadPlacement.isPluginHandledLoad(nsError) {
+                logger.info("ios_plugin_load verdict=not_a_failure where=did_fail url=\(webView.url?.absoluteString ?? "nil", privacy: .public)")
+                return
+            }
             // Don't show cancellation errors (e.g. user tapped a link before page loaded)
             if nsError.code != NSURLErrorCancelled,
                !handleFailure(webView, navigation: navigation, error: nsError) {
@@ -732,6 +738,10 @@ struct WebView: UIViewRepresentable {
             refreshControl?.endRefreshing()
             let nsError = error as NSError
             logger.error("Provisional navigation failed: \(error.localizedDescription) url=\(webView.url?.absoluteString ?? "nil")")
+            if DownloadPlacement.isPluginHandledLoad(nsError) {
+                logger.info("ios_plugin_load verdict=not_a_failure where=did_fail_provisional url=\(webView.url?.absoluteString ?? "nil", privacy: .public)")
+                return
+            }
             if nsError.code != NSURLErrorCancelled,
                !handleFailure(webView, navigation: navigation, error: nsError) {
                 parent.loadError = error.localizedDescription + noCopySuffix(nsError)
