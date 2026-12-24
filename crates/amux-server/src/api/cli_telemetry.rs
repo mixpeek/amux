@@ -83,6 +83,9 @@ mod counters {
     pub static ATTRIBUTED: AtomicU64 = AtomicU64::new(0);
     pub static UNATTRIBUTED: AtomicU64 = AtomicU64::new(0);
     pub static STORE_FAILED: AtomicU64 = AtomicU64::new(0);
+    pub static PREFETCH_FAILED: AtomicU64 = AtomicU64::new(0);
+    pub static ROWS_PREFETCHED: AtomicU64 = AtomicU64::new(0);
+    pub static ROWS_READ_IN_WRITE: AtomicU64 = AtomicU64::new(0);
     pub static WIRED: AtomicU64 = AtomicU64::new(0);
     pub static USER_KEPT: AtomicU64 = AtomicU64::new(0);
     pub fn bump(c: &AtomicU64) {
@@ -393,14 +396,147 @@ fn read_trace_file(home: &Path, worker: &str) -> Option<(i64, String)> {
 /// of the busiest worker there; the bounded lookup took 0.04 s.
 const RECENT: u32 = 2000;
 
-/// Store one post's events for `worker`. A turn already seen keeps the trace it
-/// was given; a tool call the status hook already recorded gains the trace
-/// rather than a second row. Returns (stored, merged, attributed, unattributed).
+/// Above this many rows read while holding the writer, a post says so
+/// (`cli_telemetry_write_scan_large`). Normally the catch-up reads only the
+/// handful of rows written between the read and the write.
+const WRITE_SCAN_WARN: u64 = 200;
+
+/// The key a hook row is found by: a tool result's tool_use_id, as its JSON text.
+fn hook_needle(e: &Event) -> Option<String> {
+    e.tool_use_id.as_deref().filter(|_| e.name == "tool_result").map(|id| format!("\"tool_use_id\":{}", json!(id)))
+}
+
+/// The exporter retries a batch it is not sure landed, so an event seen
+/// before is not a second row. Each kind has its own key: a tool call
+/// its tool_use_id, an API call its request_id. (A turn is keyed by its prompt
+/// id, an indexed lookup that stays in the write.)
+fn dup_key(e: &Event) -> Option<String> {
+    match e.name.as_str() {
+        "tool_result" | "tool_decision" => e.tool_use_id.as_ref().map(|id| format!("\"tool_use_id\":{}", json!(id))),
+        "api_request" | "api_error" => e.detail.get("request_id").and_then(Value::as_str)
+            .map(|id| format!("\"request_id\":{}", json!(id))),
+        _ => None,
+    }
+}
+
+/// What a batch needs to know about the worker's newest rows, gathered BEFORE
+/// the write (#566). On 2026-12-21 `store()` re-read the newest RECENT rows
+/// (about 830 KB of `detail`) up to twice per event inside the write, so one
+/// post held the only writer for up to 43 s and every other write queued
+/// behind it. Now the window is read once per batch, on a read connection,
+/// matched in memory against only the keys this batch carries, and the write
+/// reads just the rows that arrived since (`catch_up`).
+pub struct Recent {
+    needles: Vec<String>,
+    /// needle -> newest id of a non-otel (hook) row holding it.
+    hook: HashMap<String, i64>,
+    /// (event_name, needle) of otel rows already stored.
+    dup: std::collections::HashSet<(String, String)>,
+    /// The table's highest id when the window was read; rows above it are
+    /// caught up inside the write.
+    max_id: i64,
+    file: Option<(i64, String)>,
+    pub rows_prefetched: u64,
+}
+
+impl Recent {
+    fn absorb(&mut self, id: i64, source: Option<&str>, event_name: Option<&str>, detail: &str) {
+        for n in &self.needles {
+            if !detail.contains(n.as_str()) {
+                continue;
+            }
+            if source != Some("otel") {
+                let e = self.hook.entry(n.clone()).or_insert(id);
+                *e = (*e).max(id);
+            } else if let Some(name) = event_name {
+                self.dup.insert((name.to_string(), n.clone()));
+            }
+        }
+    }
+
+    /// Read the worker's newest RECENT rows once, for the keys `events` carry.
+    /// Meant for a READ connection, outside the writer.
+    pub fn load(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Event]) -> rusqlite::Result<Recent> {
+        let mut needles: Vec<String> = events.iter().flat_map(|e| [hook_needle(e), dup_key(e)]).flatten().collect();
+        needles.sort();
+        needles.dedup();
+        // The high-water mark first: a row written after it is read again by
+        // `catch_up`, which is harmless; one written before it is in the window.
+        let max_id: i64 = c.query_row("SELECT COALESCE(MAX(id),0) FROM _amux_tool_events", [], |r| r.get(0))?;
+        let mut r = Recent { needles, hook: HashMap::new(), dup: Default::default(), max_id,
+            file: read_trace_file(home, worker), rows_prefetched: 0 };
+        if r.needles.is_empty() {
+            return Ok(r);
+        }
+        let mut st = c.prepare_cached(&format!(
+            "SELECT id, source, event_name, detail FROM _amux_tool_events WHERE worker_id=?1
+             ORDER BY created_at DESC LIMIT {RECENT}"))?;
+        let mut rows = st.query(rusqlite::params![worker])?;
+        while let Some(row) = rows.next()? {
+            r.rows_prefetched += 1;
+            let (id, source, name, detail): (i64, Option<String>, Option<String>, Option<String>) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            r.absorb(id, source.as_deref(), name.as_deref(), detail.as_deref().unwrap_or(""));
+        }
+        Ok(r)
+    }
+
+    /// Inside the write: read only the rows written since `load`. The id range
+    /// is a rowid seek (NOT INDEXED keeps the planner off the worker index,
+    /// which would walk every row the worker ever wrote).
+    fn catch_up(&mut self, c: &rusqlite::Connection, worker: &str) -> rusqlite::Result<u64> {
+        let mut st = c.prepare_cached(
+            "SELECT id, source, event_name, detail FROM _amux_tool_events NOT INDEXED WHERE id > ?2 AND worker_id=?1")?;
+        let mut rows = st.query(rusqlite::params![worker, self.max_id])?;
+        let mut n = 0u64;
+        while let Some(row) = rows.next()? {
+            n += 1;
+            let (id, source, name, detail): (i64, Option<String>, Option<String>, Option<String>) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            self.absorb(id, source.as_deref(), name.as_deref(), detail.as_deref().unwrap_or(""));
+        }
+        Ok(n)
+    }
+}
+
+/// What one post stored, and how many `_amux_tool_events` rows it read while
+/// holding the writer.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Stored {
+    pub stored: u64,
+    pub merged: u64,
+    pub attributed: u64,
+    pub unattributed: u64,
+    pub rows_read_in_write: u64,
+}
+
+/// Store one post's events for `worker`, reading the recent window on the same
+/// connection. Returns (stored, merged, attributed, unattributed).
 pub fn store(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Event]) -> rusqlite::Result<(u64, u64, u64, u64)> {
+    let s = store_with(c, home, worker, events, None)?;
+    Ok((s.stored, s.merged, s.attributed, s.unattributed))
+}
+
+/// Store one post's events for `worker`, inside the write. A turn already seen
+/// keeps the trace it was given; a tool call the status hook already recorded
+/// gains the trace rather than a second row. `recent` is the window read
+/// before the write (`Recent::load`); without it the window is read here.
+pub fn store_with(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Event], recent: Option<Recent>) -> rusqlite::Result<Stored> {
     use rusqlite::OptionalExtension;
-    let (mut stored, mut merged, mut attributed, mut unattributed) = (0, 0, 0, 0);
+    let mut out = Stored::default();
+    let mut recent = match recent {
+        Some(mut r) => {
+            out.rows_read_in_write = r.catch_up(c, worker)?;
+            r
+        }
+        None => {
+            let r = Recent::load(c, home, worker, events)?;
+            out.rows_read_in_write = r.rows_prefetched;
+            r
+        }
+    };
     let mut turns: HashMap<String, TurnTrace> = HashMap::new();
-    let file = read_trace_file(home, worker);
+    let file = recent.file.take();
     for e in events {
         let tt = match &e.prompt_id {
             Some(pid) => {
@@ -429,50 +565,30 @@ pub fn store(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Even
             }
             None => TurnTrace { trace_id: None, parent_span_id: None, source: UNATTRIBUTED },
         };
-        if tt.trace_id.is_some() { attributed += 1 } else { unattributed += 1 }
+        if tt.trace_id.is_some() { out.attributed += 1 } else { out.unattributed += 1 }
         let at = chrono::DateTime::from_timestamp_millis(e.ts_ms).unwrap_or_else(chrono::Utc::now).to_rfc3339();
-        if let Some(id) = e.tool_use_id.as_deref().filter(|_| e.name == "tool_result") {
-            let needle = format!("\"tool_use_id\":{}", json!(id));
-            let hook_row: Option<i64> = c
-                .query_row(
-                    &format!("SELECT id FROM (SELECT id, detail, source FROM _amux_tool_events WHERE worker_id=?1
-                     ORDER BY created_at DESC LIMIT {RECENT}) WHERE instr(detail, ?2)>0
-                     AND COALESCE(source,'hook')<>'otel' ORDER BY id DESC LIMIT 1"),
-                    rusqlite::params![worker, needle],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(row) = hook_row {
-                c.execute(
-                    "UPDATE _amux_tool_events SET turn_id=COALESCE(turn_id, ?2), trace_id=COALESCE(trace_id, ?3),
-                     parent_span_id=COALESCE(parent_span_id, ?4), trace_source=COALESCE(trace_source, ?5),
-                     source='hook+otel' WHERE id=?1",
-                    rusqlite::params![row, e.prompt_id, tt.trace_id, tt.parent_span_id, tt.source],
-                )?;
-                merged += 1;
+        if let Some(row) = hook_needle(e).and_then(|n| recent.hook.get(&n).copied()) {
+            // Re-checked by the UPDATE itself: a row pruned since the read
+            // changes nothing, and the event becomes its own row.
+            let changed = c.execute(
+                "UPDATE _amux_tool_events SET turn_id=COALESCE(turn_id, ?2), trace_id=COALESCE(trace_id, ?3),
+                 parent_span_id=COALESCE(parent_span_id, ?4), trace_source=COALESCE(trace_source, ?5),
+                 source='hook+otel' WHERE id=?1",
+                rusqlite::params![row, e.prompt_id, tt.trace_id, tt.parent_span_id, tt.source],
+            )?;
+            if changed > 0 {
+                out.merged += 1;
                 continue;
             }
         }
-        // The exporter retries a batch it is not sure landed, so an event seen
-        // before is not a second row. Each kind has its own key: a tool call
-        // its tool_use_id, an API call its request_id, a turn its prompt id.
-        let key = match e.name.as_str() {
-            "tool_result" | "tool_decision" => e.tool_use_id.as_ref().map(|id| format!("\"tool_use_id\":{}", json!(id))),
-            "api_request" | "api_error" => e.detail.get("request_id").and_then(Value::as_str)
-                .map(|id| format!("\"request_id\":{}", json!(id))),
-            _ => None,
-        };
-        let dup: Option<i64> = match (&key, &e.prompt_id) {
-            (Some(k), _) => c.query_row(
-                &format!("SELECT 1 FROM (SELECT detail, source, event_name FROM _amux_tool_events WHERE worker_id=?1
-                 ORDER BY created_at DESC LIMIT {RECENT}) WHERE source='otel' AND event_name=?2 AND instr(detail, ?3)>0 LIMIT 1"),
-                rusqlite::params![worker, e.name, k], |r| r.get(0)).optional()?,
+        let dup: bool = match (dup_key(e), &e.prompt_id) {
+            (Some(k), _) => recent.dup.contains(&(e.name.clone(), k)),
             (None, Some(pid)) if e.name == "user_prompt" => c.query_row(
                 "SELECT 1 FROM _amux_tool_events WHERE worker_id=?1 AND source='otel' AND event_name='user_prompt' AND turn_id=?2 LIMIT 1",
-                rusqlite::params![worker, pid], |r| r.get(0)).optional()?,
-            _ => None,
+                rusqlite::params![worker, pid], |r| r.get::<_, i64>(0)).optional()?.is_some(),
+            _ => false,
         };
-        if dup.is_some() {
+        if dup {
             continue;
         }
         let mut detail = e.detail.clone();
@@ -481,15 +597,18 @@ pub fn store(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Even
             // The proven worker wins; the claim is kept beside it.
             detail["resource_worker_claimed"] = json!(rw);
         }
+        let text = detail.to_string();
         c.execute(
             "INSERT INTO _amux_tool_events(worker_id,task_id,turn_id,tool,detail,created_at,trace_id,parent_span_id,trace_source,source,event_name)
              VALUES(?1,NULL,?2,?3,?4,?5,?6,?7,?8,'otel',?9)",
             rusqlite::params![worker, e.prompt_id, e.tool.clone().unwrap_or_else(|| e.name.clone()),
-                detail.to_string(), at, tt.trace_id, tt.parent_span_id, tt.source, e.name],
+                text, at, tt.trace_id, tt.parent_span_id, tt.source, e.name],
         )?;
-        stored += 1;
+        // A later event in this same batch sees this row as stored.
+        recent.absorb(c.last_insert_rowid(), Some("otel"), Some(&e.name), &text);
+        out.stored += 1;
     }
-    Ok((stored, merged, attributed, unattributed))
+    Ok(out)
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
@@ -557,26 +676,47 @@ async fn post_logs(State(state): State<AppState>, h: HeaderMap, body: Bytes) -> 
     if events.is_empty() {
         return Json(json!({})).into_response();
     }
+    // The recent window is read here, on a read connection, so the write
+    // below holds the writer only for its own rows (#566).
+    let events = std::sync::Arc::new(events);
+    let (w, h2, ev) = (worker.clone(), home.clone(), events.clone());
+    let recent = match state.store.read_async(move |c| Ok(Recent::load(c, &h2, &w, &ev)?)).await {
+        Ok(r) => Some(r),
+        Err(e) => {
+            counters::bump(&counters::PREFETCH_FAILED);
+            tracing::warn!(worker = %worker, error = %e, verdict = "cli_telemetry_prefetch_failed", measured = true,
+                n_considered = 1, "the recent-rows read failed; this post reads them inside the write");
+            None
+        }
+    };
+    if let Some(r) = &recent {
+        counters::add(&counters::ROWS_PREFETCHED, r.rows_prefetched);
+    }
     let w = worker.clone();
-    let out = std::sync::Arc::new(Mutex::new((0u64, 0u64, 0u64, 0u64)));
+    let out = std::sync::Arc::new(Mutex::new(Stored::default()));
     let out_w = out.clone();
     let res = state
         .store
         .write_async(move |c| {
-            let r = store(c, &home, &w, &events)?;
+            let r = store_with(c, &home, &w, &events, recent)?;
             if let Ok(mut o) = out_w.lock() {
                 *o = r;
             }
-            Ok(crate::db::WriteOutcome { applied: r.0 + r.1 > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: r.stored + r.merged > 0, events: vec![] })
         })
         .await;
     let counts = out.lock().map(|o| *o).unwrap_or_default();
     match res.map(|_| counts) {
-        Ok((stored, merged, attributed, unattributed)) => {
-            counters::add(&counters::STORED, stored);
-            counters::add(&counters::MERGED, merged);
-            counters::add(&counters::ATTRIBUTED, attributed);
-            counters::add(&counters::UNATTRIBUTED, unattributed);
+        Ok(s) => {
+            counters::add(&counters::STORED, s.stored);
+            counters::add(&counters::MERGED, s.merged);
+            counters::add(&counters::ATTRIBUTED, s.attributed);
+            counters::add(&counters::UNATTRIBUTED, s.unattributed);
+            counters::add(&counters::ROWS_READ_IN_WRITE, s.rows_read_in_write);
+            if s.rows_read_in_write > WRITE_SCAN_WARN {
+                tracing::warn!(worker = %worker, rows_read_in_write = s.rows_read_in_write, verdict = "cli_telemetry_write_scan_large",
+                    measured = true, n_considered = 1, "a telemetry post read many rows while holding the writer");
+            }
         }
         Err(e) => {
             counters::bump(&counters::STORE_FAILED);
@@ -636,6 +776,9 @@ pub fn report() -> Value {
         "refused_protobuf": counters::get(&counters::UNSUPPORTED),
         "malformed": counters::get(&counters::MALFORMED),
         "store_failed": counters::get(&counters::STORE_FAILED),
+        "prefetch_failed": counters::get(&counters::PREFETCH_FAILED),
+        "rows_read_before_write": counters::get(&counters::ROWS_PREFETCHED),
+        "rows_read_holding_writer": counters::get(&counters::ROWS_READ_IN_WRITE),
         "telemetry_received_at": seen,
         "providers": {"claude": "wired at launch", "codex": "not wired: Codex reads OTel from its config file, and its exporter headers would carry the worker token"},
     })
@@ -761,6 +904,38 @@ mod tests {
             detail: json!({"source": "otel", "tool_use_id": "toolu_old"}),
         };
         assert_eq!(store(&c, home.path(), "w1", std::slice::from_ref(&ev)).unwrap().1, 0, "a hook row past the newest RECENT rows is not merged");
+    }
+
+    /// #566, 2026-12-21: each event re-read the worker's newest RECENT rows
+    /// inside the write, so a post held the only writer for up to 43 s. The
+    /// window is now read before the write; inside it, only rows written since
+    /// are read, and the merge and retry answers are unchanged.
+    #[test]
+    fn a_batch_reads_the_recent_window_before_the_write_and_only_new_rows_inside_it() {
+        let home = tempfile::tempdir().unwrap();
+        let c = db();
+        c.execute(&format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{RECENT}) \
+            INSERT INTO _amux_tool_events(worker_id,tool,detail,created_at,source,event_name) \
+            SELECT 'w1','Read','{{\"tool_use_id\":\"toolu_old'||i||'\"}}','2026-02-01T00:00:00+00:00','otel','tool_result' FROM n"), []).unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        let ev = |i: u32| Event {
+            name: "tool_result".into(), ts_ms: now, prompt_id: Some("p1".into()), session_id: None,
+            resource_worker: None, tool: Some("Bash".into()), tool_use_id: Some(format!("toolu_{i}")),
+            detail: json!({"source": "otel", "tool_use_id": format!("toolu_{i}")}),
+        };
+        let mut batch: Vec<Event> = (0..98).map(ev).collect();
+        // One retry of a row already in the window, and one tool call whose hook
+        // row arrives between the read and the write.
+        batch.push(Event { tool_use_id: Some("toolu_old7".into()), detail: json!({"source": "otel", "tool_use_id": "toolu_old7"}), ..ev(0) });
+        batch.push(ev(500));
+        let recent = Recent::load(&c, home.path(), "w1", &batch).unwrap();
+        assert_eq!(recent.rows_prefetched, RECENT as u64);
+        c.execute("INSERT INTO _amux_tool_events(worker_id,tool,detail,created_at) VALUES('w1','Bash','{\"tool_use_id\":\"toolu_500\"}','x')", []).unwrap();
+        let s = store_with(&c, home.path(), "w1", &batch, Some(recent)).unwrap();
+        assert_eq!(s.rows_read_in_write, 1, "only the row written after the read is read while holding the writer");
+        assert_eq!((s.stored, s.merged), (98, 1), "98 new rows, the late hook row merged, the retry dropped");
+        let hook: String = c.query_row("SELECT source FROM _amux_tool_events WHERE detail LIKE '%toolu_500%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(hook, "hook+otel");
     }
 
     #[test]
