@@ -310,6 +310,7 @@ pub mod why;
 pub mod worker_create;
 pub(crate) mod worktree_profiles;
 pub mod outcome_plan;
+pub mod workspace_plan;
 pub mod intent;
 pub mod intent_store;
 pub mod work;
@@ -586,6 +587,7 @@ pub fn router_with_connector_transport(
         // The New Worker / Connect modals' supporting reads (AMUX-2871).
         .merge(worker_create::routes())
         .merge(outcome_plan::routes())
+        .merge(workspace_plan::routes())
         .merge(intent::routes())
         .merge(intent_store::routes())
         .merge(work::routes())

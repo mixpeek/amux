@@ -3627,6 +3627,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/workspace/plan",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/work",
         methods: &["GET", "POST"],
     },
