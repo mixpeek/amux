@@ -49,6 +49,33 @@ for line in sys.stdin:
 '''
 
 
+class WebUnpack(unittest.TestCase):
+    """An app's site zip becomes one folder with index.html at its top,
+    whether the app zips a folder (most) or the site itself (AniCraft)."""
+
+    def unpack(self, names, zips=("x-web-1.zip",)):
+        from amux_tools import web_unpack
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for name in zips:
+            with zipfile.ZipFile(os.path.join(d, name), "w") as z:
+                for n in names:
+                    z.writestr(n, n)
+        web_unpack(d, os.path.join(d, "web"))
+        return sorted(os.listdir(os.path.join(d, "web")))
+
+    def test_a_folder_and_a_flat_site_unpack_alike(self):
+        self.assertEqual(self.unpack(["app-web-1/index.html", "app-web-1/a.wasm"]), ["a.wasm", "index.html"])
+        self.assertEqual(self.unpack(["index.html", "anicraft_bg.wasm", "guide/index.html"]),
+                         ["anicraft_bg.wasm", "guide", "index.html"])
+
+    def test_any_other_layout_is_refused_by_name(self):
+        for names, zips in ((["a/x.js"], ("x-web-1.zip",)), (["a/index.html", "b/x"], ("x-web-1.zip",)),
+                            (["index.html"], ("x-web-1.zip", "x-web-2.zip"))):
+            with self.assertRaises(LookupError):
+                self.unpack(names, zips)
+
+
 class WebInputs(unittest.TestCase):
     """Each app's browser build uses the Trunk and fonts its own release uses."""
     REF = "b076417b5880bd4154bd22f00695b1d28c6bea83"
@@ -106,6 +133,20 @@ class Plan(unittest.TestCase):
             # Folder-confined unless the registry says otherwise (an app whose CLI
             # takes no folder options must not be handed them).
             self.assertEqual("{read}" in t["mcp"], t["confined"], tid)
+
+    def test_each_app_owns_the_format_its_own_save_writes(self):
+        """What each app's CLI and packaging name as its document (checked by
+        saving one, 2026-12-24). Five were missing, so a file a worker had just
+        saved opened in no app."""
+        for tid, ext in {"anicraft": ".anicraft", "deckcraft": ".deckcraft", "designcraft": ".designcraft",
+                         "effectcraft": ".ecproj", "figcraft": ".figcraft", "filmcraft": ".fcproj",
+                         "loopcraft": ".loopproj", "materialcraft": ".mcraft", "photocraft": ".pcraft",
+                         "soundcraft": ".scraft", "texturecraft": ".tcraft", "vectorcraft": ".vectorcraft"}.items():
+            self.assertIn(ext, self.tools[tid]["native"], tid)
+        owner = {}
+        for tid, t in self.tools.items():
+            for e in t["native"]:
+                self.assertEqual(owner.setdefault(e, tid), tid, f"two apps own {e}")
 
     def test_newest_release_wins_nightly_included_drafts_skipped(self):
         up = self.at.resolve(self.tools["figcraft"], self.fake_get)
