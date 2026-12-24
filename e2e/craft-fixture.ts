@@ -42,9 +42,13 @@ export function seedCraftFixture(home: string): { craft: (id: string) => string 
     // Its build runs but never says it can take a file (no craft-web-host).
     loopcraft: { about: 'Music production.', repo: 'storytold/loopcraft', label: 'LoopCraft', group: 'audio', native: ['.loopcraft'], also: [] },
     vectorcraft: { about: 'Vector art.', repo: 'storytold/vectorcraft', label: 'VectorCraft', group: 'design', native: ['.vectorcraft'], also: ['.svg'] },
+    // A vendor's own app that nobody chose: only the Apps view lists it.
+    blender: { about: '3D modeling and rendering.', repo: 'blender/blender', label: 'Blender', group: '3d', source: 'download', homepage: 'https://www.blender.org', files: false, native: [], also: [] },
   } };
   fs.mkdirSync(path.join(home, 'tools', 'lib'), { recursive: true });
   fs.writeFileSync(path.join(home, 'tools', 'lib', 'registry.json'), JSON.stringify(reg));
+  // Make shows the apps this machine chose, built or not.
+  fs.writeFileSync(path.join(home, 'tools', 'chosen.json'), JSON.stringify({ apps: ['figcraft', 'deckcraft', 'loopcraft', 'vectorcraft'] }));
   build(home, 'figcraft', 'bbbbbbbbbbbb');
   build(home, 'fakecraft', 'aaaaaaaaaaaa');
   build(home, 'loopcraft', 'dddddddddddd', '<!doctype html><p id="status">a sample song</p>');
