@@ -87,3 +87,26 @@ To check a commit already on main, use the last good main commit as `base` and t
 
 Files: `.github/workflows/land.yml`, `scripts/land-runner/` (`provision.py` makes the machine,
 `setup.sh` sets it up, `job-started.sh` is the refusal, `run.py` the driver), `scripts/test-land-runner.sh`.
+
+## On GKE (owner, 2026-12-24, MSG-165468)
+
+The owner moved the pool off Hetzner onto Mixpeek's GKE runners: "do that instead of hetzner so if
+we improve cicd then both mixpeek and amux dev improves". `amux-cicd` builds it; `mixpeek-cicd` owns
+the cluster's runners and agreed on 12-24 with five conditions, kept below.
+
+| piece | where |
+|---|---|
+| Runner group | org group `amux-land` (id 9), visible to `mixpeek/amux` alone, public repositories allowed. It sits beside Mixpeek's `mixpeek-ci` group (id 8, `mixpeek/mixpeek` alone), so neither repository's jobs reach the other's runners. GitHub does not take a wildcard branch in a group's workflow pin, and checks run on `land-ci/<id>` branches, so the pin stays off and `job-started.sh` is the refusal, as on the box. |
+| Image | `ghcr.io/mixpeek/amux-land-runner`, from `scripts/land-runner/Dockerfile` by `land-runner-image.yml` on GitHub's hosted runners: setup.sh's tools, the pinned Rust 1.97.1 and nextest, `job-started.sh` as `ACTIONS_RUNNER_HOOK_JOB_STARTED`. |
+| Scale set | `amux-land` in namespace `ci-runners` (the ARC controller watches that namespace alone), label `amux-land`, so `land.yml` is unchanged. Rendered by Mixpeek's `ci/runner/gke/render.py`. |
+| Warm state | its own ReadWriteOnce volume at `/home/runner/land-state`, in us-east1-b: c3d spot was stocked out in c for most of 12-24. |
+| Node | the `ci-eph-spot` pool (c3d-standard-16 spot, about 0.17 USD an hour, only while a check runs), its maximum raised 1 to 2 so an amux check never takes Mixpeek's node. |
+
+mixpeek-cicd's conditions: no PVC in us-east1-c; none of Mixpeek's cache labels on amux pods
+(`mixpeek.com/ci-cache`, `app.kubernetes.io/part-of=ci-runner`), or their runners follow ours to a
+node without their volume; the raise also moves TubeScience's plane, so it lands outside 06:00-16:00Z
+with an estate line naming MSG-165468 and a word to tubescience-tenant; pods sized to fit beside the
+cold cargo pod (6 CPU, 40Gi) on a node that allocates about 15.8 CPU and 57Gi; tell mixpeek-cicd when
+it lands, so ci-gke-cargo can go to two runners on the second node.
+
+The Hetzner box stays until the set has passed real checks, then `provision.py down`.
