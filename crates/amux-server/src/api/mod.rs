@@ -43,6 +43,7 @@ pub mod approval_cards;
 pub mod decision_record;
 pub mod outbound;
 pub mod outbound_files;
+pub mod outbound_form;
 pub mod outbound_pace;
 pub mod dictation_clean;
 pub mod dictation_events;

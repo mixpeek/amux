@@ -780,12 +780,22 @@ async function loadAllStr(cdp, sid, selector, intervalMs = 1500) {
 export function outboundAction(cmd, args) {
   if (cmd === 'type') return { action: 'type', script: '' };
   if (cmd === 'eval') return { action: 'eval', script: String(args[0] || '') };
+  // A click or an Enter may submit a website form (api/outbound_form.rs).
+  if (cmd === 'click' || cmd === 'loadall') return { action: 'click', selector: String(args[0] || '') };
+  if (cmd === 'nav' || cmd === 'navigate') return { action: 'navigate', to: String(args[0] || '') };
+  if (cmd === 'clickxy') return { action: 'click', x: parseFloat(args[0]), y: parseFloat(args[1]) };
   if (cmd !== 'evalraw') return null;
   const method = String(args[0] || '');
   const params = String(args[1] || '');
+  // First: an Enter that also carries text ("\r") is a submit, not typing.
+  if (method === 'Input.dispatchKeyEvent' && /"Enter"|"\\r"|"windowsVirtualKeyCode"\s*:\s*13\b/.test(params)) return { action: 'key', key: 'Enter' };
+  if (method === 'Page.navigate') { try { return { action: 'navigate', to: String(JSON.parse(params).url || '') }; } catch { return null; } }
   if (method === 'Input.insertText' || method.startsWith('DOM.set') || method === 'DOM.removeNode'
       || (method === 'Input.dispatchKeyEvent' && /"text"\s*:/.test(params))) {
     return { action: 'type', script: '' };
+  }
+  if (method === 'Input.dispatchMouseEvent' && /"mousePressed"/.test(params)) {
+    try { const p = JSON.parse(params); return { action: 'click', x: p.x, y: p.y }; } catch { return null; }
   }
   if (method.startsWith('Runtime.') || method.startsWith('Network.') || method.startsWith('Fetch.')
       || method.startsWith('Page.addScript')) {
@@ -800,26 +810,44 @@ function amuxBase() {
 }
 
 /// Null when amux lets `worker` run this command on `url`; else the refusal.
-function outboundRefusal(worker, url, gate) {
+/// `probe` runs the server's form check in the page and returns its answer.
+async function outboundRefusal(worker, url, gate, probe) {
+  const first = outboundCheck(worker, url, gate);
+  if (first.refused || !first.probe) return first.refused;
+  let form;
+  try { form = JSON.parse(await probe(first.probe)); } catch (e) { form = { form: false, error: String(e.message || e) }; }
+  return outboundCheck(worker, url, { ...gate, form }).refused;
+}
+
+/// One POST /api/outbound/check: {refused, probe}.
+function outboundCheck(worker, url, gate) {
   let status = '', body = '';
   try {
     const out = execFileSync('curl', ['-sk', '--max-time', '10', '-w', '\n%{http_code}', '-X', 'POST',
       '-H', 'Content-Type: application/json', '-H', `X-Amux-Session: ${worker}`,
       '--data-binary', '@-', `${amuxBase()}/api/outbound/check`],
-      { encoding: 'utf8', timeout: 15000, input: JSON.stringify({ url, action: gate.action, script: gate.script, via: 'cdp' }) });
+      { encoding: 'utf8', timeout: 15000, input: JSON.stringify({ url, ...gate, via: 'cdp' }) });
     const nl = out.lastIndexOf('\n');
     body = out.slice(0, nl); status = out.slice(nl + 1).trim();
   } catch (e) {
     status = '000'; body = String(e.message || e);
   }
-  if (status === '200') return null;
+  if (status === '200') {
+    try { return { refused: null, probe: JSON.parse(body).probe || null }; } catch { return { refused: null, probe: null }; }
+  }
+  // A click is checked only for the forms it may submit, so with no amux to ask
+  // it goes through; typing and script stay refused.
+  if (status !== '403' && status !== '409' && ['click', 'key', 'navigate'].includes(gate.action)) {
+    process.stderr.write(`[amux] verdict=cdp_form_unchecked worker=${worker} http=${status}\n`);
+    return { refused: null, probe: null };
+  }
   let msg = `amux could not check the outbound hold (HTTP ${status}), so this write is refused`;
   try {
     const v = JSON.parse(body);
     if (v.code) msg = `${v.code}: ${v.error || ''}${v.next ? `\nNext: ${v.next}` : ''}`;
   } catch {}
   process.stderr.write(`[amux] verdict=cdp_outbound_refused worker=${worker} http=${status}\n`);
-  return msg;
+  return { refused: msg, probe: null };
 }
 
 async function evalRawStr(cdp, sid, method, paramsJson) {
@@ -1006,7 +1034,8 @@ async function runDaemon(targetId) {
       const gate = outboundAction(cmd, args);
       if (gate) {
         const info = await cdp.send('Target.getTargetInfo', { targetId });
-        const refused = outboundRefusal(worker || 'unattributed-cdp', info?.targetInfo?.url || '', gate);
+        const refused = await outboundRefusal(worker || 'unattributed-cdp', gate.to || info?.targetInfo?.url || '', gate,
+          js => evalStr(cdp, sessionId, js));
         if (refused) return { ok: false, error: refused };
       }
       switch (cmd) {

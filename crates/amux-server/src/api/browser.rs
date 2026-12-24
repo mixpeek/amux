@@ -3874,6 +3874,12 @@ async fn navigate(
         return r;
     }
     let actor = explicit_session(b.session.as_deref(), &headers);
+    if actor.is_some() && super::outbound_form::sends_by_address(&url) {
+        tracing::warn!(session = %session, measured = true, n_considered = 1, verdict = "outbound_form_by_address_refused",
+            "a worker tried to send a form by opening its address");
+        return err(StatusCode::FORBIDDEN, json!({"ok": false, "code": "form_by_address",
+            "error": "opening this address sends a form to someone outside; open the form, fill it in and submit it, so it can be approved"}));
+    }
     action_closed(&session).await;
     let (page, mut cdp) = match connect_session(&session, Some(&url)).await {
         Ok(x) => x,
@@ -4671,6 +4677,13 @@ async fn action_inner(
         if let Some(worker) = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).map(str::trim).filter(|w| !w.is_empty()) {
             if let Some(refused) = super::outbound::browser_gate(&state, worker, &page.url, &action, &body) {
                 return refused;
+            }
+            // Submitting a website form is a message too (api/outbound_form.rs).
+            if let Some(js) = super::outbound_form::probe(&page.url, &action, &body) {
+                let form = cdp.eval(&js, 5).await.unwrap_or_else(|e| json!({"form": false, "error": with_cause(&e)}));
+                if let Some(refused) = super::outbound_form::gate(&state, worker, &page.url, &action, &form).await {
+                    return refused;
+                }
             }
         }
     }

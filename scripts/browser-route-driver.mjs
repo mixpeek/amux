@@ -372,9 +372,15 @@ export function outboundHost(ctx,url) {
 // A write into an outbound site needs an approved /api/outbound request; the
 // server decides which actions write and answers 403 outbound_needs_approval.
 async function outboundCheck(ctx,state,b) {
-  const url=state.backend==='cdp'?(await target(state)).url:state.url;
-  if(!outboundHost(ctx,url||''))return;
-  await api(ctx.base,'/api/outbound/check','POST',{url,action:b.action,key:b.key,script:b.script||b.expression||b.code||b.js||''},ctx.session,ctx.token);
+  const page=state.backend==='cdp'?await target(state):null,url=page?page.url:state.url;
+  const submits=!!page&&['click','key','eval','navigate'].includes(b.action)&&/^https?:/.test(url||'');
+  if(!submits&&!outboundHost(ctx,url||''))return;
+  const ask={url,action:b.action,key:b.key,script:b.script||b.expression||b.code||b.js||'',selector:b.selector,index:b.index,x:b.x,y:b.y};
+  const {probe}=await api(ctx.base,'/api/outbound/check','POST',ask,ctx.session,ctx.token)||{};
+  // The server wants to know whether this submits a website form (api/outbound_form.rs).
+  if(!probe||!submits)return;
+  const form=await cdp(page.webSocketDebuggerUrl,send=>evaluate(send,probe)).catch(e=>({form:false,error:e.message}));
+  await api(ctx.base,'/api/outbound/check','POST',{...ask,form},ctx.session,ctx.token);
 }
 export async function route(ctx,verb,b={},reopened=false) {
   if(!component(ctx.session))throw new RouteError('route requires an explicit session',400);
@@ -435,6 +441,7 @@ export async function route(ctx,verb,b={},reopened=false) {
     // The amux backend's actions pass the server's outbound gate on their own;
     // a CDP or CUA write on an outbound site asks it first (api/outbound.rs).
     if(verb==='action'&&state.backend!=='amux')await outboundCheck(ctx,state,b);
+    if(verb==='navigate'&&state.backend!=='amux'&&/^https?:/.test(b.url||''))await api(ctx.base,'/api/outbound/check','POST',{url:b.url,action:'navigate'},ctx.session,ctx.token);
     if(verb==='action'&&!state.touched&&!LOOKS.has(b.action)){state.touched=true;keep();}
     // The server already ran this verb in the browser and it failed
     // (api/browser_routing.rs in_process): go on from there, never run it twice.

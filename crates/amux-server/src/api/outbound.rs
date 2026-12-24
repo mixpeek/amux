@@ -560,8 +560,8 @@ async fn file_card(row: &Value) {
             format!("amux sends this {channel} message from your own account{}. You can edit it or schedule it first. Rejecting sends nothing.",
                 row["send_at"].as_i64().map(|t| format!(" at the time {worker} proposed ({t})")).unwrap_or_default())
         } else {
-            format!("{worker} may post exactly this text{with} on {} for {} minutes. Rejecting tells it not to; nothing is sent.",
-                if host.is_empty() { channel.clone() } else { host.clone() }, window_s() / 60)
+            format!("{worker} may {} exactly this text{with} on {} for {} minutes. Rejecting tells it not to; nothing is sent.",
+                if channel == "form" { "submit a form with" } else { "post" }, if host.is_empty() { channel.clone() } else { host.clone() }, window_s() / 60)
         },
         desc: context_desc(&row["context"]),
         ask_type: "customer_outbound",
@@ -634,8 +634,13 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
             "send X-Amux-Session: an outbound request is a worker's ask to the owner (the owner sends directly)".into());
     };
     let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let text = [s("text"), s("body")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
-    let (channel, action, target, to) = (s("channel").to_ascii_lowercase(), s("action").to_ascii_lowercase(), s("target_url"), s("to"));
+    let (channel, mut action, target, to) = (s("channel").to_ascii_lowercase(), s("action").to_ascii_lowercase(), s("target_url"), s("to"));
+    let form = channel == super::outbound_form::CHANNEL;
+    if form && action.is_empty() {
+        action = "submit".into();
+    }
+    let filled = b.get("fields").and_then(Value::as_object).filter(|_| form).map(super::outbound_form::text_of);
+    let text = [Some(s("text")), Some(s("body")), filled].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_default();
     let mut missing = Vec::new();
     for (k, v) in [("channel", &channel), ("action", &action), ("text", &text)] {
         if v.is_empty() {
@@ -644,6 +649,8 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
     }
     if server_sends(&channel) && to.is_empty() {
         missing.push("to (the phone number or handle)");
+    } else if form && host_of(&target).is_none() {
+        missing.push("target_url (the page the form is on)");
     } else if target.is_empty() && to.is_empty() {
         missing.push("target_url or to");
     }
@@ -1367,15 +1374,25 @@ async fn done(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxP
     }
 }
 
-/// POST /api/outbound/check {url, action, key?, script?}: the browser route
-/// driver asks before a CDP or CUA write. 200 when allowed, else the gate's 403.
+/// POST /api/outbound/check {url, action, key?, script?, selector?, index?, x?,
+/// y?, form?}: the browser route driver and the CDP skill ask before a write.
+/// 200 when allowed, else the gate's 403. A 200 with `probe` means this action
+/// may submit a website form: run it in the page and ask again with its answer
+/// as `form` (api/outbound_form.rs).
 async fn check(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
     let worker = caller(&headers).unwrap_or_default();
     let url = b.get("url").and_then(Value::as_str).unwrap_or("");
     let action = b.get("action").and_then(Value::as_str).unwrap_or("");
     match browser_gate(&state, &worker, url, action, &b) {
         Some(refused) => refused,
-        None => Json(json!({"ok": true, "allowed": true, "outbound_host": outbound_host(url)})).into_response(),
+        None if action == "navigate" && super::outbound_form::sends_by_address(url) => bad(StatusCode::FORBIDDEN, "form_by_address",
+            "opening this address sends a form to someone outside; open the form, fill it in and submit it, so it can be approved".into()),
+        None => match b.get("form") {
+            Some(form) => super::outbound_form::gate(&state, &worker, url, action, form).await
+                .unwrap_or_else(|| Json(json!({"ok": true, "allowed": true})).into_response()),
+            None => Json(json!({"ok": true, "allowed": true, "outbound_host": outbound_host(url),
+                "probe": super::outbound_form::probe(url, action, &b)})).into_response(),
+        },
     }
 }
 
@@ -1813,6 +1830,54 @@ mod tests {
         let (code, v) = json_of(done(State(st.clone()), worker("gtm"), AxPath(id.clone()), Some(Json(json!({"url": "https://x.com/e/status/10"})))).await).await;
         assert_eq!((code, v["state"].as_str()), (StatusCode::OK, Some("sent")));
         assert!(browser_gate(&st, "gtm", "https://x.com/jane/status/9", "type", &typing).is_some(), "a sent message closes its window");
+    }
+
+    /// A contact form on any site: the submit is held, the approval lets it
+    /// through with the approved words only, and its report closes it.
+    #[tokio::test]
+    async fn a_website_form_is_submitted_only_with_the_approved_words() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let url = "https://www.acme.test/contact";
+        let ask = |form: Value| {
+            let st = st.clone();
+            async move { json_of(check(State(st), worker("gtm"), Json(json!({"url": url, "action": "click", "selector": "button", "form": form}))).await).await }
+        };
+        let page = |m: &str| json!({"form": true, "fields": [{"label": "Message", "value": m, "typed": true}]});
+        let (code, v) = json_of(check(State(st.clone()), worker("gtm"), Json(json!({"url": url, "action": "click", "selector": "button"}))).await).await;
+        assert!(code == StatusCode::OK && v["probe"].as_str().is_some_and(|p| p.contains("reaches(")), "{v}");
+        assert_eq!(ask(json!({"form": false})).await.0, StatusCode::OK, "an ordinary click is not held");
+        let (code, v) = ask(page("Can we talk?")).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("outbound_needs_approval")), "{v}");
+
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(json!({"channel": "form", "to": "Acme", "text": "x", "reason": "r"}))).await).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "a form needs its page: {v}");
+        let body = json!({"channel": "form", "target_url": url, "to": "Acme sales", "reason": "they asked",
+            "fields": {"Email": "me@x.io", "Message": "Can we talk?"}});
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(body)).await).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
+        assert_eq!((row["action"].as_str(), row["host"].as_str(), row["text"].as_str()),
+            (Some("submit"), Some("acme.test"), Some("Email: me@x.io\nMessage: Can we talk?")), "{row}");
+        assert_eq!(ask(page("Can we talk?")).await.0, StatusCode::FORBIDDEN, "held is not approved");
+
+        let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, None).await).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        let (code, v) = ask(page("Buy now")).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("form_text_differs")), "{v}");
+        let elsewhere = json!({"url": "https://acme.test/press", "action": "click", "form": page("Can we talk?")});
+        assert_eq!(check(State(st.clone()), worker("gtm"), Json(elsewhere)).await.status(), StatusCode::FORBIDDEN, "another form on that site");
+        let mut scripted = page("Can we talk?");
+        scripted["scripted"] = json!(true);
+        assert_eq!(ask(scripted).await.1["code"], "form_by_script");
+        assert_eq!(ask(json!({"missing": true})).await.0, StatusCode::CONFLICT);
+        assert_eq!(ask(page("Can we  talk?")).await.0, StatusCode::OK);
+        let left = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap()["window_until"].as_i64().unwrap() - now();
+        assert!(left <= 60, "the approval closes after its submit: {left}");
+        let (code, v) = json_of(done(State(st.clone()), worker("gtm"), AxPath(id), Some(Json(json!({"url": url})))).await).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        assert_eq!(ask(page("Can we talk?")).await.0, StatusCode::FORBIDDEN, "one approval is one submission");
     }
 
     /// Pacing (api/outbound_pace.rs): two LinkedIn invitations approved
