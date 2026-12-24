@@ -36758,8 +36758,9 @@ async function _dictAnswer(r) {
 const _DICT_SETUP_SHORT = { bad_key: 'Gemini refused the API key', out_of_credits: 'Gemini is out of credits',
   no_model_access: 'Gemini model not available', no_engine: 'No speech engine is set up' };
 // Said where the take was made, with the button that leads to the fix.
-function _dictNeedsSetup(d) {
-  _dictStatus((_DICT_SETUP_SHORT[d.code] || 'Dictation needs setup') + '. Your recording is kept.');
+function _dictNeedsSetup(d, unsaved) {
+  _dictStatus((_DICT_SETUP_SHORT[d.code] || 'Dictation needs setup')
+    + (unsaved ? '. Your recording is kept until you close this page.' : '. Your recording is kept.'));
   for (const id of ['dict-rec-status', 'dict-popup-status']) {
     const el = document.getElementById(id);
     if (!el) continue;
@@ -36778,16 +36779,24 @@ function _dictFixSetup() {
   };
   show(20);
 }
-// Setup changed: the takes that waited for it are sent now.
+// Setup changed: the takes that waited for it are sent now, with the one this
+// device could not store, which lives only in this page.
+let _dictUnsaved = null;   // {blob, mime, ms, clip}
 async function _dictSendWaiting() {
+  const u = _dictUnsaved;
+  if (u) {
+    _dictUnsaved = null;
+    if (await _dictSendDirect(u.blob, u.mime, u.ms, u.clip) !== null) showToast('Your waiting recording is now text, in Dictation history');
+    else if (!_dictUnsaved) _dictUnsaved = u;
+  }
   for (const it of (await _dictOutbox()).filter(x => x.state === 'setup')) await _dictTrySend(it.id, false);
 }
 
 // A recording this device could not store, sent once from memory. Returns the
 // transcript, or null with the reason in the status line (the take stays live).
-async function _dictSendDirect(blob, mime, ms) {
+async function _dictSendDirect(blob, mime, ms, clipId) {
   // A take id, so a resend after a lost answer gets the saved take back.
-  const clip = 'u' + (_dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+  const clip = clipId || 'u' + (_dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
   const url = API + '/api/dictate?session=' + encodeURIComponent(peekSession || '')
     + '&dur_ms=' + (ms || 0) + '&mime=' + encodeURIComponent(mime || 'audio/webm') + '&clip=' + encodeURIComponent(clip);
   try {
@@ -36799,7 +36808,7 @@ async function _dictSendDirect(blob, mime, ms) {
       _dictBeacon('dict_clip_refused', { bytes: blob.size || 0, ms: ms || 0, unsaved: true });
       return null;
     }
-    if (d.setup) { _dictNeedsSetup(d); _dictBeacon('dict_setup_needed', { code: d.code || '', via: 'direct' }); return null; }
+    if (d.setup) { _dictUnsaved = { blob, mime, ms, clip }; _dictNeedsSetup(d, true); _dictBeacon('dict_setup_needed', { code: d.code || '', via: 'direct' }); return null; }
     if (d.error) throw new Error(d.error);
     _dictBeacon(d.text ? 'dict_take_done' : 'dict_take_silent', { chars: (d.text || '').length, ms: ms || 0, via: 'direct' });
     _dictStatus('Added to the composer — review, then send');

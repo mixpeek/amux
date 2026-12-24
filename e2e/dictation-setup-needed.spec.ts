@@ -63,6 +63,24 @@ test('a refused key is said once, kept, fixed in settings, and the take then goe
   await expect(page.locator('#dict-key-refused')).toHaveCount(0);
 });
 
+test('a recording this device could not store waits in the page and goes once the key works', async ({ page }) => {
+  await boot(page);
+  let keyOk = false;
+  const clips: string[] = [];
+  await page.route(DICTATE, r => { clips.push(new URL(r.request().url()).searchParams.get('clip')!);
+    return keyOk ? r.fulfill({ json: { id: 3, text: 'kept in memory', engine: 'gemini' } }) : r.fulfill({ status: 424, json: REFUSED }); });
+  const send = () => page.evaluate(() => (globalThis as any).eval('_dictSendDirect')(new Blob([new Uint8Array(4000).fill(5)], { type: 'audio/webm' }), 'audio/webm', 4000));
+  expect(await send()).toBeNull();
+  await expect(page.locator('#dict-popup-status')).toContainText('kept until you close this page');
+  await ev(page, '_dictSendWaiting()');
+  expect(await ev(page, '!!_dictUnsaved'), 'still refused, still kept').toBe(true);
+  keyOk = true;
+  await ev(page, '_dictSendWaiting()');
+  await expect(page.locator('#toast')).toContainText('waiting recording is now text');
+  expect(await ev(page, '_dictUnsaved')).toBeNull();
+  expect(new Set(clips).size, 'one take, one clip id').toBe(1);
+});
+
 test('a proxy page in place of the answer is named, not shown as a parse error', async ({ page }) => {
   await boot(page);
   await page.route(DICTATE, r => r.fulfill({ status: 502, contentType: 'text/html', body: '<!DOCTYPE html><title>Bad gateway</title>' }));
