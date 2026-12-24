@@ -11,7 +11,8 @@ exactly base..head, whatever main has done since, and a commit already on main c
 Verdicts: land_pass, land_fail, land_unmeasured (no answer; never a pass). The review is the
 caller's. Changes to [owner] paths are unmeasured here: their approval lives on the owner's server.
 """
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, time
+import argparse, hashlib, io, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time
+import urllib.request
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 ID = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
@@ -91,6 +92,42 @@ def refuse(work, base, head):
     return ""
 
 
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=120) as r:
+        return r.read()
+
+
+def ensure_node(tree, home, get=fetch, machine=None):
+    """Install the Node that rust.yml pins where land_gate.pin_node looks for it.
+    setup.sh installs the newest Node 22, and 22.24.0 drops fresh localhost
+    connections: a browser test failed with "socket hang up" on a change that had
+    nothing to do with it (land-runner, 2026-12-24). Returns the verdict; a runner
+    that cannot install it still runs the check, on the Node it has."""
+    try:
+        with open(os.path.join(tree, ".github/workflows/rust.yml")) as f:
+            pin = re.search(r"node-version: '(\d+\.\d+\.\d+)'", f.read())
+        if not pin:
+            return "verdict=land_runner_node_unpinned why=no_pin_in_rust_yml"
+        name = "node-v%s-linux-%s" % (pin.group(1), {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[machine or platform.machine()])
+        root = os.path.join(home, ".nvm", "versions", "node")
+        dst = os.path.join(root, "v" + pin.group(1))
+        if os.access(os.path.join(dst, "bin", "node"), os.X_OK):
+            return "verdict=land_runner_node_ready node=%s" % pin.group(1)
+        at = "https://nodejs.org/dist/v%s/" % pin.group(1)
+        sums = dict(reversed(l.split()) for l in get(at + "SHASUMS256.txt").decode().splitlines() if len(l.split()) == 2)
+        blob = get(at + name + ".tar.gz")
+        if hashlib.sha256(blob).hexdigest() != sums.get(name + ".tar.gz"):
+            return "verdict=land_runner_node_unpinned why=checksum_mismatch file=%s.tar.gz" % name
+        os.makedirs(root, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+                t.extractall(tmp, filter="data")
+            os.replace(os.path.join(tmp, name), dst)
+        return "verdict=land_runner_node_installed node=%s" % pin.group(1)
+    except (OSError, KeyError, ValueError, tarfile.TarError) as e:
+        return "verdict=land_runner_node_unpinned why=%s detail=%s" % (type(e).__name__, str(e)[:200])
+
+
 def prepare(work, base, head, state):
     """The gate's clone, checked out at base, with node_modules for head's lockfile."""
     mirror, src = os.path.join(state, "mirror.git"), os.path.join(state, "src")
@@ -133,6 +170,7 @@ def main():
             print("verdict=land_runner_target_dropped free_gb=%d" % free, flush=True)
             shutil.rmtree(target, ignore_errors=True)
         src = prepare(work, a.base, a.head, state)
+        print(ensure_node(src, os.path.expanduser("~")), flush=True)
         prep = time.time() - t0
         env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",

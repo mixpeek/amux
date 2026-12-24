@@ -45,6 +45,31 @@ with tempfile.TemporaryDirectory() as d:
     assert "dispatched ref" in run.refuse(d, b, a)
     g("checkout", "-q", "--detach", a); g("commit", "-q", "--allow-empty", "-m", "c"); c = g("rev-parse", "HEAD")
     assert "not an ancestor" in run.refuse(d, b, c)
+# The pinned Node is installed once, from a file that matches its published checksum.
+import hashlib, io, tarfile
+def tgz(name):
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w:gz") as t:
+        i = tarfile.TarInfo(name + "/bin/node"); i.size, i.mode = 3, 0o755
+        t.addfile(i, io.BytesIO(b"bin"))
+    return b.getvalue()
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(d + "/t/.github/workflows")
+    open(d + "/t/.github/workflows/rust.yml", "w").write("          node-version: '22.23.5'\n")
+    name = "node-v22.23.5-linux-x64"; blob = tgz(name); asked = []
+    def web(good):
+        def get(url):
+            asked.append(url)
+            return blob if url.endswith(".tar.gz") else ("%s  %s.tar.gz\n" % (hashlib.sha256(blob).hexdigest() if good else "0" * 64, name)).encode()
+        return get
+    node = d + "/h/.nvm/versions/node/v22.23.5/bin/node"
+    assert "why=checksum_mismatch" in run.ensure_node(d + "/t", d + "/h", web(False), "x86_64") and not os.path.exists(node)
+    assert "land_runner_node_installed node=22.23.5" in run.ensure_node(d + "/t", d + "/h", web(True), "x86_64") and os.access(node, os.X_OK)
+    n = len(asked)
+    assert "land_runner_node_ready" in run.ensure_node(d + "/t", d + "/h", web(True), "x86_64") and len(asked) == n
+    assert os.listdir(d + "/h/.nvm/versions/node") == ["v22.23.5"], "nothing half-unpacked is left"
+    def down(url): raise OSError("no network")
+    assert "why=OSError" in run.ensure_node(d + "/t", d + "/h2", down, "x86_64"), "a runner with no network still runs"
 log = "   Compiling x\nerror[E0063]: missing field `a` in initializer\n --> src/l.rs:1:2\n  |\n\nerror: could not compile `x` (lib test) due to 1 previous error\n"
 errs = run.compile_errors(log)
 assert len(errs) == 1 and "src/l.rs:1:2" in errs[0], errs
