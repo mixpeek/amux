@@ -1145,6 +1145,13 @@ def the_gate_drops_its_test_programs(tmp):
             p_.kill(); p_.wait()
         os.environ["AMUX_LAND_GATE_KEEP_PROGRAMS"] = "1"
         check("programs: AMUX_LAND_GATE_KEEP_PROGRAMS=1 keeps them", land_gate.drop_test_programs(land_gate.gate_target_user(), tree), None)
+        with open(os.path.join(target, ".amux-gate-users"), "a") as f_:
+            try:
+                fcntl.flock(f_, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                freed = True
+            except OSError:
+                freed = False
+        check("programs: and it lets go of the folder", freed, True)
         os.environ.pop("AMUX_LAND_GATE_KEEP_PROGRAMS")
         check("programs: and it is logged", "verdict=land_gate_programs_dropped n=2" in open(land_gate.LOG).read(), True)
     finally:

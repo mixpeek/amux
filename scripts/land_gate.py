@@ -961,7 +961,10 @@ def drop_test_programs(user, tree):
     on 2026-12-24 (disk RCA 20261224-011821). Libraries, the unit-test harness
     and the server program (hard-linked beside deps/) stay, so the next build
     is as warm as before. AMUX_LAND_GATE_KEEP_PROGRAMS=1 turns this off."""
-    if user is None or os.environ.get("AMUX_LAND_GATE_KEEP_PROGRAMS") == "1":
+    if user is None:
+        return None
+    if os.environ.get("AMUX_LAND_GATE_KEEP_PROGRAMS") == "1":
+        user.close()
         return None
     target = target_dir()
     deps = os.path.join(target, "debug", "deps")
