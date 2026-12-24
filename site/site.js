@@ -3,9 +3,9 @@
   // and keeps following it. Runs synchronously in <head>, before first paint.
   var KEY = 'amux-theme';
   var root = document.documentElement;
-  // <html data-theme-default="light"> starts a visitor who has not chosen in
-  // light, whatever the OS says. A choice from the theme menu always wins.
-  var DEFAULT_PREF = root.getAttribute('data-theme-default') === 'light' ? 'light' : 'system';
+  // A visitor who has not chosen starts in light, the brand's own ground
+  // (amux-GTM brand/THESIS.md). A choice from the theme menu always wins.
+  var DEFAULT_PREF = 'light';
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
   function getPref() {
     var v = null;
@@ -19,7 +19,7 @@
     root.setAttribute('data-theme-pref', pref);
     root.style.colorScheme = t;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'light' ? '#fbfaf7' : '#14171d');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#fcfbf8' : '#0e1617');
     var label = 'Theme: ' + pref + (pref === 'system' ? ' (' + t + ')' : '');
     document.querySelectorAll('.theme-btn').forEach(function (b) {
       b.setAttribute('aria-label', label); b.setAttribute('title', label);
@@ -267,4 +267,53 @@
     }, { transport: 'sendBeacon' });
   }, true);
 
+})();
+
+// Content pages: a table of contents under the print, from the page's own h2s.
+// Section indexes: a filter over the list.
+(function () {
+  document.addEventListener('DOMContentLoaded', function () {
+    var rail = document.querySelector('main.has-rail .rail-in');
+    var heads = rail ? [].slice.call(document.querySelectorAll('main.has-rail > h2')) : [];
+    if (heads.length > 2) {
+      var toc = document.createElement('nav'), used = {};
+      toc.className = 'rail-toc';
+      toc.setAttribute('aria-label', 'On this page');
+      var b = document.createElement('b'); b.textContent = 'On this page'; toc.appendChild(b);
+      var links = heads.map(function (h) {
+        var id = h.id || h.textContent.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'section';
+        while (used[id] || (!h.id && document.getElementById(id))) id += '-2';
+        used[id] = 1; h.id = id;
+        var a = document.createElement('a'); a.href = '#' + id; a.textContent = h.textContent; toc.appendChild(a);
+        return a;
+      });
+      rail.appendChild(toc);
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (es) {
+          es.forEach(function (e) {
+            if (e.isIntersecting) links.forEach(function (a, i) { a.classList.toggle('on', heads[i] === e.target); });
+          });
+        }, { rootMargin: '-80px 0px -70% 0px' });
+        heads.forEach(function (h) { io.observe(h); });
+      }
+    }
+    var list = document.querySelector('main.idx > ul[style]');
+    if (list && list.children.length > 12) {
+      var box = document.createElement('div'), input = document.createElement('input'), n = document.createElement('span');
+      box.className = 'idx-find'; input.type = 'search'; input.placeholder = 'Filter this list'; input.setAttribute('aria-label', 'Filter this list');
+      n.setAttribute('role', 'status');
+      box.appendChild(input); box.appendChild(n);
+      list.parentNode.insertBefore(box, list);
+      var items = [].slice.call(list.children);
+      var run = function () {
+        var words = input.value.toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
+        items.forEach(function (li) {
+          var t = li.textContent.toLowerCase(), hit = words.every(function (w) { return t.indexOf(w) >= 0; });
+          li.hidden = !hit; if (hit) shown++;
+        });
+        n.textContent = words.length ? shown + ' of ' + items.length : items.length + ' pages';
+      };
+      input.addEventListener('input', run); run();
+    }
+  });
 })();

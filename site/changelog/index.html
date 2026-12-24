@@ -26,9 +26,6 @@
 
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "ItemList", "name": "amux Changelog", "description": "Recent amux releases and features", "url": "https://amux.io/changelog/", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "A calmer board that works like Linear", "description": "The board now opens on tabs that pick a slice of the work, keeps setup behind Display and folds empty columns away while they still take a drop. Each card shows only its id, status, title and worker. Select several cards to move them together, change status or worker from one picker, and comment on a card next to its properties. Words you type with Approve or Decline are saved to the worker's memory, so it learns from your decision.", "url": "https://amux.io/changelog/#61d39e24"}, {"@type": "ListItem", "position": 2, "name": "Choose the speech to text model for dictation, recordings and Converse", "description": "Dictate, Recordings and Converse can each use a cloud speech to text model from ElevenLabs, Gemini or OpenAI, the same way read-aloud already could. The picker lists only the models each provider offers to your key, and marks any that will not work with the reason. Pick it in Settings.", "url": "https://amux.io/changelog/#94eb5bbb"}, {"@type": "ListItem", "position": 3, "name": "Every Craft app in one view, Blender included", "description": "The Craft tab has a new Apps view beside Make. It lists every Craft app, installed or not, grouped as file makers, desktop apps and worker tools, each with what it is for and its install state. Every app is an opt-in install, and Blender is one of them.", "url": "https://amux.io/changelog/#064e5d09"}, {"@type": "ListItem", "position": 4, "name": "Mac dictation bar on every macOS version", "description": "The dictation bar now works below macOS 26: it records the take, and the server's transcript is pasted where you were typing. The recording is saved before it is sent, so a dropped connection loses nothing. Silent takes are no longer sent, which stops models from inventing text for silence, and the bar has a new look.", "url": "https://amux.io/changelog/#cb540af4"}, {"@type": "ListItem", "position": 5, "name": "Every decision recorded once, with who made it and why", "description": "Each approval, decline or edit now leaves one record holding what was proposed, what the person changed, who decided and the reason they gave. Before, those details were spread over several stores or lost. The record stays on your own server and gives you a clear history to turn into policy rules later.", "url": "https://amux.io/changelog/#e1d0e0f2"}]}</script>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <style>
     .changelog-hero{max-width:800px;margin:0 auto 48px;text-align:center}
@@ -75,12 +72,14 @@
   [data-theme="light"] .type-docs { background: oklch(0.38 0.014 250 / .10); color: var(--fg-dim); }
   [data-theme="light"] .entry-hash { opacity: 1; }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/changelog.jpg">
   <meta name="twitter:title" content="Changelog — What&#x27;s New in amux">
   <meta name="twitter:description" content="Latest amux releases: YOLO mode as default, board status gates, Gmail API routing, reasoning effort controls, Codex provider, Web Push, and more.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
 <header class="site-header">

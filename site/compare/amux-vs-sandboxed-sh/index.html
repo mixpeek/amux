@@ -19,19 +19,18 @@
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs sandboxed.sh (Open Agent)","item":"https://amux.io/compare/amux-vs-sandboxed-sh/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs sandboxed.sh (Open Agent) — Self-Hosted AI Agent Orchestration Compared","description":"Compare amux and sandboxed.sh for self-hosted AI agent orchestration. amux runs Claude Code directly on your machine with a phone dashboard, usage-limit resume, and built-in kanban board.","url":"https://amux.io/compare/amux-vs-sandboxed-sh/","datePublished":"2026-06-01","dateModified":"2026-10-16","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the main difference between amux and sandboxed.sh?","acceptedAnswer":{"@type":"Answer","text":"amux runs AI agents (Claude Code, Codex, Gemini CLI) as tmux sessions directly on your own machine, with usage-limit resume, a phone dashboard, and a built-in kanban board. sandboxed.sh (Open Agent) runs agents inside isolated Linux workspaces — more like a cloud environment provisioned on demand. amux is zero-infrastructure: one install command, one Rust binary, your existing API keys."}},{"@type":"Question","name":"Which is better for running agents overnight unattended?","acceptedAnswer":{"@type":"Answer","text":"amux is designed for overnight unattended runs. Stall detection alerts you when an agent stops making progress, amux rotates across a pool of verified Claude Code accounts when one hits its usage limit, and the iOS app shows live status so you can check progress from anywhere. sandboxed.sh has its own reliability story inside its sandboxed environment."}},{"@type":"Question","name":"Does amux have workspace isolation like sandboxed.sh?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux has opt-in workspace isolation (AMUX_WORKSPACE_ISOLATION=1) that gives each worker its own git worktree and temporary directory. This is lighter-weight than sandboxed.sh's full Linux workspace containers — workers share the host machine but get isolated file trees and scratch space."}},{"@type":"Question","name":"Can I use amux and sandboxed.sh for the same project?","acceptedAnswer":{"@type":"Answer","text":"In principle yes. They target different workflow shapes. sandboxed.sh is strong for tasks where you want strict execution isolation (untrusted code, security-sensitive workloads). amux is strong for running a team of trusted coding agents on your existing codebase with low overhead."}},{"@type":"Question","name":"Is amux free?","acceptedAnswer":{"@type":"Answer","text":"The core amux server is source-available (MIT + Commons Clause) and free forever. amux Cloud (from $39/month) runs the same amux for you on a dedicated always-on server at yourname.amux.io. Everything else is free and self-hosted."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-sandboxed-sh.jpg">
   <meta name="twitter:title" content="amux vs sandboxed.sh (Open Agent) — Self-Hosted AI Agent Orchestration Compared (2026)">
   <meta name="twitter:description" content="Compare amux and sandboxed.sh for self-hosted AI agent orchestration. amux: direct machine access, Rust binary, phone dashboard, usage-limit resume.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -67,7 +66,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-4.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs sandboxed.sh</span></div>
 
     <!-- EXP-137: top-of-page CTA on amux-vs-sandboxed-sh, Oct 2026 full rewrite -->

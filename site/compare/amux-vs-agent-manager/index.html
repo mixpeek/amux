@@ -17,21 +17,20 @@
   <meta name="twitter:title" content="amux vs agent-manager (2026): tmux TUI or Agent Team You Run from Your Phone">
   <meta name="twitter:description" content="amux vs agent-manager compared: where you watch the agents, task board, agents talking to each other, diff review, phone access, overnight runs, license and price. agent-manager is a free, open-source tmux TUI that runs 14 coding agent CLIs side by side; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board you steer from a browser or phone, self-hosted free or on amux Cloud.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs agent-manager", "item": "https://amux.io/compare/amux-vs-agent-manager/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs agent-manager: A Terminal Multiplexer for Your Agents, or a Team You Run from Your Phone?", "description": "amux vs agent-manager compared: where you watch the agents, task board, agents talking to each other, diff review, phone access, overnight runs, license and price. agent-manager is a free, open-source tmux TUI that runs 14 coding agent CLIs side by side; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board you steer from a browser or phone, self-hosted free or on amux Cloud.", "url": "https://amux.io/compare/amux-vs-agent-manager/", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-agent-manager.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-agent-manager/"}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is agent-manager?", "acceptedAnswer": {"@type": "Answer", "text": "agent-manager (wainmann/agent-manager, agent-manager.dev) is a free, open-source terminal app under Apache 2.0, written in Go, that runs coding agent CLIs side by side in persistent tmux sessions. It detects status for 14 CLIs, including Claude Code, Codex, OpenCode, Gemini CLI, Antigravity CLI, Cursor CLI, Kiro CLI and GitHub Copilot CLI, shows every session in one list with live status, lets you answer a session without attaching, and has a full-file diff review whose line comments go back to the agent as one prompt."}}, {"@type": "Question", "name": "Is agent-manager free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is open source under Apache 2.0 and installs with Homebrew, AUR, mise, go install, Scoop or an install script. It runs on macOS, Linux, Windows (with psmux) and WSL2, and uses the agent subscriptions you already have."}}, {"@type": "Question", "name": "Is amux an agent-manager alternative?", "acceptedAnswer": {"@type": "Answer", "text": "For running several coding agents at once, yes, with a different center of gravity. agent-manager is a keyboard-driven terminal app on your own machine. amux is a server with a web dashboard and an iPhone app: workers pick up cards from a shared kanban board, resume after usage limits, and run overnight on your machine or on an always-on amux Cloud server, so you can steer them from your phone."}}, {"@type": "Question", "name": "Can I use either from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "amux has a native iPhone and iPad app and a web app that works in any phone browser. agent-manager is a terminal app; from a phone you would SSH into the machine and attach to its tmux server."}}, {"@type": "Question", "name": "Which tracks cost?", "acceptedAnswer": {"@type": "Answer", "text": "amux shows cost per worker in its dashboard. agent-manager's README lists cost tracking as not available yet."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:image" content="https://amux.io/og/compare-amux-vs-agent-manager.jpg">
   <meta property="og:image:alt" content="amux vs agent-manager: A Terminal Multiplexer for Your Agents, or a Team You Run from Your Phone?">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agent-manager.jpg">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -68,7 +67,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-3.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs agent-manager</span></div>
 
     <h1>amux vs agent-manager: A Terminal Multiplexer for Your Agents, or a Team You Run from Your Phone?</h1>

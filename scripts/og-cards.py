@@ -2,8 +2,7 @@
 """Social preview cards for amux.io, one per page.
 
 Every indexable site/**/index.html gets a 1200x630 card at site/og/<slug>.jpg
-showing the page's own headline, in the style of the concierge card
-(site/concierge/og-concierge.png), and its <head> is pointed at it: og:image
+showing the page's own headline beside one of the site's shift prints, and its <head> is pointed at it: og:image
 with width, height and alt, twitter:image, any JSON-LD "image" naming the retired
 shared /og-image.png or another page's card, plus any of og:title,
 og:description, og:url, og:type, og:site_name, twitter:card, twitter:title and
@@ -12,6 +11,7 @@ none.
 
   python3 scripts/og-cards.py            # cards for pages that lack their own
   python3 scripts/og-cards.py --all      # re-render every card
+  python3 scripts/og-cards.py --all --part=2/4   # a quarter of them; run the four at once
   python3 scripts/og-cards.py --check    # exit 1 if any page lacks its own card
   python3 scripts/og-cards.py site/compare/amux-vs-x/index.html   # just these
 
@@ -39,52 +39,40 @@ SECTIONS = {
     "privacy": "Privacy", "terms": "Terms",
 }
 
+# Brand v4, "the night shift" (amux-GTM brand/THESIS.md): print paper, one of the site's shift prints on the right
+# (the page's own rail print when it has one), a two-tone headline in IBM Plex. No other color or font belongs here.
 TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">
 <style>
 __FONTS__
 *{box-sizing:border-box;margin:0}
 html,body{width:1200px;height:630px;overflow:hidden}
-body{background:#f8f5ee;color:#1c1a17;font-family:Inter,sans-serif;position:relative}
-body::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 60% 55% at 12% 0%,#f6e3d3 0%,transparent 70%)}
-.wrap{position:absolute;inset:0;padding:62px 64px 56px;display:flex;flex-direction:column}
-.top{display:flex;align-items:center;gap:16px}
-.logo{width:44px;height:44px;border-radius:11px;background:#f4dccb;border:1.5px solid #e9bfa3;display:grid;place-items:center}
-.logo i{display:block;width:8px;height:22px;border-radius:2px;background:#d4622f}
-.name{font:700 28px/1 Inter,sans-serif;letter-spacing:-.02em}
-.chip{margin-left:6px;padding:8px 16px;border-radius:999px;background:#f4dccb;border:1.5px solid #e9bfa3;color:#c4572a;font:600 15px/1 'JetBrains Mono',monospace;letter-spacing:.12em;text-transform:uppercase}
-.main{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:820px}
-h1{font-family:Fraunces,Georgia,serif;font-weight:800;letter-spacing:-.025em;line-height:1.02;font-size:72px}
-h1 .acc{display:block;background:linear-gradient(90deg,#c9502a,#e08a3c);-webkit-background-clip:text;background-clip:text;color:transparent}
-p.sub{margin-top:24px;font:400 26px/1.35 Inter,sans-serif;color:#4a453e;max-width:760px}
-.foot{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}
-.tags{display:flex;gap:10px}
-.tags span{padding:9px 14px;border-radius:8px;background:#efe8dc;border:1px solid #e2d8c8;font:500 16px/1 'JetBrains Mono',monospace;color:#3f3a33;white-space:nowrap}
-.url{font:600 22px/1 'JetBrains Mono',monospace;color:#c4572a;white-space:nowrap;max-width:560px;overflow:hidden;text-overflow:ellipsis}
-.phone{position:absolute;right:64px;top:150px;width:214px;height:330px;border-radius:38px;background:#1c1b19;padding:14px;box-shadow:0 30px 60px -25px rgba(40,25,10,.45)}
-.screen{height:100%;border-radius:26px;background:#24221e;padding:22px 18px}
-.bar{display:flex;align-items:center;gap:9px;color:#efe8dc;font:500 16px/1 Inter,sans-serif;margin-bottom:22px}
-.bar i{width:5px;height:18px;border-radius:2px;background:#e08a3c}.bar b{margin-left:auto;width:9px;height:9px;border-radius:50%;background:#7fb069}
-.row{display:flex;align-items:center;gap:9px;margin:0 0 15px}
-.row .d{width:9px;height:9px;border-radius:50%}
-.row .l{height:9px;border-radius:5px;background:#4a453c}
-.ok{margin:6px 0 18px;padding:11px 0;border-radius:10px;background:#28432a;border:1px solid #3d6b3f;color:#a9d49b;text-align:center;font:500 15px/1 Inter,sans-serif}
+body{background:linear-gradient(95deg,#E3EEEB,#FCF0DF);color:#17191A;font-family:'IBM Plex Sans',sans-serif;position:relative}
+#art{position:absolute;right:0;top:0;width:430px;height:630px}
+#art svg{width:100%;height:100%;display:block}
+.wrap{position:absolute;left:60px;top:54px;bottom:52px;width:670px;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:20px}
+.top svg{height:44px;width:auto;display:block}
+.chip{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:500;color:#0D7377}
+.chip::before{content:"";width:20px;height:8px;border-radius:9px;background:#0D7377}
+.main{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center}
+h1{font-weight:500;letter-spacing:-.045em;line-height:1;font-size:76px;text-wrap:balance}
+h1 .acc{display:block;color:#64676A}
+p.sub{margin-top:22px;font-size:25px;line-height:1.36;color:#4A4D4E}
+.foot{display:flex;flex-direction:column;gap:14px}
+.tags{display:flex;gap:18px;font-size:19px;color:#64676A}
+.url{font-size:22px;font-weight:500;color:#0D7377;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style></head><body>
+<div id="art"></div>
 <div class="wrap">
-  <div class="top"><div class="logo"><i></i></div><div class="name">amux</div><div class="chip" id="chip"></div></div>
+  <div class="top">__LOCKUP__<div class="chip" id="chip"></div></div>
   <div class="main"><h1 id="h"></h1><p class="sub" id="sub"></p></div>
   <div class="foot"><div class="tags" id="tags"></div><div class="url" id="url"></div></div>
 </div>
-<div class="phone"><div class="screen">
-  <div class="bar"><i></i>amux<b></b></div>
-  <div class="row"><span class="d" style="background:#7fb069"></span><span class="l" style="width:110px"></span></div>
-  <div class="row"><span class="d" style="background:#e0a03c"></span><span class="l" style="width:84px"></span></div>
-  <div class="ok">approve &#10003;</div>
-  <div class="row"><span class="d" style="background:#7fb069"></span><span class="l" style="width:96px"></span></div>
-  <div class="row"><span class="d" style="background:#8a8378"></span><span class="l" style="width:70px"></span></div>
-</div></div>
 </body></html>"""
 
-FILL = """([chip, head, acc, sub, url, tags]) => {
+FILL = """([chip, head, acc, sub, url, tags, art]) => {
+  document.getElementById('art').innerHTML = art;
+  document.querySelector('#art svg').setAttribute('preserveAspectRatio', 'xMidYMid slice');
   document.getElementById('chip').textContent = chip;
   const t = document.getElementById('tags'); t.textContent = '';
   for (const x of tags) { const s = document.createElement('span'); s.textContent = x; t.appendChild(s); }
@@ -95,45 +83,45 @@ FILL = """([chip, head, acc, sub, url, tags]) => {
   document.getElementById('url').textContent = url;
   const main = document.querySelector('.main');
   // Shrink the headline until headline plus subtitle fit the space above the footer.
-  let size = 72;
+  let size = 76;
   h.style.fontSize = size + 'px';
-  while (size > 34 && (main.scrollHeight > main.clientHeight || h.getBoundingClientRect().height > 300)) {
+  while (size > 34 && (main.scrollHeight > main.clientHeight || h.getBoundingClientRect().height > 330)) {
     size -= 2; h.style.fontSize = size + 'px';
   }
   // A headline past three lines gets the card to itself; the subtitle would crowd the footer.
-  if (main.scrollHeight > main.clientHeight || h.getBoundingClientRect().height > 230) p.style.display = 'none';
+  if (main.scrollHeight > main.clientHeight || h.getBoundingClientRect().height > 250) p.style.display = 'none';
   return size;
 }"""
 
 
-FONTS_CSS = ("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,800"
-             "&family=Inter:wght@400;500;700&family=JetBrains+Mono:wght@500;600&display=block")
-CACHE = os.path.expanduser("~/.cache/amux-og-fonts.css")
+PRINTS = os.path.join(ROOT, "art", "prints")
+SECTION_PRINT = {"": "lanes-3", "pricing": "sunrise-3", "start": "sunrise-1", "cloud": "sunrise-1", "concierge": "converge-1", "docs": "handoff-2",
+                 "demos": "hours-2", "features": "handoff-1", "faq": "dial-2", "changelog": "hours-3", "walkthrough": "lanes-4", "security": "dial-3",
+                 "guides": "handoff-1", "compare": "versus-2", "blog": "sunrise-2", "glossary": "dial-1", "use-cases": "converge-2", "for": "hours-1", "lists": "rank-1"}
 
 
 def fonts():
-    """Google Fonts CSS with every font inlined as a data URL, cached.
+    """IBM Plex Sans from site/fonts/, inlined: a render needs no network and every card uses the same bytes."""
+    import base64
+    data = base64.b64encode(open(os.path.join(ROOT, "fonts", "ibm-plex-sans.woff2"), "rb").read()).decode()
+    return "@font-face{font-family:'IBM Plex Sans';font-weight:100 700;src:url(data:font/woff2;base64,%s) format('woff2')}" % data
 
-    Fetched with urllib rather than by the page, so rendering needs no network
-    from the browser and every card uses the same bytes."""
-    if os.path.exists(CACHE):
-        return open(CACHE).read()
-    import base64, urllib.request
-    ua = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
-    get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=60).read()
-    css = get(FONTS_CSS).decode()
-    # Latin only: the cards are English, and the other subsets would triple the size.
-    blocks = re.findall(r"/\* ([a-z-]+) \*/\s*(@font-face\s*{[^}]*})", css)
-    keep = [b for sub, b in blocks if sub == "latin"] or [b for _, b in blocks]
-    out = []
-    for b in keep:
-        u = re.search(r"url\((https://[^)]+)\)", b).group(1)
-        data = base64.b64encode(get(u)).decode()
-        out.append(b.replace(u, "data:font/woff2;base64," + data))
-    css = "\n".join(out)
-    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    open(CACHE, "w").write(css)
-    return css
+
+def lockup():
+    return re.sub(r"<!--.*?-->|<\?xml.*?\?>", "", open(os.path.join(ROOT, "brand", "logo", "lockup-light.svg")).read(), flags=re.S)
+
+
+def print_for(url_path, src):
+    """The page's own rail print; a business page's by its name; otherwise its section's."""
+    m = re.search(r'class="rail-print" src="/art/prints/([a-z0-9-]+)\.svg"', src)
+    parts = url_path.strip("/").split("/")
+    name = m.group(1) if m else SECTION_PRINT.get(parts[0])
+    if not name or (not m and parts[0] in ("solutions", "problems", "demos") and len(parts) > 1):
+        fams = ["rank", "sunrise", "converge", "hours", "lanes", "handoff", "dial"]
+        n = sum(ord(c) * (i + 3) for i, c in enumerate(url_path))
+        name = "%s-%d" % (fams[n % len(fams)], 1 + n // 7 % 4)
+    svg = open(os.path.join(PRINTS, name + ".svg")).read()
+    return re.sub(r'<defs>.*?</defs><rect [^>]*fill="url\(#g\)"/>', "", svg, flags=re.S)     # the card has the paper already
 
 
 def meta(head, attr, key):
@@ -281,6 +269,7 @@ def pages(args):
 
 def main(argv):
     redo, check = "--all" in argv, "--check" in argv
+    part = next((a.split("=")[1] for a in argv if a.startswith("--part=")), "1/1").split("/")   # --part=2/4: the second quarter
     todo, missing = [], []
     for f, src, head in pages(argv):
         chip, h, acc, sub, shown, tags, alt, url_path = card_text(f, src, head)
@@ -291,22 +280,24 @@ def main(argv):
         if not own:
             missing.append(url_path)
         if redo or not own:
-            todo.append((f, src, (chip, h, acc, sub, shown, tags), alt, url_path, img, name))
+            todo.append((f, src, (chip, h, acc, sub, shown, tags, print_for(url_path, src)), alt, url_path, img, name))
     if check:
         for u in missing:
             print("no own social card:", u)
         print("%d page(s) without their own card" % len(missing))
         return 1 if missing else 0
+    todo = todo[int(part[0]) - 1::int(part[1])]
     if not todo:
         print("every page has its own card")
         return 0
     from playwright.sync_api import sync_playwright
     os.makedirs(OGDIR, exist_ok=True)
     with sync_playwright() as p:
-        b = p.chromium.launch(channel="chrome")
+        cdp = os.environ.get("OG_CDP")   # reuse a running Chrome, e.g. http://127.0.0.1:9333
+        b = p.chromium.connect_over_cdp(cdp) if cdp else p.chromium.launch(channel="chrome")
         pg = b.new_page(viewport={"width": W, "height": H})
         pg.route("**/*", lambda r: r.abort())
-        pg.set_content(TEMPLATE.replace("__FONTS__", fonts()), wait_until="load")
+        pg.set_content(TEMPLATE.replace("__FONTS__", fonts()).replace("__LOCKUP__", lockup()), wait_until="load")
         pg.evaluate("document.fonts.ready.then(() => document.fonts.size)")
         for f, src, fields, alt, url_path, img, name in todo:
             pg.evaluate(FILL, list(fields))
@@ -315,7 +306,9 @@ def main(argv):
             if new != src:
                 open(f, "w", encoding="utf-8").write(new)
             print("card", url_path)
-        b.close()
+        pg.close()
+        if not cdp:
+            b.close()
     print("%d card(s) written to site/og/" % len(todo))
     return 0
 

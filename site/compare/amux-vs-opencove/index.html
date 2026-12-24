@@ -17,21 +17,20 @@
   <meta name="twitter:title" content="amux vs OpenCove (2026): An Infinite Canvas or a Shared Board for Coding Agents">
   <meta name="twitter:description" content="amux vs OpenCove compared: agents, layout, coordination, persistence, phone access, where agents run and price. OpenCove is a free MIT desktop canvas for Claude Code and Codex sessions, terminals, tasks and notes; amux runs a team of agents on one board from a server that stays on, with a native iPhone app.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs OpenCove", "item": "https://amux.io/compare/amux-vs-opencove/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs OpenCove: An Infinite Canvas or a Shared Board for Coding Agents", "description": "amux vs OpenCove compared: agents, layout, coordination, persistence, phone access, where agents run and price. OpenCove is a free MIT desktop canvas for Claude Code and Codex sessions, terminals, tasks and notes; amux runs a team of agents on one board from a server that stays on, with a native iPhone app.", "url": "https://amux.io/compare/amux-vs-opencove/", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-opencove.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-opencove/"}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is OpenCove?", "acceptedAnswer": {"@type": "Answer", "text": "OpenCove (DeadWaveWave/opencove) is a free, MIT-licensed desktop app that puts Claude Code and Codex sessions, terminals, tasks and notes on one infinite 2D canvas, so you can see parallel agent work at a glance. It is an Electron app for macOS, Windows and Linux, in alpha, with version 0.7.0 released on December 19, 2026 and about 1,680 GitHub stars."}}, {"@type": "Question", "name": "Is OpenCove free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. OpenCove is open source under the MIT license and has no paid plan. You pay for the agent subscriptions or API keys its sessions use."}}, {"@type": "Question", "name": "Is amux an OpenCove alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, when you want agents to keep working without you watching. OpenCove is strongest as a visual desk: every agent, terminal and note sits where you put it, and the layout comes back after a restart. amux is strongest at running a team unattended: agents claim cards from a shared board, resume after usage limits and report to a native iPhone app, on your own machine or an always-on amux Cloud server from $39 a month."}}, {"@type": "Question", "name": "Can I use OpenCove from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "Only through its experimental Web UI. OpenCove's worker can serve the canvas to a browser, loopback-only by default; LAN access needs a password, and reaching it from outside your network is up to you. There is no native phone app. amux has a native iPhone and iPad app and a web app for Android, and amux Cloud serves it at your own HTTPS address."}}, {"@type": "Question", "name": "Which agents does OpenCove support?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code and Codex are the main agents. Version 0.7.0 added Antigravity CLI (agy) as an experimental agent and dropped Gemini CLI. amux runs Claude Code, Codex and Gemini CLI, plus OpenCode and Ollama, as named workers."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:image" content="https://amux.io/og/compare-amux-vs-opencove.jpg">
   <meta property="og:image:alt" content="amux vs OpenCove: An Infinite Canvas or a Shared Board for Coding Agents">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-opencove.jpg">
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -68,7 +67,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-4.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs OpenCove</span></div>
 
     <h1>amux vs OpenCove: An Infinite Canvas or a Shared Board for Coding Agents</h1>

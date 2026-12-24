@@ -18,20 +18,19 @@
   <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "Best Tools for Claude Code Users 2026", "description": "The Claude Code power-user toolkit for December 2026: amux and claude-squad for many sessions, CLAUDE.md, skills, hooks and subagents, MCP servers, ccusage for cost, git worktrees and tmux.", "url": "https://amux.io/lists/best-claude-code-tools-2026/", "datePublished": "2026-08-11", "dateModified": "2026-12-09", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/lists-best-claude-code-tools-2026.jpg"}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "ItemList", "name": "Best tools for Claude Code users 2026", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux"}, {"@type": "ListItem", "position": 2, "name": "claude-squad"}, {"@type": "ListItem", "position": 3, "name": "CLAUDE.md"}, {"@type": "ListItem", "position": 4, "name": "Skills and slash commands"}, {"@type": "ListItem", "position": 5, "name": "Hooks and subagents"}, {"@type": "ListItem", "position": 6, "name": "MCP servers"}, {"@type": "ListItem", "position": 7, "name": "ccusage"}, {"@type": "ListItem", "position": 8, "name": "git worktrees"}, {"@type": "ListItem", "position": 9, "name": "tmux and iTerm2"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Lists", "item": "https://amux.io/lists/"}, {"@type": "ListItem", "position": 3, "name": "Best Claude Code Tools 2026", "item": "https://amux.io/lists/best-claude-code-tools-2026/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is the best tool for managing multiple Claude Code sessions?", "acceptedAnswer": {"@type": "Answer", "text": "amux, if you want a team: it runs dozens of Claude Code, Codex and Gemini CLI sessions on a shared kanban board, resumes them after usage limits, alerts you when work stalls, and lets you answer every agent from an iPhone app or any phone browser. It is free to self-host, or amux Cloud runs it on your own always-on server from 39 dollars a month. For a few sessions in one terminal, claude-squad is the lighter option."}}, {"@type": "Question", "name": "What MCP servers work best with Claude Code?", "acceptedAnswer": {"@type": "Answer", "text": "A good starting set is the reference filesystem, git, fetch and memory servers from modelcontextprotocol/servers, Microsoft's Playwright MCP for browser automation, and GitHub's official MCP server for pull requests and issues. The old database and Slack reference servers were archived in 2025, so use a maintained vendor server for those."}}, {"@type": "Question", "name": "How do I see what Claude Code costs me?", "acceptedAnswer": {"@type": "Answer", "text": "Run npx ccusage@latest. ccusage reads Claude Code's local logs and reports tokens and estimated cost by day, month, session and 5-hour billing block, without sending anything anywhere. amux also shows cost per worker in its dashboard."}}, {"@type": "Question", "name": "How do I make Claude Code run overnight?", "acceptedAnswer": {"@type": "Answer", "text": "Run it on a machine that stays on, inside tmux so a closed terminal does not end it, with the tasks queued ahead of time. amux does this for you: it holds work through usage limits and resumes at the reset, alerts your phone when a worker stalls, and amux Cloud provides an always-on server if your laptop sleeps at night."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/lists-best-claude-code-tools-2026.jpg">
   <meta name="twitter:title" content="Best Tools for Claude Code Users 2026">
   <meta name="twitter:description" content="Essential Claude Code toolkit: amux fleet manager, MCP servers, slash command patterns, shell integrations. The complete power-user setup for 2026.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -67,7 +66,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/rank-1.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/lists/">Lists</a> <span class="sep">›</span> <span>Best Claude Code Tools 2026</span></div>
 
     <h1>Best Tools for Claude Code Users 2026</h1>

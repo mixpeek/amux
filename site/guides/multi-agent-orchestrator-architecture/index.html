@@ -21,17 +21,16 @@
   <meta name="twitter:title" content="How to Build a Multi-Agent Coding Orchestrator">
   <meta name="twitter:description" content="The missing infrastructure layer for parallel AI coding agents. Task boards, messaging, recovery, and cost control.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"How to Build a Multi-Agent Coding Orchestrator — Architecture Guide","description":"The architecture behind multi-agent coding systems: task boards, inter-agent messaging, atomic claiming, recovery, and cost control.","datePublished":"2026-04-18","dateModified":"2026-04-18","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","logo":{"@type":"ImageObject","url":"https://amux.io/icon-512.png"}},"image":"https://amux.io/og/guides-multi-agent-orchestrator-architecture.jpg","mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/guides/multi-agent-orchestrator-architecture/"}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Multi-Agent Orchestrator Architecture","item":"https://amux.io/guides/multi-agent-orchestrator-architecture/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is a multi-agent coding orchestrator?","acceptedAnswer":{"@type":"Answer","text":"A multi-agent coding orchestrator is the infrastructure layer that coordinates parallel AI coding agents. It handles task distribution, inter-agent messaging, conflict avoidance, fault tolerance, and cost tracking — the problems that emerge when you run more than one agent at a time."}},{"@type":"Question","name":"Why can't I just use Claude Code Agent Teams?","acceptedAnswer":{"@type":"Answer","text":"Agent Teams handles spawning and worktree isolation, but it doesn't provide persistent task tracking, inter-session messaging, a web dashboard, mobile access, cost control, or recovery for long-running sessions (resume after usage limits, stall alerts). It's the runtime layer — you still need the orchestration layer on top."}},{"@type":"Question","name":"How do agents coordinate without conflicts?","acceptedAnswer":{"@type":"Answer","text":"Through three mechanisms: atomic task claiming (SQLite CAS prevents two agents from taking the same work), git worktree isolation (each agent works on a separate branch), and inter-agent messaging (agents can notify peers about shared state changes)."}},{"@type":"Question","name":"What happens when an agent crashes at 3am?","acceptedAnswer":{"@type":"Answer","text":"Restarting a crashed agent process is not built into the amux server today. An optional macOS script (scripts/tmux-watchdog.sh, not installed by default) restarts crashed Claude Code workers. What amux does: stall detection flags board work that stops moving and an owner alert fires, so you see it. Usage limits hold delivery and resume at the provider's reset. The OS service restarts the amux server process, and on macOS a login job brings every worker back after a reboot. YOLO mode launches Claude Code with --dangerously-skip-permissions, so approval prompts never appear."}},{"@type":"Question","name":"How much does it cost to run 10 agents overnight?","acceptedAnswer":{"@type":"Answer","text":"With Claude Code Max subscription, 10 agents typically cost $0 beyond the subscription. With API keys, expect $30-150 per overnight run depending on task complexity. Per-session token tracking lets you identify expensive agents and set kill thresholds."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-multi-agent-orchestrator-architecture.jpg">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -67,7 +66,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/hours-4.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>Multi-Agent Orchestrator Architecture</span></div>
     <h1>How to Build a Multi-Agent Coding Orchestrator</h1>
 <p class="subtitle">The missing infrastructure layer between "run more agents" and "ship reliable code overnight."</p>
