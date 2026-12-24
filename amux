@@ -16328,7 +16328,8 @@ cmd_land() {
       # (or a skipped precheck) asks for a land alone: neither shares a gate.
       local _lg_fold="$_lg_dir/scripts/land_gate_fold.py"
       { [ "$remote/$branch" = origin/main ] && [ "$batch" = 1 ] && [ -f "$_lg_fold" ]; } || _lg_fold=""
-      AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
+      if [ "$_lg_w" = refused ]; then _lg_rc=5
+      else AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?; fi
       AMUX_LAND_GATE_S=$(( $(date +%s) - _lg_t0 )); export AMUX_LAND_GATE_S
     else
       _lg_rc=5

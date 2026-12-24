@@ -16,6 +16,11 @@ nothing here. Its Rust leg and its e2e server's tests are decided by CI on the
 composed commit, so it waits in its own line (AMUX_LAND_GATE_CI_SLOTS) instead
 of behind the two compile slots. 27 gates stood in that line at 14:35 that day.
 
+`refused` (2026-12-23): a commit that needs a `Revert:` trailer has none. The
+gate refuses that whatever the tests say, in a second, and one land waited
+38 min in line to hear it. `amux land` stops before the line on this word; an
+older one queues as before and the gate itself refuses.
+
     land_gate_weight.py [--files F...]   (default: HEAD against origin/main)
 """
 import os
@@ -64,6 +69,15 @@ def main(argv):
         else:
             repo = g.git(".", "rev-parse", "--show-toplevel").strip()
             base = g.git(repo, "merge-base", os.environ.get("AMUX_LAND_GATE_MAIN", "origin/main"), "HEAD").strip()
+            missing = g.revert_leg(repo, base, "HEAD", g.load_tiers(repo)[0])["missing"]
+            for m in missing:
+                sys.stderr.write("  %s %s touches %s and has no `Revert: <how to undo it>` trailer\n" % (
+                    m["commit"], m["subject"], ", ".join(m["files"])))
+            if missing:
+                sys.stderr.write("amux land: refused before the line, as the gate would refuse it after "
+                                 "(verdict=land_gate_refused_early reason=revert_missing)\n")
+                print("refused")
+                return
             files = [f for f in g.git(repo, "diff", "--name-only", base, "HEAD").splitlines() if f]
         print(weight(files, repo))
     except Exception as e:

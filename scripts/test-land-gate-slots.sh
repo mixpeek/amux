@@ -205,6 +205,16 @@ done
 [ "$(PRESSURE=critical w e2e/a.spec.ts)" = light ] && ok "ci: a light change stays light on a critical host" || bad "critical light reads $(PRESSURE=critical w e2e/a.spec.ts)"
 [ "$(PRESSURE=strained w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: strained is not critical" || bad "strained reads $(PRESSURE=strained w crates/amux-server/src/api/board.rs)"
 [ "$(PRESSURE=critical AMUX_LAND_GATE_CI_RUST=off w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: AMUX_LAND_GATE_CI_RUST=off keeps it a build" || bad "ci off reads ci"
+# 7c. A missing Revert: trailer is refused before the line, by the gate's own rule.
+V="$H/revert"; git init -q -b main "$V"
+v() { git -C "$V" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null "$@"; }
+mkdir -p "$V/scripts/git-hooks"; printf '[deep]\nscripts/git-hooks/**\n' > "$V/scripts/review-tiers.txt"
+v add -A; v commit -qm base; v update-ref refs/remotes/origin/main HEAD
+vw() { (cd "$V" && AMUX_LAND_GATE_PRESSURE=ok AMUX_LAND_GATE_PREBUILT_SERVER=/bin/sh python3 "$WT/scripts/land_gate_weight.py" 2>"$H/vw.err"); }
+echo x > "$V/scripts/git-hooks/h"; v add -A; v commit -qm "deep, no trailer"
+{ [ "$(vw)" = refused ] && grep -q 'verdict=land_gate_refused_early' "$H/vw.err"; } && ok "refused early: a deep change with no Revert:" || bad "no trailer reads $(vw): $(cat "$H/vw.err")"
+v commit -q --amend -m "deep, with it" -m "Revert: git revert"
+[ "$(vw)" = refused ] && bad "a change with its Revert: is refused early" || ok "a change with its Revert: gets in line"
 # Outside a git checkout too: the push hook runs this test in a `git archive` copy.
 mkdir -p "$H/arch/scripts" "$H/arch/crates/amux-server"
 cp "$WT/scripts/land_gate.py" "$WT/scripts/land_gate_weight.py" "$H/arch/scripts/"; cp "$WT/crates/amux-server/Cargo.toml" "$H/arch/crates/amux-server/"
