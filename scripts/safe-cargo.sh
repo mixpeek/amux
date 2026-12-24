@@ -94,27 +94,43 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # them and compiles the plain library, so at most one heavy compile runs at a
 # time (measured 2026-12-01: step 2 compiled lib and bins, and lib --test was
 # fresh). Its own call through this script holds and releases its own slot.
+# `test -p amux-server` does the same pair unless it asks for only one of them:
+# `--lib --test vault_spend_limits` ran 11.3 GB beside 8.5 GB (family RCA
+# 20261223-191820). It is split the same way, with `-p amux-server` for
+# `--workspace`. A command with its own profile or features is left whole: the
+# first step would build something the second cannot reuse.
 # On by default when two ~10 GB compiles would pass 15% of this host's RAM
 # (under 133 GB); AMUX_CARGO_SPLIT_LIB_TESTS=1 forces it, 0 turns it off.
 _split="${AMUX_CARGO_SPLIT_LIB_TESTS:-auto}"
 if [ "$_split" != 0 ]; then
-  _sub=""; _ws=0; _lib=0
+  _sub=""; _ws=0; _lib=0; _srv=0; _other=0; _own=0; _prev=""
   for _a in "$@"; do
     case "$_a" in
+      --) break ;;
       --workspace|--all) _ws=1 ;;
       --lib|--no-run=lib) _lib=1 ;;
+      --test|--test=*|--tests|--bin|--bin=*|--bins|--all-targets|--example|--example=*|--examples|--bench|--bench=*|--benches|--doc) _other=1 ;;
+      --release|-r|--profile|--profile=*|--cargo-profile|--cargo-profile=*|--features|--features=*|-F*|--all-features|--no-default-features|--target|--target=*) _own=1 ;;
+      -pamux-server|--package=amux-server) _srv=1 ;;
+      amux-server) case "$_prev" in -p|--package) _srv=1 ;; esac ;;
     esac
+    _prev="$_a"
   done
+  # Which of the two compiles the package build needs: the library tests alone
+  # (--lib), the plain library alone (--test x), or both (both, or neither named).
+  _pair=0
+  [ "$_srv" = 1 ] && [ "$_ws" = 0 ] && [ "$_own" = 0 ] && [ "$_lib" = "$_other" ] && _pair=1
   case "${1:-}" in test) _sub=test ;; nextest) [ "${2:-}" = run ] && _sub=nextest ;; esac
   if [ "$_split" = auto ]; then
     _hm="${AMUX_CARGO_HOST_MB:-$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || awk '/^MemTotal:/ {printf "%.0f", $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
     case "$_hm" in ''|*[!0-9]*) _hm=0 ;; esac
     [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
   fi
-  if [ -n "$_sub" ] && [ "$_ws" = 1 ] && [ "$_lib" = 0 ]; then
+  if [ -n "$_sub" ] && { [ "$_ws$_lib" = 10 ] || [ "$_pair" = 1 ]; }; then
     _t0=$(date +%s)
     _src=0
-    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" test --no-run --workspace --lib --quiet >/dev/null 2>&1 || _src=$?
+    if [ "$_pair" = 1 ]; then _scope=(-p amux-server); else _scope=(--workspace); fi
+    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" test --no-run "${_scope[@]}" --lib --quiet >/dev/null 2>&1 || _src=$?
     echo "safe-cargo.sh: built the library test harnesses first in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=cargo_lib_tests_first)" >&2
   fi
 fi

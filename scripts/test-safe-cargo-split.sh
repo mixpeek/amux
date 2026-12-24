@@ -27,4 +27,16 @@ run env AMUX_CARGO_HOST_MB=262144 bash "$ROOT/scripts/safe-cargo.sh" nextest run
 [ "$(wc -l < "$T/calls" | tr -d ' ')" = 1 ] && ok "a 256 GB host is not split by default" || bad "big host: $(tr '\n' '|' < "$T/calls")"
 run bash "$ROOT/scripts/safe-cargo.sh" check --workspace
 [ "$(wc -l < "$T/calls" | tr -d ' ')" = 1 ] && ok "a check is not split" || bad "check: $(tr '\n' '|' < "$T/calls")"
+# Family RCA 20261223-191820: one package builds the same pair, 11.3 GB beside 8.5.
+first="test --no-run -p amux-server --lib --quiet"
+two() { run bash "$ROOT/scripts/safe-cargo.sh" "$@"; [ "$(sed -n 1p "$T/calls" 2>/dev/null)" = "$first" ] && [ "$(sed -n 2p "$T/calls")" = "$*" ] && [ "$(wc -l < "$T/calls" | tr -d ' ')" = 2 ] \
+  && ok "split: $*" || bad "not split: $* -> $(tr '\n' '|' < "$T/calls" 2>/dev/null)"; }
+one() { run bash "$ROOT/scripts/safe-cargo.sh" "$@"; [ "$(cat "$T/calls" 2>/dev/null)" = "$*" ] && ok "whole: $*" || bad "split: $* -> $(tr '\n' '|' < "$T/calls" 2>/dev/null)"; }
+two test -p amux-server --lib --test vault_spend_limits -- api::v spending_limits
+two test -p amux-server
+two nextest run --package amux-server --lib --tests
+one test -p amux-server --test board_api
+one test -p amux-core
+one test -p amux-server --release
+one test -p amux-server --lib -- --test
 [ "$fail" = 0 ] && echo "test-safe-cargo-split: all checks passed" || { echo "test-safe-cargo-split: FAILED"; exit 1; }
