@@ -98,6 +98,14 @@ install_guard_only() {
   # destroyed. Missing files are installed (and must then be committed in that
   # repo); divergent ones are classified by the guard-features tokens below.
   local hooksdir="$target/.git/hooks" hp tracked_hooks=0
+  # A push runs minutes of pre-push gates before git sends anything, and
+  # GitHub closed the idle SSH connection under them four times on 2026-12-23
+  # ("Connection to ssh.github.com closed by remote host"). A keepalive holds
+  # it open. Set only when the repo has no ssh command of its own.
+  if [ -z "$(git -C "$target" config --get core.sshCommand 2>/dev/null)" ]; then
+    git -C "$target" config core.sshCommand "ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=20" \
+      && echo "  ok   $target core.sshCommand keeps a long push alive (verdict=ssh_keepalive_set)"
+  fi
   hp=$(git -C "$target" config core.hooksPath 2>/dev/null || true)
   if [ -n "$hp" ]; then
     case "$hp" in /*) hooksdir="$hp" ;; *) hooksdir="$target/$hp" ;; esac

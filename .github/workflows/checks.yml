@@ -1317,3 +1317,4 @@ jobs:
           # normal checkout, which is exactly how this went unnoticed. Both
           # directions confirmed to fail before wiring in.
           ./scripts/test-install-hooks-worktree.sh
+          bash scripts/test-install-hooks-ssh-keepalive.sh
