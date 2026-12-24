@@ -17,6 +17,7 @@
                                 (the machine types that fit, cheapest first, and the one to use)
     amux box receipts
     amux box up NAME --provider gke --context CTX --namespace NS --image IMAGE ...
+    amux box up NAME --provider gke --target T | amux box targets | request | results | logs
                                 (a Kubernetes Job in a cluster you name: scripts/amux-box-gke.py)
 
 A box ends on whichever comes first:
@@ -2821,7 +2822,15 @@ def cmd_ls(a):
         if s.get("state") == "deleted" and not a.all:
             continue
         left = (s["expires"] - int(time.time())) // 60
-        say(f"{s['id']:<34} {s.get('state', '?'):<18} {s['machine']:<16} owner={s['owner']} left={left}m goal={s['goal'][:60]!r}")
+        state, extra = s.get("state", "?"), ""
+        if s.get("provider") == "gke" and state in ("running", "creating"):
+            # A Job's state is the cluster's to say: Pending, Running, Succeeded or Failed, and its age.
+            try:
+                state, age = gke_helper().cluster_state_of(s, sys.modules[__name__])
+                extra = f" age={age}"
+            except Exception as e:  # noqa: BLE001 - a listing never dies on one unreadable cluster
+                extra = f" (cluster unread: {str(e)[:80]})"
+        say(f"{s['id']:<34} {state:<18} {s['machine']:<16} owner={s['owner']} left={left}m{extra} goal={s['goal'][:60]!r}")
 
 
 def remote_cmd(rest: list) -> str:
@@ -2862,15 +2871,20 @@ def cmd_receipts(a):
 # ── Kubernetes (GKE) as a cloud for boxes (owner, 2026-12-24: "add gcp as a provider for amux box
 # and do amux box in their cluster"). A GKE box is a Job in a cluster somebody else owns, so it has
 # its own verbs' flags; scripts/amux-box-gke.py holds all of it and this file only routes to it.
-GKE_VERBS = ("down", "reap", "ssh", "send", "pull", "verify", "provision", "logs")
+GKE_VERBS = ("down", "reap", "ssh", "send", "pull", "verify", "provision", "logs", "results")
+GKE_ONLY = ("targets", "request", "results", "logs")   # verbs no other provider has
 
 
 def gke_route(argv: list) -> bool:
     """Whether this call is for a GKE box: `--provider gke`, AMUX_BOX_PROVIDER=gke on `up`, or a verb
-    on a box whose record says gke."""
+    on a box whose record says gke. A named target (`--target`, `ls --targets`) and the verbs only
+    this provider has are GKE's too."""
     if not argv or argv[0] in ("ui-relay", "_api"):
         return False
     own = argv[:argv.index("--")] if "--" in argv else argv
+    if argv[0] in GKE_ONLY or any(x in ("--target", "--targets", "--from-request") or x.startswith(("--target=", "--from-request="))
+                                  for x in own[1:]):
+        return True
     for i, x in enumerate(own):
         if x == "--provider" and i + 1 < len(own):
             return own[i + 1] == "gke"
@@ -2927,7 +2941,8 @@ def main(argv=None):
     up.add_argument("--include-key", action="append", default=[], help="copy an env key the box allowlist keeps here")
     up.add_argument("--with-data", action="store_true", help="also move CRM, calendar and journal rows (default: settings only)")
     up.add_argument("--provider", default="", choices=["", "gcp", "modal"],
-                    help="gcp (default, or AMUX_BOX_PROVIDER) or modal; gke has its own flags (docs/design/amux-box.md, GKE)")
+                    help="gcp (default, or AMUX_BOX_PROVIDER) or modal; gke has its own flags and verbs "
+                         "(targets, request, results, logs: docs/design/amux-box.md, GKE)")
     up.add_argument("--agent", default="", choices=["", "codex", "claude", "gemini"],
                     help="the worker the box starts on its goal (default AMUX_BOX_AGENT, else codex)")
     up.add_argument("--no-worker", action="store_true", help="start no worker on the goal; you drive the box")

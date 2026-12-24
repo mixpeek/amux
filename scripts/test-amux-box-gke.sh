@@ -18,6 +18,7 @@ case "$*" in
   *"get namespace"*)
     [[ -n "${FAKE_NS_MISSING:-}" ]] && { echo 'Error from server (NotFound): namespaces "team-a" not found' >&2; exit 1; }
     echo "namespace/team-a" ;;
+  *"auth whoami"*) echo "${FAKE_WHOAMI:-system:admin}" ;;
   *"auth can-i"*) echo "${FAKE_CAN_I:-yes}" ;;
   *"get serviceaccount"*)
     [[ -n "${FAKE_SA_MISSING:-}" ]] && { echo 'Error from server (NotFound): serviceaccounts "runner" not found' >&2; exit 1; }
@@ -31,9 +32,10 @@ case "$*" in
     [[ -f "$FAKE_JOB" ]] || { echo 'Error from server (NotFound): jobs.batch not found' >&2; exit 1; }
     if [[ "$*" == *"-o json"* ]]; then cat "$FAKE_JOB"; else echo "job.batch/x"; fi ;;
   *"get pods"*) echo '{"items": [{"spec": {"nodeName": "gpu-node-1"}, "status": {"phase": "Running"}}]}' ;;
-  *"create -f -"*) cat > "$FAKE_STDIN"; python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); json.dump({"metadata": d["metadata"], "spec": d["spec"], "status": {"active": 1}}, open(sys.argv[2], "w")); print("job.batch/" + d["metadata"]["name"] + " created")' "$FAKE_STDIN" "$FAKE_JOB" ;;
+  *"create -f -"*) cat > "$FAKE_STDIN"; python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); json.dump({"metadata": d["metadata"], "spec": d["spec"], "status": {"active": 1, "ready": 1, "startTime": "2020-01-01T00:00:00Z"}}, open(sys.argv[2], "w")); print("job.batch/" + d["metadata"]["name"] + " created")' "$FAKE_STDIN" "$FAKE_JOB" ;;
   *"delete job"*"--dry-run=server"*) echo "job.batch/$(sed -E 's/.*delete job ([^ ]+).*/\1/' <<< "$*")" ;;
   *"delete job"*) rm -f "$FAKE_JOB"; echo "job.batch deleted" ;;
+  *" logs "*) echo "a line of the log" ;;
   *" exec "*"tar -cf -"*) COPYFILE_DISABLE=1 tar -cf - -C "$FAKE_ROOT" -- $(sed -E 's/.* -- tar -cf - -C \/ -- //' <<< "$*") ;;
   *" exec "*) cat > "$FAKE_STDIN" 2>/dev/null || true; echo "ran" ;;
   *) echo "fake kubectl: unhandled $*" >&2; exit 9 ;;
@@ -121,7 +123,7 @@ ok "the Secret is looked up by name with default output only" 'grep -q "get secr
 ok "the price is printed as an estimate" 'grep -q "cost: about 1.068 USD/h" "$T/out" && grep -q "This is an estimate" "$T/out"'
 ok "the record is one the Boxes tab reads" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"provider\"]==\"gke\" and d[\"state\"]==\"running\" and all(k in d for k in (\"id\",\"created\",\"expires\",\"machine\",\"owner\",\"goal\"))" "$T/boxes/box-train-1.json"'
 python3 "$BOX" ls > "$T/out" 2>&1 < /dev/null
-ok "amux box ls shows it beside other boxes" 'grep -q "^box-train-1 .*running.*owner=bench-lane" "$T/out"'
+ok "amux box ls shows it beside other boxes, with its state and age read from the cluster" 'grep -q "^box-train-1 .*Running.*owner=bench-lane.* age=[0-9]*d" "$T/out"'
 
 # 6. send and ssh go through kubectl exec; verify checks the Job.
 : > "$T/log"; echo "payload" | gke_in send train-1 --stdin -- sh -c 'cat > /scratch/in.txt'
@@ -149,12 +151,12 @@ ok "pull brings an allowlisted folder back and leaves links on the box" '[[ $(ca
 # 8. down: the gate, then the server's preview and the delete as two calls, in that order.
 rm -f "$T/gate.open"
 : > "$T/log"; gke down train-1 --config "$T/gke.json" --gate-ack
-ok "down in a guarded namespace is refused while its gate refuses" '[[ $(cat "$T/rc") == 4 ]] && [[ $(calls "delete") == 0 ]] && [[ -f "$FAKE_JOB" ]]'
+ok "down in a guarded namespace is refused while its gate refuses" '[[ $(cat "$T/rc") == 4 ]] && [[ $(calls " delete job ") == 0 ]] && [[ -f "$FAKE_JOB" ]]'
 : > "$T/log"; gke down train-1 --dry-run
-ok "down --dry-run runs the server preview only" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "delete job") == 1 ]] && grep -q "delete job box-train-1 --dry-run=server -o name" "$T/log" && [[ -f "$FAKE_JOB" ]]'
+ok "down --dry-run runs the server preview only" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls " delete job ") == 1 ]] && grep -q "delete job box-train-1 --dry-run=server -o name" "$T/log" && [[ -f "$FAKE_JOB" ]]'
 : > "$T/gate.open"
 : > "$T/log"; gke down train-1 --config "$T/gke.json" --why "test over"
-ok "down previews on the server, then deletes, as two kubectl calls in that order" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "delete job") == 2 ]] && [[ "$(grep "delete job" "$T/log" | sed -n 1p)" == *"--dry-run=server -o name" ]] && [[ "$(grep "delete job" "$T/log" | sed -n 2p)" == *"delete job box-train-1 --wait=false" ]] && [[ ! -f "$FAKE_JOB" ]]'
+ok "down previews on the server, then deletes, as two kubectl calls in that order" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls " delete job ") == 2 ]] && [[ "$(grep " delete job " "$T/log" | sed -n 1p)" == *"--dry-run=server -o name" ]] && [[ "$(grep " delete job " "$T/log" | sed -n 2p)" == *"delete job box-train-1 --wait=false" ]] && [[ ! -f "$FAKE_JOB" ]]'
 ok "down writes a receipt with an estimated price and marks the box deleted" 'grep -q "\"id\": \"box-train-1\".*\"why\": \"test over\".*\"provider\": \"gke\"" "$T/boxes/receipts.jsonl" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"state\"]==\"deleted\"" "$T/boxes/box-train-1.json"'
 python3 "$BOX" receipts > "$T/out" 2>&1 < /dev/null
 ok "amux box receipts lists it" 'grep -q "^box-train-1 .*test over" "$T/out"'
@@ -167,15 +169,199 @@ cat > "$FAKE_JOBS" <<'EOF'
  {"metadata": {"name": "box-new", "creationTimestamp": "2020-01-01T00:00:00Z", "labels": {"amux.io/box": "box-new", "amux.io/owner": "bench-lane", "amux.io/delete-after": "2099-01-01"}}, "status": {"active": 1}}]}
 EOF
 : > "$T/log"; gke ls --provider gke --context ctx-a --namespace team-a
-ok "ls --provider gke lists the cluster's Jobs by label" 'grep -q "get jobs -l amux.io/box -o json" "$T/log" && grep -q "^box-old .*delete_after=2020-01-02 (past)" "$T/out" && grep -q "^box-new .*active" "$T/out"'
+ok "ls --provider gke lists the cluster's Jobs by label" 'grep -q "get jobs -l amux.io/box -o json" "$T/log" && grep -q "^box-old .*delete_after=2020-01-02 (past)" "$T/out" && grep -q "^box-new .*Active .*age=" "$T/out" && grep -q "^box-old .*Pending" "$T/out"'
 : > "$T/log"; gke reap --provider gke --context ctx-a --namespace team-a
-ok "reap deletes this worker's box past its delete-after, previewed first, and no other" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "delete job box-old") == 2 && $(calls "delete job box-theirs") == 0 && $(calls "delete job box-new") == 0 ]] && grep -q "verdict=box_reaped namespace=team-a due=1 failed=0" "$T/out"'
+ok "reap deletes this worker's box past its delete-after, previewed first, and no other" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls " delete job box-old") == 2 && $(calls " delete job box-theirs") == 0 && $(calls " delete job box-new") == 0 ]] && grep -q "verdict=box_reaped namespace=team-a due=1 failed=0" "$T/out"'
 
 # 10. quote says what it is.
 gke quote --provider gke --config "$T/gke.json" --cpu 8 --memory 32Gi --gpu 1 --ttl 2h
 ok "quote prints an hourly estimate from the config's prices" '[[ $(cat "$T/rc") == 0 ]] && grep -q "about 1.068 USD/h, at most about 2.14 USD over 2 h. This is an estimate" "$T/out"'
 gke quote --provider gke --cpu 8 --memory 32Gi
 ok "quote with no prices says unmeasured, never 0 USD" '[[ $(cat "$T/rc") == 1 ]] && grep -q "cost: unmeasured (no prices in the gke config" "$T/out"'
+
+# 11. A named target: the Job holds what the cluster's admission rules ask of a pod. The example in
+#     docs/design/examples is the target; only its gate is pointed at this test's own script.
+EX="$HERE/../docs/design/examples/amux-box-gke-target.json"
+python3 - "$EX" "$T/gate.sh" > "$T/targets.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["targets"]["research-a"]["mutation_gate_cmd"] = sys.argv[2] + " {context} {namespace} {what}"
+print(json.dumps(d))
+PY
+TG=(--provider gke --config "$T/targets.json" --target research-a)
+: > "$T/log"; gke up smoke-1 "${TG[@]}" --args smoke --delete-after 2099-01-31 --dry-run
+python3 - "$T/out" > "$T/render" 2>&1 <<'PY' || true
+import json, sys
+text = open(sys.argv[1]).read()
+d = json.loads(text[:text.rindex("\n}") + 2])
+pod = d["spec"]["template"]["spec"]
+c = pod["containers"][0]
+tol = pod["tolerations"]
+env = {e["name"]: e["value"] for e in c["env"]}
+image = "us-east1-docker.pkg.dev/my-project/research/runner@sha256:" + "0" * 64
+checks = {
+    "namespace": d["metadata"]["namespace"] == "research-a",
+    "service_account": pod["serviceAccountName"] == "research-a-job",
+    "pool_selector": pod["nodeSelector"] == {"cloud.google.com/gke-nodepool": "research-a-gpu"},
+    "gpu_toleration": {"key": "nvidia.com/gpu", "operator": "Equal", "value": "present", "effect": "NoSchedule"} in tol,
+    "tenant_toleration": {"key": "example.com/tenant", "operator": "Equal", "value": "team-a", "effect": "NoSchedule"} in tol,
+    "research_toleration": {"key": "example.com/research", "operator": "Equal", "value": "research-a", "effect": "NoSchedule"} in tol and len(tol) == 3,
+    "gpu_limit": c["resources"]["limits"]["nvidia.com/gpu"] == "1",
+    "cpu_memory_requests_and_limits": all(c["resources"][x].get(y) for x in ("requests", "limits") for y in ("cpu", "memory")),
+    "host_aliases": pod["hostAliases"] == [{"ip": "199.36.153.8", "hostnames": ["storage.googleapis.com"]},
+                                           {"ip": "169.254.169.254", "hostnames": ["metadata.google.internal"]}],
+    "token_not_mounted": pod["automountServiceAccountToken"] is False,
+    "labels": all(m["labels"].get("example.com/owner") == "research-lane" and m["labels"].get("example.com/cost-center") == "team-a"
+                  for m in (d["metadata"], d["spec"]["template"]["metadata"])),
+    "image_by_digest": c["image"] == image and c["imagePullPolicy"] == "IfNotPresent",
+    "args_not_sleep": c.get("args") == ["smoke"] and "command" not in c and "workingDir" not in c,
+    "env_filled": env["RUN_NAME"] == "smoke-1" and env["IMAGE_DIGEST"] == image and env["RESULTS"].endswith("/results/smoke-1"),
+    "shm_and_scratch": {"name": "shm", "emptyDir": {"medium": "Memory", "sizeLimit": "2Gi"}} in pod["volumes"]
+                       and {"name": "scratch", "emptyDir": {"sizeLimit": "10Gi"}} in pod["volumes"]
+                       and {"name": "shm", "mountPath": "/dev/shm"} in c["volumeMounts"],
+    "security_context": c["securityContext"] == {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+    "one_completion": d["spec"]["completions"] == 1 and d["spec"]["backoffLimit"] == 0,
+    "service_links_off": pod["enableServiceLinks"] is False and pod["terminationGracePeriodSeconds"] == 60
+                         and pod["dnsConfig"] == {"options": [{"name": "timeout", "value": "1"}, {"name": "attempts", "value": "1"}]},
+}
+for k, v in checks.items():
+    print(k, v)
+PY
+for c in namespace service_account pool_selector gpu_toleration tenant_toleration research_toleration gpu_limit cpu_memory_requests_and_limits \
+         host_aliases token_not_mounted labels image_by_digest args_not_sleep env_filled shm_and_scratch security_context one_completion service_links_off; do
+  ok "a Job from the example target: $c" 'grep -q "^'"$c"' True$" "$T/render"'
+done
+ok "a target's dry run makes no kubectl call" '[[ $(cat "$T/rc") == 0 && ! -s "$T/log" ]]'
+
+# 12. A flag wins over the target.
+gke up smoke-1 "${TG[@]}" --delete-after 2099-01-31 --dry-run --cpu 2 --memory 6Gi --cpu-limit 4 --memory-limit 8Gi \
+    --service-account other-job --host-alias 10.0.0.9=a.example,b.example --automount-token true --pod-label stage=smoke \
+    --command python3 --command /app/run.py --working-dir /work --run-as-user 1000 --env RESULTS=gs://elsewhere/x --image-pull-policy Always
+python3 - "$T/out" > "$T/render" 2>&1 <<'PY' || true
+import json, sys
+text = open(sys.argv[1]).read()
+d = json.loads(text[:text.rindex("\n}") + 2])
+pod = d["spec"]["template"]["spec"]; c = pod["containers"][0]
+r = c["resources"]
+print("override", r["requests"]["cpu"] == "2" and r["requests"]["memory"] == "6Gi" and r["limits"]["cpu"] == "4" and r["limits"]["memory"] == "8Gi"
+      and pod["serviceAccountName"] == "other-job" and pod["hostAliases"] == [{"ip": "10.0.0.9", "hostnames": ["a.example", "b.example"]}]
+      and pod["automountServiceAccountToken"] is True and d["spec"]["template"]["metadata"]["labels"]["stage"] == "smoke"
+      and "stage" not in d["metadata"]["labels"] and c["command"] == ["python3", "/app/run.py"] and c["workingDir"] == "/work"
+      and pod["securityContext"] == {"runAsUser": 1000, "runAsNonRoot": True} and c["imagePullPolicy"] == "Always"
+      and {e["name"]: e["value"] for e in c["env"]}["RESULTS"] == "gs://elsewhere/x"
+      and pod["nodeSelector"] == {"cloud.google.com/gke-nodepool": "research-a-gpu"})
+PY
+ok "a flag wins over the target, and what no flag names stays the target's" 'grep -q "^override True$" "$T/render"'
+gke up smoke-1 "${TG[@]}" --dry-run --env HF_TOKEN=abc
+ok "--env refuses a name that reads like a credential" '[[ $(cat "$T/rc") == 2 ]] && grep -q "reads like a credential" "$T/out"'
+gke up smoke-1 "${TG[@]}" --dry-run --image registry.example/img:latest
+ok "a target that takes images by digest refuses a tag" '[[ $(cat "$T/rc") == 2 ]] && grep -q "takes an image by digest" "$T/out"'
+gke up smoke-1 --provider gke --config "$T/targets.json" --target nowhere --dry-run
+ok "an unknown target is refused, naming the ones there are" '[[ $(cat "$T/rc") == 2 ]] && grep -q "no target nowhere .*targets: research-a" "$T/out"'
+gke targets --config "$T/targets.json"
+ok "amux box targets lists the target with what it pins" 'grep -q "^research-a .*namespace=research-a .*pool=research-a-gpu .*starts_as=team-a:starter .*node_usd_hour=0.85" "$T/out"'
+gke ls --targets --config "$T/targets.json"
+ok "ls --targets lists them too" 'grep -q "^research-a " "$T/out"'
+gke quote --provider gke --config "$T/targets.json" --target research-a --ttl 2h
+ok "a target's node price is the estimate" 'grep -q "about 0.850 USD/h, at most about 1.70 USD over 2 h. This is an estimate (one whole node of the pool" "$T/out"'
+
+# 13. Who may start it. A caller the target does not name is refused before anything is made.
+cat > "$T/nodes-a.json" <<'EOF'
+{"items": [{"metadata": {"name": "gpu-a-1"}, "spec": {"taints": [{"key": "nvidia.com/gpu", "value": "present", "effect": "NoSchedule"},
+  {"key": "example.com/tenant", "value": "team-a", "effect": "NoSchedule"}, {"key": "example.com/research", "value": "research-a", "effect": "NoSchedule"}]},
+  "status": {"allocatable": {"nvidia.com/gpu": "1"}}}]}
+EOF
+rm -f "$FAKE_JOB"
+: > "$T/log"; : > "$T/gate.calls"; FAKE_NODES="$T/nodes-a.json" gke up smoke-1 "${TG[@]}" --args smoke --delete-after 2099-01-31
+ok "a caller the target does not name is refused, and nothing is created" '[[ $(cat "$T/rc") == 3 ]] && [[ $(calls "create -f") == 0 ]] && [[ ! -s "$T/gate.calls" ]] && [[ ! -e "$T/boxes/box-smoke-1.json" ]] && grep -q "Nothing was created" "$T/out"'
+ok "the refusal names the caller, the identity the target expects, and who must start it" 'grep -q "you are:            system:admin (amux worker bench-lane)" "$T/out" && grep -q "the target expects: team-a:starter (target research-a); workers that may act as it: team-a-lane" "$T/out" && grep -q "The run must be started by team-a:starter" "$T/out" && grep -q "amux box request" "$T/out"'
+ok "a caller the target does not name never acts as its identity" '! grep -q -- "--as " "$T/log" && grep -q "verdict=box_gke_identity_refused" "$T/out"'
+: > "$T/log"; FAKE_CAN_I=no FAKE_NODES="$T/nodes.json" gke "${UP[@]}"
+ok "a caller with no right to create Jobs is refused with who it is, and nothing is created" '[[ $(cat "$T/rc") == 3 ]] && grep -q "you are:            system:admin" "$T/out" && grep -q "kubectl auth can-i create jobs.batch: no" "$T/out" && [[ $(calls "create -f") == 0 ]]'
+: > "$T/log"; FAKE_CAN_I=no AMUX_SESSION=team-a-lane FAKE_NODES="$T/nodes-a.json" gke up smoke-1 "${TG[@]}" --args smoke --owner bench-lane
+ok "a starter the cluster refuses is stopped the same way" '[[ $(cat "$T/rc") == 3 ]] && grep -q "you are:            team-a:starter (amux worker team-a-lane) through kubectl --as" "$T/out" && [[ $(calls "create -f") == 0 ]]'
+
+# 14. request: the Job and its start command in a folder, and nothing else.
+printf 'gs://my-research-results/staged/models/_FILES.json  %064d\n# a comment\n%s\n' 7 "$T/nodes-a.json" > "$T/inputs.txt"
+RQ=(request smoke-1 "${TG[@]}" --args smoke --cpu 2 --memory 6Gi --ttl 25m --delete-after 2099-01-31 --goal "one GPU smoke run"
+    --input-list "$T/inputs.txt" --expect-output gs://my-research-results/results/smoke-1/smoke.json --out "$T/req")
+: > "$T/log"; gke "${RQ[@]}"
+ok "request writes the folder and creates nothing" '[[ $(cat "$T/rc") == 0 ]] && [[ -s "$T/req/job.json" && -s "$T/req/request.json" && -s "$T/req/START.md" ]] && [[ ! -s "$T/log" ]] && [[ ! -e "$T/boxes/box-smoke-1.json" ]] && grep -q "created=nothing" "$T/out"'
+cat > "$T/check_request.py" <<'PY'
+import hashlib, json, sys
+root, local = sys.argv[1], sys.argv[2]
+r = json.load(open(root + "/request.json"))
+assert r["manifest_sha256"] == hashlib.sha256(open(root + "/job.json", "rb").read()).hexdigest()
+assert r["image_digest"] == "sha256:" + "0" * 64 and r["start_identity"] == "team-a:starter"
+assert r["inputs"][0] == {"name": "gs://my-research-results/staged/models/_FILES.json", "sha256": "0" * 63 + "7", "sha256_from": "given"}
+assert r["inputs"][1]["sha256"] == hashlib.sha256(open(local, "rb").read()).hexdigest() and r["inputs"][1]["sha256_from"] == "hashed here"
+assert r["expected_outputs"] == ["gs://my-research-results/results/smoke-1/smoke.json"]
+assert r["start"]["kubectl"][:7] == ["kubectl", "--context", "gke_my-project_us-east1_my-cluster", "--as", "team-a:starter", "-n", "research-a"]
+assert r["node_pool"] == {"name": "research-a-gpu", "project": "my-project", "location": "us-east1", "cluster": "my-cluster"}
+assert r["checks"] is None
+PY
+ok "the request holds the manifest hash, image digest, inputs with sha256, outputs and the start command" 'python3 "$T/check_request.py" "$T/req" "$T/nodes-a.json" 2>> "$T/out"'
+ok "START.md says who starts it, how, and how to see the pool back at zero" 'grep -q "team-a:starter" "$T/req/START.md" && grep -q "amux box up --provider gke --from-request" "$T/req/START.md" && grep -q -- "--as team-a:starter -n research-a create --dry-run=server" "$T/req/START.md" && grep -q "amux box verify smoke-1 --pool --target research-a" "$T/req/START.md" && grep -q "gcloud container node-pools describe research-a-gpu" "$T/req/START.md" && grep -q "amux box results smoke-1 --from gs://my-research-results/results/smoke-1/smoke.json" "$T/req/START.md"'
+: > "$T/log"; gke "${RQ[@]}" --check
+ok "request --check adds reads only" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "create -f") == 0 && $(calls " delete job ") == 0 ]] && [[ $(calls "^kubectl ") == 3 ]] && grep -q "\"caller_may_start\": false" "$T/req/request.json" && grep -q "the requester may not start it" "$T/req/START.md"'
+
+# 15. The identity the target names starts exactly the Job in the folder, acting as it.
+: > "$T/log"; : > "$T/gate.calls"; AMUX_SESSION=team-a-lane FAKE_NODES="$T/nodes-a.json" gke up --provider gke --from-request "$T/req"
+ok "up --from-request, by a starter, creates that exact Job as the target's identity after the gate" '[[ $(cat "$T/rc") == 0 ]] && grep -q "kubectl --context gke_my-project_us-east1_my-cluster --as team-a:starter -n research-a create -f -" "$T/log" && grep -q "gate saw gke_my-project_us-east1_my-cluster research-a amux box up box-smoke-1" "$T/gate.calls" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))==json.load(open(sys.argv[2]))" "$FAKE_STDIN" "$T/req/job.json" && grep -q "as=team-a:starter" "$T/out"'
+cp -R "$T/req" "$T/req-edited"; sed -i.bak 's/"smoke"/"other"/' "$T/req-edited/job.json"
+: > "$T/log"; AMUX_SESSION=team-a-lane gke up --provider gke --from-request "$T/req-edited"
+ok "a request whose job.json was changed is refused" '[[ $(cat "$T/rc") == 3 ]] && grep -q "is not the file this request was written with" "$T/out" && [[ ! -s "$T/log" ]]'
+
+# 16. ls, logs, verify and results for a finished Job, from the target alone (another worker's view:
+#     it has no record of the box).
+mv "$T/boxes/box-smoke-1.json" "$T/box-smoke-1.record"
+python3 - "$FAKE_JOB" "$FAKE_JOBS" <<'PY'
+import json, sys
+j = json.load(open(sys.argv[1]))
+j["metadata"]["creationTimestamp"] = "2020-01-01T00:00:00Z"
+j["status"] = {"succeeded": 1, "startTime": "2020-01-01T00:00:00Z", "completionTime": "2020-01-01T00:10:00Z",
+               "conditions": [{"type": "Complete", "status": "True"}]}
+json.dump(j, open(sys.argv[1], "w")); json.dump({"items": [j]}, open(sys.argv[2], "w"))
+PY
+: > "$T/log"; gke ls "${TG[@]}"
+ok "ls --target shows the finished Job as Succeeded with its age" 'grep -q "^box-smoke-1 .*Succeeded .*age=[0-9]*d" "$T/out" && ! grep -q -- "--as " "$T/log"'
+: > "$T/log"; gke logs smoke-1 --target research-a --config "$T/targets.json" --tail 5
+ok "logs reads the pod log of the Job with kubectl logs" 'grep -q "kubectl --context gke_my-project_us-east1_my-cluster -n research-a logs job/box-smoke-1 -c box --tail=5" "$T/log" && grep -q "a line of the log" "$T/out"'
+mkdir -p "$T/gbin"
+cat > "$T/gbin/gcloud" <<'EOF'
+#!/usr/bin/env bash
+echo "gcloud $*" >> "$FAKE_LOG"
+case "$*" in
+  "storage cp --recursive "*) src="$4"; mkdir -p "$5/$(basename "$src")"; echo '{"ok": true}' > "$5/$(basename "$src")/smoke.json" ;;
+  "container node-pools describe "*) echo '{"autoscaling": {"enabled": true, "maxNodeCount": 1}, "instanceGroupUrls": ["https://www.googleapis.com/compute/v1/projects/my-project/zones/us-east1-b/instanceGroupManagers/gke-a-grp"]}' ;;
+  "compute instance-groups managed describe "*) echo "{\"targetSize\": ${FAKE_GROUP_SIZE:-0}}" ;;
+  *) echo "fake gcloud: unhandled $*" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$T/gbin/gcloud"
+RT=(--target research-a --config "$T/targets.json")
+: > "$T/log"; PATH="$T/gbin:$PATH" gke results smoke-1 --from gs://my-research-results/staged/models "${RT[@]}" --dest "$T/res"
+ok "results refuses a prefix outside the allowlist of the target and reads nothing" '[[ $(cat "$T/rc") == 3 ]] && grep -q "gs://my-research-results/staged/models is outside the allowed result prefixes (gs://my-research-results/results)" "$T/out" && [[ $(calls gcloud) == 0 ]] && [[ ! -e "$T/res" ]]'
+: > "$T/log"; PATH="$T/gbin:$PATH" gke results smoke-1 --from gs://my-research-results/results-other/x "${RT[@]}" --dest "$T/res"
+ok "results refuses a bucket path that only starts like an allowed one" '[[ $(cat "$T/rc") == 3 ]] && [[ $(calls gcloud) == 0 ]]'
+: > "$T/log"; PATH="$T/gbin:$PATH" gke results smoke-1 --from "gs://my-research-results/results/*" "${RT[@]}" --dest "$T/res"
+ok "results refuses a wildcard" '[[ $(cat "$T/rc") == 2 ]] && [[ $(calls gcloud) == 0 ]]'
+: > "$T/log"; PATH="$T/gbin:$PATH" gke results smoke-1 --from gs://my-research-results/results/smoke-1 "${RT[@]}" --dest "$T/res"
+ok "results copies an allowed prefix with a read-only gcloud storage cp" '[[ $(cat "$T/rc") == 0 ]] && grep -q "^gcloud storage cp --recursive gs://my-research-results/results/smoke-1 " "$T/log" && [[ -s "$T/res/smoke-1/smoke.json" ]] && grep -q "verdict=box_results id=box-smoke-1 .*files=1" "$T/out"'
+echo '{"items": []}' > "$T/none.json"
+: > "$T/log"; FAKE_NODES="$T/none.json" PATH="$T/gbin:$PATH" gke verify smoke-1 "${RT[@]}"
+ok "verify on a finished Job reports the pool back at zero, from the cluster and from gcloud" '[[ $(cat "$T/rc") == 0 ]] && grep -q "PASS  the Job ended well" "$T/out" && grep -q "PASS  node pool research-a-gpu is back to zero nodes  \[the cluster lists 0 node(s); its instance groups are set to 0 node(s)\]" "$T/out" && grep -q "gcloud container node-pools describe research-a-gpu --cluster=my-cluster --location=us-east1 --project=my-project" "$T/log" && [[ ! -e "$T/boxes/box-smoke-1.json" ]]'
+: > "$T/log"; FAKE_NODES="$T/nodes-a.json" FAKE_GROUP_SIZE=1 PATH="$T/gbin:$PATH" gke verify smoke-1 "${RT[@]}" --pool
+ok "verify --pool fails while a node is still up, and says to read it again" '[[ $(cat "$T/rc") == 1 ]] && grep -q "FAIL  node pool research-a-gpu is back to zero nodes  \[the cluster lists 1 node(s); its instance groups are set to 1 node(s). A pool takes some minutes" "$T/out" && [[ $(calls "get job ") == 0 ]]'
+: > "$T/log"; FAKE_NODES="$T/none.json" PATH="$T/bin:/usr/bin:/bin" gke verify smoke-1 "${RT[@]}" --pool
+ok "with no gcloud the pool is read from the cluster alone, and the gap is said" '[[ $(cat "$T/rc") == 0 ]] && grep -q "the cluster lists 0 node(s); gcloud is not on PATH, so the node pool.s own size was not read" "$T/out"'
+
+# 17. down by a caller the target does not name is refused too; the starter's down acts as the identity.
+: > "$T/log"; gke down smoke-1 "${RT[@]}"
+ok "down by a caller the target does not name deletes nothing" '[[ $(cat "$T/rc") == 3 ]] && grep -q "The run must be started by team-a:starter. Nothing was deleted" "$T/out" && [[ $(calls " delete job ") == 0 ]] && [[ -f "$FAKE_JOB" ]]'
+mv "$T/box-smoke-1.record" "$T/boxes/box-smoke-1.json"
+: > "$T/log"; : > "$T/gate.calls"; AMUX_SESSION=team-a-lane gke down smoke-1 --why "smoke read"
+ok "the down of a starter previews then deletes as the identity of the target, through the gate" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "as team-a:starter -n research-a delete job box-smoke-1") == 2 ]] && grep -q "gate saw .* amux box down box-smoke-1" "$T/gate.calls" && [[ ! -f "$FAKE_JOB" ]]'
 
 echo
 echo "$n cases, $([[ $fail == 0 ]] && echo "all passed" || echo "FAILURES")"

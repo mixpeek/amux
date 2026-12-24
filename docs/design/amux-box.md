@@ -375,7 +375,7 @@ to the cluster's owner and go through that cluster's own change path. `up` reads
 naming the missing piece:
 
 - the namespace or the service account does not exist;
-- this identity may not create Jobs there;
+- this identity may not create Jobs there (it prints who the caller is and who the target expects);
 - a Secret named by `--env-from-secret` does not exist;
 - no node can take the pod. It says which: a taint with no `--toleration`, too few GPUs on the
   matching nodes, or no matching node and a pool with autoscaling off. When no node matches and the
@@ -390,6 +390,29 @@ The pool is read with `gcloud container node-pools describe` when the selector n
 is an `nvidia.com/gpu` limit. The Job and its pod carry `amux.io/box=<id>`,
 `amux.io/owner=<worker>`, `amux.io/delete-after=<date>` and each `--label`. The id is `box-NAME`.
 
+A Job that runs one command and ends takes `--command` and `--args` in place of the sleep. Each
+occurrence is one argument (`--command python3 --command /app/run.py`), or one occurrence holds a
+JSON list. `--args` alone leaves the image's own entry point in place. The rest of what a cluster's
+rules may ask of a pod:
+
+| Flag | Config key | In the Job |
+|---|---|---|
+| `--command`, `--args` | `command`, `args` | the container's `command` and `args` |
+| `--env KEY=VALUE` | `env` | plain `env`. For values anyone may read: a name that reads like a credential is refused. `{name}`, `{id}`, `{image}` and `{namespace}` in a value are filled in |
+| `--working-dir DIR` | `working_dir` | `workingDir`; `image` keeps the image's own (default: the scratch volume) |
+| `--host-alias IP=name[,name]` | `host_aliases` | `hostAliases`, for a pod with no DNS |
+| `--automount-token true\|false` | `automount_token` | `automountServiceAccountToken` |
+| `--pod-label k=v` | `pod_labels` | a label on the pod only |
+| `--run-as-user UID` | `run_as_user` | the pod's `runAsUser`, and `runAsNonRoot` for any UID but 0 |
+| `--image-pull-policy P` | `image_pull_policy` | `imagePullPolicy` |
+| `--cpu-limit`, `--memory-limit` | `cpu_limit`, `memory_limit` | limits above the requests |
+| `--ephemeral-storage`, `--ephemeral-storage-limit` | the same names | local disk request and limit |
+| `--scratch-size 10Gi` | `scratch_size` | the scratch `emptyDir`'s `sizeLimit` |
+| `--shm-size 2Gi` | `shm_size` | a memory-backed `emptyDir` at `/dev/shm` |
+| `--completions N` | `completions` | `completions` (1) |
+| | `enable_service_links`, `grace_s`, `dns_options`, `security_context` | `enableServiceLinks`, `terminationGracePeriodSeconds`, `dnsConfig.options`, the container's `securityContext` |
+| | `require_digest` | refuses an image named by tag |
+
 **Secrets and data.** Nothing secret goes on a command line, because a cluster's audit log keeps
 every `kubectl exec` argument. `--env-from-secret NAME` references a Secret that already exists,
 and it is looked up with kubectl's default table output, which holds no data. Input for a command
@@ -399,12 +422,16 @@ goes on stdin (`send --stdin`, `send --file`, `send --dir`). The box's logs are 
 | Verb | What it does |
 |---|---|
 | `up NAME --provider gke ...` | reads, then `kubectl create -f -` with the Job on stdin. `--dry-run` prints the Job and calls nothing |
-| `ls --provider gke --context C --namespace N` | the cluster's Jobs with the `amux.io/box` label. Plain `ls` shows this machine's records, GKE boxes among them |
+| `ls --provider gke --context C --namespace N` | the cluster's Jobs with the `amux.io/box` label, each with its state (Pending, Running, Succeeded, Failed) and age. Plain `ls` shows this machine's records, and reads a GKE box's state and age from its cluster |
+| `targets` | the named targets in the config file (`ls --targets` too) |
+| `request NAME --target T ... --out DIR` | writes the Job and its start command to a folder for the identity that may start it. Creates nothing |
+| `up --from-request DIR` | starts exactly the Job a request folder holds |
 | `ssh ID [-- CMD]` | `kubectl exec`; a shell with no command |
 | `send ID [--stdin] -- CMD` | `kubectl exec` with your stdin passed in. `--file F --to /path` and `--dir D --to /path` copy in |
 | `pull ID PATH... --allow PREFIX` | tar over `kubectl exec`. Every path and every file in the archive must sit under an allowlisted prefix (`--allow`, or `--pull-allow` at `up`); links are left on the box |
-| `logs ID [--tail N]` | `kubectl logs` |
-| `verify ID` | the Job exists with its labels and deadlines, and its pod is running (or why it is not) |
+| `logs ID [--tail N] [--follow]` | `kubectl logs` of the Job's pod |
+| `results ID --from gs://bucket/prefix --dest DIR` | copies what the Job wrote to a bucket, with `gcloud storage cp` (or `gsutil`). Only under a prefix in the target's `result_allow`. A finished pod takes no exec, so `pull` cannot reach it |
+| `verify ID` | the Job exists with its labels and deadlines, and its pod is running (or why it is not). For a finished Job: how it ended, and whether its node pool is back to zero nodes. `--pool` checks the pool alone |
 | `down ID` | `kubectl delete job --dry-run=server -o name`, then the delete, as two calls. `--dry-run` stops after the preview. Writes a receipt |
 | `reap ID` | deletes the box once its delete-after day has passed |
 | `reap --provider gke --context C --namespace N` | the same for every box of yours in the namespace; `--all-owners` includes other workers' |
@@ -439,7 +466,8 @@ flag wins over the file, the file over `AMUX_BOX_GKE_CONTEXT`, `AMUX_BOX_GKE_NAM
 ```
 
 **Price.** `quote` and `up` print an estimate: CPU, memory and GPU at the config's hourly prices, or
-one node's price with `--machine`. The cluster's owner pays for the node, so this number is a guide
+one node's price with `--machine`. `prices.node_hour` is for a pool that gives each box a node of its
+own: the whole node is the box's cost. The cluster's owner pays for the node, so this number is a guide
 to what the box costs them. With no prices it reads unmeasured.
 
 **The mutation gate.** `mutation_gate_cmd` names a command that must pass before a create or a
@@ -481,3 +509,107 @@ amux box pull embed-1 /scratch/out --dest ./embed-1-out
 amux box down embed-1 --dry-run
 amux box down embed-1 --why "embeddings done"
 ```
+
+### Run in someone else's cluster as a named target
+
+A cluster's owner fixes what a pod there must look like: the account it runs as, the node pool, the
+tolerations, the host names it may reach, who may start it. A target holds all of it under one name,
+so nobody retypes it and nobody gets one field wrong.
+
+The config file's `targets` object maps a name to the same keys as the file's top level, plus:
+
+| Key | Meaning |
+|---|---|
+| `impersonate` | the Kubernetes user that may start work there. Calls carry `kubectl --as` |
+| `starters` | the amux workers that may act as that user. No list means any caller |
+| `result_allow` | the `gs://` prefixes `results` may read |
+
+`--target T` (or `AMUX_BOX_GKE_TARGET`) picks one, on every verb. A flag wins over the target, and
+the target over the file's top level. `amux box targets` lists them. A box's record keeps its
+target's name, so later verbs on it need no flag. A worker with no record of a box, because another
+identity started it, names the target: `amux box logs NAME --target T`.
+
+[`examples/amux-box-gke-target.json`](examples/amux-box-gke-target.json) is a whole target for an
+isolated research namespace: one service account that mounts no token, one GPU pool with three
+taints, no DNS (two `hostAliases` reach Cloud Storage and the metadata server), one identity that may
+start pods, a gate before any change, results in one bucket prefix, and a node price. Copy it to
+`~/.amux/boxes/gke.json` and put in your cluster's names.
+
+**Who may start it.** Some clusters let one identity create pods in a namespace and refuse every
+other, by an admission rule. Role-based access cannot say that alone, so `kubectl auth can-i`
+answers yes for an admin the admission rule will still refuse. `up`, `down` and `reap` therefore
+check both: the cluster's answer to `can-i`, and whether the caller is the identity the target
+names. A worker in `starters` acts as that identity. Any other caller acts as itself and is stopped
+before anything changes:
+
+```
+amux box (gke): this caller may not create Jobs in namespace research-a of gke_my-project_us-east1_my-cluster.
+  you are:            ops@my-project.iam.gserviceaccount.com (amux worker research-lane)
+  the target expects: team-a:starter (target research-a); workers that may act as it: team-a-lane
+  kubectl auth can-i create jobs.batch: yes
+The run must be started by team-a:starter. Nothing was created. Write it up for that identity with
+`amux box request NAME --target T ...`: a folder holding the Job and its start command.
+```
+
+`starters` is a guard on this machine against starting somebody else's work by accident. The
+boundary is the cluster's admission rule and its audit log.
+
+**A run request.** `amux box request NAME --target T [up's flags] --out DIR` renders the Job and
+writes three files. It contacts no cluster; `--check` adds reads (does the namespace exist, who is
+the caller, what does `can-i` say).
+
+- `job.json`: the exact Job.
+- `request.json`: its sha256, the image and its digest, the inputs from `--input-list FILE` (one
+  per line: a name and its sha256; a local file with no hash is hashed), each `--expect-output`,
+  the price estimate, the start commands, and the target as it was.
+- `START.md`: the same for a person, with the commands to read the log, fetch the results and see
+  the node pool back at zero.
+
+The identity that may start it runs `amux box up --provider gke --from-request DIR`. That checks the
+caller, runs the gate, creates the Job in `job.json` and keeps a record. A `job.json` that no longer
+matches the request's sha256 is refused.
+
+#### Worked example: a GPU Job in an isolated research namespace
+
+The cluster's owner has made namespace `research-a`, its quota, account `research-a-job`, pool
+`research-a-gpu` (zero nodes at rest, three taints), a network policy that allows only Google's
+private API range and the metadata server, and an admission rule that lets `team-a:starter` alone
+start pods. The target is the example file. The worker `research-lane` prepares the run and
+`team-a-lane` starts it.
+
+```bash
+# research-lane. 1. Read the Job. No cluster is called.
+amux box up smoke-01 --provider gke --target research-a \
+  --image us-east1-docker.pkg.dev/my-project/research/runner@sha256:<digest> \
+  --args smoke --cpu 2 --memory 6Gi --ttl 25m --dry-run
+
+# 2. Write the run request and hand the folder over.
+amux box request smoke-01 --target research-a \
+  --image us-east1-docker.pkg.dev/my-project/research/runner@sha256:<digest> \
+  --args smoke --cpu 2 --memory 6Gi --ttl 25m \
+  --input-list ./staged-files.txt \
+  --expect-output gs://my-research-results/results/smoke-01 \
+  --check --out ./requests/smoke-01
+
+# team-a-lane. 3. Start exactly that Job. It runs as team-a:starter, after the gate.
+amux box up --provider gke --from-request ./requests/smoke-01 --dry-run
+amux box up --provider gke --from-request ./requests/smoke-01
+
+# research-lane. 4. Watch it and read its log.
+amux box ls --provider gke --target research-a
+amux box logs smoke-01 --target research-a --follow
+
+# 5. Bring back what it wrote. Only gs://my-research-results/results may be read.
+amux box results smoke-01 --from gs://my-research-results/results/smoke-01 \
+  --dest ./smoke-01-results --target research-a
+
+# 6. The Job ended well and the pool is back to zero nodes.
+amux box verify smoke-01 --target research-a
+
+# team-a-lane. 7. Remove the finished Job sooner than the cluster would.
+amux box down smoke-01 --why "smoke read"
+```
+
+`verify` reads the pool twice: the cluster's node list, and the size of the pool's instance groups
+through `gcloud`. With no `gcloud` it says so and reports the cluster's count alone. A pool takes
+some minutes to scale down after its last pod, so a first read may still show a node.

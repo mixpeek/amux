@@ -1,0 +1,51 @@
+{
+  "targets": {
+    "research-a": {
+      "context": "gke_my-project_us-east1_my-cluster",
+      "namespace": "research-a",
+      "service_account": "research-a-job",
+      "automount_token": false,
+      "enable_service_links": false,
+      "node_selector": {"cloud.google.com/gke-nodepool": "research-a-gpu"},
+      "tolerations": [
+        "nvidia.com/gpu=present:NoSchedule",
+        "example.com/tenant=team-a:NoSchedule",
+        "example.com/research=research-a:NoSchedule"
+      ],
+      "host_aliases": {
+        "199.36.153.8": ["storage.googleapis.com"],
+        "169.254.169.254": ["metadata.google.internal"]
+      },
+      "dns_options": {"timeout": "1", "attempts": "1"},
+      "labels": {"example.com/owner": "research-lane", "example.com/cost-center": "team-a"},
+      "image": "us-east1-docker.pkg.dev/my-project/research/runner@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "require_digest": true,
+      "image_pull_policy": "IfNotPresent",
+      "working_dir": "image",
+      "cpu": "6",
+      "memory": "20Gi",
+      "gpu": 1,
+      "ephemeral_storage": "5Gi",
+      "ephemeral_storage_limit": "10Gi",
+      "scratch_size": "10Gi",
+      "shm_size": "2Gi",
+      "grace_s": 60,
+      "security_context": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}},
+      "env": {
+        "RUN_NAME": "{name}",
+        "IMAGE_DIGEST": "{image}",
+        "GCE_METADATA_HOST": "metadata.google.internal",
+        "RESULTS": "gs://my-research-results/results/{name}"
+      },
+      "ttl": "4h",
+      "keep_finished": "1h",
+      "impersonate": "team-a:starter",
+      "starters": ["team-a-lane"],
+      "mutation_gate_cmd": "~/.amux/hooks/tenant-gate.sh {context} {namespace} {what}",
+      "mutation_gate_namespaces": ["research-a"],
+      "pull_allow": ["/scratch/out"],
+      "result_allow": ["gs://my-research-results/results"],
+      "prices": {"node_hour": 0.85}
+    }
+  }
+}
