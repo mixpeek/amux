@@ -196,7 +196,9 @@ async fn start(home: &Path, fp: &str) -> Result<String, String> {
             break;
         }
         if t.elapsed() > START_WAIT {
-            let _ = child.start_kill();
+            if let Err(e) = child.start_kill() {
+                tracing::warn!(target: "amux::calls", error = %e, verdict = "call_bridge_kill_failed", measured = true, n_considered = 1, "a call bridge that never came up could not be stopped");
+            }
             return Err(format!("the call bridge was not reachable from the internet within {} seconds", START_WAIT.as_secs()));
         }
         tokio::time::sleep(Duration::from_millis(400)).await;

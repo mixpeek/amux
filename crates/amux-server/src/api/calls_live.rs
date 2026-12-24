@@ -147,7 +147,7 @@ pub(super) async fn prepare_and_dial(state: &AppState, id: &str, with_brief: boo
         if with_brief {
             brief(&state, &id).await;
         }
-        let _ = warm.await;
+        check(&id, "warm_bridge", warm.await);
         super::calls::dial(&state, &id).await;
     });
 }
@@ -185,8 +185,9 @@ async fn follow_task(state: AppState, id: String, bridge: String, resumed: bool)
             if now_f64() > give_up || (missed >= 5 && (code == 404 || super::calls_bridge::configured(&crate::config::amux_home()).is_none())) {
                 tracing::warn!(target: "amux::calls", call = %id, http = code, missed, verdict = "call_lost", measured = true, n_considered = 1,
                     "the bridge no longer knows this call");
-                let _ = take_result(&state, &id, &json!({"status": "failed", "error": "the call bridge stopped, so how this call ended is unknown",
+                let r = take_result(&state, &id, &json!({"status": "failed", "error": "the call bridge stopped, so how this call ended is unknown",
                     "transcript": stored_transcript(&state, &id).await})).await;
+                check(&id, "call_lost", r);
                 return;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -255,11 +256,20 @@ async fn question(state: &AppState, id: &str, bridge: &str, q: Value) {
                 "That could not be found just now. Say you will check and follow up.".to_string()
             }
         };
-        let _ = send_control(&bridge, &id, &json!({"action": "answer", "qid": q["id"], "text": answer})).await;
+        let (code, said) = send_control(&bridge, &id, &json!({"action": "answer", "qid": q["id"], "text": answer})).await;
+        check(&id, "answer", if code.is_success() { Ok(()) } else { Err((code, said)) });
     });
 }
 
 // ── Controls ──
+
+/// A step of a call whose failure nobody waits for: said in the log with the step's name.
+fn check<T, E: std::fmt::Debug>(id: &str, step: &str, r: Result<T, E>) {
+    if let Err(e) = r {
+        tracing::warn!(target: "amux::calls", call = %id, step, error = ?e, verdict = "call_step_failed", measured = true, n_considered = 1,
+            "a step of a phone call failed");
+    }
+}
 
 async fn send_control(bridge: &str, id: &str, body: &Value) -> (StatusCode, Value) {
     match client(20).post(format!("{bridge}/calls/{id}/control")).json(body).send().await {
@@ -295,7 +305,8 @@ pub(super) async fn control_route(State(state): State<AppState>, headers: Header
         let n = exec(&state, "UPDATE calls SET status = 'dialing', transcript = '[]' WHERE id = ?1 AND status = 'approved'",
             vec![SqlValue::Text(id.clone())]).await.unwrap_or(0);
         if n > 0 {
-            let _ = take_result(&state, &id, &json!({"status": "canceled", "outcome": "Canceled before it was dialed."})).await;
+            let r = take_result(&state, &id, &json!({"status": "canceled", "outcome": "Canceled before it was dialed."})).await;
+            check(&id, "cancel", r);
             return Json(json!({"ok": true})).into_response();
         }
     }
@@ -331,8 +342,10 @@ pub async fn resume(state: AppState) {
             if now_f64() - r["approved_at"].as_f64().unwrap_or(0.0) < 300.0 {
                 prepare_and_dial(&state, &id, false).await;
             } else {
-                let _ = exec(&state, "UPDATE calls SET status = 'dialing' WHERE id = ?1 AND status = 'approved'", vec![SqlValue::Text(id.clone())]).await;
-                let _ = take_result(&state, &id, &json!({"status": "failed", "error": "amux restarted before this call was dialed; place it again"})).await;
+                let r = exec(&state, "UPDATE calls SET status = 'dialing' WHERE id = ?1 AND status = 'approved'", vec![SqlValue::Text(id.clone())]).await;
+                check(&id, "restart_mark", r);
+                let r = take_result(&state, &id, &json!({"status": "failed", "error": "amux restarted before this call was dialed; place it again"})).await;
+                check(&id, "restart_result", r);
             }
             continue;
         }
