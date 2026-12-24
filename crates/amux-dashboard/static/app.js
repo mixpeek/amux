@@ -66159,7 +66159,7 @@ async function _boardPickApply(v) {
 // Every status change that is not a single drag goes through here: each card
 // answers its own gate, and Cancel on one stops the rest.
 async function _boardMoveMany(ids, st, pos) {
-  let moved = 0;
+  let moved = 0, changed = 0;
   for (const id of ids) {
     const item = boardItems.find(i => i.id === id);
     if (!item) continue;
@@ -66168,10 +66168,12 @@ async function _boardMoveMany(ids, st, pos) {
       const ok = await _gateConfirm(item, st);
       if (!ok) break;
       moveBoardItem(id, st, at, ok);
+      changed++;
     } else if (at !== undefined && item.pos !== at) moveBoardItem(id, st, at);
     moved++;
   }
-  if (ids.length > 1) {
+  // Reordered inside its own column: the board already shows it.
+  if (ids.length > 1 && (changed || moved < ids.length)) {
     showToast(moved + ' of ' + ids.length + ' cards moved to ' + _boardStatusLabel(st));
     amuxTrack('board_bulk_move', { to: st, moved, measured: true, n_considered: ids.length });
   }
@@ -68956,11 +68958,13 @@ function _bdRenderSide(item) {
   if (!el || !item) return;
   const row = (label, html, cls) => '<div class="bd-prop' + (cls || '') + '"><span>' + label + '</span><span class="bd-prop-v">' + html + '</span></div>';
   const when = t => '<span title="' + esc(new Date(t * 1000).toLocaleString()) + '">' + timeAgo(t) + '</span>';
+  const groups = (item.tags || []).filter(t => !/^(needs|owner-ask):/.test(t));
   el.innerHTML = row(item.session ? 'Worker' : 'Owner', '<button class="btn" id="bd-worker-pick" data-repeatable title="Assign to a worker (A)" onclick="_boardPick(\'worker\',boardDetailId,this)">'
       + (item.session ? _boardWho(item.session) + esc(item.session) : item.owner_type === 'human' ? _boardWho('You', true) + 'You' : 'Assign') + '</button>'
       + (item.session ? '<button class="btn bd-side-open" onclick="closeBoardDetail();openPeek(\'' + escJs(item.session) + '\',{query:\'' + escJs(item.id) + '\'})" aria-label="Open ' + esc(item.session) + '" title="Open this worker, searched to this card">' + _icon('external-link') + '</button>' : ''))
     + row('Due', '<input type="date" class="input input-sm" aria-label="Due date" value="' + esc(item.due || '') + '" onchange="_bdPickDue(this.value)">', item.due ? '' : ' bd-prop-more')
-    + ((item.tags || []).length ? row('Groups', (item.tags || []).map(t => '<span class="board-card-tag">' + esc(t) + '</span>').join('')) : '')
+    // amux's own markers repeat the status or are a hash; the Edit tab has them all.
+    + (groups.length ? row('Groups', groups.map(t => '<span class="board-card-tag">' + esc(t) + '</span>').join('')) : '')
     + (item.epic ? row('Epic', _bdTaskLink(item.epic, '')) : '')
     + (item.creator ? row('Filed by', _bdPerson(item.creator)) : '')
     + (item.requested_by ? row('Asked by', _bdPerson(item.requested_by)) : '')
