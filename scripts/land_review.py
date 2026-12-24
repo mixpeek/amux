@@ -300,11 +300,29 @@ def context(repo, base, head, files, since, rubric_ref):
     return "\n\n".join(parts)
 
 
+def counted(rounds):
+    """The rounds that reviewed the change. One whose every reviewer timed out
+    looked at nothing, yet it used to count: the next round then read only what
+    had moved since its head and passed a change nobody had reviewed
+    (wt-amux-coedit, 2026-12-24). An incremental round counts only when the one
+    just before it did, since it starts from that head."""
+    out, prev_ok = [], False
+    for r in rounds:
+        ok = r.get("measured", True) and (r.get("mode") != "incremental" or prev_ok)
+        if ok:
+            out.append(r)
+        prev_ok = ok
+    return out
+
+
 def run(repo, base, head, tier, key, model, rubric_ref):
     t0 = time.time()
     files = [f for f in git(repo, "diff", "--name-only", base, head).splitlines() if f]
     st = load_state(key)
-    rnd = len(st["rounds"]) + 1
+    done = counted(st["rounds"])
+    if len(done) != len(st["rounds"]):
+        log("verdict=review_round_not_counted key=%s rounds=%d counted=%d" % (key, len(st["rounds"]), len(done)))
+    rnd = len(done) + 1
     prior_open = [f for f in st["findings"].values() if f["status"] == "open"]
     out = {"key": key, "round": rnd, "tier": tier, "files": len(files), "cost_usd": 0.0,
            "measured": True, "errors": [], "new": [], "closed": []}
@@ -314,7 +332,7 @@ def run(repo, base, head, tier, key, model, rubric_ref):
         return finish(st, out, head, t0)
     since = None
     if 1 < rnd <= MAX_ROUNDS:
-        prev = st["rounds"][-1].get("head")
+        prev = done[-1].get("head")
         if prev and git(repo, "cat-file", "-t", prev, check=False).strip() == "commit":
             since = prev
     ctx = context(repo, base, head, files, since, rubric_ref)
