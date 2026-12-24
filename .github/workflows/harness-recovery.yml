@@ -54,6 +54,13 @@ jobs:
           # 2026-12-23 22:08 (AF-2016), each ending exit 124 mid-compile.
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_DEV_STRIP: symbols
+          # Debug info off saved about 300 MB, not enough: the next run peaked
+          # at 11.59 GB against an 11.52 GB cap. safe-cargo's 70% cap is sized
+          # for a Mac shared with workers; this container runs one build and
+          # nothing else. One rustc at a time (amux-server compiled beside
+          # amux-core and amux-dashboard), with room up to 13.5 GB of ~15.7.
+          CARGO_BUILD_JOBS: '1'
+          AMUX_CARGO_MAX_RSS_MB: '13500'
         run: bash scripts/test-harness-recovery.sh
       - name: Assemble portable recovery evidence
         if: always()
