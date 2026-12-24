@@ -202,6 +202,26 @@ all at the end. Two tracks are labelled You (microphone) and Them (the
 computer's sound). Verdicts: `recording_live_transcribed`, `recording_live_failed`,
 `recording_live_unavailable`, `recording_transcript_from_live`.
 
+#### Words as they are said, on every device (2026-12-24, MSG-165186)
+
+The recorder posts its sound to `POST /api/recordings/sessions/{id}/sound/{track}?at_ms=N`
+as it is captured: raw 24 kHz mono 16 bit, about 300 ms a post, from the browser
+(`_recSound*` in app.js) and the Mac and iPhone apps
+(`desktop/amux-livesound-core.swift`). With OpenAI as the Recordings engine
+(Settings > Speech), `live_words.rs` cuts it into turns at the pauses and streams
+each turn to `gpt-live-transcribe`. Measured against the real service: a word
+shows about half a second after it is said, and a line settles about half a
+second after the pause.
+
+- Silence is neither sent nor paid for. The model bills $0.017 a minute of
+  speech, for each track that is talking.
+- A turn's sound is kept until its words settle, so a lost connection loses none.
+  What cannot be heard live stays uncovered, and the windows above transcribe it.
+- `{"live": false, "why": ...}` means amux is not listening. The Mac app then
+  uses Apple's recognizer (below), and a browser waits for the windows.
+- `AMUX_LIVE_STT_MODEL` changes the model. Verdicts: `recording_sound_listening`,
+  `recording_sound_ended`, `recording_sound_failed`.
+
 #### Words as they are said (2026-12-21, macOS 26)
 
 In the Mac app each sound track is also heard by Apple's on-device recognizer

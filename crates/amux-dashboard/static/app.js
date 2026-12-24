@@ -37463,7 +37463,7 @@ function _dictEngineLabel(engine, model) {
   if (engine === 'elevenlabs') return 'ElevenLabs ' + (_dictTx?.dictate?.uses?.model || 'Scribe');
   return '';
 }
-// The engine is chosen here as well as in Settings > Connect > Transcription
+// The engine is chosen here as well as in Settings > Speech
 // (owner, 2026-12-22: "This should all be configurable in the dictation tab"):
 // it is the Dictate use's provider there (POST /api/transcription with
 // use=dictate, api/stt.rs), so both always agree and Recordings and Converse
@@ -74325,15 +74325,17 @@ function _settingsTab(name) {
   }
   try { localStorage.setItem('amux_settings_tab', name); } catch (e) {}
   menu.scrollTop = 0;
-  if(name==='integrations') { _connectionSessionControls(); _connectionSecurityLoad(); _transcriptionLoad(); _readAloudVoiceLoad(); }
+  if(name==='integrations') { _connectionSessionControls(); _connectionSecurityLoad(); }
+  if (name === 'speech') { _transcriptionLoad(); _speechConverseLoad(); _readAloudVoiceLoad(); }
 }
 
-// Settings > Connect > Transcription: the one engine setting Dictate and Recordings share
+// Settings > Speech: the one engine setting Dictate and Recordings share
 // (GET/POST /api/transcription). The owner, 2026-10-25: "we should have a centralized
 // transcription setting/config".
 function _transcriptionUsesText(u) {
   if (!u || !u.available) return 'nothing (' + ((u && u.why_unavailable) || 'no engine') + ')';
-  return u.engine === 'gemini' ? 'Gemini' : 'local ' + u.engine;
+  const cloud = ({ gemini: 'Gemini', openai: 'GPT', elevenlabs: 'ElevenLabs' })[u.engine];
+  return (cloud || 'the local model') + (u.model ? ' (' + u.model + ')' : '');
 }
 function _transcriptionRender(d) {
   const sel = document.getElementById('transcription-engine');
@@ -74391,6 +74393,8 @@ function _transcriptionRenderUses(d) {
       + '<label class="ui-field">Provider <select class="input" id="transcription-use-' + id + '-provider" onchange="_transcriptionUseSave(\'' + id + '\', true)">' + opts + '</select></label>'
       + '<label class="ui-field">Model <select class="input" id="transcription-use-' + id + '-model" onchange="_transcriptionUseSave(\'' + id + '\', false)"' + (models.length ? '' : ' disabled') + '>' + mopts + '</select></label>'
       + '<div class="ui-help" id="transcription-use-' + id + '-status">' + esc(_transcriptionChainText(u)) + '</div>' + warn
+      + (u.live ? '<div class="ui-help" id="transcription-live-status">' + esc(u.live.available ? 'Live words appear as they are said, with ' + u.live.model + '.'
+        : 'Live words: ' + u.live.why + '. The Mac app uses its own recognizer, and other devices show words about every 15 seconds.') + '</div>' : '')
       + '</div>';
   }).join('');
   if (list) {
@@ -74482,9 +74486,30 @@ async function _readAloudVoiceSave(voice) {
 function _transcriptionOpenSettings() {
   const menu = document.getElementById('settings-menu');
   if (menu && !menu.classList.contains('open')) toggleSettings();
-  _settingsTab('integrations');
-  const sec = document.getElementById('settings-transcription-section');
-  if (sec) sec.scrollIntoView({ block: 'start' });
+  _settingsTab('speech');
+}
+// Converse's voice engine, the same per-device choice as the Converse tab's own.
+async function _speechConverseLoad() {
+  const sel = document.getElementById('speech-converse-engine'), st = document.getElementById('speech-converse-status');
+  if (!sel) return;
+  let engines = [];
+  try {
+    const r = await fetch(API + '/api/converse/config', { headers: _authHeaders() });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    engines = d.engines || [];
+  } catch (e) { st.textContent = 'Converse did not answer: ' + ((e && e.message) || 'offline'); return; }
+  const dflt = (engines.find(e => e.default && e.available) || { id: 'browser' }).id;
+  sel.innerHTML = engines.map(e => '<option value="' + esc(e.id) + '"' + (e.available ? '' : ' disabled') + '>' + esc(e.label) + (e.available ? '' : ' (unavailable)') + '</option>').join('');
+  const want = _vxPref('engine', dflt);
+  sel.value = engines.some(e => e.id === want && e.available) ? want : 'browser';
+  st.textContent = '';
+}
+function _speechConverseSave(v) {
+  _vxSetPref('engine', v); _vxSetPref('provider_down', '0');
+  const tab = document.getElementById('vx-engine');
+  if (tab) { tab.value = v; _vxEngineChanged(v); }
+  showToast('Converse voice saved');
 }
 function toggleSettings() {
   const menu = document.getElementById('settings-menu');
@@ -87419,6 +87444,7 @@ async function _recorderStart() {
   _recorderBeacon('started', { id: meta.id, mime: meta.mime });
   _recorderWakeLock();
   _recorderStartMeter();
+  _recSoundStart(meta, stream);
   clearInterval(_recorderTimer);
   _recorderTimer = setInterval(_recorderTick, 500);
   _recorderTick();
@@ -87487,6 +87513,7 @@ async function _recorderFinalize(id) {
   try { _recorderStream && _recorderStream.getTracks().forEach(t => t.stop()); } catch (e) {}
   _recorderStream = null; _recorderMedia = null;
   await _recorderWrites;   // the last dataavailable fires before stop, so every chunk is queued here
+  await _recSoundStop();
   const reason = _recorderStopReason || 'stopped';
   _recorderBeacon('stopped', { id, reason });
   let m = null;
@@ -87751,6 +87778,104 @@ async function _recorderShipChunks(m, only) {
     sent++;
   }
   return sent;
+}
+// ── Words while they are said (owner, 2026-12-24, MSG-165186: "should be
+// streamed like what granola does") ──
+// The same microphone, sent to amux as plain sound every 300 ms
+// (POST .../sound/mic, api/recording_stt.rs), beside the recording and never in
+// its way: a sound that cannot be sent is dropped, and the finished transcript
+// comes from the recording. {live:false} means amux is not listening (another
+// engine, no credits), and this stops asking.
+const _REC_SOUND = {rate: 24000, everyMs: 300, keepMs: 15000};
+let _recSound = null;
+function _recSoundStart(m, stream) {
+  try {
+    const ctx = _recorderAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (!ctx.createScriptProcessor) return;
+    const s = _recSound = {m, ctx, own: ctx !== _recorderAudioCtx, waiting: [], n: 0, at: null, frac: 0, busy: null, over: false, fails: 0, nextAt: 0};
+    s.src = ctx.createMediaStreamSource(stream);
+    s.node = ctx.createScriptProcessor(4096, 1, 1);
+    s.node.onaudioprocess = e => _recSoundHear(s, e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    s.src.connect(s.node);
+    s.node.connect(ctx.destination);   // it runs only when connected; it writes silence
+  } catch (e) { _recSound = null; _recorderBeacon('sound_unavailable', {id: m.id, error: String((e && e.message) || e)}); }
+}
+function _recSoundHear(s, x, rate) {
+  if (s.over) return;
+  const wall = Date.now() - s.m.started_at - x.length / rate * 1000;
+  // The sound's own clock; the wall's again after the page was suspended.
+  if (s.at === null || Math.abs(wall - s.at) > 1500) { _recSoundCut(s); s.at = Math.max(0, wall); }
+  const step = rate / _REC_SOUND.rate, out = [];
+  let i = s.frac;
+  for (; i < x.length; i += step) {
+    let sum = 0, k = 0;
+    for (let j = Math.floor(i); j < Math.min(x.length, Math.floor(i + step) || 1); j++) { sum += x[j]; k++; }
+    const v = Math.max(-1, Math.min(1, k ? sum / k : x[Math.min(x.length - 1, Math.floor(i))]));
+    out.push(v * 32767);
+  }
+  s.frac = i - x.length;
+  if (!s.open) s.open = {at: s.at, parts: [], n: 0};
+  s.open.parts.push(Int16Array.from(out)); s.open.n += out.length;
+  s.at += x.length / rate * 1000;
+  if (s.open.n >= _REC_SOUND.rate * _REC_SOUND.everyMs / 1000) _recSoundCut(s);
+  _recSoundSend(s);
+}
+function _recSoundCut(s) {
+  const o = s.open; if (!o || !o.n) return;
+  s.open = null;
+  const pcm = new Int16Array(o.n);
+  let at = 0;
+  for (const p of o.parts) { pcm.set(p, at); at += p.length; }
+  s.waiting.push({at: Math.round(o.at), pcm});
+  // Away for long: the oldest goes, and the recording still has it.
+  while (s.waiting.length * _REC_SOUND.everyMs > _REC_SOUND.keepMs) s.waiting.shift();
+}
+function _recSoundSend(s) {
+  if (s.busy || s.over || !s.waiting.length || Date.now() < s.nextAt) return;
+  if (!s.m.session_open) {
+    s.nextAt = Date.now() + 2000;
+    if (_recorderSessionsOk === false) { _recSoundEnd(s); return; }
+    s.busy = _recorderOpenSession(s.m).then(() => { s.nextAt = 0; }, e => console.debug('[recorder] not open yet', e && e.message)).finally(() => { s.busy = null; });
+    return;
+  }
+  // Everything that waited and follows on goes in one post.
+  const first = s.waiting[0], go = [first];
+  let end = first.at + first.pcm.length / 24;
+  for (const w of s.waiting.slice(1)) { if (Math.abs(w.at - end) > 60) break; go.push(w); end = w.at + w.pcm.length / 24; }
+  const body = new Blob(go.map(w => w.pcm));
+  s.busy = (async () => {
+    try {
+      const r = await fetch(API + '/api/recordings/sessions/' + encodeURIComponent(s.m.id) + '/sound/mic?at_ms=' + first.at,
+        {method: 'POST', headers: _authHeaders({'Content-Type': 'application/octet-stream'}), body, signal: AbortSignal.timeout(8000)});
+      if (r.ok) {
+        const d = await r.json();
+        s.fails = 0;
+        s.waiting = s.waiting.filter(w => !go.includes(w));
+        if (d.live === false) { _recorderBeacon('sound_not_live', {id: s.m.id, why: String(d.why || '')}); _recSoundEnd(s); }
+        return;
+      }
+      // An amux without live sound, or a recording it no longer has open.
+      if (r.status === 404 || r.status === 405 || r.status === 400) { if (++s.fails > 5) _recSoundEnd(s); }
+      s.nextAt = Date.now() + 700;
+    } catch (e) { s.nextAt = Date.now() + 1500; }
+  })().finally(() => { s.busy = null; if (s.waiting.length && !s.over) _recSoundSend(s); });
+}
+function _recSoundEnd(s) {
+  if (s.over) return;
+  s.over = true; s.waiting = [];
+  s.node.onaudioprocess = null;
+  for (const n of [s.src, s.node]) { try { n.disconnect(); } catch (e) { console.debug('[recorder] sound was already disconnected', e.message); } }
+  if (s.own) s.ctx.close().catch(e => console.debug('[recorder] audio context', e.message));
+}
+// The last words, two seconds at most: the recording is what matters.
+async function _recSoundStop() {
+  const s = _recSound; _recSound = null;
+  if (!s || s.over) return;
+  s.node.onaudioprocess = null;
+  _recSoundCut(s);
+  const until = Date.now() + 2000;
+  while (s.waiting.length && !s.over && Date.now() < until) { _recSoundSend(s); await Promise.race([s.busy, new Promise(r => setTimeout(r, 200))]); }
+  _recSoundEnd(s);
 }
 // Seconds where the page was suspended show up as one chunk arriving long
 // after the one before it: declared as gaps, never silently closed up.
@@ -92727,7 +92852,7 @@ async function _vxFallBack(from) {
 // The browser's own speech recognition where there is one. Firefox and every
 // iPhone app have none, and there the page listens itself: it notices speech,
 // cuts the clip when the person stops, and has amux write it down (/api/dictate,
-// the engine chosen in Settings > Connect > Transcription).
+// the engine chosen in Settings > Speech).
 function _vxListen() {
   if (!_vx.active || _vx.muted) return;
   if (_vxRecognitionCtor() && !_vx.recBlocked) { _vxRecStart(); return; }
@@ -93032,7 +93157,7 @@ function _vxAskChat(text, onDelta) {
 // CONVERSE ON THE SPEECH TO TEXT SETTING (owner, 2026-12-23: "We could also use
 // models like 11 Labs, Gemini, GPT, etc., for dictation, for speech to text,
 // and for converse"). Engine `stt` hears each utterance with the Converse
-// engine from Settings > Connect > Transcription instead of the browser's
+// engine from Settings > Speech instead of the browser's
 // recognizer: the microphone level marks where speech starts and ends, each
 // utterance is recorded and sent to POST /api/transcription/transcribe
 // ?use=converse, and replies are spoken as Browser speech speaks them. It needs

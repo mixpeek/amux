@@ -252,3 +252,45 @@ test('a recording another window has just filed stays synced here, not "Nothing 
   }, id);
   expect(state).toEqual({ left: 0, state: 'synced' });
 });
+
+// Owner, 2026-12-24 (MSG-165186): "should be streamed like what granola does".
+test('the sound goes to amux while it is said, and its words show before the recording ends', async ({ page }) => {
+  await useTempFolder(page);
+  const got: { at: number; bytes: number }[] = [];
+  let id = '';
+  await page.route('**/api/recordings/sessions/*/sound/mic?*', async (route) => {
+    const u = new URL(route.request().url()), body = route.request().postDataBuffer();
+    id = u.pathname.split('/')[4];
+    got.push({ at: Number(u.searchParams.get('at_ms')), bytes: body?.length || 0 });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"live":true}' });
+    // What the server broadcasts once the engine has heard it (live_words.rs).
+    await page.evaluate(([rec, n]) => (window as any)._recLiveOnEvent({ type: 'recording_live', id: rec, segments: [
+      { id: 'mic-g1-1', rev: n, track: 'mic', from_ms: 0, to_ms: 900, text: 'so the plan is'.split(' ').slice(0, Number(n)).join(' '), final: false }] }), [id, got.length]);
+  });
+  await openRecord(page);
+  await page.locator('#recorder-btn').click();
+  await expect(page.locator('#recorder-live-text .rec-line-body')).toHaveText(/so the plan is/, { timeout: 15_000 });
+  expect(await page.evaluate(() => !!_recorderLive), 'still recording').toBe(true);
+  // 24 kHz, 16 bit, in order, with nothing twice and nothing left out.
+  for (let i = 1; i < got.length; i++) expect(Math.abs(got[i].at - (got[i - 1].at + got[i - 1].bytes / 48))).toBeLessThan(80);
+  expect(got[0].at).toBeLessThan(1500);
+  const n = got.length;
+  await page.locator('#rec-stop').click();
+  await expect.poll(() => page.evaluate(() => !!_recorderLive)).toBe(false);
+  expect(got.length).toBeGreaterThanOrEqual(n);
+});
+
+test('when amux is not listening the recorder stops sending sound and records as before', async ({ page }) => {
+  await useTempFolder(page);
+  let posts = 0;
+  await page.route('**/api/recordings/sessions/*/sound/mic?*', async (route) => {
+    posts++;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"live":false,"why":"the Recordings engine is not OpenAI"}' });
+  });
+  await openRecord(page);
+  await page.locator('#recorder-btn').click();
+  await expect.poll(() => posts).toBe(1);
+  await expect.poll(() => liveChunks(page), { timeout: 15_000 }).toBeGreaterThan(3);
+  expect(posts, 'told once is enough').toBe(1);
+  await page.locator('#rec-stop').click();
+});

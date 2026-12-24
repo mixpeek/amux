@@ -14462,7 +14462,7 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
   .board-sel-bar kbd, .board-pick kbd { display: none; }
 }
 
-/* Settings > Connect > Transcription: provider and model per use. */
+/* Settings > Speech: provider and model per use. */
 .transcription-uses { display: grid; gap: var(--space-3); margin: var(--space-2) 0; }
 .transcription-use { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); padding: var(--space-2-5); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .transcription-use-label { grid-column: 1 / -1; font-weight: 600; }

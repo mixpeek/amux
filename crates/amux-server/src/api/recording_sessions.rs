@@ -413,6 +413,8 @@ async fn list_route(State(state): State<AppState>) -> Response {
 // ---- finish --------------------------------------------------------------------
 
 async fn finish_route(State(state): State<AppState>, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Response {
+    // Its last words settle before the live transcript is filed with it.
+    super::recording_stt::finish(&id).await;
     let dir = match recordings::folder(&state).await {
         Ok(d) => d,
         Err(r) => return r,

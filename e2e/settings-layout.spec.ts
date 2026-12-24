@@ -15,7 +15,7 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   // A sidebar on a desktop, one row of tabs on a phone: every section is reachable on both.
   const phone = (page.viewportSize()?.width || 0) <= 600;
   const item = (name: string) => menu.locator(`${phone ? '.settings-tab-btn' : '.settings-sidebar-item'}[data-stab="${name}"]`);
-  for (const name of ['device', 'account', 'workers', 'notifications', 'integrations']) await expect(item(name), name).toBeVisible();
+  for (const name of ['device', 'account', 'workers', 'notifications', 'speech', 'integrations']) await expect(item(name), name).toBeVisible();
   await expect(menu.locator('#settings-tabs')).toBeVisible({ visible: phone });
   if (phone) {
     const strip = await menu.locator('#settings-tabs').boundingBox();
@@ -40,6 +40,14 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
     await expect(page.locator('#' + id), id + ' is not in Settings').toBeHidden();
   }
   await expect(page.locator('#style-guide-btn')).toBeHidden();
+
+  // Speech: every speech engine in one place (owner, 2026-12-24: "make a
+  // consolidated place to switch them all (stt, dictation, converse, etc.)").
+  await item('speech').click();
+  for (const id of ['transcription-engine', 'speech-converse-engine', 'readaloud-voice']) await expect(page.locator('#stab-speech #' + id), id).toBeVisible();
+  for (const use of ['dictate', 'recordings', 'converse']) await expect(page.locator(`#transcription-use-${use}-provider`), use).toBeVisible();
+  await expect(page.locator('#transcription-live-status')).toContainText('Live words');
+  await expect(page.locator('#speech-converse-engine option').first()).toBeAttached();
 
   // Device: the style guide is here.
   await item('device').click();

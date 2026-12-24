@@ -445,6 +445,8 @@ final class LiveTranscript: @unchecked Sendable {
     let startedAt: Int64
     /// {id, segments, ended} for the page, on the main queue.
     var onChange: (([String: Any]) -> Void)?
+    /// Post a piece of sound: (track, start in ms, bytes, answer). See amux-livesound-core.swift.
+    var sound: ((String, Int64, Data, @escaping (Int, [String: Any]?) -> Void) -> Void)?
     private let file: URL
     private let queue = DispatchQueue(label: "amux.livescribe.send", qos: .utility)
     private var listeners: [String: LiveListener] = [:]
@@ -480,8 +482,13 @@ final class LiveTranscript: @unchecked Sendable {
     /// Listen to one sound track. The hook is called on the writer's queue.
     func attach(_ w: TrackWriter) {
         let t = w.track
-        guard let l = LiveTranscript.make(t, { [weak self] segs, cov in self?.took(t, segs, cov) },
-                                          { [weak self] why in self?.changed([], ended: [t: why]) }) else { return }
+        let apple = { [weak self] in
+            LiveTranscript.make(t, { segs, cov in self?.took(t, segs, cov) }, { why in self?.changed([], ended: [t: why]) })
+        }
+        // amux hears it with the engine chosen there; the Mac's own is for when it does not.
+        let env = ProcessInfo.processInfo.environment
+        let stream = env["AMUX_LIVESCRIBE"] != "0" && env["AMUX_LIVESOUND"] != "0" ? sound : nil
+        guard let l = stream.map({ s in LiveSound(track: t, post: { s(t, $0, $1, $2) }, fallback: apple) as LiveListener }) ?? apple() else { return }
         listeners[t] = l
         let zero = startedAt
         w.onPCM = { [weak l] pcm, startMs in l?.feed(pcm, startMs: startMs - zero) }
@@ -582,9 +589,16 @@ extension NativeRecorder {
             guard let self, let host = self.host, let server = host.recorderServer else { done(0, nil); return }
             host.recorderToken { [weak self] token in
                 guard let self else { done(0, nil); return }
-                self.postLive(id, server, token, body, done)
+                self.postLive(id, server, token, path: "/live", type: "application/json", try? JSONSerialization.data(withJSONObject: body), done)
             }
         })
+        l.sound = { [weak self] track, at, data, done in
+            guard let self, let host = self.host, let server = host.recorderServer else { done(0, nil); return }
+            host.recorderToken { [weak self] token in
+                guard let self else { done(0, nil); return }
+                self.postLive(id, server, token, path: "/sound/\(track)?at_ms=\(at)", type: "application/octet-stream", data, done)
+            }
+        }
         l.onChange = { [weak self] in self?.onLive?($0) }
         for w in writers.values { l.attach(w) }
         live = l
@@ -600,9 +614,9 @@ extension NativeRecorder {
     /// One connection kept open: a new one for every quarter second of words
     /// would spend more on handshakes than on the words.
     private static var liveSession: URLSession?
-    private func postLive(_ id: String, _ server: URL, _ token: String?, _ body: [String: Any], _ done: @escaping (Int, [String: Any]?) -> Void) {
+    private func postLive(_ id: String, _ server: URL, _ token: String?, path: String, type: String, _ body: Data?, _ done: @escaping (Int, [String: Any]?) -> Void) {
         let base = server.absoluteString.hasSuffix("/") ? String(server.absoluteString.dropLast()) : server.absoluteString
-        guard let url = URL(string: base + "/api/recordings/sessions/\(id)/live") else { done(0, nil); return }
+        guard let url = URL(string: base + "/api/recordings/sessions/\(id)" + path) else { done(0, nil); return }
         DispatchQueue.main.async { [weak self] in
             let s = NativeRecorder.liveSession ?? URLSession(configuration: .ephemeral, delegate: self?.host?.recorderSessionDelegate(), delegateQueue: nil)
             NativeRecorder.liveSession = s
@@ -611,8 +625,8 @@ extension NativeRecorder {
             req.timeoutInterval = 10
             if let t = token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
             req.addWebCookies()
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            req.setValue(type, forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
             s.dataTask(with: req) { data, resp, _ in
                 done((resp as? HTTPURLResponse)?.statusCode ?? 0, data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
             }.resumeSameHost()

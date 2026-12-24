@@ -81,6 +81,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/options", get(get_options).post(post_options))
         .route("/sessions/{id}/live", get(get_live).post(stream::post_live).layer(axum::extract::DefaultBodyLimit::max(stream::MAX_BODY)))
+        .route("/sessions/{id}/sound/{track}", post(super::recording_stt::post_sound).layer(axum::extract::DefaultBodyLimit::max(super::recording_stt::MAX_SOUND)))
         .route("/sessions/{id}/notes", put(put_notes))
         .route("/sessions/{id}/send-to", put(put_session_send_to))
         .route("/{id}/notes", post(write_notes_now))
@@ -589,8 +590,9 @@ pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&Cli
     }
     let segs = merged(&tracks);
     let (engine, model) = eng.map(ClipEngine::name).unwrap_or(("", String::new()));
-    let engine = stream::engines(&tracks, engine);
-    let mut res = recordings::write_transcript_pub(dir, sidecar, &segs, &engine, if engine == "apple-speech" { "" } else { &model }, Value::Null, t0);
+    let server = engine;
+    let engine = stream::engines(&tracks, server);
+    let mut res = recordings::write_transcript_pub(dir, sidecar, &segs, &engine, if engine.contains(server) { &model } else { "" }, Value::Null, t0);
     if let Ok(v) = res.as_mut() {
         // The page's copy: every line with its id and track, and the ones that
         // only repeat the call marked in place of left out.

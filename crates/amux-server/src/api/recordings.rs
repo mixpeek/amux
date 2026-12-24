@@ -847,7 +847,7 @@ pub(crate) fn local_status() -> Result<String, String> {
 /// job so the pass itself runs without a connection.
 #[derive(Clone, Debug)]
 pub(crate) struct Plan {
-    /// The Recordings setting (Settings > Connect > Transcription).
+    /// The Recordings setting (Settings > Speech).
     pub pref: super::transcription::Pref,
     /// The cloud engines a recording may go to, in order: the chosen one
     /// first, then each other one with a key (api/stt.rs). Empty: none.

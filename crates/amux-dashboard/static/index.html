@@ -346,6 +346,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button class="settings-sidebar-item active" data-stab="device" onclick="event.stopPropagation();_settingsTab('device')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> General</button>
           <button class="settings-sidebar-item" data-stab="notifications" onclick="event.stopPropagation();_settingsTab('notifications')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg> Notifications</button>
           <button class="settings-sidebar-item" data-stab="mac" id="settings-tab-mac" hidden onclick="event.stopPropagation();_settingsTab('mac')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg> This Mac</button>
+          <button class="settings-sidebar-item" data-stab="speech" onclick="event.stopPropagation();_settingsTab('speech')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Speech</button>
           <div class="settings-sidebar-group-label">Fleet</div>
           <button class="settings-sidebar-item" data-stab="workers" onclick="event.stopPropagation();_settingsTab('workers')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Workers</button>
           <button class="settings-sidebar-item" data-stab="integrations" onclick="event.stopPropagation();_settingsTab('integrations')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> Connections</button>
@@ -358,6 +359,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button class="settings-tabs-close" id="settings-close" aria-label="Close settings" title="Close settings" onclick="event.stopPropagation();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
           <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">General</button>
           <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
+          <button class="settings-tab-btn" data-stab="speech" data-group="server" onclick="event.stopPropagation();_settingsTab('speech')">Speech</button>
           <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
           <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
           <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Notifications</button>
@@ -653,35 +655,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <details><summary>Browser blocks HTTPS before sign-in?</summary><p>On the server machine, open <code>http://localhost:&lt;this server's port&gt;/connection-setup</code> for local trust and install instructions. This page cannot grant OS/browser trust. Ask the operator to provide a trusted certificate; do not disable TLS checks.</p></details>
           </details>
         </section>
-        <div class="settings-sep"></div>
-        <section class="settings-section" id="settings-transcription-section">
-          <div class="settings-section-label">Transcription</div>
-          <p class="connection-help ui-help">One setting for Dictate, Recordings and Converse: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else the first cloud engine with a key. Local model sends nothing off this server. GPT (OpenAI) and ElevenLabs use this server's OPENAI_API_KEY and ELEVENLABS_API_KEY and fall back as Automatic does. Changing it sets every use below.</p>
-          <label class="ui-field">Engine
-            <select id="transcription-engine" class="input" onchange="_transcriptionSave(this.value)">
-              <option value="auto">Automatic</option>
-              <option value="local">Local model</option>
-              <option value="gemini">Gemini</option>
-              <option value="openai">GPT (OpenAI)</option>
-              <option value="elevenlabs">ElevenLabs</option>
-            </select>
-          </label>
-          <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>
-          <p class="connection-help ui-help">Each use can pick its own provider and model. The engine you pick goes first; if it fails (out of credits, a refused key, a rate limit), the next engine with a key takes over and the take says so.</p>
-          <div id="transcription-uses" class="transcription-uses"></div>
-          <div id="transcription-providers" class="ui-help transcription-providers" aria-live="polite"></div>
-        </section>
-        <div class="settings-sep"></div>
-        <section class="settings-section" id="settings-readaloud-section">
-          <div class="settings-section-label">Read aloud</div>
-          <p class="connection-help ui-help">The voice every Read aloud uses, on every device. A voice picked in the Text to Speech dialog still applies to that one clip.</p>
-          <label class="ui-field">Default voice
-            <select id="readaloud-voice" class="input" onchange="_readAloudVoiceSave(this.value)">
-              <option value="">Server default</option>
-            </select>
-          </label>
-          <div id="readaloud-status" class="ui-help" aria-live="polite"></div>
-        </section>
         </div>
         <!-- Moved out of Settings > Connect (owner, 2026-10-14: "remove vault and secrets (this will be in a
              separate vault tab) remove chatgpt connector, api keys"). Kept hidden, not deleted: their scripts
@@ -697,6 +670,45 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div class="settings-section-label">ChatGPT</div>
           <p class="connection-help ui-help">Connect ChatGPT to this amux so it can list workers, read their output, message them and manage board cards. Nothing can delete or stop a worker from ChatGPT. Every connection waits here for your approval.</p>
           <div id="chatgpt-app">Loading…</div>
+        </section>
+        </div>
+        <div class="settings-tab-panel" id="stab-speech" data-stab="speech">
+        <section class="settings-section" id="settings-transcription-section">
+          <div class="settings-section-label">Speech to text</div>
+          <p class="connection-help ui-help">The engine that turns speech into text on this server, for everything: dictation, recordings, live words and Converse. Changing it sets every use below. Automatic uses a local engine when there is one, else the first cloud engine with a key. Local model sends nothing off this server. If an engine fails, the next one with a key takes over.</p>
+          <label class="ui-field">Engine for everything
+            <select id="transcription-engine" class="input" onchange="_transcriptionSave(this.value)">
+              <option value="auto">Automatic</option>
+              <option value="local">Local model</option>
+              <option value="gemini">Gemini</option>
+              <option value="openai">GPT (OpenAI)</option>
+              <option value="elevenlabs">ElevenLabs</option>
+            </select>
+          </label>
+          <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>
+          <p class="connection-help ui-help">Or pick a provider and model for one use:</p>
+          <div id="transcription-uses" class="transcription-uses"></div>
+          <div id="transcription-providers" class="ui-help transcription-providers" aria-live="polite"></div>
+        </section>
+        <div class="settings-sep"></div>
+        <section class="settings-section" id="settings-converse-voice-section">
+          <div class="settings-section-label">Converse voice</div>
+          <p class="connection-help ui-help">Who you talk to in a worker's Converse tab, on this device. The voice itself is chosen there, per worker.</p>
+          <label class="ui-field">Voice engine
+            <select id="speech-converse-engine" class="input" onchange="_speechConverseSave(this.value)"></select>
+          </label>
+          <div id="speech-converse-status" class="ui-help" aria-live="polite"></div>
+        </section>
+        <div class="settings-sep"></div>
+        <section class="settings-section" id="settings-readaloud-section">
+          <div class="settings-section-label">Read aloud</div>
+          <p class="connection-help ui-help">The voice every Read aloud uses, on every device. A voice picked in the Text to Speech dialog still applies to that one clip.</p>
+          <label class="ui-field">Default voice
+            <select id="readaloud-voice" class="input" onchange="_readAloudVoiceSave(this.value)">
+              <option value="">Server default</option>
+            </select>
+          </label>
+          <div id="readaloud-status" class="ui-help" aria-live="polite"></div>
         </section>
         </div>
         <div class="settings-tab-panel" id="stab-mac" data-stab="mac">

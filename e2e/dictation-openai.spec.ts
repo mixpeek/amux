@@ -87,7 +87,7 @@ test('the engine is chosen in the Dictation tab, and OpenAI is one of them', asy
   await expect(page.locator('#dict-engine')).toHaveValue('gemini');
   // The Mac app sends the take to Gemini first too, and the row says so.
   await expect(page.locator('#dict-engine-mac')).toContainText('Gemini hears the take');
-  // Settings > Connect > Transcription offers the same choice.
+  // Settings > Speech offers the same choice.
   await expect(page.locator('#transcription-engine option[value="openai"]')).toHaveCount(1);
 });
 

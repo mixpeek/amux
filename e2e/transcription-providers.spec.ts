@@ -1,4 +1,4 @@
-// Settings > Connect > Transcription picks a provider and a model for each use
+// Settings > Speech picks a provider and a model for each use
 // (owner, 2026-12-23: "We could also use models like 11 Labs, Gemini, GPT,
 // etc., for dictation, for speech to text, and for converse, based off of which
 // providers have which models available"). GET /api/transcription is stubbed
@@ -11,7 +11,7 @@ type Use = { provider: string; model: string; available: boolean; chain: { engin
 
 function status(uses: Record<string, Use>) {
   return {
-    engine: 'auto', setting: 'Settings > Connect > Transcription', choices: ['auto', 'local', 'gemini', 'elevenlabs', 'openai'],
+    engine: 'auto', setting: 'Settings > Speech', choices: ['auto', 'local', 'gemini', 'elevenlabs', 'openai'],
     gemini: { configured: true, source: 'server', model: 'gemini-2.5-flash' },
     dictate: { uses: { engine: 'gemini', available: true } }, recordings: { uses: { engine: 'gemini', available: true } },
     providers: [
@@ -54,7 +54,7 @@ async function open(page: Page, posts: any[]) {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).toggleSettings === 'function');
-  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('integrations'); });
+  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('speech'); });
 }
 
 test('each use picks a provider and model; unavailable ones are disabled with the reason', async ({ page }) => {

@@ -734,7 +734,7 @@ pub(crate) struct LocalEngines {
 }
 
 /// Every provider with its speech-to-text models, each available or not and
-/// why, for Settings > Connect > Transcription.
+/// why, for Settings > Speech.
 pub(crate) async fn catalog(keys: &HashMap<Provider, String>, local: &LocalEngines) -> Value {
     let mut out = Vec::new();
     for p in Provider::ALL {

@@ -7074,6 +7074,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recSoundHear": {
+      "kind": "command._recSoundHear",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSoundSend": {
+      "kind": "command._recSoundSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSoundStart": {
+      "kind": "command._recSoundStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSoundStop": {
+      "kind": "command._recSoundStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recStop": {
       "kind": "command._recStop",
       "feedback_required": true,

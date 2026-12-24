@@ -26,7 +26,7 @@ test('the voice picked in Settings is the one read aloud asks for, on reload too
   await reset();
 
   try {
-    await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('integrations'); });
+    await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('speech'); });
     const sel = page.locator('#readaloud-voice');
     await expect(sel.locator('option')).toHaveCount(3);
     await expect(sel).toHaveValue('');
@@ -39,7 +39,7 @@ test('the voice picked in Settings is the one read aloud asks for, on reload too
     await page.evaluate(() => (window as any)._ttsSpeak('hello there'));
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0].voice_id).toBe('BBBBBBBBBBBBBBBBBBB2');
-    await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('integrations'); });
+    await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('speech'); });
     await expect(page.locator('#readaloud-voice')).toHaveValue('BBBBBBBBBBBBBBBBBBB2');
 
     // Server default sends no voice, so the server's own choice applies.

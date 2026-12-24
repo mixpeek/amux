@@ -139,7 +139,7 @@ def build(d, scribe):
     exe = os.path.join(d, "scribe" if scribe else "spike")
     src = [os.path.join(HERE, "livescribe-harness.swift" if scribe else "livescribe-spike.swift")]
     if scribe:
-        src = [os.path.join(REPO, "desktop", f) for f in ("amux-livescribe-core.swift", "amux-recorder-core.swift", "amux-webcookies.swift")] + src
+        src = [os.path.join(REPO, "desktop", f) for f in ("amux-livescribe-core.swift", "amux-livesound-core.swift", "amux-recorder-core.swift", "amux-webcookies.swift")] + src
     r = subprocess.run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macos13.0", *src, "-o", exe], capture_output=True, text=True)
     if r.returncode:
         print(r.stderr[-4000:]); sys.exit("the bench did not compile")

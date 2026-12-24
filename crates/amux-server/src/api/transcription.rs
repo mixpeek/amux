@@ -8,7 +8,7 @@
 //! transcription setting/config".
 //!
 //! The setting is the `transcription_engine` pref, changed in Settings >
-//! Connect > Transcription:
+//! Speech:
 //!
 //! - `auto` (default): a local engine when this server has one, else Gemini.
 //! - `local`: only a local engine; nothing leaves the server.
@@ -37,7 +37,7 @@ use serde_json::{json, Value};
 
 pub(crate) const PREF: &str = "transcription_engine";
 /// Where a person changes it. Every "cannot transcribe" message names it.
-pub(crate) const SETTING: &str = "Settings > Connect > Transcription";
+pub(crate) const SETTING: &str = "Settings > Speech";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pref {
@@ -369,9 +369,9 @@ pub fn routes() -> Router<AppState> {
 async fn status(state: &AppState) -> anyhow::Result<Value> {
     use super::stt::Use;
     let store = state.store.clone();
-    let (p, pd, pr, (key, src)) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    let (p, pd, pr, (key, src), live) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let conn = store.read()?;
-        Ok((pref(&conn), pref_for(&conn, Use::Dictate), pref_for(&conn, Use::Recordings), gemini_key(&conn)))
+        Ok((pref(&conn), pref_for(&conn, Use::Dictate), pref_for(&conn, Use::Recordings), gemini_key(&conn), super::recording_stt::status(&conn)))
     })
     .await??;
     let gemini = !key.is_empty();
@@ -389,11 +389,12 @@ async fn status(state: &AppState) -> anyhow::Result<Value> {
     // those two.
     let pd_rule = if matches!(pd, Pref::OpenAI | Pref::ElevenLabs) { Pref::Auto } else { pd };
     let d = choose(pd_rule, dictate_local.as_ref().map(|_| ()).map_err(String::as_str), gemini);
-    let (providers, uses, realtime) = super::stt::status_fields(
+    let (providers, mut uses, realtime) = super::stt::status_fields(
         state,
         super::stt::LocalEngines { dictate: dictate_local.clone(), recordings: rec_local.clone() },
     )
     .await?;
+    uses["recordings"]["live"] = live;
     let local_name = super::dictation::local_engine_name().await;
     let chosen_first = |id: &str| -> Option<Value> {
         let first = &uses["dictate"]["first"];
@@ -444,7 +445,7 @@ async fn get_config(State(state): State<AppState>) -> Response {
 
 async fn post_config(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    // One use's provider and model (Settings > Connect > Transcription).
+    // One use's provider and model (Settings > Speech).
     if v.get("use").is_some() {
         if let Err((st, e)) = super::stt::set_use(&state, &v).await {
             return (st, Json(json!({"error": e}))).into_response();

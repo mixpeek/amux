@@ -430,7 +430,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             .unwrap_or_default()
     };
     let language = super::dictation_clean::engine_language(&settings.language);
-    // The Dictate setting (Settings > Connect > Transcription: its own
+    // The Dictate setting (Settings > Speech: its own
     // provider and model, else the shared engine) decides which engines may
     // run (api/stt.rs).
     let pref = {

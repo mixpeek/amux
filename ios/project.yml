@@ -56,6 +56,7 @@ targets:
       # The native recorder's core, shared with the Mac app (RecorderBridge.swift).
       - path: ../desktop/amux-recorder-core.swift
       - path: ../desktop/amux-livescribe-core.swift
+      - path: ../desktop/amux-livesound-core.swift
       # The recorder's requests use its cookie and redirect helpers.
       - path: ../desktop/amux-webcookies.swift
       # The app drains screen recordings the broadcast extension queued.
@@ -193,6 +194,7 @@ targets:
       # The native recorder's shared core, tested on the iOS runtime (RecorderCoreTests).
       - path: ../desktop/amux-recorder-core.swift
       - path: ../desktop/amux-livescribe-core.swift
+      - path: ../desktop/amux-livesound-core.swift
       # The recorder's requests use its cookie and redirect helpers.
       - path: ../desktop/amux-webcookies.swift
       # Screen recording queue, upload URL and audio mixing (ScreenRecordingTests).

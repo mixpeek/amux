@@ -21,13 +21,16 @@
 //! switch keep it. Notes and the readable transcript leave it out.
 
 use super::recording_live::{options, read_live, render_live, LIVE_FILE, LIVE_MD};
+/// A line this server heard as it was said. Any other line with a `rev` came
+/// from the app's own recognizer.
+use super::live_words::BY as OPENAI_LIVE;
 use super::AppState;
 use axum::extract::{Path as AxPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -356,6 +359,9 @@ fn read_segment(s: &Value, tracks: &[String]) -> Result<Seg, String> {
     if let Some(c) = s["conf"].as_f64() {
         v["conf"] = json!(c);
     }
+    if s["by"] == OPENAI_LIVE {
+        v["by"] = json!(OPENAI_LIVE);
+    }
     Ok(Seg { id: id.into(), track: track.into(), rev, fin, text: text.into(), v })
 }
 
@@ -554,15 +560,11 @@ pub(crate) fn own_segments(track: &str, segs: Vec<super::recordings::Segment>, a
 
 /// What a filed recording's transcript came from, for its engine line.
 pub(crate) fn engines(tracks: &Map<String, Value>, server: &str) -> String {
-    let mut n: BTreeMap<bool, usize> = BTreeMap::new();
-    for s in tracks.values().flat_map(|t| t["segments"].as_array().into_iter().flatten()) {
-        *n.entry(s["rev"].is_i64()).or_default() += 1;
-    }
-    match (n.contains_key(&true), n.contains_key(&false)) {
-        (true, true) => format!("apple-speech, {server}"),
-        (true, false) => "apple-speech".into(),
-        _ => server.to_string(),
-    }
+    let of = |s: &Value| if s["by"] == OPENAI_LIVE { 0 } else if s["rev"].is_i64() { 1 } else { 2 };
+    let have: std::collections::BTreeSet<usize> = tracks.values().flat_map(|t| t["segments"].as_array().into_iter().flatten()).map(of).collect();
+    let live = super::recording_stt::model();
+    let names: Vec<&str> = have.into_iter().map(|i| [live.as_str(), "apple-speech", server][i]).collect();
+    if names.is_empty() { server.to_string() } else { names.join(", ") }
 }
 
 #[cfg(test)]
@@ -594,6 +596,17 @@ mod tests {
         assert_eq!(r.holes(6000, 9500), [], "half a second is not worth an engine");
         assert!(r.has(5000) && !r.has(9000));
         assert_eq!(covered_of(&json!({"through_ms": 7000})).json(), json!([[0, 7000]]), "a track the app never sent words for");
+    }
+
+    #[test]
+    fn a_transcript_names_every_engine_it_came_from() {
+        let t = |segs: Value| json!({"mic": {"segments": segs}}).as_object().unwrap().clone();
+        let (live, app, own) = (json!({"rev": 1, "by": OPENAI_LIVE}), json!({"rev": 1}), json!({"by": "server"}));
+        assert_eq!(engines(&t(json!([live])), "gemini"), super::super::recording_stt::model());
+        assert_eq!(engines(&t(json!([own, app])), "gemini"), "apple-speech, gemini");
+        assert_eq!(engines(&t(json!([])), "gemini"), "gemini");
+        let s = read_segment(&json!({"id": "a", "rev": 1, "track": "mic", "from_ms": 0, "to_ms": 1, "text": "x", "final": true, "by": "server"}), &["mic".into()]).unwrap();
+        assert!(s.v["by"].is_null(), "an app cannot claim the server's own lines");
     }
 
     #[test]

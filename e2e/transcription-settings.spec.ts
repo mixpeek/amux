@@ -1,6 +1,6 @@
 // One transcription setting for Dictate and Recordings (owner, 2026-10-25: "this
 // should be the same as dictate whatever is used there. we should have a
-// centralized transcription setting/config"). Settings > Connect > Transcription
+// centralized transcription setting/config"). Settings > Speech
 // picks the engine; a recording that failed is transcribed again through the same
 // engine Dictate uses. Gemini is a local stub (playwright.config.ts points every
 // e2e server's AMUX_GEMINI_BASE at its own stub port), so nothing is billed.
@@ -69,9 +69,9 @@ test.afterEach(async ({ page }) => {
   }
 });
 
-test('Settings > Connect > Transcription is the one engine setting', async ({ page }) => {
+test('Settings > Speech is the one engine setting', async ({ page }) => {
   tok = await token(page);
-  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('integrations'); });
+  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('speech'); });
   const sel = page.locator('#transcription-engine');
   await expect(sel).toBeVisible();
   await expect(sel).toHaveValue('auto');
@@ -85,10 +85,10 @@ test('Settings > Connect > Transcription is the one engine setting', async ({ pa
   // The Recordings tab reads the same setting and links to it.
   const cfg = await api(page, tok, 'GET', '/api/recordings/config');
   expect(cfg.transcriber.setting.engine).toBe('gemini');
-  expect(cfg.transcriber.why_unavailable).toContain('Settings > Connect > Transcription');
+  expect(cfg.transcriber.why_unavailable).toContain('Settings > Speech');
   // It survives a reload.
   await page.reload();
-  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('integrations'); });
+  await page.evaluate(() => { (window as any).toggleSettings(); (window as any)._settingsTab('speech'); });
   await expect(page.locator('#transcription-engine')).toHaveValue('gemini');
 });
 
