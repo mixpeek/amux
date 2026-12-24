@@ -6943,7 +6943,10 @@ const _origFetch = window.fetch.bind(window);
 // handed the Models tab the synthetic {ok:true,queued:true}, which it drew as
 // "Done." over a result reading "undefined" (owner's screenshot). A replayed
 // run or Ollama pull hours later is a download nobody is waiting for.
-const _OUTBOX_SKIP = /\/api\/(inference\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/)/;
+// `replay/` joined 2026-12-25: opening a saved start answers with the folder it
+// built or the reason it could not. Queued, a 500 read as accepted, the reason
+// was lost and a copy was built later that nobody asked for.
+const _OUTBOX_SKIP = /\/api\/(inference\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/|replay\/)/;
 const _OUTBOX_METHODS = { POST: 1, PATCH: 1, PUT: 1, DELETE: 1 };
 function _outboxQueueable(url, init) {
   if (!url || typeof url !== 'string') return false;
@@ -21191,9 +21194,41 @@ async function _ckptOpen() {
   ov.innerHTML = '<section class="modal" role="dialog" aria-modal="true" aria-labelledby="ckpt-title">'
     + '<header class="modal-header"><div><h3 id="ckpt-title">Turns</h3><p class="ui-help">' + esc(w) + '\u2019s files at the end of each recent turn</p></div>'
     + '<button class="modal-close" aria-label="Close turns" onclick="_ckptClose()">\u00d7</button></header>'
-    + '<div class="modal-body" id="ckpt-body"><div class="ui-help">Loading\u2026</div></div>'
+    + '<div class="modal-body"><div id="ckpt-body"><div class="ui-help">Loading\u2026</div></div><div id="ckpt-starts"></div></div>'
     + '<footer class="modal-footer"><span class="ui-help" id="ckpt-foot"></span><button class="btn" onclick="_ckptClose()">Close</button></footer></section>';
-  await _ckptLoad(w);
+  await Promise.all([_ckptLoad(w), _turnStartsLoad(w)]);
+}
+// Saved starts (api/turn_capture.rs): what the worker had when each recent turn
+// began. Opening one builds a separate copy and shows it in Files; the worker
+// and its checkout are not touched, so it asks nothing first.
+async function _turnStartsLoad(w) {
+  let d = null, err = '';
+  try { const r = await fetch(API + '/api/replay/turns?limit=20&worker=' + encodeURIComponent(w), { headers: _authHeaders() }); d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); }
+  catch (e) { err = String(e.message || e); }
+  const el = document.getElementById('ckpt-starts');
+  if (!el || document.getElementById('ckpt-dialog')?.dataset.worker !== w) return;
+  const head = '<h4>Saved starts</h4>';
+  if (err) { el.innerHTML = head + '<div class="ui-error">Could not load saved starts: ' + esc(err) + '</div>'; return; }
+  const turns = d.turns || [];
+  if (!turns.length) { el.innerHTML = head + '<div class="ui-help">None yet. amux saves one each time this worker starts a turn. Isolated workers are not saved.</div>'; return; }
+  el.innerHTML = head + '<p class="ui-help">The files and conversation as they were when a turn began.</p><div class="ckpt-list" role="list">' + turns.map(t =>
+    '<div class="ckpt-row turn-start-row" role="listitem"><div class="ckpt-meta"><b>' + esc(new Date(t.started_at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</b>'
+    + '<span class="ui-help">' + esc(t.restorable ? timeAgo(t.started_at) + (t.shared_with ? ' \u00b7 checkout shared with ' + t.shared_with + (t.shared_with === 1 ? ' other worker' : ' other workers') : '') : 'Cannot be reopened: ' + t.why_not) + '</span></div>'
+    + (t.restorable ? '<button class="btn" onclick="_turnStartOpen(this,\'' + escJs(t.id) + '\')">Open a copy</button>' : '') + '</div>').join('') + '</div>';
+}
+async function _turnStartOpen(btn, id) {
+  btn.disabled = true; btn.textContent = 'Opening\u2026';
+  try {
+    const r = await fetch(API + '/api/replay/turns/' + encodeURIComponent(id) + '/open', { method: 'POST', headers: _authHeaders() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.dir) throw new Error(d.error || 'the server answered ' + r.status);
+    _ckptClose();
+    _openPathInFiles(d.dir);
+    showToast('Opened a copy of this turn\u2019s start. It is removed after a week.');
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Open a copy';
+    showToast('Could not open this turn: ' + String(e.message || e));
+  }
 }
 function _ckptClose() { document.getElementById('ckpt-dialog')?.remove(); }
 async function _ckptLoad(w) {

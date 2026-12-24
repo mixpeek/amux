@@ -545,6 +545,7 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
                     tracing::warn!(error = %err, verdict = "pre_image_failed", "the pre-image task did not finish");
                 }
                 record_written(&worker, &event);
+                super::turn_capture::on_event(state, &worker, &event);
                 if let Some(prompt) = prompt {
                     super::pane_prompts::record(state, &worker, &prompt).await;
                 }

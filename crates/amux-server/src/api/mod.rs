@@ -41,6 +41,8 @@ pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;
 pub mod decision_record;
+pub mod replay_store;
+pub mod turn_capture;
 pub mod outbound;
 pub mod outbound_files;
 pub mod outbound_pace;
@@ -637,6 +639,7 @@ pub fn router_with_connector_transport(
         .merge(calls::routes())
         .merge(approval_cards::routes())
         .merge(decision_record::routes())
+        .merge(turn_capture::routes())
         .merge(outbound::routes())
         .merge(outbound_feed::routes())
         .merge(whatsapp::routes())
