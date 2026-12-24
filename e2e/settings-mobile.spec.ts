@@ -37,7 +37,7 @@ async function panes(page: Page, phone: boolean): Promise<string[]> {
 }
 
 type Audit = {
-  docOverflow: number; contentOverflow: number; wide: string[]; small: string[];
+  docOverflow: number; contentOverflow: number; wide: string[]; small: string[]; tallFolds: string[];
   tabVisible: boolean | null; tabWhy: string; backInStrip: string[]; gappyFolds: string[];
 };
 
@@ -92,7 +92,7 @@ async function audit(page: Page, pane: string, phone: boolean): Promise<Audit> {
         if (!b.classList.contains('settings-tab-btn')) backInStrip.push(name(b));
       }
     }
-    const gappyFolds: string[] = [];
+    const gappyFolds: string[] = [], tallFolds: string[] = [];
     for (const d of panel.querySelectorAll<HTMLDetailsElement>('details.settings-fold:not([open])')) {
       if (!shown(d)) continue;
       const sec = d.closest('.settings-section') as HTMLElement;
@@ -101,12 +101,17 @@ async function audit(page: Page, pane: string, phone: boolean): Promise<Audit> {
       const ps = getComputedStyle(sec);
       // The section is the fold's title plus its own padding and nothing else.
       const extra = sr.height - sum.height - parseFloat(ps.paddingTop) - parseFloat(ps.paddingBottom);
-      if (sec.querySelectorAll(':scope > :not(details)').length === 0 && extra > 2) gappyFolds.push(name(d) + ' +' + Math.round(extra) + 'px');
+      const alone = sec.querySelectorAll(':scope > :not(details)').length === 0;
+      if (alone && extra > 2) gappyFolds.push(name(d) + ' +' + Math.round(extra) + 'px');
+      // The band a closed fold takes on the page, in CSS px: its section when the fold is
+      // all the section holds, else the fold itself (coordinator, 2026-12-24: under 64 px).
+      const band = alone ? sr.height : d.getBoundingClientRect().height;
+      if (band >= 64) tallFolds.push(name(d) + ' ' + Math.round(band) + 'px');
     }
     return {
       docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       contentOverflow: content.scrollWidth - content.clientWidth,
-      wide: wide.slice(0, 12), small: small.slice(0, 20), tabVisible, tabWhy, backInStrip, gappyFolds,
+      wide: wide.slice(0, 12), small: small.slice(0, 20), tabVisible, tabWhy, backInStrip, gappyFolds, tallFolds,
     };
   }, { pane, phone });
 }
@@ -136,6 +141,7 @@ async function walk(page: Page, app: boolean, shots: string) {
         expect.soft(a.small, `${at}: every button is at least 44 px`).toEqual([]);
       }
       if (folds === 'closed') expect.soft(a.gappyFolds, `${at}: a closed fold is no taller than its title`).toEqual([]);
+      if (folds === 'closed' && phone) expect.soft(a.tallFolds, `${at}: a closed fold takes under 64 px`).toEqual([]);
       if (folds === 'closed' && shots) await page.screenshot({ path: test.info().outputPath(`${shots}-${pane}.png`) });
     }
   }

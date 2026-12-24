@@ -2776,6 +2776,7 @@
   }
   #connection-security .btn { align-self: flex-start; margin-top: var(--space-0-5); }
   #connection-security details { margin-top: var(--space-0-5); }
+  #connection-security > details.settings-fold { margin-top: 0; }
   #connection-security summary { cursor: pointer; line-height: 1.45; }
   @media (max-width: 600px) {
     #connection-security .btn { width: 100%; min-height: 44px; }
