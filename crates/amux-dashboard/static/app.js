@@ -40657,12 +40657,11 @@ function _toolsFor(path) {
   const e = _toolExt(path), ts = (_toolsCache || []).filter(t => t.web && t.web_url);
   return { own: ts.filter(t => (t.native || []).includes(e)), other: ts.filter(t => (t.also || []).includes(e)) };
 }
-// A FILE OPENS IN THE APP MADE FOR IT (owner, 2026-12-19 for Excel, 2026-12-21
-// for Word, 2026-12-22: "go thru all file extensions and see which craft makes
-// the most sense"). These formats open in the installed app that lists them
-// (tools/registry.json) instead of the built-in viewer. That viewer stays: it
-// shows when no app takes the format, when the app never answers (_toolMount's
-// onSilent), in the Files drawer, and from the ⋯ menu's Quick view.
+// FILE OPEN DEFAULTS (owner, 2026-12-24: "default all file opens to the native
+// amux file preview with an option to switch to craft apps, unless the file ext
+// is specific to the craft app, for example pdf"). These formats have a craft app
+// available from the menu. Extensions in _CRAFT_DEFAULT_EXTS (e.g. .pdf) still
+// open in their craft app by default; all others open in the native viewer.
 // Left out on purpose, with "Edit" in the ⋯ menu where an app takes them:
 // pictures, video and sound (opened to be looked at or played, which the
 // built-in viewers do at once) and text, code, Markdown and HTML (amux's editors).
@@ -40673,6 +40672,7 @@ const _TOOL_VIEW_EXTS = [
   '.pdf', '.psd', '.psb', '.ai', '.fig', '.sketch', '.xd', '.idml', '.indd',
   '.dxf', '.dwg', '.dng', '.lottie',
 ];
+const _CRAFT_DEFAULT_EXTS = ['.pdf'];
 let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
 // ON A PHONE THE BUILT-IN VIEWER IS THE DEFAULT (owner, 2026-12-23: "on mobile it
 // should use the lightweight non craft version of everything with an option to
@@ -40683,7 +40683,10 @@ function _toolPhone() {
   try { return !!(window.matchMedia && matchMedia('(max-width: 700px)').matches); } catch (e) { return false; }
 }
 function _toolQuick(path) {
-  return _fileQuickView === path || (_toolPhone() && _fileAppView !== path);
+  if (_fileQuickView === path) return true;
+  if (_toolPhone() && _fileAppView !== path) return true;
+  if (!_CRAFT_DEFAULT_EXTS.includes(_toolExt(path)) && _fileAppView !== path) return true;
+  return false;
 }
 function _toolViewerFor(path) {
   if (!_TOOL_VIEW_EXTS.includes(_toolExt(path)) || _toolQuick(path)) return null;
