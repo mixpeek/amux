@@ -23,6 +23,14 @@ add the hook to the shared one. Specimen, 2026-10-16: the MDAI tab grew its own 
 breadcrumb and "Folder" line beside the Files tab, and the owner asked for it to be "the same file
 directory / file view as any other file view". Catalogue: `docs/ui-style-guide.md`.
 
+It is a standing rule for every component, not only views (owner, 2026-12-24: "Add a standing
+rule to re-use existing components wherever possible"). A folder or file picker is the file view
+in a modal, a row's actions are the shared ⋯ menu (`_showFilesMenu` and its items), a viewer is
+the file viewer. Search for the existing one before writing markup, and say in the commit which
+shared piece the change renders through, or why none fits. Two more specimens from that day:
+Home's "Folder for new chats" dialog had its own folder browser beside the file view, and a
+worker's Files tab left the worker view instead of opening inside it.
+
 ## Every UX change: test it on desktop and on a phone
 
 The owner, 2026-11-19: "whenever you introduce something that changes amux ux you test it on
