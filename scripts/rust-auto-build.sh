@@ -137,26 +137,48 @@ wait_live_identity() {
 # syntax-check it, and rename it over each installed REGULAR-FILE copy whose
 # bytes differ. rename(2) gives a new inode, so a running `amux` finishes on
 # the bytes it started with. Symlinks and absent copies are left alone.
+#
+# ITS HELPERS SHIP WITH IT, the files scripts/install-cli.sh installs beside it.
+# Copied alone, the new `amux` ran the old helper: on 2026-12-24 `amux box up
+# --provider gke` was on main and live, and the installed amux-box.py, a day
+# old, answered "invalid choice: 'gke'". Every file is checked before any is
+# replaced, and `amux` goes last, so it never runs ahead of its helpers.
+CLI_FILES="scripts/amux-grid.sh scripts/amux-box.py scripts/vision_review.py amux-remote amux-cloud amux"
 sync_bash_cli() {
-  local sha="$1" tmp dest
+  local sha="$1" tmp dest dir f
   [ "${AMUX_CLI_SYNC:-1}" = "0" ] && return 0
-  tmp="$(mktemp "${TMPDIR:-/tmp}/amux-cli-sync.XXXXXX")" || return 0
-  if ! git -C "$REPO" show "${sha}:amux" > "$tmp" 2>/dev/null || ! bash -n "$tmp" 2>/dev/null; then
-    echo "== $(date '+%F %T') CLI SYNC SKIPPED sha=$sha verdict=bash_cli_sync_invalid (git show or bash -n failed)" >> "$LOG"
-    rm -f "$tmp"; return 0
-  fi
-  chmod 0755 "$tmp"
-  for dest in "${AMUX_CLI_INSTALL:-$HOME/.local/bin/amux}" /usr/local/bin/amux; do
-    [ -f "$dest" ] && [ ! -L "$dest" ] && [ -w "$(dirname "$dest")" ] || continue
-    cmp -s "$tmp" "$dest" && continue
-    if cp "$tmp" "${dest}.new.$$" && chmod 0755 "${dest}.new.$$" && mv -f "${dest}.new.$$" "$dest"; then
-      echo "== $(date '+%F %T') CLI SYNCED sha=$sha dest=$dest verdict=bash_cli_synced" >> "$LOG"
-    else
-      rm -f "${dest}.new.$$"
-      echo "== $(date '+%F %T') CLI SYNC FAILED sha=$sha dest=$dest verdict=bash_cli_sync_failed" >> "$LOG"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/amux-cli-sync.XXXXXX")" || return 0
+  mkdir -p "$tmp/scripts"
+  for f in $CLI_FILES; do
+    # A helper the elected commit does not have is left as it is installed.
+    if [ "$f" != amux ] && ! git -C "$REPO" cat-file -e "${sha}:$f" 2>/dev/null; then continue; fi
+    if ! git -C "$REPO" show "${sha}:$f" > "$tmp/$f" 2>/dev/null || ! case "$f" in
+        *.py) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$tmp/$f" 2>/dev/null ;;
+        *) bash -n "$tmp/$f" 2>/dev/null ;;
+      esac; then
+      echo "== $(date '+%F %T') CLI SYNC SKIPPED sha=$sha file=$f verdict=bash_cli_sync_invalid (git show or the syntax check failed)" >> "$LOG"
+      rm -rf "${tmp:?}"; return 0
     fi
+    chmod 0755 "$tmp/$f"
   done
-  rm -f "$tmp"
+  for dest in "${AMUX_CLI_INSTALL:-$HOME/.local/bin/amux}" "${AMUX_CLI_INSTALL_SYSTEM:-/usr/local/bin/amux}"; do
+    dir="$(dirname "$dest")"
+    [ -f "$dest" ] && [ ! -L "$dest" ] && [ -w "$dir" ] || continue
+    for f in $CLI_FILES; do
+      [ -f "$tmp/$f" ] || continue
+      if [ "$f" = amux ]; then set -- "$dest"; else set -- "$dir/$f"; fi
+      [ -L "$1" ] && continue
+      cmp -s "$tmp/$f" "$1" && continue
+      if mkdir -p "$(dirname "$1")" && cp "$tmp/$f" "$1.new.$$" && chmod 0755 "$1.new.$$" && mv -f "$1.new.$$" "$1"; then
+        echo "== $(date '+%F %T') CLI SYNCED sha=$sha dest=$1 verdict=bash_cli_synced" >> "$LOG"
+      else
+        rm -f "$1.new.$$"
+        echo "== $(date '+%F %T') CLI SYNC FAILED sha=$sha dest=$1 verdict=bash_cli_sync_failed" >> "$LOG"
+        break
+      fi
+    done
+  done
+  rm -rf "${tmp:?}"
 }
 
 # THE LAUNCHER SHIPS THROUGH THE SAME GATE. launchd runs a COPY of

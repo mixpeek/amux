@@ -1316,6 +1316,7 @@ jobs:
           # #573: worker hooks under ~/.amux follow the activated commit; a
           # hand edit and the owner's boundary guard are left alone.
           ./scripts/test-build-worker-hooks-sync.sh
+          ./scripts/test-build-cli-sync.sh
           # AF-1012: a link failure on unresolved symbols clears the stale
           # amux_server incremental trees and retries once; a compile error does not.
           ./scripts/test-build-link-retry.sh
