@@ -14,7 +14,7 @@ test('Outbound shows who asked, edited and approved a message, from which device
   await page.goto('/');
   const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const run = `${testInfo.repeatEachIndex}-${Math.random().toString(36).slice(2, 8)}`;
+  const run = `${`${testInfo.repeatEachIndex}-${Math.random().toString(36).slice(2, 8)}`}-r${testInfo.retry}`;
   const worker = `ob-hist-${testInfo.project.name}-${run}`;
   const ids: string[] = [];
   try {
@@ -72,7 +72,8 @@ test('Outbound shows who asked, edited and approved a message, from which device
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'nothing overflows sideways').toBe(true);
     }
     await page.screenshot({ path: testInfo.outputPath('outbound-history-diff.png') });
-    await hist.scrollIntoViewIfNeeded();
+    // The card redraws when the list refreshes, so the element found first may be gone.
+    await expect(async () => { await hist.scrollIntoViewIfNeeded({ timeout: 1000 }); }).toPass({ timeout: 10_000 });
     await page.screenshot({ path: testInfo.outputPath('outbound-history.png') });
 
     await toList();
