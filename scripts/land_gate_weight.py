@@ -53,7 +53,10 @@ def _weight(files, repo):
     pkgs = g.crate_pkgs(repo)
     if not pkgs and any(f.startswith("crates/") for f in files):
         return "build"   # no crate list to judge a crate's files by
-    if g.rust_filter(files, pkgs)[0]:
+    # With the tree, as the gate asks it: without one, a script that a Rust test
+    # reads looked free, and its gate held the light slot 51 min in the build
+    # line on 2026-12-24 with every light land behind it.
+    if g.rust_filter(files, pkgs, repo)[0]:
         return "build"
     if any(g.SERVER_INPUT.match(f) for f in files):
         return "build"

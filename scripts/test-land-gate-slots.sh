@@ -192,10 +192,12 @@ unset AMUX_LAND_GATE_SLOTS
 # 7. What counts as light, judged by the gate's own rules.
 WT="$(cd "$(dirname "$AM")" && pwd)"
 w() { (cd "$WT" && AMUX_LAND_GATE_PRESSURE="${PRESSURE:-ok}" AMUX_LAND_GATE_PREBUILT_SERVER="${SRV:-/bin/sh}" python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
-for f in e2e/a.spec.ts docs/x.md amux scripts/x.sh frustrations.md .github/workflows/checks.yml; do
+for f in e2e/a.spec.ts docs/no-such-note.md scripts/no-such-script.sh .github/workflows/checks.yml; do
   [ "$(w "$f")" = light ] && ok "light: $f" || bad "$f reads $(w "$f")"
 done
-for f in crates/amux-server/src/api/board.rs crates/amux-dashboard/static/app.js crates/amux-server/migrations/1.sql Cargo.lock .cargo/config.toml rust-toolchain.toml; do
+# amux and scripts/land_gate.py are read by Rust tests, and frustrations.md is compiled
+# into the server, so their gate builds.
+for f in amux scripts/land_gate.py frustrations.md crates/amux-server/src/api/board.rs crates/amux-dashboard/static/app.js crates/amux-server/migrations/1.sql Cargo.lock .cargo/config.toml rust-toolchain.toml; do
   [ "$(w e2e/a.spec.ts "$f")" = build ] && ok "build: a test beside $f" || bad "$f reads $(w e2e/a.spec.ts "$f")"
 done
 [ "$(w)" = build ] && ok "build: no files to judge" || bad "no files read light"
