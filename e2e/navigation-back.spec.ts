@@ -111,85 +111,68 @@ test('a tab shows no ‹, a layer below it does, and with no history ‹ goes up
   await expect.poll(() => page.evaluate(() => (window as any).eval('activeView'))).toBe('board');
 
   // A deep link with nothing behind it: ‹ goes up one layer, in place of the entry, and beacons.
-  const root = await tree();
   // A new page load, so nothing is behind it (a same-page hash change keeps the history).
   await page.goto('about:blank');
-  await page.goto('/#path=' + encodeURI(join(root, 'src')));
+  await page.goto('/#view=home&at=work');
   await page.waitForFunction(() => typeof _nav === 'object' && _nav.pos >= 0);
   await settled(page);
   const deep = await labels(page);
-  expect([deep[0], deep[deep.length - 1]]).toEqual(['Files', 'src']);
+  expect(deep.slice(-1)).toEqual(['Work']);
   await trailIs(page, deep, deep[deep.length - 2]);
   expect(await page.evaluate(() => _nav.pos)).toBe(0);
   const beacons: any[] = [];
   page.on('request', r => { if (r.url().includes('/api/client-debug') && r.method() === 'POST') { try { beacons.push(JSON.parse(r.postData() || '{}')); } catch (e) {} } });
   const before = await labels(page);
   await pressBack(page);
-  // Up one folder (the trail shows the last three, so compare the folder, not the row).
-  const up = await labels(page);
-  expect(up[up.length - 1]).toBe(before[before.length - 2]);
-  expect(up.length).toBeLessThanOrEqual(before.length);
+  // Up one layer, to the page above.
+  expect(await labels(page)).toEqual(before.slice(0, -1));
   expect(await page.evaluate(() => _nav.pos), 'the fallback replaces the entry, so the browser Back does not return to it').toBe(0);
   await expect.poll(() => beacons.some(b => b.verdict === 'nav_back_fallback')).toBe(true);
 });
 
-test('Files: into nested folders and a file, back out one layer at a time, and a reload keeps the folder', async ({ page }, info) => {
+// Owner, 2026-12-24: the trail names pages of amux, never directories. A
+// folder is still a step in history (Back goes up to it and names it, and the
+// address keeps it), and the folder path bar shows where you are.
+test('Files: folders stay out of the trail, Back still steps out one folder at a time, and a reload keeps the folder', async ({ page }, info) => {
   const root = await tree();
   await boot(page);
   await page.evaluate(r => (window as any).loadFiles(r), root);
   await page.evaluate(() => (window as any).switchView('files'));
   await settled(page);
-  const base = await labels(page);
-  expect(base[0]).toBe('Files');
+  const folder = () => page.evaluate(() => (window as any).eval('_filesPath'));
+  await trailIs(page, ['Files']);
   await page.locator(`#files-body .fe-row[data-path="${join(root, 'src')}"]`).click();
   await settled(page);
-  const lvl1 = await labels(page);
-  expect(lvl1.slice(-1)).toEqual(['src']);
-  await trailIs(page, lvl1, base[base.length - 1]);
-  // The ‹ takes no row of its own: it sits in the header row it always had.
-  const [b, h] = await Promise.all([page.locator('#nav-back-btn').boundingBox(), page.locator('#page-title:visible, #cmdk-btn:visible, #brand-header:visible').first().boundingBox()]);
-  expect(Math.abs((b!.y + b!.height / 2) - (h!.y + h!.height / 2))).toBeLessThan(12);
+  await trailIs(page, ['Files']);
   await page.locator(`#files-body .fe-row[data-path="${join(root, 'src', 'deep')}"]`).click();
   await settled(page);
-  const lvl2 = await labels(page);
-  expect(lvl2.slice(-2)).toEqual(['src', 'deep']);
-  await trailIs(page, lvl2, 'src');
+  await trailIs(page, ['Files']);
+  expect(await folder()).toBe(join(root, 'src', 'deep'));
   await page.screenshot({ path: info.outputPath('files-trail.png') });
   expect(await page.evaluate(() => location.hash)).toContain('#path=');
-  // A crumb above opens its folder.
-  if (!phone(page)) {
-    // "src" is where Back goes, so the crumb is Back and Forward returns.
-    const len = await page.evaluate(() => history.length);
-    await page.locator('#page-title .nav-crumb', { hasText: /^src$/ }).click();
-    await settled(page);
-    expect(await labels(page)).toEqual(lvl1);
-    await page.goForward();
-    await settled(page);
-    expect(await labels(page)).toEqual(lvl2);
-    expect(await page.evaluate(() => history.length), 'the crumb added no entry').toBe(len);
-    // A crumb further up opens its folder as a new step.
-    await page.locator('#page-title .nav-crumb', { hasText: /^amux-navb-/ }).click();
-    await settled(page);
-    expect((await labels(page)).slice(-1)[0]).toMatch(/^amux-navb-/);
-    await browserBack(page);
-    expect(await labels(page)).toEqual(lvl2);
-  }
-  // A file row opens the side preview on a wide Files view; the viewer is the file's own layer.
+  // No folder name is drawn as a crumb in the header.
+  await expect(page.locator('#page-title .nav-crumb')).toHaveCount(0);
+  // A file opened over the folder is a page: it has a crumb, and Back closes it.
   await page.evaluate(p => (window as any).openFilePreview(p), join(root, 'src', 'deep', 'notes.md'));
   await expect(page.locator('#file-overlay')).toHaveClass(/active/);
   await settled(page);
-  expect((await labels(page)).slice(-1)).toEqual(['notes.md']);
+  await trailIs(page, ['Files', 'notes.md'], 'deep');
   await pressBack(page);
   await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
-  expect(await labels(page)).toEqual(lvl2);
-  await pressBack(page);
-  expect(await labels(page)).toEqual(lvl1);
+  expect(await folder()).toBe(join(root, 'src', 'deep'));
+  // The browser's Back still walks the folders.
   await browserBack(page);
-  expect(await labels(page)).toEqual(base);
+  await expect.poll(folder).toBe(join(root, 'src'));
   await page.goForward();
   await settled(page);
-  expect(await labels(page)).toEqual(lvl1);
-  await reloadKeeps(page, lvl1);
+  await expect.poll(folder).toBe(join(root, 'src', 'deep'));
+  await browserBack(page);
+  await expect.poll(folder).toBe(join(root, 'src'));
+  await page.reload();
+  await page.waitForFunction(() => typeof _nav === 'object' && _nav.pos >= 0);
+  await settled(page);
+  await expect.poll(folder, { timeout: 15_000 }).toBe(join(root, 'src'));
+  await trailIs(page, ['Files']);
 });
 
 test('a worker: its tabs and a folder in its Files tab are layers, and the address brings them back', async ({ page }, info) => {
@@ -218,39 +201,38 @@ test('a worker: its tabs and a folder in its Files tab are layers, and the addre
   await trailIs(page, [workers, 'nav-w', 'Files'], other.label);
   await page.locator(`#peek-files-panel .fe-row[data-path="${join(root, 'src')}"]`).click();
   await settled(page);
-  await trailIs(page, [workers, 'nav-w', 'Files', 'src'], 'Files');
+  const folder = () => page.evaluate(() => (window as any).eval('_filesPath'));
+  // A folder is not a page: the trail still ends at the worker's Files tab.
+  await trailIs(page, [workers, 'nav-w', 'Files'], 'Files');
+  await expect.poll(folder).toBe(join(root, 'src'));
   await page.screenshot({ path: info.outputPath('worker-trail.png') });
   expect(await page.evaluate(() => location.hash)).toBe('#peek=nav-w&tab=files&at=' + encodeURIComponent(join(root, 'src')));
   if (!phone(page)) {
-    // The worker's name is a crumb: its first tab.
-    // "Files" is where Back goes, so the crumb is Back; Forward returns.
-    await page.locator('#peek-trail-tail .nav-crumb', { hasText: /^Files$/ }).click();
-    await settled(page);
-    await trailIs(page, [workers, 'nav-w', 'Files']);
-    await page.goForward();
-    await settled(page);
-    await trailIs(page, [workers, 'nav-w', 'Files', 'src']);
     // "Workers" is further up: a new step, out of the worker.
     await page.locator('#peek-trail .nav-crumb', { hasText: workers }).click();
     await settled(page);
     await expect(page.locator('#peek-overlay')).not.toHaveClass(/active/);
     expect(await labels(page)).toEqual([workers]);
     await browserBack(page);
-    await trailIs(page, [workers, 'nav-w', 'Files', 'src']);
+    await trailIs(page, [workers, 'nav-w', 'Files']);
+    await expect.poll(folder).toBe(join(root, 'src'));
   }
+  // ‹ steps out of the folder, to the tab's top.
   await pressBack(page);
   await trailIs(page, [workers, 'nav-w', 'Files']);
+  await expect.poll(folder).not.toBe(join(root, 'src'));
   await browserBack(page);
   await trailIs(page, [workers, 'nav-w', other.label]);
   await page.goForward();
   await settled(page);
   await page.goForward();
   await settled(page);
-  await trailIs(page, [workers, 'nav-w', 'Files', 'src']);
-  await reloadKeeps(page, [workers, 'nav-w', 'Files', 'src']);
-  // With no history after the reload, ‹ goes up through the layers to the list.
+  await expect.poll(folder).toBe(join(root, 'src'));
+  await reloadKeeps(page, [workers, 'nav-w', 'Files']);
+  await expect.poll(folder, { timeout: 15_000 }).toBe(join(root, 'src'));
+  // With no history after the reload, ‹ goes up to the page above.
   await pressBack(page);
-  await trailIs(page, [workers, 'nav-w', 'Files']);
+  await trailIs(page, [workers, 'nav-w']);
 });
 
 test('a board card: its trail, ‹ closes it, the browser Back reopens nothing, and its address reopens it', async ({ page, request }) => {
@@ -343,26 +325,32 @@ test('Craft: a kind, a folder in it and a document, each one Back apart, and the
   await page.locator('#craft-body .craft-kind[data-kind="deckcraft"]').click();
   await settled(page);
   await trailIs(page, ['Craft', 'Slides'], 'Craft');
+  const at = () => page.evaluate(() => (window as any).eval('_craft.path'));
   await page.locator(`#craft-body .craft-card[data-path="${join(docs, 'q4')}"] .art-open`).click();
   await settled(page);
-  await trailIs(page, ['Craft', 'Slides', 'q4'], 'Slides');
+  // A folder inside a kind is not a page: no crumb for it (owner, 2026-12-24).
+  await trailIs(page, ['Craft', 'Slides'], 'Slides');
+  await expect.poll(at).toBe(join(docs, 'q4'));
   expect(await page.evaluate(() => location.hash)).toContain('#view=craft&at=');
   await page.locator(`#craft-body .craft-card[data-path="${join(docs, 'q4', 'plan.md')}"] .art-open`).click();
   await expect(page.locator('#file-overlay')).toHaveClass(/active/);
   await settled(page);
-  expect(await labels(page)).toEqual(['Craft', 'Slides', 'q4', 'plan.md']);
+  expect(await labels(page)).toEqual(['Craft', 'Slides', 'plan.md']);
   await pressBack(page);
   await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
-  await trailIs(page, ['Craft', 'Slides', 'q4']);
+  await expect.poll(at).toBe(join(docs, 'q4'));
+  // Back still steps out of the folder, to the kind's top.
   await pressBack(page);
   await trailIs(page, ['Craft', 'Slides']);
+  await expect.poll(at).not.toBe(join(docs, 'q4'));
   await browserBack(page);
   expect(await labels(page)).toEqual(['Craft']);
   await page.goForward();
   await settled(page);
   await page.goForward();
   await settled(page);
-  await reloadKeeps(page, ['Craft', 'Slides', 'q4']);
+  await reloadKeeps(page, ['Craft', 'Slides']);
+  await expect.poll(at, { timeout: 15_000 }).toBe(join(docs, 'q4'));
 });
 
 test('Social: a section is a layer, and Back returns to the calendar', async ({ page }) => {

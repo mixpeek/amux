@@ -76682,6 +76682,10 @@ function _navEnabled() { return !(window._peekSplitChild || window._peekEmbed ||
 //   get()        the layer on screen, '' at the view's top
 //   set(sub)     show that layer (Back, a crumb, a reload)
 //   crumbs(sub)  [{label, sub}] from the top down, the last one being `sub`
+//   folders      true when the layers are folders: they stay in history (Back
+//                steps through them and names them) and out of the trail,
+//                which names pages of amux, never directories (owner,
+//                2026-12-24). The folder path bar shows where you are.
 // The model and its audit: docs/ux/navigation-audit.md.
 const _NAV_SUB_MAX = 3;   // crumbs kept below a view's own; the rest fold into "…"
 function _navPathCrumbs(path, root) {
@@ -76698,11 +76702,13 @@ const _navSubs = {
     get: () => (_peekFilesMounted() || _filesPick ? '' : (_filesPath || '/')),
     set: s => loadFiles(s || '/'),
     crumbs: s => _navPathCrumbs(s, ''),
+    folders: true,
   },
   'peek:files': {
     get: () => (_peekFilesMounted() ? (_filesPath || '') : ''),
     set: s => { if (s) _peekFiles.path = s; if (_peekFilesMounted()) loadFiles(s || peekSessionDir || '/'); },
     crumbs: s => _navPathCrumbs(s, peekSessionDir || ''),
+    folders: true,
     root: () => peekSessionDir || '',
   },
   craft: {
@@ -76724,8 +76730,7 @@ const _navSubs = {
       const k = typeof _craftKinds === 'function' ? _craftKinds().find(x => x.id === kind) : null;
       if (!kind) return [];
       const out = [{ label: (k && k.name) || kind, sub: kind + '\n' + ((k && k.app.folder) || '') }];
-      const root = k && k.app.folder;
-      if (root && path && path !== root) for (const c of _navPathCrumbs(path, root)) out.push({ label: c.label, sub: kind + '\n' + c.sub });
+      // A folder inside the kind is not a page of amux: no crumb for it.
       if (edit === 'new') out.push({ label: 'New ' + ((k && k.one) || 'file'), sub: s });
       return out;
     },
@@ -76846,7 +76851,7 @@ function _navTrail() {
   const push = (label, place, part) => t.push({ label: String(label || ''), place, part: part || 'view' });
   const subCrumbs = (key, sub, mk) => {
     const s = _navSubs[key];
-    if (!s || !sub) return;
+    if (!s || !sub || s.folders) return;
     let list = [];
     try { list = s.crumbs(sub) || []; } catch (e) { list = []; }
     const skip = Math.max(0, list.length - _NAV_SUB_MAX);
