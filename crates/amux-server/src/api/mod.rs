@@ -221,6 +221,7 @@ pub mod pages;
 mod page_admin;
 pub mod page_api;
 pub mod photos;
+mod photos_import;
 mod photos_query;
 pub mod palette;
 pub mod palette_history;

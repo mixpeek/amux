@@ -9,18 +9,22 @@ import { test, expect, Page } from './fixtures';
 // `state.connected` change as the page connects and switches.
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const doc = (id: string, over: object = {}) => ({ id: 'doc_' + id, photo_id: id, type: 'photo', taken: Date.parse('2024-06-10T12:00:00Z'), aw: 4000, ah: 3000, duration: 0, name: id + '.jpg', place: 'Lisbon, Portugal', labels: ['beach'], kind: null, thumb: PIXEL, src: PIXEL, ...over });
-async function mockLibraries(page: Page, state: { active: string | null; connected: string[]; searches?: string[] }) {
+async function mockLibraries(page: Page, state: { active: string | null; connected: string[]; searches?: string[]; job?: any; started?: any[] }) {
   const lib: Record<string, any[]> = {
     minipeek: [doc('a'), doc('b', { type: 'video', duration: 12 }), doc('c', { taken: Date.parse('2024-06-08T12:00:00Z') }), doc('d', { taken: null })],
     mixpeek: [doc('z', { place: 'Oslo, Norway' })],
   };
-  await page.route(/\/api\/photos\/(connections|active|library|search|minipeek|mixpeek)(\?.*)?$/, async (r) => {
+  await page.route(/\/api\/photos\/(connections|active|library|search|import|minipeek|mixpeek)(\?.*)?$/, async (r) => {
     const u = new URL(r.request().url());
     const what = u.pathname.split('/').pop()!;
     const p = u.searchParams.get('provider')!;
     const conn = (x: string) => state.connected.includes(x) ? { provider: x, configured: true, status: 'connected', namespace: 'ns_' + x, namespace_name: 'On ' + x } : { provider: x, configured: false, status: 'disconnected' };
     if (what === 'connections') return r.fulfill({ json: { active: state.active, connections: ['minipeek', 'mixpeek'].map(conn) } });
     if (what === 'active') { state.active = r.request().postDataJSON().provider; return r.fulfill({ json: { active: state.active } }); }
+    if (what === 'import') {
+      if (r.request().method() === 'POST') state.started?.push(r.request().postDataJSON());
+      return r.fulfill({ json: state.job || { state: 'none' } });
+    }
     if (what === 'library') return r.fulfill({ json: { provider: p, items: u.searchParams.get('offset') === '0' ? lib[p] : [], next: u.searchParams.get('offset') === '0' ? lib[p].length : null } });
     if (what === 'search') {
       state.searches?.push(u.searchParams.get('q') + '|' + u.searchParams.get('without'));
@@ -245,4 +249,45 @@ test('archive leaves the grid, Trash hides, and both restore', async ({ page }) 
   await expect(page.locator('.ph-viewer')).toHaveCount(0);
   await expect(page.locator('.ph-tile')).toHaveCount(3);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('amux_photos_trashed')!))).toEqual(['a']);
+});
+
+test('dropped photos are copied, imported with progress, and every failure is named', async ({ page }) => {
+  const state = { active: 'minipeek', connected: ['minipeek'], job: { state: 'none' } as any, started: [] as any[] };
+  const names: string[] = [];
+  await openPhotos(page, state);
+  await page.route(/\/api\/photos\/drop\//, (r) => {
+    names.push(new URL(r.request().url()).searchParams.get('name')!);
+    state.job = { state: 'running', phase: 'indexing', found: 40, done: 10, indexed: 0, skipped: 2, failed: 1, eta_s: 300, failures: [{ file: 'bad.jpg', error: 'cannot identify image' }] };
+    return r.fulfill({ json: { ok: true } });
+  });
+  await expect(page.locator('.ph-tile')).toHaveCount(4);
+  await expect(page.locator('.ph-job')).toBeHidden();
+  await page.locator('.ph-top [data-act="add"]').click();
+  const file = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+  await page.locator('.ph-drop input').setInputFiles([file('one.jpg'), file('one.jpg.json'), file('two.MOV'), file('notes.txt')]);
+  const job = page.locator('.ph-job');
+  await expect(job).toContainText('10 of 40');
+  await expect(job).toContainText('about 5 min left');
+  await expect(job.locator('[role="progressbar"]')).toHaveAttribute('aria-valuenow', '25');
+  await job.locator('summary').click();
+  await expect(job.locator('details')).toContainText('cannot identify image');
+  expect(names.sort()).toEqual(['one.jpg', 'one.jpg.json', 'two.MOV']);
+  expect(state.started.length).toBe(1);
+  expect(state.started[0].provider).toBe('minipeek');
+  expect(state.started[0].drop).toMatch(/^[a-z0-9]+$/);
+  state.job = { ...state.job, state: 'done', done: 40, indexed: 37, finished: 1 };
+  await expect(job).toContainText('Your photos are in');
+  await expect(job).toContainText('37 searchable');
+  await job.locator('[data-act="job-close"]').click();
+  await expect(job).toBeHidden();
+  expect(await noSideScroll(page)).toBe(true);
+});
+
+test('a folder can be named, and one that cannot be opened says why', async ({ page }) => {
+  await openPhotos(page, { active: 'minipeek', connected: ['minipeek'] });
+  await page.route(/\/api\/photos\/import$/, (r) => r.request().method() === 'POST' ? r.fulfill({ status: 400, json: { message: '/nope could not be opened' } }) : r.fallback());
+  await page.locator('.ph-top [data-act="add"]').click();
+  await page.locator('.ph-sheet input[name="dir"]').fill('/nope');
+  await page.locator('.ph-sheet button[type="submit"]').click();
+  await expect(page.locator('.ph-form-msg')).toHaveText('/nope could not be opened');
 });

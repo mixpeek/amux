@@ -4389,7 +4389,39 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
-        path: "/api/photos/mixpeek",
+        path: "/api/photos/connections",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/photos/active",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/photos/library",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/photos/search",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/photos/media",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/photos/import",
+        methods: &["GET", "POST", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/photos/drop/{batch}",
+        methods: &["PUT"],
+    },
+    RouteEntry {
+        path: "/api/photos/original/{photo_id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/photos/{provider}",
         methods: &["GET", "POST", "DELETE"],
     },
     RouteEntry {

@@ -32,3 +32,18 @@ Retrain: `OMP_NUM_THREADS=1 python3 scripts/photos/train_query_classifier.py --w
 ## Media
 
 Mixpeek's documents carry signed `https` addresses and the browser loads them itself. minipeek names files on this machine, so they come through `/api/photos/media`, which asks minipeek for the file. minipeek serves only files a document in the namespace names. amux passes on pictures and video only, 4 MB at a time.
+
+## Adding photos
+
+Drop files or folders on the tab, or name a folder on the computer amux runs on. `scripts/photos/import_photos.py` does the work for both backends, as its own process, so an amux deploy does not stop it.
+
+1. It finds every photo and video under the folder and hashes each. A hash already in the library is skipped.
+2. It reads the date, place and size: Google Takeout's `.json` beside the file first, then EXIF or the video's own tags.
+3. It makes a JPEG of at most 1024 px. A video gives up to 6 frames, each a document with the video's `photo_id`, and a search returns the video once.
+4. It uploads these and submits a batch every 16 files, waiting for each. "Searchable" in the progress card counts files whose batch finished.
+
+Found always ends as indexed + already here + failed, and each failure keeps its reason. Stopping, a crash or a restart loses at most one batch; importing the same folder again resumes.
+
+Files live in `~/.amux/photos/import/<provider>-<namespace>/`: `status.json` (progress), `index.jsonl` (one row per file), `import.log`. The viewer opens originals from the index. HEIC opens as its preview.
+
+Batches are small because minipeek reports nothing while one runs. Mixpeek reports percent and time left within a batch, so its batches can grow once minipeek does too.
