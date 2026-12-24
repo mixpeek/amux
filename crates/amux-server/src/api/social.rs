@@ -196,6 +196,7 @@ pub fn routes_with(ctx: SocialCtx) -> Router<AppState> {
         .route("/queue", axum::routing::get(super::social_publish::list))
         .route("/queue/{id}/cancel", axum::routing::post(super::social_publish::cancel))
         .route("/queue/{id}/reschedule", axum::routing::post(super::social_publish::reschedule))
+        .route("/queue/{id}/edit", axum::routing::post(super::social_publish::edit))
         .route("/queue/{id}/approve", axum::routing::post(super::social_publish::approve_route))
         .route("/queue/{id}/reject", axum::routing::post(super::social_publish::reject_route))
         .route("/slots", axum::routing::get(super::social_slots::list_slots))

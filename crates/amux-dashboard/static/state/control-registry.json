@@ -8298,6 +8298,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_sqCardClick": {
+      "kind": "command._sqCardClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqCardKey": {
+      "kind": "command._sqCardKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_sqDecide": {
       "kind": "command._sqDecide",
       "feedback_required": true,
@@ -8336,6 +8348,12 @@
     },
     "_sqSlotsEditOne": {
       "kind": "command._sqSlotsEditOne",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqView": {
+      "kind": "command._sqView",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

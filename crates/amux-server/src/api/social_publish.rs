@@ -625,6 +625,78 @@ pub async fn reschedule(State(state): State<AppState>, Path(id): Path<i64>, Json
     transition(&state, id, states, vec![id.into(), when.into(), social::now().into()], "reschedule").await
 }
 
+#[derive(Deserialize)]
+pub struct EditBody {
+    #[serde(default)]
+    caption: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    file: Option<String>,
+}
+
+/// `POST /api/social/queue/{id}/edit`: change a queued or failed post's
+/// caption, title or media before it publishes (owner, 2026-12-24: "I should
+/// be able to edit them too"). A held post is refused: the owner's approval
+/// card shows its words, and an approve made on those must not publish others.
+pub async fn edit(State(state): State<AppState>, Path(id): Path<i64>, Json(b): Json<EditBody>) -> Response {
+    let cur = state.store.read().ok().and_then(|c| {
+        c.query_row("SELECT status, draft FROM social_queue WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()
+    });
+    let Some((status, raw)) = cur else {
+        return social::err(StatusCode::NOT_FOUND, format!("no queued social post {id}"));
+    };
+    if !matches!(status.as_str(), "queued" | "failed") {
+        let why = if status == "held" { "approve or reject it first: its approval shows the words as written" } else { "only a queued or failed post can be edited" };
+        return social::err(StatusCode::CONFLICT, format!("cannot edit a post that is {status}; {why}"));
+    }
+    let mut d: Draft = serde_json::from_str(&raw).unwrap_or_default();
+    let mut changed: Vec<&str> = Vec::new();
+    if let Some(c) = b.caption {
+        if c != d.caption {
+            d.caption = c;
+            changed.push("caption");
+        }
+    }
+    if let Some(t) = b.title {
+        let t = t.trim().to_string();
+        let t = if t.is_empty() { None } else { Some(t) };
+        if t != d.title {
+            d.title = t;
+            changed.push("title");
+        }
+    }
+    if let Some(f) = b.file {
+        let f = f.trim().to_string();
+        if !f.is_empty() && !std::path::Path::new(&f).is_file() {
+            return social::err(StatusCode::BAD_REQUEST, format!("no file at {f}"));
+        }
+        if f != d.file {
+            d.file = f;
+            changed.push("file");
+        }
+    }
+    if d.caption.trim().is_empty() && d.file.is_empty() && d.files.is_empty() {
+        return social::err(StatusCode::BAD_REQUEST, "a post needs a caption or media");
+    }
+    if changed.is_empty() {
+        tracing::info!(id, measured = true, n_considered = 0, verdict = "social_queue_edit_noop", "social post edit changed nothing");
+    }
+    let draft = match serde_json::to_string(&d) {
+        Ok(s) => s,
+        Err(e) => return social::err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    tracing::info!(id, fields = %changed.join(","), measured = true, n_considered = changed.len(), verdict = "social_queue_edited", "social post edited before publishing");
+    transition(
+        &state,
+        id,
+        "UPDATE social_queue SET draft = ?2, updated_at = ?3 WHERE id = ?1 AND status IN ('queued', 'failed')",
+        vec![id.into(), draft.into(), social::now().into()],
+        "edit",
+    )
+    .await
+}
+
 /// This process, so a row it claimed can be told from one a dead process left.
 fn boot_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();

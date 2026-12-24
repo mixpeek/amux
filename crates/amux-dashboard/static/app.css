@@ -12323,6 +12323,12 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .sq-card-more:hover { background: var(--bg-inset); color: var(--text); }
 .sq-media { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-inset); }
 .sq-media img, .sq-media video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sq-card[tabindex] { cursor: pointer; }
+.sq-card[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sq-view-media { width: 100%; max-height: 52vh; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-inset); display: block; }
+.sq-view-meta { display: flex; align-items: center; gap: var(--space-2); color: var(--dim); font-size: var(--fs-sm); }
+.sq-view-cap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sq-view-file { overflow-wrap: anywhere; }
 .sq-play { position: absolute; left: var(--space-2); bottom: var(--space-2); width: 24px; height: 24px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--shade) 65%, transparent); color: #fff; display: inline-flex; align-items: center; justify-content: center; } /* design-tokens: allow (white on a dark scrim over a photo, in every theme) */
 .sq-play .ic { width: 12px; height: 12px; fill: currentColor; }
 .sq-cap { font-size: var(--fs-md); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }

@@ -100475,9 +100475,20 @@ function _sqMediaHtml(r) {
   const src = API + '/api/file/raw?path=' + encodeURIComponent(f);
   if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext))
     return '<div class="sq-media"><img src="' + esc(src) + '" alt="" loading="lazy" decoding="async"></div>';
-  if (['mp4', 'mov', 'm4v', 'webm'].includes(ext))
-    return '<div class="sq-media sq-vid" data-src="' + esc(src) + '#t=0.5"><span class="sq-play" aria-hidden="true">' + _icon('play') + '</span></div>';
+  // A video shows a still drawn by the file viewer's own preview endpoint
+  // (owner, 2026-12-24: "make sure the previews work"). The Mac app's WebKit
+  // drew no frame from a preload=metadata <video>, so every card was a grey box.
+  if (_SQ_VIDEO.includes(ext))
+    return '<div class="sq-media sq-vid"><img src="' + esc(_sqPoster(f)) + '" alt="" loading="lazy" decoding="async" onerror="_sqPosterFailed(this)">'
+      + '<span class="sq-play" aria-hidden="true">' + _icon('play') + '</span></div>';
   return '';
+}
+const _SQ_VIDEO = ['mp4', 'mov', 'm4v', 'webm'];
+const _SQ_IMAGE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+function _sqPoster(f) { return API + '/api/file/preview-image?path=' + encodeURIComponent(f); }
+function _sqPosterFailed(img) {
+  try { window._clientDebug && window._clientDebug('social-poster-failed', { path: (img.src || '').slice(-120), measured: true, n_considered: 1 }); } catch (e) { console.warn('[social] poster beacon not sent', e); }
+  img.remove();
 }
 let _sqVidObs = null;
 function _sqWatchMedia(root) {
@@ -100508,7 +100519,8 @@ function _sqCardHtml(r, opts) {
       + '<button class="btn sq-reject" data-id="' + esc(String(r.id)) + '" onclick="_sqDecide(this.dataset.id,false)">Reject</button></div>'
     : '';
   return '<article class="sq-card' + (o.row ? ' sq-card-row' : '') + (r.status === 'held' ? ' sq-held' : '') + (r.status === 'cancelled' ? ' sq-off' : '')
-    + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '" data-platform="' + esc(r.platform) + '">'
+    + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '" data-platform="' + esc(r.platform) + '"'
+    + ' tabindex="0" aria-label="View this ' + esc(_sqPlat(r.platform)) + ' post" onclick="_sqCardClick(event,this.dataset.id)" onkeydown="_sqCardKey(event,this.dataset.id)">'
     + '<header class="sq-card-h">' + _sqLogo(r.platform, 20) + '<span class="sq-acct-n" title="' + esc(_sqPlat(r.platform) + (r.account ? ' · ' + r.account : '')) + '">' + esc(who) + '</span>'
     + '<button class="btn sq-card-more" data-id="' + esc(String(r.id)) + '" aria-label="More options for this ' + esc(_sqPlat(r.platform)) + ' post" aria-haspopup="menu" onclick="_sqCardMenu(event,this.dataset.id)">' + _icon('ellipsis') + '</button></header>'
     + _sqMediaHtml(r)
@@ -100529,6 +100541,7 @@ function _sqCardMenu(e, id) {
   if (!r) return;
   _sqCardMenuClose();
   const items = [];
+  items.push([_SQ_EDITABLE.includes(r.status) ? 'View or edit' : 'View', '_sqView', '']);
   if (['queued', 'failed'].includes(r.status)) items.push(['Reschedule', '_sqReschedule', '']);
   if (r.url) items.push(['Open post', '_sqOpenUrl', '']);
   if (['queued', 'held', 'failed', 'uncertain'].includes(r.status)) items.push(['Cancel post', '_sqCancel', ' danger']);
@@ -100548,6 +100561,64 @@ function _sqMenuOutside(e) { if (!(e.target.closest && e.target.closest('#sq-men
 function _sqCardMenuClose() {
   const m = document.getElementById('sq-menu'); if (m) m.remove();
   document.removeEventListener('pointerdown', _sqMenuOutside, true);
+}
+// A card opens the post (owner, 2026-12-24: "Each of these should be clickable
+// to view", then "I should be able to edit them too"). A queued or failed post
+// edits in place through POST /api/social/queue/<id>/edit; a held one is read
+// only, because its approval card shows the words as written.
+const _SQ_EDITABLE = ['queued', 'failed'];
+function _sqCardClick(e, id) {
+  if (e.target.closest && e.target.closest('button, a, input, textarea, select, video')) return;
+  _sqView(id);
+}
+function _sqCardKey(e, id) {
+  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault();
+  _sqView(id);
+}
+async function _sqView(id) {
+  const r = ((_sqData || {}).queue || []).find(x => String(x.id) === String(id));
+  if (!r) { showToast('That post is no longer in the queue'); return; }
+  const f = r.file || '', ext = (f.split('.').pop() || '').toLowerCase();
+  const src = f ? API + '/api/file/raw?path=' + encodeURIComponent(f) : '';
+  const media = !f ? ''
+    : _SQ_VIDEO.includes(ext) ? '<video class="sq-view-media" controls playsinline preload="metadata" poster="' + esc(_sqPoster(f)) + '" src="' + esc(src) + '"></video>'
+    : _SQ_IMAGE.includes(ext) ? '<img class="sq-view-media" src="' + esc(src) + '" alt="">'
+    : '';
+  const [, label] = _SQ_STATUS[r.status] || ['', r.status];
+  const meta = '<div class="sq-view-meta">' + _sqLogo(r.platform, 18) + '<span>' + esc(_sqPlat(r.platform) + (r.account ? ' · ' + r.account : '')
+    + ' · ' + _sqDayLabel(r.scheduled_at) + ', ' + _sqTime(r.scheduled_at) + ' · ' + label) + '</span></div>';
+  const file = f ? '<div class="sq-hint sq-view-file">' + esc(f) + '</div>' : '';
+  const editable = _SQ_EDITABLE.includes(r.status);
+  if (!editable) {
+    const text = [r.title, r.caption].filter(Boolean).join('\n\n');
+    await showFormModal(_sqPlat(r.platform) + ' post', '<div class="sq-form sq-view">' + meta + media + file
+      + '<div class="sq-view-cap">' + esc(text || '(no caption)') + '</div>'
+      + (r.status === 'held' ? '<div class="sq-hint">Awaiting your approval, so it cannot be edited. Reject it and post again to change it.</div>' : '')
+      + (r.url ? '<a class="btn" href="' + esc(r.url) + '" target="_blank" rel="noopener">Open the published post</a>' : '') + '</div>', 'Close');
+    return;
+  }
+  const html = '<div class="sq-form sq-view">' + meta + media + file
+    + '<label for="sq-ed-cap">Caption</label><textarea id="sq-ed-cap" class="input" rows="6">' + esc(r.caption || '') + '</textarea>'
+    + (r.platform === 'youtube' || r.title ? '<label for="sq-ed-title">Title</label><input id="sq-ed-title" class="input" value="' + esc(r.title || '') + '">' : '')
+    + '<label for="sq-ed-file">Replace media</label><input id="sq-ed-file" type="file" accept="image/*,video/*" class="input">'
+    + '<input id="sq-ed-path" class="input" value="' + esc(f) + '" placeholder="or a file path on this Mac" aria-label="Media file path">'
+    + '</div>';
+  if (!(await showFormModal(_sqPlat(r.platform) + ' post', html, 'Save'))) return;
+  const g = i => document.getElementById(i);
+  const body = { caption: (g('sq-ed-cap') || {}).value || '' };
+  if (g('sq-ed-title')) body.title = g('sq-ed-title').value || '';
+  const up = g('sq-ed-file'), picked = up && up.files && up.files[0];
+  let path = ((g('sq-ed-path') || {}).value || '').trim();
+  if (picked) {
+    showToast('Uploading ' + picked.name + '…');
+    path = await _cvUploadVoice(picked);
+    if (!path) { showToast('Not saved: the media could not be uploaded'); return; }
+  }
+  body.file = path;
+  const res = await _sqPost('/api/social/queue/' + encodeURIComponent(id) + '/edit', body);
+  showToast(res.ok ? 'Post saved' : 'Not saved: ' + (res.d.error || ('HTTP ' + res.status)));
+  await _sqLoad();
 }
 function _sqOpenUrl(id) {
   const r = ((_sqData || {}).queue || []).find(x => String(x.id) === String(id));

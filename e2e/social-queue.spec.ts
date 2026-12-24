@@ -33,12 +33,28 @@ const ANALYTICS = {
 const SLOTS = { measured: true, n_considered: 1, slots: [{ platform: 'x', account: 'amux', times: ['mon 09:00', 'tue 09:00'], tz: '', next_free: at(1, 9), next_free_local: 'Tue 09:00' }] };
 const PLATFORMS = { platforms: ['x', 'linkedin', 'instagram', 'youtube'].map((p) => ({ platform: p, status: 'built', account: '' })) };
 
-type Hooks = { cancelled?: number[]; approved?: number[]; created?: unknown[] };
+type Hooks = { cancelled?: number[]; approved?: number[]; created?: unknown[]; edited?: { id: number; body: any }[]; files?: Record<number, string> };
 
 // A stub is registered only for the test that hits it (fixtures.ts fails an
 // unhit stub).
 async function openSocial(page: Page, hooks: Hooks = {}) {
   const queue = structuredClone(QUEUE);
+  for (const [id, f] of Object.entries(hooks.files || {})) queue.find((r) => r.id === Number(id))!.file = f;
+  if (hooks.edited) {
+    await page.route(/\/api\/social\/queue\/\d+\/edit$/, async (route) => {
+      const id = Number(route.request().url().match(/queue\/(\d+)\/edit/)![1]);
+      const body = route.request().postDataJSON();
+      hooks.edited!.push({ id, body });
+      const row = queue.find((r) => r.id === id)!;
+      Object.assign(row, { caption: body.caption, file: body.file });
+      await route.fulfill({ json: { ok: true, row } });
+    });
+  }
+  if (hooks.files) {
+    // The card's still comes from the file viewer's preview endpoint; a 1x1 PNG stands in.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+    await page.route(/\/api\/file\/preview-image\?/, (route) => route.fulfill({ body: png, contentType: 'image/png' }));
+  }
   if (hooks.cancelled) {
     await page.route(/\/api\/social\/queue\/\d+\/cancel$/, async (route) => {
       const id = Number(route.request().url().match(/queue\/(\d+)\/cancel/)![1]);
@@ -227,4 +243,44 @@ test('Social scheduler on desktop: sections and channels on the side, Posting sl
   await page.locator('.sq-today').click();
   await expect(page.locator('#sq-list .sq-col').first()).toHaveAttribute('data-day', first!);
   if (process.env.SQ_SHOT) await page.screenshot({ path: process.env.SQ_SHOT.replace('.png', '-desk.png') });
+});
+
+// Owner, 2026-12-24: "Each of these should be clickable to view", "I should be
+// able to edit them too and make sure the previews work". A video card shows a
+// still from /api/file/preview-image (the Mac app's WebKit drew no frame from a
+// preload=metadata <video>, so every card was grey); clicking the card opens the
+// post, and a queued post saves through POST /api/social/queue/<id>/edit.
+test('Social card: a video shows a still, the card opens the post, and a queued post edits in place', async ({ page }) => {
+  const edited: { id: number; body: any }[] = [];
+  await openSocial(page, { edited, files: { 101: '/tmp/clip.mp4' } });
+  const still = card(page, 101).locator('.sq-media.sq-vid img');
+  await expect(still).toHaveAttribute('src', /\/api\/file\/preview-image\?path=%2Ftmp%2Fclip\.mp4/);
+  await expect.poll(() => still.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(card(page, 101).locator('video')).toHaveCount(0);
+  // Clicking the caption opens the post with a playable video and its words.
+  await card(page, 101).locator('.sq-cap').click();
+  const modal = page.locator('#modal-backdrop.open');
+  await expect(modal.locator('video.sq-view-media')).toHaveAttribute('src', /\/api\/file\/raw\?path=%2Ftmp%2Fclip\.mp4/);
+  await expect(modal.locator('#sq-ed-cap')).toHaveValue('Eight agents fixed 23 bugs overnight');
+  await modal.locator('#sq-ed-cap').fill('Eight agents fixed 24 bugs overnight');
+  await modal.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => edited.length).toBe(1);
+  expect(edited[0]).toEqual({ id: 101, body: { caption: 'Eight agents fixed 24 bugs overnight', file: '/tmp/clip.mp4' } });
+  await expect(card(page, 101).locator('.sq-cap')).toHaveText('Eight agents fixed 24 bugs overnight');
+  // The keyboard opens it too.
+  await card(page, 101).focus();
+  await page.keyboard.press('Enter');
+  await expect(modal.locator('#sq-ed-cap')).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('Social card: a held post opens read-only, since its approval shows the words as written', async ({ page }) => {
+  test.skip(!desktop(page), 'the held post sits in tomorrow\'s column, which a phone shows after picking the day');
+  await openSocial(page);
+  await card(page, 102).locator('.sq-cap').click();
+  const modal = page.locator('#modal-backdrop.open');
+  await expect(modal.locator('.sq-view-cap')).toHaveText('A worker wants to post this');
+  await expect(modal.locator('#sq-ed-cap')).toHaveCount(0);
+  await expect(modal).toContainText('Awaiting your approval');
+  await modal.getByRole('button', { name: 'Close' }).click();
 });
