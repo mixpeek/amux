@@ -40774,7 +40774,7 @@ const _TOOL_VIEW_EXTS = [
   '.docx', '.docm', '.dotx', '.doc', '.odt', '.rtf',
   '.pptx', '.pptm', '.ppsx', '.potx', '.ppt', '.pps', '.pot',
   '.pdf', '.psd', '.psb', '.ai', '.fig', '.sketch', '.xd', '.idml', '.indd',
-  '.dxf', '.dwg', '.dng', '.lottie',
+  '.dxf', '.dwg', '.dng', '.lottie', '.fla',
 ];
 const _CRAFT_DEFAULT_EXTS = ['.pdf'];
 let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
@@ -40916,7 +40916,9 @@ function _toolCrashLoop(app, path) {
 // build that answers later clears its mark. The clock starts when the app's
 // program has arrived: WordCraft's first download is 44 MB, and counting that
 // time marked a slow connection's device as "silent" for good (2026-12-21).
-const _TOOL_SILENT_MS = 15000, _TOOL_LOAD_MAX_MS = 600000;
+// An app on amux's page bridge says it is starting, so a slow first screen
+// (MaterialCraft on a busy Mac: 20 s) is waited for.
+const _TOOL_START_MAX_MS = 120000, _TOOL_SILENT_MS = 15000, _TOOL_LOAD_MAX_MS = 600000;
 // 'loading', 'failed' (the program did not arrive) or 'loaded'.
 function _toolLoadState(frame) {
   try {
@@ -41141,6 +41143,8 @@ function _toolMount(data, body, tool, create, opts) {
     const m = ev.data || {}, kind = String(m.type || '');
     if (!kind.startsWith(app + ':')) return;
     switch (kind.slice(app.length + 1)) {
+      // amux's own page bridge is in: the app will take the file once it has drawn.
+      case 'starting': s.starting = true; break;
       case 'ready':
         _toolBeacon('tool_ready', { app, ms: Math.round(performance.now() - s.t0) });
         clearInterval(s.silent); _toolSilentSet(tool, false); say(''); s.ready = true;
@@ -41184,7 +41188,7 @@ function _toolMount(data, body, tool, create, opts) {
       const now = performance.now(), load = _toolLoadState(frame);
       if (load === 'loading') { since = 0; if (now - s.t0 > _TOOL_LOAD_MAX_MS) silent(load); return; }
       since = since || now;
-      if (now - since >= _TOOL_SILENT_MS) silent(load);
+      if (now - since >= (s.starting ? _TOOL_START_MAX_MS : _TOOL_SILENT_MS)) silent(load);
     }, 1000);
   }
   if (!create) _toolSess = s;
@@ -41217,6 +41221,7 @@ const _CRAFT_KINDS = [
   { id: 'photocraft', group: 'Photo and video', name: 'Images', one: 'image', about: 'Retouch, combine and resize pictures', icon: 'image', tone: 'cyan' },
   { id: 'lightcraft', group: 'Photo and video', name: 'Camera photos', one: 'photo', about: 'Light, color and crop, from raw files', icon: 'aperture', tone: 'yellow' },
   { id: 'filmcraft', group: 'Photo and video', name: 'Videos', one: 'video', about: 'Edit clips, titles and sound', icon: 'film', tone: 'purple' },
+  { id: 'anicraft', group: 'Photo and video', name: '2D animation', one: 'cartoon', about: 'Characters and drawings that move, frame by frame', icon: 'clapperboard', tone: 'orange' },
   { id: 'effectcraft', group: 'Photo and video', name: 'Motion graphics', one: 'animation', about: 'Animated logos, titles and transitions', icon: 'sparkles', tone: 'pink' },
   { id: 'soundcraft', group: 'Sound', name: 'Audio', one: 'recording', about: 'Record, edit and mix voice or sound', icon: 'audio-lines', tone: 'green' },
   { id: 'loopcraft', group: 'Sound', name: 'Music', one: 'track', about: 'Beats, loops and full tracks', icon: 'music', tone: 'accent' },
@@ -41437,11 +41442,23 @@ function _craftAppState(a) {
   if (a.chosen) return { cls: 'busy', text: (a.pending || []).length ? 'Chosen · its build is not ready yet' : 'Chosen · installs on the next sync' };
   return { cls: 'off', text: 'Not installed' };
 }
+// Which app for what: the registry's own words (docs/craft-apps.md), the same
+// ones workers read. The other apps it names are shown by their label.
+function _craftAppNamed(t) {
+  return esc(t).replace(/\b([a-z]+craft|blender)\b/g, id => { const x = (_toolsCache || []).find(y => y.id === id); return x ? esc(x.label || id) : id; });
+}
+function _craftAppGuide(a) {
+  const opens = [...(a.native || []), ...(a.also || [])];
+  const rows = [['What it is', a.use_for && a.about && esc(a.about)], ['Instead', a.instead && _craftAppNamed(a.instead)], ['Opens', opens.length && esc(opens.join(' '))],
+    ['Writes', a.saves && esc(a.saves)], ['Know first', a.limits && esc(a.limits)]].filter(r => r[1]);
+  if (!rows.length) return '';
+  return '<details class="craft-app-guide"><summary>Details, and when another app fits better</summary><dl>' + rows.map(r => '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>').join('') + '</dl></details>';
+}
 function _craftAppsRender(body) {
   const q = _craft.q.trim().toLowerCase();
   const all = (_toolsCache || []).filter(a => a.registered !== false);
   const own = _CRAFT_KINDS.filter(k => k.builtin).map(k => ({ id: k.id, builtin: true, label: k.name, about: k.about }));
-  const apps = own.concat(all).filter(a => !q || [a.label, a.id, a.about, _craftKindOf(a).name, _craftKindOf(a).group].some(x => String(x || '').toLowerCase().includes(q)))
+  const apps = own.concat(all).filter(a => !q || [a.label, a.id, a.about, a.use_for, _craftKindOf(a).name, _craftKindOf(a).group, ...(a.native || []), ...(a.also || [])].some(x => String(x || '').toLowerCase().includes(q)))
     .sort((x, y) => _craftOrder(x.id) - _craftOrder(y.id));
   const n = all.filter(a => a.installed).length;
   const groups = _craftGroups(apps.map(_craftKindOf));
@@ -41465,7 +41482,7 @@ function _craftAppsRender(body) {
         return '<div class="craft-app" data-app="' + esc(a.id) + '">'
           + '<div class="craft-app-top">' + _craftIco(k.icon, k.tone) + '<div class="craft-app-title"><b>' + esc(a.label || a.id) + '</b>'
           + '<span class="craft-dim">' + esc(a.source === 'download' ? k.name + ' · desktop app' : a.builtin ? k.group : k.name) + (a.homepage ? ' · <a href="' + esc(a.homepage) + '" target="_blank" rel="noopener">' + esc(a.homepage.replace(/^https?:\/\//, '')) + '</a>' : '') + '</span></div></div>'
-          + '<div class="craft-app-about">' + esc(a.about || k.about || '') + '</div>' + extra
+          + '<div class="craft-app-about">' + (a.use_for ? _craftAppNamed(a.use_for) : esc(a.about || k.about || '')) + '</div>' + _craftAppGuide(a) + extra
           + '<div class="craft-app-foot"><span class="craft-app-state craft-app-' + st.cls + '" role="status">' + esc(st.text) + '</span><span class="craft-gap"></span>' + btn + '</div></div>';
       }).join('') + '</div></section>';
     }).join('') + '</div>';

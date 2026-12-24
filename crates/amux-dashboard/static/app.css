@@ -13551,6 +13551,11 @@ span.box-grants { padding-left:var(--space-2); }
 #craft-view .craft-app-title b { font-size:var(--fs-lg);font-weight:600; }
 #craft-view .craft-app-title a { color:var(--accent);text-decoration:none; }
 #craft-view .craft-app-about { font-size:var(--fs-md);line-height:1.45;flex:1; }
+#craft-view .craft-app-guide { font-size:var(--fs-sm); }
+#craft-view .craft-app-guide summary { color:var(--dim);cursor:pointer;padding:var(--space-1) 0; }
+#craft-view .craft-app-guide dl { display:grid;grid-template-columns:auto minmax(0, 1fr);gap:var(--space-1) var(--space-3);margin:var(--space-1) 0 0; }
+#craft-view .craft-app-guide dt { color:var(--dim); }
+#craft-view .craft-app-guide dd { margin:0;overflow-wrap:anywhere;line-height:1.45; }
 #craft-view .craft-app-path { display:flex;align-items:center;gap:var(--space-1);overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
 #craft-view .craft-app-path code { overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-sm); }
 #craft-view .craft-app-foot { display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap; }
