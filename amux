@@ -14806,15 +14806,15 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
 # checkout, git dir. Nothing (never claimed, never claims) when folding is off,
 # the worker has no name, or this land's environment changes what its gate is.
 land_gate_fold_ident() {
-  local who="${AMUX_WORKER:-${AMUX_SESSION:-}}" v top common
+  local fold_who="${AMUX_WORKER:-${AMUX_SESSION:-}}" v top common
   case "${AMUX_LAND_FOLD:-1}" in 0|off|false|no) return 0 ;; esac
-  [ -n "$who" ] && [ -f "${AMUX_LAND_GATE_FOLD_PY:-}" ] || return 0
+  [ -n "$fold_who" ] && [ -f "${AMUX_LAND_GATE_FOLD_PY:-}" ] || return 0
   for v in AMUX_SKIP_LAND_GATE AMUX_LAND_GATE_REQUIRED LAND_PRECHECK_SKIP AMUX_LAND_GATE_HOME AMUX_LAND_GATE_MAX_SPECS \
            AMUX_LAND_GATE_RUST_TIMEOUT_S AMUX_LAND_GATE_E2E_TIMEOUT_S AMUX_LAND_REVIEW_MODEL AMUX_LAND_REVIEW_CLAUDE; do
     [ -z "${!v:-}" ] || return 0
   done
   top="$(git rev-parse --show-toplevel 2>/dev/null)" && common="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" || return 0
-  printf '%s\n%s\n%s\n' "$who" "$top" "$common"
+  printf '%s\n%s\n%s\n' "$fold_who" "$top" "$common"
 }
 # land_gate_fold_run <slot> <dir> <holder pid> <kind> <gate command...>: gate this
 # change and this worker's other waiters as one stack. rc 0: the stack passed and
