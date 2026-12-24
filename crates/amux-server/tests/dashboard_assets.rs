@@ -820,7 +820,7 @@ fn only_the_explicitly_claimed_card_is_live_without_a_synthetic_unclaimed_state(
         "snapshotEpoch !== _boardSnapshotEpoch",
         "function _runtimeBoardPresentation(s)",
         "if (status !== 'linked' || !cardId)",
-        "_runtimeBoardSyncBadge()",
+        "_runtimeBoardSyncBadge(s)",
     ] {
         assert!(
             app.contains(needle),
