@@ -23,6 +23,17 @@ async function openCraft(page: any, info: any, files: Record<string, string> = {
   await expect(page.locator('#craft-body .craft-kind')).toHaveCount(4);
   return craft('figcraft');
 }
+// On a phone a file opens in the built-in viewer, and the owner switches to its
+// app (2026-12-23); wider, it opens in the app at once.
+async function inItsApp(page: any) {
+  const frame = page.locator('#file-body iframe.file-tool-frame');
+  if (page.viewportSize()!.width > 700) return;
+  await expect(page.locator('#file-overlay')).toHaveClass(/active/);
+  const file = await page.locator('#file-overlay').getAttribute('data-path');
+  expect(file, 'the viewer names its file').toBeTruthy();
+  await expect(frame, 'the built-in viewer comes first').toHaveCount(0);
+  await page.evaluate((x: string) => (window as any)._toolViewSwitch(x, false), file);
+}
 const kind = (page: any, name: string) => page.locator('#craft-body .craft-kind', { hasText: name });
 const card = (page: any, name: string) => page.locator('#craft-files .craft-card', { hasText: name });
 
@@ -85,6 +96,7 @@ test('a kind is its folder: cards, sizes, list, folders, the menu, and opening a
   await page.keyboard.press('Escape');
   await page.evaluate(() => document.querySelectorAll('.explore-menu-popup').forEach(e => e.remove()));
   await c.locator('.art-open').click();
+  await inItsApp(page);
   await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#doc')).toHaveValue('a worker made this');
 });
 
@@ -119,6 +131,7 @@ test('New saves into the folder under the typed name and never replaces a file',
 
   // Opening another file in the viewer, or another tab, leaves this editor working.
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(folder, tag + '.figcraft'));
+  await inItsApp(page);
   await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#doc')).toHaveValue('already here');
   await page.evaluate(() => { (window as any).closeFilePreview(); (window as any).switchView('files'); (window as any).switchView('craft'); });
   await app.locator('#doc').fill('third version');
