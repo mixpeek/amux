@@ -89931,7 +89931,7 @@ function _vxExplain(raw, provider) {
 }
 function _vxRememberError(engine, raw) {
   const x = _vxExplain(raw);
-  try { localStorage.setItem('amux_vx_err_' + engine, JSON.stringify({ at: Date.now(), code: x.code, text: x.text })); } catch (e) {}
+  try { localStorage.setItem('amux_vx_err_' + engine, JSON.stringify({ at: Date.now(), code: x.code, text: x.text })); } catch (e) { console.warn('[converse] last error not kept', e); }
   _vxTrack('converse_error_explained', { engine, code: x.code });
   return x;
 }
@@ -89941,7 +89941,7 @@ function _vxLastError(engine) {
     return d && Date.now() - d.at < 12 * 3600 * 1000 ? d : null;
   } catch (e) { return null; }
 }
-function _vxClearError(engine) { try { localStorage.removeItem('amux_vx_err_' + engine); } catch (e) {} }
+function _vxClearError(engine) { try { localStorage.removeItem('amux_vx_err_' + engine); } catch (e) { console.warn('[converse] last error not cleared', e); } }
 function _vxNote(text, kind) {
   if (!_vx.active) { showToast(text); return; }
   _vxEvent(kind || 'error', text);
