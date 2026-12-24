@@ -219,11 +219,20 @@ def _env_value(path, key):
 
 
 def owner_approval_setting(worker):
-    """(required, where it was decided). Group beats global; when the worker's
-    groups disagree, required wins."""
+    """(required, where it was decided). Worker, then group, then workspace
+    (owner, 2026-12-24 15:51: "Land approvals should be configured
+    workspace/group/worker level"). A worker's own scope can only REQUIRE
+    approval: a lane can write its own scope, so a worker-level off would be a
+    lane waiving its own owner gate, and it is logged and ignored. When the
+    worker's groups disagree, required wins."""
     home = SCOPE_HOME
     groups = []
     if worker:
+        wv = _env_value(os.path.join(home, "sessions", worker + ".env"), OWNER_APPROVAL_KEY)
+        if wv not in (None, ""):
+            if wv.lower() not in _OFF:
+                return True, "worker:" + worker
+            log("verdict=owner_approval_worker_off_ignored lane=%s value=%s" % (worker, wv))
         code, body = api("GET", "/api/scope?level=worker&name=" + urllib.parse.quote(worker))
         groups = (body.get("groups") or []) if code == 200 else []
     gv = {g: _env_value(os.path.join(home, "env", g + ".env"), OWNER_APPROVAL_KEY) for g in groups}

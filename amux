@@ -14900,11 +14900,13 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       for s in "$dir"/slot-*; do [ -d "$s" ] && compgen -G "$s/ci-wait-*" >/dev/null && cw=$((cw + 1)); done
       [ "$cw" -le "${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}" ] || cw=${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}
     fi
-    # Every slot directory counts, an extra one included, unless it is a light gate waiting on CI.
-    busy=0
+    # Every slot directory counts, an extra one included, except up to cw light gates
+    # waiting on CI: the same cw that widens the range, so past the cap a CI-waiting
+    # slot counts as busy again and the line can't promise a slot it can't create.
+    busy=0; skipped=0
     for s in "$dir"/slot-*; do
       [ -d "$s" ] || continue
-      [ "$cw" -gt 0 ] && compgen -G "$s/ci-wait-*" >/dev/null && continue
+      if [ "$skipped" -lt "$cw" ] && compgen -G "$s/ci-wait-*" >/dev/null; then skipped=$((skipped + 1)); continue; fi
       busy=$((busy + 1))
     done
     free=$((eff - busy)); [ "$free" -ge 0 ] || free=0

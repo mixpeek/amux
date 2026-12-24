@@ -295,6 +295,12 @@ def main():
         o = leg(auth)
         check("off at global scope, an owner-tier change needs no owner", o["verdict"], "owner_not_required")
         check("and says where that was decided", o.get("source"), "global")
+        # A worker's own scope can require approval (owner, 12-24: "workspace/group/worker level").
+        open(os.path.join(scope, "sessions", "lane-t.env"), "w").write(key + "=1\n")
+        o = leg(auth)
+        check("a worker that keeps it on outranks global off", (o["verdict"], land_gate.owner_approval_setting("lane-t")[1]),
+              ("owner_pending", "worker:lane-t"))
+        open(os.path.join(scope, "sessions", "lane-t.env"), "w").write(key + "=0\n")
         Approvals.groups = ["core"]
         open(os.path.join(scope, "env", "core.env"), "w").write(key + "=1\n")
         check("a group that keeps it on outranks global off", leg(auth)["verdict"], "owner_pending")

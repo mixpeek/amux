@@ -242,6 +242,13 @@ grep -q '^start cw1' "$H/runs" && bad "a light gate ran while the slot's holder 
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 timeout 30 bash -c 'source "$1"; land_gate_run bash -c "gate cw2"' _ "$H/fns.sh" 2> "$H/cw2.err" || true
 grep -q '^end cw2' "$H/runs" && grep -q 'in slot-2 of 1' "$H/cw2.err" && ok "a holder waiting on CI leaves the line open: the next light gate ran in slot-2" || bad "CI-waiting holder still blocked: $(cat "$H/runs" "$H/cw2.err")"
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=2 bash -c 'source "$1"; land_gate_run bash -c "env" ' _ "$H/fns.sh" 2>/dev/null | grep -q "^AMUX_LAND_GATE_SLOT=$LD/slot-" && ok "the gate is told its slot (AMUX_LAND_GATE_SLOT)" || bad "AMUX_LAND_GATE_SLOT not exported"
+# Past the cap: slot-1 and slot-2 wait on CI, the cap is 1, so the line has 1 + 1 slots and both
+# are taken. The next gate must wait, not see a free slot it can't create (land review F1, 12-24).
+mkdir -p "$LD/slot-2"; printf '%s lgs-hold %s\n' "$hold" "$(date +%s)" > "$LD/slot-2/owner"; : > "$LD/slot-2/ci-wait-land-ci_y"
+: > "$H/runs"
+AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX=1 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SLOTS=1 timeout 8 bash -c 'source "$1"; land_gate_run bash -c "gate cw3"' _ "$H/fns.sh" 2> "$H/cw3.err" || true
+grep -q '^start cw3' "$H/runs" && bad "past the cap a gate ran in a slot the line doesn't have: $(cat "$H/runs" "$H/cw3.err")" || ok "past the CI-wait cap the line waits"
+grep -q '0 of 1 light land gate slots on this machine are free' "$H/cw3.err" && ok "and counts no slot free" || bad "past the cap it counts a slot it can't create as free: $(cat "$H/cw3.err")"
 kill "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true; rm -rf "${LD:?}"
 
 [ "$fail" = 0 ] && echo "PASS: land gate slots" || echo "FAIL: land gate slots"
