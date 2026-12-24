@@ -34,6 +34,11 @@ use tower::ServiceExt;
 /// the distinguishing text lives (`async move {` alone matches everything).
 const ALLOWED_BARE_SPAWNS: &[(&str, &str)] = &[
     (
+        "calls_live::resume",
+        "phone calls under way when the last process stopped: one pass at boot that picks \
+         them up again, not a periodic job, so the job registry has nothing to schedule",
+    ),
+    (
         "apps_origin_listening",
         "the apps origin's HTTP listener (90d8f1215): a server bound once at boot that \
          lives as long as the process, not a periodic job, so the job registry has \

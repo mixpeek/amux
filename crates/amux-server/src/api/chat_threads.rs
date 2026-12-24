@@ -983,7 +983,7 @@ mod tests {
         assert!(turn_prompt(&id, true, "hi").contains(&dir));
 
         let v = body(create(HeaderMap::new(), None).await).await;
-        assert!(v.get("dir").is_none(), "none picked is the neutral folder: {v}");
+        assert_eq!(v["dir_is_default"], true, "none picked is the neutral folder: {v}");
         assert_eq!(thread_env(v["id"].as_str().unwrap()).get("CC_DIR"), Some(work_dir().to_string_lossy().as_ref()));
         let r = create(HeaderMap::new(), Some(Json(json!({"dir": "/no/such/folder/here"})))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
