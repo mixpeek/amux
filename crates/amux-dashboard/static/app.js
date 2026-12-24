@@ -99384,7 +99384,7 @@ function _cmdkOpen(r) {
   }
   if (r.kind !== 'pin') {
     const h = typeof _nativePaneBridge === 'function' && _nativePaneBridge();
-    if (h) try { h.postMessage({ op: 'bringToFront' }); } catch (e) {}
+    if (h) try { h.postMessage({ op: 'bringToFront' }); } catch (e) { console.warn('bringToFront:', e); }
   }
 }
 
