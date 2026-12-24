@@ -469,6 +469,37 @@ def _crate_sources(tree, pkgs):
     return _src_cache[key]
 
 
+MOUNT = re.compile(r'^[ \t]*#\[path\s*=\s*"([^"]+)"\]\s*\n(?:[ \t]*(?:#\[[^\n]*\]|//[^\n]*)\n)*'
+                   r"[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(\w+)[ \t]*;", re.M)
+
+
+def module_paths(tree, pkgs, f, seen=()):
+    """The module paths (a::b) a file under a crate's src/ is compiled as. One
+    is its place on disk, unless a `#[path = "f"] mod name;` mounts it: that is
+    its real name, and a filter on the file's own name matches no test and says
+    nothing. On 2026-12-23 a security fix passed with its ten independent tests
+    never run (config_indep_sec1223b.rs, mounted as indep_sec1223b)."""
+    d, rel = re.match(r"^crates/([^/]+)/src/(.*)\.rs$", f).groups()
+    parts = rel.split("/")
+    own = parts[:-1] if parts[-1] in ("mod", "lib", "main") else parts
+    if not tree or f in seen:
+        return ["::".join(own)]
+    srcs, index = _crate_sources(tree, pkgs)
+    found = set()
+    for i in index.get(os.path.basename(f), ()):
+        _pkg, cd, path, text = srcs[i]
+        if cd != d or os.sep + "src" + os.sep not in path:
+            continue
+        for target, name in MOUNT.findall(text):
+            if os.path.normpath(os.path.join(os.path.dirname(path), target)) != os.path.normpath(os.path.join(tree, f)):
+                continue
+            for parent in module_paths(tree, pkgs, os.path.relpath(path, tree), (*seen, f)):
+                found.add("::".join(x for x in (parent, name) if x))
+    if found:
+        log("verdict=rust_module_mounted file=%s modules=%s" % (f, ",".join(sorted(found))))
+    return sorted(found) or ["::".join(own)]
+
+
 def path_needles(f):
     """Regexes a Rust source uses to name the repo file `f`: its whole path, a
     `../../f` or `join("f")` for a top-level file, the last two parts of a
@@ -508,9 +539,9 @@ def path_readers(tree, pkgs, f):
         if parts[0] == "bin" or parts == ["main"]:
             clauses.add("(package(=%s) & kind(bin))" % pkg)
             continue
-        if parts[-1] in ("mod", "lib", "main"):
-            parts = parts[:-1] + ["tests"]
-        clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, "::".join(parts)))
+        mods = ["::".join(parts[:-1] + ["tests"])] if parts[-1] in ("mod", "lib", "main") \
+            else module_paths(tree, pkgs, os.path.relpath(path, tree))
+        clauses |= {"(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, m) for m in mods}
     return clauses, binaries
 
 
@@ -565,7 +596,8 @@ def rust_filter(files, pkgs, tree=None):
                 prefix = "::".join(parts[:-1] + ["tests"])
                 clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, prefix))
             else:
-                clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, "::".join(parts)))
+                for mod in module_paths(tree, pkgs, f):
+                    clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, mod))
         elif tm and test_binary(rest):
             edited.add(test_binary(rest))
             tests_scoped.add(pkg)

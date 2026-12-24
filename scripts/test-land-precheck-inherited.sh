@@ -47,5 +47,18 @@ else bad "a red main is inherited, not refused"; fi
 echo "UNGUARDED" > e2e/c.spec.ts; git add -A; git commit -qm adds-another
 if bash "$PC" "$red" HEAD > "$T/out" 2>&1; then bad "adding to a red main is still refused"; else ok "adding to a red main is still refused"; fi
 
+# 4. Main has since removed one. A range that forked before that, and touches only
+# another spec, added nothing: it is judged from its own fork point.
+old=$(git rev-parse HEAD)
+git rm -q e2e/c.spec.ts; git commit -qm "a peer removes one"; main=$(git rev-parse HEAD)
+git checkout -q --detach "$old"; echo "ok again" > e2e/a.spec.ts; git add -A; git commit -qm stale
+if bash "$PC" "$main" HEAD > "$T/out" 2>&1; then ok "a range behind main is not charged with what main removed"; else bad "a range behind main is not charged with what main removed"; fi
+# ... and the ratchet is handed that fork point, with the script main has.
+git checkout -q --detach "$main"; mkdir -p scripts
+printf 'import sys\nprint("RATCHET", *sys.argv[1:])\n' > scripts/check_slop_ratchet.py; git add -A; git commit -qm ratchet; withratchet=$(git rev-parse HEAD)
+git checkout -q --detach "$old"; echo x > f; git add f; git commit -qm stale2
+bash "$PC" "$withratchet" HEAD > "$T/out" 2>&1
+grep -q "RATCHET --base $old " "$T/out" && ok "the slop ratchet compares from the fork point" || bad "the slop ratchet compares from the fork point"
+
 echo "land-precheck inherited: $pass passed, $fail failed"
 [ "$fail" = 0 ]

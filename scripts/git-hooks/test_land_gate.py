@@ -679,6 +679,24 @@ def static_readers(tmp):
           "binary(=uses_common)" in expr and "binary(=common)" not in expr, True, expr)
     expr, _ = land_gate.rust_filter(["crates/srv/tests/suite/main.rs"], pkgs, tree)
     check("a tests/<dir>/main.rs is the binary <dir>", "(package(=srv) & binary(=suite))" in expr, True, expr)
+    # A file mounted with #[path] runs under its mounted name (2026-12-23: ten
+    # independent security tests were skipped and the gate passed).
+    mounted = tempfile.mkdtemp()
+    for rel, text in {"crates/srv/Cargo.toml": 'name = "srv"\n',
+                      "crates/srv/src/lib.rs": "mod api;\n",
+                      "crates/srv/src/api/mod.rs": '#[cfg(test)]\n#[path = "conf_indep.rs"]\nmod indep;\nmod conn;\nmod plain;\n',
+                      "crates/srv/src/api/conn.rs": '#[path = "conn_oauth.rs"]\n#[allow(dead_code)]\npub(crate) mod oauth;\n',
+                      "crates/srv/src/api/conn_oauth.rs": '#[path = "deep_tests.rs"]\nmod tests;\n',
+                      "crates/srv/src/api/conf_indep.rs": "", "crates/srv/src/api/deep_tests.rs": "",
+                      "crates/srv/src/api/plain.rs": '// #[path = "x.rs"] names nothing\n'}.items():
+        os.makedirs(os.path.dirname(os.path.join(mounted, rel)), exist_ok=True)
+        open(os.path.join(mounted, rel), "w").write(text)
+    mpk = land_gate.crate_pkgs(mounted)
+    for f, want in {"conf_indep": "api::indep", "conn_oauth": "api::conn::oauth", "deep_tests": "api::conn::oauth::tests",
+                    "plain": "api::plain"}.items():
+        expr, _ = land_gate.rust_filter(["crates/srv/src/api/%s.rs" % f], mpk, mounted)
+        check("%s.rs runs as %s" % (f, want), "test(/^%s::/)" % want in expr, True, expr)
+        check("  and under no name it does not have", f == "plain" or "api::%s::" % f not in expr, True, expr)
     expr, _ = land_gate.rust_filter(["crates/srv/tests/fixtures/orphan.txt"], pkgs, tree)
     check("a file no test names runs the crate's integration tests",
           "(package(=srv) & kind(test)" in expr and "binary(=fixtures)" not in expr, True, expr)
