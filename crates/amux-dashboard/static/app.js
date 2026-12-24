@@ -23897,14 +23897,19 @@ function _chatMessageHtml(m) {
   }
   const bits = [_chatTime(m.ts)];
   if (m.interrupted) bits.push('stopped');
+  if (m.garbled) bits.push('garbled');
   // The work row already says how long it took.
   const more = head || !m.duration_ms ? [] : [_chatSecs(m.duration_ms)];
   more.push(..._chatUsageBits(m));
   const copy = m.text ? ' <button type="button" class="chat-copy-btn chat-act" data-copy="' + encodeURIComponent(m.text) + '" onclick="_chatCopy(this)" title="Copy reply" aria-label="Copy reply">' + _icon('copy') + '<span class="sr-only">Copy</span></button>'
     + _chatReadBtnHtml(m) : '';
-  return _chatBubble('assistant', head + _chatMarkdown(m.text || '', { files: true }), esc(bits.filter(Boolean).join(' · '))
+  const asked = m.garbled ? (_chat.messages.find(x => x.role === 'user' && x.turn_id === m.turn_id) || {}).text : '';
+  const garbledBanner = m.garbled ? '<div class="chat-garbled-warning" role="status"><span>The model returned noise instead of an answer (' + esc(m.garbled)
+    + '). Your next message starts a new conversation.</span>'
+    + (asked ? '<button type="button" class="btn" onclick="_chatRetryTurn(\'' + escJs(_chat.name) + '\',\'' + escJs(asked) + '\')">Ask again</button>' : '') + '</div>' : '';
+  return _chatBubble('assistant', head + garbledBanner + _chatMarkdown(m.text || '', { files: true }), esc(bits.filter(Boolean).join(' · '))
     + (more.length ? '<span class="chat-meta-more"> · ' + esc(more.join(' · ')) + '</span>' : '') + copy,
-    m.interrupted ? 'is-interrupted' : 'is-settled');
+    m.garbled ? 'is-garbled' : m.interrupted ? 'is-interrupted' : 'is-settled');
 }
 
 // ── SUGGESTED NEXT MESSAGE (owner, 2026-12-23: "chat should have a suggested

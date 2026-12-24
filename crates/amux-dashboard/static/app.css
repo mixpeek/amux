@@ -740,6 +740,9 @@
   .chat-work-body { border-left: 2px solid var(--border); padding: var(--space-1) 0 var(--space-1) var(--space-3); margin: var(--space-1) 0 var(--space-2); }
   .chat-error { display: block; color: var(--red); font-weight: 600; margin-bottom: var(--space-1); white-space: pre-wrap; }
   .chat-retry-btn { display: block; margin-top: var(--space-2); font-size: var(--fs-base); padding: var(--space-1-5) var(--space-3-5); }
+  .chat-msg.is-garbled .chat-bubble { border-color: var(--yellow); }
+  .chat-garbled-warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); color: var(--yellow); font-size: var(--fs-sm); }
+  .chat-garbled-warning span { flex: 1 1 180px; }
   /* Tool calls (AMUX-5263): one collapsible card per call, filled in live.
      The summary row is the 44px mobile hit area. */
   .chat-tools { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-1-5); }

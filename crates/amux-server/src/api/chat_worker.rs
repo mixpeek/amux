@@ -1244,6 +1244,7 @@ async fn finish_turn(
     // kept and marked, and the worker goes idle rather than error.
     let error = if interrupted { None } else { a.error.clone() };
     let limited = a.limited();
+    let garbled = if error.is_none() && !interrupted { garbled_reason(&a.text) } else { None };
     let tools: Vec<&str> = a.tools.iter().map(|t| t.name.as_str()).collect();
     let msg = json!({
         "role": "assistant",
@@ -1262,9 +1263,11 @@ async fn finish_turn(
         "error": error,
         "interrupted": interrupted,
         "conversation_id": out.conversation_id,
-        // Shown as chips above the composer (app.js _chatSuggestHtml).
-        "suggestions": if error.is_none() && !interrupted { json!(a.suggestions) } else { json!([]) },
+        // Shown as chips above the composer (app.js _chatSuggestHtml). None after
+        // a noise reply: they would continue a conversation that is being left.
+        "suggestions": if error.is_none() && !interrupted && garbled.is_none() { json!(a.suggestions) } else { json!([]) },
         "suggestion_source": a.suggestion_source,
+        "garbled": garbled,
     });
     let produced = !a.suggestions.is_empty() && error.is_none() && !interrupted;
     tracing::info!(session = %name, turn = %turn_id, provider, count = a.suggestions.len(),
@@ -1333,6 +1336,14 @@ async fn finish_turn(
         tracing::warn!(session = %name, turn = %turn_id, measured = true, n_considered = 1,
             verdict = "companion_answered_unchecked",
             "chat companion answered without a tool call and said it had not checked; the escalation ladder was skipped");
+    }
+    if let Some(ref reason) = garbled {
+        tracing::warn!(session = %name, turn = %turn_id, model = %out.model, reason = %reason,
+            chars = a.text.len(), measured = true, n_considered = 1,
+            conversation = %out.conversation_id, verdict = "chat_turn_garbled",
+            "the reply reads as noise; the next turn starts a new conversation");
+        // Resuming replays the noise to the model: on 2026-12-23 the resent question got more of it.
+        fresh_conversation(name);
     }
     // Turn end: the same edge a provider Stop hook reports, carrying the
     // conversation id so turn-end features (owner-ask, promise nudge) can
@@ -1644,7 +1655,7 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
     }
     if !carried.is_empty() {
         out.push_str("- this is a new conversation; the Chat tab's last exchanges, oldest first:\n");
-        for m in &carried {
+        for m in carried.iter().filter(|m| m.get("garbled").is_none_or(Value::is_null)) {
             let who = if m.get("role").and_then(Value::as_str) == Some("assistant") { "you" } else { "owner" };
             let t = m.get("text").and_then(Value::as_str).unwrap_or("").trim();
             out.push_str(&format!("  {who}: {}\n", clip(t, 1200)));
@@ -1897,6 +1908,85 @@ mod unchecked_reply_tests {
         ));
         assert!(reply_admits_unchecked("I haven\u{2019}t checked its log."));
         assert!(!reply_admits_unchecked("The worker's lookup returned no item for that label."));
+    }
+}
+
+/// Why a reply reads as noise rather than language, or `None`.
+///
+/// Measured over 2,344 stored replies (2026-12-23): the two garbled ones had 2-4% function words,
+/// 35% words of 14+ letters and letter runs of 463 and 1,404; no other reply was under 18%
+/// function words or had a letter run over 4. Code is skipped, and the word check needs both
+/// signals, so a table of names or a language missing from the list does not trip it.
+fn garbled_reason(text: &str) -> Option<String> {
+    const MAX_LETTER_RUN: usize = 60;
+    const MIN_WORDS: usize = 40;
+    const LONG_WORD: usize = 14;
+    const FUNCTION_WORDS: &[&str] = &[
+        "the", "a", "an", "and", "or", "of", "to", "in", "is", "it", "that", "for", "on", "with", "as", "this", "be",
+        "are", "was", "not", "you", "i", "we", "by", "at", "from", "have", "has", "can", "if", "no", "so", "but", "do",
+        "your", "all", "will", "its", "de", "la", "el", "que", "y", "en", "los", "un", "una", "por", "con", "para", "es",
+        "le", "les", "des", "et", "du", "une", "est", "pas", "der", "die", "das", "und", "ist", "nicht", "ein", "eine",
+        "zu", "mit", "auf", "il", "di", "e", "che", "non", "per", "o", "da", "em", "se", "os", "um",
+    ];
+    let prose: String = text.split('`').step_by(2).collect::<Vec<_>>().join(" ");
+    let (mut prev, mut run, mut longest) = ('\0', 0usize, 0usize);
+    for c in prose.chars() {
+        run = if c.is_alphabetic() && c == prev { run + 1 } else { usize::from(c.is_alphabetic()) };
+        prev = c;
+        longest = longest.max(run);
+    }
+    if longest >= MAX_LETTER_RUN {
+        return Some(format!("one letter repeated {longest} times"));
+    }
+    let words: Vec<String> = prose
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_alphabetic() || matches!(c, '\'' | '\u{2019}')))
+        .collect();
+    if words.len() < MIN_WORDS {
+        return None;
+    }
+    let share = |n: usize| n * 100 / words.len();
+    let function = share(words.iter().filter(|w| FUNCTION_WORDS.contains(&w.as_str())).count());
+    let long = share(words.iter().filter(|w| w.chars().count() >= LONG_WORD).count());
+    (function < 10 && long > 15).then(|| format!("{function}% common words, {long}% very long ones"))
+}
+
+#[cfg(test)]
+mod garbled_tests {
+    use super::garbled_reason;
+
+    const REAL: &str = include_str!("../../tests/fixtures/garbled_reply.txt");
+
+    #[test]
+    fn the_reply_the_owner_saw_is_garbled() {
+        assert!(garbled_reason(REAL).unwrap().contains("one letter repeated"));
+    }
+
+    #[test]
+    fn its_word_salad_is_caught_without_the_letter_run() {
+        let mut out = String::new();
+        let (mut prev, mut run) = ('\0', 0);
+        for c in REAL.chars() {
+            run = if c == prev { run + 1 } else { 1 };
+            prev = c;
+            if run <= 3 {
+                out.push(c);
+            }
+        }
+        assert!(garbled_reason(&out).unwrap().contains("common words"));
+    }
+
+    #[test]
+    fn ordinary_replies_are_not_garbled() {
+        let english = "The worker finished the export and the card is on the board. ".repeat(8);
+        let code = format!("Here is the padding you asked for:\n```\n{}\n```\n", "x".repeat(400));
+        let rule = format!("Totals\n{}\nAll good.", "=".repeat(300));
+        let names = "Mixpeek Vercel Render Railway Supabase Postgres ".repeat(10);
+        let german = "Die Krankenversicherungsbeitr\u{e4}ge und das Beschaffungsverfahren sind nicht mit der Rechnung zu bezahlen. ".repeat(8);
+        for t in [english.as_str(), &code, &rule, &names, &german, "ok", ""] {
+            assert_eq!(garbled_reason(t), None, "{t:.60}");
+        }
     }
 }
 
@@ -3898,9 +3988,11 @@ mod companion_tests {
             c.execute("INSERT INTO cmd_history (text,type,session,ts,origin) VALUES ('peer says the writer stays up','direct',?1,?2,'some-peer')", rusqlite::params![w, now_ms])?;
             c.execute("INSERT INTO session_events (ts,session,type,data,source) VALUES (1.0,?1,?2,'{\"role\":\"user\",\"text\":\"is scale to zero core?\"}','t')", rusqlite::params![key, CHAT_EVENT])?;
             c.execute("INSERT INTO session_events (ts,session,type,data,source) VALUES (2.0,?1,?2,'{\"role\":\"assistant\",\"text\":\"Yes, per spec line 65.\"}','t')", rusqlite::params![key, CHAT_EVENT])?;
+            c.execute("INSERT INTO session_events (ts,session,type,data,source) VALUES (3.0,?1,?2,'{\"role\":\"assistant\",\"text\":\"filgraangwa pooledcka\",\"garbled\":\"2% common words\"}','t')", rusqlite::params![key, CHAT_EVENT])?;
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
         }).unwrap();
         let fresh = companion_prompt(&state, w, true, "is it core?").await;
+        assert!(!fresh.contains("pooledcka"), "a garbled reply is not handed to the next conversation: {fresh}");
         assert!(fresh.contains("- the owner's own words to this worker, newest first"), "{fresh}");
         assert!(fresh.contains("[terminal] no processing, use what you have"), "{fresh}");
         assert!(fresh.contains("[Chat tab] everything without HA scales to zero across Ray and MVS"), "{fresh}");

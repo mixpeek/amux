@@ -14,7 +14,7 @@
 
 use serde::Serialize;
 
-pub const CATALOG_UPDATED_AT: &str = "2026-11-27";
+pub const CATALOG_UPDATED_AT: &str = "2026-12-23";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ModelDescriptor {
@@ -61,6 +61,8 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "flagship",
         true,
         &[
+            "gpt-6.3-astra",
+            "gpt-6.3-sol",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6.1-sol",
@@ -712,6 +714,8 @@ mod tests {
     fn current_flagships_and_every_modality_are_represented() {
         let models = catalog();
         for id in [
+            "gpt-6.3-astra",
+            "gpt-6.3-sol",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6-astra",
