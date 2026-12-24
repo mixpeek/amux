@@ -303,6 +303,30 @@ def main():
         check("a tree that cannot be read is not a pass",
               mod._script_test_failures("no-such-commit", ["scripts/test-a.sh"]), None)
 
+        # A test out of time here blames the push only when the remote's copy is
+        # quick: on 2026-12-24 an overloaded Mac refused a change the runner passed.
+        import contextlib
+        import io
+        first = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        mod._script_tests_for = lambda sha, touched: (["scripts/test-x.sh"], 1)
+        mod._SCRIPT_TEST_TIMEOUT_S = 300
+        out_of_time = [("scripts/test-x.sh", "did not finish in 300s", set())]
+
+        def judged(remote_secs, mine=out_of_time, theirs=()):
+            def ran(sha, tests, secs=None):
+                secs["scripts/test-x.sh"] = 300 if sha == "pushed" else remote_secs
+                return list(mine) if sha == "pushed" else list(theirs)
+            mod._script_test_failures = ran
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = mod._script_tests_gate([("pushed", first, [])])
+            return rc, "too_slow_to_judge" in err.getvalue()
+        check("out of time while the remote's copy took 241 s: not this push's fault", judged(241), (0, True))
+        check("out of time while the remote's copy took 5 s: a hang, refused", judged(5), (1, False))
+        check("a real failure is refused however slow the remote is",
+              judged(290, [("scripts/test-x.sh", "FAIL: x", {"x"})]), (1, False))
+        check("out of time on both is inherited", judged(300, theirs=out_of_time), (0, False))
+
         # What a test starts ends with it, on a timeout and on a normal exit
         # (MSG-160038: a timed-out test left a land and a looping hook for two days).
         import time

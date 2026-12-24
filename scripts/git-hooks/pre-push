@@ -626,12 +626,15 @@ def _script_tests_gate(refs):
                              "CI's checks still runs them verdict=script_tests_unmeasured\n" % short)
             _audit("script_tests", "verdict=script_tests_unmeasured sha=%s" % short)
             continue
-        inherited, new_cases = [], {}
+        inherited, new_cases, slow = [], {}, []
         if failing:
             base = remote if remote != ZERO else subprocess.run(
                 ["git", "rev-parse", "-q", "--verify", "origin/main"], capture_output=True,
                 text=True, timeout=10).stdout.strip()
-            was = _script_test_failures(base, [t for t, _, _ in failing], per) if base else None
+            base_per = {}
+            was = _script_test_failures(base, [t for t, _, _ in failing], base_per) if base else None
+            for t, n in base_per.items():
+                per[t] = per.get(t, 0) + n
             if was is None:
                 # A first push, or a base tree that cannot be read: this leg
                 # blocks only what it can show is new, so CI decides (AF-1128).
@@ -646,18 +649,29 @@ def _script_tests_gate(refs):
             # this push fails it for. A test that names no case compares whole.
             inherited = [t for t, _, cases in failing if t in was_cases and cases <= was_cases[t]]
             new_cases = {t: cases - was_cases.get(t, set()) for t, _, cases in failing}
+            # Out of time says nothing about this push when the remote's own copy
+            # is slow here too: on 2026-12-24, at 4 times the cores in load, a
+            # test cut at 300 s took the remote 241 s, and a change the runner had
+            # passed was refused. A copy the remote finishes fast is a real hang.
+            slow = [t for t, why, _ in failing if why.startswith("did not finish")
+                    and t not in inherited and base_per.get(t, 0) * 3 >= _SCRIPT_TEST_TIMEOUT_S]
+            if slow:
+                sys.stderr.write("amux pre-push: %s ran out of time here and the remote's copy is as slow, so this Mac "
+                                 "cannot judge it; CI's checks still runs it verdict=script_tests_too_slow_to_judge\n"
+                                 % ", ".join(os.path.basename(t) for t in slow))
+                _audit("script_tests", "verdict=script_tests_too_slow_to_judge sha=%s tests=%s" % (short, ",".join(slow)))
         mine = [(t, why if not (new_cases.get(t) and t in was_cases) else
                  "new failing case(s), the remote fails only the others:\n" + "\n".join(
                      c + _case_error(_SCRIPT_TEST_OUT.get((local, t), ""), c) for c in sorted(new_cases[t])))
-                for t, why, _ in failing if t not in inherited]
+                for t, why, _ in failing if t not in inherited and t not in slow]
         secs = (datetime.datetime.now() - t0).total_seconds()
         slowest = ",".join("%s:%.0f" % (os.path.basename(t), n) for t, n in
                            sorted(per.items(), key=lambda x: -x[1])[:3])
         verdict = "script_tests_fail" if mine else "script_tests_pass"
         sys.stderr.write("amux pre-push: script tests on %s: %d of %d wired tests name a "
                          "changed script or hook, %d failing from this push, %d already failing on the remote, "
-                         "%d not run (cap %d), %.0fs (slowest %s) verdict=%s\n"
-                         % (short, len(tests), wired, len(mine), len(inherited), len(dropped),
+                         "%d too slow to judge, %d not run (cap %d), %.0fs (slowest %s) verdict=%s\n"
+                         % (short, len(tests), wired, len(mine), len(inherited), len(slow), len(dropped),
                             _SCRIPT_TESTS_MAX, secs, slowest or "-", verdict))
         _audit("script_tests", "verdict=%s sha=%s tests=%d mine=%d inherited=%d secs=%.0f slowest=%s"
                % (verdict, short, len(tests), len(mine), len(inherited), secs, slowest or "-"))
