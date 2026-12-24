@@ -10832,26 +10832,44 @@ mod caller_infer_tests {
     /// connection, and the server side names it from the peer port.
     #[test]
     fn a_local_client_process_is_named_from_its_socket() {
+        // The lookup runs with the server's launchd PATH, which has no
+        // /usr/sbin: it must not depend on PATH (it read `unavailable` in
+        // production). PATH belongs to the whole process, and emptying it here
+        // made `git` unfindable for whatever test ran beside this one
+        // (2026-12-24), so the test runs itself again with a PATH of its own.
+        const PY: &str = "AMUX_TEST_SOCKET_CALLER_PY";
+        let Ok(python) = std::env::var(PY) else {
+            let py = std::process::Command::new("python3")
+                .args(["-c", "import sys; print(sys.executable)"])
+                .output()
+                .expect("python3 runs");
+            let name = concat!(module_path!(), "::a_local_client_process_is_named_from_its_socket");
+            let name = name.split_once("::").expect("the crate's name comes first").1;
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture"])
+                .env("PATH", "/nonexistent")
+                .env(PY, String::from_utf8_lossy(&py.stdout).trim())
+                .output()
+                .unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        };
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let mut child = std::process::Command::new("python3")
+        let mut child = std::process::Command::new(python)
             .args(["-c", &format!(
                 "import socket,time; s=socket.create_connection(('127.0.0.1',{port})); time.sleep(30)")])
             .env("AMUX_SESSION", "af1790-worker")
             .spawn()
             .expect("python3 runs");
         let (_conn, peer) = listener.accept().unwrap();
-        // With the server's launchd PATH, which has no /usr/sbin: the lookup
-        // must not depend on PATH (it read `unavailable` in production).
-        let path = std::env::var_os("PATH");
-        std::env::set_var("PATH", "/nonexistent");
         let got = infer_local_caller(peer.port());
-        if let Some(p) = path { std::env::set_var("PATH", p); }
         let _ = child.kill();
         let _ = child.wait();
         if got.verdict == "unavailable" {
             // No lsof on this host: the lookup says so rather than guessing.
-            assert!(std::process::Command::new("lsof").arg("-v").output().is_err(), "{got:?}");
+            assert!(!["/usr/sbin/lsof", "/usr/bin/lsof"].iter().any(|p| std::path::Path::new(p).exists()), "{got:?}");
             return;
         }
         assert_eq!(got.verdict, "resolved", "{got:?}");
