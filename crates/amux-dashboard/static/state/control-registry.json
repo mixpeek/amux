@@ -3306,6 +3306,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_fhPath": {
+      "kind": "command._fhPath",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_fhShow": {
+      "kind": "command._fhShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_fileBootLinkClose": {
       "kind": "command._fileBootLinkClose",
       "feedback_required": true,
@@ -3416,6 +3428,12 @@
     },
     "_fileShowInFolder": {
       "kind": "command._fileShowInFolder",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_fileViewFail": {
+      "kind": "command._fileViewFail",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -6048,6 +6066,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outputLinkResolve": {
+      "kind": "command._outputLinkResolve",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_ownLinkRetarget": {
       "kind": "command._ownLinkRetarget",
       "feedback_required": true,
@@ -7628,6 +7652,18 @@
     },
     "_resendRows": {
       "kind": "command._resendRows",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_resolveLinkedPath": {
+      "kind": "command._resolveLinkedPath",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_resolveLinkedPathInfo": {
+      "kind": "command._resolveLinkedPathInfo",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

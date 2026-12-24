@@ -26492,24 +26492,47 @@ function _resolveOutputPath(p) {
 // The full path an output link names: the blind join against the worker's cwd,
 // then the server's check of cwd and its ancestors (AMUX-3511, below).
 async function _resolveLinkedPath(p) {
-  let full = _resolveOutputPath(p);
+  return (await _resolveLinkedPathInfo(p)).full;
+}
+// What the resolve found, kept for the viewer: which candidate was used, and
+// every candidate tried when none exists (owner, 2026-12-24: a repo-relative
+// path printed by a worker in mixpeek/research opened research/research/... and
+// the viewer gave no hint that the repo-root spelling had been tried too).
+// Each resolve is bounded: an unanswered /api/fs/resolve used to hold the
+// viewer on "Loading..." before openFilePreview was even called.
+const _FILE_RESOLVE_TIMEOUT_MS = 5000;
+async function _resolveLinkedPathInfo(p) {
+  const raw = String(p || '').replace(/:\d+$/, '');
+  const cwd = (typeof peekSessionDir === 'string' && peekSessionDir) || '';
+  const info = { raw, cwd, full: _resolveOutputPath(p), exists: null, tried: [], source: '', how: 'absolute' };
+  if (raw.startsWith('/') || raw.startsWith('~/') || !cwd) return info;
+  info.how = 'unresolved';
+  const blind = info.full;
   try {
-    const raw = String(p || '').replace(/:\d+$/, '');
-    const cwd = (typeof peekSessionDir === 'string' && peekSessionDir) || '';
-    if (!raw.startsWith('/') && !raw.startsWith('~/') && cwd) {
-      // The launch folder first, then each worktree the worker works in (#549).
-      const trees = _peekTrees.name === peekSession ? _peekTrees.list.map(t => t.path) : [];
-      for (const dir of [cwd, ...trees]) {
-        const r = await fetch(API + '/api/fs/resolve?cwd=' + encodeURIComponent(dir)
-          + '&rel=' + encodeURIComponent(raw), { headers: _authHeaders() });
-        const d = r.ok ? await r.json() : null;
-        // With nothing found the answer is a blind join; the launch folder's wins.
-        if (d && d.resolved && (d.exists || dir === cwd)) full = d.resolved;
-        if (d && d.exists) break;
-      }
+    // The launch folder first, then each worktree the worker works in (#549).
+    const trees = _peekTrees.name === peekSession ? _peekTrees.list.map(t => t.path) : [];
+    for (const dir of [cwd, ...trees]) {
+      const r = await fetch(API + '/api/fs/resolve?cwd=' + encodeURIComponent(dir)
+        + '&rel=' + encodeURIComponent(raw), { headers: _authHeaders(), signal: AbortSignal.timeout(_FILE_RESOLVE_TIMEOUT_MS) });
+      const d = r.ok ? await r.json() : null;
+      if (d && Array.isArray(d.tried)) for (const t of d.tried) if (!info.tried.includes(t)) info.tried.push(t);
+      // With nothing found the answer is a blind join; the launch folder's wins.
+      if (d && d.resolved && (d.exists || dir === cwd)) { info.full = d.resolved; info.exists = !!d.exists; info.source = d.source || ''; }
+      if (d && d.exists) break;
     }
-  } catch (e) {}
-  return full;
+  } catch (e) {
+    info.how = 'resolve_failed';
+    info.error = String((e && (e.name || e.message)) || e);
+    console.warn('[amux] file link: /api/fs/resolve did not answer, using the worker-folder join', raw, e);
+  }
+  if (info.exists) info.how = info.source === 'git' ? 'origin_main' : (info.full === blind ? 'cwd' : 'other_folder');
+  if (!info.tried.includes(blind)) info.tried.unshift(blind);
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'file-link-resolve', verdict: 'file_link_resolved_' + info.how, measured: info.how !== 'resolve_failed',
+        n_considered: info.tried.length, candidate: info.tried.indexOf(info.full), ver: APP_VER }) }).catch(e => console.warn('[amux] file-link-resolve beacon', e));
+  } catch (e) { console.warn('[amux] file-link-resolve beacon', e); }
+  return info;
 }
 
 // Right-click a file link, in worker output or a rendered markdown link, to
@@ -26642,7 +26665,8 @@ async function _openPathFromOutput(p) {
   // .../NYC/NYC/Events and a dead "not a directory". The server can CHECK:
   // /api/fs/resolve walks cwd then its ancestors and returns the first
   // spelling that exists. The blind join stays as the offline fallback.
-  full = await _resolveLinkedPath(p);
+  const linkResolve = await _resolveLinkedPathInfo(p);
+  full = linkResolve.full;
   const lastSeg = full.slice(full.lastIndexOf('/') + 1);
   const looksLikeFile = /\.[A-Za-z0-9]{1,8}$/.test(lastSeg);
   if (looksLikeFile) {
@@ -26651,7 +26675,7 @@ async function _openPathFromOutput(p) {
     // never carried one either). Said out loud so it does not get "fixed" back
     // in as defensive noise.
     const _tResolved = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-    await openFilePreview(full);
+    await openFilePreview(full, { linkResolve });
     const _tDone = (typeof performance !== 'undefined') ? performance.now() : Date.now();
     // Where the time went, from the device that felt it. Server-side the two
     // calls measure ~10ms, so any slowness is transfer or render on the client.
@@ -44600,6 +44624,16 @@ async function openFilePreview(path, options = {}) {
   // because a hung request never reached the cache in the catch below).
   const gen = ++_filePreviewGen;
   let fresh = false, cachedShown = null;
+  // NOTHING LEAVES "Loading..." UP (owner, 2026-12-24 screenshot: a missing
+  // file stayed on "Loading..." on a phone). Past the request's own timeout,
+  // whatever is still pending (a hung IndexedDB read on iOS, a renderer that
+  // never answered) is replaced by a message that names the path.
+  const _fvWatch = setTimeout(() => {
+    const b = document.getElementById('file-body');
+    if (gen !== _filePreviewGen || !b || b.textContent !== 'Loading...') return;
+    _fileViewFail(path, 'stalled', 'Nothing came back within ' + Math.round(_FILE_VIEW_WATCHDOG_MS / 1000)
+      + ' s, so the viewer stopped waiting. Close and open it again to retry.', options);
+  }, _FILE_VIEW_WATCHDOG_MS);
   if (!options.readOnly) {
     _idb.getFile(path).then(cached => {
       if (gen !== _filePreviewGen || fresh || !cached || cached.type !== 'file') return;
@@ -44610,33 +44644,18 @@ async function openFilePreview(path, options = {}) {
   try {
     let url = API + '/api/file?path=' + encodeURIComponent(path);
     if (peekSessionDir) url += '&cwd=' + encodeURIComponent(peekSessionDir);
-    const r = await fetch(url, {signal: AbortSignal.timeout(10000)});
-    const data = await r.json();
+    const r = await fetch(url, {signal: AbortSignal.timeout(_FILE_VIEW_FETCH_MS)});
+    // A proxy's HTML error page (502, 504) is not JSON: say the status rather
+    // than reporting it as an unreachable server.
+    const data = await r.json().catch(() => ({ error: 'HTTP ' + r.status + ' with no readable answer' }));
     if (gen !== _filePreviewGen) return;   // another file was opened meanwhile
     fresh = true;
     _fileFresh(null);
     if (data.error) {
-      // Say WHAT failed and WHERE, not a bare "Error: file not found" dead end
-      // (owner, 2026-09-12: a terminal file link opened to that and nothing
-      // else). A missing file is usually one a worker NAMED in its output but
-      // never created — make that legible and show the exact path tried, so it
-      // reads as "this path is not on disk" rather than "the viewer is broken".
-      const bodyEl = document.getElementById('file-body');
-      bodyEl.className = 'file-overlay-body';
-      const notFound = /not found|no such|does not exist|enoent/i.test(data.error);
-      bodyEl.innerHTML = notFound
-        // Inherit the body's colour: in light mode the file body stays dark
-        // (#1c2128 on #cdd9e5), so var(--text) drew a near-black heading on
-        // it (owner, 2026-10-06 screenshot).
-        ? '<div style="padding:var(--space-4);line-height:1.55;">'
-          + '<div style="font-weight:600;margin-bottom:var(--space-2);">This file is not on disk</div>'
-          + '<div style="font-family:var(--font-mono);font-size:var(--fs-md);word-break:break-all;'
-          + 'background:color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 12%, transparent);padding:var(--space-2) var(--space-2-5);border-radius:var(--radius-md);margin-bottom:var(--space-2-5);">' + esc(path) + '</div>'
-          + 'It was referenced in the terminal but does not exist here — most often a file a worker '
-          + 'planned or named but has not created yet. Tap the folder path above to see what is around it.'
-          + '</div>'
-        : '<div style="padding:var(--space-4);color:var(--dim);word-break:break-all;">Error: ' + esc(data.error)
-          + '<div style="font-family:var(--font-mono);font-size:var(--fs-md);margin-top:var(--space-2);">' + esc(path) + '</div></div>';
+      clearTimeout(_fvWatch);
+      const notFound = r.status === 404 || /not found|no such|does not exist|enoent/i.test(data.error);
+      _fileViewFail(path, notFound ? 'not_found' : 'error',
+        'The server answered ' + (r.status ? 'HTTP ' + r.status + ': ' : '') + data.error + '.', options);
       return;
     }
     _fileData = data;
@@ -44688,6 +44707,18 @@ async function openFilePreview(path, options = {}) {
       const body = document.getElementById('file-body');
       body.insertBefore(banner, body.firstChild);
     }
+    clearTimeout(_fvWatch);
+    // SAY WHICH SPELLING WAS USED when a worker's relative path was not in its
+    // own folder: a repo-relative path printed from a subfolder opens the
+    // repo-root file, and the reader should know that is the file shown.
+    const lr = options.linkResolve;
+    if (lr && (lr.how === 'other_folder' || lr.how === 'origin_main') && lr.cwd) {
+      const note = document.createElement('div');
+      note.className = 'file-link-resolved-note';
+      note.textContent = lr.raw + ' is not in the worker\'s folder (' + lr.cwd + '), so this is ' + (data.path || path) + '.';
+      const body = document.getElementById('file-body');
+      body.insertBefore(note, body.firstChild);
+    }
     // Save EVERY opened previewable file for offline viewing (text, images, PDF,
     // ebooks, HTML, CSV) up to a per-file cap. setFile stamps ts=now, so ts is
     // the last-opened time — the 30-day pruner (_idb.pruneFiles, run at startup)
@@ -44714,13 +44745,57 @@ async function openFilePreview(path, options = {}) {
     // The server has answered (by failing): the cache-first read above must
     // not relabel the copy as "checking" after this says "Offline".
     fresh = true;
+    clearTimeout(_fvWatch);
     if (options.readOnly) {document.getElementById('file-body').textContent='Retained asset unavailable.';return;}
     // Offline or unreachable: the saved copy, if any (it may already be shown).
-    const cached = await _idb.getFile(path).catch(() => null);
+    // Bounded: an iOS IndexedDB open that is blocked never settles.
+    const cached = await Promise.race([_idb.getFile(path).catch(() => null),
+      new Promise(res => setTimeout(() => res(null), _FILE_VIEW_IDB_MS))]);
     if (gen !== _filePreviewGen) return;
     if (cached && cached.type === 'file') { _fileShowCached(path, cached, true); return; }
-    document.getElementById('file-body').textContent = 'Could not reach the server, and this file has no saved copy on this device yet.';
+    const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    _fileViewFail(path, timedOut ? 'timeout' : 'network', timedOut
+      ? 'The server did not answer within ' + Math.round(_FILE_VIEW_FETCH_MS / 1000) + ' s, and this device has no saved copy.'
+      : 'Could not reach the server (' + String((e && e.message) || e) + '), and this device has no saved copy.', options);
   }
+  clearTimeout(_fvWatch);
+}
+const _FILE_VIEW_FETCH_MS = 10000, _FILE_VIEW_IDB_MS = 1500, _FILE_VIEW_WATCHDOG_MS = 15000;
+// The one place a file that cannot be shown is explained: the full path, why,
+// and when the path came from a worker's output, every other spelling tried
+// (the worker's folder, the folders above it up to the repo root, origin/main).
+// Beacons kind=file-view verdict=file_view_failed with the reason.
+function _fileViewFail(path, reason, why, options = {}) {
+  const bodyEl = document.getElementById('file-body');
+  if (!bodyEl) return;
+  bodyEl.className = 'file-overlay-body';
+  const lr = options.linkResolve;
+  const others = lr ? (lr.tried || []).filter(t => t !== path) : [];
+  const head = reason === 'not_found' ? 'This file is not on disk'
+    : reason === 'timeout' || reason === 'stalled' ? 'This file did not load'
+    : reason === 'network' ? 'Could not reach the server' : 'This file could not be opened';
+  // Inherit the body's colour: in light mode the file body stays dark
+  // (#1c2128 on #cdd9e5), so var(--text) drew a near-black heading on it
+  // (owner, 2026-10-06 screenshot). Styles: .file-view-failed in app.css.
+  let h = '<div class="file-view-failed" data-reason="' + esc(reason) + '">'
+    + '<div class="file-view-failed-head">' + esc(head) + '</div>'
+    + '<div class="file-view-failed-path">' + esc(path) + '</div>'
+    + '<div class="file-view-failed-why">' + esc(why) + '</div>';
+  if (lr && lr.raw && lr.raw !== path) {
+    h += '<div class="file-view-failed-printed">The terminal printed <code>' + esc(lr.raw) + '</code>'
+      + (lr.cwd ? ' in ' + esc(lr.cwd) : '') + '.'
+      + (lr.how === 'resolve_failed' ? ' The server could not check where it is, so this is the join with the worker\'s folder.' : '')
+      + (others.length ? ' Also tried, none of them exist:' : '') + '</div>';
+    if (others.length) h += '<ul class="file-view-failed-tried">' + others.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>';
+  }
+  if (reason === 'not_found') h += 'Most often this is a file a worker named before it was written or landed. Tap the folder path above to see what is around it.';
+  bodyEl.innerHTML = h + '</div>';
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'file-view', verdict: 'file_view_failed', reason, measured: true, n_considered: 1 + others.length,
+        from_link: !!lr, link_how: lr ? lr.how : '', ext: (String(path).split('.').pop() || '').toLowerCase().slice(0, 8), ver: APP_VER }) })
+      .catch(err => console.warn('[amux] file_view_failed beacon', err));
+  } catch (err) { console.warn('[amux] file_view_failed beacon', err); }
 }
 
 let _filePreviewGen = 0;

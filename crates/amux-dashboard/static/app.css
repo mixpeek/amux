@@ -1399,6 +1399,21 @@
   .file-nav-btn.prev { left: max(var(--space-3), env(safe-area-inset-left)); }
   .file-nav-btn.next { right: max(var(--space-3), env(safe-area-inset-right)); }
   .file-fresh[hidden] { display: none; }
+  /* A file the viewer cannot show (app.js _fileViewFail) and the note naming
+     which spelling of a worker's relative path was opened. Colour is inherited:
+     the file body stays dark in light mode. */
+  .file-view-failed { padding: var(--space-4); line-height: 1.55; }
+  .file-view-failed-head { font-weight: 600; margin-bottom: var(--space-2); }
+  .file-view-failed-path { font-family: var(--font-mono); font-size: var(--fs-md); word-break: break-all;
+    background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 12%, transparent);
+    padding: var(--space-2) var(--space-2-5); border-radius: var(--radius-md); margin-bottom: var(--space-2-5); }
+  .file-view-failed-why { margin-bottom: var(--space-2-5); }
+  .file-view-failed-printed { margin-bottom: var(--space-1-5); word-break: break-word; }
+  .file-view-failed-tried { margin: 0 0 var(--space-2-5); padding-left: var(--space-4); font-family: var(--font-mono);
+    font-size: var(--fs-md); word-break: break-all; }
+  .file-link-resolved-note { padding: var(--space-1-5) var(--space-3); font-size: var(--fs-base); color: var(--dim); word-break: break-all;
+    background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 8%, transparent);
+    border-radius: var(--radius-md); margin: var(--space-2) var(--space-3) 0; }
   .file-fresh.offline { color: var(--orange); }
   .file-subpath.clickable { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
   .file-subpath.clickable:hover { color: var(--accent); }
