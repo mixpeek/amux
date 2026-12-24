@@ -542,6 +542,7 @@ pub(crate) fn surviving_shell_scope_rc(name: &str) -> String {
     rc.push_str(&docker_vm_exports(name));
     rc.push_str(&grpc_fork_safe_exports(name));
     rc.push_str(&worker_cpu_budget_exports(name));
+    rc.push_str(&crate::tool_host::start_exports(&home(), name));
     rc.push_str(&tmux_fleet_exports(name));
     rc
 }
@@ -616,6 +617,7 @@ pub(crate) fn headless_turn_prelude(name: &str, provider: &str, work_dir: &str) 
     rc.push_str(&docker_vm_exports(name));
     rc.push_str(&grpc_fork_safe_exports(name));
     rc.push_str(&worker_cpu_budget_exports(name));
+    rc.push_str(&crate::tool_host::start_exports(&home(), name));
     let local_cli_dir = home().join("bin");
     if local_cli_dir.join("amux").is_file() {
         rc.push_str(&format!(
@@ -19454,6 +19456,7 @@ async fn start_session_inner(
     shell_rc.push_str(&docker_vm_exports(name));
     shell_rc.push_str(&grpc_fork_safe_exports(name));
     shell_rc.push_str(&worker_cpu_budget_exports(name));
+    shell_rc.push_str(&crate::tool_host::start_exports(&home(), name));
     // Profiles often prepend ~/.local/bin again. An isolated server with its
     // own installed CLI must put that CLI first AFTER profile/scope sourcing;
     // otherwise its workers silently call the unrelated main-server binary.

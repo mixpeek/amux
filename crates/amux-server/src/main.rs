@@ -19,5 +19,9 @@ fn cap_malloc_arenas() {
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     cap_malloc_arenas();
+    #[cfg(unix)]
+    if let Some(code) = amux_server::tool_host::main_if_called() {
+        std::process::exit(code);
+    }
     amux_server::run();
 }

@@ -113,10 +113,16 @@ pub fn sample_workers() -> Vec<WorkerSnapshot> {
         return Vec::new();
     };
 
-    let panes = super::host_guard::parse_panes(&pane_text);
+    let mut panes = super::host_guard::parse_panes(&pane_text);
     if panes.is_empty() {
         return Vec::new();
     }
+    // A worker's commands run under its tool host, not its pane.
+    let is_host = |pid: u32| ps_text.lines().any(|l| {
+        l.split_whitespace().next() == Some(pid.to_string().as_str())
+            && crate::tool_host::is_runner(l.trim_end())
+    });
+    panes.extend(crate::tool_host::host_pids(&crate::config::amux_home(), is_host));
 
     // First pass: build parent map and collect RSS per pid
     let mut parents: HashMap<u32, u32> = HashMap::new();

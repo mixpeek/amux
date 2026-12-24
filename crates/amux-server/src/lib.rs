@@ -127,6 +127,8 @@ pub mod reconciliation;
 pub mod runtime_jobs;
 pub mod search_firehose;
 pub mod spawn_guard;
+#[cfg(unix)]
+pub mod tool_host;
 pub(crate) mod macos_privacy;
 pub mod tls;
 
@@ -795,6 +797,10 @@ async fn async_main() {
     // Storage tiers: watched folders between the internal disk and a cold drive.
     drop(crate::api::tiering::spawn(state.clone()));
     crate::api::file_visits::spawn_seed(state.store.clone());
+    #[cfg(target_os = "macos")]
+    if let Err(error) = tool_host::install(&config::amux_home()) {
+        tracing::warn!(%error, verdict = "tool_group_install_failed", "builds and lands stay in the fleet's shared CPU group");
+    }
     drop(runtime_jobs::host_metrics::spawn(state.clone()));
     drop(runtime_jobs::clipboard::spawn(state.clone()));
     drop(runtime_jobs::trace_archive::spawn(state.clone()));

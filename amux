@@ -16010,6 +16010,21 @@ _land_app_credential_env() {
   fi
 }
 
+# OWN CPU GROUP (2026-12-24, crates/amux-server/src/tool_host.rs). macOS shares CPU by
+# group, and every worker runs under one tmux server, so the whole fleet was one group: a
+# process in it got 0.08 of a core while a third of the machine sat idle, and 0.93 outside.
+# A worker started since then has its commands in a group of its own already
+# (AMUX_TOOL_IN_GROUP); this moves a land there for a worker started before.
+# AMUX_WORKER_OWN_GROUP=0 (Scope tab) turns it off. The marker stops a loop when the
+# helper cannot start and runs this script directly.
+own_cpu_group() {
+  local runner="${HOME:-}/.amux/bin/amux-tool-runner"
+  [ "${OSTYPE%%[0-9]*}" = darwin ] && [ -z "${AMUX_TOOL_IN_GROUP:-}${AMUX_TOOL_TRIED:-}" ] && [ -x "$runner" ] || return 0
+  export AMUX_TOOL_TRIED=1
+  shopt -s execfail
+  exec "$runner" tool-run --exec "$BASH" "$0" "$@"
+  shopt -u execfail
+}
 cmd_land() {
   if [ "${1:-}" = stats ]; then shift; _land_stats "$@"; return; fi
   # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
@@ -19718,7 +19733,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     memory|mem)       shift; cmd_memory "$@" ;;
     remember)         shift; cmd_remember "$@" ;;
     remote|remotes)   [[ "$1" == remotes ]] && set -- remote remotes "${@:2}"; shift; cmd_remote "$@" ;;
-    land)             shift; cmd_land "$@" ;;
+    land)             shift; own_cpu_group land "$@"; cmd_land "$@" ;;
     explain)          shift; cmd_explain "$@" ;;
     ci)               shift; cmd_ci "$@" ;;
     watch)            shift; cmd_watch "$@" ;;

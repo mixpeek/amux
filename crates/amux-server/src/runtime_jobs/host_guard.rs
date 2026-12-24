@@ -425,7 +425,7 @@ pub fn parse_ps(text: &str) -> Vec<Proc> {
 /// Agent CLIs are the worker itself, not a tool it ran; never reniced.
 fn is_agent_cli(comm: &str) -> bool {
     let base = comm.rsplit('/').next().unwrap_or(comm);
-    matches!(base, "claude" | "codex" | "gemini" | "opencode" | "muse" | "grok" | "tmux" | "amux-server-rs" | "amux-server")
+    matches!(base, "claude" | "codex" | "gemini" | "opencode" | "muse" | "grok" | "tmux" | "amux-server-rs" | "amux-server" | "amux-tool-runner")
 }
 
 /// Worker tool processes that meet the runaway bar. `panes` maps a pane's
@@ -702,8 +702,20 @@ pub fn utilization(procs: &[Proc], panes: &HashMap<u32, String>, ncpu: usize, se
 /// runaway check and the utilization. None when `ps` did not run.
 fn sample_procs() -> Option<(Vec<Proc>, HashMap<u32, String>)> {
     let ps = run("ps", PS_ARGS)?;
-    let panes = run("tmux", &["list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]).map(|s| parse_panes(&s)).unwrap_or_default();
-    Some((parse_ps(&ps), panes))
+    let mut panes = run("tmux", &["list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]).map(|s| parse_panes(&s)).unwrap_or_default();
+    let procs = parse_ps(&ps);
+    add_tool_hosts(&mut panes, &procs);
+    Some((procs, panes))
+}
+
+/// A worker's commands run under its tool host ([`crate::tool_host`]), not under
+/// its pane, so the host counts as one more root of that worker.
+fn add_tool_hosts(panes: &mut HashMap<u32, String>, procs: &[Proc]) {
+    if panes.is_empty() {
+        return; // no pane map: nothing here is attributed to workers
+    }
+    let is_host = |pid: u32| procs.iter().any(|p| p.pid == pid && crate::tool_host::is_runner(&p.comm));
+    panes.extend(crate::tool_host::host_pids(&crate::config::amux_home(), is_host));
 }
 
 /// A sample at most `max_age_s` old: the tick's when fresh, else a new one.
@@ -1087,33 +1099,37 @@ fn renice(pid: u32) -> Result<(), String> {
 /// with how many pane processes were considered. Agent CLIs are included: the
 /// reserve is about the server outranking the fleet, not about one tool.
 /// Never this server, a secondary amux server, or tmux. Pure.
-pub fn reserve_targets(procs: &[Proc], panes: &HashMap<u32, String>, to: i32, self_pid: u32) -> (Vec<u32>, usize) {
+pub fn reserve_targets(procs: &[Proc], panes: &HashMap<u32, String>, to: impl Fn(&str) -> i32, self_pid: u32) -> (Vec<(u32, i32)>, usize) {
     let parent: HashMap<u32, u32> = procs.iter().map(|p| (p.pid, p.ppid)).collect();
-    let under_pane = |mut pid: u32| -> bool {
+    let under_pane = |mut pid: u32| -> Option<&String> {
         for _ in 0..64 {
-            if panes.contains_key(&pid) {
-                return true;
+            if let Some(w) = panes.get(&pid) {
+                return Some(w);
             }
             match parent.get(&pid) {
                 Some(&pp) if pp > 1 => pid = pp,
-                _ => return false,
+                _ => return None,
             }
         }
-        false
+        None
     };
     let mut considered = 0;
     let mut out = Vec::new();
     for p in procs {
-        if p.pid == self_pid || !under_pane(p.pid) {
+        if p.pid == self_pid {
             continue;
         }
+        let Some(worker) = under_pane(p.pid) else { continue };
         let base = p.comm.rsplit('/').next().unwrap_or(&p.comm);
-        if base.starts_with("amux-server") || base == "tmux" {
+        // A tool host stays at nice 0: a child can only be started at or below
+        // its host's priority, and `high` means 0.
+        if base.starts_with("amux-server") || base == "tmux" || crate::tool_host::is_runner(base) {
             continue;
         }
         considered += 1;
+        let to = to(worker);
         if p.nice < to {
-            out.push(p.pid);
+            out.push((p.pid, to));
         }
     }
     (out, considered)
@@ -1134,9 +1150,12 @@ fn keep_reserve(procs: &[Proc], panes: &HashMap<u32, String>) -> Option<Reserve>
     if to == 0 {
         return Some(Reserve { nice: 0, n_considered: 0, lowered: 0, failed: 0, first_error: None });
     }
-    let (targets, considered) = reserve_targets(procs, panes, to, std::process::id());
+    // A worker set to `high` priority (AMUX_WORKER_PRIORITY) keeps nice 0.
+    let home = crate::config::amux_home();
+    let per: HashMap<&str, i32> = panes.values().map(|w| (w.as_str(), crate::tool_host::priority_of(&home, w).nice(to))).collect();
+    let (targets, considered) = reserve_targets(procs, panes, |w| per.get(w).copied().unwrap_or(to), std::process::id());
     let (mut lowered, mut failed, mut first_error) = (0, 0, None);
-    for pid in targets {
+    for (pid, to) in targets {
         match set_nice(pid, to) {
             Ok(()) => lowered += 1,
             Err(e) => {
@@ -1430,16 +1449,39 @@ mod tests {
         let procs = parse_ps(ps);
         assert_eq!(procs.len(), 12);
         let panes = parse_panes("amux-w 200\n");
-        let (mut got, considered) = reserve_targets(&procs, &panes, 5, 900);
+        let (mut got, considered) = reserve_targets(&procs, &panes, |_| 5, 900);
         got.sort();
-        assert_eq!(got, vec![200, 201, 202], "the pane root, the agent and the short rustc; not the ones already at or below 5");
+        assert_eq!(pids(&got), vec![200, 201, 202], "the pane root, the agent and the short rustc; not the ones already at or below 5");
         assert_eq!(considered, 5, "200..204: the nested amux server and tmux are not counted");
         // A higher reserve reaches the process at 5, never the one at 10.
-        let (mut got, _) = reserve_targets(&procs, &panes, 8, 900);
+        let (mut got, _) = reserve_targets(&procs, &panes, |_| 8, 900);
         got.sort();
-        assert_eq!(got, vec![200, 201, 202, 204]);
+        assert_eq!(pids(&got), vec![200, 201, 202, 204]);
         // No panes, nothing to lower: the server, its jobs, VMs and Tailscale are never touched.
-        assert_eq!(reserve_targets(&procs, &HashMap::new(), 5, 900), (vec![], 0));
+        assert_eq!(reserve_targets(&procs, &HashMap::new(), |_| 5, 900), (vec![], 0));
+    }
+
+    fn pids(got: &[(u32, i32)]) -> Vec<u32> {
+        got.iter().map(|g| g.0).collect()
+    }
+
+    /// A worker's commands run under its tool host, a child of launchd. They are
+    /// that worker's, at its own priority, and the host itself is left at 0 so
+    /// `high` can mean 0.
+    #[test]
+    fn a_tool_hosts_processes_are_its_workers_and_keep_that_workers_priority() {
+        let procs = parse_ps(
+            "200 1 0:01 01:00 0 10 0.0 bash\n300 1 0:01 01:00 0 10 0.0 /h/bin/amux-tool-runner\n\
+             301 300 0:01 01:00 0 10 50.0 rustc\n400 1 0:01 01:00 0 10 0.0 amux-tool-runner\n\
+             401 400 0:01 01:00 0 10 9.0 python\n500 1 0:01 01:00 0 10 0.0 rustc\n");
+        let panes = HashMap::from([(200, "slow".to_string()), (300, "slow".into()), (400, "fast".into())]);
+        let (mut got, considered) = reserve_targets(&procs, &panes, |w| if w == "fast" { 0 } else { 5 }, 900);
+        got.sort();
+        assert_eq!((got, considered), (vec![(200, 5), (301, 5)], 3));
+        let u = utilization(&procs, &panes, 4, 1);
+        let cpu = |n: &str| u.workers.iter().find(|w| w.name == n).map(|w| w.cpu_percent);
+        assert_eq!((cpu("slow"), cpu("fast")), (Some(50.0), Some(9.0)));
+        assert!(!u.top_unattributed.iter().any(|o| [300, 400].contains(&o.root_pid)), "a host is not a detached tree");
     }
 
     #[test]

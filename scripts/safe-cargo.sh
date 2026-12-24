@@ -40,6 +40,22 @@ if [ "${OSTYPE%%[0-9]*}:$HOSTTYPE" = darwin:x86_64 ] && [ "${AMUX_NATIVE_ARCH:-1
   shopt -u execfail
 fi
 
+# OWN CPU GROUP (2026-12-24, crates/amux-server/src/tool_host.rs). macOS shares CPU by
+# group, and every worker runs under one tmux server, so the whole fleet was one group: a
+# process in it got 0.08 of a core while a third of the machine sat idle, and 0.93 outside.
+# A worker started since then has its commands in a group of its own already
+# (AMUX_TOOL_IN_GROUP); this moves the build there for a worker started before.
+# AMUX_WORKER_OWN_GROUP=0 (Scope tab) turns it off. The marker stops a loop when the
+# helper cannot start and runs this script directly.
+_group_runner="${HOME:-}/.amux/bin/amux-tool-runner"
+if [ "${OSTYPE%%[0-9]*}" = darwin ] && [ -z "${AMUX_TOOL_IN_GROUP:-}${AMUX_TOOL_TRIED:-}" ] \
+   && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x "$_group_runner" ]; then
+  export AMUX_TOOL_TRIED=1
+  shopt -s execfail
+  exec "$_group_runner" tool-run --exec "$BASH" "$0" "$@"
+  shopt -u execfail
+fi
+
 set -euo pipefail
 
 # A concurrency slot bounds invocations, not rustc's internal parallelism or

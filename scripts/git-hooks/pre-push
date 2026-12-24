@@ -18,6 +18,26 @@
 # Intentional cross-session push: AMUX_ALLOW_FOREIGN=1 git push ...
 import datetime, glob, json, os, re, shutil, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
+def _own_cpu_group():
+    """Run this hook in the worker's own macOS CPU group (2026-12-24,
+    crates/amux-server/src/tool_host.rs). In the fleet's shared group the script
+    tests below took 555 s and timed out; outside it, 89 s. exec keeps stdin, so
+    git's ref list still arrives. The marker stops a loop when the helper cannot
+    start and runs this hook directly."""
+    runner = os.path.expanduser("~/.amux/bin/amux-tool-runner")
+    if sys.platform != "darwin" or os.environ.get("AMUX_TOOL_IN_GROUP") or os.environ.get("AMUX_TOOL_TRIED") \
+            or not os.access(runner, os.X_OK):
+        return
+    os.environ["AMUX_TOOL_TRIED"] = "1"
+    try:
+        os.execv(runner, [runner, "tool-run", "--exec", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+    except OSError:
+        pass
+
+
+if __name__ == "__main__":
+    _own_cpu_group()
+
 ZERO = "0" * 40
 
 
