@@ -379,10 +379,12 @@ fn build(
     let approved = d.decision == "approved";
     let edited = went.as_deref().is_some_and(|f| f.trim() != c.proposal.trim());
     // The request's proven person or worker, where there is one (attribution.rs,
-    // whose ledger row for this item also holds the device); a rule or a time
-    // limit stays itself, whoever's request it answered in.
+    // whose ledger row for this item also holds the device). A rule or a time
+    // limit stays itself, whoever's request it answered in, and so does a worker
+    // taking its own item back: its request may carry the owner's bearer, and it
+    // was recorded as the owner's refusal (decision-record.spec.ts, 2026-12-24).
     let mut auth = authority(d.by, &c.worker, d.standing_id);
-    let who = super::attribution::current().filter(|w| !matches!(auth, "rule" | "clock") && w.principal.actor != "anonymous");
+    let who = super::attribution::current().filter(|w| !matches!(auth, "rule" | "clock" | "worker") && w.principal.actor != "anonymous");
     let actor = who.as_ref().map_or_else(|| d.by.to_string(), |w| w.principal.actor.clone());
     if who.is_some() {
         auth = authority(&actor, &c.worker, None);
@@ -776,8 +778,15 @@ async fn export(State(state): State<AppState>, headers: HeaderMap, Json(mut b): 
         .await;
     if let Err(e) = res {
         // An export nobody can trace must not exist.
-        let _ = std::fs::remove_file(&file);
-        return bad(StatusCode::INTERNAL_SERVER_ERROR, "not_recorded", format!("the export was not recorded, so its file was removed: {e}"));
+        let gone = match std::fs::remove_file(&file) {
+            Ok(()) => "its file was removed".to_string(),
+            Err(x) => {
+                tracing::error!(file = %file.display(), error = %x, measured = true, n_considered = 1, verdict = "decision_export_left_behind",
+                    "an export that was not recorded could not be deleted");
+                format!("its file could NOT be removed ({x}); delete {}", file.display())
+            }
+        };
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, "not_recorded", format!("the export was not recorded, so {gone}: {e}"));
     }
     tracing::warn!(export = %id, workflow = %b.workflow, format = %b.format, rows = n, withheld = ?withheld, measured = true,
         n_considered = considered, verdict = "decisions_exported", "the owner exported decisions for training");

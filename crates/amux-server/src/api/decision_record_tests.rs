@@ -50,6 +50,7 @@ fn as_who(actor: &str) -> crate::api::attribution::Who {
 #[tokio::test]
 async fn the_actor_is_the_one_the_request_proved() {
     let (d, s) = store();
+    sql(&s, HELD).await;
     let c = s.read().unwrap();
     let made = |who: &'static str, d_: Decided<'static>| {
         let (c, home) = (&c, d.path());
@@ -59,6 +60,9 @@ async fn the_actor_is_the_one_the_request_proved() {
     assert_eq!((r.actor.as_str(), r.authority.as_str()), ("member:ann@x.io", "person"));
     let r = made("worker:gtm", by("OUT-1", "approved", "owner", None)).await;
     assert_eq!((r.actor.as_str(), r.authority.as_str()), ("worker:gtm", "worker"), "a worker's request is never the owner's yes");
+    let r = made("owner", by("OUT-1", "rejected", "gtm", Some("withdrawn by gtm"))).await;
+    assert_eq!((r.actor.as_str(), r.authority.as_str(), r.action.as_str()), ("gtm", "worker", "withdrawn"),
+        "a worker taking its own message back is the worker's, whatever credential its request carried");
     let r = made("anonymous", by("OUT-1", "approved", "owner (unproven)", None)).await;
     assert_eq!((r.actor.as_str(), r.authority.as_str()), ("owner (unproven)", "person_unproven"));
     let r = made("worker:gtm", Decided { standing_id: Some(3), ..by("OUT-1", "approved", "owner", None) }).await;
