@@ -249,6 +249,9 @@ const section = async (page: Page, v: string) => {
 };
 const more = async (page: Page) => { if (!desktop(page)) await page.locator('#sq-more-btn').click(); };
 const acct = (page: Page, p: string, a: string) => page.locator(`#sq-accounts .sq-acct[data-platform="${p}"][data-account="${a}"]`);
+// A phone sheet fades in from 40% over 0.18 s: a picture taken sooner shows the
+// page through the form.
+const settled = (page: Page) => page.locator('#modal-backdrop .modal-box').evaluate(async (b) => { await Promise.all(b.getAnimations().map((a) => a.finished)); });
 const fits = async (page: Page, sel: string) => {
   for (const el of await page.locator(sel).all()) {
     expect(await el.evaluate((b) => b.scrollWidth - b.clientWidth), 'its words fit: ' + await el.textContent()).toBeLessThanOrEqual(0);
@@ -291,6 +294,7 @@ test('Accounts: sign-in state per account, Check, and adding one', async ({ page
   await expect(page.locator('#sq-ac-page')).toBeHidden();
   await page.locator('#sq-ac-account').fill('acme');
   await page.locator('#sq-ac-handle').fill('@acme');
+  await settled(page);
   if (process.env.SQ_SHOT_ADD) await page.screenshot({ path: process.env.SQ_SHOT_ADD });
   await page.locator('#modal-btns .btn.primary').click();
   // A refusal keeps what was typed.
@@ -354,8 +358,37 @@ test('Responsible worker: on each card, filtered by, reassigned, and named on a 
   await page.locator('.sq-net', { hasText: 'LinkedIn' }).click();
   await page.locator('#sq-new-cap').fill('Hello');
   await page.locator('#sq-new-worker').selectOption('amux-social-media');
+  await settled(page);
   if (process.env.SQ_SHOT_NEW) { await page.locator('#sq-new-worker').scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.SQ_SHOT_NEW }); }
   await page.locator('#modal-btns .btn.primary').click();
   await expect.poll(() => created.length).toBe(1);
   expect(created[0].responsible).toBe('amux-social-media');
+});
+
+test('New post on a phone: an opaque sheet, whole form in reach with the keyboard open', async ({ page }) => {
+  test.skip(desktop(page), 'phone layout');
+  await openSocial(page);
+  await page.locator('#sq-new-btn').click();
+  await settled(page);
+  const box = page.locator('#modal-backdrop .modal-box');
+  const look = await box.evaluate((b) => { const c = getComputedStyle(b); return { opacity: c.opacity, bg: c.backgroundColor }; });
+  expect(look.opacity).toBe('1');
+  expect(look.bg, 'a solid colour').toMatch(/^rgb\(/);
+  // An iPhone keyboard shrinks only the visual viewport; the page stays tall.
+  await page.locator('#sq-new-cap').focus();
+  await page.evaluate(() => {
+    const vv = window.visualViewport!;
+    Object.defineProperty(vv, 'height', { configurable: true, get: () => 380 });
+    vv.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(async () => { const r = (await box.boundingBox())!; return r.y + r.height; }).toBeLessThanOrEqual(380);
+  const inReach = (sel: string) => page.locator(sel).evaluate((el) => {
+    const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.top >= 0 && r.bottom <= 380 && !!hit && el.contains(hit);
+  });
+  await box.evaluate((b) => { b.scrollTop = 0; });
+  expect(await inReach('.sq-nets legend'), 'the first label').toBe(true);
+  await box.evaluate((b) => { b.scrollTop = b.scrollHeight; });
+  expect(await inReach('#modal-btns .btn.primary'), 'Schedule').toBe(true);
+  expect(await inReach('#modal-btns .btn:not(.primary)'), 'Cancel').toBe(true);
 });
