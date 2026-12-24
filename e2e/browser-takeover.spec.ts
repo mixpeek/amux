@@ -56,5 +56,5 @@ test('the owner picks a worker, takes over its browser and hands it back', async
 
   await show('amux');
   await expect(bar).toBeHidden();
-  await expect(page.locator('#bw-profile')).toBeVisible();
+  if (!phone) await expect(page.locator('#bw-profile')).toBeVisible();
 });

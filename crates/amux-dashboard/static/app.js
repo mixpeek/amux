@@ -87320,6 +87320,14 @@ function _bwPhone() { return matchMedia('(max-width: 600px)').matches; }
 function _bwShown() { return _bwHost === 'peek' ? !!peekSession && _peekTab === 'browser' : activeView === 'browser'; }
 function _bwOwn(session) { return session === 'amux' || /^owner-tab-/.test(session); }
 function _bwOpenHere() { return _bwOpen.find(o => o.session === _bwSession); }
+// The tab is as tall as the window under the page's own header, so the page gets
+// the room and nothing scrolls but it.
+function _bwFit() {
+  const home = document.getElementById('browser-view');
+  if (_bwHost === 'peek' || activeView !== 'browser') return;
+  home.style.setProperty('--bw-view-top', Math.max(0, Math.round(home.getBoundingClientRect().top + window.scrollY)) + 'px');
+}
+window.addEventListener('resize', _bwFit);
 function _bwHostTo(where) {
   const shell = document.getElementById('bw-shell'), home = document.getElementById(where === 'peek' ? 'peek-browser-panel' : 'browser-view');
   if (shell.parentElement !== home) home.appendChild(shell);
@@ -87345,6 +87353,7 @@ async function _bwInit() {
   _bwInited = true;
   if (_bwHost === 'peek') return;
   _bwHostTo('tab');
+  _bwFit();
   _bwTabs();
   _bwStart();
   _bwLoadWatch();
@@ -87433,7 +87442,7 @@ function _bwStart() {
   } else {
     const pick = document.getElementById('bw-profile').value;
     const rows = _bwProfileRows.slice().sort((a, b) => (b.signed_in_to || []).length - (a.signed_in_to || []).length).slice(0, 12);
-    html = '<h2>Browser</h2><p>Search or enter an address above, or ask a worker to find something for you.</p>'
+    html = '<h2>Open a page</h2><p>Search or enter an address above, or ask a worker to find something for you.</p>'
       + (_bwOffer && !_bwOfferOff() ? '<section class="bw-offer" aria-label="Stay signed in to your sites"><p><strong>Stay signed in to your sites.</strong> Bring your sign-ins from Chrome or another browser. Passwords are not imported, and nothing leaves this Mac.</p>'
         + '<button type="button" class="btn" onclick="_bwOfferNo(true)">Don&#39;t show again</button><button type="button" class="btn" onclick="_bwOfferNo()">Not now</button><button type="button" class="btn primary" onclick="_bwImportProfile()">Import&hellip;</button></section>' : '')
       + '<div class="bw-profiles" role="group" aria-label="Open the page as">'
@@ -87530,7 +87539,7 @@ async function _bwAsk() {
     const r = await doSend(who, text);
     if (r !== 'sent' && r !== 'queued') { showToast('Not sent. Your words are kept.'); return; }
     const log = document.getElementById('bw-ask-log'), row = document.createElement('div');
-    row.innerHTML = esc(said || notes.length + (notes.length === 1 ? ' comment' : ' comments')) + '<div class="ui-help">' + (r === 'sent' ? 'Sent to ' : 'Waiting to reach ') + esc(who) + ' <button type="button" class="btn btn-sm">Open the conversation</button></div>';
+    row.innerHTML = esc(said || notes.length + (notes.length === 1 ? ' comment' : ' comments')) + '<div class="ui-help">' + (r === 'sent' ? 'Sent to ' : 'On its way to ') + esc(who) + ' <button type="button" class="btn btn-sm">Open the conversation</button></div>';
     row.querySelector('button').onclick = () => { if (_bwHost === 'peek') setPeekTab('terminal'); else openPeek(who); };
     log.appendChild(row); log.scrollTop = log.scrollHeight;
     box.value = '';
@@ -87584,7 +87593,7 @@ async function _bwLoadProfiles() {
     if (!sel) return;
     const cur = sel.value;
     // Rebuild: Auto (empty) + registered profiles + real Chrome profiles
-    sel.innerHTML = '<option value="">Configured default profile</option>';
+    sel.innerHTML = '<option value="">Default profile</option>';
     // SAVED PROFILES FIRST (AMUX-3670, the owner: "i have saved profiles in amux
     // browser… i want it to be simple").
     //

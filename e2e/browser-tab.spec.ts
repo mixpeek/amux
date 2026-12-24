@@ -79,6 +79,12 @@ test('an open page is live at once, every open page is a tab, and only your own 
   const bar = (await page.locator('#bw-bar').boundingBox())!, win = page.viewportSize()!;
   expect(bar.x + bar.width).toBeLessThanOrEqual(win.width + 1);
   expect(bar.height, 'one row').toBeLessThan(60);
+  expect((await page.locator('#bw-url').boundingBox())!.width, 'room to read an address').toBeGreaterThan(90);
+  const last = (await page.locator('#bw-side-btn').boundingBox())!;
+  expect(last.x + last.width, 'the last button is on the screen').toBeLessThanOrEqual(win.width);
+  const view = (await page.locator('#bw-viewport').boundingBox())!;
+  expect(view.height, 'the page has most of the window').toBeGreaterThan(win.height / 2);
+  expect(view.y + view.height, 'and nothing runs off it').toBeLessThanOrEqual(win.height + 1);
 });
 
 test('a comment names its element and goes to the worker with the page', async ({ page }, info) => {
@@ -101,7 +107,7 @@ test('a comment names its element and goes to the worker with the page', async (
   expect(sent[0].text).toContain('Fix the listing');
   expect(sent[0].text).toContain('https://sell.test/');
   expect(sent[0].text).toContain('1. On button#buy "Buy now": Make this green');
-  await expect(page.locator('#bw-ask-log')).toContainText('Sent to seller');
+  await expect(page.locator('#bw-ask-log')).toContainText(/(Sent to|On its way to) seller/);
   await expect(page.locator('#bw-comments li')).toHaveCount(0);
 });
 

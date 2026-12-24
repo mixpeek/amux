@@ -4658,7 +4658,7 @@ async fn action_inner(
     }
     crate::integrations::browser::touch_verb_for_session(&session);
     let ten = Duration::from_secs(10);
-    let mut audit = action_audit_fields(&body, &page.url);
+    let audit = action_audit_fields(&body, &page.url);
     let action_started = std::time::Instant::now();
 
     macro_rules! audited_return {

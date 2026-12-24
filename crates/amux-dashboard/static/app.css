@@ -14290,7 +14290,7 @@ body.nav-side :is(.board-page-heading h1, .sx-head-title h2, .craft-title, .hk-h
 :is(.bw-btn, .fe-tb-btn).primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 /* THE BROWSER (docs/design/browser-tab.md): tabs, one toolbar row, the page, and a
    side panel. The same shell sits in the Browser tab and in a worker's Browser tab. */
-#browser-view { flex-direction: column; }
+#browser-view { flex-direction: column; height: calc(100dvh - var(--bw-view-top, 110px) - env(safe-area-inset-bottom, 0px)); }
 .bw-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
 .bw-shell [hidden] { display: none !important; }
 .bw-tabs { display: flex; align-items: flex-end; gap: var(--space-1); padding: var(--space-1) var(--space-2) 0; border-bottom: 1px solid var(--border); background: var(--card); overflow-x: auto; flex-shrink: 0; }
@@ -14368,7 +14368,7 @@ body.nav-side :is(.board-page-heading h1, .sx-head-title h2, .craft-title, .hk-h
 .bw-comments { list-style: none; margin: 0; padding: 0; max-height: 45%; overflow-y: auto; }
 .bw-comments li { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-1) 0; }
 .bw-comments li > div { flex: 1; min-width: 0; }
-.bw-comments .el { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: var(--fs-sm); }
+.bw-comments .el { margin-bottom: var(--space-1); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: var(--fs-sm); }
 .bw-steps .pcu-now .pcu-shot-big img { max-height: 200px; }
 .bw-peek-home { padding: 0; gap: 0; }
 .bw-shell[data-host="peek"] :is(.bw-tabs, #bw-watch, .bw-ask-who) { display: none; }
@@ -14391,10 +14391,10 @@ body.nav-side :is(.board-page-heading h1, .sx-head-title h2, .craft-title, .hk-h
 /* A phone: one row above the page and one below. The picker stands in for the tabs,
    who has the page moves below it, and the side panel takes the page's place. */
 @media (max-width: 600px) {
-  .bw-tabs, .bw-wide { display: none; }
+  .bw-tabs, .btn.bw-wide { display: none; }
   .bw-shell[data-host="tab"] #bw-watch:not([hidden]) { display: block; flex: 0 1 84px; min-width: 64px; padding: 0 var(--space-1); }
   .bw-address { height: var(--control-height); }
-  .bw-address select { max-width: 72px; padding-left: var(--space-2); }
+  .bw-address select { display: none; }   /* the cards under an empty tab pick the profile */
   .bw-bar { gap: 0; padding: var(--space-1); }
   .btn.bw-tool { width: 44px; height: 44px; }
   #bw-control { position: absolute; left: var(--space-2); right: var(--space-2); bottom: calc(var(--space-2) + env(safe-area-inset-bottom)); z-index: 2; max-width: none; height: 44px; background: var(--card); box-shadow: var(--shadow-md, none); }
