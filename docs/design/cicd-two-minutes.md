@@ -458,12 +458,17 @@ old backlog, so the queue time after landing is not in this table.
 
 **Next, by size:**
 
-1. The pre-commit hook runs a workspace-wide cargo check on the author's machine, through the
-   machine's build queue. On 2026-12-23 at load 115 one commit waited over 80 minutes and
-   another almost four hours. The land gate and CI compile the same change again.
+1. On a critical host the land gate asks CI for its Rust verdict. By 23:20 on 2026-12-23,
+   `~/.amux/logs/land-gate.log` held 23 of those: 17 ended with no verdict in the hour allowed,
+   6 failed, none passed. The run waits for runners several times over (one waited 28 minutes to
+   start, 14 for a builder and 37 for its first test shard), and `test` is red on main, which the CI
+   path cannot tell from the change's own failure. The local path can: it calls that inherited.
 2. "a land through the merge queue (2/2)" is 247 s and is now the longest check. Splitting it lowers
    the floor; adding shards does not.
 3. `test-build` is 1,374 s at p50 when the Rust inputs changed, then each test shard downloads the
    archive for 180 to 220 s.
+
+The pre-commit hook's workspace cargo check was first on this list (one commit waited over four
+hours). a9134f87c fixed it: on a critical host that check is left to the land gate and CI.
 
 After adding or splitting a check, run `python3 scripts/ci-checks.py refresh` once main is green.
