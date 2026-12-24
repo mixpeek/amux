@@ -144,6 +144,14 @@ def wait_text(prev):
     return bar("state", 0)
 
 
+def started(st):
+    """The state once the take runs: on a busy Mac the recognizer opens after the first read."""
+    end = time.time() + 8
+    while not st.get("running") and time.time() < end:
+        st = bar("state", 0.2)
+    return st
+
+
 def heard(st):
     got = re.findall(r"[a-z]+", (st.get("text") or "").lower())
     return sum(1 for w in re.findall(r"[a-z]+", SAID.lower()) if w in got) >= 4
@@ -157,7 +165,10 @@ try:
     bar("hover", on="0")
 
     # 🌐 held: a take, with the Globe key's own action held off until after.
-    st = key(63, FN_FLAG)
+    # 🌐🌐 (on by default) holds that action off all the time, so it is off here.
+    setting("doubleTap", "0")
+    check("with 🌐🌐 off, the Globe key keeps its own action between takes", fn() == "2", fn())
+    st = started(key(63, FN_FLAG))
     check("holding 🌐 dictates", st.get("running") is True, st)
     check("and holds off the Globe key's own action (emoji picker) for the take", fn() == "0" and st.get("restore", {}).get("fnUsage") == 2, (fn(), st.get("restore")))
     check("with muting off, the sound is left alone", output()["muted"] is False, output())
@@ -202,7 +213,7 @@ try:
     st = key(63, FN_FLAG)
     check("🌐 no longer dictates", st.get("running") is False, st)
     key(63, RELEASED, 0.3)
-    st = key(61, ROPT_FLAGS)
+    st = started(key(61, ROPT_FLAGS))
     check("holding Right ⌥ dictates", st.get("running") is True, st)
     check("other sound is muted while it runs", output()["muted"] is True and st.get("restore", {}).get("mute", {}).get("uid") == "test-speakers", (output(), st.get("restore")))
     check("and the Globe key is left alone (it is not the hold key)", fn() == "2", fn())
@@ -236,7 +247,7 @@ try:
     shown = js("return document.getElementById('mac-dict-chord').value")
     check("and shown as ⌃⌥⇧D", shown == "⌃⌥⇧D", shown)
     prev = st.get("text")
-    st = bar("toggle", 1.0)
+    st = started(bar("toggle", 1.0))
     check("the shortcut starts a take", st.get("running") is True, st)
     time.sleep(2.5)
     bar("toggle", 0)
@@ -252,6 +263,8 @@ try:
     check("killed mid-take, both are still changed", output()["muted"] is True and fn() == "0", (output(), fn()))
     launch()
     check("the next launch puts the sound back", output()["muted"] is False, output())
+    # The page's Hotkeys rule turned 🌐🌐 back on, which holds the key again.
+    setting("doubleTap", "0")
     check("and the Globe key's action", fn() == "2", fn())
     check("and says so", "verdict=dictation_output_mute op=adopt result=restored how=mute" in log()
           and "verdict=dictation_globe_action op=adopt result=restored to=2" in log(), log()[-600:])
