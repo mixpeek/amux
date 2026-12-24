@@ -135,21 +135,18 @@ test('groups, working directory and model fill from shared lists; x removes an e
   await page.locator('#outcome-dir').press('Enter');
   await expect(page.locator('#outcome-dir')).toHaveValue('/srv/api');
   await expect(page.locator('#outcome-dir-list')).toBeHidden();
-  // Browse lists the host's folders (not files, not hidden ones), on any device.
+  // Browse opens the Files viewer as a folder picker, above this form, on any device.
+  await page.locator('#outcome-dir').fill('/home/u');
   await page.locator('#outcome-browse-btn').click();
-  await expect(page.locator('#outcome-browse')).toBeVisible();
-  await page.locator('#outcome-dir').fill('');
-  await page.locator('#outcome-browse-btn').click();   // close
-  await expect(page.locator('#outcome-browse')).toBeHidden();
-  await page.locator('#outcome-browse-btn').click();   // reopen at home (empty box)
-  await expect(page.locator('#outcome-browse .fe-row')).toHaveCount(1);
-  await expect(page.locator('#outcome-browse .fe-row')).toHaveText(/proj/);
-  await page.locator('#outcome-browse .fe-row', { hasText: 'proj' }).click();
-  await expect(page.locator('#outcome-browse .oc-browse-crumbs')).toContainText('proj');
-  await expect(page.locator('#outcome-browse .fe-row')).toHaveText([/web/]);
-  await page.locator('#outcome-browse .oc-browse-use').click();
+  const pick = page.locator('#files-pick');
+  await expect(pick.locator('#files-view')).toBeVisible();
+  await pick.locator('#files-body .fe-row', { hasText: 'proj' }).click();
+  await expect(pick.locator('#files-breadcrumb')).toContainText('proj');
+  await expect(pick.locator('#files-pick-use')).toHaveText('Use proj');
+  await pick.locator('#files-pick-use').click();
   await expect(page.locator('#outcome-dir')).toHaveValue('/home/u/proj');
-  await expect(page.locator('#outcome-browse')).toBeHidden();
+  await expect(pick).toHaveCount(0);
+  await expect(page.locator('#modal-backdrop'), 'the form is still open').toBeVisible();
 
   // Model: the catalog's worker-selectable models for the provider.
   await page.locator('#outcome-model').click();
@@ -223,10 +220,12 @@ test('a folder Browse cannot open falls back to home and says why', async ({ pag
   await open(page);
   await page.locator('#outcome-dir').fill('/gone');
   await page.locator('#outcome-browse-btn').click();
-  await expect(page.locator('#outcome-browse .oc-browse-crumbs')).toContainText('u');
-  await expect(page.locator('#outcome-browse .fe-row')).toHaveText([/proj/]);
+  const pick = page.locator('#files-pick');
+  await expect(page.getByText('Cannot open /gone. Showing your home folder')).toBeVisible();
+  await expect(pick.locator('#files-breadcrumb .fe-crumb').last()).toHaveText('u');
+  await expect(pick.locator('#files-body .fe-row', { hasText: 'proj' })).toBeVisible();
   // The text box is still free text: a path nobody listed is kept as typed.
-  await page.locator('#outcome-browse .oc-browse-btns .btn', { hasText: 'Close' }).click();
+  await pick.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.locator('#outcome-dir')).toHaveValue('/gone');
 });
 

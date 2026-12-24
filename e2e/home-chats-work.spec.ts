@@ -524,7 +524,14 @@ test('the folder beside the model is where a new terminal and a new chat start, 
   let work: any = null, chat: any = null;
   await page.route(/\/api\/work$/, r => { if (r.request().method() === 'POST') { work = r.request().postDataJSON(); return r.fulfill({ status: 400, json: { error: 'stop here' } }); } return r.fulfill({ json: { work: [] } }); });
   await boot(page, 'work');
-  const btn = page.locator('#home-dir'), field = page.locator('#outcome-dir'), use = page.locator('#modal-btns .btn.primary');
+  const btn = page.locator('#home-dir'), pick = page.locator('#files-pick'), use = page.locator('#files-pick-use');
+  // The picker is the Files tab's own viewer in a dialog: its breadcrumb, typed path and rows.
+  const goTo = async (path: string) => {
+    await pick.locator('#files-breadcrumb .fe-crumb-edit').click();
+    await pick.locator('#files-breadcrumb .fe-path-input').fill(path + '/');
+    await pick.locator('#files-breadcrumb .fe-path-input').press('Enter');
+    await expect(pick.locator('#files-breadcrumb .fe-crumb').last()).toHaveText(path.split('/').pop()!);
+  };
   await expect(btn).toHaveAttribute('aria-label', /Folder: default/);
   const b = (await btn.boundingBox())!, m = (await page.locator('#home-engine').boundingBox())!;
   expect(Math.abs(b.y + b.height / 2 - m.y - m.height / 2), 'on the model\'s row').toBeLessThan(4);
@@ -533,13 +540,15 @@ test('the folder beside the model is where a new terminal and a new chat start, 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
   await btn.click();
-  await field.fill('/nope');
-  await use.click();
-  await expect(page.getByText(/Not a folder amux can open: \/nope/)).toBeVisible();
-  await expect(field, 'what was typed is kept').toHaveValue('/nope');
-  await field.fill('/Users/zz/Dev/amux');
+  await expect(pick.locator('#files-view'), 'the Files viewer, in a dialog').toBeVisible();
+  await expect(page.locator('#outcome-dir'), 'no folder box of its own').toHaveCount(0);
+  await goTo('/Users/zz/Dev/amux');
+  await expect(use).toHaveText('Use amux');
   await page.screenshot({ path: info.outputPath('home-folder-pick.png') });
   await use.click();
+  await expect(pick).toHaveCount(0);
+  await expect(page.locator('#files-view'), 'the viewer went back to the Files tab, hidden').toBeHidden();
+  expect(await page.evaluate(() => location.hash), 'picking leaves the address alone').not.toMatch(/path=/);
   await expect(btn).toHaveAttribute('aria-label', 'New terminals start in /Users/zz/Dev/amux');
   if (!narrow(page)) await expect(btn).toHaveText('amux');
   await page.screenshot({ path: info.outputPath('home-folder.png') });
@@ -554,9 +563,9 @@ test('the folder beside the model is where a new terminal and a new chat start, 
   await page.evaluate(() => (window as any)._homeSetMode('chats'));
   await expect(btn, 'each side keeps its own').toHaveAttribute('aria-label', /Folder: default/);
   await btn.click();
-  await page.locator('#outcome-browse-btn').click();
-  await page.locator('#outcome-browse .fe-row', { hasText: 'photos' }).click();
-  await page.locator('.oc-browse-use').click();
+  await goTo('/Users/zz');
+  await pick.locator('#files-body .fe-row', { hasText: 'photos' }).click();
+  await expect(use).toHaveText('Use photos');
   await use.click();
   await expect(btn).toHaveAttribute('aria-label', 'New chats start in /Users/zz/photos');
   await page.route(/\/api\/chats$/, r => { if (r.request().method() === 'POST') { chat = r.request().postDataJSON(); return r.fulfill({ status: 500, json: { error: 'stop here' } }); } return r.fallback(); });
@@ -566,8 +575,12 @@ test('the folder beside the model is where a new terminal and a new chat start, 
 
   // Cleared, it is the default again; an open chat shows its own folder and cannot change it.
   await btn.click();
-  await field.fill('');
-  await use.click();
+  await page.locator('#files-pick-default').click();
+  await expect(btn).toHaveAttribute('aria-label', /Folder: default/);
+  // Cancel keeps what was there.
+  await btn.click();
+  await page.locator('#files-pick .modal-close').click();
+  await expect(pick).toHaveCount(0);
   await expect(btn).toHaveAttribute('aria-label', /Folder: default/);
   await page.evaluate(() => { const w = window as any; w.eval('_chatx').list = [{ id: 'zz-c', title: 'A chat', provider: 'claude', model: 'claude-opus-5-6', model_is_default: true, dir: '/Users/zz/photos', updated: Date.now() / 1000 }]; w._homeShowThread('zz-c'); });
   await expect(btn).toBeDisabled();

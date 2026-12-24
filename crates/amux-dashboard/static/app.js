@@ -14618,17 +14618,11 @@ function _ocComboHtml(kind, id, value, placeholder, extra) {
     + ` onfocus="_ocComboShow('${kind}')" oninput="_ocComboShow('${kind}')" onkeydown="_ocComboKey(event,'${kind}')" onblur="_ocComboBlur('${kind}')">`
     + (extra || '') + `</div><div class="oc-combo-list" id="${id}-list" role="listbox" hidden></div></div>`;
 }
-// The folder box with Browse: the outcome form's, and Home's folder picker.
+// The outcome form's folder box. Browse opens the Files view as a folder
+// picker (_pickFolder), the same viewer as the Files tab.
 function _ocDirHtml(value, placeholder) {
-  return `${_ocComboHtml('dir', 'outcome-dir', value, placeholder,
-          '<button type="button" class="btn" id="outcome-browse-btn" aria-expanded="false" aria-controls="outcome-browse" onclick="_ocBrowseToggle()">Browse</button>')}
-        <div class="oc-browse" id="outcome-browse" hidden>
-          <div class="oc-browse-crumbs"></div>
-          <div class="oc-browse-rows"></div>
-          <div class="oc-browse-btns"><button type="button" class="btn primary oc-browse-use" onclick="_ocBrowseUse()">Use this folder</button>
-            <button type="button" class="btn" onclick="_ocBrowseClose()">Close</button></div>
-        </div>
-`;
+  return _ocComboHtml('dir', 'outcome-dir', value, placeholder,
+    '<button type="button" class="btn" id="outcome-browse-btn" aria-haspopup="dialog" onclick="_ocBrowse()">Browse</button>');
 }
 const _ocComboInput = kind => document.getElementById(kind === 'dir' ? 'outcome-dir' : 'outcome-model');
 function _ocComboRender(kind, sections) {
@@ -14709,7 +14703,6 @@ function _ocComboPick(kind, value) {
   const list = document.getElementById(inp.id + '-list');
   list.hidden = true;
   inp.setAttribute('aria-expanded', 'false');
-  if (kind === 'dir') _ocBrowseClose();
 }
 function _ocComboKey(e, kind) {
   const inp = _ocComboInput(kind), st = _ocCombo[kind];
@@ -14835,58 +14828,88 @@ function _ocGroupsClick(e) {
   else _ocForget('group', t.dataset.forgetGroup);
 }
 
-// ── Browse: the amux host's folders, on any device ──
+// ── Picking a folder: the Files view, in a dialog ──
 // The worker runs on the amux host, so its folders are what to pick from,
-// whether this page is on that Mac or on a phone. The rows are the Files
-// view's (_feBuildRow); only folders are listed.
-let _ocBrowsePath = '', _ocBrowseSeq = 0;
-async function _ocBrowseOpen(path) {
-  const box = document.getElementById('outcome-browse');
-  if (!box) return;
-  const seq = ++_ocBrowseSeq;   // a slower earlier listing must not replace a later one
-  box.hidden = false;
-  document.getElementById('outcome-browse-btn')?.setAttribute('aria-expanded', 'true');
-  const want = path || document.getElementById('outcome-dir')?.value.trim() || '~';
-  const crumbs = box.querySelector('.oc-browse-crumbs'), rows = box.querySelector('.oc-browse-rows');
-  rows.innerHTML = '';
-  rows.appendChild(_feEmptyRow('Loading…'));
-  let d = null;
-  try {
-    const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(want), { headers: _authHeaders() });
-    d = await r.json();
-    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
-  } catch (e) {
-    if (seq !== _ocBrowseSeq) return;
-    console.warn('[outcome] cannot list ' + want, e);
-    rows.innerHTML = '';
-    rows.appendChild(_feEmptyRow('Cannot open ' + want + ': ' + (e.message || e)));
-    if (want !== '~' && !path) return _ocBrowseOpen('~');
-    return;
+// whether this page is on that Mac or on a phone. Every folder picker opens
+// the Files tab's own viewer (#files-view: its breadcrumb and typed path,
+// shortcuts, search, sorting, New Folder) moved into a dialog, with a footer
+// that says what picking does (owner, 2026-12-24: "This should open up a
+// modal of the regular file / dir viewer we have"). It goes back where it was
+// when the dialog closes, and the Files tab's own folder is kept.
+// Resolves the folder picked, '' for "Use default" (opts.allowDefault), or
+// null when it was cancelled.
+let _filesPick = null;
+function _pickFolder(opts) {
+  opts = opts || {};
+  if (_filesPick) _filesPickClose(null);
+  const view = document.getElementById('files-view');
+  if (!view) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.id = 'files-pick'; overlay.className = 'modal-overlay active files-pick-overlay';
+    overlay.innerHTML = '<section class="modal files-pick" role="dialog" aria-modal="true" aria-labelledby="files-pick-title">'
+      + '<header class="modal-header"><div><h3 id="files-pick-title">' + esc(opts.title || 'Choose a folder') + '</h3>'
+      + (opts.help ? '<p class="ui-help">' + esc(opts.help) + '</p>' : '') + '</div>'
+      + '<button type="button" class="modal-close" aria-label="Close" onclick="_filesPickClose(null)">×</button></header>'
+      + '<div class="files-pick-body"></div>'
+      + '<footer class="modal-footer files-pick-footer">'
+      + (opts.allowDefault ? '<button type="button" class="btn" id="files-pick-default" onclick="_filesPickClose(\'\')">Use default</button>' : '')
+      + '<span class="files-pick-spacer"></span>'
+      + '<button type="button" class="btn" onclick="_filesPickClose(null)">Cancel</button>'
+      + '<button type="button" class="btn primary" id="files-pick-use" onclick="_filesPickClose(_filesPath)">Use this folder</button>'
+      + '</footer></section>';
+    overlay.addEventListener('click', e => { if (e.target === overlay) _filesPickClose(null); });
+    overlay.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.target.closest('input, textarea')) { e.stopPropagation(); _filesPickClose(null); } });
+    const home = document.createComment('files-view');
+    view.before(home);
+    _filesPick = { resolve, overlay, home, was: { path: _filesPath, session: _exploreSession, only: _filesWorkerOnly, display: view.style.display } };
+    // The plain folder tree: a worker's Files visit (its Back and Set dir
+    // buttons, "Only this worker") is not part of picking.
+    _exploreSession = null; _filesWorkerOnly = false;
+    overlay.querySelector('.files-pick-body').appendChild(view);
+    view.style.display = 'flex';
+    document.body.appendChild(overlay);
+    _updateFilesSessionBtn();
+    overlay.querySelector('#files-pick-use').focus();
+    _filesPickStart(opts.start);
+  });
+}
+// The picker opens on the folder already chosen, or the host's home. One
+// that cannot be opened (moved, deleted) falls back to home and says why.
+async function _filesPickStart(start) {
+  const st = _filesPick;
+  const ls = async p => { const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(p), { headers: _authHeaders() }); const d = await r.json().catch(() => ({})); return r.ok && !d.error && d.path ? d.path : ''; };
+  let path = '';
+  if (start) {
+    try { path = await ls(start); } catch (e) { console.warn('[files] picker start unreadable', start, e); }
+    if (!path && st === _filesPick) showToast('Cannot open ' + start + '. Showing your home folder', 'error');
   }
-  if (seq !== _ocBrowseSeq) return;
-  _ocBrowsePath = d.path;
-  crumbs.innerHTML = _feCrumbsHtml(d.path, '_ocBrowseOpen');
-  rows.innerHTML = '';
-  if (d.parent && d.parent !== d.path) rows.appendChild(_feParentRow(() => _ocBrowseOpen(d.parent)));
-  const dirs = (d.entries || []).filter(e => e.type === 'dir' && !e.name.startsWith('.'));
-  for (const e of dirs) rows.appendChild(_feBuildRow(e, d.path, 0, '', { openDir: _ocBrowseOpen, openFile: () => {} }));
-  if (!dirs.length) rows.appendChild(_feEmptyRow('No folders here'));
-  box.querySelector('.oc-browse-use').textContent = 'Use ' + (d.path.split('/').pop() || d.path);
+  if (!path) { try { path = await ls('~'); } catch (e) { console.warn('[files] home folder unreadable', e); } }
+  if (st !== _filesPick) return;
+  loadFiles(path || _filesCwd || '/');
 }
-function _ocBrowseToggle() {
-  const box = document.getElementById('outcome-browse');
-  if (box && !box.hidden) { _ocBrowseClose(); return; }
-  _ocBrowseOpen();
+// The Use button names the folder on screen.
+function _filesPickPaint() {
+  const b = _filesPick && document.getElementById('files-pick-use');
+  if (b) b.textContent = 'Use ' + (String(_filesPath || '/').replace(/\/+$/, '').split('/').pop() || '/');
 }
-function _ocBrowseClose() {
-  const box = document.getElementById('outcome-browse');
-  if (box) box.hidden = true;
-  document.getElementById('outcome-browse-btn')?.setAttribute('aria-expanded', 'false');
+function _filesPickClose(value) {
+  const st = _filesPick;
+  if (!st) return;
+  _filesPick = null;
+  const view = document.getElementById('files-view');
+  if (view && st.home.parentNode) { st.home.replaceWith(view); view.style.display = activeView === 'files' ? 'flex' : (st.was.display || 'none'); }
+  st.overlay.remove();
+  _exploreSession = st.was.session; _filesWorkerOnly = st.was.only;
+  _filesPath = st.was.path;
+  _updateFilesSessionBtn();
+  if (activeView === 'files') loadFiles(_filesPath);
+  st.resolve(value == null ? null : String(value));
 }
-function _ocBrowseUse() {
-  if (!_ocBrowsePath) return;
-  document.getElementById('outcome-dir').value = _ocBrowsePath;
-  _ocBrowseClose();
+async function _ocBrowse() {
+  const inp = document.getElementById('outcome-dir');
+  const dir = await _pickFolder({ title: 'Working folder', start: inp?.value.trim() });
+  if (dir && inp) inp.value = dir;
 }
 
 function _outcomePresetPick(name) {
@@ -14988,7 +15011,6 @@ function _outcomeClearForm() {
   _ocGroupsSet('');
   const sp = document.getElementById('outcome-save-preset'); if (sp) sp.checked = false;
   const nf = document.getElementById('outcome-preset-name-field'); if (nf) nf.hidden = true;
-  _ocBrowseClose();
   t?.focus();
   showToast('Cleared');
 }
@@ -15989,24 +16011,13 @@ function _homeDirPaint(place) {
 }
 async function _homeDirPick() {
   const mode = _home.mode, key = _HOME_DIR_KEY[mode], what = mode === 'work' ? 'terminals' : 'chats';
-  let typed = _homeDir();
-  _ocHistLoad();   // the recent folders, shared with the outcome form
-  for (;;) {
-    const ok = await showFormModal('Folder for new ' + what, '<div class="outcome-field home-dir-form"><label for="outcome-dir">New ' + what + ' start here until you change it. Leave it empty for '
-      + (mode === 'work' ? 'a new folder for each one' : 'the default') + '.</label>' + _ocDirHtml(typed, 'Default') + '</div>', 'Use');
-    if (!ok) return;
-    typed = document.getElementById('outcome-dir').value.trim();
-    let dir = '';
-    if (typed) {
-      const r = await _homeJson('/api/ls?path=' + encodeURIComponent(typed));
-      if (!r.ok || r.v.error || !r.v.path) { showToast('Not a folder amux can open: ' + typed + (r.v.error ? ' (' + r.v.error + ')' : ''), 'error'); continue; }
-      dir = r.v.path;
-      _ocHistRecordDir(dir);
-    }
-    try { if (dir) localStorage.setItem(key, dir); else localStorage.removeItem(key); } catch (e) { showToast('This browser did not keep the folder', 'error'); console.warn('[home] storage unwritable', e); }
-    if (mode === 'work') _homeTrackFill();
-    return _homeEnginePaint();
-  }
+  const dir = await _pickFolder({ title: 'Folder for new ' + what, start: _homeDir(), allowDefault: true,
+    help: 'New ' + what + ' start here until you change it. Use default for ' + (mode === 'work' ? 'a new folder for each one' : 'the default folder') + '.' });
+  if (dir == null) return;
+  if (dir) _ocHistRecordDir(dir);   // a recent in the outcome form's folder box
+  try { if (dir) localStorage.setItem(key, dir); else localStorage.removeItem(key); } catch (e) { showToast('This browser did not keep the folder', 'error'); console.warn('[home] storage unwritable', e); }
+  if (mode === 'work') _homeTrackFill();
+  return _homeEnginePaint();
 }
 async function _homeEnginePaint() {
   const sel = document.getElementById('home-engine'), mode = _home.mode, open = mode === 'chats' && _chatx.open;
@@ -46166,6 +46177,8 @@ async function loadFiles(path) {
     if (openFile) {
       try { amuxTrack('file_hash_kept_open_file', {measured: true, n_considered: 1}); } catch (_) {}
       history.replaceState({}, '', location.pathname + location.search + '#path=' + _encodeHashPath(openFile));
+    } else if (_filesPick) {
+      _filesPickPaint();   // picking a folder from another view leaves its address alone
     } else if (!/^#peek=/.test(location.hash)) {
       // A worker opened while this listing loaded keeps its address: the
       // folder written late made a reload show the folder, not the worker.
@@ -46726,7 +46739,7 @@ function _renderFilesEntries(body, path, data, cacheTs) {
   }
 
   for (const entry of entries) {
-    body.appendChild(_feBuildRow(entry, path, 0, q));
+    body.appendChild(_feBuildRow(entry, path, 0, q, _filesPick ? { openFile: () => {} } : undefined));   // picking a folder opens no file
   }
 
   // Drag-and-drop upload

@@ -3450,6 +3450,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_filesPickClose": {
+      "kind": "command._filesPickClose",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_filesPickStart": {
+      "kind": "command._filesPickStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_filesPinItems": {
       "kind": "command._filesPinItems",
       "feedback_required": true,
@@ -5556,14 +5568,8 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_ocBrowseOpen": {
-      "kind": "command._ocBrowseOpen",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_ocBrowseToggle": {
-      "kind": "command._ocBrowseToggle",
+    "_ocBrowse": {
+      "kind": "command._ocBrowse",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -6644,6 +6650,12 @@
     },
     "_pickCmdHistory": {
       "kind": "command._pickCmdHistory",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pickFolder": {
+      "kind": "command._pickFolder",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

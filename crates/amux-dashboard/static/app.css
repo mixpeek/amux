@@ -11069,14 +11069,17 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .oc-chip .oc-x { margin-right: var(--space-0-5); }
 /* Browse: the Files view's rows, folders only, without their size, date and
    menu columns. */
-.oc-browse { margin-top: var(--space-1-5); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; text-align: left; }
-.oc-browse[hidden] { display: none; }
-.oc-browse-crumbs { padding: var(--space-1-5) var(--space-2-5); font-size: var(--fs-md); overflow-x: auto; white-space: nowrap; border-bottom: 1px solid var(--border); }
-.oc-browse-rows { max-height: 220px; overflow-y: auto; overscroll-behavior: contain; }
-.oc-browse .fe-row, .oc-browse .fe-back-row { grid-template-columns: minmax(0, 1fr); }
-.oc-browse .fe-cell-size, .oc-browse .fe-cell-date, .oc-browse .fe-cell-actions, .oc-browse .fe-expand, .oc-browse .fe-expand-spacer, .oc-browse .fe-check,
-.oc-browse .fe-back-row > div:not(.fe-cell-name) { display: none; }
-.oc-browse-btns { display: flex; gap: var(--space-2); justify-content: flex-end; padding: var(--space-1-5) var(--space-2); border-top: 1px solid var(--border); }
+/* A folder picker (_pickFolder): the Files tab's #files-view, moved into a dialog. */
+.modal-overlay.files-pick-overlay { z-index: calc(var(--layer-confirmation) + 5); }
+.modal-overlay .modal.files-pick { max-width: min(1100px, calc(100vw - 24px)); height: min(86dvh, 760px); max-height: none; overflow: hidden; }
+.files-pick-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.files-pick #files-view { height: auto !important; flex: 1; min-height: 0; }
+.files-pick-footer { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2-5) var(--space-4); border-top: 1px solid var(--border); flex-shrink: 0; }
+.files-pick-spacer { flex: 1; }
+#files-pick-use { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) {
+  .modal-overlay .modal.files-pick { height: calc(var(--dialog-viewport-height, 100dvh) - 16px); }
+}
 .outcome-check { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; font-size: var(--fs-md); margin-top: var(--space-1); }
 @media (max-width: 600px) {
   .outcome-settings > summary { min-height: 44px; display: flex; align-items: center; }
