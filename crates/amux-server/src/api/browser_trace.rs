@@ -182,6 +182,21 @@ pub async fn trace(
             )
                 .into_response();
         }
+        // The header is the caller's own claim: a name whose minted token is
+        // missing or wrong reads nothing without the owner's proof, or any
+        // worker could read another's URLs, typed text and screenshots.
+        (Some(c), _)
+            if super::worker_identity::check(
+                &crate::config::amux_home(),
+                &c,
+                headers.get(super::worker_identity::TOKEN_HEADER).and_then(|v| v.to_str().ok()),
+            ) == super::worker_identity::Check::Invalid =>
+        {
+            if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "browser_trace_refused", "read a worker's browser trace") {
+                return *r;
+            }
+            c
+        }
         (Some(c), _) => c,
         (None, named) => {
             if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "browser_trace_refused", "read a worker's browser trace") {

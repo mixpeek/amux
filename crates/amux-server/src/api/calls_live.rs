@@ -290,7 +290,14 @@ pub(super) async fn control_route(State(state): State<AppState>, headers: Header
         return bad(StatusCode::BAD_REQUEST, "action must be hangup, answer, context or transfer");
     }
     let caller = super::email::hdr_lane(&headers);
-    let own = caller.as_deref().is_some_and(|w| !w.is_empty() && call["worker"] == w);
+    // The lane header is the caller's claim: it counts as the call's own
+    // worker only when that worker's minted token, if it has one, came with it.
+    let token = headers.get(super::worker_identity::TOKEN_HEADER).and_then(|v| v.to_str().ok());
+    let own = caller.as_deref().is_some_and(|w| {
+        !w.is_empty()
+            && call["worker"] == w
+            && super::worker_identity::check(&crate::config::amux_home(), w, token) != super::worker_identity::Check::Invalid
+    });
     // A question for the owner is a decision, and the worker's word is not theirs.
     let deciding = action == "answer" && call["question"]["to"] != "worker";
     if !own || deciding {

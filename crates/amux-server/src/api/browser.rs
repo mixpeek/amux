@@ -3054,6 +3054,24 @@ async fn login_where(headers: HeaderMap, Query(q): Query<LoginWhereQuery>) -> Re
     })).into_response()
 }
 
+/// Who may act on a browser profile's logins. A request naming no worker is
+/// read as the owner downstream (AccessIndex with no worker allows every
+/// profile), so it must carry the owner's proof. A request naming a worker
+/// whose minted token is missing or wrong is refused here even while the
+/// identity middleware only reports, since copying or loading the owner's
+/// logins is the step a borrowed name would be used for.
+pub(crate) fn unproven_caller_refusal(state: &AppState, headers: &HeaderMap, uri: &axum::http::Uri, worker: &str, what: &str) -> Option<Response> {
+    if worker.trim().is_empty() {
+        return super::land_approvals::owner_only(state, headers, uri, "browser_login_owner_only", what).err().map(|r| *r);
+    }
+    let token = headers.get(super::worker_identity::TOKEN_HEADER).and_then(|v| v.to_str().ok());
+    if super::worker_identity::check(&crate::config::amux_home(), worker, token) == super::worker_identity::Check::Invalid {
+        return Some(err(StatusCode::FORBIDDEN, json!({"ok": false, "verdict": "worker_unproven",
+            "error": format!("this request names {worker} without {worker}'s worker token; send it with the amux CLI")})));
+    }
+    None
+}
+
 #[derive(Deserialize, Default)]
 struct LoginCheckBody {
     #[serde(default)]
@@ -3064,9 +3082,19 @@ struct LoginCheckBody {
 
 /// POST /login-check {url, profile?} : load the URL in the amux profile and
 /// say whether its session there is live (AF-1947). Cached 10 minutes.
-async fn login_check(headers: HeaderMap, Json(b): Json<LoginCheckBody>) -> Response {
+async fn login_check(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Json(b): Json<LoginCheckBody>) -> Response {
     let worker = explicit_session(None, &headers).unwrap_or_default();
+    if let Some(refused) = unproven_caller_refusal(&state, &headers, &uri, &worker, "check a browser profile's login") {
+        return refused;
+    }
     let profile = b.profile.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| default_browser_profile(&worker).0);
+    // The page loads with this profile's cookies, so a worker checks only a
+    // profile it may use, as sync_url already requires for a copy.
+    let access = super::browser_scope::AccessIndex::build(&super::session_verbs::home(), Some(worker.as_str()).filter(|w| !w.is_empty()));
+    if access.for_profile(&profile)["allowed_for_you"] == json!(false) {
+        return err(StatusCode::FORBIDDEN, json!({"ok": false, "verdict": "profile_not_allowed", "profile": profile,
+            "error": format!("{worker} may not use amux profile {profile}")}));
+    }
     let out = crate::runtime_jobs::browser_login_sync::check_live(&profile, &b.url).await;
     let code = if out["verdict"] == "bad_url" { StatusCode::BAD_REQUEST } else { StatusCode::OK };
     (code, Json(out)).into_response()
@@ -3088,8 +3116,11 @@ struct SyncSiteBody {
 /// the owner's Chrome into an amux profile now and load the page to prove it
 /// (AF-1947). For the moment the owner says "I signed in to X", which the 6 h
 /// pass of listed sites never reached.
-async fn sync_site(headers: HeaderMap, Json(b): Json<SyncSiteBody>) -> Response {
+async fn sync_site(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Json(b): Json<SyncSiteBody>) -> Response {
     let worker = explicit_session(None, &headers).unwrap_or_default();
+    if let Some(refused) = unproven_caller_refusal(&state, &headers, &uri, &worker, "copy a login from the owner's Chrome") {
+        return refused;
+    }
     let reason = b.reason.clone().unwrap_or_default();
     if reason.trim().len() < 12 {
         return err(StatusCode::BAD_REQUEST, json!({"error": "say why (reason, 12+ characters), such as the owner's message saying he signed in; it is logged with the copy", "verdict": "reason_required"}));
@@ -7359,3 +7390,7 @@ mod action_names_tests {
         assert!(!SELECT_E_CONTENTS.contains("e.value=''"));
     }
 }
+
+#[cfg(test)]
+#[path = "browser_gates_indep_tests.rs"]
+mod browser_gates_indep_tests;
