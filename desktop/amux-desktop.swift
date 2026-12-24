@@ -634,8 +634,14 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             return
         }
         if message.name == "amuxDictation" {
-            if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any] {
+            guard let d = message.body as? [String: Any] else { return }
+            if webView.url.map({ app?.isSavedServer($0) ?? false }) ?? false {
                 NativeDictation.shared.message(d, from: self)
+            } else {
+                // Said, never dropped: a page that hears nothing shows a recording with nothing behind it.
+                dlog("verdict=dictation_page_not_saved_server host=\(webView.url?.host ?? "-")")
+                let take = (d["take"] as? String ?? "").filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+                webView.evaluateJavaScript("typeof window._dictNativeEvent === 'function' && window._dictNativeEvent({type:'unavailable', take:'\(take)', why:'this address is not one of the servers saved in the Mac app'})", completionHandler: nil)
             }
             return
         }
@@ -1224,7 +1230,8 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        guard origin.host == app?.serverURL?.host else { decisionHandler(.prompt); return }
+        let from = URL(string: "\(origin.protocol)://\(origin.host)" + (origin.port > 0 ? ":\(origin.port)" : ""))
+        guard from.map({ app?.isSavedServer($0) ?? false }) ?? false else { decisionHandler(.prompt); return }
         guard type == .microphone || type == .cameraAndMicrophone else { decisionHandler(.grant); return }
         // Dictation sat on "Starting mic…" (owner, 2026-10-29): WebKit was told
         // yes while macOS had not decided, and its own prompt never came to the
@@ -1347,6 +1354,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         // "amux.example.com" WebKit reports (owner's config, 2026-12-16).
         return url.host?.lowercased() == s.host?.lowercased() && (url.port ?? (url.scheme == "https" ? 443 : 80)) == (s.port ?? (s.scheme == "https" ? 443 : 80))
     }
+
+    /// Any server saved in this app, not only the one it opens first. A tab on
+    /// another saved server (sandbox.amux.io) dictates like the first (2026-12-24).
+    func isSavedServer(_ url: URL) -> Bool { isServerURL(url) || knownConnection(url) != nil }
 
     /// A box's own amux, opened from the Boxes tab's "Open in window": this server's host on a
     /// port of its own, with a one-time handoff (api/box_ui.rs). It opens as another amux

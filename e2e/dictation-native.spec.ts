@@ -12,6 +12,7 @@ test.describe.configure({ mode: 'serial' });
 async function settle(page: Page, opts: { mic?: boolean } = {}): Promise<void> {
   await page.addInitScript(({ mic }) => {
     localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('dict_native_ok', '1');   // an app that has answered this server before
     (window as any)._asked = [];
     (window as any).webkit = { messageHandlers: { amuxDictation: { postMessage: (m: any) => (window as any)._asked.push(m) } } };
     if (mic) {

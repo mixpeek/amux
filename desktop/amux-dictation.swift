@@ -55,8 +55,11 @@ final class NativeDictation {
         switch d["op"] as? String {
         case "start":
             // Dictation into other apps uses the same words and microphone (amux-dictbar.swift).
-            GlobalDictation.shared.hints = (d["hints"] as? [String]) ?? []
-            GlobalDictation.shared.input = (d["input"] as? String) ?? ""
+            // The first server's only: another server's names do not belong in them.
+            if let u = c.webView.url, c.app?.isServerURL(u) ?? false {
+                GlobalDictation.shared.hints = (d["hints"] as? [String]) ?? []
+                GlobalDictation.shared.input = (d["input"] as? String) ?? ""
+            }
             start(hints: (d["hints"] as? [String]) ?? [], input: (d["input"] as? String) ?? "", tag: tag, page: c)
         case "stop": if let s = session(tag, c) { stop(s) }
         case "cancel": if let s = session(tag, c) { cancel(s) }
@@ -105,6 +108,8 @@ final class NativeDictation {
             send(["type": "error", "why": "The microphone is off for amux. Turn it on in System Settings → Privacy & Security → Microphone."], to: c, tag: tag)
             return
         case .notDetermined:
+            // Heard, and waiting for the person: silence would read as an app that cannot dictate.
+            send(["type": "level", "v": 0], to: c, tag: tag)
             activateApp()
             AVCaptureDevice.requestAccess(for: .audio) { ok in
                 DispatchQueue.main.async {

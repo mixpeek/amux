@@ -15,7 +15,7 @@ import type { Page } from '@playwright/test';
 
 async function settle(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('dict_native_ok', '1');
     (window as any)._asked = [];
     (window as any)._beacons = [];
     (window as any).webkit = { messageHandlers: { amuxDictation: { postMessage: (m: any) => (window as any)._asked.push(m) } } };
@@ -194,7 +194,7 @@ async function micStub(page: Page) {
 }
 async function settle2(page: Page) {
   await page.addInitScript(() => {
-    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('dict_native_ok', '1');
     (window as any)._beacons = [];
     const f = window.fetch.bind(window);
     window.fetch = (u: any, o: any) => {

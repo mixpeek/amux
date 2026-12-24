@@ -323,6 +323,14 @@ pub(crate) fn note(p: Provider, outcome: Option<&Failure>) {
     l.push((p, chrono::Utc::now().timestamp_millis(), outcome.cloned()));
 }
 
+/// A provider's key changed: what the old one answered no longer counts.
+pub(crate) fn forget(p: Provider) {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).retain(|(q, _, _)| *q != p);
+    if let Some(m) = PROBES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.remove(&p);
+    }
+}
+
 /// The failure that keeps `p` out of first place right now: out of credits or
 /// a refused key, seen in the last half hour with no success since.
 pub(crate) fn recent_block(p: Provider) -> Option<Failure> {
