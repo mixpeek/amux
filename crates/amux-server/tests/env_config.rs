@@ -207,26 +207,25 @@ groups:
 }
 
 #[tokio::test]
-async fn phase_2_stanzas_are_reported_not_dropped() {
+async fn columns_and_global_are_applied_and_reported() {
     let (app, _store) = app("phase2");
-    // columns + global are the REMAINING phase-2 stanzas (schedules and files
-    // now apply). They must still be announced, never silently dropped.
+    // db96b2539 made columns and global real stanzas (they were phase-2 and only
+    // announced). A dry run reports what each would do, and a column still needs an id.
     let spec = r#"
 columns:
-  - name: review
+  - id: review
+    label: In Review
 global:
   AMUX_HELPER_MODEL: haiku
 "#;
     let (st, body) = apply(&app, spec, true).await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::OK, "{body}");
     let report = body["report"].as_array().unwrap();
-    let has = |kind: &str| {
-        report
-            .iter()
-            .any(|e| e["kind"] == kind && e["action"] == "not-yet-applied")
-    };
-    assert!(has("columns"), "columns stanza must be announced");
-    assert!(has("global"), "global stanza must be announced");
+    let has = |kind: &str| report.iter().any(|e| e["kind"] == kind && e["action"] != "error");
+    assert!(has("column"), "the column is reported: {body}");
+    assert!(has("global"), "the global key is reported: {body}");
+    let (st, _) = apply(&app, "columns:\n  - name: review\n", true).await;
+    assert_ne!(st, StatusCode::OK, "a column with no id is refused");
 }
 
 #[tokio::test]

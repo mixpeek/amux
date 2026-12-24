@@ -843,7 +843,8 @@ mod tests {
     fn the_export_reads_view_first_and_reads_back_the_same() {
         let all = json!({"workers": [{"name": "a"}], "view": {"home": "factories", "tabs": ["factories"]}, "resources": {"card_max_usd": 5.0}, "factories": [], "schedules": []});
         let y = as_yaml(&all).unwrap();
-        let at = |k: &str| y.find(&format!("\n{k}:")).unwrap();
+        // `view` is the first key, so it starts the document with no newline before it.
+        let at = |k: &str| format!("\n{y}").find(&format!("\n{k}:")).unwrap();
         assert!(at("view") < at("resources") && at("resources") < at("factories") && at("factories") < at("workers"), "{y}");
         assert_eq!(serde_yaml::from_str::<Value>(&y).unwrap(), all);
     }

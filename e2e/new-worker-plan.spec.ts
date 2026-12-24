@@ -5,7 +5,8 @@
 // the plan renders in the shared dialog, and Apply makes each piece through
 // the endpoint that already makes it. The planner is stubbed here and every
 // write is answered by the page, so nothing real is created.
-import { test, expect, Page } from '@playwright/test';
+import { test, expect } from './fixtures';
+import type { Page } from '@playwright/test';
 
 const PLAN = {
   decision: 'plan', measured: true, n_considered: 0, fresh: false, via: 'stub',

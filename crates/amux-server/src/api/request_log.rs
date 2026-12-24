@@ -3766,6 +3766,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry { path: "/api/converse/config", methods: &["GET"] },
     RouteEntry { path: "/api/converse/tools", methods: &["GET"] },
     RouteEntry { path: "/api/converse/sweep", methods: &["POST"] },
+    RouteEntry { path: "/api/converse/realtime-models", methods: &["GET"] },
+    RouteEntry { path: "/api/converse/realtime-test", methods: &["POST"] },
     RouteEntry { path: "/api/converse/{worker}/realtime-session", methods: &["POST"] },
     RouteEntry { path: "/api/converse/{worker}/tool", methods: &["POST"] },
     RouteEntry { path: "/api/converse/{worker}/context", methods: &["GET"] },
