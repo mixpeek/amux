@@ -2059,6 +2059,27 @@ pub fn headed_unavailable_reason() -> Option<&'static str> {
     }
 }
 
+/// A headless Chrome on macOS cannot read logins copied from the owner's Chrome
+/// and deletes them on load, so a profile holding them never starts headless,
+/// whoever asks. The API refused it, but the login check starts here: on
+/// 2026-12-24 it dropped 598 and then 620 of `ethan`'s cookies while checking
+/// whether they worked.
+fn keep_synced_logins(home: &Path, profile: &str, headless: bool) -> anyhow::Result<bool> {
+    use crate::api::browser::{keychain_launch, KeychainLaunch};
+    let synced = crate::integrations::browser_login_sync::synced_from_chrome(&registry_load(home), profile);
+    let how = keychain_launch(headless, synced, cfg!(target_os = "macos"), start_minimized_by_default(), headed_unavailable_reason().is_some());
+    if how != KeychainLaunch::AsAsked {
+        tracing::info!(profile, measured = true, n_considered = 1, verdict = "browser_synced_profile_not_headless", how = ?how,
+            "a headless start would delete this profile's copied logins");
+    }
+    match how {
+        KeychainLaunch::AsAsked => Ok(headless),
+        KeychainLaunch::HeadedMinimized => Ok(false),
+        KeychainLaunch::Refuse => anyhow::bail!(
+            "'{profile}' holds logins copied from the owner's Chrome; a headless Chrome on this host deletes them, and minimized starts are off"),
+    }
+}
+
 pub async fn start(
     home: &Path,
     profile: &str,
@@ -2086,6 +2107,7 @@ pub async fn start(
         }
         _ => headless,
     };
+    let headless = keep_synced_logins(home, profile, headless)?;
     // A Chrome from a PREVIOUS server process may still hold this profile. The
     // RUNNING registry is in-memory and does not survive the builder's constant
     // re-exec, so start() used to be blind to that orphan: it checked only
@@ -6787,6 +6809,25 @@ mod tests {
     /// `navigate` escaped, because it passes a URL and re-targets. The reporter
     /// read that asymmetry as "screenshot resolves differently from action";
     /// their own follow-up disproved it when eval hit the blank origin too.
+    #[test]
+    fn a_profile_holding_copied_logins_never_starts_headless() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("playwright-auth");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("profiles.json"),
+            r#"{"copied":{"sync":{"from":"chrome","sites":["linkedin.com"],"every_hours":1}},"plain":{}}"#).unwrap();
+        let synced = crate::integrations::browser_login_sync::synced_from_chrome(&registry_load(home.path()), "copied");
+        assert!(synced, "the fixture is a synced profile");
+        assert!(keep_synced_logins(home.path(), "plain", true).unwrap(), "others start as asked");
+        assert!(!keep_synced_logins(home.path(), "copied", false).unwrap());
+        let r = keep_synced_logins(home.path(), "copied", true);
+        if cfg!(target_os = "macos") {
+            assert!(!matches!(r, Ok(true)), "never headless on a Mac: {r:?}");
+        } else {
+            assert!(r.unwrap(), "a headless Chrome reads them elsewhere");
+        }
+    }
+
     #[test]
     fn a_rebind_prefers_a_real_page_over_a_blank_one() {
         let t = |id: &str, url: &str| {
