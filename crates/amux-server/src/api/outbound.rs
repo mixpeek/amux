@@ -352,8 +352,15 @@ fn fetches_only_reads(lower: &str) -> bool {
 pub fn action_writes(action: &str, body: &Value) -> bool {
     match action {
         "type" | "input" | "files" => true,
+        // Text for a prompt. Pressing its OK alone is a click, as Enter is.
+        "dialog" => body.get("text").and_then(Value::as_str).is_some_and(|t| !t.is_empty()),
         "key" => {
-            let k = body.get("key").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+            let k = body.get("key").and_then(Value::as_str).unwrap_or("");
+            // A single character is typing by another name.
+            if crate::integrations::browser_input::parse_key(k).is_ok_and(|k| k.writes()) {
+                return true;
+            }
+            let k = k.to_ascii_lowercase();
             (k.contains("meta") || k.contains("control") || k.contains("ctrl") || k.contains("cmd")) && k.ends_with('v')
         }
         "eval" => {
@@ -1608,6 +1615,14 @@ mod tests {
         assert!(action_writes("input", &json!({"text": "hi"})));
         assert!(action_writes("key", &json!({"key": "Meta+v"})));
         assert!(!action_writes("key", &json!({"key": "Enter"})), "Enter alone sends nothing that was not typed");
+        for k in ["h", "shift+h", "Space", "?"] {
+            assert!(action_writes("key", &json!({"key": k})), "{k}: a message can be typed one key at a time");
+        }
+        for k in ["cmd+a", "shift+Tab", "ArrowLeft", "Delete"] {
+            assert!(!action_writes("key", &json!({"key": k})), "{k}");
+        }
+        assert!(action_writes("dialog", &json!({"accept": true, "text": "hi"})));
+        assert!(!action_writes("dialog", &json!({"accept": true})));
         assert!(action_writes("eval", &json!({"script": "document.execCommand('insertText', false, 'hi')"})));
         assert!(action_writes("eval", &json!({"script": "document.querySelector('button').click()"})));
         assert!(!action_writes("eval", &json!({"script": "document.title"})));

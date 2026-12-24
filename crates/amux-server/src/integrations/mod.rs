@@ -18,6 +18,8 @@
 
 pub mod brex;
 pub mod browser;
+pub mod browser_input;
+pub mod browser_keeper;
 pub mod browser_login_sync;
 pub mod browser_logins;
 pub mod calendar;

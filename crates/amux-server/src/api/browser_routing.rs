@@ -403,10 +403,17 @@ async fn request(
 ) -> Response {
     let started = std::time::Instant::now();
     let (session, verb, body) = (r.session.clone(), r.verb.clone(), r.body.clone());
+    let owner = super::standing_approvals::is_owner_request(&headers);
     let response = request_inner(State(state.clone()), headers, Json(r)).await;
     let (parts, b) = response.into_parts();
     let bytes = axum::body::to_bytes(b, 256 << 20).await.unwrap_or_default();
     let mut v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    // The Browser tab asks for a picture every second; the switch rides along.
+    if owner {
+        if let Some(o) = v.as_object_mut() {
+            o.insert("control".into(), super::browser_takeover::view(&session));
+        }
+    }
     let event = route_audit_event(&verb, &body, &v, parts.status, started.elapsed().as_millis() as u64);
     super::browser::record_browser_event(&state, Some(&session), &session, &format!("route.{verb}"), event).await;
     if v.is_null() {
@@ -637,6 +644,12 @@ async fn request_inner(
             );
         }
     }
+    // Refused before the lock and the driver, so it covers every backend.
+    let what = r.body.get("action").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    if let Some(refused) = super::browser_takeover::gate(&headers, &r.session, &r.verb, &what) {
+        return refused;
+    }
+    let owner_pass = super::standing_approvals::is_owner_request(&headers).then(super::browser_takeover::Pass::default);
     // Read the receipt under its session lock, so a concurrent start cannot
     // change the selected identity between authorization and execution.
     let lock = request_lock(format!("session:{}", r.session)).await;
@@ -823,6 +836,16 @@ async fn request_inner(
     let port = crate::config::canonical_port().to_string();
     let context = json!({"base":format!("https://127.0.0.1:{port}"),"home":home,"session":r.session,"config":c,"chrome_root":crate::integrations::browser::chrome_user_data_dir(),"chrome_binary":crate::integrations::browser::chrome_binary(),"token":state.auth_token});
     let mut context = context;
+    if let Some(p) = &owner_pass {
+        context["owner_pass"] = json!(p.0);
+    }
+    // A worker that started its browser with POST /api/browser/start has no
+    // route yet; the Browser tab must still be able to show and drive it.
+    if receipt.is_null() && r.verb != "start" {
+        if let Some(b) = crate::integrations::browser::running_all().into_iter().find(|b| b.1 == r.session) {
+            context["running"] = json!({"backend": "amux", "profile": b.0, "selected_profile": b.0, "attempts": []});
+        }
+    }
     // An unused fallback must not prevent an allowed native profile from
     // opening. Enforce each fallback's quiet policy verdict when it is tried.
     let policy =

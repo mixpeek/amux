@@ -2944,7 +2944,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     @media (max-width:600px){ #browser-view .bw-btn{ min-height:44px;min-width:44px; } #browser-view .bw-in{ min-height:40px; } }
   </style>
   <!-- Nav row -->
-  <div class="bw-row" style="padding-top:var(--space-2);">
+  <div class="bw-row bw-own" style="padding-top:var(--space-2);">
     <select id="bw-backend" class="bw-in" style="min-width:104px;max-width:100%;" onchange="_bwOnBackend()" aria-label="Browser operating system and device" title="Browser on the server machine">
       <option value="">amux → CDP → CUA</option>
     </select>
@@ -2976,12 +2976,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </details>
   <!-- Status / logged-in indicator -->
   <div class="bw-row" style="padding-bottom:var(--space-1);">
+    <select id="bw-watch" class="bw-in" aria-label="Whose browser to show" onchange="_bwWatch(this.value)" hidden></select>
     <span id="bw-session" title="Whose browser you are viewing (set by a #browser= deep link)" style="display:none;font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-xl);background:var(--accent);color:var(--on-accent);font-weight:500;"></span>
     <span id="bw-loggedin" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-xl);display:none;"></span>
     <span id="bw-status" style="font-size:var(--fs-xs);color:var(--dim);"></span>
   </div>
   <!-- Interaction row -->
-  <div class="bw-row">
+  <div class="bw-row bw-own">
     <input id="bw-type" type="text" placeholder="Type text into page&hellip;" class="bw-in" style="flex:1;min-width:140px;" onkeydown="if(event.key==='Enter'){event.preventDefault();_bwType(true);}">
     <button class="bw-btn" onclick="_bwType(false)">Type</button>
     <button class="bw-btn" onclick="_bwKey('Enter')" title="Press Enter"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v7a4 4 0 0 1-4 4H4"/><path d="m9 10-5 5 5 5"/></svg></button>
@@ -3001,11 +3002,26 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="bw-agent-result" style="display:none;margin:0 var(--space-2) var(--space-2);padding:var(--space-2) var(--space-2-5);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);font-size:var(--fs-sm);max-height:160px;overflow:auto;white-space:pre-wrap;"></div>
   <!-- Viewport + elements panel -->
   <div style="display:flex;gap:var(--space-2);padding:0 var(--space-2) var(--space-2);flex:1;min-height:0;">
+    <div class="bw-main">
+    <div id="bw-control" role="status" hidden>
+      <span id="bw-control-text"></span>
+      <button type="button" class="btn" id="bw-control-btn" onclick="_bwTakeOver()">Take over</button>
+    </div>
+    <div id="bw-dialog" role="alertdialog" aria-labelledby="bw-dialog-title" aria-describedby="bw-dialog-text" hidden>
+      <div id="bw-dialog-title" class="ui-help"></div>
+      <div id="bw-dialog-text"></div>
+      <input id="bw-dialog-input" class="input" type="text" aria-label="Your answer to the page" onkeydown="if(event.key==='Enter')_bwDialogAnswer(true)">
+      <div class="bw-dialog-row">
+        <button type="button" class="btn primary" id="bw-dialog-ok" onclick="_bwDialogAnswer(true)">OK</button>
+        <button type="button" class="btn" id="bw-dialog-cancel" onclick="_bwDialogAnswer(false)">Cancel</button>
+      </div>
+    </div>
     <div id="bw-viewport" tabindex="0" style="position:relative;flex:1;min-width:0;cursor:crosshair;overflow:auto;outline:none;" onkeydown="_bwViewportKey(event)">
-      <img id="bw-img" style="width:100%;height:auto;display:none;border:1px solid var(--border);border-radius:var(--radius-sm);" onclick="_bwClick(event)">
+      <img id="bw-img" style="width:100%;height:auto;display:none;border:1px solid var(--border);border-radius:var(--radius-sm);" onclick="_bwClick(event)" oncontextmenu="event.preventDefault();_bwClick(event,'right')">
       <div id="bw-placeholder" style="display:flex;align-items:center;justify-content:center;height:400px;color:var(--dim);font-size:var(--fs-xl);text-align:center;padding:0 var(--space-5);">
         Enter a URL and click Go to start browsing.<br>Click the page to interact; focus it and type to send keys.
       </div>
+    </div>
     </div>
     <div id="bw-elements-panel" style="display:none;width:280px;flex-shrink:0;border:1px solid var(--border);border-radius:var(--radius-md);overflow:auto;background:var(--bg);">
       <div style="padding:var(--space-1-5) var(--space-2);border-bottom:1px solid var(--border);font-size:var(--fs-sm);color:var(--dim);display:flex;justify-content:space-between;align-items:center;">

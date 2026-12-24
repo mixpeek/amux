@@ -3320,6 +3320,11 @@ impl CdpClient {
         timeout: std::time::Duration,
         mut events: Option<&mut Vec<Value>>,
     ) -> anyhow::Result<Value> {
+        // A pop-up stops the page: nothing sent now would be answered.
+        if let Some(dialog) = super::browser_keeper::dialog(&self.ws_url) {
+            return Err(anyhow::Error::new(super::browser_keeper::DialogOpen { dialog, during: false }));
+        }
+        let ws_url = self.ws_url.clone();
         self.next_id += 1;
         let id = self.next_id;
         let mut msg = json!({ "id": id, "method": method, "params": params });
@@ -3416,6 +3421,16 @@ impl CdpClient {
                     ),
                     _ => {} // Ping/Pong/Binary: tungstenite answers pings itself.
                 }
+            }
+        };
+        // One opening while this waits ends the wait: the answer never comes.
+        // The answer is looked at first, so a call that did finish says so.
+        let fut = async {
+            tokio::select! {
+                biased;
+                r = fut => r,
+                dialog = super::browser_keeper::opened(&ws_url) =>
+                    Err(anyhow::Error::new(super::browser_keeper::DialogOpen { dialog, during: true })),
             }
         };
         match tokio::time::timeout(timeout, fut).await {
@@ -5119,6 +5134,28 @@ pub fn inspect_js(limit: usize, clear: bool) -> String {
         .replace("__CLEAR__", if clear { "true" } else { "false" })
 }
 
+/// Whether a field holds a secret, as page script: `amuxSecret(e)`. Every read
+/// of a field's value goes through it. `state` used to put the value of an
+/// unlabelled password field in its `label`, and one-time codes and API keys in
+/// `label` and `value` (2026-12-23), so any worker looking at a sign-in page
+/// had them in its transcript. A field that was ever seen as a password stays
+/// one after a "show password" toggle. The names match the watcher's
+/// (api/browser_watch.rs), except that a zip or promo code is no secret.
+pub(crate) const SECRET_FIELD_JS: &str = r#"function amuxSecret(e) {
+    try {
+      if (!e || !('value' in e) || /^(button|submit|reset|image|checkbox|radio|range|color)$/.test(e.type || '')) return false;
+      if (e.type === 'password') e.__amuxWasSecret = true;
+      if (e.__amuxWasSecret === true) return true;
+      var l = (e.labels && e.labels[0] && e.labels[0].innerText) || '';
+      var n = [e.name, e.id, e.autocomplete, e.placeholder, e.getAttribute('aria-label'), e.getAttribute('title'), l].join(' ')
+        .replace(/(zip|postal|post|promo|coupon|discount|country|area|region|dial|currency|language|source)[ _-]?code/gi, ' ');
+      if (/pass(?!eng|port|age|ion|ive)|pwd|secret|token|otp|one.?time|(^|[^a-z])(code|pin|mfa|2fa|totp)([^a-z]|$)|api.?key|access.?key|private.?key|credential|verif|cvc|cvv|card.?num|cc-?(num|csc|exp)|ssn|security.?code/i.test(n)) return true;
+      var v = String(e.value || '').trim();
+      return (/^[A-Za-z0-9_\-.~+\/=%]{20,}$/.test(v) && /[0-9]/.test(v) && /[A-Za-z]/.test(v))
+        || (/^[0-9][0-9 -]{11,22}$/.test(v) && v.replace(/\D/g, '').length >= 12);
+    } catch (_) { return true; }
+  }"#;
+
 /// Structured perception (the Python state surface's `elements`/`viewport`):
 /// enumerate visible interactive elements, keep the live element list on
 /// `window.__amux_els` so click-by-index addresses EXACTLY what /state
@@ -5191,6 +5228,9 @@ const STATE_JS: &str = r#"
     if (e.isContentEditable) return 'textbox';
     return 'generic';
   }
+  __SECRET_FN__
+  // A field's own text, or nothing when it is a secret.
+  function openValue(e) { return typeof e.value === 'string' && !amuxSecret(e) ? e.value : ''; }
   function nameOf(e) {
     var n = e.getAttribute('aria-label');
     if (!n && e.getAttribute('aria-labelledby')) {
@@ -5200,12 +5240,12 @@ const STATE_JS: &str = r#"
     }
     if (!n && e.labels && e.labels.length) n = e.labels[0].innerText;
     n = n || e.getAttribute('alt') || e.innerText || e.getAttribute('title')
-        || (e.type !== 'password' ? e.value : '') || e.placeholder || e.getAttribute('name') || e.id || '';
+        || openValue(e) || e.placeholder || e.getAttribute('name') || e.id || '';
     return String(n).replace(/\s+/g, ' ').trim().slice(0, 80);
   }
   var vw = window.innerWidth, vh = window.innerHeight;
   var els = seen.slice(0, __EL_LIMIT__).map(function(e, i){
-    var label = e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || e.name || e.id || '';
+    var label = e.getAttribute('aria-label') || e.innerText || openValue(e) || e.placeholder || e.name || e.id || '';
     label = String(label).replace(/\s+/g, ' ').trim().slice(0, 80);
     var r = e.getBoundingClientRect(), o = frameOffset(e);
     var x = Math.round(r.left + o[0]), y = Math.round(r.top + o[1]);
@@ -5218,8 +5258,11 @@ const STATE_JS: &str = r#"
     if (e.type === 'checkbox' || e.type === 'radio') out.checked = !!e.checked;
     else if (e.getAttribute('aria-checked')) out.checked = e.getAttribute('aria-checked') === 'true';
     if (e.getAttribute('aria-expanded')) out.expanded = e.getAttribute('aria-expanded') === 'true';
-    if ((out.role === 'textbox' || out.role === 'searchbox' || out.role === 'combobox') && e.type !== 'password' && typeof e.value === 'string')
-      out.value = e.value.slice(0, 80);
+    if ((out.role === 'textbox' || out.role === 'searchbox' || out.role === 'combobox') && typeof e.value === 'string') {
+      // A secret says that it is filled, and never with what.
+      if (amuxSecret(e)) { out.value_hidden = true; out.filled = e.value.length > 0; }
+      else out.value = e.value.slice(0, 80);
+    }
     return out;
   });
   return { url: location.href, title: document.title,
@@ -5256,6 +5299,7 @@ pub const STATE_EL_LIMIT: usize = 120;
 
 pub fn state_js() -> String {
     STATE_JS
+        .replace("__SECRET_FN__", SECRET_FIELD_JS)
         .replace("__EL_LIMIT__", &STATE_EL_LIMIT.to_string())
         .replace("__TEXT_CAP__", &(obs_state_cap() + 1).to_string())
 }
@@ -5316,60 +5360,12 @@ fn index_click_js(index: usize) -> String {
          var r=e.getBoundingClientRect();\
          if(!r.width&&!r.height)return 'NOTVISIBLE';\
          e.click();\
-         return 'OK|'+(e.tagName||'')+'|'+((e.textContent||e.value||'').trim().slice(0,60));}})()"
+         {SECRET_FIELD_JS}\
+         return 'OK|'+(e.tagName||'')+'|'+((e.textContent||(amuxSecret(e)?'':e.value)||'').trim().slice(0,60));}})()"
     )
 }
 
 // ---- driver verb mechanics -------------------------------------------------
-
-/// Python `_CDP_KEYS`: key name → (windowsVirtualKeyCode, char text). The
-/// API layer validates against this table so an unsupported key is a 400
-/// naming the supported set, not a CDP failure.
-pub const CDP_KEYS: &[(&str, i64, &str)] = &[
-    ("Enter", 13, "\r"),
-    ("Tab", 9, "\t"),
-    ("Escape", 27, ""),
-    ("Backspace", 8, ""),
-    ("ArrowDown", 40, ""),
-    ("ArrowUp", 38, ""),
-    ("ArrowLeft", 37, ""),
-    ("ArrowRight", 39, ""),
-    ("PageDown", 34, ""),
-    ("PageUp", 33, ""),
-];
-
-/// Python `_live_key`: rawKeyDown → optional char → keyUp.
-pub async fn dispatch_key(c: &mut CdpClient, key: &str) -> anyhow::Result<()> {
-    let (name, vk, text) = CDP_KEYS
-        .iter()
-        .find(|(k, ..)| *k == key)
-        .map(|(k, v, t)| (*k, *v, *t))
-        .ok_or_else(|| anyhow::anyhow!("unsupported key {key:?}"))?;
-    let t = std::time::Duration::from_secs(10);
-    c.call(
-        "Input.dispatchKeyEvent",
-        json!({ "type": "rawKeyDown", "key": name, "code": name,
-                "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk }),
-        t,
-    )
-    .await?;
-    if !text.is_empty() {
-        c.call(
-            "Input.dispatchKeyEvent",
-            json!({ "type": "char", "text": text, "key": name }),
-            t,
-        )
-        .await?;
-    }
-    c.call(
-        "Input.dispatchKeyEvent",
-        json!({ "type": "keyUp", "key": name, "code": name,
-                "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk }),
-        t,
-    )
-    .await?;
-    Ok(())
-}
 
 /// Coordinate click: move → press → release, like a pointer would.
 pub async fn click_xy(c: &mut CdpClient, x: f64, y: f64) -> anyhow::Result<()> {
@@ -5645,6 +5641,7 @@ pub fn ground_js(index: usize, observation_id: Option<&str>) -> String {
   var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   var doc = e.ownerDocument || document, root = e.getRootNode ? e.getRootNode() : doc;
   var hit = root.elementFromPoint ? root.elementFromPoint(cx, cy) : doc.elementFromPoint(cx, cy);
+  {SECRET_FIELD_JS}
   function inside(h) {{ while (h) {{ if (h === e) return true; h = h.parentNode || h.host || null; }} return false; }}
   var obscured = null;
   if (hit && !inside(hit)) {{
@@ -5658,7 +5655,7 @@ pub fn ground_js(index: usize, observation_id: Option<&str>) -> String {
     x += fr.left + w.frameElement.clientLeft; y += fr.top + w.frameElement.clientTop; w = w.parent;
   }}
   return {{code:'OK', x: cx + x, y: cy + y, tag: (e.tagName || '').toLowerCase(),
-          name: String(e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+          name: String(e.getAttribute('aria-label') || e.innerText || (amuxSecret(e) ? '' : e.value) || '').replace(/\s+/g, ' ').trim().slice(0, 60),
           obscured_by: obscured, stable: stable >= 2}};
 }})()"#
     )

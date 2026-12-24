@@ -77,6 +77,8 @@ pub mod audit;
 pub mod browser_routing;
 pub mod cdp_proxy;
 pub mod browser_scope;
+pub mod browser_live;
+pub mod browser_takeover;
 pub mod browser_trace;
 pub mod calendar;
 pub mod calendar_upcoming;

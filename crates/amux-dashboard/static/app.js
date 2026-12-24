@@ -87299,6 +87299,7 @@ async function _bwInit() {
   // picker costs far more than re-fetching it.
   _bwInited = true;
   _bwSessionLabelSync();
+  _bwLoadWatch();
   await _bwLoadProfiles();
   await _bwLoadTargets();
   await _bwLoadRouting();
@@ -87513,9 +87514,100 @@ async function _bwFetch(path, options) {
   }
   const data = await response.json();
   if (generation !== _bwTargetGeneration) throw new Error('Browser target changed; retry on the selected target');
+  if (data.route) _bwRouteBackend = data.route.backend || '';
   if (data.route) document.getElementById('bw-routing-status').textContent = 'Active: ' + data.route.backend + ' · ' + data.route.profile + ' · ' + (data.route.attempts || []).map(a => a.backend + ': ' + a.verdict).join(' → ');
-  if (!response.ok || data.error) throw new Error(data.error || ('HTTP ' + response.status));
+  _bwDialogShow(response.ok && !data.error ? null : data.dialog, path);
+  _bwControlShow(data.control);
+  if (!response.ok || data.error) throw new Error(data.dialog ? 'The page is showing a pop-up. Answer it to go on.' : data.error || ('HTTP ' + response.status));
   return { ok: true, json: async () => data };
+}
+// A pop-up (alert, confirm, prompt, leave page) stops the page, so nothing else
+// works until it is answered. The server says what it asks; the picture cannot.
+function _bwDialogShow(d, path) {
+  const box = document.getElementById('bw-dialog');
+  if (!box) return;
+  // Status and the console answer without the page, so they say nothing about it.
+  if (!d) { if (/\/(action|screenshot|state|navigate|start|stop)\b/.test(path || '')) box.hidden = true; return; }
+  const asks = d.type !== 'alert', input = document.getElementById('bw-dialog-input');
+  document.getElementById('bw-dialog-title').textContent = d.type === 'beforeunload' ? 'The page asks before you leave it' : 'The page says';
+  document.getElementById('bw-dialog-text').textContent = d.message || (d.type === 'beforeunload' ? 'Changes you made may not be saved.' : '');
+  document.getElementById('bw-dialog-ok').textContent = d.type === 'beforeunload' ? 'Leave' : 'OK';
+  document.getElementById('bw-dialog-cancel').textContent = d.type === 'beforeunload' ? 'Stay' : 'Cancel';
+  document.getElementById('bw-dialog-cancel').hidden = !asks;
+  if (box.hidden) input.value = d.default_text || '';   // the live view asks again every second; keep what is being typed
+  input.hidden = d.type !== 'prompt';
+  box.dataset.type = d.type;
+  box.hidden = false;
+}
+function _bwDialogAnswer(accept) {
+  const prompt = document.getElementById('bw-dialog').dataset.type === 'prompt';
+  return _bwAction({ action: 'dialog', accept, ...(prompt && accept ? { text: document.getElementById('bw-dialog-input').value } : {}) }, 'Answering the pop-up…');
+}
+// Take over: while the owner has a worker's browser, the worker's clicks and
+// typing are refused by the server (api/browser_takeover.rs) and it can only
+// look. Every picture the tab asks for brings the switch with it.
+let _bwControl = null;
+function _bwControlShow(c) {
+  const bar = document.getElementById('bw-control');
+  if (!bar || c === undefined || (c && c.session !== _bwSession)) return;
+  _bwControl = c;
+  _bwWatching(!!(c && c.taken_over));
+  const show = !!c && !_bwBackend().startsWith('ios:') && (c.taken_over || c.worker_active || _bwSession !== 'amux');
+  bar.hidden = !show;
+  if (!show) return;
+  bar.classList.toggle('taken', c.taken_over);
+  document.getElementById('bw-control-text').textContent = c.taken_over
+    ? 'You have this browser. ' + _bwSession + ' can look but not act' + (c.refused ? ' (' + c.refused + (c.refused === 1 ? ' action' : ' actions') + ' held back).' : '.')
+    : c.worker_active ? _bwSession + ' is using this page.' : _bwSession + '’s browser.';
+  document.getElementById('bw-control-btn').textContent = c.taken_over ? 'Hand back' : 'Take over';
+  document.getElementById('bw-control-btn').classList.toggle('primary', c.taken_over);
+}
+function _bwWatching(have) {
+  const v = document.getElementById('browser-view');
+  if (_bwSession === 'amux' || _bwBackend().startsWith('ios:')) delete v.dataset.watching;
+  else v.dataset.watching = have ? 'have' : 'look';
+}
+async function _bwTakeOver() {
+  const on = !(_bwControl && _bwControl.taken_over);
+  const btn = document.getElementById('bw-control-btn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/browser/control', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ session: _bwSession, taken_over: on }) });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    _bwControlShow(d.control);
+    _bwStatus(on ? ''   // the bar says it
+      : d.told_worker === false ? 'Handed back. ' + _bwSession + ' could not be told; send it a message to go on.'
+      : d.told_worker ? 'Handed back, and ' + _bwSession + ' was told.' : 'Handed back.');
+  } catch(e) { _bwStatus('Error: ' + e.message); }
+  finally { btn.disabled = false; }
+}
+// The workers with a browser open, so one can be watched without a link to it.
+async function _bwLoadWatch() {
+  const sel = document.getElementById('bw-watch');
+  if (!sel) return;
+  try {
+    const d = await (await fetch('/api/browser/control?session=' + encodeURIComponent(_bwSession))).json();
+    const names = [...new Set([...(d.open || []).map(o => o.session), _bwSession])].filter(n => n !== 'amux').sort();
+    sel.innerHTML = '<option value="amux">My browser</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+    sel.value = _bwSession;
+    sel.hidden = !names.length;
+    if (names.length) document.getElementById('bw-session').style.display = 'none';   // the picker already says whose
+    _bwControlShow(d.control);
+  } catch(e) { sel.hidden = true; }
+}
+function _bwWatch(session) {
+  _bwSession = session;
+  _bwTargetGeneration++;             // a picture still on its way is the old browser's
+  _bwStreamClose(); _bwRouteBackend = ''; _bwStreamRetryAt = 0;
+  _bwControl = null; _bwViewport = null; _bwHasFrame = false; _bwShotFails = 0; _bwWantFrame = true;
+  document.getElementById('bw-control').hidden = true;
+  _bwWatching(false);
+  document.getElementById('bw-dialog').hidden = true;
+  document.getElementById('bw-img').style.display = 'none';
+  _bwSessionLabelSync();
+  _bwLoadWatch();
+  if (!_bwLive) _bwSetLive(true);    // already live: its own timer goes on, now for this one
 }
 async function _bwLoadTargets() {
   const sel = document.getElementById('bw-backend');
@@ -87656,12 +87748,13 @@ async function _bwFetchViewport() {
 
 async function _bwScreenshot(retries, silent) {
   retries = retries || 0;
-  if (_bwShotInFlight) return;   // debounce — don't stack requests
+  if (_bwShotInFlight || _bwStreaming()) return;   // debounce, and the stream is already newer
   _bwShotInFlight = true;
   if (!silent) _bwStatus('Taking screenshot…');
   try {
     const r = await _bwFetch('/api/browser/screenshot?session=' + _bwSession + '&t=' + Date.now());
     const d = await r.json();
+    if (_bwStreaming()) return;   // the live page overtook this picture
     if (d.path) {
       if (d.width && d.height) _bwViewport = {w:d.width,h:d.height};
       if (d.viewport) _bwViewport = d.viewport;
@@ -87751,20 +87844,177 @@ function _bwSetLive(on) {
     btn.innerHTML = on ? '&#10074;&#10074; Live' : _icon('play') + ' Live';
   }
   if (on) _bwLiveTick();
-  else if (_bwLiveTimer) { clearTimeout(_bwLiveTimer); _bwLiveTimer = null; }
+  else { _bwStreamClose(); if (_bwLiveTimer) { clearTimeout(_bwLiveTimer); _bwLiveTimer = null; } }
 }
 function _bwToggleLive() { _bwSetLive(!_bwLive); }
 function _bwStopLive() { if (_bwLive) _bwSetLive(false); }
 async function _bwLiveTick() {
   if (!_bwLive) return;
+  _bwStreamSync();
   // Only refresh when the Browser tab is actually visible
-  if (activeView === 'browser' && !document.hidden && !_bwShotInFlight) {
+  if (activeView === 'browser' && !document.hidden && !_bwShotInFlight && !_bwStreaming()) {
     await _bwScreenshot(0, true);
   }
   if (_bwLive) _bwLiveTimer = setTimeout(_bwLiveTick, 900);
 }
 
-async function _bwClick(event) {
+// ── The page itself, streamed (api/browser_live.rs) ──
+// One socket per watched browser: pictures in as the page changes, the owner's
+// mouse and keys out. While it is up nothing is polled; when it cannot open (an
+// older server, another backend, a window Chrome is not drawing) the pictures
+// above carry on as before.
+let _bwStream = null, _bwStreamRetryAt = 0, _bwRouteBackend = '';
+function _bwStreaming() { return !!(_bwStream && _bwStream.on); }
+function _bwStreamWanted() {
+  return _bwLive && activeView === 'browser' && !document.hidden && !_bwBackend()
+    && (!_bwRouteBackend || _bwRouteBackend === 'amux') && typeof WebSocket !== 'undefined';
+}
+function _bwStreamSync() {
+  const s = _bwStream;
+  if (s && (s.generation !== _bwTargetGeneration || !_bwStreamWanted())) _bwStreamClose();
+  // Only once a picture proved there is a browser: opening one is not the viewer's job.
+  if (!_bwStream && _bwHasFrame && _bwStreamWanted() && Date.now() >= _bwStreamRetryAt) _bwStreamOpen();
+}
+function _bwStreamClose() {
+  const s = _bwStream;
+  _bwStream = null;
+  document.getElementById('bw-viewport')?.removeAttribute('data-live');
+  if (s) { try { s.ws.close(); } catch (e) {} }
+}
+function _bwStreamSend(m) {
+  const s = _bwStream;
+  if (s && s.ws.readyState === 1) s.ws.send(JSON.stringify(m));
+}
+function _bwStreamOpen() {
+  _bwStreamBind();
+  const s = { on: false, generation: _bwTargetGeneration, url: '', held: 0 };
+  try {
+    s.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
+      + _authUrl(API + '/api/browser/live?session=' + encodeURIComponent(_bwSession)));
+  } catch (e) { _bwStreamRetryAt = Date.now() + 30000; return; }
+  _bwStream = s;
+  s.ws.binaryType = 'blob';
+  let wait = 15000;
+  s.ws.onmessage = e => {
+    if (_bwStream !== s) return;
+    if (typeof e.data !== 'string') return _bwStreamFrame(s, e.data);
+    let m; try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (m.t === 'size') { if (m.w && m.h) _bwViewport = { w: m.w, h: m.h }; }
+    else if (m.t === 'control') { _bwControlShow(m.control); _bwStreamFit(); }
+    else if (m.t === 'dialog') _bwDialogShow(m.dialog, '/action');
+    else if (m.t === 'note' || m.t === 'error') _bwStatus(m.note || m.error);
+    else if (m.t === 'url') _bwStatus(m.url);
+    else if (m.t === 'moved') wait = 0;
+  };
+  s.ws.onclose = () => {
+    if (s.url) setTimeout(() => URL.revokeObjectURL(s.url), 2000);
+    if (_bwStream !== s) return;
+    _bwStreamRetryAt = Date.now() + wait;
+    _bwStreamClose();
+  };
+}
+// The room under the tab's own rows, so the wheel never has to do two jobs.
+function _bwStreamFit() {
+  const view = document.getElementById('bw-viewport'), home = document.getElementById('browser-view');
+  if (!view || !home || !_bwStreaming()) return;
+  let scrolled = 0;
+  for (let n = home; n; n = n.parentElement) scrolled += n.scrollTop;
+  view.style.setProperty('--bw-top', Math.round(view.getBoundingClientRect().top + scrolled) + 'px');
+}
+async function _bwStreamFrame(s, blob) {
+  const url = URL.createObjectURL(blob), next = new Image();
+  next.src = url;
+  try {
+    await next.decode();
+    if (_bwStream !== s) return URL.revokeObjectURL(url);
+    const img = document.getElementById('bw-img'), old = s.url;
+    img.onerror = null;
+    img.src = s.url = url;
+    if (old) URL.revokeObjectURL(old);
+    if (!s.on) {
+      s.on = true;
+      img.style.display = '';
+      document.getElementById('bw-placeholder').style.display = 'none';
+      document.getElementById('bw-viewport').dataset.live = '';
+      _bwStreamFit();
+      _bwHasFrame = true; _bwShotFails = 0;
+      _bwStatus('Live');
+    }
+  } catch (e) { URL.revokeObjectURL(url); }
+  // Asks for the next picture, so a slow link gets fewer and not later ones.
+  if (_bwStream === s) _bwStreamSend({ t: 'ack' });
+}
+function _bwPoint(event) {
+  const rect = document.getElementById('bw-img').getBoundingClientRect(), v = _bwViewport;
+  return { x: Math.round((event.clientX - rect.left) * v.w / rect.width), y: Math.round((event.clientY - rect.top) * v.h / rect.height),
+    m: (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0) };
+}
+// A tap arrives as a press and a release too, so a phone uses this same path; a
+// swipe does not, and scrolls the tab.
+function _bwStreamBind() {
+  const view = document.getElementById('bw-viewport'), img = document.getElementById('bw-img');
+  if (!view || view._bwBound) return;
+  view._bwBound = true;
+  window.addEventListener('resize', _bwStreamFit);
+  let moved = null, turn = null;
+  const flush = () => { if (moved) _bwStreamSend({ t: 'move', ...moved }); moved = null; };
+  const live = () => _bwStreaming() && _bwViewport;
+  img.addEventListener('mousedown', e => {
+    if (!live()) return;
+    e.preventDefault();             // no picture drag, no selection
+    try { view.focus({ preventScroll: true }); } catch (err) {}
+    flush();
+    _bwStream.held |= 1 << e.button; _bwStream.pressed = Date.now();
+    _bwStreamSend({ t: 'down', ..._bwPoint(e), b: e.button, n: Math.max(1, e.detail) });
+  });
+  window.addEventListener('mousemove', e => {
+    if (!live() || (e.target !== img && !_bwStream.held)) return;
+    if (!moved) requestAnimationFrame(flush);
+    moved = _bwPoint(e);
+  });
+  window.addEventListener('mouseup', e => {
+    if (!live() || !(_bwStream.held & (1 << e.button))) return;
+    flush();
+    _bwStream.held &= ~(1 << e.button);
+    _bwStreamSend({ t: 'up', ..._bwPoint(e), b: e.button, n: Math.max(1, e.detail) });
+  });
+  img.addEventListener('wheel', e => {
+    if (!live() || e.ctrlKey) return;    // ctrl+wheel is the browser's own zoom
+    e.preventDefault();
+    const by = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? _bwViewport.h : 1;
+    if (!turn) { turn = { dx: 0, dy: 0 }; requestAnimationFrame(() => { _bwStreamSend({ t: 'wheel', ...turn }); turn = null; }); }
+    turn = { ..._bwPoint(e), dx: turn.dx + e.deltaX * by, dy: turn.dy + e.deltaY * by };
+  }, { passive: false });
+  view.addEventListener('paste', e => {
+    const text = e.clipboardData?.getData('text/plain');
+    if (!live() || !text) return;
+    e.preventDefault();
+    _bwStreamSend({ t: 'text', text });
+  });
+}
+// Keys go as presses, so the page's own shortcuts work. Cmd or Ctrl with
+// anything not listed stays with this browser; pasting comes as its own event.
+function _bwStreamKey(event) {
+  if (event.isComposing) return;
+  const named = _BW_NAMED_KEYS.has(event.key), one = event.key.length === 1, cmd = event.metaKey || event.ctrlKey;
+  if (!named && !one) return;
+  if (cmd && !named && !/^[azybiu]$/i.test(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  _bwStreamSend({ t: 'key', key: (cmd ? 'mod+' : '') + (event.altKey && named ? 'alt+' : '')
+    + (event.shiftKey && (named || cmd) ? 'shift+' : '') + (cmd && one ? event.key.toLowerCase() : event.key) });
+}
+
+async function _bwClick(event, button) {
+  if (_bwStreaming()) {
+    // The press already went. Only a long press on a phone is a menu with no press.
+    if (button === 'right' && Date.now() - (_bwStream.pressed || 0) > 1000) {
+      const p = _bwPoint(event);
+      _bwStreamSend({ t: 'down', ...p, b: 2, n: 1 });
+      _bwStreamSend({ t: 'up', ...p, b: 2, n: 1 });
+    }
+    return;
+  }
   const img = document.getElementById('bw-img');
   const rect = img.getBoundingClientRect();
   // Scale display coords → page viewport coords. Prefer the real innerWidth/
@@ -87775,9 +88025,9 @@ async function _bwClick(event) {
   const x = Math.round((event.clientX - rect.left) * (vw / rect.width));
   const y = Math.round((event.clientY - rect.top) * (vh / rect.height));
   try { document.getElementById('bw-viewport').focus({ preventScroll: true }); } catch(e) {}
-  _bwStatus('Click ' + x + ',' + y + '…');
+  _bwStatus((button === 'right' ? 'Right click ' : 'Click ') + x + ',' + y + '…');
   try {
-    await _bwFetch('/api/browser/action', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'click', x, y, session: _bwSession }) });
+    await _bwFetch('/api/browser/action', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'click', x, y, ...(button ? { button } : {}), session: _bwSession }) });
     setTimeout(() => _bwScreenshot(1), 800);
   } catch(e) { _bwStatus('Error: ' + e.message); }
 }
@@ -87805,10 +88055,11 @@ function _bwScroll(dir) { _bwAction({ action: 'scroll', dy: dir * 600 }, dir > 0
 // named keys (Enter/Tab/Arrows/…) → key. Lets you drive the page directly.
 const _BW_NAMED_KEYS = new Set(['Enter','Tab','Backspace','Delete','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown']);
 function _bwViewportKey(event) {
+  if (_bwStreaming()) return _bwStreamKey(event);
   if (event.metaKey || event.ctrlKey || event.altKey) return;  // leave shortcuts alone
   if (_BW_NAMED_KEYS.has(event.key)) {
     event.preventDefault();
-    _bwKey(event.key);
+    _bwKey((event.shiftKey ? 'shift+' : '') + event.key);
   } else if (event.key.length === 1) {
     event.preventDefault();
     _bwAction({ action: 'type', text: event.key }, null);

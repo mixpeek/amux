@@ -3360,7 +3360,9 @@ fn sm_ratio(a: &str, b: &str) -> f64 {
 fn dn_score(cn: &str, cp: &str, nn: &str, np: &str) -> f64 {
     let r = sm_ratio(cn, nn);
     let rp = sm_ratio(cp, np);
-    if rp >= 0.9 {
+    // Two consonants say nothing: "game" and "Egaam" are both "km", and "play
+    // the game" came out "play the Egaam" (2026-12-22).
+    if rp >= 0.9 && cp.len() >= 3 && np.len() >= 3 {
         r.max(rp * 0.97)
     } else {
         r
@@ -3776,6 +3778,28 @@ pub(crate) fn delete_converse_turns(conn: &rusqlite::Connection, id: &str) -> ru
     conn.execute("DELETE FROM dictation_history WHERE substr(clip, 1, length(?1)) = ?1", [prefix])
 }
 
+/// Is this one plain English word? macOS and most Linux installs carry a word
+/// list; without one the short everyday list is used. A plain ending is taken
+/// off, since the list holds few plurals.
+fn is_english_word(w: &str) -> bool {
+    static WORDS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        let text = std::fs::read_to_string("/usr/share/dict/words").unwrap_or_default();
+        // A capitalized entry is a name in that list, which is no reason to
+        // keep a word that sounds like one of the owner's names.
+        let set: std::collections::HashSet<String> =
+            text.lines().filter(|l| l.len() >= 4 && l.bytes().all(|b| b.is_ascii_lowercase())).map(str::to_string).collect();
+        tracing::info!(measured = !set.is_empty(), n_considered = set.len(), verdict = "dictation_word_list_loaded",
+            "[dictation] English words that are never replaced by a name that sounds like them");
+        set
+    });
+    let w = w.trim_matches(|c: char| !c.is_ascii_alphabetic());
+    if super::dictation_clean::is_everyday(w) || words.contains(w) {
+        return true;
+    }
+    ["s", "es", "ed", "d", "ing"].iter().any(|end| w.strip_suffix(end).is_some_and(|stem| stem.len() >= 4 && words.contains(stem)))
+}
+
 pub(crate) fn fix_names_with_targets(
     text: &str,
     targets: &[(String, String, String)],
@@ -3812,7 +3836,15 @@ pub(crate) fn fix_names_with_targets(
             if stop_hit {
                 continue;
             }
+            // One English word is what was said, however close it sounds to a
+            // name: "core premise" came out "core Premys" (2026-12-22). Several
+            // run together ("mix peak") may still be a name, and a word the
+            // recognizer always gets wrong is the dictionary's own exact row.
+            let ordinary = span == 1 && is_english_word(&lower);
             for (name, nn, np) in targets {
+                if ordinary && *nn != cn {
+                    continue;
+                }
                 if ((cn.len() as i64 - nn.len() as i64).abs() as f64)
                     > 4.0f64.max(nn.len() as f64 * 0.35)
                 {
@@ -5277,14 +5309,28 @@ pub(crate) mod tests {
                 "input: {input}"
             );
         }
-        // Live-wire specimen (2026-08-09 e2e): whisper's raw "Testing 123."
-        // for a `say` clip; BOTH origins rewrote it to the fleet's
-        // `load-testing` session, byte-identically, once the target existed.
+        // This used to pin "Testing 123." becoming "load-testing 123.", as the
+        // Python origin did (2026-08-09). An English word is now kept as said;
+        // the name spoken in full is still joined.
         let t = targets_from_names(["load-testing".to_string()]);
-        assert_eq!(
-            fix_names_with_targets("Testing 123.", &t, 0.86),
-            "load-testing 123."
-        );
+        if std::path::Path::new("/usr/share/dict/words").exists() {
+            assert_eq!(fix_names_with_targets("Testing 123.", &t, 0.86), "Testing 123.");
+        }
+        assert_eq!(fix_names_with_targets("ask load testing about it", &t, 0.86), "ask load-testing about it");
+    }
+
+    /// Two of the owner's own takes, 2026-12-22, and what must still be fixed.
+    #[test]
+    fn an_english_word_is_not_replaced_by_a_name_that_sounds_like_it() {
+        let t = targets_from_names(["Egaam", "Premys", "mixpeek", "Qwen"].map(String::from));
+        let fix = |s: &str| fix_names_with_targets(s, &t, 0.86);
+        assert_eq!(fix("a way to quickly play the game without inviting someone"), "a way to quickly play the game without inviting someone");
+        assert_eq!(fix("the EGAAM team"), "the Egaam team", "its casing is still fixed");
+        assert_eq!(fix("tell Mixbeak and mix peak"), "tell mixpeek and mixpeek", "a mangled name is still fixed");
+        if std::path::Path::new("/usr/share/dict/words").exists() {
+            assert_eq!(fix("around the core premise of a universe"), "around the core premise of a universe");
+            assert_eq!(fix("on these premises"), "on these premises");
+        }
     }
 
     #[tokio::test]

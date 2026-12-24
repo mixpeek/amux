@@ -65,6 +65,7 @@
 
 use super::AppState;
 use crate::integrations::browser as chrome;
+use crate::integrations::browser_input;
 use axum::extract::{OriginalUri, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -105,6 +106,8 @@ pub fn routes() -> Router<AppState> {
         .route("/state", get(state_verb))
         .route("/keepalive", post(keepalive))
         .route("/hold", post(hold))
+        .route("/live", get(super::browser_live::live))
+        .route("/control", get(super::browser_takeover::get_control).post(super::browser_takeover::post_control))
         .route("/action", post(action))
         // Verb routes agents guess before reading the catalog (/eval, /click and
         // /resize each 404'd in the last 7 days). Each is /action with that verb.
@@ -331,7 +334,10 @@ pub(crate) fn action_audit_fields(body: &Value, page_url: &str) -> Value {
     });
     let o = out.as_object_mut().expect("browser action audit object");
     match action {
-        "click" => {
+        "click" | "hover" | "drag" => {
+            for k in ["button", "count", "modifiers"] {
+                if let Some(v) = body.get(k) { o.insert(k.into(), v.clone()); }
+            }
             let target = if let Some(selector) = body.get("selector").and_then(Value::as_str) {
                 json!({"kind": "selector", "selector_chars": selector.chars().count()})
             } else if let Some(index) = body.get("index").and_then(Value::as_u64) {
@@ -356,12 +362,10 @@ pub(crate) fn action_audit_fields(body: &Value, page_url: &str) -> Value {
             o.insert("typed_chars".into(), json!(action_text_chars(body, "text")));
         }
         "key" => {
-            // Only named keys pass the action validator; printable keystrokes
-            // use `type`, whose contents are deliberately omitted above.
-            o.insert(
-                "key".into(),
-                body.get("key").cloned().unwrap_or(Value::Null),
-            );
+            // A single character is typed text: it is counted, never kept.
+            let name = crate::integrations::browser_input::parse_key(body.get("key").and_then(Value::as_str).unwrap_or(""))
+                .map(|k| k.audit_name()).unwrap_or_else(|_| "(unsupported)".into());
+            o.insert("key".into(), json!(name));
         }
         "scroll" => {
             o.insert(
@@ -1202,6 +1206,10 @@ async fn relaunch_released(session: &str) -> Option<Result<(), Response>> {
 /// Decided on the TYPE, never by matching the message: a status code that
 /// depends on error wording breaks the first time someone rephrases it.
 fn cdp_status(e: &anyhow::Error) -> StatusCode {
+    // A pop-up holds the page: not a fault, and the caller can answer it.
+    if e.downcast_ref::<crate::integrations::browser_keeper::DialogOpen>().is_some() {
+        return StatusCode::CONFLICT;
+    }
     if e.downcast_ref::<chrome::CdpTimeout>().is_some() {
         StatusCode::GATEWAY_TIMEOUT
     } else if e.downcast_ref::<chrome::PageException>().is_some() {
@@ -1211,8 +1219,31 @@ fn cdp_status(e: &anyhow::Error) -> StatusCode {
     }
 }
 
-/// Resolve session → page → connected CDP client, or the mapped error.
+/// The reply when a page is showing a pop-up: what it says and how to answer it.
+fn dialog_reply(dialog: crate::integrations::browser_keeper::Dialog, during: bool) -> Response {
+    let shown = dialog.json();
+    let e = crate::integrations::browser_keeper::DialogOpen { dialog, during };
+    err(StatusCode::CONFLICT, json!({
+        "error": e.to_string(), "dialog": shown,
+        "code": if during { "dialog_open" } else { "dialog_blocking" },
+    }))
+}
+
+/// Resolve session → page → connected CDP client, or the mapped error. A page
+/// showing a pop-up answers nothing, so that is an error here; only the
+/// `dialog` action goes on ([`connect_session_any`]).
 pub(crate) async fn connect_session(
+    session: &str,
+    create_url: Option<&str>,
+) -> Result<(chrome::DriverPage, chrome::CdpClient), Response> {
+    let (page, cdp) = connect_session_any(session, create_url).await?;
+    match crate::integrations::browser_keeper::dialog(&page.ws_url) {
+        Some(d) => Err(dialog_reply(d, false)),
+        None => Ok((page, cdp)),
+    }
+}
+
+async fn connect_session_any(
     session: &str,
     create_url: Option<&str>,
 ) -> Result<(chrome::DriverPage, chrome::CdpClient), Response> {
@@ -1247,6 +1278,7 @@ pub(crate) async fn connect_session(
     };
     let first = match chrome::CdpClient::connect(&page.ws_url).await {
         Ok(cdp) => {
+            crate::integrations::browser_keeper::keep(&page.ws_url).await;
             chrome::keep_awake(&page.ws_url);
             return Ok((page, cdp));
         }
@@ -1268,6 +1300,7 @@ pub(crate) async fn connect_session(
     if let Ok(p2) = retried {
         if p2.target_id != page.target_id {
             if let Ok(cdp) = chrome::CdpClient::connect(&p2.ws_url).await {
+                crate::integrations::browser_keeper::keep(&p2.ws_url).await;
                 chrome::keep_awake(&p2.ws_url);
                 return Ok((p2, cdp));
             }
@@ -1372,6 +1405,9 @@ async fn start_inner(
     body: Option<Json<StartBody>>,
 ) -> Response {
     let Json(mut body) = body.unwrap_or_default();
+    if let Some(r) = super::browser_takeover::gate(&headers, &resolve_session(body.session.as_deref(), &headers), "start", "") {
+        return r;
+    }
     // NO PROFILE NAMED -> THE DEFAULT IDENTITY, said out loud (2026-10-07).
     // Before, an empty name launched the grab-bag `default` profile, which is
     // how a lane paying a vendor landed on Brex's login page. Resolved before
@@ -2517,6 +2553,9 @@ async fn stop(
 ) -> Response {
     let body = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
     let binding_session = resolve_session(body.get("session").and_then(Value::as_str), &headers);
+    if let Some(r) = super::browser_takeover::gate(&headers, &binding_session, "stop", "") {
+        return r;
+    }
     // Explicit attribution only — the tab-binding default must not sign the
     // stop record as "amux" for an anonymous caller (amux-cloud's catch).
     let attrib = explicit_session(body.get("session").and_then(Value::as_str), &headers);
@@ -3769,6 +3808,9 @@ async fn navigate(
         return err(StatusCode::BAD_REQUEST, json!({ "error": "url required", "example": {"url": "https://example.com"} }));
     }
     let session = resolve_session(b.session.as_deref(), &headers);
+    if let Some(r) = super::browser_takeover::gate(&headers, &session, "navigate", "") {
+        return r;
+    }
     let actor = explicit_session(b.session.as_deref(), &headers);
     let (page, mut cdp) = match connect_session(&session, Some(&url)).await {
         Ok(x) => x,
@@ -4216,15 +4258,18 @@ async fn action_as(
 /// `help`, an empty action and an unknown one answer with this list
 /// (NetSuite, 2026-10-26: "unknown action: help" listed nothing).
 pub(crate) const BROWSER_ACTIONS: &[(&str, &str)] = &[
-    ("click", "ref + observation_id from state, or selector, index, or x,y"),
+    ("click", "ref + observation_id from state, or selector, index, or x,y; optional button (left, right, middle), count (2 = double click), modifiers [shift, cmd, ctrl, alt]; aliases double_click, right_click"),
+    ("hover", "ref, selector, index, or x,y: moves the pointer there and leaves it"),
+    ("drag", "from ref, selector, index, or x,y; to: {ref, selector or x,y}, or {dx,dy} from where it starts"),
     ("input", "ref or index (or selector on a route) + text: REPLACES the field's contents; alias fill"),
     ("type", "text, at the caret; with a selector it replaces the field unless append:true; replace:true clears the focused field first"),
-    ("key", "key: Enter, Tab, Escape, Backspace, arrows"),
-    ("scroll", "dy (or amount), dx"),
+    ("key", "key: Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, arrows, F1-F12, one character, or a combination such as shift+Tab or cmd+a"),
+    ("scroll", "dy (or amount), dx: scrolls the page, or the pane at ref, selector or x,y, and says how far it moved; ref or selector alone brings that element into view"),
     ("eval", "script: a JavaScript EXPRESSION, its value is returned; aliases evaluate, js; script may also be named expression or code"),
     ("wait", "selector or text"),
     ("extract", "page text and elements"),
     ("back", ""),
+    ("dialog", "accept: true or false, optional text for a prompt: answers the pop-up (alert, confirm, prompt, leave page) the page is showing"),
     ("viewport", "width+height, or device=iphone|iphone-se|ipad|desktop"),
     ("files", "selector + files[]: absolute paths for an <input type=file>"),
     ("download", "url (absolute or relative), optional filename: fetched with the page's cookies, saved under ~/.amux/downloads/<session>/, path returned"),
@@ -4241,6 +4286,14 @@ pub(crate) fn normalize_action_body(body: &mut Value) -> String {
         "evaluate" | "js" | "javascript" | "run" => "eval",
         "fill" => "input",
         "press" => "key",
+        "double_click" | "doubleclick" | "dblclick" => {
+            o.insert("count".into(), json!(2));
+            "click"
+        }
+        "right_click" | "rightclick" | "context_click" => {
+            o.insert("button".into(), json!("right"));
+            "click"
+        }
         other => other,
     }
     .to_string();
@@ -4417,20 +4470,6 @@ async fn action_inner(
                 );
             }
         }
-        "key" => {
-            let k = get_str("key").unwrap_or_default();
-            if !chrome::CDP_KEYS.iter().any(|(n, ..)| *n == k) {
-                let supported = chrome::CDP_KEYS
-                    .iter()
-                    .map(|(n, ..)| *n)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return err(
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": format!("unsupported key {k:?} (supported: {supported})") }),
-                );
-            }
-        }
         "viewport" => {
             let dev = get_str("device").unwrap_or_default().trim().to_lowercase();
             let named = VIEWPORT_DEVICES
@@ -4479,11 +4518,28 @@ async fn action_inner(
                 return err(StatusCode::BAD_REQUEST, json!({ "error": "download needs url (absolute, or relative to the page)" }));
             }
         }
-        "type" | "scroll" | "back" | "extract" => {}
+        "dialog" => {
+            if body.get("accept").and_then(Value::as_bool).is_none() {
+                return err(StatusCode::BAD_REQUEST, json!({ "error": "dialog needs accept: true (OK) or false (Cancel)" }));
+            }
+        }
+        "type" | "key" | "scroll" | "back" | "extract" | "hover" | "drag" => {}
         other => return err(StatusCode::BAD_REQUEST, actions_help(other)),
     }
 
-    let (page, mut cdp) = match connect_session(&session, None).await {
+    if let Err(error) = browser_input::check(&action, &body) {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": error }));
+    }
+
+    if let Some(r) = super::browser_takeover::gate(&headers, &session, "action", &action) {
+        return r;
+    }
+    let connected = if action == "dialog" {
+        connect_session_any(&session, None).await
+    } else {
+        connect_session(&session, None).await
+    };
+    let (page, mut cdp) = match connected {
         Ok(x) => x,
         Err(r) => return r,
     };
@@ -4512,8 +4568,10 @@ async fn action_inner(
         }};
     }
 
+    // More than a plain left click takes the real pointer path.
+    let pointer = matches!(action.as_str(), "hover" | "drag") || matches!(browser_input::click_how(&body), Ok(Some(_)));
     let response = match action.as_str() {
-        "click" => {
+        "click" | "hover" | "drag" => {
             // GROUNDED path: a ref (or an index carrying its observation_id)
             // gets the stale check, the stability/hit test and a real pointer
             // click. The legacy selector/index/x,y paths keep their behaviour
@@ -4524,7 +4582,9 @@ async fn action_inner(
                 .or_else(|| obs.as_ref().and(get_usize("index")));
             let expect = body.get("expect").cloned();
             let pre = cdp.eval(chrome::EFFECT_PRE_JS, 10).await.unwrap_or(Value::Null);
-            let dispatched: Result<Result<Value, (u16, Value)>, anyhow::Error> = if let Some(i) = grounded_index {
+            let dispatched: Result<Result<Value, (u16, Value)>, anyhow::Error> = if pointer {
+                browser_input::pointer(&mut cdp, &action, &body).await
+            } else if let Some(i) = grounded_index {
                 let what = match get_str("ref") { Some(r) => format!("ref {r}"), None => format!("element index {i}") };
                 chrome::click_grounded(
                     &mut cdp, i, obs.as_deref(),
@@ -4562,9 +4622,9 @@ async fn action_inner(
                         else if effect["navigating"] == json!(true) { "navigating" }
                         else { "dom_changed" };
                     let method = v["method"].as_str().unwrap_or("").to_string();
-                    tracing::info!(session = %session, verdict = "browser_act", method = %method,
+                    tracing::info!(session = %session, verdict = "browser_act", action = %action, method = %method,
                         effect = kind, expect_met = ?met, measured = true, n_considered = 1,
-                        "browser click dispatched; effect {kind}");
+                        "browser {action} dispatched; effect {kind}");
                     if body.get("observe_after").and_then(Value::as_bool).unwrap_or(false) {
                         if let Ok(next) = state_payload(&mut cdp, &session).await { v["next"] = next; }
                     }
@@ -4603,10 +4663,11 @@ async fn action_inner(
                     // What the focused field holds now, so typing into a
                     // pre-filled field shows the doubled value in this very
                     // reply (2026-10-26) instead of six steps later. A
-                    // password field reports its length only.
+                    // secret field (SECRET_FIELD_JS) reports its length only.
                     let back = cdp
-                        .eval("(function(){var e=document.activeElement;if(!e||!('value' in e))return null;\
-                               return e.type==='password'?{length:String(e.value).length}:{value:String(e.value).slice(0,500)};})()", 10)
+                        .eval(&format!("(function(){{{}\nvar e=document.activeElement;if(!e||!('value' in e))return null;\
+                               return amuxSecret(e)?{{length:String(e.value).length}}:{{value:String(e.value).slice(0,500)}};}})()",
+                               chrome::SECRET_FIELD_JS), 10)
                         .await
                         .ok()
                         .filter(|v| !v.is_null());
@@ -4696,18 +4757,20 @@ async fn action_inner(
         }
         "key" => {
             let k = get_str("key").unwrap_or_default();
-            match chrome::dispatch_key(&mut cdp, &k).await {
+            let pressed = match browser_input::parse_key(&k) {
+                Ok(combo) => browser_input::press(&mut cdp, &combo).await,
+                Err(e) => Err(anyhow::anyhow!(e)),
+            };
+            match pressed {
                 Ok(()) => Json(json!({ "ok": true, "key": k })).into_response(),
                 Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
             }
         }
-        "scroll" => {
-            let dy = body.get("dy").and_then(Value::as_i64).unwrap_or(500);
-            match cdp.eval(&format!("window.scrollBy(0,{dy})"), 10).await {
-                Ok(_) => Json(json!({ "ok": true, "dy": dy })).into_response(),
-                Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
-            }
-        }
+        "scroll" => match browser_input::scroll(&mut cdp, &body).await {
+            Ok(Ok(v)) => Json(v).into_response(),
+            Ok(Err((code, v))) => err(StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), v),
+            Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
+        },
         "eval" => {
             let script = get_str("script").unwrap_or_default();
             // `focused`: the page believes its window has focus while this
@@ -4845,6 +4908,13 @@ async fn action_inner(
                 Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
             }
         }
+        "dialog" => {
+            let accept = body.get("accept").and_then(Value::as_bool).unwrap_or(false);
+            match crate::integrations::browser_keeper::answer(&page.ws_url, accept, get_str("text").as_deref()).await {
+                Ok(d) => Json(json!({ "ok": true, "accepted": accept, "dialog": d.json() })).into_response(),
+                Err(e) => err(StatusCode::CONFLICT, json!({ "error": e, "code": "no_dialog" })),
+            }
+        }
         "back" => match cdp.eval("history.back()", 10).await {
             Ok(_) => Json(json!({ "ok": true })).into_response(),
             Err(e) => err(cdp_status(&e), json!({ "error": with_cause(&e) })),
@@ -4944,6 +5014,12 @@ async fn action_inner(
             }
         }
         _ => unreachable!("validated above"),
+    };
+    // A pop-up this step opened is the thing to know, whatever the handler
+    // made of the call it cut short.
+    let response = match crate::integrations::browser_keeper::dialog(&page.ws_url) {
+        Some(d) => dialog_reply(d, true),
+        None => response,
     };
     let status = response.status();
     finish_action_audit(&mut cdp, &mut audit, action_started, actor.as_deref().unwrap_or(&session)).await;

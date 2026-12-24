@@ -20,6 +20,7 @@ const key = s => createHash('sha256').update(s).digest('hex').slice(0, 24);
 const component = s => typeof s === 'string' && s.length > 0 && s !== '.' && s !== '..' && !/[\/\\\x00]/.test(s);
 class RouteError extends Error { constructor(message, status = 502) { super(message); this.status = status; } }
 const terminal = e => [400, 401, 403, 404, 409, 422].includes(e.status);
+let ownerPass = '';
 export function api(base, path, method = 'GET', body, session = '', token = '', timeoutMs = 180000) {
   const u = new URL(path, base);
   if (!['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) throw new RouteError('browser route requires a loopback Amux endpoint', 400);
@@ -27,7 +28,9 @@ export function api(base, path, method = 'GET', body, session = '', token = '', 
     const data = body === undefined ? undefined : JSON.stringify(body);
     const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
       method, rejectUnauthorized: false, headers: {'Content-Type':'application/json', 'X-Amux-Session':session,
-        ...(token ? {Authorization:`Bearer ${token}`} : {})},
+        ...(token ? {Authorization:`Bearer ${token}`} : {}),
+        // Set for the one request the owner made from the Browser tab (api/browser_takeover.rs).
+        ...(ownerPass ? {'X-Amux-Owner-Pass':ownerPass} : {})},
     }, res => {
       let text = ''; res.setEncoding('utf8');
       res.on('data', d => { text += d; if (text.length > 16 * 1024 * 1024) req.destroy(new Error('browser response exceeded 16 MiB')); });
@@ -151,7 +154,7 @@ async function directVerb(ctx,state,verb,b) {
     if(verb!=='action')throw new RouteError('unsupported CDP verb',400);
     const a=b.action;
     if(a==='eval')return {ok:true,data:{result:await evaluate(send,b.script||b.expression||b.code||b.js||'')}};
-    if(a==='click') {
+    if(a==='click'||a==='hover') {
       let x=b.x,y=b.y;
       if(Number.isInteger(b.index)) {
         if(!state.observation_id)throw new RouteError('CDP index requires a fresh state after handoff',400);
@@ -161,8 +164,13 @@ async function directVerb(ctx,state,verb,b) {
         ({x,y}=point);
       }
       if(b.selector) {const expr=`(()=>{const e=document.querySelector(${JSON.stringify(b.selector)});if(!e)throw Error('selector missing');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`;({x,y}=await evaluate(send,expr));}
-      if(!Number.isFinite(x)||!Number.isFinite(y))throw new RouteError('CDP click needs an observed selector or x,y; refresh state after handoff',400);
-      await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});return {ok:true};
+      if(!Number.isFinite(x)||!Number.isFinite(y))throw new RouteError('CDP '+a+' needs an observed selector or x,y; refresh state after handoff',400);
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y,button:'none'});
+      if(a==='hover')return {ok:true};
+      if(b.modifiers?.length)throw new RouteError('CDP cannot hold a modifier during a click; use the amux backend',400);
+      const button=b.button||'left';
+      for(let clickCount=1;clickCount<=(b.count||1);clickCount++)for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x,y,button,clickCount});
+      return {ok:true};
     }
     // input (and type at a selector) REPLACES the field: its contents are
     // selected and the text typed over them, which a framework-controlled
@@ -174,7 +182,7 @@ async function directVerb(ctx,state,verb,b) {
       else if(replace)await evaluate(send,`(()=>{const e=document.activeElement;if(!e||e===document.body)return;${select}})()`);
       await send('Input.insertText',{text:b.text||''});return {ok:true};
     }
-    if(a==='key') {const k=b.key||'Enter';const codes={Enter:13,Tab:9,Backspace:8,Escape:27,ArrowDown:40,ArrowUp:38};await send('Input.dispatchKeyEvent',{type:'keyDown',key:k,windowsVirtualKeyCode:codes[k]||0});await send('Input.dispatchKeyEvent',{type:'keyUp',key:k,windowsVirtualKeyCode:codes[k]||0});return {ok:true};}
+    if(a==='key') {const k=b.key||'Enter';const codes={Enter:13,Tab:9,Backspace:8,Escape:27,ArrowDown:40,ArrowUp:38,ArrowLeft:37,ArrowRight:39,Delete:46,Home:36,End:35,PageUp:33,PageDown:34};if(!codes[k])throw new RouteError(`CDP cannot press ${k}; it takes ${Object.keys(codes).join(', ')}`,400);await send('Input.dispatchKeyEvent',{type:'keyDown',key:k,windowsVirtualKeyCode:codes[k]||0});await send('Input.dispatchKeyEvent',{type:'keyUp',key:k,windowsVirtualKeyCode:codes[k]||0});return {ok:true};}
     if(a==='scroll') {await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:100,y:100,deltaX:b.dx||0,deltaY:b.dy||b.amount||300});return {ok:true};}
     if(a==='viewport') {const width=b.width||b.w,height=b.height||b.h;await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=500});return {ok:true};}
     if(a==='back') {const h=await send('Page.getNavigationHistory');if(h.currentIndex>0)await send('Page.navigateToHistoryEntry',{entryId:h.entries[h.currentIndex-1].id});return {ok:true};}
@@ -199,6 +207,8 @@ async function cua(ctx,state,verb,b) {
   }
   if(verb!=='action')throw new RouteError('CUA supports screenshot, coordinates, typing, keys and scrolling',400);
   if(!['click','type','key','scroll'].includes(b.action))throw new RouteError('CUA requires an observed visual action',400);
+  if(b.action==='click'&&((b.button&&b.button!=='left')||b.modifiers?.length))throw new RouteError('CUA clicks with the left button only',400);
+  for(let n=b.action==='click'?b.count||1:1;n>1;n--)await api(ctx.base,'/api/computer/click','POST',{...b,session:ctx.session},ctx.session,ctx.token);
   const args=b.action==='scroll'?{dx:b.dx||0,dy:b.dy||b.amount||300}:b;
   return api(ctx.base,'/api/computer/'+b.action,'POST',{...args,session:ctx.session},ctx.session,ctx.token);
 }
@@ -302,8 +312,8 @@ async function perform(ctx,a,scale){
   const click=async(x,y)=>route(ctx,'action',{action:'click',x:px(x),y:px(y)});
   switch(a.kind){
     case 'click': return click(a.x,a.y);
-    case 'double_click': await click(a.x,a.y); return click(a.x,a.y);
-    case 'hover': return route(ctx,'action',{action:'eval',script:`(()=>{const e=document.elementFromPoint(${px(a.x)},${px(a.y)});e&&e.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));return !!e;})()`});
+    case 'double_click': return route(ctx,'action',{action:'click',x:px(a.x),y:px(a.y),count:2});
+    case 'hover': return route(ctx,'action',{action:'hover',x:px(a.x),y:px(a.y)});
     case 'type': if(Number.isFinite(a.x))await click(a.x,a.y); await route(ctx,'action',{action:'type',text:a.text||''}); return a.enter?route(ctx,'action',{action:'key',key:'Enter'}):{ok:true};
     case 'key': if(Number.isFinite(a.x))await click(a.x,a.y); return route(ctx,'action',{action:'key',key:a.key||'Enter'});
     case 'scroll': return route(ctx,'action',{action:'scroll',dx:a.dx||0,dy:a.dy||0});
@@ -364,7 +374,9 @@ export async function route(ctx,verb,b={},reopened=false) {
   if(!component(ctx.session))throw new RouteError('route requires an explicit session',400);
   ctx.cleanup_events=[];
   ctx.receipt=join(ctx.home,'browser-routing','sessions',key(ctx.session)+'.json');
-  const state=read(ctx.receipt,null);
+  const receipt=read(ctx.receipt,null),state=receipt||ctx.running||null;
+  // A browser this driver did not start is shown and driven, never recorded as its route.
+  const keep=()=>{if(receipt)atomic(ctx.receipt,state);};
   if(verb==='start') {
     // Validate before closing a usable route. Replacement never abandons its
     // old receipt, tabs or desktop; an unknown cleanup failure retains them.
@@ -416,7 +428,7 @@ export async function route(ctx,verb,b={},reopened=false) {
     // a CDP or CUA write on an outbound site asks it first (api/outbound.rs).
     if(verb==='action'&&state.backend!=='amux')await outboundCheck(ctx,state,b);
     const result=await backend.verb(ctx,state,verb,b);
-    if(verb==='stop')rmSync(ctx.receipt,{force:true});else atomic(ctx.receipt,state);return {...result,route:state,...(ctx.cleanup_events.length?{cleanup_events:ctx.cleanup_events}:{})};
+    if(verb==='stop')rmSync(ctx.receipt,{force:true});else keep();return {...result,route:state,...(ctx.cleanup_events.length?{cleanup_events:ctx.cleanup_events}:{})};
   } catch(e) {
     // A closed CDP browser (released after inactivity, stopped, or gone with a
     // server restart) reopens on the next verb, once, on the same rung at the
@@ -433,7 +445,7 @@ export async function route(ctx,verb,b={},reopened=false) {
       const r=await route(ctx,verb,b,true);
       return {...r,cleanup_events:[event,...(r.cleanup_events||[])]};
     }
-    if(terminal(e)||verb==='stop'||verb==='goal'||nextRung(ctx,state.backend)>=ladder(ctx).length)throw e;
+    if(terminal(e)||!receipt||verb==='stop'||verb==='goal'||nextRung(ctx,state.backend)>=ladder(ctx).length)throw e;
     ctx.previous_routes.push({...state,previous_routes:undefined});
     const next=await launch(ctx,{url:state.url,profile:state.selected_profile||state.profile,selected_profile:state.selected_profile||state.profile},[...state.attempts,{backend:state.backend,verdict:'failed',error:e.message}],nextRung(ctx,state.backend));
     // An uncertain mutation must never be repeated in a second identity/context.
@@ -442,7 +454,8 @@ export async function route(ctx,verb,b={},reopened=false) {
   }
 }
 export async function run(input) {
-  try {return await route(input.context,input.verb,input.body||{});}catch(e){return {error:e.message,status:e.status||502,attempts:e.attempts,route:e.route,...(e.payload?.actions?{actions:e.payload.actions}:{}),...(input.context.cleanup_events?.length?{cleanup_events:input.context.cleanup_events}:{})};}
+  ownerPass=input.context?.owner_pass||'';
+  try {return await route(input.context,input.verb,input.body||{});}catch(e){return {error:e.message,status:e.status||502,attempts:e.attempts,route:e.route,...(e.payload?.actions?{actions:e.payload.actions}:{}),...(e.payload?.dialog?{dialog:e.payload.dialog}:{}),...(e.payload?.code?{code:e.payload.code}:{}),...(e.payload?.next?{next:e.payload.next}:{}),...(input.context.cleanup_events?.length?{cleanup_events:input.context.cleanup_events}:{})};}
 }
 // Node canonicalizes the module URL, but keeps the caller's symlink spelling
 // in argv. Compare canonical paths so /tmp on macOS still executes the driver.

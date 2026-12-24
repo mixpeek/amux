@@ -14288,6 +14288,28 @@ body.nav-side :is(.board-page-heading h1, .sx-head-title h2, .craft-title, .hk-h
 }
 :is(.bw-btn, .fe-tb-btn, .bv-btn, .vx-pbtn, .sx-preset, .board-add-btn, .file-view-tab):hover { background: color-mix(in srgb, var(--text) 6%, var(--bg)); }
 :is(.bw-btn, .fe-tb-btn).primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* The page's pop-up, above the picture it stopped. */
+.bw-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.bw-main > #bw-viewport { min-height: 0; }
+/* Live: the whole page is in view, and the wheel turns the page. */
+@media (min-width: 601px) { #bw-viewport[data-live] #bw-img { width: auto !important; max-width: 100%; max-height: max(320px, calc(100dvh - var(--bw-top, 400px) - var(--space-4))); } }
+#bw-viewport[data-live] { cursor: default !important; }
+#bw-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); padding: var(--space-1-5) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); font-size: var(--fs-sm); }
+#bw-control[hidden] { display: none; }
+#bw-control.taken { border-color: var(--accent); }
+#bw-control-text { flex: 1; min-width: 160px; }
+/* On a phone, a worker's browser is the picker, the switch and the picture. The
+   address and the keys come with Take over; setup belongs to your own browser. */
+@media (max-width: 600px) {
+  #browser-view[data-watching] :is([data-bw-chrome], #bw-backend, #bw-profile) { display: none !important; }
+  #browser-view[data-watching="look"] .bw-own { display: none; }
+  #browser-view[data-watching="have"] .bw-own { flex-wrap: nowrap; overflow-x: auto; }
+  #browser-view[data-watching="have"] .bw-own > * { flex-shrink: 0; }
+}
+#bw-dialog { margin-bottom: var(--space-2); padding: var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius-md); background: var(--card); }
+#bw-dialog[hidden], #bw-dialog [hidden] { display: none; }
+#bw-dialog-text { margin: var(--space-1) 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+.bw-dialog-row { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
 :is(.fe-tb-btn, .bv-btn, .sx-preset, .file-view-tab):is(.active, .on, [aria-pressed="true"]) { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font-weight: 600; }
 :is(.search-input, .bw-in, .lib-facet, .term-select, .term-input, .map-modal-input, .db-filter, .dict-modal-input, .dict-search, .home-find, .csv-search, .conn-picker-search, .ws-save-input, .map-sort-select) {
   box-sizing: border-box; min-height: var(--control-height); padding: 0 var(--space-2-5); border: 1px solid var(--border); border-radius: var(--radius-control);

@@ -822,6 +822,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwDialogAnswer": {
+      "kind": "command._bwDialogAnswer",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwFetch": {
       "kind": "command._bwFetch",
       "feedback_required": true,
@@ -960,6 +966,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwTakeOver": {
+      "kind": "command._bwTakeOver",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwToggleElements": {
       "kind": "command._bwToggleElements",
       "feedback_required": true,
@@ -992,6 +1004,12 @@
     },
     "_bwViewportKey": {
       "kind": "command._bwViewportKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bwWatch": {
+      "kind": "command._bwWatch",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

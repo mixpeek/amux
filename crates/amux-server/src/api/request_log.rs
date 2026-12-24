@@ -3146,6 +3146,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/browser/control",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/browser/live",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/browser/hold",
         methods: &["POST"],
     },

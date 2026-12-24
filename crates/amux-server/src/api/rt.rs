@@ -952,7 +952,7 @@ pub(crate) fn cross_origin(headers: &HeaderMap, uri: &axum::http::Uri) -> bool {
     !origin_host.eq_ignore_ascii_case(&host)
 }
 
-fn refuse_cross_origin(headers: &HeaderMap, path: &str) -> Response {
+pub(super) fn refuse_cross_origin(headers: &HeaderMap, path: &str) -> Response {
     let origin = headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
     tracing::warn!(path, origin, verdict = "rt_cross_origin_refused", measured = true, n_considered = 1,
         "realtime request from another origin refused");
