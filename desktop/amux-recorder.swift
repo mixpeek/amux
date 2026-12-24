@@ -120,7 +120,7 @@ extension AppDelegate {
         let go: () -> Void = {
             let r = NativeRecorder.shared
             if let e = r.start(sources: sources) { r.lastError = e; NSLog("amux-desktop: verdict=recorder_start_refused error=%@", e) }
-            else { self.addPicture(d) }
+            else { screenLedRecording = r.status()["id"] as? String ?? ""; self.addPicture(d) }
             self.recorderChanged()
         }
         guard d["mode"] as? String == "region", d["rect"] == nil, !desktopTestMode else { go(); return }

@@ -114,6 +114,7 @@ try:
         zoom(a, False)
         time.sleep(2)
         a.rec("op=meeting&mode=auto&system=1&film=" + film)
+        time.sleep(2)      # off, nothing is watched: it must first see that the last call left
         zoom(a, True)
         st = wait(a, lambda s: s.get("state") == "recording", 15)
         check(f"film={film}: the call is recorded with no question", st.get("state") == "recording" and face(st) != "ask", st)

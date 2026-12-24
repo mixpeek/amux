@@ -32,6 +32,7 @@ extension AppDelegate {
             // The camera is on only while a recording runs.
             if CameraBubble.shared.live && !r.isActive && !NativeRecorder.shared.isActive { CameraBubble.shared.close(why: r.lastError == nil ? "stopped" : "failed") }
             self?.pushScreenRecStatus()
+            GlobalDictation.shared.bar?.recordingChanged()
         }
         r.startShipping()
     }

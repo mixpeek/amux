@@ -14,6 +14,7 @@ func check(_ label: String, _ ok: Bool, _ detail: @autoclosure () -> String = ""
 
 @main struct DictBarCoreTest {
     static func main() {
+        buttons()
         // ── Two displays: a wide one at the origin and a laptop to its left. ──
         let wide = CGRect(x: 0, y: 125, width: 2560, height: 1285), lap = CGRect(x: -1512, y: 0, width: 1512, height: 900)
         var s = DictBarSpots()
@@ -220,6 +221,30 @@ func joins() {
     check("German nouns are left alone", j("Die Karte.", "und ", "", "de") == "Die Karte.")
     check("Japanese takes no space", j("\u{4ECA}\u{65E5}", "\u{660E}\u{65E5}", "", "ja") == "\u{4ECA}\u{65E5}")
     check("a terminal is skipped", dictJoinSkips("com.apple.Terminal") && !dictJoinSkips("com.apple.Notes"))
+}
+
+/// The bar's three buttons: where they are, and what a press does.
+func buttons() {
+    for v in [false, true] {
+        let b = dictBarButtons(vertical: v), all = CGRect(origin: .zero, size: b.size), name = v ? "upright" : "level"
+        let mid = CGPoint(x: b.size.width / 2, y: b.size.height / 2)
+        check("\(name): the middle, where the resting pill was, is Dictate", b.rects.first { $0.rect.contains(mid) }?.button == .dictate)
+        // The resting pill, 40 by 8: none of it may become a recording button.
+        let rest = v ? CGRect(x: mid.x - 4, y: mid.y - 20, width: 8, height: 40) : CGRect(x: mid.x - 20, y: mid.y - 4, width: 40, height: 8)
+        check("\(name): the whole resting pill is under Dictate", b.rects.first { $0.button == .dictate }!.rect.contains(rest))
+        check("\(name): three buttons, inside the pill, none over another", b.rects.count == 3 && b.rects.allSatisfy { all.contains($0.rect) }
+              && !b.rects.contains { x in b.rects.contains { $0.button != x.button && $0.rect.intersects(x.rect) } })
+    }
+    let up = dictBarButtons(vertical: true).rects
+    check("upright: Notetaker is at the top", up[0].button == .notes && up[0].rect.minY > up[1].rect.minY && up[1].rect.minY > up[2].rect.minY)
+    func r(_ a: Bool, _ f: Bool, _ led: Bool, _ only: Bool = false) -> DictBarRecording { DictBarRecording(active: a, filming: f, screenLed: led, screenOnly: only) }
+    check("nothing runs: both start", r(false, false, false).notes.act == .startNotes && r(false, false, false).screen.act == .startScreen && !r(false, false, false).any)
+    check("a stale screen mark does not matter with nothing running", r(false, false, true) == r(false, false, false))
+    check("notes run: stop them, or add the screen to the same recording", r(true, false, false).notes.act == .stop && r(true, false, false).screen.act == .addScreen && !r(true, false, false).screen.on)
+    check("notes with the screen: the picture stops alone", r(true, true, false).notes.act == .stop && r(true, true, false).screen.act == .dropScreen)
+    check("a screen recording: either button stops it all", r(true, true, true).notes.act == .stop && r(true, true, true).screen.act == .stop)
+    check("a screen recording whose picture was lost still stops", r(true, false, true).screen.act == .stop)
+    check("the older screen recorder stops from here too", r(false, false, false, true).screen.act == .stopScreenOnly && r(false, false, false, true).notes.act == .startNotes)
 }
 
 /// "press enter" at the end is a command; inside a sentence it is words.

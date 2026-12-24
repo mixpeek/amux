@@ -462,6 +462,7 @@ extension AppDelegate {
 
     /// The pill follows the recorder: shown when one starts, gone when it stops.
     func syncMeetingPill() {
+        GlobalDictation.shared.bar?.recordingChanged()
         let pill = MeetingPill.shared, on = NativeRecorder.shared.isActive
         switch pill.face {
         case .none, .ask: if on { pill.show(.recording) }
