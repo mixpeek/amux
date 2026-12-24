@@ -341,6 +341,26 @@ test('Work opened before the workers load offers them once they arrive, and keep
   expect(said[0]).toMatchObject({ verdict: 'work_track_list_stale', n_considered: 2, shown: 0 });
 });
 
+test('at every desktop width the pickers at the top are apart and each arrow opens its own', async ({ page }) => {
+  test.skip(narrow(page), 'a phone keeps them under the composer');
+  await boot(page, 'work');
+  const long = 'zz-a-worker-with-quite-a-long-name-for-a-picker';
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ ...base, name: long, running: true, status: 'idle' }, ...SESSIONS] }));
+  await page.evaluate(() => (window as any).fetchSessions());
+  await page.locator('#work-for').selectOption(long);
+  for (const width of [1024, 1280, 1512]) {
+    await page.setViewportSize({ width, height: 800 });
+    // What a click on each control's right end, where a picker's arrow is, would reach.
+    const hit = await page.evaluate(() => ['work-for', 'work-in', 'home-dir', 'home-engine'].filter(id => document.getElementById(id)!.offsetWidth).map(id => {
+      const el = document.getElementById(id)!, b = el.getBoundingClientRect();
+      const at = document.elementFromPoint(b.right - 8, b.top + b.height / 2);
+      return id + ':' + (at && el.contains(at) && b.right <= innerWidth ? 'ok' : (at?.id || at?.className || 'off screen'));
+    }));
+    expect(hit, 'at ' + width).toEqual(expect.arrayContaining(['work-for:ok', 'work-in:ok', 'home-dir:ok']));
+    expect(hit.filter(h => !h.endsWith(':ok')), 'at ' + width).toEqual([]);
+  }
+});
+
 test('a tracked job uses the chosen folder only when it is not a copy of the repo', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('amux_work_dir', '/tmp/zz-picked'));
   await boot(page, 'work');
