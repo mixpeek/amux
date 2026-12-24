@@ -4506,7 +4506,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/pages/{name}",
         methods: &["GET"],
     },
-    RouteEntry { path: "/pages/{name}/api/{*api_path}", methods: &["GET", "POST", "PUT", "PATCH", "DELETE"] },
+    RouteEntry { path: "/pages/{name}/api/{*api_path}", methods: &["*"] },
     RouteEntry {
         path: "/pages/{name}/",
         methods: &["GET"],
