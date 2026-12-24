@@ -284,3 +284,44 @@ test('Social card: a held post opens read-only, since its approval shows the wor
   await expect(modal).toContainText('Awaiting your approval');
   await modal.getByRole('button', { name: 'Close' }).click();
 });
+
+// Owner, 2026-12-24: "Make sure that the social scheduler in amux has Instagram
+// Reels as well." Reels were going out and the tab never said the word.
+test('Social scheduler: an Instagram video is offered and shown as a Reel or a Trial Reel', async ({ page }) => {
+  const created: any[] = [];
+  await openSocial(page, { created });
+  const formats = await page.evaluate(() => {
+    const f = (window as any)._sqFormat;
+    const ig = (x: object) => f({ platform: 'instagram', ...x });
+    return [ig({ file: '/m/a.mp4' }), ig({ file: '/m/a.MOV', trial: 'MANUAL' }), ig({ file: '/m/a.jpg' }), ig({ file: '/m/a.mp4', files: 3 }), f({ platform: 'x', file: '/m/a.mp4' })];
+  });
+  expect(formats).toEqual(['Reel', 'Trial Reel', 'Image', 'Carousel', '']);
+  await page.evaluate(() => { const w = window as any; const c = w._sqCardHtml({ id: 9, platform: 'instagram', account: 'mixpeek', caption: 'c', scheduled_at: 1, status: 'queued', file: '/m/a.mp4' }); const d = document.createElement('div'); d.id = 'one'; d.innerHTML = c; document.body.append(d); });
+  await expect(page.locator('#one .sq-fmt')).toHaveText('Reel');
+
+  await page.evaluate('_sqNew()');
+  await expect(page.locator('#modal-backdrop.open')).toBeVisible();
+  const reel = page.locator('#sq-new-reel');
+  await expect(reel, 'only while Instagram is picked').toBeHidden();
+  await page.locator('.sq-net', { hasText: 'Instagram' }).click();
+  await expect(reel).toBeVisible();
+  await expect(reel.locator('option:checked')).toHaveText('Reel');
+  const box = (await reel.boundingBox())!;
+  expect(box.x + box.width, 'it fits the screen').toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.locator('#sq-new-cap').fill('A trial reel');
+  await page.locator('#sq-new-path').fill('/Users/me/clip.mp4');
+  await reel.selectOption('MANUAL');
+  await page.locator('#sq-new-slot').check();
+  if (process.env.SQ_REEL_SHOT) await page.screenshot({ path: process.env.SQ_REEL_SHOT + test.info().project.name + '.png' });
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => created.length).toBe(1);
+  expect(created[0]).toMatchObject({ platforms: ['instagram'], trial: 'MANUAL', file: '/Users/me/clip.mp4', scheduled_at: 'next' });
+
+  // Text alone is refused here, before anything is queued.
+  await page.evaluate('_sqNew()');
+  await page.locator('.sq-net', { hasText: 'Instagram' }).click();
+  await page.locator('#sq-new-cap').fill('words only');
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect(page.getByText('Instagram needs a video (mp4 or mov) or a JPEG')).toBeVisible();
+  expect(created.length).toBe(1);
+});
