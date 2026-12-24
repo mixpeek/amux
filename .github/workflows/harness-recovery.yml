@@ -48,6 +48,12 @@ jobs:
           AMUX_RECOVERY_ARTIFACT_DIR: ${{ runner.temp }}/harness-recovery
           AMUX_REQUIRE_MEDIA_RECOVERY: 1
           AMUX_HOME: ${{ runner.temp }}/harness-recovery/controller-state
+          # No debug info, as rust.yml builds. With it, a cold amux-server
+          # build peaked at 11.9 GB and safe-cargo's 70% cap on this 16 GB
+          # runner (11.2 GB) stopped it on memory: 45 red runs from
+          # 2026-12-23 22:08 (AF-2016), each ending exit 124 mid-compile.
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_DEV_STRIP: symbols
         run: bash scripts/test-harness-recovery.sh
       - name: Assemble portable recovery evidence
         if: always()
