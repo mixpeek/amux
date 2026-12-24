@@ -202,9 +202,17 @@ async fn a_chat_delegate_reads_the_live_worker_without_ever_touching_it() {
 
     // 1b. Nothing but the owner comes into a Chat tab (owner, 2026-12-09): a
     // LANE posting to it is refused and pointed at the worker.
+    // A name without that lane's token is nobody, and is refused before that.
     let (code, r) = call(&app, "POST", "/api/sessions/social@chat/send", "some-helper",
         Some(json!({"text": "probe from a helper"}))).await;
-    assert_eq!(code, 403, "a lane cannot send into a Chat tab: {r}");
+    assert_eq!((code, r["code"].as_str()), (403, Some("chat_owner_only")), "{r}");
+    let token = amux_server::api::worker_identity::mint(&home, "some-helper").expect("token minted");
+    let req = Request::builder().method("POST").uri("/api/sessions/social@chat/send")
+        .header("x-amux-session", "some-helper").header("x-amux-worker-token", token.as_str()).header("content-type", "application/json")
+        .body(Body::from(json!({"text": "probe from a helper"}).to_string())).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status().as_u16(), 403, "a lane cannot send into a Chat tab");
+    let r: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(r["code"], "chat_tab_owner_only", "{r}");
 
     // 2. The API guard: a delegate identity may read, never change anything.
