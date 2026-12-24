@@ -12864,6 +12864,7 @@ body.intent-simple { --chrome-tab-h: 0px; }
 @media (hover: hover) and (pointer: fine) {
   .home-line .home-more { opacity: 0; }
   .home-line:hover .home-more, .home-line.on .home-more, .home-line .home-more:focus-visible { opacity: 1; }
+  .home-line:has(.home-more):is(:hover, .on) .home-row { padding-right: var(--space-12); }   /* a long title ends before the button */
 }
 .home-row-snip.needs { color: color-mix(in srgb, var(--yellow) 75%, var(--text)); }
 .home-row-snip.working { color: var(--dim); }

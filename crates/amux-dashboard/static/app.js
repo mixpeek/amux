@@ -23221,13 +23221,13 @@ function _richKind(path) {
 }
 // The files an answer hands over, each once. A longer list is already a list to
 // click through, so it gets no cards.
-function _richFilesHtml(root) {
+function _richFilesHtml(root, shown) {
   const seen = new Map();
   root.querySelectorAll('.md-file-link[data-file]:not([data-dir]), .file-link[data-path], .md-link[data-path], a[href^="https://drive.google.com/file/"], a[href^="https://docs.google.com/"]').forEach(a => {
     if (a.closest('pre')) return;
     const url = a.dataset.file || a.dataset.path ? '' : a.href, path = (a.dataset.file || a.dataset.path || '').replace(/(?::\d+){1,2}$/, '');
     const kind = url ? { label: (_richSource(url) || {}).name || 'Link', html: (_richSource(url) || {}).icon || '' } : _richKind(path);
-    if (!kind || seen.has(url || path)) return;
+    if (!kind || seen.has(url || path) || (shown || []).includes(path)) return;   // `shown`: a picture already drawn in place
     seen.set(url || path, { url, path, kind, name: url ? a.textContent.trim() : path.split('/').pop(), md: !!a.dataset.file });
   });
   if (!seen.size || seen.size > _RICH_FILES_MAX) return '';
@@ -23259,7 +23259,7 @@ function _richHtml(html, opts) {
   const t = document.createElement('template');
   t.innerHTML = html;
   const root = t.content;
-  const files = opts.files ? _richFilesHtml(root) : '';
+  const files = opts.files ? _richFilesHtml(root, opts.shown) : '';
   root.querySelectorAll('a[href^="http"]').forEach(a => {
     if (a.querySelector('img, svg') || a.closest('pre')) return;
     const src = _richSource(a.getAttribute('href'));
@@ -92305,11 +92305,11 @@ function _cvBodyHtml(p) {
     const k = names[tok.replace(/\.$/, '').toLowerCase()];
     return k ? pre + '<span class="cv-mention' + (k === me ? ' me' : '') + '">@' + tok + '</span>' : m;
   });
-  return _richHtml(h, { files: !/^person:/.test(p.author_key || '') && !_cvImageRefs(body).length }) + _cvThumbsHtml(body);
+  return _richHtml(h, { files: !/^person:/.test(p.author_key || ''), shown: _cvImageRefs(body).map(r => r.path) }) + _cvThumbsHtml(body);
 }
 // Files, cards and workers named in rendered text open on a click.
 function _cvEnrichHtml(html, body) {
-  return _richHtml(_linkifyCardIds(_linkifyWorkerNames(_cvLinkPaths(html))), { files: !_cvImageRefs(body).length }) + _cvThumbsHtml(body);
+  return _richHtml(_linkifyCardIds(_linkifyWorkerNames(_cvLinkPaths(html))), { files: true, shown: _cvImageRefs(body).map(r => r.path) }) + _cvThumbsHtml(body);
 }
 function _cvThumbsHtml(body) {
   const imgs = _cvImageRefs(body);

@@ -56,7 +56,7 @@ test('a table copies, opens full screen and downloads as CSV', async ({ page }, 
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       write: async (items: any[]) => { (window as any)._got.push(await (await items[0].getType('text/plain')).text()); }, writeText: async (t: string) => { (window as any)._got.push(t); } } });
   });
-  await a.locator('.rich-table').hover();
+  if (await page.evaluate(() => matchMedia('(hover: hover)').matches)) await a.locator('.rich-table').hover();   // a touch screen always shows the buttons
   await a.getByRole('button', { name: 'Copy table' }).click();
   await expect.poll(() => page.evaluate(() => (window as any)._got[0])).toBe('Project\tWhat happened\nMineral survey\tPrototype built, "18,300" tiles\nProposal\tDrafted');
   await a.getByRole('button', { name: 'Expand table' }).click();
@@ -81,6 +81,13 @@ test('the same layer draws Messages, Home and Ask; many files stay a list; a scr
   expect(has.mine, 'your own post has no card').toEqual([1, 1, 0, 2]);
   expect(has.home).toEqual([1, 1, 1, 2]);
   expect(has.ask.slice(0, 2)).toEqual([1, 1]);
+  // A picture is drawn in place; the PDF beside it still gets its card. A link to a page of amux stays one.
+  const mixed = await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.innerHTML = (window as any)._cvBodyHtml({ body: '[shot.png](/tmp/out/shot.png) and [notes.pdf](/tmp/out/notes.pdf), [stats](/api/logs/stats)', author_key: 'worker:x', mentions: [] });
+    return { cards: [...d.querySelectorAll('.rich-file-n')].map(e => e.textContent), file: d.querySelector('[data-path$="notes.pdf"], [data-file$="notes.pdf"]') !== null, page: d.querySelector('a[href="/api/logs/stats"]') !== null };
+  });
+  expect(mixed).toEqual({ cards: ['notes.pdf'], file: true, page: true });
   const odd = await page.evaluate(() => {
     const w = window as any, d = document.createElement('div');
     d.innerHTML = w._chatMarkdown([1, 2, 3, 4, 5].map(i => `[f${i}.pdf](/tmp/f${i}.pdf)`).join(' '), { files: true });

@@ -509,6 +509,15 @@ test('a long title is cut short before its time, never under it', async ({ page 
   await t.locator('.home-row-title').evaluate(e => { e.textContent = 'A very long title that does not fit in this narrow list at all, whatever its width is'; });
   const title = (await t.locator('.home-row-title').boundingBox())!, when = (await t.locator('.home-row-when').boundingBox())!;
   expect(title.x + title.width).toBeLessThanOrEqual(when.x);
+});
+
+test('a long title is cut short before its row menu, never under it', async ({ page }) => {
+  await boot(page, 'work');
+  const t = page.locator('#home-list [data-work="zz-done"]').first();
+  await t.locator('.home-row-title').evaluate(e => { e.textContent = 'A very long title that does not fit in this narrow list at all, whatever its width is'; });
+  if (await page.evaluate(() => matchMedia('(hover: hover)').matches)) await t.hover();   // where the button shows on hover
+  const title = (await t.locator('.home-row-title').boundingBox())!, more = (await page.locator('.home-more[data-work="zz-done"]').boundingBox())!;
+  expect(title.x + title.width).toBeLessThanOrEqual(more.x);
   await expect(page.locator('#home-list')).not.toContainText('Clear');
 });
 
