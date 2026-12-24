@@ -37,7 +37,7 @@ final class GlobalDictation {
     // The take.
     private var running = false
     private var stopAsked = false
-    private var take: AnyObject?           // DictationTake (macOS 26)
+    private var take: DictTake?            // DictationTake on macOS 26, else RelayTake
     private var warm: AnyObject?           // the recognizer kept ready
     private var warming = false
     private var engine: AVAudioEngine?
@@ -94,11 +94,11 @@ final class GlobalDictation {
     }
 
     func start() {
-        guard #available(macOS 26.0, *) else { dlog("verdict=global_dictation_off why=needs_macos_26"); return }
         // A quiet test copy never shows a bar or listens to the owner's keys.
         guard !desktopTestMode || ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_DICTBAR"] == "1" else { return }
         let b = DictationBar()
         b.onClick = { [weak self] in self?.clicked() }
+        b.onCancel = { [weak self] in self?.cancel() }
         bar = b
         if !UserDefaults.standard.bool(forKey: "dictationBarHidden") { b.show() }
         // Takes saved while the server could not be reached go now, then every 30 s.
@@ -188,7 +188,7 @@ final class GlobalDictation {
             guard !down else { return }
             down = true; used = false
             if running { return }   // a take started by a click: 🌐 ends it on release
-            if let who = fnOwner() { dlog("verdict=global_dictation_fn_left_to app=\(who.replacingOccurrences(of: " ", with: "_"))"); used = true; return }
+            if let who = fnOwner() { dlog("verdict=global_dictation_fn_left_to app=\(who.replacingOccurrences(of: " ", with: "_"))"); used = true; sayFnOwner(who); return }
             pressedAt = Date()
             pressedUp = at
             target = NSWorkspace.shared.frontmostApplication
@@ -219,6 +219,7 @@ final class GlobalDictation {
                 // the take it started stays open.
                 if !used, Self.prefs.doubleTapOn, doubleTap.tap(pressed: pressedUp, released: at) {
                     dlog("verdict=global_dictation_double_tap app=\(target?.bundleIdentifier ?? "-") press_ms=\(pressMs) from=hold stays_open=1")
+                    bar?.staysOpen()
                 } else { doubleTap.reset(); finish() }
             }
             else if running { finish() }       // 🌐 tapped during a clicked or double-tapped take
@@ -360,7 +361,7 @@ final class GlobalDictation {
     /// Audio before the recognizer is ready waits in `pending`, then goes in first.
     private func heard(_ buf: AVAudioPCMBuffer) {
         lock.lock()
-        if #available(macOS 26.0, *), let t = take as? DictationTake {
+        if let t = take {
             lock.unlock()
             t.ingest(buf)
         } else {
@@ -384,8 +385,21 @@ final class GlobalDictation {
         lock.lock(); pending = []; lock.unlock()
     }
 
+    /// The on-device recognizer when this Mac has one ready, else a recording
+    /// the server hears (amux-dictation-relay.swift).
+    @MainActor private func newTake(_ hints: [String]) async throws -> DictTake {
+        if #available(macOS 26.0, *), !relayOnly {
+            if let w = warm as? DictationTake { warm = nil; return w }
+            do { return try await DictationTake(hints: hints) } catch DictationError.unavailable(let why) {
+                dlog("verdict=global_dictation_relay why=\(why.replacingOccurrences(of: " ", with: "_"))")
+            }
+        }
+        return RelayTake()
+    }
+    /// Tests: take the older Mac's path on this one.
+    private var relayOnly: Bool { desktopTestMode && ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_DICT_RELAY"] == "1" }
+
     private func begin(how: String) {
-        guard #available(macOS 26.0, *) else { return }
         guard !running else { return }
         switch fileFeed ? .authorized : AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
@@ -426,14 +440,13 @@ final class GlobalDictation {
         limitWarn?.cancel(); limitWarn = warn
         if limit > 120 { DispatchQueue.main.asyncAfter(deadline: .now() + limit - 60, execute: warn) }
         DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: lw)
-        bar?.recording(true)
+        bar?.recording(true, handsFree: !held)
         chime("Tink")
         let t0 = Date()
         let h = expected
         Task { @MainActor in
             do {
-                let t: DictationTake
-                if let w = self.warm as? DictationTake { t = w; self.warm = nil } else { t = try await DictationTake(hints: h) }
+                let t = try await self.newTake(h)
                 t.onLevel = { [weak self] v in self?.bar?.level(v) }
                 let early: [AVAudioPCMBuffer] = self.lock.withLock {
                     let e = self.pending
@@ -443,7 +456,7 @@ final class GlobalDictation {
                     return e
                 }
                 let lost = self.micAt.map { Int($0.timeIntervalSince(self.pressedAt) * 1000) } ?? -1
-                dlog("verdict=global_dictation_started how=\(how) setup_ms=\(Int(Date().timeIntervalSince(t0) * 1000)) mic_after_press_ms=\(lost) buffered=\(early.count) app=\(self.target?.bundleIdentifier ?? "-")")
+                dlog("verdict=global_dictation_started how=\(how) setup_ms=\(Int(Date().timeIntervalSince(t0) * 1000)) mic_after_press_ms=\(lost) buffered=\(early.count) engine=\(t is RelayTake ? "server" : "device") app=\(self.target?.bundleIdentifier ?? "-")")
                 if self.stopAsked { self.finish() }
             } catch {
                 self.running = false
@@ -461,8 +474,8 @@ final class GlobalDictation {
     }
 
     private func finish(tooLong: Bool = false) {
-        guard #available(macOS 26.0, *), running else { return }
-        guard let t = take as? DictationTake else { stopAsked = true; return }
+        guard running else { return }
+        guard let t = take else { stopAsked = true; return }
         let stopAt = Date(), cancelled = cancelAsked
         limitWork?.cancel(); limitWarn?.cancel()
         holdEscape(false)
@@ -479,17 +492,18 @@ final class GlobalDictation {
                 self.running = false
                 self.prepare()
                 let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
+                if let relay = t as? RelayTake { self.relayed(r, relay, context: context, ms: ms, stopAt: stopAt, cancelled: cancelled, tooLong: tooLong); return }
                 // The server's engine is OpenAI: its words are typed, Apple's
                 // only when it does not answer in time.
                 if self.serverFirst, !cancelled, !tooLong, r.ms >= 300, (r.audio?.count ?? 0) > 2000 {
-                    self.bar?.say("Writing\u{2026}", seconds: Self.serverWait(ms: ms) + 2)
+                    self.bar?.finishing(true)
                     let into = self.target
                     self.serverWords(r, ms: ms, app: into, extra: context.isEmpty ? [:] : ["context": context]) { [weak self] heard, by in
                         guard let self = self else { return }
                         let apple = dictApply(r.text, self.dictionary)
                         let server = heard ?? ""
                         let text = server.isEmpty ? apple : server
-                        self.bar?.unsay()
+                        self.bar?.finishing(false)
                         self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
                         let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
                         dlog("verdict=global_dictation_done words=\(words) ms=\(ms) stop_to_text_ms=\(self.lastStopToTextMs) by=\(server.isEmpty ? "apple" : "server") server_engine=\(by) apple_words=\(apple.split(separator: " ").count) app=\(self.target?.bundleIdentifier ?? "-")")
@@ -544,6 +558,64 @@ final class GlobalDictation {
                 dlog("verdict=global_dictation_failed error=\(error.localizedDescription)")
                 self.bar?.say("Dictation failed")
             }
+        }
+    }
+
+    /// The server hears the take, then its words go in where they were spoken.
+    /// The take is on disk first, so a server that cannot be reached, or an app
+    /// that quits, loses nothing: it is sent again and lands in history.
+    private func relayed(_ r: DictationResult, _ t: RelayTake, context: [String: Any] = [:], ms: Int, stopAt: Date, cancelled: Bool, tooLong: Bool) {
+        if cancelled {
+            electronDone(why: "cancel")
+            dlog("verdict=global_dictation_cancelled words=-1 ms=\(ms)")
+            bar?.say("Cancelled \u{00B7} click to undo", seconds: 5) { [weak self] in
+                guard let self = self, !self.running else { return }
+                self.target = NSWorkspace.shared.frontmostApplication
+                self.relayed(r, t, ms: ms, stopAt: Date(), cancelled: false, tooLong: false)
+            }
+            return
+        }
+        if ms < 300 || t.silent {
+            electronDone(why: "empty")
+            dlog("verdict=global_dictation_silent ms=\(ms) loudest_db=\(Int(t.loudestDb))")
+            bar?.say(ms < 300 ? "Too short to hear" : "Heard nothing. Check the microphone in Dictation")
+            return
+        }
+        let into = target, spokenTo = target?.processIdentifier, serial = takeSerial
+        bar?.finishing(true)
+        save(r, ms: ms, app: into, extra: context.isEmpty ? [:] : ["context": context]) { [weak self] stored in
+            guard let self = self else { return }
+            // Audio the server cannot read is over; any other missing text waits.
+            let text = stored?["text"] as? String ?? ((stored?["code"] as? String) == "audio_unreadable" ? "" : nil)
+            let current = serial == self.takeSerial && !self.running
+            if current { self.bar?.finishing(false) }
+            let wait = Int(Date().timeIntervalSince(stopAt) * 1000)
+            guard let text = text else {
+                self.electronDone(why: "unreachable")
+                dlog("verdict=global_dictation_relay_waiting ms=\(ms) wait_ms=\(wait)")
+                if current { self.bar?.say("Saved. amux will transcribe it when it is reachable", seconds: 5) }
+                return
+            }
+            guard !text.isEmpty else {
+                self.electronDone(why: "empty")
+                dlog("verdict=global_dictation_empty ms=\(ms) sent_to_server=1")
+                if current { self.bar?.say("Heard no words") }
+                return
+            }
+            self.lastText = text
+            self.lastStopToTextMs = wait
+            // A test copy does not depend on which app the owner is using.
+            let front = desktopTestMode ? (Self.testMoved ? nil : spokenTo) : NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
+            guard !tooLong, dictMayPasteLate(spokenTo: spokenTo, inFront: front, takeRunning: self.running) else {
+                self.electronDone(why: "late")
+                dlog("verdict=global_dictation_relay_kept words=\(words) wait_ms=\(wait) running=\(self.running ? 1 : 0)")
+                if current { self.bar?.say("Ready \u{00B7} click to paste it here", seconds: 8) { [weak self] in self?.pasteLast() } }
+                return
+            }
+            let pasted = self.insert(text, into: into)
+            dlog("verdict=global_dictation_done words=\(words) ms=\(ms) stop_to_text_ms=\(wait) pasted=\(pasted ? 1 : 0) engine=server")
+            self.refreshDictionary()
         }
     }
 
@@ -926,7 +998,7 @@ private func floatingPanel(_ r: NSRect) -> NSPanel {
 }
 
 final class DictationBar {
-    enum Shows { case idle, hover, recording, message }
+    enum Shows { case idle, hover, recording, finishing, message }
     private let panel: NSPanel
     private let view: BarView
     private var zones: NSPanel?
@@ -935,9 +1007,10 @@ final class DictationBar {
     private var onID = ""          // the display it is on now
     private(set) var shows = Shows.idle
     private var messageWork: DispatchWorkItem?
-    private var startedAt = Date()
-    private var ticker: Timer?
     var onClick: (() -> Void)?
+    var onCancel: (() -> Void)?
+    /// A take that runs until it is ended shows its own ✕ and ✓; a held key needs neither.
+    var handsFree = false
 
     /// The bar as drawn, for a test's screenshot: taken from the view, so a test
     /// copy's bar never has to appear on the owner's screen.
@@ -1030,9 +1103,10 @@ final class DictationBar {
     /// The pill's size for what it shows, before turning it upright at a side.
     private func pillSize() -> NSSize {
         switch shows {
-        case .idle: return NSSize(width: 44, height: 10)
-        case .hover: return NSSize(width: 64, height: 26)
-        case .recording: return NSSize(width: vertical ? 110 : 150, height: 32)
+        case .idle: return NSSize(width: 40, height: 8)
+        case .hover: return NSSize(width: 50, height: 30)
+        case .recording: return NSSize(width: handsFree ? 94 : 68, height: 30)
+        case .finishing: return NSSize(width: 68, height: 30)
         case .message: return NSSize(width: 0, height: 0)
         }
     }
@@ -1048,11 +1122,10 @@ final class DictationBar {
         var p = pillSize()
         if vertical { p = NSSize(width: p.height, height: p.width) }
         let label = view.labelText
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         var l = NSSize.zero
         if !label.isEmpty {
-            let w = (label as NSString).size(withAttributes: [.font: font]).width
-            l = NSSize(width: ceil(w) + 22, height: 26)
+            let w = view.labelString.size().width
+            l = shows == .message ? NSSize(width: ceil(w) + 32, height: 40) : NSSize(width: ceil(w) + 24, height: 30)
         }
         let g = DictationBar.gap
         var pill = NSRect.zero, lab = NSRect.zero, frame = NSRect.zero
@@ -1101,28 +1174,51 @@ final class DictationBar {
     }
 
     func hover(_ on: Bool) {
-        if shows == .recording || shows == .message { return }
+        if shows == .recording || shows == .finishing || shows == .message { return }
         setShows(on ? .hover : .idle)
     }
 
-    func recording(_ on: Bool) {
+    /// The server is hearing the take: the pill turns instead of vanishing, so
+    /// the wait is seen.
+    func finishing(_ on: Bool) {
+        spin?.invalidate(); spin = nil
+        guard on else {
+            if shows == .finishing { setShows(view.mouseInside ? .hover : .idle); if UserDefaults.standard.bool(forKey: "dictationBarHidden") { hide() } }
+            return
+        }
+        messageWork?.cancel(); view.message = ""
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        setShows(.finishing)
+        spin = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
+            guard let self = self, self.shows == .finishing else { return }
+            self.view.turn += 1
+            self.view.needsDisplay = true
+        }
+    }
+    private var spin: Timer?
+    private var taking = false      // a take is on, whatever the bar shows
+
+    /// A held take became hands-free, so it needs its own way out: ✕ and ✓.
+    func staysOpen() {
+        guard taking, !handsFree else { return }
+        handsFree = true
+        guard shows == .recording else { return }
+        layout(animated: true)
+        view.needsDisplay = true
+    }
+
+    func recording(_ on: Bool, handsFree: Bool = false) {
         messageWork?.cancel()
         view.message = ""
+        self.handsFree = on && handsFree
+        taking = on
         if on {
-            startedAt = Date()
-            view.levels = Array(repeating: 0, count: 9)
-            ticker?.invalidate()
-            ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                guard let self = self else { return }
-                self.view.elapsed = Int(Date().timeIntervalSince(self.startedAt))
-                self.view.needsDisplay = true
-            }
-            view.elapsed = 0
+            finishing(false)
+            view.levels = Array(repeating: 0, count: 5)
             if !panel.isVisible { panel.orderFrontRegardless() }
             layout(animated: false, in: screen())
             setShows(.recording)
         } else {
-            ticker?.invalidate(); ticker = nil
             // Back to where it lives, if the take showed on another display.
             let away = !spots.home.isEmpty && onID != spots.home
             if away { onID = "" }
@@ -1133,8 +1229,8 @@ final class DictationBar {
 
     func level(_ v: Double) {
         guard shows == .recording else { return }
-        view.levels.removeFirst()
-        view.levels.append(CGFloat(v))
+        // Newest in the middle, moving outwards both ways.
+        view.levels = [CGFloat(v)] + view.levels.dropLast()
         view.needsDisplay = true
     }
 
@@ -1161,7 +1257,7 @@ final class DictationBar {
             self.messageAction = nil
             self.view.message = ""
             // A word during a take (the time limit is near) gives way to the take again.
-            if self.ticker != nil { self.setShows(.recording); return }
+            if self.taking { self.setShows(.recording); return }
             self.shows = self.view.mouseInside ? .hover : .idle
             self.layout(animated: true)
             if UserDefaults.standard.bool(forKey: "dictationBarHidden") { self.hide() }
@@ -1190,7 +1286,7 @@ final class DictationBar {
             guard hypot(dx, dy) > 3 else { return }
             dragging = true
             // Mid-take it moves as it is, still listening.
-            if shows != .idle && shows != .recording { shows = .idle; layout(animated: false) ; dragOrigin = NSPoint(x: m.x - panel.frame.width / 2, y: m.y - panel.frame.height / 2); dragFrom = m }
+            if shows != .idle && shows != .recording && shows != .finishing { shows = .idle; layout(animated: false) ; dragOrigin = NSPoint(x: m.x - panel.frame.width / 2, y: m.y - panel.frame.height / 2); dragFrom = m }
             showZones()
         }
         panel.setFrameOrigin(NSPoint(x: dragOrigin.x + dx, y: dragOrigin.y + dy))
@@ -1210,14 +1306,18 @@ final class DictationBar {
             a()
             return
         }
-        if !dragging { onClick?(); return }
+        if !dragging {
+            if shows == .finishing { return }
+            if shows == .recording, handsFree, view.cancelRect.contains(NSPoint(x: pointer.x - panel.frame.minX, y: pointer.y - panel.frame.minY)) { onCancel?(); return }
+            onClick?(); return
+        }
         dragging = false
         let scr = screen()
         let pill = view.pillRect.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
         put(over, centre: NSPoint(x: pill.midX, y: pill.midY), in: scr)
         zones?.orderOut(nil)
         zones = nil
-        if shows != .recording { shows = view.mouseInside ? .hover : .idle }
+        if shows != .recording && shows != .finishing { shows = view.mouseInside ? .hover : .idle }
         layout(animated: true, in: scr)
     }
 
@@ -1284,15 +1384,19 @@ final class DictationBar {
     }
 }
 
-// The amux brand on the floating bar: a blue-gray pill, blue accent for what
-// is live, the brand's error red for recording. The bar sits over any app, so
-// it carries amux's own colors, not the system accent.
+// The bar sits over any app, so it is black on every wallpaper and in both
+// themes, with the blue accent only where you can drop it (owner, 2026-12-23:
+// mirror Athena's bar).
 private enum DictBarColor {
-    static let graphite = NSColor(srgbRed: 42/255, green: 45/255, blue: 50/255, alpha: 1)   // #2A2D32
-    static let line = NSColor(srgbRed: 67/255, green: 70/255, blue: 76/255, alpha: 1)       // #43464C
+    static let ink = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    static let line = NSColor(srgbRed: 48/255, green: 48/255, blue: 48/255, alpha: 1)
+    static let restLine = NSColor(srgbRed: 163/255, green: 163/255, blue: 163/255, alpha: 0.7)
+    static let raised = NSColor(srgbRed: 48/255, green: 48/255, blue: 47/255, alpha: 1)
+    static let raisedLine = NSColor(srgbRed: 91/255, green: 91/255, blue: 89/255, alpha: 1)
+    static let cancel = NSColor(srgbRed: 77/255, green: 74/255, blue: 67/255, alpha: 1)
+    static let quiet = NSColor(srgbRed: 102/255, green: 102/255, blue: 102/255, alpha: 1)
+    static let text = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     static let accent = NSColor(srgbRed: 67/255, green: 110/255, blue: 229/255, alpha: 1)   // #436EE5
-    static let text = NSColor(srgbRed: 223/255, green: 227/255, blue: 236/255, alpha: 1)    // #DFE3EC
-    static let recording = NSColor(srgbRed: 239/255, green: 67/255, blue: 67/255, alpha: 1) // #EF4343
 }
 
 private final class ZonesView: NSView {
@@ -1301,7 +1405,7 @@ private final class ZonesView: NSView {
     override func draw(_ dirty: NSRect) {
         for (pl, r) in zones {
             let p = NSBezierPath(roundedRect: r, xRadius: min(r.width, r.height) / 2, yRadius: min(r.width, r.height) / 2)
-            (pl == hot ? DictBarColor.accent.withAlphaComponent(0.3) : DictBarColor.graphite.withAlphaComponent(0.25)).setFill()
+            (pl == hot ? DictBarColor.accent.withAlphaComponent(0.3) : DictBarColor.ink.withAlphaComponent(0.25)).setFill()
             p.fill()
             p.lineWidth = 1.5
             p.setLineDash([6, 4], count: 2, phase: 0)
@@ -1314,8 +1418,8 @@ private final class ZonesView: NSView {
 final class BarView: NSView {
     weak var bar: DictationBar?
     var pillRect = NSRect.zero, labelRect = NSRect.zero
-    var levels: [CGFloat] = Array(repeating: 0, count: 9)
-    var elapsed = 0
+    var levels: [CGFloat] = Array(repeating: 0, count: 5)
+    var turn = 0
     var message = ""
     private(set) var mouseInside = false
     private var hoverWork: DispatchWorkItem?
@@ -1324,7 +1428,7 @@ final class BarView: NSView {
         guard let b = bar else { return "" }
         if b.shows == .message { return message }
         if b.shows == .hover {
-            return GlobalDictation.shared.fnHint
+            return GlobalDictation.shared.fnHint.text
         }
         return ""
     }
@@ -1365,89 +1469,108 @@ final class BarView: NSView {
         return pillRect.contains(local) || labelRect.contains(local) ? self : nil
     }
 
+    /// The words beside or in place of the pill, as drawn: the key is bold.
+    var labelString: NSAttributedString {
+        let t = labelText, message = bar?.shows == .message
+        let size: CGFloat = message ? 13 : 14
+        let a = NSMutableAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .regular), .foregroundColor: DictBarColor.text])
+        let key = message ? "" : GlobalDictation.shared.fnHint.key
+        if !key.isEmpty, let r = t.range(of: key, options: .backwards) {
+            a.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .semibold), range: NSRange(r, in: t))
+        }
+        return a
+    }
+
+    /// The ✕ of a hands-free take, in the panel's own points.
+    var cancelRect: NSRect {
+        guard let b = bar, b.shows == .recording, b.handsFree else { return .zero }
+        return b.vertical ? NSRect(x: pillRect.minX, y: pillRect.maxY - 28, width: pillRect.width, height: 28)
+                          : NSRect(x: pillRect.minX, y: pillRect.minY, width: 28, height: pillRect.height)
+    }
+
+    // The bar's look: black, quiet and small. At rest a thin translucent
+    // capsule; under the pointer a microphone and how to dictate; in a take
+    // white level bars that grow from the middle, with ✕ and ✓ when it runs
+    // hands-free; while the words come back, a turning ring.
     override func draw(_ dirty: NSRect) {
         guard let b = bar else { return }
-        if !labelRect.isEmpty { drawLabel(labelText) }
+        if !labelRect.isEmpty { drawLabel() }
         guard !pillRect.isEmpty else { return }
         let r = pillRect.insetBy(dx: 0.5, dy: 0.5)
         let rad = min(r.width, r.height) / 2
         let pill = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
-        DictBarColor.graphite.withAlphaComponent(b.shows == .idle ? 0.6 : 0.92).setFill()
-        pill.fill()
-        (b.shows == .recording ? DictBarColor.accent.withAlphaComponent(0.55) : DictBarColor.line).setStroke()
+        switch b.shows {
+        case .idle: DictBarColor.ink.withAlphaComponent(0.5).setFill(); pill.fill(); DictBarColor.restLine.setStroke()
+        case .hover: DictBarColor.raised.setFill(); pill.fill(); DictBarColor.raisedLine.setStroke()
+        default: DictBarColor.ink.setFill(); pill.fill(); DictBarColor.line.setStroke()
+        }
         pill.lineWidth = 1
         pill.stroke()
         switch b.shows {
         case .idle, .message: break
-        case .hover: drawMic(in: r)
-        case .recording: drawRecording(in: r, vertical: b.vertical)
+        case .hover: symbol("mic.fill", 14, .semibold, DictBarColor.text, at: NSPoint(x: r.midX, y: r.midY))
+        case .recording: drawRecording(in: r, vertical: b.vertical, handsFree: b.handsFree)
+        case .finishing: drawFinishing(in: r)
         }
     }
 
-    private func drawLabel(_ t: String) {
+    private func drawLabel() {
         let r = labelRect.insetBy(dx: 0.5, dy: 0.5)
         let p = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
-        DictBarColor.graphite.withAlphaComponent(0.92).setFill()
+        DictBarColor.ink.withAlphaComponent(0.92).setFill()
         p.fill()
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: DictBarColor.text]
-        let s = (t as NSString).size(withAttributes: attrs)
-        (t as NSString).draw(at: NSPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2), withAttributes: attrs)
+        DictBarColor.line.setStroke(); p.lineWidth = 1; p.stroke()
+        let t = labelString, s = t.size()
+        t.draw(at: NSPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2))
     }
 
-    private func drawMic(in r: NSRect) {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        guard let img = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Dictate")?.withSymbolConfiguration(cfg) else { return }
+    private func symbol(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, at c: NSPoint) {
+        let cfg = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) else { return }
         let tinted = NSImage(size: img.size, flipped: false) { rect in
-            img.draw(in: rect); DictBarColor.accent.set(); rect.fill(using: .sourceAtop); return true
+            img.draw(in: rect); color.set(); rect.fill(using: .sourceAtop); return true
         }
-        tinted.draw(in: NSRect(x: r.midX - img.size.width / 2, y: r.midY - img.size.height / 2, width: img.size.width, height: img.size.height))
+        tinted.draw(in: NSRect(x: c.x - img.size.width / 2, y: c.y - img.size.height / 2, width: img.size.width, height: img.size.height))
     }
 
-    private func drawRecording(in r: NSRect, vertical: Bool) {
-        // Laid out across; at a side the same drawing turned upright.
-        NSGraphicsContext.saveGraphicsState()
-        var w = r.width, h = r.height
-        if vertical {
-            let t = NSAffineTransform()
-            t.translateX(by: r.minX, yBy: r.maxY)
-            t.rotate(byDegrees: -90)
-            t.concat()
-            w = r.height; h = r.width
-        } else {
-            let t = NSAffineTransform(); t.translateX(by: r.minX, yBy: r.minY); t.concat()
+    private func drawRecording(in r: NSRect, vertical: Bool, handsFree: Bool) {
+        // Ten bars, the newest level in the middle, softer towards the ends.
+        let fall: [CGFloat] = [1, 0.9, 0.78, 0.64, 0.5], thick: CGFloat = 2, step: CGFloat = 4
+        for i in 0..<10 {
+            let from = i < 5 ? 4 - i : i - 5
+            let v = levels.indices.contains(from) ? max(0, min(1, levels[from])) : 0
+            let len = round(2 + v * 16 * fall[from])
+            (len > 2 ? DictBarColor.text : DictBarColor.quiet).setFill()
+            let along = (CGFloat(i) - 4.5) * step
+            let bar = vertical ? NSRect(x: r.midX - len / 2, y: r.midY - along - thick / 2, width: len, height: thick)
+                               : NSRect(x: r.midX + along - thick / 2, y: r.midY - len / 2, width: thick, height: len)
+            NSBezierPath(roundedRect: bar, xRadius: 1, yRadius: 1).fill()
         }
-        // Red dot.
-        DictBarColor.recording.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 12, y: h / 2 - 4, width: 8, height: 8)).fill()
-        // Level bars.
-        let n = levels.count, bw: CGFloat = 3, gapW: CGFloat = 2.5
-        let x0: CGFloat = 28
-        DictBarColor.accent.setFill()
-        for i in 0..<n {
-            let v = max(0.12, min(1, levels[i]))
-            let bh = max(3, (h - 14) * v)
-            NSBezierPath(roundedRect: NSRect(x: x0 + CGFloat(i) * (bw + gapW), y: h / 2 - bh / 2, width: bw, height: bh), xRadius: 1.5, yRadius: 1.5).fill()
+        guard handsFree else { return }
+        let off: CGFloat = 15
+        let x = vertical ? NSPoint(x: r.midX, y: r.maxY - off) : NSPoint(x: r.minX + off, y: r.midY)
+        let ok = vertical ? NSPoint(x: r.midX, y: r.minY + off) : NSPoint(x: r.maxX - off, y: r.midY)
+        func disc(_ c: NSPoint, _ color: NSColor) { color.setFill(); NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)).fill() }
+        disc(x, DictBarColor.cancel); symbol("xmark", 8, .heavy, DictBarColor.text, at: x)
+        disc(ok, DictBarColor.text); symbol("checkmark", 8, .heavy, DictBarColor.ink, at: ok)
+    }
+
+    private func drawFinishing(in r: NSRect) {
+        for i in 0..<8 {
+            let a = CGFloat(i) * .pi / 4, age = (turn - i) % 8
+            DictBarColor.text.withAlphaComponent(1 - CGFloat(age < 0 ? age + 8 : age) * 0.11).setFill()
+            NSBezierPath(ovalIn: NSRect(x: r.midX + cos(-a) * 7 - 1.25, y: r.midY + sin(-a) * 7 - 1.25, width: 2.5, height: 2.5)).fill()
         }
-        // Elapsed, across only.
-        if !vertical {
-            let t = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: DictBarColor.text.withAlphaComponent(0.85)]
-            let s = (t as NSString).size(withAttributes: attrs)
-            (t as NSString).draw(at: NSPoint(x: w - 34 - s.width, y: h / 2 - s.height / 2), withAttributes: attrs)
-        }
-        // Stop.
-        DictBarColor.text.withAlphaComponent(0.9).setFill()
-        NSBezierPath(roundedRect: NSRect(x: w - 22, y: h / 2 - 5, width: 10, height: 10), xRadius: 2, yRadius: 2).fill()
-        NSGraphicsContext.restoreGraphicsState()
     }
 }
 
 extension GlobalDictation {
     /// What hovering the bar says: how to dictate from here.
-    var fnHint: String {
+    /// `key` is the part drawn bold.
+    var fnHint: (text: String, key: String) {
         let k = GlobalDictation.prefs.hold
-        if k == .fn, let who = fnOwnerName { return "Click to dictate (fn is \(who)'s)" }
-        return "Dictate  \(k.short)"
+        if k == .fn, let who = fnOwnerName { return ("Click to dictate (fn is \(who)'s)", "") }
+        return ("Dictate  \(k.short)", k.short)
     }
     fileprivate var fnOwnerName: String? {
         if desktopTestMode { return nil }
@@ -1455,6 +1578,17 @@ extension GlobalDictation {
         if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.athenaintel.desktop").isEmpty,
            UserDefaults.standard.object(forKey: "globalDictationYieldToAthena") as? Bool ?? true { return "Athena" }
         return nil
+    }
+    /// fn left to another dictation app was silent: held fn, amux did nothing,
+    /// and nothing said why. The bar says it, and one click settles it.
+    fileprivate func sayFnOwner(_ who: String) {
+        let last = UserDefaults.standard.double(forKey: "globalDictationFnToldAt")
+        guard Date().timeIntervalSince1970 - last > 86_400 else { return }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "globalDictationFnToldAt")
+        bar?.say("\(who) has fn. Click to dictate with right \u{2325} here", seconds: 8) { [weak self] in
+            self?.setMacSetting("holdKey", DictHoldKey.rightOption.rawValue)
+            self?.bar?.say("Hold right \u{2325} to dictate")
+        }
     }
 }
 
@@ -2111,6 +2245,7 @@ extension GlobalDictation {
         func land(_ text: String, how: String, extra: String) {
             guard !landed else { return }
             landed = true
+            bar?.finishing(false)
             let pasted = insert(text, into: into)
             lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
             let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
@@ -2149,6 +2284,7 @@ extension GlobalDictation {
         let drop = { _ = try? FileManager.default.removeItem(at: held) }
 
         // Cleanup with the target's context, within a budget.
+        bar?.finishing(true)
         let budget = Self.cleanBudgetMs, t0 = Date()
         var body: [String: Any] = ["text": r.text, "budget_ms": budget]
         if !context.isEmpty { body["context"] = context }

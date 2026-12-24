@@ -36,6 +36,13 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   read on the Mac, never sent; terminals skipped). The clipboard hands them over on request, so the
   log says whether the app took them (`global_dictation_paste_taken` / `_not_taken`), and the bar
   offers to copy when it did not. "press enter" said last presses Return after that, off by default.
+- **The dictation bar runs on every macOS the app does.** From macOS 26 the Mac hears the take
+  (`DictationTake`); below it, or with no on-device recognizer, `RelayTake`
+  (`amux-dictation-relay.swift`) records it and the server's words are pasted, only into the app
+  it was spoken to. A silent take is never sent, because a speech model invents words for silence.
+  Look and states follow Athena: a small capsule at rest, bars while it listens, ✕ and ✓ when
+  hands-free, a turning ring while words are on their way. If another app holds 🌐 (Wispr Flow,
+  Athena), the bar says so once a day. Test: `desktop/test/dictbar-relay-e2e.py`.
 - An agent's build is **Amux Dev** (`com.amux.desktop.dev`, no `amux://` handler, never a
   login item), a separate app from the owner's Amux. A test copy (`AMUX_DESKTOP_TEST=1`) is
   quiet: no Dock icon or menu bar, it never comes to the front or posts a notification, and
