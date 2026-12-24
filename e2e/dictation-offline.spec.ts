@@ -86,8 +86,8 @@ test('a take that ends as the page looks for a lost one is filed once', async ({
   webkitGap(browserName);
   const { calls } = await boot(page);
   await page.evaluate(() => (window as any)._dictStartRec());
-  await expect.poll(() => page.evaluate(async () => ((await (globalThis as any).eval('_idb').get('dict_live')) || { chunks: [] }).chunks.length), { timeout: 15000 }).toBeGreaterThanOrEqual(2);
-  await page.evaluate(async () => { const w = window as any; w._dictStopRec(); await w._dictRecoverLive(); });
+  await expect.poll(() => page.evaluate(async () => { const g = globalThis as any; return (await g.eval('_recorderChunks')(g.eval('_dictTakeId'))).length; }), { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+  await page.evaluate(async () => { const w = window as any; w._dictStopRec(); await w._takesRecover(); });
   await expect.poll(async () => (await outbox(page)).map(x => x.state), { timeout: 20000 }).toEqual(['done']);
   expect(calls.map(c => c.n), 'one take, sent once').toEqual([1]);
 });

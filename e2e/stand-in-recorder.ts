@@ -13,7 +13,7 @@ export async function standInRecorder(page: Page) {
       state = 'inactive'; mimeType = 'audio/mp4'; timer: any = 0;
       ondataavailable: any = null; onstop: any = null; onerror: any = null;
       constructor(public stream: MediaStream) {}
-      private slice() { this.ondataavailable?.({ data: new Blob(['stand-in'], { type: this.mimeType }) }); }
+      private slice() { this.ondataavailable?.({ data: new Blob(['stand-in'.repeat(w.__standInRepeat || 1)], { type: this.mimeType }) }); }
       start(ms?: number) { this.state = 'recording'; if (ms) this.timer = setInterval(() => this.slice(), ms); }
       stop() {
         if (this.state === 'inactive') return;

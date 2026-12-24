@@ -87,25 +87,3 @@ test('a take left in the live store is recovered once, with its own length', asy
   expect(rows[0].ms, 'the take was 4 s long, not a day').toBe(4000);
   expect(rows[0].session).toBe(W);
 });
-
-test('a chunk whose take has no record yet is dropped unless it is the take\'s first', async ({ page, browserName }) => {
-  // The recorder's chunks are Blobs, and an ephemeral WebKit context refuses to
-  // keep a Blob in IndexedDB, so the save cannot be observed there.
-  test.skip(browserName === 'webkit', 'Playwright WebKit cannot store a Blob in IndexedDB');
-  await boot(page);
-  const stored = await page.evaluate(async () => {
-    const g = globalThis as any;
-    const idb = g.eval('_idb');
-    await idb.set('dict_live', null);
-    const take = g.eval('++_dictTake');
-    const chunk = () => new Blob([new Uint8Array(2000).fill(1)], { type: 'audio/webm' });
-    await g.eval('_dictLiveSave')(chunk(), take, false);   // a tail after its take was cleared
-    const afterTail = await idb.get('dict_live');
-    await g.eval('_dictLiveSave')(chunk(), take, true);
-    await g.eval('_dictLiveSave')(chunk(), take, false);
-    const live = await idb.get('dict_live');
-    return { afterTail, take: live && live.take === take, chunks: live && live.chunks.length, hasLast: !!(live && live.last) };
-  });
-  expect(stored.afterTail, 'a headerless tail starts no record').toBeNull();
-  expect(stored).toMatchObject({ take: true, chunks: 2, hasLast: true });
-});

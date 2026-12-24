@@ -6049,7 +6049,6 @@ async function _runSyncBanner(quiet = false, token = null) {
     try { amuxTrack('dictation_sync_pass', {sent, failed: clipItems.length - sent, forced: quiet ? 0 : 1,
       measured: true, n_considered: clipItems.length}); } catch (e) { console.warn('dictation: sync pass beacon failed', e); }
     if (sent) {
-      showToast(sent + ' queued dictation' + (sent === 1 ? '' : 's') + ' transcribed');
       if (_peekTab === 'dictation') _dictLoad();
     }
   }
@@ -36090,15 +36089,20 @@ async function _dictStartRec() {
     }
   }
   _dictRecorder.onerror = e => _dictBeacon('dict_recorder_error', { error: String((e && e.error && (e.error.name || e.error.message)) || 'error').slice(0, 120) });
-  // Not awaited: in the Mac app a storage write can hang for minutes, and the
-  // recorder waited on it with the popup on "Starting mic…" at 0:00 (owner,
-  // 2026-11-03). Storage runs its writes in order, so this clear still lands
-  // before the first second is saved.
-  _dictLiveClear();
-  const take = ++_dictTake;
-  _dictRecorder.ondataavailable = e => { if (e.data && e.data.size) { const first = !_dictChunks.length; _dictChunks.push(e.data); _dictLiveSave(e.data, take, first); } };
-  _dictRecorder.onstop = () => { _dictStopMeter(); if (_dictLetGoMic()) _dictReleaseMic('take_end'); if (_dictCancelled) { _dictChunks = []; _dictLiveClear(); _dictStatus('Cancelled'); } else _dictUpload(); };
-  // 1 s slices: each second reaches IndexedDB as it is spoken (see _dictLiveSave).
+  // Nothing here waits on storage: in the Mac app a write can hang for minutes,
+  // and the recorder sat on "Starting mic…" at 0:00 (owner, 2026-11-03).
+  const take = _dictTakeId;
+  _takeBegin('dict', take, mime || _dictRecorder.mimeType, { session: peekSession || '', ctx: _dictCtx || null });
+  _dictRecorder.ondataavailable = e => { if (e.data && e.data.size) { _dictChunks.push(e.data); _takeSave(take, e.data); } };
+  _dictRecorder.onstop = () => {
+    _dictStopMeter();
+    if (_dictLetGoMic()) _dictReleaseMic('take_end');
+    if (_dictCancelled) { _dictChunks = []; _takeDrop(take); _dictStatus('Cancelled'); return; }
+    // iOS ended it (a call, another app, the phone locked): what was said is kept.
+    if (_dictRecording) { _dictRecording = false; document.getElementById('dict-rec-btn')?.classList.remove('recording'); _dictBeacon('dict_ended_by_device', {}); }
+    _dictUpload(take);
+  };
+  // 1 s slices: each second reaches IndexedDB as it is spoken (see _takeSave).
   _dictRecorder.start(1000);
   _dictRecording = true; _dictStartedAt = Date.now();
   document.getElementById('dict-rec-btn')?.classList.add('recording');
@@ -36463,7 +36467,7 @@ async function _dictNativeKeep(ev, heard, session, typed, clip) {
   const id = clip || ('n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   try {
     await _dictUpdate(q => q.some(x => x.id === id) ? q : q.concat([{ id, bytes: bytes.buffer, mime: ev.mime || 'audio/mp4', ms: ev.ms || 0, ts: Date.now(),
-      session, take: _dictTakeId, heard: heard || '', engine: heard ? 'apple' : '', source: 'mac_app',
+      session, take: _dictTakeId, heard: heard || '', engine: heard ? 'apple' : '', source: 'mac_app', typed: !!typed,
       state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
     _dictBeacon('dict_native_kept', { bytes: bytes.length, heard: !!heard });
     if (!typed) _dictTrySend(id, true);
@@ -36533,9 +36537,6 @@ async function _dictOutbox() {
   } finally { clearTimeout(timer); }
 }
 
-// A take in progress is saved every second (`dict_live`), so a reload or a
-// crash mid-dictation keeps it: the next page load files it in the outbox as
-// a recovered clip, and it is transcribed like any other.
 // Once a storage write has hung, dictation leaves storage alone for two
 // minutes and sends from memory: every take otherwise paid two 5 s waits, under
 // "Could not save on this device — sending now…" (owner, 2026-11-03). The
@@ -36547,30 +36548,7 @@ function _dictStoreHung(why) {
   _dictBeacon('dict_storage_hung', { why });
 }
 const _dictStoreDown = () => Date.now() < _dictStoreDownUntil;
-// The live copy belongs to ONE take. A chunk that finds no record of its take
-// starts one only if it is the take's first chunk: a later chunk alone has no
-// header, so a record made from it can never be decoded. And `last` dates the
-// final chunk, so a take recovered a day later says how long it really was
-// (AF-1361: 6.6 KB clips recovered as 24.8 h long, each refused as corrupt).
-let _dictTake = 0;
 const _dictPageAt = Date.now();   // takes started after this are this page's own
-async function _dictLiveSave(chunk, take, first) {
-  if (_dictStoreDown()) return;
-  try {
-    // Bytes, not the Blob: on iOS a Blob kept in IndexedDB can stop being
-    // readable, which is why the outbox stores bytes too (2026-11-18).
-    const bytes = await chunk.arrayBuffer();
-    const stored = await _idb.get('dict_live');
-    let live = stored && stored.take === take ? stored : null;
-    if (!live) {
-      if (!first || take !== _dictTake) { _dictBeacon('dict_live_orphan_chunk_dropped', { bytes: chunk.size || 0 }); return; }
-      live = {take, started: _dictStartedAt, mime: chunk.type || 'audio/webm', session: peekSession || '', chunks: []};
-    }
-    live.chunks.push(bytes);
-    live.last = Date.now();
-    await _idb.set('dict_live', live);
-  } catch(e) {}
-}
 // Bounded like the outbox read: a clear that never settles must not hold up
 // whoever awaits it (the upload after Done does). A timeout is beaconed.
 async function _dictLiveClear() {
@@ -36582,6 +36560,24 @@ async function _dictLiveClear() {
     if (e && e.message === 'dict_live_clear_timeout') _dictStoreHung('dict_live_clear_timeout');
   } finally { clearTimeout(timer); }
 }
+// A take whose page is gone: into the outbox, once, and transcribed like any other.
+async function _dictFileTake(m) {
+  const chunks = await _recorderChunks(m.id);
+  const parts = chunks.map(c => c.bytes || c.blob);
+  const blob = new Blob(parts, { type: m.mime });
+  if (blob.size < 1200) { await _takeDrop(m.id); return; }
+  const bytes = await blob.arrayBuffer();
+  const id = 'd' + m.id;
+  await _dictUpdate(q => q.some(x => x.id === id) ? q : q.concat([{ id, bytes, mime: (m.mime || 'audio/webm').split(';')[0],
+    ms: Math.max(0, (m.last_chunk_at || m.started_at) - m.started_at), ts: Date.now(), session: m.session || '', take: m.id, ctx: m.ctx || null,
+    recovered: true, state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
+  await _takeDrop(m.id);
+  _dictBeacon('dict_take_recovered', { bytes: blob.size, of: m.id, age_ms: Date.now() - (m.last_chunk_at || m.started_at) });
+  showToast('A dictation that was cut off is saved; amux is transcribing it');
+  setTimeout(_dictFlushOffline, 500);
+}
+// The copy pages before 2026-12-25 kept (`dict_live`). Nothing writes it now; a
+// take one of them left is still recovered.
 async function _dictRecoverLive() {
   let live = null;
   try { live = await _idb.get('dict_live'); } catch(e) { return; }
@@ -36666,14 +36662,13 @@ function _dictUpdate(mutate) {
 // reference that can stop being readable (owner's iPhone, 2026-11-18: a 104 s
 // clip read "Sending… Load failed" on every Retry and no request ever reached
 // the server, after a storage write had failed); bytes are kept in the record.
-async function _dictOutboxAdd(blob, mime, ms) {
-  const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  // The take's start is what a recovery after a crash checks for (_dictRecoverLive):
-  // a page lost between this save and the live copy's clear is filed once.
-  const live_started = _dictStartedAt;
+async function _dictOutboxAdd(blob, mime, ms, take) {
+  // One clip per take: a page lost between this save and the take's clear files
+  // it again under the same id, here and on the server.
+  const id = 'd' + take;
   try {
     const bytes = await blob.arrayBuffer();
-    await _dictUpdate(q => q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take: _dictTakeId, live_started,
+    await _dictUpdate(q => q.some(x => x.id === id) ? q : q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take,
       ctx: _dictCtx || null, state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
     return id;
   } catch (e) {
@@ -36692,44 +36687,74 @@ async function _dictOutboxDel(id) {
   if (_peekTab === 'dictation') _dictRender();
 }
 
-async function _dictUpload() {
+async function _dictUpload(take) {
   const ms = Date.now() - _dictStartedAt;
   const level = { peak: Math.round(_dictPeak * 1000) / 1000, voiced_share: _dictFrames ? Math.round(_dictVoiced / _dictFrames * 1000) / 1000 : null, frames: _dictFrames, meter: _dictCtxState || 'none' };
-  if (!_dictChunks.length) { _dictBeacon('dict_take_failed', Object.assign({ why: 'no_audio_data', ms }, level)); _dictStatus('Nothing recorded'); _dictClosePopup(false); return; }
+  if (!_dictChunks.length) { _takeDrop(take); _dictBeacon('dict_take_failed', Object.assign({ why: 'no_audio_data', ms }, level)); _dictStatus('Nothing recorded'); _dictClosePopup(false); return; }
   const blob = new Blob(_dictChunks, { type: _dictChunks[0].type || 'audio/webm' });
   _dictChunks = [];
-  if (blob.size < 1200) { _dictBeacon('dict_take_failed', Object.assign({ why: 'too_short', ms, bytes: blob.size }, level)); _dictStatus('Too short — hold a bit longer'); _dictClosePopup(false); return; }
+  if (blob.size < 1200) { _takeDrop(take); _dictBeacon('dict_take_failed', Object.assign({ why: 'too_short', ms, bytes: blob.size }, level)); _dictStatus('Too short — hold a bit longer'); _dictClosePopup(false); return; }
   // A take the meter heard nothing in: said, and still sent (the meter can be
   // wrong; the transcriber decides). The record shows which mic it was.
   if (_dictFrames >= 10 && _dictPeak < 0.05 && _dictCtxState === 'running') _dictBeacon('dict_take_silent', Object.assign({ ms, bytes: blob.size, mic_used: ((_dictStream && _dictStream.getAudioTracks()[0]) || {}).label || '' }, level));
   else _dictBeacon('dict_take_recorded', Object.assign({ ms, bytes: blob.size }, level));
   const mime = (blob.type || 'audio/webm').split(';')[0];
   const online_ = typeof online === 'undefined' || online;
-  const id = _dictStoreDown() && online_ ? null : await _dictOutboxAdd(blob, mime, ms);   // safe on disk before anything can fail
+  const id = _dictStoreDown() && online_ ? null : await _dictOutboxAdd(blob, mime, ms, take);   // safe on disk before anything can fail
   if (id === null) {
-    // This device's storage would not take it: send it now, from memory, rather
-    // than lose it. The live take is kept until the send answers.
+    // The outbox would not take it: send it now, from memory. The seconds saved
+    // as it was spoken stay on this device until the send answers, and are
+    // filed again by themselves if it does not (_takesRecover).
     _dictStatus('Transcribing… (' + _dictKB(blob.size) + ')');
     _dictBeacon('dict_sent_unsaved', { bytes: blob.size, storage_down: _dictStoreDown() });
-    const txt = await _dictSendDirect(blob, mime, ms);
-    if (txt !== null) { _dictLiveClear(); _dictClosePopup(false); }
+    const saved = await _takeSettled(take);
+    const txt = await _dictSendDirect(blob, mime, ms, saved);
+    if (txt !== null) { _takeDrop(take); _dictClosePopup(false); return; }
+    _takesMine.delete(take);
+    if (saved) _dictPillSays(_DICT_KEPT, 5000);
     return;
   }
-  await _dictLiveClear();                              // the take now lives in the outbox
+  await _takeDrop(take);                               // the take now lives in the outbox
   if (typeof online !== 'undefined' && !online) {
     await _dictOutboxPatch(id, { state: 'offline', error: 'no connection' });
-    _dictStatus('Saved — sends when you\'re back online');
-    _dictClosePopup(false);
+    _dictPillSays(_DICT_KEPT, 5000);
     if (_peekTab === 'dictation') _dictRender();
     return;
   }
+  // A server that is down or slow does not hold you: past _DICT_WAIT_MS the pill
+  // says where the recording is and closes, and the words go to the message box
+  // they were spoken for when they come (_dictLand).
+  const slow = setTimeout(() => {
+    _dictHandedOff.add(id);
+    _dictBeacon('dict_send_handed_off', { waited_ms: _dictWaitMs });
+    _dictPillSays(_DICT_KEPT, 5000);
+  }, _dictWaitMs);
   const txt = await _dictTrySend(id, true);
-  if (txt !== null) _dictClosePopup(false);
+  clearTimeout(slow);
+  if (_dictHandedOff.has(id)) return;
+  if (txt !== null) { _dictClosePopup(false); return; }
+  const row = (await _dictOutbox()).find(x => x.id === id);
+  if (row && !_dictNoResend(row)) _dictPillSays(_DICT_KEPT, 5000);
+}
+const _DICT_KEPT = 'Saved on this device. The words go in your message box when amux answers.';
+let _dictWaitMs = 12000;
+const _dictHandedOff = new Set();
+// Words that arrive after the pill closed (a slow server, no network, a reload
+// mid-take) go into the message box they were spoken for. They used to reach only
+// the Dictation history, and the owner did not know where they were (2026-12-24).
+function _dictLand(it, text) {
+  if (!text || it.typed) return;   // `typed`: the Mac app put the words in as they were spoken
+  const to = it.session || '';
+  _dictBeacon('dict_landed_later', { session: to ? 1 : 0, chars: text.length, recovered: !!it.recovered });
+  if (!to) { showToast('Your dictation is ready: open Dictation to copy it'); return; }
+  const cur = _draftGet(to);
+  if (!cur.includes(text)) _draftSave(to, cur.trim() ? cur.replace(/\s+$/, '') + ' ' + text : text);
+  showToast('Your dictation is in the message box for ' + to);
 }
 
 // A recording this device could not store, sent once from memory. Returns the
 // transcript, or null with the reason in the status line (the take stays live).
-async function _dictSendDirect(blob, mime, ms) {
+async function _dictSendDirect(blob, mime, ms, saved) {
   // A take id, so a resend after a lost answer gets the saved take back.
   const clip = 'u' + (_dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
   const url = API + '/api/dictate?session=' + encodeURIComponent(peekSession || '')
@@ -36750,7 +36775,7 @@ async function _dictSendDirect(blob, mime, ms) {
     return d.text || '';
   } catch (e) {
     _dictBeacon('dict_send_failed', { error: String((e && e.message) || 'failed').slice(0, 120), bytes: blob.size || 0, via: 'direct' });
-    _dictStatus('Not sent and not saved: ' + String((e && e.message) || 'failed').slice(0, 80) + '. The recording is still here; try again.');
+    if (!saved) _dictPillSays('Not sent, and this device would not save it: ' + String((e && e.message) || 'failed').slice(0, 80), 8000);
     return null;
   }
 }
@@ -36856,13 +36881,17 @@ async function _dictTrySendOnce(id, interactive) {
       if (_peekTab === 'dictation') _dictRender();
       return null;
     }
-    if (d.error) throw new Error(d.error);
+    if (d.error) throw Object.assign(new Error(d.error), { answered: r.status < 500 || r.status === 501 });
     await _dictOutboxPatch(id, { state: 'done', text: d.text || '', error: '', last: Date.now() });
     { const keep = _dictTakeId; _dictTakeId = it.take || keep;
       _dictBeacon(d.text ? 'dict_take_done' : 'dict_take_silent', { chars: (d.text || '').length, ms: it.ms || 0, attempts: (it.attempts || 0) + 1, recovered: !!it.recovered });
       _dictTakeId = keep; }
     await _dictPruneDone();
-    if (interactive) { _dictStatus('Added to the composer — review, then send'); _dictInsert(d.text); }
+    // Into the box you are looking at only if it is still the one you spoke for.
+    const elsewhere = !!it.session && it.session !== (peekSession || '') && !(typeof _hkDictTarget !== 'undefined' && _hkDictTarget);
+    if (interactive && !_dictHandedOff.has(id) && !elsewhere) { _dictStatus('Added to the composer — review, then send'); _dictInsert(d.text); }
+    else _dictLand(it, d.text);
+    _dictHandedOff.delete(id);
     if (_peekTab === 'dictation') _dictLoad();
     return d.text;
   } catch(e) {
@@ -36872,8 +36901,8 @@ async function _dictTrySendOnce(id, interactive) {
       _dictBeacon('dict_send_failed', { error: msg.slice(0, 120), attempts: (it.attempts || 0) + 1, online: typeof online === 'undefined' ? null : !!online });
       _dictTakeId = keep; }
     await _dictOutboxPatch(id, { state: 'failed', attempts: (it.attempts || 0) + 1,
-                                 last: Date.now(), error: msg });
-    if (interactive) _dictStatus('Kept — tap Retry. (' + msg.slice(0, 60) + ')');
+                                 last: Date.now(), error: msg, net: !(e && e.answered) });
+    if (interactive) _dictStatus('Saved on this device. (' + msg.slice(0, 60) + ')');
     if (_peekTab === 'dictation') _dictRender();
     return null;
   }
@@ -36905,7 +36934,9 @@ function _dictSendingStale(it) {
 }
 function _dictReady(it) {
   if (it.state === 'done' || (it.state === 'sending' && !_dictSendingStale(it))) return false;
-  if ((it.attempts || 0) >= _DICT_MAX_AUTO) return false;
+  // Not reaching amux is no fault of the clip: only its own answers count, so a
+  // server down for an hour does not leave a recording waiting for a tap.
+  if (!it.net && (it.attempts || 0) >= _DICT_MAX_AUTO) return false;
   const wait = Math.min(300000, 4000 * Math.pow(2, it.attempts || 0));
   return Date.now() - (it.last || 0) > wait;
 }
@@ -36930,7 +36961,6 @@ async function _dictFlushOffline() {
       if (await _dictTrySend(it.id, false) !== null) sent++;
     }
     if (sent) {
-      showToast(sent + ' queued dictation' + (sent === 1 ? '' : 's') + ' transcribed');
       if (_peekTab === 'dictation') _dictLoad();
     }
   } finally { _dictFlushing = 0; }
@@ -37015,7 +37045,7 @@ async function _dictPendingBadge() {
     .map(({blob, bytes, ...rest}) => Object.assign(rest, { size: (bytes && bytes.byteLength) || (blob && blob.size) || 0 }));
   _dictPendingN = n;
   _dictSyncPending = n > 0;
-  _dictAttentionN = _dictPendingRows.filter(x => x.error || (x.attempts || 0) >= _DICT_MAX_AUTO || _dictSendingStale(x)).length;
+  _dictAttentionN = _dictPendingRows.filter(x => (x.error && !x.net) || (!x.net && (x.attempts || 0) >= _DICT_MAX_AUTO) || _dictSendingStale(x)).length;
   try { updateConnectionStatus(); } catch (e) { console.warn('dictation: the pending count did not repaint', e); }
   // Repaint the shared badge too: a clip added or drained changes the ONE
   // pending count, and the Files/Explore surfaces have no other trigger for it.
@@ -71937,8 +71967,21 @@ let _verReloadWhenShown = '';
 // iframe: its keys never reach this page, so focus inside it counts on its own.
 let _lastTypedAt = 0;
 document.addEventListener('keydown', () => { _lastTypedAt = Date.now(); }, true);
+function _recordingNow() {
+  if (_dictRecording) return 'dictating';
+  if (_dictInflight.size && !document.hidden) return 'dictation_sending';
+  if (_recorderLive) return 'recording';
+  if (Object.values(_cvVoice).some(v => v && v.rec)) return 'voice_note';
+  if (_tpRecording() || _tpCam.saving) return 'filming';
+  if (_scr.rec || _scr.state === 'saving') return 'screen_recording';
+  return '';
+}
 function _editingNow() {
   try {
+    // A recording in progress, on screen or not: a deploy reloaded the page 26 s
+    // into a dictation on the owner's iPhone (2026-12-24 14:11).
+    const live = _recordingNow();
+    if (live) return live;
     const a = document.activeElement;
     if ((_toolSess && _toolSess.dirty) || (_craft.edit && _craft.edit.dirty)) return 'craft_unsaved';
     // Focus alone holds a refresh only while the page is on screen; unsaved work holds it always.
@@ -85035,7 +85078,9 @@ async function _tpRecordToggle() {
   catch (e) { try { rec = new MediaRecorder(_tpCam.stream); } catch (e2) { showToast('Recorder unavailable'); return; } }
   _tpCam.rec = rec;
   _tpCam.chunks = [];
-  rec.ondataavailable = e => { if (e.data && e.data.size) _tpCam.chunks.push(e.data); };
+  const keep = _tpCam.keep = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  _takeBegin('film', keep, rec.mimeType || mime);
+  rec.ondataavailable = e => { if (e.data && e.data.size) { _tpCam.chunks.push(e.data); _takeSave(keep, e.data); } };
   rec.onstop = () => _tpRecordFinish(rec);
   rec.onerror = e => console.error('[teleprompter] recorder error: ' + ((e && e.error && e.error.message) || 'unknown'));
   rec.start(1000);
@@ -85067,10 +85112,10 @@ async function _tpRecordFinish(rec) {
   _tpCam.chunks = [];
   _tpCam.rec = null;
   if (_tpCam.releaseAfter) { _tpCam.releaseAfter = false; _tpCameraOff(); }
-  if (!blob.size) { console.warn('[teleprompter] take produced no data'); showToast('Nothing was recorded'); _tpCamUi(); return; }
+  if (!blob.size) { _takeDrop(_tpCam.keep); console.warn('[teleprompter] take produced no data'); showToast('Nothing was recorded'); _tpCamUi(); return; }
   const base = ((_fileData && _fileData.path) || 'take').split('/').pop().replace(/\.[^.]+$/, '') || 'take';
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  _tpCam.take = { blob, type, name: base + '-take-' + stamp + (/mp4/.test(type) ? '.mp4' : '.webm') };
+  _tpCam.take = { blob, type, name: base + '-take-' + stamp + (/mp4/.test(type) ? '.mp4' : '.webm'), keep: _tpCam.keep };
   await _tpRecordSave();
 }
 
@@ -85097,6 +85142,9 @@ async function _tpRecordSave() {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       showToast('Take downloaded: ' + take.name);
     }
+    // In Photos it is yours. A browser download may have been blocked, so that
+    // copy also goes to the Record tab.
+    if (_tpNativeMedia()) _takeDrop(take.keep); else _takeKeep(take.keep, false).catch(e => console.warn('[teleprompter] take not kept', e));
     _tpCam.take = null;
   } catch (e) {
     const why = (e && e.message) || String(e);
@@ -88205,11 +88253,16 @@ function _recorderTx(stores, write) {
   }));
 }
 function _recorderChunkRange(id) { return IDBKeyRange.bound([id, 0], [id, Infinity]); }
-async function _recorderList() { const d = await _recorderDb(); return _recorderReq(d.transaction('recs').objectStore('recs').getAll()); }
+async function _recorderAll() { const d = await _recorderDb(); return _recorderReq(d.transaction('recs').objectStore('recs').getAll()); }
+// The Record tab's recordings. A `take` is audio another part of amux is still
+// making or filing (see _takeBegin) and is not a recording of this tab yet.
+async function _recorderList() { return (await _recorderAll()).filter(m => m.state !== 'take'); }
 async function _recorderGet(id) { const d = await _recorderDb(); return _recorderReq(d.transaction('recs').objectStore('recs').get(id)); }
 async function _recorderChunks(id) {
   const d = await _recorderDb();
-  return _recorderReq(d.transaction('chunks').objectStore('chunks').getAll(_recorderChunkRange(id)));
+  const rows = await _recorderReq(d.transaction('chunks').objectStore('chunks').getAll(_recorderChunkRange(id)));
+  // Kept as bytes; readers get a Blob. Older rows hold the Blob itself.
+  return rows.map(c => c.bytes && !c.blob ? Object.assign(c, {blob: new Blob([c.bytes], {type: c.type || ''})}) : c);
 }
 // Read-modify-write inside ONE transaction: a chunk append and a sync patch on
 // the same recording cannot overwrite each other's fields.
@@ -88220,9 +88273,12 @@ function _recorderPatch(id, patch) {
     r.onsuccess = () => { if (r.result) s.put(Object.assign(r.result, patch)); };
   });
 }
-function _recorderAddChunk(id, seq, blob, at) {
+// Bytes, not the Blob: on iOS a Blob kept in IndexedDB can stop being readable
+// (dictation lost a 104 s clip to it, 2026-11-18).
+async function _recorderAddChunk(id, seq, blob, at) {
+  const bytes = await blob.arrayBuffer();
   return _recorderTx(['recs', 'chunks'], tx => {
-    tx.objectStore('chunks').put({rec: id, seq, blob, size: blob.size, at});
+    tx.objectStore('chunks').put({rec: id, seq, bytes, type: blob.type || '', size: blob.size, at});
     const s = tx.objectStore('recs');
     const r = s.get(id);
     r.onsuccess = () => {
@@ -88236,6 +88292,87 @@ function _recorderAddChunk(id, seq, blob, at) {
     };
   });
 }
+
+// ── Every recording is on this device before anything is sent ───────────────
+// Owner, 2026-12-24: "It should be local before I get sent to the amux server
+// that way if the amux server gets disconnected, we still have the recording."
+// Dictation, Messages voice notes, teleprompter takes and browser screen
+// recordings write each second here as it is made, one confirmed write per
+// second, in the Record tab's store. The take is dropped only once its audio is
+// somewhere else for good. A page that dies mid-take leaves it, and the next
+// page (or the next 45 s pass) picks it up: dictation goes to its outbox and is
+// transcribed; anything else becomes a recording in the Record tab, which
+// uploads it when amux is reachable and checks the copy before letting go.
+const _takesMine = new Map();   // id -> {seq, writes, failed}: takes this page is making or filing
+function _takeBegin(kind, id, mime, extra) {
+  const now = Date.now();
+  const row = Object.assign({ id, kind, state: 'take', started_at: now, ended_at: 0, dur_ms: 0, tz_offset_min: -new Date(now).getTimezoneOffset(),
+    mime: mime || 'audio/webm', device: String(navigator.userAgent || '').slice(0, 160), location: null, seq: 0, bytes: 0, last_chunk_at: now,
+    owner: _RECORDER_TAB, attempts: 0, net_failures: 0, last_attempt: 0, error: '', path: '', file: '', upload_sha256: '', recovered: false }, extra || {});
+  const t = { seq: 0, failed: 0, writes: null };
+  _takesMine.set(id, t);
+  t.writes = _recorderTx(['recs'], tx => { tx.objectStore('recs').put(row); }).catch(e => _takeFailed(id, 'begin', e));
+}
+function _takeFailed(id, stage, e) {
+  const t = _takesMine.get(id);
+  if (t) t.failed++;
+  console.warn('[amux] take not saved on this device', id, stage, e);
+  if (!t || t.failed === 1) _recorderBeacon('take_save_failed', { id, stage, error: String((e && (e.name || e.message)) || e).slice(0, 120) });
+}
+function _takeSave(id, blob) {
+  const t = _takesMine.get(id);
+  if (!t) return;
+  const seq = t.seq++, at = Date.now();
+  t.writes = t.writes.then(() => _recorderAddChunk(id, seq, blob, at)).catch(e => _takeFailed(id, 'chunk', e));
+}
+// Every second said before now is written (or has failed), waited on for at most 5 s.
+async function _takeSettled(id) {
+  const t = _takesMine.get(id);
+  if (!t) return false;
+  await Promise.race([t.writes, new Promise(done => setTimeout(done, 5000))]);
+  return !t.failed;
+}
+async function _takeDrop(id) {
+  await _takeSettled(id);
+  try {
+    await _recorderTx(['recs', 'chunks'], tx => { tx.objectStore('recs').delete(id); tx.objectStore('chunks').delete(_recorderChunkRange(id)); });
+  } catch (e) { console.warn('[amux] take not cleared from this device', id, e); }
+  _takesMine.delete(id);
+}
+// The take becomes a recording in the Record tab, which uploads and verifies it.
+async function _takeKeep(id, recovered) {
+  await _takeSettled(id);
+  const m = await _recorderGet(id);
+  _takesMine.delete(id);
+  if (!m || !m.seq) { await _takeDrop(id); return false; }
+  const end = m.last_chunk_at || m.started_at;
+  await _recorderPatch(id, { state: 'local', recovered: !!recovered, ended_at: end, dur_ms: Math.max(0, end - m.started_at) });
+  _recorderBeacon('take_kept', { id, kind: m.kind || '', bytes: m.bytes || 0, recovered: !!recovered });
+  try { localStorage.setItem('amux_recorder_used', '1'); } catch (e) { console.warn('[amux] recorder flag not kept', e); }
+  _recorderSync(true);
+  return true;
+}
+const _TAKE_WORDS = { note: 'voice note', film: 'teleprompter take', screen: 'screen recording' };
+let _takesRecovering = false;
+async function _takesRecover() {
+  if (_takesRecovering) return;
+  _takesRecovering = true;
+  try {
+    for (const m of (await _recorderAll()).filter(x => x.state === 'take')) {
+      if (_takesMine.has(m.id)) continue;
+      // Another window may still be making it: its last second is the lease.
+      if (m.owner !== _RECORDER_TAB && Date.now() - (m.last_chunk_at || m.started_at || 0) < _RECORDER_LEASE_MS) continue;
+      if (m.kind === 'dict') await _dictFileTake(m);
+      else if (await _takeKeep(m.id, true)) showToast('A ' + (_TAKE_WORDS[m.kind] || 'recording') + ' that was cut off is saved in Record');
+    }
+  } catch (e) {
+    console.warn('[amux] takes on this device could not be read', e);
+    _recorderBeacon('take_recover_failed', { error: String((e && (e.name || e.message)) || e).slice(0, 120) });
+  } finally { _takesRecovering = false; }
+}
+setTimeout(_takesRecover, 3000);
+setInterval(_amuxWakeful(_takesRecover), 45000);
+window.addEventListener('online', () => setTimeout(_takesRecover, 1000));
 function _recorderDropChunks(id) { return _recorderTx(['chunks'], tx => { tx.objectStore('chunks').delete(_recorderChunkRange(id)); }); }
 
 function _recorderStatus(t) { const el = document.getElementById('recorder-status'); if (el) el.textContent = t; }
@@ -88843,7 +88980,8 @@ async function _recorderShipChunks(m, only) {
       if (!/already holds different/.test(d.error || '')) continue;   // finishing: the finish call sorts it out
       throw new Error('amux holds different audio for second ' + c.seq);
     }
-    await _recorderTx(['chunks'], tx => { tx.objectStore('chunks').put(Object.assign(c, {sent: true, sha})); });
+    await _recorderTx(['chunks'], tx => { const {blob, ...row} = c;
+      tx.objectStore('chunks').put(Object.assign(row.bytes ? row : c, {sent: true, sha})); });
     sent++;
   }
   return sent;
@@ -90460,7 +90598,9 @@ async function _scrBrowserStart() {
     id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), state: 'recording', failedBlob: null, failedMeta: null});
   const what = (audioIn.length ? 'with its sound' : 'with no sound from it') + (mic ? ' and your microphone' : micNote ? ', ' + micNote : '');
   _scr.msg = 'Recording ' + what + '.';
-  rec.ondataavailable = e => { if (e.data && e.data.size) _scr.chunks.push(e.data); };
+  const keep = _scr.id;
+  _takeBegin('screen', keep, _scr.mime);
+  rec.ondataavailable = e => { if (e.data && e.data.size) { _scr.chunks.push(e.data); _takeSave(keep, e.data); } };
   rec.onstop = () => _scrBrowserFinish();
   // The browser's own "Stop sharing" ends the recording the same way.
   display.getVideoTracks().forEach(t => t.addEventListener('ended', () => { if (_scr.state === 'recording') _scrBrowserStop(); }));
@@ -90496,7 +90636,7 @@ async function _scrBrowserFinish() {
   const meta = {id: _scr.id, started_at: _scr.started, ended_at: ended, dur_ms: ended - _scr.started, mime: _scr.mime};
   Object.assign(_scr, {rec: null, streams: [], ctx: null, chunks: []});
   _scrEvent('stopped', {id: meta.id, dur_ms: meta.dur_ms, bytes: blob.size});
-  if (!blob.size) { _scr.state = 'idle'; _scr.msg = 'Nothing was captured.'; _scrEvent('failed', {id: meta.id, reason: 'empty'}); _scrRender(); return; }
+  if (!blob.size) { _takeDrop(meta.id); _scr.state = 'idle'; _scr.msg = 'Nothing was captured.'; _scrEvent('failed', {id: meta.id, reason: 'empty'}); _scrRender(); return; }
   await _scrBrowserUpload(blob, meta);
 }
 async function _scrBrowserUpload(blob, meta) {
@@ -90513,10 +90653,11 @@ async function _scrBrowserUpload(blob, meta) {
   _scr.state = 'idle';
   if (err) {
     _scr.failedBlob = blob; _scr.failedMeta = meta;
-    _scr.msg = 'Not saved to the folder: ' + err + '. The video is still in this page: retry, or download it.';
+    _scr.msg = 'Not saved to the folder yet: ' + err + '. The video is on this device: retry, or download it.';
     _scrEvent('failed', {id: meta.id, reason: 'upload_failed: ' + err, bytes: blob.size});
   } else {
     _scr.failedBlob = null; _scr.failedMeta = null;
+    _takeDrop(meta.id);
     _scr.msg = 'Saved ' + (d && d.file ? d.file : '') + ' (' + _recorderSize(blob.size) + ', ' + _recorderClock(meta.dur_ms) + ').';
     showToast('Screen recording saved');
     await _scrReloadList(meta.id);
@@ -92216,20 +92357,22 @@ async function _cvVoiceToggle(where) {
   try { rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : {}); }
   catch (e) { rec = new MediaRecorder(stream); }
   const chunks = []; const t0 = Date.now();
+  const take = v.take = 'n' + t0.toString(36) + Math.random().toString(36).slice(2, 6);
+  _takeBegin('note', take, rec.mimeType || mime);
   v.rec = rec; v.note = null;
-  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-  rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); v.rec = null; _cvVoiceDone(where, new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' }), Date.now() - t0); };
+  rec.ondataavailable = e => { if (e.data && e.data.size) { chunks.push(e.data); _takeSave(take, e.data); } };
+  rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); v.rec = null; _cvVoiceDone(where, new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' }), Date.now() - t0, take); };
   rec.onerror = ev => { showToast('Recording failed: ' + ((ev && ev.error && ev.error.message) || 'the encoder refused'), 'error'); try { rec.stop(); } catch (e) {} };
   try { rec.start(1000); }
-  catch (e) { stream.getTracks().forEach(t => t.stop()); v.rec = null; showToast('Recording did not start: ' + e.message, 'error'); return; }
+  catch (e) { stream.getTracks().forEach(t => t.stop()); v.rec = null; _takeDrop(take); showToast('Recording did not start: ' + e.message, 'error'); return; }
   const bar = document.getElementById('cv-voice-' + where); bar.hidden = false;
   bar.innerHTML = '<span class="cv-rec-dot"></span> Recording… <button type="button" class="btn" onclick="_cvVoiceToggle(\'' + where + '\')">Stop</button>';
   document.querySelectorAll(where === 'main' ? '#cv-mic' : '#cv-thread .cv-mic').forEach(b => b.classList.add('recording'));
 }
-async function _cvVoiceDone(where, blob, ms) {
+async function _cvVoiceDone(where, blob, ms, take) {
   const bar = document.getElementById('cv-voice-' + where);
   document.querySelectorAll(where === 'main' ? '#cv-mic' : '#cv-thread .cv-mic').forEach(b => b.classList.remove('recording'));
-  if (blob.size < 1200) { bar.hidden = true; showToast('Too short to keep'); return; }
+  if (blob.size < 1200) { _takeDrop(take); bar.hidden = true; showToast('Too short to keep'); return; }
   bar.innerHTML = 'Saving the voice note…';
   const ext = (blob.type.indexOf('mp4') >= 0 ? 'm4a' : 'webm');
   const file = new File([blob], 'voice-note-' + new Date().toISOString().replace(/[:.]/g, '-') + '.' + ext, { type: blob.type });
@@ -92255,8 +92398,15 @@ async function _cvVoiceDone(where, blob, ms) {
       if (words) words.textContent = ' (not transcribed)';
     });
   const path = await _cvUploadVoice(file);
+  // Uploaded: amux holds it. Not uploaded: it goes to the Record tab, which
+  // sends it when amux is reachable.
+  if (path) _takeDrop(take);
+  const kept = !path && await _takeKeep(take, false).catch(e => { console.warn('[amux] voice note not kept', e); return false; });
   if (v.token !== token) return;
-  if (!path) { bar.innerHTML = 'The audio could not be saved.'; return; }
+  if (!path) {
+    bar.textContent = kept ? 'amux did not answer. The note is saved on this device, in Record, and uploads by itself.' : 'The audio could not be saved.';
+    return;
+  }
   v.note = { kind: 'audio', path, mime: blob.type, dur_ms: ms, transcript: '' };
   bar.innerHTML = ('' + _icon('mic') + ' Voice note ') + esc(_recorderClock(ms)) + ' attached<span id="cv-voice-words-' + where + '"> (transcribing)</span>'
     + ' <button type="button" class="btn" onclick="_cvVoiceClear(\'' + where + '\')" aria-label="Remove the audio">Remove audio</button>';
@@ -92271,10 +92421,10 @@ async function _cvUploadVoice(file) {
   try {
     const size = 5 * 1024 * 1024, chunks = Math.max(1, Math.ceil(file.size / size));
     const st = await (await fetch(API + '/api/upload/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: file.name, size: file.size, chunks }) })).json();
+      body: JSON.stringify({ name: file.name, size: file.size, chunks }), signal: AbortSignal.timeout(20000) })).json();
     if (!st.id) return '';
     for (let i = 0; i < chunks; i++) {
-      const r = await fetch(API + '/api/upload/' + st.id + '/chunk/' + i, { method: 'PUT', body: file.slice(i * size, (i + 1) * size) });
+      const r = await fetch(API + '/api/upload/' + st.id + '/chunk/' + i, { method: 'PUT', body: file.slice(i * size, (i + 1) * size), signal: AbortSignal.timeout(120000) });
       if (!r.ok) return '';
     }
     const fin = await (await fetch(API + '/api/upload/' + st.id + '/finish', { method: 'POST' })).json();
