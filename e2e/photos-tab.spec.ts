@@ -223,7 +223,7 @@ test('minipeek and Mixpeek are one tap apart, each showing its own photos', asyn
   const box = page.locator('.ph-search input');
   await box.fill('the video store');
   await box.press('Enter');
-  await expect(page.locator('.ph-results')).toContainText('1 results for the video store');
+  await expect(page.locator('.ph-results')).toContainText('1 result for the video store');
   await page.locator('[data-without="media"]').click();
   await expect(page.locator('.ph-tile')).toHaveCount(4);
   expect(state.searches).toEqual(['the video store|', 'the video store|media']);
