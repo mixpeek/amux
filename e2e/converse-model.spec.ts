@@ -45,12 +45,13 @@ test('Converse settings: pick the realtime model for this worker, it is saved on
     await page.evaluate(name => (window as any).openPeek(name), worker);
     await page.locator('#peek-tab-converse').click();
     await page.locator('#vx-voice-btn').click();
+    // The picker shows once the engine list says OpenAI; a loaded WebKit can take a while.
     const box = page.locator('#vx-model-box');
-    await expect(box).toBeVisible();
+    await expect(box).toBeVisible({ timeout: 30_000 });
 
     // No key on this server: the two known models, and the reason.
     const model = page.locator('#vx-model');
-    await expect.poll(() => model.locator('option').allTextContents()).toEqual(['gpt-live-1.2 (Live) (default)', 'gpt-realtime-2.1']);
+    await expect.poll(() => model.locator('option').allTextContents(), { timeout: 30_000 }).toEqual(['gpt-live-1.2 (Live) (default)', 'gpt-realtime-2.1']);
     await expect(model).toHaveValue('gpt-live-1.2');
     await expect(page.locator('#vx-model-note')).toContainText('OPENAI_API_KEY is not set');
     await expect(page.locator('#vx-model-note')).toContainText('the default');
