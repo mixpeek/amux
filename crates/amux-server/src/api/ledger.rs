@@ -220,7 +220,8 @@ pub async fn stamp(req: Request, next: Next) -> Response {
     if let Some(c) = super::mcp_lineage::current() {
         p.claimed = Some(super::mcp_lineage::origin_of(&c));
     }
-    let client = super::attribution::observe(&req, &mut p).await;
+    let peer = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0);
+    let client = super::attribution::observe(req.headers(), peer, &mut p).await;
     let who = super::attribution::Who { principal: p.clone(), client };
     // A message this request delivers records who the server proved sent it
     // (instruction_provenance), not a name the body or a header claimed.

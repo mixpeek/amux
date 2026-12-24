@@ -24,7 +24,7 @@
 //! never permission.
 
 use super::ledger::Principal;
-use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -199,12 +199,12 @@ const INFER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// The client of a request. A local command that names nobody has its sending
 /// process looked up while the socket is open, and `p` then claims the worker
-/// that process runs under.
-pub async fn observe(req: &Request, p: &mut Principal) -> Option<Client> {
-    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-    let mut c = client_from(req.headers(), peer);
+/// that process runs under. Takes the headers and the peer, not the request: a
+/// request body cannot be shared across the wait below.
+pub async fn observe(headers: &HeaderMap, peer: Option<SocketAddr>, p: &mut Principal) -> Option<Client> {
+    let mut c = client_from(headers, peer);
     let nameless = p.actor == "anonymous" && p.claimed.is_none() && c.id.is_empty();
-    if let Some(peer) = peer.filter(|a| nameless && a.ip().is_loopback() && !relayed(req.headers())) {
+    if let Some(peer) = peer.filter(|a| nameless && a.ip().is_loopback() && !relayed(headers)) {
         let found = super::request_log::infer_within(peer.port(), INFER_WAIT).await;
         c.process = found.lineage.clone().unwrap_or_else(|| format!("unknown ({})", found.verdict));
         if let Some(w) = found.worker {

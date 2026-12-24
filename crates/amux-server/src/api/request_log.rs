@@ -5243,6 +5243,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/audit/coverage",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/audit/holds",
         methods: &["GET", "POST"],
     },
