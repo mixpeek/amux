@@ -264,6 +264,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bdOpenInQueue": {
+      "kind": "command._bdOpenInQueue",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bdOpenMessage": {
       "kind": "command._bdOpenMessage",
       "feedback_required": true,

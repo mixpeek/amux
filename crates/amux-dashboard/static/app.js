@@ -20968,6 +20968,7 @@ let _peekIssuesSortables = [];
 // Deliberately NOT persisted: a search is a transient lens, and a stale query
 // restored on the next peek looks like an empty board.
 let _peekIssuesQuery = '';
+let _peekLastVisible = [];  // the worker Board tab's filtered list, in order
 let _peekIssuesFetching = false;   // one in-flight board fetch per peek panel
 let _peekIssuesFetchFailed = false; // last self-fetch failed — say so, don't claim "Loading"
 
@@ -21271,6 +21272,8 @@ function _renderPeekIssuesBody() {
   // Scope first, then query — so "3 of 12" counts within the session you are
   // looking at, not against the whole board.
   const items = _bqFilter(scoped, _peekIssuesQuery);
+  // The answer queue reads this, the way it reads _boardLastVisible.
+  _peekLastVisible = items;
   const _q = (_peekIssuesQuery || '').trim();
   count.textContent = !scoped.length ? ''
     : _q ? items.length + ' of ' + scoped.length + (allScope ? ' · all workers' : '')
@@ -67799,7 +67802,13 @@ async function openBoardDetail(id) {
     }
   }
   if (!detailIdentityCurrent()) return;
+  // A card opened from a board starts that board's queue; the queue's own
+  // next, skip and J/K keep the order it started with (_bdSnapshotOrder), and
+  // so does a refresh that reopens the card already on screen.
+  const reopen = boardDetailId === id && document.getElementById('board-detail-overlay').classList.contains('active');
   boardDetailId = id;
+  if (_bdQueueNavId !== id && !(reopen && _bdQueue && _bdQueue.ids.includes(id))) _bdQueue = _bdSnapshotOrder(id);
+  _bdQueueNavId = null;
   _navVisit('card', id, item.title || id);
   // Render instantly from cache, then correct it from the server. Blocking the
   // modal on a fetch would make every card open feel slow for a field most
@@ -67964,25 +67973,53 @@ async function _bdAnswer(action) {
   _bdGoNext(card, said);
 }
 
-// The cards waiting on you, in the order the board shows them (left to
-// right, top to bottom; the filtered list when the board is not on screen),
-// minus the ones answered in this sitting. Waiting means status needsyou,
-// the same rule that shows the card's answer box (_bdShowAnswer).
+// The cards waiting on you, in the order the board you opened them from shows
+// them (left to right, top to bottom), minus the ones answered in this sitting.
+// Waiting means status needsyou, the same rule that shows the card's answer
+// box (_bdShowAnswer).
+//
+// ONE BOARD (owner, 2026-12-24: "it should cycle thru only the items in that
+// board in sequence"). The queue is the board the card was opened from,
+// captured when it opened: the global Board tab with its tab and search, or a
+// worker's Board tab with its scope and search. It used to be re-derived after
+// every answer from the global board's DOM, and the answered card had by then
+// left a "needs you" filtered view, so the order fell back to every card in
+// boardItems: other workers' asks, in fetch order.
 const _bdQueueDone = new Set();
-// The board's order: the cards on screen when the current card is among them,
-// else the filtered list, else every card.
-function _bdBoardOrder(current) {
-  const onScreen = [...document.querySelectorAll('#board-columns .board-card[data-id]')].map(e => e.dataset.id);
-  const visible = (_boardLastVisible || []).map(i => i.id);
-  const order = onScreen.includes(current) ? onScreen : visible.includes(current) ? visible : (boardItems || []).map(i => i.id);
-  return [...new Set(order)];
+let _bdQueue = null;      // { source: 'board'|'board-list'|'worker'|'off-board', ids: [...] }
+let _bdQueueNavId = null; // set by the queue's own navigation, so it keeps its order
+function _bdShown(el) { return !!el && el.getClientRects().length > 0; }
+function _bdHostOrder(host, list) {
+  const onScreen = host ? [...host.querySelectorAll('.board-card[data-id], .peek-issue-item[data-id]')].map(e => e.dataset.id) : [];
+  // A board draws a page of each column, so the rest follows its filtered list.
+  return [...new Set(onScreen.concat((list || []).map(i => i.id)))];
 }
+// The board `id` is on right now, in its display order.
+function _bdSnapshotOrder(id) {
+  const peek = document.getElementById('peek-overlay');
+  const peekList = document.getElementById('peek-issues-list');
+  if (peek && peek.classList.contains('active') && _bdShown(peekList)) {
+    const ids = _bdHostOrder(peekList, _peekLastVisible);
+    if (ids.includes(id)) return { source: 'worker', ids };
+  }
+  const main = document.getElementById('board-columns');
+  const ids = _bdHostOrder(_bdShown(main) ? main : null, _boardLastVisible);
+  // Board tab off screen: its filtered list still names the board's order.
+  if (ids.includes(id)) return { source: _bdShown(main) ? 'board' : 'board-list', ids };
+  // Opened from no board (a link, the needs-you pill elsewhere): every card.
+  return { source: 'off-board', ids: [...new Set((boardItems || []).map(i => i.id))] };
+}
+function _bdQueueFor(id) {
+  if (!_bdQueue || !_bdQueue.ids.includes(id)) _bdQueue = _bdSnapshotOrder(id);
+  return _bdQueue;
+}
+function _bdBoardOrder(current) { return _bdQueueFor(current).ids.slice(); }
+function _bdOpenInQueue(id) { _bdQueueNavId = id; return openBoardDetail(id); }
 function _bdWaiting(id) {
   const it = (boardItems || []).find(i => i.id === id);
   return !!it && it.status === 'needsyou' && !_bdQueueDone.has(id);
 }
-// The board draws a page of each column, so the rest of the queue follows what is on screen.
-function _bdWaitingOrder(from) { return [...new Set(_bdBoardOrder(from).concat((_boardLastVisible || []).map(i => i.id)))]; }
+function _bdWaitingOrder(from) { return _bdBoardOrder(from); }
 function _bdWaitingQueue(current) { return _bdWaitingOrder(current || boardDetailId).filter(_bdWaiting); }
 // The next card waiting on you AFTER `from` in board order (wrapping), so the
 // queue moves forward past an answered card as well as a skipped one.
@@ -67995,14 +68032,16 @@ function _bdNextAfter(from) {
 async function _bdGoNext(from, said) {
   const next = _bdNextAfter(from);
   const left = _bdWaitingQueue(from).filter(id => id !== from).length;
-  try { amuxTrack('board_answer_next', { measured: true, n_considered: left, had_next: !!next }); } catch (_) {}
+  const source = _bdQueueFor(from).source;
+  try { amuxTrack('board_answer_next', { measured: true, n_considered: left, had_next: !!next, source }); } catch (_) {}
   if (!next) {
-    showToast((said ? said + '. ' : '') + 'Nothing else is waiting on you');
+    const end = source === 'board' || source === 'worker' ? 'No more approvals on this board' : 'Nothing else is waiting on you';
+    showToast((said ? said + '. ' : '') + end);
     closeBoardDetail();
     return;
   }
   if (said) showToast(said + '. Next: ' + next + ' (' + left + ' left)');
-  await openBoardDetail(next);
+  await _bdOpenInQueue(next);
 }
 // Skip: the next card waiting on you, answering nothing. On the only one left
 // it stays, since this card is still waiting.
@@ -68226,7 +68265,7 @@ async function _bdPickDue(v) {
 }
 function _bdStep(by) {
   const order = _bdBoardOrder(boardDetailId), at = order.indexOf(boardDetailId), next = order[at + by];
-  if (at >= 0 && next) openBoardDetail(next);
+  if (at >= 0 && next) _bdOpenInQueue(next);
 }
 function _bdPosition() {
   const el = document.getElementById('bd-pos');
