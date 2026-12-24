@@ -597,6 +597,7 @@ pub fn annotate(conn: &Connection, home: &Path, items: &mut [Value]) {
     for it in items.iter_mut() {
         let s = |k: &str| it[k].as_str().unwrap_or("").to_string();
         let (kind, id, worker, state) = (s("kind"), s("id"), s("worker"), s("state"));
+        let (recorded, withdrawn_by) = (s("recorded_by"), s("withdrawn_by"));
         let mut steps = match kind.as_str() {
             "email" => emails.get(&id).map(|r| email_steps(conn, &names, r)).unwrap_or_default(),
             _ => {
@@ -624,11 +625,10 @@ pub fn annotate(conn: &Connection, home: &Path, items: &mut [Value]) {
         // Decided before decisions were written to the ledger: the item's own
         // record says who, with no device.
         const DECIDED: &[&str] = &["approved", "scheduled", "rejected", "withdrawn", "cancelled", "expired"];
-        let recorded = s("recorded_by");
         if !has(&steps, DECIDED) && matches!(state.as_str(), "sent" | "declined" | "approved" | "scheduled" | "failed") {
             let withdrawn = it["withdrawn"] == true;
             let what = if withdrawn { "withdrawn" } else if state == "declined" { "rejected" } else { "approved" };
-            let by = if withdrawn { s("withdrawn_by") } else { recorded };
+            let by = if withdrawn { withdrawn_by } else { recorded };
             let at = it["decided_at"].as_f64().unwrap_or(0.0);
             steps.push(step(conn, &names, what, &by, None, false, at, None, None));
         }

@@ -808,7 +808,7 @@ pub(crate) fn infer_local_caller(peer_port: u16) -> InferredCaller {
 
 /// [`infer_local_caller`] off the runtime, bounded: at most [`INFER_WAIT`]-style
 /// `wait`, and `busy` when the lookup slots are taken.
-pub(crate) async fn infer_within(peer_port: u16, wait: Duration) -> InferredCaller {
+pub(crate) async fn infer_within(peer_port: u16, wait: std::time::Duration) -> InferredCaller {
     let Some(slot) = InferSlot::take() else { return InferredCaller::verdict("busy") };
     let task = tokio::task::spawn_blocking(move || {
         let _slot = slot;

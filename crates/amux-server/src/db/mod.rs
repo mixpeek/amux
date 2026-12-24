@@ -776,6 +776,7 @@ impl Store {
                 "storage-maintenance",
                 std::panic::Location::caller(),
                 None,
+                None,
             )
         }).await?;
         match &result {
