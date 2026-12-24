@@ -76616,7 +76616,7 @@ function _navCrumbsHtml(trail, from, to, lead) {
     if (html || lead) html += '<span class="nav-crumb-sep" aria-hidden="true">›</span>';
     html += last
       ? '<span class="nav-crumb nav-crumb-cur" aria-current="page">' + esc(c.label) + '</span>'
-      : '<button type="button" class="nav-crumb" data-i="' + i + '" title="' + esc('Go to ' + c.label) + '">' + esc(c.label) + '</button>';
+      : '<button type="button" class="btn btn-text nav-crumb" data-i="' + i + '" title="' + esc('Go to ' + c.label) + '">' + esc(c.label) + '</button>';
   }
   return html;
 }

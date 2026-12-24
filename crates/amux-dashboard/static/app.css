@@ -11829,7 +11829,9 @@ body.nav-side .cv-me-name { display:inline; }
 .nav-trail[hidden] { display: none; }
 .nav-crumb { background: none; border: 0; padding: 0 var(--space-0-5); color: var(--dim); font: inherit; line-height: inherit; cursor: pointer;
   border-radius: var(--radius-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16em; min-width: 0; flex: 0 1 auto; }
-.nav-crumb:hover { color: var(--text); text-decoration: underline; }
+/* A crumb is a .btn .btn-text (lint-components), drawn as inline text: no control height, no hover box. */
+.btn.nav-crumb { min-height: 0; font-weight: inherit; }
+.btn.nav-crumb:hover { background: none; color: var(--text); text-decoration: underline; }
 .nav-crumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nav-crumb-cur { color: var(--text); cursor: default; }
 .nav-crumb-cur:hover { text-decoration: none; }
