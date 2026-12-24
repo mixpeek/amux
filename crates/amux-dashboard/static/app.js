@@ -9913,7 +9913,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   // · agents · Ca", three pills with the last cut off). Live subagents are part
   // of the label; a cardless turn is board bookkeeping, so it is in the tooltip.
   else if (k === 'working')  badge = runtimeBoard.syncing
-    ? _runtimeBoardSyncBadge()
+    ? _runtimeBoardSyncBadge(s)
     : '<span class="status-badge active" title="' + esc('Working on a turn.' + (s.agents_working ? ' Background agents are writing their transcripts.' : '')
       + (runtimeBoard.cardless ? ' This turn is informational or control work, not a board card.' : '')) + '">'
       + (s.agents_working ? 'working · agents' : 'working') + '</span>';
@@ -10395,8 +10395,8 @@ function _runtimeBoardPresentation(s) {
   return { syncing: false, cardless: false, cardId };
 }
 
-function _runtimeBoardSyncBadge() {
-  return '<span class="status-badge active" title="The worker is running; the board link is still being resolved after a restart.">working</span>';
+function _runtimeBoardSyncBadge(s) {
+  return '<span class="status-badge active" title="The worker is running; the board link is still being resolved after a restart.">' + (s && s.agents_working ? 'working · agents' : 'working') + '</span>';
 }
 
 
@@ -90205,6 +90205,15 @@ function _cvLinkProse(text) {
 function _cvLinkPaths(html) {
   const t = document.createElement('template');
   t.innerHTML = html;
+  // [primer.mp4](/tmp/out/primer.mp4) names a file on disk: the same link a bare path gets.
+  t.content.querySelectorAll('a[href]').forEach(a => {
+    let p = a.getAttribute('href');
+    try { p = decodeURIComponent(p); } catch (e) { return; }
+    if (!/^(?:~|\/(?:Users|home|root|tmp|private|var|opt|mnt|Volumes))\/[^?#]+\.[a-z0-9]{1,8}(?::\d+)*$/i.test(p)) return;
+    const f = document.createElement('template');
+    f.innerHTML = _cvPathSpan(p.replace(/(?::\d+)+$/, ''), a.textContent);
+    a.replaceWith(f.content);
+  });
   const walker = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT);
   const nodes = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);

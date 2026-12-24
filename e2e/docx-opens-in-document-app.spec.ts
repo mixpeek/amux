@@ -61,6 +61,7 @@ test('a Word file opens in the document app; Quick view and back; slides with no
 });
 
 test('a second draw of the open Word file keeps the app and its unsaved edits; leaving asks first', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const home = String(info.project.metadata?.home || '');
   const doc = path.join(samples(home, info.project.name + '-edits'), 'review.docx');
   await withWordcraft(page);
@@ -83,6 +84,7 @@ test('a second draw of the open Word file keeps the app and its unsaved edits; l
 });
 
 test('a Word file falls back to the built-in viewer when the app never answers', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   test.setTimeout(90_000);
   const home = String(info.project.metadata?.home || '');
   const doc = path.join(samples(home, info.project.name + '-silent'), 'review.docx');
@@ -96,6 +98,7 @@ test('a Word file falls back to the built-in viewer when the app never answers',
 });
 
 test('a slow first download of the app is waited for; one that fails is not held against the app', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   test.setTimeout(120_000);
   const home = String(info.project.metadata?.home || '');
   const doc = path.join(samples(home, info.project.name + '-slow'), 'review.docx');
