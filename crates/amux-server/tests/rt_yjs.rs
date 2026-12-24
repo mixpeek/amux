@@ -55,6 +55,14 @@ async fn until(ws: &mut Ws, ty: &str) -> Value {
     }
 }
 
+/// The answer to the edit sent with this `id`. The next ack may answer an earlier
+/// edit: when two clients edit at once, ours can still be on its way after the
+/// other's edit has arrived. Taking that one for ours read the room before our
+/// last edit was in it (red on main 2026-12-24, rust.yml run 51656006671).
+async fn acked(ws: &mut Ws, id: &str) {
+    while until(ws, "ack").await["id"] != id {}
+}
+
 async fn send(ws: &mut Ws, v: Value) {
     ws.send(Message::Text(v.to_string())).await.unwrap();
 }
@@ -109,8 +117,8 @@ async fn yjs_concurrent_edits_and_a_reconnect_converge_over_a_real_socket() {
     send(&mut a, json!({"t": "join", "room": room})).await;
     let st = until(&mut a, "y_state").await;
     assert!(st["sv"].is_string(), "a doc room sends its state on join: {st}");
-    send(&mut a, json!({"t": "y", "room": room, "u": yedit(&da, 0, "hello world")})).await;
-    until(&mut a, "ack").await;
+    send(&mut a, json!({"t": "y", "room": room, "id": "first", "u": yedit(&da, 0, "hello world")})).await;
+    acked(&mut a, "first").await;
     send(&mut b, json!({"t": "join", "room": room})).await;
     let st = until(&mut b, "y_state").await;
     yapply(&db, st["u"].as_str().unwrap());
@@ -129,8 +137,8 @@ async fn yjs_concurrent_edits_and_a_reconnect_converge_over_a_real_socket() {
 
     // b drops. a keeps editing; b edits its own copy offline.
     drop(b);
-    send(&mut a, json!({"t": "y", "room": room, "u": yedit(&da, 0, "> ")})).await;
-    until(&mut a, "ack").await;
+    send(&mut a, json!({"t": "y", "room": room, "id": "after-b-left", "u": yedit(&da, 0, "> ")})).await;
+    acked(&mut a, "after-b-left").await;
     let offline = yedit(&db, ytext(&db).encode_utf16().count() as u32, " (offline)");
     let _ = offline; // never sent: b was disconnected
 
