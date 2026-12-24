@@ -173,10 +173,50 @@ pub async fn record_result(state: &AppState, ts: i64, res: Result<Value, String>
     }
 }
 
+/// Keep the host guard's latest rates beside the sample, in the same row: the
+/// answer to "was it busy, or squeezed, at 03:00" needs both.
+pub fn with_profile(mut v: Value, p: Option<&super::host_guard::HostPressure>) -> Value {
+    let Some((p, prof)) = p.and_then(|p| Some((p, p.profile.as_ref().filter(|f| f.measured)?))) else { return v };
+    if let Some(o) = v.as_object_mut() {
+        o.insert("profile".into(), serde_json::to_value(prof).unwrap_or(Value::Null));
+        o.insert("process_starts_s".into(), p.process_starts.as_ref().map(|s| s.per_s).into());
+        o.insert("pressure".into(), p.level.as_str().into());
+    }
+    v
+}
+
+/// The few numbers of a stored sample a chart draws, absent where that row has none.
+pub fn series(sample: &str) -> Value {
+    let v: Value = serde_json::from_str(sample).unwrap_or(Value::Null);
+    let p = &v["profile"];
+    let waiting = p["workers"].as_array().map(|w| {
+        let sum = |k: &str| w.iter().filter_map(|x| x[k].as_f64()).sum::<f64>();
+        ((sum("cores") * 10.0).round() / 10.0, (sum("wanted_cores") * 10.0).round() / 10.0)
+    });
+    serde_json::json!({
+        "cpu_busy_percent": p["cpu"]["busy_percent"],
+        "cpu_system_percent": p["cpu"]["system_percent"],
+        "performance_busy_percent": p["cpu"]["performance_busy_percent"],
+        "efficiency_busy_percent": p["cpu"]["efficiency_busy_percent"],
+        "workers_cores": waiting.map(|w| w.0),
+        "workers_wanted_cores": waiting.map(|w| w.1),
+        "short_lived_cores": p["short_lived_cores"],
+        "squeezed": p["squeezed"],
+        "disk_mb_s": p["io"]["disk_mb_s"],
+        "disk_ops_s": p["io"]["disk_ops_s"],
+        "net_in_mb_s": p["io"]["net_in_mb_s"],
+        "net_out_mb_s": p["io"]["net_out_mb_s"],
+        "db_mb": p["database"]["size_mb"],
+        "db_wal_mb": p["database"]["wal_mb"],
+        "process_starts_s": v["process_starts_s"],
+        "pressure": v["pressure"],
+    })
+}
+
 pub async fn tick(state: AppState) {
     let ts = chrono::Utc::now().timestamp();
     let res = match tokio::task::spawn_blocking(crate::api::metrics::run_host_analysis).await {
-        Ok(r) => r,
+        Ok(r) => r.map(|v| with_profile(v, super::host_guard::current().as_ref())),
         Err(e) => Err(format!("host-analysis task panicked: {e}")),
     };
     record_result(&state, ts, res).await;
@@ -204,6 +244,22 @@ mod tests {
             "process_counts": {"total": 950, "claude": 14},
             "verdicts": {"cpu": "ok", "memory": "ok", "disk": "ok"}
         })
+    }
+
+    #[test]
+    fn a_row_carries_the_rates_and_an_older_row_reads_absent() {
+        use crate::runtime_jobs::host_profile::{Cpu, Io, Profile, Share};
+        let share = |c: f64, w: f64| Share { cores: c, wanted_cores: w, ..Default::default() };
+        let mut p = super::super::host_guard::blank_pressure();
+        assert_eq!(with_profile(full_sample(), Some(&p)), full_sample(), "no profile yet: the sample is as it was");
+        p.profile = Some(Profile { measured: true, cpu: Some(Cpu { busy_percent: 66.0, ..Default::default() }),
+            workers: vec![share(1.0, 9.0), share(0.5, 3.0)], io: Io { disk_mb_s: Some(240.0), ..Default::default() }, ..Default::default() });
+        let s = series(&with_profile(full_sample(), Some(&p)).to_string());
+        assert_eq!((s["cpu_busy_percent"].as_f64(), s["disk_mb_s"].as_f64()), (Some(66.0), Some(240.0)));
+        assert_eq!((s["workers_cores"].as_f64(), s["workers_wanted_cores"].as_f64()), (Some(1.5), Some(12.0)));
+        for old in [full_sample().to_string(), "{}".into(), "not json".into()] {
+            assert!(series(&old).as_object().unwrap().values().all(|v| v.is_null()), "{old}");
+        }
     }
 
     #[test]

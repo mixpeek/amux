@@ -14162,7 +14162,9 @@ function _hostPressureSuggestions(p) {
 function showHostPressure() {
   const p = _hostPressure || {};
   const r = p.readings || {};
-  let html = '<ul class="chip-detail-list">' + ((p.reasons || []).map(x => '<li>' + esc(x) + '</li>').join('') || '<li>No pressure.</li>') + '</ul>';
+  const squeezed = (p.profile || {}).squeezed;
+  let html = (squeezed ? '<p>' + esc(squeezed) + '. The computer is not full: macOS is holding these back.</p>' : '')
+    + '<ul class="chip-detail-list">' + ((p.reasons || []).map(x => '<li>' + esc(x) + '</li>').join('') || '<li>No pressure.</li>') + '</ul>';
   const fixes = _hostPressureSuggestions(p);
   if (fixes.length) html += '<h4>Suggested fix</h4><ul class="chip-detail-list host-fix-list">' + fixes.map(f =>
     '<li><p>' + esc(f.text) + '</p><div class="host-fix-row"><code class="host-fix-cmd">' + esc(f.cmd) + '</code>'
@@ -19216,14 +19218,88 @@ function _workerPrimaryConfigurationsHTML(name) {
     _workerConfigurationRow('advanced_environment', 'Advanced environment', 'backend: ' + (s.backend || 'tmux') + (s.creator ? ' · creator: ' + s.creator : ''), 'Edit arbitrary worker-level keys. Startup-only values apply on restart.', '<button class="btn btn-sm" onclick="event.stopPropagation();_scopeEditOpen(\'worker\',\'' + q + '\',\'env\')">Edit environment</button>'),
   ];
   setTimeout(() => _niAutoWorkerLoad(name), 0);
+  setTimeout(() => _workerResourcesLoad(name), 0);
   return '<div class="worker-config-intro">Every durable worker setting, grouped by what it changes. Lifecycle commands remain in the worker menu.</div>'
     + '<div class="worker-config-grid">'
     + _workerConfigurationSection('identity', 'Identity & organization', 'How this worker is named, described, and grouped.', identity)
     + _workerConfigurationSection('runtime', 'Runtime & model', 'Where it runs and which model/tooling it uses.', runtime)
+    + _workerConfigurationSection('resources', 'Resources', 'How much of this computer its commands may use. A change applies to the next command it runs; no restart.', ['<div data-worker-resources="' + esc(name) + '">' + _workerResourcesHTML(name) + '</div>'])
     + _workerConfigurationSection('needs-input-auto', 'Automatic approval', 'Which of this worker\u2019s asks are approved for you as they arrive.', ['<div data-ni-auto-worker="' + esc(name) + '">Loading\u2026</div>'])
     + _workerConfigurationSection('permissions', 'Permissions & communication', s.isolated ? 'Native CLI tool permissions and isolation.' : 'Standing authority for tools, peers, and external email.', permissions)
     + _workerConfigurationSection('advanced', 'Display & advanced', 'Presentation and lower-level environment controls.', advanced)
     + '</div>';
+}
+
+// Resources (owner, 2026-12-24: per-worker limits, "configurable in an intuitive way").
+// Read from GET /api/resources, written at the worker's own scope, so a group or global
+// value is what a worker follows until it is given its own here.
+const _workerResources = {};   // name -> the worker block of /api/resources
+const _WORKER_PRIORITIES = [
+  { id: 'high', label: 'High', note: 'Goes ahead of other workers.' },
+  { id: 'normal', label: 'Normal', note: 'Shares the CPU equally with other workers.' },
+  { id: 'low', label: 'Low', note: 'Gives way when other workers are busy.' },
+  { id: 'background', label: 'Background', note: 'Only the slower cores, and slower disk use.' },
+];
+function _workerResourcesHTML(name) {
+  const d = _workerResources[name];
+  if (!d) return '<div class="worker-config-row"><div class="worker-config-copy"><div class="worker-config-note">Loading\u2026</div></div></div>';
+  if (d.error) return '<div class="worker-config-row"><div class="worker-config-copy"><div class="worker-config-note">Not read: ' + esc(d.error) + '</div></div></div>';
+  const q = escJs(name), p = d.profile || {}, from = p.from || {}, w = d.waited;
+  const src = k => from[k] === 'worker' ? 'Set for this worker.' : from[k] ? 'From ' + from[k] + '.' : '';
+  const reset = (k, key) => from[k] === 'worker' ? ' <button class="btn worker-config-btn" onclick="event.stopPropagation();_workerResourceSet(\'' + q + '\',\'' + key + '\',null)">Reset</button>' : '';
+  const prio = _WORKER_PRIORITIES.find(x => x.id === p.priority) || _WORKER_PRIORITIES[1];
+  const prioButtons = _WORKER_PRIORITIES.map(x => '<button class="btn worker-config-btn' + (x.id === prio.id ? ' primary' : '') + '" title="' + esc(x.note) + '" aria-pressed="' + (x.id === prio.id) + '"'
+    + ' onclick="event.stopPropagation();_workerResourceSet(\'' + q + '\',\'AMUX_WORKER_PRIORITY\',\'' + x.id + '\')">' + esc(x.label) + '</button>').join(' ');
+  const gb = mb => (mb / 1000).toFixed(1) + ' GB';
+  const now = w ? 'Using ' + w.cores.toFixed(1) + ' of the ' + w.wanted_cores.toFixed(1) + ' cores it could use, ' + gb(w.memory_mb) + ' of memory'
+    : d.measured ? 'Using ' + (d.cpu_percent / 100).toFixed(1) + ' cores, ' + (d.rss_mb / 1000).toFixed(1) + ' GB of memory' : 'Not running';
+  const rows = [
+    _workerConfigurationRow('resource_now', 'Right now', now, w && w.wanted_cores >= 0.2 ? 'Waiting for a CPU ' + Math.round(w.waiting_percent) + '% of the time.' : '', ''),
+    _workerConfigurationRow('resource_priority', 'CPU priority', prio.label, [prio.note, src('priority')].filter(Boolean).join(' '), prioButtons + reset('priority', 'AMUX_WORKER_PRIORITY')),
+    _workerConfigurationRow('resource_cpus', 'Cores per command', p.cpus_in_force ? String(p.cpus_in_force) : 'No limit',
+      ['How many cores a build or test run is told to use.', src('cpus')].filter(Boolean).join(' '),
+      '<button class="btn worker-config-btn" onclick="event.stopPropagation();_workerResourceEdit(\'' + q + '\',\'cpus\')">Edit</button>' + reset('cpus', 'AMUX_WORKER_CPUS')),
+    _workerConfigurationRow('resource_memory', 'Memory limit', p.mem_limit_gb ? p.mem_limit_gb + ' GB' : 'No limit',
+      ['Over it for a minute, its largest command is stopped and told why.', src('mem_limit_gb')].filter(Boolean).join(' '),
+      '<button class="btn worker-config-btn" onclick="event.stopPropagation();_workerResourceEdit(\'' + q + '\',\'memory\')">Edit</button>' + reset('mem_limit_gb', 'AMUX_WORKER_MEM_LIMIT_GB')),
+  ];
+  if (p.own_group_supported) rows.push(_workerConfigurationRow('resource_group', 'Own share of the CPU', p.own_group ? 'On' : 'Off',
+    'macOS shares the CPU by group. Off, its commands split one share with every other worker. Restart a worker that has been running since before this existed.',
+    '<button class="btn" role="switch" aria-checked="' + !!p.own_group + '" aria-label="Own share of the CPU" onclick="event.stopPropagation();_workerResourceSet(\'' + q + '\',\'AMUX_WORKER_OWN_GROUP\',\'' + (p.own_group ? '0' : '1') + '\')">' + (p.own_group ? 'On' : 'Off') + '</button>'));
+  return rows.join('');
+}
+function _workerResourcesDraw(name) {
+  document.querySelectorAll('[data-worker-resources]').forEach(el => { if (el.dataset.workerResources === name) el.innerHTML = _workerResourcesHTML(name); });
+}
+async function _workerResourcesLoad(name) {
+  try {
+    const r = await fetch(API + '/api/resources?worker=' + encodeURIComponent(name), { headers: _authHeaders(), signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _workerResources[name] = (await r.json()).worker || { error: 'the server sent no reading' };
+  } catch (e) {
+    _workerResources[name] = { error: _isTimeoutError(e) ? 'amux did not answer in 20s' : String(e.message || e) };
+  }
+  _workerResourcesDraw(name);
+}
+async function _workerResourceSet(name, key, value) {
+  try {
+    const r = await fetch(API + '/api/scope', { method: 'PUT', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ level: 'worker', name, capability: 'env', value: { [key]: value } }), _skipOutbox: true, signal: AbortSignal.timeout(20000) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Not saved: ' + (d.error || ('HTTP ' + r.status)), 'error'); return; }
+    showToast(value === null ? 'Reset; ' + name + ' follows its group or the global setting' : 'Saved; applies to the next command ' + name + ' runs');
+  } catch (e) { showToast('Not saved: ' + (_isTimeoutError(e) ? 'amux did not answer in 20s' : 'amux is unreachable'), 'error'); return; }
+  await _workerResourcesLoad(name);
+}
+async function _workerResourceEdit(name, what) {
+  const p = (_workerResources[name] || {}).profile || {};
+  const cpus = what === 'cpus';
+  const v = await showPrompt(cpus ? 'Cores a build or test run by ' + name + ' may use (blank for the default)'
+    : 'Most memory the commands of ' + name + ' may hold, in GB (blank for no limit)', '', cpus ? String(p.cpus_in_force || '') : String(p.mem_limit_gb || ''));
+  if (v === null || v === undefined) return;
+  const n = Number(v.trim());
+  if (v.trim() && !(n >= 1)) { showToast('Enter a number of at least 1', 'error'); return; }
+  await _workerResourceSet(name, cpus ? 'AMUX_WORKER_CPUS' : 'AMUX_WORKER_MEM_LIMIT_GB', v.trim() ? String(cpus ? Math.floor(n) : n) : null);
 }
 
 async function _workerTypeSet(name, id) {
@@ -79496,8 +79572,82 @@ function _resourcesRender() {
 // scripts/host-analysis.sh -- one cross-platform source of truth for the host the
 // server runs on (this Mac in dev, the Linux LXC in cloud).
 let _hostData = null;
+let _hostRates = null;     // GET /api/metrics/host/pressure
+let _hostSeries = null;    // GET /api/metrics/host/history, oldest first
+
+async function _hostRatesLoad() {
+  const get = u => fetch(API + u, { headers: _authHeaders() }).then(r => r.ok ? r.json() : null).catch(() => null);
+  const [p, h] = await Promise.all([get('/api/metrics/host/pressure'), get('/api/metrics/host/history?since_h=24&limit=300')]);
+  if (p) _hostRates = p;
+  if (h) _hostSeries = (h.samples || []).slice().reverse();
+  _hostRender();
+}
+// One day of one number: its latest value, its peak, and the line between.
+// A gap in the readings is a gap in the line.
+function _hostSpark(title, pick, unit, dp, second) {
+  const rows = _hostSeries || [];
+  const vals = rows.map(pick), more = second ? rows.map(second.pick) : [];
+  const seen = vals.filter(v => v != null);
+  if (seen.length < 2) return '';
+  const top = Math.max(...seen, ...more.filter(v => v != null), 0.001);
+  const line = (vs, color) => {
+    let d = '', on = false;
+    vs.forEach((v, i) => {
+      if (v == null) { on = false; return; }
+      d += (on ? 'L' : 'M') + (i / (vs.length - 1) * 200).toFixed(1) + ' ' + (38 - v / top * 36).toFixed(1);
+      on = true;
+    });
+    return '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/>';
+  };
+  const last = seen[seen.length - 1];
+  return '<div class="metrics-card" data-host-spark="' + esc(title) + '"><div class="metrics-card-title">' + esc(title) + '</div>'
+    + '<svg viewBox="0 0 200 40" preserveAspectRatio="none" style="width:100%;height:40px;display:block;" role="img" aria-label="' + esc(title + ' over the last day, now ' + last.toFixed(dp) + unit) + '">'
+    + (second ? line(more, 'var(--dim)') : '') + line(vals, 'var(--accent)') + '</svg>'
+    + '<div class="metrics-card-sub">now ' + last.toFixed(dp) + unit + ' \u00b7 peak ' + Math.max(...seen).toFixed(dp) + unit + (second ? ' \u00b7 grey: ' + esc(second.label) : '') + '</div></div>';
+}
+function _hostRatesHtml() {
+  const p = _hostRates, r = p && p.profile;
+  if (!r) return '';
+  if (!r.measured) return '<div class="metrics-section-title">CPU, disk and network</div><div class="metrics-card-sub">Not measured yet: ' + esc(r.why_unmeasured || 'no reading') + '</div>';
+  const c = r.cpu || {}, io = r.io || {}, db = r.database, st = p.process_starts || {};
+  const n = (v, dp) => v == null ? '\u2014' : Number(v).toFixed(dp || 0);
+  const card = (t, v, unit, sub) => '<div class="metrics-card"><div class="metrics-card-title">' + t + '</div><div class="metrics-card-value">' + v + '<span> ' + unit + '</span></div><div class="metrics-card-sub">' + sub + '</div></div>';
+  let h = r.squeezed ? '<div class="metrics-no-psutil" data-host-squeezed>' + _icon('triangle-alert', 'ic-warn') + ' ' + esc(r.squeezed) + '. The computer is not full: macOS is holding these back.</div>' : '';
+  h += '<div class="metrics-section-title">CPU, disk and network</div><div class="metrics-cards">'
+    + card('CPU in use', n(c.busy_percent), '%', c.performance_busy_percent != null ? 'fast cores ' + n(c.performance_busy_percent) + '% \u00b7 slow cores ' + n(c.efficiency_busy_percent) + '%' : n(c.system_percent) + '% in the system')
+    + card('Programs started', n(st.per_s), '/s', r.short_lived_cores != null ? 'short-lived ones use ' + n(r.short_lived_cores, 1) + ' cores' : '')
+    + card('Disk traffic', n(io.disk_mb_s), 'MB/s', n(io.disk_ops_s) + ' reads and writes a second')
+    + card('Network', n(io.net_in_mb_s, 1), 'MB/s in', n(io.net_out_mb_s, 1) + ' MB/s out')
+    + (db ? card('amux database', n(db.size_mb / 1000, 1), 'GB', 'write log file ' + n(db.wal_mb) + ' MB') : '')
+    + '</div>';
+  const table = (title, rows, disk) => {
+    const cell = (t, right) => '<td style="padding:var(--space-1) var(--space-3) var(--space-1) 0;' + (right ? 'text-align:right;white-space:nowrap;' : '') + '">' + t + '</td>';
+    const head = ['', 'Got', 'Wanted', 'Waiting', 'Memory'].concat(disk ? ['Disk'] : []);
+    return '<div class="metrics-section-title">' + title + '</div><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);"><tr style="color:var(--dim);font-size:var(--fs-xs);">'
+      + head.map((t, i) => cell(t, i)).join('') + '</tr>'
+      + rows.map(w => '<tr style="border-top:1px solid var(--border);">' + cell(esc(w.name)) + cell(n(w.cores, 1), 1) + cell(n(w.wanted_cores, 1), 1)
+        + cell(n(w.waiting_percent) + '%', 1) + cell(n(w.memory_mb / 1000, 1) + ' GB', 1) + (disk ? cell(n(w.read_mb_s + w.write_mb_s, 1) + ' MB/s', 1) : '') + '</tr>').join('') + '</table></div>';
+  };
+  const ws = (r.workers || []).filter(w => w.wanted_cores >= 0.05).slice(0, 12);
+  if (ws.length) h += table('Workers: cores they got and wanted', ws, true);
+  const gs = (r.groups || []).filter(w => w.wanted_cores >= 0.05).slice(0, 8);
+  if (gs.length) h += table('CPU groups: macOS gives each a share', gs, false);
+  const line = (_hostSeries || []).length ? [
+    _hostSpark('CPU in use', x => (x.rates || {}).cpu_busy_percent, '%', 0),
+    _hostSpark('Cores workers got', x => (x.rates || {}).workers_cores, '', 1, { pick: x => (x.rates || {}).workers_wanted_cores, label: 'wanted' }),
+    _hostSpark('Load per core', x => x.load_per_core, '', 1),
+    _hostSpark('Memory', x => x.mem_percent, '%', 0),
+    _hostSpark('Disk traffic', x => (x.rates || {}).disk_mb_s, ' MB/s', 0),
+    _hostSpark('Programs started', x => (x.rates || {}).process_starts_s, '/s', 0),
+    _hostSpark('Network in', x => (x.rates || {}).net_in_mb_s, ' MB/s', 1),
+    _hostSpark('Database size', x => (x.rates || {}).db_mb == null ? null : x.rates.db_mb / 1000, ' GB', 1),
+  ].join('') : '';
+  if (line) h += '<div class="metrics-section-title">Last 24 hours</div><div class="metrics-cards">' + line + '</div>';
+  return h;
+}
 
 function _hostLoad() {
+  _hostRatesLoad();
   const el = document.getElementById('host-content');
   if (el && !_hostData) el.innerHTML = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-10);text-align:center;">Analyzing host&hellip;</div>';
   fetch(API + '/api/metrics/host')
@@ -79603,6 +79753,8 @@ function _hostRender() {
     </div>`;
   }
   html += '</div>';
+
+  html += _hostRatesHtml();
 
   if (cpu.load_avg && cpu.load_avg.length) {
     html += '<div class="metrics-section-title">Load Average</div><div class="metrics-load-row">';

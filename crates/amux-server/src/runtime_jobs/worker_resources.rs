@@ -93,6 +93,16 @@ fn find_owner<'a>(
     None
 }
 
+/// Tool host processes in `ps -axo pid=,ppid=,rss=,time=,etime=,nice=,comm=`.
+/// `comm` is the last column and may hold spaces.
+fn runner_pids(ps_text: &str) -> Vec<u32> {
+    ps_text.lines().filter_map(|l| {
+        let mut f = l.split_whitespace();
+        let pid = f.next()?.parse().ok()?;
+        crate::tool_host::is_runner(&f.skip(5).collect::<Vec<_>>().join(" ")).then_some(pid)
+    }).collect()
+}
+
 /// Sample every worker's resource usage from ps + tmux pane mapping.
 pub fn sample_workers() -> Vec<WorkerSnapshot> {
     let ps_out = std::process::Command::new("ps")
@@ -118,10 +128,8 @@ pub fn sample_workers() -> Vec<WorkerSnapshot> {
         return Vec::new();
     }
     // A worker's commands run under its tool host, not its pane.
-    let is_host = |pid: u32| ps_text.lines().any(|l| {
-        l.split_whitespace().next() == Some(pid.to_string().as_str())
-            && crate::tool_host::is_runner(l.trim_end())
-    });
+    let runners = runner_pids(&ps_text);
+    let is_host = |pid: u32| runners.contains(&pid);
     panes.extend(crate::tool_host::host_pids(&crate::config::amux_home(), is_host));
 
     // First pass: build parent map and collect RSS per pid
@@ -313,6 +321,13 @@ pub fn max_concurrent() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_host_is_known_by_its_command_with_or_without_a_path() {
+        let ps = "  300     1  1024   0:01.00     01:00  0 amux-tool-runner\n  301   300  1024   0:01.00     01:00  5 /usr/bin/rustc\n\
+                    302     1  1024   0:01.00     01:00  0 /Users/a b/.amux/bin/amux-tool-runner\n  303     1  1   0:01.00     01:00  0 /x/amux-server-rs\n";
+        assert_eq!(runner_pids(ps), vec![300, 302]);
+    }
 
     #[test]
     fn find_owner_walks_parent_chain() {

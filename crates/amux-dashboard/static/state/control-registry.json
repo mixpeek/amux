@@ -9522,6 +9522,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workerResourceEdit": {
+      "kind": "command._workerResourceEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workerResourceSet": {
+      "kind": "command._workerResourceSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workerRoomJoin": {
       "kind": "command._workerRoomJoin",
       "feedback_required": true,

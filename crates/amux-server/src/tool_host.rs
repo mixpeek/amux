@@ -623,7 +623,8 @@ fn run_in_group(home: &Path, worker: &str, argv: Vec<Vec<u8>>, nice: i32) -> Res
     let req = Request {
         argv,
         cwd: cwd.as_os_str().as_bytes().to_vec(),
-        env: std::env::vars_os().map(|(k, v)| (k.into_vec(), v.into_vec())).collect(),
+        env: with_cpu_budget(std::env::vars_os(), crate::api::session_verbs::worker_cpu_budget(home, worker))
+            .map(|(k, v)| (k.into_vec(), v.into_vec())).collect(),
         umask: umask as u32,
         nofile,
         nice,
@@ -658,6 +659,38 @@ fn run_in_group(home: &Path, worker: &str, argv: Vec<Vec<u8>>, nice: i32) -> Res
     }
 }
 
+/// Tools size themselves to numbers set when the worker started. When its CPU
+/// setting changed since, the ones still at the old number follow it; one the
+/// worker chose itself stays.
+fn with_cpu_budget(env: impl Iterator<Item = (OsString, OsString)>, now: Option<u32>) -> impl Iterator<Item = (OsString, OsString)> {
+    let applied = std::env::var_os("AMUX_WORKER_CPUS_APPLIED");
+    retune(env, applied, now.map(|n| OsString::from(n.to_string())))
+}
+
+fn retune(env: impl Iterator<Item = (OsString, OsString)>, applied: Option<OsString>, now: Option<OsString>) -> impl Iterator<Item = (OsString, OsString)> {
+    env.filter_map(move |(k, v)| {
+        let ours = applied.as_ref() == Some(&v) && k.to_str().is_some_and(|k| crate::api::session_verbs::WORKER_CPU_KNOBS.contains(&k));
+        if ours { now.clone().map(|n| (k, n)) } else { Some((k, v)) }
+    })
+}
+
+fn stopped_file(home: &Path, worker: &str) -> PathBuf {
+    tools_dir(home).join(format!("{}.stopped", stem(worker)))
+}
+
+/// Leave the reason a worker's command is about to be stopped, for the command's
+/// own output: a bare "Killed" sends the agent looking for a crash.
+pub fn note_stopped(home: &Path, worker: &str, why: &str) {
+    let _ = std::fs::create_dir_all(tools_dir(home));
+    let _ = std::fs::write(stopped_file(home, worker), why);
+}
+
+fn why_stopped(home: &Path, worker: &str) -> Option<String> {
+    let p = stopped_file(home, worker);
+    let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(90)));
+    fresh.then(|| std::fs::read_to_string(&p).ok()).flatten()
+}
+
 fn shell_for(command: &str) -> &'static str {
     if command.contains("shell-snapshots/snapshot-zsh") { "/bin/zsh" } else { "/bin/bash" }
 }
@@ -689,7 +722,15 @@ fn client_main(argv: Vec<Vec<u8>>) -> i32 {
         full.extend(prio.taskpolicy().iter().map(|a| a.as_bytes().to_vec()));
     }
     full.extend(argv.iter().cloned());
-    match run_in_group(&home, &worker, full, prio.nice(normal)) {
+    let ended = run_in_group(&home, &worker, full, prio.nice(normal));
+    let killed = |c: i32| c == libc::SIGTERM || c == libc::SIGKILL;
+    // A shell reports a child killed by a signal as 128 plus its number.
+    if matches!(&ended, Ok(Reply::Signaled(s)) if killed(*s)) || matches!(&ended, Ok(Reply::Exited(c)) if killed(*c - 128)) {
+        if let Some(why) = why_stopped(&home, &worker) {
+            eprintln!("amux: {why}");
+        }
+    }
+    match ended {
         Ok(Reply::Signaled(sig)) => {
             // End the way the command ended, so the caller reads the same status.
             // SAFETY: restores the default action and signals this process.
@@ -759,8 +800,15 @@ mod tests {
             env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin".to_vec()), (b"ODD".to_vec(), vec![b'a', 0xff, b'b'])],
             umask: 0o077,
             nofile: 512,
-            nice: 7,
+            nice: test_nice(),
         }
+    }
+
+    /// Above whatever this run started at: a gate runs its tests at nice 10, and
+    /// a process cannot be started above its parent's priority.
+    fn test_nice() -> i32 {
+        // SAFETY: reads this process's own priority.
+        (unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } + 3).min(19)
     }
 
     /// Run one request through `serve` over a socket pair, as the host does.
@@ -795,7 +843,7 @@ mod tests {
         assert!(matches!(got[0], Reply::Started(p) if p > 0), "{got:?}");
         assert_eq!(got[1], Reply::Exited(41));
         let said = String::from_utf8(text(out)).unwrap();
-        assert_eq!(said.lines().collect::<Vec<_>>(), vec![cwd.to_str().unwrap(), "0077", "512", "7", "61ff62", "in=1"]);
+        assert_eq!(said.lines().collect::<Vec<_>>(), vec![cwd.to_str().unwrap(), "0077", "512", &test_nice().to_string(), "61ff62", "in=1"]);
     }
 
     #[test]
@@ -921,6 +969,25 @@ mod tests {
         std::fs::write(h.join("amux.env"), "AMUX_WORKER_PRIORITY=warp\n").unwrap();
         assert_eq!(priority_of(h, "other"), Priority::Normal);
         assert_eq!([Priority::High, Priority::Normal, Priority::Low, Priority::Background].map(|p| p.nice(5)), [0, 5, 10, 15]);
+    }
+
+    #[test]
+    fn a_changed_cpu_setting_reaches_the_next_command_but_not_a_number_the_worker_chose() {
+        let env = || [("CARGO_BUILD_JOBS", "7"), ("RUST_TEST_THREADS", "2"), ("RAYON_NUM_THREADS", "7"), ("LINES", "7")]
+            .map(|(k, v)| (OsString::from(k), OsString::from(v))).into_iter();
+        let show = |i: &mut dyn Iterator<Item = (OsString, OsString)>| i.map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy())).collect::<Vec<_>>().join(" ");
+        assert_eq!(show(&mut retune(env(), Some("7".into()), Some("3".into()))), "CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=2 RAYON_NUM_THREADS=3 LINES=7");
+        assert_eq!(show(&mut retune(env(), Some("7".into()), None)), "RUST_TEST_THREADS=2 LINES=7", "off removes the cap");
+        assert_eq!(show(&mut retune(env(), None, Some("3".into()))), show(&mut env()), "a worker from before this keeps its numbers");
+    }
+
+    #[test]
+    fn the_reason_a_command_was_stopped_is_read_while_it_is_fresh() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(why_stopped(d.path(), "w"), None);
+        note_stopped(d.path(), "w", "over its limit");
+        assert_eq!(why_stopped(d.path(), "w").as_deref(), Some("over its limit"));
+        assert_eq!(why_stopped(d.path(), "other"), None);
     }
 
     #[test]

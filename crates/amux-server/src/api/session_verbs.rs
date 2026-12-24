@@ -390,13 +390,21 @@ pub(crate) fn worker_cpu_budget_exports(name: &str) -> String {
     tracing::info!(session = name, cpus = n, source, measured = true, n_considered = 1,
         verdict = "worker_cpu_budget_applied",
         "worker shell defaults cargo, Rust test, rayon, tokio, OpenMP, BLAS and pytest-xdist parallelism to its CPU budget");
-    WORKER_CPU_KNOBS
-        .iter()
-        .map(|k| format!("export {k}=\"${{{k}:-{n}}}\"; "))
-        .collect()
+    let mut out: String = WORKER_CPU_KNOBS.iter().map(|k| format!("export {k}=\"${{{k}:-{n}}}\"; ")).collect();
+    // tool_host.rs moves a knob still at this value when the setting changes later.
+    out.push_str(&format!("export AMUX_WORKER_CPUS_APPLIED={n}; "));
+    out
 }
 
-const WORKER_CPU_KNOBS: [&str; 10] = ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "RAYON_NUM_THREADS",
+/// The CPU budget now in force for `name`, None when it is `off`.
+pub(crate) fn worker_cpu_budget(home: &Path, name: &str) -> Option<u32> {
+    match scoped_setting_in(home, name, "AMUX_WORKER_CPUS").as_deref().map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("off") => None,
+        v => Some(v.and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f >= 1.0).map(|f| f.floor() as u32).unwrap_or_else(default_worker_cpus)),
+    }
+}
+
+pub(crate) const WORKER_CPU_KNOBS: [&str; 10] = ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "RAYON_NUM_THREADS",
     "TOKIO_WORKER_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
     "VECLIB_MAXIMUM_THREADS", "NUMEXPR_MAX_THREADS", "PYTEST_XDIST_AUTO_NUM_WORKERS"];
 

@@ -273,7 +273,20 @@ struct ResQuery {
 pub fn profile(worker: &str) -> Value {
     let get = |k: &str| crate::api::session_verbs::scoped_setting_in(&home(), worker, k).and_then(|v| v.parse::<f64>().ok());
     let (cpus, mem) = (get("AMUX_WORKER_CPUS"), get("AMUX_WORKER_MEM_GB"));
+    // Which layer each setting comes from, so an inherited one reads as inherited.
+    let from = |k: &str| crate::environment::scope_files_in(&home(), worker, k).map(|r| match r.layer {
+        crate::environment::Layer::Worker => "worker".to_string(),
+        crate::environment::Layer::Group(g) => format!("group {g}"),
+        _ => "global".to_string(),
+    });
     json!({
+        "cpus_in_force": crate::api::session_verbs::worker_cpu_budget(&home(), worker),
+        "mem_limit_gb": get("AMUX_WORKER_MEM_LIMIT_GB").filter(|g| *g > 0.0),
+        "priority": crate::tool_host::priority_of(&home(), worker),
+        "own_group": crate::tool_host::own_group_enabled(&home(), worker),
+        "own_group_supported": cfg!(target_os = "macos"),
+        "from": { "priority": from(crate::tool_host::PRIORITY_KEY), "cpus": from("AMUX_WORKER_CPUS"),
+                  "mem_limit_gb": from("AMUX_WORKER_MEM_LIMIT_GB"), "own_group": from(crate::tool_host::OWN_GROUP_KEY) },
         "declared": cpus.is_some() || mem.is_some(),
         "cpus": cpus,
         "mem_gb": mem,
@@ -364,6 +377,7 @@ async fn resources(headers: HeaderMap, Query(q): Query<ResQuery>) -> impl IntoRe
     let caller = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).map(str::to_string);
     let worker = q.worker.filter(|w| !w.is_empty()).or(caller).map(|w| {
         let prof = profile(&w);
+        let share = pressure.as_ref().and_then(|p| p.profile.as_ref()).and_then(|p| p.workers.iter().find(|x| x.name == w)).cloned();
         match workers.iter().find(|x| x.name == w) {
             Some(x) => json!({
                 "name": w, "measured": true, "cpu_percent": x.cpu_percent, "rss_mb": x.rss_mb,
@@ -371,6 +385,7 @@ async fn resources(headers: HeaderMap, Query(q): Query<ResQuery>) -> impl IntoRe
                 "share_of_worker_memory": if total_rss > 0.0 { x.rss_mb / total_rss } else { 0.0 },
                 "share_of_machine_cpu": if capacity > 0.0 { x.cpu_percent / capacity } else { 0.0 },
                 "profile": prof.clone(),
+                "waited": share,
                 "over_profile": over_profile(x.cpu_percent, x.rss_mb, &prof),
                 "disk": disk_reading(&home(), &w, &prof),
             }),

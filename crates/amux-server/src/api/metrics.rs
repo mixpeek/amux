@@ -211,7 +211,7 @@ async fn host_history(
     let mut stmt = match conn.prepare(
         "SELECT ts, measured, why_unmeasured, cpu_count, load1, load_per_core, mem_total_mb, \
          mem_used_mb, mem_percent, mem_pressure, swap_used_mb, swap_total_mb, disk_free_gb, \
-         disk_total_gb, proc_total FROM host_metrics WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
+         disk_total_gb, proc_total, sample FROM host_metrics WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -239,6 +239,7 @@ async fn host_history(
             "disk_free_gb": r.get::<_, Option<f64>>(12)?,
             "disk_total_gb": r.get::<_, Option<f64>>(13)?,
             "proc_total": r.get::<_, Option<i64>>(14)?,
+            "rates": crate::runtime_jobs::host_metrics::series(&r.get::<_, String>(15)?),
         }))
     });
     let samples: Vec<serde_json::Value> = match rows {

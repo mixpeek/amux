@@ -224,6 +224,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_WORKER_DISK_GB", SO, "disk this worker may use"),
     k("AMUX_WORKER_GIT_CREDENTIALS", PO, "give workers git credentials"),
     k("AMUX_WORKER_MEM_GB", SO, "memory this worker may use"),
+    k("AMUX_WORKER_MEM_LIMIT_GB", SO, "stop this worker's largest command when its commands hold more memory than this (macOS)"),
     k("AMUX_WORKER_OWN_GROUP", SO, "this worker's commands get a CPU group of their own (macOS; 0 turns it off)"),
     k("AMUX_WORKER_PRIORITY", SO, "CPU priority of this worker's commands (high, normal, low, background)"),
     k("AMUX_WORKSPACE_ISOLATION", SO, "own git worktree and TMPDIR for this worker"),

@@ -175,6 +175,9 @@ pub struct HostPressure {
     /// Processes started a second, and what starts them (process_starts.rs).
     /// None when it could not be counted this tick.
     pub process_starts: Option<super::process_starts::ProcessStarts>,
+    /// CPU, disk and network rates, and who waited for a CPU (host_profile.rs).
+    /// None when `ps` did not run this tick.
+    pub profile: Option<super::host_profile::Profile>,
     pub sampled_at: i64,
 }
 
@@ -191,6 +194,15 @@ pub struct Reserve {
     pub failed: usize,
     /// One failure's reason, so a sweep can tell EPERM from a race.
     pub first_error: Option<String>,
+}
+
+#[cfg(test)]
+pub(crate) fn blank_pressure() -> HostPressure {
+    HostPressure {
+        level: Level::Ok, reasons: vec![], readings: Readings::default(), measured: true, why_unmeasured: None, n_considered: 0,
+        runaways: vec![], utilization: None, memory: None, deferred: BTreeMap::new(), reserve: None, process_starts: None,
+        profile: None, sampled_at: 0,
+    }
 }
 
 #[cfg(not(test))]
@@ -215,7 +227,8 @@ pub fn set_level_for_test(level: Option<Level>) {
     *slot().write().unwrap() = level.map(|level| HostPressure {
         level, reasons: vec!["test pressure".into()], readings: Readings::default(), measured: true,
         why_unmeasured: None, n_considered: 0, runaways: vec![], utilization: None, memory: None, deferred: BTreeMap::new(),
-        reserve: None, process_starts: None, sampled_at: chrono::Utc::now().timestamp(),
+        reserve: None, process_starts: None,
+ profile: None, sampled_at: chrono::Utc::now().timestamp(),
     });
 }
 
@@ -423,7 +436,7 @@ pub fn parse_ps(text: &str) -> Vec<Proc> {
 }
 
 /// Agent CLIs are the worker itself, not a tool it ran; never reniced.
-fn is_agent_cli(comm: &str) -> bool {
+pub(super) fn is_agent_cli(comm: &str) -> bool {
     let base = comm.rsplit('/').next().unwrap_or(comm);
     matches!(base, "claude" | "codex" | "gemini" | "opencode" | "muse" | "grok" | "tmux" | "amux-server-rs" | "amux-server" | "amux-tool-runner")
 }
@@ -1242,11 +1255,11 @@ fn log_heavy_jobs(u: &Utilization) {
 
 async fn tick() {
     let prev = slot().read().ok().and_then(|g| g.as_ref().map(|p| p.level));
-    let (readings, (level, reasons), (runaways, considered), utilization, memory, reserve, process_starts) = tokio::task::spawn_blocking(|| {
+    let (readings, (level, reasons), (runaways, considered), utilization, memory, reserve, process_starts, profile) = tokio::task::spawn_blocking(|| {
         let r = sample_readings();
         let c = classify(&r);
         let t = std::time::Instant::now();
-        let (rw, u, m, res, starts) = match sample_procs() {
+        let (rw, u, m, res, starts, prof) = match sample_procs() {
             Some((procs, panes)) => {
                 let rw = check_runaways(c.0, &procs, &panes);
                 let res = keep_reserve(&procs, &panes);
@@ -1254,14 +1267,15 @@ async fn tick() {
                 u.sample_ms = t.elapsed().as_millis() as u64;
                 let m = memory_holders_tick(&procs, &panes, std::process::id());
                 let starts = super::process_starts::sample(&procs, &panes);
-                (rw, Some(u), m, res, starts)
+                let prof = super::host_profile::sample(&procs, &panes);
+                (rw, Some(u), m, res, starts, Some(prof))
             }
-            None => ((vec![], 0), None, None, None, None),
+            None => ((vec![], 0), None, None, None, None, None),
         };
-        (r, c, rw, u, m, res, starts)
+        (r, c, rw, u, m, res, starts, prof)
     })
     .await
-    .unwrap_or_else(|_| (Readings::default(), (Level::Ok, vec![]), (vec![], 0), None, None, None, None));
+    .unwrap_or_else(|_| (Readings::default(), (Level::Ok, vec![]), (vec![], 0), None, None, None, None, None));
     // The sample is what `amux resources` serves, so a slow one is the thing a
     // worker waits on at the worst moment (it took 71s per request before the
     // tick cached it, 2026-10-17).
@@ -1278,6 +1292,9 @@ async fn tick() {
     }
     if let Some(s) = &process_starts {
         super::process_starts::log(s);
+    }
+    if let Some(p) = &profile {
+        super::host_profile::log(p);
     }
     let measured = readings.load5.is_some() || readings.mem_level.is_some() || readings.disk_free_gb.is_some();
     let missing = missing_probes(&readings);
@@ -1324,6 +1341,7 @@ async fn tick() {
         deferred: BTreeMap::new(),
         reserve,
         process_starts,
+        profile,
         sampled_at: chrono::Utc::now().timestamp(),
     };
     if let Ok(mut g) = slot().write() {
@@ -1591,7 +1609,8 @@ mod tests {
             *slot().write().unwrap() = Some(HostPressure {
                 level, reasons: vec!["test".into()], readings: Readings::default(), measured,
                 why_unmeasured: None, n_considered: 0, runaways: vec![], utilization: None, memory: None, deferred: BTreeMap::new(),
-                reserve: None, process_starts: None, sampled_at: now - age,
+                reserve: None, process_starts: None,
+ profile: None, sampled_at: now - age,
             });
         };
         set(Level::Strained, true, 0);
