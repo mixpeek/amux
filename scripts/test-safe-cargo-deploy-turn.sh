@@ -9,6 +9,9 @@ fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
 H="$(mktemp -d "${TMPDIR:-/tmp}/sc-deploy.XXXXXX")" || exit 1
 T="${H:?}/.amux/cargo-throttle"; mkdir -p "$T"
 pids=""
+# Half-second waits: 2 minutes. At 30 s a loaded host (136 s for this 15 s test,
+# 2026-12-23) read a build still running as a turn left behind.
+WAITS=240
 trap 'for p in $pids; do kill "$p" 2>/dev/null; done; rm -rf -- "${H:?}"' EXIT
 export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 unset AMUX_CARGO_GATE_FIRST AMUX_CARGO_GATE_YIELD_MAX_S AMUX_CARGO_DEPLOY_TURN
@@ -18,9 +21,9 @@ build() { # <out> [VAR=value...]; ARGS is the cargo command, --version unless se
     bash "$ROOT/scripts/safe-cargo.sh" $args >/dev/null 2>"$o" &
   last=$!; pids="$pids $last"
 }
-wait_for() { local i=0; while ! grep -q "$1" "$2" 2>/dev/null && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done; grep -q "$1" "$2"; }
-ended() { local i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done; ! kill -0 "$1" 2>/dev/null; }
-hold() { mkdir -p "$T/$1"; sleep 300 & holder=$!; pids="$pids $holder"; echo "$holder" > "$T/$1.pid"; }
+wait_for() { local i=0; while ! grep -q "$1" "$2" 2>/dev/null && [ "$i" -lt "$WAITS" ]; do sleep 0.5; i=$((i + 1)); done; grep -q "$1" "$2"; }
+ended() { local i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt "$WAITS" ]; do sleep 0.5; i=$((i + 1)); done; ! kill -0 "$1" 2>/dev/null; }
+hold() { mkdir -p "$T/$1"; sleep 1800 & holder=$!; pids="$pids $holder"; echo "$holder" > "$T/$1.pid"; }
 drop() { kill "$holder" 2>/dev/null; rm -f -- "${T:?}/${1:?}.pid"; rmdir -- "${T:?}/${1:?}" 2>/dev/null; }
 
 # Every numbered turn is held and a live land gate waits.
