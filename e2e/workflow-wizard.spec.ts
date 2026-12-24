@@ -4,7 +4,7 @@
 // carries: the outcome cannot be skipped, a skipped question lands under "Open
 // questions", picked chips and typed answers both reach the brief, a half-done
 // draft survives a reload, and the phone layout fits 375px.
-import { test, expect } from './fixtures';
+import { test, expect, allowUnusedRoute } from './fixtures';
 
 declare function openWorkflowWizard(): void;
 declare function openCreate(): void;
@@ -27,7 +27,7 @@ async function boot(page: import('@playwright/test').Page) {
 const next = (page: import('@playwright/test').Page) => page.locator('#wfw-next').click();
 const skip = (page: import('@playwright/test').Page) => page.locator('#wfw-skip').click();
 
-test('answers become a brief and start the New Worker dialog with it', async ({ page }) => {
+test('answers become a brief and open the New worker plan flow with it', async ({ page }) => {
   const errors = await boot(page);
   let body: any = null;
   await page.route(/\/api\/sessions$/, async (route) => {
@@ -35,6 +35,7 @@ test('answers become a brief and start the New Worker dialog with it', async ({ 
     body = route.request().postDataJSON();
     await route.fulfill({ status: 409, json: { error: 'e2e: create intercepted' } });
   });
+  allowUnusedRoute(page, /\/api\/sessions$/);   // the hand-off plans first, so nothing is created here
 
   // Opened from the New Worker dialog, the way someone stuck on the prompt finds it.
   await page.evaluate(() => openCreate());
@@ -89,20 +90,15 @@ test('answers become a brief and start the New Worker dialog with it', async ({ 
   expect(brief).not.toContain('## How you will know it worked');
   await expect(page.locator('#wfw-name')).toHaveValue('match-last-week-s');
 
-  // Hand-off: the existing dialog, prefilled; the create request carries the brief.
+  // Hand-off: the one New worker flow (describe, then plan), with the brief as
+  // the description it plans from and the chosen name asked for in it.
   await page.locator('#wfw-name').fill('contoso-payments');
   await page.locator('#wfw-create').click();
   await expect(page.locator('#wfw-overlay')).not.toHaveClass(/active/);
-  await expect(page.locator('#create-overlay')).toHaveClass(/active/);
-  await expect(page.locator('#create-name')).toHaveValue('contoso-payments');
-  await expect(page.locator('#create-prompt')).toHaveValue(/Save this brief as WORKFLOW\.md/);
-  await page.evaluate(async () => {
-    (document.getElementById('create-dir') as HTMLInputElement).value = '/';
-    await submitCreate();
-  });
-  await expect.poll(() => body).not.toBeNull();
-  expect(body.name).toBe('contoso-payments');
-  expect(body.prompt).toBe(brief.trim());
+  await expect(page.locator('#outcome-text')).toBeVisible();
+  await expect(page.locator('#outcome-text')).toHaveValue(/Save this brief as WORKFLOW\.md/);
+  await expect(page.locator('#outcome-text')).toHaveValue(/Call the main worker contoso-payments\./);
+  expect(body, 'nothing is created before the plan is applied').toBeNull();
   expect(errors, errors.join('\n')).toEqual([]);
 });
 

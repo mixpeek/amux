@@ -7,7 +7,8 @@
 // check cites a WS rule id. Nothing is applied: the planner creates nothing.
 //
 //   node scripts/workspace-eval.mjs --url https://localhost:8824 [--endpoint workspace|intent]
-//        [--cases a,b] [--save out.json]
+//        [--fresh] [--cases a,b] [--save out.json] [--json summary.json]
+// --fresh plans as for a workspace with no workers yet (the cases describe new work).
 //   node scripts/workspace-eval.mjs --score saved.json      # re-score saved plans, no model call
 //
 // --endpoint intent scores the flow as it was before the workspace planner:
@@ -178,10 +179,10 @@ async function main() {
     const endpoint = opt('--endpoint') || 'workspace';
     process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
     const roster = await fetch(url + '/api/sessions').then(r => r.json()).then(a => a.map(s => s.name)).catch(() => []);
-    saved = { endpoint, url, at: new Date().toISOString(), roster, plans: {} };
+    saved = { endpoint, url, fresh: args.includes('--fresh'), at: new Date().toISOString(), roster, plans: {} };
     for (const c of cases) {
       const started = Date.now();
-      const r = await post(url + (endpoint === 'intent' ? '/api/intent/plan' : '/api/workspace/plan'), { text: c.text }, 150000);
+      const r = await post(url + (endpoint === 'intent' ? '/api/intent/plan' : '/api/workspace/plan'), endpoint === 'intent' ? { text: c.text } : { text: c.text, fresh: args.includes('--fresh') }, 150000);
       saved.plans[c.id] = { status: r.status, raw: r.json, error: r.json ? '' : r.text, ms: Date.now() - started };
       process.stderr.write(`${c.id}: HTTP ${r.status} in ${Date.now() - started} ms\n`);
     }

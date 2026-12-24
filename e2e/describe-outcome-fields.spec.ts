@@ -67,17 +67,22 @@ async function boot(page: Page, store: Record<string, string>, creates: any[], w
     if (m) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: store[m[1]] ?? null }) });
     return route.fallback();
   });
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  if (wrapped) allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
 }
 async function open(page: Page) {
   await page.locator('#add-btn').click();
-  await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+  await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await expect(page.locator('#outcome-text')).toBeVisible();
   await openSettings(page);
   await expect(page.locator('#outcome-dir')).toBeVisible();
 }
-const start = (page: Page) => page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
+const start = (page: Page) => page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
 const opts = (page: Page, id: string) => page.locator(`#${id}-list .oc-opt .oc-opt-label`);
 
 test('groups, working directory and model fill from shared lists; x removes an entry on every device', async ({ page, browser }) => {
@@ -195,7 +200,7 @@ test('groups, working directory and model fill from shared lists; x removes an e
 
   // ...and the first device sees both removals on its next open.
   await page.locator('#add-btn').click();
-  await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+  await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await openSettings(page);
   await page.locator('#outcome-dir').click();
   await expect(opts(page, 'outcome-dir')).toHaveText(['/srv/fleet-a']);

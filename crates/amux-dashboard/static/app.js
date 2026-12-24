@@ -15032,6 +15032,10 @@ async function openOutcome() {
     <textarea id="outcome-text" class="input outcome-text" rows="4"
       placeholder="e.g. Add a dark mode toggle to settings and ship it"
       onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();_modalClose(true)}">${esc(draft)}</textarea>
+    <div class="outcome-alt">
+      <button type="button" class="btn" id="outcome-guided" onclick="_outcomeLeave(openWorkflowWizard)">Answer a few questions instead</button>
+      <button type="button" class="btn" id="outcome-full-form" onclick="_outcomeLeave(openCreate)">Set every option yourself</button>
+    </div>
     <div class="outcome-files">
       <button type="button" class="btn" title="Or paste an image (Ctrl/Cmd+V)" onclick="document.getElementById('outcome-file').click()">${_icon('paperclip')} Attach a recording or files</button>
       <input type="file" id="outcome-file" multiple hidden onchange="_outcomeAttach(this.files);this.value=''">
@@ -15069,7 +15073,7 @@ async function openOutcome() {
       <label class="outcome-field" id="outcome-preset-name-field" hidden>Preset name (optional)<input id="outcome-preset-name" class="input" placeholder="Named from the folder and group"></label>
     </details>
   </div>`;
-  const shown = showFormModal('Describe what you want', html, 'Start');
+  const shown = showFormModal('New worker: describe what you want', html, 'Plan it');
   const title = document.querySelector('#modal-msg > div');
   if (title) {
     title.classList.add('outcome-title');
@@ -15111,6 +15115,15 @@ async function openOutcome() {
   const files = await _outcomeFilesReady();
   if (files === null) { showToast('Not started: an attachment did not upload. Your description is kept.'); return; }
   _ocHistRecord(cfg, picked);
+  // ONE FLOW (owner, 2026-12-24: "new worker -> workflow wizard/describe what
+  // u want it should be the same flow"). The request is planned into amux
+  // primitives first (docs/spec/workspace-organization.md) and nothing is made
+  // until the plan is applied. Attachments, and a planner that cannot answer,
+  // keep the one-worker start below.
+  if (!files.length) {
+    const plan = await _wsPlan(text);
+    if (plan) { await _wsReview(text, cfg, plan); return; }
+  }
   await _outcomeStart(text, cfg, files);
 }
 // Attachments upload as soon as they are picked (the same upload API voice
@@ -15291,6 +15304,175 @@ async function _outcomeStart(text, cfg, files) {
   await fetchSessions();
   document.querySelector('[data-session="' + CSS.escape(name) + '"]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   return name;
+}
+
+// ── Workspace plan (docs/spec/workspace-organization.md) ──
+// New worker and Describe what you want are one flow. The request is planned
+// into workers (permanent, or Home Work items), groups, schedules, board cards
+// and the steps that wait on the owner (POST /api/workspace/plan, which
+// creates nothing). The plan renders in the shared dialog (showFormModal), and
+// Apply makes each piece through the endpoint that already makes it.
+let _wsCurrent = null;
+// Leave the describe dialog for one of the other ways in (the guided questions
+// or the full form), carrying what was typed so far.
+function _outcomeLeave(fn) {
+  const text = (document.getElementById('outcome-text')?.value || '').trim();
+  _modalClose(false);
+  setTimeout(() => {
+    fn();
+    if (fn === openCreate && text) document.getElementById('create-prompt').value = text;
+    if (fn === openWorkflowWizard && text && _wfw && !String(_wfw.answers.outcome || '').trim()) {
+      _wfw.answers.outcome = text; _wfwSave(); _wfwRender();
+    }
+  }, 0);
+}
+async function _wsPlan(text) {
+  showToast('Planning: reading your request...');
+  try {
+    const r = await fetch(API + '/api/workspace/plan', { method: 'POST', _skipOutbox: true,
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text }) });
+    if (r.ok) { const p = await r.json(); if (p && p.decision) return p; }
+    console.warn('[workspace-plan] planner answered ' + r.status + '; starting one worker instead');
+  } catch (e) { console.warn('[workspace-plan] planner unreachable; starting one worker instead', e); }
+  return null;
+}
+function _wsScheduleWhen(s) {
+  const bits = [s.once ? 'once at ' + s.once : s.schedule_expr];
+  if (s.when) bits.push('only when <code>' + esc(s.when) + '</code> passes');
+  if (s.until) bits.push('until ' + esc(s.until));
+  if (s.max_runs) bits.push(s.max_runs + ' runs at most');
+  if (s.trigger_cooldown) bits.push('at most once per ' + Math.round(s.trigger_cooldown / 60) + ' min');
+  return bits.map((b, i) => i ? b : esc(b)).join(', ');
+}
+// One plan, as the review the person reads before Apply. Pure on the plan.
+function _wsPlanHtml(p) {
+  const sec = (title, rows) => rows.length ? '<div class="ws-sec"><div class="ws-sec-title">' + esc(title) + '</div><ul class="ws-list">' + rows.join('') + '</ul></div>' : '';
+  const workers = (p.workers || []).map(w => '<li class="ws-worker" data-kind="' + esc(w.kind) + '" data-name="' + esc(w.name) + '">'
+    + '<span class="ws-badge">' + (w.kind === 'work' ? 'Home Work' : 'Worker') + '</span> <b>' + esc(w.name) + '</b>'
+    + (w.desc ? ' <span class="ws-sub">' + esc(w.desc) + '</span>' : '')
+    + ((w.groups || []).length ? ' <span class="ws-sub">in ' + esc(w.groups.join(', ')) + '</span>' : '')
+    + (w.goal_check ? ' <span class="ws-sub">goal met when <code>' + esc(w.goal_check) + '</code> passes</span>' : '') + '</li>');
+  const groups = (p.groups || []).map(g => '<li class="ws-group" data-open="' + (g.open ? '1' : '0') + '"><b>' + esc(g.name) + '</b>'
+    + ' <span class="ws-badge">' + (g.open ? 'Open: any worker can hand it work' : 'Closed') + '</span>'
+    + (g.purpose ? ' <span class="ws-sub">' + esc(g.purpose) + '</span>' : '') + '</li>');
+  const scheds = (p.schedules || []).map(s => '<li class="ws-schedule' + (s.needs_when ? ' ws-warn' : '') + '" data-kind="' + esc(s.kind) + '">'
+    + '<span class="ws-badge">' + (s.kind === 'shell' ? 'Shell, no model' : 'Model turn') + '</span> <b>' + esc(s.title) + '</b>'
+    + (s.worker ? ' on ' + esc(s.worker) : '') + ' <span class="ws-sub">' + _wsScheduleWhen(s) + '</span>' + '</li>');
+  const cards = (p.cards || []).map(c => '<li class="ws-card"><span class="ws-badge">' + esc(c.type) + '</span> ' + esc(c.title)
+    + (c.worker ? ' <span class="ws-sub">' + esc(c.worker) + '</span>' : '') + '</li>');
+  const held = (p.held_for_owner || []).map(h => '<li class="ws-held"><b>' + esc(h.what) + '</b>' + (h.why ? ' <span class="ws-sub">' + esc(h.why) + '</span>' : '') + '</li>');
+  const checks = (p.corrections || []).map(c => '<li class="ws-check' + (c.fixed ? '' : ' ws-warn') + '">' + esc(c.rule) + ': ' + esc(c.what) + '</li>');
+  const one = (p.workers || []).length === 1 && p.workers[0].kind === 'worker' && !(p.schedules || []).length && !(p.cards || []).length;
+  return '<div class="ws-plan" id="ws-plan">'
+    + (p.summary ? '<div class="ws-summary">' + esc(p.summary) + '</div>' : '')
+    + sec('Workers', workers) + sec('Groups', groups) + sec('Schedules', scheds) + sec('First cards', cards)
+    + sec('Waits for your OK', held) + sec('Checked against the spec', checks)
+    + ((p.rules || []).length ? '<div class="ws-rules">Follows ' + esc(p.rules.join(', ')) + ' in docs/spec/workspace-organization.md</div>' : '')
+    + (one ? '<button type="button" class="btn" id="ws-full-form" onclick="_wsOpenForm()">Edit this worker in the full form</button>' : '')
+    + '</div>';
+}
+// A plan of one plain worker, opened in the New worker form instead.
+function _wsOpenForm() {
+  const w = _wsCurrent && (_wsCurrent.plan.workers || [])[0];
+  _modalClose(false);
+  if (!w) return;
+  _wsCurrent.toForm = true;
+  setTimeout(() => {
+    openCreate();
+    const nm = document.getElementById('create-name');
+    nm.value = w.name; _createNameChanged(w.name);
+    if (w.dir) document.getElementById('create-dir').value = w.dir;
+    document.getElementById('create-prompt').value = w.prompt || _wsCurrent.text;
+    if ((w.groups || []).length) _groupPickOpen('create', w.groups.join(','));
+  }, 0);
+}
+async function _wsReview(text, cfg, plan) {
+  if (plan.decision === 'ask') {
+    const ans = await showPrompt(plan.question || 'Tell me a little more about what you want.', 'Your answer');
+    if (!ans) { showToast('Nothing was made. Your description is kept.'); return; }
+    const next = text + '\n\n' + (plan.question || '') + ' ' + ans;
+    localStorage.setItem('amux_outcome_draft', next);
+    const again = await _wsPlan(next);
+    return again ? _wsReview(next, cfg, again) : _outcomeStart(next, cfg, []);
+  }
+  if (plan.decision === 'send' && plan.send && plan.send.worker) {
+    const w = plan.send.worker;
+    const ok = await showFormModal('Send to ' + w, '<div class="ws-plan" id="ws-plan"><div class="ws-summary">'
+      + esc(plan.send.why || (w + ' already owns this work.')) + '</div></div>', 'Send');
+    if (!ok) return;
+    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(w) + '/send', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text, record_history: true }) }).catch(() => null);
+    if (r && (r.ok || _isLocallyQueued(r))) { _outcomeClearDraft(); showToast('Sent to ' + w); }
+    else showToast('Not sent to ' + w + '. Your description is kept.');
+    return;
+  }
+  _wsCurrent = { text, cfg, plan, toForm: false };
+  const ok = await showFormModal('Here is the plan', _wsPlanHtml(plan), 'Apply');
+  if (!ok || _wsCurrent.toForm) return;
+  return _wsApply(text, cfg, plan);
+}
+// Apply a plan: Work items, workers, open groups, schedules, then cards, each
+// through the endpoint that already makes it. A piece that fails is named; the
+// rest still go.
+async function _wsApply(text, cfg, plan) {
+  const done = [], failed = [];
+  const call = async (label, url, method, body) => {
+    try {
+      const r = await fetch(API + url, { method, headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      if (r.ok || _isLocallyQueued(r)) { done.push(label); return true; }
+      let e = ''; try { e = (await r.json()).error || ''; } catch (err) { console.warn('[workspace-plan] ' + label + ': the refusal had no JSON body', err); }
+      failed.push(label + ' (' + (e || 'error ' + r.status) + ')');
+    } catch (_) { failed.push(label + ' (server unreachable)'); }
+    return false;
+  };
+  const held = (plan.held_for_owner || []).map(h => '- ' + h.what + (h.why ? ': ' + h.why : ''));
+  const made = new Set();
+  for (const w of plan.workers || []) {
+    if (w.kind === 'work') { await call('Home Work ' + w.name, '/api/work', 'POST', { text: w.prompt || text }); continue; }
+    const prompt = [w.prompt || text, w.desc ? 'You own: ' + w.desc : '',
+      w.goal ? 'Goal: ' + w.goal + (w.goal_check ? ' It is met when `' + w.goal_check + '` passes.' : '') : '',
+      held.length ? 'These wait for the owner\'s OK first; draft them and hold them for approval:\n' + held.join('\n') : '',
+      (cfg.constraints || '').trim() ? 'Constraints: ' + cfg.constraints.trim() : ''].filter(Boolean).join('\n\n');
+    const body = { name: w.name, dir: w.dir || cfg.dir || (window._cloudEmail ? '/root' : ''), desc: w.desc || '', prompt,
+      creator: _getDeviceName(), worker_type: w.worker_type || 'chat' };
+    const groups = (w.groups || []).length ? w.groups : _createGroupsFrom(cfg.group);
+    if (groups.length) body.tags = groups;
+    if (cfg.provider && cfg.provider !== 'claude') body.provider = cfg.provider;
+    if (cfg.model) body.model = cfg.model;
+    if (_yoloDefault) body.yolo = true;
+    if (await call('Worker ' + w.name, '/api/sessions', 'POST', body)) {
+      made.add(w.name);
+      if (w.goal_check) await call('Goal check for ' + w.name, '/api/scope', 'PUT', { level: 'worker', name: w.name, capability: 'env', value: { AMUX_GOAL_CHECK: w.goal_check } });
+    }
+  }
+  for (const g of plan.groups || []) {
+    if (g.open) await call('Open group ' + g.name, '/api/scope', 'PUT', { level: 'group', name: g.name, capability: 'env', value: { AMUX_GROUP_OPEN_INBOUND: '1' } });
+  }
+  const planned = new Set((plan.workers || []).map(w => w.name));
+  for (const s of plan.schedules || []) {
+    if (s.worker && planned.has(s.worker) && !made.has(s.worker)) { failed.push('Schedule ' + s.title + ' (its worker was not made)'); continue; }
+    const body = { title: s.title, command: s.command || s.title, kind: s.kind };
+    if (s.worker) body.session = s.worker;
+    if (s.once) body.once = s.once; else body.schedule_expr = s.schedule_expr;
+    for (const k of ['when', 'until']) if (s[k]) body[k] = s[k];
+    for (const k of ['max_runs', 'trigger_cooldown']) if (s[k]) body[k] = s[k];
+    await call('Schedule ' + s.title, '/api/schedules', 'POST', body);
+  }
+  for (const c of plan.cards || []) {
+    if (c.worker && planned.has(c.worker) && !made.has(c.worker)) { failed.push('Card ' + c.title + ' (its worker was not made)'); continue; }
+    await call('Card ' + c.title, '/api/board', 'POST', { title: c.title, type: c.type, session: c.worker || undefined, status: c.status === 'backlog' ? 'backlog' : 'todo' });
+  }
+  if (window._clientDebug) window._clientDebug('workspace-plan-apply', { verdict: failed.length ? 'partial' : 'applied', measured: true, n_considered: done.length + failed.length, failed: failed.length });
+  if (!failed.length) {
+    _outcomeClearDraft();
+    showToast('Made ' + done.length + ': ' + done.join(', '));
+  } else {
+    showFormModal('Some of the plan was not made', '<div class="ws-plan"><ul class="ws-list">'
+      + done.map(d => '<li>Made: ' + esc(d) + '</li>').join('') + failed.map(f => '<li class="ws-warn">Not made: ' + esc(f) + '</li>').join('')
+      + '</ul></div>', 'OK');
+  }
+  if (typeof fetchSessions === 'function') fetchSessions();
+  return { done, failed };
 }
 
 // ── Chat (docs/design/intent-first.md) ──
@@ -52596,7 +52778,7 @@ function _wfwRender() {
     body.innerHTML =
       '<div class="field-optional" id="wfw-progress">Review</div>'
       + '<h3 id="wfw-q">Here is your workflow</h3>'
-      + '<div class="field-optional">Read it through. Go back to change an answer, or start a worker on it.</div>'
+      + '<div class="field-optional">Read it through. Go back to change an answer, or plan the workers, schedules and cards for it.</div>'
       + '<pre id="wfw-brief" class="wfw-brief">'
       + esc(brief) + '</pre>'
       + '<div class="field-group"><label class="field-label" for="wfw-name">Worker name</label>'
@@ -52605,7 +52787,7 @@ function _wfwRender() {
       + '<button type="button" class="btn" onclick="_wfwBack()">Back</button>'
       + '<button type="button" class="btn" onclick="_wfwCopy()">Copy</button>'
       + '<button type="button" class="btn" onclick="_wfwDownload()">Download</button>'
-      + '<button type="button" class="btn primary" id="wfw-create" onclick="_wfwCreateWorker()">Create worker</button>'
+      + '<button type="button" class="btn primary" id="wfw-create" onclick="_wfwCreateWorker()">Plan it</button>'
       + '</div>'
       + '<div class="wfw-start-over"><button type="button" class="btn" onclick="_wfwStartOver()">Start over</button></div>';
     return;
@@ -52689,19 +52871,17 @@ function _wfwDownload() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-// Hand off to the New Worker dialog (A8: one way to create a worker), with
-// the name and the brief as its first prompt. The person still picks the
-// folder there. The draft is kept until they start over, so cancelling the
-// dialog loses nothing.
+// Hand off to the one New worker flow (A8): the brief becomes the
+// description it plans from (docs/spec/workspace-organization.md), and the
+// plan is reviewed before anything is made. The draft is kept until they start
+// over, so cancelling loses nothing.
 function _wfwCreateWorker() {
   _wfwCapture();
   const name = _wfwSlug(_wfw.name) || _wfwSlug(_wfw.answers.outcome) || 'workflow';
-  const brief = _wfwBrief(_wfw.answers, _wfw.chips);
+  const brief = _wfwBrief(_wfw.answers, _wfw.chips) + '\nCall the main worker ' + name + '.\n';
   document.getElementById('wfw-overlay').classList.remove('active');
-  openCreate();
-  const nm = document.getElementById('create-name');
-  nm.value = name; _createNameChanged(name);
-  document.getElementById('create-prompt').value = brief;
+  try { localStorage.setItem('amux_outcome_draft', brief); } catch (e) { console.warn('amux: workflow brief not kept for the plan', e); }
+  openOutcome();
   if (typeof amuxTrack === 'function') amuxTrack('workflow_wizard_handoff', { answered: _WFW_STEPS.filter(s => String(_wfw.answers[s.id] || '').trim() || (_wfw.chips[s.id] || []).length).length,
     of: _WFW_STEPS.length, measured: true });
 }
@@ -97472,8 +97652,9 @@ const _CMDK_WEIGHT = { worker: 220, group: 200, view: 160, action: 140, card: 60
 
 function _cmdkActions() {
   return [
-    { title: 'New worker', sub: 'Create or connect', run: () => openCreate() },
-    { title: 'New workflow (guided)', sub: 'Answer a few plain questions, then start a worker on it', run: () => openWorkflowWizard() },
+    { title: 'New worker', sub: 'Describe what you want; amux plans the workers, schedules and cards', run: () => openOutcome() },
+    { title: 'New worker (full form)', sub: 'Create or connect, every option', run: () => openCreate() },
+    { title: 'New workflow (guided)', sub: 'Answer a few plain questions, then plan it', run: () => openWorkflowWizard() },
     { title: 'New card', sub: 'Add a card to the board', run: () => { switchView('board'); openBoardAdd(); } },
     { title: 'New schedule', sub: 'Run a prompt or command on a timer', run: () => { switchView('scheduler'); openSchedModal(); } },
     { title: 'New scratchpad note', sub: 'Scratchpad', run: () => { switchView('scratchpad'); _scratchpadNewNote(); } },

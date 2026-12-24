@@ -9474,6 +9474,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wsApply": {
+      "kind": "command._wsApply",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wsOpenForm": {
+      "kind": "command._wsOpenForm",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wsPlan": {
+      "kind": "command._wsPlan",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wsReview": {
+      "kind": "command._wsReview",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_wsTermSetupHandlers": {
       "kind": "command._wsTermSetupHandlers",
       "feedback_required": true,

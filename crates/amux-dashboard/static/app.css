@@ -14500,3 +14500,17 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 }
 #file-overlay.under-peek-tabs { --peek-tabs-scale: var(--root-zoom, 1); padding-top: var(--space-3); }
 #file-overlay.under-peek-tabs.active::before { top: var(--peek-tabs-top); }
+
+/* New worker: describe, then review the plan (docs/spec/workspace-organization.md). */
+.outcome-alt { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
+.ws-plan { display: flex; flex-direction: column; gap: var(--space-3); max-width: 100%; }
+.ws-summary { color: var(--text); font-size: var(--fs-md); }
+.ws-sec-title { font-weight: 600; font-size: var(--fs-sm); color: var(--dim); margin-bottom: var(--space-1); }
+.ws-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.ws-list li { padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.ws-list li.ws-warn { border-color: var(--yellow); }
+.ws-badge { display: inline-block; font-size: var(--fs-xs); padding: 0 var(--space-2); border-radius: var(--radius-pill); border: 1px solid var(--border); color: var(--dim); }
+.ws-sub { color: var(--dim); }
+.ws-rules { font-size: var(--fs-xs); color: var(--dim); }
+.ws-plan code { font-family: var(--font-mono); font-size: var(--fs-xs); }
+@media (max-width: 600px) { .outcome-alt .btn, #ws-full-form { min-height: 44px; } }

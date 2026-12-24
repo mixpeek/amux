@@ -4,7 +4,7 @@
 // was open, the attachments) until a worker exists, and the title row has a
 // Clear button. Owner, 2026-11-29: Clear takes every value out, the preset
 // back to None and the groups emptied, including the open tab's group.
-import { test, expect, Page } from './fixtures';
+import { test, expect, Page, allowUnusedRoute } from './fixtures';
 
 async function boot(page: Page, creates: any[]) {
   await page.addInitScript(() => {
@@ -36,13 +36,18 @@ async function boot(page: Page, creates: any[]) {
     const json = /\/start$/.test(u) ? { id: 'e2e-up' } : /\/finish$/.test(u) ? { path: '/tmp/e2e-note.txt' } : { ok: true };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
   });
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
 }
 
 async function open(page: Page) {
   await page.locator('#add-btn').click();
-  await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+  await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await expect(page.locator('#outcome-text')).toBeVisible();
 }
 
@@ -137,6 +142,11 @@ test('the remembered form survives a reload and a preset that has since been del
   });
   await page.route('**/api/sessions', route => route.request().method() === 'POST'
     ? (creates.push(1), route.fulfill({ status: 201, body: '{"ok":true}' })) : route.fallback());
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
   await page.reload();

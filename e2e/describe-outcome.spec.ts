@@ -6,7 +6,7 @@
 // The owner, 2026-10-29: it named a CRM worker `need-worker-behave-crm`, started it
 // in /home/amux, and "it shouldn't create a goal". The server now plans the
 // name, directory and groups from the text and attachments; no /goal.
-import { test, expect, Page } from './fixtures';
+import { test, expect, Page, allowUnusedRoute } from './fixtures';
 // The dialog reopens with the settings as they were left (owner, 2026-11-28),
 // so a reopen opens them only when they are closed.
 async function openSettings(page: Page) {
@@ -60,12 +60,17 @@ test('Describe what you want starts a planned worker from one box, with saved pr
     return route.fallback();
   });
   const hist = () => JSON.parse(store.outcome_history || '{}');
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
 
   const open = async () => {
     await page.locator('#add-btn').click();
-    await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+    await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
     await expect(page.locator('#outcome-text')).toBeVisible();
   };
   await open();
@@ -102,7 +107,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   await page.screenshot({ path: test.info().outputPath('describe-outcome.png') });
 
   // A refused start keeps the description.
-  await page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
+  await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
   await expect.poll(() => creates.length).toBe(1);
   await open();
   await expect(page.locator('#outcome-text')).toHaveValue('Add a dark mode toggle to settings and ship it');
@@ -178,7 +183,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   await page.locator('#outcome-file').setInputFiles({ name: 'memo.m4a', mimeType: 'audio/mp4', buffer: Buffer.from('not really audio') });
   await expect(page.locator('#outcome-file-list')).toContainText('memo.m4a');
   await expect(page.locator('#outcome-file-list')).not.toContainText('uploading');
-  await page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
+  await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
   await expect.poll(() => creates.length).toBe(3);
   const planned = plans[plans.length - 1];
   expect(planned.files).toHaveLength(1);
@@ -214,7 +219,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   expect(JSON.parse(prefs[2].value).map((p: any) => p.name)).toEqual(['UI work']);
   await expect(page.locator('#outcome-preset')).toHaveValue('');
   await expect(page.locator('#outcome-preset option')).toHaveText(['None', 'UI work']);
-  await page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
+  await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
   await expect.poll(() => creates.length).toBe(4);
   expect(creates[3].name).toBe('crm-tracks-outreach');
   expect(creates[3].isolated).toBeUndefined();
@@ -227,7 +232,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   const before = creates.length;
   await open();
   await page.locator('#outcome-text').fill('Write a weekly summary of open cards');
-  await page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
+  await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
   await expect.poll(() => creates.length).toBeGreaterThan(before);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('amux_outcome_draft'))).toBeNull();
   await expect(page.locator('#toast')).toContainText('starts on its own');
@@ -257,10 +262,15 @@ test('Defaults remembered the old way come back as a preset named "My defaults"'
       body: JSON.stringify({ value: JSON.stringify({ group: 'gtm', dir: '/srv/gtm', provider: 'claude', model: '', isolated: false, constraints: 'Be brief.' }) }) });
     return route.fallback();
   });
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
   await page.locator('#add-btn').click();
-  await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+  await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await openSettings(page);
   await expect(page.locator('#outcome-preset option')).toHaveText(['None', 'My defaults']);
   // They were what every start used, so the dialog opens on them, and so does
@@ -303,10 +313,15 @@ test('Pasting an image into Describe what you want attaches it to the new worker
     return route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify({ measured: true, n_considered: 1, name: 'fix-the-button', dir: '/srv/app', groups: [], desc: 'Fixes the button.', attachments: [] }) });
   });
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
   await page.locator('#add-btn').click();
-  await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+  await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await expect(page.locator('#outcome-text')).toBeVisible();
   await page.locator('#outcome-text').fill('Fix the button in this screenshot');
 
@@ -341,7 +356,7 @@ test('Pasting an image into Describe what you want attaches it to the new worker
   await expect(chips).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath('outcome-paste.png') });
 
-  await page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
+  await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
   await expect.poll(() => creates.length).toBe(1);
   expect(plans[0].files).toHaveLength(1);
   expect(plans[0].files[0]).toMatch(/pasted-.*\.png$/);
@@ -359,10 +374,15 @@ test('Attachments in Describe what you want preview by kind: image, video first 
     localStorage.removeItem('amux_outcome_draft');
     localStorage.removeItem('amux_outcome_form');
   });
+  // These specs cover the one-worker start the describe flow falls back to when
+  // the server has no workspace planner (404: a 5xx would mark the server down
+  // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
+  await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
+  allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
   await page.locator('#add-btn').click();
-  await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
+  await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await expect(page.locator('#outcome-text')).toBeVisible();
   await page.locator('#outcome-text').fill('Make the onboarding match this recording and the spec');
 
