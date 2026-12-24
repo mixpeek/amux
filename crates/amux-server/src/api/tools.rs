@@ -192,8 +192,7 @@ fn read_registry() -> Option<Value> {
     // The registry beside the installer this server would run, so a new app
     // (Blender) is offered before the first sync copies it in; else that copy.
     let beside = crate::runtime_jobs::tools_sync::find_script()
-        .and_then(|s| s.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|r| r.join("tools/registry.json")))
-        .filter(|p| p.is_file());
+        .and_then(|s| crate::runtime_jobs::tools_sync::registry_of(&s));
     let path = beside.unwrap_or_else(|| tools_root().join("lib/registry.json"));
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
@@ -209,6 +208,11 @@ static SHIPPED: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         Value::Null
     })
 });
+
+/// Every app this server was built with.
+pub(crate) fn shipped_ids() -> Vec<String> {
+    SHIPPED["tools"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
+}
 
 /// An app's `native` or `also` extensions: the installer's record, then any the
 /// shipped registry adds.

@@ -138,7 +138,8 @@ pub fn enabled() -> bool {
 
 /// Where the installer is, first found wins: the source checkout the server
 /// was configured with, the checkout a box's bootstrap makes, the copy in the
-/// container image, then the copy the last sync left in `~/.amux/tools/lib`.
+/// container image, the builder's checkout, then the copy the last sync left in
+/// `~/.amux/tools/lib`. [`pick_script`] passes over one older than this server.
 pub fn script_candidates(
     home: &Path,
     repo_dir: Option<&str>,
@@ -152,6 +153,8 @@ pub fn script_candidates(
         out.push(h.join("Dev/amux/scripts/tools/sync.py"));
     }
     out.push(PathBuf::from("/usr/local/share/amux/scripts/tools/sync.py"));
+    // The deploy builder's checkout, kept on main (scripts/rust-auto-build-authority.sh).
+    out.push(home.join("activation-source/scripts/tools/sync.py"));
     out.push(home.join("tools/lib/sync.py"));
     out
 }
@@ -161,13 +164,38 @@ pub fn find_script() -> Option<PathBuf> {
         .or_else(|_| std::env::var("AMUX_REPO"))
         .ok();
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
-    script_candidates(
+    let found = script_candidates(
         &crate::config::amux_home(),
         repo.as_deref(),
         user_home.as_deref(),
     )
     .into_iter()
-    .find(|p| p.is_file())
+    .filter(|p| p.is_file())
+    .collect::<Vec<_>>();
+    pick_script(&found, &crate::api::tools::shipped_ids())
+}
+
+/// The app list an installer reads: its checkout's `tools/registry.json`, or the
+/// one beside it in `~/.amux/tools/lib`.
+pub fn registry_of(script: &Path) -> Option<PathBuf> {
+    let root = script.ancestors().nth(3).map(|r| r.join("tools/registry.json"));
+    let lib = script.parent().map(|d| d.join("registry.json"));
+    [root, lib].into_iter().flatten().find(|p| p.is_file())
+}
+
+/// Whether the installer's app list has every app this server was built with.
+pub fn knows_all(script: &Path, shipped: &[String]) -> bool {
+    let list = registry_of(script)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    list.is_some_and(|v| shipped.iter().all(|id| v["tools"].get(id).is_some()))
+}
+
+/// The first installer that knows every app this server offers, else the first
+/// one there is. On 2026-12-24 the owner's Mac took it from a shared checkout 312
+/// commits behind: Blender was not listed, and that installer could not fetch it.
+pub fn pick_script(found: &[PathBuf], shipped: &[String]) -> Option<PathBuf> {
+    found.iter().find(|p| knows_all(p, shipped)).or_else(|| found.first()).cloned()
 }
 
 /// The counts the installer wrote, read after a run.
@@ -283,6 +311,10 @@ async fn run_once() {
         finish("tools_sync_no_script", None, Some("scripts/tools/sync.py was found in no known place (AMUX_REPO_DIR, ~/Dev/amux, /usr/local/share/amux, ~/.amux/tools/lib)".into()));
         return;
     };
+    if !knows_all(&script, &crate::api::tools::shipped_ids()) {
+        tracing::warn!(job = JOB, script = %script.display(), measured = true, n_considered = 1, verdict = "tools_installer_outdated",
+            "tools: the installer on this machine does not know every app this server offers; update its checkout");
+    }
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
     let mut cmd = tokio::process::Command::new("python3");
     cmd.arg(&script)
@@ -476,5 +508,31 @@ mod tests {
             c.last().unwrap(),
             &PathBuf::from("/h/.amux/tools/lib/sync.py")
         );
+    }
+
+    #[test]
+    fn an_installer_older_than_the_server_is_passed_over() {
+        let t = tempfile::tempdir().unwrap();
+        let checkout = |name: &str, apps: serde_json::Value| {
+            let r = t.path().join(name);
+            std::fs::create_dir_all(r.join("scripts/tools")).unwrap();
+            std::fs::create_dir_all(r.join("tools")).unwrap();
+            std::fs::write(r.join("scripts/tools/sync.py"), "").unwrap();
+            std::fs::write(r.join("tools/registry.json"), serde_json::json!({"tools": apps}).to_string()).unwrap();
+            r.join("scripts/tools/sync.py")
+        };
+        let old = checkout("old", serde_json::json!({"figcraft": {}}));
+        let new = checkout("new", serde_json::json!({"figcraft": {}, "blender": {}}));
+        let ids = ["figcraft".to_string(), "blender".to_string()];
+        assert_eq!(pick_script(&[old.clone(), new.clone()], &ids), Some(new.clone()), "the one that knows Blender");
+        assert_eq!(pick_script(&[old.clone()], &ids), Some(old.clone()), "an old one is better than none");
+        assert_eq!(pick_script(&[old.clone(), new], &ids[..1]), Some(old), "order holds when both know every app");
+        assert_eq!(pick_script(&[], &ids), None);
+        // ~/.amux/tools/lib keeps the list beside the script.
+        let lib = t.path().join("home/tools/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("sync.py"), "").unwrap();
+        std::fs::write(lib.join("registry.json"), r#"{"tools":{"figcraft":{},"blender":{}}}"#).unwrap();
+        assert!(knows_all(&lib.join("sync.py"), &ids));
     }
 }
