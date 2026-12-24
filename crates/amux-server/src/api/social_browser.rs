@@ -732,6 +732,7 @@ fn page_metrics(rows: &Value, urn: &str) -> Result<Value, String> {
 async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Failure> {
         {
             let t = target(&d.account).expect("checked");
+            super::social_publish::mark_unsent(state, true).await?;
             compose(state, t, d).await?;
             // The last read before anything is sent: the post goes out only
             // with the caption in the box (amux-gtm, 2026-10-30).
@@ -754,6 +755,10 @@ async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Fail
             if let Err(e) = eval(state, "(()=>{window.__amuxSeenUrns=[...document.querySelectorAll('[data-urn^=\"urn:li:\"]')].map(e=>e.getAttribute('data-urn'));return true})()").await {
                 tracing::warn!(platform = "linkedin", account = t.account, error = %e, verdict = "social_browser_post_list_unread", measured = false,
                     "could not note the page's posts before Post; a post without its caption cannot be found by being new");
+            }
+            if let Err(f) = super::social_publish::mark_unsent(state, false).await {
+                discard(state).await;
+                return Err(f);
             }
             let clicked = eval(state, &format!("(()=>{{const b={POST_BUTTON_JS};if(!b)return false;b.click();return true}})()"))
                 .await
