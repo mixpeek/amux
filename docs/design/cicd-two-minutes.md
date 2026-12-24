@@ -453,8 +453,21 @@ about four minutes, which is the effect the concurrency group makes permanent.
 | longest job | 639 s | 327 s |
 | runner time per run | 63 min | 58 min |
 
-The after runs were on a branch, before landing. Both still queued 11 to 16 minutes behind the
-old backlog, so the queue time after landing is not in this table.
+The after runs were on a branch, before landing.
+
+**On main.** The change landed as 0b9437038 at 11:49 UTC on 2026-12-24.
+
+| on main | 24 h before | last 3 runs before | first 2 runs after |
+|---|---|---|---|
+| `checks`, push to verdict | p50 77 min, p95 150 min (82 runs) | 13.6 to 17.5 min | 5.6 and 6.0 min |
+| `checks`, wait for a first runner | p50 31 min, p95 69 min (99 runs) | not split out | 7 s |
+| `checks`, runner time | not split out | 66 to 69 min | 58 and 62 min |
+| `gate`, push to verdict | p50 13 min, p95 45 min (latest 99 runs) | 25 to 89 s | 37 and 53 s |
+
+Two runs is a small sample, on a quiet morning: the backlog had drained before the change landed,
+so the middle column is the fair comparison for run time. The concurrency group is for the busy
+hours, and those have not been measured yet. Main now holds at most one `checks` run going and one
+waiting, apart from reruns.
 
 **Next, by size:**
 

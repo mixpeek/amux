@@ -146,6 +146,9 @@ while [ $# -gt 0 ]; do [ "$1" = "--" ] && { shift; break; }; shift; done
 exec "$@"
 STUB
 chmod +x "$TMP/bin/cargo" "$TMP/bin/systemd-run"
+# A home of its own: the build slots are under $HOME, and these fake builds stood
+# in the machine's real line behind land gates (over ten minutes, 2026-12-24).
+export HOME="$TMP/userhome" AMUX_CARGO_LOAD_PER_CORE=0; mkdir -p "$HOME"
 
 sc() {  # sc(home_tag, extra_env, args...) -> exit code of safe-cargo.sh
   tag=$1; shift
@@ -209,9 +212,12 @@ ok "no bare cargo test at top level" \
    "$(grep -c '^cargo test' "$ROOT_REPO/scripts/test-contended.sh")" "0"
 
 echo "cell o: source changed inside cargo cannot receive byte coverage"
+# One cargo call, so the edit lands during the run being recorded. Under 133 GB of
+# RAM the wrapper first builds the library tests in a call of its own, and the
+# fake cargo edited the file there, before the snapshot.
 echo "// original before compile" > "$ROOT_REPO/$NEWREL"
 code=$( cd "$ROOT_REPO" || exit
-        export PATH="$TMP/bin:$PATH" AMUX_HOME="$TMP/h.o" AMUX_SESSION=sc FAKE_CARGO_MUTATE_FILE="$ROOT_REPO/$NEWREL"
+        export PATH="$TMP/bin:$PATH" AMUX_HOME="$TMP/h.o" AMUX_SESSION=sc AMUX_CARGO_SPLIT_LIB_TESTS=0 FAKE_CARGO_MUTATE_FILE="$ROOT_REPO/$NEWREL"
         bash "$ROOT_REPO/scripts/safe-cargo.sh" test -p amux-server >/dev/null 2>&1; echo $? )
 rm -f "$ROOT_REPO/$NEWREL"
 ok "compiler verdict stays green even when coverage is unmeasured" "$code" "0"
