@@ -97,6 +97,16 @@ na="$(git -C seed log --format=%s origin/main | grep -c '^lane a edit$')"; nb="$
 [ "$na" = 1 ] && [ "$nb" = 1 ] && ok "A and B each landed once" || no "landed a=$na b=$nb; $(tail -5 "$H/.amux/logs/land.log")"
 [ -z "$(ls "$H/.amux/land-pending" 2>/dev/null)" ] && ok "no record is left once they landed" || no "records left: $(ls "$H/.amux/land-pending"); $(grep -a ' lb ' "$H/.amux/logs/land.log" | tail -8)"
 
+# A record whose pid is alive but is no longer a land (the pid was reused) is
+# judged gone, and that judgment is logged so a misjudged live land shows up.
+sleep 600 & other=$!
+printf 'c\nb\nh\nticket-%s\n' "$other" > "$H/reused-record"
+fns="$(awk '/^_grep_all\(\) \{/,/^\}/' "$AM"; awk '/^_land_pending_live\(\) \{/,/^\}/' "$AM")"
+( HOME="$H"; eval "$fns"; _land_pending_live "$H/reused-record" ) && no "a reused pid read as a live land" || ok "a live pid that is not a land reads as gone"
+grep -q "WARN verdict=land_pending_pid_reused pid=$other command=sleep 600" "$H/.amux/logs/land.log" \
+  && ok "and the judgment is logged with the pid and its command" || no "no land_pending_pid_reused line: $(tail -2 "$H/.amux/logs/land.log")"
+kill "$other" 2>/dev/null
+
 kill "$holder" 2>/dev/null; pkill -f "$H" 2>/dev/null; wait 2>/dev/null
 cd / && rm -rf -- "${H:?}"
 exit $fail

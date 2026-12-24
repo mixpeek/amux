@@ -11971,7 +11971,13 @@ _land_pending_live() {
   local pid; pid="$(sed -n 4p "$1" 2>/dev/null)"; pid="${pid##*-}"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
-  ps -o command= -p "$pid" 2>/dev/null | _grep_all -iE 'amux|land'
+  local cmd; cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
+  printf '%s\n' "$cmd" | _grep_all -iE 'amux|land' && return 0
+  # A live pid whose command does not read as a land is judged gone, and its
+  # record dropped. Say so, so a live land misjudged as dead is in the record.
+  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${1##*/}" "WARN verdict=land_pending_pid_reused pid=$pid command=$(printf '%s' "${cmd:-<unreadable>}" | tr -s '[:space:]' ' ' | cut -c1-160)" \
+    >> "$HOME/.amux/logs/land.log" 2>/dev/null || true
+  return 1
 }
 
 # _land_pending_forget <lane> [checkout] [waiter pid]: a cancel drops that
