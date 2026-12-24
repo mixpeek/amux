@@ -699,10 +699,10 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
     out.insert("workers".into(), json!(workers));
     out.insert("schedules".into(), json!(schedules));
     out.insert("columns".into(), json!(columns));
-    if skins.as_object().map_or(false, |o| !o.is_empty()) {
+    if skins.as_object().is_some_and(|o| !o.is_empty()) {
         out.insert("skins".into(), skins);
     }
-    if global.as_object().map_or(false, |o| !o.is_empty()) {
+    if global.as_object().is_some_and(|o| !o.is_empty()) {
         out.insert("global".into(), global);
     }
     if !scope.is_empty() {
@@ -764,8 +764,8 @@ pub(crate) fn as_yaml(all: &Value) -> Result<String, serde_yaml::Error> {
     let mut out = String::new();
     for (key, about) in PARTS {
         if all.get(key).is_none() || all[key].is_null()
-            || all[key].as_object().map_or(false, |o| o.is_empty())
-            || all[key].as_array().map_or(false, |a| a.is_empty())
+            || all[key].as_object().is_some_and(|o| o.is_empty())
+            || all[key].as_array().is_some_and(|a| a.is_empty())
         {
             continue;
         }
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn the_export_reads_view_first_and_reads_back_the_same() {
-        let all = json!({"workers": [{"name": "a"}], "view": {"home": "factories", "tabs": ["factories"]}, "resources": {"card_max_usd": 5.0}, "factories": [], "schedules": []});
+        let all = json!({"workers": [{"name": "a"}], "view": {"home": "factories", "tabs": ["factories"]}, "resources": {"card_max_usd": 5.0}, "factories": [{"name": "Close"}], "schedules": [{"title": "nightly"}]});
         let y = as_yaml(&all).unwrap();
         // `view` is the first key, so it starts the document with no newline before it.
         let at = |k: &str| format!("\n{y}").find(&format!("\n{k}:")).unwrap();

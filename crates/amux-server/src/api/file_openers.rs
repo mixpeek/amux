@@ -367,8 +367,8 @@ async fn openers(Query(q): Query<OpenersQuery>) -> Response {
         "craft" => {
             let craft_id = c.id.strip_prefix("craft:").unwrap_or("");
             craft_tools.iter().any(|t| t.id == craft_id && t.web_live
-                && (t.native_exts.iter().any(|e| *e == ext)
-                    || t.also_exts.iter().any(|e| *e == ext)))
+                && (t.native_exts.contains(&ext)
+                    || t.also_exts.contains(&ext)))
         }
         "builtin" => true,
         _ => true,

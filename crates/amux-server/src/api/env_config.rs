@@ -213,6 +213,13 @@ struct WorkerSpec {
     prompt: String,
 }
 
+/// A board column's label, position, gate and mode, as `statuses` keeps them.
+type ColumnFields = (Option<String>, Option<i64>, Option<String>, Option<String>);
+/// A column to write: its id, then its fields.
+type ColumnWrite = (String, Option<String>, Option<i64>, Option<String>, Option<String>);
+/// Env settings to write at one scope: its level, its name, the pairs.
+type ScopeEnvWrite = (String, String, Vec<(String, String)>);
+
 // ---- GET /api/env/schema ---------------------------------------------------
 
 async fn schema() -> Response {
@@ -622,14 +629,14 @@ async fn apply(
     }
 
     // ---- columns: board statuses (idempotent by id) ---------------------------
-    let mut column_writes: Vec<(String, Option<String>, Option<i64>, Option<String>, Option<String>)> = vec![];
+    let mut column_writes: Vec<ColumnWrite> = vec![];
     for c in &spec.columns {
         let id = c.id.trim();
         if id.is_empty() {
             report.push(json!({"kind": "column", "action": "error", "detail": "column needs an id"}));
             continue;
         }
-        let current: Option<(Option<String>, Option<i64>, Option<String>, Option<String>)> = state
+        let current: Option<ColumnFields> = state
             .store
             .read()
             .ok()
@@ -732,7 +739,7 @@ async fn apply(
     }
 
     // ---- scope: per-group and per-worker env vars and skins ------------------
-    let mut scope_env_writes: Vec<(String, String, Vec<(String, String)>)> = vec![];
+    let mut scope_env_writes: Vec<ScopeEnvWrite> = vec![];
     let mut scope_skin_writes: Vec<(String, String, String)> = vec![];
     for s in &spec.scope {
         let level = s.level.trim();

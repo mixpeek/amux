@@ -4951,6 +4951,9 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/board/deleted-substrate",
         methods: &["GET"],
     },
+    // -- which app or viewer opens a file (file_openers.rs)
+    RouteEntry { path: "/api/file-openers", methods: &["GET"] },
+    RouteEntry { path: "/api/file-openers/capabilities", methods: &["GET"] },
     RouteEntry {
         path: "/api/logs/raw",
         methods: &["GET"],

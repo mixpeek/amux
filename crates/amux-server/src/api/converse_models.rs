@@ -80,7 +80,9 @@ struct Listed {
     n: usize,
 }
 
-static CACHE: Mutex<Option<(Instant, String, Result<Listed, String>)>> = Mutex::new(None);
+/// When it was read, for which key, and what came back.
+type Cached = (Instant, String, Result<Listed, String>);
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 /// `GET {base}/models`. Free; the key goes in the header only and is scrubbed
 /// from any error.
