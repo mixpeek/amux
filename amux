@@ -1255,10 +1255,13 @@ else:
 
 # The lane's OWN conversation id, from its meta. Empty when it has never had
 # one, which is exactly the case `--continue` gets wrong in a shared directory.
+# Returns 3 when the saved id is another worker's conversation, and says so on
+# stderr (fd 3 here: python's own stderr stays quiet, the warning does not).
 _lane_conversation_id() {
   local n="$1" f="$CC_SESSIONS/$1.meta.json"
   [[ -f "$f" ]] || return 0
-  NAME="$n" META="$f" python3 - <<'PYEOF' 2>/dev/null || true
+  local rc=0
+  NAME="$n" META="$f" python3 - 3>&2 2>/dev/null <<'PYEOF' || rc=$?
 import json, os, sys
 try:
     cid = (json.load(open(os.environ["META"])) or {}).get("cc_conversation_id") or ""
@@ -1288,10 +1291,15 @@ def other_worker(path):
 for d in os.listdir(home) if os.path.isdir(home) else []:
     path = os.path.join(home, d, cid.strip() + ".jsonl")
     if os.path.isfile(path):
-        if not other_worker(path):
-            print(cid.strip())
+        owner = other_worker(path)
+        if owner:
+            os.write(3, ("[amux] WARN %s will not resume conversation %s: it belongs to %s "
+                         "(verdict=resume_refused_other_worker)\n" % (os.environ["NAME"], cid.strip(), owner)).encode())
+            sys.exit(3)
+        print(cid.strip())
         break
 PYEOF
+  [[ "$rc" != 3 ]] || return 3
 }
 
 # Does any OTHER lane declare the same working directory? If so, "the newest
@@ -1662,10 +1670,15 @@ cmd_start() {
     # else's. Fall back to `--continue` only where recency is unambiguous.
     if [[ ! "$cmd" =~ (^|[[:space:]])(-c|--continue|--resume|--session-id|--from-pr|--teleport)([[:space:]]|$) ]]; then
       resume_fallback="$cmd"
-      local _own_conv=""
-      _own_conv=$(_lane_conversation_id "$name")
+      local _own_conv="" _own_rc=0
+      _own_conv=$(_lane_conversation_id "$name") || _own_rc=$?
       if [[ -n "$_own_conv" ]]; then
         cmd="$cmd --resume $_own_conv"
+      elif [[ "$_own_rc" == 3 ]]; then
+        # The refused conversation can be the newest one here, so `--continue`
+        # could resume the very thing just refused.
+        echo "${DIM}[amux] $name starts a new conversation (the saved one is another worker's)${RESET}" >&2
+        resume_fallback=""
       elif _workdir_shared_with_another_lane "$name" "$dir"; then
         # No id of our own AND a peer could be the newest conversation here.
         # Starting fresh loses nothing this lane owns; `--continue` would take

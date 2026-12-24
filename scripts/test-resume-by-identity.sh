@@ -81,7 +81,20 @@ is "an id whose transcript exists is used" "$(_lane_conversation_id alpha)" "con
 # Another active worker's conversation is not ours, whatever our meta says.
 title() { printf '{"type":"custom-title","customTitle":"%s"}\n' "$1" > "$HOME/.claude/projects/-shared/conv-real.jsonl"; }
 title beta
-is "a conversation titled for another active worker is refused" "$(_lane_conversation_id alpha)" ""
+rc=0; got=$(_lane_conversation_id alpha 2>"$TMP/warn") || rc=$?
+is "a conversation titled for another active worker is refused" "$got" ""
+is "the refusal has its own exit code" "$rc" 3
+is "the refusal names the worker, the conversation and its owner" "$(cat "$TMP/warn")" \
+  "[amux] WARN alpha will not resume conversation conv-real: it belongs to beta (verdict=resume_refused_other_worker)"
+# The whole launch, in a folder no other worker declares: that is where
+# `--continue` would take the refused conversation back.
+mkdir -p "$TMP/work"; mkenv solo "$TMP/work"; mkmeta solo "conv-real"
+out=$(HOME="$HOME" bash "$CLI" start solo --dry-run 2>&1) || true
+case "$out" in
+  *--continue*|*--resume*) bad "a launch after a refusal still resumes something: $out" ;;
+  *verdict=resume_refused_other_worker*claude*) ok "a launch after a refusal warns and starts a new conversation" ;;
+  *) bad "the dry run did not reach the launch line: $out" ;;
+esac
 title alpha
 is "our own titled conversation is used" "$(_lane_conversation_id alpha)" "conv-real"
 title "fix the login page"
