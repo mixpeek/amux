@@ -25,7 +25,8 @@ export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0
 mkdir -p "$D"; sleep 60 & holder=$!
 ln -s "$holder@$(_land_pstart $holder)" "$D/slot-1"
 admit_bg "$TMP/got1"; w=$!
-sleep 3
+# Polled, not a fixed 3 s: sourcing amux in a fresh bash took longer than that at load 125 (12-24).
+for _ in $(seq 1 40); do grep -q 'verdict=land_precheck_slot_wait' "$log" && break; sleep 0.5; done
 ok "it has not run while the slot is held" '[ ! -s "$TMP/got1" ]'
 ok "it says why (verdict=land_precheck_slot_wait, naming the holder)" "grep -q 'verdict=land_precheck_slot_wait' \"\$log\" && grep -q 'pid(s) $holder' \"\$log\""
 kill "$holder"; wait "$holder" 2>/dev/null
@@ -249,6 +250,31 @@ ok "the later priority land takes the freed slot first" '[ -s "$TMP/g7prio" ] &&
 wait "$w7a" "$w7b" 2>/dev/null
 ok "the ordinary waiter runs after it" '[ -s "$TMP/g7plain" ]'
 rm -f "$D"/slot-* "$D"/wait-*
+
+echo "8. a waiting land says so in its own output and --status lists the line (mixpeek-cicd, 12-24)"
+export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0
+rm -f "$D"/slot-* "$D"/wait-*; : > "$log"
+mkdir -p "$HOME/.amux/locks/detached"
+sleep 60 & h8=$!
+ln -s "$h8@$(_land_pstart $h8)" "$D/slot-1"
+printf 'holder-lane\n/x\n/y\n' > "$HOME/.amux/locks/detached/$h8"
+printf 'me\n/x\n/y\n' > "$HOME/.amux/locks/detached/$$"   # this shell is the waiters' parent, as a detached wrapper is
+bash -c 'source "$1"; set +e; AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$2" enqueue; _land_precheck_release' _ "$ROOT/amux" "$log" > "$TMP/dlog8" 2>&1 & w8=$!
+for _ in $(seq 1 20); do grep -q 'place 1 of 1' "$TMP/dlog8" 2>/dev/null && break; sleep 0.5; done
+ok "the wait is in the land's own output with its place in line" 'grep -q "^amux land: enqueue precheck waits at place 1 of 1 in line: 0 of 1 precheck slot(s) free, held by pid(s) $h8" "$TMP/dlog8"'
+ok "and still in land.log (verdict=land_precheck_slot_wait)" 'grep -q "verdict=land_precheck_slot_wait" "$log"'
+st8="$(_land_status_precheck_line me)"
+ok "--status names the slot holder with its lane" 'printf "%s" "$st8" | grep -q "1 of 1 slot(s) held by $h8 (holder-lane); 1 waiting"'
+ok "and the waiter at its place, as yours" 'printf "%s" "$st8" | grep -Eq "^ +1  me +waiting 0 min for a precheck slot \(pid $w8, first precheck\)  <- you"'
+bash -c 'source "$1"; set +e; AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$2" recheck; _land_precheck_release' _ "$ROOT/amux" "$log" > /dev/null 2>&1 & w8b=$!
+for _ in $(seq 1 30); do grep -q 'place 2 of 2' "$TMP/dlog8" 2>/dev/null && break; sleep 0.5; done
+ok "a recheck that cuts ahead moves it, and the new place is printed" 'grep -q "^amux land: enqueue precheck waits at place 2 of 2 in line" "$TMP/dlog8"'
+kill "$h8" 2>/dev/null; wait "$h8" 2>/dev/null
+for _ in $(seq 1 30); do grep -q 'took slot' "$TMP/dlog8" 2>/dev/null && break; sleep 0.5; done
+ok "and when it runs, its output says after how long" 'grep -q "^amux land: enqueue precheck took slot 1 of 1 after" "$TMP/dlog8"'
+wait "$w8" "$w8b" 2>/dev/null
+rm -f "$D"/slot-* "$D"/wait-* "$HOME/.amux/locks/detached/$h8" "$HOME/.amux/locks/detached/$$"
+ok "an empty line prints nothing" '[ -z "$(_land_status_precheck_line me)" ]'
 
 echo "test-land-precheck-bounds: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

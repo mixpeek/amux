@@ -10909,6 +10909,15 @@ _land_pc_upgraded() {
   [ -n "$v" ] && [ "$v" != "$LAND_BEHAVIOR_VERSION" ]
 }
 
+# _land_pc_say <log> <me> <text>: a precheck admission line goes to land.log
+# AND to this land's own output. A detached land's output is its log under
+# ~/.amux/logs/land/, and the wait wrote only to land.log, so that log stayed
+# 0 bytes while it waited: mixpeek-vision's land (2026-12-24 16:18Z) sat 13+ min
+# at place 9 of 9 for 3 slots and its lane asked whether main was frozen.
+_land_pc_say() {
+  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$2" "$3" >> "$1"
+  printf 'amux land: %s\n' "$3" >&2
+}
 # _land_precheck_admit <me> <log> <phase>: wait out a critical machine (to a
 # bound), then take one of the machine's precheck slots. Sets _LAND_PC_SLOT.
 # rc 3: new land code was installed while it waited; the caller leaves the
@@ -10927,7 +10936,7 @@ _land_precheck_admit() {
   _LAND_PC_SLOT=""
   t0=$(date +%s)
   if _land_pc_is_head; then
-    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck runs at once: this ticket heads the queue, so it takes no slot and waits on no memory (verdict=land_precheck_head_runs)" >> "$log"
+    _land_pc_say "$log" "$me" "$phase precheck runs at once: this ticket heads the queue, so it takes no slot and waits on no memory (verdict=land_precheck_head_runs)"
     return 0
   fi
   # A GRANTED --priority LAND GOES FIRST HERE TOO (mixpeek-meta-worker, 12-14
@@ -10947,24 +10956,24 @@ _land_precheck_admit() {
   fi
   while [ "$mw" -gt 0 ]; do
     if _land_pc_is_head; then
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
+      _land_pc_say "$log" "$me" "$phase precheck stops waiting: this ticket now heads the queue (verdict=land_precheck_head_runs)"
       return 0
     fi
     if _land_pc_upgraded; then
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)" >> "$log"
+      _land_pc_say "$log" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)"
       return 3
     fi
     lvl="$(_land_guard_level)"
     [ "$lvl" = critical ] || break
     if [ "$_prio" = 1 ]; then
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck does not wait for the critical machine: this is a granted --priority land (verdict=land_precheck_priority_skips_mem_wait)" >> "$log"
+      _land_pc_say "$log" "$me" "$phase precheck does not wait for the critical machine: this is a granted --priority land (verdict=land_precheck_priority_skips_mem_wait)"
       break
     fi
     if [ $(( $(date +%s) - t0 )) -ge "$mw" ]; then
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waited ${mw}s for the machine to leave critical and runs anyway (verdict=land_precheck_mem_bound_passed)" >> "$log"
+      _land_pc_say "$log" "$me" "$phase precheck waited ${mw}s for the machine to leave critical and runs anyway (verdict=land_precheck_mem_bound_passed)"
       break
     fi
-    [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits: the boundary guard reads this machine critical; it runs when that clears or after ${mw}s (verdict=land_precheck_mem_wait)" >> "$log"
+    [ -n "$said" ] || _land_pc_say "$log" "$me" "$phase precheck waits: the boundary guard reads this machine critical; it runs when that clears or after ${mw}s (verdict=land_precheck_mem_wait)"
     said=1; sleep "$poll"
   done
   [ "$n" -gt 0 ] || return 0
@@ -11015,22 +11024,22 @@ _land_precheck_admit() {
         [ ! -L "$f" ] || continue
         if ln -s "$mine" "$f" 2>/dev/null; then
           _LAND_PC_SLOT="$f"; _land_pc_wait_drop
-          [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck') (verdict=land_precheck_slot_taken)" >> "$log"
-          [ "$_prio" != 1 ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s as a granted --priority land, ahead of every other waiter (verdict=land_precheck_priority_first)" >> "$log"
+          [ -z "$said" ] || _land_pc_say "$log" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck') (verdict=land_precheck_slot_taken)"
+          [ "$_prio" != 1 ] || _land_pc_say "$log" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s as a granted --priority land, ahead of every other waiter (verdict=land_precheck_priority_first)"
           return 0
         fi
       done
     fi
     if _land_pc_is_head; then
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting for a slot: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
+      _land_pc_say "$log" "$me" "$phase precheck stops waiting for a slot: this ticket now heads the queue (verdict=land_precheck_head_runs)"
       _land_pc_wait_drop; return 0
     fi
     if _land_pc_upgraded; then
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)" >> "$log"
+      _land_pc_say "$log" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)"
       _land_pc_wait_drop; return 3
     fi
-    [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits at place $place of $live_w in line: $free of $n precheck slot(s) free, held by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done) (verdict=land_precheck_slot_wait)" >> "$log"
-    said=1; sleep "$poll"
+    [ "$said" = "$place/$live_w" ] || _land_pc_say "$log" "$me" "$phase precheck waits at place $place of $live_w in line: $free of $n precheck slot(s) free, held by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done)$([ -n "$said" ] || printf '; amux land --status lists the line') (verdict=land_precheck_slot_wait)"
+    said="$place/$live_w"; sleep "$poll"
   done
 }
 _land_pc_wait_drop() {
@@ -12317,6 +12326,47 @@ _land_adopt() {
   return 0
 }
 
+# _land_status_precheck_line <me>: the machine's precheck line, for --status.
+# A land in its enqueue precheck holds no queue ticket yet, so the queue above
+# cannot show it: mixpeek-vision's detached land (2026-12-24 16:18Z) waited 13+
+# min at place 9 of 9 for 3 slots and --status listed nothing. Each waiter is
+# named by its lane when an ancestor is a detached land's wrapper (its record
+# in ~/.amux/locks/detached), else "?".
+_land_pid_lane() {
+  local p="$1" i
+  for i in 1 2 3 4 5; do
+    case "$p" in ''|*[!0-9]*|0|1) break ;; esac
+    [ -f "$HOME/.amux/locks/detached/$p" ] && { sed -n 1p "$HOME/.amux/locks/detached/$p"; return 0; }
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -dc '0-9')"
+  done
+  echo "?"
+}
+_land_status_precheck_line() {
+  local me="$1" d n="${AMUX_LAND_PRECHECK_SLOTS:-3}" w tgt st held="" hc=0 waits="" k=0 nw pid ts lane kind now
+  case "$n" in ''|*[!0-9]*) n=3 ;; esac
+  d="$(_land_pc_slot_dir)"; [ -d "$d" ] || return 0
+  _land_slot_scan "$d"
+  while read -r w tgt st; do
+    [ -n "$w" ] && [ "$st" != gone ] || continue
+    case "$w" in
+      slot-*) held="$held ${tgt%%@*} ($(_land_pid_lane "${tgt%%@*}"))"; hc=$((hc + 1)) ;;
+      wait-*) waits="$waits $w" ;;
+    esac
+  done <<< "$_LAND_SCAN"
+  waits="$(printf '%s' "$waits" | tr ' ' '\n' | LC_ALL=C sort)"
+  nw="$(printf '%s' "$waits" | grep -c .)"
+  [ "$hc" -gt 0 ] || [ "$nw" -gt 0 ] || return 0
+  echo "precheck line (every repository on this machine; a land waits here before it queues): $hc of $n slot(s) held by${held:- nobody}; $nw waiting"
+  now=$(date +%s)
+  while read -r w; do
+    [ -n "$w" ] || continue
+    k=$((k + 1)); pid="${w##*-}"; ts="${w%-*}"; ts="${ts: -12}"
+    case "$w" in wait--*) kind="priority" ;; wait-0-*) kind="recheck" ;; *) kind="first precheck" ;; esac
+    lane="$(_land_pid_lane "$pid")"
+    printf '%3d  %-24s waiting %s min for a precheck slot (pid %s, %s)%s\n' "$k" "$lane" "$(( (now - 10#$ts) / 60 ))" "$pid" "$kind" "$([ "$lane" = "$me" ] && printf '  <- you')"
+  done <<< "$waits"
+}
+
 _land_status() {
   local remote=origin branch=main url key lock q me since n=0 t who mine="" med
   url="$(git remote get-url "$remote" 2>/dev/null)" || die "amux land --status: run it inside the repository's checkout"
@@ -12360,6 +12410,7 @@ _land_status() {
     [ "$who" = "$me" ] && [ -z "$mine" ] && mine=$n
   done
   [ "$n" -gt 0 ] || echo "queue: empty"
+  _land_status_precheck_line "$me"
   # A ticket the holder already composed into its batch lands with it even if
   # its waiter is cancelled now (mxp-gs12, 2026-11-27).
   local _ibt _ibw _ibhl _ibhp _ibage _ibsha
