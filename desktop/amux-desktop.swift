@@ -1274,6 +1274,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     var lastNeedsItems: [[String: Any]] = []
     var settings: SettingsWindowController?
     let layoutsMenu = NSMenu(title: "Workspaces")
+    var layoutsMenuSignature = ""
+    // Window > Connection and the Dock's copy (amux-settings.swift, amux-switchmenu.swift).
+    let connectionsMenu = NSMenu(title: "Connection")
+    weak var dockConnectionsMenu: NSMenu?
+    var connectionUnreachable: [String: String] = [:]
+    var connectionsProbedAt = Date.distantPast
+    var connectionsProbing = false
     // amux-workspace.swift
     var restoring = false
     var screenGrace = Date.distantPast
@@ -2083,6 +2090,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === pinsMenu { refreshPins() }
+        if menu === layoutsMenu, layoutsMenuSignature != workspacesMenuSignature(loadConfig()) { rebuildLayoutsMenu() }
+        if menu === connectionsMenu { fillConnectionsMenu(menu, source: "window_menu") }
+    }
+
+    /// Opening a Connection menu probes the saved servers, and the open menu
+    /// redraws when the answers arrive.
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === connectionsMenu || menu === dockConnectionsMenu else { return }
+        let source = menu === connectionsMenu ? "window_menu" : "dock"
+        probeConnections { [weak self, weak menu] in
+            guard let self = self, let menu = menu else { return }
+            self.fillConnectionsMenu(menu, source: source)
+        }
     }
 
     @objc func pinMenuItem(_ sender: NSMenuItem) { openPin(id: sender.tag) }
@@ -2637,9 +2657,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         m.addItem(p)
         let l = NSMenuItem(title: "Workspaces", action: nil, keyEquivalent: "")
         let lcopy = NSMenu(title: "Workspaces")
-        for it in layoutsMenu.items { lcopy.addItem(it.copy() as! NSMenuItem) }
+        fillLayoutsMenu(lcopy, source: "dock")
         l.submenu = lcopy
         m.addItem(l)
+        let cn = NSMenuItem(title: "Connection", action: nil, keyEquivalent: "")
+        let ccopy = NSMenu(title: "Connection")
+        fillConnectionsMenu(ccopy, source: "dock")
+        ccopy.delegate = self
+        dockConnectionsMenu = ccopy
+        cn.submenu = ccopy
+        m.addItem(cn)
         m.addItem(.separator())
         m.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: "").target = self
         return m
@@ -2809,8 +2836,14 @@ func buildMenuBar(_ d: AppDelegate) {
     window.addItem(panesItem)
     let layoutsItem = NSMenuItem(title: "Workspaces", action: nil, keyEquivalent: "")
     d.rebuildLayoutsMenu()
+    d.layoutsMenu.delegate = d
     layoutsItem.submenu = d.layoutsMenu
     window.addItem(layoutsItem)
+    let connectionItem = NSMenuItem(title: "Connection", action: nil, keyEquivalent: "")
+    d.fillConnectionsMenu(d.connectionsMenu, source: "window_menu")
+    d.connectionsMenu.delegate = d
+    connectionItem.submenu = d.connectionsMenu
+    window.addItem(connectionItem)
     windowItem.submenu = window
     mainMenu.addItem(windowItem)
 

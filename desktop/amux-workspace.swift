@@ -1262,6 +1262,39 @@ extension AppDelegate {
         case "/hide": NSApp.hide(nil)
         // Workspaces > Freeze Workspace, and the menu and close paths it guards.
         case "/freeze": if isFrozen != (q.first { $0.name == "on" }?.value != "0") { toggleFreeze(nil) }
+        // Window > Workspaces and Connection, or the Dock menu's copies (?from=dock):
+        // opens them as AppKit does (update, then the probe), logs every row once
+        // the probe answers, and ?choose=<title> picks one as a click does
+        // (switch-menu-e2e.py).
+        case "/switch-menus":
+            let dock = q.first { $0.name == "from" }?.value == "dock"
+            let choose = q.first { $0.name == "choose" }?.value
+            var ws = layoutsMenu, cn = connectionsMenu
+            if dock, let m = applicationDockMenu(NSApp) {
+                ws = m.items.first { $0.title == "Workspaces" }?.submenu ?? ws
+                cn = m.items.first { $0.title == "Connection" }?.submenu ?? cn
+            } else {
+                menuNeedsUpdate(ws); menuNeedsUpdate(cn)
+            }
+            let src = dock ? "dock" : "window_menu"
+            let report = { (menu: NSMenu) -> String in
+                menu.items.filter { !$0.isSeparatorItem }.map { "\($0.title):\($0.state == .on ? 1 : 0):\($0.isEnabled ? 1 : 0)" }.joined(separator: "|")
+            }
+            let finish = {
+                dlog("verdict=test_switch_menu source=\(src) menu=workspaces items=\(report(ws))")
+                dlog("verdict=test_switch_menu source=\(src) menu=connection items=\(report(cn))")
+                guard let t = choose else { return }
+                for m in [ws, cn] { if let i = m.items.firstIndex(where: { $0.title == t && $0.isEnabled }) { m.performActionForItem(at: i); return } }
+                dlog("verdict=test_switch_menu_choose_missing title=\(t)")
+            }
+            connectionsProbedAt = .distantPast
+            if connectionsProbing { finish() } else {
+                probeConnections { [weak self] in
+                    guard let self = self else { return }
+                    self.fillConnectionsMenu(cn, source: src)
+                    finish()
+                }
+            }
         case "/menu-move-tab": arrangeTarget?.moveTabToNewWindow(NSMenuItem())
         case "/close-tab": arrangeTarget?.performClose(nil)
         case "/new-window": newWindow(nil)

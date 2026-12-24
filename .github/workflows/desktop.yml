@@ -64,6 +64,8 @@ jobs:
         run: xcrun swiftc -parse-as-library -o /tmp/dictbarcore desktop/amux-dictbar-core.swift desktop/test/dictbar-core-test.swift && /tmp/dictbarcore
       - name: Tab colors
         run: xcrun swiftc -parse-as-library -o /tmp/tabcolors desktop/amux-tabcolors.swift desktop/test/tabcolors-test.swift && /tmp/tabcolors
+      - name: Workspace and Connection menus
+        run: xcrun swiftc -parse-as-library -o /tmp/switchmenu desktop/amux-switchmenu.swift desktop/test/switchmenu-test.swift && /tmp/switchmenu
       - name: Workspace server addresses
         run: xcrun swiftc -parse-as-library -o /tmp/rehome desktop/amux-rehome.swift desktop/test/rehome-test.swift && /tmp/rehome
 

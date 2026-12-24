@@ -71,6 +71,13 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   window shows the app's own page (`verdict=settings_window_shown source=app reason=`).
   `mac-settings-e2e.py` proves it; `amux://test/settings-action` sends one action and
   `amux://test/js-pane?in=settings` runs script in the window.
+- Window > Workspaces and Window > Connection, and the same two in the Dock menu, switch the
+  saved workspace (`openLayout`) or point the window in front at a saved server (`connect(to:in:)`,
+  as the connect page does). Both rebuild as they open; opening Connection probes each server's
+  `/health` and greys out one that does not answer, with the reason. Rows come from
+  `amux-switchmenu.swift` (`test/switchmenu-test.swift`); each switch logs
+  `verdict=workspace_switch|connection_switch source=window_menu|dock|shortcut target=`.
+  `switch-menu-e2e.py` proves it through `amux://test/switch-menus?from=dock&choose=`.
 - Settings' zoom row (+, − and Reset) puts every tab of the amux window it belongs to (the one
   Arrange acts on) at the level; other windows follow View > Zoom All Windows, and Reset reaches
   them all (`zoomFromSettings`, `verdict=settings_zoom_window ... n_considered= reached=`).
