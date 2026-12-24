@@ -383,7 +383,13 @@ impl Names {
 /// or, when a worker creates a worker, the person that worker was created by.
 /// `human` is null where nobody was recorded, never a guess.
 pub fn origin() -> Value {
-    origin_of(current().as_ref(), &|w| crate::api::session_verbs::load_meta(w)["created_by"]["human"].as_str().map(str::to_string))
+    origin_of(current().as_ref(), &recorded_human)
+}
+
+/// The person a worker was created by. None for a worker made before creators
+/// were recorded: indexing its meta panicked and dropped the whole request.
+fn recorded_human(worker: &str) -> Option<String> {
+    crate::api::session_verbs::load_meta(worker).get("created_by")?["human"].as_str().map(str::to_string)
 }
 
 fn origin_of(who: Option<&Who>, human_of: &dyn Fn(&str) -> Option<String>) -> Value {
@@ -784,6 +790,8 @@ mod tests {
         let orphan = origin_of(Some(&who("worker:old", None)), &made);
         assert_eq!((orphan["human"].is_null(), show(&orphan).as_str()), (true, "old"), "nobody recorded is not guessed");
         assert_eq!(show(&origin_of(None, &made)), "");
+        // The shipped lookup, on a worker with no record: every worker made before 2026-12-23.
+        assert_eq!(recorded_human("zz-made-before-creators-were-recorded"), None);
     }
 
     #[test]
