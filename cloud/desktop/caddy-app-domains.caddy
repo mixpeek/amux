@@ -1,0 +1,23 @@
+# Apps on hostnames of their own (Apps > Manage > Domains, crates/amux-server/src/api/
+# static_files/domains.rs): every host this server has no other site for. update.sh installs
+# it inside a catch-all site on a server that has AMUX_DOMAINS_KEY. Cloudflare holds each
+# name's certificate and reaches this box as the server's own name (cloud/domains/worker.mjs),
+# so no certificate is made here.
+#
+# No door: amux answers only for a hostname the owner gave a live app. X-Amux-App-Domain says
+# the request came this way, and amux then serves nothing else: the apps inside amux on the same
+# listener stay behind their own address (caddy-apps-origin.caddy).
+request_header -X-Amux-Member
+request_header -X-Amux-Session
+request_header -X-Amux-Worker
+request_header -X-Amux-Worker-Token
+request_header -X-Amux-Front-Door-Owner
+request_header -X-Door-User
+request_header X-Amux-App-Domain 1
+reverse_proxy https://127.0.0.1:8825 {
+  transport http {
+    tls_insecure_skip_verify
+  }
+  header_up Host {host}
+  flush_interval -1
+}

@@ -545,6 +545,26 @@ fi
 
 fi
 
+# Apps on hostnames of their own (caddy-app-domains.caddy): a catch-all site for every host no
+# other site here names, on a server enrolled with the domain service (AMUX_DOMAINS_KEY).
+# Validated before reload; rolled back if Caddy rejects it.
+DOMS="$RSRC/cloud/desktop/caddy-app-domains.caddy"
+if [[ -f $CF && -f "$DOMS" ]] && user_has '^AMUX_DOMAINS_KEY=.' "$HOME_DIR/.amux/server.env" \
+   && { ! cmp -s "$DOMS" /etc/caddy/amux-app-domains.caddy || ! grep -q '^# amux-app-domains begin' $CF; }; then
+  had=$([[ -f /etc/caddy/amux-app-domains.caddy ]] && echo 1 || echo 0)
+  cp -p $CF $CF.prev; [[ $had == 1 ]] && cp -p /etc/caddy/amux-app-domains.caddy /etc/caddy/amux-app-domains.caddy.prev
+  install -m 644 "$DOMS" /etc/caddy/amux-app-domains.caddy
+  grep -q '^# amux-app-domains begin' $CF \
+    || printf '# amux-app-domains begin\n:443 {\n  import /etc/caddy/amux-app-domains.caddy\n}\n# amux-app-domains end\n' >> $CF
+  if runuser -u caddy -- caddy validate --config $CF --adapter caddyfile >/dev/null 2>&1 && systemctl reload caddy; then
+    say "verdict=caddy_app_domains_installed"
+  else
+    mv $CF.prev $CF
+    if [[ $had == 1 ]]; then mv /etc/caddy/amux-app-domains.caddy.prev /etc/caddy/amux-app-domains.caddy; else rm -f /etc/caddy/amux-app-domains.caddy; fi
+    systemctl reload caddy; say "WARN verdict=caddy_app_domains_rejected previous Caddyfile kept"
+  fi
+fi
+
 # Edge hardening, re-run every update: Cloudflare's address list moves, and a host bootstrapped
 # before cloud/desktop/edge-harden.sh existed gains it here.
 [[ -f "$RSRC/cloud/desktop/edge-harden.sh" ]] && bash "$RSRC/cloud/desktop/edge-harden.sh" >/dev/null 2>&1

@@ -197,8 +197,14 @@ jobs:
         run: python3 cloud/tests/test_chatgpt_front.py
       # The signup Worker against offline fakes of Stripe, Hetzner and Cloudflare,
       # and the concierge admin page's sign-in.
+      - name: Custom domain service (against an in-memory Cloudflare)
+        run: node --no-warnings cloud/domains/test-worker.mjs
       - name: Cloud signup and concierge (offline fakes)
         run: node --no-warnings cloud/start/test-worker.mjs
+      # amux Cloud accounts (account.mjs, off in production): a code signs in, and a
+      # server's member signs on, against offline fakes.
+      - name: Cloud accounts (offline fakes)
+        run: cd cloud/start && npm ci --ignore-scripts --no-audit --no-fund && node --no-warnings test-account.mjs
       # Who a visitor is, and what a tunnel may see of them: attacks written from
       # the findings of 2026-12-18 and the code before the fix.
       - name: Cloud gateway identity and tunnel attacks
