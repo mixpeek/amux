@@ -794,7 +794,7 @@
     const showFilters = S.view === 'search' || S.collection;
     body.innerHTML = banner + (title ? '<div class="ph-title"><button class="ph-icon" data-act="back" aria-label="Back">' + ICON.left + '</button><h2>' + esc(title) + '</h2><span class="ph-count">' + S.list.length.toLocaleString() + '</span></div>' : '')
       + (showFilters ? filterBar() : '')
-      + (S.view === 'search' && S.query ? '<div class="ph-results">' + (hit && hit.pending ? 'Searching for <b>' : S.list.length.toLocaleString() + ' results for <b>') + esc(S.query) + '</b>' + readAs(hit) + '</div>' : '')
+      + (S.view === 'search' && S.query ? '<div class="ph-results">' + (hit && hit.pending ? 'Searching for <b>' : S.list.length.toLocaleString() + (S.list.length === 1 ? ' result' : ' results') + ' for <b>') + esc(S.query) + '</b>' + readAs(hit) + '</div>' : '')
       + (main ? memories() : '')
       + '<div class="ph-grid-wrap"><div class="ph-sticky" hidden></div><div class="ph-grid" role="grid" aria-label="' + esc(title || 'Library') + '"></div></div>';
     paintScrub();
@@ -1218,6 +1218,9 @@
       + (it.place ? '<button class="ph-chip" data-col="place|' + esc(it.place) + '|' + esc(it.place.split(',')[0]) + '">' + esc(it.place.split(',')[0]) + '</button>' : '') + '</div></div>'
       + '</div>' + (v.info ? infoPanel(it, md) : '') + '</div>';
     bindZoom(layer.querySelector('.ph-v-media'));
+    // The attribute alone can leave a player that was drawn in place waiting. Refused (a phone saving power), it keeps its controls.
+    const player = layer.querySelector('.ph-v-media video');
+    if (player) player.play().catch(() => {});
     layer.querySelector('.ph-viewer').focus && layer.querySelector('.ph-viewer').setAttribute('tabindex', '-1');
     layer.querySelector('.ph-viewer').focus();
   }

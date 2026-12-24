@@ -158,12 +158,13 @@ pub fn item(doc: &Value, media: &dyn Fn(&str) -> String) -> Option<Value> {
     let size = |k: &str, or: &str| n(k).or_else(|| n(or)).filter(|x| *x > 0.0);
     let id = s("document_id")?;
     let thumb = s("thumbnail_url").or_else(|| s("image_url"))?;
-    let video = s("media_type") == Some("video");
+    // Mixpeek's own video extractor names the source video and says no media_type.
+    let video = s("media_type").map_or(s("source_video_url").is_some(), |t| t == "video");
     let full = if video { s("video_url").or_else(|| s("source_video_url")) } else { s("full_url").or_else(|| s("image_url")) };
     Some(json!({
         "id": id, "type": if video { "video" } else { "photo" },
         "taken": n("taken_at"), "aw": size("px_width", "width"), "ah": size("px_height", "height"),
-        "duration": n("duration_s").unwrap_or(0.0), "name": s("file_name"), "photo_id": s("photo_id"),
+        "duration": n("duration_s").or_else(|| n("duration")).unwrap_or(0.0), "name": s("file_name"), "photo_id": s("photo_id"),
         "lat": n("latitude"), "lon": n("longitude"), "place": s("place"), "camera": s("camera"),
         "description": s("description"), "kind": s("kind"),
         "labels": doc.get("labels").filter(|l| l.is_array()).cloned().unwrap_or_else(|| json!([])),
@@ -196,6 +197,10 @@ mod tests {
         assert!(v["aw"].is_null(), "a zero width is unknown, not a width");
         let v = item(&json!({"document_id": "d3", "thumbnail_url": "t", "px_width": 40, "px_height": 30, "width": null}), &m).unwrap();
         assert_eq!((v["aw"].as_f64(), v["ah"].as_f64()), (Some(40.0), Some(30.0)));
+        let v = item(&json!({"document_id": "d4", "thumbnail_url": "t", "source_video_url": "s.mp4", "duration": 12.0}), &m).unwrap();
+        assert_eq!((v["type"].as_str(), v["src"].as_str(), v["duration"].as_f64()), (Some("video"), Some("/m?s.mp4"), Some(12.0)));
+        let v = item(&json!({"document_id": "d5", "thumbnail_url": "t", "media_type": "photo", "source_video_url": "s.mp4"}), &m).unwrap();
+        assert_eq!(v["type"], json!("photo"), "what the importer said stands");
         assert!(item(&json!({"document_id": "d2"}), &m).is_none());
         assert!(rows(&json!({"detail": "x"})).is_err(), "no list is not an empty library");
         assert_eq!(rows(&json!({"documents": [1]})).unwrap().len(), 1);
