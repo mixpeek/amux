@@ -60,3 +60,40 @@ test('A Next that shows late in the media editor is clicked, then Post', async (
   await page.setContent('<button disabled>Next</button><button disabled>Post</button>');
   expect(await page.evaluate(code => (0, eval)(code), step)).toBe('wait');
 });
+
+// LinkedIn's editor dropped a file handed over before it listened, and kept
+// saying "Select files to begin" while the publisher waited three minutes for
+// an upload (queue posts 230 and 261, 2026-12-24). The publisher now hands it
+// over again, to each file box in turn, until that screen is gone.
+const box = JSON.parse(`"${/const FILE_BOX_JS: &str = "(.*)";/.exec(src)![1]}"`);
+const empty = JSON.parse(`"${/const EDITOR_EMPTY_JS: &str = "(.*)";/.exec(src)![1]}"`);
+const tries = Number(/const ATTACH_TRIES: usize = (\d+);/.exec(src)![1]);
+
+test('The file is handed over again until the media editor takes it', async ({ page }) => {
+  const run = async (html: string) => {
+    await page.setContent(html);
+    for (let k = 0; k < tries; k++) {
+      const n = await page.evaluate(code => (0, eval)(code), box.replace('K', String(k)));
+      if (n) await page.setInputFiles('[data-amux-file]', { name: 'v.mp4', mimeType: 'video/mp4', buffer: Buffer.from('x') });
+      for (let i = 0; i < 4; i++) {
+        if (!await page.evaluate(code => (0, eval)(code), empty)) return k + 1;
+        await page.waitForTimeout(100);
+      }
+    }
+    return 0;
+  };
+  const screen = '<div id="ed"><h2>Select files to begin</h2><button>Upload from computer</button></div>';
+  const takes = (id: string) => `document.getElementById('${id}').addEventListener('change', e => { if (e.target.files.length) document.getElementById('ed').remove(); })`;
+  // It starts listening late: the first hand-over is dropped.
+  expect(await run(`${screen}<input type="file" id="f"><script>setTimeout(() => { ${takes('f')} }, 700)</script>`)).toBeGreaterThan(1);
+  // The newest box is not the one that listens.
+  expect(await run(`<input type="file" id="real">${screen}<input type="file" id="dead"><script>${takes('real')}</script>`)).toBe(2);
+  // Taken at once, and an editor with no such screen, need one hand-over.
+  expect(await run(`${screen}<input type="file" id="f"><script>${takes('f')}</script>`)).toBe(1);
+  expect(await run('<input type="file" id="f"><div>Uploading</div>')).toBe(1);
+  // One that never takes it is given up on.
+  expect(await run(`${screen}<input type="file" id="f">`)).toBe(0);
+  // A hidden copy of the empty screen does not count.
+  await page.setContent(`<div style="display:none">${screen}</div>`);
+  expect(await page.evaluate(code => (0, eval)(code), empty)).toBe(false);
+});

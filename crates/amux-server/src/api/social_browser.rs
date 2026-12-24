@@ -406,6 +406,18 @@ pub(crate) async fn until_in(state: &AppState, session: &str, script: &str, secs
 /// empty copy, which LinkedIn published (amux-gtm, 2026-11-02:
 /// urn:li:ugcPost:7523066574971412480). e2e/social-linkedin-post-button.spec.ts
 /// runs this string in a browser.
+/// Marks the file box to hand the media to and answers how many the page has:
+/// `K` tries back, so the newest first. The page can hold an older box that
+/// nothing listens to.
+const FILE_BOX_JS: &str = "(()=>{const all=[...document.querySelectorAll('input[type=file]')];document.querySelectorAll('[data-amux-file]').forEach(e=>e.removeAttribute('data-amux-file'));if(!all.length)return 0;all[all.length-1-(K%all.length)].setAttribute('data-amux-file','1');return all.length})()";
+
+/// Whether LinkedIn's media editor still asks for a file: its empty screen, with
+/// "Select files to begin" over an "Upload from computer" button.
+const EDITOR_EMPTY_JS: &str = "(()=>[...document.querySelectorAll('h1,h2,h3,p,span,button,label')].some(e=>/^\\s*(select files to begin|upload from computer)\\s*$/i.test(e.innerText||'')&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'))()";
+
+/// How many times the file is handed over before giving up.
+const ATTACH_TRIES: usize = 6;
+
 /// One poll of the wait after a media upload: clicks an enabled, visible Next
 /// or Done in LinkedIn's media editor and answers "next"; else answers "post"
 /// when the composer's Post is enabled; else "wait".
@@ -499,7 +511,13 @@ async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure>
             break;
         }
         let at = landed(state).await;
-        if !(resync_and_retry(attempt, &at) && resync_login(state, "linkedin", PROFILE).await) {
+        // The login of the owner's open Chrome first: on 2026-12-24 LinkedIn took
+        // that one and refused every copy made from Chrome's files, which also
+        // replaced a working login with an ended one.
+        if !(resync_and_retry(attempt, &at)
+            && (refresh_login(state, SESSION, "LinkedIn", PROFILE, "https://www.linkedin.com/feed/").await
+                || resync_login(state, "linkedin", PROFILE).await))
+        {
             return Err(no_composer("LinkedIn", t.who, PROFILE, t.url, &at));
         }
         attempt += 1;
@@ -531,7 +549,28 @@ async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure>
             discard(state).await;
             return Err(Failure::retry("LinkedIn's media picker did not open"));
         }
-        drive("files", json!({"selector": "input[type=file]", "files": [d.file]})).await.map_err(Failure::retry)?;
+        // THE EDITOR HAS TO TAKE THE FILE. Handed over as soon as a file box
+        // existed, it was dropped: the editor still said "Select files to begin"
+        // while this waited three minutes for an upload that never began (queue
+        // posts 230 and 261, 2026-12-24). So it is handed over again, to each box
+        // in turn, until that screen is gone.
+        let (mut boxes, mut took) = (json!(0), false);
+        for k in 0..ATTACH_TRIES {
+            boxes = eval(state, &FILE_BOX_JS.replace('K', &k.to_string())).await.map_err(Failure::retry)?;
+            let r = drive("files", json!({"selector": "[data-amux-file]", "files": [d.file]})).await;
+            took = until(state, &format!("!({EDITOR_EMPTY_JS})"), 5).await.map_err(Failure::retry)?;
+            tracing::info!(attempt = k + 1, boxes = %boxes, took, attached = %r.as_ref().map(|v| v["attached"].to_string()).unwrap_or_else(|e| e.clone()),
+                measured = true, n_considered = 1, verdict = if took { "linkedin_media_taken" } else { "linkedin_media_not_taken" },
+                "handed the media to LinkedIn's editor");
+            if took {
+                break;
+            }
+        }
+        if !took {
+            discard(state).await;
+            return Err(Failure::retry(format!(
+                "LinkedIn's media editor never took the file: handed over {ATTACH_TRIES} times to {boxes} file box(es), and it still asked for one")));
+        }
         // A big video takes longer than a flat wait: queue post 230, a 204 MB
         // video, failed three times on 2026-12-21 at 180 s.
         let mb = std::fs::metadata(&d.file).map(|m| m.len().div_ceil(1 << 20)).unwrap_or(0);
