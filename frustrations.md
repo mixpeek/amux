@@ -7243,3 +7243,14 @@ CARD: AF-1946 (filed by amux-frustrations; the reporting lane has no board)
 SYMPTOM: the owner asked a customer worker to send a meeting invite. The worker minted the hello@ token with `POST /api/connectors/google-drive/token?account=hello@amux.io`, which also carries Calendar scope. It then called Google Calendar `events.insert` with `sendUpdates=all`, and Google emailed the invite to two external attendees (event f1396favplejmt6ct9b7kvqms0, 2026-12-23 about 19:00Z). amux saw nothing: no approval card and no row in `/api/email/log`. The same worker cannot send a plain email to those people without a held card.
 COST: one external send with no owner review. This time it was fine, because the owner had asked for it. A worker that misreads an instruction could invite customers to the wrong time or the wrong meeting, or cancel one, and the owner would learn about it from the customer. The owner asked that invites go through the outbound flow like email.
 FIX: proposed. (1) Add an `amux calendar invite` command with an approval card showing the title, the time and time zone, the attendees, the description and the Meet link. The owner can edit the card, and nothing is created until they approve; updates and cancellations get cards too. Use the same OUR_DOMAINS rule as email, so internal-only invites send without a hold. (2) Remove Calendar write scope from the tokens workers can mint, and keep freeBusy and read access. Without (2), a worker can still go around (1).
+
+## The guard's critical-load refusal tells workers to wait and retry, so they poll
+AREA: gates
+SEVERITY: slows
+STATUS: open
+DATE: 2026-12-23
+SESSION: amux-frustrations
+CARD: AF-1967
+SYMPTOM: at critical load the boundary guard refuses a heavy command with "Wait and retry, lower parallelism, or move the work to remote hardware." Workers read that as an instruction to poll. want-craft-mut6 and file-type each sleep-looped on `amux resources` until the level dropped, and those watchers exited after about 30 minutes with nothing left to wake them. At 14:35 four of the 21 Home Work items were sleep loops on load.
+COST: work that waits on load stalls until the owner notices and pokes it. Each poll is also a turn spent on nothing. `amux wait resources` now exists and nothing at the refusal names it.
+FIX: proposed. The guard's owner adds one line to the resources refusal: "Or run `amux wait resources` and end your turn; it wakes you once when the machine leaves critical." amux-frustrations did not edit the guard text: it belongs to the owner.

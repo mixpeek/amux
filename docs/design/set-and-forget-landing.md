@@ -323,3 +323,29 @@ the push loop refetches, re-composes onto the new main and retries, and a land
 that runs out of tries is requeued (at most `AMUX_LAND_REQUEUE_MAX`, 2) with a
 receipt instead of a message. The worker hears back on a real conflict or a red
 check.
+
+### C. `amux wait resources`
+
+`amux wait resources [--below critical|strained] [--hours N]` registers two
+amux schedules for the calling worker and returns at once, telling it to end
+its turn:
+
+1. A prompt schedule every 2 minutes whose `when` check
+   (`amux wait resources --check`) passes only once the pressure level is below
+   the threshold. `when_once` disables it after that one wake, and `until` ends
+   it at the lifetime (12 h). A check that fails costs nothing.
+2. A `once` schedule at the end of the lifetime, allowed through a critical
+   host, that wakes the worker saying the machine is still high, only if the
+   first never fired.
+
+A second ask while one is open reuses it. A machine already below the threshold
+registers nothing. Each registration, wake and expiry writes one line to
+`~/.amux/logs/wait-resources.log` (`verdict=wait_resources_registered`,
+`_wake`, `_expired`). `amux resources` and the cargo wrapper name the verb when
+the machine is critical. The boundary guard's refusal text belongs to its
+owner, and a frustrations entry asks for it to name the verb too.
+
+### D. The owner's Home chats
+
+Their 38 commits are in amux-cloud's `chats-all1` check on the owner's
+instruction. This work does not land them.

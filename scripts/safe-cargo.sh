@@ -297,6 +297,7 @@ _judge_load() {
     if [ "$_calm_jobs" -gt 1 ] 2>/dev/null; then export CARGO_BUILD_JOBS=1; fi
     if [ "$_calm_threads" -gt 1 ] 2>/dev/null; then export RUST_TEST_THREADS=1; fi
     echo "safe-cargo.sh: the host is critical (load ${l} per core, limit ${_crit_pc}); one build at a time with ${CARGO_BUILD_JOBS} job (verdict=cargo_host_critical_single_slot)" >&2
+    echo "safe-cargo.sh: to run it later instead, amux wait resources and end your turn: it wakes you once when the host leaves critical" >&2
   elif [ "$_crit_single" = 1 ]; then
     _throttle_max="$_calm_max"
     _crit_single=0

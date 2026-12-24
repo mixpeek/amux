@@ -777,6 +777,10 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/test-pre-commit-rust-at-critical.sh
+      - name: amux wait resources wakes a worker once when the machine leaves critical
+        run: |
+          set -uo pipefail
+          bash scripts/test-wait-resources.sh
       - name: a commit that cites no owner request names the lane's open ones (post-commit)
         run: |
           set -uo pipefail

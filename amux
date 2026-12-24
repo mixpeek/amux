@@ -8685,6 +8685,7 @@ ${BOLD}Apps links (apps and files, managed in the Apps tab):${RESET}
 ${BOLD}Boundaries and resources:${RESET}
   amux boundaries [--json]       The worker boundaries (boundaries.toml), their guard, 24h firings
   amux resources [--worker W]    Machine capacity and pressure, and what this worker uses
+  amux wait resources [--below L] Wake this worker once when the machine leaves critical; end your turn
   amux vault add KEY [--file F] [--replace]  Store a token you minted in your own vault scope (value on stdin; write-only)
   amux vault ls                  Keys (never values) of the vault items that reach this worker
   amux directive W --stdin [--from S] [--url U]  Interrupt W with an instruction it must answer (S must be in W's AMUX_DIRECTIVE_SENDERS)
@@ -8793,6 +8794,8 @@ if p.get('reasons'):
 if p.get('why_unmeasured'):
     line += '  [%s]' % p['why_unmeasured']
 print(line)
+if p.get('level') == 'critical':
+    print('  wait    amux wait resources, then end your turn: it wakes you once when the level drops (no polling)')
 m = d.get('machine') or {}
 if m.get('measured'):
     cap = m.get('capacity_percent') or 100.0
@@ -8882,6 +8885,133 @@ print('  limits  load/core strained %s, critical %s; swap strained %.0f%%, criti
     100 * cfg.get('swap_used_strained', 0.85), 100 * cfg.get('swap_used_critical', 0.97),
     cfg.get('mem_level_strained', 2), cfg.get('mem_level_critical', 4)))
 PY
+}
+
+# `amux wait resources`: a one-shot wake for the calling worker when the
+# machine's pressure level drops below a threshold (set and forget, Stage 3 C,
+# docs/design/set-and-forget-landing.md). Workers used to poll `amux
+# resources` in a sleep loop, and those watchers died after about 30 minutes
+# with nothing left to wake them. This registers two amux schedules and
+# returns at once:
+#   1. a prompt schedule every 2 min whose `when` check passes only once the
+#      level is below the threshold; when_once disables it after that one
+#      wake, and `until` ends it after the lifetime (12 h by default);
+#   2. a `once` schedule at the end of the lifetime that wakes the worker with
+#      "still critical", only if (1) never woke it.
+# A check that does not pass costs nothing (no prompt, no model turn). Each
+# wake and each expiry writes one verdict line to $CC_HOME/logs/wait-resources.log.
+cmd_wait() {
+  case "${1:-}" in
+    resources|res) shift; _wait_resources "$@" ;;
+    -h|--help|help|"") echo "Usage: amux wait resources [--below critical|strained] [--hours N]" ;;
+    *) die "amux wait: unknown thing to wait for: $1 (amux wait resources)" ;;
+  esac
+}
+
+_wait_level() { # the machine's pressure level, or "unknown"
+  _curl -sk --max-time 20 "$AMUX_API/api/resources" 2>/dev/null \
+    | python3 -c 'import json,sys
+try: print((json.load(sys.stdin).get("pressure") or {}).get("level") or "unknown")
+except Exception: print("unknown")' 2>/dev/null || echo unknown
+}
+
+_wait_below() { # <level> <threshold>: 0 when level is under threshold
+  case "$2:$1" in
+    critical:ok|critical:strained|strained:ok) return 0 ;;
+  esac
+  return 1
+}
+
+_wait_resources() {
+  local below=critical hours="${AMUX_WAIT_RESOURCES_HOURS:-12}" worker="${AMUX_SESSION:-}"
+  local log="$CC_HOME/logs/wait-resources.log" dir="$CC_HOME/wait-resources"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --below) below="${2:-}"; shift 2 ;;
+      --hours) hours="${2:-}"; shift 2 ;;
+      --worker) worker="${2:-}"; shift 2 ;;
+      --check)   # the `when` of the wake schedule: <threshold> <mark>
+        local lv; lv="$(_wait_level)"
+        if _wait_below "$lv" "${2:-critical}"; then
+          : > "${3:?}.woke"
+          mkdir -p "$(dirname "$log")"
+          printf '%s verdict=wait_resources_wake level=%s below=%s mark=%s\n' "$(date -u +%FT%TZ)" "$lv" "$2" "$(basename "$3")" >> "$log"
+          return 0
+        fi
+        return 1 ;;
+      --check-expired)   # the `when` of the expiry schedule: <mark>
+        [ -e "${2:?}.woke" ] && return 1
+        mkdir -p "$(dirname "$log")"
+        printf '%s verdict=wait_resources_expired level=%s mark=%s\n' "$(date -u +%FT%TZ)" "$(_wait_level)" "$(basename "$2")" >> "$log"
+        : > "$2.woke"
+        return 0 ;;
+      -h|--help) echo "Usage: amux wait resources [--below critical|strained] [--hours N]
+Registers a one-shot wake: you are woken once when the machine's pressure level
+drops below --below (default critical, so ok or strained wakes you), or once
+after --hours (default 12) saying it is still high. Returns at once: end your turn."; return 0 ;;
+      *) die "amux wait resources: unknown option $1" ;;
+    esac
+  done
+  case "$below" in high) below=strained ;; critical|strained) ;; *) die "amux wait resources: --below takes critical or strained, not $below" ;; esac
+  case "$hours" in ''|*[!0-9]*|0) die "amux wait resources: --hours takes a whole number of hours, not $hours" ;; esac
+  [[ -n "$worker" ]] || die "amux wait resources: no worker to wake (run it inside an amux worker, or pass --worker)"
+  local lv; lv="$(_wait_level)"
+  if _wait_below "$lv" "$below"; then
+    echo "amux wait resources: the machine is $lv now, below $below. Go ahead; nothing was registered (verdict=wait_resources_already_clear)"
+    return 0
+  fi
+  mkdir -p "$dir" "$(dirname "$log")"
+  # One open wait per worker and threshold: a second ask reuses the first.
+  local m
+  for m in "$dir/$worker.$below".*; do
+    [ -f "$m" ] && [ ! -e "$m.woke" ] || continue
+    if [ "$(sed -n 2p "$m")" -gt "$(date +%s)" ] 2>/dev/null; then
+      echo "amux wait resources: you already have a wake registered ($(sed -n 1p "$m")). End your turn; it wakes you once (verdict=wait_resources_reused)"
+      return 0
+    fi
+  done
+  # The checks run later from the scheduler: name an amux that has this verb
+  # (an installed copy older than it would answer "unknown command" forever).
+  local self; self="$(command -v amux 2>/dev/null || true)"
+  if [[ -z "$self" ]] || ! grep -q '^_wait_resources()' "$self" 2>/dev/null; then
+    self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  fi
+  local mark="$dir/$worker.$below.$(date +%s).$$" now_h end end_s
+  now_h="$(date +%H:%M)"
+  end_s=$(( $(date +%s) + hours * 3600 ))
+  end="$(python3 -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1])).strftime("%Y-%m-%dT%H:%M"))' "$end_s")"
+  local body1 body2 r1 r2 id1 id2
+  body1="$(W="$worker" B="$below" E="$end" C="$self wait resources --check $below $mark" T="$now_h" H="$hours" python3 -c '
+import json, os
+e = os.environ
+print(json.dumps({"title": "wake %s when the machine is below %s" % (e["W"], e["B"]), "session": e["W"], "kind": "tmux",
+  "schedule_expr": "every 2m", "when": e["C"], "when_once": 1, "until": e["E"],
+  "command": "The machine is below %s now. You asked at %s with amux wait resources to be woken then. Resume the work you deferred." % (e["B"], e["T"])}))')"
+  body2="$(W="$worker" B="$below" E="$end" C="$self wait resources --check-expired $mark" T="$now_h" H="$hours" python3 -c '
+import json, os
+e = os.environ
+print(json.dumps({"title": "tell %s the machine stayed at or above %s" % (e["W"], e["B"]), "session": e["W"], "kind": "tmux",
+  "once": e["E"], "when": e["C"], "critical": 1,
+  "command": "The machine stayed at or above %s for %s h after you asked at %s with amux wait resources. Decide: run the work anyway, make it smaller, or send it to CI (amux land runs its compiles on CI on a critical host)." % (e["B"], e["H"], e["T"])}))')"
+  _wait_post() {
+    local out code
+    out="$(_curl -sk --max-time 20 -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' \
+      -H "X-Amux-Session: ${AMUX_SESSION:-$worker}" -d "$1" "$AMUX_API/api/schedules" 2>/dev/null)" || out=$'\n000'
+    code="${out##*$'\n'}"
+    case "$code" in 2??) printf '%s' "${out%$'\n'*}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id") or "")' 2>/dev/null ;; *) echo "refused:$code" ;; esac
+  }
+  id1="$(_wait_post "$body1")"
+  case "$id1" in ''|refused:*) die "amux wait resources: the scheduler refused the wake (${id1:-no id}); nothing was registered" ;; esac
+  id2="$(_wait_post "$body2")"
+  case "$id2" in ''|refused:*)
+    printf '%s WARN verdict=wait_resources_no_expiry worker=%s wake=%s why=%s\n' "$(date -u +%FT%TZ)" "$worker" "$id1" "${id2:-no id}" >> "$log"
+    id2="" ;;
+  esac
+  printf '%s\n%s\n%s %s\n' "$id1" "$end_s" "$id1" "$id2" > "$mark"
+  printf '%s verdict=wait_resources_registered worker=%s level=%s below=%s wake=%s expiry=%s until=%s\n' \
+    "$(date -u +%FT%TZ)" "$worker" "$lv" "$below" "$id1" "${id2:--}" "$end" >> "$log"
+  echo "amux wait resources: the machine is $lv. $id1 wakes you once when it is below $below (checked every 2 min, free until then)${id2:+; $id2 wakes you at $end if it never is}."
+  echo "End your turn now. Do not poll. (verdict=wait_resources_registered)"
 }
 
 # `amux boundaries`: the worker boundaries from boundaries.toml, whether the
@@ -19475,6 +19605,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     order)            shift; cmd_order "$@" ;;
     vault)            shift; cmd_vault "$@" ;;
     resources|res)   shift; cmd_resources "$@" ;;
+    wait)            shift; cmd_wait "$@" ;;
     boundaries)       shift; cmd_boundaries "$@" ;;
     tunnel|t)         shift; cmd_tunnel "$@" ;;
     alert)            shift; cmd_alert "$@" ;;
