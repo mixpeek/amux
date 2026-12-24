@@ -118,13 +118,15 @@ async fn resolve_absent(
     }
 }
 
-/// An all-pass invariant whose entities have not changed is re-written at most
-/// this often (AF-1005). Under the 300 s after which a reader calls a check
+/// An invariant whose entities and verdicts have not changed is logged again at
+/// most this often (AF-1005). Under the 300 s after which a reader calls a check
 /// stale, so a quiet check never reads as one that stopped running.
 const PASS_REFRESH_S: f64 = 240.0;
 
-/// Drop the rows of each invariant that is all `pass`, has the same entities as
-/// the last time it was written, and was written under [`PASS_REFRESH_S`] ago.
+/// What to do with each result: `true` logs it, `false` only counts a failure
+/// that is still failing against its incident. Rows with nothing to do are left
+/// out: an invariant with the same entities and verdicts as the last time it was
+/// logged, under [`PASS_REFRESH_S`] ago, is not logged again.
 ///
 /// A pass wrote ~1,090 rows, 95% of them `pass` (route.callers_have_routes 552,
 /// conversation.one_lane_each 212, schema.timestamp_units_declared 142), as 11
@@ -134,10 +136,16 @@ const PASS_REFRESH_S: f64 = 240.0;
 ///
 /// WHOLE INVARIANTS, never single entities: `latest_per_invariant` returns the
 /// newest batch per invariant, so a partial batch would hide the entities that
-/// did not change. Any non-pass row writes the invariant every pass, so
-/// incident occurrences still count; any change writes it at once, so a
-/// recovery still resolves its incident on the pass that observed it.
-fn drop_unchanged_passes(db: &std::path::Path, results: Vec<InvariantResult>, now: f64) -> Vec<InvariantResult> {
+/// did not change. A failing row is always returned, so incident occurrences
+/// still count and its incident holds the newest evidence; any change logs the
+/// invariant at once, so a recovery still resolves its incident on the pass that
+/// observed it.
+///
+/// This once skipped only all-pass invariants, so one failing entity logged every
+/// passing one on every pass. Measured 2026-12-23: 72,052 rows an hour, 47,458 of
+/// them route.callers_have_routes, and 48 standing failures stored 2,996 times an
+/// hour with 2.8 KB of evidence each, 467,175 rows over the week they are kept.
+fn plan_writes(db: &std::path::Path, results: Vec<InvariantResult>, now: f64) -> Vec<(InvariantResult, bool)> {
     use std::collections::{BTreeMap, HashMap};
     type Seen = HashMap<(std::path::PathBuf, String), (u64, f64)>;
     static SEEN: std::sync::OnceLock<std::sync::Mutex<Seen>> = std::sync::OnceLock::new();
@@ -146,34 +154,34 @@ fn drop_unchanged_passes(db: &std::path::Path, results: Vec<InvariantResult>, no
         by_inv.entry(r.invariant_id.clone()).or_default().push(r);
     }
     let Ok(mut seen) = SEEN.get_or_init(Default::default).lock() else {
-        return by_inv.into_values().flatten().collect();
+        return by_inv.into_values().flatten().map(|r| (r, true)).collect();
     };
     let mut kept = Vec::new();
     let mut skipped = 0usize;
     for (id, rows) in by_inv {
-        let all_pass = rows.iter().all(|r| r.status == Status::Pass);
-        let mut entities: Vec<&str> = rows.iter().map(|r| r.entity_key.as_str()).collect();
+        let mut entities: Vec<(&str, &str)> = rows.iter().map(|r| (r.entity_key.as_str(), r.status.as_str())).collect();
         entities.sort_unstable();
         let shape = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            all_pass.hash(&mut h);
             entities.hash(&mut h);
             h.finish()
         };
         let key = (db.to_path_buf(), id);
         let fresh = seen.get(&key).is_some_and(|(prev, at)| *prev == shape && now - at < PASS_REFRESH_S);
-        if all_pass && fresh {
+        if fresh {
             skipped += rows.len();
+            kept.extend(rows.into_iter().filter(|r| r.status.opens_incident()).map(|r| (r, false)));
             continue;
         }
         seen.insert(key, (shape, now));
-        kept.extend(rows);
+        kept.extend(rows.into_iter().map(|r| (r, true)));
     }
     if skipped > 0 {
-        tracing::debug!(verdict = "invariant_pass_rows_skipped", skipped, kept = kept.len(),
-            measured = true, n_considered = skipped + kept.len(),
-            "unchanged all-pass invariants not re-written this pass");
+        let logged = kept.iter().filter(|(_, log)| *log).count();
+        tracing::debug!(verdict = "invariant_unchanged_rows_skipped", skipped, logged,
+            measured = true, n_considered = skipped + logged,
+            "invariants with no changed verdict not logged again this pass");
     }
     kept
 }
@@ -193,14 +201,14 @@ fn now() -> f64 {
 /// before. Returns the number of incidents newly OPENED, which is the signal a
 /// caller acts on.
 pub async fn record(store: &SharedStore, results: Vec<InvariantResult>, duration_ms: i64) -> usize {
-    // Who this pass evaluated, taken BEFORE unchanged passes are dropped: an
+    // Who this pass evaluated, taken BEFORE unchanged rows are dropped: an
     // entity skipped as unchanged was still evaluated.
     let mut present: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     for r in &results {
         present.entry(r.invariant_id.clone()).or_default().insert(r.entity_key.clone());
     }
-    let results = drop_unchanged_passes(store.db_path(), results, now());
+    let results = plan_writes(store.db_path(), results, now());
     if results.is_empty() {
         return 0;
     }
@@ -211,11 +219,11 @@ pub async fn record(store: &SharedStore, results: Vec<InvariantResult>, duration
     // evidence, the largest single blob 19 KB. Every millisecond of that was
     // added to every non-GET request in the fleet, which awaits `record_receipt`
     // in `policy::enforce` before its handler runs.
-    let results: Vec<(InvariantResult, String)> = results
+    let results: Vec<(InvariantResult, String, bool)> = results
         .into_iter()
-        .map(|r| {
+        .map(|(r, log)| {
             let evidence = r.evidence.to_string();
-            (r, evidence)
+            (r, evidence, log)
         })
         .collect();
     // Also hoisted: it is the same value for every row and was a call per row.
@@ -233,31 +241,33 @@ pub async fn record(store: &SharedStore, results: Vec<InvariantResult>, duration
         let build = build.clone();
         let _ = store
         .write_async(move |conn| {
-            for (r, evidence) in &results {
+            for (r, evidence, log) in &results {
                 // PREPARE ONCE, not once per row. `conn.execute(sql, ..)`
                 // compiles its SQL every call: at 727 results with an incident
                 // arm that fires for hundreds of them, this path was asking
                 // SQLite to parse the same three statements over a thousand
                 // times per pass while holding the single writer.
-                conn.prepare_cached(
-                    // Stamp the loaded process image on every row. Replacing
-                    // the file on disk does not change the code executing this
-                    // pass; build_hash caches startup identity until exec.
-                    "INSERT INTO _amux_invariant_result
-                       (ts, invariant_id, status, entity_key, expected, observed, evidence, duration_ms, build)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                )?
-                .execute(rusqlite::params![
-                    ts,
-                    r.invariant_id,
-                    r.status.as_str(),
-                    r.entity_key,
-                    r.expected,
-                    r.observed,
-                    evidence,
-                    duration_ms,
-                    build,
-                ])?;
+                if *log {
+                    conn.prepare_cached(
+                        // Stamp the loaded process image on every row. Replacing
+                        // the file on disk does not change the code executing this
+                        // pass; build_hash caches startup identity until exec.
+                        "INSERT INTO _amux_invariant_result
+                           (ts, invariant_id, status, entity_key, expected, observed, evidence, duration_ms, build)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    )?
+                    .execute(rusqlite::params![
+                        ts,
+                        r.invariant_id,
+                        r.status.as_str(),
+                        r.entity_key,
+                        r.expected,
+                        r.observed,
+                        evidence,
+                        duration_ms,
+                        build,
+                    ])?;
+                }
 
                 if r.status.opens_incident() {
                     // UPSERT: one incident per (invariant, entity), forever.
@@ -575,28 +585,35 @@ mod tests {
     use super::*;
     use crate::invariants::InvariantResult;
 
-    /// AF-1005: an unchanged all-pass invariant is skipped inside the refresh
-    /// window and written again after it; failures always write; any change
-    /// (a recovery, a new entity) writes at once; stores do not share memory.
+    /// AF-1005: an unchanged invariant is not logged again inside the refresh
+    /// window and is after it; a failure is always counted; any change (a
+    /// recovery, a new entity) logs at once; stores do not share memory.
     #[test]
     fn unchanged_passes_are_skipped_and_every_change_is_written() {
         let db = std::path::Path::new("/af1005/a.db");
         let pass = |e: &str| InvariantResult::pass("af1005.p").entity(e);
-        let n = |rows: Vec<InvariantResult>, at: f64| drop_unchanged_passes(db, rows, at).len();
+        let n = |rows: Vec<InvariantResult>, at: f64| plan_writes(db, rows, at).len();
         assert_eq!(n(vec![pass("x"), pass("y")], 1000.0), 2, "first sight writes");
         assert_eq!(n(vec![pass("x"), pass("y")], 1030.0), 0, "unchanged inside the window is skipped");
         assert_eq!(n(vec![pass("x"), pass("y")], 1000.0 + PASS_REFRESH_S + 1.0), 2, "refreshed before it reads stale");
         assert_eq!(n(vec![pass("x")], 1250.0), 1, "a changed entity set writes at once");
         assert_eq!(
-            drop_unchanged_passes(std::path::Path::new("/af1005/b.db"), vec![pass("x")], 1251.0).len(),
+            plan_writes(std::path::Path::new("/af1005/b.db"), vec![pass("x")], 1251.0).len(),
             1,
             "another store keeps its own memory"
         );
         let fail = || InvariantResult::fail("af1005.f", "e", "o").entity("z");
         assert_eq!(n(vec![fail()], 2000.0), 1);
-        assert_eq!(n(vec![fail()], 2001.0), 1, "a failure writes every pass, so occurrences count");
+        let plan = |rows: Vec<InvariantResult>, at: f64| -> Vec<(String, bool)> {
+            plan_writes(db, rows, at).into_iter().map(|(r, log)| (r.entity_key, log)).collect()
+        };
+        assert_eq!(plan(vec![fail()], 2001.0), [("z".to_string(), false)], "still failing: counted, not logged");
+        let healed_beside = || vec![fail(), InvariantResult::pass("af1005.f").entity("ok")];
+        assert_eq!(plan(healed_beside(), 2001.5).len(), 2, "a new entity logs the whole invariant");
+        assert_eq!(plan(healed_beside(), 2001.6), [("z".to_string(), false)], "one failure does not log its passing neighbours");
+        assert_eq!(plan(healed_beside(), 2001.5 + PASS_REFRESH_S + 1.0), [("z".to_string(), true), ("ok".to_string(), true)]);
         let healed = InvariantResult::pass("af1005.f").entity("z");
-        assert_eq!(n(vec![healed], 2002.0), 1, "the pass after a failure writes, so the incident resolves");
+        assert_eq!(plan(vec![healed], 2300.0), [("z".to_string(), true)], "the pass after a failure writes, so the incident resolves");
     }
 
     #[tokio::test]
@@ -1036,6 +1053,28 @@ mod tests {
 
     /// Unknown must NOT open an incident (it is a gap in observation, not a
     /// proven contradiction) but must still be recorded so it is visible.
+    /// A standing failure is counted every pass with its newest evidence, and
+    /// its log row is not repeated while nothing changed.
+    #[tokio::test]
+    async fn a_standing_failure_is_counted_every_pass_and_logged_once() {
+        let (s, _d) = store();
+        for observed in ["1 stuck", "2 stuck", "3 stuck"] {
+            let rows = vec![
+                InvariantResult::fail("standing.f", "none stuck", observed).entity("bad"),
+                InvariantResult::pass("standing.f").entity("good"),
+            ];
+            record(&s, rows, 1).await;
+        }
+        let live = live_incidents(&s).unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0]["occurrences"], 3);
+        assert_eq!(live[0]["observed"], "3 stuck");
+        assert_eq!(result_log_stats(&s).unwrap().0, 2, "one row per entity");
+        record(&s, vec![InvariantResult::pass("standing.f").entity("bad"), InvariantResult::pass("standing.f").entity("good")], 1).await;
+        assert!(live_incidents(&s).unwrap().is_empty(), "a recovery resolves at once");
+        assert_eq!(result_log_stats(&s).unwrap().0, 4);
+    }
+
     #[tokio::test]
     async fn unknown_records_but_does_not_page() {
         let (s, _d) = store();

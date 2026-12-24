@@ -95,6 +95,31 @@ fn renamed_path(conn: &rusqlite::Connection, before: &str, after: &str) -> bool 
             == Some(&new)
 }
 
+/// A message send's recorded acknowledgement proves the text reached the
+/// worker. Only then may a retry be answered from the record.
+///
+/// 2026-12-22: a send answered `{"ok":true,"effect":"none","submitted":false}`
+/// (the keys landed, the composer never took them), which `classify` called
+/// `applied`, and its record kept none of `ok`, `submitted` or `id`. Every
+/// retry under that interaction id got the record back, which the client
+/// cannot accept as delivered, while the message's own receipt said "released,
+/// send it again". One Mac app retried it 7,393 times over a day and every
+/// later message to that worker waited behind it. The message's msg_id receipt
+/// (session_verbs `send_dedup_gate`) is what keeps a delivered send from being
+/// typed twice, so a record that does not prove delivery lets the handler run.
+fn message_path(path: &str) -> bool {
+    path.starts_with("/api/sessions/") && (path.ends_with("/send") || path.ends_with("/steer"))
+}
+
+fn ack_proves_delivery(ack: &Value) -> bool {
+    ack["effect"] != "none"
+        && ack["submitted"] != false
+        && (ack["submitted"] == true
+            || ack["deduped"] == true
+            || ack["queued"] == true
+            || matches!(ack["submission"].as_str(), Some("confirmed" | "deferred")))
+}
+
 /// The receipt of an earlier attempt of this interaction that already applied.
 #[derive(Clone)]
 pub struct PriorReceipt {
@@ -206,7 +231,12 @@ pub async fn middleware(
                 "SELECT phase,status,acknowledgement FROM _amux_interactions WHERE id=?1", [&record_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
             if let Some(("applied", Some(status), ack)) = done.as_ref().map(|(p, s, a)| (p.as_str(), *s, a.clone())) {
-                if (200..300).contains(&status) {
+                let ack_value = serde_json::from_str::<Value>(ack.as_deref().unwrap_or("{}")).unwrap_or(Value::Null);
+                if message_path(&record_path) && !ack_proves_delivery(&ack_value) {
+                    tracing::warn!(verdict="interaction_replay_skipped_undelivered", interaction_id=%record_id,
+                        path=%record_path, measured=true, n_considered=1,
+                        "a retried message's record does not prove delivery; the send runs again under its msg_id receipt");
+                } else if (200..300).contains(&status) {
                     // Phase stays `applied`; replay_prior answers once auth admits the retry.
                     conn.execute("UPDATE _amux_interactions SET attempts=attempts+1, updated_at=?2 WHERE id=?1", rusqlite::params![record_id, now])?;
                     if let Ok(mut slot) = replay_w.lock() { *slot = Some((status as u16, ack.unwrap_or_default())); }
@@ -299,6 +329,14 @@ pub async fn middleware(
         "fix",
         "how_to_ack",
         "queued",
+        // A message send's delivery fields, so a replay answers with what the
+        // client checks (`ack_proves_delivery`).
+        "ok",
+        "submitted",
+        "submission",
+        "effect",
+        "deduped",
+        "id",
     ] {
         if let Some(value) = body.get(key) {
             ack[key] = value.clone();
@@ -369,6 +407,10 @@ pub fn classify(status: u16, body: &Value) -> &'static str {
     }
     if body.get("error").is_some_and(|v| !v.is_null())
         || body["ok"] == false
+        // A send whose text never reached the worker did not apply
+        // (`ack_proves_delivery`).
+        || body["submitted"] == false
+        || body["effect"] == "none"
         || body["ignored_fields"]
             .as_array()
             .is_some_and(|v| !v.is_empty())

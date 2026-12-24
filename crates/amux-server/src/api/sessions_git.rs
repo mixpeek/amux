@@ -23,7 +23,7 @@
 //! `gi.branch`, so a disagreement would surface as a badge that changes
 //! depending on which fetch landed last. So the branch is REUSED and only
 //! `repo` (the one field the session list does not carry) is computed here,
-//! one `rev-parse --show-toplevel` per DISTINCT directory.
+//! once per DISTINCT directory, from the files git itself reads.
 //!
 //! # The cache is not an optimization, it is a load ceiling
 //!
@@ -77,7 +77,51 @@ fn cached_any() -> Option<(Duration, Value)> {
     Some((at.elapsed(), v.clone()))
 }
 
+/// Which checkout a directory is in, read from the files git reads.
+pub(super) enum Checkout {
+    In(std::path::PathBuf),
+    /// No repository here or above: git would only start to say so.
+    Outside,
+    /// A bare repository or a `.git` this does not understand. Ask git.
+    AskGit,
+}
+
+/// Measured 2026-12-23: the two callers started 5.4 git processes a second for
+/// the same 54 directories, whose answer changes when a checkout is moved.
+pub(super) fn checkout_of(dir: &str) -> Checkout {
+    let Ok(mut cur) = std::fs::canonicalize(dir) else { return Checkout::Outside };
+    loop {
+        let dot = cur.join(".git");
+        let git_dir = match std::fs::metadata(&dot) {
+            Ok(m) if m.is_dir() => Some(dot),
+            Ok(_) => match std::fs::read_to_string(&dot).ok().as_deref().map(str::trim).and_then(|t| t.strip_prefix("gitdir:")) {
+                // An absolute path replaces `cur` in the join.
+                Some(p) => Some(cur.join(p.trim())),
+                None => return Checkout::AskGit,
+            },
+            Err(_) => None,
+        };
+        if let Some(g) = git_dir {
+            return if g.join("HEAD").is_file() { Checkout::In(cur) } else { Checkout::AskGit };
+        }
+        if cur.join("HEAD").is_file() && cur.join("objects").is_dir() {
+            return Checkout::AskGit;
+        }
+        if !cur.pop() {
+            return Checkout::Outside;
+        }
+    }
+}
+
 async fn git_toplevel(dir: &str) -> Option<String> {
+    match checkout_of(dir) {
+        Checkout::In(top) => Some(top.to_string_lossy().into_owned()),
+        Checkout::Outside => None,
+        Checkout::AskGit => git_says_toplevel(dir).await,
+    }
+}
+
+async fn git_says_toplevel(dir: &str) -> Option<String> {
     let out = tokio::time::timeout(
         GIT_TIMEOUT,
         crate::spawn_guard::output(
@@ -270,7 +314,7 @@ async fn recompute(state: &AppState) -> anyhow::Result<Value> {
         })
         .collect();
 
-    // One git call per DISTINCT directory, then fan the answer out to every
+    // One lookup per DISTINCT directory, then fan the answer out to every
     // session sharing it (many sessions share one checkout).
     let dirs: Vec<String> = rows
         .iter()
@@ -667,6 +711,38 @@ mod tests {
         );
 
         *CACHE.lock().unwrap() = None;
+    }
+
+    /// Every shape a worker's folder takes gets the answer git gives, and only
+    /// the ones the files cannot settle start git.
+    #[tokio::test]
+    async fn the_files_and_git_name_the_same_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |p: &str| tmp.path().join(p);
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").current_dir(tmp.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args).output().unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q", "repo"]);
+        git(&["-C", "repo", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["-C", "repo", "worktree", "add", "-q", "--detach", "../tree"]);
+        git(&["init", "-q", "--bare", "bare.git"]);
+        for d in ["repo/a/b", "tree/c", "plain/d", "broken"] {
+            std::fs::create_dir_all(at(d)).unwrap();
+        }
+        std::fs::write(at("broken/.git"), "not a pointer").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(at("repo/a"), at("link")).unwrap();
+        for (dir, asks) in [("repo", false), ("repo/a/b", false), ("tree", false), ("tree/c", false), ("link", false),
+            ("plain/d", false), ("missing", false), ("bare.git", true), ("broken", true)]
+        {
+            let path = at(dir);
+            let path = path.to_str().unwrap();
+            assert_eq!(matches!(checkout_of(path), Checkout::AskGit), asks, "{dir}");
+            assert_eq!(git_toplevel(path).await, git_says_toplevel(path).await, "{dir}");
+        }
     }
 
     // The SPA does `if (!gi.repo) continue`, so a row without a repo is dead

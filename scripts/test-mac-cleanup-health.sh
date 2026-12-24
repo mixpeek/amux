@@ -58,6 +58,26 @@ check "an unlisted hog is left running"               alive "$(alive "$OTHER")"
 check "and reported"                                  yes   "$(has "$out" "cpu hog builder pid=$OTHER at 120.0% for two ticks, reported, not touched")"
 check "a listed name owned by another user is never touched" alive "$(alive "$ROOTISH")"
 check "under the escalation line nothing escalates"   ""    "$HEALTH_VERDICTS"
+# A helper stuck in its own work ignores TERM (ReportCrash, 33 h, 2026-12-22).
+stubborn() { # <var>: a child that ignores TERM, ready once its file exists
+  rm -f -- "$FIX/deaf"; bash -c 'trap "" TERM; : > "$1"; while :; do sleep 1; done' _ "$FIX/deaf" >/dev/null 2>&1 &
+  eval "$1=$!"; PIDS+=("$!"); disown "$!"
+  local i; for i in $(seq 1 100); do [ ! -e "$FIX/deaf" ] || break; sleep 0.1; done
+}
+for name in ReportCrash somebody-else; do
+  stubborn DEAF; HOG_NAME_CMD="$FIX/name-of"
+  printf '#!/bin/sh\necho "%s"\n' "$FIX/bin/$name" > "$FIX/name-of"; chmod +x "$FIX/name-of"
+  printf '%s 1 %s 95.0 1-00:00:00 %s\n' "$DEAF" "$ME" "$FIX/bin/ReportCrash" > "$FIX/ps.cpu"
+  check_cpu_hogs 0 >/dev/null; check_cpu_hogs 0 > "$FIX/cpu.out"
+  if [ "$name" = ReportCrash ]; then
+    check "a listed helper that ignores TERM is killed"  gone "$(alive "$DEAF")"
+    check "and that is said"                             yes  "$(has "$(cat "$FIX/cpu.out")" 'verdict=cpu_hog_killed')"
+  else
+    check "a pid that is now another program is not killed" alive "$(alive "$DEAF")"
+    check "and the failure is reported"                  yes  "$(has "$(cat "$FIX/cpu.out")" 'FAILED to restart cpu hog ReportCrash')"
+  fi
+done
+HOG_NAME_CMD="ps -o comm= -p"
 printf '%s 1 %s 450.0 2:00:00 %s\n' "$OTHER" "$ME" "$FIX/bin/builder" > "$FIX/ps.cpu"
 # CPU seconds and the clock come from fixtures: 600 s apart, the builder used 2700 CPU-s (450%).
 echo 1000 > "$FIX/clock"; echo "10:00" > "$FIX/cputime"

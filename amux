@@ -14676,8 +14676,18 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken, or "folded"
   local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp memf busy narrowed=0
   local pids alive start now_start nl=$'\n' claim="" ident="${fold_ident:-}" solo=0 hpid hslot opid gone res sha told=0 unnamed=0
+  local polls=0 full place_was=0
   mkdir -p "$dir"
   while :; do
+    # Its land was killed: this runs in subshells, which a kill of the land
+    # leaves behind, and they polled on for as long as the machine stayed up (a
+    # waiter was found 32 h old on 2026-12-24). $$ is the land itself, in any
+    # subshell; $me is one of those left behind. kill -0 is a builtin.
+    if ! kill -0 "$$" 2>/dev/null; then
+      echo "amux land: the land this gate waited for (pid $$) is gone, so it leaves the line after ${waited}s (verdict=land_gate_waiter_orphaned)" >&2
+      [ -z "$ticket" ] || rm -f -- "$ticket"
+      return 1
+    fi
     if [ -n "$claim" ] && [ -d "$claim" ]; then
       # Claimed by a gate of this worker. Whether that gate is gone is read
       # BEFORE its result: it writes the result first and frees its slot after.
@@ -14728,9 +14738,21 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     # (kern.memorystatus_vm_pressure_level 2 or more) or less than
     # AMUX_LAND_GATE_ONE_SLOT_FREE_PCT (40) of memory free. A host with neither
     # reading goes by swap, as before. AMUX_LAND_GATE_MEM_FREE_PCT: tests.
+    #
+    # A WAITER THAT CANNOT TAKE A SLOT STARTS NOTHING BUT ITS sleep (12-22). With
+    # its place past the last slot, no reading of swap or start times changes
+    # what it does, yet each poll ran ps, sysctl and awk: with some 25 lands
+    # waiting in two lines, 9 ps were running at any moment on a Mac at load 125,
+    # and that load is what held every build to one job. It asks kill -0 (a
+    # builtin) who is still there. Every 6th poll is a full one, which is what
+    # drops a ticket whose pid was reused; and a waiter that finds itself near
+    # the front looks again in full at once, before it takes anything.
+    full=1
+    if [ -n "$ticket" ] && [ "$place_was" -gt "$slots" ] && [ $((polls % 6)) -ne 0 ]; then full=0; fi
+    polls=$((polls + 1))
     eff=$slots
     swp="${AMUX_LAND_GATE_SWAP_PCT:-}"
-    if [ -z "$swp" ]; then
+    if [ -z "$swp" ] && [ "$full" = 1 ]; then
       swp=$(sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub(/M/,"",t); sub(/M/,"",u); if (t+0>0) printf "%d", u*100/t}')
       [ -n "$swp" ] || swp=$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{if (t>0) printf "%d", (t-f)*100/t}' /proc/meminfo 2>/dev/null)
     fi
@@ -14753,6 +14775,14 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     for ((i = 1; i <= slots; i++)); do [ ! -d "$dir/slot-$i" ] || busy=$((busy + 1)); done
     free=$((eff - busy)); [ "$free" -ge 0 ] || free=0
     place=1; live_w=0
+    # A LOST TICKET IS PUT BACK UNDER ITS OWN NAME (desktop, 12-22). A Blender
+    # land waited 4 h at the gate with no ticket in the line: another waiter had
+    # dropped it. Its variable still named the file, so it was never rewritten,
+    # and lands that arrived later raced it for every slot that freed.
+    if [ -n "$ticket" ] && [ ! -f "$ticket" ]; then
+      printf '%s\n%s\n%s' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" "${ident:+$ident$nl}" > "$dir/.back-$me" && mv -f -- "$dir/.back-$me" "$ticket"
+      echo "amux land: WARN this gate's ticket ${ticket##*/} was gone from the line after ${waited}s; it is back at its place (verdict=land_gate_ticket_restored)" >&2
+    fi
     # ONE ps FOR THE WHOLE LINE (MSG-160038, 12-21). Each waiter ran head, ps and
     # sed for every other waiter on every poll, so N waiters started about 6 x N
     # x N processes per poll. The ticket files are read with builtins. This
@@ -14763,13 +14793,16 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       pid=""; [ ! -f "$w" ] || { read -r pid < "$w"; } 2>/dev/null || true
       case "$pid" in ''|*[!0-9]*) ;; *) pids="$pids,$pid" ;; esac
     done
-    alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
+    alive=""
+    [ "$full" = 0 ] || alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
     while case "$alive" in *"$nl "*) true ;; *) false ;; esac; do alive="${alive//$nl /$nl}"; done
     for w in "$dir"/wait-*; do
       [ -f "$w" ] || continue
       # pid and start time, so a reused pid does not hold a place forever.
       pid=""; start=""
       { { read -r pid; IFS= read -r start; } < "$w"; } 2>/dev/null || true
+      # Not counted, and not dropped either: only a full poll drops a ticket.
+      [ "$full" = 1 ] || { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; } || continue
       case "$alive" in
         *"$nl$$ "*)
           now_start="${alive#*"$nl${pid:-none} "}"
@@ -14780,7 +14813,12 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
           # A ticket written after the ps list was built was not asked about:
           # dropping it cost a newcomer its place (test-land-gate-slots.sh 5a).
           case ",$pids," in *",${pid:-none},"*) ;; *) now_start="$start" ;; esac
-          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then rm -rf -- "$w" "$dir/fold-${w##*/wait-}"; continue; fi ;;
+          # No row for a pid that still answers is ps missing it, not a gone waiter.
+          if [ -z "$now_start" ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then now_start="$start"; fi
+          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then
+            echo "amux land: dropped ticket ${w##*/} from the line: pid ${pid:-none} started '${now_start:-gone}', its ticket says '$start' (verdict=land_gate_ticket_dropped)" >&2
+            rm -rf -- "$w" "$dir/fold-${w##*/wait-}"; continue
+          fi ;;
       esac
       # A waiter being tested in another gate's stack takes no slot, so it holds
       # nobody up. Its claim has a `by`; a claim without one is a waiter taking a
@@ -14791,6 +14829,8 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     done
     # A newcomer joins the line behind every live ticket.
     [ -n "$ticket" ] || place=$((live_w + 1))
+    place_was=$place
+    [ "$full" = 1 ] || [ "$place" -gt "$slots" ] || continue
     for ((i = 1; i <= slots; i++)); do
       s="$dir/slot-$i"
       # mkdir only where no slot stands: a waiter at the front tried every held
@@ -14828,7 +14868,7 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       ticket="$dir/wait-$(printf '%012d' "$(date +%s)")-$me"
       claim="$dir/fold-${ticket##*/wait-}"
       printf '%s\n%s\n%s' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" "${ident:+$ident$nl}" > "$ticket"
-      place=$((live_w + 1)); live_w=$place
+      place=$((live_w + 1)); live_w=$place; place_was=$place
     fi
     if [ "$said" = 0 ] || [ $(( waited % 300 )) -lt "${AMUX_LAND_GATE_SLOT_POLL_S:-10}" ]; then
       echo "amux land: $free of $slots ${kind}land gate slots on this machine are free and this gate is at place $place of $live_w in line; held by $(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}'); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2

@@ -25,6 +25,17 @@ meet() {
   while [ "$(grep -c '^start' "$H/runs")" -lt 2 ] && [ "$i" -lt 180 ]; do sleep 0.5; i=$((i + 1)); done
   sleep 2; echo "end $1 $(date +%s)" >> "$H/runs"
 }
+# A gate that stays until another one is waiting for it (its log says so), 120 s
+# at most. At load 80 the second gate started 18 s late, found the slot free and
+# never waited, which read as an overlap (2026-12-24).
+until_waited() { # NAME LOG
+  local i=0
+  echo "start $1 $(date +%s)" >> "$H/runs"
+  while ! grep -q 'verdict=land_gate_slot_wait' "$2" 2>/dev/null && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
+  echo "end $1 $(date +%s)" >> "$H/runs"
+}
+started() { local i=0; while ! grep -q "^start $1 " "$H/runs" && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done; }
+export -f until_waited
 export -f meet
 export -f gate; export H
 
@@ -85,10 +96,13 @@ if ! grep -q 'verdict=land_gate_slot_wait' "$H/g.err"; then ok "and taken at onc
 sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=4 land_gate_run bash -c 'gate old' 2> "$H/old.err" &
-sleep 2
+for _ in $(seq 1 120); do ! ls "$H/.amux/locks/land-gate"/wait-* >/dev/null 2>&1 || break; sleep 0.5; done
 ls "$H/.amux/locks/land-gate"/wait-* >/dev/null 2>&1 && ok "a waiting gate leaves a ticket" || bad "no wait ticket: $(ls "$H/.amux/locks/land-gate")"
-kill "$holder"; wait "$holder" 2>/dev/null || true; rm -rf "$H/.amux/locks/land-gate/slot-1"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run bash -c 'gate new' 2> "$H/new.err" &
+# The slot is freed once both are in line, not after a fixed time: at load 120
+# the newer one took longer to start than the older one's whole gate (12-22).
+for _ in $(seq 1 120); do ! grep -q 'land_gate_slot_wait' "$H/new.err" 2>/dev/null || break; sleep 0.5; done
+kill "$holder"; wait "$holder" 2>/dev/null || true; rm -rf "$H/.amux/locks/land-gate/slot-1"
 wait
 o=$(awk '$1=="start" && $2=="old"{print $3}' "$H/runs"); n=$(awk '$1=="start" && $2=="new"{print $3}' "$H/runs")
 { [ -n "$o" ] && [ -n "$n" ] && [ "$o" -le "$n" ] && grep -q 'place 2 of 2 in line' "$H/new.err"; } && ok "FIFO: the older waiter runs first and the newer one waits at place 2" || bad "not FIFO: $(cat "$H/runs") new: $(cat "$H/new.err")"
@@ -139,11 +153,52 @@ grep -q 'place 9 of 9' "$H/long.err" && ok "eight live tickets put the ninth gat
 # slept, so the check failed with the count well inside its limit (12-22).
 : > "$H/calls"; i=0
 while [ "$(grep -c sleep "$H/calls")" -lt 4 ] && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
-polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
+polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls" || true)"   # none is a pass, and grep calls it a failure
 { [ "$polls" -ge 2 ] && [ "$others" -le $((polls * 3 + 3)) ]; } && ok "a poll behind eight others starts at most 3 processes ($others in $polls polls)" || bad "$others processes in $polls polls: $(sort "$H/calls" | uniq -c | tr '\n' ' ')"
+# Too far back to take a slot, it starts nothing but its sleep, five polls in six
+# (12-22: 25 waiters kept 9 ps running at any moment on a Mac at load 125).
+: > "$H/calls"; i=0; while [ "$(grep -c sleep "$H/calls" || true)" -lt 8 ] && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
+polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls" || true)"
+{ [ "$polls" -ge 8 ] && [ "$others" -le "$polls" ]; } && ok "a waiter past the last slot mostly only sleeps ($others other processes in $polls polls)" || bad "$others other processes in $polls polls: $(sort "$H/calls" | uniq -c | tr '\n' ' ')"
 [ "$(ls "$H/.amux/locks/land-gate" | grep -c '^wait-')" = 9 ] && ok "and no live ticket is dropped" || bad "tickets: $(ls "$H/.amux/locks/land-gate")"
 kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
 wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"
+
+# 5b2. A land that is killed takes its waiter with it (12-24: the subshell that
+# polls outlived it, and one was still polling after 32 h).
+rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; L="$H/.amux/locks/land-gate"
+sleep 600 & holder=$!; echo "$holder busy 1" > "$L/slot-1/owner"
+AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 bash -c 'source "$1"; land_gate_run true' _ "$H/fns.sh" 2> "$H/orph.err" & w=$!
+i=0; while ! grep -q 'verdict=land_gate_slot_wait' "$H/orph.err" 2>/dev/null && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
+kids="$(pgrep -P "$w" | tr '\n' ' ' || true)"
+kill -9 "$w" 2>/dev/null || true; wait "$w" 2>/dev/null || true
+left() { local k; for k in $kids; do kill -0 "$k" 2>/dev/null && return 0; done; return 1; }
+i=0; while left && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done
+{ [ -n "$kids" ] && ! left && grep -q 'verdict=land_gate_waiter_orphaned' "$H/orph.err"; } && ok "a killed land leaves no waiter behind" || bad "waiter of a killed land: kids=[$kids] $(cat "$H/orph.err")"
+for k in $kids; do kill "$k" 2>/dev/null || true; done
+[ -z "$(ls "$L" | grep '^wait-' || true)" ] && ok "and no ticket" || bad "its ticket stayed: $(ls "$L")"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+
+# 5c. A waiter whose ticket is gone puts it back at its place, and a pid that ps
+# leaves out while it is alive keeps its ticket (desktop, 12-22: a land waited
+# 4 h with no ticket while later lands took the slots).
+: > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; L="$H/.amux/locks/land-gate"
+sleep 600 & holder=$!
+echo "$holder busy 1" > "$L/slot-1/owner"
+AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate k1' 2> "$H/k1.err" & k1=$!
+for _ in $(seq 1 120); do t1="$(ls "$L" | grep '^wait-' | head -1 || true)"; [ -z "$t1" ] || break; sleep 0.5; done
+rm -f -- "$L/${t1:?no ticket for k1}"
+for _ in $(seq 1 120); do [ ! -f "$L/$t1" ] || break; sleep 0.5; done
+{ [ -s "$L/$t1" ] && grep -q 'verdict=land_gate_ticket_restored' "$H/k1.err"; } && ok "a lost ticket is put back under its own name, and said" || bad "ticket not restored: $(ls "$L"; cat "$H/k1.err")"
+k1pid="$(head -1 "$L/$t1")"
+( ps() { command ps "$@" | grep -v "^ *$k1pid " || true; }
+  AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate k2' 2> "$H/k2.err" ) & k2=$!
+for _ in $(seq 1 120); do ! grep -q 'land_gate_slot_wait' "$H/k2.err" 2>/dev/null || break; sleep 0.5; done
+sleep 3
+! grep -q 'verdict=land_gate_ticket_dropped' "$H/k2.err" && grep -q 'at place 2 of 2' "$H/k2.err" && ok "a live waiter that ps leaves out keeps its place" || bad "live waiter dropped: $(cat "$H/k2.err")"
+kill "$holder"; wait "$holder" 2>/dev/null || true
+wait "$k1" "$k2"
+[ "$(awk '$1=="start"{print $2}' "$H/runs" | paste -sd' ' -)" = "k1 k2" ] && ok "and the longer waiter still goes first" || bad "order: $(cat "$H/runs")"
 
 # 4. The gate's exit status comes through, and 0 slots means no limit.
 rc=0; AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'exit 7' 2>/dev/null || rc=$?
@@ -158,8 +213,8 @@ if ! grep -q 'slot' "$H/z.err"; then ok "0 slots: no limit, no slot"; else bad "
 sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
-AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l1' 2> "$H/l1.err" & l1=$!
-sleep 0.5
+AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'until_waited l1 "$H/l2.err"' 2> "$H/l1.err" & l1=$!
+started l1
 AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l2' 2> "$H/l2.err" & l2=$!
 AMUX_LAND_GATE_WEIGHT=build land_gate_run bash -c 'gate h1' 2> "$H/h1.err" & h1=$!
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_LIGHT_SLOTS=0 land_gate_run bash -c 'gate h2' 2> "$H/h2.err" & h2=$!
@@ -179,8 +234,8 @@ unset AMUX_LAND_GATE_SLOTS
 sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
-AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c1' 2> "$H/c1.err" & c1=$!
-sleep 0.5
+AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'until_waited c1 "$H/c2.err"' 2> "$H/c1.err" & c1=$!
+started c1
 AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c2' 2> "$H/c2.err" & c2=$!
 wait "$c1" "$c2"
 c1_end=$(awk '$1=="end" && $2=="c1"{print $3}' "$H/runs"); c2_start=$(awk '$1=="start" && $2=="c2"{print $3}' "$H/runs")

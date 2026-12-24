@@ -123,8 +123,8 @@ const MOUNTED_ANSWERS_BLIND_SPOTS: &[&str] = &[
      shapes are named in OPTIONAL_DEPENDENCY_ROUTES and appear under `dependency_down` \
      in the evidence rather than as findings — the daemon being down is still true and \
      still published, it is just not this invariant's business",
-    "A FINDING DOES NOT SELF-HEAL WITHIN THE WINDOW. This reads a 14-day span, so a \
-     burst of failures on day one holds a shape failing for the remaining thirteen, and \
+    "A FINDING DOES NOT SELF-HEAL WITHIN THE WINDOW. This reads a window of days (a \
+     week by default), so a burst of failures on day one holds a shape failing for the rest, and \
      a fix dilutes it only if something keeps calling the path. Read `last_seen_age_h` \
      before treating a finding as live: 12 calls to /api/board-lifecycle/ on 2026-09-15 \
      pinned that shape until 09-29 no matter what shipped, and AMUX-4674 read the \
