@@ -40,10 +40,12 @@ Drop files or folders on the tab, or name a folder on the computer amux runs on.
 1. It finds every photo and video under the folder and hashes each. A hash already in the library is skipped.
 2. It reads the date, place and size: Google Takeout's `.json` beside the file first, then EXIF or the video's own tags.
 3. It makes a JPEG of at most 1024 px. A video gives up to 6 frames, each a document with the video's `photo_id`, and a search returns the video once.
-4. It uploads these and submits a batch every 16 files, waiting for each. "Searchable" in the progress card counts files whose batch finished.
+4. It uploads these and submits a batch, 16 files at a time on minipeek and 500 on Mixpeek, waiting for each. "Searchable" in the progress card counts files whose batch finished.
 
 Found always ends as indexed + already here + failed, and each failure keeps its reason. Stopping, a crash or a restart loses at most one batch; importing the same folder again resumes.
 
 Files live in `~/.amux/photos/import/<provider>-<namespace>/`: `status.json` (progress), `index.jsonl` (one row per file), `import.log`. The viewer opens originals from the index. HEIC opens as its preview.
 
-Batches are small because minipeek reports nothing while one runs. Mixpeek reports percent and time left within a batch, so its batches can grow once minipeek does too.
+Batch sizes differ because the two charge differently. minipeek is free and reports nothing while a batch runs, so small batches are its progress. Mixpeek bills each batch at least $0.05 and limits a new account to few requests a minute, so 100 pictures share one upload call and one confirm call, and a rate limit is waited out as long as it asks.
+
+Both use `image_extractor` (SigLIP base, 768 numbers), so the same photo and search give the same vectors on either.

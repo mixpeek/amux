@@ -6,26 +6,59 @@
 amux runs this for the Photos tab (POST /api/photos/import). It works the same on both: they take the same calls.
 For each file it reads the date, place and size (Google Takeout's .json beside the file, else EXIF, else the
 container), makes a JPEG of at most 1024 px (a video: up to 6 frames), uploads that, and submits a batch every
-BATCH files. Originals never leave this machine.
+so many files. Originals never leave this machine.
+
+The two differ in what a request costs. minipeek is free and says nothing while a batch runs, so its batches are
+small. Mixpeek bills every batch at least $0.05 and allows a new account few requests a minute, so there 100 pictures
+share one upload and one confirm call and a batch is large; it reports progress within one. (Its bulk object call
+would be simpler and needs a paid plan.)
 
 <home>/status.json is rewritten as it goes; the tab draws its progress from it. <home>/index.jsonl keeps one row per
 indexed file, so a second run skips what is done and a stopped run resumes. Exit 0 done, 1 could not run, 3 stopped.
 """
 import argparse, hashlib, io, json, os, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 PHOTO = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".tif", ".tiff", ".bmp"}
 VIDEO = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".3gp", ".mts", ".mpg", ".mpeg"}
-SIDE, FRAMES, BATCH = 1024, 6, 16
+SIDE, FRAMES = 1024, 6
+BATCH = {"minipeek": 16, "mixpeek": 500}  # files
+BULK = 100  # pictures in one upload call, the most Mixpeek takes
 FIELDS = {"photo_id": "string", "media_type": "string", "taken_at": "number", "width": "number", "height": "number",
           "duration_s": "number", "latitude": "number", "longitude": "number", "file_name": "string", "camera": "string",
           "description": "string", "kind": "string", "frame_at": "number"}
-URI = "mixpeek://multimodal_extractor@v1/vertex_multimodal_embedding"
+EXTRACTOR = "image_extractor"  # SigLIP base, the same model on both
+URI = f"mixpeek://{EXTRACTOR}@v1/google_siglip_base_v1"
 DONE = {"COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELED", "CANCELLED"}
 
 
 class Refused(Exception):
-    """The instance answered and said no."""
+    """The instance said no, or did not answer (code 0)."""
+    def __init__(self, code, why):
+        super().__init__(f"The library's instance answered HTTP {code}: {why}" if code else f"The library's instance gave {why}")
+        self.code = code
+
+
+def retry_after(text, headers):
+    try:
+        return float(json.loads(text)["error"]["details"]["retry_after_seconds"])
+    except (ValueError, KeyError, TypeError):
+        pass
+    try:
+        return float(headers.get("Retry-After"))
+    except (TypeError, ValueError):
+        return None
+
+
+def reason(text):
+    """The sentence in an error body: Mixpeek's error.message, FastAPI's detail, else the body."""
+    try:
+        d = json.loads(text)
+        text = (d.get("error") or {}).get("message") if isinstance(d.get("error"), dict) else d.get("detail") or d.get("message") or text
+    except (ValueError, AttributeError):
+        pass
+    return str(text)[:300]
 
 
 class Stopped(Exception):
@@ -33,22 +66,32 @@ class Stopped(Exception):
 
 
 class Api:
-    def __init__(self, endpoint, namespace, key):
-        self.base, self.ns, self.key = endpoint.rstrip("/"), namespace, key
+    def __init__(self, endpoint, namespace, key, tick=lambda **k: None):
+        self.base, self.ns, self.key, self.tick = endpoint.rstrip("/"), namespace, key, tick
 
     def send(self, method, url, data=None, headers=None):
-        for attempt in range(4):
+        attempt = waits = 0
+        while True:
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=headers or {}), timeout=180) as r:
                     return r.read()
             except urllib.error.HTTPError as e:
-                text = e.read().decode("utf-8", "replace")[:300]
-                if e.code != 429 and e.code < 500 or attempt == 3:
-                    raise Refused(f"HTTP {e.code}: {text}") from None
+                text = e.read().decode("utf-8", "replace")
+                if e.code == 429 and waits < 20:  # a rate limit says how long; waiting it out is not a failed try
+                    waits += 1
+                    end = time.time() + min(120, retry_after(text, e.headers) or 10)
+                    while time.time() < end:
+                        self.tick(waiting=round(end - time.time()))
+                        time.sleep(min(1, max(0, end - time.time())))
+                    self.tick(waiting=None)
+                    continue
+                if e.code < 500 or attempt == 3:
+                    raise Refused(e.code, reason(text)) from None
             except OSError as e:
                 if attempt == 3:
-                    raise Refused(f"no answer: {e}") from None
+                    raise Refused(0, f"no answer: {e}") from None
             time.sleep(2 ** attempt)
+            attempt += 1
 
     def call(self, method, path, body=None):
         h = {"Content-Type": "application/json", "X-Namespace": self.ns}
@@ -61,12 +104,32 @@ class Api:
             self.call("GET", path)
             return True
         except Refused as e:
-            if "HTTP 404" in str(e):
+            if e.code == 404:
                 return False
             raise
 
+    def namespace(self):
+        """The namespace, with the extractor in it. A new Mixpeek workspace has only its default extractor, and a
+        collection that names another is refused until the namespace lists it."""
+        need = {"feature_extractor_name": EXTRACTOR, "version": "v1"}
+        if not self.has("/namespaces/" + self.ns):
+            self.call("POST", "/namespaces", {"namespace_name": self.ns, "description": "Photos and videos.", "feature_extractors": [need]})
+            # Mixpeek answers 403 for a new namespace for a few seconds.
+            for wait in (1, 2, 4, 8, 15, 30, None):
+                try:
+                    self.call("GET", "/buckets")
+                    return
+                except Refused as e:
+                    if e.code not in (403, 404) or wait is None:
+                        raise
+                    time.sleep(wait)
+        have = [{k: x.get(k) for k in need} for x in self.call("GET", "/namespaces/" + self.ns).get("feature_extractors") or []]
+        if have and need not in have:  # the whole list: right whether it is added to or replaced
+            self.call("PATCH", "/namespaces/" + self.ns, {"feature_extractors": have + [need]})
+
     def prepare(self):
         """The bucket, collection and retriever a Photos library is made of; only what is missing is created."""
+        self.namespace()
         if not self.has("/buckets/photos"):
             props = {k: {"type": t} for k, t in FIELDS.items()}
             self.call("POST", "/buckets", {"bucket_name": "photos", "description": "Photos and video frames, one picture each.",
@@ -75,9 +138,8 @@ class Api:
             self.call("POST", "/collections", {
                 "collection_name": "photos", "description": "One document per photo or video frame.",
                 "source": {"type": "bucket", "bucket_ids": [self.call("GET", "/buckets/photos")["bucket_id"]]},
-                "feature_extractor": {"feature_extractor_name": "multimodal_extractor", "version": "v1", "input_mappings": {"image": "image"},
-                                      "field_passthrough": [{"source_path": k} for k in FIELDS],
-                                      "parameters": {"run_multimodal_embedding": True}}})
+                "feature_extractor": {"feature_extractor_name": EXTRACTOR, "version": "v1", "input_mappings": {"image": "image"},
+                                      "field_passthrough": [{"source_path": k} for k in FIELDS]}})
         if not self.has("/retrievers/photo_search"):
             self.call("POST", "/retrievers", {
                 "retriever_name": "photo_search", "description": "Photos and videos for a plain-language query.",
@@ -92,8 +154,33 @@ class Api:
         self.send("PUT", up["presigned_url"], jpeg, {"Content-Type": "image/jpeg"})
         got = self.call("POST", f"/buckets/photos/uploads/{up['upload_id']}/confirm", {})
         if not got.get("object_id"):
-            raise Refused(f"the upload made no object: {got.get('message')}")
+            raise Refused(200, f"the upload made no object: {got.get('message')}")
         return got["object_id"]
+
+    def add_many(self, rows):
+        """Up to BULK rows of (jpeg, fields) -> (object id, None) or (None, why not) for each, in order."""
+        ups = self.call("POST", "/buckets/photos/uploads/batch", {"uploads": [
+            {"filename": f"{f['photo_id']}-{f.get('frame_at', 0)}.jpg", "content_type": "image/jpeg", "file_size_bytes": len(j),
+             "blob_property": "image", "skip_duplicates": False, "object_metadata": f} for j, f in rows]})["uploads"]
+        if len(ups) != len(rows):
+            raise Refused(200, f"{len(rows)} uploads were asked for and {len(ups)} came back")
+        with ThreadPoolExecutor(6) as pool:  # straight to storage, which the request limit does not count
+            list(pool.map(lambda x: self.send("PUT", x[0]["presigned_url"], x[1][0], {"Content-Type": "image/jpeg"}), zip(ups, rows)))
+        t = self.call("POST", "/buckets/photos/uploads/confirm/batch", {"confirmations": [
+            {"upload_id": u["upload_id"], "file_size_bytes": len(j)} for u, (j, _) in zip(ups, rows)]})
+        pause, end = 1, time.time() + 600
+        while True:
+            t = self.call("GET", "/tasks/" + t["task_id"])
+            if str(t.get("status")).upper() in DONE:
+                break
+            if time.time() > end:
+                raise Refused(200, "the uploads were still being confirmed after 10 minutes")
+            self.tick()
+            time.sleep(pause)
+            pause = min(pause * 1.5, 5)
+        made = {o.get("upload_id"): o.get("object_id") for o in t.get("outputs") or [] if isinstance(o, dict)}
+        bad = {o.get("upload_id"): str(o.get("error") or o)[:200] for o in (t.get("additional_data") or {}).get("failed_uploads") or [] if isinstance(o, dict)}
+        return [(made[u["upload_id"]], None) if made.get(u["upload_id"]) else (None, bad.get(u["upload_id"]) or t.get("error") or "the upload was not confirmed") for u in ups]
 
 
 def number(x):
@@ -256,6 +343,13 @@ def kind(path, facts):
     return None
 
 
+def percent(batch):
+    """How far a running batch is, where the instance says (Mixpeek's BatchProgress, in the batch or in its tiers)."""
+    found = [batch.get("progress")] + [t.get("progress") or t.get("performance") for t in batch.get("tier_tasks") or []]
+    got = [p["percent"] for p in found if isinstance(p, dict) and isinstance(p.get("percent"), (int, float))]
+    return round(min(100, got[0])) if got else None
+
+
 class Status:
     """What the tab draws. Written at most twice a second, and always when a phase ends."""
     def __init__(self, home, **first):
@@ -290,12 +384,14 @@ def main():
     a = argparse.ArgumentParser()
     for n in ("endpoint", "namespace", "dir", "home"):
         a.add_argument("--" + n, required=True)
+    a.add_argument("--provider", choices=list(BATCH), default="minipeek")
     a = a.parse_args()
     os.makedirs(a.home, exist_ok=True)
     st = Status(a.home, dir=a.dir, namespace=a.namespace)
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
-    api = Api(a.endpoint, a.namespace, os.environ.get("PHOTOS_API_KEY"))
+    api = Api(a.endpoint, a.namespace, os.environ.get("PHOTOS_API_KEY"), st.write)
+    bulk, size = a.provider == "mixpeek", BATCH[a.provider]
     index_path = os.path.join(a.home, "index.jsonl")
     done = set()
     if os.path.exists(index_path):
@@ -305,13 +401,28 @@ def main():
                     done.add(json.loads(line)["photo_id"])
                 except (ValueError, KeyError):
                     continue  # a line cut by a crash: that file is indexed again
-    waiting, objects, rates = [], [], {"t": time.time(), "n": 0}
+    waiting, objects, unsent, lost, rates = [], [], [], {}, {"t": time.time(), "n": 0}
+
+    def send(at_least=1):
+        """The pictures read so far, as objects, a full call at a time."""
+        while len(unsent) >= at_least:
+            part = unsent[:BULK]
+            for (_, f), (oid, why) in zip(part, api.add_many(part)):
+                if oid:
+                    objects.append((oid, f["photo_id"]))
+                else:
+                    lost[f["photo_id"]] = why
+            del unsent[:BULK]
 
     def flush(index):
         """Submit what was uploaded and wait for it, so 'indexed' means searchable."""
+        send()
+        for row in [w for w in waiting if not any(pid == w["photo_id"] for _, pid in objects)]:
+            st.fail(os.path.basename(row["path"]), lost.get(row["photo_id"], "it was not uploaded"))
+            waiting.remove(row)
         if not objects:
             return
-        st.write(True, phase="indexing")
+        st.write(True, phase="indexing", batch_percent=None, eta_s=None)
         b = api.call("POST", "/buckets/photos/batches", {"object_ids": [o for o, _ in objects]})
         api.call("POST", f"/buckets/photos/batches/{b['batch_id']}/submit", {})
         pause = 0.3
@@ -319,7 +430,7 @@ def main():
             v = api.call("GET", f"/buckets/photos/batches/{b['batch_id']}")
             if str(v.get("status")).upper() in DONE:
                 break
-            st.write()
+            st.write(batch_percent=percent(v))
             time.sleep(pause)
             pause = min(pause * 1.5, 5)
         bad = {f.get("object_id"): f.get("error") or "no reason given" for f in v.get("failed_objects") or []}
@@ -328,14 +439,14 @@ def main():
             errs = [bad[o] for o, pid in objects if pid == row["photo_id"] and o in bad]
             mine = sum(pid == row["photo_id"] for _, pid in objects)
             if whole or len(errs) == mine:
-                st.fail(os.path.basename(row["path"]), errs[0] if errs else f"the batch ended {v.get('status')} and wrote nothing")
+                st.fail(os.path.basename(row["path"]), errs[0] if errs else str(v.get("failure_reason") or v.get("error") or f"the batch ended {v.get('status')} and wrote nothing"))
             else:
                 index.write(json.dumps(row) + "\n")
                 done.add(row["photo_id"])
                 st.d["indexed"] += 1
         index.flush()
         waiting.clear(); objects.clear()
-        st.write(True, phase="reading")
+        st.write(True, phase="reading", batch_percent=None)
 
     try:
         files = scan(a.dir)
@@ -362,7 +473,8 @@ def main():
                     facts.update(sidecar(path))
                     fields = {k: v for k, v in {**facts, "photo_id": pid, "media_type": "video" if is_video else "photo", "file_name": name,
                                                 "kind": kind(path, facts)}.items() if v is not None}
-                    mine = [(api.add(f"{pid}-{n}.jpg", jpeg, {**fields, **({} if at is None else {"frame_at": at})}), pid) for n, (at, jpeg) in enumerate(pics)]
+                    rows = [(jpeg, {**fields, **({} if at is None else {"frame_at": at})}) for at, jpeg in pics]
+                    mine = [] if bulk else [(api.add(f"{pid}-{n}.jpg", *row), pid) for n, row in enumerate(rows)]
                 except Refused:
                     raise  # the instance, not this file: the next one would fail the same way
                 except Exception as e:  # noqa: BLE001 - one unreadable file is named and the rest go on
@@ -371,7 +483,10 @@ def main():
                 objects += mine
                 waiting.append({"photo_id": pid, "path": path, "media_type": fields["media_type"]})
                 rates["n"] += 1
-                if len(waiting) >= BATCH:
+                if bulk:
+                    unsent += rows
+                    send(BULK)
+                if len(waiting) >= size:
                     flush(index)
             flush(index)
         st.write(True, state="done", phase="done", done=len(files), current=None, eta_s=None, finished=time.time())
