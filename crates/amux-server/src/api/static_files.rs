@@ -526,7 +526,7 @@ async fn owner_shell_with_new_session(
     response
 }
 
-fn request_authority(headers: &HeaderMap, uri: &Uri) -> Option<String> {
+pub(super) fn request_authority(headers: &HeaderMap, uri: &Uri) -> Option<String> {
     headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())

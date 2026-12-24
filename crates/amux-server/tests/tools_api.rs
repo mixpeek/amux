@@ -137,4 +137,11 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     assert_eq!(std::fs::read(&doc).unwrap(), vec![0u8, 1, 2]);
     assert_eq!(put(&app, json!({"path": dir.path().join("work/x.deckcraft"), "content_base64": "AAEC"})).await,
         StatusCode::BAD_REQUEST, "an app whose browser build is not installed adds no writable type");
+    // An export (a picture of a design) is a new file, never written over one.
+    let png = dir.path().join("work/design.png");
+    assert_eq!(put(&app, json!({"path": png, "content_base64": "AAEC"})).await, StatusCode::BAD_REQUEST);
+    assert_eq!(put(&app, json!({"path": png, "content_base64": "AAEC", "create_only": true})).await, StatusCode::OK);
+    assert_eq!(put(&app, json!({"path": png, "content_base64": "AAED", "create_only": true})).await, StatusCode::CONFLICT);
+    assert_eq!(put(&app, json!({"path": dir.path().join("work/run.sh"), "content_base64": "AAEC", "create_only": true})).await,
+        StatusCode::BAD_REQUEST, "only pictures, films, sounds, models and documents");
 }

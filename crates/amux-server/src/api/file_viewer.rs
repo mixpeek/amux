@@ -972,7 +972,10 @@ async fn put_file(req: Request) -> Response {
     // only formats on BINARY_WRITABLE_EXTS may be written that way.
     let binary = body.get("content_base64").and_then(|v| v.as_str());
     if binary.is_some() {
-        if !BINARY_WRITABLE_EXTS.contains(&ext.as_str()) && !crate::api::tools::writable_exts().contains(&ext) {
+        let new_only = body.get("create_only").and_then(Value::as_bool) == Some(true);
+        if !BINARY_WRITABLE_EXTS.contains(&ext.as_str()) && !crate::api::tools::writable_exts().contains(&ext)
+            && !(new_only && crate::api::tools::exportable(&ext))
+        {
             return j(
                 400,
                 json!({"error": format!("binary content not writable for: {ext}")}),
