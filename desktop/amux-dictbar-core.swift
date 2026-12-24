@@ -60,6 +60,53 @@ func dictBarFreeLayout(spot: DictBarSpots.Spot, pill p: CGSize, label l: CGSize,
     return (f, main.offsetBy(dx: -f.minX, dy: -f.minY), lab.offsetBy(dx: -f.minX, dy: -f.minY))
 }
 
+// ── The three buttons under the pointer (owner, 2026-12-24: Athena's Dictate and
+// Start Notetaker, "but add another": Record Screen) ──
+
+enum DictBarButton: String, CaseIterable { case notes, dictate, screen }
+
+/// Each button in a pill whose lower left is (0, 0). Dictate is in the middle,
+/// where the resting pill was: a click that lands before the buttons are seen
+/// dictates, as it always did, and never starts a recording.
+func dictBarButtons(vertical: Bool) -> (size: CGSize, rects: [(button: DictBarButton, rect: CGRect)]) {
+    let round: CGFloat = 30, long: CGFloat = 49, gap: CGFloat = 3
+    let total = round + gap + long + gap + round
+    var at: CGFloat = 0
+    let rects = DictBarButton.allCases.map { b -> (button: DictBarButton, rect: CGRect) in
+        let n = b == .dictate ? long : round
+        defer { at += n + gap }
+        // Upright, the first is at the top (y grows upwards).
+        return (b, vertical ? CGRect(x: 0, y: total - at - n, width: round, height: n) : CGRect(x: at, y: 0, width: n, height: round))
+    }
+    return (vertical ? CGSize(width: round, height: total) : CGSize(width: total, height: round), rects)
+}
+
+/// What the recording buttons say and do now. One meeting is one recording:
+/// Record Screen adds the picture to a recording that runs, and stopping it
+/// takes only the picture away unless the recording began with the screen.
+struct DictBarRecording: Equatable {
+    enum Act: String { case startNotes, startScreen, addScreen, dropScreen, stop, stopScreenOnly }
+    var notes: (label: String, act: Act, on: Bool)
+    var screen: (label: String, act: Act, on: Bool)
+
+    /// `active`: the recorder runs. `filming`: with a picture. `screenLed`: it
+    /// began as Record Screen. `screenOnly`: the Record tab's older screen recorder runs.
+    init(active: Bool, filming: Bool, screenLed: Bool, screenOnly: Bool) {
+        if active && screenLed {
+            notes = ("Stop Recording", .stop, true)
+        } else {
+            notes = active ? ("Stop Notetaker", .stop, true) : ("Start Notetaker", .startNotes, false)
+        }
+        if screenOnly { screen = ("Stop Recording", .stopScreenOnly, true) }
+        else if active && screenLed { screen = ("Stop Recording", .stop, true) }
+        else if active && filming { screen = ("Stop Filming", .dropScreen, true) }
+        else if active { screen = ("Add Screen", .addScreen, false) }
+        else { screen = ("Record Screen", .startScreen, false) }
+    }
+    var any: Bool { notes.on || screen.on }
+    static func == (a: Self, b: Self) -> Bool { a.notes == b.notes && a.screen == b.screen }
+}
+
 // ── The dictionary ──
 
 struct DictRow: Equatable { var heard: String; var written: String }

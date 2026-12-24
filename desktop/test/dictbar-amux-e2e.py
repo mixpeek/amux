@@ -30,11 +30,13 @@ def bar(op="amux"):
     if os.path.exists(f):
         os.remove(f)
     hook("dictbar?op=" + op, 0)
-    end = time.time() + 15
-    while time.time() < end and not os.path.exists(f):
-        time.sleep(0.05)
-    time.sleep(0.05)
-    return json.load(open(f))
+    end = time.time() + 45
+    while time.time() < end:
+        try:
+            return json.load(open(f))
+        except (OSError, ValueError):   # not there yet, or half written
+            time.sleep(0.05)
+    raise SystemExit(f"FAIL: the bar gave no state for {op} in 45 s (log {LOG})")
 
 
 def wait_value(was, s=15):

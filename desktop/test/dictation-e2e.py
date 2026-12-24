@@ -95,7 +95,14 @@ def js(code, timeout=15):
     end = time.time() + timeout
     while time.time() < end and not os.path.exists(out):
         time.sleep(0.05)
-    return open(out).read() if os.path.exists(out) else "no answer"
+    # The app may still be writing it: an answer cut short failed runs on a busy Mac.
+    said, end = None, time.time() + 3
+    while os.path.exists(out) and time.time() < end:
+        was, said = said, open(out).read()
+        if said and said == was:
+            break
+        time.sleep(0.05)
+    return "no answer" if said is None else said
 
 
 def pill():

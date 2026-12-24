@@ -107,6 +107,7 @@ final class GlobalDictation {
         let b = DictationBar()
         b.onClick = { [weak self] in self?.clicked() }
         b.onCancel = { [weak self] in self?.cancel() }
+        b.onRecord = { [weak self] in self?.record($0) }
         bar = b
         if !UserDefaults.standard.bool(forKey: "dictationBarHidden") { b.show() }
         // Takes saved while the server could not be reached go now, then every 30 s.
@@ -1027,10 +1028,28 @@ final class DictationBar {
     private(set) var place = DictBarPlace.bottom
     private var spots: DictBarSpots
     private var onID = ""          // the display it is on now
-    private(set) var shows = Shows.idle
+    private(set) var shows = Shows.idle {
+        didSet {
+            guard shows == .hover, oldValue != .hover else { return }
+            // Dictate until the pointer is seen on another button: the pill
+            // opens under a pointer that was only on its middle.
+            over_ = .dictate
+            openedAt = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) { [weak self] in self?.pointerMoved() }
+        }
+    }
     private var messageWork: DispatchWorkItem?
     var onClick: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// Start or stop the notetaker, or the screen (GlobalDictation.record).
+    var onRecord: ((DictBarButton) -> Void)?
+    private var openedAt: TimeInterval = 0, recordedAt: TimeInterval = 0
+    static let settle: TimeInterval = 0.2
+    /// The button under the pointer, whose name shows.
+    private var over_ = DictBarButton.dictate
+    var overButton: DictBarButton { over_ }
+    /// What is recording now, as the buttons show it.
+    var recording: DictBarRecording { GlobalDictation.recordingNow() }
     /// A take that runs until it is ended shows its own ✕ and ✓; a held key needs neither.
     var handsFree = false
 
@@ -1115,6 +1134,8 @@ final class DictationBar {
     /// The display the bar is on now.
     private func current() -> NSScreen { NSScreen.screens.first { Self.id($0) == onID } ?? homeScreen() }
 
+    var displayNumber: NSNumber? { current().deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
+
     private func put(_ pl: DictBarPlace, centre: NSPoint, in scr: NSScreen) {
         spots.put(pl, centre: centre, in: scr.visibleFrame, display: Self.id(scr))
         if let d = try? JSONEncoder().encode(spots) { UserDefaults.standard.set(d, forKey: "dictationBarSpots") }
@@ -1126,7 +1147,7 @@ final class DictationBar {
     private func pillSize() -> NSSize {
         switch shows {
         case .idle: return NSSize(width: 40, height: 8)
-        case .hover: return NSSize(width: 50, height: 30)
+        case .hover: return dictBarButtons(vertical: false).size
         case .recording: return NSSize(width: handsFree ? 94 : 68, height: 30)
         case .finishing: return NSSize(width: 68, height: 30)
         case .message: return NSSize(width: 0, height: 0)
@@ -1148,6 +1169,9 @@ final class DictationBar {
         if !label.isEmpty {
             let w = view.labelString.size().width
             l = shows == .message ? NSSize(width: ceil(w) + 32, height: 40) : NSSize(width: ceil(w) + 24, height: 30)
+            // Room for each button's name above it, so the bar keeps still as
+            // the pointer goes from one to the next.
+            if shows == .hover { l.width = hoverLabelWidth(p) }
         }
         let g = DictationBar.gap
         var pill = NSRect.zero, lab = NSRect.zero, frame = NSRect.zero
@@ -1170,7 +1194,8 @@ final class DictationBar {
         }
         if shows == .message { pill = .zero }
         view.pillRect = pill
-        view.labelRect = lab
+        labelRoom = lab
+        view.labelRect = shows == .hover ? nameRect() : lab
         // A test copy places the bar at once: a window animation advances only on
         // display refresh, so with the Mac's displays asleep the snap never
         // finished and the bar stayed where it was dropped (2026-12-12, two
@@ -1185,6 +1210,78 @@ final class DictationBar {
             panel.setFrame(frame, display: true)
         }
         view.needsDisplay = true
+    }
+
+    // ── The buttons under the pointer ──
+
+    private var labelRoom = NSRect.zero
+
+    /// The buttons, in the panel's own points; none unless they show.
+    func buttonRects() -> [(button: DictBarButton, rect: NSRect)] {
+        guard shows == .hover, !view.pillRect.isEmpty else { return [] }
+        return dictBarButtons(vertical: vertical).rects.map { ($0.button, $0.rect.offsetBy(dx: view.pillRect.minX, dy: view.pillRect.minY)) }
+    }
+
+    private func hoverLabelWidth(_ pill: NSSize) -> CGFloat {
+        let names = DictBarButton.allCases.map { ($0, ceil(view.name(of: $0).size().width) + 24) }
+        if vertical { return names.map(\.1).max() ?? 0 }
+        let at = Dictionary(uniqueKeysWithValues: dictBarButtons(vertical: false).rects.map { ($0.button, $0.rect.midX) })
+        return 2 * ceil(names.map { abs((at[$0.0] ?? 0) - pill.width / 2) + $0.1 / 2 }.max() ?? 0)
+    }
+
+    /// The name of the button under the pointer, beside that button.
+    private func nameRect() -> NSRect {
+        guard labelRoom.width > 0, let b = buttonRects().first(where: { $0.button == over_ })?.rect else { return labelRoom }
+        let w = min(labelRoom.width, ceil(view.labelString.size().width) + 24)
+        if vertical { return NSRect(x: place == .left ? labelRoom.minX : labelRoom.maxX - w, y: round(b.midY - labelRoom.height / 2), width: w, height: labelRoom.height) }
+        return NSRect(x: round(max(labelRoom.minX, min(b.midX - w / 2, labelRoom.maxX - w))), y: labelRoom.minY, width: w, height: labelRoom.height)
+    }
+
+    private func button(at m: NSPoint) -> DictBarButton? {
+        let p = NSPoint(x: m.x - panel.frame.minX, y: m.y - panel.frame.minY)
+        return buttonRects().first { $0.rect.contains(p) }?.button
+    }
+
+    func pointerMoved() {
+        guard shows == .hover, !dragging, ProcessInfo.processInfo.systemUptime - openedAt >= Self.settle - 0.02,
+              let b = button(at: pointer), b != over_ else { return }
+        over_ = b
+        view.labelRect = nameRect()
+        view.needsDisplay = true
+    }
+
+    /// A recording began, ended or got its picture: the buttons say so, and the
+    /// resting pill carries a red dot while one runs.
+    func recordingChanged() {
+        if shows == .hover { layout(animated: false) } else { view.needsDisplay = true }
+    }
+
+    /// A press on `b`, as the pointer or the menu makes it.
+    func press(_ b: DictBarButton) {
+        guard b != .dictate else { onClick?(); return }
+        // The second half of a double click must not stop what the first began.
+        // Counted from when the first was done: on a busy Mac a recording can
+        // take longer to start than the click that waits behind it.
+        guard ProcessInfo.processInfo.systemUptime - recordedAt > 0.7 else { return }
+        onRecord?(b)
+        recordedAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    func testPress(_ b: DictBarButton) {
+        hover(true)
+        guard let r = buttonRects().first(where: { $0.button == b })?.rect else { return }
+        openedAt = 0
+        testPointer = NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.minY + r.midY)
+        pointerMoved(); pressed(); released()
+        testPointer = nil
+    }
+    func testOver(_ b: DictBarButton) {
+        hover(true)
+        guard let r = buttonRects().first(where: { $0.button == b })?.rect else { return }
+        openedAt = 0
+        testPointer = NSPoint(x: panel.frame.minX + r.midX, y: panel.frame.minY + r.midY)
+        pointerMoved()
+        testPointer = nil
     }
 
     // ── States ──
@@ -1299,7 +1396,12 @@ final class DictationBar {
         dragFrom = pointer
         dragOrigin = panel.frame.origin
         dragging = false
+        // Just opened: whatever is under the pointer was not there when the
+        // hand set off, so it is Dictate. In a gap or on the name: the one named.
+        let fresh = ProcessInfo.processInfo.systemUptime - openedAt < Self.settle
+        pressing = shows != .hover || fresh ? .dictate : button(at: dragFrom) ?? over_
     }
+    private var pressing = DictBarButton.dictate
 
     func dragged() {
         let m = pointer
@@ -1331,7 +1433,7 @@ final class DictationBar {
         if !dragging {
             if shows == .finishing { return }
             if shows == .recording, handsFree, view.cancelRect.contains(NSPoint(x: pointer.x - panel.frame.minX, y: pointer.y - panel.frame.minY)) { onCancel?(); return }
-            onClick?(); return
+            press(pressing); return
         }
         dragging = false
         let scr = screen()
@@ -1379,6 +1481,16 @@ final class DictationBar {
 
     func menu() -> NSMenu {
         let m = NSMenu()
+        if shows == .idle || shows == .hover {
+            let r = recording
+            for (b, t) in [(DictBarButton.notes, r.notes.label), (.screen, r.screen.label)] {
+                let it = NSMenuItem(title: t, action: #selector(BarView.recordFromMenu(_:)), keyEquivalent: "")
+                it.representedObject = b.rawValue
+                it.target = view
+                m.addItem(it)
+            }
+            m.addItem(.separator())
+        }
         for (t, pl) in [("Dock at Bottom", DictBarPlace.bottom), ("Dock at Left", .left), ("Dock at Right", .right)] {
             let it = NSMenuItem(title: t, action: #selector(BarView.dockAt(_:)), keyEquivalent: "")
             it.representedObject = pl.rawValue
@@ -1418,6 +1530,8 @@ private enum DictBarColor {
     static let cancel = NSColor(srgbRed: 77/255, green: 74/255, blue: 67/255, alpha: 1)
     static let quiet = NSColor(srgbRed: 102/255, green: 102/255, blue: 102/255, alpha: 1)
     static let text = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    static let lit = NSColor(srgbRed: 61/255, green: 61/255, blue: 59/255, alpha: 1)
+    static let red = NSColor(srgbRed: 239/255, green: 68/255, blue: 68/255, alpha: 1)
     static let accent = NSColor(srgbRed: 67/255, green: 110/255, blue: 229/255, alpha: 1)   // #436EE5
 }
 
@@ -1449,16 +1563,13 @@ final class BarView: NSView {
     var labelText: String {
         guard let b = bar else { return "" }
         if b.shows == .message { return message }
-        if b.shows == .hover {
-            return GlobalDictation.shared.fnHint.text
-        }
-        return ""
+        return b.shows == .hover ? name(of: b.overButton).string : ""
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with e: NSEvent) {
@@ -1473,6 +1584,7 @@ final class BarView: NSView {
         hoverWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: w)
     }
+    override func mouseMoved(with e: NSEvent) { bar?.pointerMoved() }
     override func mouseDown(with e: NSEvent) { bar?.pressed() }
     override func mouseDragged(with e: NSEvent) { bar?.dragged() }
     override func mouseUp(with e: NSEvent) { bar?.released() }
@@ -1482,6 +1594,9 @@ final class BarView: NSView {
     }
     @objc func dockAt(_ it: NSMenuItem) {
         if let s = it.representedObject as? String, let p = DictBarPlace(rawValue: s) { bar?.dock(p) }
+    }
+    @objc func recordFromMenu(_ it: NSMenuItem) {
+        if let s = it.representedObject as? String, let b = DictBarButton(rawValue: s) { bar?.press(b) }
     }
     @objc func toggleHidden(_ it: NSMenuItem) { bar?.setHidden(it.state != .on) }
 
@@ -1493,10 +1608,21 @@ final class BarView: NSView {
 
     /// The words beside or in place of the pill, as drawn: the key is bold.
     var labelString: NSAttributedString {
-        let t = labelText, message = bar?.shows == .message
+        if let b = bar, b.shows == .hover { return name(of: b.overButton) }
+        return words(labelText)
+    }
+    func name(of b: DictBarButton) -> NSAttributedString {
+        let r = GlobalDictation.recordingNow()
+        switch b {
+        case .notes: return words(r.notes.label)
+        case .dictate: return words(GlobalDictation.shared.fnHint.text, key: GlobalDictation.shared.fnHint.key)
+        case .screen: return words(r.screen.label)
+        }
+    }
+    private func words(_ t: String, key: String = "") -> NSAttributedString {
+        let message = bar?.shows == .message
         let size: CGFloat = message ? 13 : 14
         let a = NSMutableAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .regular), .foregroundColor: DictBarColor.text])
-        let key = message ? "" : GlobalDictation.shared.fnHint.key
         if !key.isEmpty, let r = t.range(of: key, options: .backwards) {
             a.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .semibold), range: NSRange(r, in: t))
         }
@@ -1511,28 +1637,57 @@ final class BarView: NSView {
     }
 
     // The bar's look: black, quiet and small. At rest a thin translucent
-    // capsule; under the pointer a microphone and how to dictate; in a take
+    // capsule (a red dot in it while amux records); under the pointer three
+    // buttons, Notetaker, Dictate and Record Screen, each named; in a take
     // white level bars that grow from the middle, with ✕ and ✓ when it runs
     // hands-free; while the words come back, a turning ring.
     override func draw(_ dirty: NSRect) {
         guard let b = bar else { return }
         if !labelRect.isEmpty { drawLabel() }
         guard !pillRect.isEmpty else { return }
+        if b.shows == .hover { drawButtons(b); return }
         let r = pillRect.insetBy(dx: 0.5, dy: 0.5)
         let rad = min(r.width, r.height) / 2
         let pill = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
         switch b.shows {
         case .idle: DictBarColor.ink.withAlphaComponent(0.5).setFill(); pill.fill(); DictBarColor.restLine.setStroke()
-        case .hover: DictBarColor.raised.setFill(); pill.fill(); DictBarColor.raisedLine.setStroke()
         default: DictBarColor.ink.setFill(); pill.fill(); DictBarColor.line.setStroke()
         }
         pill.lineWidth = 1
         pill.stroke()
         switch b.shows {
-        case .idle, .message: break
-        case .hover: symbol("mic.fill", 14, .semibold, DictBarColor.text, at: NSPoint(x: r.midX, y: r.midY))
+        case .idle:
+            guard b.recording.any else { break }
+            DictBarColor.red.setFill()
+            NSBezierPath(ovalIn: NSRect(x: r.midX - 2.5, y: r.midY - 2.5, width: 5, height: 5)).fill()
+        case .message, .hover: break
         case .recording: drawRecording(in: r, vertical: b.vertical, handsFree: b.handsFree)
         case .finishing: drawFinishing(in: r)
+        }
+    }
+
+    private func drawButtons(_ b: DictationBar) {
+        let now = b.recording
+        for (which, rect) in b.buttonRects() {
+            let r = rect.insetBy(dx: 0.5, dy: 0.5), rad = min(r.width, r.height) / 2, c = NSPoint(x: r.midX, y: r.midY)
+            let p = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
+            (which == b.overButton ? DictBarColor.lit : DictBarColor.raised).setFill(); p.fill()
+            DictBarColor.raisedLine.setStroke(); p.lineWidth = 1; p.stroke()
+            if which != .dictate, which == .notes ? now.notes.on : now.screen.on {
+                DictBarColor.red.setFill()
+                NSBezierPath(roundedRect: NSRect(x: c.x - 5.5, y: c.y - 5.5, width: 11, height: 11), xRadius: 2, yRadius: 2).fill()
+                continue
+            }
+            switch which {
+            case .dictate: symbol("mic.fill", 14, .semibold, DictBarColor.text, at: c)
+            case .screen: symbol("display", 13, .semibold, DictBarColor.text, at: c)
+            case .notes:
+                DictBarColor.text.withAlphaComponent(0.85).setStroke()
+                let ring = NSBezierPath(ovalIn: NSRect(x: c.x - 6.25, y: c.y - 6.25, width: 12.5, height: 12.5))
+                ring.lineWidth = 1.5; ring.stroke()
+                DictBarColor.text.setFill()
+                NSBezierPath(ovalIn: NSRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6)).fill()
+            }
         }
     }
 
@@ -1614,6 +1769,65 @@ extension GlobalDictation {
     }
 }
 
+// ── The bar's recording buttons ──
+//
+// The same recorder as the menu bar, the call pill and the Record tab: these
+// only start and stop it. Verdict: dictation_bar_record act= ok= why=.
+/// The recording that began as Record Screen, by id: stopping the screen then
+/// stops all of it. Any other recording only loses its picture.
+var screenLedRecording = ""
+
+extension GlobalDictation {
+    static func recordingNow() -> DictBarRecording {
+        let r = NativeRecorder.shared
+        var only = false, filming = false
+        if #available(macOS 13.0, *) { only = ScreenRecorder.shared.isActive; filming = r.filming }
+        return DictBarRecording(active: r.isActive, filming: filming, screenLed: !screenLedRecording.isEmpty && screenLedRecording == r.status()["id"] as? String, screenOnly: only)
+    }
+
+    fileprivate func record(_ b: DictBarButton) {
+        guard let app = NSApp.delegate as? AppDelegate else { return }
+        let r = NativeRecorder.shared, now = Self.recordingNow(), act = b == .notes ? now.notes.act : now.screen.act
+        func said(_ why: String?) {
+            dlog("verdict=dictation_bar_record act=\(act.rawValue) ok=\(why == nil ? 1 : 0) why=\((why ?? "-").replacingOccurrences(of: " ", with: "_"))")
+            if let w = why { bar?.say(w, seconds: 6) }
+        }
+        if act == .startScreen || act == .addScreen {
+            guard #available(macOS 13.0, *) else { said("Recording the screen needs macOS 13 or later"); return }
+            // Asked first: without it there would be a recording with no picture.
+            if !desktopTestMode, !CGPreflightScreenCaptureAccess() {
+                CGRequestScreenCaptureAccess()
+                said("Allow Screen Recording for amux in System Settings, then press again")
+                return
+            }
+        }
+        switch act {
+        case .startNotes:
+            r.lastError = nil
+            app.startMeeting(video: false)
+            said(r.isActive ? nil : r.lastError ?? "The recording did not start")
+        case .startScreen, .addScreen:
+            // The display the bar is on is the one you are pointing at.
+            var d: [String: Any] = ["mode": "display"]
+            if let n = bar?.displayNumber { d["display"] = n }
+            r.lastError = nil
+            if act == .addScreen { app.addPicture(d) } else { app.startWithPicture(d, sources: app.recorderSources) }
+            app.recorderChanged()
+            said(r.isActive ? r.lastError : r.lastError ?? "The recording did not start")
+        case .dropScreen:
+            app.dropPicture(nil)
+            app.recorderChanged()
+            said(nil)
+        case .stop:
+            app.stopRecording(why: "dictation_bar")
+            said(nil)
+        case .stopScreenOnly:
+            app.stopScreenRecording(nil)
+            said(nil)
+        }
+    }
+}
+
 // ── Test hooks (amux://test/dictbar, test copies only) ──
 extension GlobalDictation {
     func test(_ op: String, _ q: [URLQueryItem]) {
@@ -1644,6 +1858,9 @@ extension GlobalDictation {
             lastText = c.isEmpty ? "none" : c.map { dictTaught(from: $0.0, to: $0.1) ? "\($0.0)->\($0.1)" : "untaught:\($0.0)->\($0.1)" }.joined(separator: "; ")
         case "click": bar?.onClick?()
         case "press": bar?.pressed(); bar?.released()   // a real click on the bar: Undo, or start and stop
+        case "button": if let b = DictBarButton(rawValue: v("b") ?? "") { for _ in 0..<(Int(v("times") ?? "") ?? 1) { bar?.testPress(b) } }   // the pointer goes there and clicks
+        case "over": if let b = DictBarButton(rawValue: v("b") ?? "") { bar?.testOver(b) }
+        case "quick": bar?.hover(false); bar?.hover(true); bar?.pressed(); bar?.released()   // clicked before the buttons were seen
         case "esc": cancel()
         case "paste-last": pasteLast()
         case "dict": refreshDictionary()
@@ -1667,7 +1884,11 @@ extension GlobalDictation {
 
     func writeTestState() {
         guard let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"], let b = bar else { return }
-        let st: [String: Any] = ["shows": "\(b.shows)", "place": b.place.rawValue, "frame": NSStringFromRect(b.frame),
+        let rec = b.recording
+        let st: [String: Any] = ["notes": ["label": rec.notes.label, "on": rec.notes.on], "screen": ["label": rec.screen.label, "on": rec.screen.on],
+                                 "recording": NativeRecorder.shared.isActive, "filming": NativeRecorder.shared.filming, "recording_id": NativeRecorder.shared.status()["id"] ?? "",
+                                 "over": b.overButton.rawValue, "buttons": b.buttonRects().map { [$0.button.rawValue, NSStringFromRect($0.rect)] },
+                                 "shows": "\(b.shows)", "place": b.place.rawValue, "frame": NSStringFromRect(b.frame),
                                  "visible": b.visible, "running": running, "text": lastText,
                                  "stop_to_text_ms": lastStopToTextMs, "paste_asks": pasteAsks, "label": b.label, "dictionary": dictionary.count,
                                  "hold_key": Self.prefs.holdKey, "toggle_key": Self.prefs.toggleChord, "chord_note": Self.chordNote,
