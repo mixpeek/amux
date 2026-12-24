@@ -1246,7 +1246,10 @@ pub(crate) async fn connect_session(
         Err(e) => return Err(driver_err(e)),
     };
     let first = match chrome::CdpClient::connect(&page.ws_url).await {
-        Ok(cdp) => return Ok((page, cdp)),
+        Ok(cdp) => {
+            chrome::keep_awake(&page.ws_url);
+            return Ok((page, cdp));
+        }
         Err(e) => e,
     };
     // ONE retry, against a DIFFERENT target (AMUX-3708).
@@ -1265,6 +1268,7 @@ pub(crate) async fn connect_session(
     if let Ok(p2) = retried {
         if p2.target_id != page.target_id {
             if let Ok(cdp) = chrome::CdpClient::connect(&p2.ws_url).await {
+                chrome::keep_awake(&p2.ws_url);
                 return Ok((p2, cdp));
             }
         }
