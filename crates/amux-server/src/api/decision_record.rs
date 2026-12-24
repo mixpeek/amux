@@ -602,7 +602,8 @@ fn rules_in(conn: &Connection) -> rusqlite::Result<Value> {
         "SELECT workflow, worker, COALESCE(json_extract(context,'$.to'),''), action, id, decided_at
            FROM decision_records WHERE authority='person' ORDER BY decided_at DESC",
     )?;
-    let mut groups: BTreeMap<(String, String, String), (String, i64, bool, Vec<String>, f64)> = BTreeMap::new();
+    type Group = (String, i64, bool, Vec<String>, f64);
+    let mut groups: BTreeMap<(String, String, String), Group> = BTreeMap::new();
     let mut n = 0usize;
     let it = st.query_map([], |r| {
         let to = match r.get_ref(2)? {
