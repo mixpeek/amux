@@ -352,12 +352,30 @@ def compose(repo, tree, base, head, main):
     if sh(["git", "-C", repo, "merge-base", "--is-ancestor", main, head]).returncode == 0:
         git(tree, "reset", "-q", "--hard", head)
         return head
+    # Replay as `git rebase` does, which is how amux land itself replays: a
+    # commit whose patch is already on main (landed under another sha, by a
+    # batch or an earlier land of the same work) is dropped. A plain range
+    # cherry-pick re-applied those and refused the land as "does not apply"
+    # after hours in line, though the land's own rebase applies it cleanly
+    # (set and forget, Stage 3 B).
+    mine = set(git(repo, "rev-list", "--no-merges", "%s..%s" % (base, head)).split())
+    picks = [c for c in git(repo, "rev-list", "--reverse", "--right-only", "--cherry-pick", "--no-merges",
+                            "%s...%s" % (main, head)).split() if c in mine]
+    if len(picks) < len(mine):
+        log("verdict=land_gate_compose_dropped_upstream dropped=%d kept=%d main=%s lane=%s" % (
+            len(mine) - len(picks), len(picks), main[:12], lane() or "human"))
+    if not picks:
+        return git(tree, "rev-parse", "HEAD").strip()
     r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "cherry-pick", "--allow-empty",
-            "--keep-redundant-commits", "%s..%s" % (base, head)], timeout=600)
+            "--keep-redundant-commits", *picks], timeout=600)
     if r.returncode != 0:
+        files = [f for f in git(tree, "diff", "--name-only", "--diff-filter=U", check=False).splitlines() if f]
         sh(["git", "-C", tree, "cherry-pick", "--abort"])
-        raise RuntimeError("the change does not apply to origin/main %s; rebase and run again.\n%s"
-                           % (main[:12], (r.stderr or r.stdout)[-600:]))
+        log("verdict=land_gate_compose_conflict files=%s main=%s lane=%s" % (
+            ",".join(files[:10]) or "-", main[:12], lane() or "human"))
+        raise RuntimeError("the change conflicts with origin/main %s in %s; rebase and run again.\n%s"
+                           % (main[:12], ", ".join(files[:10]) or "a commit that does not apply",
+                              (r.stderr or r.stdout)[-600:]))
     return git(tree, "rev-parse", "HEAD").strip()
 
 

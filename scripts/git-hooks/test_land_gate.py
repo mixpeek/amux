@@ -314,6 +314,7 @@ def main():
     rust_leg_goes_to_ci(tmp)
     flaky_tests_are_quarantined(tmp)
     pool_decides_the_ci_line(tmp)
+    compose_replays_like_rebase(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
@@ -922,6 +923,52 @@ def pool_decides_the_ci_line(tmp):
         os.environ.pop("AMUX_LAND_CI_DIR", None)
         for k, val in saved.items():
             setattr(lg, k, val)
+
+
+def compose_replays_like_rebase(tmp):
+    """Stage 3 B: a commit already on main under another sha is dropped, as
+    amux land's own rebase drops it, so a stale base is no refusal; a real
+    conflict still refuses and names its files."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    repo = os.path.join(tmp, "compose-repo")
+
+    def g(*a, cwd=None):
+        return subprocess.run(["git", "-C", cwd or repo, *a], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def commit(name, text, msg):
+        open(os.path.join(repo, name), "w").write(text)
+        g("add", "-A"); g("commit", "-qm", msg)
+        return g("rev-parse", "HEAD")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    base = commit("f", "1\n", "base")
+    commit("f", "2\n", "X landed by a batch")      # X' on main
+    main = commit("f", "3\n", "W after it")         # and a later change to the same line
+    g("checkout", "-q", "--detach", base)
+    commit("f", "2\n", "X")                         # the worker's X, under another sha
+    head = commit("g", "y\n", "Y")
+    g("checkout", "-q", "--detach", base)
+    bad = commit("f", "9\n", "V")
+    g("checkout", "-q", "main")
+    saved = lg.LOG
+    lg.LOG = os.path.join(tmp, "compose-land-gate.log")
+    tree = os.path.join(tmp, "compose-tree")
+    try:
+        c = lg.compose(repo, tree, base, head, main)
+        check("compose: a commit already on main is dropped, as a rebase drops it",
+              (g("show", c + ":f"), g("show", c + ":g"), g("rev-list", "--count", main + ".." + c)), ("3", "y", "1"))
+        check("compose: the drop is logged", "verdict=land_gate_compose_dropped_upstream dropped=1 kept=1" in open(lg.LOG).read(), True)
+        try:
+            lg.compose(repo, tree, base, bad, main)
+            got = "composed"
+        except RuntimeError as e:
+            got = "conflicts with origin/main" in str(e) and " in f;" in str(e)
+        check("compose: a real conflict still refuses and names the file", got, True)
+        check("compose: the conflict is logged", "verdict=land_gate_compose_conflict files=f" in open(lg.LOG).read(), True)
+        check("compose: the tree is left clean after a conflict", g("status", "--porcelain", cwd=tree), "")
+    finally:
+        lg.LOG = saved
 
 
 

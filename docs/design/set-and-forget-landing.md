@@ -307,3 +307,19 @@ commit), and the shared poller lists `land.yml` runs, matches the one named
   waits for its own round. A request whose gate has ended is dropped. Log:
   `verdict=land_pool_round batch= left_out= decided= probes=` and one
   `verdict=land_pool_check` per check.
+
+### B. A stale base never goes back to the worker
+
+The refusals measured today ("the change does not apply to origin/main") came
+from the gate's compose step, which cherry-picked the whole `base..head` range.
+A commit already on main under another sha (landed by a batch, or an earlier
+land of the same work) then conflicted with later changes to the same lines.
+`amux land`'s own `git rebase` drops such a commit and replays the rest
+cleanly. Compose now replays the way a rebase does: commits whose patch is
+already upstream are dropped (`verdict=land_gate_compose_dropped_upstream`),
+and only a real conflict refuses, naming its files
+(`verdict=land_gate_compose_conflict`). A lost push race was already handled:
+the push loop refetches, re-composes onto the new main and retries, and a land
+that runs out of tries is requeued (at most `AMUX_LAND_REQUEUE_MAX`, 2) with a
+receipt instead of a message. The worker hears back on a real conflict or a red
+check.
