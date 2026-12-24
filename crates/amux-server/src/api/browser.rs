@@ -1265,7 +1265,7 @@ fn dialog_reply(dialog: crate::integrations::browser_keeper::Dialog, during: boo
     let shown = dialog.json();
     let e = crate::integrations::browser_keeper::DialogOpen { dialog, during };
     err(StatusCode::CONFLICT, json!({
-        "error": e.to_string(), "dialog": shown,
+        "error": with_cause(&e), "dialog": shown,
         "code": if during { "dialog_open" } else { "dialog_blocking" },
     }))
 }

@@ -1621,8 +1621,8 @@ mod tests {
     #[test]
     fn context_names_the_ladder_verbs_and_profiles() {
         let t = context_text(&[("work".into(), vec!["github.com".into()])], &lim());
-        assert!(t.contains("1) amux browser"));
-        assert!(t.contains("3) this sandbox"));
+        assert!(t.contains("1) The browser (amux browser route)"));
+        assert!(t.contains("2) The computer (this sandbox desktop)"));
         assert!(t.contains("open URL [--profile NAME]"));
         assert!(t.contains("work: github.com"));
         assert!(t.contains("900s idle"));

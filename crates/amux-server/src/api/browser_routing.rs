@@ -316,7 +316,9 @@ mod tests {
     /// gives these replies, and this asserts the server does.
     #[test]
     fn the_server_answers_as_the_driver_does() {
-        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../tests/fixtures/route-parity.json")).unwrap();
+        // Read when it runs: an include_str! would make tests/ an input of the cloud image build.
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/route-parity.json");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         assert!(cases.len() >= 6);
         for c in cases {
             let got = super::as_route_reply(c["status"].as_u64().unwrap() as u16, &c["browser"], &c["route"]);
