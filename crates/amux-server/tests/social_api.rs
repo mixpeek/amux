@@ -856,7 +856,7 @@ async fn an_added_account_posts_and_an_unknown_or_signed_out_one_is_refused_when
     // Checked: signed in, then its token refused, then a post is refused.
     let check = |platform: &str, account: &str| json!({"platform": platform, "account": account});
     let (_, v) = call(&app, "POST", "/api/social/accounts/check", Some(check("youtube", "hello@amux.io"))).await;
-    assert_eq!((v["signin"]["state"].clone(), v["signin"]["seen"].clone()), (json!("signed_in"), json!("@amuxhq")), "{v}");
+    assert_eq!((v["signin"]["state"].clone(), v["signin"]["seen"].clone()), (json!("signed_in"), json!("amuxhq")), "{v}");
     let (code, v) = call(&app, "POST", "/api/social/posts", Some(yt_post("hello@amux.io"))).await;
     assert_eq!(code, StatusCode::ACCEPTED, "{v}");
     fake.lock().unwrap().token_refused = true;

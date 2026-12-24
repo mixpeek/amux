@@ -83,7 +83,7 @@ fn account_of(ctx: &SocialCtx, account: &str) -> Result<Account, Failure> {
         ("mixpeek", None) => Ok(Account { account: name.clone(), profile: sb::PROFILE.into(), username: name }),
         (_, None) => Err(Failure::refused(
             StatusCode::BAD_REQUEST,
-            format!("TikTok account {name:?} has no browser profile: sign it in to a profile and set {key} to that profile's name"),
+            format!("TikTok account {name:?} has no browser profile: add it in the Social tab with its handle and the profile it is signed in to (or set {key} to that profile's name)"),
         )),
     }
 }
