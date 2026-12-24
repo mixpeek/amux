@@ -45,6 +45,11 @@ chk "clippy --workspace --lib --quiet -- -D warnings" clippy --workspace --all-t
 grep -q 'verdict=cargo_lib_check_first' "$T/out" && ok "it says so (verdict=cargo_lib_check_first)" || bad "no verdict: $(tail -3 "$T/out")"
 chk "check -p amux-server --lib" check -p amux-server --lib --tests
 grep -c 'build(s) at a time, each capped' "$T/out" | grep -qx 1 && ok "both steps run in one turn of the build line" || bad "turns taken: $(grep -c 'build(s) at a time, each capped' "$T/out")"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\necho "error: the library is broken" >&2\nexit 101\n' "$T" > "$T/bin/cargo"
+run bash "$ROOT/scripts/safe-cargo.sh" clippy --workspace --all-targets; _rc=$?
+[ "$_rc" = 101 ] && [ "$(wc -l < "$T/calls" | tr -d ' ')" = 1 ] && grep -q 'the library is broken' "$T/out" && grep -q 'verdict=cargo_lib_check_failed' "$T/out" \
+  && ok "a library that fails stops there, with its error and exit code" || bad "failed library: rc $_rc calls $(tr '\n' '|' < "$T/calls") $(tail -2 "$T/out")"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$T" > "$T/bin/cargo"
 one check -p amux-core --all-targets
 one clippy --workspace --all-targets --release
 one check --workspace -- --all-targets

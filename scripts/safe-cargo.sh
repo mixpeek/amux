@@ -698,9 +698,17 @@ esac
 # would replace this process before it could.
 if [ -n "$_first_says" ]; then
   # CMD ends with the caller's own arguments; the first step has its own.
-  _t0=$(date +%s); _src=0
-  "${CMD[@]:0:$(( ${#CMD[@]} - $# ))}" "${_first[@]}" >/dev/null 2>&1 || _src=$?
+  _t0=$(date +%s); _src=0; _out="$(mktemp "${TMPDIR:-/tmp}/safe-cargo-first.XXXXXX")"
+  "${CMD[@]:0:$(( ${#CMD[@]} - $# ))}" "${_first[@]}" >"$_out" 2>&1 || _src=$?
   echo "safe-cargo.sh: ${_first_says%%|*} in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=${_first_says##*|})" >&2
+  # A library that does not pass fails the full command too, and with no result to
+  # reuse that one compiled the pair side by side again (15.1 GB, 2026-12-24).
+  if [ "$_src" != 0 ] && [ "${_first_says##*|}" = cargo_lib_check_first ]; then
+    cat "$_out" >&2; rm -f "$_out"
+    echo "safe-cargo.sh: the libraries did not pass ${1}, so the rest was not run (rc $_src, verdict=cargo_lib_check_failed)" >&2
+    exit "$_src"
+  fi
+  rm -f "$_out"
 fi
 rc=0
 "${CMD[@]}" || rc=$?
