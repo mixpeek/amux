@@ -1844,6 +1844,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <nav id="sq-sections" class="sq-side-list"></nav>
     <div class="sq-side-h">Channels</div>
     <nav id="sq-channels" class="sq-side-list"></nav>
+    <div class="sq-side-h">Responsible worker</div>
+    <select id="sq-worker" class="input sq-worker" aria-label="Show posts of one responsible worker" onchange="_sqWorkerSet(this.value)"><option value="">Every worker</option></select>
   </aside>
   <div class="sq-main-col">
     <div class="sq-top">
@@ -1864,6 +1866,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="sq-actions" id="sq-actions" onclick="if(event.target.closest('button'))_sqMoreClose()">
         <button class="btn sq-phone-only" onclick="_sqNav(0)">Go to today</button>
         <button class="btn sq-phone-only" onclick="_sqLoad()">Refresh</button>
+        <select id="sq-worker-more" class="input sq-worker" aria-label="Show posts of one responsible worker" onchange="_sqWorkerSet(this.value)"><option value="">Every worker</option></select>
         <button class="btn" id="sq-slots-btn" onclick="_sqSlotsEdit()">Posting slots</button>
       </div>
       <button class="btn sq-more-btn" id="sq-more-btn" onclick="_sqMoreToggle(event)" aria-label="More queue actions" aria-haspopup="true" aria-expanded="false">&#x22EF;</button>

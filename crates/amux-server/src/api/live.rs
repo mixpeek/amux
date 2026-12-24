@@ -44,7 +44,7 @@ pub fn keys_for_table(table: &str) -> &'static [&'static str] {
         "outbound_requests" | "bridge_outbound" | "_amux_approval_cards" => &["outbound"],
         "crm_touches" => &["outbound", "crm"],
         "social_queue" => &["outbound", "social"],
-        "social_slots" | "social_posts" => &["social"],
+        "social_slots" | "social_posts" | "social_accounts" | "social_account_checks" => &["social"],
         "calls" => &["calls"],
         "schedules" | "schedule_runs" | "schedule_audit" => &["schedules"],
         "cal_events" => &["calendar"],

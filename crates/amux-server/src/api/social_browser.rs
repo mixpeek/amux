@@ -82,7 +82,7 @@ pub(crate) fn start_body(profile: &str, url: &str) -> Value {
 
 /// Whether `url` is a platform's sign-in page rather than the page asked for:
 /// the session was refused, which no retry fixes.
-fn signin_wall(url: &str) -> bool {
+pub(crate) fn signin_wall(url: &str) -> bool {
     let u = url.to_ascii_lowercase();
     ["linkedin.com/authwall", "linkedin.com/login", "linkedin.com/uas/login", "linkedin.com/checkpoint", "x.com/i/flow/login", "x.com/login", "tiktok.com/login", "threads.com/login", "threads.net/login"]
         .iter()
@@ -221,8 +221,8 @@ fn is_draft(d: &Draft) -> bool {
 /// Posting as a person is named, never a default: with the public switch on
 /// for every platform, a caller asking for "linkedin" could expect a company
 /// page and post on the owner's own profile instead.
-fn account_ok(account: &str) -> bool {
-    target(account).is_some()
+fn account_ok(ctx: &SocialCtx, account: &str) -> bool {
+    target(ctx, account).is_some()
 }
 
 /// Where one account's composer lives and how to drive it.
@@ -278,12 +278,18 @@ const PAGE: Target = Target {
     list_url: "https://www.linkedin.com/company/146906104/admin/page-posts/published/",
 };
 
-fn target(account: &str) -> Option<&'static Target> {
+fn target(ctx: &SocialCtx, account: &str) -> Option<&'static Target> {
     let account = account.trim();
     if account == PERSONAL.account {
         return Some(personal_target());
     }
-    [&PAGE].into_iter().find(|t| t.account == account).or_else(|| env_page(account))
+    [&PAGE].into_iter().find(|t| t.account == account).or_else(|| env_page(ctx, account))
+}
+
+/// What the account check needs to see who a LinkedIn account posts as: the
+/// composer page, when it is ready, and whether it posts as this account.
+pub(crate) fn linkedin_probe(ctx: &SocialCtx, account: &str) -> Option<(String, String, String)> {
+    target(ctx, account).map(|t| (t.url.to_string(), t.ready_js.to_string(), t.identity_js.to_string()))
 }
 
 /// The owner's own profile, checked to post as the name LinkedIn shows on the
@@ -315,7 +321,7 @@ fn personal_for(name: &str) -> Target {
 
 /// `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>` as (page id, page name): digits, a
 /// `|`, then the name the page's composer shows, for example `12345|Acme`.
-fn page_spec(raw: &str) -> Option<(String, String)> {
+pub(crate) fn page_spec(raw: &str) -> Option<(String, String)> {
     let (id, name) = raw.trim().split_once('|')?;
     let (id, name) = (id.trim(), name.trim());
     let name_ok = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '&'));
@@ -343,15 +349,16 @@ fn page_target(account: &str, id: &str, name: &str) -> Target {
     }
 }
 
-/// A page from `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>`, built once per distinct
-/// setting and kept for the life of the process.
-fn env_page(account: &str) -> Option<&'static Target> {
+/// A page from `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>` (server.env, the process
+/// environment, or an account added in the Social tab), built once per
+/// distinct setting and kept for the life of the process.
+fn env_page(ctx: &SocialCtx, account: &str) -> Option<&'static Target> {
     static PAGES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static Target>>> = std::sync::OnceLock::new();
     let slug: String = account.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
     if slug.is_empty() {
         return None;
     }
-    let raw = std::env::var(format!("AMUX_SOCIAL_LINKEDIN_PAGE_{slug}")).ok()?;
+    let raw = social::env_val(ctx, &format!("AMUX_SOCIAL_LINKEDIN_PAGE_{slug}"))?;
     let Some((id, name)) = page_spec(&raw) else {
         tracing::warn!(platform = "linkedin", account, verdict = "social_linkedin_page_setting_invalid", measured = true, n_considered = 1,
             "AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT> must read <page id>|<page name>; this account has no page");
@@ -363,8 +370,8 @@ fn env_page(account: &str) -> Option<&'static Target> {
 }
 
 /// Whether `account` posts as a company page through the browser.
-pub fn is_page(account: &str) -> bool {
-    target(account).is_some_and(|t| t.account != PERSONAL.account)
+pub fn is_page(ctx: &SocialCtx, account: &str) -> bool {
+    target(ctx, account).is_some_and(|t| t.account != PERSONAL.account)
 }
 
 /// Run a JavaScript expression in the LinkedIn session's page.
@@ -442,7 +449,7 @@ async fn caption_in_editor(state: &AppState, editor: &str, caption: &str) -> Res
 const CAPTION_SETTLE_S: u64 = 3;
 
 /// Close the composer without posting, discarding what was typed.
-async fn discard(state: &AppState) {
+pub(crate) async fn discard(state: &AppState) {
     let _ = super::browser::drive(state, SESSION, "key", json!({"key": "Escape"})).await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     let _ = eval(state, "(()=>{const b=[...document.querySelectorAll('button')].find(b=>/^\\s*discard\\s*$/i.test(b.innerText||''));if(b){b.click();return true}return false})()").await;
@@ -606,7 +613,7 @@ impl Publisher for LinkedIn {
     }
 
     fn check(&self, ctx: &SocialCtx, d: &Draft) -> Result<(), Failure> {
-        if !account_ok(&d.account) {
+        if !account_ok(ctx, &d.account) {
             return Err(Failure::refused(
                 StatusCode::BAD_REQUEST,
                 format!(
@@ -640,7 +647,7 @@ impl Publisher for LinkedIn {
         Box::pin(async move {
             self.check(ctx, d)?;
             let _one = PUBLISHING.lock().await;
-            let out = linkedin_publish(state, d).await;
+            let out = linkedin_publish(ctx, state, d).await;
             release(state).await;
             out
         })
@@ -690,9 +697,9 @@ fn page_metrics(rows: &Value, urn: &str) -> Result<Value, String> {
         "sources": {"page_analytics": {"measured": true}}}))
 }
 
-async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Failure> {
+async fn linkedin_publish(ctx: &SocialCtx, state: &AppState, d: &Draft) -> Result<Published, Failure> {
         {
-            let t = target(&d.account).expect("checked");
+            let t = target(ctx, &d.account).expect("checked");
             compose(state, t, d).await?;
             // The last read before anything is sent: the post goes out only
             // with the caption in the box (amux-gtm, 2026-10-30).
@@ -948,7 +955,13 @@ mod tests {
         let mut d = draft("hi", None);
         d.account = "amux".into();
         assert!(p.check(&open, &d).is_ok(), "the amux company page posts");
-        assert_eq!(target("amux").map(|t| t.url), Some(PAGE.url));
+        assert_eq!(target(&open, "amux").map(|t| t.url), Some(PAGE.url));
+        let added = ctx(&[("AMUX_SOCIAL_PUBLIC", "1"), ("AMUX_SOCIAL_LINKEDIN_PAGE_ACME_CO", "555|Acme")]);
+        let mut acme = draft("hi", None);
+        acme.account = "acme-co".into();
+        assert!(p.check(&added, &acme).is_ok(), "a page from the social config posts: {:?}", p.check(&added, &acme).err());
+        assert!(p.check(&open, &acme).is_err(), "and without it is refused");
+        assert!(is_page(&added, "acme-co"));
         assert_eq!(page_spec("88001262|Mixpeek"), Some(("88001262".into(), "Mixpeek".into())));
         for bad in ["88001262", "abc|Mixpeek", "1|", "1|a')+alert(1)//"] {
             assert_eq!(page_spec(bad), None, "{bad}");
@@ -986,34 +999,40 @@ pub struct X;
 
 /// One X account amux can post as: the browser profile it is signed in to,
 /// and the handle that profile must show before anything is typed.
-struct XAccount {
-    account: &'static str,
-    profile: String,
-    handle: String,
+pub(crate) struct XAccount {
+    pub(crate) account: String,
+    pub(crate) profile: String,
+    pub(crate) handle: String,
 }
 
-fn x_account(ctx: &SocialCtx, account: &str) -> Result<XAccount, Failure> {
-    match account.trim() {
-        "ethan" => Ok(XAccount { account: "ethan", profile: PROFILE.into(), handle: "ethansteininger".into() }),
-        "amux" => {
-            let handle = social::env_val(ctx, "AMUX_X_AMUX_HANDLE")
-                .map(|h| h.trim().trim_start_matches('@').to_lowercase())
-                .filter(|h| !h.is_empty())
-                .ok_or_else(|| Failure::refused(
-                    StatusCode::FAILED_DEPENDENCY,
-                    "the amux X account is not set up: sign it in to the `amux-x` browser profile and set AMUX_X_AMUX_HANDLE to its handle",
-                ))?;
-            let profile = social::env_val(ctx, "AMUX_X_AMUX_PROFILE")
-                .map(|p| p.trim().to_string())
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| "amux-x".into());
-            Ok(XAccount { account: "amux", profile, handle })
-        }
-        other => Err(Failure::refused(
-            StatusCode::BAD_REQUEST,
-            format!("name the X account: \"ethan\" posts as @ethansteininger, \"amux\" as the company account; {other:?} is not one"),
-        )),
+/// "ethan" is built in; any other account is `AMUX_X_<ACCOUNT>_HANDLE` and
+/// `AMUX_X_<ACCOUNT>_PROFILE`, from server.env or an account added in the
+/// Social tab. "amux" keeps its default profile, `amux-x`.
+pub(crate) fn x_account(ctx: &SocialCtx, account: &str) -> Result<XAccount, Failure> {
+    let name = account.trim().trim_start_matches('@');
+    if name == "ethan" {
+        return Ok(XAccount { account: "ethan".into(), profile: PROFILE.into(), handle: "ethansteininger".into() });
     }
+    if name.is_empty() {
+        return Err(Failure::refused(StatusCode::BAD_REQUEST, "name the X account: \"ethan\" posts as @ethansteininger, \"amux\" as the company account"));
+    }
+    let slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    let handle = social::env_val(ctx, &format!("AMUX_X_{slug}_HANDLE"))
+        .map(|h| h.trim().trim_start_matches('@').to_lowercase())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| Failure::refused(
+            StatusCode::FAILED_DEPENDENCY,
+            format!("the X account {name:?} is not set up: add it in the Social tab with its handle and browser profile (or set AMUX_X_{slug}_HANDLE)"),
+        ))?;
+    let profile = social::env_val(ctx, &format!("AMUX_X_{slug}_PROFILE"))
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .or_else(|| (slug == "AMUX").then(|| "amux-x".to_string()))
+        .ok_or_else(|| Failure::refused(
+            StatusCode::FAILED_DEPENDENCY,
+            format!("the X account {name:?} has no browser profile: add it in the Social tab (or set AMUX_X_{slug}_PROFILE)"),
+        ))?;
+    Ok(XAccount { account: name.to_ascii_lowercase(), profile, handle })
 }
 const X_COMPOSE: &str = "https://x.com/compose/post";
 const X_EDITOR: &str = "[role=dialog] [data-testid=tweetTextarea_0]";
@@ -1112,7 +1131,7 @@ async fn x_publish(state: &AppState, d: &Draft, acct: &XAccount) -> Result<Publi
             x_compose(state, d, acct).await?;
             if is_draft(d) {
                 x_discard(state).await;
-                tracing::info!(platform = "x", account = acct.account, chars = d.caption.chars().count(), file = !d.file.is_empty(),
+                tracing::info!(platform = "x", account = %acct.account, chars = d.caption.chars().count(), file = !d.file.is_empty(),
                     verdict = "social_browser_draft_composed", "X post composed and discarded (privacy draft)");
                 return Err(Failure::refused(StatusCode::OK, "composed in X's composer and discarded: privacy was draft, nothing was posted")
                     .with(json!({"draft": true, "composed": true})));
@@ -1139,7 +1158,7 @@ async fn x_publish(state: &AppState, d: &Draft, acct: &XAccount) -> Result<Publi
             let Some(id) = url.split("/status/").nth(1).map(|s| s.split(['/', '?']).next().unwrap_or("").to_string()).filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())) else {
                 return Err(Failure::uncertain(format!("clicked Post, but X showed no link to the post within 30 s: check @{handle} before resending")));
             };
-            tracing::info!(platform = "x", account = acct.account, post_id = %id, verdict = "social_browser_posted", "X post published through the browser");
+            tracing::info!(platform = "x", account = %acct.account, post_id = %id, verdict = "social_browser_posted", "X post published through the browser");
             Ok(Published {
                 post_id: id,
                 url,

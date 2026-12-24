@@ -2,7 +2,7 @@
 // api/social_slots.rs). Owner, 2026-12-23: a calendar of post cards by day,
 // with sections (Schedule, Needs review, History, Analytics) and channels on
 // the side. These pin: cards land in their day's column with network, account,
-// caption, time and the worker that queued them; a held post is decided from
+// caption, time and the worker responsible for them; a held post is decided from
 // its card; the card's ⋯ cancels after a confirmation; channels and sections
 // filter; New post always queues (never publishes straight out); and on a
 // phone the controls stay ONE row above a week strip, with touch targets.
@@ -32,6 +32,16 @@ const ANALYTICS = {
 };
 const SLOTS = { measured: true, n_considered: 1, slots: [{ platform: 'x', account: 'amux', times: ['mon 09:00', 'tue 09:00'], tz: '', next_free: at(1, 9), next_free_local: 'Tue 09:00' }] };
 const PLATFORMS = { platforms: ['x', 'linkedin', 'instagram', 'youtube'].map((p) => ({ platform: p, status: 'built', account: '' })) };
+
+const signed = at(0, 0, 5);
+const ACCOUNTS = { measured: true, n_considered: 3, n_checked: 2, accounts: [
+  { platform: 'threads', account: 'acme', handle: 'acmehq', profile: 'acme-th', connector: '', page: '', sources: ['Social tab'], added: true,
+    signin: { state: 'signed_out', measured: true, checked_at: signed, seen: 'other', detail: 'signed in as @other, not @acmehq' } },
+  { platform: 'tiktok', account: 'mixpeek', handle: 'mixpeek', profile: 'ethan', connector: '', page: '', sources: ['built in'], added: false,
+    signin: { state: 'unchecked', measured: false, detail: 'never checked' } },
+  { platform: 'x', account: 'amux', handle: 'amuxhq', profile: 'amux-x', connector: '', page: '', sources: ['built in'], added: false,
+    signin: { state: 'signed_in', measured: true, checked_at: signed, seen: 'amuxhq', detail: 'signed in as @amuxhq' } },
+] };
 
 type Hooks = { cancelled?: number[]; approved?: number[]; created?: unknown[] };
 
@@ -66,6 +76,7 @@ async function openSocial(page: Page, hooks: Hooks = {}) {
   await page.route(/\/api\/social\/analytics\?/, (route) => route.fulfill({ json: ANALYTICS }));
   await page.route(/\/api\/social\/slots$/, (route) => route.fulfill({ json: SLOTS }));
   await page.route(/\/api\/social$/, (route) => route.fulfill({ json: PLATFORMS }));
+  await page.route(/\/api\/social\/accounts$/, (route) => route.request().method() === 'GET' ? route.fulfill({ json: ACCOUNTS }) : route.fallback());
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction("typeof switchView === 'function' && typeof _sqLoad === 'function'");
@@ -93,7 +104,8 @@ test('Social scheduler: cards by day, held posts decided on the card, ⋯ cancel
   await expect(card(page, 101)).toContainText('Eight agents fixed 23 bugs overnight');
   await expect(card(page, 101).locator('.sq-acct-n')).toHaveText('amux');
   await expect(card(page, 101).locator('.sq-logo')).toHaveCount(1);
-  await expect(card(page, 101).locator('.sq-by')).toHaveAttribute('title', 'Queued by amux-gtm');
+  await expect(card(page, 101).locator('.sq-by')).toHaveAttribute('title', 'Responsible: amux-gtm');
+  await expect(card(page, 101).locator('.sq-by')).toHaveText('amux-gtm');
   await expect(card(page, 102).locator('.cx-pill')).toHaveText('awaiting approval');
 
   // Needs review shows the count and only held posts; approving asks first.
@@ -220,6 +232,8 @@ test('Social scheduler on desktop: sections and channels on the side, Posting sl
   await expect(page.locator('#sq-slots-btn')).toBeVisible();
   await expect(page.locator('#sq-more-btn')).toBeHidden();
   await expect(page.locator('#sq-range')).not.toBeEmpty();
+  // Every control in the bar is whole, none scrolled off its end.
+  expect(await page.locator('#sq-bar').evaluate((e) => e.scrollWidth - e.clientWidth), 'the bar is not cut').toBeLessThanOrEqual(0);
   // Next moves the calendar forward by a page of days.
   const first = await page.locator('#sq-list .sq-col').first().getAttribute('data-day');
   await page.locator('#sq-datenav .btn[aria-label="Later days"]').click();
@@ -227,4 +241,121 @@ test('Social scheduler on desktop: sections and channels on the side, Posting sl
   await page.locator('.sq-today').click();
   await expect(page.locator('#sq-list .sq-col').first()).toHaveAttribute('data-day', first!);
   if (process.env.SQ_SHOT) await page.screenshot({ path: process.env.SQ_SHOT.replace('.png', '-desk.png') });
+});
+
+const section = async (page: Page, v: string) => {
+  if (desktop(page)) await page.locator(`#sq-sections .sq-nav[data-v="${v}"]`).click();
+  else await page.locator('#sq-sec-pick').selectOption(v);
+};
+const more = async (page: Page) => { if (!desktop(page)) await page.locator('#sq-more-btn').click(); };
+const acct = (page: Page, p: string, a: string) => page.locator(`#sq-accounts .sq-acct[data-platform="${p}"][data-account="${a}"]`);
+const fits = async (page: Page, sel: string) => {
+  for (const el of await page.locator(sel).all()) {
+    expect(await el.evaluate((b) => b.scrollWidth - b.clientWidth), 'its words fit: ' + await el.textContent()).toBeLessThanOrEqual(0);
+    if (!desktop(page)) expect((await el.boundingBox())!.height, 'touch target: ' + await el.textContent()).toBeGreaterThanOrEqual(44);
+  }
+};
+
+test('Accounts: sign-in state per account, Check, and adding one', async ({ page }) => {
+  const added: any[] = [], checks: any[] = [];
+  await page.route(/\/api\/social\/accounts$/, async (route) => {
+    const b = route.request().postDataJSON();
+    added.push(b);
+    if (!b.profile) return route.fulfill({ status: 400, json: { ok: false, error: 'pick a profile' } });
+    return route.fulfill({ status: 201, json: { ok: true } });
+  });
+  await page.route(/\/api\/browser\/profiles/, (route) => route.fulfill({ json: { profiles: [{ name: 'acme-x' }, { name: 'ethan' }] } }));
+  await page.route(/\/api\/social\/accounts\/check$/, (route) => { checks.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, signin: { state: 'signed_in', detail: 'signed in as @mixpeek' } } }); });
+  await openSocial(page);
+  // One account is signed out, and the side list says so before it is opened.
+  if (desktop(page)) await expect(page.locator('#sq-sections .sq-nav[data-v="accounts"] .sq-badge')).toHaveText('1');
+  await section(page, 'accounts');
+  await expect(acct(page, 'x', 'amux').locator('.cx-pill')).toHaveText('signed in');
+  await expect(acct(page, 'threads', 'acme').locator('.cx-pill')).toHaveText('signed out');
+  await expect(acct(page, 'threads', 'acme')).toContainText('signed in as @other, not @acmehq');
+  await expect(acct(page, 'tiktok', 'mixpeek').locator('.cx-pill')).toHaveText('not checked');
+  // Only an account added here can be removed here.
+  await expect(acct(page, 'threads', 'acme').locator('.sq-acct-remove')).toHaveCount(1);
+  await expect(acct(page, 'x', 'amux').locator('.sq-acct-remove')).toHaveCount(0);
+  await fits(page, '#sq-accounts .btn');
+  if (process.env.SQ_SHOT_ACCT) await page.screenshot({ path: process.env.SQ_SHOT_ACCT });
+  await acct(page, 'tiktok', 'mixpeek').locator('.sq-check').click();
+  await expect.poll(() => checks).toEqual([{ platform: 'tiktok', account: 'mixpeek' }]);
+
+  await page.locator('#sq-acct-add').click();
+  // The fields follow the network.
+  await page.locator('#sq-ac-platform').selectOption('linkedin');
+  await expect(page.locator('#sq-ac-page')).toBeVisible();
+  await expect(page.locator('#sq-ac-profile')).toBeHidden();
+  await page.locator('#sq-ac-platform').selectOption('x');
+  await expect(page.locator('#sq-ac-page')).toBeHidden();
+  await page.locator('#sq-ac-account').fill('acme');
+  await page.locator('#sq-ac-handle').fill('@acme');
+  if (process.env.SQ_SHOT_ADD) await page.screenshot({ path: process.env.SQ_SHOT_ADD });
+  await page.locator('#modal-btns .btn.primary').click();
+  // A refusal keeps what was typed.
+  await expect(page.locator('.sq-form-err')).toContainText('pick a profile');
+  await expect(page.locator('#sq-ac-account')).toHaveValue('acme');
+  await page.locator('#sq-ac-profile').selectOption('acme-x');
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => added.length).toBe(2);
+  expect(added[1]).toEqual({ platform: 'x', account: 'acme', handle: '@acme', profile: 'acme-x' });
+  await expect(page.locator('#modal-backdrop.open')).toHaveCount(0);
+});
+
+test('An account list that did not load says so', async ({ page }) => {
+  await openSocial(page);
+  await page.route(/\/api\/social\/accounts$/, (route) => route.fulfill({ status: 404, json: { error: 'not found' } }));
+  await page.evaluate('_sqLoad()');
+  await expect(page.locator('#sq-note')).toContainText('Could not load accounts');
+  await section(page, 'accounts');
+  await expect(page.locator('#sq-list')).toContainText('The account list did not load');
+  await expect(page.locator('#sq-list .sq-acct')).toHaveCount(0);
+});
+
+test('Responsible worker: on each card, filtered by, reassigned, and named on a new post', async ({ page }) => {
+  const assigned: any[] = [], created: any[] = [];
+  await page.route(/\/api\/social\/queue\/101\/assign$/, (route) => { assigned.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
+  await openSocial(page, { created });
+  // The list is set in the same step as the click: a live update replaces it.
+  const clickWithWorkers = (sel: string, text: string) => page.evaluate(([css, t]) => {
+    (0, eval)("sessions = [{ name: 'amux-gtm' }, { name: 'amux-social-media' }]");
+    [...document.querySelectorAll<HTMLElement>(css)].find((b) => (b.textContent || '').includes(t))!.click();
+  }, [sel, text]);
+  await expect(card(page, 101).locator('.sq-by')).toHaveText('amux-gtm');
+  await expect(card(page, 101).locator('.sq-by span')).toBeVisible();
+  if (process.env.SQ_SHOT_CARD) await page.screenshot({ path: process.env.SQ_SHOT_CARD });
+  // The ⋯ on a card reassigns it.
+  await card(page, 101).locator('.sq-card-more').click();
+  await expect(page.locator('#sq-menu .btn', { hasText: 'Responsible worker' })).toBeVisible();
+  await clickWithWorkers('#sq-menu .btn', 'Responsible worker');
+  await page.locator('#sq-assign-to').selectOption('amux-social-media');
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => assigned).toEqual([{ session: 'amux-social-media' }]);
+  // A post nobody answers for says so.
+  await section(page, 'history');
+  await expect(card(page, 103).locator('.sq-by')).toHaveText('nobody');
+  // The filter narrows the posts, and on a phone the ⋯ shows that it is on.
+  await section(page, 'review');
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(1);
+  await more(page);
+  const filter = page.locator(desktop(page) ? '#sq-worker' : '#sq-worker-more');
+  if (!desktop(page)) expect((await filter.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await filter.selectOption('amux-gtm');
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(0);
+  await expect(page.locator('#social-view')).toHaveAttribute('data-worker', 'amux-gtm');
+  await more(page);
+  await filter.selectOption('');
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(1);
+  // New post names one.
+  await section(page, 'schedule');
+  await expect(page.locator('#sq-new-btn')).toBeVisible();
+  await clickWithWorkers('#sq-new-btn', '');
+  await page.locator('.sq-net', { hasText: 'LinkedIn' }).click();
+  await page.locator('#sq-new-cap').fill('Hello');
+  await page.locator('#sq-new-worker').selectOption('amux-social-media');
+  if (process.env.SQ_SHOT_NEW) { await page.locator('#sq-new-worker').scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.SQ_SHOT_NEW }); }
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => created.length).toBe(1);
+  expect(created[0].responsible).toBe('amux-social-media');
 });

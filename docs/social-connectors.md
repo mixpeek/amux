@@ -82,6 +82,47 @@ half-queued. The `social-publish` job (every 30s) publishes rows that are due:
   stopped mid-post. The post may be live, so it is never sent again on its
   own. Check the platform, then `cancel` it or `reschedule <id> now --force`.
 
+### Accounts
+
+The Social tab's Accounts section lists every account amux can post as, with its latest sign-in
+check. **Add account** takes a platform, a name for posts to use, the handle it
+is signed in as, and the saved browser profile that holds the sign-in (X,
+Threads, TikTok), the connector (YouTube, Instagram) or the company page as
+`id|name` (LinkedIn). Rows are stored in the `social_accounts` table.
+
+Accounts named in server.env keep working and are listed too:
+`AMUX_SOCIAL_<PLATFORM>_ACCOUNT`, `AMUX_THREADS_PROFILE_<ACCOUNT>`,
+`AMUX_TIKTOK_PROFILE_<ACCOUNT>` and `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>`. A key
+in server.env wins over a row of the same name.
+
+**Check** reads who the account is signed in as: through the platform's API
+when it posts that way, else by opening its browser profile as a publish does.
+The state is `signed_in`, `signed_out` (also when it is signed in as someone
+else), `unmeasured` when the check could not tell, or `unchecked`.
+
+A post for an account amux does not know (400 `unknown_account`), or one whose
+last check found it signed out (409 `signed_out`), is refused when it is queued
+and the error names the fix. An unchecked or unmeasured account is accepted.
+
+| Route | Who |
+|---|---|
+| `GET /api/social/accounts` | anyone signed in |
+| `POST /api/social/accounts/check` `{"platform", "account"}` | anyone signed in |
+| `POST /api/social/accounts`, `DELETE /api/social/accounts/<platform>/<account>` | the owner |
+
+### The responsible worker
+
+A queued post's `session` is the worker that answers for it: the one that queued
+it, or the one the owner names (`"responsible"`, or New post in the Social tab).
+Each card in the tab shows it, and the tab filters by it
+(`GET /api/social/queue?session=`). The owner reassigns it from the card's ⋯ (`POST /api/social/queue/<id>/assign`
+`{"session", "reason"}`), and each change is kept in `social_queue_assignments`.
+
+When a post ends `failed` or `uncertain`, that worker gets one message with the
+post id, platform, account and reason. The row's `notify_note` says who was
+told, or why nobody was. A refused delivery is tried again every 10 minutes for
+a day.
+
 ### Adding a platform
 
 A platform is one `Publisher` (`social_publish.rs`): `check` (no network, run at

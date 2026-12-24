@@ -8136,8 +8136,32 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_sqAcctAdd": {
+      "kind": "command._sqAcctAdd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqAcctRemove": {
+      "kind": "command._sqAcctRemove",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqAssign": {
+      "kind": "command._sqAssign",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_sqCancel": {
       "kind": "command._sqCancel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqCheck": {
+      "kind": "command._sqCheck",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

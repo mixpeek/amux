@@ -1424,6 +1424,12 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("social_queue", "claimed_at", false),
     ("social_queue", "created_at", false),
     ("social_queue", "updated_at", false),
+    // Accounts and the responsible worker (social_accounts migration): social_accounts.rs, the same clock.
+    ("social_queue", "notified_at", false),
+    ("social_queue_assignments", "at", false),
+    ("social_accounts", "added_at", false),
+    ("social_accounts", "updated_at", false),
+    ("social_account_checks", "checked_at", false),
     // Posting slots (0192): social_slots.rs writes social::now(), epoch seconds.
     ("social_slots", "updated_at", false),
     // Map store (0128): map_store::now() is epoch seconds as f64.

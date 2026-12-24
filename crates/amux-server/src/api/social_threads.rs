@@ -44,6 +44,12 @@ struct Account {
     username: String,
 }
 
+/// The browser profile and username an account posts as (the account check
+/// reads who is signed in through the same answer).
+pub(crate) fn browser_account(ctx: &SocialCtx, account: &str) -> Result<(String, String), Failure> {
+    account_of(ctx, account).map(|a| (a.profile, a.username))
+}
+
 fn account_of(ctx: &SocialCtx, account: &str) -> Result<Account, Failure> {
     let name = account.trim().trim_start_matches('@').to_ascii_lowercase();
     if name.is_empty() {
@@ -51,8 +57,13 @@ fn account_of(ctx: &SocialCtx, account: &str) -> Result<Account, Failure> {
     }
     let key = format!("AMUX_THREADS_PROFILE_{}", name.to_ascii_uppercase().replace(['-', '.'], "_"));
     let profile = social::env_val(ctx, &key).map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    // The username it must be signed in as, when it differs from the account
+    // name (an account added in the Social tab with its handle).
+    let handle = social::env_val(ctx, &format!("AMUX_THREADS_HANDLE_{}", name.to_ascii_uppercase().replace(['-', '.'], "_")))
+        .map(|h| h.trim().trim_start_matches('@').to_ascii_lowercase())
+        .filter(|h| !h.is_empty());
     match (name.as_str(), profile) {
-        (_, Some(profile)) => Ok(Account { account: name.clone(), profile, username: name }),
+        (_, Some(profile)) => Ok(Account { account: name.clone(), profile, username: handle.unwrap_or(name) }),
         ("mixpeek" | "mixpeekai", None) => Ok(Account { account: name, profile: sb::PROFILE.into(), username: "mixpeekai".into() }),
         (_, None) => Err(Failure::refused(
             StatusCode::BAD_REQUEST,

@@ -332,7 +332,7 @@ fn keep_media(dir: &std::path::Path, mut drafts: Vec<Draft>) -> Result<Vec<Draft
     Ok(drafts)
 }
 
-pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, drafts: Vec<Draft>, when: When, reason: &str) -> Response {
+pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, drafts: Vec<Draft>, when: When, reason: &str, responsible: Option<&str>) -> Response {
     let at = social::now();
     if let When::At(w) = when {
         if w < at - 60 {
@@ -351,6 +351,15 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
             f.detail = json!({"platform": d.platform});
             return f.response();
         }
+    }
+    // An unknown or signed-out account is refused now, not at publish time.
+    match state.store.read() {
+        Ok(conn) => {
+            if let Err(r) = super::social_accounts::gate(ctx, &conn, &drafts) {
+                return r;
+            }
+        }
+        Err(e) => return social::err(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
     // Refuse before anything is written when an account cannot take a slotted
     // post. The pick itself is redone inside the write, where it is atomic.
@@ -378,7 +387,7 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
         Ok(d) => d,
         Err(e) => return social::err(StatusCode::BAD_REQUEST, e),
     };
-    let session = social::caller(headers);
+    let session = responsible.map(str::to_string).unwrap_or_else(|| social::caller(headers));
     let held = needs_owner(ctx, headers, &drafts);
     let rows: Vec<(String, String, String)> = drafts
         .iter()
@@ -525,9 +534,15 @@ pub struct QueueQuery {
     /// recent-and-upcoming window).
     #[serde(default)]
     pub since: Option<i64>,
+    /// Only the posts this worker answers for.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
-const QUEUE_COLS: &str = "id, group_id, platform, account, draft, scheduled_at, status, attempts, next_attempt_at, error, post_row, post_id, url, session, created_at, updated_at, notes";
+const QUEUE_COLS: &str = "id, group_id, platform, account, draft, scheduled_at, status, attempts, next_attempt_at, error, post_row, post_id, url, session, created_at, updated_at, notes,
+    notified_at, notify_note,
+    (SELECT by FROM social_queue_assignments a WHERE a.queue_id = social_queue.id ORDER BY a.id DESC LIMIT 1),
+    (SELECT at FROM social_queue_assignments a WHERE a.queue_id = social_queue.id ORDER BY a.id DESC LIMIT 1)";
 
 fn queue_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let draft: Draft = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default();
@@ -539,19 +554,27 @@ fn queue_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "post_row": r.get::<_, Option<i64>>(10)?, "post_id": r.get::<_, String>(11)?, "url": r.get::<_, String>(12)?,
         "session": r.get::<_, String>(13)?, "created_at": r.get::<_, i64>(14)?, "updated_at": r.get::<_, i64>(15)?,
         "notes": r.get::<_, Option<String>>(16)?,
+        "notified_at": r.get::<_, Option<i64>>(17)?, "notify_note": r.get::<_, Option<String>>(18)?,
+        "reassigned_by": r.get::<_, Option<String>>(19)?, "reassigned_at": r.get::<_, Option<i64>>(20)?,
     }))
 }
 
 fn queue_rows(conn: &rusqlite::Connection, q: &QueueQuery) -> Vec<Value> {
     let sql = format!(
         "SELECT {QUEUE_COLS} FROM social_queue WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR group_id = ?2) AND (?4 IS NULL OR scheduled_at >= ?4)
+           AND (?5 IS NULL OR session = ?5)
          ORDER BY scheduled_at, id LIMIT ?3"
     );
     let limit = q.limit.unwrap_or(200).clamp(1, 2000);
     let status = q.status.clone().filter(|s| s != "all");
     conn.prepare(&sql)
-        .and_then(|mut st| Ok(st.query_map(rusqlite::params![status, q.group, limit, q.since], queue_json)?.flatten().collect()))
+        .and_then(|mut st| Ok(st.query_map(rusqlite::params![status, q.group, limit, q.since, q.session.as_deref().filter(|s| !s.is_empty())], queue_json)?.flatten().collect()))
         .unwrap_or_default()
+}
+
+/// One queued post as the queue lists it.
+pub(crate) fn queue_row(conn: &rusqlite::Connection, id: i64) -> Option<Value> {
+    conn.query_row(&format!("SELECT {QUEUE_COLS} FROM social_queue WHERE id = ?1"), [id], queue_json).ok()
 }
 
 pub async fn list(State(state): State<AppState>, Query(q): Query<QueueQuery>) -> Response {
@@ -625,10 +648,10 @@ pub async fn reschedule(State(state): State<AppState>, Path(id): Path<i64>, Json
         return social::err(StatusCode::CONFLICT, "this post may already be live (its last send got no answer); check the platform, then reschedule with force to send it again");
     }
     let states: &'static str = if b.force {
-        "UPDATE social_queue SET status = 'queued', scheduled_at = ?2, next_attempt_at = ?2, attempts = 0, error = NULL, updated_at = ?3
+        "UPDATE social_queue SET status = 'queued', scheduled_at = ?2, next_attempt_at = ?2, attempts = 0, error = NULL, notified_at = NULL, notify_note = NULL, updated_at = ?3
          WHERE id = ?1 AND status IN ('queued', 'failed', 'uncertain')"
     } else {
-        "UPDATE social_queue SET status = 'queued', scheduled_at = ?2, next_attempt_at = ?2, attempts = 0, error = NULL, updated_at = ?3
+        "UPDATE social_queue SET status = 'queued', scheduled_at = ?2, next_attempt_at = ?2, attempts = 0, error = NULL, notified_at = NULL, notify_note = NULL, updated_at = ?3
          WHERE id = ?1 AND status IN ('queued', 'failed')"
     };
     transition(&state, id, states, vec![id.into(), when.into(), social::now().into()], "reschedule").await
@@ -658,6 +681,8 @@ const PUBLISH_HUNG_S: i64 = 1800;
 /// One pass of the `social-publish` job: mark rows a dead process left mid-post
 /// as uncertain, then publish every due row. Returns a summary for the log.
 pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
+    // Accounts added in the Social tab answer for the env keys they stand in for.
+    let ctx = &super::social_accounts::with_registry(ctx, state);
     let at = social::now();
     if !hold_worker_posts(ctx) {
         release_held(state, at).await;
@@ -776,6 +801,14 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
                     _ => failed += 1,
                 }
                 let verdict = match status { "queued" => "social_queue_retry", "uncertain" => "social_queue_uncertain", _ => "social_queue_failed" };
+                // A platform's sign-in page is a measured sign-out: the next
+                // post for this account is refused when queued until a check
+                // finds it signed in again.
+                if super::social_browser::hit_signin_wall(&f) {
+                    super::social_accounts::record_check(state, &c.draft.platform, &c.draft.account, &super::social_accounts::Check {
+                        signed_in: Some(false), checked_at: at, seen: String::new(), detail: f.error.clone(), source: format!("publish of queue post {}", c.id),
+                    }).await;
+                }
                 tracing::warn!(job = "social-publish", id = c.id, platform = %c.draft.platform, attempts, verdict, error = %f.error, "queued social post not published");
                 if status != "queued" {
                     crate::api::amux_events::social_result(&c.draft.platform, &c.draft.account, &c.session, "", "", status, &f.error, "queue");
@@ -802,7 +835,10 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
     if !due.is_empty() {
         tracing::info!(job = "social-publish", measured = true, n_considered = due.len(), posted, retried, failed, uncertain, paced, "social queue pass");
     }
-    json!({"measured": true, "n_considered": due.len(), "posted": posted, "retried": retried, "failed": failed, "uncertain": uncertain, "paced": paced})
+    // Every failed or uncertain post, from this pass or the hung-publish
+    // sweep, is told to its responsible worker once.
+    let told = super::social_accounts::notify_failures(ctx, state).await;
+    json!({"measured": true, "n_considered": due.len(), "posted": posted, "retried": retried, "failed": failed, "uncertain": uncertain, "paced": paced, "notified": told})
 }
 
 /// Take one due row for this process. A row another pass already took is skipped.

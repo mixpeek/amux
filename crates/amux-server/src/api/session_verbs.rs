@@ -4618,9 +4618,17 @@ pub const SESSION_SCOPED_FIELDS: &[(&str, RenameDisposition)] = &[
         "social_posts",
         RenameDisposition::KeepForAudit("a post records which worker published it at the time"),
     ),
+    // The worker that answers for a queued post and is told when it fails; left
+    // on the old name, that message goes to nobody. What was published, and by
+    // whom, is social_posts.
+    ("social_queue", RenameDisposition::Migrate),
     (
-        "social_queue",
-        RenameDisposition::KeepForAudit("a queued post records which worker asked for it at the time"),
+        "social_queue_assignments.from_session",
+        RenameDisposition::KeepForAudit("a reassignment records the names it was made between at the time"),
+    ),
+    (
+        "social_queue_assignments.to_session",
+        RenameDisposition::KeepForAudit("a reassignment records the names it was made between at the time"),
     ),
     (
         "worker_resource_samples",

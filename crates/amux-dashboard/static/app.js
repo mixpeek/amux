@@ -98802,16 +98802,19 @@ _hkLoad();
 // media, caption, time and the worker that queued it. Sections: Schedule (the
 // calendar, or a list), Needs review (held posts, with Approve and Reject:
 // the server lets only a person decide), History (published, failed and
-// cancelled) and Analytics (30 days per account). Channels filter every
+// cancelled), Accounts (who each one is signed in as, api/social_accounts.rs)
+// and Analytics (30 days per account). Channels filter every
 // section. On a phone the calendar is a week strip and one day's posts.
 let _sqData = null;          // {queue, analytics, slots, platforms, error, since}
-let _sqSection = 'schedule'; // schedule | review | history | analytics
+let _sqSection = 'schedule'; // schedule | review | history | accounts | analytics
 let _sqChannel = 'all';      // all | a platform
 let _sqMode = 'calendar';    // calendar | list (Schedule only)
 let _sqStart = null;         // first day shown (local midnight, ms)
 let _sqDay = null;           // the phone's selected day (local midnight, ms)
+let _sqWorker = '';          // '' = every worker, else only the posts it answers for
+const _sqChecking = new Set(); // accounts whose sign-in check is running
 const _SQ_RECENT_DAYS = 14;
-const _SQ_SECTIONS = [['schedule', 'Schedule', 'calendar'], ['review', 'Needs review', 'inbox'], ['history', 'History', 'clock-3'], ['analytics', 'Analytics', 'chart-column']];
+const _SQ_SECTIONS = [['schedule', 'Schedule', 'calendar'], ['review', 'Needs review', 'inbox'], ['history', 'History', 'clock-3'], ['accounts', 'Accounts', 'users'], ['analytics', 'Analytics', 'chart-column']];
 const _SQ_STATUS = {
   queued: ['cx-idle', 'queued'], held: ['cx-warn', 'awaiting approval'], publishing: ['cx-warn', 'publishing'],
   posted: ['cx-ok', 'published'], failed: ['cx-bad', 'failed'], uncertain: ['cx-bad', 'uncertain'], cancelled: ['cx-idle', 'cancelled'],
@@ -98861,18 +98864,20 @@ async function _sqLoad() {
   // Enough history for what is on screen: the last two weeks, or further back
   // when the calendar was moved there.
   const since = Math.floor(Math.min(Date.now() - _SQ_RECENT_DAYS * 86400000, _sqStart, _sqDay) / 1000);
-  const [q, a, s, p] = await Promise.allSettled([
+  const [q, a, s, p, ac] = await Promise.allSettled([
     _sqGet('/api/social/queue?status=all&limit=1000&since=' + since),
     _sqGet('/api/social/analytics?days=30'),
     _sqGet('/api/social/slots'),
     _sqGet('/api/social'),
+    _sqGet('/api/social/accounts'),
   ]);
-  const errs = [[q, 'queue'], [a, 'analytics'], [s, 'slots']].filter(([x]) => x.status === 'rejected').map(([x, n]) => n + ': ' + x.reason.message);
+  const errs = [[q, 'queue'], [a, 'analytics'], [s, 'slots'], [ac, 'accounts']].filter(([x]) => x.status === 'rejected').map(([x, n]) => n + ': ' + x.reason.message);
   _sqData = {
     queue: q.status === 'fulfilled' ? (q.value.queue || []) : [],
     analytics: a.status === 'fulfilled' ? a.value : null,
     slots: s.status === 'fulfilled' ? (s.value.slots || []) : [],
     platforms: p.status === 'fulfilled' ? (p.value.platforms || []) : [],
+    accounts: ac.status === 'fulfilled' ? (ac.value.accounts || []) : null, // null: not loaded
     error: errs.join('; '),
     since,
   };
@@ -98915,12 +98920,13 @@ function _sqDayLabel(t) {
 }
 function _sqTime(t) { return new Date(t * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
 
-// Every account the tab knows: from slots, the queue, analytics and each
+// Every account the tab knows: from the account list, slots, the queue, analytics and each
 // platform's default account.
 function _sqAccounts() {
   const d = _sqData || {};
   const m = new Map();
   const add = (p, a) => { if (p) { const k = _sqAcctKey(p, a); if (!m.has(k)) m.set(k, { platform: p, account: a || '' }); } };
+  (d.accounts || []).forEach(a => add(a.platform, a.account));
   (d.slots || []).forEach(s => add(s.platform, s.account));
   (d.queue || []).forEach(r => add(r.platform, r.account));
   ((d.analytics || {}).accounts || []).forEach(x => add(x.platform, x.account));
@@ -98959,6 +98965,33 @@ function _sqSummaryHtml() {
   }).join('');
   const unmeasured = an ? '' : ' (results could not be loaded)';
   return '<div class="sq-sec">Last 30 days' + esc(unmeasured) + '</div><div class="sq-sum" id="sq-summary">' + cards + '</div>';
+}
+
+// Accounts: who each one must be signed in as and what the last check found. An
+// account never checked, or a check that could not tell, says so.
+const _SQ_SIGNIN = { signed_in: ['cx-ok', 'signed in'], signed_out: ['cx-bad', 'signed out'], unmeasured: ['cx-warn', 'could not tell'], unchecked: ['cx-idle', 'not checked'] };
+function _sqAccountHtml(a) {
+  const s = a.signin || {}, state = _SQ_SIGNIN[s.state] ? s.state : 'unchecked';
+  const busy = _sqChecking.has(_sqAcctKey(a.platform, a.account));
+  const [pill, label] = _SQ_SIGNIN[state];
+  const data = ' data-platform="' + esc(a.platform) + '" data-account="' + esc(a.account) + '"';
+  const who = esc(_sqPlat(a.platform) + ' ' + a.account);
+  const via = a.profile ? 'browser profile ' + a.profile : a.connector || (a.page ? 'company page ' + (a.page.split('|')[1] || a.page) : '');
+  return '<div class="sq-acct"' + data + ' data-state="' + state + '">'
+    + '<div class="sq-acct-head">' + _sqLogo(a.platform, 18) + '<span class="sq-acct-name">' + esc(a.account) + '</span><span class="cx-pill ' + pill + '">' + label + '</span></div>'
+    + '<div class="sq-acct-slots">' + esc([a.handle ? '@' + a.handle : '', via].filter(Boolean).join(' · ') || _sqPlat(a.platform)) + '</div>'
+    + (state === 'unchecked' ? '' : '<div class="sq-acct-why">' + esc((s.checked_at ? _sqDayLabel(s.checked_at) + ' ' + _sqTime(s.checked_at) + ': ' : '') + (s.detail || label)) + '</div>')
+    + '<div class="sq-acct-btns"><button class="btn sq-check"' + data + (busy ? ' disabled aria-busy="true"' : '') + ' aria-label="Check the sign-in of ' + who + '" onclick="_sqCheck(this.dataset.platform,this.dataset.account)">' + (busy ? 'Checking…' : 'Check') + '</button>'
+    + (a.added ? '<button class="btn sq-acct-remove"' + data + ' aria-label="Remove ' + who + '" onclick="_sqAcctRemove(this.dataset.platform,this.dataset.account)">Remove</button>' : '')
+    + '</div></div>';
+}
+function _sqAccountsHtml() {
+  const list = (_sqData || {}).accounts;
+  const add = '<button class="btn sq-acct-new" id="sq-acct-add" onclick="_sqAcctAdd()">' + _icon('plus') + '<span>Add account</span></button>';
+  if (!list) return '<div class="sq-empty">The account list did not load.</div>';
+  const rows = list.filter(_sqInChannel);
+  return '<div class="sq-sum" id="sq-accounts">' + add + rows.map(_sqAccountHtml).join('') + '</div>'
+    + (rows.length ? '' : '<div class="sq-empty">No accounts on this channel yet.</div>');
 }
 
 // The post's media as a thumbnail: an image as is; a video's first frame,
@@ -99009,11 +99042,12 @@ function _sqCardHtml(r, opts) {
     + _sqMediaHtml(r)
     + '<div class="sq-cap">' + esc(text || '(no caption)') + '</div>'
     + (r.error && !_SQ_LIVE.has(r.status) ? '<div class="sq-err">' + esc(r.error) + '</div>' : '')
+    + (r.notify_note && ['failed', 'uncertain'].includes(r.status) ? '<div class="sq-told">' + esc(r.notify_note) + '</div>' : '')
     + actions
     + '<footer class="sq-card-f"><span class="sq-when">' + _icon('clock-3') + esc(when) + '</span>'
     + (r.status !== 'queued' ? '<span class="cx-pill ' + pill + '">' + esc(label) + '</span>' : '')
     + (r.url ? '<a class="sq-open" href="' + esc(r.url) + '" target="_blank" rel="noopener" aria-label="Open the published post">' + _icon('external-link') + '</a>' : '')
-    + (r.session ? '<span class="sq-by" title="Queued by ' + esc(r.session) + '">' + _icon('bot') + '<span>' + esc(r.session) + '</span></span>' : '')
+    + '<span class="sq-by" title="Responsible: ' + esc(r.session || 'nobody') + (r.reassigned_by ? ' (reassigned by ' + esc(r.reassigned_by) + ')' : '') + '">' + _icon('bot') + '<span>' + esc(r.session || 'nobody') + '</span></span>'
     + '</footer></article>';
 }
 
@@ -99026,6 +99060,7 @@ function _sqCardMenu(e, id) {
   const items = [];
   if (['queued', 'failed'].includes(r.status)) items.push(['Reschedule', '_sqReschedule', '']);
   if (r.url) items.push(['Open post', '_sqOpenUrl', '']);
+  if (!['posted', 'cancelled'].includes(r.status)) items.push(['Responsible worker…', '_sqAssign', '']);
   if (['queued', 'held', 'failed', 'uncertain'].includes(r.status)) items.push(['Cancel post', '_sqCancel', ' danger']);
   if (!items.length) items.push(['Nothing to change', '', '']);
   const m = document.createElement('div');
@@ -99084,8 +99119,9 @@ function _sqModeSet(v) { _sqMode = v; _sqRender(); }
 
 function _sqSideHtml(rows) {
   const held = rows.filter(r => r.status === 'held' && _sqInChannel(r)).length;
+  const out = ((_sqData || {}).accounts || []).filter(a => (a.signin || {}).state === 'signed_out').length;
   const sec = _SQ_SECTIONS.map(([v, label, ic]) => '<button class="btn sq-nav' + (_sqSection === v ? ' on' : '') + '" data-v="' + v + '" aria-pressed="' + (_sqSection === v) + '" onclick="_sqSectionSet(this.dataset.v)">'
-    + _icon(ic) + '<span>' + esc(label) + '</span>' + (v === 'review' && held ? '<b class="sq-badge">' + held + '</b>' : '') + '</button>').join('');
+    + _icon(ic) + '<span>' + esc(label) + '</span>' + (v === 'review' && held ? '<b class="sq-badge">' + held + '</b>' : v === 'accounts' && out ? '<b class="sq-badge" title="signed out">' + out + '</b>' : '') + '</button>').join('');
   const live = rows.filter(r => r.status !== 'cancelled');
   const counts = {};
   live.forEach(r => { counts[r.platform] = (counts[r.platform] || 0) + 1; });
@@ -99117,9 +99153,11 @@ function _sqRender() {
   const n = _sqColumns(); _sqCols = n;
   const nav = document.getElementById('sq-datenav');
   if (nav) nav.hidden = _sqSection !== 'schedule';
-  const rows = all.filter(_sqInChannel);
+  _sqWorkerOptions(all);
+  const rows = all.filter(r => _sqInChannel(r) && (!_sqWorker || (r.session || '') === _sqWorker));
   let h = '';
   if (_sqSection === 'analytics') h = _sqSummaryHtml();
+  else if (_sqSection === 'accounts') h = _sqAccountsHtml();
   else if (_sqSection === 'review') {
     const held = rows.filter(r => r.status === 'held').sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
     h = held.length ? '<div class="sq-rows">' + held.map(r => _sqCardHtml(r, { row: true, withDay: true })).join('') + '</div>'
@@ -99130,7 +99168,7 @@ function _sqRender() {
       .sort((a, b) => b.scheduled_at - a.scheduled_at || b.id - a.id);
     h = past.length ? _sqGroupHtml(past) : '<div class="sq-empty">No published, failed or cancelled posts in the last ' + _SQ_RECENT_DAYS + ' days.</div>';
   } else h = _sqScheduleHtml(rows, n);
-  if (!all.length && _sqSection !== 'analytics')
+  if (!all.length && !['analytics', 'accounts'].includes(_sqSection))
     h += '<div class="sq-empty">Nothing queued in the last ' + _SQ_RECENT_DAYS + ' days. Use New post, or a worker queues one with <code>POST /api/social/posts</code>.</div>';
   list.innerHTML = h;
   const label = document.getElementById('sq-range');
@@ -99246,6 +99284,7 @@ async function _sqNew(dayMs) {
     + '<input id="sq-new-path" class="input" placeholder="or a file path on this Mac" aria-label="Media file path">'
     + '<label for="sq-new-when">When</label><input id="sq-new-when" type="datetime-local" class="input" value="' + local + '">'
     + '<label class="sq-net sq-slot-pick"><input type="checkbox" id="sq-new-slot"><span>Next free posting slot instead</span></label>'
+    + '<label for="sq-new-worker">Responsible worker <span class="sq-hint">(told if the post fails)</span></label><select id="sq-new-worker" class="input">' + _sqWorkerPick('', 'Nobody') + '</select>'
     + '</div>';
   if (!(await showFormModal('New post', html, 'Schedule'))) return;
   const g = id => document.getElementById(id);
@@ -99256,6 +99295,7 @@ async function _sqNew(dayMs) {
   const fileIn = g('sq-new-file'), file = fileIn && fileIn.files && fileIn.files[0];
   let path = ((g('sq-new-path') || {}).value || '').trim();
   const slot = !!(g('sq-new-slot') || {}).checked;
+  const responsible = (g('sq-new-worker') || {}).value || '';
   const whenStr = ((g('sq-new-when') || {}).value || '').trim();
   if (!nets.length) { showToast('Not scheduled: pick a network'); return; }
   if (!caption.trim() && !file && !path) { showToast('Not scheduled: add a caption or media'); return; }
@@ -99274,6 +99314,7 @@ async function _sqNew(dayMs) {
   if (account) body.account = account;
   if (title) body.title = title;
   if (path) body.file = path;
+  if (responsible) body.responsible = responsible;
   const res = await _sqPost('/api/social/posts', body);
   showToast(res.ok ? 'Scheduled on ' + nets.map(_sqPlat).join(', ') : 'Not scheduled: ' + (res.d.error || ('HTTP ' + res.status)));
   if (res.ok && scheduled_at !== 'next') { _sqDay = _sqMidnight(scheduled_at * 1000); if (_sqDay < _sqStart || _sqDay >= _sqAddDays(_sqStart, _sqColumns())) _sqStart = _sqDay; }
@@ -99286,6 +99327,115 @@ async function _sqReschedule(id) {
   if (when == null || !when) return;
   const res = await _sqPost('/api/social/queue/' + encodeURIComponent(id) + '/reschedule', { scheduled_at: _sqParseWhen(when) });
   showToast(res.ok ? 'Rescheduled' : 'Not rescheduled: ' + (res.d.error || ('HTTP ' + res.status)));
+  await _sqLoad();
+}
+
+// The worker filter offers every worker that answers for a post in view.
+function _sqWorkerOptions(queue) {
+  const names = [...new Set(queue.map(r => r.session).filter(Boolean))].sort();
+  if (_sqWorker && !names.includes(_sqWorker)) names.push(_sqWorker);
+  const html = '<option value="">Every worker</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+  // In the side column, or behind the ⋯ where that column folds; there the ⋯
+  // shows that the filter is on.
+  document.querySelectorAll('#social-view .sq-worker').forEach(sel => {
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    sel.value = _sqWorker;
+  });
+  const view = document.getElementById('social-view');
+  if (view) { if (_sqWorker) view.dataset.worker = _sqWorker; else delete view.dataset.worker; }
+}
+function _sqWorkerSet(v) { _sqWorker = v; _sqMoreClose(); _sqRender(); }
+
+// The workers a post can be given to, as <option>s; `none` names the blank one.
+function _sqWorkerPick(cur, none) {
+  const names = [...new Set((sessions || []).filter(s => !s.archived).map(s => s.name).concat(cur ? [cur] : []))].sort();
+  return (none ? '<option value="">' + esc(none) + '</option>' : '')
+    + names.map(n => '<option value="' + esc(n) + '"' + (n === cur ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+}
+
+async function _sqAssign(id) {
+  const row = ((_sqData || {}).queue || []).find(r => String(r.id) === String(id));
+  const cur = (row && row.session) || '';
+  const ok = await showFormModal('Responsible worker\nIt is told if this post fails.',
+    '<label class="sq-field" for="sq-assign-to">Worker<select id="sq-assign-to" class="input">' + _sqWorkerPick(cur, cur ? '' : 'Pick a worker') + '</select></label>', 'Reassign');
+  if (!ok) return;
+  const to = (document.getElementById('sq-assign-to') || {}).value || '';
+  if (!to || to === cur) return;
+  const res = await _sqPost('/api/social/queue/' + encodeURIComponent(id) + '/assign', { session: to });
+  showToast(res.ok ? to + ' now answers for this post' : 'Not reassigned: ' + (res.d.error || ('HTTP ' + res.status)));
+  await _sqLoad();
+}
+
+async function _sqCheck(platform, account) {
+  const k = _sqAcctKey(platform, account);
+  if (_sqChecking.has(k)) return;
+  _sqChecking.add(k);
+  _sqRender();
+  try {
+    const res = await _sqPost('/api/social/accounts/check', { platform, account });
+    const s = res.d.signin || {};
+    showToast(res.ok ? _sqPlat(platform) + ' ' + account + ': ' + (s.detail || s.state) : 'Not checked: ' + (res.d.error || ('HTTP ' + res.status)));
+  } catch (e) {
+    showToast('Not checked: ' + e.message);
+  } finally {
+    _sqChecking.delete(k);
+  }
+  await _sqLoad();
+}
+
+async function _sqAcctRemove(platform, account) {
+  if (!(await showConfirm('Remove ' + _sqPlat(platform) + ' ' + account + '? Posts can no longer name it, and posts already queued for it will fail.', 'Remove account', true))) return;
+  const r = await fetch(API + '/api/social/accounts/' + encodeURIComponent(platform) + '/' + encodeURIComponent(account), { method: 'DELETE', headers: _authHeaders() });
+  const d = await r.json().catch(() => ({}));
+  showToast(r.ok ? 'Account removed' : 'Not removed: ' + (d.error || ('HTTP ' + r.status)));
+  await _sqLoad();
+}
+
+// Show only the fields the picked platform posts through.
+function _sqAcctFormSync() {
+  const p = (document.getElementById('sq-ac-platform') || {}).value;
+  const show = (id, on) => { const el = document.getElementById(id + '-f'); if (el) el.hidden = !on; };
+  show('sq-ac-handle', p !== 'linkedin');
+  show('sq-ac-profile', ['x', 'threads', 'tiktok'].includes(p));
+  show('sq-ac-conn', ['youtube', 'instagram'].includes(p));
+  show('sq-ac-page', p === 'linkedin');
+  const c = document.getElementById('sq-ac-conn');
+  if (c) c.value = p === 'youtube' ? 'google-youtube' : 'instagram';
+}
+
+async function _sqAcctAdd() {
+  let profiles = [];
+  try { profiles = ((await _sqGet('/api/browser/profiles')).profiles || []).map(p => p.name || p); }
+  catch (e) { showToast('Browser profiles could not be loaded: ' + e.message); }
+  let v = { platform: _sqChannel !== 'all' && _sqChannel !== 'devto' ? _sqChannel : 'x', account: '', handle: '', profile: '', page: '' };
+  let error = '';
+  for (;;) {
+    const field = (id, label, inner) => '<label class="sq-field" id="' + id + '-f">' + label + inner + '</label>';
+    const text = (id, label, val, ph) => field(id, label, '<input id="' + id + '" class="input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="' + esc(ph) + '" value="' + esc(val) + '">');
+    const opt = (val, label, cur) => '<option value="' + esc(val) + '"' + (val === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
+    const form = (error ? '<div class="sq-form-err" role="alert">' + esc(error) + '</div>' : '')
+      + field('sq-ac-platform', 'Network', '<select id="sq-ac-platform" class="input" onchange="_sqAcctFormSync()">'
+        + _SQ_ORDER.filter(p => p !== 'devto').map(p => opt(p, _sqPlat(p), v.platform)).join('') + '</select>')
+      + text('sq-ac-account', 'Name posts use for it', v.account, 'acme')
+      + text('sq-ac-handle', 'Handle it is signed in as', v.handle, '@acme')
+      + field('sq-ac-profile', 'Browser profile signed in to it', '<select id="sq-ac-profile" class="input">' + opt('', 'Pick a saved profile', v.profile)
+        + profiles.map(p => opt(p, p, v.profile)).join('') + '</select>')
+      + field('sq-ac-conn', 'Connector', '<select id="sq-ac-conn" class="input">' + opt('google-youtube', 'YouTube', '') + opt('instagram', 'Instagram', '') + '</select>')
+      + text('sq-ac-page', 'Company page: id|name', v.page, '12345|Acme');
+    const shown = showFormModal('Add a social account', form, 'Add account');
+    _sqAcctFormSync();
+    if (!(await shown)) return;
+    const val = id => ((document.getElementById(id) || {}).value || '').trim();
+    v = { platform: val('sq-ac-platform'), account: val('sq-ac-account'), handle: val('sq-ac-handle'), profile: val('sq-ac-profile'), page: val('sq-ac-page') };
+    const body = { platform: v.platform, account: v.account };
+    if (v.platform === 'linkedin') body.page = v.page; else body.handle = v.handle;
+    if (['x', 'threads', 'tiktok'].includes(v.platform)) body.profile = v.profile;
+    if (['youtube', 'instagram'].includes(v.platform)) body.connector = val('sq-ac-conn');
+    const res = await _sqPost('/api/social/accounts', body);
+    if (res.ok) break;
+    error = 'Not added: ' + (res.d.error || ('HTTP ' + res.status));
+  }
+  showToast('Account added. Press Check on it to see who it is signed in as.');
   await _sqLoad();
 }
 

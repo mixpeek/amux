@@ -30,6 +30,9 @@ struct Fake {
     captions_body: Option<String>,
     captions_query: Option<String>,
     captions_scope_403: bool,
+    /// YouTube refuses the upload session, or the account's token.
+    upload_refused: bool,
+    token_refused: bool,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -38,12 +41,26 @@ fn bearer(h: &HeaderMap) -> String {
     h.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string()
 }
 
-async fn open_session(State(f): State<Shared>, h: HeaderMap, Json(meta): Json<Value>) -> impl IntoResponse {
+async fn channels(State(f): State<Shared>) -> axum::response::Response {
+    if f.lock().unwrap().token_refused {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "Invalid Credentials"}}))).into_response();
+    }
+    Json(json!({"items": [{"snippet": {"title": "amux", "customUrl": "@amuxhq"}}]})).into_response()
+}
+
+async fn ig_me() -> Json<Value> {
+    Json(json!({"id": "1", "username": "someone_else"}))
+}
+
+async fn open_session(State(f): State<Shared>, h: HeaderMap, Json(meta): Json<Value>) -> axum::response::Response {
     let mut f = f.lock().unwrap();
+    if f.upload_refused {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"message": "The channel may not upload"}}))).into_response();
+    }
     f.bearer_seen.push(bearer(&h));
     f.sent_privacy = meta["status"]["privacyStatus"].as_str().map(String::from);
     let loc = format!("{}/upload/session/1", f.origin);
-    (StatusCode::OK, [("location", loc)], "")
+    (StatusCode::OK, [("location", loc)], "").into_response()
 }
 
 async fn send_bytes(State(f): State<Shared>, body: Bytes) -> Json<Value> {
@@ -120,6 +137,8 @@ async fn fake_youtube() -> (String, Shared) {
         .route("/upload/youtube/v3/thumbnails/set", post(thumbnails_set))
         .route("/upload/youtube/v3/captions", post(captions_insert))
         .route("/youtube/v3/videos", get(videos))
+        .route("/youtube/v3/channels", get(channels))
+        .route("/instagram/me", get(ig_me))
         .route("/v2/reports", get(reports))
         .route("/devto/api/articles", post(devto_create))
         .route("/devto/api/articles/me/all", get(devto_mine))
@@ -639,4 +658,219 @@ async fn a_youtube_post_sets_its_thumbnail_and_captions_and_reports_a_missing_sc
     let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "caption": "x", "title": "T", "thumbnail": thumb.to_str().unwrap()}))).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
     assert!(v.to_string().contains("YouTube only"), "{v}");
+}
+
+/// A request from the dashboard: no worker header.
+async fn call_owner(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(path);
+    if body.is_some() {
+        req = req.header("content-type", "application/json");
+    }
+    let res = app.clone().oneshot(req.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn sql(st: &AppState, q: &'static str) {
+    st.store
+        .write_async(move |c| {
+            c.execute(q, [])?;
+            Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+        })
+        .await
+        .unwrap();
+}
+
+fn account<'a>(list: &'a Value, platform: &str, name: &str) -> &'a Value {
+    list["accounts"].as_array().unwrap().iter().find(|a| a["platform"] == platform && a["account"] == name)
+        .unwrap_or_else(|| panic!("{platform}/{name} is not listed: {list}"))
+}
+
+/// Queue row 159 (LinkedIn as amux, 2026-12-21 08:30) failed and its worker
+/// was never told: a failure only emitted an event nobody subscribed to.
+#[tokio::test]
+async fn a_failed_post_tells_its_responsible_worker_once() {
+    use amux_server::api::social_publish;
+    let (origin, fake) = fake_youtube().await;
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake(&origin, "t", &[("AMUX_SOCIAL_YOUTUBE_ACCOUNT", "hello@amux.io")]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx.clone())).with_state(st.clone());
+    let sent = || ctx.notified.lock().unwrap().clone();
+
+    // Row 159 as it was stored.
+    sql(&st, "INSERT INTO social_queue (id, group_id, platform, account, draft, scheduled_at, next_attempt_at, session, created_at, updated_at, status, error)
+        VALUES (159, 'sg-1', 'linkedin', 'amux', '{\"platform\":\"linkedin\",\"account\":\"amux\"}', 1, 1, 'amux-social-media', 1, strftime('%s','now'), 'failed',
+        'LinkedIn showed no composer for the amux company page')").await;
+    social_publish::publish_pass(&ctx, &st).await;
+    let got = sent();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "amux-social-media");
+    for part in ["159", "LinkedIn", "as amux", "showed no composer"] {
+        assert!(got[0].1.contains(part), "the message names {part}: {}", got[0].1);
+    }
+    let r = queue_row(&app, 159).await;
+    assert!(r["notify_note"].as_str().unwrap().starts_with("told amux-social-media"), "{r}");
+    social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(sent().len(), 1, "told once");
+
+    // The same through a real failing publish.
+    fake.lock().unwrap().upload_refused = true;
+    let video = dir.path().join("a.mp4");
+    std::fs::write(&video, vec![7u8; 64]).unwrap();
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "youtube", "scheduled_at": "now", "file": video.to_str().unwrap(), "caption": "x"}))).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+    let id = v["queued"][0]["id"].as_i64().unwrap();
+    let pass = social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(pass["failed"], 1, "{pass}");
+    let got = sent();
+    assert_eq!((got.len(), got[1].0.as_str()), (2, "amux-gtm"), "{got:?}");
+    assert!(got[1].1.contains(&id.to_string()) && got[1].1.contains("may not upload"), "{}", got[1].1);
+    // Rescheduled and failed again: that is a new failure, and it is told.
+    let (code, _) = call(&app, "POST", &format!("/api/social/queue/{id}/reschedule"), Some(json!({"scheduled_at": "now"}))).await;
+    assert_eq!(code, StatusCode::OK);
+    force_due(&st).await;
+    social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(sent().len(), 3, "a second failure after a reschedule is told too");
+
+    // A refused delivery says so on the row, and is tried again later.
+    sql(&st, "UPDATE social_queue SET session = 'gone', notified_at = NULL, notify_note = NULL WHERE id = 159").await;
+    social_publish::publish_pass(&ctx, &st).await;
+    let r = queue_row(&app, 159).await;
+    assert!(r["notify_note"].as_str().unwrap().starts_with("not delivered to gone"), "{r}");
+    social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(sent().len(), 4, "not hammered on every pass");
+    sql(&st, "UPDATE social_queue SET notified_at = notified_at - 700 WHERE id = 159").await;
+    social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(sent().len(), 5, "tried again after ten minutes");
+
+    // A server stopped between claiming the row and telling the worker.
+    sql(&st, "UPDATE social_queue SET session = 'amux-gtm', notified_at = strftime('%s','now') - 700, notify_note = NULL WHERE id = 159").await;
+    social_publish::publish_pass(&ctx, &st).await;
+    social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(sent().len(), 6, "an interrupted notice is sent once more, not dropped");
+}
+
+#[tokio::test]
+async fn the_owner_reassigns_a_post_and_the_new_worker_answers_for_it() {
+    use amux_server::api::social_publish;
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake("http://127.0.0.1:9", "t", &[]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx.clone())).with_state(st.clone());
+    sql(&st, "INSERT INTO social_queue (id, group_id, platform, account, draft, scheduled_at, next_attempt_at, session, created_at, updated_at, status, error, notified_at)
+        VALUES (7, 'g', 'x', 'amux', '{}', 1, 1, 'amux-gtm', 1, strftime('%s','now'), 'failed', 'boom', 5)").await;
+    let path = "/api/social/queue/7/assign";
+    let (code, v) = call(&app, "POST", path, Some(json!({"session": "amux-social-media"}))).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "a worker does not reassign posts: {v}");
+    let (code, v) = call_owner(&app, "POST", path, Some(json!({"session": "ghost"}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    let (code, v) = call_owner(&app, "POST", "/api/social/queue/99/assign", Some(json!({"session": "amux-social-media"}))).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
+    let (code, v) = call_owner(&app, "POST", path, Some(json!({"session": "amux-social-media", "reason": "owns the page"}))).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!((v["from"].clone(), v["row"]["session"].clone()), (json!("amux-gtm"), json!("amux-social-media")), "{v}");
+    assert!(v["row"]["reassigned_by"].as_str().is_some_and(|b| !b.is_empty()), "who did it is kept: {v}");
+    let n: i64 = st.store.read().unwrap()
+        .query_row("SELECT COUNT(*) FROM social_queue_assignments WHERE queue_id = 7 AND from_session = 'amux-gtm' AND to_session = 'amux-social-media' AND reason = 'owns the page'", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    // The owner names one on a new post too; a worker's post is its own.
+    let post = json!({"platform": "linkedin", "account": "amux", "caption": "hi", "privacy": "draft", "scheduled_at": chrono::Utc::now().timestamp() + 3600, "responsible": "amux-social-media"});
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(post.clone())).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{v}");
+    let (code, v) = call_owner(&app, "POST", "/api/social/posts", Some(post.clone())).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+    let r = queue_row(&app, v["queued"][0]["id"].as_i64().unwrap()).await;
+    assert_eq!(r["session"], "amux-social-media", "{r}");
+    let mut ghost = post;
+    ghost["responsible"] = json!("ghost");
+    let (code, v) = call_owner(&app, "POST", "/api/social/posts", Some(ghost)).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    let (_, q) = call(&app, "GET", "/api/social/queue?status=all&session=amux-social-media", None).await;
+    assert_eq!(q["queue"].as_array().unwrap().len(), 2, "{q}");
+    let (_, q) = call(&app, "GET", "/api/social/queue?status=all&session=amux-gtm", None).await;
+    assert_eq!(q["queue"].as_array().unwrap().len(), 0, "{q}");
+    social_publish::publish_pass(&ctx, &st).await;
+    let sent = ctx.notified.lock().unwrap().clone();
+    assert_eq!((sent.len(), sent[0].0.as_str()), (1, "amux-social-media"), "the new worker hears about the failure: {sent:?}");
+}
+
+#[tokio::test]
+async fn an_added_account_posts_and_an_unknown_or_signed_out_one_is_refused_when_queued() {
+    let (origin, fake) = fake_youtube().await;
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake(&origin, "t", &[
+        ("AMUX_SOCIAL_YOUTUBE_ACCOUNT", "hello@amux.io"), ("AMUX_THREADS_PROFILE_AMUXHQ", "amux-th"),
+        ("AMUX_SOCIAL_LINKEDIN_PAGE_MIXPEEK", "88001262|Mixpeek"), ("INSTAGRAM_ACCESS_TOKEN_MIXPEEK", "SECRET-VALUE"), ("AMUX_SOCIAL_PUBLIC", "1"),
+    ]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx.clone())).with_state(st.clone());
+
+    // Everything server.env names is listed, unchecked and saying so.
+    let (code, list) = call(&app, "GET", "/api/social/accounts", None).await;
+    assert_eq!(code, StatusCode::OK, "{list}");
+    assert_eq!(account(&list, "threads", "amuxhq")["profile"], "amux-th");
+    assert_eq!(account(&list, "linkedin", "mixpeek")["page"], "88001262|Mixpeek");
+    account(&list, "instagram", "mixpeek");
+    let yt = account(&list, "youtube", "hello@amux.io");
+    assert_eq!((yt["signin"]["state"].clone(), yt["signin"]["measured"].clone()), (json!("unchecked"), json!(false)), "{yt}");
+    assert!(!list.to_string().contains("SECRET-VALUE"), "a token never leaves the server");
+
+    // An account amux does not know is refused when queued, naming the fix.
+    let later = chrono::Utc::now().timestamp() + 3600;
+    let post = |platform: &str, account: &str| json!({"platform": platform, "account": account, "caption": "hi", "privacy": "draft", "scheduled_at": later});
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(post("threads", "acme"))).await;
+    assert!(code.is_client_error() && v["error"].as_str().unwrap().contains("Social tab"), "{code} {v}");
+    let video = dir.path().join("a.mp4");
+    std::fs::write(&video, vec![7u8; 64]).unwrap();
+    let yt_post = |account: &str| json!({"platform": "youtube", "account": account, "file": video.to_str().unwrap(), "caption": "hi", "privacy": "private", "scheduled_at": later});
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(yt_post("nobody@example.com"))).await;
+    assert_eq!((code, v["refusal"].clone()), (StatusCode::BAD_REQUEST, json!("unknown_account")), "{v}");
+
+    // Adding one is the owner's; then it posts with no server.env edit.
+    let acme = json!({"platform": "threads", "account": "Acme", "handle": "@AcmeHQ", "profile": "acme-th"});
+    let (code, v) = call(&app, "POST", "/api/social/accounts", Some(acme.clone())).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{v}");
+    let (code, v) = call_owner(&app, "POST", "/api/social/accounts", Some(json!({"platform": "threads", "account": "acme", "handle": "acmehq"}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "a Threads account needs a profile: {v}");
+    let (code, v) = call_owner(&app, "POST", "/api/social/accounts", Some(acme)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    let (_, list) = call(&app, "GET", "/api/social/accounts", None).await;
+    let a = account(&list, "threads", "acme");
+    assert_eq!((a["handle"].clone(), a["added"].clone()), (json!("acmehq"), json!(true)), "{a}");
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(post("threads", "acme"))).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+    for (body, name) in [
+        (json!({"platform": "x", "account": "acme", "handle": "acmehq", "profile": "acme-x"}), "x"),
+        (json!({"platform": "linkedin", "account": "acme", "page": "555|Acme"}), "linkedin"),
+    ] {
+        let (code, v) = call(&app, "POST", "/api/social/posts", Some(post(name, "acme"))).await;
+        assert!(code.is_client_error(), "{name} before it is added: {v}");
+        let (code, v) = call_owner(&app, "POST", "/api/social/accounts", Some(body)).await;
+        assert_eq!(code, StatusCode::CREATED, "{v}");
+        let (code, v) = call(&app, "POST", "/api/social/posts", Some(post(name, "acme"))).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{name} after it is added: {v}");
+    }
+
+    // Checked: signed in, then its token refused, then a post is refused.
+    let check = |platform: &str, account: &str| json!({"platform": platform, "account": account});
+    let (_, v) = call(&app, "POST", "/api/social/accounts/check", Some(check("youtube", "hello@amux.io"))).await;
+    assert_eq!((v["signin"]["state"].clone(), v["signin"]["seen"].clone()), (json!("signed_in"), json!("@amuxhq")), "{v}");
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(yt_post("hello@amux.io"))).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+    fake.lock().unwrap().token_refused = true;
+    let (_, v) = call(&app, "POST", "/api/social/accounts/check", Some(check("youtube", "hello@amux.io"))).await;
+    assert_eq!(v["signin"]["state"], "signed_out", "{v}");
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(yt_post("hello@amux.io"))).await;
+    assert_eq!((code, v["refusal"].clone()), (StatusCode::CONFLICT, json!("signed_out")), "{v}");
+    assert!(v["error"].as_str().unwrap().contains("press Check"), "{v}");
+    // Signed in as someone else is not signed in as this account.
+    let (_, v) = call(&app, "POST", "/api/social/accounts/check", Some(check("instagram", "mixpeek"))).await;
+    assert_eq!((v["signin"]["state"].clone(), v["signin"]["seen"].clone()), (json!("signed_out"), json!("someone_else")), "{v}");
+
+    let (code, v) = call_owner(&app, "DELETE", "/api/social/accounts/threads/acme", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (code, _) = call_owner(&app, "DELETE", "/api/social/accounts/threads/amuxhq", None).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "a server.env account is changed in server.env");
 }

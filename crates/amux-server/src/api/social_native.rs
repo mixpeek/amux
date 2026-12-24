@@ -65,7 +65,7 @@ pub fn backend_for(ctx: &SocialCtx, platform: &str, account: &str) -> Option<Bac
     // them a member token posted on the member's own profile under the
     // page's account name (2026-12-15: "mixpeek" posts landed on the owner's
     // profile), so a page goes through the browser, which posts as the page.
-    if platform == "linkedin" && social_browser::is_page(account) && social::env_val(ctx, "AMUX_LINKEDIN_ORG_SCOPES").as_deref() != Some("1") {
+    if platform == "linkedin" && social_browser::is_page(ctx, account) && social::env_val(ctx, "AMUX_LINKEDIN_ORG_SCOPES").as_deref() != Some("1") {
         return Some(Backend::Browser);
     }
     if social::credential(ctx, key, account).is_some() {
@@ -1531,7 +1531,7 @@ mod tests {
         // Without the token, X's check is the browser publisher's (it names
         // its accounts); with it, the API's.
         let e = XPublisher.check(&none, &draft("x", "someone", "hi")).unwrap_err();
-        assert!(e.error.contains("name the X account"), "{}", e.error);
+        assert!(e.error.contains("\"someone\" is not set up") && e.error.contains("Social tab"), "{}", e.error);
         assert!(XPublisher.check(&x, &draft("x", "amux", "hi")).is_ok());
         let e = Instagram.check(&none, &draft("instagram", "amux_io", "hi")).unwrap_err();
         assert!(e.error.contains("INSTAGRAM_ACCESS_TOKEN"), "{}", e.error);
