@@ -1109,8 +1109,11 @@ def rust_leg(repo, tree, files, base_tree_fn):
 # mq/<id> does the same), so it skips the push hook, and it is deleted when the
 # verdict is read, together with the rest of that run.
 #
-# AMUX_LAND_GATE_CI_RUST: auto (default: host critical or local unmeasured),
-# always, off. Set in the Scope tab at global level it applies to the next gate
+# AMUX_LAND_GATE_CI_RUST: auto (host critical or local unmeasured), always, off.
+# Default (owner, 2026-12-24, cloud for every landing check): always where the
+# cloud can take it, which is a repository whose main has the runner pool's
+# workflow, on a machine holding the App key that starts one; auto anywhere
+# else, so a contributor's clone still gates locally. Set in the Scope tab at global level it applies to the next gate
 # of every worker, read from the file here: a worker's environment holds only
 # what was set when it started. A value in the environment wins (the runner
 # pool sets off, or it would hand its own checks back to itself).
@@ -1119,7 +1122,17 @@ CI_RUST_KEY = "AMUX_LAND_GATE_CI_RUST"
 
 def ci_rust_mode():
     v = os.environ.get(CI_RUST_KEY) or _env_value(os.path.join(SCOPE_HOME, "amux.env"), CI_RUST_KEY)
-    return (v or "auto").strip().lower() or "auto"
+    return (v or "").strip().lower() or ("always" if has_runner_pool() else "auto")
+
+
+def has_runner_pool(repo="."):
+    if not os.access(os.path.join(SCOPE_HOME, "github-app", "get-token.sh"), os.X_OK):
+        return False
+    try:
+        return subprocess.run(["git", "-C", repo, "cat-file", "-e", "origin/main:.github/workflows/land.yml"],
+                              capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 CI_RUST_MODE = ci_rust_mode()
@@ -1576,6 +1589,38 @@ def ci_line():
     Then it compiles nothing here, whatever the load reads by the time it runs:
     it was let past the compile slots on that promise."""
     return os.environ.get("AMUX_LAND_GATE_WEIGHT") == "ci" and CI_RUST_MODE not in ("off", "0", "false", "no")
+
+
+def owner_tier_mode(repo, files, tiers=None):
+    """The pool refuses [owner] files, and rust.yml, the other way to CI, cannot
+    pass while main is red. So `always` reads as auto for them: they build here
+    unless the host is critical."""
+    global CI_RUST_MODE
+    if CI_RUST_MODE != "always":
+        return
+    tiers = tiers if tiers is not None else load_tiers(repo)[0]
+    if any(in_tier(tiers, "owner", f) for f in files):
+        CI_RUST_MODE = "auto"
+        log("verdict=land_ci_always_waived why=owner_tier lane=%s" % (lane() or "human"))
+
+
+def join_ci_line(tree, main, files, pressure):
+    """A gate that reached here without the CI line's word joins it when it
+    would compile: one started by hand (`scripts/land_gate.py`, no `amux land`
+    to weigh it) built its e2e server on this Mac at any load (2026-12-24), and
+    a `light` one can still need Rust tests that read a script. Without this
+    either one's Rust goes to rust.yml, whose whole job must pass, instead of
+    to the pool, which tells a red it inherited from main apart."""
+    if os.environ.get("AMUX_LAND_GATE_WEIGHT") in ("ci", "build"):
+        return False
+    why = ci_rust_reason({"pressure": pressure}, None)
+    if not why or not (rust_filter(files, crate_pkgs(tree), tree)[0] or server_compiles(tree, main)):
+        return False
+    was = os.environ.get("AMUX_LAND_GATE_WEIGHT") or "by_hand"
+    os.environ["AMUX_LAND_GATE_WEIGHT"] = "ci"
+    log("verdict=land_gate_joined_ci_line was=%s reason=%s pressure=%s lane=%s" % (was, why, pressure, lane() or "human"))
+    print("land gate: its Rust and e2e server tests run in the cloud; nothing compiles here")
+    return True
 
 
 def ci_rust_reason(load, local):
@@ -2441,6 +2486,9 @@ def gate(a):
     tree_name = claim_tree(lane())
     tree = gate_tree(tree_name)
     composed = compose(repo, tree, base, head, main)
+    owner_tier_mode(repo, files, tiers)
+    if not skip and not a.no_rust and not a.no_e2e:
+        join_ci_line(tree, main, files, os.environ.get("AMUX_LAND_GATE_PRESSURE") or memory_level())
     dep_variant_target(tree_name, files)
     base_cache = {}
 

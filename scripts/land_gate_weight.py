@@ -37,6 +37,7 @@ def weight(files, repo, pressure=None):
     import land_gate as g
     # AMUX_LAND_GATE_PRESSURE pins the reading (tests).
     level = pressure() if pressure else (os.environ.get("AMUX_LAND_GATE_PRESSURE") or g.memory_level())
+    g.owner_tier_mode(repo, files)
     why = g.ci_rust_reason({"pressure": level}, None)
     if why:
         sys.stderr.write("amux land: this gate's Rust and e2e server tests run on CI and it compiles nothing here "

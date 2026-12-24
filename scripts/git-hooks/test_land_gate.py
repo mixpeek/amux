@@ -561,6 +561,22 @@ def rust_leg_goes_to_ci(tmp):
         lg.SCOPE_HOME = tempfile.mkdtemp(prefix="ci-scope-", dir=tmp)
         try:
             check("ci mode: auto when nothing sets it", lg.ci_rust_mode(), "auto")
+            real_pool, lg.has_runner_pool = lg.has_runner_pool, lambda repo=".": True
+            check("ci mode: always by default where the runner pool can take it", lg.ci_rust_mode(), "always")
+            lg.has_runner_pool = real_pool
+            key = os.path.join(lg.SCOPE_HOME, "github-app", "get-token.sh")
+            os.makedirs(os.path.dirname(key))
+            open(key, "w").write("#!/bin/sh\n")
+            os.chmod(key, 0o755)
+            check("ci pool: a repository without land.yml on main has none", lg.has_runner_pool(repo), False)
+            os.makedirs(os.path.join(repo, ".github/workflows"))
+            open(os.path.join(repo, ".github/workflows/land.yml"), "w").write("on: workflow_dispatch\n")
+            subprocess.run(["git", "-C", repo, "add", ".github"], check=True, env=env)
+            subprocess.run(["git", "-C", repo, "commit", "-qm", "w"], check=True, env=env)
+            subprocess.run(["git", "-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True, env=env)
+            check("ci pool: with land.yml and the App key it has one", lg.has_runner_pool(repo), True)
+            os.remove(key)
+            check("ci pool: a machine without the App key has none", lg.has_runner_pool(repo), False)
             open(os.path.join(lg.SCOPE_HOME, "amux.env"), "w").write("%s=always\n" % lg.CI_RUST_KEY)
             check("ci mode: the global setting reaches a gate whose environment has none", lg.ci_rust_mode(), "always")
             os.environ[lg.CI_RUST_KEY] = "off"
@@ -573,6 +589,30 @@ def rust_leg_goes_to_ci(tmp):
         lg.CI_RUST_MODE = "always"
         check("ci: always sends the Rust leg to CI on a calm host", lg.ci_rust_reason(calm, None), "always")
         check("ci line: always keeps a ci gate in the CI line", lg.ci_line(), True)
+        compiles, lg.server_compiles = lg.server_compiles, lambda tree, base: False
+        try:
+            for was, want in ((None, True), ("light", True), ("build", False)):
+                os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
+                if was:
+                    os.environ["AMUX_LAND_GATE_WEIGHT"] = was
+                got = lg.join_ci_line(repo, sha, ["crates/x.rs"], "ok")
+                check("ci line: always, a gate that compiles, weighed %s" % (was or "by nobody (by hand)"),
+                      (got, lg.ci_line()), (want, want))
+            os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
+            affected, lg.rust_filter = lg.rust_filter, lambda files, pkgs, tree=None: ("", [])
+            check("ci line: a gate by hand that compiles nothing stays here", lg.join_ci_line(repo, sha, ["d.md"], "ok"), False)
+            lg.rust_filter = affected
+            lg.CI_RUST_MODE = "auto"
+            check("ci line: auto, by hand on a calm host, stays here", lg.join_ci_line(repo, sha, ["crates/x.rs"], "ok"), False)
+            check("ci line: auto, by hand on a critical host, joins", lg.join_ci_line(repo, sha, ["crates/x.rs"], "critical"), True)
+            tiers = lg.parse_tiers("[owner]\nsecret/**\n")
+            lg.CI_RUST_MODE = "always"
+            lg.owner_tier_mode(repo, ["crates/x.rs"], tiers)
+            check("ci mode: an ordinary change keeps always", lg.CI_RUST_MODE, "always")
+            lg.owner_tier_mode(repo, ["crates/x.rs", "secret/k"], tiers)
+            check("ci mode: an owner-tier file turns always into auto", lg.CI_RUST_MODE, "auto")
+        finally:
+            lg.server_compiles = compiles
     finally:
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
         os.environ.pop("AMUX_LAND_CI_DIR", None)

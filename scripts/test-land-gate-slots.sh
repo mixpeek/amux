@@ -208,6 +208,7 @@ done
 [ "$(PRESSURE=critical AMUX_LAND_GATE_CI_RUST=off w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: AMUX_LAND_GATE_CI_RUST=off keeps it a build" || bad "ci off reads ci"
 [ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w crates/amux-server/src/api/board.rs)" = ci ] && ok "ci: always sends a crate change to CI on a calm host" || bad "always on a calm host does not read ci"
 [ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w e2e/a.spec.ts)" = light ] && ok "ci: always leaves a light change light" || bad "always moved a light change"
+[ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w crates/amux-server/src/api/auth.rs)" = build ] && ok "ci: always leaves an owner-tier change here, since the pool refuses it" || bad "an owner-tier change did not read build under always"
 # 7c. A missing Revert: trailer is refused before the line, by the gate's own rule.
 V="$H/revert"; git init -q -b main "$V"
 v() { git -C "$V" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null "$@"; }

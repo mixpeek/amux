@@ -68,8 +68,12 @@ A red or missing CI job still blocks (`rust_unmeasured`, `e2e_unmeasured`), so
 no bar is lowered. Cost: the dispatched run's e2e shards now finish instead of
 being cancelled after `test`, on GitHub's runners rather than this Mac.
 `AMUX_LAND_GATE_CI_RUST=off` turns the whole line off. `always` (owner,
-2026-12-24) sends every land that would compile there at any load. Set it in the
-Scope tab at global level: each gate reads that file, so no worker restarts. A
+2026-12-24) sends every land that would compile there at any load, a gate started
+by hand with `scripts/land_gate.py` included (`verdict=land_gate_joined_ci_line`).
+It is the default where the repository has `land.yml` and the machine holds the
+App key; `auto` anywhere else. Set another value in the Scope tab at global
+level: each gate reads that file, so no worker restarts. An `[owner]` change
+reads as `auto`, since the pool refuses it. A
 land that compiles nothing (a test, a doc, a script) stays in the light line
 here, which takes under a minute and would otherwise wait for the one runner.
 
