@@ -2244,6 +2244,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictFixSetup": {
+      "kind": "command._dictFixSetup",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictFlushOffline": {
       "kind": "command._dictFlushOffline",
       "feedback_required": true,
@@ -2340,6 +2346,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictNativeNoAnswer": {
+      "kind": "command._dictNativeNoAnswer",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictNativeSave": {
       "kind": "command._dictNativeSave",
       "feedback_required": true,
@@ -2354,6 +2366,12 @@
     },
     "_dictNativeWatch": {
       "kind": "command._dictNativeWatch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictNeedsSetup": {
+      "kind": "command._dictNeedsSetup",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -2456,6 +2474,12 @@
     },
     "_dictSendDirect": {
       "kind": "command._dictSendDirect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictSendWaiting": {
+      "kind": "command._dictSendWaiting",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

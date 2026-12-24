@@ -739,7 +739,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             super::transcription::Engine::Unavailable(m) => m,
             _ => why,
         };
-        return err(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": msg }));
+        return no_engine(&msg);
     }
     if text.is_empty() && engine.is_empty() {
         let store = state.store.clone();
@@ -765,7 +765,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
                 super::transcription::Engine::Unavailable(m) => m,
                 _ => local_why,
             };
-            return err(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": msg }));
+            return no_engine(&msg);
         }
         let parts = json!([
             { "text": format!("{prompt}\n\nTranscribe and clean this dictation:") },
@@ -794,7 +794,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
                     json!({ "error": e, "code": "audio_unreadable" }),
                 );
             }
-            return err(StatusCode::BAD_GATEWAY, json!({ "error": e }));
+            return gemini_failed(&e, src);
         }
         let store = state.store.clone();
         let heard = t.clone();
@@ -1070,6 +1070,62 @@ fn remove_audio(id: i64) {
 /// to a key, quota or network failure that a later retry can get past.
 fn audio_rejected(e: &str) -> bool {
     e.starts_with("gemini 400:") && e.contains("input audio")
+}
+
+/// Something a person has to set up before any take can work. A retry sends the
+/// same take into the same wall, so the page keeps it and shows the way to fix it.
+fn needs_setup(code: &str) -> bool {
+    matches!(code, "bad_key" | "out_of_credits" | "no_model_access" | "no_engine")
+}
+
+const SETUP_FIX: &str = "Add a working Gemini key, or pick another engine, in Dictation settings.";
+
+/// Why Gemini could not transcribe, in words a person can act on.
+///
+/// 424, never 502: a proxy in front of amux (Cloudflare, on a hosted one)
+/// replaces a 502's body with its own HTML page. On 2026-12-22 the sandbox's key
+/// was refused and the page could only say "Unexpected token '<'", 173 times.
+fn gemini_failed(e: &str, src: &str) -> Response {
+    use super::stt::{note, readable, Failure, Provider};
+    let answered = e.strip_prefix("gemini ").and_then(|r| r.split_once(": ")).and_then(|(s, m)| Some((s.parse::<u16>().ok()?, m)));
+    let f = match answered {
+        Some((status, msg)) => readable(Provider::Gemini, &dictation_model(), status, "", msg),
+        None => Failure { code: "unreachable", why: "Gemini could not be reached".into() },
+    };
+    note(Provider::Gemini, Some(&f));
+    let whose = if src == "byo" { "your" } else { "this server's" };
+    let say = match f.code {
+        "bad_key" => format!("Gemini refused {whose} API key, so recordings cannot be turned into text."),
+        "out_of_credits" => "The Gemini account is out of credits, so recordings cannot be turned into text.".to_string(),
+        _ => format!("{}.", f.why.trim_end_matches('.')),
+    };
+    let setup = needs_setup(f.code);
+    tracing::warn!(code = f.code, src, setup, measured = true, n_considered = 1, verdict = "dictation_engine_refused", "[dictation] {say}");
+    let mut body = json!({ "error": say, "code": f.code, "setup": setup });
+    if setup {
+        body["fix"] = json!(SETUP_FIX);
+    }
+    err(StatusCode::FAILED_DEPENDENCY, body)
+}
+
+fn no_engine(why: &str) -> Response {
+    tracing::warn!(why, measured = true, n_considered = 1, verdict = "dictation_no_engine", "[dictation] nothing on this server can transcribe");
+    err(StatusCode::FAILED_DEPENDENCY, json!({ "error": why, "code": "no_engine", "setup": true, "fix": SETUP_FIX }))
+}
+
+/// What is wrong with a Gemini key, asked with a call that costs nothing. None
+/// when it works, or when Google could not be asked in time.
+async fn key_problem(key: &str) -> Option<super::stt::Failure> {
+    use super::stt::{probe, probe_cached, Provider};
+    #[cfg(test)]
+    tests::GEMINI_BASE_OVERRIDE.lock().expect("gemini base override").as_ref()?;
+    if key.is_empty() {
+        return None;
+    }
+    let ask = async {
+        if cfg!(test) { probe(Provider::Gemini, key, &gemini_base()).await } else { probe_cached(Provider::Gemini, key).await.0 }
+    };
+    tokio::time::timeout(Duration::from_secs(6), ask).await.ok()?.err().filter(|f| needs_setup(f.code))
 }
 
 /// The local engine alone on one clip (Converse's speech to text when the
@@ -1406,16 +1462,13 @@ pub async fn edit_history(
         Ok(dictation_key(&conn))
     })
     .await;
-    let key = match keyed {
-        Ok(Ok((key, _src))) => key,
+    let (key, src) = match keyed {
+        Ok(Ok(v)) => v,
         Ok(Err(e)) => return internal(e),
         Err(e) => return internal(e),
     };
     if key.is_empty() {
-        return err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({ "error": "no Gemini key configured" }),
-        );
+        return no_engine("no Gemini key configured");
     }
     let parts = json!([{ "text": format!(
         "Edit this dictated text per the instruction. Output ONLY the edited text, \
@@ -1423,7 +1476,7 @@ pub async fn edit_history(
     ) }]);
     let (new_text, gerr) = gemini_generate(&key, parts, 90).await;
     if !gerr.is_empty() {
-        return err(StatusCode::BAD_GATEWAY, json!({ "error": gerr }));
+        return gemini_failed(&gerr, src);
     }
     let (new_w, old_w) = (new_text.clone(), old_text.clone());
     let write = state
@@ -3956,9 +4009,8 @@ pub async fn config(State(state): State<AppState>, req: Request) -> Response {
             };
             let local = whisper_available().await;
             let mlx = local && mlx_available().await;
-            py_json_response(
-                StatusCode::OK,
-                &[
+            let problem = key_problem(&key).await;
+            let mut fields = vec![
                     ("configured", json!(!key.is_empty())),
                     ("source", json!(if key.is_empty() { "none" } else { src })),
                     ("model", json!(dictation_model())),
@@ -3974,8 +4026,12 @@ pub async fn config(State(state): State<AppState>, req: Request) -> Response {
                         }),
                     ),
                     ("engine", json!(if mlx { "mlx-whisper" } else if local { "whisper" } else { "gemini" })),
-                ],
-            )
+            ];
+            if let Some(f) = problem {
+                fields.push(("key_error", json!(f.why)));
+                fields.push(("key_code", json!(f.code)));
+            }
+            py_json_response(StatusCode::OK, &fields)
         }
         axum::http::Method::POST => {
             let bytes = match axum::body::to_bytes(req.into_body(), 1024 * 1024).await {
@@ -3989,6 +4045,12 @@ pub async fn config(State(state): State<AppState>, req: Request) -> Response {
                 .unwrap_or("")
                 .trim()
                 .to_string();
+            // A key Google refuses is not saved: it would replace one that may work.
+            if let Some(f) = key_problem(&k).await {
+                tracing::info!(code = f.code, measured = true, n_considered = 1, verdict = "dictation_key_not_saved", "[dictation] a new key was refused");
+                let say = if f.code == "bad_key" { "Google refused this key. Copy it again from aistudio.google.com/apikey.".to_string() } else { f.why };
+                return err(StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": say, "code": f.code }));
+            }
             let k_w = k.clone();
             let write = state
                 .store
@@ -4016,6 +4078,7 @@ pub async fn config(State(state): State<AppState>, req: Request) -> Response {
             if let Err(e) = write {
                 return internal(e);
             }
+            super::stt::forget(super::stt::Provider::Gemini);
             let store = state.store.clone();
             let keyed =
                 tokio::task::spawn_blocking(move || -> anyhow::Result<(String, &'static str)> {
@@ -4688,7 +4751,7 @@ pub(crate) mod tests {
             Some(json!({ "instruction": "tighten" })),
         )
         .await;
-        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(st, StatusCode::FAILED_DEPENDENCY);
         assert_eq!(e["error"], json!("no Gemini key configured"));
         set_overrides(None, None, None);
     }
@@ -4917,7 +4980,7 @@ pub(crate) mod tests {
         // to install (ethos rule 3 — never fake a transcription).
         let b64 = base64::engine::general_purpose::STANDARD.encode(b"not really audio");
         let (st, e) = send(&app, "POST", "/api/dictate", Some(json!({ "audio": b64 }))).await;
-        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{e}");
+        assert_eq!(st, StatusCode::FAILED_DEPENDENCY, "{e}");
         let msg = e["error"].as_str().unwrap();
         // The shared transcription setting's words: where to fix it, and how.
         assert!(msg.contains(crate::api::transcription::SETTING), "{msg}");
@@ -5201,7 +5264,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn dictate_gemini_error_is_a_502_with_pythons_message() {
+    async fn a_passing_gemini_error_is_said_plainly_and_can_be_retried() {
         let _guard = ENGINE_LOCK.lock().await;
         let (base, _log) = fake_upstream(
             StatusCode::TOO_MANY_REQUESTS,
@@ -5212,9 +5275,34 @@ pub(crate) mod tests {
         let (app, _dir) = app();
         let b64 = base64::engine::general_purpose::STANDARD.encode(b"x");
         let (st, e) = send(&app, "POST", "/api/dictate", Some(json!({ "audio": b64 }))).await;
-        assert_eq!(st, StatusCode::BAD_GATEWAY);
-        assert_eq!(e["error"], json!("gemini 429: quota exceeded"));
-        assert!(e.get("code").is_none(), "a quota error can pass on retry: {e}");
+        assert_eq!(st, StatusCode::FAILED_DEPENDENCY, "a proxy replaces a 502's body");
+        assert_eq!(e, json!({"error": "Gemini is rate limiting this key.", "code": "rate_limited", "setup": false}));
+        crate::api::stt::forget(crate::api::stt::Provider::Gemini);
+        set_overrides(None, None, None);
+    }
+
+    /// 2026-12-22, the sandbox: a refused key reached the page as a proxy's HTML
+    /// and was retried 173 times. It names the problem and the fix, Settings shows
+    /// it before anyone records, and a refused key is not saved over the old one.
+    #[tokio::test]
+    async fn a_refused_key_says_whose_it_is_and_how_to_fix_it() {
+        let _guard = ENGINE_LOCK.lock().await;
+        let (base, _log) = fake_upstream(StatusCode::BAD_REQUEST, r#"{"error": {"message": "API key not valid. Please pass a valid API key."}}"#).await;
+        set_overrides(Some(false), Some("srv-key"), Some(base));
+        let (app, _dir) = app();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"x");
+        let (st, e) = send(&app, "POST", "/api/dictate", Some(json!({ "audio": b64 }))).await;
+        assert_eq!(st, StatusCode::FAILED_DEPENDENCY);
+        assert_eq!((e["code"].as_str(), e["setup"].as_bool()), (Some("bad_key"), Some(true)), "{e}");
+        assert_eq!(e["error"], json!("Gemini refused this server's API key, so recordings cannot be turned into text."));
+        assert_eq!(e["fix"], json!(SETUP_FIX));
+        let (_, c) = send(&app, "GET", "/api/dictation/config", None).await;
+        assert_eq!((c["configured"].as_bool(), c["key_code"].as_str()), (Some(true), Some("bad_key")), "{c}");
+        let (st, r) = send(&app, "POST", "/api/dictation/config", Some(json!({ "key": "also-bad" }))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("bad_key")), "{r}");
+        let (_, c) = send(&app, "GET", "/api/dictation/config", None).await;
+        assert_eq!(c["source"], json!("server"), "the refused key was not kept: {c}");
+        crate::api::stt::forget(crate::api::stt::Provider::Gemini);
         set_overrides(None, None, None);
     }
 

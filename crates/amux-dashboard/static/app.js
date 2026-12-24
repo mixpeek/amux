@@ -36217,7 +36217,7 @@ let _dictNative = null;        // the take the app is running: {at, stopAt}
 let _dictNativeOffUntil = 0;   // the app said it cannot; the page records until then
 let _dictPtt = false;          // started by holding Globe key: letting go ends it
 function _dictNativeBridge() {
-  if (Date.now() < _dictNativeOffUntil) return null;
+  if (Date.now() < Math.max(_dictNativeOffUntil, +localStorage.getItem('dict_native_off_until') || 0)) return null;
   return (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxDictation) || null;
 }
 // Words the recognizer should expect: worker names and your dictionary.
@@ -36269,10 +36269,25 @@ function _dictNativeWatch() {
     if (!n) { clearInterval(_dictWatchTimer); _dictWatchTimer = 0; return; }
     const now = Date.now();
     let reason = '';
+    // An app that has never once answered a page from this server does not
+    // dictate for it (before 2026-12-24 it dropped every server but its first,
+    // silently). The page records instead, and starts there next time.
+    if (!n.heardAt && !localStorage.getItem('dict_native_ok') && now - n.at > Math.min(3000, _dictStuckMs)) { _dictNativeNoAnswer(n); return; }
     if (n.stopAt) { if (now - n.stopAt > _dictStuckMs * 1.5) reason = 'native_never_finished'; }
     else if (now - (n.heardAt || n.at) > _dictStuckMs) reason = n.heardAt ? 'native_went_quiet' : 'native_never_started';
     if (reason) _dictTakeStuck(reason);
   }, Math.min(1000, Math.max(100, _dictStuckMs / 4)));
+}
+function _dictNativeNoAnswer(n) {
+  _dictNativeEnd();
+  try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel', take: n.take }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); }
+  localStorage.setItem('dict_native_off_until', String(Date.now() + 3600000));
+  _dictBeacon('dict_native_unavailable', { why: 'the app never answered this server', stopped: !!n.stopAt });
+  _dictRecording = false;
+  document.getElementById('dict-rec-btn')?.classList.remove('recording');
+  if (n.stopAt) { _dictCancelled = true; _dictPillSays('Nothing was recorded: this Mac app does not dictate for this server. Try again and the page records it.', 6000); return; }
+  showToast('Say that again: the Mac app did not start, so this page is recording now');
+  _dictStartRec();
 }
 function _dictTakeStuck(reason) {
   const n = _dictNativeEnd();
@@ -36317,7 +36332,7 @@ window._dictNativeEvent = function (ev, relayed) {
     if (ev.type !== 'level') _dictBeacon('dict_native_event_rerouted', { type: ev.type, ev_take: ev.take || '' });
     return;
   }
-  if (_dictNative) _dictNative.heardAt = Date.now();
+  if (_dictNative) { if (!_dictNative.heardAt) localStorage.setItem('dict_native_ok', '1'); _dictNative.heardAt = Date.now(); }
   if (ev.type === 'level') {
     if (_dictNative) { const lv = +ev.v || 0; _dictFrames++; if (lv > _dictPeak) _dictPeak = lv; if (lv > 0.12) _dictVoiced++; _dictCtxState = 'native'; _dictLevel(ev.v); }
     return;
@@ -36727,6 +36742,42 @@ async function _dictUpload() {
   if (txt !== null) _dictClosePopup(false);
 }
 
+// The server's answer. A proxy in front of amux can put its own HTML page in
+// place of it; that is said as what it is, not as a JSON parse error.
+async function _dictAnswer(r) {
+  const t = await r.text();
+  try { return JSON.parse(t); } catch (_) {
+    throw new Error('amux did not answer (HTTP ' + r.status + ' from the address in front of it)');
+  }
+}
+const _DICT_SETUP_SHORT = { bad_key: 'Gemini refused the API key', out_of_credits: 'Gemini is out of credits',
+  no_model_access: 'Gemini model not available', no_engine: 'No speech engine is set up' };
+// Said where the take was made, with the button that leads to the fix.
+function _dictNeedsSetup(d) {
+  _dictStatus((_DICT_SETUP_SHORT[d.code] || 'Dictation needs setup') + '. Your recording is kept.');
+  for (const id of ['dict-rec-status', 'dict-popup-status']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn small dict-fix-btn'; b.textContent = 'Fix';
+    b.onclick = e => { e.stopPropagation(); _dictFixSetup(); };
+    el.append(' ', b);
+  }
+}
+function _dictFixSetup() {
+  if (!_dictRecording) _dictClosePopup(false);
+  _dictOpenSettings('settings-dictation-section');
+  const show = n => {
+    const el = document.getElementById('dict-key-input');
+    if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } else if (n) setTimeout(() => show(n - 1), 150);
+  };
+  show(20);
+}
+// Setup changed: the takes that waited for it are sent now.
+async function _dictSendWaiting() {
+  for (const it of (await _dictOutbox()).filter(x => x.state === 'setup')) await _dictTrySend(it.id, false);
+}
+
 // A recording this device could not store, sent once from memory. Returns the
 // transcript, or null with the reason in the status line (the take stays live).
 async function _dictSendDirect(blob, mime, ms) {
@@ -36737,12 +36788,13 @@ async function _dictSendDirect(blob, mime, ms) {
   try {
     const r = await fetch(url, { method: 'POST', headers: _authHeaders(Object.assign({ 'Content-Type': mime || 'audio/webm' }, _dictCtxHeader(_dictCtx))),
       body: blob, signal: AbortSignal.timeout(120000) });
-    const d = await r.json();
+    const d = await _dictAnswer(r);
     if (d.code === 'audio_unreadable') {
       _dictStatus('The transcriber found no audio it could read in this recording.');
       _dictBeacon('dict_clip_refused', { bytes: blob.size || 0, ms: ms || 0, unsaved: true });
       return null;
     }
+    if (d.setup) { _dictNeedsSetup(d); _dictBeacon('dict_setup_needed', { code: d.code || '', via: 'direct' }); return null; }
     if (d.error) throw new Error(d.error);
     _dictBeacon(d.text ? 'dict_take_done' : 'dict_take_silent', { chars: (d.text || '').length, ms: ms || 0, via: 'direct' });
     _dictStatus('Added to the composer — review, then send');
@@ -36844,7 +36896,7 @@ async function _dictTrySendOnce(id, interactive) {
     const r = await fetch(url, { method: 'POST', headers: _authHeaders(Object.assign({ 'Content-Type': ctype }, it.heard ? {} : _dictCtxHeader(it.ctx))),
                                  body: sendBody, signal: ctl.signal });
     clearTimeout(timer);
-    const d = await r.json();
+    const d = await _dictAnswer(r);
     // The transcriber refused the audio itself; a retry sends the same bytes
     // and is refused again (AF-1361: 24 refusals in 4 h from two clips). The
     // clip is kept to play or delete, and nothing sends it again on its own.
@@ -36853,6 +36905,15 @@ async function _dictTrySendOnce(id, interactive) {
         error: 'The transcriber found no audio it could read in this recording' });
       _dictBeacon('dict_clip_refused', { id, bytes: it.blob.size || 0, ms: it.ms || 0, recovered: !!it.recovered });
       if (interactive) _dictStatus('The transcriber found no audio it could read in this recording. Play it, or delete it.');
+      if (_peekTab === 'dictation') _dictRender();
+      return null;
+    }
+    // A refused key or no engine: the take waits for the fix instead of being
+    // sent into the same wall (the sandbox, 2026-12-22: one take, 173 sends).
+    if (d.setup) {
+      await _dictOutboxPatch(id, { state: 'setup', last: Date.now(), error: [d.error, d.fix].filter(Boolean).join(' ') });
+      _dictBeacon('dict_setup_needed', { code: d.code || '', attempts: (it.attempts || 0) + 1 });
+      if (interactive) _dictNeedsSetup(d);
       if (_peekTab === 'dictation') _dictRender();
       return null;
     }
@@ -36904,7 +36965,7 @@ function _dictSendingStale(it) {
   return it.state === 'sending' && Date.now() - (it.sending_at || 0) > _DICT_SENDING_STALE_MS;
 }
 function _dictReady(it) {
-  if (it.state === 'done' || (it.state === 'sending' && !_dictSendingStale(it))) return false;
+  if (it.state === 'done' || it.state === 'setup' || (it.state === 'sending' && !_dictSendingStale(it))) return false;
   if ((it.attempts || 0) >= _DICT_MAX_AUTO) return false;
   const wait = Math.min(300000, 4000 * Math.pow(2, it.attempts || 0));
   return Date.now() - (it.last || 0) > wait;
@@ -37056,9 +37117,10 @@ function _dictOutboxHTML(q) {
   for (const it of live.slice().reverse()) {
     const secs = Math.round((it.ms || 0) / 1000);
     const label = { sending: 'Sending…', offline: 'Waiting for connection', failed: 'Failed', pending: 'Queued',
-      unreadable: 'Can no longer be read', refused: 'No audio the transcriber can read' }[it.state] || it.state;
+      unreadable: 'Can no longer be read', refused: 'No audio the transcriber can read', setup: 'Waiting for setup' }[it.state] || it.state;
     const gone = it.state === 'unreadable';   // nothing to play or re-send; only Delete helps
-    const err = it.error ? '<div class="dict-err">' + esc(it.error) + '</div>' : '';
+    const err = it.error ? '<div class="dict-err">' + esc(it.error)
+      + (it.state === 'setup' ? ' <button class="btn small" onclick="_dictFixSetup()">Open settings</button>' : '') + '</div>' : '';
     const attempts = (it.attempts || 0) > 1 ? ' · ' + it.attempts + ' tries' : '';
     h += '<div class="dict-item dict-item-pending">'
       +  '<div class="dict-item-head"><span class="dict-state dict-state-' + esc(it.state) + '">' + label + '</span>'
@@ -37780,6 +37842,7 @@ async function _dictEngineSet(engine) {
     _dictTx = d;
     _dictRenderSettings();
     _dictBeacon('dict_engine_set', { engine, uses: (d.dictate && d.dictate.uses && d.dictate.uses.engine) || '' });
+    _dictSendWaiting();
     showToast(engine === 'openai' && !(d.openai && d.openai.configured)
       ? 'OpenAI chosen, but OPENAI_API_KEY is not set on this server; dictation uses the fallback until it is'
       : 'Dictation engine saved');
@@ -37791,7 +37854,9 @@ function _dictEngineRows() {
   const uses = tx.dictate.uses || {}, local = tx.dictate.local || {}, gem = tx.gemini || {}, oa = tx.openai || {};
   const keyFrom = gem.source === 'byo' ? 'your own key' : gem.source === 'server' ? "this server's key" : '';
   const label = u => u.engine === 'gemini' ? 'Gemini (' + esc(gem.model || '') + ', ' + keyFrom + ')' : esc(_dictEngineLabel(u.engine, local.model));
-  const now = uses.available ? label(uses) : 'Nothing can transcribe: ' + esc(uses.why_unavailable || 'no engine');
+  const refused = uses.engine === 'gemini' && (_dictCfg || {}).key_error;
+  const now = refused ? '<span id="dict-key-refused" class="dict-err">Nothing can transcribe: ' + esc(_dictCfg.key_error) + '. Paste a working key below.</span>'
+    : uses.available ? label(uses) : 'Nothing can transcribe: ' + esc(uses.why_unavailable || 'no engine');
   let fallback = '';
   if (uses.engine === 'openai') {
     const fb = uses.fallback || {};
@@ -37873,7 +37938,7 @@ function _dictRenderSettings() {
     + (c.source === 'byo' ? 'Key set — enter a new one to replace' : 'Paste your Gemini API key') + '" style="flex:1">'
     + '<button class="btn primary" onclick="_dictSaveKey()">Save</button>'
     + (c.source === 'byo' ? '<button class="btn" onclick="_dictClearKey()">Remove</button>' : '')
-    + '</div>'
+    + '</div><div id="dict-key-note" class="dict-err" role="alert"></div>'
     + '<div class="dict-sethint" style="margin-top:var(--space-3-5);">Audio never touches this page’s JavaScript beyond the '
     + 'recording itself: it is uploaded to your amux server, which transcribes it on this Mac (Gemini only when the engine above says so) and returns only text.</div>'
     + '</div>';
@@ -37973,11 +38038,16 @@ async function _dictRenderMicPicker() {
 async function _dictSaveKey() {
   const k = (document.getElementById('dict-key-input')?.value || '').trim();
   if (!k) { showToast('Paste a key first'); return; }
-  const r = await fetch(API + '/api/dictation/config', { method: 'POST',
-    headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: k }) });
-  const d = await r.json();
-  if (d.error) { showToast('Could not save key'); return; }
+  const note = t => { const el = document.getElementById('dict-key-note'); if (el) el.textContent = t; };
+  note('');
+  let d;
+  try {
+    d = await _dictAnswer(await fetch(API + '/api/dictation/config', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: k }) }));
+  } catch (e) { d = { error: String((e && e.message) || 'amux is unreachable') }; }
+  if (d.error) { note('Not saved. ' + d.error); return; }
   showToast('Using your Gemini key'); _dictGlobalLoad();
+  _dictSendWaiting();
 }
 async function _dictClearKey() {
   await fetch(API + '/api/dictation/config', { method: 'POST',
