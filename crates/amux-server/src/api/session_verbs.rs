@@ -33866,10 +33866,10 @@ async fn send_post_detached(
     let flight = InFlightSend::enter(name, &flight_id);
     // The send runs detached from the client, and still inside the request's
     // trace, so its delivery row descends from it (api/trace.rs).
-    let joined = tokio::spawn(crate::api::attribution::carry(crate::db::interactions::carry(crate::api::trace::carry(crate::api::instruction_provenance::carry(async move {
+    let joined = tokio::spawn(crate::api::attribution::carry(crate::db::interactions::carry(crate::api::trace::carry(crate::api::instruction_provenance::carry(Box::pin(async move {
         let _flight = flight;
         send_post(&st, &n, &h, &b).await
-    })))))
+    }))))))
     .await;
     watch.answered = true;
     match joined {

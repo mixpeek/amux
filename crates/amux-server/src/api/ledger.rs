@@ -226,7 +226,9 @@ pub async fn stamp(req: Request, next: Next) -> Response {
     // A message this request delivers records who the server proved sent it
     // (instruction_provenance), not a name the body or a header claimed.
     // `with_actor` reads the scope when it is polled, so it runs inside it.
-    let run = super::instruction_provenance::with_actor(p.actor.clone(), next.run(req));
+    // Boxed: the handler's future is large, and each scope around it copied it on
+    // the stack, which overflowed a 2 MB thread in a debug build.
+    let run = super::instruction_provenance::with_actor(p.actor.clone(), Box::pin(next.run(req)));
     let mut res = super::attribution::scope(who.clone(), run).await;
     res.extensions_mut().insert(Stamp(p));
     res.extensions_mut().insert(who);
