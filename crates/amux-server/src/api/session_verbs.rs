@@ -4228,6 +4228,39 @@ fn own_latest_conversation(name: &str, projects: &Path, work_dir: &str) -> Optio
     })
 }
 
+/// This worker's own newest conversation, from the folder its Claude runs in.
+/// Every launch passes `--name <worker>`, so its transcripts carry its name.
+/// The newest file in a folder is never proof: other workers run there too.
+fn own_conversation(name: &str) -> Option<String> {
+    let cfg = parse_env(name);
+    let dir = work_dir_of(&cfg);
+    let ran_in = meta_str(&load_meta(name), "cc_cwd");
+    let copy = env_flag_on(cfg.get("CC_WORKTREE")).then(|| format!("{}/.worktrees/{name}", dir.trim_end_matches('/')));
+    let projects = super::claude_config::for_session(name).join("projects");
+    [Some(ran_in), copy, Some(dir)].into_iter().flatten().filter(|d| !d.trim().is_empty())
+        .find_map(|d| own_latest_conversation(name, &projects, &d))
+}
+
+/// The conversation of a Work terminal with no live process: its own by name,
+/// else the one its launch recorded, unless that is another worker's.
+///
+/// 2026-12-24: every read took the newest file in the repo's folder instead, so
+/// live-check-ppbv showed amux-cloud's conversation and then amux-admin's.
+fn work_conversation(name: &str, recorded: Option<&str>) -> Option<String> {
+    if let Some(own) = own_conversation(name) {
+        return Some(own);
+    }
+    let id = recorded?;
+    let transcript = find_conversation_jsonl(&super::claude_config::for_session(name).join("projects"), id);
+    let titled = transcript.and_then(|t| conversation_of_another_worker(name, &t, &|_| false));
+    let owner = titled.or_else(|| Some(conversation_owned_by_other(id, name)).filter(|o| !o.is_empty()));
+    let Some(owner) = owner else { return Some(id.to_string()) };
+    tracing::warn!(session = name, refused = id, %owner, measured = true, n_considered = 1,
+        verdict = "work_conversation_refused_other_worker",
+        "a Work terminal's saved conversation is another worker's; it is dropped and none is shown");
+    None
+}
+
 /// Why a worker that has run before is about to start with no conversation to
 /// resume. `None` for a first start, or when it will resume.
 fn conversation_lost_reason(conv_id: &str, resumable: bool, start_count: i64) -> Option<&'static str> {
@@ -4317,6 +4350,50 @@ mod resume_ownership_tests {
         assert_eq!(adopt_reported_conv_id("frustrations", THEIRS), ConvAdopt::Conflict { owner: "cloud".into() });
         assert_eq!(meta_str(&load_meta("frustrations"), "cc_conversation_id"), OURS);
         assert_eq!(adopt_reported_conv_id("cloud", THEIRS), ConvAdopt::Adopted { was: String::new() });
+    }
+
+    const PEER: &str = "05431010-d5c5-469c-a6e6-efc7f9875138";
+
+    fn job(name: &str, extra: &str, cwd: &str, saved: &str) {
+        std::fs::write(env_path(name), format!("CC_DIR=\"/r/repo\"\nCC_WORK=\"1\"\n{extra}")).unwrap();
+        update_meta(name, &[("cc_conversation_id", json!(saved)), ("cc_cwd", json!(cwd))]);
+    }
+
+    /// 2026-12-24 (MSG-163049): reading a job whose client had ended saved the
+    /// newest conversation in the shared repo as its own, and showed it.
+    #[tokio::test]
+    async fn reading_an_ended_job_never_takes_a_peers_conversation() {
+        let (_d, _g, projects) = home();
+        let peers: [&[&str]; 3] = [&[], &["cloud"], &["a free title"]];
+        for (extra, cwd) in [("CC_WORKTREE=\"1\"\n", "/r/repo/.worktrees/job"), ("", "/r/repo")] {
+            for peer in peers {
+                job("job", extra, cwd, OURS);
+                transcript(&projects, cwd, OURS, &["job"]);
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                transcript(&projects, "/r/repo", PEER, peer);
+                for _ in 0..2 {
+                    assert_eq!(keep_live_conversation("job").await.as_deref(), Some(OURS), "{cwd} {peer:?}");
+                }
+                assert_eq!(meta_str(&load_meta("job"), "cc_conversation_id"), OURS);
+                // One already pointed at the peer comes back to its own.
+                update_meta("job", &[("cc_conversation_id", json!(PEER))]);
+                assert_eq!(keep_live_conversation("job").await.as_deref(), Some(OURS), "healed: {cwd} {peer:?}");
+            }
+        }
+    }
+
+    /// Before its transcript is written the launch's id stands; a peer's is dropped.
+    #[tokio::test]
+    async fn a_job_with_no_conversation_yet_shows_none_of_the_folders_others() {
+        let (_d, _g, projects) = home();
+        job("job", "", "/r/repo", OURS);
+        transcript(&projects, "/r/repo", PEER, &[]);
+        assert_eq!(keep_live_conversation("job").await.as_deref(), Some(OURS));
+        assert_eq!(session_jsonl_path("job"), None, "the only file in the folder is not this job's");
+        transcript(&projects, "/r/repo", THEIRS, &["cloud"]);
+        update_meta("job", &[("cc_conversation_id", json!(THEIRS))]);
+        assert_eq!(keep_live_conversation("job").await, None);
+        assert_eq!(meta_str(&load_meta("job"), "cc_conversation_id"), "");
     }
 }
 
@@ -5527,6 +5604,11 @@ pub(crate) fn session_jsonl_path(name: &str) -> Option<PathBuf> {
                     "the lane's recorded conversation id has no transcript in any project; falling back to the project-dir guess");
             }
         }
+    }
+    // A Work terminal's folder can be shared, and it is never guessed for: its
+    // own conversation by name, or none.
+    if env_flag_on(cfg.get("CC_WORK")) {
+        return own_conversation(name).and_then(|id| find_conversation_jsonl(&chome.join("projects"), &id));
     }
     // Guess from the dir the provider actually ran in. A worktree worker's
     // CC_DIR is the repo root while claude runs (and writes its transcript)
@@ -12337,19 +12419,18 @@ fn claude_session_file_id(path: &std::path::Path) -> Option<String> {
 /// amux records none for a raw CLI, and a start resumes only a recorded one.
 /// Returns what is recorded now.
 async fn keep_live_conversation(name: &str) -> Option<String> {
-    let mut meta = load_meta(name);
-    let recorded = Some(meta_str(&meta, "cc_conversation_id")).filter(|c| !c.is_empty());
-    let mut found = live_claude_conversation(name).await;
-    if found.is_none() && super::work::is_work(name) {
-        // Its folder is its own, so the newest conversation there is its own.
-        found = Some(find_latest_session_id(&work_dir_of(&parse_env(name)))).filter(|c| !c.is_empty());
+    let recorded = Some(meta_str(&load_meta(name), "cc_conversation_id")).filter(|c| !c.is_empty());
+    let found = match live_claude_conversation(name).await {
+        Some(live) => Some(live),
+        None if super::work::is_work(name) => work_conversation(name, recorded.as_deref()),
+        None => return recorded,
+    };
+    if recorded != found {
+        tracing::info!(session = name, was = ?recorded, now = ?found, measured = true, n_considered = 1,
+            verdict = "saved_conversation_changed", "the conversation saved for an isolated worker changed");
+        update_meta(name, &[("cc_conversation_id", json!(found.clone().unwrap_or_default()))]);
     }
-    let Some(found) = found else { return recorded };
-    if recorded.as_deref() != Some(found.as_str()) {
-        meta.insert("cc_conversation_id".into(), json!(found));
-        save_meta(name, &meta);
-    }
-    Some(found)
+    found
 }
 
 async fn pane_has_live_child(name: &str) -> Option<bool> {
@@ -31407,9 +31488,8 @@ impl ConvAdopt {
 /// re-derive precisely that id. The harness knows its own conversation; ask it
 /// (ethos D1) instead of inferring from a shared directory's mtimes.
 ///
-/// WHY NOT `find_latest_session_id` (the tempting fix, and the reason this is a
-/// function with a refusal in it rather than an `update_meta` call): that is
-/// "newest jsonl in the project dir", and ~/Dev/mixpeek hosts about thirty
+/// WHY NOT the newest jsonl in the project dir (the tempting fix, and the reason
+/// this is a function with a refusal in it rather than an `update_meta` call): ~/Dev/mixpeek hosts about thirty
 /// lanes. On 2026-08-09 it stamped the `amux` lane with `amux-rust`'s LIVE
 /// conversation during a model swap and the next start resumed a copy of
 /// another lane's brain. Adopting a neighbour's transcript is strictly worse
@@ -37185,18 +37265,10 @@ async fn clone_post(state: &AppState, name: &str, body: &Value) -> Response {
         if !sid.is_empty() {
             sid
         } else {
-            // py:20480 _find_latest_session_id — newest jsonl with real turns.
-            // Guarded like restart_for_swap: on a shared work dir the newest
+            // By name, as in restart_for_swap: on a shared work dir the newest
             // jsonl can be a NEIGHBOUR lane's live conversation; forking it
             // would clone another session's brain (2026-08-09 cross-link).
-            let cfg = parse_env(name);
-            let wd = work_dir_of(&cfg);
-            let latest = find_latest_session_id(&wd);
-            if !latest.is_empty() && conversation_owned_by_other(&latest, name).is_empty() {
-                latest
-            } else {
-                String::new()
-            }
+            own_conversation(name).unwrap_or_default()
         }
     };
     let (ok, msg, method_used) = if !session_id.is_empty() {
@@ -37259,40 +37331,6 @@ async fn clone_post(state: &AppState, name: &str, body: &Value) -> Response {
     j200(
         json!({"ok": true, "message": format!("cloned as {new_name} (method: {method_used})"), "started": ok, "registered": cloned_registered}),
     )
-}
-
-fn find_latest_session_id(work_dir: &str) -> String {
-    if work_dir.is_empty() {
-        return String::new();
-    }
-    let project_dir = claude_home().join("projects").join(project_name(work_dir));
-    let Ok(rd) = std::fs::read_dir(&project_dir) else {
-        return String::new();
-    };
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl"))
-        .filter_map(|p| {
-            p.metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .map(|t| (t, p))
-        })
-        .collect();
-    files.sort_by_key(|e| std::cmp::Reverse(e.0));
-    for (_, f) in files {
-        for entry in iter_jsonl_tail(&f, u64::MAX) {
-            if matches!(entry["type"].as_str(), Some("user") | Some("assistant")) {
-                return f
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-            }
-        }
-    }
-    String::new()
 }
 
 /// Delete stops the worker (typing `/exit`, then waiting for the shell) before
@@ -39069,20 +39107,13 @@ async fn restart_for_swap(state: &AppState, name: &str, provider: &str) -> bool 
         // _live_conv_id). The argv walk is not ported; the meta id is what
         // start_session resumes from, so a stale meta id falls back to a
         // fresh --name start rather than resuming a neighbour's conversation.
-        let cfg = parse_env(name);
-        let wd = work_dir_of(&cfg);
         if meta_str(&load_meta(name), "cc_conversation_id").is_empty() {
-            let sid = find_latest_session_id(&wd);
-            // Cross-link guard (2026-08-09 incident): find_latest_session_id
-            // is "newest jsonl in the project dir" — on a SHARED work dir
-            // (~/Dev/amux hosts amux, amux-rust, amux-frustrations, ...) that
-            // is whichever NEIGHBOUR spoke last. Unguarded, this stamped the
-            // amux session with amux-rust's live conversation during a model
-            // swap, and the next start resumed a copy of another lane's brain
-            // (conv-guard log: "already owned by 'amux'", 19:10:30). Adopt the
-            // latest id only when no sibling's meta claims it — the same
-            // refusal the tracked-files endpoint applies (py:75437 parity).
-            if !sid.is_empty() && conversation_owned_by_other(&sid, name).is_empty() {
+            // Only a conversation that carries this worker's name. The newest
+            // file in a SHARED work dir is whichever NEIGHBOUR spoke last: it
+            // stamped the amux session with amux-rust's live conversation
+            // during a model swap (2026-08-09), and a check of who had claimed
+            // it still passed one nobody claimed.
+            if let Some(sid) = own_conversation(name) {
                 update_meta(name, &[("cc_conversation_id", json!(sid))]);
             }
         }
@@ -42025,7 +42056,7 @@ async fn config_patch_with_liveness(
         let generations = conversation_generations(name);
         // Clear BEFORE the stop. Safe in this order because stop_session
         // writes only `cc_session_name`; it is `restart_for_swap` that
-        // re-stashes a conversation id via find_latest_session_id, which is
+        // re-stashes this worker's own conversation id, which is
         // exactly why this path does its own stop/start instead of reusing it.
         let mut meta = load_meta(name);
         let previous = meta_str(&meta, "cc_conversation_id");
