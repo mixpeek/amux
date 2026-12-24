@@ -1124,7 +1124,7 @@ def _ci_key(ref):
     return ref.replace("/", "_")
 
 
-def ci_register(ref, slug, sha):
+def ci_register(ref, slug, sha, workflow=None, name=None):
     d = ci_poll_dir()
     for sub in ("out", "state", "tick"):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
@@ -1133,7 +1133,7 @@ def ci_register(ref, slug, sha):
     except OSError:
         pass
     with open(os.path.join(d, "out", _ci_key(ref) + ".json"), "w") as f:
-        json.dump({"ref": ref, "slug": slug, "sha": sha}, f)
+        json.dump({"ref": ref, "slug": slug, "sha": sha, "workflow": workflow or CI_RUST_WORKFLOW, "name": name}, f)
 
 
 def ci_unregister(ref):
@@ -1159,20 +1159,25 @@ def ci_poll_all(clock=time.time):
     d = ci_poll_dir()
     outs = [x for x in (_ci_read(os.path.join(d, "out", n)) for n in sorted(os.listdir(os.path.join(d, "out")))) if x]
     calls = 0
-    for slug in sorted({o["slug"] for o in outs}):
+    for slug, wf in sorted({(o["slug"], o.get("workflow") or CI_RUST_WORKFLOW) for o in outs}):
         rc, body, _ = ci_gh(["api", "repos/%s/actions/workflows/%s/runs?event=workflow_dispatch&per_page=100" % (
-            slug, CI_RUST_WORKFLOW)])
+            slug, wf)])
         calls += 1
         try:
             runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else []
         except ValueError:
             runs = []
-        for o in (o for o in outs if o["slug"] == slug):
+        for o in (o for o in outs if o["slug"] == slug and (o.get("workflow") or CI_RUST_WORKFLOW) == wf):
             # The exact sha the gate pushed: the run's tree is the composed tree.
+            # A pool run is matched by its run name, "land <id>" (land.yml's run-name).
             run = next((r for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True)
-                        if r.get("head_sha") == o["sha"]), None)
-            jobs_list = []
-            if run is not None and run.get("status") not in CI_QUEUED:
+                        if r.get("head_sha") == o["sha"] and (not o.get("name") or o["name"] in (
+                            r.get("display_title"), r.get("name")))), None)
+            jobs_list, verdict = [], None
+            if run is not None and o.get("name") and run.get("status") == "completed":
+                verdict = pool_artifact(slug, run.get("id"))
+                calls += 1
+            elif run is not None and not o.get("name") and run.get("status") not in CI_QUEUED:
                 rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (slug, run.get("id"))])
                 calls += 1
                 try:
@@ -1181,7 +1186,7 @@ def ci_poll_all(clock=time.time):
                     jobs_list = []
             tmp = os.path.join(d, "state", ".%s.%d" % (_ci_key(o["ref"]), os.getpid()))
             with open(tmp, "w") as f:
-                json.dump({"run": run, "jobs": jobs_list, "at": clock()}, f)
+                json.dump({"run": run, "jobs": jobs_list, "verdict": verdict, "at": clock()}, f)
             os.replace(tmp, os.path.join(d, "state", _ci_key(o["ref"]) + ".json"))
     log("verdict=land_ci_poll outstanding=%d calls=%d lane=%s" % (len(outs), calls, lane() or "human"))
 
@@ -1211,6 +1216,276 @@ def ci_state(ref, clock=time.time):
                     pass
     st = st or {}
     return st.get("run"), st.get("jobs") or []
+
+
+def ci_verdict(ref):
+    """The land-verdict.json the poller read for a pool run, or None."""
+    st = _ci_read(os.path.join(ci_poll_dir(), "state", _ci_key(ref) + ".json")) or {}
+    return st.get("verdict")
+
+
+# ---------- the runner pool (land.yml) ----------
+# (2026-12-23, docs/design/land-runner-pool.md and set-and-forget-landing.md.)
+# A gate in the CI line that may use the pool sends one land.yml check instead
+# of its rust, e2e, checks and push-hook legs: the pool runs `land_gate.py
+# --no-review` on base..head and answers land_pass, land_fail or
+# land_unmeasured. Review stays here. Owner-tier changes stay local (the pool
+# refuses them). land_unmeasured is never a pass: resubmitted at most
+# AMUX_LAND_GATE_POOL_RESUBMITS (2) times. A run still queued past
+# AMUX_LAND_GATE_CI_QUEUE_MAX_S, or a repository with no land.yml on main, falls
+# back to the rust.yml CI legs. AMUX_LAND_GATE_POOL=off keeps the CI legs.
+POOL_MODE = os.environ.get("AMUX_LAND_GATE_POOL", "auto").strip().lower() or "auto"
+POOL_WORKFLOW = os.environ.get("AMUX_LAND_GATE_POOL_WORKFLOW", "land.yml")
+POOL_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_POOL_WAIT_S", str(2 * 3600)))
+POOL_RESUBMITS = int(os.environ.get("AMUX_LAND_GATE_POOL_RESUBMITS", "2"))
+
+
+def pool_artifact(slug, run_id):
+    """Download a finished pool run's land-verdict.json; None when absent."""
+    d = tempfile.mkdtemp(prefix="land-verdict-")
+    try:
+        rc, _, _ = ci_gh(["run", "download", str(run_id), "--repo", slug, "-n", "land-verdict", "-D", d])
+        if rc != 0:
+            return {"verdict": "land_unmeasured", "why": "no land-verdict artifact on run %s" % run_id}
+        return _ci_read(os.path.join(d, "land-verdict.json")) or {
+            "verdict": "land_unmeasured", "why": "land-verdict.json unreadable on run %s" % run_id}
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def pool_reason(repo, tiers, files):
+    """"" when this gate keeps its CI legs, else why the pool decides."""
+    if POOL_MODE in ("off", "0", "false", "no") or not ci_line():
+        return ""
+    if any(in_tier(tiers, "owner", f) for f in files):
+        log("verdict=land_pool_skipped why=owner_tier lane=%s" % (lane() or "human"))
+        return ""   # the pool refuses owner-tier changes; they stay local
+    if sh(["git", "-C", repo, "cat-file", "-e", "origin/main:.github/workflows/%s" % POOL_WORKFLOW]).returncode != 0:
+        log("verdict=land_pool_skipped why=no_workflow workflow=%s lane=%s" % (POOL_WORKFLOW, lane() or "human"))
+        return ""
+    return "ci_line"
+
+
+def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
+    """One land.yml check of base..composed, resubmitted on land_unmeasured.
+    Returns pool_pass, pool_fail, pool_unmeasured, or pool_fallback (no run
+    could be had: the caller uses the rust.yml legs)."""
+    slug = ci_slug(repo)
+    t0 = clock()
+    last = {}
+    for attempt in range(POOL_RESUBMITS + 1):
+        lid = "%s-%d-%d" % (composed[:12], os.getpid(), attempt)
+        ref = "land-ci/" + lid
+        out = {"via": "pool", "pool_id": lid, "ci_commit": composed, "ci_base": base, "attempt": attempt}
+
+        def done(verdict, result, **kw):
+            out.update(kw, verdict=verdict, secs=round(clock() - t0))
+            log("verdict=land_pool_check result=%s id=%s attempt=%d run=%s secs=%d lane=%s" % (
+                result, lid, attempt, out.get("run_url") or "-", out["secs"], lane() or "human"))
+            return out
+        if not slug:
+            return done("pool_fallback", "no_repo")
+        ok, err = ci_push(repo, "%s:refs/heads/%s" % (composed, ref))
+        if not ok:
+            return done("pool_fallback", "push_failed", why=err)
+        try:
+            rc, _, err = ci_gh(["workflow", "run", POOL_WORKFLOW, "--repo", slug, "--ref", ref,
+                                "-f", "id=" + lid, "-f", "base=" + base, "-f", "head=" + composed])
+            if rc != 0:
+                return done("pool_fallback", "dispatch_failed", why=err.strip()[-300:])
+            ci_register(ref, slug, composed, workflow=POOL_WORKFLOW, name="land " + lid)
+            started = None
+            t_sub = clock()
+            while True:
+                run, _ = ci_state(ref, clock)
+                v = ci_verdict(ref)
+                if run is not None:
+                    out["run_url"] = run.get("html_url") or ""
+                    if started is None and run.get("status") not in CI_QUEUED:
+                        started = clock()
+                if v:
+                    break
+                if started is None and clock() - t_sub >= CI_QUEUE_MAX_S:
+                    return done("pool_fallback", "queued", why="land.yml still queued after %ds" % CI_QUEUE_MAX_S)
+                if started is not None and clock() - started >= POOL_WAIT_S:
+                    last = done("pool_unmeasured", "no_verdict", why="no land-verdict in %ds from the run's start" % POOL_WAIT_S)
+                    v = None
+                    break
+                sleep(CI_RUST_POLL_S)
+        finally:
+            ci_unregister(ref)
+            ci_push(repo, ":refs/heads/%s" % ref)
+        if v is None:
+            continue
+        out.update({k: v.get(k) for k in ("blocked_by", "failing", "flaky", "inherited", "run_url") if v.get(k) is not None})
+        if v.get("verdict") == "land_pass":
+            return done("pool_pass", "pass")
+        if v.get("verdict") == "land_fail":
+            return done("pool_fail", "fail")
+        last = done("pool_unmeasured", "unmeasured", why=v.get("why") or "the pool answered land_unmeasured")
+        if "owner" in (v.get("blocked_by") or []):
+            return last   # the pool never takes an owner-tier change; resubmitting cannot help
+    return last or {"verdict": "pool_unmeasured", "why": "no attempt ran"}
+
+
+# Batching. The pool is one box running one check at a time, so lands that
+# wait in the CI line together are checked together: each gate files a
+# request, and whichever gate holds the queue lock stacks every waiting
+# request on one base into one chain (base, base+A, base+A+B, ...), checks
+# the chain's tip once, and on red bisects the chain's prefixes with further
+# checks. A request before the first red prefix passes, the one that turns it
+# red fails, and the ones after it wait for the next round. A request that
+# does not merge onto the stack is left for the next round too, where it
+# leads its own stack.
+POOL_BATCH_MAX = int(os.environ.get("AMUX_LAND_GATE_POOL_BATCH_MAX", "12"))
+
+
+def pool_queue_dir():
+    d = os.path.join(ci_poll_dir(), "pool")
+    for sub in ("req", "res"):
+        os.makedirs(os.path.join(d, sub), exist_ok=True)
+    return d
+
+
+def pool_stack(repo, base, heads):
+    """Chain each head's change (base..head) onto base in order with
+    merge-tree, no worktree. Returns ([(head, stack commit)], [heads left out])."""
+    tip, chain, left = base, [], []
+    for h in heads:
+        r = sh(["git", "-C", repo, "merge-tree", "--write-tree", "--merge-base", base, tip, h])
+        if r.returncode != 0:
+            left.append(h)
+            continue
+        tree = r.stdout.split()[0]
+        c = sh(["git", "-C", repo, "commit-tree", tree, "-p", tip, "-m", "land batch: %s" % h[:12]],
+               env=dict(os.environ, GIT_AUTHOR_NAME="amux land", GIT_AUTHOR_EMAIL="land@amux.local",
+                        GIT_COMMITTER_NAME="amux land", GIT_COMMITTER_EMAIL="land@amux.local"))
+        if c.returncode != 0:
+            left.append(h)
+            continue
+        tip = c.stdout.strip()
+        chain.append((h, tip))
+    return chain, left
+
+
+def pool_round(repo, check=None):
+    """One leader round over the waiting requests. Writes a result for every
+    request it decides; the rest stay queued."""
+    check = check or pool_check
+    d = pool_queue_dir()
+    reqs = []
+    for n in sorted(os.listdir(os.path.join(d, "req"))):
+        r = _ci_read(os.path.join(d, "req", n))
+        if not r:
+            continue
+        if not shell_pid_alive(r.get("pid")):
+            os.remove(os.path.join(d, "req", n))
+            log("verdict=land_pool_request_dropped id=%s why=gate_gone" % n)
+            continue
+        r["id"] = n
+        reqs.append(r)
+    if not reqs:
+        return 0
+    base = reqs[0]["base"]
+    batch = [r for r in reqs if r["base"] == base][:POOL_BATCH_MAX]
+    chain, left = pool_stack(repo, base, [r["head"] for r in batch])
+    by_head = {}
+    for r in batch:
+        by_head.setdefault(r["head"], []).append(r)
+
+    def decide(head, res):
+        for r in by_head.get(head, []):
+            tmp = os.path.join(d, "res", ".%s.%d" % (r["id"], os.getpid()))
+            with open(tmp, "w") as f:
+                json.dump(res, f)
+            os.replace(tmp, os.path.join(d, "res", r["id"]))
+            try:
+                os.remove(os.path.join(d, "req", r["id"]))
+            except OSError:
+                pass
+    if not chain:
+        return 0
+    probes = 0
+    lo, hi = 0, len(chain) - 1        # chain[lo-1] is known green (or base)
+    res = check(repo, base, chain[hi][1])
+    probes += 1
+    first = dict(res, batch=len(chain), batch_left=len(left))
+    if res["verdict"] in ("pool_fallback", "pool_unmeasured") or res["verdict"] == "pool_pass":
+        for h, _ in chain:
+            decide(h, first)
+        decided = len(chain)
+    else:
+        # Bisect for the first red prefix: chain[hi] is red.
+        green_res = None
+        while lo < hi:
+            mid = (lo + hi) // 2
+            r = check(repo, base, chain[mid][1])
+            probes += 1
+            if r["verdict"] == "pool_pass":
+                lo, green_res = mid + 1, r
+            elif r["verdict"] == "pool_fail":
+                hi, res = mid, r
+            else:
+                hi = mid   # unmeasured probe: decide nothing past it this round
+                res = r
+                break
+        for h, _ in chain[:lo]:
+            decide(h, dict(green_res or {"verdict": "pool_pass"}, batch=len(chain), bisected=True))
+        if res["verdict"] == "pool_fail":
+            decide(chain[hi][0], dict(res, batch=len(chain), bisected=len(chain) > 1))
+            decided = hi + 1
+        else:
+            decided = lo
+    log("verdict=land_pool_round batch=%d left_out=%d decided=%d probes=%d base=%s lane=%s" % (
+        len(chain), len(left), decided, probes, base[:12], lane() or "human"))
+    return decided
+
+
+def shell_pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
+    """File this gate's request and wait for its verdict, leading a round
+    whenever no other gate holds the queue."""
+    d = pool_queue_dir()
+    rid = "%d-%d-%s" % (int(clock() * 1000), os.getpid(), composed[:12])
+    with open(os.path.join(d, "req", ".tmp-" + rid), "w") as f:
+        json.dump({"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": clock()}, f)
+    os.replace(os.path.join(d, "req", ".tmp-" + rid), os.path.join(d, "req", rid))
+    t0 = clock()
+    try:
+        while True:
+            res = _ci_read(os.path.join(d, "res", rid))
+            if res:
+                return res
+            lk = open(os.path.join(d, ".lock"), "a")
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    pool_round(repo, check)
+                finally:
+                    fcntl.flock(lk, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            finally:
+                lk.close()
+            if _ci_read(os.path.join(d, "res", rid)):
+                continue
+            if clock() - t0 >= CI_QUEUE_MAX_S + POOL_WAIT_S:
+                return {"verdict": "pool_fallback", "why": "no pool verdict in %ds" % (clock() - t0)}
+            sleep(CI_RUST_POLL_S)
+    finally:
+        for sub in ("req", "res"):
+            try:
+                os.remove(os.path.join(d, sub, rid))
+            except OSError:
+                pass
+
 
 
 def ci_gh(args):
@@ -1847,7 +2122,7 @@ if errs:
 # Leg verdicts that stop a land. Every leg's "unmeasured" is here: a check that did not run is
 # not a pass (review F1, 2026-12-14: push_hooks_unmeasured was missing).
 BLOCKING = frozenset({"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
-                      "e2e_fail", "e2e_unmeasured", "e2e_via_ci", "checks_fail", "checks_unmeasured", "push_hooks_fail",
+                      "e2e_fail", "e2e_unmeasured", "e2e_via_ci", "pool_fail", "pool_unmeasured", "checks_fail", "checks_unmeasured", "push_hooks_fail",
                       "push_hooks_unmeasured", "review_blocking", "review_unmeasured"})
 
 
@@ -2144,10 +2419,22 @@ def gate(a):
             side.setdefault("checks", {"verdict": "checks_unmeasured", "detail": str(e)})
             side.setdefault("push_hooks", {"verdict": "push_hooks_unmeasured", "detail": str(e)})
     t_legs = time.time()
-    ts = threading.Thread(target=do_side)
+    pool = {"verdict": "pool_fallback"}
+    if not skip and not a.no_rust and pool_reason(repo, tiers, files):
+        pool = pool_leg(repo, main, composed)
+    if pool["verdict"] != "pool_fallback":
+        legs["pool"] = pool
+        why = "decided by the runner pool: %s" % (pool.get("run_url") or pool.get("pool_id"))
+        for leg in ("rust", "e2e", "checks", "push_hooks"):
+            side[leg] = {"verdict": "%s_skipped" % leg, "why": why}
+        legs["rust"] = side.pop("rust")
+        ts = threading.Thread(target=lambda: None)
+    else:
+        ts = threading.Thread(target=do_side)
     ts.start()
-    legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
-        repo, tree, files, base_tree, composed, legs["load"], e2e_ci=e2e_ci)
+    if "rust" not in legs:
+        legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
+            repo, tree, files, base_tree, composed, legs["load"], e2e_ci=e2e_ci)
     ts.join()
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
     if legs["e2e"].get("verdict") == "e2e_via_ci":
@@ -2169,7 +2456,9 @@ def gate(a):
            "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad}
     path = write_receipt(rec)
     try:
-        rec["quarantine"] = dict(zip(("added", "released"), quarantine_update(legs)))
+        pool_named = [dict(e, why=why) for why in ("flaky", "inherited")
+                      for e in ((legs.get("pool") or {}).get(why) or []) if isinstance(e, dict)]
+        rec["quarantine"] = dict(zip(("added", "released"), quarantine_update(legs, extra=pool_named)))
     except Exception as e:  # the list is a record, never the gate's crash
         log("verdict=land_quarantine_unmeasured error=%s" % str(e)[:200])
     verdict = "land_gate_pass" if not bad else "land_gate_fail"

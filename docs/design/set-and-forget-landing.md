@@ -273,3 +273,37 @@ queue run the gate (the pool or the CI line as executor); `land_gate_leg`
 accepts the gate verdict it just computed instead of a client receipt; and
 `amux.queueChecks = gate` with `amux.queueOnRed = revert`. Turning it off again
 is deleting `.amux/land.conf`, or `AMUX_LAND_QUEUE_DECLARED=0` in server.env.
+
+## Stage 3 (2026-12-23 night)
+
+### A. The CI line goes to the runner pool
+
+A gate in the CI line (`AMUX_LAND_GATE_WEIGHT=ci`) whose repository has
+`.github/workflows/land.yml` on main sends one pool check in place of its rust,
+e2e, checks and push-hook legs (`pool_leg` in `scripts/land_gate.py`). The
+review leg still runs here. The check pushes `refs/heads/land-ci/<id>`,
+dispatches `land.yml` with `id`, `base` (origin/main) and `head` (the composed
+commit), and the shared poller lists `land.yml` runs, matches the one named
+`land <id>`, and downloads its `land-verdict` artifact when it completes.
+
+- `land_pass` maps to `pool_pass`. `land_fail` maps to `pool_fail`, which
+  blocks and carries the verdict's `failing` list. `land_unmeasured` never
+  counts as a pass: it is resubmitted at most `AMUX_LAND_GATE_POOL_RESUBMITS`
+  (2) times, then reads `pool_unmeasured`, which blocks. A refusal with
+  `blocked_by: ["owner"]` is not resubmitted.
+- The verdict's `flaky` and `inherited` lists feed the quarantine list.
+- Owner-tier changes never go to the pool (it refuses them); they keep the
+  local legs. Log: `verdict=land_pool_skipped why=owner_tier`.
+- Fallback to the rust.yml legs: no `land.yml` on main, a push or dispatch
+  refused, or a check still queued past `AMUX_LAND_GATE_CI_QUEUE_MAX_S` (6 h).
+  `AMUX_LAND_GATE_POOL=off` turns the pool off.
+- Batching. The pool is one box running one check at a time, so gates file a
+  request under `~/.amux/land-ci/pool/req` and whichever gate holds the queue
+  lock leads a round. It stacks every waiting request on the same base into one
+  chain with `git merge-tree` (base, base+A, base+A+B, ...), checks the tip
+  once, and on red bisects the chain's prefixes with further checks. Requests
+  before the first red prefix pass, the one that turns it red fails, and the
+  rest wait for the next round. A request that does not merge onto the stack
+  waits for its own round. A request whose gate has ended is dropped. Log:
+  `verdict=land_pool_round batch= left_out= decided= probes=` and one
+  `verdict=land_pool_check` per check.

@@ -313,6 +313,7 @@ def main():
     e2e_serves_the_composed_tree(tmp)
     rust_leg_goes_to_ci(tmp)
     flaky_tests_are_quarantined(tmp)
+    pool_decides_the_ci_line(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
@@ -744,5 +745,186 @@ def review_convergence(tmp):
     check("a review that could not run says unmeasured, never pass", out["verdict"], "review_unmeasured")
 
 
+
+def pool_decides_the_ci_line(tmp):
+    """Stage 3 A: in the CI line one land.yml check on the runner pool decides.
+    The run is matched by its name "land <id>", its land-verdict artifact is
+    read, land_unmeasured is resubmitted at most twice, owner-tier changes stay
+    local, and waiting lands are stacked into one check and bisected on red."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    repo = os.path.join(tmp, "pool-repo")
+
+    def g(*a):
+        return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True, env=env).stdout.strip()
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    g("remote", "add", "origin", "git@github.com:o/r.git")
+    open(os.path.join(repo, "base"), "w").write("b\n")
+    g("add", "-A"); g("commit", "-qm", "base")
+    base = g("rev-parse", "HEAD")
+    heads = {}
+    for n in ("a", "b", "c", "d", "c2"):
+        g("checkout", "-q", "--detach", base)
+        fn = "c" if n == "c2" else n
+        open(os.path.join(repo, fn), "w").write(n + "\n")
+        g("add", "-A"); g("commit", "-qm", n)
+        heads[n] = g("rev-parse", "HEAD")
+    g("checkout", "-q", "main")
+    saved = {k: getattr(lg, k) for k in ("ci_gh", "ci_push", "LOG", "CI_RUST_POLL_S", "CI_QUEUE_MAX_S", "POOL_WAIT_S")}
+    lg.LOG = os.path.join(tmp, "pool-land-gate.log")
+    os.environ["AMUX_LAND_CI_DIR"] = os.path.join(tmp, "pool-ci")
+    lg.CI_RUST_POLL_S, lg.CI_QUEUE_MAX_S, lg.POOL_WAIT_S = 30, 600, 900
+    st = {}
+
+    def reset(verdicts, queued=False, other_name=False):
+        st.update(calls=[], pushes=[], verdicts=list(verdicts), runs={}, queued=queued, other=other_name, clock=0.0)
+
+    def fake_gh(args):
+        st["calls"].append(args)
+        if args[:2] == ["workflow", "run"]:
+            f = dict(args[i + 1].split("=", 1) for i, x in enumerate(args) if x == "-f")
+            rid = 100 + len(st["runs"])
+            st["runs"][rid] = {"id": rid, "head_sha": f["head"], "display_title": "land " + f["id"],
+                               "status": "queued" if st["queued"] else "completed",
+                               "html_url": "https://github.com/o/r/actions/runs/%d" % rid}
+            return 0, "", ""
+        if args[0] == "api" and "/workflows/land.yml/runs" in args[1]:
+            runs = list(st["runs"].values())
+            if st["other"]:   # same sha, another check's name: never this gate's verdict
+                runs = [dict(r, id=r["id"] + 1000, display_title="land someone-else") for r in runs] + runs
+            return 0, json.dumps({"workflow_runs": runs}), ""
+        if args[:2] == ["run", "download"]:
+            rid = int(args[2])
+            if rid >= 1000:
+                return 0, "", ""
+            v = st["verdicts"].pop(0) if st["verdicts"] else {"verdict": "land_unmeasured"}
+            d = args[args.index("-D") + 1]
+            json.dump(dict(v, run_url=st["runs"][rid]["html_url"]), open(os.path.join(d, "land-verdict.json"), "w"))
+            return 0, "", ""
+        return 0, "", ""
+
+    def fake_push(repo_, refspec):
+        st["pushes"].append(refspec)
+        return True, ""
+
+    def sleep(s):
+        st["clock"] += s
+    clock = lambda: st["clock"]
+    lg.ci_gh, lg.ci_push = fake_gh, fake_push
+    dispatches = lambda: [c for c in st["calls"] if c[:2] == ["workflow", "run"]]
+    try:
+        reset([{"verdict": "land_pass", "secs": 57, "flaky": [{"leg": "rust", "test": "srv::x"}]}])
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: a land_pass verdict artifact passes", v["verdict"], "pool_pass")
+        d = dispatches()[0]
+        check("pool: dispatched land.yml on land-ci/<id> with id, base and head",
+              (d[2], d[d.index("--ref") + 1], "base=" + base in d, "head=" + heads["a"] in d, "id=" + v["pool_id"] in d),
+              ("land.yml", "land-ci/" + v["pool_id"], True, True, True))
+        check("pool: the verdict's flaky list is carried", v.get("flaky"), [{"leg": "rust", "test": "srv::x"}])
+        check("pool: the ref is pushed and then deleted",
+              (st["pushes"][0].endswith(":refs/heads/land-ci/" + v["pool_id"]), st["pushes"][-1]),
+              (True, ":refs/heads/land-ci/" + v["pool_id"]))
+        reset([{"verdict": "land_fail", "failing": ["rust::srv::y"]}])
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: land_fail fails and names the failing test", (v["verdict"], v.get("failing")), ("pool_fail", ["rust::srv::y"]))
+        reset([{"verdict": "land_pass"}], other_name=True)
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: the run is matched on its name, not only the sha",
+              (v["verdict"], [c[2] for c in st["calls"] if c[:2] == ["run", "download"]]), ("pool_pass", ["100"]))
+        reset([{"verdict": "land_unmeasured"}, {"verdict": "land_unmeasured"}, {"verdict": "land_pass"}])
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: land_unmeasured is resubmitted, and a later pass counts", (v["verdict"], len(dispatches())), ("pool_pass", 3))
+        reset([{"verdict": "land_unmeasured"}] * 5)
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: land_unmeasured is never a pass; resubmitted at most twice", (v["verdict"], len(dispatches())),
+              ("pool_unmeasured", 3))
+        reset([{"verdict": "land_unmeasured", "blocked_by": ["owner"]}] * 3)
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: an owner-tier refusal is not resubmitted", (v["verdict"], len(dispatches())), ("pool_unmeasured", 1))
+        reset([], queued=True)
+        v = lg.pool_check(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("pool: a check queued past its bound falls back to the rust.yml legs", v["verdict"], "pool_fallback")
+        check("pool: each check is logged", "verdict=land_pool_check result=pass" in open(lg.LOG).read(), True)
+        check("pool: its red verdicts block the land", ("pool_fail" in lg.BLOCKING, "pool_unmeasured" in lg.BLOCKING), (True, True))
+
+        # Which gates use the pool.
+        os.environ["AMUX_LAND_GATE_WEIGHT"] = "ci"
+        tiers = lg.parse_tiers("[owner]\nscripts/land_gate.py\n")
+        check("pool: no land.yml on origin/main keeps the rust.yml legs", lg.pool_reason(repo, tiers, ["a"]), "")
+        os.makedirs(os.path.join(repo, ".github", "workflows"))
+        open(os.path.join(repo, ".github", "workflows", "land.yml"), "w").write("name: land\n")
+        g("add", "-A"); g("commit", "-qm", "land.yml")
+        g("update-ref", "refs/remotes/origin/main", "HEAD")
+        check("pool: a CI-line land with land.yml on main goes to the pool", lg.pool_reason(repo, tiers, ["a"]), "ci_line")
+        check("pool: an owner-tier change stays local", lg.pool_reason(repo, tiers, ["scripts/land_gate.py"]), "")
+        os.environ["AMUX_LAND_GATE_WEIGHT"] = "build"
+        check("pool: outside the CI line the pool is not used", lg.pool_reason(repo, tiers, ["a"]), "")
+        os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
+
+        # Batching: one check for every waiting land, bisect on red.
+        probes = []
+
+        def fake_check(repo_, base_, head, **kw):
+            files = g("ls-tree", "--name-only", head).split()
+            probes.append(sorted(f for f in files if f in "abcd"))
+            red = "c" in files and st.get("c_red")
+            return {"verdict": "pool_fail" if red else "pool_pass", "run_url": "u/%d" % len(probes)}
+        qd = lg.pool_queue_dir()
+
+        def file_req(name):
+            json.dump({"base": base, "head": heads[name], "pid": os.getpid(), "at": 0}, open(os.path.join(qd, "req", name), "w"))
+
+        def res(name):
+            p_ = os.path.join(qd, "res", name)
+            return (json.load(open(p_)) or {}).get("verdict") if os.path.exists(p_) else None
+        for n in ("a", "b", "c", "d"):
+            file_req(n)
+        lg.pool_round(repo, fake_check)
+        check("batch: four waiting lands share one check", (len(probes), probes[0]), (1, ["a", "b", "c", "d"]))
+        check("batch: a green stack passes every member", [res(n) for n in "abcd"], ["pool_pass"] * 4)
+        for n in "abcd":
+            os.remove(os.path.join(qd, "res", n))
+        probes.clear()
+        st["c_red"] = True
+        for n in ("a", "b", "c", "d"):
+            file_req(n)
+        lg.pool_round(repo, fake_check)
+        check("batch: a red stack is bisected over its prefixes", probes, [["a", "b", "c", "d"], ["a", "b"], ["a", "b", "c"]])
+        check("batch: members before the red one pass, the red one fails, the rest wait",
+              [res(n) for n in "abcd"], ["pool_pass", "pool_pass", "pool_fail", None])
+        check("batch: the waiting member is still queued", os.path.exists(os.path.join(qd, "req", "d")), True)
+        probes.clear()
+        lg.pool_round(repo, fake_check)
+        check("batch: next round checks it alone", (probes, res("d")), ([["d"]], "pool_pass"))
+        for n in os.listdir(os.path.join(qd, "res")):
+            os.remove(os.path.join(qd, "res", n))
+        st["c_red"] = False
+        probes.clear()
+        file_req("c"); file_req("c2")
+        lg.pool_round(repo, fake_check)
+        check("batch: a land that does not merge onto the stack waits for its own round",
+              (res("c"), res("c2"), os.path.exists(os.path.join(qd, "req", "c2"))), ("pool_pass", None, True))
+        check("batch: each round is logged", "verdict=land_pool_round batch=1 left_out=1" in open(lg.LOG).read(), True)
+        os.remove(os.path.join(qd, "req", "c2"))
+        os.remove(os.path.join(qd, "res", "c"))
+        json.dump({"base": base, "head": heads["a"], "pid": 999999, "at": 0}, open(os.path.join(qd, "req", "gone"), "w"))
+        probes.clear()
+        lg.pool_round(repo, fake_check)
+        check("batch: a request whose gate has ended is dropped unchecked",
+              (probes, os.path.exists(os.path.join(qd, "req", "gone"))), ([], False))
+        probes.clear()
+        v = lg.pool_leg(repo, base, heads["b"], sleep=sleep, clock=clock, check=fake_check)
+        check("batch: a gate files its request, leads the round and gets its verdict", (v["verdict"], probes), ("pool_pass", [["b"]]))
+        check("batch: and leaves nothing queued", (os.listdir(os.path.join(qd, "req")), os.listdir(os.path.join(qd, "res"))), ([], []))
+    finally:
+        os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
+        os.environ.pop("AMUX_LAND_CI_DIR", None)
+        for k, val in saved.items():
+            setattr(lg, k, val)
+
+
+
 if __name__ == "__main__":
     sys.exit(main())
+
