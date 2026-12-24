@@ -51,6 +51,7 @@ pub fn routes_with(ctx: Arc<PhotosCtx>) -> Router<AppState> {
         .route("/api/photos/search", get(search))
         .route("/api/photos/media", get(media))
         .route("/api/photos/{provider}", get(view).post(connect).delete(disconnect))
+        .merge(super::photos_import::routes())
         .layer(Extension(ctx))
 }
 
@@ -118,7 +119,7 @@ async fn activate(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Va
 }
 
 /// The connection a read names, or the active one.
-fn reading(ctx: &PhotosCtx, q: &HashMap<String, String>) -> Result<(&'static str, MixpeekClient), Response> {
+pub(super) fn reading(ctx: &PhotosCtx, q: &HashMap<String, String>) -> Result<(&'static str, MixpeekClient), Response> {
     let p = match q.get("provider") {
         Some(p) => known(p).ok_or_else(unknown_provider)?,
         None => active(ctx).unwrap_or(PROVIDERS[0]),
@@ -141,6 +142,22 @@ fn media_url(provider: &str, r: &str) -> String {
     }
 }
 
+/// A file imported from this machine opens as itself in the viewer; any other
+/// opens as the picture its library holds.
+fn with_originals(ctx: &PhotosCtx, provider: &str, namespace: &str, mut items: Vec<Value>) -> Vec<Value> {
+    let here = super::photos_import::originals(ctx, provider, namespace);
+    for i in &mut items {
+        let id = i["photo_id"].as_str().unwrap_or("").to_string();
+        let shows = here.get(&id).is_some_and(|p| super::photos_import::viewable(p).is_some());
+        if shows {
+            i["src"] = json!(format!("/api/photos/original/{}?provider={provider}", urlencode(&id)));
+        } else if i["type"] == json!("video") && i["src"] == i["thumb"] {
+            i["src"] = Value::Null;
+        }
+    }
+    items
+}
+
 fn failed(provider: &str, message: String) -> Response {
     tracing::warn!(provider, error = %message, verdict = "photos_library_read_failed", "a photo library could not be read");
     (StatusCode::BAD_GATEWAY, Json(json!({"status": "error", "provider": provider, "message": message}))).into_response()
@@ -154,6 +171,7 @@ async fn library(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<Hash
     let docs = match client.page(ctx.http.as_ref(), offset, PAGE).await { Ok(d) => d, Err(e) => return failed(p, e) };
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r))).collect();
     let skipped = docs.len() - items.len();
+    let items = with_originals(&ctx, p, &client.namespace, items);
     if skipped > 0 {
         tracing::warn!(provider = p, skipped, n_considered = docs.len(), verdict = "photos_documents_without_a_picture", "documents with no picture were left out");
     }
@@ -185,6 +203,7 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r)))
         .filter(|i| super::photos_query::passes(i, &read))
         .filter(|i| seen.insert(i["photo_id"].as_str().or(i["id"].as_str()).unwrap_or("").to_string())).collect();
+    let items = with_originals(&ctx, p, &client.namespace, items);
     tracing::info!(provider = p, n_considered = docs.len(), kept = items.len(), measured = true, verdict = "photos_searched", "photo search");
     Json(json!({"provider": p, "items": items, "read_as": read, "considered": docs.len()})).into_response()
 }
@@ -194,7 +213,7 @@ const CHUNK: u64 = 4 << 20;
 
 /// `bytes=0-` means the whole file, which for a video is gigabytes held in
 /// memory here: every open range is closed to one chunk.
-fn bounded(range: &str) -> Option<String> {
+pub(super) fn bounded(range: &str) -> Option<String> {
     let (a, b) = range.strip_prefix("bytes=")?.split_once('-')?;
     let a: u64 = a.parse().ok()?;
     let last = a.checked_add(CHUNK - 1)?;

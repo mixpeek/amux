@@ -231,6 +231,8 @@
         self.loading = false;
         onPage();
       },
+      // Read it again: an import is adding to it.
+      refresh(onPage) { self.loaded = false; found.clear(); return self.load(onPage); },
       key: (q, without) => q.trim().toLowerCase() + '|' + [...(without || [])].sort().join(','),
       async search(q, without) {
         const key = self.key(q, without);
@@ -457,6 +459,7 @@
     if (!lib.loaded) lib.load(() => { if (S.src === lib && !S.viewer) render(); });
     if (S.query) lib.search(S.query, S.without).then(() => { if (S.src === lib) render(); });
     render();
+    S.job = null; S.jobSeen = 0; watchImport();
     if (!check) return;
     try {
       const d = await (await fetch(API + '/api/photos/' + p + '?check=1', { headers: headers() })).json();
@@ -471,6 +474,120 @@
     useLibrary(p, true).then(render);
     const r = await fetch(API + '/api/photos/active', { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ provider: p }) }).catch((e) => ({ ok: false, status: e.message }));
     if (!r.ok) toast('This choice was not saved: ' + r.status);
+  }
+  // ── Adding photos: drop them, choose them, or name a folder ─────────────
+  async function importCall(method, body) {
+    const p = S.src.kind;
+    const r = await fetch(API + '/api/photos/import' + (body ? '' : '?provider=' + p), { method, headers: headers(body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(Object.assign({ provider: p }, body)) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.message || ('HTTP ' + r.status));
+    return d;
+  }
+  // Every photo and video in what was dropped, folders opened all the way down.
+  async function dropped(items) {
+    const out = [];
+    const walk = async (e) => {
+      if (e.isFile) { out.push(await new Promise((ok, no) => e.file(ok, no))); return; }
+      const rd = e.createReader();
+      for (let l; (l = await new Promise((ok, no) => rd.readEntries(ok, no))).length;) for (const x of l) await walk(x);
+    };
+    for (const e of [...items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean)) await walk(e);
+    return out;
+  }
+  const MEDIA = /\.(jpe?g|png|webp|gif|hei[cf]|tiff?|bmp|mp4|mov|m4v|avi|mkv|webm|3gp|mts|mpe?g)$/i;
+  async function addFiles(files) {
+    if (!isLib()) { openSheet(); return; }
+    // Google Takeout's .json files carry the dates and places.
+    const take = files.filter((f) => MEDIA.test(f.name) || /\.json$/i.test(f.name));
+    const n = take.filter((f) => MEDIA.test(f.name)).length;
+    if (!n) { toast('There are no photos or videos in that.'); return; }
+    const batch = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    S.job = { state: 'running', phase: 'copying', found: take.length, done: 0, failures: [], failed: 0, indexed: 0, skipped: 0 };
+    paintJob();
+    let next = 0, lost = 0;
+    const one = async () => {
+      while (next < take.length) {
+        const f = take[next++];
+        const r = await fetch(API + '/api/photos/drop/' + batch + '?name=' + encodeURIComponent(f.name), { method: 'PUT', headers: headers(), body: f }).catch(() => ({ ok: false }));
+        if (!r.ok) lost++;
+        S.job.done++; S.job.current = f.name; paintJob();
+      }
+    };
+    await Promise.all([one(), one(), one(), one()]);
+    if (lost) toast(lost + ' of ' + take.length + ' files could not be copied');
+    startImport({ drop: batch });
+  }
+  async function startImport(what) {
+    try { await importCall('POST', what); closeSheet(); watchImport(); return true; } catch (e) { S.job = { state: 'failed', error: e.message, failures: [] }; paintJob(); return e.message; }
+  }
+  // Follow the import while it runs, and bring in photos as they are indexed.
+  async function watchImport() {
+    clearTimeout(S.jobTimer);
+    const lib = S.src;
+    if (!isLib() || !S.el || !S.el.offsetParent) return;
+    let d;
+    try { d = await importCall('GET'); } catch (e) { console.warn('photos: import status not read', e); S.jobTimer = setTimeout(watchImport, 5000); return; }
+    if (S.src !== lib) return;
+    const was = S.job || {};
+    S.job = d.state === 'none' ? null : d;
+    paintJob();
+    const grew = (d.indexed || 0) > (S.jobSeen || 0) && was.state;
+    if (grew && !lib.loading) { S.jobSeen = d.indexed; lib.refresh(() => { if (S.src === lib && !S.viewer && !lib.loading) render(); }); }
+    if (d.state === 'running') S.jobTimer = setTimeout(watchImport, 1000);
+    else S.jobSeen = 0;
+  }
+  const PHASE = { copying: 'Copying to amux', starting: 'Starting', scanning: 'Looking for photos', preparing: 'Setting up the library', reading: 'Reading and uploading', indexing: 'Indexing' };
+  function jobCard() {
+    const j = S.job;
+    if (!j || (j.state !== 'running' && store.get('job_seen', 0) === (j.finished || j.updated))) return '';
+    const n = (x) => Number(x || 0).toLocaleString();
+    const run = j.state === 'running';
+    const pct = j.found ? Math.min(100, Math.round((j.done || 0) / j.found * 100)) : 0;
+    const eta = !run || j.eta_s == null ? '' : j.eta_s < 60 ? 'under a minute left' : j.eta_s < 5400 ? 'about ' + Math.round(j.eta_s / 60) + ' min left' : 'about ' + Math.round(j.eta_s / 3600) + ' h left';
+    const head = run ? PHASE[j.phase] || 'Working' : j.state === 'done' ? 'Your photos are in' : j.state === 'stopped' ? 'Import stopped' : j.state === 'interrupted' ? 'Import interrupted' : 'The import could not finish';
+    const facts = [j.found ? n(j.done) + ' of ' + n(j.found) : '', j.indexed ? n(j.indexed) + ' searchable' : '', j.skipped ? n(j.skipped) + ' already here' : '', j.failed ? n(j.failed) + ' failed' : '', eta].filter(Boolean).join(' · ');
+    return '<b>' + head + '</b><span class="ph-job-facts">' + facts + '</span><span class="ph-grow"></span>'
+      + (run ? (j.phase === 'copying' ? '' : '<button class="ph-link" data-act="job-stop">Stop</button>') : (['stopped', 'interrupted'].includes(j.state) && j.dir ? '<button class="ph-link" data-act="job-resume">Resume</button>' : '') + '<button class="ph-link" data-act="job-close">Dismiss</button>')
+      + (run ? '<div class="ph-job-bar' + (j.found ? '' : ' idle') + '" role="progressbar" aria-label="Import" aria-valuemin="0" aria-valuemax="100"' + (j.found ? ' aria-valuenow="' + pct + '"' : '') + '><i style="width:' + pct + '%"></i></div>' : '')
+      + (j.error ? '<p>' + esc(j.error) + '</p>' : '')
+      + ((j.failures || []).length ? '<details' + (S.jobOpen ? ' open' : '') + '><summary>Files that failed</summary>' + j.failures.map((f) => '<div><b>' + esc(f.file) + '</b> ' + esc(f.error) + '</div>').join('') + '</details>' : '');
+  }
+  function paintJob() {
+    const el = S.el && S.el.querySelector('.ph-job');
+    if (!el) return;
+    const d = el.querySelector('details'); if (d) S.jobOpen = d.open;
+    const html = jobCard();
+    el.hidden = !html; el.innerHTML = html;
+  }
+  function openAdd() {
+    if (!isLib()) { openSheet(); return; }
+    const layer = S.el.querySelector('.ph-layer');
+    layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off"><div class="ph-sheet-head"><b>Add photos to ' + PROVIDER[S.src.kind].label + '</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
+      + '<label class="ph-drop"><input type="file" multiple accept="image/*,video/*,.heic,.heif,.json">' + ICON.photos + '<b>Drop photos, videos or folders here</b><span>or choose files</span></label>'
+      + '<label class="ph-field" data-field="dir"><span>Or a folder on the computer amux runs on</span><input name="dir" class="input" placeholder="/Volumes/Bulk/media/google-photos/takeout" spellcheck="false"></label>'
+      + '<p class="ph-hint">' + (S.src.kind === 'mixpeek' ? 'A preview of each photo, and frames of each video, go to Mixpeek. Indexing there is billed to your Mixpeek account.' : 'Everything stays on this computer.') + ' Originals are not changed. Adding a folder twice skips what is already here.</p>'
+      + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions"><span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">Add folder</button></div></form>';
+    const form = layer.querySelector('form');
+    form.querySelector('input[type=file]').addEventListener('change', (e) => { const l = [...e.target.files]; closeSheet(); addFiles(l); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const dir = form.dir.value.trim();
+      if (!dir) { form.dir.focus(); return; }
+      const btn = form.querySelector('[type=submit]'); btn.disabled = true;
+      const ok = await startImport({ dir });
+      if (ok !== true) { form.querySelector('.ph-form-msg').textContent = ok; btn.disabled = false; S.job = null; paintJob(); }
+    });
+  }
+  function bindDrop(el) {
+    const files = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const app = () => el.querySelector('.ph-app');
+    el.addEventListener('dragover', (e) => { if (!files(e)) return; e.preventDefault(); e.stopPropagation(); app().classList.add('dropping'); });
+    el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) app().classList.remove('dropping'); });
+    el.addEventListener('drop', async (e) => {
+      if (!files(e)) return;
+      e.preventDefault(); e.stopPropagation(); app().classList.remove('dropping'); closeSheet();
+      try { addFiles(await dropped(e.dataTransfer.items)); } catch (err) { toast('That could not be read: ' + (err.message || err.name)); }
+    });
   }
   // The two libraries side by side, wherever the choice is offered.
   const switcher = () => '<div class="ph-switch" role="group" aria-label="Library">' + Object.keys(PROVIDER).map((p) => {
@@ -551,14 +668,15 @@
     }
     if (S.el !== el || !el.querySelector('.ph-app')) {
       S.el = el;
-      el.innerHTML = '<div class="ph-app"><aside class="ph-side"></aside><div class="ph-main"><header class="ph-top"></header><div class="ph-body"></div></div><nav class="ph-tabs"></nav><div class="ph-layer"></div></div>';
+      el.innerHTML = '<div class="ph-app"><aside class="ph-side"></aside><div class="ph-main"><header class="ph-top"></header><div class="ph-job" role="status" hidden></div><div class="ph-body"></div></div><nav class="ph-tabs"></nav><div class="ph-layer"></div></div>';
       el.addEventListener('keydown', onKey);
       window.addEventListener('resize', onResize);
+      bindDrop(el);
     }
     window.scrollTo(0, 0);
     fit();
     if (S.conn.status === 'loading' || !S.connChecked) { S.connChecked = true; connLoad(true); }
-    else render();
+    else { render(); watchImport(); }
   }
   function leave() { saveScroll(); if (S.viewer) closeViewer(); }
   // The view is a child of <body>, which is not a flex column, so it gets the
@@ -595,7 +713,7 @@
     }
     if (!top.querySelector('.ph-search')) {
       top.innerHTML = '<div class="ph-search"><span class="ph-search-ico">' + ICON.search + '</span><input type="search" placeholder="Search your photos and videos" aria-label="Search your photos and videos" autocomplete="off" enterkeyhint="search"><button class="ph-icon ph-search-x" data-act="clearq" aria-label="Clear search">' + ICON.close + '</button><div class="ph-suggest" hidden></div></div>'
-        + '<span class="ph-top-pill"></span><button class="ph-icon" data-act="density" aria-label="Photo size">' + ICON.density + '</button><button class="ph-icon ph-gear" data-act="settings" aria-label="Library settings">' + ICON.gear + '</button>';
+        + '<span class="ph-top-pill"></span><button class="ph-icon" data-act="add" aria-label="Add photos">' + ICON.plus + '</button><button class="ph-icon" data-act="density" aria-label="Photo size">' + ICON.density + '</button><button class="ph-icon ph-gear" data-act="settings" aria-label="Library settings">' + ICON.gear + '</button>';
       const inp = top.querySelector('input');
       inp.addEventListener('input', () => suggest(inp.value));
       inp.addEventListener('focus', () => suggest(inp.value));
@@ -779,7 +897,7 @@
     if (hit && hit.error) return state('search', 'The search did not run', esc(hit.error));
     if (isLib() && S.src.loading) return state('photos', 'Loading your library…', '');
     if (isLib() && S.src.error) return state('photos', 'Your library could not be read', esc(S.src.error));
-    if (S.view === 'photos' && !S.collection) return state('photos', 'No photos in this library yet', 'Photos appear here once ' + connName(S.conn) + ' has indexed them.');
+    if (S.view === 'photos' && !S.collection) return state('photos', 'No photos in this library yet', 'Drop photos, videos or a whole folder anywhere on this page.').slice(0, -6) + '<button class="ph-btn ph-btn-primary" data-act="add">Add photos</button></div>';
     if (S.view === 'trash') return state('trash', 'Trash is empty', 'Trash hides photos from this tab. It deletes nothing from your library.');
     if (S.view === 'archive') return state('archive', 'Nothing archived', 'Archived photos leave the main grid and stay searchable.');
     if (S.view === 'screenshots' || S.view === 'documents' || S.view === 'videos') return state(S.view, 'No ' + S.view + ' here', 'They appear here when your library has some.');
@@ -1202,6 +1320,10 @@
     const act = t.closest('[data-act]'); if (!act) return;
     const a = act.dataset.act;
     if (a === 'connect' || a === 'settings') openSheet(act.dataset.provider);
+    else if (a === 'add') openAdd();
+    else if (a === 'job-stop') importCall('DELETE').then(() => toast('Stopping after this file')).catch((err) => toast(err.message));
+    else if (a === 'job-resume') startImport({ dir: S.job.dir });
+    else if (a === 'job-close') { store.set('job_seen', S.job.finished || S.job.updated); S.job = null; paintJob(); }
     else if (a === 'reload') { S.src.load(render); render(); }
     else if (a === 'density') { S.density = { small: 'medium', medium: 'large', large: 'small' }[S.density] || 'medium'; store.set('density', S.density); render(); }
     else if (a === 'archive-sel') hide([...S.selected], 'archived', true);
