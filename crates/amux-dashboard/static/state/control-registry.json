@@ -2262,6 +2262,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictFileTake": {
+      "kind": "command._dictFileTake",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictFixSetup": {
       "kind": "command._dictFixSetup",
       "feedback_required": true,
@@ -2310,6 +2316,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictLand": {
+      "kind": "command._dictLand",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictLearnFromNames": {
       "kind": "command._dictLearnFromNames",
       "feedback_required": true,
@@ -2324,12 +2336,6 @@
     },
     "_dictLiveClear": {
       "kind": "command._dictLiveClear",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_dictLiveSave": {
-      "kind": "command._dictLiveSave",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8574,8 +8580,38 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_takeBegin": {
+      "kind": "command._takeBegin",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_takeFailed": {
+      "kind": "command._takeFailed",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_takeKeep": {
+      "kind": "command._takeKeep",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_takeSave": {
+      "kind": "command._takeSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_takeTabListView": {
       "kind": "command._takeTabListView",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_takesRecover": {
+      "kind": "command._takesRecover",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8750,6 +8786,60 @@
     },
     "_torrentSaveDir": {
       "kind": "command._torrentSaveDir",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpCameraRelease": {
+      "kind": "command._tpCameraRelease",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpClose": {
+      "kind": "command._tpClose",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpFloatStop": {
+      "kind": "command._tpFloatStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpKeyHandler": {
+      "kind": "command._tpKeyHandler",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpRecordFinish": {
+      "kind": "command._tpRecordFinish",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpRecordRetrySave": {
+      "kind": "command._tpRecordRetrySave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpRecordSave": {
+      "kind": "command._tpRecordSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpRecordStop": {
+      "kind": "command._tpRecordStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tpRecordToggle": {
+      "kind": "command._tpRecordToggle",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

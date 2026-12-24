@@ -1150,6 +1150,10 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Remove | `_torrentRemove` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | index.html | Save | `_torrentSaveDir` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Settings | `_torrentShowSettings` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| index.html | button | `_tpClose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Stop recording and save | `_tpFloatStop` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Save take | `_tpRecordRetrySave` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Rec | `_tpRecordToggle` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Transcription settings | `_transcriptionOpenSettings` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Transcription settings | `_transcriptionOpenSettings` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … ) + needYou +  need you | `_trendsFocusTheme` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -2139,11 +2143,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Attach / history | `_togglePeekMore` | onclick |
 | app.js | div | `_toggleTmplItem` | onclick |
 | index.html | Camera | `_tpCameraToggle` | onclick |
-| index.html | button | `_tpClose` | onclick |
-| index.html | Stop recording and save | `_tpFloatStop` | onclick |
 | index.html | Fullscreen (F) | `_tpFullscreen` | onclick |
-| index.html | Save take | `_tpRecordRetrySave` | onclick |
-| index.html | Rec | `_tpRecordToggle` | onclick |
 | index.html | Back to the teleprompter | `_tpReopen` | onclick |
 | index.html | Restart (R) | `_tpRestart` | onclick |
 | index.html | tp-play | `_tpToggle` | onclick |
