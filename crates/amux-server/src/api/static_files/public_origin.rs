@@ -87,12 +87,25 @@ fn request_host(headers: &HeaderMap, uri: &Uri) -> Option<String> {
 
 /// The apps listener's first stop: a request to `<id>.<domain>` is that public
 /// app's, whatever its path; anything else goes on to `/app/<id>/`.
-pub(crate) async fn dispatch(req: Request, next: Next) -> Response {
+pub(crate) async fn dispatch(mut req: Request, next: Next) -> Response {
     let home = crate::config::amux_home();
+    // From the proxy's catch-all for app hostnames: those only, never /app/<id>/.
+    let domains_only = req.headers_mut().remove("x-amux-app-domain").is_some();
+    // A hostname the owner gave an app (domains.rs) comes first: it is the exact name.
+    let req = match request_host(req.headers(), req.uri()) {
+        Some(h) => match super::domains::try_serve(&home, &h, req).await {
+            Ok(r) => return r,
+            Err(req) => *req,
+        },
+        None => req,
+    };
     if let Some(d) = domain(&home) {
         if let Some(label) = request_host(req.headers(), req.uri()).and_then(|h| label_for(&h, &d)) {
             return serve(&home, &d, &label, req).await;
         }
+    }
+    if domains_only {
+        return public_links::not_found();
     }
     next.run(req).await
 }
@@ -159,6 +172,11 @@ async fn serve_inner(home: &Path, domain: &str, label: &str, req: Request) -> Re
             "a public app was opened by a name it had before a rename");
         return (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, format!("{to}{tail}"))]).into_response();
     }
+    relay(&link, &format!("{}.{domain}", link.id), &tail, req).await
+}
+
+/// A live app on a port, served at the root of `public_host`.
+pub(crate) async fn relay(link: &Link, public_host: &str, tail: &str, req: Request) -> Response {
     if public_links::refused_port(link.port).is_some() {
         return public_links::not_found();
     }
@@ -169,12 +187,11 @@ async fn serve_inner(home: &Path, domain: &str, label: &str, req: Request) -> Re
             "<p>The app behind this link is not running right now. Ask the person who shared it.</p>");
     };
     if super::app_ports::is_upgrade(req.headers()) {
-        return super::app_ports::relay_ws(local, link.port, &tail, req).await;
+        return super::app_ports::relay_ws(local, link.port, tail, req).await;
     }
     let method = req.method().clone();
     let headers = req.headers().clone();
-    let public_host = format!("{}.{domain}", link.id);
-    let r = app_relay::relay_as(local, link.port, "", &tail, method, &headers, req.into_body(), Some(&public_host)).await;
+    let r = app_relay::relay_as(local, link.port, "", tail, method, &headers, req.into_body(), Some(public_host)).await;
     with_host_only_cookies(r, &link.id)
 }
 

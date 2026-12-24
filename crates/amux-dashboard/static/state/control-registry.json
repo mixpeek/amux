@@ -3288,6 +3288,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_endSession": {
+      "kind": "command._endSession",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_enqueueUpload": {
       "kind": "command._enqueueUpload",
       "feedback_required": true,
@@ -6426,6 +6432,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekAppsClick": {
+      "kind": "command._peekAppsClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekBrowserLoad": {
       "kind": "command._peekBrowserLoad",
       "feedback_required": true,
@@ -8606,6 +8618,12 @@
     },
     "_sqView": {
       "kind": "command._sqView",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ssoEdit": {
+      "kind": "command._ssoEdit",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

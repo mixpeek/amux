@@ -23,8 +23,9 @@ installed is not a reason to use it.
 | The owner, inside amux (signed in) | `amux publish --internal <port> [title]` | `<amux>/#view=apps&open=<id>` |
 | Anyone with the link, an app with a backend | `amux publish <port> [title]` | `<amux>/pub/<id>/` |
 | Anyone with the link, a static file or folder | `amux publish --file <absolute path> [title]` | printed by the command |
-
 | A server-side relay for a public site, events and visitor questions to one worker | `amux publish --endpoint <worker> [--log] [--ask] [--run] [title]` | `<amux>/pub/<id>/` plus a key |
+
+Any public one can have its own address: add `--domain <host>`. See below.
 
 A file only for the owner needs no link at all: name it by its absolute path and
 amux shows it in its file viewer. Do not start a web server for static files.
@@ -53,6 +54,25 @@ allows some: anyone on the web can reach the app, so it must not act as you.
   `AMUX_WORKER_TOKEN` or the owner token: a call made with them from the app is
   refused.
 
+## A domain of its own
+
+`amux publish --file <folder> "Title" --domain acme.demos.example.com` serves it at
+`https://acme.demos.example.com/` once the owner approves it. It works for a port, a
+folder, an HTML app (`--page <name>`) and an endpoint. On its own domain an app runs at
+`/`, keeps its own cookies, and is no longer sandboxed.
+
+- **A name under this amux's own domain** needs nothing else. The Apps tab's **Domains**
+  section shows that domain.
+- **A domain the owner has** needs one CNAME record. The same section shows it, checks it
+  and makes the certificate. Give the owner that record; never change their DNS yourself.
+- **A folder is a website there**: `/pricing` is `pricing/index.html` or `pricing.html`,
+  `404.html` is the not-found page, and a name starting with `_` or `.` is never served.
+- **`--locked`** keeps search engines out and lets pages load only the site's own files.
+  Use it for anything that names a company or a person. Inline scripts do not run there.
+- **`--visitors <endpoint id>`** sends page views, `data-track` clicks and questions to
+  your endpoint. Pages load `<script src="/_amux/demo.js" defer></script>` and may call
+  `await amuxDemo.ask("question")`. No key is ever in a page.
+
 ## An endpoint for a public site
 
 `amux publish --endpoint <your worker> --log --ask [title]` makes a small API bound to
@@ -73,5 +93,5 @@ JSON result to `<run_id>.result.json`, and run only workflows you already have f
    never localhost or a port. Include the password if there is one.
 3. `amux publish --list` shows state; `amux publish --revoke <id>` turns one off.
 
-If amux cannot do what was asked (a custom domain, say), tell the owner what is
+If amux cannot do what was asked (a payment page, say), tell the owner what is
 missing and ask before using an outside host.

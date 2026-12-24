@@ -24680,7 +24680,9 @@ function _syncUrlHash() {
     } else if (activeView && activeView !== 'sessions') {
       // The Apps tab keeps the internal view id 'pages' (saved tab order,
       // hidden tabs and prefs name it), but its address is #view=apps.
-      hash = '#view=' + encodeURIComponent(_viewHashName(activeView)) + at(activeView);
+      // An app being managed keeps its own readable form, &app=<name>&tab=<tab>.
+      const sub = activeView === 'pages' ? _navSubGet('pages') : '';
+      hash = '#view=' + encodeURIComponent(_viewHashName(activeView)) + (activeView === 'pages' ? (sub && '&' + sub) : at(activeView));
     }
     history.replaceState(null, '', location.pathname + location.search + hash);
   } catch (_) {}
@@ -29563,7 +29565,7 @@ const _PEEK_TAB_ITEMS = {
   chat: '.chat-msg', schedules: '.sx-row, .sx-fleet-run', messages: '.pm-row', logs: '.wlog-row',
   commits: '.commits-item', shell: '.peek-shell-card', issues: '.peek-issue-item', dictation: '.dict-row', intent: '.home-row',
   scope: '.worker-config-row', cost: '.cost-row, .cost-day', tasks: '.board-card, .peek-issue-item',
-  artifacts: '.art-card', outbound: '.ob-row', apps: '.wapp-row', boxes: '.box-card',
+  artifacts: '.art-card', outbound: '.ob-row', apps: '#peek-apps-list .pub-card, #peek-apps-list .pub-file', boxes: '.box-card',
 };
 const _PEEK_TAB_LABELS = { chat: 'chat', schedules: 'schedules and runs', messages: 'messages', logs: 'logs',
   commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts', boxes: 'boxes', outbound: 'outbound', apps: 'apps' };
@@ -77100,8 +77102,58 @@ async function loadTeamSection() {
           </div>`).join('');
       }
       list.innerHTML = html || '<span style="color:var(--dim);font-size:var(--fs-sm);">No members yet — invite someone!</span>';
+      _loadSignIn();
     }
   } catch(e) {}
+}
+
+// Settings → Workspace access → Sign-in: the identity provider, who is signed
+// in now, and the record of sign-ins. The owner's; hidden for everyone else.
+const _SIGNIN_ACTIONS = { sso_signin: 'Signed in', member_provisioned: 'Added on first sign-in', session_ended: 'Signed out by the owner', mfa_verify: 'Second factor' };
+async function _loadSignIn() {
+  const box = document.getElementById('settings-signin');
+  if (!box) return;
+  const read = p => fetch(API + p, { headers: _authHeaders() }).then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)));
+  let sso, live, log;
+  try { [sso, live, log] = await Promise.all([read('/api/sso/status'), read('/api/org/sessions'), read('/api/ledger?kind=identity&limit=30')]); }
+  catch (e) { box.hidden = /HTTP 40[13]/.test(e.message); box.innerHTML = '<div class="ui-help">Sign-in could not be loaded: ' + esc(e.message) + '</div>'; return; }
+  box.hidden = false;
+  const line = (main, help, end = '') => '<div class="signin-row"><span class="signin-main">' + main + '<span class="ui-help">' + help + '</span></span>' + end + '</div>';
+  const via = { sso: 'single sign-on', invite: 'invite link' };
+  const rows = (log.rows || log.events || []).map(e => line(esc(_SIGNIN_ACTIONS[e.action] || String(e.action || '').replace(/_/g, ' ')) + (e.decision === 'refused' ? ' <span class="pub-status pub-status-wait">Refused</span>' : ''),
+    esc(String(e.resource || e.actor || '').replace(/^member:/, '')) + ' &middot; ' + esc(timeAgo((e.ts || 0) / 1000)) + (e.decision === 'refused' ? ' &middot; ' + esc(String(e.outcome || '').replace(/_/g, ' ')) : '')));
+  box.innerHTML = '<div class="ui-help">Sign-in</div>'
+    + line(sso.configured ? 'Single sign-on is on' : 'Single sign-on is off', sso.configured ? esc(sso.issuer) + (sso.required === 'enforce' ? ' &middot; required for members' : '') : 'Members sign in with an invite link. Connect Google, Okta, Entra ID or any OpenID Connect provider.',
+      '<button class="btn btn-sm" onclick="_ssoEdit()">' + (sso.configured ? 'Change' : 'Set up') + '</button>')
+    + '<div class="ui-help">Signed in now (' + live.sessions.length + ')</div>'
+    + (live.sessions.map(s => line(esc(s.email), 'by ' + esc(via[s.via] || s.via) + ', ' + esc(timeAgo(s.signed_in_at)) + (s.second_factor ? ' &middot; second factor' : ''),
+      '<button class="btn btn-sm" data-session="' + esc(s.id) + '" data-email="' + esc(s.email) + '" onclick="_endSession(this.dataset.session,this.dataset.email)">Sign out</button>')).join('') || '<div class="ui-help">No member is signed in.</div>')
+    + '<details class="settings-fold"><summary>Sign-in log</summary>' + (rows.join('') || '<div class="ui-help">Nothing recorded yet.</div>') + '</details>';
+  box._sso = sso;
+}
+async function _endSession(id, email) {
+  if (!await showConfirm('Sign out ' + email + '? They can sign in again unless you remove them.', 'Sign out')) return;
+  const r = await fetch(API + '/api/org/sessions/' + encodeURIComponent(id), { method: 'DELETE', headers: _authHeaders() }).catch(() => null);
+  showToast(r && r.ok ? 'Signed out' : 'Not signed out');
+  _loadSignIn();
+}
+async function _ssoEdit() {
+  const now = (document.getElementById('settings-signin') || {})._sso || {};
+  const field = (id, label, val, help, type = 'text') => '<label class="ui-field">' + label + '<input class="input" id="' + id + '" type="' + type + '" autocomplete="off" value="' + esc(val || '') + '"><span class="ui-help">' + help + '</span></label>';
+  const ok = await showFormModal('Single sign-on', '<div class="ax-form">'
+    + field('sso-issuer', 'Issuer', now.issuer, 'Such as https://accounts.google.com. Leave it empty to turn single sign-on off.')
+    + field('sso-client', 'Client ID', now.client_id, 'From the app you register with the provider. Its redirect address is ' + esc(now.redirect_url || location.origin + '/sso/callback') + '.')
+    + field('sso-secret', 'Client secret', '', now.client_secret_set ? 'One is saved. Leave empty to keep it.' : 'Empty for a public client.', 'password')
+    + field('sso-domains', 'Add people from these domains', (now.jit_domains || []).join(', '), 'Comma-separated. They join with no access until you give them some. Empty means only people you invited.')
+    + '<label class="ui-field"><span><input type="checkbox" id="sso-required"' + (now.required === 'enforce' ? ' checked' : '') + '> Members must use it</span><span class="ui-help">Invite links then lead to single sign-on. Your own access never depends on it.</span></label></div>');
+  if (!ok) return;
+  const val = id => document.getElementById(id).value.trim();
+  const body = { issuer: val('sso-issuer'), client_id: val('sso-client'), jit_domains: val('sso-domains'), required: document.getElementById('sso-required').checked ? 'enforce' : 'report' };
+  if (val('sso-secret')) body.client_secret = val('sso-secret');
+  const r = await fetch(API + '/api/sso/config', { method: 'PUT', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  showToast(r && r.ok ? (body.issuer ? 'Single sign-on is on' : 'Single sign-on is off') : 'Not saved: ' + (d.error || 'the server did not answer'));
+  _loadSignIn();
 }
 
 // A picture as a centred square, 256px PNG, so any photo fits the server's
@@ -77587,6 +77639,18 @@ const _navSubs = {
       return [];
     },
     noTrail: s => /^work(:|$)/.test(String(s || '')),
+  },
+  // Apps: the app being managed and its tab, app=<name>&tab=<tab> (apps-manage.js).
+  pages: {
+    get: () => (window.AmuxApps ? window.AmuxApps.address(document.getElementById('apps-detail')) : ''),
+    set: s => {
+      const m = /^app=(@?[a-z0-9-]+)(?:&tab=([a-z]+))?$/.exec(s || '');
+      // Anything else is an open app's own page (&open=<id>&at=<path>), which _pagesEnter reads.
+      if ((s && !m) || s === _navSubs.pages.get()) return;
+      if (m) { _appManage(m[1], m[2] || 'overview'); return; }
+      _pagesLeave(); _pagesList(); _pubList();
+    },
+    crumbs: s => (window.AmuxApps ? window.AmuxApps.crumbs(document.getElementById('apps-detail'), s) : []),
   },
 };
 function _navSubKey(p) { return p.k === 'peek' ? 'peek:' + (p.tab || 'terminal') : p.id; }
@@ -84414,6 +84478,49 @@ function _pagesHostReady() {
     document.head.appendChild(s);
   });
 }
+// Managing an app (its API, logs, metrics, database, users, settings) and the
+// APIs list live in apps-manage.js, drawn the same here and in a worker's Apps tab.
+let _appsUiLoading = null;
+function _appsUi() {
+  if (window.AmuxApps) return Promise.resolve(window.AmuxApps);
+  return _appsUiLoading = _appsUiLoading || new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/apps-manage.js';
+    s.onload = () => resolve(window.AmuxApps);
+    s.onerror = () => { _appsUiLoading = null; s.remove(); reject(new Error('apps-manage.js did not load')); };
+    document.head.appendChild(s);
+  });
+}
+// Pages | APIs, over one list. `n` is a count or '' while it is not known.
+function _appsKindTabs(on, n, call) {
+  return [['pages', 'Pages'], ['apis', 'APIs']].map(([k, l]) => '<button type="button" role="tab" aria-selected="' + (k === on) + '" class="' + (k === on ? 'active' : '')
+    + '" onclick="' + call + '(\'' + k + '\')">' + l + (n[k] ? ' <span class="apps-chip-n">' + n[k] + '</span>' : '') + '</button>').join('');
+}
+let _appsKind = 'pages', _appsKindN = {};
+async function _appsKindSet(k) {
+  _appsKind = k;
+  const tabs = document.getElementById('apps-kinds'), box = document.getElementById('apps-apis');
+  if (!tabs || !box) return;
+  tabs.innerHTML = _appsKindTabs(k, _appsKindN, '_appsKindSet');
+  document.getElementById('pages-list-wrap').classList.toggle('is-apis', k === 'apis');
+  box.hidden = k !== 'apis';
+  if (k !== 'apis') return;
+  try { _appsKindN.apis = await (await _appsUi()).apis(box, ''); } catch (e) { box.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; return; }
+  if (_appsKind === k) tabs.innerHTML = _appsKindTabs(k, _appsKindN, '_appsKindSet');
+}
+// One app's detail, in the Apps tab.
+async function _appManage(name, tab) {
+  const el = document.getElementById('apps-detail');
+  _pagesLeave();
+  document.getElementById('pages-list-wrap').style.display = 'none';
+  el.hidden = false;
+  try { (await _appsUi()).open(el, name, tab, () => { el.hidden = true; document.getElementById('pages-list-wrap').style.display = ''; _pagesList(); _pubList(); _appsKindSet(_appsKind); }); }
+  catch (e) { el.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; }
+}
+function _appsApiClick(e, manage) {
+  const row = e.target.closest('tr[data-ax="open"]');
+  if (row && (e.type === 'click' || e.key === 'Enter')) manage(row.dataset.arg, row.dataset.tab);
+}
 // The Photos tab (owner, 2026-11-08) lives in photos.js and photos.css,
 // loaded the first time the tab opens so the rest of the dashboard does not
 // carry it. window.AmuxPhotos.mount(el) renders it into #photos-view.
@@ -84450,19 +84557,23 @@ function _photosLeave() { if (window.AmuxPhotos) window.AmuxPhotos.leave(); }
 async function _pagesEnter() {
   const h = window._viewParams || location.hash;
   window._viewParams = null;
-  const deep = /[#&](open|add-internal)=/.test(h);
+  const deep = /[#&](open|add-internal|app)=/.test(h);
   if (_pagesCur && !deep) return;
-  if (_pagesCur) _pagesLeave();
+  _pagesLeave();
   _pagesList();
+  _appsKindSet(_appsKind);
   // Deep links: #view=apps&open=<id> (or the older #view=pages&open=<id>) opens
   // an app inside amux; a worker's link to localhost:<port> arrives as
   // &add-internal=<port>, which opens that app when it is already in Apps and offers to add it otherwise.
   const open = /[#&]open=([a-z0-9-]{3,64})(?:&|$)/.exec(h);
   const add = /[#&]add-internal=(\d{1,5})(?:&|$)/.exec(h);
+  // #view=apps&app=<name>&tab=logs manages one app.
+  const app = /[#&]app=(@?[a-z0-9-]{1,64})(?:&|$)/.exec(h), tab = /[#&]tab=([a-z]+)/.exec(h);
   await _pubList();
   // &at=<path> opens it at that page: an app page opened in a tab of its own
   // without its session is sent here (apps_origin.rs).
   const at = /[#&]at=([^&]*)/.exec(h);
+  if (app) { _navSubs.pages.set('app=' + app[1] + (app[1][0] === '@' ? '' : '&tab=' + (tab ? tab[1] : 'overview'))); return; }
   if (open) { let p = null; try { p = at ? decodeURIComponent(at[1]) : null; } catch (_) {} _pubOpenInternal(open[1], p); return; }
   if (add) {
     const port = parseInt(add[1], 10);
@@ -84538,12 +84649,16 @@ function _pubApiText(l) {
 // The address a card shows and copies: /i/ inside amux, /a/ public, /f/ a
 // file (owner, 2026-12-14). The older /app/ and /pub/ addresses keep working.
 function _pubAddr(l) {
+  if ((l.domains || []).some(d => d.status === 'active')) return l.url;   // its own domain, once it is live
   return l.short_url || l.short_path || (l.kind === 'internal' ? (l.app_path || '') : (l.url || l.path));
 }
+function _pubIsSite(l) { return l.kind === 'file' && !!((l.domains || []).length || (l.domains_requested || []).length || l.locked || l.visitors); }
+// Its address, domains and worker, in the Manage view (apps-manage.js).
+function _pubManage(id) { return peekSession ? _peekAppManage('@' + id) : _appManage('@' + id); }
 // One status word per card: waiting on you, running, stopped, public.
 function _pubStatus(l) {
   if (l.pending) return '<span class="pub-status pub-status-wait">Waiting on you</span>';
-  if (l.file && l.kind !== 'page') return '';
+  if (l.file && !_pubIsSite(l)) return '';
   if (l.running === false) return '<span class="pub-status pub-status-off">Stopped</span>';
   return l.kind === 'internal' ? '<span class="pub-status pub-status-on">Running</span>' : '<span class="pub-status pub-status-pub">Public</span>';
 }
@@ -84553,10 +84668,11 @@ function _pubCard(l) {
     : '<span class="pub-chip pub-chip-none" title="Assign a worker from this card\'s menu">No worker</span>';
   const by = ' &middot; by ' + (_pubPublisher(l) ? esc(_pubPublisher(l)) : 'you');
   const internal = l.kind === 'internal';
-  const link = _pubAddr(l), shown = l.short_path || link;
+  const link = _pubAddr(l), shown = link === l.url && (l.domains || []).length ? link.replace(/^https:\/\/|\/$/g, '') : l.short_path || link;
   const linkHtml = internal ? esc(shown) : '<a class="pub-url" href="' + esc(link) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(shown) + '</a>';
   // An app names its port; a file inside amux names its path; a shared HTML app its name.
-  const where = l.kind === 'page' ? 'HTML app ' + esc(l.file || '') : l.file ? esc(l.file) : l.port ? 'port ' + esc(String(l.port)) : 'inside amux';
+  const asks = (l.domains_requested || []).length ? ' &middot; asks for ' + esc(l.domains_requested.join(', ')) : '';
+  const where = (l.kind === 'page' ? 'HTML app ' + esc(l.file || '') : l.file ? esc(l.file) : l.port ? 'port ' + esc(String(l.port)) : 'inside amux') + asks;
   const meta = linkHtml + ' &middot; ' + where + by;
   const state = l.pending ? 'wait' : l.running === false ? 'stopped' : 'running';
   const audience = internal ? _icon('lock') + (_memberLimited() ? ' Your team' : ' Only you') : _icon('globe') + ' Anyone with the link';
@@ -84596,6 +84712,7 @@ function _pubFileRow(l) {
       <a class="ui-help pub-url" href="${esc(href)}" target="_blank" rel="noopener">${esc(l.short_path || href)}</a>
       <span class="ui-help">${esc(l.file)} &middot; ${size}</span></div>
     <button class="btn" onclick="_copyTextWithToast('${escJs(href)}', 'Link copied')">Copy</button>
+    <button class="btn" onclick="_pubManage('${id}')">Manage</button>
     <button class="btn danger" onclick="_pubRevoke('${id}')">Turn off</button></div>`;
 }
 // An endpoint: its worker, what it may do, and Approve / Decline or Turn off.
@@ -84605,7 +84722,7 @@ function _pubEndpointRow(l) {
   const what = 'API endpoint for <b>' + esc(ep.worker || '?') + '</b>: ' + esc(caps) + ' &middot; ' + esc(l.short_path || l.path || '');
   const actions = l.pending
     ? `<button class="btn primary" onclick="_pubApprove('${id}')">Approve</button><button class="btn danger" onclick="_pubRevoke('${id}')">Decline</button>`
-    : `<button class="btn danger" onclick="_pubRevoke('${id}')">Turn off</button>`;
+    : `<button class="btn" onclick="_pubManage('${id}')">Manage</button><button class="btn danger" onclick="_pubRevoke('${id}')">Turn off</button>`;
   return `<div class="pub-file${l.pending ? ' pub-pending' : ''}" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l) + ' endpoint ' + (ep.worker || ''))}">
     <span class="pub-file-icon" aria-hidden="true">${_icon('globe')}</span>
     <div class="pages-row-main"><b>${esc(_pubName(l))}</b>${l.pending ? '<span class="ui-help pub-pending-note">Waiting for your approval: it answers nobody yet.</span>' : ''}
@@ -84624,6 +84741,7 @@ function _pubMenu(e, id) {
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = item('open', _icon('external-link'), internal ? 'Open' : 'Open link')
     + item('copy', _icon('copy'), internal ? 'Copy address' : 'Copy link')
+    + (internal ? '' : item('manage', _icon('globe'), 'Manage and domains'))
     + item('rename', (_icon('pencil')), 'Name and address')
     + item('worker', _icon('settings'), _pubWorker(l) ? 'Change worker' : 'Assign worker')
     + '<div class="card-menu-sep"></div>' + item('remove', (_icon('x')), internal ? 'Remove from Apps' : 'Turn off');
@@ -84637,6 +84755,7 @@ function _pubMenu(e, id) {
       else window.open(l.url || l.path, '_blank', 'noopener');
     }
     else if (it.dataset.act === 'copy') _copyTextWithToast(_pubAbs(_pubAddr(l)), internal ? 'Address copied: it opens for you, signed in' : 'Link copied');
+    else if (it.dataset.act === 'manage') _pubManage(id);
     else if (it.dataset.act === 'rename') _pubRename(id);
     else if (it.dataset.act === 'worker') _pubAssignWorker(id);
     else if (it.dataset.act === 'remove') _pubRevoke(id);
@@ -84732,50 +84851,61 @@ async function _pubAssignWorker(id) {
   _pubList();
   if (peekSession && _peekTab === 'apps') _peekAppsLoad();
 }
-// A worker's Apps tab: its HTML apps (/api/pages) and its Apps links
-// (/api/page-links), the same entries as the Apps view, filtered by worker.
-let _peekAppsGen = 0;
+// A worker's Apps tab: the Apps view for one worker. The same Pages | APIs, the
+// same cards and the same detail view, holding only what this worker owns.
+let _peekAppsGen = 0, _peekAppsKind = 'pages';
+function _peekAppsKindSet(k) { _peekAppsKind = k; _peekAppsLoad(); }
+async function _peekAppManage(name, tab) {
+  const root = document.getElementById('peek-app-detail'), list = document.getElementById('peek-apps-list');
+  root.dataset.worker = peekSession;
+  list.hidden = true; root.hidden = false;
+  try { (await _appsUi()).open(root, name, tab, () => { root.hidden = true; list.hidden = false; _peekAppsLoad(); }); }
+  catch (e) { root.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; }
+}
 async function _peekAppsLoad() {
   const sess = peekSession, gen = ++_peekAppsGen;
-  const box = document.getElementById('peek-apps-list');
+  const box = document.getElementById('peek-apps-list'), detail = document.getElementById('peek-app-detail');
   if (!sess || !box) return;
-  let pages = [], links = [], err = '';
+  if (!box._opens) { box._opens = true; for (const ev of ['click', 'keydown']) box.addEventListener(ev, _peekAppsClick, true); }
+  if (!detail.hidden) {
+    if (detail.dataset.worker === sess) return;   // still managing one of its apps
+    detail.hidden = true; box.hidden = false; if (window.AmuxApps) window.AmuxApps.leave(detail);
+  }
+  let pages = [], links = [], apis = [], err = '';
   try {
-    const [pr, lr] = await Promise.all([
-      fetch(API + '/api/pages', { headers: _authHeaders() }).then(r => r.ok ? r.json() : Promise.reject(new Error('apps: HTTP ' + r.status))),
-      fetch(API + '/api/page-links', { headers: _authHeaders() }).then(r => r.ok ? r.json() : Promise.reject(new Error('links: HTTP ' + r.status))),
-    ]);
+    const read = path => fetch(API + path, { headers: _authHeaders() }).then(r => r.ok ? r.json() : Promise.reject(new Error(path + ': HTTP ' + r.status)));
+    const [pr, lr, ar] = await Promise.all([read('/api/pages'), read('/api/page-links'), read('/api/page-api')]);
     pages = (pr.pages || []).filter(p => p.worker === sess);
-    links = (lr.links || []).filter(l => _pubWorker(l) === sess);
+    links = (lr.links || []).filter(l => l.kind !== 'page' && _pubWorker(l) === sess);
+    apis = (ar.pages || []).filter(p => p.route_count && p.worker === sess);
     _pubLinks = lr.links || _pubLinks;
+    _appsPages = pr.pages || _appsPages;
   } catch (e) { err = e.message || String(e); }
   if (gen !== _peekAppsGen || _peekStale(sess, 'apps')) return;
-  const n = pages.length + links.length;
+  const ends = links.filter(l => l.kind === 'endpoint');
+  links = links.filter(l => l.kind !== 'endpoint');
+  const n = pages.length + links.length + ends.length;
   const badge = document.getElementById('peek-tab-apps-count');
   if (badge) badge.textContent = !err && n ? String(n) : '';
   if (err) { box.innerHTML = '<div class="wapp-empty">Could not load apps: ' + esc(err) + '</div>'; return; }
-  if (!n) {
-    box.innerHTML = '<div class="wapp-empty"><b>No apps for ' + esc(sess) + '.</b> An app this worker publishes shows here. '
-      + 'To align another app, open <a href="#" onclick="event.preventDefault();closePeek();switchView(\'pages\')">Apps</a> and pick Assign worker from its &#x22EE; menu.</div>';
+  const kinds = '<div class="apps-kinds" role="tablist" aria-label="Show">' + _appsKindTabs(_peekAppsKind, { pages: pages.length + links.length, apis: apis.length + ends.length }, '_peekAppsKindSet') + '</div>';
+  if (_peekAppsKind === 'apis') {
+    box.innerHTML = kinds + '<div class="apps-apis" onclick="_appsApiClick(event,_peekAppManage)" onkeydown="_appsApiClick(event,_peekAppManage)"></div>';
+    try { await (await _appsUi()).apis(box.lastElementChild, sess); } catch (e) { box.lastElementChild.textContent = e.message; }
     return;
   }
-  const kindOf = l => l.kind === 'internal' ? 'Inside amux' : l.kind === 'file' ? 'Public file' : l.kind === 'endpoint' ? 'API endpoint' : l.kind === 'page' ? 'Public HTML app' : 'Public app';
-  const row = (name, kind, meta, open, extra) => `<div class="wapp-row"><div class="wapp-main"><b>${name}</b>`
-    + `<span class="ui-help">${kind}${meta ? ' &middot; ' + meta : ''}</span></div>${extra || ''}${open}</div>`;
-  const html = pages.map(p => row(esc(p.title || p.name), 'HTML app', esc(p.url || ''),
-      `<button class="btn" onclick="closePeek();switchView('pages');_pagesOpen('${escJs(p.name)}')">Open</button>`))
-    .concat(links.map(l => {
-      const href = l.kind === 'internal' ? '' : _pubAddr(l);
-      const where = l.file ? esc(l.file) : 'port ' + esc(String(l.port));
-      const meta = (href ? '<a class="pub-url" href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(href) + '</a> &middot; ' : '') + where
-        + (l.pending ? ' &middot; <span class="pub-pending-note">waiting for your approval</span>' : '');
-      const open = l.pending ? '' : l.kind === 'internal'
-        ? `<button class="btn" onclick="closePeek();switchView('pages');_pubOpenInternal('${escJs(l.id)}')">Open</button>`
-        : `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener">Open ${_icon('external-link')}</a>`;
-      const change = `<button class="btn" title="Align this app to another worker" onclick="_pubAssignWorker('${escJs(l.id)}')">Change worker</button>`;
-      return row(esc(_pubName(l)), kindOf(l), meta, open, change);
-    }));
-  box.innerHTML = html.join('');
+  const files = links.filter(l => l.kind === 'file'), apps = links.filter(l => l.kind !== 'file');
+  box.innerHTML = kinds + (pages.length + links.length ? '<div class="apps-grid">' + apps.map(_pubCard).join('') + pages.map(p => _pageCard(p, '_peekAppManage')).join('') + '</div>'
+      + (files.length ? '<div class="pub-files">' + files.map(_pubFileRow).join('') + '</div>' : '')
+    : '<div class="wapp-empty"><b>No apps for ' + esc(sess) + '.</b> An app this worker publishes shows here. '
+      + 'To align another app, open <a href="#" onclick="event.preventDefault();closePeek();switchView(\'pages\')">Apps</a> and pick Assign worker from its &#x22EE; menu.</div>');
+  _pagesAudience();
+  _pubPreviews(box);
+}
+// An app opens in the Apps tab, so a card's click there leaves the worker first.
+function _peekAppsClick(e) {
+  const card = e.target.closest('.pub-card[role="button"]');
+  if (card && !e.target.closest('button, a') && (e.type === 'click' || (e.key === 'Enter' && e.target === card))) { closePeek(); switchView('pages'); }
 }
 async function _pubApprove(id) {
   const l = _pubLinks.find(x => x.id === id);
@@ -84810,7 +84940,7 @@ function _pubWaiting() {
   el.textContent = n === 1 ? '1 waiting on you' : n + ' waiting on you';
 }
 function _pubJumpWaiting() {
-  const c = document.querySelector('#pages-list-wrap .pub-pending');
+  const c = document.querySelector('#pages-list-wrap :is(.pub-pending, .pages-card[data-state="wait"])');
   if (c) { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.classList.add('pub-flash'); setTimeout(() => c.classList.remove('pub-flash'), 1200); }
 }
 async function _pubList() {
@@ -84825,9 +84955,10 @@ async function _pubList() {
   for (const [kind, id] of Object.entries(ids)) {
     const el = document.getElementById(id);
     if (!el) continue;
-    // Endpoints (an API bound to one worker, endpoint_links.rs) and HTML apps shared by a
-    // public link (kind "page", public_links.rs) list with the public apps.
-    const rows = _pubLinks.filter(l => l.kind === kind || (kind === 'app' && (l.kind === 'endpoint' || l.kind === 'page'))).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
+    // Endpoints (an API bound to one worker, endpoint_links.rs) list with the public apps.
+    // An HTML app on a public link does too.
+    // A folder with a domain, or set up as a site, is a website: it lists with the apps.
+    const rows = _pubLinks.filter(l => l.kind === 'endpoint' || l.kind === 'page' || _pubIsSite(l) ? kind === 'app' : l.kind === kind).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
     const draw = l => l.kind === 'endpoint' ? _pubEndpointRow(l) : kind === 'file' ? _pubFileRow(l) : _pubCard(l);
     const html = (kind !== 'internal' && rows.length ? unknown : '')
       + (rows.length ? rows.map(draw).join('') : _PUB_EMPTY[kind]);
@@ -84839,7 +84970,7 @@ async function _pubList() {
     el.innerHTML = html;
   }
   _pubWaiting();
-  const nf = _pubLinks.filter(l => l.kind === 'file').length;
+  const nf = _pubLinks.filter(l => l.kind === 'file' && !_pubIsSite(l)).length;
   const fn = document.getElementById('apps-files-n');
   if (fn) fn.textContent = nf ? '(' + nf + ')' : '';
   const fd = document.getElementById('apps-files');
@@ -84849,6 +84980,7 @@ async function _pubList() {
   const fresh = _appsFilesSeen && fileIds.some(id => !_appsFilesSeen.has(id));
   _appsFilesSeen = new Set(fileIds);
   if (fd && (fresh || _pubLinks.some(l => l.kind === 'file' && l.pending))) fd.open = true;
+  _pagesAudience();
   _appsChips();
   _pubPreviews(document.getElementById('pages-list-wrap'));
   const q = document.getElementById('pages-search');
@@ -85510,8 +85642,9 @@ async function _pubRevoke(id) {
 function _pagesLeave() {
   if (_pagesMounted) { _pagesMounted.destroy(); _pagesMounted = null; }
   _pagesCur = null;
-  const open = document.getElementById('pages-open'), list = document.getElementById('pages-list-wrap');
+  const open = document.getElementById('pages-open'), list = document.getElementById('pages-list-wrap'), detail = document.getElementById('apps-detail');
   if (open) open.style.display = 'none';
+  if (detail && !detail.hidden) { detail.hidden = true; if (window.AmuxApps) window.AmuxApps.leave(detail); }
   if (list) list.style.display = '';
 }
 async function _pagesFetch(path, init) {
@@ -85541,43 +85674,67 @@ async function _pagesList() {
     _appsChips();
     return;
   }
-  const ago = iso => iso ? timeAgo(Date.parse(iso) / 1000) : '';
   _appsPages = pages;
-  // The same card as every other app (docs/design/apps-redesign/1-apps-list.png): what it is, its
-  // status, the worker that built it, its address and who can open it; the rest is in the ⋮ menu.
-  el.innerHTML = pages.map(p => `<div class="pub-card pages-row pages-card" role="button" tabindex="0" data-page="${esc(p.name)}" data-state="running"
+  el.innerHTML = pages.map(p => _pageCard(p)).join('');
+  _pagesAudience();
+  _appsChips();
+}
+// The same card as every other app (docs/design/apps-redesign/1-apps-list.png): what it is, its
+// status, the worker that built it, its address and who can open it; the rest is in the ⋮ menu.
+// `manage` is the function its Manage button calls: the Apps tab's, or a worker's Apps tab's.
+function _pageCard(p, manage = '_appManage') {
+  const n = escJs(p.name), ago = p.data_updated_at ? '<span class="ui-help pub-card-meta">Data changed ' + esc(timeAgo(Date.parse(p.data_updated_at) / 1000)) + '</span>' : '';
+  return `<div class="pub-card pages-row pages-card" role="button" tabindex="0" data-page="${esc(p.name)}" data-state="running"
       data-search="${esc((p.title + ' ' + p.name + ' ' + p.worker).toLowerCase())}"
-      onclick="_pagesOpen('${escJs(p.name)}')" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();_pagesOpen('${escJs(p.name)}')}">
+      onclick="_pagesOpen('${n}')" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();_pagesOpen('${n}')}">
       <div class="pub-preview pages-preview" aria-hidden="true"><div class="pub-preview-note">${_icon('file-text')} HTML app</div></div>
       <div class="pub-card-head"><div class="pub-card-text"><b>${esc(p.title)}</b>
+        ${p.description ? `<span class="ui-help pub-card-meta">${esc(p.description)}</span>` : ''}
         <span class="ui-help pub-card-meta"><span class="pub-status pub-status-on">Running</span><span class="pub-chip">${esc(p.worker)}</span></span>
         <span class="ui-help pub-card-meta">/pages/${esc(p.name)}</span>
-        <span class="ui-help apps-audience">${_icon('lock')} Only you${p.data_updated_at ? ' &middot; data changed ' + esc(ago(p.data_updated_at)) : ''}</span></div>
-        <button class="btn pub-more" aria-label="More actions for ${esc(p.title)}" onclick="event.stopPropagation();_pagesMenu(event,'${escJs(p.name)}')">&#x22EE;</button></div></div>`).join('');
-  _appsChips();
+        <span class="ui-help apps-audience"><span data-audience>${_icon('lock')} Only you</span></span>${ago}</div>
+        <button class="btn pages-manage" aria-label="Manage ${esc(p.title)}" onclick="event.stopPropagation();${manage}('${n}')">Manage</button>
+        <button class="btn pub-more" aria-label="More actions for ${esc(p.title)}" onclick="event.stopPropagation();_pagesMenu(event,'${n}')">&#x22EE;</button></div></div>`;
+}
+// Who can open each HTML app: its `page` link, which no other list shows.
+function _pagesAudience() {
+  for (const c of document.querySelectorAll('.pages-card[data-page]')) {
+    const l = _pubLinks.find(x => x.kind === 'page' && x.file === c.dataset.page), el = c.querySelector('[data-audience]');
+    c.dataset.state = l && l.pending ? 'wait' : 'running';
+    c.dataset.public = l && !l.pending ? '1' : '0';
+    // One app, one card: its public link is this card's audience, and its own card goes.
+    const twin = l && !l.pending && c.closest('#apps-grid') && document.querySelector('#pub-apps [data-pub="' + CSS.escape(l.id) + '"]');
+    if (twin) twin.remove();
+    if (el) el.innerHTML = !l ? _icon('lock') + ' Only you' : l.pending ? '<span class="pub-status pub-status-wait">Asks to be public</span>' : _icon('globe') + ' Anyone with the link';
+  }
 }
 let _appsPages = [];
 let _appsFilesSeen = null;   // the shared files the list last showed (null before its first render)
 // An HTML app's ⋮ menu: the same shared .card-menu as the other apps.
 function _pagesMenu(e, name) {
   _pubMenuClose();
+  const pub = _pubLinks.find(l => l.kind === 'page' && l.file === name && !l.pending);
   const item = (act, icon, label) => '<div class="card-menu-item" role="menuitem" tabindex="0" data-act="' + act + '"><span class="mi">' + icon + '</span> ' + label + '</div>';
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = item('open', _icon('external-link'), 'Open') + item('annotate', _icon('pencil'), 'Annotate and send')
+  m.innerHTML = item('open', _icon('external-link'), 'Open') + item('manage', _icon('settings'), 'Manage') + item('annotate', _icon('pencil'), 'Annotate and send')
     + item('versions', _icon('clock'), 'Versions') + item('history', _icon('clock'), 'History of its HTML') + item('worker', _icon('bot'), 'Its worker')
-    + item('copy', _icon('copy'), 'Copy address');
+    + item('copy', _icon('copy'), 'Copy address') + (pub ? item('publink', _icon('globe'), 'Copy public link') + item('rename', _icon('pencil'), 'Public name and address') : '');
   m.addEventListener('click', async ev => {
     const it = ev.target.closest('[data-act]');
     if (!it) return;
     ev.stopPropagation(); _pubMenuClose();
     const act = it.dataset.act;
+    if (act === 'manage') { if (peekSession) return _peekAppManage(name); return _appManage(name); }
+    if (act === 'publink') return _copyTextWithToast(_pubAbs(_pubAddr(pub)), 'Link copied');
+    if (act === 'rename') return _pubRename(pub.id);
     if (act === 'copy') return _copyTextWithToast(location.origin + '/pages/' + name, 'Address copied: it opens for you, signed in');
     if (act === 'history') {
       const pg = _appsPages.find(p => p.name === name);
       if (pg && pg.file) return openHistoryPanel('file:' + pg.file, (pg.title || name) + ' (HTML)');
       return showToast('This page has no file history yet', true);
     }
+    if (peekSession) { closePeek(); switchView('pages'); }
     await _pagesOpen(name);
     if (act === 'annotate' && typeof _annToggle === 'function') _annToggle();
     else if (act === 'versions') _pagesVersions();
@@ -85630,6 +85787,7 @@ async function _pagesNew() {
   } catch (e) { showToast('Not created: ' + e.message); }
 }
 async function _pagesOpen(name) {
+  _pagesLeave();
   _pagesCur = name;
   document.getElementById('pages-list-wrap').style.display = 'none';
   document.getElementById('pages-open').style.display = 'flex';
@@ -102875,7 +103033,7 @@ const _OB_VIEWS = [
 ];
 const _OB_CHANNEL = {
   email: ['@', 'Email'], x: ['𝕏', 'X'], twitter: ['𝕏', 'X'], linkedin: ['in', 'LinkedIn'], slack: ['#', 'Slack'],
-  telegram: ['T', 'Telegram'], discord: ['◎', 'Discord'], whatsapp: ['◔', 'WhatsApp'], whatsapp_app: ['◔', 'WhatsApp'],
+  form: ['▤', 'Website form'], telegram: ['T', 'Telegram'], discord: ['◎', 'Discord'], whatsapp: ['◔', 'WhatsApp'], whatsapp_app: ['◔', 'WhatsApp'],
   sequence: ['⇶', 'Sequence'], imessage: ['◌', 'iMessage'], reddit: ['◉', 'Reddit'], hn: ['Y', 'Hacker News'], devto: ['D', 'DEV'], youtube: ['▶', 'YouTube'],
 };
 function _obChan(c) { return _OB_CHANNEL[c] || ['↗', c ? c.charAt(0).toUpperCase() + c.slice(1) : 'Other']; }
@@ -103035,6 +103193,7 @@ function _obWhen(it) {
 
 // How this item goes out, and whether that route can send right now.
 function _obRoute(it) {
+  if (it.channel === 'form') return { ok: true, text: 'Submitted by ' + (it.worker || 'the worker') + ' in the amux browser after you approve, with exactly these words', kind: 'browser' };
   if (it.via === 'browser') return { ok: true, text: 'Typed by ' + (it.worker || 'the worker') + ' in the amux browser after you approve (the site has no API)', kind: 'browser' };
   if (it.via === 'mac_app') return { ok: true, text: 'Sent through ' + (it.connector_label || 'the app on this Mac'), kind: 'mac_app' };
   if (it.connector === 'whatsapp-native') {

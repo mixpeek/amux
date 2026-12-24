@@ -399,6 +399,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div id="settings-teams-list" style="font-size:var(--fs-base);color:var(--dim);display:flex;flex-direction:column;gap:var(--space-1);"></div>
           <div style="font-size:var(--fs-2xs);color:var(--dim);margin:var(--space-2) 0 var(--space-0-5);">People</div>
           <div id="settings-members-list" style="font-size:var(--fs-base);color:var(--dim);"></div>
+          <div id="settings-signin" class="signin" hidden></div>
         </div>
         <!-- Cloud trial/billing card — populated only when the gateway answers
              /api/stripe/status (cloud). Self-hosted leaves it hidden. -->
@@ -2343,6 +2344,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button class="btn primary" onclick="_pagesNew()">Ask a worker for an app</button>
       </span>
     </div>
+    <div id="apps-kinds" class="apps-kinds" role="tablist" aria-label="Show"></div>
+    <div id="apps-apis" class="apps-apis" hidden onclick="_appsApiClick(event,_appManage)" onkeydown="_appsApiClick(event,_appManage)"></div>
     <div class="apps-bar">
       <div id="apps-chips" class="apps-chips" role="group" aria-label="Show"></div>
       <button id="pub-waiting" class="btn pub-waiting" hidden onclick="_pubJumpWaiting()"></button>
@@ -2364,6 +2367,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="pub-files" class="pub-files"></div>
     </details>
   </div>
+  <!-- One app's management view (apps-manage.js); a worker's Apps tab has the same one. -->
+  <div id="apps-detail" class="ax" hidden></div>
   <div id="pages-open" class="pages-open" style="display:none;">
     <div class="pages-bar">
       <button class="btn" onclick="_pagesClose()" aria-label="Back to all apps">&#x2039; Apps</button>
@@ -2372,6 +2377,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <span id="pages-status" class="ui-help pages-status" role="status" aria-live="polite"></span>
       <span class="pages-bar-actions">
         <span id="pages-page-actions" class="pages-page-actions">
+        <button class="btn" onclick="_appManage(_pagesCur)">Manage</button>
         <button class="btn" onclick="_pagesWorker()">Worker</button>
         <button class="btn" onclick="_pagesAsks()">Asks</button>
         <button class="btn" onclick="_pagesVersions()">Versions</button>
@@ -4347,6 +4353,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- A worker's own apps: Apps entries whose worker is this one (app.js _peekApps*). -->
   <div id="peek-apps-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-apps-list" class="wapp-list"></div>
+    <div id="peek-app-detail" class="ax" hidden></div>
   </div>
   <!-- The boxes this worker owns, now and before (app.js _peekBoxes*). -->
   <div id="peek-boxes-panel" class="peek-tasks-panel" style="padding:0;gap:0;">

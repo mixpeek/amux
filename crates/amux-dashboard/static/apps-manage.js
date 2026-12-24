@@ -1,0 +1,433 @@
+// Managing an HTML app: the APIs list and the per-app detail view (overview,
+// API, logs, metrics, database, users, versions, settings). One module draws
+// both places, the Apps tab and a worker's Apps tab, so they cannot drift.
+// Loaded by app.js _appsUi() and written against its globals.
+window.AmuxApps = (() => {
+  const TABS = [['overview', 'Overview'], ['api', 'API'], ['logs', 'Logs'], ['metrics', 'Metrics'],
+    ['database', 'Database'], ['users', 'Users'], ['versions', 'Versions'], ['settings', 'Settings']];
+  const RANGES = [[1, 'Last hour'], [24, 'Last 24 hours'], [168, 'Last 7 days'], [720, 'Last 30 days']];
+  const HIDDEN_TABLES = ['_amux_meta', 'sqlite_sequence'];
+  // Kept by amux in every app's database, so the app's own tables come first.
+  const AMUX_TABLES = ['_amux', 'api_calls', 'api_keys', 'asks', 'response_chunks', 'sessions', 'users'];
+  const SECRET_COLUMNS = ['password_hash', 'key_hash'];
+  const HANDLERS = { worker: 'Worker answers', sql: 'SQL', auth: 'Sign-in' };
+  const SIGN_IN = [['POST', '/auth/signup', 'Create an account'], ['POST', '/auth/login', 'Sign in'], ['GET', '/auth/me', 'Who is signed in'], ['GET', '/auth/amux', 'Sign in with an amux account']];
+  const views = new Map();   // root element -> its state
+
+  const enc = encodeURIComponent;
+  const get = async (path, init) => {
+    const r = await fetch(API + path, Object.assign({ _skipOutbox: true, headers: _authHeaders({ 'Content-Type': 'application/json' }) }, init || {}));
+    let d = null;
+    try { d = await r.json(); } catch (e) { console.warn('[apps] reply is not JSON', path, r.status, e.message); }
+    if (!r.ok) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
+    return d;
+  };
+  const send = (method, path, body) => get(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  const sql = (name, q) => send('POST', '/api/pages/' + enc(name) + '/sql', { sql: q });
+  const utc = t => { const ms = Date.parse(/Z|[+-]\d\d:\d\d$/.test(t || '') ? t : t + 'Z'); return Number.isFinite(ms) ? ms : null; };
+  const ago = t => { const ms = t && utc(t); return ms ? '<span title="' + esc(new Date(ms).toLocaleString()) + '">' + esc(timeAgo(ms / 1000)) + '</span>' : 'never'; };
+  const ms = v => v == null ? '-' : v >= 1000 ? (v / 1000).toFixed(1) + ' s' : v + ' ms';
+  const act = (a, label, opts = {}) => '<button type="button" class="btn' + (opts.cls ? ' ' + opts.cls : '') + '" data-ax="' + a + '"'
+    + (opts.arg !== undefined ? ' data-arg="' + esc(String(opts.arg)) + '"' : '') + (opts.label ? ' aria-label="' + esc(opts.label) + '"' : '') + '>' + label + '</button>';
+  const stat = (n, label) => '<div class="ax-stat"><b>' + n + '</b><span class="ui-help">' + label + '</span></div>';
+  const empty = (title, text) => '<div class="ax-empty"><b>' + title + '</b><span class="ui-help">' + text + '</span></div>';
+  const section = (title, body, actions = '') => '<section class="ax-section"><div class="ax-section-head"><h3>' + title + '</h3>' + actions + '</div>' + body + '</section>';
+  const table = (heads, rows) => '<div class="ax-scroll"><table class="ax-table"><thead><tr>' + heads.map(h => '<th>' + h + '</th>').join('')
+    + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+  const code = s => s == null ? '<span class="ax-code">no status</span>'
+    : '<span class="ax-code ' + (s >= 500 ? 'is-err' : s >= 400 ? 'is-warn' : 'is-ok') + '">' + s + '</span>';
+  const errors = t => t.calls ? Math.round((t.client_errors + t.server_errors) * 1000 / t.calls) / 10 + '%' : '-';
+  const options = (list, on) => list.map(([v, l]) => '<option value="' + esc(String(v)) + '"' + (String(v) === String(on) ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
+  const range = v => '<select class="input" data-ax-set="since" aria-label="Time range">' + options(RANGES, v.since) + '</select>';
+  const publicLink = name => (_pubLinks || []).find(l => l.kind === 'page' && l.file === name) || null;
+  const publicBase = l => _pubAbs((l.url || l.path || '').replace(/\/$/, '')) + '/api';
+
+  // ── Domains: the hostnames a public app is served on ──
+  // The same panel for every kind of public link, in its Manage view.
+  const DOMAIN_STATE = { active: ['is-ok', 'Live'], setup: ['is-warn', 'Setting up'], dns: ['is-warn', 'Add the DNS record'],
+    certificate: ['is-warn', 'Making its certificate'], error: ['is-err', 'Needs attention'], manual: ['', 'Your own proxy'] };
+  const domainRow = d => {
+    const [cls, label] = DOMAIN_STATE[d.status] || ['', 'Checking'];
+    const wait = ['setup', 'dns', 'certificate', 'error'].includes(d.status);
+    return '<div class="ax-domain"><div class="ax-line"><span class="ax-grow">' + (d.status === 'active' ? '<a href="' + esc(d.url) + '" target="_blank" rel="noopener"><b>' + esc(d.host) + '</b></a>' : '<b>' + esc(d.host) + '</b>')
+      + '<span class="ui-help"><span class="ax-code ' + cls + '">' + label + '</span>' + (d.primary ? ' &middot; Main domain' : '') + '</span></span>'
+      + (wait ? act('domcheck', 'Check now', { arg: d.host, label: 'Check ' + d.host + ' now' }) : '')
+      + (d.primary ? '' : act('dommain', 'Make main', { arg: d.host, label: 'Make ' + d.host + ' the main domain' }))
+      + act('domdel', 'Remove', { cls: 'danger', arg: d.host, label: 'Remove ' + d.host }) + '</div>'
+      + ((d.records || []).length && d.status !== 'active' ? '<p class="ui-help">Add this record where ' + esc(d.host.split('.').slice(-2).join('.')) + '\'s DNS is managed. On Cloudflare, set it to DNS only. It is usually live within a few minutes.</p>'
+        + d.records.map(r => '<dl class="ax-record"><div><dt>Type</dt><dd>' + esc(r.type) + '</dd></div><div><dt>Name</dt><dd><code>' + esc(r.name) + '</code>' + act('copy', 'Copy', { arg: r.name, label: 'Copy the name' }) + '</dd></div><div><dt>Points to</dt><dd><code>' + esc(r.value) + '</code>' + act('copy', 'Copy', { arg: r.value, label: 'Copy where it points' }) + '</dd></div></dl>').join('') : '')
+      + (d.detail && d.status !== 'active' && d.status !== 'setup' ? '<p class="ui-help">' + esc(d.detail) + '</p>' : '') + '</div>';
+  };
+  async function domains(l) {
+    if (!l || l.pending) return section('Domains', '<p class="ui-help">Make the app public first. Then it can have an address of its own, such as app.example.com.' + (l && (l.domains_requested || []).length ? ' Its worker asks for ' + esc(l.domains_requested.join(', ')) + ', which approving the app adds.' : '') + '</p>');
+    const d = await get('/api/page-links/' + enc(l.id) + '/domains'), live = d.domains.some(x => x.status === 'active');
+    const folder = l.kind === 'file' && !/\.[^/]+$/.test(l.file || ''), ends = (_pubLinks || []).filter(x => x.kind === 'endpoint' && !x.pending);
+    const check = (k, on, text, off) => '<label class="ax-check"><input type="checkbox" data-ax-site="' + k + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '> <span>' + text + '</span></label>';
+    return section('Domains', d.domains.map(domainRow).join('')
+      + d.requested.map(h => '<div class="ax-domain"><div class="ax-line"><span class="ax-grow"><b>' + esc(h) + '</b><span class="ui-help"><span class="ax-code is-warn">Not added yet</span> &middot; asked for by the worker</span></span>'
+        + act('domadd', 'Add', { arg: h, label: 'Add ' + h }) + act('domdel', 'Decline', { cls: 'danger', arg: h, label: 'Decline ' + h }) + '</div></div>').join('')
+      + '<form class="ax-line" data-ax-form="domadd"><input class="input ax-grow" name="host" placeholder="' + esc(d.suffix ? 'name.' + d.suffix + ' or app.example.com' : 'app.example.com') + '" aria-label="Domain" autocapitalize="none" autocomplete="off" spellcheck="false" inputmode="url">'
+        + '<button type="submit" class="btn primary">Add domain</button></form>'
+      + '<p class="ui-help">' + (d.suffix ? 'A name ending in .' + esc(d.suffix) + ' needs nothing else from you. ' : '') + 'Use a domain you own by adding the one DNS record shown here.</p>'
+      + check('domains_only', d.domains_only, 'Send people who open the amux link to the domain', !live)
+      + (folder ? check('locked', l.locked, 'Keep search engines and outside content out of this site')
+        + (ends.length ? '<label class="ui-field">Visits and questions go to<select class="input" data-ax-site="visitors">' + options([['', 'Nobody'], ...ends.map(e => [e.id, (e.title || e.id) + ' (' + ((e.endpoint || {}).worker || '') + ')'])], l.visitors) + '</select></label>' : '') : ''));
+  }
+  const redraw = root => { const v = views.get(root); return v && show(root, v.tab); };
+  // While a domain is on its way, look again, so "Live" shows up by itself.
+  function watch(root) {
+    const v = views.get(root);
+    if (!v || !root.querySelector('.ax-domain .is-warn') || v.watching) return;
+    v.watching = setTimeout(() => {
+      v.watching = 0;
+      if (views.get(root) !== v || !root.offsetParent || !root.querySelector('.ax-domain')) return;
+      if (root.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return watch(root);
+      redraw(root);
+    }, 8000);
+  }
+  const linkOf = v => v.link || (publicLink(v.name) || {}).id;
+  const person = (what, method, path, body) => _pubAsPerson(what, () => send(method, path, body));
+
+  // ── The APIs list: one row per app that answers requests ──
+  async function apis(box, worker) {
+    box.innerHTML = '<div class="ui-help">Loading…</div>';
+    let list, traffic, links;
+    try {
+      [list, traffic, links] = await Promise.all([get('/api/page-api'), get('/api/page-api/metrics?since_h=24'), get('/api/page-links')]);
+    } catch (e) { box.innerHTML = '<div class="ui-error">APIs could not be loaded: ' + esc(e.message) + '</div>'; return 0; }
+    _pubLinks = links.links || _pubLinks;
+    const seen = Object.fromEntries((traffic.pages || []).map(t => [t.name, t]));
+    const apps = (list.pages || []).filter(p => p.route_count && (!worker || p.worker === worker));
+    const ends = (links.links || []).filter(l => l.kind === 'endpoint' && (!worker || (l.endpoint || {}).worker === worker || _pubWorker(l) === worker));
+    const rows = apps.map(p => {
+      const t = seen[p.name] || { calls: 0 }, l = publicLink(p.name);
+      return '<tr class="ax-row" tabindex="0" data-ax="open" data-arg="' + esc(p.name) + '" data-tab="api" data-search="' + esc((p.title + ' ' + p.name + ' ' + p.worker).toLowerCase()) + '">'
+        + '<td><b>' + esc(p.title) + '</b><span class="ui-help">/pages/' + esc(p.name) + '/api</span></td>'
+        + '<td><span class="pub-chip">' + esc(p.worker) + '</span></td><td>' + p.route_count + '</td><td>' + t.calls + '</td><td>' + errors(t) + '</td><td>' + ms(t.p95_ms) + '</td>'
+        + '<td>' + (!l ? 'Only you' : l.pending ? '<span class="pub-status pub-status-wait">Waiting on you</span>' : 'Public') + '</td></tr>';
+    });
+    box.innerHTML = (rows.length ? table(['App', 'Worker', 'Routes', 'Requests, 24 h', 'Errors', 'p95', 'Who can call it'], rows) : '')
+      + (ends.length ? section('Worker endpoints', ends.map(_pubEndpointRow).join('')) : '')
+      + (rows.length || ends.length ? '' : empty('No APIs yet', 'Ask an app\'s worker to add API routes, or add them from the app\'s Manage view.'));
+    return apps.length + ends.length;
+  }
+
+  // ── Detail ──
+  // `name` is an HTML app, or @<id> for any other link: an app on a port, a site, an endpoint.
+  function open(root, name, tab = 'overview', onClose) {
+    stopLive(root);
+    const link = name[0] === '@' ? name.slice(1) : '', tabs = link ? [] : TABS;
+    if (link) tab = 'link';
+    const v = { name, link, tab, since: 24, method: '', status: '', q: '', live: false, table: '', onClose, gen: 0 };
+    views.set(root, v);
+    root.innerHTML = '<div class="ax-head">' + act('close', '&lsaquo; Apps', { label: 'Back to apps' })
+      + '<div class="ax-title"><b data-ax-title>' + esc(name) + '</b><span class="ui-help" data-ax-sub></span></div>' + act('launch', 'Open app', { cls: 'primary' }) + '</div>'
+      + '<div class="ax-tabs" role="tablist" aria-label="Manage ' + esc(name) + '"' + (link ? ' hidden' : '') + '>' + tabs.map(([k, l]) => '<button type="button" role="tab" data-ax="tab" data-arg="' + k + '">' + l + '</button>').join('') + '</div>'
+      + '<div class="ax-body" role="tabpanel" data-ax-body></div>';
+    if (!root._axBound) { root._axBound = true; bind(root); }
+    return show(root, tab);
+  }
+  function close(root) {
+    const v = views.get(root);
+    leave(root);
+    if (v && v.onClose) v.onClose();
+    _syncUrlHash();
+  }
+  // The view was closed around it: forget it, without calling back.
+  function leave(root) { stopLive(root); views.delete(root); root.innerHTML = ''; }
+  function stopLive(root) { const v = views.get(root); if (v && v.timer) { clearInterval(v.timer); v.timer = 0; } }
+
+  async function show(root, tab) {
+    const v = views.get(root);
+    if (!v) return;
+    if (tab !== 'logs') { stopLive(root); v.live = false; }
+    v.tab = tab;
+    _syncUrlHash();
+    const gen = ++v.gen, body = root.querySelector('[data-ax-body]');
+    root.querySelectorAll('[role="tab"]').forEach(t => { const on = t.dataset.arg === tab; t.classList.toggle('active', on); t.setAttribute('aria-selected', on); });
+    body.innerHTML = '<div class="ui-help">Loading…</div>';
+    let html;
+    try {
+      const [app, links] = await Promise.all([v.link ? null : get('/api/pages/' + enc(v.name)), get('/api/page-links')]);
+      _pubLinks = links.links || _pubLinks;
+      if (v.link && !_pubLinks.some(l => l.id === v.link)) return close(root);
+      const l = v.link && _pubLinks.find(x => x.id === v.link);
+      v.app = app || { title: _pubName(l), worker: _pubWorker(l) || 'No worker' };
+      root.querySelector('[data-ax-title]').textContent = v.app.title || v.name;
+      root.querySelector('[data-ax-sub]').innerHTML = '<span class="pub-chip">' + esc(v.app.worker) + '</span> ' + (l ? esc(l.file || (l.port ? 'port ' + l.port : 'endpoint')) : '/pages/' + esc(v.name)) + ' &middot; ' + audience(l || publicLink(v.name));
+      _navSoon();
+      html = await draw[tab](v);
+    } catch (e) { html = '<div class="ui-error">Could not be loaded: ' + esc(e.message) + '</div>'; }
+    if (views.get(root) === v && v.gen === gen) { body.innerHTML = html; watch(root); }
+  }
+  const audience = l => !l ? 'Only you' : l.pending ? 'Waiting for your approval to be public' : 'Anyone with the link';
+
+  const callRow = c => '<tr class="ax-row" tabindex="0" data-ax="call" data-arg="' + c.id + '"><td>' + ago(c.responded_at) + '</td><td>' + code(c.status) + '</td><td><b>' + esc(c.method)
+    + '</b> <code>/' + esc(String(c.path).replace(/^\//, '')) + '</code></td><td>' + ms(c.duration_ms) + '</td><td>' + esc(c.caller || '') + '</td></tr>';
+  const CALL_HEADS = ['When', 'Status', 'Request', 'Took', 'Caller'];
+  const callsPath = (v, extra = '') => '/api/page-api/calls?page=' + enc(v.name) + '&limit=50&since_h=' + v.since + (v.method ? '&method=' + v.method : '')
+    + (v.status ? '&status=' + v.status : '') + (v.q ? '&q=' + enc(v.q) : '') + extra;
+
+  const draw = {
+    async link(v) {
+      const l = _pubLinks.find(x => x.id === v.link), at = _pubAbs(_pubAddr(l));
+      return section('Address', '<div class="ax-line"><code class="ax-grow">' + esc(at) + '</code>' + act('copy', 'Copy', { arg: at }) + '</div>'
+          + (l.running === false ? '<p class="ui-help">Not running: nothing answers on port ' + esc(String(l.port)) + '.</p>' : ''))
+        + await domains(l)
+        + section('Worker', '<div class="ax-line"><span class="ax-grow"><span class="pub-chip">' + esc(v.app.worker) + '</span></span>' + act('assign', _pubWorker(l) ? 'Change worker' : 'Assign worker') + (_pubWorker(l) ? act('worker', 'Open worker') : '') + '</div>')
+        + section('Turn off', '<div class="ax-line"><span class="ax-grow ui-help">Nobody can open it any more, here or at its domains. What it serves stays on this machine.</span>' + act('unpublish', 'Turn off', { cls: 'danger', arg: l.id }) + '</div>');
+    },
+    async overview(v) {
+      const [m, calls, routes, users, asks] = await Promise.all([
+        get('/api/page-api/metrics?since_h=24&page=' + enc(v.name)), get('/api/page-api/calls?limit=5&page=' + enc(v.name)),
+        get('/api/page-api/' + enc(v.name) + '/routes'), get('/api/page-api/' + enc(v.name) + '/users'),
+        sql(v.name, "SELECT COUNT(*) AS n FROM asks WHERE status='new'").catch(() => null)]);
+      const t = m.total;
+      return (v.app.description ? '<p class="ax-desc">' + esc(v.app.description) + '</p>' : '')
+        + '<div class="ax-stats">' + stat(t.calls, 'requests, 24 h') + stat(errors(t), 'errors, 24 h') + stat(ms(t.p95_ms), 'p95 response')
+        + stat(routes.routes.length, 'API routes') + stat(users.enabled ? users.n_considered : '-', 'users')
+        + stat(asks && asks.rows[0] ? asks.rows[0].n : '-', 'asks with the worker') + '</div>'
+        + section('Latest requests', calls.calls.length ? table(CALL_HEADS, calls.calls.map(callRow)) : empty('No requests yet', 'Requests to this app\'s API show here.'), act('tab', 'All logs', { arg: 'logs' }))
+        + '<p class="ui-help">HTML changed ' + ago(v.app.updated_at) + ' &middot; data changed ' + ago(v.app.data_updated_at) + '</p>';
+    },
+    async api(v) {
+      const [r, k] = await Promise.all([get('/api/page-api/' + enc(v.name) + '/routes'), get('/api/page-api/' + enc(v.name) + '/api-keys')]);
+      const l = publicLink(v.name), base = l && !l.pending ? publicBase(l) : location.origin + '/pages/' + v.name + '/api';
+      const who = x => x.user_auth ? 'Signed-in user' : x.auth_required ? 'API key' : 'Open';
+      return section('Address', '<div class="ax-line"><code class="ax-grow">' + esc(base) + '</code>' + act('copy', 'Copy', { arg: base }) + '</div>'
+          + (l && !l.pending ? '' : '<p class="ui-help">Only you can call it, signed in. Make the app public in Settings for outside callers.</p>'))
+        + section('Routes', r.routes.length ? table(['Method', 'Path', 'Answered by', 'Who can call it', 'What it does'], r.routes.map(x => '<tr><td><b>' + esc(x.method) + '</b></td><td><code>' + esc(x.path)
+          + '</code></td><td>' + esc(HANDLERS[x.handler] || x.handler) + '</td><td>' + who(x) + '</td><td>' + esc(x.description || '') + '</td></tr>'))
+          : empty('No API routes', 'Ask the worker to add some, or edit them here.'), act('routes', 'Edit routes') + (r.routes.length ? act('openapi', 'Copy OpenAPI') : ''))
+        + section('API keys', k.keys.length ? table(['Name', 'Created', 'Last used', ''], k.keys.map(x => '<tr><td><b>' + esc(x.name) + '</b></td><td>' + ago(x.created_at) + '</td><td>' + ago(x.last_used_at) + '</td><td class="ax-end">'
+          + (x.revoked_at ? '<span class="ui-help">Revoked ' + ago(x.revoked_at) + '</span>' : act('revoke', 'Revoke', { cls: 'danger', arg: x.id, label: 'Revoke ' + x.name })) + '</td></tr>'))
+          : empty('No keys', 'A caller outside amux sends a key as Authorization: Bearer.'), act('newkey', 'Create key'));
+    },
+    async logs(v) {
+      const d = await get(callsPath(v));
+      v.last = d.calls.length ? d.calls[d.calls.length - 1].id : 0;
+      return '<div class="ax-filters">' + '<input class="input" type="search" data-ax-set="q" placeholder="Part of the path" aria-label="Part of the path" value="' + esc(v.q) + '">'
+        + '<select class="input" data-ax-set="status" aria-label="Status">' + options([['', 'Any status'], ['2xx', '2xx'], ['4xx', '4xx'], ['5xx', '5xx']], v.status) + '</select>'
+        + '<select class="input" data-ax-set="method" aria-label="Method">' + options([['', 'Any method'], ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(x => [x, x])], v.method) + '</select>' + range(v)
+        + '<button type="button" class="btn" data-ax="live" aria-pressed="' + v.live + '">Live</button></div>'
+        + (d.calls.length ? table(CALL_HEADS, d.calls.map(callRow)) + (d.calls.length === 50 ? act('older', 'Load older') : '')
+          : empty('No requests match', 'Requests refused before they reach a route (no key, unknown path, rate limit) are not logged here.'));
+    },
+    async metrics(v) {
+      const m = await get('/api/page-api/metrics?page=' + enc(v.name) + '&since_h=' + v.since), t = m.total;
+      const top = Math.max(1, ...m.buckets.map(b => b.calls)), step = v.since * 3600e3 / m.buckets.length, start = Date.now() - v.since * 3600e3;
+      const bars = m.buckets.map((b, i) => {
+        const bad = b.client_errors + b.server_errors, tip = new Date(start + i * step).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ': ' + b.calls + ' requests, ' + bad + ' errors';
+        const all = b.calls * 100 / top, err = bad * 100 / top;
+        return '<svg class="ax-bar" viewBox="0 0 1 100" preserveAspectRatio="none"><title>' + esc(tip) + '</title><rect width="1" height="100" fill="none" pointer-events="all"></rect><rect class="ax-ok" width="1" y="' + (100 - all) + '" height="' + all + '"></rect><rect class="is-err" width="1" y="' + (100 - all) + '" height="' + err + '"></rect></svg>';
+      }).join('');
+      return '<div class="ax-filters">' + range(v) + '</div><div class="ax-stats">' + stat(t.calls, 'requests') + stat(errors(t), 'errors') + stat(t.server_errors, 'server errors') + stat(ms(t.p50_ms), 'p50 response') + stat(ms(t.p95_ms), 'p95 response') + '</div>'
+        + (t.calls ? section('Requests over time', '<div class="ax-chart" role="img" aria-label="' + t.calls + ' requests, ' + (t.client_errors + t.server_errors) + ' of them errors">' + bars + '</div><p class="ui-help"><span class="ax-key"></span> answered &nbsp; <span class="ax-key is-err"></span> errors &middot; tallest bar ' + top + '</p>')
+          + section('By route', table(['Request', 'Requests', 'Errors', 'p50', 'p95'], m.routes.map(x => '<tr><td><code>' + esc(x.name) + '</code></td><td>' + x.calls + '</td><td>' + errors(x) + '</td><td>' + ms(x.p50_ms) + '</td><td>' + ms(x.p95_ms) + '</td></tr>')))
+          : empty('No requests in this time', 'Pick a longer range, or call the API.'))
+        + (m.truncated ? '<p class="ui-help">Counted over the newest ' + m.n_considered + ' requests only.</p>' : '')
+        + (t.no_status ? '<p class="ui-help">' + t.no_status + ' older requests were saved without a status, so they are not counted as errors.</p>' : '');
+    },
+    async database(v) {
+      const names = (await sql(v.name, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")).rows.map(r => r.name).filter(n => !HIDDEN_TABLES.includes(n))
+        .sort((a, b) => AMUX_TABLES.includes(a) - AMUX_TABLES.includes(b));
+      if (!names.includes(v.table)) v.table = names[0] || '';
+      const quoted = '"' + v.table.replace(/"/g, '""') + '"';
+      const [rows, count] = v.table ? await Promise.all([sql(v.name, 'SELECT * FROM ' + quoted + ' ORDER BY rowid DESC LIMIT 100').catch(() => sql(v.name, 'SELECT * FROM ' + quoted + ' LIMIT 100')), sql(v.name, 'SELECT COUNT(*) AS n FROM ' + quoted)]) : [null, null];
+      return (names.length ? '<div class="ax-filters"><select class="input" data-ax-set="table" aria-label="Table">' + options(names.map(n => [n, n]), v.table) + '</select><span class="ui-help">' + count.rows[0].n + ' rows' + (count.rows[0].n > 100 ? ', newest 100 shown' : '') + '</span></div>' + grid(rows)
+        : empty('No tables yet', 'The app\'s worker creates the tables it needs.'))
+        + section('Run SQL', '<textarea class="input ax-sql" data-ax-sql rows="3" spellcheck="false" aria-label="SQL" placeholder="SELECT ..."></textarea><div class="ax-line">' + act('runsql', 'Run') + '</div><div data-ax-sqlout></div>');
+    },
+    async users(v) {
+      const d = await get('/api/page-api/' + enc(v.name) + '/users');
+      const r = await get('/api/page-api/' + enc(v.name) + '/routes'), on = r.routes.some(x => x.handler === 'auth');
+      if (!on && !d.users.length) return empty('This app has no sign-in', 'Turn it on and people can make an account in this app, or use their account on this amux. Users are kept in the app\'s own database.') + act('signinon', 'Turn on sign-in', { cls: 'primary' });
+      if (!d.users.length) return empty('Nobody has signed up yet', 'People who sign up to this app show here.');
+      return '<p class="ui-help">' + d.n_considered + ' user' + (d.n_considered === 1 ? '' : 's') + (d.n_considered > d.users.length ? ', newest ' + d.users.length + ' shown' : '') + '. Changes apply to their next request.</p>'
+        + '<div class="ax-users">' + table(['User', 'Role', 'Joined', 'Last sign-in', ''], d.users.map(u => '<tr><td><b>' + esc(u.email) + '</b><span class="ui-help">' + esc(u.name || '') + (u.blocked_at ? ' <span class="ax-code is-err">Blocked</span>' : '') + '</span></td><td>' + act('role', esc(u.role), { arg: u.id, label: 'Change role of ' + u.email }) + '</td><td data-label="Joined">' + ago(u.created_at) + '</td><td data-label="Last sign-in">' + ago(u.last_sign_in_at) + '</td><td class="ax-end">'
+          + act('signout', 'Sign out', { arg: u.id, label: 'Sign out ' + u.email }) + act(u.blocked_at ? 'unblock' : 'block', u.blocked_at ? 'Unblock' : 'Block', { arg: u.id, label: (u.blocked_at ? 'Unblock ' : 'Block ') + u.email })
+          + act('deluser', 'Delete', { cls: 'danger', arg: u.id, label: 'Delete ' + u.email }) + '</td></tr>')) + '</div>';
+    },
+    async versions(v) {
+      const d = await get('/api/pages/' + enc(v.name) + '/snapshots');
+      const why = { 'before-asks': 'Before the worker answered', 'before-html-edit': 'Before an HTML edit', 'before-restore': 'Before a restore', manual: 'Saved by hand' };
+      const at = ts => { const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(ts); return m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : ts; };
+      return section('Versions', '<p class="ui-help">Restoring brings back the app\'s HTML and data. The current state is saved first, so a restore can be undone.</p>'
+        + (d.snapshots.length ? table(['Saved', 'Why', ''], d.snapshots.map(s => '<tr><td>' + esc(at(s.ts)) + '</td><td>' + esc(why[s.reason] || s.reason) + '</td><td class="ax-end">' + act('restore', 'Restore', { arg: s.id }) + '</td></tr>')) : empty('No versions yet', 'amux saves one before each delivery to the worker.')), act('snapshot', 'Save a version now'));
+    },
+    async settings(v) {
+      const r = await get('/api/page-api/' + enc(v.name) + '/routes'), l = publicLink(v.name);
+      const vis = !l ? act('publish', 'Make public') : l.pending ? act('approve', 'Approve', { cls: 'primary', arg: l.id }) + act('unpublish', 'Decline', { cls: 'danger', arg: l.id })
+        : act('copy', 'Copy link', { arg: _pubAbs(_pubAddr(l)) }) + act('unpublish', 'Turn off', { cls: 'danger', arg: l.id });
+      const field = (k, label, val, help) => '<label class="ui-field">' + label + '<input class="input" data-ax-cfg="' + k + '" value="' + esc(String(val == null ? '' : val)) + '" autocomplete="off"><span class="ui-help">' + help + '</span></label>';
+      return section('Who can open it', '<div class="ax-line"><span class="ax-grow">' + audience(l) + '</span>' + vis + '</div>')
+        + await domains(l)
+        + section('Worker', '<div class="ax-line"><span class="ax-grow"><span class="pub-chip">' + esc(v.app.worker) + '</span> builds this app and answers its API.</span>' + act('worker', 'Open worker') + '</div>')
+        + section('API limits', '<div class="ax-form">' + field('rate_limit_rpm', 'Requests a minute, per key', r.rate_limit_rpm, 'Empty means no limit.')
+          + field('timeout_secs', 'Seconds to wait for the worker', r.timeout_secs, 'Empty means 30. The most is 120.') + field('max_body_bytes', 'Largest request, in bytes', r.max_body_bytes, 'Empty means 1048576 (1 MB).')
+          + field('cors_origins', 'Websites that may call it', (r.cors_origins || []).join(', '), 'Comma-separated origins, such as https://example.com. Empty means none.') + '</div>' + act('savecfg', 'Save', { cls: 'primary' }))
+        + section('Delete this app', '<div class="ax-line"><span class="ax-grow ui-help">Its HTML and data move to the trash folder. Its worker stays.</span>' + act('delapp', 'Delete app', { cls: 'danger' }) + '</div>');
+    },
+  };
+  function grid(d) {
+    const rows = d.rows || [], cols = d.columns || Object.keys(rows[0] || {});
+    if (!rows.length) return empty('No rows', 'Nothing here yet.');
+    const cell = (c, x) => SECRET_COLUMNS.includes(c) ? '<span class="ui-help">hidden</span>' : x == null ? '<span class="ui-help">null</span>' : esc(String(typeof x === 'object' ? JSON.stringify(x) : x).slice(0, 300));
+    return table(cols.map(esc), rows.map(r => '<tr>' + cols.map(c => '<td>' + cell(c, r[c]) + '</td>').join('') + '</tr>'));
+  }
+
+  // ── Actions ──
+  const actions = {
+    async domadd(v, host, el, root) {
+      host = String(host || '').trim();
+      if (!host) return;
+      const d = await person('add a domain', 'POST', '/api/page-links/' + enc(linkOf(v)) + '/domains', { host });
+      showToast(d.status === 'dns' ? 'Added. Now add its DNS record.' : 'Added ' + d.host);
+      return redraw(root);
+    },
+    async domcheck(v, host, el, root) {
+      const d = await person('check a domain', 'POST', '/api/page-links/' + enc(linkOf(v)) + '/domains/' + enc(host), { verify: true });
+      showToast(d.status === 'active' ? host + ' is live' : d.status === 'dns' ? 'The DNS record is not visible yet' : 'Still setting up'); return redraw(root);
+    },
+    async dommain(v, host, el, root) { await person('change the main domain', 'POST', '/api/page-links/' + enc(linkOf(v)) + '/domains/' + enc(host), { primary: true }); showToast(host + ' is the main domain'); return redraw(root); },
+    async domdel(v, host, el, root) {
+      if (!await showConfirm('Remove ' + host + '? The app stops opening there at once. If you added a DNS record for it, remove that too.', 'Remove', true)) return;
+      await person('remove a domain', 'DELETE', '/api/page-links/' + enc(linkOf(v)) + '/domains/' + enc(host)); showToast('Removed'); return redraw(root);
+    },
+    close: (v, arg, el, root) => close(root),
+    tab: (v, arg, el, root) => show(root, arg),
+    async assign(v, arg, el, root) { await _pubAssignWorker(v.link); return redraw(root); },
+    launch: v => { if (v.link) { window.open(_pubAbs(_pubAddr(_pubLinks.find(l => l.id === v.link))), '_blank', 'noopener'); return; } if (peekSession) { closePeek(); switchView('pages'); } _pagesOpen(v.name); },
+    worker: v => (sessions || []).some(s => s.name === v.app.worker) ? openPeek(v.app.worker) : showToast('No worker named ' + v.app.worker),
+    copy: (v, arg) => _copyTextWithToast(arg, 'Copied'),
+    async call(v, id, el) {
+      if (el.nextElementSibling && el.nextElementSibling.classList.contains('ax-call')) { el.nextElementSibling.remove(); return; }
+      const c = await get('/api/page-api/calls/' + enc(id)), pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (_) { return s; } };
+      const block = (t, s) => '<div class="ui-help">' + t + '</div><pre>' + (s ? esc(pretty(s)) : 'empty or not kept') + '</pre>';
+      const row = document.createElement('tr');
+      row.className = 'ax-call';
+      row.innerHTML = '<td colspan="5"><div class="ui-help">' + esc(new Date(utc(c.created_at)).toLocaleString()) + ' &middot; answered by ' + esc(({ 'builtin:sql': 'SQL', 'builtin:auth': 'Sign-in' })[c.worker] || c.worker || '?')
+        + (c.api_key_id ? ' &middot; key ' + esc(c.api_key_id) : '') + '</div>' + block('Request', c.request_body) + block('Response', c.response_body) + act('onlypath', 'Only this path', { arg: c.path }) + '</td>';
+      if (el.isConnected && !(el.nextElementSibling && el.nextElementSibling.classList.contains('ax-call'))) el.after(row);
+    },
+    onlypath: (v, arg, el, root) => { v.q = arg; return show(root, 'logs'); },
+    async older(v, arg, el) {
+      const d = await get(callsPath(v, '&before=' + v.last));
+      if (d.calls.length) { v.last = d.calls[d.calls.length - 1].id; el.previousElementSibling.querySelector('tbody').insertAdjacentHTML('beforeend', d.calls.map(callRow).join('')); }
+      if (d.calls.length < 50) el.remove();
+    },
+    live(v, arg, el, root) {
+      v.live = !v.live; el.setAttribute('aria-pressed', v.live); stopLive(root);
+      if (v.live) v.timer = setInterval(async () => {
+        if (!root.isConnected || !root.offsetParent) return stopLive(root);
+        if (root.querySelector('.ax-call')) return;   // someone is reading a request
+        const body = root.querySelector('tbody');
+        try { const d = await get(callsPath(v)); if (v.live && v.tab === 'logs') { if (body) body.innerHTML = d.calls.map(callRow).join(''); else if (d.calls.length) show(root, 'logs'); } } catch (e) { console.warn('[apps] live logs: this refresh failed, the next is in 3 s', e.message); }
+      }, 3000);
+    },
+    async newkey(v, arg, el, root) {
+      const name = await showPrompt('Name this key after who will use it.', 'e.g. website');
+      if (!name) return;
+      const k = await send('POST', '/api/page-api/' + enc(v.name) + '/api-keys', { name });
+      await show(root, 'api');
+      if (await showFormModal('Key created: ' + k.name, '<p>Copy it now. It is not shown again.</p><code class="ax-newkey">' + esc(k.key) + '</code>', 'Copy key')) _copyTextWithToast(k.key, 'Key copied');
+    },
+    revoke: (v, id, el, root) => sure('Revoke this key? Anything using it stops working at once.', 'Revoke', () => send('DELETE', '/api/page-api/' + enc(v.name) + '/api-keys/' + enc(id)), 'Key revoked', root),
+    async routes(v, arg, el, root) {
+      const r = await get('/api/page-api/' + enc(v.name) + '/routes');
+      if (!await showFormModal('API routes', '<textarea id="ax-routes" class="input ax-sql" rows="16" spellcheck="false" aria-label="Routes as JSON">' + esc(JSON.stringify(r.routes, null, 2)) + '</textarea><p class="ui-help">Each route has a method, path and handler: worker, sql or auth.</p>')) return;
+      await send('PUT', '/api/page-api/' + enc(v.name) + '/routes', { routes: JSON.parse(document.getElementById('ax-routes').value) });
+      showToast('Routes saved'); return show(root, 'api');
+    },
+    openapi: async v => _copyTextWithToast(JSON.stringify(await get('/api/page-api/' + enc(v.name) + '/openapi'), null, 2), 'OpenAPI copied'),
+    async runsql(v, arg, el, root) {
+      const q = root.querySelector('[data-ax-sql]').value.trim(), out = root.querySelector('[data-ax-sqlout]');
+      if (!q) return;
+      if (!/^(select|explain|pragma\s+\w+(\(\w+\))?\s*;?$)/i.test(q) && !await showConfirm('This statement can change the app\'s data. Run it?', 'Run', true)) return;
+      try { const d = await sql(v.name, q); out.innerHTML = d.rows ? grid(d) : '<p class="ui-help">' + (d.changes || 0) + ' rows changed</p>'; } catch (e) { out.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; }
+    },
+    async role(v, id, el, root) {
+      const role = await showPrompt('Role. The app decides what each role may do.', 'user', el.textContent);
+      if (role && role !== el.textContent) { await user(v, id, { role }); showToast('Role changed'); return show(root, 'users'); }
+    },
+    async signinon(v, arg, el, root) {
+      const r = await get('/api/page-api/' + enc(v.name) + '/routes');
+      const add = SIGN_IN.filter(([m, p]) => !r.routes.some(x => x.method === m && x.path === p)).map(([method, path, description]) => ({ method, path, description, handler: 'auth', auth_required: false }));
+      await send('PUT', '/api/page-api/' + enc(v.name) + '/routes', { routes: [...add, ...r.routes] });
+      showToast('Sign-in is on. Ask the worker to add it to the page.'); return show(root, 'users');
+    },
+    signout: async (v, id, el, root) => { await user(v, id, { sign_out: true }); showToast('Signed out everywhere'); },
+    block: (v, id, el, root) => sure('Block this user? They are signed out and cannot sign in.', 'Block', () => user(v, id, { blocked: true }), 'Blocked', root),
+    unblock: async (v, id, el, root) => { await user(v, id, { blocked: false }); showToast('Unblocked'); return show(root, 'users'); },
+    deluser: (v, id, el, root) => sure('Delete this user? This cannot be undone. Rows they own in the app\'s tables stay.', 'Delete', () => send('DELETE', '/api/page-api/' + enc(v.name) + '/users/' + enc(id)), 'Deleted', root),
+    snapshot: async (v, arg, el, root) => { await send('POST', '/api/pages/' + enc(v.name) + '/snapshots', {}); showToast('Version saved'); return show(root, 'versions'); },
+    restore: (v, id, el, root) => sure('Restore this version? The app\'s HTML and data go back to it; the current state is saved first.', 'Restore', () => send('POST', '/api/pages/' + enc(v.name) + '/restore', { id }), 'Restored', root),
+    async publish(v, arg, el, root) {
+      if (!await showConfirm('Make ' + (v.app.title || v.name) + ' public? Anyone with the link can open it, without signing in to amux, until you turn it off.', 'Make public')) return;
+      const r = await send('POST', '/api/page-links', { kind: 'page', path: v.name, title: v.app.title || v.name }), l = r.link || r;
+      // The yes was just given. A browser with no owner sign-in yet asks for it here.
+      if (l.pending) await person('publish', 'POST', '/api/page-links/' + enc(l.id) + '/approve');
+      return show(root, 'settings');
+    },
+    approve: async (v, id, el, root) => { await _pubApprove(id); return show(root, 'settings'); },
+    unpublish: async (v, id, el, root) => { await _pubRevoke(id); return show(root, v.link ? 'link' : 'settings'); },
+    async savecfg(v, arg, el, root) {
+      const val = k => root.querySelector('[data-ax-cfg="' + k + '"]').value.trim(), cfg = {};
+      for (const k of ['rate_limit_rpm', 'timeout_secs', 'max_body_bytes']) {
+        if (val(k) && !/^[1-9]\d*$/.test(val(k))) throw new Error('limits are whole numbers above 0');
+        cfg[k] = val(k) ? +val(k) : null;
+      }
+      cfg.cors_origins = val('cors_origins').split(',').map(s => s.trim()).filter(Boolean);
+      const r = await get('/api/page-api/' + enc(v.name) + '/routes');
+      await send('PUT', '/api/page-api/' + enc(v.name) + '/routes', { routes: r.routes, ...cfg });
+      showToast('Saved'); return show(root, 'settings');
+    },
+    async delapp(v, arg, el, root) {
+      if (await showPrompt('Delete ' + v.name + '? Type its name to confirm.', v.name) !== v.name) return;
+      const l = publicLink(v.name);
+      if (l) await _pubAsPerson('unpublish', () => send('DELETE', '/api/page-links/' + enc(l.id)));
+      await send('DELETE', '/api/pages/' + enc(v.name)); showToast('Moved to trash'); close(root);
+    },
+  };
+  const user = (v, id, change) => send('PATCH', '/api/page-api/' + enc(v.name) + '/users/' + enc(id), change);
+  async function sure(ask, label, run, done, root) {
+    if (!await showConfirm(ask, label, true)) return;
+    await run(); showToast(done);
+    return show(root, views.get(root).tab);
+  }
+
+  function bind(root) {
+    const run = async el => {
+      const v = views.get(root), f = actions[el.dataset.ax];
+      if (!v || !f) return;
+      try { await f(v, el.dataset.arg, el, root); } catch (e) { showToast('Not done: ' + e.message); }
+    };
+    root.addEventListener('click', e => { const el = e.target.closest('[data-ax]'); if (el && root.contains(el)) run(el); });
+    root.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[data-ax]')) { e.preventDefault(); run(e.target); } });
+    root.addEventListener('submit', e => {
+      const f = e.target.closest('[data-ax-form]'), v = views.get(root);
+      if (!f || !v) return;
+      e.preventDefault();
+      const b = f.querySelector('button'); b.disabled = true;
+      actions[f.dataset.axForm](v, f.elements.host.value, f, root).catch(x => showToast('Not done: ' + x.message)).finally(() => { b.disabled = false; });
+    });
+    root.addEventListener('change', async e => {
+      const k = e.target.dataset && e.target.dataset.axSite, v = views.get(root);
+      if (!k || !v) return;
+      try { await person('change this', 'PATCH', '/api/page-links/' + enc(linkOf(v)), { [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }); showToast('Saved'); }
+      catch (x) { showToast('Not done: ' + x.message); }
+      return redraw(root);
+    });
+    root.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.axSet, v = views.get(root); if (k && v) { v[k] = e.target.value; show(root, v.tab); } });
+  }
+  // The open Manage view as a layer below the Apps tab (_navSubs.pages): app=<name>&tab=<tab>, or nothing.
+  const address = root => { const v = root && !root.hidden && views.get(root); return v ? 'app=' + v.name + (v.link ? '' : '&tab=' + v.tab) : ''; };
+  // Its breadcrumb: the app, then the tab when it is not the first one.
+  const crumbs = (root, sub) => {
+    const [, name, tab] = /^app=([^&]+)(?:&tab=([a-z]+))?$/.exec(sub) || [], v = views.get(root);
+    if (!name) return [];
+    const label = (v && v.name === name && v.app && v.app.title) || name.replace(/^@/, ''), t = TABS.find(x => x[0] === tab);
+    return [{ label, sub: 'app=' + name + (tab ? '&tab=overview' : '') }].concat(t && tab !== 'overview' ? [{ label: t[1], sub }] : []);
+  };
+  return { apis, open, leave, address, crumbs };
+})();

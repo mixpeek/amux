@@ -14,7 +14,7 @@
 import { test, expect, Page, allowUnusedRoute } from './fixtures';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join } from 'node:path'; import { cleanup } from './teardown';
 
 declare const _nav: any;
 
@@ -466,4 +466,40 @@ test('a dialog closes on Back and goes nowhere else; a dialog closed by its butt
   await settled(page);
   await browserBack(page);
   await expect.poll(() => page.evaluate(() => (window as any).eval('activeView'))).toBe('board');
+});
+
+test('Apps: managing an app and its tabs are layers, Back walks them, and a reload keeps the tab', async ({ page, request }, info) => {
+  await boot(page);
+  const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const name = `navapp-${info.project.name}-${Date.now() % 100000}`.toLowerCase();
+  const made = await request.post('/api/pages', { headers, data: { name, title: name, html: '<h1>Nav</h1>' } });
+  expect(made.ok(), await made.text()).toBe(true);
+  try {
+    await page.evaluate(() => (window as any).switchView('pages'));
+    await settled(page);
+    await page.locator('#pages-view .pages-card', { hasText: name }).getByRole('button', { name: 'Manage' }).click();
+    const detail = page.locator('#apps-detail');
+    await expect(detail.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    await settled(page);
+    await trailIs(page, ['Apps', name], 'Apps');
+    await detail.getByRole('tab', { name: 'Metrics' }).click();
+    await settled(page);
+    await trailIs(page, ['Apps', name, 'Metrics'], name);
+    expect(await page.evaluate(() => location.hash)).toBe(`#view=apps&app=${name}&tab=metrics`);
+    await browserBack(page);
+    await expect.poll(() => labels(page)).toEqual(['Apps', name]);
+    await expect(detail.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    await pressBack(page);
+    await expect.poll(() => labels(page)).toEqual(['Apps']);
+    await expect(detail).toBeHidden();
+    await expect(page.locator('#pages-view .pages-card', { hasText: name })).toBeVisible();
+    await page.goForward();
+    await settled(page);
+    await page.goForward();
+    await settled(page);
+    await reloadKeeps(page, ['Apps', name, 'Metrics']);
+  } finally {
+    await cleanup('trash fixture app', () => request.delete(`/api/pages/${name}`, { headers }));
+  }
 });

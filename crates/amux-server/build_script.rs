@@ -177,7 +177,7 @@ fn api_catalog() {
         for (fn_name, path, handler) in route_literals(&src) {
             let full = if path.starts_with("/api") || path.starts_with("/.well-known") || path.starts_with("/mcp") || path.starts_with("/oauth")
                 || path.starts_with("/health") || path.starts_with("/llms") || path.starts_with("/pub") || path.starts_with("/f/")
-                || path.starts_with("/s/") || path.starts_with("/invite") || path.starts_with("/manifest") || path.starts_with("/pages")
+                || path.starts_with("/s/") || path.starts_with("/invite") || path.starts_with("/manifest") || path.starts_with("/pages") || path.starts_with("/app-signin")
                 || path.starts_with("/desktop") {
                 Some(path.clone())
             } else {

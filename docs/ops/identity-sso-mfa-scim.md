@@ -37,6 +37,19 @@ two routes answers 30 requests a minute from one address, then 429.
 `/sso/login` (API calls get 403 `sso_required`). It never touches the owner: the owner's bearer,
 or the sign-in door's owner proof, is the break-glass path and always works.
 
+### In Settings
+
+Settings, Workspace access, Sign-in does the same without editing a file (`PUT /api/sso/config`,
+owner only). The provider is read before anything is saved, and a change applies without a restart.
+The same place lists who is signed in now, signs one person out (`/api/org/sessions`), and shows the
+sign-in log (`/api/ledger?kind=identity`).
+
+### For the apps on this server
+
+A public HTML app that turns on sign-in (its Users tab) can offer "Sign in with amux" by linking to
+`api/auth/amux`. A signed-in member returns to the app with an app token; anyone else signs in here
+first. The app keeps its own users and roles, and an app password is never needed for them.
+
 ## A second factor (TOTP)
 
 Anyone signed in (a member, or the owner) opens `/mfa` or uses `amux mfa enroll` / `amux mfa

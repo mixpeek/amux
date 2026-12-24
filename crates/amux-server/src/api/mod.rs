@@ -215,8 +215,10 @@ pub mod offline_origin;
 pub mod orchestrate;
 pub mod orchestrations;
 pub mod org;
+mod org_sessions;
 pub(crate) mod pane_prompts;
 pub mod pages;
+mod page_admin;
 pub mod page_api;
 pub mod photos;
 pub mod palette;
@@ -869,6 +871,15 @@ pub fn router_with_connector_transport(
         .route(
             "/api/page-links/{id}/approve",
             axum::routing::post(static_files::public_links::approve),
+        )
+        // An app's own hostnames (static_files/domains.rs).
+        .route(
+            "/api/page-links/{id}/domains",
+            axum::routing::get(static_files::domains::list).post(static_files::domains::add),
+        )
+        .route(
+            "/api/page-links/{id}/domains/{host}",
+            axum::routing::post(static_files::domains::change).delete(static_files::domains::remove),
         )
         // A published app's own amux access and credential (app_identity.rs).
         .route(

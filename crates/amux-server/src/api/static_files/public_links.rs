@@ -101,6 +101,21 @@ pub(crate) struct Link {
     /// creation or rotation, and never stored.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub endpoint_key_sha256: String,
+    /// Hostnames this app is served on, at `/` (domains.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains: Vec<super::domains::Domain>,
+    /// Hostnames its worker asked for; added when a person approves the app.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains_requested: Vec<String>,
+    /// The `/pub/<id>/` address sends visitors to the app's domain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub domains_only: bool,
+    /// On its domain: loads only its own files, and search engines keep out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// The endpoint link whose worker gets this site's visitor events and questions.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub visitors: String,
 }
 
 impl Link {
@@ -116,11 +131,12 @@ impl Link {
         if c.is_empty() || c == "owner" || c.starts_with("member:") { "" } else { c }
     }
     pub(crate) fn is_public(&self) -> bool {
-        self.kind == "app" || self.kind == "file"
+        matches!(self.kind.as_str(), "app" | "file" | "page")
     }
-    /// Served to anyone with the link: public, and approved by a person.
+    /// Served outside amux: public (or an endpoint, which has its own key), and
+    /// approved by a person.
     pub(crate) fn is_live(&self) -> bool {
-        self.is_public() && !self.approved_by.is_empty()
+        (self.is_public() || self.kind == super::endpoint_links::KIND) && !self.approved_by.is_empty()
     }
     fn is_pending(&self) -> bool {
         self.approved_by.is_empty()
@@ -212,6 +228,15 @@ fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
 
 fn save(home: &Path, links: &[Link]) -> std::io::Result<()> {
     write_atomic(&links_path(home), &serde_json::to_string_pretty(&json!({ "links": links })).unwrap_or_default())
+}
+
+/// Change the links under the lock and save them; an error from `f` saves nothing.
+pub(crate) fn update<T>(home: &Path, f: impl FnOnce(&mut Vec<Link>) -> Result<T, (StatusCode, String)>) -> Result<T, (StatusCode, String)> {
+    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut links = load(home);
+    let out = f(&mut links)?;
+    save(home, &links).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("could not save: {e}")))?;
+    Ok(out)
 }
 
 /// 128 bits from the OS. No weaker fallback: the id is the whole credential.
@@ -443,7 +468,7 @@ fn link_json(home: &Path, l: &Link) -> Value {
         "pending": l.is_pending(),
         "approved_by": l.approved_by,
         "path": path,
-        "url": origin_url.clone().or_else(|| base.as_ref().map(|b| format!("{b}{path}"))),
+        "url": super::domains::live_url(l).or_else(|| origin_url.clone()).or_else(|| base.as_ref().map(|b| format!("{b}{path}"))),
         "app_path": (!l.is_public() && !endpoint).then(|| format!("/app/{}/", l.id)),
         // The short address the Apps tab shows and copies (owner, 2026-12-14:
         // "/f/ = files, /i/ = internal apps, /a/ external apps"). Each forwards
@@ -456,6 +481,8 @@ fn link_json(home: &Path, l: &Link) -> Value {
         "app_credential": !l.app_token_sha256.is_empty(),
         "origin": l.origin,
         "origin_url": origin_url,
+        "domains": l.domains, "domains_requested": l.domains_requested, "domains_only": l.domains_only,
+        "locked": l.locked, "visitors": l.visitors,
         // An endpoint's worker and capabilities, never its key.
         "endpoint": endpoint.then(|| json!({ "worker": l.worker_of(), "caps": l.endpoint_caps,
             "key": !l.endpoint_key_sha256.is_empty() })),
@@ -476,7 +503,7 @@ pub(crate) fn short_path(l: &Link) -> String {
     }
 }
 
-fn bad(status: StatusCode, msg: &str) -> Response {
+pub(crate) fn bad(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "error": msg }))).into_response()
 }
 
@@ -579,6 +606,28 @@ pub(crate) struct CreateBody {
     /// An endpoint's capabilities: `log`, `ask`.
     #[serde(default)]
     caps: Vec<String>,
+    /// `amux publish --domain`: hostnames for a public app.
+    #[serde(default)]
+    domains: Vec<String>,
+    /// `amux publish --visitors <endpoint id>`, for a folder.
+    #[serde(default)]
+    visitors: String,
+    /// `amux publish --locked`, for a folder.
+    #[serde(default)]
+    locked: bool,
+}
+
+/// The endpoint a site may send its visitors to: an endpoint link on this
+/// server. A worker may name only its own, since that worker reads the questions.
+fn visitors_refused(links: &[Link], visitors: &str, requester: Option<&str>) -> Option<&'static str> {
+    if visitors.is_empty() {
+        return None;
+    }
+    match links.iter().find(|l| l.id == visitors && l.kind == super::endpoint_links::KIND) {
+        None => Some("visitors: no endpoint by that name"),
+        Some(l) if requester.is_some_and(|w| w != l.worker_of()) => Some("visitors: that endpoint belongs to another worker"),
+        Some(_) => None,
+    }
 }
 
 pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, body: Option<Json<CreateBody>>) -> Response {
@@ -700,6 +749,24 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
                 names it, and it needs a wildcard DNS record and certificate for *.<that domain>. Publish without --origin to use /pub/<id>/.");
         }
     }
+    if kind == "internal" && !body.domains.is_empty() {
+        return bad(StatusCode::BAD_REQUEST, "a domain is for a public app: publish it without --internal");
+    }
+    let domains_requested = match super::domains::parse_asked(&crate::config::amux_home(), &body.domains) {
+        Ok(d) => d,
+        Err(e) => return bad(StatusCode::BAD_REQUEST, &format!("domain: {e}")),
+    };
+    let is_folder = kind == "file" && Path::new(&path).is_dir();
+    if (body.locked || !body.visitors.is_empty()) && !is_folder {
+        return bad(StatusCode::BAD_REQUEST, "locked and visitors are for a public folder");
+    }
+    {
+        let requester = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty());
+        let requester = if person_of(&state, &headers).is_some() { None } else { Some(requester.unwrap_or("")) };
+        if let Some(why) = visitors_refused(&load(&crate::config::amux_home()), &body.visitors, requester) {
+            return bad(StatusCode::BAD_REQUEST, why);
+        }
+    }
     let Some(id) = new_id() else {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, "no secure randomness available; no link was made");
     };
@@ -737,7 +804,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
     // Never for an endpoint: it puts strangers' words in front of a worker,
     // so each one is the owner's call.
     let remembered = match (&person, lane) {
-        (None, Some(lane)) if api_requested.is_empty() && endpoint.is_none() => super::super::approval_cards::standing_use(
+        (None, Some(lane)) if api_requested.is_empty() && endpoint.is_none() && domains_requested.is_empty() => super::super::approval_cards::standing_use(
             "publish", lane, &super::super::approval_cards::publish_key(&kind), None,
             &format!("publish:standing:{kind}"), &body.title).await,
         _ => None,
@@ -756,6 +823,8 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
         origin: body.origin,
         endpoint_caps: endpoint.as_ref().map(|(_, c)| c.clone()).unwrap_or_default(),
         endpoint_key_sha256: endpoint_key.as_ref().map(|(_, h)| h.clone()).unwrap_or_default(),
+        domains: Vec::new(), domains_requested, domains_only: false,
+        locked: body.locked, visitors: body.visitors.clone(),
     };
     let home = crate::config::amux_home();
     {
@@ -772,13 +841,17 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
         measured = true, n_considered = 1, verdict = "public_link_created",
         "Apps link created; a public one asked for by a worker serves nobody until the owner approves it in Apps");
     super::super::app_identity::forget_tree();
+    if let Some(p) = &person {
+        super::domains::attach_requested(&home, &link, p);
+    }
     if link.is_pending() {
         super::super::approval_cards::file(super::super::approval_cards::Ask {
             kind: "publish",
             item_id: link.id.clone(),
             requester: created_by.clone(),
             title: format!("Publish {created_by}'s {} link: {}", link.kind, if link.title.is_empty() { link.id.as_str() } else { link.title.as_str() }),
-            question: format!("Let {created_by} publish this {} link{}?", link.kind,
+            question: format!("Let {created_by} publish this {} link{}{}?", link.kind,
+                if link.domains_requested.is_empty() { String::new() } else { format!(" at {}", link.domains_requested.join(", ")) },
                 if link.api_requested.is_empty() { String::new() } else { format!(" with amux access {}", link.api_requested.join(", ")) }),
             unblocks: if link.kind == super::endpoint_links::KIND {
                     format!("Approving lets whoever holds its key send {} to worker {}, from outside amux.",
@@ -842,6 +915,7 @@ pub(crate) async fn revoke(State(state): State<AppState>, headers: HeaderMap, Ax
     let mut links = load(&home);
     let before = links.len();
     let was_pending = links.iter().any(|l| l.id == id && l.is_pending());
+    let domains = links.iter().find(|l| l.id == id).map(|l| l.domains.clone()).unwrap_or_default();
     links.retain(|l| l.id != id);
     if links.len() == before {
         return bad(StatusCode::NOT_FOUND, "no such link");
@@ -853,6 +927,7 @@ pub(crate) async fn revoke(State(state): State<AppState>, headers: HeaderMap, Ax
         .or_else(|| headers.get("x-amux-session").and_then(|v| v.to_str().ok()).map(str::to_string))
         .unwrap_or_else(|| "unknown".into());
     super::super::app_identity::forget_tree();
+    super::domains::release(&home, domains);
     tracing::warn!(id = %id, by = %who, measured = true, n_considered = 1, verdict = "public_link_revoked", "Apps link removed");
     drop(_g);
     if was_pending {
@@ -886,10 +961,11 @@ pub(crate) async fn approve(State(state): State<AppState>, headers: HeaderMap, A
         tracing::warn!(id = %id, by = %person, allow = ?link.api_allow, measured = true, n_considered = 1,
             verdict = "published_app_api_granted", "a person approved an app's amux access");
     }
-    let out = link_json(&home, link);
+    let (out, approved) = (link_json(&home, link), link.clone());
     if let Err(e) = save(&home, &links) {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, &format!("could not save: {e}"));
     }
+    super::domains::attach_requested(&home, &approved, &person);
     tracing::warn!(id = %id, by = %person, measured = true, n_considered = 1, verdict = "public_link_approved",
         "an Apps link was approved (a public one now opens for anyone with it)");
     drop(_g);
@@ -992,6 +1068,38 @@ pub(crate) struct RenameBody {
     id: Option<String>,
     #[serde(default)]
     worker: Option<String>,
+    #[serde(default)]
+    domains_only: Option<bool>,
+    #[serde(default)]
+    locked: Option<bool>,
+    #[serde(default)]
+    visitors: Option<String>,
+}
+
+/// `PATCH /api/page-links/<id>` with any of `domains_only`, `locked` and
+/// `visitors`: how the app behaves on its own domain (domains.rs).
+fn set_site(home: &Path, id: &str, person: &str, b: &RenameBody) -> Response {
+    let done = update(home, |links| {
+        if let Some(why) = b.visitors.as_deref().and_then(|v| visitors_refused(links, v, None)) {
+            return Err((StatusCode::BAD_REQUEST, why.into()));
+        }
+        let l = links.iter_mut().find(|l| l.id == id).ok_or((StatusCode::NOT_FOUND, "no such link".to_string()))?;
+        if b.domains_only == Some(true) && super::domains::live_url(l).is_none() {
+            return Err((StatusCode::BAD_REQUEST, "add a domain and wait until it is live first, or nobody could open the app".into()));
+        }
+        if let Some(v) = b.domains_only { l.domains_only = v; }
+        if let Some(v) = b.locked { l.locked = v; }
+        if let Some(v) = &b.visitors { l.visitors = v.clone(); }
+        Ok(link_json(home, l))
+    });
+    match done {
+        Ok(v) => {
+            tracing::warn!(id, by = person, domains_only = ?b.domains_only, locked = ?b.locked, visitors = ?b.visitors, measured = true, n_considered = 1,
+                verdict = "app_site_settings", "how an app behaves on its domain was changed");
+            Json(v).into_response()
+        }
+        Err((s, e)) => bad(s, &e),
+    }
 }
 
 /// `PATCH /api/page-links/<id>` with `{"worker": "<name>"}`: align the app to
@@ -1037,6 +1145,9 @@ pub(crate) async fn rename(State(state): State<AppState>, headers: HeaderMap, Ax
     if let Some(w) = body.worker.as_deref() {
         return assign_worker(&home, &id, &person, w);
     }
+    if body.domains_only.is_some() || body.locked.is_some() || body.visitors.is_some() {
+        return set_site(&home, &id, &person, &body);
+    }
     let Some(new) = body.id.as_deref() else { return bad(StatusCode::BAD_REQUEST, "send {\"id\": \"<new name>\"} or {\"worker\": \"<name>\"}") };
     let new = new.trim().to_ascii_lowercase();
     if !valid_id(&new) || RESERVED_NAMES.contains(&new.as_str()) {
@@ -1060,6 +1171,9 @@ pub(crate) async fn rename(State(state): State<AppState>, headers: HeaderMap, Ax
     link.aliases.retain(|a| *a != new);
     link.aliases.push(std::mem::replace(&mut link.id, new.clone()));
     let out = link_json(&home, link);
+    for l in links.iter_mut().filter(|l| l.visitors == id) {
+        l.visitors = new.clone();
+    }
     if let Err(e) = save(&home, &links) {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, &format!("could not save: {e}"));
     }
@@ -1222,7 +1336,12 @@ pub(crate) async fn serve_link_file(link: &Link, uri_path: &str, tail: &str, met
         }
         return folder_listing(link, &target, tail);
     }
-    as_site_asset(&target, crate::api::file_viewer::serve_file(&target, headers).await)
+    serve_shared_file(&target, headers).await
+}
+
+/// One file of a shared folder, already checked, as the web page or asset it is.
+pub(crate) async fn serve_shared_file(target: &Path, headers: &HeaderMap) -> Response {
+    as_site_asset(target, crate::api::file_viewer::serve_file(target, headers).await)
 }
 
 /// The file viewer serves CSS and scripts as text/plain, so opening one shows
@@ -1301,69 +1420,14 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
         // Without the slash the app's relative URLs would resolve under /pub/.
         return axum::response::Redirect::permanent(&format!("/pub/{id}/{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default())).into_response();
     }
+    if let Some(to) = super::domains::live_url(&link).filter(|_| link.domains_only) {
+        return axum::response::Redirect::temporary(&format!("{to}{}", tail.trim_start_matches('/'))).into_response();
+    }
     if link.kind == "file" {
         return serve_link_file(&link, uri.path(), &tail, &method, &headers).await;
     }
-    // A page-backed link: the page's HTML at the root, its declared API
-    // endpoints under /api/*, authenticated by a page API key.
     if link.kind == "page" {
-        let page_name = &link.path;
-        let page_dir = crate::api::pages::root().join(page_name);
-        if !page_dir.join("index.html").is_file() {
-            return app_relay::page(
-                StatusCode::NOT_FOUND,
-                "Page not found",
-                "<p>The page behind this link does not exist.</p>",
-            );
-        }
-        let tail_path = tail.split('?').next().unwrap_or("/");
-        if tail_path.starts_with("/api/") || tail_path == "/api" {
-            let api_path = tail_path.strip_prefix("/api/").or_else(|| tail_path.strip_prefix("/api")).unwrap_or("");
-            let routes_cfg = crate::api::page_api::load_routes_pub(&page_dir);
-            let req_origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(String::from);
-            if method == Method::OPTIONS {
-                let mut r = StatusCode::NO_CONTENT.into_response();
-                if let Some(ref cfg) = routes_cfg {
-                    for (k, v) in crate::api::page_api::cors_headers(cfg, req_origin.as_deref()) {
-                        if let (Ok(hn), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
-                            r.headers_mut().insert(hn, hv);
-                        }
-                    }
-                }
-                return r;
-            }
-            let query = uri.query().unwrap_or("");
-            let key_id = crate::api::page_api::authenticate_api_key(&page_dir, &headers, query);
-            let caller = key_id.as_deref().map(|k| format!("api_key:{k}")).unwrap_or_else(|| "anonymous".to_string());
-            let kid = key_id.as_deref().unwrap_or("");
-            let max_body = routes_cfg.as_ref().map(|c| c.max_body_bytes).unwrap_or(1_048_576);
-            let body_bytes = match axum::body::to_bytes(body, max_body).await {
-                Ok(b) => b,
-                Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response(),
-            };
-            if let Some(state) = crate::api::page_api::app_state() {
-                let mut r = crate::api::page_api::handle_api_request(
-                    state, page_name, &page_dir, &method, api_path, query, &headers, &body_bytes, &caller, kid,
-                ).await;
-                if let Some(ref cfg) = routes_cfg {
-                    for (k, v) in crate::api::page_api::cors_headers(cfg, req_origin.as_deref()) {
-                        if let (Ok(hn), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
-                            r.headers_mut().insert(hn, hv);
-                        }
-                    }
-                }
-                return r;
-            }
-            return (StatusCode::INTERNAL_SERVER_ERROR, "server not ready").into_response();
-        }
-        // Serve the page's HTML for the root and any non-API path.
-        let html = std::fs::read_to_string(page_dir.join("index.html")).unwrap_or_default();
-        let mut r = axum::response::Html(html).into_response();
-        r.headers_mut().insert(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("sandbox allow-scripts allow-popups allow-forms allow-popups-to-escape-sandbox allow-modals allow-downloads"),
-        );
-        return r;
+        return serve_page(&link, &format!("/pub/{}/", link.id), &tail, method, &headers, body).await;
     }
     // An app on its own origin: a /pub/ link someone already has goes there.
     if link.origin {
@@ -1405,6 +1469,70 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
     if from_sandbox {
         r.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("null"));
     }
+    r
+}
+
+/// A page-backed link: the page's HTML at the root, its declared API endpoints
+/// under /api/*, authenticated by a page API key. `base` is where it is served:
+/// `/pub/<id>/`, or `https://<host>/` on a domain of its own.
+pub(crate) async fn serve_page(link: &Link, base: &str, tail: &str, method: Method, headers: &HeaderMap, body: Body) -> Response {
+    let page_name = &link.path;
+    let page_dir = crate::api::pages::root().join(page_name);
+    if !page_dir.join("index.html").is_file() {
+        return app_relay::page(
+            StatusCode::NOT_FOUND,
+            "Page not found",
+            "<p>The page behind this link does not exist.</p>",
+        );
+    }
+    let tail_path = tail.split('?').next().unwrap_or("/");
+    if tail_path.starts_with("/api/") || tail_path == "/api" {
+        let api_path = tail_path.strip_prefix("/api/").or_else(|| tail_path.strip_prefix("/api")).unwrap_or("");
+        let routes_cfg = crate::api::page_api::load_routes_pub(&page_dir);
+        let req_origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(String::from);
+        if method == Method::OPTIONS {
+            let mut r = StatusCode::NO_CONTENT.into_response();
+            if let Some(ref cfg) = routes_cfg {
+                for (k, v) in crate::api::page_api::cors_headers(cfg, req_origin.as_deref()) {
+                    if let (Ok(hn), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+                        r.headers_mut().insert(hn, hv);
+                    }
+                }
+            }
+            return r;
+        }
+        let query = tail.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let key_id = crate::api::page_api::authenticate_api_key(&page_dir, headers, query);
+        let caller = key_id.as_deref().map(|k| format!("api_key:{k}")).unwrap_or_else(|| "anonymous".to_string());
+        let kid = key_id.as_deref().unwrap_or("");
+        let max_body = routes_cfg.as_ref().map(|c| c.max_body_bytes).unwrap_or(1_048_576);
+        let body_bytes = match axum::body::to_bytes(body, max_body).await {
+            Ok(b) => b,
+            Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response(),
+        };
+        if let Some(state) = crate::api::page_api::app_state() {
+            let headers = crate::api::page_api::at_base(headers.clone(), &link.id, base);
+            let mut r = crate::api::page_api::handle_api_request(
+                state, page_name, &page_dir, &method, api_path, query, &headers, &body_bytes, &caller, kid,
+            ).await;
+            if let Some(ref cfg) = routes_cfg {
+                for (k, v) in crate::api::page_api::cors_headers(cfg, req_origin.as_deref()) {
+                    if let (Ok(hn), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+                        r.headers_mut().insert(hn, hv);
+                    }
+                }
+            }
+            return r;
+        }
+        return (StatusCode::INTERNAL_SERVER_ERROR, "server not ready").into_response();
+    }
+    // Serve the page's HTML for the root and any non-API path.
+    let html = std::fs::read_to_string(page_dir.join("index.html")).unwrap_or_default();
+    let mut r = axum::response::Html(html).into_response();
+    r.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox allow-scripts allow-popups allow-forms allow-popups-to-escape-sandbox allow-modals allow-downloads"),
+    );
     r
 }
 

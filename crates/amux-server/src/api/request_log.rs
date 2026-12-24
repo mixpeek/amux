@@ -2921,6 +2921,9 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/page-links/{id}/approve",
         methods: &["POST"],
     },
+    RouteEntry { path: "/api/page-links/{id}/domains", methods: &["GET", "POST"] },
+    RouteEntry { path: "/api/page-links/{id}/domains/{host}", methods: &["POST", "DELETE"] },
+    RouteEntry { path: "/app-signin/{id}", methods: &["GET"] },
     RouteEntry {
         path: "/api/page-links/{id}/api",
         methods: &["POST"],
@@ -4563,6 +4566,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/page-api/metrics",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/page-api/calls/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/page-api/{name}/users",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/page-api/{name}/users/{user_id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
         path: "/api/pages",
         methods: &["GET", "POST"],
     },
@@ -5484,6 +5503,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/mfa/reset",
         methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/org/sessions",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/org/sessions/{id}",
+        methods: &["DELETE"],
+    },
+    RouteEntry {
+        path: "/api/sso/config",
+        methods: &["PUT"],
     },
     RouteEntry {
         path: "/api/sso/status",

@@ -51,6 +51,16 @@ pub fn install_state(state: AppState) {
     _ = STATE.set(state);
 }
 
+/// `<link id> <where the app is served>`: `/pub/<id>/` or `https://<its domain>/`,
+/// and empty inside amux. Set by the callers of [`handle_api_request`], over
+/// anything a client sent.
+const BASE_HEADER: &str = "x-amux-page-base";
+
+pub(crate) fn at_base(mut headers: HeaderMap, id: &str, base: &str) -> HeaderMap {
+    headers.insert(BASE_HEADER, header::HeaderValue::from_str(format!("{id} {base}").trim()).unwrap_or(header::HeaderValue::from_static("")));
+    headers
+}
+
 /// Get the installed AppState, for use from handlers outside the auth layer.
 pub(crate) fn app_state() -> Option<&'static AppState> {
     STATE.get()
@@ -122,6 +132,7 @@ fn ensure_api_tables(dir: &Path) -> rusqlite::Result<()> {
     let conn = open_page_db(dir)?;
     conn.execute_batch(API_SCHEMA)?;
     conn.execute_batch(AUTH_SCHEMA)?;
+    super::page_admin::ensure_user_columns(&conn)?;
     Ok(())
 }
 
@@ -233,6 +244,11 @@ fn match_route<'a>(routes: &'a [RouteSpec], method: &str, path: &str) -> Option<
     None
 }
 
+/// `GET items/7` as the declared route it matched, `GET /items/:id`.
+pub(super) fn declared(routes: &[RouteSpec], method: &str, path: &str) -> Option<String> {
+    match_route(routes, method, path).map(|r| format!("{method} /{}", r.path.trim_matches('/')))
+}
+
 // ── API key management ──
 
 fn hash_key(key: &str) -> String {
@@ -316,6 +332,12 @@ struct JwtClaims {
     page: String,
     role: String,
     exp: usize,
+    /// The user's `token_version` when it was issued: signing a user out raises it.
+    #[serde(default)]
+    ver: i64,
+    /// Signed in with amux: the member session it came from. The token ends with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amux_session: Option<String>,
 }
 
 fn jwt_secret(dir: &Path) -> anyhow::Result<String> {
@@ -404,7 +426,9 @@ fn extract_user_jwt(dir: &Path, headers: &HeaderMap, page_name: &str) -> Option<
     if claims.page != page_name {
         return None;
     }
-    Some(claims)
+    // The role is read from the row, so a change reaches tokens already issued.
+    let role = super::page_admin::live_role(dir, &claims.sub, claims.ver)?;
+    Some(JwtClaims { role, ..claims })
 }
 
 fn handle_auth_request(
@@ -472,6 +496,8 @@ fn handle_auth_request(
                 page: page_name.to_string(),
                 role: "user".into(),
                 exp,
+                ver: 0,
+                amux_session: None,
             };
             match sign_jwt(&secret, &claims) {
                 Ok(token) => Json(json!({
@@ -495,18 +521,26 @@ fn handle_auth_request(
             };
             if let Err(e) = conn.execute_batch(AUTH_SCHEMA) { tracing::warn!("auth schema: {e}"); }
 
-            let row: Option<(String, String, String, String)> = conn
+            type UserRow = (String, String, String, String, i64, bool);
+            let row: Option<UserRow> = conn
                 .query_row(
-                    "SELECT id, password_hash, name, role FROM users WHERE email = ?1",
+                    "SELECT id, password_hash, name, role, token_version, blocked_at IS NOT NULL FROM users WHERE email = ?1",
                     [email],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
                 )
                 .optional()
                 .ok()
                 .flatten();
 
             match row {
-                Some((user_id, pw_hash, name, role)) if verify_password(password, &pw_hash) => {
+                Some((_, pw_hash, _, _, _, true)) if verify_password(password, &pw_hash) => {
+                    problem(StatusCode::FORBIDDEN, "Forbidden", "this account is blocked")
+                }
+                Some((user_id, pw_hash, name, role, ver, _)) if verify_password(password, &pw_hash) => {
+                    if let Err(e) = conn.execute(
+                        "UPDATE users SET last_sign_in_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+                        [&user_id],
+                    ) { tracing::warn!("last_sign_in_at: {e}"); }
                     let secret = match jwt_secret(dir) {
                         Ok(s) => s,
                         Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("jwt secret: {e}")),
@@ -522,6 +556,8 @@ fn handle_auth_request(
                         page: page_name.to_string(),
                         role: role.clone(),
                         exp,
+                        ver,
+                        amux_session: None,
                     };
                     match sign_jwt(&secret, &claims) {
                         Ok(token) => Json(json!({
@@ -572,6 +608,135 @@ fn handle_auth_request(
         }
         _ => problem(StatusCode::NOT_FOUND, "Not Found", format!("unknown auth endpoint: {api_path}")),
     }
+}
+
+/// `GET auth/amux`: sign in to a public app with this server's own account.
+/// Only amux's own address knows who is signed in to amux: a cloud server's
+/// proxy strips every cookie from `/pub/`, and an app's domain never has one.
+/// So the app hands over to `/app-signin/<id>` there ([`app_sign_in`]).
+fn to_app_sign_in(query: &str, headers: &HeaderMap) -> Response {
+    let Some((id, base)) = headers.get(BASE_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.split_once(' ')) else {
+        return problem(StatusCode::BAD_REQUEST, "Bad Request", "sign in with amux works at the app's public address");
+    };
+    let (amux, host) = match base.strip_prefix("https://") {
+        None => (String::new(), String::new()),
+        Some(h) => match super::static_files::public_links::public_url(&crate::config::amux_home()) {
+            Some(u) => (u, format!("&host={}", h.trim_end_matches('/'))),
+            None => return problem(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable", "this amux does not know its own address yet; set AMUX_PUBLIC_URL"),
+        },
+    };
+    see_other(&format!("{amux}/app-signin/{id}?state={}{host}", sign_in_state(query)))
+}
+
+/// The page's own value, handed back so it can tell a sign-in it started from a link someone sent.
+fn sign_in_state(query: &str) -> String {
+    super::fs::parse_qs(query).into_iter().find(|(k, _)| k == "state")
+        .map(|(_, s)| s.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(128).collect()).unwrap_or_default()
+}
+
+/// `GET /app-signin/<id>` at amux's own address. `host` must be one of the
+/// app's own domains; the way back is built from the link, never from the request.
+pub(crate) async fn app_sign_in(
+    axum::extract::State(state): axum::extract::State<AppState>, axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap, uri: axum::http::Uri,
+) -> Response {
+    use super::static_files::public_links;
+    let query = uri.query().unwrap_or("");
+    let link = public_links::load(&crate::config::amux_home()).into_iter().find(|l| l.id == id && l.kind == "page" && l.is_live());
+    let dir = link.as_ref().map(|l| super::pages::root().join(&l.path));
+    let on = |d: &Path| load_routes_pub(d).is_some_and(|c| c.routes.iter().any(|r| r.handler == "auth" && r.path.trim_matches('/') == "auth/amux"));
+    let (Some(link), Some(dir)) = (link, dir.filter(|d| on(d))) else { return public_links::not_found() };
+    let host = super::fs::parse_qs(query).into_iter().find(|(k, _)| k == "host").map(|(_, h)| h).unwrap_or_default();
+    let base = match link.domains.iter().find(|d| d.host == host) {
+        Some(d) => format!("https://{}/", d.host),
+        None if host.is_empty() => format!("/pub/{}/", link.id),
+        None => return public_links::not_found(),
+    };
+    let here = format!("/app-signin/{}?state={}{}", link.id, sign_in_state(query), if host.is_empty() { host } else { format!("&host={host}") });
+    sign_in_with_amux(&state, &dir, &link.path, query, &headers, &base, &here).await
+}
+
+/// The sign-in itself, at amux's own address (`here`).
+///
+/// A signed-in member is asked once whether this app may have their address,
+/// then returns to it with `#amux_token=<token>&state=<state>`, the same token
+/// `/auth/login` answers. Anyone else goes through single sign-on first. The
+/// redirect only ever goes to the app itself. `state` is the page's own value,
+/// handed back so it can tell a sign-in it started from a link someone sent.
+async fn sign_in_with_amux(state: &AppState, dir: &Path, page_name: &str, query: &str, headers: &HeaderMap, base: &str, here: &str) -> Response {
+    let q: HashMap<String, String> = super::fs::parse_qs(query).into_iter().collect();
+    let st = sign_in_state(query);
+    let (email, session) = match super::org::signed_in_member(state, headers, here).await {
+        Ok(Some(m)) => m,
+        Ok(None) => return see_other(&format!("/sso/login?next={}", crate::integrations::email::urlencode(here))),
+        Err(owed) => return *owed,
+    };
+    let (d, page, e2, s2) = (dir.to_path_buf(), page_name.to_string(), email.clone(), session.clone());
+    // Only a page that saw this answer knows `go`, so a link from elsewhere cannot skip the question.
+    let go = match tokio::task::spawn_blocking(move || jwt_secret(&d).map(|s| hash_key(&format!("{s}|go|{s2}|{e2}")))).await {
+        Ok(Ok(g)) => g,
+        _ => return bad(StatusCode::INTERNAL_SERVER_ERROR, "sign-in: the app's key could not be read"),
+    };
+    if q.get("go") != Some(&go) {
+        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+        let html = format!(
+            "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Sign in with amux</title>\
+             <style>:root{{color-scheme:light dark}}body{{font:16px/1.5 system-ui;max-width:400px;margin:15vh auto;padding:0 20px;display:grid;gap:16px}}\
+             a{{display:block;padding:10px;min-height:44px;border:1px solid;border-radius:8px;text-align:center;color:inherit;text-decoration:none;overflow-wrap:anywhere}}</style>\
+             <h1 style=\"font-size:22px;margin:0\">Sign in to {app}?</h1><div>It will see your email address, {who}.</div>\
+             <a href=\"{here}&amp;go={go}\">Continue as {who}</a><a href=\"{base}\">Cancel</a>",
+            app = esc(page_name), who = esc(&email), here = esc(here), base = esc(base));
+        return (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")], html).into_response();
+    }
+    let (d, log_email) = (dir.to_path_buf(), email.clone());
+    let token = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
+        ensure_api_tables(&d)?;
+        let conn = open_page_db(&d)?;
+        let Some((sub, role, ver)) = amux_user(&conn, &email)? else { return Ok(None) };
+        let exp = usize::try_from(chrono::Utc::now().timestamp())? + 86400 * 7;
+        sign_jwt(&jwt_secret(&d)?, &JwtClaims { sub, email, page, role, exp, ver, amux_session: Some(session) }).map(Some).map_err(|e| anyhow::anyhow!(e))
+    })
+    .await;
+    match token {
+        Ok(Ok(Some(t))) => {
+            tracing::info!(target: "amux::page_api", page = %page_name, member = %log_email, measured = true, n_considered = 1,
+                verdict = "page_amux_sign_in", "a member signed in to an app with their amux account");
+            see_other(&format!("{base}#amux_token={t}&state={st}"))
+        }
+        Ok(Ok(None)) => problem(StatusCode::FORBIDDEN, "Forbidden", "this account is blocked"),
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("sign-in: {e}")),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
+    }
+}
+
+fn see_other(to: &str) -> Response {
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to.to_string()), (header::CACHE_CONTROL, "no-store".to_string())]).into_response()
+}
+
+/// Not a hash, so no password matches it.
+const NO_PASSWORD: &str = "amux";
+
+/// The app's user for a member's verified email: (id, role, token version), or
+/// `None` when blocked. Sign-up never checked who owns an address, so a row
+/// someone else made with this one loses its password and its sessions here.
+fn amux_user(conn: &rusqlite::Connection, email: &str) -> rusqlite::Result<Option<(String, String, i64)>> {
+    conn.execute(
+        "INSERT INTO users (id, email, password_hash) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?2))",
+        rusqlite::params![ulid::Ulid::new().to_string().to_lowercase(), email, NO_PASSWORD],
+    )?;
+    conn.execute(
+        "UPDATE users SET token_version = token_version + (password_hash <> ?2), password_hash = ?2,
+            last_sign_in_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE lower(email) = lower(?1) AND blocked_at IS NULL",
+        rusqlite::params![email, NO_PASSWORD],
+    )?;
+    conn.query_row(
+        "SELECT id, role, token_version FROM users WHERE lower(email) = lower(?1) AND blocked_at IS NULL ORDER BY created_at LIMIT 1",
+        [email],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
 }
 
 // ── SQL direct handler ──
@@ -975,6 +1140,10 @@ fn log_central(
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+/// Sign-in and sign-up calls a minute.
+const SIGN_INS_PER_ADDRESS: u32 = 10;
+const SIGN_INS_PER_APP: u32 = 300;
+
 struct RateBucket {
     count: u32,
     window_start: Instant,
@@ -994,6 +1163,9 @@ fn check_rate_limit(page: &str, key_id: &str, limit_rpm: u32) -> bool {
     let bucket_key = format!("{page}:{key_id}");
     let mut map = rate_limiter().lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
+    if map.len() > 10_000 {
+        map.retain(|_, b| now.duration_since(b.window_start) < Duration::from_secs(60));
+    }
     let bucket = map.entry(bucket_key).or_insert(RateBucket {
         count: 0,
         window_start: now,
@@ -1151,9 +1323,26 @@ pub(crate) async fn handle_api_request(
 
     let started = Instant::now();
     let body_str = String::from_utf8_lossy(body_bytes).to_string();
+    // Passwords can be guessed here and each guess costs a slow hash, so these
+    // have limits of their own: per address, and for the app as a whole.
+    if route.handler == "auth" && *method == Method::POST {
+        let who = serde_json::from_str::<Value>(&body_str).ok()
+            .and_then(|b| b.get("email").and_then(Value::as_str).map(|e| hash_key(&e.trim().to_lowercase()))).unwrap_or_default();
+        if !check_rate_limit(page_name, &format!("sign-in:{who}"), SIGN_INS_PER_ADDRESS) || !check_rate_limit(page_name, "sign-in", SIGN_INS_PER_APP) {
+            tracing::warn!(target: "amux::page_api", page = %page_name, path = %api_path, measured = true, n_considered = 1,
+                verdict = "page_sign_in_limited", "too many sign-ins to an app in a minute");
+            return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")], Json(json!({"title": "Too Many Requests", "status": 429,
+                "detail": "too many sign-in attempts; try again in a minute"}))).into_response();
+        }
+    }
 
     // User JWT auth: extract claims if present. Required for user_auth routes.
     let user_claims = extract_user_jwt(page_dir, headers, page_name);
+    if let Some(id) = user_claims.as_ref().and_then(|c| c.amux_session.as_deref()) {
+        if !super::org_sessions::is_live(state, id).await {
+            return problem(StatusCode::UNAUTHORIZED, "Unauthorized", "the amux sign-in behind this token has ended");
+        }
+    }
     if route.user_auth && user_claims.is_none() {
         return problem(
             StatusCode::UNAUTHORIZED,
@@ -1164,6 +1353,11 @@ pub(crate) async fn handle_api_request(
 
     // ── Handler dispatch ──
     match route.handler.as_str() {
+        "auth" if api_path.trim_matches('/') == "auth/amux" => {
+            let resp = to_app_sign_in(query, headers);
+            log_central(&state.store, page_name, method.as_str(), api_path, Some(resp.status().as_u16()), caller, api_key_id, "builtin:auth", "", "", started.elapsed().as_millis() as u64);
+            return resp;
+        }
         "auth" => {
             let d = page_dir.to_path_buf();
             let pn = page_name.to_string();
@@ -1178,7 +1372,7 @@ pub(crate) async fn handle_api_request(
             .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")));
             let elapsed_ms = started.elapsed().as_millis() as u64;
             // Never the body: it is an email and a password.
-            log_central(&state.store, page_name, method.as_str(), api_path, None, caller, api_key_id, "builtin:auth", "", "", elapsed_ms);
+            log_central(&state.store, page_name, method.as_str(), api_path, Some(resp.status().as_u16()), caller, api_key_id, "builtin:auth", "", "", elapsed_ms);
             return resp;
         }
         "sql" => {
@@ -1195,7 +1389,7 @@ pub(crate) async fn handle_api_request(
             .await
             .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")));
             let elapsed_ms = started.elapsed().as_millis() as u64;
-            log_central(&state.store, page_name, method.as_str(), api_path, None, caller, api_key_id, "builtin:sql", &body_str, "", elapsed_ms);
+            log_central(&state.store, page_name, method.as_str(), api_path, Some(resp.status().as_u16()), caller, api_key_id, "builtin:sql", &body_str, "", elapsed_ms);
             return resp;
         }
         _ => {} // "worker" handler falls through to the worker delivery below
@@ -1206,7 +1400,7 @@ pub(crate) async fn handle_api_request(
         for (k, v) in headers.iter() {
             if let Ok(s) = v.to_str() {
                 let key = k.as_str().to_lowercase();
-                if !["authorization", "cookie", "x-amux-app-token"].contains(&key.as_str()) {
+                if !["authorization", "cookie", "x-amux-app-token", BASE_HEADER].contains(&key.as_str()) {
                     m.insert(key, json!(s));
                 }
             }
@@ -1371,6 +1565,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{name}/api-keys/{key_id}", axum::routing::delete(revoke_key))
         .route("/{name}/calls", get(list_calls))
         .route("/{name}/openapi", get(openapi_spec))
+        .merge(super::page_admin::routes())
 }
 
 /// GET /api/page-api/{name}/openapi: generate an OpenAPI 3.1 spec from routes.json.
@@ -1462,10 +1657,17 @@ fn generate_openapi(page_name: &str, cfg: &RoutesConfig) -> Value {
 /// Build CORS headers for the configured origins.
 pub(crate) fn cors_headers(cfg: &RoutesConfig, origin: Option<&str>) -> Vec<(String, String)> {
     let mut headers = Vec::new();
-    if cfg.cors_origins.is_empty() {
+    // The app's own page: a public app is served in a sandbox, so its origin is
+    // `null` and every call to its own API is cross-origin. Any site can make a
+    // `null` origin too, so on a private network a page someone visits could read
+    // this app's OPEN public routes; no cookie rides along, so nothing more.
+    let own = origin == Some("null");
+    if cfg.cors_origins.is_empty() && !own {
         return headers;
     }
-    let allowed = if cfg.cors_origins.iter().any(|o| o == "*") {
+    let allowed = if own {
+        "null".to_string()
+    } else if cfg.cors_origins.iter().any(|o| o == "*") {
         "*".to_string()
     } else if let Some(o) = origin {
         if cfg.cors_origins.iter().any(|a| a == o) {
@@ -1477,6 +1679,7 @@ pub(crate) fn cors_headers(cfg: &RoutesConfig, origin: Option<&str>) -> Vec<(Str
         return headers;
     };
     headers.push(("access-control-allow-origin".into(), allowed));
+    headers.push(("vary".into(), "Origin".into()));
     headers.push((
         "access-control-allow-methods".into(),
         "GET, POST, PUT, PATCH, DELETE, OPTIONS".into(),
@@ -1500,6 +1703,9 @@ async fn get_routes(UrlPath(name): UrlPath<String>) -> Response {
         Some(cfg) => Json(json!({
             "routes": cfg.routes,
             "timeout_secs": cfg.timeout_secs,
+            "max_body_bytes": cfg.max_body_bytes,
+            "rate_limit_rpm": cfg.rate_limit_rpm,
+            "cors_origins": cfg.cors_origins,
             "measured": true,
             "n_considered": cfg.routes.len(),
         }))
@@ -1554,27 +1760,20 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
             );
         }
     }
+    // A setting the body leaves out keeps its value; null clears it.
+    let old = load_routes(&dir);
+    let kept = |k: &str, v: Value| body.get(k).cloned().unwrap_or(v);
     let cfg = RoutesConfig {
         routes,
-        timeout_secs: body.get("timeout_secs").and_then(Value::as_u64),
-        max_body_bytes: body
-            .get("max_body_bytes")
-            .and_then(Value::as_u64)
+        timeout_secs: kept("timeout_secs", json!(old.as_ref().and_then(|c| c.timeout_secs))).as_u64(),
+        max_body_bytes: kept("max_body_bytes", json!(old.as_ref().map(|c| c.max_body_bytes)))
+            .as_u64()
             .map(|v| v as usize)
             .unwrap_or_else(default_max_body),
-        rate_limit_rpm: body
-            .get("rate_limit_rpm")
-            .and_then(Value::as_u64)
+        rate_limit_rpm: kept("rate_limit_rpm", json!(old.as_ref().and_then(|c| c.rate_limit_rpm)))
+            .as_u64()
             .map(|v| v as u32),
-        cors_origins: body
-            .get("cors_origins")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(String::from)
-                    .collect()
-            })
+        cors_origins: serde_json::from_value(kept("cors_origins", json!(old.as_ref().map(|c| c.cors_origins.clone()))))
             .unwrap_or_default(),
     };
     match std::fs::write(
@@ -1891,7 +2090,12 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
         Built-in user management. Users table created automatically.\n\
         - POST /auth/signup: { email, password, name } -> { token, user }\n\
         - POST /auth/login: { email, password } -> { token, user }\n\
-        - GET /auth/me: (JWT required) -> { user }\n\n\
+        - GET /auth/me: (JWT required) -> { user }\n\
+        - GET /auth/amux?state=<random>: open it as a link (not fetch) to sign in with this\n\
+          server's own account; it returns to the page with `#amux_token=<token>&state=<state>`.\n\
+          Use the token only when state is the one you made (keep it in the page's URL or a\n\
+          window.name), then clear the hash. It works at the app's public address.\n\
+        Declare each one in routes.json with `handler: \"auth\"` and `auth_required: false`.\n\n\
         Routes with `user_auth: true` require a valid user JWT from Authorization header.\n\
         The JWT carries user_id, email, role, scoped to this page.\n\n\
         ### Security model\n\n\
@@ -1973,6 +2177,17 @@ struct GlobalCallsQuery {
     page: String,
     #[serde(default)]
     worker: String,
+    #[serde(default)]
+    method: String,
+    /// `2xx`, `4xx` or `5xx`.
+    #[serde(default)]
+    status: String,
+    /// Part of the path.
+    #[serde(default)]
+    q: String,
+    since_h: Option<i64>,
+    /// Only calls older than this id: the next page.
+    before: Option<i64>,
 }
 
 async fn global_calls(Query(q): Query<GlobalCallsQuery>) -> Response {
@@ -1996,12 +2211,31 @@ async fn global_calls(Query(q): Query<GlobalCallsQuery>) -> Response {
         if !worker_filter.is_empty() {
             conditions.push(format!("worker = ?{idx}"));
             params.push(Box::new(worker_filter));
-            #[allow(unused_assignments)]
-            { idx += 1; }
+            idx += 1;
+        }
+        let mut also = |sql: &str, v: Box<dyn rusqlite::types::ToSql>| {
+            conditions.push(sql.replace('?', &format!("?{idx}")));
+            params.push(v);
+            idx += 1;
+        };
+        if !q.method.is_empty() {
+            also("method = ?", Box::new(q.method.to_uppercase()));
+        }
+        if let Some(class) = q.status.strip_suffix("xx").and_then(|c| c.parse::<i64>().ok()) {
+            also("status / 100 = ?", Box::new(class));
+        }
+        if !q.q.is_empty() {
+            also("instr(path, ?) > 0", Box::new(q.q.clone()));
+        }
+        if let Some(h) = q.since_h {
+            also("created_at >= strftime('%Y-%m-%dT%H:%M:%f','now', ?)", Box::new(format!("-{} hours", h.clamp(1, 720))));
+        }
+        if let Some(id) = q.before {
+            also("id < ?", Box::new(id));
         }
         let sql = format!(
-            "SELECT page, method, path, status, caller, api_key_id, worker, duration_ms, responded_at
-             FROM page_api_calls WHERE {} ORDER BY rowid DESC LIMIT {}",
+            "SELECT page, method, path, status, caller, api_key_id, worker, duration_ms, responded_at, id
+             FROM page_api_calls WHERE {} ORDER BY id DESC LIMIT {}",
             conditions.join(" AND "),
             limit
         );
@@ -2010,6 +2244,7 @@ async fn global_calls(Query(q): Query<GlobalCallsQuery>) -> Response {
         let rows = stmt
             .query_map(refs.as_slice(), |r| {
                 Ok(json!({
+                    "id": r.get::<_, i64>(9)?,
                     "page": r.get::<_, String>(0)?,
                     "method": r.get::<_, String>(1)?,
                     "path": r.get::<_, String>(2)?,
@@ -2050,7 +2285,7 @@ mod sql_param_tests {
     use super::*;
 
     fn claims() -> JwtClaims {
-        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0 }
+        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None }
     }
 
     #[test]
@@ -2181,13 +2416,110 @@ mod tests {
     #[tokio::test]
     async fn what_a_caller_sends_never_replaces_who_they_signed_in_as() {
         let d = page("CREATE TABLE t (user_id TEXT, title TEXT); INSERT INTO t VALUES ('me','mine'), ('victim','theirs');");
-        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0 };
+        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None };
         let route = sql_route("SELECT title FROM t WHERE user_id = :user_id");
         let path = HashMap::from([("user_id".to_string(), "victim".to_string())]);
         for (body, query, path) in [(r#"{"user_id":"victim"}"#, "", HashMap::new()), ("", "user_id=victim", HashMap::new()), ("", "", path)] {
             let v = answer(handle_sql_request(d.path(), &route, body, query, &path, Some(&me))).await;
             assert_eq!(v["data"], json!([{"title": "mine"}]), "body {body} query {query}: {v}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_member_signs_in_to_a_public_app_with_their_amux_account() {
+        let d = page("INSERT INTO users (id, email, password_hash) VALUES ('squat','A@x.io','pbkdf2$00$00');");
+        std::fs::write(d.path().join("routes.json"),
+            r#"{"routes":[{"method":"GET","path":"/auth/me","handler":"auth","auth_required":false}]}"#).unwrap();
+        let state = super::super::conversations::tests::test_state(d.path());
+        state.store.write_async(|c| {
+            c.execute_batch("INSERT INTO org_members (id,email,name,joined_at) VALUES ('m','a@x.io','A',1);
+                INSERT INTO org_invites (token,email,created_at,expires_at,used_at,used_by) VALUES ('tok','a@x.io',1,2,5,'m'), ('open',NULL,1,2,5,'m');")?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let go = |base: &'static str, cookie: &'static str, query: String| {
+            let mut h = HeaderMap::new();
+            h.insert(header::COOKIE, cookie.parse().unwrap());
+            let (state, dir) = (state.clone(), d.path().to_path_buf());
+            async move {
+                let r = sign_in_with_amux(&state, &dir, "p", &query, &h, base, "/app-signin/shop?state=abc").await;
+                let (code, to) = (r.status(), r.headers().get(header::LOCATION).map(|l| l.to_str().unwrap().to_string()).unwrap_or_default());
+                (code, to, String::from_utf8(axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap())
+            }
+        };
+        let q = || "state=abc".to_string();
+        assert_eq!(go("/pub/shop/", "amux_member=open", q()).await.0, StatusCode::FORBIDDEN, "an open invite proves no address");
+        let (code, to, _) = go("/pub/shop/", "amux_member=nope", q()).await;
+        assert!(code == StatusCode::SEE_OTHER && to.starts_with("/sso/login?next=%2Fapp-signin%2Fshop"), "{to}");
+        let (code, _, html) = go("/pub/shop/", "amux_member=tok", q()).await;
+        assert!(code == StatusCode::OK && html.contains("a@x.io"), "asked first: {html}");
+        assert_eq!(go("/pub/shop/", "amux_member=tok", "state=abc&go=1".into()).await.0, StatusCode::OK, "a guessed link asks again");
+        let ok = html.split("&amp;go=").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let (code, to, _) = go("/pub/shop/", "amux_member=tok", format!("state=abc&go={ok}")).await;
+        let token = to.strip_prefix("/pub/shop/#amux_token=").and_then(|t| t.strip_suffix("&state=abc")).unwrap_or_else(|| panic!("{code} {to}")).to_string();
+        let mut h = HeaderMap::new();
+        h.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        assert_eq!(extract_user_jwt(d.path(), &h, "p").unwrap().sub, "squat", "one user per address");
+        assert_eq!(super::super::page_admin::live_role(d.path(), "squat", 0), None, "whoever signed up with it before is signed out");
+        assert!(!verify_password("x", NO_PASSWORD));
+        let me = || handle_api_request(&state, "p", d.path(), &Method::GET, "auth/me", "", &h, b"", "anonymous", "");
+        assert_eq!(me().await.status(), StatusCode::OK);
+        state.store.write_async(|c| { c.execute("DELETE FROM org_invites WHERE token='tok'", [])?; Ok(crate::db::WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        assert_eq!(me().await.status(), StatusCode::UNAUTHORIZED, "the app token ends with the amux sign-in");
+    }
+
+    #[test]
+    #[allow(clippy::await_holding_lock)]
+    fn an_app_hands_its_sign_in_to_amuxs_own_address() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::write(home.path().join("server.env"), "AMUX_PUBLIC_URL=https://amux.example\n").unwrap();
+        let to = |id: &str, base: &str| {
+            let r = to_app_sign_in("state=a%2F..b&host=evil.example", &at_base(HeaderMap::new(), id, base));
+            (r.status(), r.headers().get(header::LOCATION).map(|l| l.to_str().unwrap().to_string()).unwrap_or_default())
+        };
+        assert_eq!(to("", "").0, StatusCode::BAD_REQUEST, "inside amux there is nobody else to sign in");
+        assert_eq!(to("shop", "/pub/shop/").1, "/app-signin/shop?state=ab");
+        assert_eq!(to("shop", "https://shop.example/").1, "https://amux.example/app-signin/shop?state=ab&host=shop.example");
+    }
+
+    #[tokio::test]
+    async fn guessing_one_persons_password_is_limited() {
+        let d = page("");
+        std::fs::write(d.path().join("routes.json"),
+            r#"{"routes":[{"method":"POST","path":"/auth/login","handler":"auth","auth_required":false}]}"#).unwrap();
+        let state = super::super::conversations::tests::test_state(d.path());
+        let name = format!("guess-{}", ulid::Ulid::new());
+        let try_as = |email: &'static str| {
+            let body = json!({"email": email, "password": "wrong-one-1"}).to_string();
+            let (state, name, dir) = (&state, &name, d.path());
+            async move { handle_api_request(state, name, dir, &Method::POST, "auth/login", "", &HeaderMap::new(), body.as_bytes(), "anonymous", "").await.status() }
+        };
+        for _ in 0..SIGN_INS_PER_ADDRESS {
+            assert_eq!(try_as("a@x.io").await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(try_as("A@x.io ").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(try_as("b@x.io").await, StatusCode::UNAUTHORIZED, "others still sign in");
+    }
+
+    #[tokio::test]
+    async fn an_unsigned_caller_cannot_say_who_they_are() {
+        let d = page("");
+        let v = answer(handle_sql_request(d.path(), &sql_route("SELECT :user_id AS u"), r#"{"user_id":"victim"}"#, "user_id=victim", &HashMap::new(), None)).await;
+        assert_eq!(v["data"][0]["u"], "", "{v}");
+        let path = HashMap::from([("user_id".to_string(), "7".to_string())]);
+        let v = answer(handle_sql_request(d.path(), &sql_route("SELECT :user_id AS u"), r#"{"user_id":"victim"}"#, "", &path, None)).await;
+        assert_eq!(v["data"][0]["u"], "7", "a route that names it in its path: {v}");
+    }
+
+    #[test]
+    fn a_public_app_may_call_its_own_api_and_other_sites_only_when_named() {
+        let cfg: RoutesConfig = serde_json::from_str("{}").unwrap();
+        let allow = |c: &RoutesConfig, o| cors_headers(c, Some(o)).first().map(|(_, v)| v.clone());
+        assert_eq!(allow(&cfg, "null").as_deref(), Some("null"));
+        assert_eq!(allow(&cfg, "https://a.test"), None);
+        let named = RoutesConfig { cors_origins: vec!["https://a.test".into()], ..cfg };
+        assert_eq!(allow(&named, "https://a.test").as_deref(), Some("https://a.test"));
+        assert_eq!(allow(&named, "https://b.test"), None);
     }
 
     #[tokio::test]

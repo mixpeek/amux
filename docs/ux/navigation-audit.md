@@ -50,7 +50,8 @@ brings the layer back.
 | 18 | Home: the Work side | same entry | left Home | none | localStorage only | same | entry `&at=work`; trail `Home › Work` |
 | 19 | Home: a worker embedded in Work (`?peekEmbed=` iframe) | same entry; inside the iframe there is no history (`_navEnabled` false) | left Home | none | no | same | entry `&at=work:<name>`; trail `Home › Work › title`; on a narrow screen it opens the worker itself (row 2) |
 | 20 | Messages: a conversation | same entry | left Messages | none | only from a `#messages=` link | invisible to Back | open: Messages restores its own last conversation; a `_navSubs` entry is the next step |
-| 21 | Apps: an open app, CRM: a record's drawer, Tasks: a task | same entry | left the tab | none | only from their links (`&open=`, `&seq=`, `#task=`) | invisible to Back | open: each is one `_navSubs` entry (get, set, crumbs) |
+| 21 | Apps: managing an app, and each of its tabs | same entry | left the tab | none | `&app=`, `&tab=` | invisible to Back | fixed: `_navSubs.pages`; the address keeps its readable form |
+| 21b | Apps: an open app, CRM: a record's drawer, Tasks: a task | same entry | left the tab | none | only from their links (`&open=`, `&seq=`, `#task=`) | invisible to Back | open: each is one `_navSubs` entry (get, set, crumbs) |
 | 22 | A dialog (`showConfirm`, `.modal-overlay`, `.board-edit-overlay`, any full backdrop on `<body>`) | under it | navigated the page under the open dialog, which stayed open | n/a | n/a | Back did not close the dialog | Back closes the dialog and goes nowhere else; closing it by its own button takes the entry off |
 | 23 | Presentation mode | own entry already (`amuxPresent`) | closed it | n/a | n/a | none | unchanged |
 | 24 | ⌘K, the notification panel, ⋯ menus | n/a | not dialogs (no full backdrop) | n/a | n/a | none | unchanged: Escape and an outside click close them |

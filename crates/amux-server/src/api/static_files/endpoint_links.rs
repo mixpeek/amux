@@ -274,6 +274,13 @@ async fn handle(state: &AppState, method: &Method, headers: &HeaderMap, tail: &s
             verdict = "endpoint_key_refused", "an endpoint call without a valid X-Amux-Endpoint-Key");
         return err(StatusCode::UNAUTHORIZED, "a valid X-Amux-Endpoint-Key header is required");
     }
+    dispatch(state, method, tail, link, body).await
+}
+
+/// One call to a live endpoint, past its key: from [`handle`], or from the
+/// owner's own site on this server (domains.rs `visitors`).
+pub(crate) async fn dispatch(state: &AppState, method: &Method, tail: &str, link: &Link, body: Body) -> Response {
+    let id = link.id.as_str();
     let path = tail.split('?').next().unwrap_or("/");
     let has = |c: &str| link.endpoint_caps.iter().any(|x| x == c);
     let worker = link.worker_of().to_string();

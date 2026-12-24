@@ -38,8 +38,11 @@ test('a pending link to an HTML app is a card in Apps that can be approved', asy
     await expect(page.locator('#modal-btns')).toBeVisible();
     await expect(page.locator('body')).toContainText('Make the HTML app ' + name + ' public?');
     await page.locator('#modal-btns').getByRole('button', { name: 'Approve' }).click();
-    await expect(page.locator(`#apps-grid .pub-card[data-pub="${id}"]:not(.pub-pending)`)).toBeVisible({ timeout: 15_000 });
-    await expect(card).toContainText(name);
+    // Public now, it is one card: the app's own, which says who can open it.
+    const own = page.locator(`#apps-grid .pages-card[data-page="${name}"]`);
+    await expect(own).toContainText('Anyone with the link', { timeout: 15_000 });
+    await expect(own).toBeVisible();
+    await expect(card).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways page').toBe(true);
   } finally {
     // cleanup() runs its callback at once, so it belongs here, after the test body.

@@ -82,6 +82,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/invites", get(list_invites).post(create_invite))
         .route("/invites/{token}", axum::routing::delete(delete_invite))
+        .merge(super::org_sessions::routes())
         .route_layer(axum::middleware::from_fn(owner_administers))
 }
 
@@ -94,7 +95,7 @@ pub fn routes() -> Router<AppState> {
 /// change needs the owner, and so does the invite list, which carries tokens.
 async fn owner_administers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let read = matches!(*req.method(), Method::GET | Method::HEAD);
-    let invites = req.uri().path().contains("/invites");
+    let invites = ["/invites", "/sessions"].iter().any(|p| req.uri().path().contains(p));
     if (!read || invites) && !super::standing_approvals::is_owner_request(req.headers()) {
         tracing::warn!(path = req.uri().path(), method = %req.method(), measured = true, n_considered = 1,
             verdict = "org_admin_refused", "organization administration asked for by a caller that is not the owner");
@@ -632,6 +633,32 @@ pub(crate) fn local_member_session_token(headers: &HeaderMap) -> Option<String> 
         return None;
     }
     member_cookie(headers).map(str::to_string)
+}
+
+/// The email of the member whose session these headers carry, for a public
+/// route outside [`local_member_identity`] (an app's "Sign in with amux").
+/// `Err` is the step that session still owes (sso, a second factor).
+///
+/// The answer is the member's email and their session's public id, and only
+/// when the address is proven: single sign-on said so, or the owner made the
+/// invite for it. An open invite takes any address the person types.
+pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path: &str) -> Result<Option<(String, String)>, Box<Response>> {
+    let Some(token) = member_cookie(headers).map(str::to_string) else { return Ok(None) };
+    let Ok(Ok(Some(m))) = lookup_member(state, &token).await else { return Ok(None) };
+    if let Some(owed) = super::mfa::member_gate(&Method::GET, path, m.session) {
+        return Err(Box::new(owed));
+    }
+    let (t, email) = (token.clone(), m.email.clone());
+    let proven = state.store.read_async(move |c| Ok(c.query_row(
+        "SELECT 1 FROM org_invites WHERE token = ?1 AND (via = 'sso' OR lower(email) = lower(?2))",
+        [&t, &email], |_| Ok(())).optional()?.is_some())).await.unwrap_or(false);
+    if !proven {
+        tracing::info!(target: "amux::local_invite", verdict = "member_email_unproven", member_id = %m.id, measured = true, n_considered = 1,
+            "a member who joined by an open invite asked an app to trust their address");
+        return Err(Box::new(err(StatusCode::FORBIDDEN, json!({"code": "email_unproven",
+            "error": "you joined with an open invite, so your address is not confirmed; use single sign-on or an invite made for your address"}))));
+    }
+    Ok(Some((m.email, super::org_sessions::public_id(&token))))
 }
 
 /// The cookie that signs a member in, for a session minted elsewhere (sso.rs).

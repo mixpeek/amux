@@ -9624,11 +9624,22 @@ cmd_publish() {
   local kind=app target title origin=0
   # --api "METHOD /api/path" (repeatable): amux calls the app asks for. A
   # published app has no amux access otherwise (governance PR 5).
-  local -a api_rules=() rest=() caps=()
+  # --domain HOST (repeatable), --visitors ENDPOINT_ID, --locked: a public app on a
+  # hostname of its own (static_files/domains.rs).
+  local -a api_rules=() rest=() caps=() domains=()
+  local visitors="" locked=0
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == --api ]]; then
       [[ -n "${2:-}" ]] || die "usage: --api \"METHOD /api/path\""
       api_rules+=("$2"); shift 2
+    elif [[ "$1" == --domain ]]; then
+      [[ -n "${2:-}" ]] || die "usage: --domain app.example.com"
+      domains+=("$2"); shift 2
+    elif [[ "$1" == --visitors ]]; then
+      [[ -n "${2:-}" ]] || die "usage: --visitors ENDPOINT_ID"
+      visitors="$2"; shift 2
+    elif [[ "$1" == --locked ]]; then
+      locked=1; shift
     elif [[ "$1" == --log || "$1" == --ask || "$1" == --run ]]; then
       caps+=("${1#--}"); shift
     else
@@ -9657,6 +9668,15 @@ ${BOLD}amux publish${RESET}: apps and files in the Apps tab
                                                untrusted input, --run takes structured calls
                                                ({workflow, input}) the worker answers with a
                                                JSON result. A worker may bind only itself.
+  amux publish PORT|--file DIR|--page NAME [TITLE] --domain HOST
+                                               The same, at https://HOST/ : a name under this
+                                               amux's own domain, or one you own (the Apps tab
+                                               shows the CNAME to add). A folder becomes a
+                                               website: /pricing is pricing/index.html, and
+                                               404.html is its not-found page. --locked keeps
+                                               search engines and outside content out;
+                                               --visitors ENDPOINT_ID sends its page views and
+                                               questions to that endpoint's worker.
   amux publish --list                          List them
   amux publish PORT [TITLE] --api "POST /api/sessions/NAME/send"
                                                Ask for amux calls the app needs
@@ -9756,12 +9776,16 @@ print("Listed in the Apps tab; remove with: amux publish --revoke " + d["id"], f
     --internal) kind=internal; shift ;;
     --origin) origin=1; shift ;;
     --file) kind="file"; shift ;;
+    --page) kind="page"; shift ;;
   esac
   local is_path=0
   [[ "$kind" == file ]] && is_path=1
   if [[ "$kind" == internal && "${1:-}" == --file ]]; then is_path=1; shift; fi
   target="${1:-}"; title="${2:-}"
-  if [[ "$is_path" == 1 ]]; then
+  if [[ "$kind" == page ]]; then
+    [[ -n "$target" ]] || die "usage: amux publish --page NAME [TITLE]"
+    is_path=1
+  elif [[ "$is_path" == 1 ]]; then
     [[ -n "$target" ]] || die "usage: amux publish [--internal] --file PATH [TITLE]"
     [[ -e "$target" ]] || die "no such file or folder: $target"
     target="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
@@ -9771,15 +9795,15 @@ print("Listed in the Apps tab; remove with: amux publish --revoke " + d["id"], f
   local body
   body=$(python3 -c '
 import json, sys
-kind, target, title, is_path, origin = sys.argv[1:6]
-d = {"kind": kind, "title": title, "api": sys.argv[6:]}
+kind, target, title, is_path, origin, visitors, locked, domains = sys.argv[1:9]
+d = {"kind": kind, "title": title, "api": sys.argv[9:], "domains": domains.split(), "visitors": visitors, "locked": locked == "1"}
 if origin == "1":
     d["origin"] = True
 if is_path == "1":
     d["path"] = target
 else:
     d["port"] = int(target)
-print(json.dumps(d))' "$kind" "$target" "$title" "$is_path" "$origin" "${api_rules[@]+"${api_rules[@]}"}")
+print(json.dumps(d))' "$kind" "$target" "$title" "$is_path" "$origin" "$visitors" "$locked" "${domains[*]-}" "${api_rules[@]+"${api_rules[@]}"}")
   local token_dir="${AMUX_HOME:-$HOME/.amux}/app-tokens"
 
   _curl -sk -m 15 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
@@ -9812,6 +9836,9 @@ if tok:
         print("amux access: none (ask with --api \"METHOD /api/path\")", file=sys.stderr)
 if not d.get("file") and not d.get("listening"):
     print("note: nothing listens on port %s yet; the link works once the app runs" % d["port"], file=sys.stderr)
+hosts = d.get("domains_requested") or []
+if hosts:
+    print("domain: %s. The Apps tab shows its state and any DNS record to add." % ", ".join(hosts), file=sys.stderr)
 if d.get("pending"):
     print("PENDING: it does not open until the owner approves it in the Apps tab. Tell the owner it is waiting there.", file=sys.stderr)
 elif d.get("public"):

@@ -67,6 +67,7 @@ pub fn view_routes() -> Router<AppState> {
     Router::new()
         .route("/pages/{name}", get(view))
         .route("/pages/{name}/", get(view))
+        .route("/app-signin/{id}", get(super::page_api::app_sign_in))
         .route(
             "/pages/{name}/api/{*api_path}",
             axum::routing::any(page_api_handler),
@@ -102,6 +103,7 @@ async fn page_api_handler(
         .unwrap_or("owner")
         .to_string();
     let query = uri.query().unwrap_or("");
+    let headers = super::page_api::at_base(headers, "", "");
     super::page_api::handle_api_request(
         &state, &name, &dir, &method, &api_path, query, &headers, &body, &caller, "",
     )
@@ -452,6 +454,8 @@ async fn detail(UrlPath(name): UrlPath<String>) -> Response {
 
 /// DELETE moves the folder to `.trash/`, so a deleted page can be put back
 /// by hand. Its worker is left alone; the owner removes it like any worker.
+/// Its public link and domains go: a link left behind would make the next app
+/// given this name public at once.
 async fn remove(UrlPath(name): UrlPath<String>) -> Response {
     let dir = match existing(&name) {
         Ok(d) => d,
@@ -462,7 +466,23 @@ async fn remove(UrlPath(name): UrlPath<String>) -> Response {
     let dest = trash.join(format!("{name}-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S")));
     match std::fs::rename(&dir, &dest) {
         Ok(()) => {
-            tracing::info!(target: "amux::pages", page = %name, moved_to = %dest.display(), verdict = "page_trashed", "page moved to trash");
+            use super::static_files::{domains, public_links};
+            let home = crate::config::amux_home();
+            let links = public_links::update(&home, |links| {
+                let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(links).into_iter().partition(|l| l.kind == "page" && l.path == name);
+                *links = kept;
+                Ok(gone)
+            });
+            let unpublished = links.as_ref().map(Vec::len).unwrap_or(0);
+            match links {
+                Ok(gone) => {
+                    super::app_identity::forget_tree();
+                    domains::release(&home, gone.into_iter().flat_map(|l| l.domains).collect());
+                }
+                Err((_, why)) => tracing::warn!(target: "amux::pages", page = %name, why, measured = true, n_considered = 1,
+                    verdict = "page_link_left_behind", "a trashed page's public link could not be removed; it answers not found"),
+            }
+            tracing::info!(target: "amux::pages", page = %name, moved_to = %dest.display(), unpublished, verdict = "page_trashed", "page moved to trash");
             Json(json!({ "ok": true, "moved_to": dest, "worker": worker_for(&name) })).into_response()
         }
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not move the page: {e}")),
@@ -965,6 +985,21 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert!(body.contains("Sign in to view this page"), "{body}");
         assert!(!body.contains("tok123") && !body.contains("AmuxPages.mount"), "nothing of the page or the token leaks: {body}");
+    }
+
+    /// Left behind, the link made the next app with the name public at once.
+    #[tokio::test]
+    async fn deleting_an_app_takes_its_public_link_and_no_other() {
+        use crate::api::static_files::public_links::{load, update, Link};
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(test_root().join("gone-app")).unwrap();
+        std::fs::write(test_root().join("gone-app/index.html"), "<p>x</p>").unwrap();
+        let link = |id: &str, kind: &str, path: &str| Link { id: id.into(), kind: kind.into(), path: path.into(), approved_by: "owner".into(), ..Default::default() };
+        update(home.path(), |l| { l.extend([link("a1", "page", "gone-app"), link("b2", "page", "other-app"), link("c3", "file", "gone-app")]); Ok(()) }).unwrap();
+        assert_eq!(remove(UrlPath("gone-app".into())).await.status(), StatusCode::OK);
+        let left: Vec<String> = load(home.path()).into_iter().map(|l| l.id).collect();
+        assert_eq!(left, ["b2", "c3"]);
     }
 
     #[tokio::test]

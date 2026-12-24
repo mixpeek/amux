@@ -756,7 +756,7 @@ pub fn outbound_kind(method: &Method, path: &str) -> Option<&'static str> {
     }
     if path == "/api/page-links" || path == "/api/page-links/site-view"
         || (path.starts_with("/api/page-links/")
-            && (path.ends_with("/approve") || path.ends_with("/api") || path.ends_with("/app-token") || path.ends_with("/open")))
+            && (path.ends_with("/approve") || path.ends_with("/api") || path.ends_with("/app-token") || path.ends_with("/open") || path.contains("/domains")))
     {
         return Some("publish");
     }
