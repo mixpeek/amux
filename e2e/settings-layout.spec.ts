@@ -40,6 +40,10 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
     await expect(page.locator('#' + id), id + ' is not in Settings').toBeHidden();
   }
   await expect(page.locator('#style-guide-btn')).toBeHidden();
+  // The transcription status line is the size of the help text around it
+  // (owner, 2026-12-24); before, it drew larger than the paragraph above it.
+  const fs = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).fontSize);
+  expect(await fs('#transcription-status')).toBe(await fs('#settings-transcription-section > .connection-help'));
 
   // Device: the style guide is here.
   await item('device').click();

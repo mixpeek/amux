@@ -14656,6 +14656,14 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .transcription-provider.is-off { opacity: .75; }
 @media (max-width: 600px) { .transcription-use { grid-template-columns: 1fr; } }
 
+/* Settings text sizes (owner, 2026-12-24: "make sure settings is mobile optimized").
+   Help and status lines are one size, and a field's label reads as a label: on a
+   phone the 16px control font stays on the control itself, so iOS does not zoom.
+   The tab strip and buttons are 4a0855112's rules near .settings-tabs. */
+.settings-content .ui-help { font-size: var(--fs-sm); line-height: 1.5; }
+.settings-content .ui-field { font-size: var(--fs-md); font-weight: 600; }
+.settings-content .ui-field > :is(select, input) { font-weight: normal; }
+
 /* The worker's Files tab holds the Files view itself (app.js _peekFilesMount).
    The panel has no padding of its own, and the view fills it: the list scrolls
    inside, under the worker's tab row, on a phone as on a desktop. */

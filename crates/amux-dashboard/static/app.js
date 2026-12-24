@@ -75519,7 +75519,8 @@ function _settingsTab(name) {
 // transcription setting/config".
 function _transcriptionUsesText(u) {
   if (!u || !u.available) return 'nothing (' + ((u && u.why_unavailable) || 'no engine') + ')';
-  return u.engine === 'gemini' ? 'Gemini' : 'local ' + u.engine;
+  // Name the engine as the picker does: "local openai" read as if OpenAI ran on this server.
+  return u.engine === 'local' ? 'the local model' : _transcriptionEngineLabel(u.engine);
 }
 function _transcriptionRender(d) {
   const sel = document.getElementById('transcription-engine');
