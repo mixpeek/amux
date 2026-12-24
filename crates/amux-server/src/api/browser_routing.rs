@@ -186,6 +186,14 @@ mod tests {
     use super::{request_lock, Config};
 
     #[test]
+    fn a_sign_in_or_a_human_check_waits_for_the_person() {
+        let page = |secret: bool, title: &str| serde_json::json!({"url": "https://a.test/", "title": title, "text": "", "secret": secret});
+        assert_eq!(super::person_needed(&page(true, "Log in")), Some("a sign-in"));
+        assert_eq!(super::person_needed(&page(false, "Just a moment...")), Some("a check that a person is there"));
+        assert_eq!(super::person_needed(&page(false, "Orders")), None);
+    }
+
+    #[test]
     fn every_route_result_names_its_desktop() {
         use serde_json::json;
         let d = |v: serde_json::Value| super::route_desktop(&v);
@@ -402,6 +410,7 @@ pub fn routes() -> Router<AppState> {
         .route("/config", get(config).post(save))
         .route("/request", post(request))
         .route("/batch", post(super::browser_batch::batch))
+        .route("/wait-sign-in", post(wait_sign_in))
 }
 async fn config() -> Response {
     let chrome_root = crate::integrations::browser::chrome_user_data_dir();
@@ -580,6 +589,69 @@ pub(super) async fn one(state: &AppState, headers: &HeaderMap, session: &str, ve
     let (parts, b) = request(State(state.clone()), headers.clone(), Json(r)).await.into_parts();
     let bytes = axum::body::to_bytes(b, 64 << 20).await.unwrap_or_default();
     (parts.status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[derive(Deserialize)]
+struct WaitSignIn {
+    session: String,
+    #[serde(default)]
+    timeout_s: Option<u64>,
+}
+
+/// What still needs the person on this page, or None.
+fn person_needed(p: &Value) -> Option<&'static str> {
+    if bot_check(p).is_some() || captcha_check(p).is_some() {
+        return Some("a check that a person is there");
+    }
+    (p["secret"] == json!(true)).then_some("a sign-in")
+}
+
+/// `POST /api/browser/routing/wait-sign-in {session, timeout_s}`: stay on the
+/// page until the owner has signed in or passed its check. A worker used to
+/// end its turn at a sign-in and lose the page; Athena's agent waits
+/// (`chrome_wait_for`, mode sign_in, 105 s a call). It only reads, outside the
+/// route's lock, so the owner can use the page meanwhile.
+async fn wait_sign_in(headers: HeaderMap, Json(b): Json<WaitSignIn>) -> Response {
+    // A visible password or one-time-code field is a sign-in still open.
+    const PAGE: &str = "({url:location.href,title:document.title,text:((document.body&&document.body.innerText)||'').slice(0,600),\
+        secret:[...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code]')].some(e=>e.getClientRects().length>0)})";
+    let session = b.session.trim().to_string();
+    if session.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "explicit session required");
+    }
+    let caller = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if caller != session && !super::standing_approvals::is_owner_request(&headers) {
+        return error(StatusCode::FORBIDDEN, "session differs from caller identity");
+    }
+    let limit = Duration::from_secs(b.timeout_s.unwrap_or(105).clamp(5, 105));
+    let started = std::time::Instant::now();
+    let (mut first, mut clear) = (None::<&'static str>, 0);
+    let (done, page) = loop {
+        let page = match super::browser::connect_session(&session, None).await {
+            Ok((_, mut cdp)) => cdp.eval(PAGE, 5).await.unwrap_or(Value::Null),
+            Err(refused) => return refused,
+        };
+        super::browser::action_closed(&session).await;
+        // A page between two others answers nothing: that is not "signed in".
+        let need = if page.is_object() { person_needed(&page) } else { Some("a page that is loading") };
+        first = first.or(need);
+        clear = if need.is_none() { clear + 1 } else { 0 };
+        // Two reads in a row: a sign-in's password step comes after a page without one.
+        if clear >= 2 { break (true, page); }
+        if started.elapsed() >= limit { break (false, page); }
+        tokio::time::sleep(Duration::from_secs(if clear > 0 { 1 } else { 3 })).await;
+    };
+    let waited = started.elapsed().as_secs();
+    tracing::info!(session = %session, done, waited_s = waited, waited_for = first.unwrap_or("nothing"), measured = true, n_considered = 1,
+        verdict = if done { "browser_sign_in_passed" } else { "browser_sign_in_waiting" }, "waited for the owner at a sign-in");
+    let mut out = json!({ "ok": true, "done": done, "waited_s": waited, "waited_for": first,
+        "page": { "url": super::browser::audit_url(page["url"].as_str().unwrap_or("")), "title": page["title"] } });
+    out["next"] = json!(if done {
+        "amux browser route state   then go on; check the page shows the right account".to_string()
+    } else {
+        format!("amux browser route wait-sign-in   again, up to three times in all. {}", super::browser_next::owner_step(&session))
+    });
+    Json(out).into_response()
 }
 
 /// This session's route as last saved (which backend, page and profile).

@@ -7986,7 +7986,9 @@ takes x,y from route shot.
 A failed call carries "next", the command to run. "repeating" means the same
 call failed the same way three times: do what it says instead.
 A page that opens on a bot check moves to the computer by itself and says
-"moved". A CAPTCHA, a password or a 2-step prompt is the owner's.
+"moved". A CAPTCHA, a password or a 2-step prompt is the owner's: give the owner the
+dashboard link #browser=<you>, then stay on the page instead of ending your turn:
+amux browser route wait-sign-in        returns when they are through (up to 105 s a call)
 Verify the intended page effect after each action; ok means dispatch only.
 If the browser cannot accomplish the goal, move the page to the computer:
 amux browser route advance '{"reason":"describe the unmet goal"}'
@@ -8012,7 +8014,7 @@ ROUTE_HELP
       payload=$(VERB="$verb" SESSION="$session" BODY="$body" python3 - <<'PYROUTE'
 import json, os
 body=json.loads(os.environ["BODY"])
-if os.environ["VERB"]=="batch":
+if os.environ["VERB"] in ("batch","wait-sign-in"):
     if isinstance(body,list): body={"steps":body}
     print(json.dumps({**body,"session":os.environ["SESSION"]}))
 else:
@@ -8020,7 +8022,7 @@ else:
 PYROUTE
       ) || die "route body must be JSON"
       local result route_path=request
-      [[ "$verb" == "batch" ]] && route_path=batch
+      [[ "$verb" == "batch" || "$verb" == "wait-sign-in" ]] && route_path="$verb"
       # The payload goes on stdin, never as a curl argument: it carries whatever
       # the worker types, passwords included, and curl's argv is visible to every
       # process on the host (NetSuite login, 2026-10-26).

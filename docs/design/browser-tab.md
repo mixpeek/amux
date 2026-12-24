@@ -64,4 +64,5 @@ Watched once: a public practice form (name, size, topping, instructions) took th
 (open, read, batch), about 20 s after the site was allowed. It had waited about 50 s for a
 person to answer "Allow Athena to use httpbin.org?", which it asks for every new site.
 
-Not copied yet: the `sign_in` wait, and reading many public pages in one call.
+Copied too: the sign-in wait (`amux browser route wait-sign-in`). Not copied: reading many
+public pages in one call, because workers already have their own web fetch for that.

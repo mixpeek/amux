@@ -2979,6 +2979,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry { path: "/api/browser/routing/batch", methods: &["POST"] },
+    RouteEntry { path: "/api/browser/routing/wait-sign-in", methods: &["POST"] },
     RouteEntry { path: "/api/browser/login-where", methods: &["GET"] },
     RouteEntry { path: "/api/browser/login-check", methods: &["POST"] },
     RouteEntry { path: "/api/browser/sync-site", methods: &["POST"] },
