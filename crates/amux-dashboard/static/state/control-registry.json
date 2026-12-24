@@ -9018,6 +9018,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxLoadModels": {
+      "kind": "command._vxLoadModels",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxLoadSettings": {
       "kind": "command._vxLoadSettings",
       "feedback_required": true,
@@ -9026,6 +9032,18 @@
     },
     "_vxMediaSession": {
       "kind": "command._vxMediaSession",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxModelChanged": {
+      "kind": "command._vxModelChanged",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxModelTest": {
+      "kind": "command._vxModelTest",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

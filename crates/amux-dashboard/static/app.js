@@ -92719,6 +92719,15 @@ function _vxSkeleton(worker) {
     +     '<label class="vx-sel"><span>End when idle</span><select class="input" id="vx-idle" onchange="_vxSaveSetting(\'idle_minutes\', Number(this.value))"></select></label>'
     +     '<label class="vx-sel"><span>Audio device</span><select class="input" id="vx-device" onchange="_vxSetPref(\'device\', this.value)"><option value="">Default microphone</option></select></label>'
     +     '<label class="vx-sel"><span>Engine</span><select class="input" id="vx-engine" onchange="_vxEngineChanged(this.value)"></select></label>'
+    // The OpenAI model, its transcription model and Test (owner, 2026-12-24).
+    +     '<div class="vx-model" id="vx-model-box" hidden>'
+    +       '<label class="vx-sel"><span>Model</span><select class="input" id="vx-model" onchange="_vxModelChanged(\'model\', this.value)"></select></label>'
+    +       '<label class="vx-sel"><span>Transcription</span><select class="input" id="vx-transcribe" onchange="_vxModelChanged(\'transcribe\', this.value)"></select></label>'
+    +       '<label class="vx-sel"><span>Applies to</span><select class="input" id="vx-model-scope" onchange="this.dataset.touched=\'1\'"><option value="global">Every worker</option><option value="worker">Only this worker</option></select></label>'
+    +       '<div class="vx-model-test"><button class="btn" id="vx-model-test" data-repeatable onclick="_vxModelTest()">Test</button>'
+    +         '<span class="vx-model-result" id="vx-model-result" role="status" aria-live="polite"></span></div>'
+    +       '<div class="vx-model-note" id="vx-model-note"></div>'
+    +     '</div>'
     // Retention lives with the other settings, not as a box under the call.
     +     '<div class="vx-foot"><span id="vx-retention-line">Conversations are stored for 30 days and then automatically deleted.</span>'
     +       '<button class="btn" onclick="_vxRetentionToggle()">Manage retention</button></div>'
@@ -92760,6 +92769,7 @@ async function _vxRender() {
   _vxFillDevices();
   _vxLoadConfig(worker);
   _vxLoadSettings(worker);
+  _vxLoadModels(worker);
   _vxLoadHistory(worker);
   _vxDrawWave();
 }
@@ -92782,11 +92792,124 @@ async function _vxLoadConfig(worker) {
   const ok = engines.find(e => e.id === want && e.available);
   sel.value = ok ? want : 'browser';
   _vxEngineNote();
+  _vxPaintModels();
   const days = (_vxCfg && _vxCfg.retention_days) || 30;
   const line = document.getElementById('vx-retention-line');
   if (line) line.textContent = 'Conversations are stored for ' + days + ' day' + (days === 1 ? '' : 's') + ' and then automatically deleted.';
 }
-function _vxEngineChanged(v) { _vxSetPref('engine', v); _vxSetPref('provider_down', '0'); _vxEngineNote(); _vxFillVoices(); }
+function _vxEngineChanged(v) { _vxSetPref('engine', v); _vxSetPref('provider_down', '0'); _vxEngineNote(); _vxFillVoices(); _vxPaintModels(); }
+
+// THE MODEL IS A SETTING (owner, 2026-12-24: "make sure converse settings
+// configurable i can change gpt realtime and test it"). The list is OpenAI's
+// own (GET /api/converse/realtime-models, cached on the server). The choice
+// is saved through PUT /api/scope, for every worker or only this one, so every
+// device and the next call's mint read the same value. Test asks the chosen
+// model for one short text reply (POST /api/converse/realtime-test): no call,
+// no microphone, no audio.
+var _vxModels = null, _vxModelsFor = null;
+async function _vxLoadModels(worker, force) {
+  if (!force && _vxModels && _vxModelsFor === worker) { _vxPaintModels(); return; }
+  try {
+    const r = await fetch(API + '/api/converse/realtime-models?worker=' + encodeURIComponent(worker), { headers: _authHeaders() });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.models)) throw new Error(d.error || ('HTTP ' + r.status));
+    if (peekSession !== worker) return;
+    _vxModels = d; _vxModelsFor = worker;
+  } catch (e) {
+    _vxTrack('converse_models_load_failed', { error: String(e && e.message || e) });
+    _vxModels = null;
+  }
+  _vxPaintModels();
+}
+function _vxLayerLabel(layer) {
+  layer = String(layer || 'default');
+  return layer === 'worker' ? 'set for this worker'
+    : layer === 'global' ? 'set for every worker'
+    : layer.startsWith('group:') ? 'set for the group ' + layer.slice(6)
+    : layer === 'server.env' ? 'set in ~/.amux/server.env'
+    : 'the default';
+}
+function _vxPaintModels() {
+  const box = document.getElementById('vx-model-box');
+  if (!box) return;
+  box.hidden = !String(_vxEngineChosen()).startsWith('openai');
+  const sel = document.getElementById('vx-model'), tr = document.getElementById('vx-transcribe');
+  const sc = document.getElementById('vx-model-scope'), note = document.getElementById('vx-model-note');
+  const d = _vxModels;
+  if (!d) {
+    if (sel && !sel.options.length) sel.innerHTML = '<option value="">The models could not be loaded</option>';
+    return;
+  }
+  const cur = d.current || {}, dflt = d.defaults || {};
+  if (sel) {
+    sel.innerHTML = d.models.map(m => '<option value="' + esc(m.id) + '">' + esc(m.id) + (m.live ? ' (Live)' : '') + (m.id === dflt.model ? ' (default)' : '') + '</option>').join('');
+    sel.value = cur.model || '';
+  }
+  if (tr) {
+    tr.innerHTML = (d.transcribe_models || []).map(m => '<option value="' + esc(m) + '">' + esc(m) + (m === dflt.transcribe ? ' (default)' : '') + '</option>').join('');
+    tr.value = cur.transcribe || '';
+  }
+  if (sc && !sc.dataset.touched) sc.value = cur.model_layer === 'worker' ? 'worker' : 'global';
+  if (note) {
+    const lines = ['Model ' + cur.model + ' (' + _vxLayerLabel(cur.model_layer) + '), transcription ' + cur.transcribe + ' (' + _vxLayerLabel(cur.transcribe_layer) + '). A change applies from the next call.'];
+    lines.push(d.source === 'openai'
+      ? d.models.length + ' realtime model' + (d.models.length === 1 ? '' : 's') + ' from your OpenAI account' + (d.age_s ? ', listed ' + d.age_s + ' s ago' : '') + '.'
+      : (d.reason || 'Showing the models amux knows.'));
+    note.innerHTML = lines.map(l => '<div>' + esc(l) + '</div>').join('');
+  }
+}
+async function _vxModelChanged(which, value) {
+  const worker = peekSession, d = _vxModels;
+  if (!worker || !d || !value) return;
+  const sc = document.getElementById('vx-model-scope');
+  const level = sc && sc.value === 'worker' ? 'worker' : 'global';
+  const key = (d.keys || {})[which];
+  const label = which === 'model' ? 'Model' : 'Transcription model';
+  const body = { level, capability: 'env', value: { [key]: value } };
+  if (level === 'worker') body.name = worker;
+  try {
+    const r = await fetch(API + '/api/scope', { method: 'PUT', _skipOutbox: true,
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || ('HTTP ' + r.status));
+    _vxTrack('converse_model_saved', { which, level });
+    await _vxLoadModels(worker, true);
+    const layer = ((_vxModels || {}).current || {})[which === 'model' ? 'model_layer' : 'transcribe_layer'];
+    showToast(level === 'global' && layer === 'worker'
+      ? label + ' saved for every worker, but ' + worker + ' has its own; choose Only this worker to change it here'
+      : label + ' set to ' + value + (level === 'worker' ? ' for ' + worker : ' for every worker') + (_vx.active ? '; it applies from the next call' : ''));
+  } catch (e) {
+    _vxTrack('converse_model_save_failed', { which, error: String(e && e.message || e) });
+    showToast('Could not save the ' + label.toLowerCase() + ': ' + (e.message || e));
+    await _vxLoadModels(worker, true);
+  }
+  // The engine badge names the model.
+  _vxCfg = null;
+  _vxLoadConfig(worker);
+}
+async function _vxModelTest() {
+  const worker = peekSession;
+  const sel = document.getElementById('vx-model'), out = document.getElementById('vx-model-result'), btn = document.getElementById('vx-model-test');
+  const model = sel ? sel.value : '';
+  if (out) { out.className = 'vx-model-result'; out.textContent = 'Testing ' + (model || 'the model') + '...'; }
+  if (btn) btn.disabled = true;
+  let text = '', ok = false;
+  try {
+    const r = await fetch(API + '/api/converse/realtime-test', { method: 'POST', _skipOutbox: true,
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ model, worker }) });
+    const d = await r.json().catch(() => ({}));
+    if (!d.outcome) throw new Error(d.error || ('HTTP ' + r.status));
+    ok = !!d.ok;
+    text = ok ? d.message : (d.tested_model || model) + ' did not answer. ' + _vxExplain(d.reason || d.outcome).text;
+    if (d.live_note) text += ' ' + d.live_note;
+    _vxTrack('converse_model_test', { model, outcome: d.outcome, ms: d.ms || 0 });
+  } catch (e) {
+    text = 'The test could not run: ' + (e.message || e);
+    _vxTrack('converse_model_test', { model, outcome: 'error', error: String(e && e.message || e) });
+  }
+  if (btn) btn.disabled = false;
+  if (out) { out.className = 'vx-model-result ' + (ok ? 'vx-model-ok' : 'vx-engine-err'); out.textContent = text; }
+}
 
 // PER-WORKER SETTINGS (owner, 2026-12-13): voice, personality and the idle
 // auto end live on the server (GET/PUT /api/converse/<worker>/settings), so
@@ -93916,6 +94039,8 @@ async function _vxRtStart(id, resume) {
       await pc.setRemoteDescription({ type: 'answer', sdp: await ans.text() });
     }
     _vx.model = d.model;
+    // The call's log names the model it ran on.
+    _vxEvent('note', 'Model: ' + d.model + (d.voice ? ', voice ' + d.voice : '') + (d.api === 'live' ? ' (GPT-Live)' : ''));
     _vxClearError('openai');
     return true;
   } catch (e) {

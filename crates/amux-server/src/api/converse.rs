@@ -57,12 +57,12 @@ pub const VOICE_KEY: &str = "AMUX_CONVERSE_REALTIME_VOICE";
 pub const TRANSCRIBE_KEY: &str = "AMUX_CONVERSE_TRANSCRIBE_MODEL";
 /// Overrides the OpenAI API base (tests point it at a local stub).
 pub const BASE_KEY: &str = "AMUX_CONVERSE_OPENAI_BASE";
-const DEFAULT_MODEL: &str = "gpt-live-1.2";
+pub(crate) const DEFAULT_MODEL: &str = "gpt-live-1.2";
 /// Used where Live is not: the iOS app's own WebSocket call, and a refused Live session.
-const REALTIME_MODEL: &str = "gpt-realtime-2.1";
+pub(crate) const REALTIME_MODEL: &str = "gpt-realtime-2.1";
 const DEFAULT_VOICE: &str = "marin";
-const DEFAULT_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
-const OPENAI_BASE: &str = "https://api.openai.com/v1";
+pub(crate) const DEFAULT_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
+pub(crate) const OPENAI_BASE: &str = "https://api.openai.com/v1";
 /// A client secret only has to live long enough to open the WebRTC call.
 const SECRET_TTL_SECS: u64 = 120;
 pub(crate) const CONTEXT_MAX_CHARS: usize = 7000;
@@ -84,6 +84,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/converse/config", get(config))
         .route("/api/converse/tools", get(super::converse_tools::manifest_route))
         .route("/api/converse/sweep", post(sweep_now))
+        .route("/api/converse/realtime-models", get(super::converse_models::models_route))
+        .route("/api/converse/realtime-test", post(super::converse_models::test_route))
         .route("/api/converse/{worker}/realtime-session", post(realtime_session_route))
         .route("/api/converse/{worker}/tool", post(super::converse_tools::tool_route))
         .route("/api/converse/{worker}/context", get(context_route))
@@ -257,23 +259,52 @@ fn summary(v: &Value) -> Value {
 // ---- config -----------------------------------------------------------------
 
 /// The OpenAI key, read server-side only. Never returned, never logged.
-fn openai_key(home: &Path) -> Option<String> {
+pub(crate) fn openai_key(home: &Path) -> Option<String> {
     super::settings::effective_env(home, OPENAI_KEY).map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
 }
 
-fn knob(home: &Path, key: &str, dflt: &str) -> String {
+pub(crate) fn knob(home: &Path, key: &str, dflt: &str) -> String {
     super::settings::effective_env(home, key)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| dflt.to_string())
 }
 
-async fn config(State(state): State<AppState>) -> Response {
+/// A Converse knob for one worker, and the layer it came from. The Scope
+/// tab's files come first (worker, then its groups, then the fleet-wide
+/// `amux.env`), so a model the owner picks in Converse settings beats an old
+/// `server.env` line; then `server.env` and the process env; then the default.
+/// An empty worker reads the fleet-wide layer only.
+pub(crate) fn knob_for(home: &Path, worker: &str, key: &str, dflt: &str) -> (String, String) {
+    use crate::environment::{scope_files_in, Layer};
+    if let Some(r) = scope_files_in(home, if valid_worker(worker) { worker } else { "" }, key) {
+        let layer = match r.layer {
+            Layer::Worker => "worker".to_string(),
+            Layer::Group(g) => format!("group:{g}"),
+            Layer::Global => "global".to_string(),
+            Layer::ServerEnv => "server.env".to_string(),
+            Layer::Process => "process".to_string(),
+        };
+        return (r.value.trim().to_string(), layer);
+    }
+    match super::settings::effective_env(home, key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        Some(v) => (v, "server.env".to_string()),
+        None => (dflt.to_string(), "default".to_string()),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct WorkerQuery {
+    #[serde(default)]
+    worker: String,
+}
+
+async fn config(State(state): State<AppState>, Query(q): Query<WorkerQuery>) -> Response {
     let home = crate::config::amux_home();
     let (days, days_source) = retention_days(&home);
     let has_key = openai_key(&home).is_some();
-    let model = knob(&home, MODEL_KEY, DEFAULT_MODEL);
-    let voice = knob(&home, VOICE_KEY, DEFAULT_VOICE);
+    let (model, model_layer) = knob_for(&home, &q.worker, MODEL_KEY, DEFAULT_MODEL);
+    let (voice, _) = knob_for(&home, &q.worker, VOICE_KEY, DEFAULT_VOICE);
     let live = super::converse_live::is_live(&model);
     let backend = knob(&home, super::converse_live::BACKEND_KEY, super::converse_live::DEFAULT_BACKEND);
     // Speech to text through the Converse use's engines (api/stt.rs), with the
@@ -296,7 +327,7 @@ async fn config(State(state): State<AppState>) -> Response {
     let mut engines = vec![
             json!({"id": "openai", "label": if live { "OpenAI GPT-Live" } else { "OpenAI Realtime" }, "available": has_key, "default": true,
              "api": if live { "live" } else { "realtime" }, "native_model": if live { REALTIME_MODEL } else { model.as_str() },
-             "model": model, "voice": voice, "provider": "openai",
+             "model": model, "model_layer": model_layer, "model_key": MODEL_KEY, "voice": voice, "provider": "openai",
              "reason": if has_key && live {
                  format!("{model} talks and can see a camera or screen you share; {backend} runs the worker's tools. Billed per minute of call, plus the tool model.")
              } else if has_key {
@@ -793,7 +824,7 @@ async fn realtime_session_route(
             "reason": format!("{OPENAI_KEY} is not set in ~/.amux/server.env."),
         }))).into_response();
     };
-    let chosen = knob(&home, MODEL_KEY, DEFAULT_MODEL);
+    let (chosen, chosen_layer) = knob_for(&home, &worker, MODEL_KEY, DEFAULT_MODEL);
     let live = super::converse_live::is_live(&chosen);
     let model = if live { REALTIME_MODEL.to_string() } else { chosen.clone() };
     // The worker's own settings: its voice, personality and idle timeout.
@@ -801,7 +832,7 @@ async fn realtime_session_route(
     let live_voice = cfg["voice"].as_str().unwrap_or(DEFAULT_VOICE).to_string();
     let voice = if live && !REALTIME_VOICES.contains(&live_voice.as_str()) { DEFAULT_VOICE.to_string() } else { live_voice.clone() };
     let personality = cfg["personality"].as_str().unwrap_or("default").to_string();
-    let transcribe = knob(&home, TRANSCRIBE_KEY, DEFAULT_TRANSCRIBE);
+    let (transcribe, _) = knob_for(&home, &worker, TRANSCRIBE_KEY, DEFAULT_TRANSCRIBE);
     let base = knob(&home, BASE_KEY, OPENAI_BASE);
     let (st, w) = (state.clone(), worker.clone());
     let context = tokio::task::spawn_blocking(move || render_facts(&live_facts(&st, &w)))
@@ -817,7 +848,7 @@ async fn realtime_session_route(
         let started = std::time::Instant::now();
         match gl::create(&base, &key, &session).await {
             Ok(mut out) => {
-                tracing::info!(worker = %worker, model = %chosen, backend = %backend, voice = %live_voice, personality = %personality,
+                tracing::info!(worker = %worker, model = %chosen, model_layer = %chosen_layer, backend = %backend, voice = %live_voice, personality = %personality,
                     context_chars = context.chars().count(), resumed = !resume.trim().is_empty(),
                     create_ms = started.elapsed().as_millis() as u64, measured = true, n_considered = 1, verdict = "live_session_created",
                     "[converse] GPT-Live session created (key not logged)");
@@ -869,7 +900,7 @@ async fn realtime_session_route(
     let started = std::time::Instant::now();
     match mint(&base, &key, &body).await {
         Ok(mut out) => {
-            tracing::info!(worker = %worker, model = %model, voice = %voice, personality = %personality,
+            tracing::info!(worker = %worker, model = %model, model_layer = %chosen_layer, transcribe = %transcribe, voice = %voice, personality = %personality,
                 idle_minutes = cfg["idle_minutes"].as_f64().unwrap_or(0.0), context_chars = context.chars().count(),
                 transport = %transport, resumed = !resume.trim().is_empty(), tools = tool_names.len(),
                 mint_ms = started.elapsed().as_millis() as u64, verdict = "realtime_secret_minted",
@@ -911,9 +942,9 @@ async fn realtime_session_route(
 
 /// The voices a worker may speak with: the Realtime ones, and Live's own when
 /// the model is a Live one.
-fn voices(home: &Path) -> Vec<&'static str> {
+fn voices(home: &Path, worker: &str) -> Vec<&'static str> {
     let mut v = REALTIME_VOICES.to_vec();
-    if super::converse_live::is_live(&knob(home, MODEL_KEY, DEFAULT_MODEL)) { v.extend_from_slice(super::converse_live::LIVE_VOICES); }
+    if super::converse_live::is_live(&knob_for(home, worker, MODEL_KEY, DEFAULT_MODEL).0) { v.extend_from_slice(super::converse_live::LIVE_VOICES); }
     v
 }
 pub(crate) const REALTIME_VOICES: &[&str] = &["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
@@ -942,8 +973,8 @@ fn stored_settings(home: &Path, worker: &str) -> serde_json::Map<String, Value> 
 /// The worker's effective settings: what was set, else the default.
 pub(crate) fn settings(home: &Path, worker: &str) -> Value {
     let set = stored_settings(home, worker);
-    let voice_default = knob(home, VOICE_KEY, DEFAULT_VOICE);
-    let voice = set.get("voice").and_then(Value::as_str).filter(|v| voices(home).contains(v)).map(str::to_string).unwrap_or(voice_default);
+    let voice_default = knob_for(home, worker, VOICE_KEY, DEFAULT_VOICE).0;
+    let voice = set.get("voice").and_then(Value::as_str).filter(|v| voices(home, worker).contains(v)).map(str::to_string).unwrap_or(voice_default);
     let personality = set.get("personality").and_then(Value::as_str)
         .filter(|p| PERSONALITIES.iter().any(|(k, _, _)| k == p)).unwrap_or("default").to_string();
     let idle = set.get("idle_minutes").and_then(Value::as_f64).filter(|m| (0.0..=MAX_IDLE_MINUTES).contains(m)).unwrap_or(DEFAULT_IDLE_MINUTES);
@@ -956,9 +987,9 @@ fn settings_body(home: &Path, worker: &str) -> Value {
         "ok": true, "worker": worker, "measured": true, "n_considered": 3,
         "settings": settings(home, worker),
         "set": {"voice": set.contains_key("voice"), "personality": set.contains_key("personality"), "idle_minutes": set.contains_key("idle_minutes")},
-        "defaults": {"voice": knob(home, VOICE_KEY, DEFAULT_VOICE), "personality": "default", "idle_minutes": DEFAULT_IDLE_MINUTES},
+        "defaults": {"voice": knob_for(home, worker, VOICE_KEY, DEFAULT_VOICE).0, "personality": "default", "idle_minutes": DEFAULT_IDLE_MINUTES},
         "options": {
-            "voices": voices(home),
+            "voices": voices(home, worker),
             "personalities": PERSONALITIES.iter().map(|(k, l, _)| json!({"id": k, "label": l})).collect::<Vec<_>>(),
             "idle_minutes": IDLE_CHOICES,
         },

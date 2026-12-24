@@ -275,6 +275,7 @@ pub(crate) mod steering_store;
 pub(crate) mod conversation_carry;
 pub mod converse;
 mod converse_live;
+mod converse_models;
 pub mod converse_session;
 mod converse_log;
 mod converse_sideband;

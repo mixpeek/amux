@@ -9905,6 +9905,14 @@ button.cv-sec:hover { color:var(--text); }
 .vx-search { width:100%; min-height:44px; }
 .vx-snippet { color:var(--dim); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; }
 .vx-settings .vx-foot { grid-column:1 / -1; }
+.vx-model { grid-column:1 / -1; display:grid; grid-template-columns:1fr; gap:var(--space-2); }
+.vx-model[hidden] { display:none; }
+.vx-model-test { display:flex; align-items:center; gap:var(--space-2-5); flex-wrap:wrap; }
+.vx-model-test .btn { min-height:44px; }
+.vx-model-result { font-size:var(--fs-sm); color:var(--dim); flex:1; min-width:0; }
+.vx-model-result.vx-model-ok { color:var(--green); font-weight:600; }
+.vx-model-note { font-size:var(--fs-sm); color:var(--dim); display:flex; flex-direction:column; gap:var(--space-1); }
+.vx-model-note:empty { display:none; }
 .vx-type .input { flex:1; min-width:0; min-height:44px; }
 .vx-type .btn { min-height:44px; }
 .vx-settings { display:grid; grid-template-columns:1fr; gap:var(--space-2); }
@@ -9960,6 +9968,8 @@ button.cv-sec:hover { color:var(--text); }
    column on a wide screen. */
 @container (min-width: 600px) {
   .vx-settings { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .vx-model { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  .vx-model-test, .vx-model-note { grid-column:1 / -1; }
 }
 @container (min-width: 860px) {
   .vx-wrap { display:grid; grid-template-columns:minmax(0, 1fr) minmax(300px, 360px); align-items:start; }
