@@ -449,6 +449,28 @@ test('an owner relay is Human, a wrapped peer envelope is Workers, and harness p
   expect(kinds).toEqual(['human', 'session', 'session', 'amux', 'human', 'amux', 'amux']);
 });
 
+// The owner, 2026-12-23 8:44 PM: messages sent from a worker's chat read
+// Unclassified in the terminal. history holds two rows for one chat send, the
+// owner's (type user) and the chat's (type chat); a lone row keeps its kind.
+test('a message sent from chat reads Chat in the terminal, not Unclassified', async ({ page }) => {
+  const kinds = await page.evaluate(() => {
+    const w = window as any;
+    w.eval('peekSession = "chat-probe"');
+    const text = 'Also important that these multi-stage extractors can be composable with other extractors';
+    const h = w.eval('_cmdHistory');
+    h.push({ session: 'chat-probe', text, type: 'user' }, { session: 'chat-probe', text, type: 'chat' });
+    const out = [w._classifyPromptKind(text)];
+    h.splice(h.length - 1, 1);
+    out.push(w._classifyPromptKind(text));
+    h.splice(h.length - 1, 1);
+    h.push({ session: 'chat-probe', text, type: 'user' }, { session: 'chat-probe', text, type: 'system' });
+    out.push(w._classifyPromptKind(text));
+    h.splice(h.length - 2, 2);
+    return out;
+  });
+  expect(kinds).toEqual(['chat', 'human', 'unknown']);
+});
+
 test('rapid worker switch and reconnect cannot cross output, draft, status, card, or earlier-log identity', async ({ page }) => {
   const beacons: any[] = [];
   await page.route('**/api/client-debug', async route => {

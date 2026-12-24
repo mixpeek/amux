@@ -26572,6 +26572,12 @@ function _classifyPromptKind(promptText) {
     if (score === best) kinds.add(_msgKind(row));
   }
   if (kinds.size === 1) return [...kinds][0];
+  // A message the owner sends from a worker's chat is recorded twice with the
+  // same text: the owner's send (human) and the chat's own row (chat). Two
+  // kinds read as a conflict and every chat message showed "Unclassified" in
+  // the terminal (owner, 2026-12-23 8:44 PM). The pair is one message sent
+  // from chat, which is what the chat kind says.
+  if (kinds.size === 2 && kinds.has('human') && kinds.has('chat')) return 'chat';
   if (kinds.size > 1) return 'unknown';
   for (const [mark, kind] of _NON_HUMAN_PROMPT_MARKS) {
     if (clean.startsWith(mark)) return kind;
