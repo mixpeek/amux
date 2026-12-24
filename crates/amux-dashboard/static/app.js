@@ -15300,11 +15300,24 @@ function _homeEnter(view) {
   _homeEnsureTimer();
 }
 // Chat fills the screen below the tab bar, its composer at the bottom (the
-// same measurement Messages uses, _cvFit).
+// same measurement Messages uses, _cvFit). Measured when Home shows and again
+// whenever the body changes size: a banner above Home that opens, expands or
+// closes moves the view's top. Measured once, a banner closed after Home
+// opened left the view short by the banner's height, the composer high up and
+// blank screen under it (owner, 2026-12-24 "Fix on home chat").
+let _homeFitRaf = 0;
 function _homeFit() {
-  const view = document.getElementById('home-view'); if (!view) return;
-  requestAnimationFrame(() => view.style.setProperty('--mv-top', Math.max(0, view.getBoundingClientRect().top) + 'px'));
+  const view = document.getElementById('home-view');
+  if (!view || _homeFitRaf) return;
+  _homeFitRaf = requestAnimationFrame(() => {
+    _homeFitRaf = 0;
+    if (activeView !== 'home') return;
+    if (scrollY) window.scrollTo(0, 0);
+    const top = Math.max(0, Math.round(view.getBoundingClientRect().top)) + 'px';
+    if (view.style.getPropertyValue('--mv-top') !== top) view.style.setProperty('--mv-top', top);
+  });
 }
+if (window.ResizeObserver) new ResizeObserver(() => { if (activeView === 'home') _homeFit(); }).observe(document.body);
 window.addEventListener('resize', () => {
   if (activeView !== 'home') return;
   _homeFit();
