@@ -73,12 +73,15 @@ test('a proxy page in place of the answer is named, not shown as a parse error',
   expect(r.error).toBe('amux did not answer (HTTP 502 from the address in front of it)');
 });
 
-test('a Mac app that never answers this server hands the take to the page', async ({ page }) => {
+test('a Mac app that never answers this server hands the take to the page', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'the Mac app is a desktop window');
   await boot(page, true);
-  await page.route(/\/api\/dictate(\?|$)/, r => r.fulfill({ json: { id: 2, text: 'ok', engine: 'gemini' } }));
   await ev(page, "_dictStuckMs = 1200; _dictNativeStart(_dictNativeBridge())");
   await expect.poll(() => page.evaluate(() => (window as any)._mic), { timeout: 10_000 }).toBeGreaterThan(0);
   expect(await page.evaluate(() => (window as any)._asked)).toEqual(['start', 'cancel']);
   expect(await ev(page, '_dictNativeBridge()'), 'the next take starts in the page').toBeNull();
   await ev(page, '_dictClosePopup(true)');
+  // It answers after all: the app takes the next one.
+  await ev(page, "_dictNativeEvent({ type: 'started', take: 'tlate', setup_ms: 9000 })");
+  expect(await ev(page, '!!_dictNativeBridge()')).toBe(true);
 });

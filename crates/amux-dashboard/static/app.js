@@ -36272,7 +36272,7 @@ function _dictNativeWatch() {
     // An app that has never once answered a page from this server does not
     // dictate for it (before 2026-12-24 it dropped every server but its first,
     // silently). The page records instead, and starts there next time.
-    if (!n.heardAt && !localStorage.getItem('dict_native_ok') && now - n.at > Math.min(3000, _dictStuckMs)) { _dictNativeNoAnswer(n); return; }
+    if (!n.heardAt && !localStorage.getItem('dict_native_ok') && now - n.at > Math.min(6000, _dictStuckMs)) { _dictNativeNoAnswer(n); return; }
     if (n.stopAt) { if (now - n.stopAt > _dictStuckMs * 1.5) reason = 'native_never_finished'; }
     else if (now - (n.heardAt || n.at) > _dictStuckMs) reason = n.heardAt ? 'native_went_quiet' : 'native_never_started';
     if (reason) _dictTakeStuck(reason);
@@ -36318,6 +36318,11 @@ function _dictPillSays(t, ms) {
 }
 window._dictNativeEvent = function (ev, relayed) {
   if (!ev || !ev.type) return;
+  // The app does dictate for this server, however late it said so.
+  if (ev.type !== 'unavailable' && !localStorage.getItem('dict_native_ok')) {
+    localStorage.setItem('dict_native_ok', '1');
+    localStorage.removeItem('dict_native_off_until');
+  }
   // A take dropped for a silent microphone says nothing more: its cancel or
   // empty answer must not end the take that replaced it.
   if (ev.take && _dictSilentTakes.has(ev.take)) return;
@@ -36332,7 +36337,7 @@ window._dictNativeEvent = function (ev, relayed) {
     if (ev.type !== 'level') _dictBeacon('dict_native_event_rerouted', { type: ev.type, ev_take: ev.take || '' });
     return;
   }
-  if (_dictNative) { if (!_dictNative.heardAt) localStorage.setItem('dict_native_ok', '1'); _dictNative.heardAt = Date.now(); }
+  if (_dictNative) _dictNative.heardAt = Date.now();
   if (ev.type === 'level') {
     if (_dictNative) { const lv = +ev.v || 0; _dictFrames++; if (lv > _dictPeak) _dictPeak = lv; if (lv > 0.12) _dictVoiced++; _dictCtxState = 'native'; _dictLevel(ev.v); }
     return;
