@@ -776,6 +776,7 @@ extension AppDelegate {
     }
 
     func sendGlobe(_ combo: String) {
+        if GlobalDictation.shared.amuxKey(combo) { dlog("verdict=globe_key combo=\(combo) result=dictbar"); return }
         // A quiet test copy has no key window: its shown page stands in.
         // A running take owns 🌐, wherever focus has gone since.
         guard let c = NativeDictation.shared.owner ?? focusedPage() ?? (desktopTestMode ? controllers.first(where: { isShown($0) }) : nil) else { return }
