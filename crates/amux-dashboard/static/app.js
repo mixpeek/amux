@@ -87814,6 +87814,7 @@ function _recorderLiveSync() {
 }
 async function _recorderLivePoll() {
   const id = _recorderLiveId; if (!id) return;
+  const had = _recAskN[id] || 0;
   let d;
   try {
     const r = await fetch(API + '/api/recordings/sessions/' + encodeURIComponent(id) + '/live', {cache: 'no-store'});
@@ -87824,7 +87825,7 @@ async function _recorderLivePoll() {
   const v = _recLiveView(id);
   if ((d.tracks || []).filter(t => t !== 'video').length > 1) v.two = true;
   _recWordsPut(v, d.segments || [], 'poll');
-  if (JSON.stringify(_recAsks[id] || []) !== JSON.stringify(d.asks || []) && !_recAsking[id]) {
+  if (JSON.stringify(_recAsks[id] || []) !== JSON.stringify(d.asks || []) && !_recAsking[id] && had === (_recAskN[id] || 0)) {
     _recAsks[id] = d.asks || [];
     if (_recSideTab === 'ask' && _recDetail && _recDetail.id === id) _recRenderSide();
   }
@@ -88362,7 +88363,9 @@ function _recSrcBtn(src, at) {
   return at == null ? '' : '<button type="button" class="btn btn-text rec-src" title="Show where this was said" onclick="_recGoLine(' + esc(JSON.stringify(src || [])) + ',' + Number(at) + ')">' + esc(_recClock(at)) + '</button>';
 }
 // ---- "What did I miss?" and questions about a meeting ----
-const _recAsks = {}, _recAsking = {};
+// _recAskN counts answers per recording: a poll sent before one arrived does not
+// know it, and dropped it from the screen until the next poll.
+const _recAsks = {}, _recAsking = {}, _recAskN = {};
 let _recAwayAt = 0, _recLooking = true, _recAskDraft = '';
 // When you last stopped looking: another app in front, or another tab.
 function _recLook(on) { if (_recLooking && !on) _recAwayAt = Date.now(); _recLooking = on; }
@@ -88396,6 +88399,7 @@ async function _recAsk(mode, question) {
     if (!r.ok || !out.ask) throw new Error(out.error || ('HTTP ' + r.status));
     if (question === _recAskDraft.trim()) _recAskDraft = '';
     (_recAsks[id] = _recAsks[id] || []).push(out.ask);
+    _recAskN[id] = (_recAskN[id] || 0) + 1;
     if (_recDetail && _recDetail.id === id && !_recDetail.live) (_recDetail.asks = _recDetail.asks || []).push(out.ask);
   } catch (e) { showToast('No answer: ' + ((e && e.message) || 'offline'), 'error'); }
   finally { delete _recAsking[id]; if (_recDetail && _recDetail.id === id && _recSideTab === 'ask') _recRenderSide(); }

@@ -142,7 +142,8 @@ test('a page with no event stream sees the same words by asking', async ({ page 
 });
 
 test('"What did I miss?" answers with moments you can open, and one press asks once', async ({ page }) => {
-  await open(page, empty());
+  const state: any = empty();
+  await open(page, state);
   await app(page, Array.from({ length: 40 }, (_, i) => seg(`system-0-${i + 1}`, i * 4000, `Line number ${i + 1} of the meeting.`)));
   let calls = 0, asked: any = null;
   let release = () => {};
@@ -150,7 +151,9 @@ test('"What did I miss?" answers with moments you can open, and one press asks o
   await page.route(`**/api/recordings/${ID}/ask`, async (r) => {
     calls++; asked = r.request().postDataJSON();
     await held;
-    await r.fulfill({ json: { ok: true, ask: { mode: asked.mode, question: asked.question, answers: [{ text: 'The launch moved to March.', src: ['system-0-3'], at_ms: 8000 }] } } });
+    const ask = { mode: asked.mode, question: asked.question, answers: [{ text: 'The launch moved to March.', src: ['system-0-3'], at_ms: 8000 }] };
+    state.live.asks.push(ask);   // the server keeps it, so a later poll has it too
+    await r.fulfill({ json: { ok: true, ask } });
   });
   await expect(page.locator('#rec-side .rec-tab[data-s="ask"]'), 'open by itself while there is no summary').toHaveClass(/active/);
   const missed = page.locator('.rec-ask-quick button', { hasText: 'What did I miss?' });
@@ -161,6 +164,17 @@ test('"What did I miss?" answers with moments you can open, and one press asks o
   await expect(page.locator('.rec-asks li')).toContainText('The launch moved to March.');
   expect(calls).toBe(1);
   expect(asked.mode).toBe('missed');
+  // A poll sent before the answer, answered after it, does not take it away.
+  await page.evaluate(async (id) => {
+    const w = window as any, real = w.fetch;
+    w.fetch = async (u: any, o: any) => {
+      if (!String(u).endsWith('/live')) return real(u, o);
+      w.eval(`(_recAsks['${id}'] = _recAsks['${id}'] || []); _recAskN['${id}'] = (_recAskN['${id}'] || 0) + 1`);
+      return new Response(JSON.stringify({ ok: true, segments: [], errors: [], tracks: ['mic', 'system'], streaming: true, asks: [] }), { status: 200 });
+    };
+    try { await w.eval('_recorderLivePoll()'); } finally { w.fetch = real; }
+  }, ID);
+  await expect(page.locator('.rec-asks li')).toContainText('The launch moved to March.');
   await page.locator('.rec-asks .rec-src').click();
   await expect(page.locator('.rec-line.at')).toContainText('Line number 3 of');
   await expect(page.locator('.rec-line.at')).toBeInViewport();
