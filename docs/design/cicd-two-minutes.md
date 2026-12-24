@@ -485,3 +485,24 @@ The pre-commit hook's workspace cargo check was first on this list (one commit w
 hours). a9134f87c fixed it: on a critical host that check is left to the land gate and CI.
 
 After adding or splitting a check, run `python3 scripts/ci-checks.py refresh` once main is green.
+
+## 2026-12-24, seventh audit: load wait 300 s to 60 s, and Rust off the Mac
+
+Audit: land gate p50 4549 s, p90 11126 s over 98 runs; slowest legs rust 3657 s, pool 1472 s,
+push_hooks 431 s, load_wait 300 s; push to live p50 106 s.
+
+**Load wait.** Over the last 24 h of `land_gate verdict=` lines in `~/.amux/logs/land-gate.log`:
+50 gates went to the CI line, 36 waited the full 300 s and ran anyway (`load_ran_anyway`), 9 found
+the host under the limit (`load_ok`), 6 skipped. The 36 waits are 10800 s that changed nothing,
+since the host sits at 3 to 4.7 load per core all day against a 2.0 limit. The default goes to 60 s
+(`AMUX_LAND_GATE_LOAD_WAIT_S` still overrides it). Expected after: the load_wait leg reads 60 s at
+p50 and each loaded gate is about 240 s shorter. The sixth audit's commit for the same change
+(0c165ecc0) never reached main; this one replaces it.
+
+**Rust, the slowest leg.** The owner moved land checks from the Hetzner pool (one 8-core box, 27
+min p50 a check, 19 of 39 failed) to Mixpeek's GKE runners (MSG-165468), so CI work there speeds
+both repositories. amux side: `scripts/land-runner/Dockerfile` and `land-runner-image.yml`; Mixpeek
+side: set `amux-land` in `ci/runner/gke/render.py` on a second `ci-eph-spot` node (c3d-standard-16
+spot, about 0.17 USD an hour while a check runs). mixpeek-dev, which earlier sections name, was
+deleted around 12-07 and is no longer an option. Before and after numbers for the pool leg go here
+once real checks have run on it.
