@@ -98,7 +98,7 @@ class Import(unittest.TestCase):
         self.assertEqual(set(self.s.puts), {b"\xff\xd8"}, "every upload is a JPEG")
         self.assertEqual([x["feature_extractor_name"] for x in self.s.extractors], ["universal_extractor", "image_extractor"], "the one that was there stays")
         one = next(m for m in self.s.up.values() if m["file_name"] == "p01.png")
-        self.assertEqual((one["taken_at"], one["latitude"], one["description"], one["width"], one["height"]), (1500000000000, 38.7, "tram", 40, 30))
+        self.assertEqual((one["taken_at"], one["latitude"], one["description"], one["px_width"], one["px_height"]), (1500000000000, 38.7, "tram", 40, 30))
         before = len(self.s.up)
         code, d = self.go()
         self.assertEqual((code, d["indexed"], d["skipped"], d["failed"]), (0, 0, 21, 2))

@@ -16,14 +16,14 @@ A document's fields. Only `document_id` and a picture are required. A missing fi
 | `thumbnail_url` or `image_url` | the grid's picture. A video's is one of its frames |
 | `full_url`, `video_url` | what the viewer opens |
 | `taken_at` | Unix milliseconds |
-| `width`, `height`, `duration_s` | pixels and seconds |
+| `px_width`, `px_height`, `duration_s` | pixels and seconds. `width` and `height` are read too, but Mixpeek's `image_extractor` overwrites those with nothing |
 | `latitude`, `longitude`, `place`, `camera`, `file_name`, `description` | as recorded |
 | `labels` | a list of words, shown as Things |
 | `kind` | `screenshot`, `document` or `selfie`, else absent |
 
 ## Search
 
-The whole phrase goes to `photo_search`. Beside it, amux reads what the phrase asks for (`api/photos_query.rs`): photo or video, screenshot, document or selfie, and dates. A 19 KB linear model reads the first two and rules read the dates. Those become filters on what the retriever returned, shown as chips the person can remove.
+The whole phrase goes to `photo_search`, which drops matches scoring under 0.03, so a search for something you never photographed can come back empty. Beside it, amux reads what the phrase asks for (`api/photos_query.rs`): photo or video, screenshot, document or selfie, and dates. A 19 KB linear model reads the first two and rules read the dates. Those become filters on what the retriever returned, shown as chips the person can remove.
 
 The filters run after retrieval, so a narrow one over a large library can leave few results. Moving them into the retriever is the next step once both backends take optional filters.
 

@@ -155,13 +155,14 @@ fn rows(v: &Value) -> Result<Vec<Value>, String> {
 pub fn item(doc: &Value, media: &dyn Fn(&str) -> String) -> Option<Value> {
     let s = |k: &str| doc.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
     let n = |k: &str| doc.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+    let size = |k: &str, or: &str| n(k).or_else(|| n(or)).filter(|x| *x > 0.0);
     let id = s("document_id")?;
     let thumb = s("thumbnail_url").or_else(|| s("image_url"))?;
     let video = s("media_type") == Some("video");
     let full = if video { s("video_url").or_else(|| s("source_video_url")) } else { s("full_url").or_else(|| s("image_url")) };
     Some(json!({
         "id": id, "type": if video { "video" } else { "photo" },
-        "taken": n("taken_at"), "aw": n("width").filter(|w| *w > 0.0), "ah": n("height").filter(|h| *h > 0.0),
+        "taken": n("taken_at"), "aw": size("px_width", "width"), "ah": size("px_height", "height"),
         "duration": n("duration_s").unwrap_or(0.0), "name": s("file_name"), "photo_id": s("photo_id"),
         "lat": n("latitude"), "lon": n("longitude"), "place": s("place"), "camera": s("camera"),
         "description": s("description"), "kind": s("kind"),
@@ -193,6 +194,8 @@ mod tests {
             "taken_at": 1.6e12, "width": 0, "height": 1080, "duration_s": 9.5}), &m).unwrap();
         assert_eq!((v["type"].as_str(), v["thumb"].as_str(), v["src"].as_str()), (Some("video"), Some("/m?t.jpg"), Some("/m?v.mp4")));
         assert!(v["aw"].is_null(), "a zero width is unknown, not a width");
+        let v = item(&json!({"document_id": "d3", "thumbnail_url": "t", "px_width": 40, "px_height": 30, "width": null}), &m).unwrap();
+        assert_eq!((v["aw"].as_f64(), v["ah"].as_f64()), (Some(40.0), Some(30.0)));
         assert!(item(&json!({"document_id": "d2"}), &m).is_none());
         assert!(rows(&json!({"detail": "x"})).is_err(), "no list is not an empty library");
         assert_eq!(rows(&json!({"documents": [1]})).unwrap().len(), 1);
