@@ -6642,6 +6642,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recMenu": {
+      "kind": "command._recMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recOpenFile": {
+      "kind": "command._recOpenFile",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recOpenFolder": {
+      "kind": "command._recOpenFolder",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recRename": {
       "kind": "command._recRename",
       "feedback_required": true,

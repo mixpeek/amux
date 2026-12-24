@@ -50467,10 +50467,23 @@ function _fileViewRefresh() {
   else if (activeView === 'craft') _craftLoad();
   else loadFiles(_filesPath);
 }
-function _showFilesMenu(path, btn, type) {
+// `opts.lead` puts a view's own items first ({label, run, attr}), and
+// `opts.omit` drops shared ones that would break that view (a recording's
+// sidecar names its audio file, so the Record tab omits rename and delete).
+function _showFilesMenu(path, btn, type, opts) {
   document.querySelectorAll('.explore-menu-popup').forEach(el => el.remove());
   const popup = document.createElement('div');
   popup.className = 'explore-menu-popup';
+  const omit = new Set((opts && opts.omit) || []);
+  for (const it of ((opts && opts.lead) || [])) {
+    const b = document.createElement('button');
+    b.className = 'explore-menu-item';
+    b.textContent = it.label;
+    if (it.attr) b.setAttribute(it.attr, '');
+    b.onclick = () => { popup.remove(); it.run(); };
+    popup.appendChild(b);
+  }
+  if (popup.childElementCount) popup.appendChild(Object.assign(document.createElement('div'), {className: 'card-menu-sep'}));
   // Copy path
   const copyItem = document.createElement('button');
   copyItem.className = 'explore-menu-item';
@@ -50501,11 +50514,13 @@ function _showFilesMenu(path, btn, type) {
     popup.appendChild(pinItem);
   }
   // Rename
-  const renItem = document.createElement('button');
-  renItem.className = 'explore-menu-item';
-  renItem.textContent = 'Rename';
-  renItem.onclick = () => { popup.remove(); _fsRename(path, _fileViewRefresh); };
-  popup.appendChild(renItem);
+  if (!omit.has('rename')) {
+    const renItem = document.createElement('button');
+    renItem.className = 'explore-menu-item';
+    renItem.textContent = 'Rename';
+    renItem.onclick = () => { popup.remove(); _fsRename(path, _fileViewRefresh); };
+    popup.appendChild(renItem);
+  }
   // Download (files only)
   if (type !== 'dir' && type !== 'directory') {
     const dlItem = document.createElement('button');
@@ -50529,6 +50544,7 @@ function _showFilesMenu(path, btn, type) {
     popup.appendChild(zipItem);
   }
   // Delete
+  if (omit.has('delete')) { _filesMenuPlace(popup, btn); return; }
   const delItem = document.createElement('button');
   delItem.className = 'explore-menu-item';
   delItem.style.color = 'var(--red)';
@@ -86066,7 +86082,11 @@ async function _recorderRecover() {
 
 function _recorderReady(m, force) {
   if (!['local', 'failed'].includes(m.state)) return false;
-  if (force) return true;
+  if (force === true) return true;
+  // The network coming back (or the app coming to the front) is the signal
+  // the connection backoff waits for, so a note waiting only on the network
+  // goes now. A server refusal keeps its own backoff and retry budget.
+  if (force === 'reconnect' && m.state === 'local') return true;
   if (m.state === 'failed' && (m.attempts || 0) >= _RECORDER_MAX_AUTO) return false;
   const wait = m.state === 'failed'
     ? Math.min(600000, 5000 * Math.pow(2, m.attempts || 0))
@@ -86074,8 +86094,11 @@ function _recorderReady(m, force) {
   return Date.now() - (m.last_attempt || 0) > wait;
 }
 
+let _recorderSyncAgain = false;
 async function _recorderSync(force) {
-  if (_recorderSyncing || navigator.onLine === false) return;
+  if (navigator.onLine === false) return;
+  // A reconnect that arrives mid-pass runs once more after it, never dropped.
+  if (_recorderSyncing) { if (force) _recorderSyncAgain = force; return; }
   if (!_recorderUsed() && !_recorderInited) return;
   _recorderSyncing = true;
   let synced = 0;
@@ -86084,7 +86107,7 @@ async function _recorderSync(force) {
     const liveId = _recorderLive && _recorderLive.id;
     const recs = (await _recorderList()).filter(m => m.id !== liveId).sort((a, b) => a.started_at - b.started_at);
     for (const m of recs) {
-      if (!_recorderReady(m, force === true)) continue;
+      if (!_recorderReady(m, force)) continue;
       if (await _recorderUpload(m)) synced++;
       if (navigator.onLine === false) break;
     }
@@ -86097,6 +86120,7 @@ async function _recorderSync(force) {
     if (synced) await _recorderLoadServer();
     _recorderRender();
   }
+  if (_recorderSyncAgain) { const again = _recorderSyncAgain; _recorderSyncAgain = false; _recorderSync(again); }
 }
 
 async function _recorderScheduleSync() {
@@ -86583,7 +86607,9 @@ function _recRenderDetail() {
       ['Tracks', d.media === 'video' ? 'video' : (ses.tracks || ['mic']).join(', ')], ['Source', d.source || ''], ['Gaps', ses.gaps ? ses.gaps.length + (ses.gap_ms ? ' (' + _recClock(ses.gap_ms) + ')' : '') : '0'],
       ['Partial', d.partial ? 'yes' : 'no'], ['Transcript', (t.engine || '') + (t.live ? ', built live' : '') + (t.md ? ' · ' + t.md : '')],
       ['Notes', (d.notes && d.notes.md) || ''], ['Id', d.id]];
-    body.innerHTML = '<table class="rec-details">' + rows.filter(r => r[1]).map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</table>';
+    body.innerHTML = '<table class="rec-details">' + rows.filter(r => r[1]).map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</table>'
+      + (d.path ? '<div class="recorder-actions"><button class="btn" type="button" onclick="_recOpenFile(\'' + escJs(d.id) + '\')">Open file</button>'
+        + '<button class="btn" type="button" onclick="_recOpenFolder()">Open folder</button></div>' : '');
   }
 }
 // "1:05", "65", "1:02:03" -> ms; null when it does not read as a time.
@@ -86860,17 +86886,18 @@ function _recorderMerged() {
 function _recorderHasLocalAudio(l) { return !!l && l.state !== 'empty' && (l.state !== 'synced' || !!l.keep_local); }
 
 function _recorderSyncWords(row) {
+  // The four states a voice note moves through: saved on this device, uploading, on amux, failed and why.
   const l = row.local;
-  if (!l) return {cls: 'synced', text: 'Synced to the folder'};
+  if (!l) return {cls: 'synced', text: 'On the amux machine'};
   const err = l.error ? ': ' + l.error : '';
   switch (l.state) {
-    case 'recording': return {cls: 'recording', text: 'Recording'};
-    case 'syncing': return {cls: 'syncing', text: 'Syncing'};
-    case 'synced': return {cls: 'synced', text: l.keep_local ? 'Synced to the folder (also kept on this device)' : 'Synced to the folder'};
-    case 'failed': return {cls: 'failed', text: 'Sync failed' + err};
-    case 'conflict': return {cls: 'failed', text: 'Not synced' + (err || ': the folder holds different audio under this id')};
+    case 'recording': return {cls: 'recording', text: 'Recording, saved on this device as it goes'};
+    case 'syncing': return {cls: 'syncing', text: 'Uploading'};
+    case 'synced': return {cls: 'synced', text: l.keep_local ? 'On the amux machine (also kept on this device)' : 'On the amux machine'};
+    case 'failed': return {cls: 'failed', text: 'Upload failed' + err};
+    case 'conflict': return {cls: 'failed', text: 'Not uploaded' + (err || ': the folder holds different audio under this id')};
     case 'empty': return {cls: 'empty', text: 'Nothing was captured'};
-    default: return {cls: 'local', text: 'On this device, waiting to sync' + (l.error ? ' (' + l.error + ')' : '')};
+    default: return {cls: 'local', text: 'Saved on this device, uploads when amux is reachable' + (l.error ? ' (' + l.error + ')' : '')};
   }
 }
 function _recorderTranscriptWords(row) {
@@ -86911,7 +86938,9 @@ async function _recorderRender() {
   const rows = _recorderMerged();
   let h = '';
   if (_recorderServerErr) h += '<div class="ui-help recorder-note">' + esc(_recorderServerErr) + '</div>';
-  if (_recorderServerDir) h += '<div class="ui-help recorder-note">Folder: ' + esc(_recorderServerDir) + '</div>';
+  // The folder is a plain folder: Open folder shows it in Files, where every file opens in its viewer.
+  if (_recorderServerDir) h += '<div class="ui-help recorder-note recorder-folder-row"><span class="recorder-folder-path">Folder: ' + esc(_recorderServerDir) + '</span>'
+    + '<button class="btn" type="button" id="recorder-open-folder" onclick="_recOpenFolder()">Open folder</button></div>';
   if (!rows.length) h += '<div class="recorder-empty">No recordings yet.</div>';
   let day = '';
   const q = _recQuery.trim().toLowerCase();
@@ -86937,8 +86966,9 @@ async function _recorderRender() {
     if (s && s.notes && s.notes.status === 'done') actions += '<button class="btn" type="button" onclick="_recorderShowNotes(\'' + id + '\')">Notes</button>';
     else if (s && s.transcript && s.transcript.status === 'done' && !(s.notes && s.notes.status === 'pending')) actions += '<button class="btn" type="button" onclick="_recorderWriteNotes(\'' + id + '\')">Write notes</button>';
     if (l && (l.state === 'failed' || l.state === 'conflict')) actions += '<button class="btn primary" type="button" onclick="_recorderRetry(\'' + id + '\')">Retry sync</button>';
-    if (s && s.transcript && (s.transcript.status === 'failed' || s.transcript.status === 'unavailable')) actions += '<button class="btn" type="button" onclick="_recorderRetranscribe(\'' + id + '\')">Transcribe again</button>';
     if (l && l.state !== 'recording' && l.state !== 'syncing' && (l.state !== 'synced' || l.keep_local)) actions += '<button class="btn danger" type="button" onclick="_recorderDeleteLocal(\'' + id + '\')">Delete from this device</button>';
+    // Everything else a file can do sits behind the same ⋯ menu the Files view uses.
+    if (s && s.path) actions += '<button class="btn rec-more" type="button" data-rec-more aria-label="More for this recording" title="More" aria-haspopup="menu" onclick="_recMenu(\'' + id + '\', this)">' + _icon('ellipsis') + '</button>';
     const people = s && s.meeting && (s.meeting.attendees || []).length;
     const live = row.id === _recorderCurrentId();
     h += '<div class="recorder-item' + (row.id === _recSel ? ' selected' : '') + (live ? ' live' : '') + '" data-rec-id="' + id + '" data-sync-state="' + esc((l && l.state) || 'synced') + '" onclick="if(!event.target.closest(\'button\'))_recSelect(this.dataset.recId)">'
@@ -86972,6 +87002,44 @@ function _recAfterList(rows) {
     JSON.stringify(s.send_to || []), s.meeting && s.meeting.title].join('|') : 'local');
   if (sig !== _recSig) { _recSig = sig; _recLoadDetail(_recSel); }
   document.querySelectorAll('#recorder-list .recorder-item').forEach(e => e.classList.toggle('selected', e.dataset.recId === _recSel));
+}
+
+// A recording is a file in the recordings folder, so it opens in the same
+// viewer as any other file, and the folder opens in Files.
+function _recOpenFile(id) {
+  const s = _recorderServer.find(x => x.id === id) || (_recDetail && _recDetail.id === id ? _recDetail : null);
+  if (!s || !s.path) { showToast('This recording is not in the folder yet'); return; }
+  openFilePreview(s.path);
+}
+function _recFolderOf(p) { return String(p || '').replace(/\/[^/]*$/, '') || '/'; }
+function _recTranscriptPath(s) {
+  const md = s && s.transcript && s.transcript.status === 'done' && s.transcript.md;
+  return md ? _recFolderOf(s.path) + '/' + md : '';
+}
+// The recording's ⋯: its own items (send, share, folder, transcript) first,
+// then the shared file menu for the audio or video file.
+function _recMenu(id, btn) {
+  const s = _recorderServer.find(x => x.id === id) || (_recDetail && _recDetail.id === id ? _recDetail : null);
+  if (!s || !s.path) { showToast('This recording is not in the folder yet'); return; }
+  const tpath = _recTranscriptPath(s);
+  const lead = [
+    {label: 'Open', attr: 'data-rec-open-file', run: () => openFilePreview(s.path)},
+    {label: 'Send to worker', run: async () => { await _recSelect(id); _recSetSide('workers'); }},
+    {label: 'Share link', run: () => _fileMakePublic(s.trim && s.trim.path ? s.trim.path : s.path)},
+    {label: 'Open folder', run: () => _openPathInFiles(_recFolderOf(s.path))},
+    {label: 'Copy folder path', run: () => { _copyExplorePath(_recFolderOf(s.path)); showToast('Folder path copied'); }},
+  ];
+  if (tpath) {
+    lead.push({label: 'Open transcript', run: () => openFilePreview(tpath)});
+    lead.push({label: 'Copy transcript path', run: () => { _copyExplorePath(tpath); showToast('Transcript path copied'); }});
+  }
+  if (s.transcript && (s.transcript.status === 'failed' || s.transcript.status === 'unavailable')) lead.push({label: 'Transcribe again', run: () => _recorderRetranscribe(id)});
+  _showFilesMenu(s.path, btn, 'file', {lead, omit: ['rename', 'delete']});
+}
+function _recOpenFolder() {
+  const dir = _recorderServerDir || (_recorderConfig && _recorderConfig.dir) || '';
+  if (!dir) { showToast('The recordings folder is unknown while amux is unreachable'); return; }
+  _openPathInFiles(dir);
 }
 
 async function _recorderPlay(id) {
@@ -87398,12 +87466,16 @@ document.addEventListener('visibilitychange', () => {
       _recorderWakeLock();
     }
   }
-  if (_recorderUsed()) _recorderSync();
+  if (_recorderUsed()) _recorderSync('reconnect');
 });
 window.addEventListener('pagehide', () => {
   try { if (_recorderMedia && _recorderMedia.state === 'recording') _recorderMedia.requestData(); } catch (e) {}
 });
-window.addEventListener('online', () => { if (_recorderUsed()) setTimeout(() => _recorderSync(), 1500); });
+window.addEventListener('online', () => {
+  if (!_recorderUsed()) return;
+  _recorderBeacon('reconnect_sync', { trigger: 'online' });
+  setTimeout(() => _recorderSync('reconnect'), 1500);
+});
 if (_recorderUsed()) setTimeout(() => _recorderSync(), 5000);
 
 // Open a path in the Files view, closing any preview or peek that would hide it.
