@@ -112,7 +112,9 @@ test('a recording that failed is transcribed again through the engine Dictate us
     await page.evaluate(() => switchView('record'));
     const row = page.locator(`.recorder-item[data-rec-id="${id}"]`);
     await expect(row).toContainText('Transcription failed');
-    await row.getByRole('button', { name: 'Transcribe again' }).click();
+    // In the card's ⋯ menu since 3e67bdaab.
+    await row.locator('[data-rec-more]').click();
+    await page.locator('.explore-menu-popup').getByText('Transcribe again', { exact: true }).click();
     await expect(page.getByText('Transcription queued')).toBeVisible();
     await expect.poll(async () => (await api(page, tok, 'GET', `/api/recordings/${id}`)).transcript?.status, { timeout: 60_000 }).toBe('done');
     const rec = await api(page, tok, 'GET', `/api/recordings/${id}`);

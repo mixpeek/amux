@@ -1234,11 +1234,20 @@ test('Converse: with no OpenAI credits the call carries on with the free voice, 
     delete w.SpeechRecognition; delete w.webkitSpeechRecognition;
     w.__native = [];
     w.webkit = Object.assign(w.webkit || {}, { messageHandlers: Object.assign((w.webkit || {}).messageHandlers || {}, { amuxConverse: { postMessage: (m: any) => w.__native.push(m) } }) });
-    navigator.mediaDevices.getUserMedia = async () => {
+    // On the prototype: Safari can drop a property set on navigator.mediaDevices itself.
+    MediaDevices.prototype.getUserMedia = async () => {
       const ctx = new AudioContext(), osc = ctx.createOscillator(), gain = ctx.createGain(), dest = ctx.createMediaStreamDestination();
       osc.frequency.value = 220; gain.gain.value = 0; osc.connect(gain); gain.connect(dest); osc.start();
       w.__talk = (on: boolean) => { gain.gain.value = on ? 0.4 : 0; };
       return dest.stream;
+    };
+    delete (navigator.mediaDevices as any).getUserMedia;
+    // Playwright cannot read a Blob body in Safari, so the page keeps each clip it sends.
+    w.__clips = [];
+    const send = w.fetch;
+    w.fetch = async (u: any, o: any) => {
+      if (String(u).includes('/api/dictate?') && o && o.body) w.__clips.push(Array.from(new Uint8Array(await new Response(o.body).arrayBuffer())));
+      return send(u, o);
     };
   };
   await page.evaluate(asApp);
@@ -1249,9 +1258,9 @@ test('Converse: with no OpenAI credits the call carries on with the free voice, 
     d.engines.find((e: any) => e.id === 'openai').available = true;
     await r.fulfill({ json: d });
   });
-  const clips: { bytes: Buffer; url: string }[] = [];
+  const clips: { url: string }[] = [];
   await page.route('**/api/dictate?**', async r => {
-    clips.push({ bytes: r.request().postDataBuffer()!, url: r.request().url() });
+    clips.push({ url: r.request().url() });
     await r.fulfill({ json: { id: 900000 + clips.length, text: clips.length === 1 ? 'what are you working on' : 'and what is next' } });
   });
   const dropped: string[] = [];
@@ -1278,8 +1287,9 @@ test('Converse: with no OpenAI credits the call carries on with the free voice, 
     // Speak, stop, and the words reach the worker's chat; the answer is spoken.
     await say();
     await expect.poll(() => clips.length, { timeout: 10_000 }).toBe(1);
-    expect(clips[0].bytes.subarray(0, 4).toString()).toBe('RIFF');
-    const secs = (clips[0].bytes.length - 44) / 32000;
+    const wav = Buffer.from(await page.evaluate(() => (window as any).__clips[0]));
+    expect(wav.subarray(0, 4).toString()).toBe('RIFF');
+    const secs = (wav.length - 44) / 32000;
     expect(secs, 'the clip holds what was said, with a little before it').toBeGreaterThan(0.9);
     expect(secs).toBeLessThan(4);
     await expect.poll(() => chat.state.sends.some(s => s.includes('what are you working on'))).toBe(true);
