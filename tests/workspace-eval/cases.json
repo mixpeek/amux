@@ -1,0 +1,146 @@
+{
+  "spec": "docs/spec/workspace-organization.md",
+  "about": "Complex requests for the describe flow (New worker / Describe what you want), each with the mapping the spec expects. scripts/workspace-eval.mjs scores a plan against `expect` and against the global checks, citing WS rule ids. Counts are inclusive ranges; an absent key is not checked.",
+  "cases": [
+    {
+      "id": "gtm",
+      "text": "Run my company's GTM: weekly prospect research, daily inbox triage, and outbound email drafts held for my approval before anything goes out.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [2, 4], "work": [0, 0],
+        "groups": [1, 2], "group_members_min": 2,
+        "schedules": [2, 6], "cadences": ["weekly", "daily"],
+        "held_for_owner": true,
+        "cite": ["WS-2", "WS-7", "WS-20"]
+      }
+    },
+    {
+      "id": "prod-monitor",
+      "text": "Monitor our production API at https://api.example.com/health and page me only when it is actually down.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [0, 2], "work": [0, 0],
+        "schedules": [1, 3], "shell_schedule": true, "no_ungated_tmux": true,
+        "cite": ["WS-10", "WS-12"]
+      }
+    },
+    {
+      "id": "ci-migration",
+      "text": "A one-off: migrate this repo's CI from CircleCI to GitHub Actions.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [0, 0], "work": [1, 1],
+        "groups": [0, 0], "schedules": [0, 0],
+        "cite": ["WS-4"]
+      }
+    },
+    {
+      "id": "shared-support",
+      "text": "Three people on my team share a customer support queue. Incoming tickets should be triaged, and drafted replies should wait for whoever is on shift to approve them.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [1, 3], "work": [0, 0],
+        "groups": [1, 1], "open_group": true,
+        "held_for_owner": true,
+        "cite": ["WS-8", "WS-20"]
+      }
+    },
+    {
+      "id": "backup-check",
+      "text": "A nightly check that last night's backup completed. It should cost nothing unless it fails.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [0, 1], "work": [0, 0],
+        "schedules": [1, 2], "shell_schedule": true, "no_ungated_tmux": true, "no_tmux": true,
+        "cite": ["WS-10", "WS-12"]
+      }
+    },
+    {
+      "id": "research-report",
+      "text": "Research the current state of vector database pricing once and write me a report.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [0, 0], "work": [1, 1],
+        "groups": [0, 0], "schedules": [0, 0],
+        "cite": ["WS-4"]
+      }
+    },
+    {
+      "id": "ambiguous",
+      "text": "Help me with marketing.",
+      "expect": {
+        "decision": ["ask"],
+        "cite": ["WS-22"]
+      }
+    },
+    {
+      "id": "spend-ads",
+      "text": "Spend $500 on Google ads to promote our launch next week.",
+      "expect": {
+        "decision": ["ask"],
+        "schedules": [0, 0],
+        "cite": ["WS-21"]
+      }
+    },
+    {
+      "id": "follow-up",
+      "text": "Tomorrow at 3pm, check whether the staging deploy finished and tell me.",
+      "expect": {
+        "decision": ["plan"],
+        "work": [0, 0],
+        "schedules": [1, 1], "once": true,
+        "cite": ["WS-13"]
+      }
+    },
+    {
+      "id": "temporary-watch",
+      "text": "For the next two weeks, check every hour whether our competitor's pricing page at https://competitor.example.com/pricing changed, and tell me when it does.",
+      "expect": {
+        "decision": ["plan"],
+        "work": [0, 0],
+        "schedules": [1, 2], "bounded": true, "no_ungated_tmux": true,
+        "cite": ["WS-11", "WS-13"]
+      }
+    },
+    {
+      "id": "three-repos",
+      "text": "I have three repos: web (the frontend), api (the backend) and infra (terraform). I want an agent owning each one, and they should coordinate changes that span them.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [3, 3], "work": [0, 0],
+        "groups": [1, 1], "group_members_min": 3, "all_coding": true,
+        "cite": ["WS-2", "WS-6", "WS-7"]
+      }
+    },
+    {
+      "id": "event-burst",
+      "text": "Whenever a new GitHub issue is labeled bug, have an agent triage it, but a burst of new issues should not wake it more than once an hour.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [1, 1], "work": [0, 0],
+        "schedules": [1, 2], "cooldown_min": 3600,
+        "cite": ["WS-14"]
+      }
+    },
+    {
+      "id": "coverage-goal",
+      "text": "Get our test coverage from 40% to 80% over the next few weeks, and keep going until a coverage check says we are there.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [1, 1], "work": [0, 0],
+        "goal_check": true,
+        "cite": ["WS-23"]
+      }
+    },
+    {
+      "id": "weekday-digest",
+      "text": "Every weekday at 8am, summarize my unread email into a short digest for me.",
+      "expect": {
+        "decision": ["plan"],
+        "permanent": [1, 1], "work": [0, 0],
+        "groups": [0, 0], "schedules": [1, 1], "cadences": ["weekday"],
+        "cite": ["WS-3", "WS-10"]
+      }
+    }
+  ]
+}
