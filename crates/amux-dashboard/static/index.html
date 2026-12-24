@@ -353,15 +353,18 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button class="settings-sidebar-item" data-stab="account" onclick="event.stopPropagation();_settingsTab('account')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Account</button>
         </div>
         <div class="settings-content" id="settings-content">
-        <!-- The phone's section tabs; the sidebar does this job on a wide screen. -->
+        <!-- The phone's section tabs; the sidebar does this job on a wide screen. The way
+             out sits in the row beside the strip, never inside what scrolls. -->
         <div class="settings-tabs" id="settings-tabs">
           <button class="settings-tabs-close" id="settings-close" aria-label="Close settings" title="Close settings" onclick="event.stopPropagation();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
-          <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">General</button>
-          <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
-          <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
-          <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
-          <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Notifications</button>
-          <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connections</button>
+          <div class="settings-tabs-scroll" id="settings-tabs-scroll">
+            <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">General</button>
+            <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
+            <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
+            <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
+            <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Notifications</button>
+            <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connections</button>
+          </div>
         </div>
         <div class="settings-tab-panel active" id="stab-account" data-stab="account">
         <div class="settings-section" id="settings-usage-section">
@@ -776,9 +779,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);">
             <span style="font-size:var(--fs-lg);">Zoom</span>
             <div style="display:flex;align-items:center;gap:var(--space-1-5);">
-              <button class="btn btn-sm" style="min-width:28px;" id="zoom-out-btn" onclick="zoomOut(); _zoomShare()">−</button>
+              <button class="btn btn-sm" style="min-width:var(--control-height);" id="zoom-out-btn" onclick="zoomOut(); _zoomShare()">−</button>
               <span id="zoom-level-display" style="font-size:var(--fs-md);font-weight:600;min-width:38px;text-align:center;">100%</span>
-              <button class="btn btn-sm" style="min-width:28px;" id="zoom-in-btn" onclick="zoomIn(); _zoomShare()">+</button>
+              <button class="btn btn-sm" style="min-width:var(--control-height);" id="zoom-in-btn" onclick="zoomIn(); _zoomShare()">+</button>
               <button class="btn" id="zoom-reset-btn" title="Every window and tab back to 100%" onclick="resetZoom(); _zoomShare(true)">Reset</button>
             </div>
           </div>

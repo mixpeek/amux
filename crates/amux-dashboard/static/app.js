@@ -73808,13 +73808,14 @@ function _offlineSettingsHTML() {
     `<option value="${v}"${v === _offlineMB ? ' selected' : ''}>${v >= 1000 ? (v/1000)+' GB' : v+' MB'}</option>`).join('');
   const cap = _OFFLINE_CAP_CHOICES.map(v =>
     `<option value="${v}"${v === _offlineCap ? ' selected' : ''}>${v} sessions</option>`).join('');
-  const sel = 'min-height:44px;padding:var(--space-1-5) var(--space-2-5);background:var(--bg);border:1px solid var(--border);'
-            + 'border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-md);';
+  // The shared field (.input): its height holds on WebKit, where a native select
+  // ignored an inline min-height and drew under the 44 px touch target.
+  const sel = 'width:auto;flex:0 0 auto;';
   return '<div style="display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-2);">'
     + `<label style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-2-5);font-size:var(--fs-base);color:var(--dim);">`
-    + `Storage limit<select style="${sel}" onchange="_offlineMBSet(this.value)">${mb}</select></label>`
+    + `Storage limit<select class="input" style="${sel}" onchange="_offlineMBSet(this.value)">${mb}</select></label>`
     + `<label style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-2-5);font-size:var(--fs-base);color:var(--dim);">`
-    + `Scrollback limit<select style="${sel}" onchange="_offlineCapSet(this.value)">${cap}</select></label>`
+    + `Scrollback limit<select class="input" style="${sel}" onchange="_offlineCapSet(this.value)">${cap}</select></label>`
     + '</div>';
 }
 // AMUX-2975: settings is grouped into 5 tabs (account/workers/notifications/
@@ -74848,6 +74849,14 @@ function _macSettingsSaveWs() {
   const v = i && i.value.trim();
   if (v) { i.value = ''; _macSettingsSend('save', v); }
 }
+function _settingsTabIntoView(menu) {
+  const strip = menu.querySelector('.settings-tabs-scroll');
+  const tab = strip && strip.querySelector('.settings-tab-btn.active');
+  if (!tab || !strip.clientWidth) return;
+  const s = strip.getBoundingClientRect(), t = tab.getBoundingClientRect(), pad = 8;
+  if (t.left < s.left) strip.scrollLeft -= (s.left - t.left) + pad;
+  else if (t.right > s.right) strip.scrollLeft += (t.right - s.right) + pad;
+}
 function _settingsTab(name) {
   if (name === 'integrations') setTimeout(() => { _chatgptAppLoad(); }, 0);
   if (name === 'device') { const a = document.getElementById('settings-iphone-app'); if (a) a.hidden = !_appBridgeHere(); }
@@ -74858,8 +74867,9 @@ function _settingsTab(name) {
     b.classList.toggle('active', b.dataset.stab === name));
   menu.querySelectorAll('.settings-sidebar-item').forEach(b =>
     b.classList.toggle('active', b.dataset.stab === name));
-  // On a phone the tab strip scrolls sideways: bring the chosen tab into it.
-  menu.querySelector('.settings-tab-btn.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // On a phone the tab strip scrolls sideways: bring the chosen tab fully into it.
+  // Only the strip moves (scrollIntoView would also scroll the page under Settings).
+  _settingsTabIntoView(menu);
   const panels = menu.querySelectorAll('.settings-tab-panel');
   let matched = false;
   panels.forEach(p => {

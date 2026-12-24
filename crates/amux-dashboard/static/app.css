@@ -2693,18 +2693,25 @@
   /* AMUX-2975: the 17-section list is grouped into 5 tabs. The strip is sticky
      so it stays reachable while a panel scrolls, and overflow-x:auto so it never
      overflows the 260px menu on a 375px phone — it scrolls instead. */
+  /* The row is the way out, then the strip of tabs. Only the strip scrolls, so the
+     way out never sits between tabs and no tab slides under it (owner, 2026-12-24:
+     "make sure settings is mobile optimized", where "General" read "Ge" behind a
+     back arrow pinned inside the strip). app.js _settingsTab scrolls the open tab
+     into the strip. */
   .settings-tabs {
-    display: flex; gap: var(--space-0-5); position: sticky; top: 0; z-index: 2;
-    background: var(--bg); padding: var(--space-2); margin: 0 0 var(--space-1);
+    display: flex; align-items: center; gap: var(--space-0-5); position: sticky; top: 0; z-index: 2;
+    background: var(--bg); padding: var(--space-1) var(--space-1) var(--space-1) 0; margin: 0 0 var(--space-1);
     border-bottom: 1px solid var(--border);
-    overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
   }
-  .settings-tabs::-webkit-scrollbar { display: none; }
-  /* The phone has no sidebar, so its way out stays pinned at the strip's left. */
+  .settings-tabs-scroll {
+    display: flex; gap: var(--space-0-5); flex: 1 1 auto; min-width: 0;
+    overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; overscroll-behavior-x: contain;
+  }
+  .settings-tabs-scroll::-webkit-scrollbar { display: none; }
   .settings-tabs-close {
-    position: sticky; left: 0; z-index: 1; flex: none; min-width: 44px; min-height: 44px;
+    flex: none; min-width: 44px; min-height: 44px;
     display: inline-flex; align-items: center; justify-content: center;
-    border: 0; background: var(--bg); color: var(--text); cursor: pointer;
+    border: 0; border-right: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer;
   }
   .settings-tab-btn {
     flex: 1 0 auto; min-height: 44px; padding: var(--space-1-5) var(--space-2);
@@ -2719,6 +2726,18 @@
   .settings-tab-panel { display: none; }
   .settings-tab-panel.active { display: block; }
   .settings-section { padding: var(--space-1-5) var(--space-3-5); }
+  /* Settings' buttons are one size on a phone: the 44 px touch target with the
+     pane's text size. The phone's 16 px control font is for typing (iOS zooms a
+     smaller field); on a button it made "Switch server" and "amux Cloud account"
+     read bigger than "+ Add" beside them, which was 36 px and under the target. */
+  @media (max-width: 600px) {
+    .settings-content :is(.btn, .btn-sm, .btn.small) { min-height: 44px; font-size: var(--fs-md); }
+    /* A fold's title and a checkbox's row are what a finger lands on. */
+    .settings-content summary, .settings-content label:has(> input[type="checkbox"]) { min-height: 44px; box-sizing: border-box; }
+    .settings-content summary { padding-block: var(--space-1-5); }
+  }
+  #connection-session { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  #connection-session > :is(p, details) { flex: 1 0 100%; margin: 0; }
   .settings-section-label { font-size: var(--fs-2xs); color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: var(--space-1-5); font-weight: 600; }
   #connection-security {
     display: flex; flex-direction: column; gap: var(--space-2-5);
@@ -2759,7 +2778,7 @@
   #connection-security details { margin-top: var(--space-0-5); }
   #connection-security summary { cursor: pointer; line-height: 1.45; }
   @media (max-width: 600px) {
-    #connection-security .btn { width: 100%; min-height: 40px; }
+    #connection-security .btn { width: 100%; min-height: 44px; }
   }
   /* Four providers fit as four one-line summaries; only the tightest quota is
      expanded on open. Details retain every provider window and exact reset
@@ -2775,6 +2794,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   .usage-provider summary::-webkit-details-marker { display: none; }
+  @media (max-width: 600px) { .usage-provider summary { min-height: 44px; } }
   .usage-provider summary::before {
     content: '›'; color: var(--dim); font-size: var(--fs-xl); line-height: 1;
     transform: rotate(0); transition: transform 0.12s ease;
@@ -10864,6 +10884,11 @@ details.settings-fold > summary::-webkit-details-marker { display: none; }
 details.settings-fold > summary::before { content: '\25B8'; font-size: 0.7em; color: var(--dim); transition: transform .15s; flex: 0 0 auto; }
 details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 @media (max-width: 600px) { details.settings-fold > summary { min-height: 44px; } }
+/* A closed fold is its title and nothing under it (owner, 2026-12-24, Settings on a
+   phone: each closed fold left an empty band under its title). The title's 44 px
+   is the room; a section holding only the fold adds none of its own. */
+details.settings-fold:not([open]) > summary { margin-bottom: 0; }
+.settings-section:has(> details.settings-fold:only-child:not([open])) { padding-top: 0; padding-bottom: 0; }
 
 /* File-list multi-select (Files tab, Split view, Explore): one shared look. */
 .fe-row.fsel-selected, .explore-row.fsel-selected { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
