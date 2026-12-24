@@ -16002,6 +16002,14 @@ function _homeDirParts() { const dir = _homeDir(); return dir ? { dir } : {}; }
 function _homeDirPaint(place) {
   const b = document.getElementById('home-dir'), open = _home.mode === 'chats' && _chatx.open;
   if (b.parentElement !== place) place.appendChild(b);
+  // Work's "Track under" sits beside the folder at the top of the window, not
+  // under the composer (owner, 2026-12-24: "In home workers this should be at
+  // the top of the window").
+  // On a phone the folder sits in the list's search row, which has no room, so
+  // the picker stays under the composer there.
+  const track = document.getElementById('home-track');
+  if (track && place.id === 'home-top') { if (track.nextElementSibling !== b) place.insertBefore(track, b); }
+  else if (track && track.parentElement?.id !== 'home-composer') document.getElementById('home-composer')?.insertBefore(track, document.getElementById('home-trust'));
   // An open chat stays in the folder it started in: its conversation belongs to it.
   const dir = open ? (_chatxCur() || {}).dir || '' : _homeDir();
   b.hidden = _home.mode === 'chats' && !!_home.open || !!open && !dir;

@@ -280,6 +280,17 @@ test('Work is tracked under a worker, in its own copy of the repo, and the worke
   await page.route(/\/api\/work\/zz-photos\?tail=0$/, r => { opened++; return r.fulfill({ json: { name: 'zz-photos', status: 'working' } }); });
   await expect(page.locator('#work-for option'), 'workers only, no other terminal').toHaveText(['no worker', 'zz-crm']);
   await expect(page.locator('#work-in-wrap')).toBeHidden();
+  // Owner, 2026-12-24: "In home workers this should be at the top of the window",
+  // beside Default folder, not under the composer.
+  // On a phone the folder sits in the list's search row, so the picker stays under the composer.
+  if (!narrow(page)) {
+    await expect(page.locator('#home-top #home-track + #home-dir'), 'Track under sits just before the folder button').toHaveCount(1);
+    await expect(page.locator('#home-composer #home-track')).toHaveCount(0);
+    const tb = (await page.locator('#work-for').boundingBox())!, cb = (await page.locator('#home-composer #peek-cmd-input').boundingBox())!;
+    expect(tb.y + tb.height, 'the picker is above the composer').toBeLessThan(cb.y);
+  } else {
+    await expect(page.locator('#home-composer #home-track')).toHaveCount(1);
+  }
   await page.locator('#work-for').selectOption('zz-crm');
   await expect(page.locator('#work-in')).toHaveValue('copy');
   await expect(page.locator('#home-trust')).toHaveText('');
