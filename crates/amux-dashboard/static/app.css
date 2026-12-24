@@ -3766,6 +3766,7 @@
   @media (max-width: 600px) { .git-panel-header { flex-wrap:nowrap;overflow-x:auto; } .git-panel-header .btn { min-height:44px;flex-shrink:0; } }
   .ckpt-list { display:flex;flex-direction:column;gap:var(--space-1-5); }
   .ckpt-row { display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-bottom:1px solid var(--border); }
+  #ckpt-starts { margin-top:var(--space-4); }
   .ckpt-meta { display:flex;flex-direction:column;flex:1;min-width:0; }
   @media (max-width: 600px) { .ckpt-row .btn { min-height:44px; } }
   .git-panel-body { display:flex;flex:1;min-height:0;overflow:hidden;position:relative; }

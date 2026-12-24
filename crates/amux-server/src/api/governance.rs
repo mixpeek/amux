@@ -590,6 +590,7 @@ fn not_kept_here() -> Value {
         "messages they wrote (Messages posts) and files they uploaded",
         "the text of drafts that were decided on (decision_records): DELETE /api/decisions/<id> removes one and its exported copies",
         "worker terminal transcripts and agent CLI session files",
+        "the files each worker turn started from (turn_captures, ~/.amux/replay): POST /api/replay/forget deletes a turn or a worker",
         "the request log (_amux_request_log, 14 days) and server logs under logs/",
         "their org_members row: remove it with offboarding (POST /api/org/members/<id>/offboard)",
     ])

@@ -8793,6 +8793,7 @@ ${BOLD}Dashboard:${RESET}
                                  anyone who has it open
   amux history PATH [--show ID]  Versions amux kept of a file, newest first; --stats
   amux restore PATH ID           Write a version back (the current content is kept first)
+  amux replay status|list|open   The state each worker turn started from, and rebuilding one
 
 ${BOLD}Web Dashboard:${RESET}
   amux serve [port]              Start the Rust server (normally launchd's job;
@@ -9597,6 +9598,60 @@ for v in vs:
     pin = (" pinned" + (" \"%s\"" % v["label"] if v.get("label") else "")) if v.get("pinned") else ""
     print("  id %-6s v%-3s %s  %-9s %-20s %s%s" % (v["id"], v["seq"], when, v["source"], v["actor"], what, pin))
 '
+}
+
+cmd_replay() {
+  # The state each worker turn started from (docs/design/turn-capture.md).
+  local AMUX_API="${AMUX_API:-$(cmd_url)}" sub="${1:-status}" out
+  [[ $# -gt 0 ]] && shift
+  case "$sub" in
+    status)
+      out=$(_curl -sk -m 30 "$AMUX_API/api/replay?since_h=${1:-24}") || die "server unreachable" ;;
+    list)
+      local q; q=$(python3 -c 'import sys,urllib.parse;print("&worker="+urllib.parse.quote(sys.argv[1],safe="") if sys.argv[1] else "")' "${1:-}")
+      out=$(_curl -sk -m 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/replay/turns?limit=30$q") || die "server unreachable" ;;
+    open)
+      [[ "${1:-}" =~ ^[0-9A-Z]{26}$ ]] || die "usage: amux replay open TURN   (ids from: amux replay list)"
+      out=$(_curl -sk -m 600 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/replay/turns/$1/open") || die "server unreachable" ;;
+    *)
+      cat <<EOF
+${BOLD}amux replay${RESET}: the state each worker turn started from
+
+  amux replay status [HOURS]   How many turns can be restored, and why the rest cannot
+  amux replay list [WORKER]    Recent turns, newest first
+  amux replay open TURN        Rebuild a turn's start in a new folder: its files and its conversation
+EOF
+      [[ "$sub" == -h || "$sub" == --help || "$sub" == help ]]; return ;;
+  esac
+  OUT="$out" python3 - "$sub" <<'PY'
+import json, os, sys, time
+try:
+    d = json.loads(os.environ["OUT"])
+except ValueError:
+    sys.exit("the server's answer could not be read: " + os.environ["OUT"][:200])
+if d.get("ok") is False or d.get("measured") is False or "error" in d:
+    sys.exit("%s" % (d.get("why_unmeasured") or d.get("error")))
+sub = sys.argv[1]
+if sub == "status":
+    print("%d of %d turns from %d workers can be restored (last %gh)" % (d["restorable"], d["turns"], d["workers"], d["since_h"]))
+    print("  with every file kept: %d   alone in their checkout: %d" % (d["restorable_with_every_file"], d["restorable_with_the_checkout_to_itself"]))
+    for why, n in sorted(d["not_restorable"].items(), key=lambda x: -x[1]):
+        print("  not restorable: %-5d %s" % (n, why))
+    print("  store: %.2f of %.0f GB" % (d["store_bytes"] / 1e9, d["store_max_bytes"] / 1e9))
+    if d.get("stopped_because"):
+        print("  FILES ARE NOT BEING KEPT: " + d["stopped_because"])
+elif sub == "list":
+    for t in d["turns"]:
+        lag = "" if t["world_at"] is None else "files %+.0fs" % (t["world_at"] - t["started_at"])
+        print("%s  %s  %-24s %-12s %-12s %s" % (t["id"], time.strftime("%m-%d %H:%M:%S", time.localtime(t["started_at"])), t["worker"],
+              "restorable" if t["restorable"] else "no", t["world_state"], t.get("why_not") or lag))
+else:
+    c = d["conversation"]
+    print(d["dir"])
+    print("  workspace: %d files put back, %d removed, %d left out" % (d["files"]["files_written"], d["files"]["files_deleted"], len(d["files"]["left_out"])))
+    print("  conversation: " + (c.get("missing") or "%d records%s" % (c["records"], "" if c["ends_before_the_reply"] else " (no reply was found after this turn's start)")))
+    print("  not restored: " + "; ".join(d["not_restored"]))
+PY
 }
 
 cmd_restore() {
@@ -20203,6 +20258,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     publish)          shift; cmd_publish "$@" ;;
     history)          shift; cmd_history "$@" ;;
     restore)          shift; cmd_restore "$@" ;;
+    replay)           shift; cmd_replay "$@" ;;
     contribute)       shift; cmd_contribute "$@" ;;
     github)           shift; cmd_github "$@" ;;
     directive)        shift; cmd_directive "$@" ;;

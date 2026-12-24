@@ -44,7 +44,7 @@ Fields marked **now** cannot be recovered later, so they are stored when the dec
 | Which exports carried the row | A deletion can reach every copy | on export |
 
 Not captured yet: the options a router offered with their probabilities, step-level grades,
-uncommitted files at the start of a task, external responses for replay, and token
+external responses for replay, and token
 probabilities (only useful once amux serves its own model).
 
 ## What the research says to guard against
@@ -111,4 +111,5 @@ trained on it must be retrained.
    about opening, saving and unsaved changes. The other apps' engines were not checked.
 5. Apps: a shared record layer, so an app gets history, permissions, approvals and this record
    without building its own. Today each app has its own database and users.
-6. Replayable tasks: save uncommitted files at the start, and mask transcripts before export.
+6. Replayable tasks: the starting files of every turn are kept since 2026-12-24
+   (`turn-capture.md`). Masking transcripts and files before export is still to do.

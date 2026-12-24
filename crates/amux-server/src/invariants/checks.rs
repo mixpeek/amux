@@ -1339,6 +1339,10 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("crm_touches", "window_opened_at", false),
     // 0175: api/outbound.rs writes now_f64() as i64, epoch seconds.
     // 20261223205731: the decision record (api/decision_record.rs), epoch seconds.
+    ("turn_captures", "started_at", false),
+    ("turn_captures", "ended_at", false),
+    ("turn_captures", "world_at", false),
+    ("turn_captures", "end_world_at", false),
     ("decision_records", "proposed_at", false),
     ("decision_records", "decided_at", false),
     ("outbound_requests", "created_at", false),

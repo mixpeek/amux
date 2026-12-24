@@ -9198,6 +9198,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_turnStartOpen": {
+      "kind": "command._turnStartOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_typingLearnSelf": {
       "kind": "command._typingLearnSelf",
       "feedback_required": true,
