@@ -1,5 +1,94 @@
 [
   {
+    "hash": "61d39e240b77976965b68c123dd9bfb4fed1d8ec",
+    "short": "61d39e24",
+    "title": "A calmer board that works like Linear",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "board",
+      "kanban",
+      "ui"
+    ],
+    "description": "The board now opens on tabs that pick a slice of the work, keeps setup behind Display and folds empty columns away while they still take a drop. Each card shows only its id, status, title and worker. Select several cards to move them together, change status or worker from one picker, and comment on a card next to its properties. Words you type with Approve or Decline are saved to the worker's memory, so it learns from your decision."
+  },
+  {
+    "hash": "94eb5bbb271c75dffbc5800f753ffcc75d90526d",
+    "short": "94eb5bbb",
+    "title": "Choose the speech to text model for dictation, recordings and Converse",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "voice",
+      "settings"
+    ],
+    "description": "Dictate, Recordings and Converse can each use a cloud speech to text model from ElevenLabs, Gemini or OpenAI, the same way read-aloud already could. The picker lists only the models each provider offers to your key, and marks any that will not work with the reason. Pick it in Settings."
+  },
+  {
+    "hash": "064e5d09d0d689816fb7eaf747b0e250ff7737ac",
+    "short": "064e5d09",
+    "title": "Every Craft app in one view, Blender included",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "craft",
+      "apps"
+    ],
+    "description": "The Craft tab has a new Apps view beside Make. It lists every Craft app, installed or not, grouped as file makers, desktop apps and worker tools, each with what it is for and its install state. Every app is an opt-in install, and Blender is one of them."
+  },
+  {
+    "hash": "cb540af4a52ec0993236f9a56f291038f290de84",
+    "short": "cb540af4",
+    "title": "Mac dictation bar on every macOS version",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "mac",
+      "dictation"
+    ],
+    "description": "The dictation bar now works below macOS 26: it records the take, and the server's transcript is pasted where you were typing. The recording is saved before it is sent, so a dropped connection loses nothing. Silent takes are no longer sent, which stops models from inventing text for silence, and the bar has a new look."
+  },
+  {
+    "hash": "e1d0e0f24e5b99ef07fae102873ce31c675185d2",
+    "short": "e1d0e0f2",
+    "title": "Every decision recorded once, with who made it and why",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "approvals",
+      "audit",
+      "security"
+    ],
+    "description": "Each approval, decline or edit now leaves one record holding what was proposed, what the person changed, who decided and the reason they gave. Before, those details were spread over several stores or lost. The record stays on your own server and gives you a clear history to turn into policy rules later."
+  },
+  {
+    "hash": "eec6fd73b68d2e95182ec8c0a773c6b950a09aa4",
+    "short": "eec6fd73",
+    "title": "Every action names who did it and from which device",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "audit",
+      "security",
+      "approvals"
+    ],
+    "description": "Approvals, edits, cancels, sends, chats and new workers now record the person or worker behind them and the device they used. The outbound record shows each step with who took it. GET /api/audit/coverage reports how much of your activity is attributed."
+  },
+  {
+    "hash": "bc3e5783ee3ea414425150c308ef9992d39a1827",
+    "short": "bc3e5783",
+    "title": "Codex workers get your skills and the Craft tools",
+    "date": "2026-12-19",
+    "type": "feat",
+    "tags": [
+      "codex",
+      "skills",
+      "craft"
+    ],
+    "description": "Skills you add for Claude workers now reach Codex workers too: amux copies each skill to Codex's skills folder, updates it when it changes and removes it when you delete it. Codex workers can also use the amux Craft tools and the asset library, so any worker can make a visual, whatever its provider."
+  },
+  {
     "hash": "d2396bb616f0628ce969edd1ba5b565443758683",
     "short": "d2396bb6",
     "title": "Usage for every Claude login you run",
