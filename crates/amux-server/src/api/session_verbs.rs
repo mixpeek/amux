@@ -32942,6 +32942,37 @@ pub(crate) fn no_reply_path_stamp(origin: &str, is_isolated: bool) -> Option<Str
     ))
 }
 
+/// Is `origin` answering an ADMIN worker that wrote to it in the last day?
+///
+/// The owner, 2026-12-23: an isolated worker may reply to an admin worker, for a
+/// day after the admin writes, and start nothing itself. The reply grant
+/// (`mention_grants::record_reply`) already lifts the group boundary; this lifts
+/// isolation too, for an admin worker that is itself isolated. The admin's own
+/// CC_RECEIVE_DENY still wins, and a grant from a worker that is not an admin
+/// opens no isolated worker.
+pub(crate) fn answers_admin(origin: &str, target: &str) -> bool {
+    admin_takes_answer(target, origin)
+        && super::mention_grants::active_reply(&crate::config::amux_home(), origin, target, now_i64()).is_some()
+}
+
+/// Would `admin` accept an answer from `worker`? One rule for the gate above and
+/// for what its message promises: an admin that receives nothing must not say
+/// "you may answer" and then refuse the answer.
+fn admin_takes_answer(admin: &str, worker: &str) -> bool {
+    !worker.is_empty() && worker != admin && is_admin_worker(admin) && peer_receive_refusal(worker, admin).is_none()
+}
+
+/// How an isolated worker answers the admin worker that wrote to it. It has no
+/// AMUX_URL or CLI identity, so the line is the whole request.
+pub(crate) fn admin_reply_path(origin: &str, name: &str, applies: bool, port: u16) -> Option<String> {
+    if origin.is_empty() || origin == name || !applies {
+        return None;
+    }
+    Some(format!(
+        "\n\n[reply path: `{origin}` is an admin worker, so you may answer it for the next 24 hours. Reply with:\n  curl -sk -X POST -H 'Content-Type: application/json' -H 'X-Amux-Session: {name}' -d '{{\"text\":\"<your reply>\"}}' https://localhost:{port}/api/sessions/{origin}/send]"
+    ))
+}
+
 /// How the recipient replies to a paired peer, or None. Given when the two name
 /// each other in CC_PEERS and either is isolated: an isolated recipient has no
 /// AMUX_URL or CLI identity, so the line is the whole request, naming the
@@ -33247,6 +33278,9 @@ pub(crate) fn cross_group_policy_ok(origin: &str, target: &str) -> Result<&'stat
             return Err(reason);
         }
         return Ok("bilateral-peers");
+    }
+    if session_is_isolated(target) && answers_admin(origin, target) {
+        return Ok("admin-reply");
     }
     // ISOLATED TARGET (AMUX-3232): a raw agent is not a peer/relay target. The
     // OWNER (empty origin) already returned above, so this refuses ONLY a PEER
@@ -33930,6 +33964,13 @@ pub(crate) fn send_origin_for(origin: &str, name: &str) -> SendOrigin {
             n_considered = 1, "an isolated worker took a send from a lane both name in CC_PEERS (owner-configured pairing)");
         return SendOrigin::Owner;
     }
+    // Typed like a paired peer's message. send_post still refuses it while the
+    // admin worker is on a permission dialog.
+    if session_is_isolated(name) && answers_admin(origin, name) {
+        tracing::info!(origin, target = name, verdict = "isolated_send_from_admin_reply", measured = true,
+            n_considered = 1, "an isolated admin worker took an answer to a message it sent");
+        return SendOrigin::Owner;
+    }
     SendOrigin::Automation
 }
 
@@ -33970,7 +34011,7 @@ async fn isolated_peer_refusal(
             verdict, "an isolated worker took a send from a chat (owner input)");
         return None;
     }
-    if bilateral_peers(&origin, name) {
+    if bilateral_peers(&origin, name) || answers_admin(&origin, name) {
         return None;
     }
     let reason = format!(
@@ -34226,7 +34267,10 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         return jresp(StatusCode::FORBIDDEN,
             json!({"ok":false,"code":"worker_group_boundary","error":reason,"submitted":false}));
     }
-    if crossed {
+    // An isolated admin worker needs the grant inside a shared group too: its
+    // isolation refuses the answer there as well (owner, 2026-12-23).
+    let isolated_admin = send_origin != name && is_admin_worker(&send_origin) && session_is_isolated(&send_origin);
+    if crossed || isolated_admin {
         super::mention_grants::record_reply(&home(), name, &send_origin, now_i64());
     }
     let isolated = session_is_isolated(name);
@@ -34261,12 +34305,22 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     // line is the full request.
     let origin_isolated = session_is_isolated(&send_origin);
     let paired = !send_origin.is_empty() && send_origin != name && bilateral_peers(&send_origin, name);
-    if let Some(stamp) = no_reply_path_stamp(&send_origin, origin_isolated && !paired) {
+    if let Some(stamp) = no_reply_path_stamp(&send_origin, origin_isolated && !paired && !is_admin_worker(name) && !admin_takes_answer(&send_origin, name)) {
         text.push_str(&stamp);
     }
     if let Some(line) = paired_reply_path(&send_origin, name, paired && (origin_isolated || session_is_isolated(name)), crate::config::canonical_port()) {
         tracing::info!(origin = %send_origin, target = %name, measured = true, n_considered = 1, verdict = "paired_reply_path_stamped",
             "a paired peer's message carries how to reply to it");
+        text.push_str(&line);
+    }
+    // An admin worker reaches an isolated one, so each side is told the truth:
+    // no "REFUSED" footer above, and the isolated side gets the way to answer.
+    // A chat is a person's; its answer goes to the thread, not to a worker.
+    let admin_wrote = !paired && admin_takes_answer(&send_origin, name) && !chat_speaks_for_owner(&send_origin)
+        && session_is_isolated(name);
+    if let Some(line) = admin_reply_path(&send_origin, name, admin_wrote, crate::config::canonical_port()) {
+        tracing::info!(origin = %send_origin, target = %name, measured = true, n_considered = 1, verdict = "admin_reply_path_stamped",
+            "an admin worker's message to an isolated worker carries how to answer it");
         text.push_str(&line);
     }
     // An approval of a card ask carries the owner's notes on that ask (gs12
@@ -34393,7 +34447,10 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     // could accidentally answer it, so peer/automation sends are refused.
     // Owner sends (dashboard, human) pass through so the human can answer the
     // dialog directly.
-    if matches!(send_origin, SendOrigin::Automation) && lane_is_blocked(state, name) {
+    // An answer to an admin worker is typed as owner input but is still a
+    // worker's words: it must not answer the admin's dialog either.
+    let worker_answer = !speaks_for_owner(&origin) && !bilateral_peers(&origin, name) && answers_admin(&origin, name);
+    if (matches!(send_origin, SendOrigin::Automation) || worker_answer) && lane_is_blocked(state, name) {
         // A refusal releases the ID it reserved (AMUX-4589). Returning with the
         // reservation in place made a retry of the same ID read "pending" for two
         // minutes over a message nobody typed.
@@ -44917,6 +44974,60 @@ mod tests {
         assert!(!is_admin_worker(""), "the owner is not a worker");
     }
 
+    /// The owner, 2026-12-23: an isolated worker may answer an admin worker that
+    /// wrote to it, for a day, and nothing else about isolation moves.
+    #[tokio::test]
+    async fn an_isolated_worker_answers_the_admin_that_wrote_to_it_and_no_one_else() {
+        let (st, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let s = dir.path().join("sessions");
+        std::fs::create_dir_all(&s).unwrap();
+        for (n, body) in [
+            ("raw", "CC_ISOLATED=1\n"),
+            ("other", "CC_ISOLATED=1\n"),
+            ("boss", "CC_TAGS=ops,admin\n"),
+            ("rawboss", "CC_TAGS=admin\nCC_ISOLATED=1\n"),
+            ("shut", "CC_TAGS=admin\nCC_ISOLATED=1\nCC_RECEIVE_DENY=*\n"),
+            ("plainraw", "CC_TAGS=ops\nCC_ISOLATED=1\n"),
+        ] {
+            std::fs::write(s.join(format!("{n}.env")), body).unwrap();
+        }
+        let gate = |from: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-amux-worker", from.parse().unwrap());
+            h
+        };
+        for admin in ["boss", "rawboss"] {
+            assert!(cross_group_policy_ok("raw", admin).is_err(), "nothing before {admin} writes");
+        }
+        let now = now_i64();
+        for sender in ["boss", "rawboss", "shut", "plainraw"] {
+            super::super::mention_grants::record_reply(dir.path(), "raw", sender, now);
+        }
+        for admin in ["boss", "rawboss"] {
+            assert!(cross_group_policy_ok("raw", admin).is_ok(), "raw answers {admin}");
+            assert!(isolated_peer_refusal(&st, admin, &gate("raw")).await.is_none(), "{admin}");
+            assert!(isolation_refusal(admin, send_origin_for("raw", admin)).is_none(), "{admin}");
+            assert!(cross_group_policy_ok("other", admin).is_err(), "only the worker {admin} wrote to");
+        }
+        assert!(isolated_peer_refusal(&st, "rawboss", &gate("other")).await.is_some());
+        assert!(cross_group_policy_ok("raw", "shut").is_err(), "the admin's own deny wins");
+        assert!(isolated_peer_refusal(&st, "shut", &gate("raw")).await.is_some());
+        assert!(cross_group_policy_ok("raw", "plainraw").is_err(), "a grant from a non-admin opens no isolated worker");
+        assert_eq!(send_origin_for("raw", "plainraw"), SendOrigin::Automation);
+        super::super::mention_grants::record_reply(dir.path(), "raw", "rawboss",
+            now - super::super::mention_grants::REPLY_TTL_SECS - 1);
+        assert!(cross_group_policy_ok("raw", "rawboss").is_err(), "it ends after a day");
+
+        assert!(admin_takes_answer("boss", "raw") && admin_takes_answer("rawboss", "raw"));
+        assert!(!admin_takes_answer("shut", "raw"), "an admin that receives nothing promises no reply path");
+        assert!(!admin_takes_answer("plainraw", "raw") && !admin_takes_answer("", "raw"));
+        let line = admin_reply_path("boss", "raw", true, 8824).unwrap();
+        assert!(line.contains("X-Amux-Session: raw") && line.contains("/api/sessions/boss/send"), "{line}");
+        assert!(admin_reply_path("boss", "raw", false, 8824).is_none());
+        assert!(admin_reply_path("", "raw", true, 8824).is_none(), "a person's message is untouched");
+    }
+
     #[tokio::test]
     async fn isolated_peer_queue_refuses_before_history_or_dedupe_but_owner_retry_survives() {
         let (st, dir) = state();
@@ -54339,7 +54450,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert!(paired_reply_path("a", "a", true, 8824).is_none());
         // The send path asks pairing before stamping a refusal.
         let src = include_str!("session_verbs.rs");
-        assert!(src.contains("no_reply_path_stamp(&send_origin, origin_isolated && !paired)"), "the refusal must yield to a pairing");
+        assert!(src.contains("no_reply_path_stamp(&send_origin, origin_isolated && !paired"), "the refusal must yield to a pairing");
         assert!(src.contains("if let Some(line) = paired_reply_path(&send_origin, name,"), "a paired message must carry its reply path");
     }
 
