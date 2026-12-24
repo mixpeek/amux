@@ -83,6 +83,9 @@ pub const CHECKS: &[(&str, &str)] = &[
     ("slack.com", "https://app.slack.com/client"),
     ("github.com", "https://github.com/settings/profile"),
     ("cloudflare.com", "https://dash.cloudflare.com/profile"),
+    // LinkedIn ends logins on its own; with no check an ended one replaced the
+    // working one and the day's posts met the sign-in page (2026-12-24).
+    ("linkedin.com", "https://www.linkedin.com/feed/"),
 ];
 
 fn checks_for(sync: &serde_json::Value, sites: &[String]) -> Vec<(String, String)> {
