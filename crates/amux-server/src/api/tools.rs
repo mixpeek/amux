@@ -545,6 +545,9 @@ async fn serve_file(id: &str, rest: &str, uri: &Uri, req: &HeaderMap) -> Respons
             Err(e) => Some((Err(e), f)),
         }
     });
+    // Fused: the router's gzip layer asks once more after the end, and an
+    // unfold panics at that.
+    let body = futures::StreamExt::fuse(body);
     let mut resp = axum::body::Body::from_stream(body).into_response();
     set(&mut resp, content_type(rest), cache);
     let h = resp.headers_mut();
