@@ -27,7 +27,10 @@ test('the apps list has Blender, not chosen, and a worker cannot install it', as
 });
 
 test('the Apps view lists every app with Install, and Blender under Desktop apps', async ({ page }) => {
-  await signIn(page);
+  // The page signs itself in; signIn's ?_token= visit redirects, and a call made
+  // during that redirect lost its page.
+  await page.goto('/');
+  await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN && typeof (window as any).switchView === 'function');
   await page.evaluate(() => { (window as any).eval("_craft.tab = 'apps'"); (window as any).switchView('craft'); });
   const d = await page.evaluate(async () => (await (await fetch('/api/tools', { headers: (window as any)._authHeaders() })).json()));
   test.skip(!d.registry, 'this test server has no tools registry beside an installer');
