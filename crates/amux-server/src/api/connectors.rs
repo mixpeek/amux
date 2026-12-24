@@ -419,7 +419,130 @@ const REGISTRY: &[Provider] = &[
         docs: "https://www.twilio.com/docs/voice/media-streams",
         test_url: "",
     },
+    // The owner's own WhatsApp, linked as a device (bridge/whatsapp_native.rs,
+    // api/whatsapp.rs). Distinct from the `whatsapp` row above, which is a
+    // Cloud API bot. It was set up only from Outbound, so Connectors never
+    // showed it (docs/design/connectors-consolidation.md, discrepancy 4).
+    Provider {
+        id: "whatsapp-native",
+        label: "WhatsApp (your account)",
+        category: "Chat",
+        auth: Auth::Device {
+            connect: "Link amux as a device of your own WhatsApp: WhatsApp gives you a code to type on your phone (Settings > Linked devices > Link a device > Link with phone number instead).",
+        },
+        setup_note: "Messages to anyone other than you wait in Outbound for your approval. Nothing to paste: the link is kept by amux on this Mac.",
+        docs: "",
+        test_url: "",
+    },
 ];
+
+/// The amux features that use each connector, as (feature, dashboard view).
+/// An empty view means no tab of its own (workers mint a token, the chat
+/// bridge reads it). Connectors links to the view and the view links back,
+/// so a reader of either side sees the other (MSG-165372).
+pub(crate) fn used_by(id: &str) -> &'static [(&'static str, &'static str)] {
+    match id {
+        "google-gmail" => &[("Email", "email"), ("CRM", "crm"), ("Outbound", "outbound")],
+        "google-calendar" => &[("Calendar", "calendar")],
+        "google-drive" => &[("Workers (Drive and Docs)", "")],
+        "google-admin" => &[("Workers (directory lookups)", "")],
+        "google-youtube" | "devto" | "instagram" | "facebook" | "threads" | "tiktok" | "x" | "linkedin"
+        | "bluesky" | "reddit" => &[("Social", "social")],
+        "phone" => &[("Calls", "calls")],
+        "whatsapp-native" => &[("Outbound", "outbound"), ("CRM", "crm")],
+        "slack" => &[("Workers (Slack API)", "")],
+        "slack-bot" | "discord" | "telegram" | "whatsapp" | "mattermost" => &[("Chat bridge", "")],
+        "granola" => &[("Meeting notes", "")],
+        "apple-health" => &[("Health data", "")],
+        _ => &[],
+    }
+}
+
+/// The connector a Social platform posts through (`GET /api/social`).
+pub(crate) fn connector_for_platform(platform: &str) -> &str {
+    match platform {
+        "youtube" => "google-youtube",
+        other => other,
+    }
+}
+
+/// Social connectors that also post through the amux browser when no API
+/// token is set (api/social_tiktok.rs, social_threads.rs, social_browser.rs),
+/// and the site whose login the publisher's profile must hold.
+const BROWSER_ROUTES: &[(&str, &str)] = &[
+    ("tiktok", "tiktok.com"),
+    ("threads", "threads.com"),
+    ("x", "x.com"),
+    ("linkedin", "linkedin.com"),
+];
+
+fn browser_site(id: &str) -> Option<&'static str> {
+    BROWSER_ROUTES.iter().find(|(i, _)| *i == id).map(|(_, s)| *s)
+}
+
+/// The browser leg of a social connector, from the publisher profile's
+/// cookie jar. `jar` is None when the jar could not be read, which is
+/// reported as unmeasured rather than as signed out (ethos 4). A login cookie
+/// is evidence of a session, not proof the site accepts it, and `evidence`
+/// says so.
+fn browser_leg(site: &str, profile: &str, jar: Option<&crate::integrations::browser_logins::JarSummary>) -> Value {
+    let Some(jar) = jar else {
+        return json!({
+            "profile": profile, "site": site, "measured": false, "signed_in": Value::Null,
+            "why_unmeasured": format!("could not read the `{profile}` profile's cookies"),
+        });
+    };
+    let login = jar.login_for(site);
+    json!({
+        "profile": profile,
+        "site": site,
+        "measured": true,
+        "signed_in": login.is_some(),
+        "login_cookies": login.map(|l| l.login_cookies).unwrap_or(0),
+        "days_left": login.and_then(|l| l.days_left),
+        "evidence": "login cookie in the profile (the publisher re-syncs it from Chrome when a post meets a sign-in page)",
+    })
+}
+
+/// Where a row's credential was found, in words that name the real store.
+/// The old fallback called every non-server.env key "gmail-oauth-client.json
+/// (reused)", so X, LinkedIn and Instagram, whose keys are named accounts,
+/// pointed at a Google file (connectors-consolidation.md, discrepancy 3).
+fn cred_source_label(category: &str, all_set: bool, in_server_env: bool, named: &[String], browser: Option<&Value>) -> Value {
+    if !all_set {
+        return match browser {
+            Some(b) if b["signed_in"] == json!(true) => json!(format!(
+                "amux browser profile `{}` (login for {})",
+                b["profile"].as_str().unwrap_or(""),
+                b["site"].as_str().unwrap_or("")
+            )),
+            _ => Value::Null,
+        };
+    }
+    if in_server_env {
+        json!("server.env")
+    } else if !named.is_empty() {
+        json!(format!("server.env, named account{} {}", if named.len() == 1 { "" } else { "s" }, named.join(", ")))
+    } else if category == "Google" {
+        json!("gmail-oauth-client.json (reused)")
+    } else {
+        json!("process environment")
+    }
+}
+
+/// A device row's status and detail: Apple Health from the last upload, the
+/// owner's WhatsApp from the linked-device session (`wa`, read once per list).
+fn device_status(id: &str, home: &std::path::Path, wa: &Value) -> (&'static str, Value) {
+    if id == "whatsapp-native" {
+        let linked = wa["logged_in"] == json!(true);
+        let mut d = wa.as_object().cloned().unwrap_or_default();
+        // The pairing code is the owner's to type; the list is readable by workers.
+        d.remove("pair_code");
+        d.insert("readers_note".into(), json!("Workers send through Outbound, which holds every message to someone else for your approval."));
+        return (if linked { "connected" } else { "needs_auth" }, Value::Object(d));
+    }
+    super::healthkit::connector_status(home)
+}
 
 fn provider(id: &str) -> Option<&'static Provider> {
     REGISTRY.iter().find(|p| p.id == id)
@@ -1361,6 +1484,26 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
         return storage_error(e);
     }
     let file_env = parse_env_file(&amux_home().join("server.env"));
+    // The browser publishers' profile jar, read once (a copy of the cookie
+    // database), off the async runtime. None when it could not be read.
+    let publisher = super::social_browser::PROFILE;
+    let jar = tokio::task::spawn_blocking(move || {
+        let home = amux_home();
+        let dir = crate::integrations::browser::resolve_profile_dir(
+            &home,
+            &crate::integrations::browser::chrome_user_data_dir(),
+            publisher,
+        );
+        super::browser::profile_jar(&dir)
+    })
+    .await
+    .ok()
+    .flatten();
+    // Bounded: a link in progress holds the session lock, and the whole list
+    // must not wait on it. A timeout reads as unmeasured, never as unlinked.
+    let wa = tokio::time::timeout(std::time::Duration::from_secs(2), crate::bridge::whatsapp_native::status())
+        .await
+        .unwrap_or_else(|_| json!({"measured": false, "why_unmeasured": "the WhatsApp session did not answer within 2 s"}));
     let items: Vec<Value> = REGISTRY
         .iter()
         .map(|p| {
@@ -1381,17 +1524,15 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 _ => Vec::new(),
             };
             let all_creds_set = key_status.iter().all(|k| k["set"].as_bool().unwrap_or(false)) || !named.is_empty();
+            let browser = browser_site(p.id).map(|site| browser_leg(site, publisher, jar.as_ref()));
+            let browser_ok = browser.as_ref().is_some_and(|b| b["signed_in"] == json!(true));
             // Where the credential came from, so the tab can say "reusing the
             // existing Google client" rather than looking un-configured (AMUX-3341).
             let in_server_env = keys.iter().all(|k| env_val(&file_env, k).is_some());
             let cred_source = if let Some(google) = google_cred_source(&ctx.home, p.category) {
                 google
-            } else if !all_creds_set {
-                Value::Null
-            } else if in_server_env {
-                json!("server.env")
             } else {
-                json!("gmail-oauth-client.json (reused)")
+                cred_source_label(p.category, all_creds_set, in_server_env, &named, browser.as_ref())
             };
             let (kind, oauth) = match p.auth {
                 // A social row is key-based (the token is the credential) and
@@ -1447,13 +1588,17 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
             // Status ladder, most-blocked first.
             let status = if sa_available {
                 "connected"
+            } else if !all_creds_set && browser_ok {
+                // No API token, but the publisher's profile holds the login
+                // Social posts with: the connection Social actually uses.
+                "connected"
             } else if !all_creds_set {
                 "needs_credentials"
             } else if (kind == "oauth2" || kind == "login_password") && !has_token(p) {
                 "needs_auth"
             } else if kind == "device" {
-                // Connected means the device has sent data, not that a key exists.
-                super::healthkit::connector_status(&ctx.home).0
+                // Connected means the device has sent data (or is linked), not that a key exists.
+                device_status(p.id, &ctx.home, &wa).0
             } else {
                 "connected"
             };
@@ -1482,7 +1627,12 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 "category": p.category,
                 "auth": kind,
                 "oauth": oauth,
-                "device": if kind == "device" { super::healthkit::connector_status(&ctx.home).1 } else { Value::Null },
+                "device": if kind == "device" { device_status(p.id, &ctx.home, &wa).1 } else { Value::Null },
+                // Which route a post or call takes right now: the API key, or
+                // the amux browser when only the profile's login is there.
+                "via": if kind == "device" || kind == "oauth2" { Value::Null } else if all_creds_set { json!("api") } else if browser_ok { json!("browser") } else { Value::Null },
+                "browser": browser,
+                "used_by": used_by(p.id).iter().map(|(f, v)| json!({"feature": f, "view": v})).collect::<Vec<_>>(),
                 "env_keys": key_status,
                 "status": status,
                 "last_test": last_test,
@@ -1580,6 +1730,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
             "detail": detail,
             "last_test": last_test,
             "accounts": store_accounts(&home, &d.id),
+            "used_by": Vec::<Value>::new(),
             "setup_note": d.setup_note,
             "docs": d.docs,
             // The ONLY field a builtin does not carry. The tab offers Delete on
@@ -5049,6 +5200,82 @@ mod declared_connector_tests {
 
 #[cfg(test)]
 mod tests {
+    // ---- consolidation (MSG-165372, docs/design/connectors-consolidation.md) ----
+
+    /// Every connector names the feature that uses it, so Connectors can link
+    /// to the feature and the feature back to its card.
+    #[test]
+    fn every_registry_row_names_a_feature_that_uses_it() {
+        let missing: Vec<&str> = super::REGISTRY.iter().filter(|p| super::used_by(p.id).is_empty()).map(|p| p.id).collect();
+        assert!(missing.is_empty(), "connectors with no used_by: {missing:?}");
+        assert_eq!(super::used_by("phone"), &[("Calls", "calls")]);
+        assert_eq!(super::used_by("google-youtube"), &[("Social", "social")]);
+        assert!(super::used_by("google-gmail").contains(&("Email", "email")));
+    }
+
+    /// Every Social platform posts through a connector the registry knows.
+    #[test]
+    fn every_social_platform_maps_to_a_registry_row() {
+        for platform in ["youtube", "devto", "instagram", "tiktok", "threads", "x", "linkedin"] {
+            let id = super::connector_for_platform(platform);
+            assert!(super::provider(id).is_some(), "{platform} maps to {id}, which is not in the registry");
+        }
+        assert_eq!(super::connector_for_platform("youtube"), "google-youtube");
+    }
+
+    /// The owner's WhatsApp link is a registry row, separate from the bot.
+    #[test]
+    fn the_owners_whatsapp_link_is_a_device_row() {
+        let p = super::provider("whatsapp-native").expect("whatsapp-native in the registry");
+        assert!(matches!(p.auth, super::Auth::Device { .. }));
+        let home = tempfile::tempdir().unwrap();
+        let (st, d) = super::device_status("whatsapp-native", home.path(), &serde_json::json!({"logged_in": true, "pair_code": "ABCD1234"}));
+        assert_eq!(st, "connected");
+        assert!(d.get("pair_code").is_none(), "the pairing code never leaves /api/whatsapp/status");
+        let (st, _) = super::device_status("whatsapp-native", home.path(), &serde_json::json!({"logged_in": false, "linked_on_disk": true}));
+        assert_eq!(st, "needs_auth");
+    }
+
+    /// TikTok and Threads post through the browser: the browser leg reports
+    /// the profile's login, and an unreadable jar is unmeasured, not signed out.
+    #[test]
+    fn the_browser_leg_reports_a_login_and_says_when_it_could_not_measure() {
+        use crate::integrations::browser_logins::{JarSummary, SiteLogin};
+        assert_eq!(super::browser_site("tiktok"), Some("tiktok.com"));
+        assert_eq!(super::browser_site("threads"), Some("threads.com"));
+        assert_eq!(super::browser_site("instagram"), None);
+        let jar = JarSummary {
+            logins: vec![SiteLogin { site: "tiktok.com".into(), expires_at: None, days_left: Some(30.0), login_cookies: 2 }],
+            ..Default::default()
+        };
+        let b = super::browser_leg("tiktok.com", "ethan", Some(&jar));
+        assert_eq!(b["signed_in"], serde_json::json!(true));
+        assert_eq!(b["measured"], serde_json::json!(true));
+        assert_eq!(b["login_cookies"], serde_json::json!(2));
+        let b = super::browser_leg("threads.com", "ethan", Some(&jar));
+        assert_eq!(b["signed_in"], serde_json::json!(false));
+        assert_eq!(b["measured"], serde_json::json!(true));
+        let b = super::browser_leg("tiktok.com", "ethan", None);
+        assert_eq!(b["measured"], serde_json::json!(false));
+        assert!(b["signed_in"].is_null(), "an unread jar must not read as signed out");
+    }
+
+    /// A named account's key is labelled as a named account, never as the
+    /// Google client file; a browser login is named as the browser profile.
+    #[test]
+    fn the_credential_source_names_the_store_it_came_from() {
+        use serde_json::json;
+        let named = vec!["mixpeek".to_string()];
+        assert_eq!(super::cred_source_label("Social", true, false, &named, None), json!("server.env, named account mixpeek"));
+        assert_eq!(super::cred_source_label("Social", true, true, &[], None), json!("server.env"));
+        assert_eq!(super::cred_source_label("Google", true, false, &[], None), json!("gmail-oauth-client.json (reused)"));
+        assert_eq!(super::cred_source_label("Social", true, false, &[], None), json!("process environment"));
+        let b = json!({"profile": "ethan", "site": "tiktok.com", "signed_in": true});
+        assert_eq!(super::cred_source_label("Social", false, false, &[], Some(&b)), json!("amux browser profile `ethan` (login for tiktok.com)"));
+        let b = json!({"profile": "ethan", "site": "tiktok.com", "signed_in": false});
+        assert!(super::cred_source_label("Social", false, false, &[], Some(&b)).is_null());
+    }
+
     /// 2026-12-10: an OAuth grant for @mixpeek stored X_ACCESS_TOKEN_MIXPEEK and the
     /// connector read only X_ACCESS_TOKEN. A named account counts; a sibling key does not.
     #[test]

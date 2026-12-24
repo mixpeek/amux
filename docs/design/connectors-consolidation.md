@@ -84,7 +84,7 @@ browser grant (`social_oauth.rs`); `profile` is a saved amux browser profile's c
   an unreadable jar says `measured: false` rather than guessing.
 - Registry: the credential source names what was actually found (server.env, the named
   accounts, the browser profile); the Google client-file label is only used for Google rows.
-- Registry: `whatsapp-personal` is a device row whose status is the linked-device state, and
+- Registry: `whatsapp-native` is a device row whose status is the linked-device state, and
   Connect runs the existing Outbound link flow.
 - `GET /api/social` platforms carry their `connector` id.
 - Dashboard: YouTube is its own card under Social; the Google card holds Gmail, Calendar,

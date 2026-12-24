@@ -341,6 +341,9 @@ async fn discover(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
                 "status": status,
                 "gate": gate,
                 "account": account_for(&ctx, id, None),
+                // Its row in Settings > Connectors, where it is connected and
+                // its status read (MSG-165372).
+                "connector": super::connectors::connector_for_platform(id),
             })
         })
         .collect();
