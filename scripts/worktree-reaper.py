@@ -57,6 +57,10 @@ HOME = Path.home()
 AMUX_HOME = Path(os.environ.get("CC_HOME") or os.environ.get("AMUX_HOME") or HOME / ".amux")
 PROTECTED_NAMES = ("e2e-worktree", "activation-source", "deploy-build-src")
 GIT_TIMEOUT = 30
+# `git worktree remove` deletes file by file. On 2026-12-24 two mixpeek
+# worktrees of 24k and 82k files were killed at a 60 s limit part way through,
+# left half deleted, and the next run would have read the deletions as work.
+REMOVE_TIMEOUT = int(os.environ.get("AMUX_REAPER_REMOVE_TIMEOUT_S", "900"))
 
 
 def git(cwd, *args, timeout=GIT_TIMEOUT):
@@ -298,6 +302,13 @@ def judge(e, ctx):
     lines = [l for l in out.splitlines() if l.strip()]
     r["dirty_tracked"] = sum(1 for l in lines if not l.startswith("??"))
     r["untracked"] = sum(1 for l in lines if l.startswith("??"))
+    # An interrupted removal leaves only unstaged deletions of committed files.
+    # On a landed HEAD nothing is lost by finishing it, so it is judged as
+    # clean and removed with --force below. A staged deletion, an edit or an
+    # untracked file is someone's change and keeps the old rules.
+    if lines and land not in ("unlanded", "unmeasured") and all(l.startswith(" D ") for l in lines):
+        r["half_removed"] = len(lines)
+        lines = []
     if ctx["size"]:
         try:
             du = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=20).stdout.split()
@@ -336,10 +347,13 @@ def do_remove(r):
         name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(path).name)
         if rc != 0 or git(top, "update-ref", f"refs/amux/retired/{name}-{head.strip()[:9]}", head.strip())[0] != 0:
             return "remove_failed", "could not keep the replayed commit under refs/amux/retired"
-    rc, _ = git(top, "worktree", "remove", path, timeout=60)
+    force = ["--force"] if r.get("half_removed") else []
+    rc, _ = git(top, "worktree", "remove", *force, path, timeout=REMOVE_TIMEOUT)
+    if rc == 124:
+        return "remove_failed", f"git worktree remove timed out after {REMOVE_TIMEOUT}s; the next run finishes it"
     if rc != 0:
         return "remove_failed", "git worktree remove refused (changed since judged, or untracked files)"
-    return "removed", ""
+    return "removed", "finished an interrupted removal" if force else ""
 
 
 def file_card(r, args):

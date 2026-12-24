@@ -41,6 +41,10 @@ mk inuse
 mk fresh
 mk freshwork; echo w > "$W/freshwork/w"; g "$W/freshwork" add w; g "$W/freshwork" commit -m "work in progress"
 mk scoped
+# halfgone: a removal killed part way leaves only unstaged deletions (2026-12-24)
+mk halfgone; rm "$W/halfgone/f"
+# staged: a staged deletion is somebody's change, not an interrupted removal
+mk staged; g "$W/staged" rm -q f
 g "$R" fetch -q origin
 # main gets the cherry and the rewrite
 g "$R" checkout -q -B tmpmain origin/main
@@ -51,7 +55,7 @@ at=$(git -C "$W/rewritten" log -1 --format=%at)
 echo DIFFERENT > "$R/h"; g "$R" add h; GIT_AUTHOR_DATE="@$at +0000" git -C "$R" commit -qm rewritten-subject
 g "$R" push -q origin HEAD:main; g "$R" fetch -q origin; g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain
 # date every worktree 3h idle except "fresh", which stays inside the grace period
-for w in landed cherry rewritten unlanded dirty inuse scoped; do age "$W/$w"; done
+for w in landed cherry rewritten unlanded dirty inuse scoped halfgone staged; do age "$W/$w"; done
 
 echo "[]" > "$T/sessions.json"
 printf '["%s"]\n' "$(cd "$W/inuse" && pwd -P)" > "$T/cwds.json"
@@ -78,6 +82,9 @@ check "cherry-picked -> would_remove" would_remove "$(v cherry)"
 check "cherry landed as patch_equivalent" patch_equivalent "$(v cherry landed)"
 check "replayed under new content -> would_remove" would_remove "$(v rewritten)"
 check "replay detected as rewritten" rewritten "$(v rewritten landed)"
+check "an interrupted removal -> would_remove" would_remove "$(v halfgone)"
+check "and it is named as one" 1 "$(v halfgone half_removed)"
+check "a staged deletion is not one" handoff_dirty "$(v staged)"
 check "unlanded, owner gone -> handoff_unlanded" handoff_unlanded "$(v unlanded)"
 check "dirty tracked file, owner gone -> handoff_dirty" handoff_dirty "$(v dirty)"
 check "process cwd inside -> keep_in_use" keep_in_use "$(v inuse)"
@@ -108,7 +115,7 @@ check "scoped dir gone" "no" "$([ -d "$W/scoped" ] && echo yes || echo no)"
 
 echo "[6] apply removes the safe class only"
 run --apply
-for w in landed cherry rewritten; do check "$w removed" removed "$(v $w)"; check "$w dir gone" no "$([ -d "$W/$w" ] && echo yes || echo no)"; done
+for w in landed cherry rewritten halfgone; do check "$w removed" removed "$(v $w)"; check "$w dir gone" no "$([ -d "$W/$w" ] && echo yes || echo no)"; done
 check "rewritten commit kept under refs/amux/retired" "1" "$(git -C "$R" for-each-ref refs/amux/retired | grep -c rewritten)"
 for w in unlanded dirty inuse fresh; do check "$w kept on disk" yes "$([ -d "$W/$w" ] && echo yes || echo no)"; done
 check "unlanded commit still reachable" "1" "$(git -C "$W/unlanded" log --oneline -1 | grep -c 'unlanded work')"
