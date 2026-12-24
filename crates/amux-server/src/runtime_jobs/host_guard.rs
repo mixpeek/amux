@@ -258,6 +258,11 @@ pub fn critical_now() -> Option<String> {
     (p.measured && p.level == Level::Critical && now - p.sampled_at <= 180).then(|| p.reasons.join("; "))
 }
 
+/// Free space on the amux home volume, from the last sample.
+pub fn disk_free_gb() -> Option<f64> {
+    slot().read().ok().and_then(|g| g.clone())?.readings.disk_free_gb
+}
+
 /// Should an AUTOMATED loop start new work right now? False only while
 /// [`critical_now`]. A refusal is counted and logged (at most once a minute
 /// per loop).

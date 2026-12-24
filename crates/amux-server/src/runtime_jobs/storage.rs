@@ -317,6 +317,16 @@ pub const SPECS: &[SweepSpec] = &[
         env: "AMUX_DECISION_RECORDS_RETAIN_DAYS",
         default_days: 3650.0,
     },
+    // One row per worker turn (api/turn_capture.rs), about 1 KB and 2,400 a day:
+    // under 1 GB a year. A starting state cannot be collected again. The files a
+    // row names live in ~/.amux/replay under their own cap.
+    SweepSpec {
+        table: "turn_captures",
+        ts_col: "started_at",
+        unit: TsUnit::Secs,
+        env: "AMUX_REPLAY_RETAIN_DAYS",
+        default_days: 3650.0,
+    },
     // 180k rows, 101 B/row, ~4,742 rows/day, 7 insert sites in board_drive driven
     // by a periodic loop — i.e. it grows whether or not anyone is using amux.
     // 90d x 4,742 x 101B = ~43MB steady state.

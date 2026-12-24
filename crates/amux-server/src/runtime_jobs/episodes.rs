@@ -293,7 +293,7 @@ fn transcripts_for(conn: &Connection, p: &PendingEnd) -> Value {
         let mut st = conn.prepare(
             "SELECT conv_id, provider, kind, archive_path, source_path, first_ts, last_ts, records \
              FROM trace_archive \
-             WHERE (conv_id != '' AND conv_id = ?2) \
+             WHERE (?2 != '' AND (conv_id = ?2 OR (provider = 'codex' AND conv_id LIKE '%' || ?2))) \
                 OR (worker = ?1 AND first_ts != '' AND last_ts != '' AND first_ts <= ?4 AND last_ts >= ?3) \
              ORDER BY first_ts ASC LIMIT 50",
         )?;
@@ -384,6 +384,14 @@ pub(crate) fn world_at(dir: &str) -> (String, String, Option<i64>) {
     (sha, branch, dirty)
 }
 
+/// The worker's conversation, from the key its provider writes. A Codex worker
+/// keeps `codex_session_id`; reading only the Claude key left all 222 of
+/// summon-project's rows in a week with no conversation, and gave
+/// mixpeek-funnel the id of a Claude conversation it had before switching.
+fn conversation_of(provider: &str, meta: &serde_json::Map<String, Value>) -> String {
+    sv::meta_str(meta, if provider == "codex" { "codex_session_id" } else { "cc_conversation_id" })
+}
+
 fn gather_start(worker: &str) -> WorldState {
     let cfg = sv::parse_env(worker);
     let work_dir = sv::session_work_dir(worker);
@@ -405,7 +413,7 @@ fn gather_start(worker: &str) -> WorldState {
         sha,
         branch,
         dirty,
-        conv_id: sv::meta_str(&sv::load_meta(worker), "cc_conversation_id"),
+        conv_id: conversation_of(&provider, &sv::load_meta(worker)),
         provider,
         model,
         env_layers: Value::Array(env_layers),

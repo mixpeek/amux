@@ -5588,6 +5588,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["DELETE"],
     },
     RouteEntry {
+        path: "/api/replay",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/replay/turns",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/replay/turns/{id}/open",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/replay/forget",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/land/approvals/reject",
         methods: &["POST"],
     },
