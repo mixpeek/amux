@@ -21,6 +21,8 @@ async function load(controller, hidden = false) {
       addEventListener: (ev, fn) => { docHandlers[ev] = fn; }, removeEventListener: (ev) => { delete docHandlers[ev]; } },
     sessionStorage: { getItem: () => null, setItem() {} },
     localStorage: { setItem() {} }, console: { info() {}, warn() {} }, fetch: async () => ({ text: async () => '' }),
+    // Nobody is editing in this sandbox, so the editor guard (4ef8c8193) runs the reload at once.
+    _refreshWhenNotEditing: (_source, run) => run(),
   });
   vm.runInContext(code, ctx);
   await new Promise(r => setTimeout(r, 0));
