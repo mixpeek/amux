@@ -16,6 +16,8 @@
     amux box quote --cpus 8 --ram-gb 32 [--gpu l4] [--ttl 4h] [--standard]
                                 (the machine types that fit, cheapest first, and the one to use)
     amux box receipts
+    amux box up NAME --provider gke --context CTX --namespace NS --image IMAGE ...
+                                (a Kubernetes Job in a cluster you name: scripts/amux-box-gke.py)
 
 A box ends on whichever comes first:
   - its TTL, enforced by the cloud itself (GCP max-run-duration with termination action
@@ -2857,7 +2859,58 @@ def cmd_receipts(a):
         say(f"{r['id']:<34} {r['why']:<20} {r['hours']:>6.2f} h  {money:>12}  owner={r['owner']}")
 
 
+# ── Kubernetes (GKE) as a cloud for boxes (owner, 2026-12-24: "add gcp as a provider for amux box
+# and do amux box in their cluster"). A GKE box is a Job in a cluster somebody else owns, so it has
+# its own verbs' flags; scripts/amux-box-gke.py holds all of it and this file only routes to it.
+GKE_VERBS = ("down", "reap", "ssh", "send", "pull", "verify", "provision", "logs")
+
+
+def gke_route(argv: list) -> bool:
+    """Whether this call is for a GKE box: `--provider gke`, AMUX_BOX_PROVIDER=gke on `up`, or a verb
+    on a box whose record says gke."""
+    if not argv or argv[0] in ("ui-relay", "_api"):
+        return False
+    own = argv[:argv.index("--")] if "--" in argv else argv
+    for i, x in enumerate(own):
+        if x == "--provider" and i + 1 < len(own):
+            return own[i + 1] == "gke"
+        if x.startswith("--provider="):
+            return x.split("=", 1)[1] == "gke"
+    if argv[0] == "up":
+        return env("AMUX_BOX_PROVIDER") == "gke"
+    if argv[0] in GKE_VERBS and len(own) > 1:
+        for cand in (own[1], "box-" + own[1]):
+            if re.fullmatch(r"[a-z0-9-]{1,64}", cand) and state_path(cand).exists():
+                try:
+                    return json.loads(state_path(cand).read_text()).get("provider") == "gke"
+                except (OSError, ValueError):
+                    return False
+    return False
+
+
+def gke_helper():
+    """scripts/amux-box-gke.py as a module: the file beside this one, else the committed one from the
+    amux checkout (the installed CLI ships amux-box.py alone, as modal_helper's note says)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / "amux-box-gke.py"
+    if not path.exists():
+        data = repo_bytes("scripts/amux-box-gke.py")
+        path = box_dir() / "gke-src" / hashlib.sha256(data).hexdigest()[:16] / "amux-box-gke.py"
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+    spec = importlib.util.spec_from_file_location("amux_box_gke", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if gke_route(argv):
+        return gke_helper().main(argv, sys.modules[__name__])
     p = argparse.ArgumentParser(prog="amux box", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     up = sub.add_parser("up")
@@ -2873,7 +2926,8 @@ def main(argv=None):
     up.add_argument("--no-accounts", action="store_true", help="skip the Claude account sign-ins")
     up.add_argument("--include-key", action="append", default=[], help="copy an env key the box allowlist keeps here")
     up.add_argument("--with-data", action="store_true", help="also move CRM, calendar and journal rows (default: settings only)")
-    up.add_argument("--provider", default="", choices=["", "gcp", "modal"], help="gcp (default, or AMUX_BOX_PROVIDER) or modal")
+    up.add_argument("--provider", default="", choices=["", "gcp", "modal"],
+                    help="gcp (default, or AMUX_BOX_PROVIDER) or modal; gke has its own flags (docs/design/amux-box.md, GKE)")
     up.add_argument("--agent", default="", choices=["", "codex", "claude", "gemini"],
                     help="the worker the box starts on its goal (default AMUX_BOX_AGENT, else codex)")
     up.add_argument("--no-worker", action="store_true", help="start no worker on the goal; you drive the box")

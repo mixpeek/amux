@@ -358,3 +358,125 @@ copy, `--dir`, `--repo`, `pull` and the GitHub grant. Bucket, registry, secret a
 - **Price.** `AMUX_BOX_MODAL_RATES=<cpu core-hour>,<GiB-hour>[,<GPU-hour>]`; unmeasured without it.
 - **Python.** `AMUX_BOX_MODAL_PYTHON` names the Python with the Modal SDK; by default the
   `uv tool install modal` environment (run as x86_64 on an Apple-silicon Mac whose wheels are).
+
+## GKE
+
+`amux box up NAME --provider gke` runs a box as one Kubernetes Job with one pod, in a cluster and
+namespace somebody else owns, through `scripts/amux-box-gke.py`. Use it when the data must stay in
+that cluster. It works on any cluster `kubectl` has a context for; the node-pool check below is the
+only part that reads Google Cloud.
+
+A GKE box is a plain container with a scratch volume. It carries no amux server, no worker and no
+sign-ins, so `provision` answers "not supported for gke", and the goal check, idle stop and
+settings copy above do not apply.
+
+**What it never makes.** A namespace, a node pool, a service account or an IAM binding. Those belong
+to the cluster's owner and go through that cluster's own change path. `up` reads first and stops,
+naming the missing piece:
+
+- the namespace or the service account does not exist;
+- this identity may not create Jobs there;
+- a Secret named by `--env-from-secret` does not exist;
+- no node can take the pod. It says which: a taint with no `--toleration`, too few GPUs on the
+  matching nodes, or no matching node and a pool with autoscaling off. When no node matches and the
+  pool cannot be read, it stops unless you pass `--allow-pending`.
+
+The pool is read with `gcloud container node-pools describe` when the selector names
+`cloud.google.com/gke-nodepool` and the context is a `gke_<project>_<location>_<cluster>` name.
+
+**The Job.** `restartPolicy: Never`, `backoffLimit: 0`, `activeDeadlineSeconds` from `--ttl` (4h),
+`ttlSecondsAfterFinished` from `--keep-finished` (1h), an `emptyDir` at `/scratch`, and the entry
+`sleep infinity` or your `--script`. CPU and memory are set as both request and limit; `--gpu N`
+is an `nvidia.com/gpu` limit. The Job and its pod carry `amux.io/box=<id>`,
+`amux.io/owner=<worker>`, `amux.io/delete-after=<date>` and each `--label`. The id is `box-NAME`.
+
+**Secrets and data.** Nothing secret goes on a command line, because a cluster's audit log keeps
+every `kubectl exec` argument. `--env-from-secret NAME` references a Secret that already exists,
+and it is looked up with kubectl's default table output, which holds no data. Input for a command
+goes on stdin (`send --stdin`, `send --file`, `send --dir`). The box's logs are read only by
+`amux box logs ID`.
+
+| Verb | What it does |
+|---|---|
+| `up NAME --provider gke ...` | reads, then `kubectl create -f -` with the Job on stdin. `--dry-run` prints the Job and calls nothing |
+| `ls --provider gke --context C --namespace N` | the cluster's Jobs with the `amux.io/box` label. Plain `ls` shows this machine's records, GKE boxes among them |
+| `ssh ID [-- CMD]` | `kubectl exec`; a shell with no command |
+| `send ID [--stdin] -- CMD` | `kubectl exec` with your stdin passed in. `--file F --to /path` and `--dir D --to /path` copy in |
+| `pull ID PATH... --allow PREFIX` | tar over `kubectl exec`. Every path and every file in the archive must sit under an allowlisted prefix (`--allow`, or `--pull-allow` at `up`); links are left on the box |
+| `logs ID [--tail N]` | `kubectl logs` |
+| `verify ID` | the Job exists with its labels and deadlines, and its pod is running (or why it is not) |
+| `down ID` | `kubectl delete job --dry-run=server -o name`, then the delete, as two calls. `--dry-run` stops after the preview. Writes a receipt |
+| `reap ID` | deletes the box once its delete-after day has passed |
+| `reap --provider gke --context C --namespace N` | the same for every box of yours in the namespace; `--all-owners` includes other workers' |
+| `quote --provider gke` | an hourly estimate from the config's prices |
+| `provision` | not supported for gke |
+
+The cluster ends a box by itself at its deadline and removes the finished Job, so a GKE box has no
+reaper schedule. Run `reap` for boxes that should go sooner than that.
+
+**Config.** A JSON file: `--config`, else `AMUX_BOX_GKE_CONFIG`, else `~/.amux/boxes/gke.json`. A
+flag wins over the file, the file over `AMUX_BOX_GKE_CONTEXT`, `AMUX_BOX_GKE_NAMESPACE` and
+`AMUX_BOX_GKE_IMAGE`.
+
+```json
+{
+  "context": "gke_my-project_us-central1_my-cluster",
+  "namespace": "batch-jobs",
+  "image": "us-docker.pkg.dev/my-project/tools/runner:2026-12",
+  "service_account": "batch-runner",
+  "node_selector": {"cloud.google.com/gke-nodepool": "gpu-l4"},
+  "tolerations": ["dedicated=gpu:NoSchedule"],
+  "pull_allow": ["/scratch/out"],
+  "prices": {
+    "cpu_hour": 0.031,
+    "memory_gib_hour": 0.0042,
+    "gpu_hour": {"l4": 0.71, "default": 0.71},
+    "machine_hour": {"g2-standard-8": 0.85}
+  },
+  "mutation_gate_cmd": "~/.amux/hooks/tenant-gate.sh {context} {namespace} {what}",
+  "mutation_gate_namespaces": ["mixpeek-*", "ephemeral-*"]
+}
+```
+
+**Price.** `quote` and `up` print an estimate: CPU, memory and GPU at the config's hourly prices, or
+one node's price with `--machine`. The cluster's owner pays for the node, so this number is a guide
+to what the box costs them. With no prices it reads unmeasured.
+
+**The mutation gate.** `mutation_gate_cmd` names a command the caller runs before a create or a
+delete in a namespace matching `mutation_gate_namespaces` (every namespace when the list is empty).
+When that script is on the machine, `up`, `down` and `reap` print the exact command and refuse until
+you pass `--gate-ack`. `{context}`, `{namespace}` and `{what}` are filled in.
+`AMUX_BOX_GKE_GATE_CMD` and `AMUX_BOX_GKE_GATE_NAMESPACES` (comma-separated) set the same from the
+Scope tab.
+
+### Example: a GPU Job in a tainted pool
+
+The cluster's owner has already made namespace `batch-jobs`, service account `batch-runner`, Secret
+`hf-token` and a node pool `gpu-l4` tainted `dedicated=gpu:NoSchedule`.
+
+```bash
+# 1. Read the Job. Nothing is created and no cluster is called.
+amux box up embed-1 --provider gke \
+  --context gke_my-project_us-central1_my-cluster --namespace batch-jobs \
+  --image us-docker.pkg.dev/my-project/tools/runner:2026-12 \
+  --cpu 8 --memory 32Gi --gpu 1 --gpu-type l4 \
+  --node-selector cloud.google.com/gke-nodepool=gpu-l4 \
+  --toleration dedicated=gpu:NoSchedule \
+  --service-account batch-runner --env-from-secret hf-token \
+  --ttl 6h --delete-after 2026-12-31 --label purpose=embeddings \
+  --pull-allow /scratch/out --dry-run
+
+# 2. Make it: the same line without --dry-run, plus --wait 600 to wait for the pod.
+
+# 3. Send a script in on stdin and run it.
+amux box send embed-1 --file ./run.sh --to /scratch/run.sh
+amux box send embed-1 -- sh -c 'cd /scratch && sh run.sh > run.log 2>&1 &'
+amux box ssh embed-1 -- nvidia-smi
+
+# 4. Bring results back. Only /scratch/out may be read.
+amux box pull embed-1 /scratch/out --dest ./embed-1-out
+
+# 5. End it: the server's preview, then the delete.
+amux box down embed-1 --dry-run
+amux box down embed-1 --why "embeddings done"
+```
