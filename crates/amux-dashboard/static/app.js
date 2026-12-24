@@ -16068,6 +16068,15 @@ function _homeTrackFill() {
   document.getElementById('work-in-wrap').hidden = !want;
   document.getElementById('work-in').options[1].text = _homeDir() ? 'the folder chosen above' : 'a scratch folder';
 }
+// Opened with workers missing (MSG-163049): report it, then fill it. Checked here
+// because right after a fill the list always matches.
+function _homeTrackCheck(sel) {
+  const want = _workHosts().length, shown = sel.options.length - 1;
+  if (shown === want) return;
+  fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'work-track-list', verdict: 'work_track_list_stale', measured: true, n_considered: want, shown }) }).catch(() => {});
+  _homeTrackFill();
+}
 function _homeTrackPick(name) { _home.trackFor = name; _homeTrackFill(); }
 async function _workTrack(name) {
   closeAllMenus();

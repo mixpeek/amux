@@ -327,6 +327,18 @@ test('Work opened before the workers load offers them once they arrive, and keep
   await expect(pick.locator('option')).toHaveText(['no worker', 'zz-books', 'zz-crm']);
   await expect(pick, 'a refresh keeps the worker').toHaveValue('zz-crm');
   await expect(page.locator('#work-in'), 'and where it works').toHaveValue('scratch');
+  // A list that is short when it is opened is reported once, and filled.
+  const said: any[] = [];
+  page.on('request', r => { if (r.url().includes('/api/client-debug') && (r.postData() || '').includes('work-track-list')) said.push(r.postDataJSON()); });
+  await pick.focus();
+  expect(said, 'a full list says nothing').toEqual([]);
+  await pick.blur();
+  await pick.evaluate((el: HTMLSelectElement) => { el.options.length = 1; (el as any)._html = ''; });
+  await pick.focus();
+  await expect(pick.locator('option')).toHaveText(['no worker', 'zz-books', 'zz-crm']);
+  await expect(pick).toHaveValue('zz-crm');
+  await expect.poll(() => said.length).toBe(1);
+  expect(said[0]).toMatchObject({ verdict: 'work_track_list_stale', n_considered: 2, shown: 0 });
 });
 
 test('a tracked job uses the chosen folder only when it is not a copy of the repo', async ({ page }) => {

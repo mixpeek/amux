@@ -4332,6 +4332,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeTrackCheck": {
+      "kind": "command._homeTrackCheck",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_hostContrastCheck": {
       "kind": "command._hostContrastCheck",
       "feedback_required": true,
