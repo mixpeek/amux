@@ -510,8 +510,11 @@ pub(crate) async fn run_due(state: &AppState, now: i64) -> (usize, usize, usize)
                 failed += 1;
                 tracing::warn!(scheduled = id, why = %why, measured = true, n_considered = 1,
                     verdict = "conversation_scheduled_failed", "a scheduled Messages post was not sent; its author sees why in Drafts");
-                let _ = write(state, vec![], move |c| c.execute("UPDATE conversation_scheduled SET state='failed', error=?2 WHERE id=?1 AND state='pending'",
-                    rusqlite::params![id, why])).await;
+                if write(state, vec![], move |c| c.execute("UPDATE conversation_scheduled SET state='failed', error=?2 WHERE id=?1 AND state='pending'",
+                    rusqlite::params![id, why])).await.is_err() {
+                    tracing::warn!(scheduled = id, measured = true, n_considered = 1, verdict = "conversation_scheduled_fail_unsaved",
+                        "a failed scheduled post could not be marked failed; it stays pending and is tried again");
+                }
             }
         }
     }
