@@ -299,7 +299,7 @@ test('Social scheduler: an Instagram video is offered and shown as a Reel or a T
   await page.evaluate(() => { const w = window as any; const c = w._sqCardHtml({ id: 9, platform: 'instagram', account: 'mixpeek', caption: 'c', scheduled_at: 1, status: 'queued', file: '/m/a.mp4' }); const d = document.createElement('div'); d.id = 'one'; d.innerHTML = c; document.body.append(d); });
   await expect(page.locator('#one .sq-fmt')).toHaveText('Reel');
 
-  await page.evaluate('_sqNew()');
+  await page.evaluate('void _sqNew()');   // it settles when the form closes
   await expect(page.locator('#modal-backdrop.open')).toBeVisible();
   const reel = page.locator('#sq-new-reel');
   await expect(reel, 'only while Instagram is picked').toBeHidden();
@@ -318,7 +318,7 @@ test('Social scheduler: an Instagram video is offered and shown as a Reel or a T
   expect(created[0]).toMatchObject({ platforms: ['instagram'], trial: 'MANUAL', file: '/Users/me/clip.mp4', scheduled_at: 'next' });
 
   // Text alone is refused here, before anything is queued.
-  await page.evaluate('_sqNew()');
+  await page.evaluate('void _sqNew()');   // it settles when the form closes
   await page.locator('.sq-net', { hasText: 'Instagram' }).click();
   await page.locator('#sq-new-cap').fill('words only');
   await page.locator('#modal-btns .btn.primary').click();

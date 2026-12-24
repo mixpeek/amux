@@ -36723,7 +36723,7 @@ function _dictUpdate(mutate) {
 async function _dictOutboxAdd(blob, mime, ms, take) {
   // One clip per take: a page lost between this save and the take's clear files
   // it again under the same id, here and on the server.
-  const id = 'd' + take;
+  const id = 'd' + (take || Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
   try {
     const bytes = await blob.arrayBuffer();
     await _dictUpdate(q => q.some(x => x.id === id) ? q : q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take,
