@@ -132,6 +132,15 @@ def installed():
     return {tid: t for tid, t in st.get("tools", {}).items() if (t.get("cli") or {}).get("path")}
 
 
+def guidance():
+    """Which app for what, per app, from the registry the last sync installed."""
+    try:
+        tools = json.load(open(os.path.join(AMUX_HOME, "tools", "lib", "registry.json"))).get("tools", {})
+    except (OSError, ValueError):
+        return {}
+    return {tid: {k: t[k] for k in ("use_for", "instead", "saves", "limits") if t.get(k)} for tid, t in tools.items()}
+
+
 def registry_args(tid):
     """The app's MCP arguments from the registry copy the last sync installed."""
     reg = os.path.join(AMUX_HOME, "tools", "lib", "registry.json")
@@ -476,8 +485,9 @@ def reaper():
 TOOLS = [
     {"name": "craft_apps",
      "description": "The outside design, document, image, audio and video apps installed on this machine "
-                    "(FigCraft, VectorCraft, DeckCraft, WordCraft, PdfCraft, FilmCraft, ...): each one's id, what it "
-                    "is for, the file extensions it opens, its version, its shared `folder`, and the `library` "
+                    "(FigCraft, VectorCraft, DeckCraft, WordCraft, PdfCraft, FilmCraft, AniCraft, ...): each one's id, what to "
+                    "use it for (`use_for`), which app does a similar job better (`instead`), what it writes (`saves`), "
+                    "what does not work yet (`limits`), the file extensions it opens, its version, its shared `folder`, and the `library` "
                     "folders (your repo's `assets/` first). Each runs headless on files in your own folder, its shared folder and the library, and "
                     "can open, edit and create files in all of them. Save work meant for the owner in the shared "
                     "folder: the owner sees it in the amux Craft tab and opens it in the app there.",
@@ -515,7 +525,8 @@ def handle_call(name, args):
     try:
         if name == "craft_apps":
             inst = installed()
-            out = [{"id": k, "label": v.get("label"), "group": v.get("group"),
+            guide = guidance()
+            out = [{"id": k, "label": v.get("label"), "group": v.get("group"), **guide.get(k, {}),
                     "opens": (v.get("native") or []) + (v.get("also") or []),
                     "version": (v.get("cli") or {}).get("tag"), "tools": (v.get("cli") or {}).get("mcp_tools"),
                     "folder": craft_dir(k), "library": library_roots()}
@@ -523,10 +534,11 @@ def handle_call(name, args):
             picked = chosen()
             more = sorted((registry_tools() if picked is None else registry_tools() & picked) - set(inst))
             others = sorted(registry_tools() - set(inst) - set(more))
-            note = (f"\nNot installed yet, installed on the first craft_tools or craft_call: {', '.join(more)}"
+            say = lambda ids: "; ".join(k + (f" ({guide[k]['use_for'].rstrip('.')})" if guide.get(k, {}).get("use_for") else "") for k in ids)
+            note = (f"\nNot installed yet, installed on the first craft_tools or craft_call: {say(more)}"
                     if more else "" if out else " None installed yet.")
             if others:
-                note += f"\nNot chosen on this machine (the owner installs these in the Craft tab, under Apps): {', '.join(others)}"
+                note += f"\nNot chosen on this machine (the owner installs these in the Craft tab, under Apps): {say(others)}"
             return text(json.dumps(out, indent=1) + note)
         if name == "craft_tools":
             res = ask(tid, "tools/list", {})

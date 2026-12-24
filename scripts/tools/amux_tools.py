@@ -9,6 +9,7 @@ functions what it should be running.
     amux_tools.py plan [--own-repo OWNER/NAME] [--force]   # the build matrix, as JSON
     amux_tools.py resolve [ID...]                     # each tool's upstream tag and commit
     amux_tools.py web-inputs SRC                      # trunk and fonts SRC's own release uses
+    amux_tools.py guide                               # write docs/craft-apps.md
     amux_tools.py web-unpack DIST OUT                 # the site in DIST's *-web-*.zip, as OUT
 
 A tool's build is named by its upstream commit, never by a date or a run, so
@@ -76,6 +77,36 @@ def registry_path():
     return os.path.join(HERE, "registry.json")
 
 
+GUIDE = ("use_for", "instead", "saves", "limits")
+GROUPS = (("docs", "Documents"), ("design", "Design"), ("image", "Pictures"), ("video", "Video and animation"),
+          ("audio", "Sound"), ("3d", "3D"), ("other", "Technical, materials and research"))
+
+
+def guide_md(tools):
+    """docs/craft-apps.md: which app for what, from the registry alone."""
+    out = ["# Which Craft app for what", "",
+           "Written by `python3 scripts/tools/amux_tools.py guide` from `tools/registry.json`. Edit the registry, "
+           "then run it again; `scripts/tools/test_tools.py` fails while the two differ. The Craft tab's Apps view "
+           "and the workers' `craft_apps` tool show the same words.", "",
+           "Opening a file in one of the listed formats opens its app, once the app is installed (Craft > Apps). On a "
+           "phone the built-in viewer comes first, with the app in the ⋯ menu.", "",
+           "| You want to | App |", "|---|---|"]
+    groups = [(g, title, [t for t in tools.values() if t["group"] == g]) for g, title in GROUPS]
+    for _, _, ts in groups:
+        out += [f"| {t['use_for'].rstrip('.')} | [{t['label']}](#{t['label'].lower().replace(' ', '-')}) |" for t in ts]
+    for _, title, ts in groups:
+        out += ["", f"## {title}"]
+        for t in ts:
+            opens = ", ".join(f"`{e}`" for e in t["native"] + t["also"]) or "none"
+            out += ["", f"### {t['label']}", "", t["about"], "", f"- **Use it for:** {t['use_for']}",
+                    f"- **Use something else for:** {t['instead']}", f"- **Opens from Files:** {opens}",
+                    f"- **Writes:** {t['saves']}"]
+            if t["limits"]:
+                out.append(f"- **Know first:** {t['limits']}")
+            out.append(f"- **Worker id:** `{t['id']}`, files in `~/Craft/{t['id']}`")
+    return "\n".join(out) + "\n"
+
+
 def load_registry(path=None):
     with open(path or registry_path()) as f:
         reg = json.load(f)
@@ -112,6 +143,8 @@ def load_registry(path=None):
             "source": t.get("source", "build"),
             "homepage": t.get("homepage", ""),
             "about": t.get("about", ""),
+            # Which app for what (docs/craft-apps.md, the Apps view, craft_apps).
+            **{k: t.get(k, "") for k in GUIDE},
         }
         if out[tid]["source"] == "download":
             out[tid]["kinds"] = t.get("kinds", ["app"])
@@ -338,9 +371,13 @@ def web_unpack(dist, out):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("plan", "resolve", "web-inputs", "web-unpack"):
+    if not argv or argv[0] not in ("plan", "resolve", "web-inputs", "web-unpack", "guide"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
+    if argv[0] == "guide":
+        with open(os.path.join(HERE, "..", "..", "docs", "craft-apps.md"), "w") as f:
+            f.write(guide_md(load_registry()))
+        return 0
     if argv[0] == "web-unpack":
         try:
             web_unpack(argv[1], argv[2])

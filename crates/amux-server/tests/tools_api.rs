@@ -101,6 +101,36 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
         assert!(st != StatusCode::OK || !body.contains("figcraft"), "{bad} -> {st}");
     }
 
+    // An app's program: raw to a browser on this machine, the builder's .br copy
+    // to any other, and asked about again unless its name carries its hash.
+    let ask = |uri: &'static str, h: Vec<(&'static str, String)>| {
+        let app = app.clone();
+        async move {
+            let mut req = Request::get(uri);
+            for (k, v) in h { req = req.header(k, v); }
+            let res = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            let (st, head) = (res.status(), res.headers().clone());
+            let b = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let get = move |k: &str| head.get(k).map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+            (st, get("content-encoding"), get("cache-control"), get("etag"), b)
+        }
+    };
+    let program = vec![b'x'; 600_000];
+    std::fs::write(build.join("fig_bg.wasm"), &program).unwrap();
+    std::fs::write(build.join("fig_bg.wasm.br"), b"packed").unwrap();
+    std::fs::write(build.join("fig-a270a93d6ad3629_bg.wasm"), &program).unwrap();
+    let br = || ("accept-encoding", "gzip, br".to_string());
+    let (st, enc, cache, etag, b) = ask("/tools/figcraft/fig_bg.wasm", vec![("host", "localhost:8824".into()), br()]).await;
+    assert_eq!((st, enc.as_str(), cache.as_str()), (StatusCode::OK, "", "no-cache"));
+    assert_eq!(b.len(), program.len(), "sent as it is on this machine");
+    let (st, _, _, _, b) = ask("/tools/figcraft/fig_bg.wasm", vec![("host", "localhost:8824".into()), ("if-none-match", etag)]).await;
+    assert_eq!((st, b.len()), (StatusCode::NOT_MODIFIED, 0));
+    let (_, enc, _, _, b) = ask("/tools/figcraft/fig_bg.wasm", vec![("host", "mac.example.ts.net".into()), br()]).await;
+    assert_eq!((enc.as_str(), &b[..]), ("br", &b"packed"[..]), "another machine gets the packed copy");
+    let (_, enc, cache, _, b) = ask("/tools/figcraft/fig-a270a93d6ad3629_bg.wasm", vec![("host", "mac.example.ts.net".into()), br()]).await;
+    assert_eq!(enc, "gzip", "with no packed copy the router still compresses for another machine");
+    assert!(b.len() < program.len() && cache.contains("immutable"), "{cache}");
+
     let doc = dir.path().join("work/design.figcraft");
     std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
     assert_eq!(put(&app, json!({"path": doc, "content_base64": "AAEC"})).await, StatusCode::OK);

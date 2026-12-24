@@ -30,6 +30,44 @@ workers reach them through the MCP registry they already get, and the registry i
 Shared code: `scripts/tools/amux_tools.py` (registry, upstream resolution, artifact names) is
 imported by both the builder's plan and the installer, so they cannot disagree about a name.
 
+Which app to use for what, for people and workers: `docs/craft-apps.md`, written from the registry's
+`use_for`, `instead`, `saves` and `limits` by `amux_tools.py guide`. The Apps view and
+`craft_apps` show the same fields, so there is one place to correct.
+
+## How a file reaches an app
+
+Two bridges, named by the registry's `bridge`:
+
+- `craft-web-host` (the default): the app's own. FigCraft, VectorCraft, DeckCraft, WordCraft, GridCraft,
+  PdfCraft, FilmCraft, LightCraft and CADCraft have it.
+- `amux-page`: **the page bridge**, `static/craft-bridge.js`, for an app whose browser build takes no
+  files from a page. AniCraft, DesignCraft, EffectCraft, MaterialCraft, PhotoCraft, SoundCraft and
+  TextureCraft (checked 2026-12-24). The server puts it first in the app's page. It drops the file on
+  the canvas as a person would, sends what the app offers as a download to amux as a save, and reports
+  unsaved work from the app's own "leave site?" answer. Nothing upstream is patched, so an update needs
+  no rebase. An app that starts listening for messages has grown its own bridge, and this one stands
+  aside.
+
+Two registry switches cover what differs: `start_dialog` (MaterialCraft opens behind its Home dialog,
+which takes no drop; the script presses Escape first) and `own_save_name` (TextureCraft names a save after
+the project, so the script puts the open file's name back). `e2e/craft-page-bridge.spec.ts` runs the
+whole loop against a stand-in that only knows drops and downloads.
+
+LoopCraft cannot be bridged: its browser build has no open or save at all. Workers use its CLI.
+
+## How an app's program is served
+
+An app is 10 to 200 MB of WebAssembly. `serve_file` (api/tools.rs):
+
+- sends it as it is to a browser on this machine (`localhost`, a loopback address). Until 2026-12-24 the
+  router gzipped it again for every open. Cold opens of eight apps, old and new alternating, two runs
+  each on a Mac at load 110 to 130: 47 s summed before, 32 s after, faster on average for all eight
+  (VectorCraft 14.4 to 9.0 s, PdfCraft 9.5 to 3.9 s);
+- sends any other browser the `.br` copy the builder leaves beside it, else lets the router gzip;
+- keeps a file forever only when its name carries its hash. `anicraft_bg.wasm`, `filmcraft_web_bg.wasm`
+  and `parts.txt` keep their names across updates, so they are asked about each time (an ETag of the
+  build's commit, answered 304). Kept forever, an update could pair new code with an old program.
+
 ## The Craft tab
 
 Owner, 2026-12-18: "it shouldn't think about the different craft apps, just the type of asset ur
@@ -42,7 +80,7 @@ row there still gets a tile from its registry entry.
   reuse the Artifacts previews; the list and the options menu are the Files view's own.
 - New opens the editor empty. The first save makes the file in that folder under the name typed in
   the bar; a taken name gets a number, so a new file, a Save As or an export never replaces one.
-- A build that runs but never posts `<app>:ready` within 15 s cannot take files (its release has no
+- (Before the page bridge, 2026-12-24.) A build that runs but never posts `<app>:ready` within 15 s cannot take files (its release has no
   `craft-web-host`). The tab says so, records `tool_host_silent`, and remembers it for that build
   only, so a newer release is tried again. On 2026-12-18 that was DesignCraft, EffectCraft,
   LoopCraft, MaterialCraft, SoundCraft and TextureCraft.
@@ -66,7 +104,13 @@ viewer shows the file.
 | idml, indd | DesignCraft | download |
 | dxf, dwg | CADCraft | text or download |
 | dng | LightCraft | download |
+| fla | AniCraft | download |
 | lottie | EffectCraft | download |
+
+An app's own format (`native`) always opens in that app. The registry lists the format the app's own
+save writes, pinned by `test_each_app_owns_the_format_its_own_save_writes`: five were wrong until
+2026-12-24 (`.pcraft`, `.scraft`, `.loopproj`, `.mcraft`, `.ecprojx` opened in no app). AniCraft also reads
+`.lottie`, which stays with EffectCraft.
 
 Pictures, SVG, video and sound open in amux's viewers, which show or play them at once; the ⋯ menu
 has Edit where an app takes them. Text, code, Markdown and HTML stay in amux's editors.
@@ -165,7 +209,6 @@ registry, so a second family of apps needs no new code unless its packaging is n
 
 - Live co-editing through `figcraft-server`.
 - An app's `handoff` (a file that belongs to another app) is shown, not yet routed.
-- AniCraft has a different layout and is not in the registry.
 - Craft Anything (`craft-anything`) studies other software and edits no files: its entry has
   `"kinds": ["cli"]` (no browser build) and `"files": false`, so workers get it through `craft`
   (`craft_call`, with `--deep` for Ghidra) and the Craft tab and Files leave it out. Its Ghidra
