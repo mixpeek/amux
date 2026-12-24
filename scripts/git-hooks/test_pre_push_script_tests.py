@@ -227,6 +227,7 @@ def main():
         tail = r.stderr.split("BLOCKED")[-1]
         check("a new failing case in an already-red test is refused", r.returncode != 0, True)
         check("the refusal names the new case", "test_gadget_says_good" in tail, True)
+        check("and says why that case failed", "'BAD' != 'GOOD'" in tail, True)
         check("and not the case the remote shares", "test_always_red_here" in tail, False)
 
         # A changed source file runs the script test that names its full path,

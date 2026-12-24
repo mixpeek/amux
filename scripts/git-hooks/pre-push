@@ -557,6 +557,7 @@ def _run_script_test(sha, t):
             run = [sys.executable if t.endswith(".py") else "node" if t.endswith("js") else "bash", t]
             rc, out = _run_and_end_group(run, tmp, env, _SCRIPT_TEST_TIMEOUT_S)
             if rc != 0:
+                _SCRIPT_TEST_OUT[(sha, t)] = out
                 lines = out.strip().splitlines()
                 # The cells that failed, then the end: the last six lines alone
                 # were five passing cells and "FAIL", twice, on 2026-12-22.
@@ -567,6 +568,19 @@ def _run_script_test(sha, t):
         return failed, time.monotonic() - t0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# (sha, test) -> what a failing script test printed, for _case_error.
+_SCRIPT_TEST_OUT = {}
+
+
+def _case_error(out, case):
+    """The end of one unittest case's own error, indented under its name. Only
+    the name was printed, and two wrong causes were chased on 2026-12-23 for an
+    error the run had stated: rustup found no toolchain in the empty home."""
+    m = re.search(r"^(?:FAIL|ERROR): %s\n-+\n(.*?)(?=^={20,}$|^-{20,}$|\Z)" % re.escape(case), out, re.M | re.S)
+    lines = [l for l in m.group(1).strip().splitlines() if l.strip()] if m else []
+    return "".join("\n    " + l.strip()[:300] for l in lines[-5:])
 
 
 def _script_tests_gate(refs):
@@ -613,7 +627,8 @@ def _script_tests_gate(refs):
             inherited = [t for t, _, cases in failing if t in was_cases and cases <= was_cases[t]]
             new_cases = {t: cases - was_cases.get(t, set()) for t, _, cases in failing}
         mine = [(t, why if not (new_cases.get(t) and t in was_cases) else
-                 "new failing case(s), the remote fails only the others:\n" + "\n".join(sorted(new_cases[t])))
+                 "new failing case(s), the remote fails only the others:\n" + "\n".join(
+                     c + _case_error(_SCRIPT_TEST_OUT.get((local, t), ""), c) for c in sorted(new_cases[t])))
                 for t, why, _ in failing if t not in inherited]
         secs = (datetime.datetime.now() - t0).total_seconds()
         slowest = ",".join("%s:%.0f" % (os.path.basename(t), n) for t, n in
