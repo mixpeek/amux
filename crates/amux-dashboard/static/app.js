@@ -56748,6 +56748,9 @@ function switchView(view) {
   document.body.classList.toggle('view-outbound', view === 'outbound');
   if (view === 'crm') { _crmDeepLink(); _crmLoad(); } else if (typeof _crmClose === 'function' && _crm.open) _crmClose();
   if (view === 'connectors') _connectorsTabLoad();
+  // The drawer hangs off <body>, so leaving Connectors must close it: a card's
+  // "Used by" link opened Calls under a drawer that took every click.
+  else if (typeof _connOpenId !== 'undefined' && _connOpenId) _connClose();
   if (view === 'policies') _polLoad();
   if (view === 'boxes') _boxEnter(); else if (typeof _boxLeave === 'function') _boxLeave();
   if (view === 'craft') _craftEnter();
