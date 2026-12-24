@@ -80,6 +80,8 @@ row there still gets a tile from its registry entry.
   reuse the Artifacts previews; the list and the options menu are the Files view's own.
 - New opens the editor empty. The first save makes the file in that folder under the name typed in
   the bar; a taken name gets a number, so a new file, a Save As or an export never replaces one.
+  Any app may export a picture, film, sound, model or document (`EXPORTS`, api/tools.rs) as a new
+  file; before 2026-12-24 a PNG export was refused unless PhotoCraft was installed.
 - (Before the page bridge, 2026-12-24.) A build that runs but never posts `<app>:ready` within 15 s cannot take files (its release has no
   `craft-web-host`). The tab says so, records `tool_host_silent`, and remembers it for that build
   only, so a newer release is tried again. On 2026-12-18 that was DesignCraft, EffectCraft,
