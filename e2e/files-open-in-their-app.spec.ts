@@ -51,6 +51,7 @@ const frame = (page: Page) => page.locator('#file-body iframe.file-tool-frame');
 const inside = (page: Page) => page.frameLocator('#file-body iframe.file-tool-frame');
 
 test('a CSV opens in the spreadsheet app and a save writes the same CSV back', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const dir = folder(info, 'csv', { 'plain.csv': 'Region,Revenue\nNorth,12\n', 'sales.csv': 'Region,ZIP\nNorth,01234\nSouth,00501\n' });
   await install(page);
   await open(page, path.join(dir, 'plain.csv'));
@@ -74,6 +75,7 @@ test('a CSV opens in the spreadsheet app and a save writes the same CSV back', a
 });
 
 test('Edit on a CSV in the app shows the saved text and asks before dropping changes', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const dir = folder(info, 'edit', { 'sales.csv': 'a,b\n1,2\n' }), f = path.join(dir, 'sales.csv');
   await install(page);
   await open(page, f);
@@ -94,6 +96,7 @@ test('Edit on a CSV in the app shows the saved text and asks before dropping cha
 });
 
 test('a CSV shows in the built-in table with no app, or when the app would change its values', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const dir = folder(info, 'builtin', { 'zip.csv': 'Region,ZIP\nNorth,01234\n' });
   await install(page, APPS, true);
   await open(page, path.join(dir, 'zip.csv'));
@@ -109,6 +112,7 @@ test('a CSV shows in the built-in table with no app, or when the app would chang
 });
 
 test('each format goes to its app; pictures, code and a phone\'s PDFs stay in the built-in viewer', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   test.setTimeout(120_000);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   const to: Record<string, string> = { 'b.tsv': 'gridcraft', 'c.ods': 'gridcraft', 'd.doc': 'wordcraft', 'e.rtf': 'wordcraft',

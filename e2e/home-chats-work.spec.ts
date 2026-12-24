@@ -369,8 +369,8 @@ test('an open chat fills a narrow screen', async ({ page }) => {
 });
 
 test('a long title is cut short before its time, never under it', async ({ page }) => {
-  await boot(page, 'work');
-  const t = page.locator('#home-list [data-work="zz-done"]').first();
+  await boot(page);   // a chat keeps its time at the right; a terminal's is in its own line
+  const t = page.locator('#home-list [data-outcome="c-ready"]').first();
   await t.locator('.home-row-title').evaluate(e => { e.textContent = 'A very long title that does not fit in this narrow list at all, whatever its width is'; });
   const title = (await t.locator('.home-row-title').boundingBox())!, when = (await t.locator('.home-row-when').boundingBox())!;
   expect(title.x + title.width).toBeLessThanOrEqual(when.x);

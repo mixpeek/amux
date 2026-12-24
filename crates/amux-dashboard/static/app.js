@@ -15946,7 +15946,7 @@ async function _workRename(name) {
   const s = _workRows().find(x => x.name === name) || {}, was = s.work_title || name;
   const title = await showPrompt('Rename this terminal', 'Title', was);
   if (!title || title === was) return;
-  const r = await _homeJson('/api/work/' + encodeURIComponent(name), { method: 'PATCH', body: JSON.stringify({ title }) });
+  const r = await _homeJson('/api/work/' + encodeURIComponent(name), { method: 'PATCH', body: JSON.stringify({ title }), _skipOutbox: true });
   if (!r.ok) { showToast('Not renamed: ' + (r.v.error || 'please try again'), 'error'); return; }
   const live = (sessions || []).find(x => x.name === name), pend = _home.pend[name];
   if (live) live.work_title = r.v.title;
@@ -15960,7 +15960,7 @@ async function _homeRename(id) {
   const o = _home.outcomes.find(x => x.id === id) || {};
   const title = await showPrompt('Rename this chat', 'Title', o.title || '');
   if (!title || title === o.title) return;
-  const r = await _homeJson('/api/intent/outcomes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ title }) });
+  const r = await _homeJson('/api/intent/outcomes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ title }), _skipOutbox: true });
   if (!r.ok) { showToast('Not renamed: ' + (r.v.error || 'please try again'), 'error'); return; }
   o.title = r.v.title;
   if (_home.open === id) _homeLoadOutcome(id, true);

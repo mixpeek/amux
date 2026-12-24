@@ -82,7 +82,7 @@ COPY frustrations-archive.md frustrations-archive.md
 # so a box without the installed copy still has the rule text.
 COPY boundaries.toml boundaries.toml
 # include_str! in crates/amux-server/src/api/tools.rs.
-COPY tools/registry.json tools/registry.json
+COPY tools tools
 # The browser methods registry: api/browser_routing.rs embeds it with include_str!.
 COPY browser-methods.toml browser-methods.toml
 # The skills amux ships: api/skills.rs embeds skills/amux-contribute.md with include_str!.

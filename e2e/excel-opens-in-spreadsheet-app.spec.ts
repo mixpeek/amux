@@ -36,6 +36,7 @@ function samples(home: string, tag: string) {
 }
 
 test('an Excel file opens in the spreadsheet app; Quick view and back', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
   const dir = samples(home, info.project.name);

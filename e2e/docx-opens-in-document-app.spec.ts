@@ -36,6 +36,7 @@ const menuTool = async (page: Page, name: string) => {
 };
 
 test('a Word file opens in the document app; Quick view and back; slides with no app stay built in', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   test.setTimeout(90_000);
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
