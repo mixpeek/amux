@@ -139,11 +139,14 @@ async fn send(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<V
         }
         let title: String = b["title"].as_str().unwrap_or("").trim().chars().take(200).collect();
         let v = json!({"id": id, "code": code, "url": format!("https://meet.google.com/{code}"), "title": title, "state": "joining", "say": "Opening the meeting",
-            "started_at": now_ms(), "updated_at": now_ms(), "recording": Value::Null, "people": [], "paused": false, "told": Value::Null});
+            "started_at": now_ms(), "updated_at": now_ms(), "recording": Value::Null, "people": [], "paused": false, "told": Value::Null,
+            "created_by": super::attribution::origin()});
         all.insert(id.clone(), v.clone());
         v
     };
-    tokio::spawn(run(state, id, code));
+    // A4: the call task acts for whoever sent the notetaker, so its writes
+    // (the recording it opens and files) carry that actor.
+    crate::db::interactions::spawn(run(state, id, code));
     (StatusCode::ACCEPTED, Json(json!({"ok": true, "notetaker": v}))).into_response()
 }
 
@@ -269,6 +272,18 @@ async fn run(state: AppState, id: String, code: String) {
     }
 }
 
+/// A12: every action the notetaker takes on the owner's Chrome page (join,
+/// start, the chat notice with its text, a command it obeys, leave) goes to
+/// the durable browser audit record, attributed to whoever sent it.
+async fn audit(state: &AppState, id: &str, action: &str, mut data: Value) {
+    let by = all().get(id).and_then(|v| v["created_by"]["by"].as_str().map(str::to_string));
+    if let Some(o) = data.as_object_mut() {
+        o.insert("notetaker".into(), json!(id));
+        o.insert("action".into(), json!(action));
+    }
+    super::browser::record_browser_event(state, by.as_deref(), "notetaker", "notetaker", data).await;
+}
+
 fn failed(id: &str, why: &str) {
     set(id, |v| { v["state"] = json!("failed"); v["say"] = json!(why); });
     tracing::warn!(id, why, measured = true, n_considered = 1, verdict = "notetaker_failed", "[notetaker] it did not finish a meeting");
@@ -289,7 +304,10 @@ async fn attend(state: &AppState, id: &str, code: &str, tab: &mut Tab) -> Result
         // The page is replaced as it loads, so one unanswered question is normal.
         let at = tab.ask("window.__amuxNote && __amuxNote.step()").await.unwrap_or_default();
         match at["at"].as_str() {
-            Some("in") => break,
+            Some("in") => {
+                audit(state, id, "joined", json!({"code": code, "waited_s": t0.elapsed().as_secs()})).await;
+                break;
+            }
             Some("waiting") => set(id, |v| { v["state"] = json!("waiting"); v["say"] = json!("Waiting for someone in the meeting to let it in"); }),
             Some(w @ ("refused" | "ended" | "signed_out")) => {
                 tracing::warn!(id, at = w, page = at["why"].as_str().unwrap_or(""), measured = true, n_considered = 1, verdict = "notetaker_not_admitted",
@@ -307,7 +325,9 @@ async fn attend(state: &AppState, id: &str, code: &str, tab: &mut Tab) -> Result
         }
     }
 
-    if tab.ask("__amuxNote.start()").await? != json!(true) {
+    let recording = tab.ask("__amuxNote.start()").await? == json!(true);
+    audit(state, id, "start_recording", json!({"ok": recording})).await;
+    if !recording {
         return Err("Chrome did not let the page record its sound".into());
     }
     let started = now_ms();
@@ -329,6 +349,7 @@ async fn attend(state: &AppState, id: &str, code: &str, tab: &mut Tab) -> Result
     }
     let told_them = tab.ask(&format!("__amuxNote.say({})", json!(NOTICE))).await == Ok(json!(true));
     set(id, |v| v["announced"] = json!(told_them));
+    audit(state, id, "chat_notice", json!({"text": NOTICE, "ok": told_them, "recording": rec})).await;
 
     let why = follow(state, id, &rec, started, tab).await;
     // Whatever ended it, what was recorded is filed.
@@ -394,7 +415,8 @@ async fn follow(state: &AppState, id: &str, rec: &str, started: i64, tab: &mut T
         people.dedup();
         set(id, |s| { s["people"] = json!(people); s["paused"] = v["paused"].clone(); s["say"] = json!(if v["paused"] == true { "Paused" } else { "Recording" }); });
         if let Some(why) = ending {
-            tab.tell("__amuxNote.leave()").await;
+            let left = tab.tell("__amuxNote.leave()").await;
+            audit(state, id, "leave", json!({"why": why, "ok": left})).await;
             tokio::time::sleep(Duration::from_millis(800)).await;
             return Ok(why);
         }
@@ -409,6 +431,7 @@ async fn follow(state: &AppState, id: &str, rec: &str, started: i64, tab: &mut T
             if !tab.tell(&format!("__amuxNote.{w}()")).await {
                 break; // the next poll tries it again, before anything said after it
             }
+            audit(state, id, "command_obeyed", json!({"command": w})).await;
             words.pop_front();
         }
         if v["others"].as_i64().unwrap_or(0) > 0 {
@@ -466,6 +489,21 @@ mod tests {
             assert_eq!(press(a).await.status(), StatusCode::OK, "{a}");
         }
         assert_eq!((told(id).as_deref(), told(id)), (Some("leave"), None), "and it is handed over once");
+        all().remove(id);
+    }
+
+    #[tokio::test]
+    async fn each_page_action_is_written_to_the_audit_record_with_who_sent_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::conversations::tests::test_state(dir.path());
+        let id = "test-audit";
+        all().insert(id.into(), json!({"state": "recording", "created_by": {"by": "owner-test", "human": "owner-test"}}));
+        audit(&state, id, "chat_notice", json!({"text": NOTICE, "ok": true})).await;
+        let row: (String, String, String) = state.store.read().unwrap().query_row(
+            "SELECT session, type, data FROM session_events WHERE type = 'browser.notetaker'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        let data: Value = serde_json::from_str(&row.2).unwrap();
+        assert_eq!(row.0, "owner-test", "attributed to who sent the notetaker");
+        assert_eq!((data["action"].as_str(), data["notetaker"].as_str(), data["text"].as_str()), (Some("chat_notice"), Some(id), Some(NOTICE)));
         all().remove(id);
     }
 
