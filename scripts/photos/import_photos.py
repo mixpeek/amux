@@ -25,11 +25,15 @@ VIDEO = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".3gp", ".mts", ".mpg"
 SIDE, FRAMES = 1024, 6
 BATCH = {"minipeek": 16, "mixpeek": 500}  # files
 BULK = 100  # pictures in one upload call, the most Mixpeek takes
-FIELDS = {"photo_id": "string", "media_type": "string", "taken_at": "number", "width": "number", "height": "number",
+# px_width, not width: Mixpeek's image_extractor writes its own empty width and height over fields of those names.
+FIELDS = {"photo_id": "string", "media_type": "string", "taken_at": "number", "px_width": "number", "px_height": "number",
           "duration_s": "number", "latitude": "number", "longitude": "number", "file_name": "string", "camera": "string",
           "description": "string", "kind": "string", "frame_at": "number"}
 EXTRACTOR = "image_extractor"  # SigLIP base, the same model on both
 URI = f"mixpeek://{EXTRACTOR}@v1/google_siglip_base_v1"
+# Below this a photo does not show what was asked for. Measured 2026-12-24 on 24 captions over 12 photos: it kept every
+# right photo and dropped 97% of the wrong ones. A small sample; measure again on a real library.
+MIN_SCORE = 0.03
 DONE = {"COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELED", "CANCELLED"}
 
 
@@ -146,7 +150,9 @@ class Api:
                 "collection_identifiers": ["photos"], "input_schema": {"query": {"type": "text", "required": True}},
                 "stages": [{"stage_name": "find", "stage_id": "feature_search", "stage_type": "filter", "config": {
                     "stage_id": "feature_search", "parameters": {"final_top_k": 200, "searches": [
-                        {"feature_uri": URI, "top_k": 200, "query": {"input_mode": "text", "value": "{{INPUT.query}}"}}]}}}]})
+                        {"feature_uri": URI, "top_k": 200, "query": {"input_mode": "text", "value": "{{INPUT.query}}"}}]}}},
+                    {"stage_name": "good_enough", "stage_id": "score_threshold", "stage_type": "filter", "config": {
+                        "stage_id": "score_threshold", "parameters": {"min_score": MIN_SCORE}}}]})
 
     def add(self, name, jpeg, fields):
         up = self.call("POST", "/buckets/photos/uploads", {"filename": name, "content_type": "image/jpeg", "file_size_bytes": len(jpeg),
@@ -269,7 +275,7 @@ def photo(path):
         except (KeyError, TypeError, ZeroDivisionError, IndexError, ValueError):
             pass
         turned = ex.get(0x0112) in (5, 6, 7, 8)
-        facts["width"], facts["height"] = im.size[::-1] if turned else im.size
+        facts["px_width"], facts["px_height"] = im.size[::-1] if turned else im.size
         im.draft("RGB", (SIDE * 2, SIDE * 2))
         im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((SIDE, SIDE))
@@ -290,7 +296,7 @@ def photo_sips(path):
             raise ValueError((r.stderr or r.stdout).decode("utf-8", "replace").strip()[:200] or "the picture could not be read")
         g = dict(re.findall(r"(\w+): (.+)", info))
         with open(out, "rb") as f:
-            return {"taken_at": when(g.get("creation", "")), "width": int(g.get("pixelWidth") or 0) or None, "height": int(g.get("pixelHeight") or 0) or None}, [(None, f.read())]
+            return {"taken_at": when(g.get("creation", "")), "px_width": int(g.get("pixelWidth") or 0) or None, "px_height": int(g.get("pixelHeight") or 0) or None}, [(None, f.read())]
 
 
 def video(path):
@@ -302,7 +308,7 @@ def video(path):
     dur = float(p.get("format", {}).get("duration") or v.get("duration") or 0)
     turn = next((int(d["rotation"]) for d in v.get("side_data_list", []) if "rotation" in d), 0)
     w, h = v.get("width"), v.get("height")
-    facts = {"width": h if turn % 180 else w, "height": w if turn % 180 else h, "duration_s": round(dur, 2)}
+    facts = {"px_width": h if turn % 180 else w, "px_height": w if turn % 180 else h, "duration_s": round(dur, 2)}
     tags = {k.lower(): t for k, t in p.get("format", {}).get("tags", {}).items()}
     try:
         t = datetime.fromisoformat(tags.get("creation_time", "").replace("Z", "+00:00"))
