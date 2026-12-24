@@ -2,6 +2,7 @@
 """Exercise the shipped build script in a tiny real Cargo worktree, sharing the bounded target."""
 import json
 import os
+import pwd
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,7 +21,9 @@ for _k in [k for k in os.environ if k.startswith('GIT_') and k not in ('GIT_SSH_
 def own_line(root):
     """An environment with its own home, so these tiny builds stand in no line. In
     the shared one they waited behind real builds until the test's time ran out."""
-    real = Path.home()
+    # The account's home, not $HOME: the push hook gives each script test an empty
+    # one, and with no Rust tools in it both of these failed wherever it ran them.
+    real = Path(pwd.getpwuid(os.getuid()).pw_dir)
     (root / 'home').mkdir()
     return dict(os.environ, HOME=str(root / 'home'), AMUX_CARGO_LOAD_PER_CORE='1.0', AMUX_CARGO_MAX_CONCURRENT='1',
                 CARGO_HOME=os.environ.get('CARGO_HOME') or str(real / '.cargo'),
