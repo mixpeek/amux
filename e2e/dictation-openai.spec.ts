@@ -28,6 +28,18 @@ async function settle(page: Page, mac = false): Promise<void> {
   await page.addLocatorHandler(page.locator('#sw-fail-bar'), async (bar) => { await bar.locator('button').last().click(); });
 }
 
+// The shortcuts are one server-wide setting. A test that changed it switched 🌐🌐 off for the
+// specs running beside it, so this page keeps its own copy.
+async function ownHotkeys(page: Page): Promise<void> {
+  let value: string | null = null;
+  await page.route(/\/api\/prefs(\?key=hotkeys)?$/, (r) => {
+    const q = r.request();
+    if (q.method() === 'GET' && q.url().includes('key=hotkeys')) return r.fulfill({ json: { key: 'hotkeys', value } });
+    if (q.method() === 'POST' && q.postDataJSON()?.key === 'hotkeys') { value = q.postDataJSON().value; return r.fulfill({ json: { ok: true } }); }
+    return r.fallback();
+  });
+}
+
 async function openSettings(page: Page) {
   await page.evaluate(() => { (window as any).openPeek('dict-worker'); (window as any).setPeekTab('dictation'); });
   await page.locator('#dict-open-settings').click();
@@ -109,36 +121,31 @@ test('CoreAudio aggregate devices never make a microphone toast', async ({ page 
 });
 
 test('in the Mac app, the Dictation tab has the keys for dictating in any app, and double tap is the Hotkeys rule', async ({ page }, info) => {
-  test.skip(info.project.name !== 'desktop', 'writes the server-wide hotkeys pref; covered by desktop');
+  test.skip(info.project.name !== 'desktop', 'a Mac app tab; covered by desktop');
+  await ownHotkeys(page);
   await settle(page, true);
-  const saved = await page.evaluate(async () => (await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value || null);
-  try {
-    await page.evaluate(() => (window as any)._macSettingsState({ dictation: {
-      holdKey: 'fn', holdKeys: [{ id: 'fn', label: 'fn (🌐)' }, { id: 'right-option', label: 'Right Option (⌥)' }],
-      toggleChord: '', toggleShown: '', chordNote: '', muteOutput: false, fnOwner: '', doubleTap: true, macDictation: false, pressEnter: false } }));
-    await openSettings(page);
-    await expect(page.locator('#dict-mac-hold')).toHaveValue('fn');
-    await expect(page.locator('#dict-mac-double')).toBeChecked();
-    // The page told the app what the Hotkeys rule says at load.
-    await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.action === 'dictation' && m.name === 'doubleTap'))).toBe(true);
+  await page.evaluate(() => (window as any)._macSettingsState({ dictation: {
+    holdKey: 'fn', holdKeys: [{ id: 'fn', label: 'fn (🌐)' }, { id: 'right-option', label: 'Right Option (⌥)' }],
+    toggleChord: '', toggleShown: '', chordNote: '', muteOutput: false, fnOwner: '', doubleTap: true, macDictation: false, pressEnter: false } }));
+  await openSettings(page);
+  await expect(page.locator('#dict-mac-hold')).toHaveValue('fn');
+  await expect(page.locator('#dict-mac-double')).toBeChecked();
+  // The page told the app what the Hotkeys rule says at load.
+  await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.action === 'dictation' && m.name === 'doubleTap'))).toBe(true);
 
-    await page.evaluate(() => { (window as any)._macSent.length = 0; });
-    // The switch hides its checkbox behind the track: click what a person clicks.
-    await page.locator('label.theme-toggle:has(#dict-mac-double)').click();
-    await expect(page.locator('#dict-mac-double')).not.toBeChecked();
-    await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'doubleTap')?.value)).toBe(false);
-    const rule = await page.evaluate(async () => JSON.parse((await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value)
-      .find((h: any) => h.id === 'hk-dictate-globe'));
-    expect(rule).toMatchObject({ trigger: 'Globe Globe', enabled: false });
+  await page.evaluate(() => { (window as any)._macSent.length = 0; });
+  // The switch hides its checkbox behind the track: click what a person clicks.
+  await page.locator('label.theme-toggle:has(#dict-mac-double)').click();
+  await expect(page.locator('#dict-mac-double')).not.toBeChecked();
+  await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'doubleTap')?.value)).toBe(false);
+  const rule = await page.evaluate(async () => JSON.parse((await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value)
+    .find((h: any) => h.id === 'hk-dictate-globe'));
+  expect(rule).toMatchObject({ trigger: 'Globe Globe', enabled: false });
 
-    await page.locator('#dict-mac-enter').check();
-    await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'pressEnter')?.value)).toBe(true);
+  await page.locator('label.theme-toggle:has(#dict-mac-enter)').click();
+  await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'pressEnter')?.value)).toBe(true);
 
-    // Choosing the hold key here goes to the app, as in Settings > This Mac.
-    await page.locator('#dict-mac-hold').selectOption('right-option');
-    await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.name === 'holdKey' && m.value === 'right-option'))).toBe(true);
-  } finally {
-    await cleanup('put the hotkeys back', () => page.evaluate(async (v) => fetch('/api/prefs', { method: 'POST', headers: (window as any)._authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ key: 'hotkeys', value: v || '[]' }) }), saved), info);
-  }
+  // Choosing the hold key here goes to the app, as in Settings > This Mac.
+  await page.locator('#dict-mac-hold').selectOption('right-option');
+  await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.name === 'holdKey' && m.value === 'right-option'))).toBe(true);
 });

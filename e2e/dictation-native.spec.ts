@@ -23,6 +23,8 @@ async function settle(page: Page, opts: { mic?: boolean } = {}): Promise<void> {
       } });
     }
   }, { mic: !!opts.mic });
+  // The shortcuts are one server-wide setting other specs change; these tests need the defaults.
+  await page.route(/\/api\/prefs\?key=hotkeys$/, (r) => r.request().method() === 'GET' ? r.fulfill({ json: { key: 'hotkeys', value: null } }) : r.fallback());
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._dictNativeEvent === 'function' && typeof (window as any).switchView === 'function');
   await page.evaluate(() => (window as any)._hkLoad());
