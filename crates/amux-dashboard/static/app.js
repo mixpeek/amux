@@ -77300,6 +77300,35 @@ async function _handleDeeplink(hash) {
     tryView(0);
     return;
   }
+  // #new=work | #new=worker: the Mac app's New Worker menu (File, the Dock and
+  // the menu bar item; owner, 2026-12-24). work is Home > Work with its box
+  // focused, for one task with an end (POST /api/work). worker is the + menu's
+  // New worker dialog (openOutcome), for a permanent worker (POST /api/sessions).
+  if (hash && hash.startsWith('#new=')) {
+    const kind = hash.slice(5).split('&')[0];
+    // Opened once: a reload of the page lands where it was, not in the dialog again.
+    if (location.hash.startsWith('#new=')) { try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { console.warn('[deeplink] #new= left in the address', e); } }
+    if (kind !== 'work' && kind !== 'worker') {
+      console.warn('[deeplink] verdict=deeplink_new_unknown kind=' + kind);
+      amuxTrack('deeplink_new', {verdict: 'unknown_kind', kind, measured: true, n_considered: 1});
+      return;
+    }
+    const tryNew = (attempt) => {
+      if (document.getElementById('grid-view') && document.getElementById('tab-home')) {
+        if (document.getElementById('peek-overlay')?.classList.contains('active')) closePeek();
+        if (document.getElementById('board-detail-overlay')?.classList.contains('active')) closeBoardDetail();
+        if (kind === 'work') { switchView('home'); _homeSetMode('work'); _homeTerm(''); _homeInput()?.focus(); }
+        else openOutcome();
+        amuxTrack('deeplink_new', {verdict: 'opened', kind, measured: true, n_considered: attempt + 1});
+        return;
+      }
+      if (attempt < 25 || (document.readyState !== 'complete' && attempt < 300)) { setTimeout(() => tryNew(attempt + 1), 200); return; }
+      console.error('[deeplink] verdict=deeplink_new_not_opened kind=' + kind + ' tries=' + attempt);
+      amuxTrack('deeplink_new', {verdict: 'not_opened', kind, measured: true, n_considered: attempt});
+    };
+    tryNew(0);
+    return;
+  }
   // #peek=<session>[&tab=<tab>] — open a session's peek directly, optionally on
   // a specific tab (shareable links; also lets headless/simulator test rigs land
   // exactly where they need to without tap automation, which is how the PWA gets

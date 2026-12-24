@@ -1295,6 +1295,20 @@ extension AppDelegate {
                     finish()
                 }
             }
+        // File, Dock and menu bar item > New Worker (new-worker-menu-e2e.py): logs
+        // each menu's submenu and ?from=file|dock|status&choose=<title> picks one as a click does.
+        case "/new-worker-menus":
+            let file = NSApp.mainMenu?.items.first { $0.submenu?.title == "File" }?.submenu
+            let menus: [(String, NSMenu?)] = [("file", file), ("dock", applicationDockMenu(NSApp)), ("status", menuBar?.newWorkerMenuForTest())]
+            var chosen = false
+            for (src, m) in menus {
+                let sub = m?.items.first { $0.title == "New Worker" }?.submenu
+                dlog("verdict=test_new_worker_menu source=\(src) items=\(sub.map { $0.items.map { "\($0.title):\($0.isEnabled ? 1 : 0)" }.joined(separator: "|") } ?? "missing")")
+                if let sub = sub, !chosen, q.first(where: { $0.name == "from" })?.value == src,
+                   let t = q.first(where: { $0.name == "choose" })?.value, let i = sub.items.firstIndex(where: { $0.title == t }) {
+                    sub.performActionForItem(at: i); chosen = true
+                }
+            }
         case "/menu-move-tab": arrangeTarget?.moveTabToNewWindow(NSMenuItem())
         case "/close-tab": arrangeTarget?.performClose(nil)
         case "/new-window": newWindow(nil)

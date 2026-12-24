@@ -87,6 +87,11 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   window shows the app's own page (`verdict=settings_window_shown source=app reason=`).
   `mac-settings-e2e.py` proves it; `amux://test/settings-action` sends one action and
   `amux://test/js-pane?in=settings` runs script in the window.
+- File, the Dock menu and the menu bar item have New Worker > Home Work (one task)… and
+  Permanent Worker…, the dashboard's two kinds. Each calls app.js `_handleDeeplink('#new=work|worker')`
+  in the window in front: Home > Work with its box focused, or the New worker dialog
+  (`verdict=new_worker_opened kind= source=file|dock|status_menu`). `new-worker-menu-e2e.py`
+  proves it through `amux://test/new-worker-menus?from=&choose=`.
 - Window > Workspaces and Window > Connection, and the same two in the Dock menu, switch the
   saved workspace (`openLayout`) or point the window in front at a saved server (`connect(to:in:)`,
   as the connect page does). Both rebuild as they open; opening Connection probes each server's

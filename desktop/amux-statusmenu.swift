@@ -220,6 +220,7 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         qa.target = app
         add("New Window", #selector(AppDelegate.newWindow(_:)), key: "").target = app
         add("New Tab", #selector(AppDelegate.newTabAction(_:))).target = app
+        menu.addItem(app.newWorkerItem(source: "status_menu"))
         menu.addItem(.separator())
 
         let r = NativeRecorder.shared
@@ -337,6 +338,9 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
     }
 
     private func label(_ it: NSMenuItem) -> String { (it.representedObject as? String) ?? it.title }
+
+    /// For amux://test/new-worker-menus: the menu as it would open now.
+    func newWorkerMenuForTest() -> NSMenu { rebuild(); return menu }
 
     /// For amux://test/state: what the menu would show now.
     func snapshot() -> [String: Any] {

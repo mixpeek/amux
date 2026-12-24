@@ -2439,6 +2439,50 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         }
     }
 
+    /// New Worker ▸ Home Work (one task)… | Permanent Worker…, the same two kinds
+    /// the dashboard plans (badges "Home Work" and "Worker"). In File, the Dock
+    /// menu and the menu bar item; each opens the dashboard's own flow
+    /// (app.js `#new=work|worker`) in the window in front.
+    static let newWorkerKinds = [("Home Work (one task)…", "work"), ("Permanent Worker…", "worker")]
+    func newWorkerItem(source: String) -> NSMenuItem {
+        let item = NSMenuItem(title: "New Worker", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "New Worker")
+        for (title, kind) in AppDelegate.newWorkerKinds {
+            let it = sub.addItem(withTitle: title, action: #selector(newWorkerChosen(_:)), keyEquivalent: "")
+            it.target = self
+            // tag and identifier carry the pick: the menu bar item reads representedObject as a label.
+            it.tag = kind == "worker" ? 1 : 0
+            it.identifier = NSUserInterfaceItemIdentifier("new_worker." + source)
+            it.toolTip = kind == "work" ? "One task with an end, under Home > Work" : "A named worker that stays, with its own board, schedules and groups"
+        }
+        item.submenu = sub
+        return item
+    }
+
+    @objc func newWorkerChosen(_ sender: NSMenuItem) {
+        let source = sender.identifier?.rawValue.replacingOccurrences(of: "new_worker.", with: "") ?? "menu"
+        openNewWorker(sender.tag == 1 ? "worker" : "work", source: source)
+    }
+
+    func openNewWorker(_ kind: String, source: String) {
+        let hash = "#new=" + kind
+        NSApp.unhide(nil)
+        activateApp()
+        guard let c = keyPage, let w = c.rootHost.window, w.isVisible || w.isMiniaturized else {
+            dlog("verdict=new_worker_opened kind=\(kind) source=\(source) where=new_window")
+            openWindow(url: url(withHash: hash), frame: nil)
+            return
+        }
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        w.makeKeyAndOrderFront(nil)
+        // Called, not set as the hash: a second pick of the same kind is no hashchange.
+        let js = "typeof _handleDeeplink === 'function' ? (_handleDeeplink('\(hash)'), 'deeplink') : (location.hash = '\(hash)', 'hash')"
+        c.webView.evaluateJavaScript(js) { [weak self] r, err in
+            dlog("verdict=new_worker_opened kind=\(kind) source=\(source) where=window via=\(r ?? "-") error=\(err.map { "\($0)" } ?? "-")")
+            if err != nil { self?.openWindow(url: self?.url(withHash: hash), frame: nil) }
+        }
+    }
+
     /// A "needs you" notification opens its card on the board. An open window
     /// jumps to it (the dashboard's #issue= deep link handles hashchange);
     /// with none, a new window opens there. Without a card id it shows the board.
@@ -2693,6 +2737,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         let m = NSMenu()
         m.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "").target = self
         m.addItem(withTitle: "New Tab", action: #selector(newTabAction(_:)), keyEquivalent: "").target = self
+        m.addItem(newWorkerItem(source: "dock"))
         let p = NSMenuItem(title: "Pins", action: nil, keyEquivalent: "")
         let copy = NSMenu(title: "Pins")
         for it in pinsMenu.items { copy.addItem(it.copy() as! NSMenuItem) }
@@ -2780,6 +2825,7 @@ func buildMenuBar(_ d: AppDelegate) {
     add(file, "New Window", #selector(AppDelegate.newWindow(_:)), "n", target: d)
     add(file, "New Tab", #selector(AppDelegate.newTabAction(_:)), "t", target: d)
     add(file, "Open Current View in New Window", #selector(AppDelegate.openCurrentInNewWindow(_:)), "n", [.command, .shift], target: d)
+    file.addItem(d.newWorkerItem(source: "file"))
     file.addItem(.separator())
     add(file, "Connect to Server…", #selector(AppDelegate.showConnect(_:)), "k", [.command, .shift], target: d)
     file.addItem(.separator())
