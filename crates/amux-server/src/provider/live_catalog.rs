@@ -469,10 +469,24 @@ fn heuristic_classify(id: &str) -> (String, bool) {
             return (kind.to_string(), false);
         }
     }
+    // A Claude id names its family (claude-<family>-<version>): a new release
+    // lists beside the rest of its family, not under a "Flagship" heading of
+    // its own (claude-opus-5-6 sat above the Opus group, 2026-12-24, and read
+    // as missing).
+    if let Some(family) = claude_family(&lower) {
+        return (family, true);
+    }
     if lower.contains("mini") || lower.contains("nano") || lower.contains("flash") || lower.contains("lite") {
         return ("mini".to_string(), true);
     }
     ("flagship".to_string(), true)
+}
+
+/// `opus` for `claude-opus-5-6`, `fable` for `claude-fable-5-2`; `None` for an
+/// id with no alphabetic family segment after `claude-` (e.g. `claude-3-opus`).
+fn claude_family(lower: &str) -> Option<String> {
+    let family = lower.strip_prefix("claude-")?.split(['-', '[']).next()?;
+    (!family.is_empty() && family.chars().all(|c| c.is_ascii_alphabetic())).then(|| family.to_string())
 }
 
 async fn fetch_vendor(vendor: &str, key: &str) -> Result<Vec<String>, String> {
@@ -639,6 +653,15 @@ mod tests {
         let (model_type, selectable) = classify(Some(&existing), "gpt-image-2");
         assert_eq!(model_type, "image");
         assert!(!selectable);
+    }
+
+    #[test]
+    fn a_new_claude_release_lists_with_its_family() {
+        assert_eq!(classify(None, "claude-opus-5-6"), ("opus".to_string(), true));
+        assert_eq!(classify(None, "claude-sonnet-5-6"), ("sonnet".to_string(), true));
+        assert_eq!(classify(None, "claude-fable-5-2"), ("fable".to_string(), true));
+        assert_eq!(classify(None, "claude-opus-5-6[1m]"), ("opus".to_string(), true));
+        assert_eq!(classify(None, "claude-3-opus").0, "flagship", "no family segment: unchanged");
     }
 
     #[test]
