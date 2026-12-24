@@ -524,3 +524,32 @@ light gates (their changes compile nothing) whose tests went to CI, so each wait
 
 Before: the light slot held 3690 s and 50+ min by gates waiting on CI. After: to be measured on the
 next audit, from `land_gate_slot_wait` lines in the light line.
+
+## 2026-12-24, eighth audit (23:30Z): the before numbers for today's queue fixes
+
+Audit over the last 24 h: land gate p50 5270 s, p90 12804 s over 100 runs (43 passed, 4 under
+120 s); slowest legs rust 3695 s, pool 1588 s, push_hooks 321 s, load_wait 300 s; push to live
+p50 101 s, p90 414 s over 50 deploys. Almost every gate in that window started before these
+went live (f7d0b3064, about 22:15Z), so this is the BEFORE:
+
+- rust 3695 s. The CI offload's run fans out to about 25 jobs on GitHub-hosted runners; with
+  7 gates in the ci line, a job queued 500 to 1600 s before a 230 to 400 s run, so a run took
+  70 to 90 min, past CI_RUST_WAIT_S, and ended no_conclusion. 20 of 36 offloads read
+  no_conclusion only after 3635 to 5889 s. Fix: a completed run without the job ends the wait
+  at once (run_ended_without_job). Main was also red on five tests from 18:00Z (fixed
+  0a87ebdcc, 4cfe1e048, 4c3bf961c, ad124d791), and every offloaded land failed on them.
+- pool 1588 s, and the queue behind it. One runner, and a round batched only requests on one
+  base: 14 requests on 11 bases ran one 17 to 31 min check each, about 5 h. Fix: a round
+  stacks every request whose base main has moved past onto the newest base (f7d0b3064).
+  First cross-base round: 10 of 13 requests in one check (run 51682186014).
+- Slots held while waiting. A gate waiting on CI or the pool held a light or ci slot at 0% CPU
+  (the light slot 3690 s and 50+ min; two ci slots 3 h and 3.5 h). Fix: the gate marks its
+  slot while it waits and the line opens one more beside it, at most 4 (d3c079b9c, 48a5cad39,
+  f7d0b3064).
+- load_wait 300 s: the 60 s budget (18bee2caa) reached only gates started after it went live.
+- Capacity: the GKE amux-land set (Mixpeek 77e285338a3) installed at 22:14Z and was removed at
+  22:58Z, because it took a job while its node could not start (ci-eph-spot's live max is
+  still 1 until Mixpeek's 02:00Z release applies 2). SCHED-5798 reinstalls it then.
+
+AFTER: the next audit, from gates started after 22:15Z. Expect load_wait near 60 s, no
+ci-line slot held through a pool wait, and pool rounds deciding several lands each.
