@@ -442,10 +442,11 @@ flag wins over the file, the file over `AMUX_BOX_GKE_CONTEXT`, `AMUX_BOX_GKE_NAM
 one node's price with `--machine`. The cluster's owner pays for the node, so this number is a guide
 to what the box costs them. With no prices it reads unmeasured.
 
-**The mutation gate.** `mutation_gate_cmd` names a command the caller runs before a create or a
+**The mutation gate.** `mutation_gate_cmd` names a command that must pass before a create or a
 delete in a namespace matching `mutation_gate_namespaces` (every namespace when the list is empty).
-When that script is on the machine, `up`, `down` and `reap` print the exact command and refuse until
-you pass `--gate-ack`. `{context}`, `{namespace}` and `{what}` are filled in.
+`up`, `down` and `reap` run it themselves, with `{context}`, `{namespace}` and `{what}` filled in,
+and go on only when it exits 0. A gate that refuses, times out or is not on the machine stops the
+command with nothing changed. `--gate-ack` is still accepted on old command lines and decides nothing.
 `AMUX_BOX_GKE_GATE_CMD` and `AMUX_BOX_GKE_GATE_NAMESPACES` (comma-separated) set the same from the
 Scope tab.
 

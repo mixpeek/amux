@@ -394,25 +394,45 @@ def gate_settings(cfg: dict, st: dict | None = None) -> tuple:
 
 
 def gate(cfg: dict, k: Kube, what: str, ack: bool, st: dict | None = None):
-    """Before a create or delete in a namespace the config guards: name the command the caller runs
-    first, and refuse until they say they ran it (--gate-ack)."""
+    """Before a create or delete in a namespace the config guards: run the configured gate command
+    here and refuse unless it exits 0. The caller cannot pass it by saying so: --gate-ack is accepted
+    for old command lines and decides nothing. A gate that is configured but not on this machine is a
+    refusal, never a pass (vision A14: a gate holds the mutation, and the gate can fail)."""
     cmd, pats = gate_settings(cfg, st)
     if not cmd or (pats and not any(fnmatch.fnmatch(k.namespace, p) for p in pats)):
         return
     try:
-        script = os.path.expanduser(shlex.split(cmd)[0])
+        parts = shlex.split(cmd)
+        script = os.path.expanduser(parts[0])
     except (ValueError, IndexError):
         stop(f"mutation_gate_cmd {cmd!r} is not a command line")
+    fill = {"{context}": k.context, "{namespace}": k.namespace, "{what}": what}
+    argv = [script]
+    for part in parts[1:]:
+        for key, val in fill.items():
+            part = part.replace(key, val)
+        argv.append(part)
+    line = " ".join(shlex.quote(x) for x in argv)
     if not (os.path.exists(script) or shutil.which(script)):
-        note(f"WARN verdict=box_gke_gate_absent script={script}: the configured gate is not on this machine; going on")
-        return
-    line = (cmd.replace("{context}", shlex.quote(k.context)).replace("{namespace}", shlex.quote(k.namespace))
-            .replace("{what}", shlex.quote(what)))
+        stop(f"namespace {k.namespace} is guarded and its gate is not on this machine ({script}). "
+             f"Nothing was changed.", 4)
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        stop(f"namespace {k.namespace} is guarded and its gate did not finish in 120 s:\n\n    {line}\n\n"
+             f"Nothing was changed.", 4)
+    except OSError as e:
+        stop(f"namespace {k.namespace} is guarded and its gate could not be run ({e}):\n\n    {line}\n\n"
+             f"Nothing was changed.", 4)
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    if out:
+        note(out)
+    if r.returncode != 0:
+        stop(f"namespace {k.namespace} is guarded and its gate refused (exit {r.returncode}):\n\n    {line}\n\n"
+             f"Nothing was changed.", 4)
+    B.say(f"verdict=box_gke_gate_passed namespace={k.namespace} gate={line}")
     if ack:
-        B.say(f"verdict=box_gke_gate_acknowledged namespace={k.namespace} gate={line}")
-        return
-    stop(f"namespace {k.namespace} is guarded. Run this first, as its own command:\n\n    {line}\n\n"
-         f"then run this again with --gate-ack. Nothing was changed.", 4)
+        note("note: --gate-ack decides nothing now; the gate was run here and passed")
 
 
 # ── price ────────────────────────────────────────────────────────────────────
@@ -984,7 +1004,7 @@ def parser() -> argparse.ArgumentParser:
     up.add_argument("--owner", default="")
     up.add_argument("--allow-pending", action="store_true", help="make the Job even when no node fits now")
     up.add_argument("--wait", type=int, default=0, help="wait this many seconds for the pod to be ready")
-    up.add_argument("--gate-ack", action="store_true", help="you ran the namespace's mutation gate")
+    up.add_argument("--gate-ack", action="store_true", help="accepted and ignored: the gate is run by this command")
     up.add_argument("--dry-run", action="store_true", help="print the Job and create nothing")
 
     ls = common(sub.add_parser("ls"))

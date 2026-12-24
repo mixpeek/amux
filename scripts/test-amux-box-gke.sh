@@ -100,18 +100,23 @@ ok "no matching node and an unreadable pool is refused, saying which" '[[ $(cat 
 : > "$T/log"; sed 's/"dedicated"/"reserved"/' "$T/nodes.json" > "$T/tainted.json"; FAKE_NODES="$T/tainted.json" gke "${UP[@]}"
 ok "a node whose taint has no toleration is refused, naming the taint" '[[ $(cat "$T/rc") == 3 ]] && grep -q "taint reserved=gpu:NoSchedule has no --toleration" "$T/out" && [[ $(calls "create -f") == 0 ]]'
 
-# 4. The mutation gate: the command to run first is printed and nothing changes until --gate-ack.
-printf '#!/bin/sh\nexit 0\n' > "$T/gate.sh"; chmod +x "$T/gate.sh"
+# 4. The mutation gate: this command runs it. A gate that refuses, or is missing, stops the create,
+#    and --gate-ack cannot pass it.
+printf '#!/bin/sh\necho "gate saw $*" >> "%s/gate.calls"\n[ -f "%s/gate.open" ]\n' "$T" "$T" > "$T/gate.sh"; chmod +x "$T/gate.sh"
 cat > "$T/gke.json" <<EOF
 {"mutation_gate_cmd": "$T/gate.sh {context} {namespace} {what}", "mutation_gate_namespaces": ["team-*"],
  "prices": {"cpu_hour": 0.03, "memory_gib_hour": 0.004, "gpu_hour": {"default": 0.7}}}
 EOF
-: > "$T/log"; FAKE_NODES="$T/nodes.json" gke "${UP[@]}" --config "$T/gke.json"
-ok "a guarded namespace refuses a create and prints the exact gate command" "[[ \$(cat \"\$T/rc\") == 4 ]] && grep -qF \"$T/gate.sh gke_p1_us-east1_c1 team-a 'amux box up box-train-1'\" \"\$T/out\" && [[ \$(calls 'create -f') == 0 ]]"
+: > "$T/log"; : > "$T/gate.calls"; FAKE_NODES="$T/nodes.json" gke "${UP[@]}" --config "$T/gke.json" --gate-ack
+ok "a gate that refuses stops the create, and --gate-ack does not pass it" "[[ \$(cat \"\$T/rc\") == 4 ]] && grep -q 'its gate refused (exit 1)' \"\$T/out\" && grep -qF \"gate saw gke_p1_us-east1_c1 team-a amux box up box-train-1\" \"\$T/gate.calls\" && [[ \$(calls 'create -f') == 0 ]]"
+sed "s#$T/gate.sh#$T/absent-gate.sh#" "$T/gke.json" > "$T/gke-absent.json"
+: > "$T/log"; FAKE_NODES="$T/nodes.json" gke "${UP[@]}" --config "$T/gke-absent.json" --gate-ack
+ok "a configured gate that is not on the machine is a refusal" '[[ $(cat "$T/rc") == 4 ]] && grep -q "its gate is not on this machine" "$T/out" && [[ $(calls "create -f") == 0 ]]'
+: > "$T/gate.open"
 
 # 5. up creates the Job from stdin, and no Secret is read with -o.
-: > "$T/log"; FAKE_NODES="$T/nodes.json" gke "${UP[@]}" --config "$T/gke.json" --gate-ack
-ok "up creates the Job once, manifest on stdin, after the gate is acknowledged" '[[ $(cat "$T/rc") == 0 ]] && grep -q "verdict=box_up id=box-train-1 owner=bench-lane provider=gke" "$T/out" && [[ $(calls "create -f -") == 1 ]] && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"kind\"]==\"Job\"" "$FAKE_STDIN"'
+: > "$T/log"; FAKE_NODES="$T/nodes.json" gke "${UP[@]}" --config "$T/gke.json"
+ok "up creates the Job once, manifest on stdin, after the gate it ran passed" '[[ $(cat "$T/rc") == 0 ]] && grep -q "verdict=box_up id=box-train-1 owner=bench-lane provider=gke" "$T/out" && [[ $(calls "create -f -") == 1 ]] && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"kind\"]==\"Job\"" "$FAKE_STDIN"'
 ok "the Secret is looked up by name with default output only" 'grep -q "get secret hf-token$" "$T/log" && [[ ! -e "$T/log.violations" ]]'
 ok "the price is printed as an estimate" 'grep -q "cost: about 1.068 USD/h" "$T/out" && grep -q "This is an estimate" "$T/out"'
 ok "the record is one the Boxes tab reads" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"provider\"]==\"gke\" and d[\"state\"]==\"running\" and all(k in d for k in (\"id\",\"created\",\"expires\",\"machine\",\"owner\",\"goal\"))" "$T/boxes/box-train-1.json"'
@@ -142,11 +147,13 @@ ok "pull with no allowlist reads nothing" '[[ $(cat "$T/rc") != 0 ]] && grep -q 
 ok "pull brings an allowlisted folder back and leaves links on the box" '[[ $(cat "$T/rc") == 0 ]] && [[ $(cat "$T/pulled/scratch/out/sub/a.txt") == result ]] && [[ ! -e "$T/pulled/scratch/out/link" ]] && grep -q "files=1 .*skipped=1" "$T/out"'
 
 # 8. down: the gate, then the server's preview and the delete as two calls, in that order.
-: > "$T/log"; gke down train-1 --config "$T/gke.json"
-ok "down in a guarded namespace is refused until the gate is acknowledged" '[[ $(cat "$T/rc") == 4 ]] && [[ $(calls "delete") == 0 ]] && [[ -f "$FAKE_JOB" ]]'
+rm -f "$T/gate.open"
+: > "$T/log"; gke down train-1 --config "$T/gke.json" --gate-ack
+ok "down in a guarded namespace is refused while its gate refuses" '[[ $(cat "$T/rc") == 4 ]] && [[ $(calls "delete") == 0 ]] && [[ -f "$FAKE_JOB" ]]'
 : > "$T/log"; gke down train-1 --dry-run
 ok "down --dry-run runs the server preview only" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "delete job") == 1 ]] && grep -q "delete job box-train-1 --dry-run=server -o name" "$T/log" && [[ -f "$FAKE_JOB" ]]'
-: > "$T/log"; gke down train-1 --config "$T/gke.json" --gate-ack --why "test over"
+: > "$T/gate.open"
+: > "$T/log"; gke down train-1 --config "$T/gke.json" --why "test over"
 ok "down previews on the server, then deletes, as two kubectl calls in that order" '[[ $(cat "$T/rc") == 0 ]] && [[ $(calls "delete job") == 2 ]] && [[ "$(grep "delete job" "$T/log" | sed -n 1p)" == *"--dry-run=server -o name" ]] && [[ "$(grep "delete job" "$T/log" | sed -n 2p)" == *"delete job box-train-1 --wait=false" ]] && [[ ! -f "$FAKE_JOB" ]]'
 ok "down writes a receipt with an estimated price and marks the box deleted" 'grep -q "\"id\": \"box-train-1\".*\"why\": \"test over\".*\"provider\": \"gke\"" "$T/boxes/receipts.jsonl" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"state\"]==\"deleted\"" "$T/boxes/box-train-1.json"'
 python3 "$BOX" receipts > "$T/out" 2>&1 < /dev/null
