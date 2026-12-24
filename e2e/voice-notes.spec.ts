@@ -58,7 +58,7 @@ async function recordNote(page: Page): Promise<string> {
   await expect.poll(() => page.evaluate(async () => (_recorderLive ? (await _recorderChunks(_recorderLive.id)).length : 0)), { timeout: 10_000 })
     .toBeGreaterThanOrEqual(2);
   const id = await page.evaluate(() => _recorderLive!.id);
-  await page.locator('#recorder-btn').click();
+  await page.locator('#rec-stop').click();
   await expect(page.locator('#recorder-btn')).toHaveAttribute('aria-pressed', 'false');
   return id;
 }
