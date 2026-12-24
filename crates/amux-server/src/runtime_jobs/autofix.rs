@@ -240,6 +240,8 @@ const LONG_BY_DESIGN: &[(&str, f64)] = &[
     // of the slowest answered 200, so the 10s floor sits inside this route's
     // normal tail.
     ("/api/browser/routing/request", 240_000.0),
+    // Up to 25 of the steps above in one call (api/browser_batch.rs).
+    ("/api/browser/routing/batch", 240_000.0),
     // GET /api/email/inbox (AMUX-3519, third filing in one day on the same
     // residual): a count=480 metadata fetch is quota-bound at ~12-15s — the
     // 8-wide concurrency sits deliberately under Gmail's 250 units/s budget

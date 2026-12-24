@@ -401,6 +401,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/config", get(config).post(save))
         .route("/request", post(request))
+        .route("/batch", post(super::browser_batch::batch))
 }
 async fn config() -> Response {
     let chrome_root = crate::integrations::browser::chrome_user_data_dir();
@@ -570,6 +571,15 @@ pub(crate) async fn run_verb(state: &AppState, session: &str, verb: &str, mut bo
     let (parts, b) = request(State(state.clone()), HeaderMap::new(), Json(r)).await.into_parts();
     let bytes = axum::body::to_bytes(b, 64 << 20).await.unwrap_or_default();
     (parts.status.as_u16(), serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// One verb with the caller's own headers: a step of a batch, checked and
+/// recorded exactly as a call of its own.
+pub(super) async fn one(state: &AppState, headers: &HeaderMap, session: &str, verb: &str, body: Value) -> (StatusCode, Value) {
+    let r = Request { verb: verb.into(), body, session: session.into() };
+    let (parts, b) = request(State(state.clone()), headers.clone(), Json(r)).await.into_parts();
+    let bytes = axum::body::to_bytes(b, 64 << 20).await.unwrap_or_default();
+    (parts.status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
 /// This session's route as last saved (which backend, page and profile).

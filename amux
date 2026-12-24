@@ -7970,6 +7970,10 @@ amux browser route action '{"action":"click","selector":"#observed-control"}'
 amux browser route action '{"action":"type","text":"exact text"}'
 amux browser route action '{"action":"input","selector":"#email","text":"exact text"}'
 amux browser route action - <<<'{"action":"type","text":"..."}'   # body on stdin: keeps secrets out of ps
+amux browser route batch '{"steps":[{"action":"input","ref":"e2","text":"Ann"},{"action":"click","ref":"e5"}]}'
+When you know the next steps, send them as one batch (up to 25): it runs them in
+order, stops at the first that fails, and returns the page as it is afterwards
+("then":"screenshot" for a picture). Read once, then batch; one call per field is slow.
 Click the observed input before typing. type inserts at the caret, so a
 pre-filled field keeps its text: input (or type with "replace":true) replaces
 it. Read back values before submitting. amux browser actions lists every action;
@@ -8007,14 +8011,20 @@ ROUTE_HELP
       local payload
       payload=$(VERB="$verb" SESSION="$session" BODY="$body" python3 - <<'PYROUTE'
 import json, os
-print(json.dumps({"verb":os.environ["VERB"],"session":os.environ["SESSION"],"body":json.loads(os.environ["BODY"])}))
+body=json.loads(os.environ["BODY"])
+if os.environ["VERB"]=="batch":
+    if isinstance(body,list): body={"steps":body}
+    print(json.dumps({**body,"session":os.environ["SESSION"]}))
+else:
+    print(json.dumps({"verb":os.environ["VERB"],"session":os.environ["SESSION"],"body":body}))
 PYROUTE
       ) || die "route body must be JSON"
-      local result
+      local result route_path=request
+      [[ "$verb" == "batch" ]] && route_path=batch
       # The payload goes on stdin, never as a curl argument: it carries whatever
       # the worker types, passwords included, and curl's argv is visible to every
       # process on the host (NetSuite login, 2026-10-26).
-      result=$(printf '%s' "$payload" | _curl -sk -m 2760 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: $session" --data-binary @- "$AMUX_API/api/browser/routing/request") || die "browser route server unreachable"
+      result=$(printf '%s' "$payload" | _curl -sk -m 2760 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: $session" --data-binary @- "$AMUX_API/api/browser/routing/$route_path") || die "browser route server unreachable"
       RESULT="$result" python3 - <<'PYRESULT'
 import os, json, sys
 v=json.loads(os.environ["RESULT"])
