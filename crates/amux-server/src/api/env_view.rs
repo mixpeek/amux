@@ -658,10 +658,12 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
         let env = crate::config::parse_env_file(&home.join("server.env"));
         let mut m = serde_json::Map::new();
         for (k, v) in &env {
-            if !k.starts_with('#') && !v.is_empty() {
+            if exportable(k, v) {
                 m.insert(k.clone(), json!(v));
             }
         }
+        tracing::info!(verdict = "env_export_withheld", withheld = env.len() - m.len(), measured = true, n_considered = env.len(),
+            "server.env lines left out of the environment export");
         Value::Object(m)
     };
 
@@ -679,7 +681,7 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
             let env = crate::config::parse_env_file(&home.join("env").join(format!("{name}.env")));
             if !env.is_empty() {
                 let m: serde_json::Map<String, Value> = env.into_iter()
-                    .filter(|(k, v)| !k.starts_with('#') && !v.is_empty())
+                    .filter(|(k, v)| exportable(k, v))
                     .map(|(k, v)| (k, json!(v)))
                     .collect();
                 if !m.is_empty() {
@@ -707,6 +709,23 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
         out.insert("scope".into(), json!(scope));
     }
     Value::Object(out)
+}
+
+/// Whether a line of an env file may leave in the export: one of amux's own
+/// settings, holding nothing that opens a door. server.env is also where every
+/// credential lives (docs/credentials.md), and for part of 2026-12-24 the export
+/// carried them all, about 60 by name, to any local caller. So a line this is not
+/// sure of stays: leaving one out costs a line to copy by hand.
+fn exportable(key: &str, value: &str) -> bool {
+    let k = key.to_ascii_uppercase();
+    let ours = k.starts_with("AMUX_") || k.starts_with("CC_");
+    let named = crate::runtime_jobs::registry::is_secret_env(&k)
+        || super::worker_identity::credential_like(&k)
+        || ["PASS", "COOKIE", "DSN", "WEBHOOK", "PRIVATE", "BEARER", "AUTH", "PHONE"].iter().any(|w| k.contains(w));
+    // A login inside a URL, or a value with a known credential's shape.
+    let held = value.split_once("://").is_some_and(|(_, rest)| rest.split('/').next().unwrap_or("").contains('@'))
+        || ["sk-", "sk_", "ghp_", "github_pat_", "xox", "AKIA", "AIza", "ya29.", "eyJ", "-----BEGIN"].iter().any(|p| value.contains(p));
+    ours && !value.is_empty() && !named && !held
 }
 
 fn export_groups(state: &AppState) -> Value {
@@ -739,7 +758,7 @@ pub(crate) fn as_yaml(all: &Value) -> Result<String, serde_yaml::Error> {
         ("schedules", "Each: worker, title, expr, command, kind (tmux or shell), when, max_runs, once, until."),
         ("columns", "Board statuses. Each: id, label, position, gate, mode."),
         ("skins", "UI themes at global, group and worker scope. global: {...}, group: {ops: {...}}, worker: {backend-dev: {...}}."),
-        ("global", "Server-wide env vars (server.env). Key-value pairs."),
+        ("global", "amux's own server-wide settings. Key-value pairs. Credentials are never listed: they stay in server.env."),
         ("scope", "Per-group and per-worker settings. Each: name, level (group or worker), env (key-value), skin."),
     ];
     let mut out = String::new();
@@ -762,6 +781,37 @@ mod tests {
     use super::*;
 
     fn view(y: &str) -> ViewSpec { serde_yaml::from_str(y).unwrap() }
+
+    /// 2026-12-24: the export carried every line of server.env.
+    #[test]
+    fn only_settings_are_exportable() {
+        for (k, v) in [("AMUX_HELPER_MODEL", "haiku"), ("AMUX_CARD_MAX_USD", "5"), ("CC_WORKTREE", "1"), ("AMUX_SITE", "https://amux.io/a@b")] {
+            assert!(exportable(k, v), "{k} is a setting");
+        }
+        for (k, v) in [("AMUX_TUNNEL_TOKEN", "x"), ("AMUX_GODMODE_PASSWORD", "x"), ("AMUX_S3_KEY", "x"), ("AMUX_BASIC_AUTH", "x"), ("AMUX_OWNER_PHONE", "+1"),
+            ("OPENAI_API_KEY", "x"), ("NETSUITE_LOGIN_PASSWORD", "x"), ("STRIPE", "plain"), ("AMUX_DB", "postgres://me:pw@host/db"),
+            ("AMUX_NOTE", "sk-ant-abc"), ("AMUX_BLOB", "eyJhbGciOi"), ("AMUX_EMPTY", ""), ("#AMUX_X", "1")] {
+            assert!(!exportable(k, v), "{k} stays where it is");
+        }
+    }
+
+    #[test]
+    fn no_credential_from_the_server_or_a_group_reaches_the_yaml() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("env")).unwrap();
+        std::fs::write(d.path().join("server.env"), "AMUX_HELPER_MODEL=haiku\nOPENAI_API_KEY=leak-one\nAMUX_TUNNEL_TOKEN=leak-two\n").unwrap();
+        std::fs::write(d.path().join("env/ops.env"), "AMUX_WORKER_CPUS=4\nSLACK_CLIENT_SECRET=leak-three\n").unwrap();
+        let state = AppState {
+            store: std::sync::Arc::new(crate::db::Store::open(&d.path().join("t.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let y = as_yaml(&export(&state, d.path())).unwrap();
+        assert!(y.contains("AMUX_HELPER_MODEL") && y.contains("AMUX_WORKER_CPUS"), "{y}");
+        assert!(!y.contains("leak-"), "{y}");
+    }
 
     #[test]
     fn a_view_becomes_the_prefs_the_dashboard_reads() {
