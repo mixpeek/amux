@@ -222,24 +222,32 @@ pub(super) fn bounded(range: &str) -> Option<String> {
 }
 
 async fn media(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
-    let (_, client) = match reading(&ctx, &q) { Ok(x) => x, Err(r) => return r };
+    let (p, client) = match reading(&ctx, &q) { Ok(x) => x, Err(r) => return r };
     let Some(r) = q.get("ref").filter(|r| !r.is_empty()) else { return StatusCode::BAD_REQUEST.into_response() };
     // The library's own instance answers, and only for a file one of its
     // documents names. amux never opens the path itself.
     let url = format!("{}/ui/media?ns={}&ref={}", client.endpoint, urlencode(&client.namespace), urlencode(r));
     let range = headers.get("range").and_then(|h| h.to_str().ok()).and_then(bounded);
-    let got = match ctx.http.get_range(&url, range.as_deref()).await { Ok(g) => g, Err(e) => return failed("minipeek", e) };
+    let got = match ctx.http.get_range(&url, range.as_deref()).await { Ok(g) => g, Err(e) => return failed(p, e) };
     let status = StatusCode::from_u16(got.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    // An error page is a page too, and can repeat the ref back: only its
+    // number goes on, with the size a player needs after a range past the end.
+    if !status.is_success() {
+        let mut out = Response::builder().status(status);
+        if let Some(cr) = got.content_range { out = out.header("content-range", cr); }
+        return out.body(axum::body::Body::empty()).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
+    }
     // Only pictures and video: this address is on amux's own origin, where a
     // page or an SVG from a library would run as amux.
     let kind = got.content_type.unwrap_or_default();
-    if status.is_success() && (!(kind.starts_with("image/") || kind.starts_with("video/")) || kind.contains("svg")) {
+    if !(kind.starts_with("image/") || kind.starts_with("video/")) || kind.contains("svg") {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     let mut out = Response::builder().status(status).header("content-type", kind).header("accept-ranges", "bytes")
         .header("x-content-type-options", "nosniff").header("cache-control", "private, max-age=86400");
     if let Some(cr) = got.content_range { out = out.header("content-range", cr); }
-    out.body(axum::body::Body::from(got.body)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+    if let Some(n) = got.content_length { out = out.header("content-length", n); }
+    out.body(got.body).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
 fn client_of(v: &Value) -> MixpeekClient {
@@ -390,8 +398,9 @@ mod tests {
         }
         async fn get_range(&self, url: &str, range: Option<&str>) -> Result<crate::integrations::email::RangeReply, String> {
             self.0.lock().unwrap().push((url.into(), range.map(str::to_string)));
-            Ok(crate::integrations::email::RangeReply { status: 206, content_type: self.2["mime"].as_str().map(str::to_string),
-                content_range: Some("bytes 0-1/2".into()), body: b"hi".to_vec() })
+            if self.2["down"] == json!(true) { return Err("connection refused".into()); }
+            Ok(crate::integrations::email::RangeReply { status: self.2["file_status"].as_u64().unwrap_or(206) as u16, content_type: self.2["mime"].as_str().map(str::to_string),
+                content_range: Some("bytes 0-1/2".into()), content_length: Some("2".into()), body: "hi".into() })
         }
     }
 
@@ -454,6 +463,23 @@ mod tests {
             assert_eq!(at(&a, "GET", "/api/photos/media?provider=minipeek&ref=/x%26y.mp4", None).await.0, want);
             let last = m.0.lock().unwrap().last().unwrap().clone();
             assert_eq!(last, ("http://127.0.0.1:8088/ui/media?ns=n&ref=%2Fx%26y.mp4".into(), Some("bytes=0-4194303".into())));
+        }
+        // A library's error page never reaches amux's origin, and a library
+        // that does not answer is the one named.
+        for (reply, want, named) in [
+            (json!({"mime": "text/html", "file_status": 404}), StatusCode::NOT_FOUND, Value::Null),
+            (json!({"down": true}), StatusCode::BAD_GATEWAY, json!("mixpeek")),
+        ] {
+            use tower::ServiceExt;
+            let home = tempfile::tempdir().unwrap();
+            let a = app(home.path(), Arc::new(Mock(Mutex::new(vec![]), 200, reply)));
+            at(&a, "POST", "/api/photos/mixpeek", Some(json!({"endpoint": "https://api.mixpeek.com", "namespace": "n"}))).await;
+            let req = axum::http::Request::builder().uri("/api/photos/media?provider=mixpeek&ref=x").body(axum::body::Body::empty()).unwrap();
+            let resp = a.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), want);
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+            assert!(!bytes.starts_with(b"hi"));
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null)["provider"], named);
         }
         assert_eq!(bounded("bytes=10-20").as_deref(), Some("bytes=10-20"));
         assert_eq!((bounded("bytes=-5"), bounded("bytes=9-3"), bounded("lines=0-")), (None, None, None));

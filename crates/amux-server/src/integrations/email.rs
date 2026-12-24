@@ -756,13 +756,16 @@ pub trait HttpTransport: Send + Sync {
     }
 }
 
-/// One answer of `get_range`: the bytes, and the headers a player needs.
-#[derive(Clone, Debug, Default)]
+/// One answer of `get_range`: the headers a player needs, and the bytes as
+/// they arrive. Never collected here: a video is gigabytes, and an instance
+/// may send all of it whatever range was asked.
+#[derive(Debug, Default)]
 pub struct RangeReply {
     pub status: u16,
     pub content_type: Option<String>,
     pub content_range: Option<String>,
-    pub body: Vec<u8>,
+    pub content_length: Option<String>,
+    pub body: axum::body::Body,
 }
 
 /// Production transport (reqwest, 30s timeout — the Python side bounds each
@@ -877,9 +880,12 @@ impl HttpTransport for ReqwestTransport {
         }
         let res = req.send().await.map_err(|e| e.to_string())?;
         let head = |n: &str| res.headers().get(n).and_then(|h| h.to_str().ok()).map(str::to_string);
-        let (status, content_type, content_range) = (res.status().as_u16(), head("content-type"), head("content-range"));
-        let body = res.bytes().await.map_err(|e| e.to_string())?.to_vec();
-        Ok(RangeReply { status, content_type, content_range, body })
+        let (status, content_type) = (res.status().as_u16(), head("content-type"));
+        let (content_range, content_length) = (head("content-range"), head("content-length"));
+        let chunks = futures::stream::try_unfold(res, |mut res| async move {
+            Ok::<_, reqwest::Error>(res.chunk().await?.map(|c| (c, res)))
+        });
+        Ok(RangeReply { status, content_type, content_range, content_length, body: axum::body::Body::from_stream(chunks) })
     }
     async fn post_json_with_header(
         &self,
