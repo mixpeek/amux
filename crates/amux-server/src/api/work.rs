@@ -43,9 +43,10 @@ pub(crate) const FOR_KEY: &str = "CC_WORK_FOR";
 /// Jobs one read returns, newest first; each costs two bounded git reads.
 const JOBS_MAX: usize = 30;
 const JOB_COMMITS_MAX: &str = "20";
-/// Minutes a Work terminal sits idle before it shuts down; scoped, 0 keeps it up.
+/// Minutes a Work terminal sits idle before it shuts down; scoped. Unset or 0
+/// keeps it up: idle shutdown is opt-in (owner, 2026-12-24).
 pub(crate) const IDLE_MINUTES_KEY: &str = "AMUX_WORK_IDLE_MINUTES";
-pub(crate) const IDLE_MINUTES_DEFAULT: f64 = 10.0;
+pub(crate) const IDLE_MINUTES_DEFAULT: f64 = 0.0;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

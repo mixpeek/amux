@@ -51,7 +51,7 @@ Work is a raw terminal for one thing (`api/work.rs`): an isolated worker with
 `CC_WORK=1`, in a scratch folder, with no board, schedules, groups or
 description, left out of the Workers list. It and its folder are
 named from the task, two words at most. It is archived after
-`AMUX_WORK_IDLE_MINUTES` idle (default 10, 0 keeps it up), which ends its
+`AMUX_WORK_IDLE_MINUTES` idle (opt-in: unset or 0, the default, keeps it up), which ends its
 processes and keeps its conversation; the owner's next send wakes it. It is opened
 with its task (`claude -- "<task>"`), and a start is retried under one request id, so
 a stalled server neither loses it nor makes two. A terminal with any job of its own

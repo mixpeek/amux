@@ -3624,9 +3624,11 @@ pub struct EphemeralReaperReport {
 /// The env key Intent sets on a worker it creates for one request.
 pub(crate) const RETIRE_WHEN_DONE_KEY: &str = "AMUX_RETIRE_WHEN_DONE";
 /// Hours a finished Intent worker sits idle before it is archived; scoped
-/// (worker > group > global), 0 keeps them.
+/// (worker > group > global). Unset or 0 keeps them: retirement is opt-in
+/// (owner, 2026-12-24: "if ur auto expiring or pausing workers on ur own
+/// don't. this should not be enabled by default it should be opt in").
 pub(crate) const RETIRE_IDLE_HOURS_KEY: &str = "AMUX_RETIRE_IDLE_HOURS";
-const RETIRE_IDLE_HOURS_DEFAULT: f64 = 24.0;
+const RETIRE_IDLE_HOURS_DEFAULT: f64 = 0.0;
 
 /// INTENT'S WORKERS RETIRE WHEN THEIR WORK IS DONE (owner, 2026-12-16:
 /// "Intent ... spins up bespoke workers and then the workers stay alive,
@@ -3634,7 +3636,7 @@ const RETIRE_IDLE_HOURS_DEFAULT: f64 = 24.0;
 /// A worker created with AMUX_RETIRE_WHEN_DONE=1 is archived (reversible:
 /// Restore) once nothing is left for it: no open card (todo, doing, needsyou,
 /// review), no enabled schedule, not in a turn, and no message to or from it
-/// for AMUX_RETIRE_IDLE_HOURS (default 24). Archiving keeps its log, cards and
+/// for AMUX_RETIRE_IDLE_HOURS (unset or 0, the default: never; opt-in since 2026-12-24). Archiving keeps its log, cards and
 /// files. Each decision logs intent_worker_retired / intent_worker_kept.
 /// An Intent worker's open work: (open cards, enabled schedules, newest
 /// message time in ms).
@@ -3700,6 +3702,8 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT) };
         if hours == 0.0 {
+            tracing::debug!(session = %name, work, measured = true, n_considered = 1, verdict = "worker_retirement_not_opted_in",
+                "idle retirement is opt-in and this worker has no idle limit set; kept");
             continue;
         }
         if fleet.is_running(name).await {
@@ -13543,12 +13547,37 @@ mod tests {
         assert_eq!(r.reaped_done, 1, "with nothing running it does shut down");
     }
 
+    #[tokio::test]
+    async fn a_worker_with_no_idle_limit_set_is_never_retired() {
+        // Opt-in (owner, 2026-12-24): an Intent worker and a Work terminal that
+        // are idle, finished and stopped stay put unless a limit is set.
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let intent = home.path().join("sessions/i.env");
+        let work = home.path().join("sessions/w.env");
+        std::fs::write(&intent, "AMUX_RETIRE_WHEN_DONE=1\n").unwrap();
+        std::fs::write(&work, "CC_WORK=1\nAMUX_RETIRE_WHEN_DONE=1\n").unwrap();
+        let (_dir, state, _store) = drive_state();
+        let fleet = BoundaryFleet::default();
+        let r = retire_intent_workers(&state, &fleet).await;
+        assert_eq!((r.n_considered, r.reaped_done), (2, 0));
+        for f in [&intent, &work] {
+            assert!(!std::fs::read_to_string(f).unwrap().contains("CC_ARCHIVED"), "{} was archived", f.display());
+        }
+        std::fs::write(&intent, "AMUX_RETIRE_WHEN_DONE=1\nAMUX_RETIRE_IDLE_HOURS=1\n").unwrap();
+        let r = retire_intent_workers(&state, &fleet).await;
+        assert_eq!(r.reaped_done, 1, "opted in, idle and finished: retired");
+    }
+
     #[test]
-    fn a_work_terminal_shuts_down_ten_minutes_after_its_last_turn_unless_told_otherwise() {
+    fn a_work_terminal_shuts_down_after_its_idle_limit_only_when_one_is_set() {
         let home = tempfile::tempdir().unwrap();
         let _g = crate::api::settings::test_env::set_home(home.path());
         std::fs::create_dir_all(home.path().join("sessions")).unwrap();
         std::fs::write(home.path().join("sessions/w.env"), "CC_WORK=1\n").unwrap();
+        assert_eq!(work_idle_hours("w"), 0.0, "no limit set: never shut down (opt-in)");
+        std::fs::write(home.path().join("sessions/w.env"), "CC_WORK=1\nAMUX_WORK_IDLE_MINUTES=10\n").unwrap();
         let hours = work_idle_hours("w");
         assert!(!intent_worker_done(0, 0, 9.0 / 60.0, hours));
         assert!(intent_worker_done(0, 0, 11.0 / 60.0, hours));
