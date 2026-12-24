@@ -936,6 +936,81 @@ def drop_variant_target():
         % (path, not os.path.exists(path), freed // 2**20))
 
 
+PROGRAM = re.compile(r"^(.+)-[0-9a-f]{16}$")
+
+
+def gate_target_user():
+    """A shared lock on the gate's target, held while a gate builds and runs
+    tests there. Returns the open file, or None when it could not be taken."""
+    try:
+        os.makedirs(target_dir(), exist_ok=True)
+        f = open(os.path.join(target_dir(), ".amux-gate-users"), "a")
+        fcntl.flock(f, fcntl.LOCK_SH)
+        return f
+    except OSError as e:
+        log("verdict=land_gate_programs_kept why=no_lock detail=%s" % e)
+        return None
+
+
+def drop_test_programs(user, tree):
+    """Delete the integration-test programs from the gate's target when no
+    other gate is using it. Each one links the whole server, up to 415 MB, so
+    the full suite is 143 programs and about 35 GB, written again by the next
+    change to the server and reused by none. The cleanup tick keeps this folder
+    whole, so they stayed: free space went from 127 GB to 99 GB in half an hour
+    on 2026-12-24 (disk RCA 20261224-011821). Libraries, the unit-test harness
+    and the server program (hard-linked beside deps/) stay, so the next build
+    is as warm as before. AMUX_LAND_GATE_KEEP_PROGRAMS=1 turns this off."""
+    if user is None or os.environ.get("AMUX_LAND_GATE_KEEP_PROGRAMS") == "1":
+        return None
+    target = target_dir()
+    deps = os.path.join(target, "debug", "deps")
+
+    def kept(why):
+        log("verdict=land_gate_programs_kept why=%s target=%s" % (why, target))
+        return None
+    cargo_lock = None
+    try:
+        # Alone here? The exclusive lock says no other gate holds the shared one;
+        # cargo's own lock and a program running from the folder say the same of
+        # a gate that is too old to take it.
+        try:
+            fcntl.flock(user, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return kept("another_gate")
+        if not os.path.isdir(deps):
+            return None
+        cargo_lock = open(os.path.join(target, "debug", ".cargo-lock"), "a")
+        try:
+            fcntl.flock(cargo_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return kept("building")
+        running = sh(["pgrep", "-f", re.escape(deps + os.sep)])
+        if running.returncode != 1:
+            return kept("running" if running.returncode == 0 else "unmeasured")
+        crates = os.path.join(tree, "crates")
+        names = {t.replace("-", "_") for d in os.listdir(crates) for t in test_targets(tree, d)}
+        names -= {d.replace("-", "_") for d in os.listdir(crates)}
+        n = size = 0
+        for e in os.scandir(deps):
+            m = PROGRAM.match(e.name)
+            if not m or m.group(1) not in names or not e.is_file(follow_symlinks=False):
+                continue
+            st = e.stat(follow_symlinks=False)
+            if st.st_nlink > 1:
+                continue
+            os.remove(e.path)
+            n, size = n + 1, size + st.st_blocks * 512
+        log("verdict=land_gate_programs_dropped n=%d gb=%.1f target=%s" % (n, size / 1e9, target))
+        return n
+    except OSError as e:
+        return kept("error_%s" % type(e).__name__)
+    finally:
+        if cargo_lock:
+            cargo_lock.close()
+        user.close()
+
+
 BINARY_ID = re.compile(r"\(binary_id\(=([^)]+)\) & test\(=[^)]*\)\)")
 
 
@@ -1153,6 +1228,14 @@ def rust_leg(repo, tree, files, base_tree_fn):
     expr, skipped = rust_filter(files, pkgs, tree)
     if not expr:
         return {"verdict": "rust_not_affected"}
+    user = gate_target_user()
+    try:
+        return rust_leg_run(tree, expr, skipped, base_tree_fn)
+    finally:
+        drop_test_programs(user, tree)
+
+
+def rust_leg_run(tree, expr, skipped, base_tree_fn):
     fails, detail, secs = nextest(tree, expr)
     out = {"filter": expr, "secs": round(secs)}
     if skipped:

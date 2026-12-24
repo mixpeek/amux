@@ -321,6 +321,7 @@ def main():
     rust_leg_goes_to_ci(tmp)
     flaky_tests_are_quarantined(tmp)
     pool_decides_the_ci_line(tmp)
+    the_gate_drops_its_test_programs(tmp)
     compose_replays_like_rebase(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
@@ -1093,6 +1094,66 @@ def pool_decides_the_ci_line(tmp):
         os.environ.pop("AMUX_LAND_CI_DIR", None)
         for k, val in saved.items():
             setattr(lg, k, val)
+
+
+def the_gate_drops_its_test_programs(tmp):
+    """The last gate out deletes the integration-test programs it built, and
+    nothing another gate or the next build needs (disk RCA 20261224-011821)."""
+    import fcntl
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate
+    log_was, land_gate.LOG = land_gate.LOG, os.path.join(tmp, "programs.log")
+    root = os.path.join(tmp, "programs")
+    tree, target = os.path.join(root, "tree"), os.path.join(root, "target")
+    deps = os.path.join(target, "debug", "deps")
+    os.makedirs(os.path.join(tree, "crates", "srv", "tests")); os.makedirs(deps)
+    for t in ("board_api", "e2e-flow"):
+        open(os.path.join(tree, "crates", "srv", "tests", t + ".rs"), "w").close()
+    h = "-0123456789abcdef"
+
+    def fill():
+        for n in ("board_api" + h, "e2e_flow" + h, "srv" + h, "other" + h, "board_api" + h + ".d", "libsrv" + h + ".rlib", "server" + h):
+            open(os.path.join(deps, n), "w").write("x" * 9000)
+        if not os.path.exists(os.path.join(target, "debug", "server")):
+            os.link(os.path.join(deps, "server" + h), os.path.join(target, "debug", "server"))
+    had = {k: os.environ.get(k) for k in ("AMUX_LAND_GATE_TARGET", "AMUX_LAND_GATE_KEEP_PROGRAMS")}
+    os.environ["AMUX_LAND_GATE_TARGET"] = target
+    os.environ.pop("AMUX_LAND_GATE_KEEP_PROGRAMS", None)
+    here = lambda: sorted(n.split("-")[0] for n in os.listdir(deps) if "." not in n)
+    try:
+        fill()
+        first, second = land_gate.gate_target_user(), land_gate.gate_target_user()
+        check("programs: kept while another gate uses the folder",
+              (land_gate.drop_test_programs(first, tree), here()), (None, ["board_api", "e2e_flow", "other", "server", "srv"]))
+        check("programs: the last gate out drops the integration tests, and only those",
+              (land_gate.drop_test_programs(second, tree), here()), (2, ["other", "server", "srv"]))
+        check("programs: libraries and dep files stay",
+              all(os.path.exists(os.path.join(deps, n)) for n in ("libsrv" + h + ".rlib", "board_api" + h + ".d")), True)
+        fill()
+        with open(os.path.join(target, "debug", ".cargo-lock"), "a") as c:
+            fcntl.flock(c, fcntl.LOCK_EX)
+            check("programs: kept while a build holds the folder", land_gate.drop_test_programs(land_gate.gate_target_user(), tree), None)
+        run = os.path.join(deps, "board_api" + h)
+        # A script: macOS kills a copied system program as it starts.
+        os.remove(run); open(run, "w").write("#!/bin/sh\nsleep 60\n:\n"); os.chmod(run, 0o755)
+        p_ = subprocess.Popen([run])
+        try:
+            time.sleep(0.5)
+            check("programs: the running one is alive, so the next check means something", p_.poll(), None)
+            check("programs: kept while one of them runs", land_gate.drop_test_programs(land_gate.gate_target_user(), tree), None)
+        finally:
+            p_.kill(); p_.wait()
+        os.environ["AMUX_LAND_GATE_KEEP_PROGRAMS"] = "1"
+        check("programs: AMUX_LAND_GATE_KEEP_PROGRAMS=1 keeps them", land_gate.drop_test_programs(land_gate.gate_target_user(), tree), None)
+        os.environ.pop("AMUX_LAND_GATE_KEEP_PROGRAMS")
+        check("programs: and it is logged", "verdict=land_gate_programs_dropped n=2" in open(land_gate.LOG).read(), True)
+    finally:
+        land_gate.LOG = log_was
+        for k, v in had.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def compose_replays_like_rebase(tmp):
