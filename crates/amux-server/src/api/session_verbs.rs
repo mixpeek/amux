@@ -17598,6 +17598,13 @@ where
                 return Err(format!("shell setup exited {status}"));
             }
         }
+        if launch_superseded(session) {
+            tracing::info!(session, measured = true, n_considered = 1, launch,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                verdict = "shell_wait_cancelled_worker_deleted",
+                "the worker was deleted during its launch; its shell wait stops here");
+            return Err(LAUNCH_SUPERSEDED.into());
+        }
         if tokio::time::Instant::now() >= deadline {
             let stage = if entered {
                 "setup_running"
@@ -17705,6 +17712,10 @@ async fn launch_in_one_step(
 const TMUX_UNANSWERED_START: &str = "tmux did not answer; worker left as it is, try again shortly";
 
 fn shell_start_failed(name: &str, error: &str) -> (bool, String) {
+    if launch_superseded(name) {
+        // The name may already belong to a new worker; finish_start logs it.
+        return (false, error.into());
+    }
     update_meta(
         name,
         &[
@@ -18427,6 +18438,48 @@ tokio::task_local! {
     pub(crate) static START_CALLER: &'static str;
 }
 
+// A DELETED WORKER'S LAUNCH ENDS WITH THE WORKER (2026-12-24). amux-research
+// was deleted 0.5 s into a launch's shell wait and recreated 23 s later under
+// the same name. The old launch kept waiting on a tmux session the delete had
+// killed, timed out 52 s in, and wrote "shell command receipt timed out" by
+// NAME onto the new worker, which then read stopped with that reason while it
+// ran. A name is not an identity, so every launch carries the incarnation it
+// started under: delete retires it, the launch's waits give up as soon as it
+// is retired, and its outcome is written only if the worker it was for still
+// exists. In memory on purpose: a restart ends every launch in flight too.
+fn incarnations() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static I: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    I.get_or_init(Default::default)
+}
+
+/// Which life of `name` this is. Changes only when the worker is deleted.
+pub(crate) fn worker_incarnation(name: &str) -> u64 {
+    incarnations().lock().map(|m| m.get(name).copied().unwrap_or(0)).unwrap_or(0)
+}
+
+/// The worker named `name` is gone: launches begun for it are now stale.
+pub(crate) fn retire_incarnation(name: &str) {
+    if let Ok(mut m) = incarnations().lock() {
+        *m.entry(name.to_string()).or_insert(0) += 1;
+    }
+}
+
+tokio::task_local! {
+    /// The incarnation the launch in progress began under (see above).
+    static LAUNCH_INCARNATION: u64;
+}
+
+/// True when this task is a launch whose worker was deleted after it began.
+/// Outside a launch there is nothing to compare, so false.
+fn launch_superseded(name: &str) -> bool {
+    LAUNCH_INCARNATION
+        .try_with(|at_start| *at_start != worker_incarnation(name))
+        .unwrap_or(false)
+}
+
+const LAUNCH_SUPERSEDED: &str = "the worker was deleted during this launch";
+
 /// Starters that run without a human asking for this start. They hold for an
 /// owner's explicit stop (session.stopped from api-stop, no start since), so a
 /// worker stopped on purpose stays stopped until somebody starts it.
@@ -18477,7 +18530,23 @@ pub(crate) async fn start_session(
     extra_flags: &str,
     skip_conv_id: bool,
 ) -> (bool, String) {
-    let (ok, detail) = start_session_inner(state, name, extra_flags, skip_conv_id).await;
+    let incarnation = worker_incarnation(name);
+    let (ok, detail) = LAUNCH_INCARNATION
+        .scope(incarnation, start_session_inner(state, name, extra_flags, skip_conv_id))
+        .await;
+    finish_start(name, incarnation, ok, detail)
+}
+
+/// Record a launch's outcome, unless the worker it was for has been deleted
+/// since it began (then the name may belong to a new worker).
+fn finish_start(name: &str, incarnation: u64, ok: bool, detail: String) -> (bool, String) {
+    let now = worker_incarnation(name);
+    if now != incarnation {
+        tracing::warn!(session = name, launched_under = incarnation, current = now, ok, %detail,
+            measured = true, n_considered = 1, verdict = "launch_result_stale_incarnation_dropped",
+            "a launch outlived the worker it was for; its result was not written to the worker now holding the name");
+        return (false, format!("{LAUNCH_SUPERSEDED} ({detail})"));
+    }
     // Kept for the dashboard: /start answers 202 before the launch, so without
     // this the owner's Start looked like a button that did nothing.
     if !ok && valid_session_name(name) && env_path(name).exists() {
@@ -21302,6 +21371,8 @@ async fn stop_session(state: &AppState, name: &str) -> (bool, String) {
 
 async fn clear_stopped_report(state: &AppState, name: &str) -> anyhow::Result<()> {
     use rusqlite::OptionalExtension;
+    // A stop the provider could not report (SIGKILL) withdraws its SessionStart.
+    crate::api::sessions_legacy::note_provider_lifecycle(name, "SessionEnd", now_f64());
     let name = name.to_string();
     state
         .store
@@ -37196,6 +37267,10 @@ async fn delete_post_inner(state: &AppState, name: &str, headers: &HeaderMap) ->
     let hook_dir = cfg.get_or("CC_DIR", "").to_string();
     let hook_git = crate::api::worker_deleted::probe(&hook_dir).await;
     let mut hook_reclaim = crate::api::worker_deleted::AmuxReclaim::default();
+    // Before the stop and the kill: a launch in flight must see the worker
+    // gone before it sees its process or tmux session gone, or it records
+    // that as its own failure on whatever worker next takes the name.
+    retire_incarnation(name);
     if is_running(name).await {
         let _ = stop_session(state, name).await;
     }
@@ -54093,6 +54168,48 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert!(!detail.contains("stopped by its owner"), "{detail}");
     }
 
+    /// amux-research, 2026-12-24: deleted 0.5 s into a launch's shell wait and
+    /// recreated under the same name. The old launch waited out its 60 s
+    /// budget and wrote its timeout onto the new worker. Its wait now stops
+    /// when the worker is deleted, and nothing it reports lands on the
+    /// successor.
+    #[tokio::test]
+    async fn a_deleted_workers_launch_does_not_mark_its_successor_failed() {
+        let home = tempfile::tempdir().unwrap();
+        let _guard = crate::api::settings::test_env::set_home(home.path());
+        let name = "incarnation-probe";
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        // The successor already holds the name when the old launch finishes.
+        std::fs::write(home.path().join(format!("sessions/{name}.env")), "CC_DIR=/tmp\n").unwrap();
+        let launched_under = worker_incarnation(name);
+        let waited = LAUNCH_INCARNATION
+            .scope(launched_under, async {
+                let deleter = tokio::spawn(async move {
+                    sleep_ms(200).await;
+                    retire_incarnation(name);
+                });
+                let t0 = std::time::Instant::now();
+                // A submission nothing ever runs: the receipt never appears.
+                let r = shell_command_with(name, "true", false, Duration::from_secs(30), |_| async { true }).await;
+                deleter.await.unwrap();
+                let (failed, _) = shell_start_failed(name, "shell command receipt timed out: setup_running");
+                assert!(!failed);
+                (r, t0.elapsed())
+            })
+            .await;
+        assert_eq!(waited.0, Err(LAUNCH_SUPERSEDED.to_string()));
+        assert!(waited.1 < Duration::from_secs(10), "the wait ran {:?} after the delete", waited.1);
+        let (ok, detail) = finish_start(name, launched_under, false, "shell command receipt timed out: setup_running".into());
+        assert!(!ok && detail.contains(LAUNCH_SUPERSEDED), "{detail}");
+        let meta = load_meta(name);
+        assert!(meta.get("start_failure").is_none(), "{meta:?}");
+        assert!(meta.get("start_error").is_none(), "{meta:?}");
+        // The successor's own launch still records its own failure.
+        let (ok, _) = finish_start(name, worker_incarnation(name), false, "fork failed: Too many open files".into());
+        assert!(!ok);
+        assert_eq!(load_meta(name)["start_failure"]["code"], "too_many_open_files");
+    }
+
     #[tokio::test]
     async fn a_failed_start_is_kept_with_its_reason() {
         let _home = idle_fixture("CC_PAUSED=1\nCC_DIR=/tmp\n");
@@ -54801,9 +54918,11 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         let mut project_env = EnvFile::load(&env_path("probe"));
         project_env.set("CC_PROJECT", "sample");
         project_env.write(&env_path("probe")).unwrap();
+        let before_delete = worker_incarnation("probe");
         let (st, v) = call(&app, "POST", "/api/sessions/probe/delete", None).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert!(!env_path("probe").exists());
+        assert_ne!(worker_incarnation("probe"), before_delete, "delete retires the worker's launches");
         std::env::remove_var("AMUX_ALLOW_AGENT_SESSION_DELETE");
 
         // Unknown verb 404s; unknown method 405s.

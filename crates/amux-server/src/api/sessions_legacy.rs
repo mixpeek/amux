@@ -5455,6 +5455,74 @@ pub(crate) fn pending_status_report(name: &str) -> Option<String> {
     status_reports().lock().ok()?.get(name).map(|(_, state)| state.clone())
 }
 
+// A PROVIDER THAT SAYS IT STARTED IS RUNNING, WHATEVER THE LAST SNAPSHOT SAW
+// (2026-12-24). amux-research's SessionStart was applied at 15:11:19, but the
+// snapshot readers got had sampled tmux at 15:11:01, before the CLI was up,
+// and the next one published at 15:14:33 (builds of 54 s and 109 s at load
+// 154). For those three minutes the worker read running=false with the start
+// failure of a launch that had already been superseded, and every status
+// report was ignored because `lay_status_report` leaves a stopped row alone.
+// A SessionStart only fires from a live provider, so one newer than the
+// snapshot's build start marks the row running; a SessionEnd withdraws it, and
+// the next build retires it either way.
+fn provider_starts() -> &'static std::sync::Mutex<std::collections::HashMap<String, f64>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, f64>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Record a provider lifecycle edge the native status hook just applied.
+pub fn note_provider_lifecycle(name: &str, event: &str, ts: f64) {
+    let Ok(mut s) = provider_starts().lock() else { return };
+    match event {
+        "SessionStart" => {
+            s.insert(name.to_string(), ts);
+        }
+        "SessionEnd" => {
+            s.remove(name);
+        }
+        _ => {}
+    }
+}
+
+/// A row the snapshot read as stopped, whose provider has since reported
+/// SessionStart. Returns whether it changed.
+fn lay_provider_start(row: &mut Value, ts: f64) -> bool {
+    if row["running"] == true {
+        return false;
+    }
+    let name = row["name"].as_str().unwrap_or("").to_string();
+    let had_failure = !row["start_failure"].is_null();
+    row["running"] = json!(true);
+    row["start_failure"] = Value::Null;
+    row["idle_stopped_at"] = json!(0);
+    row["idle_stop_reason"] = Value::Null;
+    row["status"] = json!("idle");
+    row["agent_state"] = json!("idle");
+    row["status_authority"] = json!("authoritative");
+    if row["status_evidence"]["projection"].is_object() {
+        row["status_evidence"]["projection"]["process_state"] = json!("running");
+    }
+    // Once per start, not once per read: this runs on every list read.
+    static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> = std::sync::OnceLock::new();
+    let first = SAID
+        .get_or_init(Default::default)
+        .lock()
+        .map(|mut m| m.insert(name.clone(), ts.to_bits()) != Some(ts.to_bits()))
+        .unwrap_or(false);
+    if first {
+        let verdict = if had_failure { "start_failure_cleared_by_session_start" } else { "sessions_running_from_session_start" };
+        tracing::info!(target: "amux::sessions", session = %name, session_start_at = ts, had_failure,
+            measured = true, n_considered = 1, verdict,
+            "a SessionStart newer than the served snapshot marked a worker it read as stopped running");
+    }
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn pending_provider_start(name: &str) -> Option<f64> {
+    provider_starts().lock().ok()?.get(name).copied()
+}
+
 fn apply_status_reports(json: String) -> String {
     let built_at = build_array_cache().lock().map(|c| c.stamp).unwrap_or(0.0);
     let pending: Vec<(String, (f64, String))> = {
@@ -5462,14 +5530,22 @@ fn apply_status_reports(json: String) -> String {
         r.retain(|_, (ts, _)| *ts >= built_at);
         r.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     };
-    if pending.is_empty() {
+    let starts: Vec<(String, f64)> = {
+        let Ok(mut s) = provider_starts().lock() else { return json };
+        s.retain(|_, ts| *ts >= built_at);
+        s.iter().map(|(k, v)| (k.clone(), *v)).collect()
+    };
+    if pending.is_empty() && starts.is_empty() {
         return json;
     }
     let Ok(mut rows) = serde_json::from_str::<Vec<Value>>(&json) else { return json };
     let mut flipped = 0usize;
     for row in rows.iter_mut() {
-        let name = row["name"].as_str().unwrap_or("");
-        if let Some((_, (ts, state))) = pending.iter().find(|(n, _)| n == name) {
+        let name = row["name"].as_str().unwrap_or("").to_string();
+        if let Some((_, ts)) = starts.iter().find(|(n, _)| *n == name) {
+            flipped += lay_provider_start(row, *ts) as usize;
+        }
+        if let Some((_, (ts, state))) = pending.iter().find(|(n, _)| *n == name) {
             flipped += lay_status_report(row, state, *ts) as usize;
         }
     }
@@ -10209,6 +10285,30 @@ pub(crate) mod tests {
         let mut r = row("idle");
         r["running"] = json!(false);
         assert!(!lay_status_report(&mut r, "active", 100.0));
+    }
+
+    /// amux-research, 2026-12-24: the served snapshot sampled tmux before the
+    /// CLI was up and carried an earlier launch's start failure for three
+    /// minutes after SessionStart. A SessionStart newer than the snapshot
+    /// clears the failure and reads running; a SessionEnd withdraws it.
+    #[test]
+    fn a_session_start_after_a_start_failure_clears_it_and_reads_running() {
+        let name = "sstart-overlay-probe";
+        let stale = json!([{"name": name, "running": false, "status": "", "start_failure":
+            {"code": "other", "message": "shell command receipt timed out: setup_running"},
+            "idle_stopped_at": 0, "status_evidence": {"projection": {"process_state": "absent"}}}]).to_string();
+        // Newer than any snapshot this process could have built.
+        let ts = chrono::Utc::now().timestamp() as f64 + 86_400.0;
+        note_provider_lifecycle(name, "SessionStart", ts);
+        let rows: Vec<Value> = serde_json::from_str(&apply_status_reports(stale.clone())).unwrap();
+        assert_eq!(rows[0]["running"], true, "{}", rows[0]);
+        assert!(rows[0]["start_failure"].is_null(), "{}", rows[0]);
+        assert_eq!(rows[0]["status"], "idle");
+        assert_eq!(rows[0]["status_evidence"]["projection"]["process_state"], "running");
+        note_provider_lifecycle(name, "SessionEnd", ts + 1.0);
+        let rows: Vec<Value> = serde_json::from_str(&apply_status_reports(stale)).unwrap();
+        assert_eq!(rows[0]["running"], false, "a SessionEnd withdraws the start");
+        assert!(!rows[0]["start_failure"].is_null());
     }
 
     #[test]

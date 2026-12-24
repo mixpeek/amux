@@ -472,6 +472,7 @@ fn apply(
     }
     super::sessions_legacy::invalidate_sessions_runtime_cache();
     super::sessions_legacy::note_status_report(name, event["state"].as_str().unwrap_or(""), now);
+    super::sessions_legacy::note_provider_lifecycle(name, event["event"].as_str().unwrap_or(""), now);
     tracing::debug!(session=name, verdict="native_status_applied", event=?event["event"], sequence=?event["sequence"], "applied provider lifecycle observation");
     let (mutation, payload) = session_event(
         prev["state"].as_str().unwrap_or(""),
@@ -961,6 +962,41 @@ mod tests {
     fn event(seq: u64, ts: f64, turn: &str, kind: &str) -> Value {
         json!({"run_id":"run","provider":"codex","sequence":seq,"event_ts":ts,"state":"active","turn_id":turn,"event":kind})
     }
+    /// A SessionStart reaches the overlay that lets readers of an older
+    /// snapshot see the worker running; a SessionEnd withdraws it.
+    #[test]
+    fn a_native_session_start_reaches_the_running_overlay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&tmp.path().join("test.db")).unwrap();
+        let state = AppState {
+            store: std::sync::Arc::new(store),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let folder = tmp.path().join("worker/run");
+        std::fs::create_dir_all(&folder).unwrap();
+        let now = crate::config::now_f64();
+        std::fs::write(
+            folder.parent().unwrap().join("current.json"),
+            json!({"run_id":"run","provider":"codex","started":now-20.0}).to_string(),
+        )
+        .unwrap();
+        let mut e = event(1, now - 5.0, "", "SessionStart");
+        e["state"] = json!("idle");
+        std::fs::write(folder.join(format!("{:020}.json", 1)), e.to_string()).unwrap();
+        replay_run(&state, "native-start-overlay", &folder);
+        assert!(crate::api::sessions_legacy::pending_provider_start("native-start-overlay").is_some(),
+            "a native SessionStart reaches the running overlay");
+        let mut e = event(2, now - 4.0, "", "SessionEnd");
+        e["state"] = json!("idle");
+        std::fs::write(folder.join(format!("{:020}.json", 2)), e.to_string()).unwrap();
+        replay_run(&state, "native-start-overlay", &folder);
+        assert!(crate::api::sessions_legacy::pending_provider_start("native-start-overlay").is_none(),
+            "a SessionEnd withdraws it");
+    }
+
     #[test]
     fn native_replay_recovers_all_edges_and_is_idempotent() {
         let tmp = tempfile::tempdir().unwrap();
