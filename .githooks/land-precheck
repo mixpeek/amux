@@ -10,13 +10,19 @@
 # is judged by, against the tip's committed bytes, not the working tree.
 set -u
 base="${1:?base}" tip="${2:?tip}"
+# The checks come from main; what they compare is the range's own fork point.
+# Against main's tip, a range that has not rebased is charged with every line a
+# peer has removed since: two lands on 2026-12-23 were refused for one inline
+# style in an app.js neither had touched.
+fork="$(git merge-base "$base" "$tip" 2>/dev/null)" || fork=""
+[ -n "$fork" ] || { echo "land-precheck: no fork point of $base and $tip; comparing with $base (verdict=land_precheck_no_fork measured=false)"; fork="$base"; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-precheck.XXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 fail=0
 
 # 1. The slop ratchet (the pre-push hook refuses on it).
 if git show "$base:scripts/check_slop_ratchet.py" > "$tmp/check_slop_ratchet.py" 2>/dev/null; then
-  if ! python3 "$tmp/check_slop_ratchet.py" --base "$base" --head "$tip"; then
+  if ! python3 "$tmp/check_slop_ratchet.py" --base "$fork" --head "$tip"; then
     echo "land-precheck: FAIL slop ratchet (scripts/check_slop_ratchet.py); add a Slop-Raise: <reason> trailer only when the raise is deliberate"
     fail=1
   fi
@@ -25,7 +31,7 @@ else
 fi
 
 # 2. The e2e teardown ratchet (CI's checks shard), only when e2e/ changes.
-if git diff --name-only "$base" "$tip" -- e2e | grep -q . \
+if git diff --name-only "$fork" "$tip" -- e2e | grep -q . \
    && git cat-file -e "$base:tests/e2e-teardown-ratchet.test.mjs" 2>/dev/null; then
   mkdir -p "$tmp/tree/tests"
   git archive "$tip" e2e | tar -x -C "$tmp/tree"
@@ -35,7 +41,7 @@ if git diff --name-only "$base" "$tip" -- e2e | grep -q . \
     # land in the repository on 2026-12-22 (9536aaa41, 48 against 47). The same
     # count on the base is inherited; only a range that adds one is refused.
     mkdir -p "$tmp/base/tests"
-    git archive "$base" e2e | tar -x -C "$tmp/base"
+    git archive "$fork" e2e | tar -x -C "$tmp/base"
     cp "$tmp/tree/tests/e2e-teardown-ratchet.test.mjs" "$tmp/base/tests/"
     node --test "$tmp/base/tests/e2e-teardown-ratchet.test.mjs" > "$tmp/teardown-base.out" 2>&1
     n_tip="$(grep -aoE 'rose to [0-9]+' "$tmp/teardown.out" | head -1 | grep -oE '[0-9]+$' || true)"
