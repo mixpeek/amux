@@ -63,6 +63,15 @@ e=$(( SECONDS - s )); left=$(ls -d "$R"/.tmpBud* 2>/dev/null | wc -l | tr -d ' '
   && echo "ok   past its budget the arm stops, counts the dirs it left and says so (${e}s, $left left)" || { echo "FAIL budget: ${e}s, $left left; $out"; fail=1; }
 out="$(USER_TMP_ROOT="$R" USER_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_user_tmp 0")"
 [ -z "$(ls -d "$R"/.tmpBud* 2>/dev/null)" ] && echo "ok   the next tick removes the rest" || { echo "FAIL rest kept: $out"; fail=1; }
-kill "$holder" 2>/dev/null; wait 2>/dev/null
+# The push hook's repo copies, left by a killed push (2026-12-23: 59 dirs, 12 GB).
+mkdir -p "$R/amux-script-tests-old_dir1" "$R/amux-spa-gate-olddir_2" "$R/amux-spa-gate-inuse_03/e2e" "$R/amux-script-tests-fresh004" "$R/amux-prebuild-sh.old"
+(cd "$R/amux-spa-gate-inuse_03/e2e" && exec sleep 30) & holder2=$!
+touch -t 202609300000 "$R/amux-script-tests-old_dir1" "$R/amux-spa-gate-olddir_2" "$R/amux-spa-gate-inuse_03" "$R/amux-prebuild-sh.old"
+sleep 1
+out="$(USER_TMP_ROOT="$R" USER_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_user_tmp 0")"
+[ ! -e "$R/amux-script-tests-old_dir1" ] && [ ! -e "$R/amux-spa-gate-olddir_2" ] && echo "ok   idle push-hook copies are removed" || { echo "FAIL push-hook copies kept: $out"; fail=1; }
+[ -d "$R/amux-spa-gate-inuse_03" ] && echo "ok   a push-hook copy a process works in is kept" || { echo "FAIL in-use push-hook copy removed"; fail=1; }
+[ -d "$R/amux-script-tests-fresh004" ] && [ -d "$R/amux-prebuild-sh.old" ] && echo "ok   a fresh copy and other amux-* dirs are kept" || { echo "FAIL fresh or unrelated dir removed"; fail=1; }
+kill "$holder" "$holder2" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail
