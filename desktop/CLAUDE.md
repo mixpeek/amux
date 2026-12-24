@@ -43,6 +43,11 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   Look and states follow Athena: a small capsule at rest, bars while it listens, ✕ and ✓ when
   hands-free, a turning ring while words are on their way. If another app holds 🌐 (Wispr Flow,
   Athena), the bar says so once a day. Test: `desktop/test/dictbar-relay-e2e.py`.
+- **One dictation, amux included.** With amux in front the bar still runs the take: the page only
+  says which box, worker and context is meant (`amuxDictBar`, `window._dictBarAim`) and types the
+  words at its caret (`window._dictBarInsert`; ⌘V when that says `paste`). The words go to the app
+  and box in front when the take **ends**. The page's own pill is for browsers and older apps, and
+  the Dictation tab's microphone. Test: `dictbar-amux-e2e.py`, page side `e2e/dictation-bar.spec.ts`.
 - An agent's build is **Amux Dev** (`com.amux.desktop.dev`, no `amux://` handler, never a
   login item), a separate app from the owner's Amux. A test copy (`AMUX_DESKTOP_TEST=1`) is
   quiet: no Dock icon or menu bar, it never comes to the front or posts a notification, and

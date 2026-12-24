@@ -36009,6 +36009,7 @@ function _dictToggleRec() { if (_dictRecording) _dictStopRec(); else _dictStartR
 // Compact recording popup with a live volume waveform — the feedback surface
 // when you start dictation from the composer's ⋯ menu.
 function _dictOpenPopup() {
+  if (_dictBarStart()) return;
   const pop = document.getElementById('dict-popup');
   if (!pop) return;
   _dictPopupOpen = true;
@@ -36248,6 +36249,65 @@ function _dictNativeBridge() {
   if (Date.now() < Math.max(_dictNativeOffUntil, +localStorage.getItem('dict_native_off_until') || 0)) return null;
   return (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxDictation) || null;
 }
+// ONE DICTATION IN THE MAC APP (owner, 2026-12-24: "there's still a mixup ...
+// when I do the dictation button it opens this"). The app's black bar runs the
+// take, in amux as in any other app; this page's own pill is for a browser and
+// for an app from before the bar took it over. The page says which box, which
+// worker and what is around the caret, and puts the words in at the caret
+// (desktop/amux-dictbar.swift pageMessage). The microphone inside the
+// Dictation tab still records on the page.
+let _dictLastBox = null;
+document.addEventListener('focusin', e => { if (_hkTextField(e.target)) _dictLastBox = e.target; }, true);
+function _dictBarInfo() {
+  return { session: (typeof peekSession !== 'undefined' && peekSession) || '', context: _dictTargetContext() || {}, hints: _dictNativeHints(), input: _dictMic() || '' };
+}
+function _dictBarBox() {
+  const seen = el => el && document.contains(el) && el.offsetParent !== null && _hkTextField(el);
+  const comp = document.getElementById('peek-cmd-input');
+  return seen(_dictLastBox) ? _dictLastBox : seen(comp) ? comp : null;
+}
+// Whether the caret is somewhere words can go: a box, an editor, a terminal or a frame.
+function _dictBarCaret() {
+  const a = document.activeElement;
+  return !!a && a !== document.body && (_hkTextField(a) || a.isContentEditable || /^(IFRAME|INPUT|TEXTAREA)$/.test(a.tagName));
+}
+// A click on the bar: with no caret anywhere, the box you were last in gets it.
+window._dictBarAim = function () {
+  if (!_dictBarCaret()) _dictBarBox()?.focus();
+  return _dictBarInfo();
+};
+// True when the app's bar took the take. While one runs, the same press ends it.
+function _dictBarStart(el) {
+  const bar = window.webkit?.messageHandlers?.amuxDictBar;
+  if (!bar) return false;
+  const hold = _dictPtt;
+  _dictPtt = false;
+  if (el && document.activeElement !== el) el.focus();
+  bar.postMessage(Object.assign({ op: 'start', hold }, window._dictBarAim()));
+  _dictBeacon('dict_bar_asked', { hold, box: document.activeElement?.id || document.activeElement?.tagName?.toLowerCase() || '' });
+  return true;
+}
+// The words, at the caret as it is now. 'typed'; 'paste' when only ⌘V can
+// reach it (a terminal, a password box, another site's frame); 'none' when no
+// box is on screen.
+window._dictBarInsert = function (text) {
+  const a = document.activeElement;
+  if (a && a.tagName === 'IFRAME') {
+    try { const f = a.contentWindow._dictBarInsert; if (typeof f === 'function') return f(text); }
+    catch (e) { /* another site's frame: ⌘V reaches it */ }
+    return 'paste';
+  }
+  if (a && a.closest && a.closest('.xterm')) return 'paste';
+  if (a && a.isContentEditable) {
+    const s = getSelection(), n = s && s.anchorNode, left = n && n.nodeType === 3 ? n.data.slice(0, Math.min(s.anchorOffset, s.focusNode === n ? s.focusOffset : s.anchorOffset)) : '';
+    return document.execCommand('insertText', false, (left && !/\s$/.test(left) ? ' ' : '') + text) ? 'typed' : 'paste';
+  }
+  if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !_hkTextField(a)) return 'paste';
+  const el = _hkTextField(a) ? a : _dictBarBox();
+  if (!el) return 'none';
+  _hkDictTarget = { el, at: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.selectionStart ?? el.value.length };
+  return _hkDictDeliver(text) ? 'typed' : 'none';
+};
 // Words the recognizer should expect: worker names and your dictionary.
 function _dictNativeHints() {
   const useNames = !_dictSettings || _dictSettings.workers !== false;
@@ -99617,6 +99677,7 @@ function _hkRun(h, el) {
 // goes home when it closes.
 let _hkDictTarget = null;
 function _hkDictate(el) {
+  if (_dictBarStart(el)) return;
   const pop = document.getElementById('dict-popup');
   if (!pop) throw new Error('dictation is unavailable');
   const composer = document.getElementById('peek-cmd-input');

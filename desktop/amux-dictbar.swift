@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import ApplicationServices
 import Carbon.HIToolbox
+import WebKit
 import CoreAudio
 
 // Dictation into any app (owner, 2026-12-12: "make it as smooth as" Athena's,
@@ -51,6 +52,12 @@ final class GlobalDictation {
     private var limitWork: DispatchWorkItem?
     private var limitWarn: DispatchWorkItem?
     private var escKey: EventHotKeyRef?
+    // Dictating in amux itself (pageMessage), and the silent microphone.
+    fileprivate var pageInfo: [String: Any] = [:]
+    fileprivate var amuxHeld = false
+    fileprivate var startedUp: TimeInterval = 0, endedUp: TimeInterval = 0
+    fileprivate var levelsSeen = 0, peak = 0.0
+    fileprivate var silentMic: (name: String, at: Date)?
 
     /// The dictionary, as the server has it: applied to the words before they
     /// are pasted (dictApply). Kept here, so a take with no connection has it.
@@ -93,9 +100,10 @@ final class GlobalDictation {
         set { UserDefaults.standard.set(newValue, forKey: "globalDictationInput") }
     }
 
+    var available: Bool { !desktopTestMode || ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_DICTBAR"] == "1" }
     func start() {
         // A quiet test copy never shows a bar or listens to the owner's keys.
-        guard !desktopTestMode || ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_DICTBAR"] == "1" else { return }
+        guard available else { return }
         let b = DictationBar()
         b.onClick = { [weak self] in self?.clicked() }
         b.onCancel = { [weak self] in self?.cancel() }
@@ -155,6 +163,7 @@ final class GlobalDictation {
         if let who = fnOwner() { dlog("verdict=global_dictation_paste_last_left_to app=\(who.replacingOccurrences(of: " ", with: "_"))"); return }
         guard !running, !lastText.isEmpty else { bar?.say("No dictation to paste yet"); return }
         let said = lastText
+        if isAmux(inFront()), let c = pageToType() { typeInPage(said, c) {}; return }
         let pasted = paste(joined(said, app: NSWorkspace.shared.frontmostApplication))
         lastText = said
         dlog("verdict=global_dictation_paste_last pasted=\(pasted ? 1 : 0)")
@@ -273,16 +282,11 @@ final class GlobalDictation {
 
     private func clicked() {
         if running { finish(); return }
-        let front = NSWorkspace.shared.frontmostApplication
-        // amux in front: the page dictates into its own box, as 🌐🌐 does there.
-        if front?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-            (NSApp.delegate as? AppDelegate)?.sendGlobe("Globe Globe")
-            return
-        }
-        target = front
         pressedAt = Date()
+        target = inFront()
         startMic()
         begin(how: "click")
+        if isAmux(target) { aimPage() }
     }
 
     // ── The take ──
@@ -341,7 +345,7 @@ final class GlobalDictation {
     /// Points `e` at the chosen microphone (or the default), taps it and starts it.
     private func openMic(_ e: AVAudioEngine) throws {
         let node = e.inputNode
-        let name = input
+        let name = micSilent(input) ? "" : input
         if !name.isEmpty, let dev = recorderInputDevices().first(where: { $0.name == name }), let unit = node.audioUnit {
             var id = dev.id
             let st = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id,
@@ -430,6 +434,8 @@ final class GlobalDictation {
             self.finish(tooLong: true)
         }
         limitWork?.cancel(); limitWork = lw
+        startedUp = ProcessInfo.processInfo.systemUptime
+        watchForSilentMic(takeSerial)
         // Past the limit the words go to history, not into the app: say so while
         // there is time to finish the sentence.
         let warn = DispatchWorkItem { [weak self] in
@@ -447,7 +453,7 @@ final class GlobalDictation {
         Task { @MainActor in
             do {
                 let t = try await self.newTake(h)
-                t.onLevel = { [weak self] v in self?.bar?.level(v) }
+                t.onLevel = { [weak self] v in self?.levelsSeen += 1; self?.peak = max(self?.peak ?? 0, v); self?.bar?.level(v) }
                 let early: [AVAudioPCMBuffer] = self.lock.withLock {
                     let e = self.pending
                     self.pending = []
@@ -478,10 +484,20 @@ final class GlobalDictation {
         guard let t = take else { stopAsked = true; return }
         let stopAt = Date(), cancelled = cancelAsked
         limitWork?.cancel(); limitWarn?.cancel()
+        endedUp = ProcessInfo.processInfo.systemUptime
         holdEscape(false)
         stopMic()
         releaseHolds(why: cancelled ? "cancel" : tooLong ? "time_limit" : "stop", globeDelay: 0.6)
-        // Where the words go, read while the field is still the one you were in.
+        // Where the words go is where you are when you stop, as with Wispr Flow
+        // and Athena: a take begun in one app and ended in another was refused
+        // (owner, 2026-12-24: "make sure it pastes on the cursor it selected
+        // wherever whatever app"). The field is read while it is still in front.
+        let began = target
+        if !desktopTestMode { target = inFront() }
+        if began?.processIdentifier != target?.processIdentifier {
+            dlog("verdict=global_dictation_target_moved from=\(began?.bundleIdentifier ?? "-") to=\(target?.bundleIdentifier ?? "-")")
+            if isAmux(target) { aimPage() }
+        }
         let context = cancelled || tooLong ? [:] : captureContext()
         lock.lock(); take = nil; lock.unlock()
         bar?.recording(false)
@@ -536,7 +552,7 @@ final class GlobalDictation {
                     self.bar?.say("Cancelled \u{00B7} click to undo", seconds: 5) { [weak self] in
                         guard let self = self, !self.running else { return }
                         self.target = NSWorkspace.shared.frontmostApplication
-                        let pasted = self.paste(text)
+                        let pasted = self.insert(text, into: self.target)
                         dlog("verdict=global_dictation_cancel_undone words=\(words) pasted=\(pasted ? 1 : 0)")
                         self.save(r, ms: ms)
                     }
@@ -716,6 +732,12 @@ final class GlobalDictation {
         // "... press enter" at the end sends it, when that is switched on.
         let (said, enter) = Self.prefs.pressEnterOn ? dictPressEnter(text) : (text, false)
         if said.isEmpty { if enter { pressReturn(into) }; electronDone(why: "enter_only"); return enter }
+        // amux's own page takes the words itself: its boxes are not read or
+        // pasted into through Accessibility.
+        if isAmux(into), let c = pageToType() {
+            typeInPage(said, c) { [weak self] in if enter { self?.pressReturn(into) } }
+            return true
+        }
         let j = joined(said, app: into)
         let pasted = paste(j) { [weak self] took in if took, enter { self?.pressReturn(into) } }
         lastText = said   // ⌃⌘V fits it to wherever you paste it next
@@ -801,7 +823,7 @@ final class GlobalDictation {
     private func save(_ r: DictationResult, ms: Int, app: NSRunningApplication? = nil, pasted: String? = nil, cleaned: Bool = false,
                       extra: [String: Any] = [:], done: (([String: Any]?) -> Void)? = nil) -> String {
         var body: [String: Any] = ["mime": "audio/mp4", "dur_ms": ms,
-                                   "session": "", "source": "mac_global", "app": (app ?? target)?.localizedName ?? ""]
+                                   "session": isAmux(app ?? target) ? (pageInfo["session"] as? String ?? "") : "", "source": "mac_global", "app": (app ?? target)?.localizedName ?? ""]
         // No words from the Mac: the server transcribes the audio itself.
         if !r.text.isEmpty { body["text"] = r.text; body["engine"] = "apple" }
         if cleaned, let p = pasted { body["text"] = p; body["raw"] = r.text; body["cleaned"] = true }
@@ -1629,6 +1651,7 @@ extension GlobalDictation {
             // A flagsChanged from another app: keyCode and modifier flags as numbers.
             holdKeyEvent(keyCode: UInt16(v("code") ?? "") ?? 0, flags: UInt(v("flags") ?? "") ?? 0)
         case "toggle": toggleKey()
+        case "amux": Self.testAmuxFront = v("on") != "0"
         case "moved": Self.testMoved = v("on") != "0"
         case "picture": if let p = v("path") { bar?.picture(to: p) }
         case "hover": bar?.hover(v("on") != "0")
@@ -1925,11 +1948,14 @@ extension GlobalDictation {
     /// `keyCode` nil is a key press, which makes the hold a chord.
     fileprivate func amuxFrontKey(keyCode: UInt16?, flags: UInt) {
         let k = Self.prefs.hold
-        guard k != .fn, !running else { return }
+        // Letting go of a hold that runs a take still has to arrive.
+        guard k != .fn, !running || Self.front.held || keyCode != nil else { return }
         guard let code = keyCode, let d = k.isDown(keyCode: code, flags: flags) else {
             if Self.front.down { Self.front.used = true }
             return
         }
+        // A take left running hands-free ends on the key, as in any other app.
+        if running, !Self.front.held { if d { finish() }; return }
         let app = NSApp.delegate as? AppDelegate
         if d {
             Self.front = (true, false, false)
@@ -1946,6 +1972,134 @@ extension GlobalDictation {
             let wasHeld = Self.front.held
             Self.front = (false, false, false)
             if wasHeld { app?.sendGlobe("Globe Release") }
+        }
+    }
+}
+
+// ── Dictating in amux itself ──
+// One bar everywhere (owner, 2026-12-24: "there's still a mixup ... when I do
+// the dictation button it opens this"): with amux in front, the bar used to hand
+// a click, 🌐 and hotkeys to the page, which opened a second recorder of its
+// own. Now the page only says which box is meant and which worker it is, and
+// the bar runs the take. Messages from the page (amuxDictBar):
+// {op: "start", hold: Bool, session, context, hints: [String], input}. To the
+// page: window._dictBarAim() before a clicked take, window._dictBarInsert(text)
+// after one. A page too old for them gets ⌘V, as any app does.
+// Logs: verdict=global_dictation_page_{typed,aimed}.
+extension GlobalDictation {
+    fileprivate static var testAmuxFront = false
+    func inFront() -> NSRunningApplication? {
+        // A test copy is never in front; it says whether to act as if it were.
+        if desktopTestMode { return Self.testAmuxFront ? .current : NSWorkspace.shared.frontmostApplication }
+        return NSWorkspace.shared.frontmostApplication
+    }
+    func isAmux(_ a: NSRunningApplication?) -> Bool { a?.processIdentifier == ProcessInfo.processInfo.processIdentifier }
+
+    private var app: AppDelegate? { NSApp.delegate as? AppDelegate }
+    private func page() -> DashboardWindowController? {
+        app?.focusedPage() ?? (desktopTestMode ? app?.controllers.first(where: { app?.isShown($0) == true }) : nil)
+    }
+
+    /// The page to type into, or nil when the caret is in something of the app
+    /// that is not that page (the find bar, another site in a pane): ⌘V goes there.
+    func pageToType() -> DashboardWindowController? {
+        guard let c = page() else { return nil }
+        if desktopTestMode { return c }
+        guard let r = c.webView.window?.firstResponder as? NSView else { return c }
+        if r.isDescendant(of: c.webView) { return c }
+        var v: NSView? = r
+        while let x = v { if x is WKWebView || x is NSText { return nil }; v = x.superview }
+        return c
+    }
+
+    func pageMessage(_ d: [String: Any], from c: DashboardWindowController) {
+        if let h = d["hints"] as? [String] { hints = h }
+        if let i = d["input"] as? String { input = i }
+        guard d["op"] as? String == "start" else { return }
+        if running { finish(); return }
+        let hold = d["hold"] as? Bool == true
+        // 🌐 was let go before the page asked: that was a tap.
+        if hold, !amuxHeld { dlog("verdict=global_dictation_hold_already_over"); return }
+        pageInfo = d
+        pressedAt = Date()
+        target = .current
+        held = hold
+        startMic()
+        begin(how: hold ? "amux_hold" : "amux_page")
+        if !running { held = false }
+    }
+
+    /// Asks the page for the box, the worker and the text around the caret.
+    fileprivate func aimPage() {
+        pageInfo = [:]
+        guard let c = page() else { return }
+        c.webView.evaluateJavaScript("typeof window._dictBarAim === 'function' ? window._dictBarAim() : null") { [weak self] r, _ in
+            if let d = r as? [String: Any] { self?.pageInfo = d }
+            dlog("verdict=global_dictation_page_aimed view=\(c.viewHash) told=\(r is [String: Any] ? 1 : 0)")
+        }
+    }
+
+    /// 🌐 while amux is in front. True when a take of the bar's used the key, so
+    /// the page is not sent it.
+    func amuxKey(_ combo: String) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch combo {
+        case "Globe Hold": amuxHeld = true; return running
+        case "Globe Release":
+            amuxHeld = false
+            guard running, held else { return false }
+            held = false
+            finish()
+            return true
+        case "Globe" where running: finish(); return true
+        case "Globe Globe":
+            // The tail of a tap that just started or just ended a take.
+            if running { if now - startedUp > 0.6 { finish() }; return true }
+            return now - endedUp < 0.6
+        default: return false
+        }
+    }
+
+    fileprivate func typeInPage(_ text: String, _ c: DashboardWindowController, done: @escaping () -> Void) {
+        lastText = text
+        let arg = (try? JSONSerialization.data(withJSONObject: [text])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        c.webView.evaluateJavaScript("typeof window._dictBarInsert === 'function' ? window._dictBarInsert(\(arg)[0]) : 'paste'") { [weak self] r, e in
+            guard let self = self else { return }
+            let how = e == nil ? (r as? String ?? "paste") : "paste"
+            dlog("verdict=global_dictation_page_typed how=\(how) view=\(c.viewHash)")
+            switch how {
+            case "typed": done()
+            case "none":
+                self.bar?.say("No text box is selected \u{00B7} click to copy", seconds: 8) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            default: _ = self.paste(text) { took in if took { done() } }
+            }
+        }
+    }
+
+    // ── A microphone that sends nothing ──
+
+    /// Passed over for 30 minutes, or until another one is chosen.
+    fileprivate func micSilent(_ name: String) -> Bool {
+        guard let s = silentMic else { return false }
+        return s.name == name && Date().timeIntervalSince(s.at) < 1800
+    }
+
+    /// The chosen microphone sending digital silence is swapped for the Mac's
+    /// default mid-take, once, as the page does (app.js _dictSilentCheck).
+    fileprivate func watchForSilentMic(_ serial: Int) {
+        levelsSeen = 0; peak = 0
+        let name = input
+        guard !name.isEmpty, !micSilent(name), !desktopTestMode else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            guard let self = self, self.running, self.takeSerial == serial, self.levelsSeen >= 6, self.peak < 0.005 else { return }
+            self.silentMic = (name, Date())
+            dlog("verdict=global_dictation_mic_silent_switched levels=\(self.levelsSeen)")
+            self.stopMic()
+            self.startMic()
+            self.bar?.say("\(name) sends no sound. Using the Mac's microphone, keep talking", seconds: 4)
         }
     }
 }
@@ -2176,7 +2330,9 @@ extension GlobalDictation {
             guard let f = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_CONTEXT"],
                   let d = (try? Data(contentsOf: URL(fileURLWithPath: f))).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: String] }) else { return [:] }
             c = d
-        } else if let app = target, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        } else if isAmux(target) {
+            c = pageInfo["context"] as? [String: String] ?? [:]   // the page said, as the take began
+        } else if let app = target {
             c = readContext(app, k)
         }
         let kindOf = ["app": "app", "bundle_id": "app", "window_title": "window_title", "document": "document", "url": "url",

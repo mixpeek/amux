@@ -2172,6 +2172,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictBarStart": {
+      "kind": "command._dictBarStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictBeacon": {
       "kind": "command._dictBeacon",
       "feedback_required": true,

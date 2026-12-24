@@ -591,6 +591,10 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // Dictation on device (amux-dictation.swift, app.js _dictNativeStart).
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxDictation")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxDictation")
+        // Dictation runs on the bar in amux too (amux-dictbar.swift pageMessage).
+        // Offered only where the bar runs, so the page keeps its own otherwise.
+        cfg.userContentController.removeScriptMessageHandler(forName: "amuxDictBar")
+        if GlobalDictation.shared.available { cfg.userContentController.add(WeakScriptHandler(self), name: "amuxDictBar") }
         // The Bluetooth tab (BluetoothBridge.swift, shared with the iPhone app).
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxBluetooth")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxBluetooth")
@@ -642,6 +646,12 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                 dlog("verdict=dictation_page_not_saved_server host=\(webView.url?.host ?? "-")")
                 let take = (d["take"] as? String ?? "").filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
                 webView.evaluateJavaScript("typeof window._dictNativeEvent === 'function' && window._dictNativeEvent({type:'unavailable', take:'\(take)', why:'this address is not one of the servers saved in the Mac app'})", completionHandler: nil)
+            }
+            return
+        }
+        if message.name == "amuxDictBar" {
+            if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any] {
+                GlobalDictation.shared.pageMessage(d, from: self)
             }
             return
         }
