@@ -11,8 +11,8 @@ when the e2e server is built. Anything unsure, an error included, is `build`:
 a light gate that compiled would be a third compile beside the two allowed.
 
 `ci` (2026-12-23, docs/design/set-and-forget-landing.md): a gate that would
-compile, on a host at pressure=critical with the CI handoff on, compiles
-nothing here. Its Rust leg and its e2e server's tests are decided by CI on the
+compile, on a host at pressure=critical with the CI handoff on (or at any
+pressure with AMUX_LAND_GATE_CI_RUST=always), compiles nothing here. Its Rust leg and its e2e server's tests are decided by CI on the
 composed commit, so it waits in its own line (AMUX_LAND_GATE_CI_SLOTS) instead
 of behind the two compile slots. 27 gates stood in that line at 14:35 that day.
 
@@ -37,9 +37,10 @@ def weight(files, repo, pressure=None):
     import land_gate as g
     # AMUX_LAND_GATE_PRESSURE pins the reading (tests).
     level = pressure() if pressure else (os.environ.get("AMUX_LAND_GATE_PRESSURE") or g.memory_level())
-    if g.ci_rust_reason({"pressure": level}, None):
-        sys.stderr.write("amux land: the host is %s, so this gate's Rust and e2e server tests run on CI and it "
-                         "compiles nothing here (verdict=land_gate_weight_ci)\n" % level)
+    why = g.ci_rust_reason({"pressure": level}, None)
+    if why:
+        sys.stderr.write("amux land: this gate's Rust and e2e server tests run on CI and it compiles nothing here "
+                         "(verdict=land_gate_weight_ci reason=%s pressure=%s)\n" % (why, level))
         return "ci"
     return "build"
 

@@ -1110,8 +1110,19 @@ def rust_leg(repo, tree, files, base_tree_fn):
 # verdict is read, together with the rest of that run.
 #
 # AMUX_LAND_GATE_CI_RUST: auto (default: host critical or local unmeasured),
-# always, off.
-CI_RUST_MODE = os.environ.get("AMUX_LAND_GATE_CI_RUST", "auto").strip().lower() or "auto"
+# always, off. Set in the Scope tab at global level it applies to the next gate
+# of every worker, read from the file here: a worker's environment holds only
+# what was set when it started. A value in the environment wins (the runner
+# pool sets off, or it would hand its own checks back to itself).
+CI_RUST_KEY = "AMUX_LAND_GATE_CI_RUST"
+
+
+def ci_rust_mode():
+    v = os.environ.get(CI_RUST_KEY) or _env_value(os.path.join(SCOPE_HOME, "amux.env"), CI_RUST_KEY)
+    return (v or "auto").strip().lower() or "auto"
+
+
+CI_RUST_MODE = ci_rust_mode()
 CI_RUST_WORKFLOW = os.environ.get("AMUX_LAND_GATE_CI_RUST_WORKFLOW", "rust.yml")
 CI_RUST_JOB = os.environ.get("AMUX_LAND_GATE_CI_RUST_JOB", "test")
 CI_RUST_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_CI_RUST_WAIT_S", "3600"))

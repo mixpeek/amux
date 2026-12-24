@@ -14,6 +14,7 @@ sed -n '/^land_gate_slot_take() {/,/^}/p;/^land_gate_run() {/,/^}/p' "$AM" > "$H
 source "$H/fns.sh"
 type land_gate_run >/dev/null 2>&1 || { echo "FAIL land_gate_run not found in $AM"; exit 1; }
 export HOME="$H" AMUX_LAND_GATE_SLOT_POLL_S=1 AMUX_WORKER=lgs
+export AMUX_LAND_GATE_CI_RUST=auto   # this host's global setting (Scope tab), or the runner pool's off, would decide the cells below
 gate() { echo "start $1 $(date +%s)" >> "$H/runs"; sleep 3; echo "end $1 $(date +%s)" >> "$H/runs"; }
 # A gate that stays until the other one has started too, 90 s at most. Whether
 # two overlap was read off a 3 s sleep, and at load 80 the second took longer
@@ -205,6 +206,8 @@ done
 [ "$(PRESSURE=critical w e2e/a.spec.ts)" = light ] && ok "ci: a light change stays light on a critical host" || bad "critical light reads $(PRESSURE=critical w e2e/a.spec.ts)"
 [ "$(PRESSURE=strained w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: strained is not critical" || bad "strained reads $(PRESSURE=strained w crates/amux-server/src/api/board.rs)"
 [ "$(PRESSURE=critical AMUX_LAND_GATE_CI_RUST=off w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: AMUX_LAND_GATE_CI_RUST=off keeps it a build" || bad "ci off reads ci"
+[ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w crates/amux-server/src/api/board.rs)" = ci ] && ok "ci: always sends a crate change to CI on a calm host" || bad "always on a calm host does not read ci"
+[ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w e2e/a.spec.ts)" = light ] && ok "ci: always leaves a light change light" || bad "always moved a light change"
 # 7c. A missing Revert: trailer is refused before the line, by the gate's own rule.
 V="$H/revert"; git init -q -b main "$V"
 v() { git -C "$V" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null "$@"; }

@@ -253,7 +253,7 @@ def main():
         # The scope directory comes from the account, never from $HOME, so
         # these call the gate's own functions with SCOPE_HOME pointed here.
         run(work, "checkout", "-q", "-B", "main", "origin/main")
-        scope = os.path.join(tmp, "scope-home")
+        scope = os.path.join(tmp, "ci-scope-home")
         os.makedirs(os.path.join(scope, "env"))
         os.makedirs(os.path.join(scope, "sessions"))
         import pwd
@@ -557,6 +557,22 @@ def rust_leg_goes_to_ci(tmp):
               ("rust_unmeasured", []))
         os.environ["AMUX_LAND_GATE_WEIGHT"] = "ci"
         check("ci line: AMUX_LAND_GATE_CI_RUST=off turns the CI line off", lg.ci_line(), False)
+        home, env_mode = lg.SCOPE_HOME, os.environ.pop(lg.CI_RUST_KEY, None)
+        lg.SCOPE_HOME = tempfile.mkdtemp(prefix="ci-scope-", dir=tmp)
+        try:
+            check("ci mode: auto when nothing sets it", lg.ci_rust_mode(), "auto")
+            open(os.path.join(lg.SCOPE_HOME, "amux.env"), "w").write("%s=always\n" % lg.CI_RUST_KEY)
+            check("ci mode: the global setting reaches a gate whose environment has none", lg.ci_rust_mode(), "always")
+            os.environ[lg.CI_RUST_KEY] = "off"
+            check("ci mode: the environment wins, so the runner pool stays off", lg.ci_rust_mode(), "off")
+        finally:
+            lg.SCOPE_HOME = home
+            os.environ.pop(lg.CI_RUST_KEY, None)
+            if env_mode is not None:
+                os.environ[lg.CI_RUST_KEY] = env_mode
+        lg.CI_RUST_MODE = "always"
+        check("ci: always sends the Rust leg to CI on a calm host", lg.ci_rust_reason(calm, None), "always")
+        check("ci line: always keeps a ci gate in the CI line", lg.ci_line(), True)
     finally:
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
         os.environ.pop("AMUX_LAND_CI_DIR", None)
