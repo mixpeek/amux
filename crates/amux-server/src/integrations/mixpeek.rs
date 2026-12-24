@@ -4,10 +4,14 @@
 //! library. This client knows where the instance is, the namespace, and the
 //! API key, and nothing about any one deployment: the endpoint is whatever the
 //! owner entered (a local Docker Compose stack, a hosted API, a private
-//! deployment). Ingestion and search will be added to this client; today it
-//! validates a connection.
+//! deployment). minipeek answers the same API on this machine, so one client
+//! reads both.
+//!
+//! A photo library is a namespace with a collection named `photos` and a
+//! retriever named `photo_search` that takes `query`
+//! (`docs/design/photos-library.md` has the fields a document carries).
 use super::email::HttpTransport;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixpeekClient {
@@ -105,6 +109,65 @@ impl MixpeekClient {
             Err(e) => Check::Unreachable { detail: e.chars().take(200).collect() },
         }
     }
+
+    fn bearer(&self) -> Option<&str> {
+        self.api_key.as_deref().filter(|k| !k.is_empty())
+    }
+
+    async fn post(&self, http: &dyn HttpTransport, path: &str, body: &Value) -> Result<Value, String> {
+        match http.post_json_ns(&self.url(path), self.bearer(), &self.namespace, body).await {
+            Ok((st, v)) if (200..300).contains(&st) => Ok(v),
+            Ok((401 | 403, _)) => Err("The instance refused this API key.".into()),
+            Ok((404, _)) => Err(format!("The namespace has no photo library yet ({path} was not found).")),
+            Ok((st, v)) => Err(format!("The instance answered HTTP {st}: {}", v.to_string().chars().take(200).collect::<String>())),
+            Err(e) => Err(format!("Could not reach the instance: {}", e.chars().take(200).collect::<String>())),
+        }
+    }
+
+    /// One page of the library's documents, newest first.
+    pub async fn page(&self, http: &dyn HttpTransport, offset: u64, limit: u64) -> Result<Vec<Value>, String> {
+        let body = json!({"limit": limit, "offset": offset, "return_presigned_urls": true,
+            "sort": {"field": "taken_at", "direction": "desc"}});
+        let v = self.post(http, &format!("/collections/{COLLECTION}/documents/list"), &body).await?;
+        rows(&v)
+    }
+
+    /// The documents the library's retriever returns for a query, best first.
+    pub async fn search(&self, http: &dyn HttpTransport, query: &str) -> Result<Vec<Value>, String> {
+        let body = json!({"inputs": {"query": query}, "return_presigned_urls": true});
+        let v = self.post(http, &format!("/retrievers/{RETRIEVER}/execute"), &body).await?;
+        rows(&v)
+    }
+}
+
+pub const COLLECTION: &str = "photos";
+pub const RETRIEVER: &str = "photo_search";
+
+/// A list answer's rows. An answer with neither key is an error: read as an
+/// empty library it would say the owner has no photos.
+fn rows(v: &Value) -> Result<Vec<Value>, String> {
+    v.get("results").or_else(|| v.get("documents")).and_then(Value::as_array).cloned()
+        .ok_or_else(|| "The instance answered without a list of documents.".to_string())
+}
+
+/// A document as the Photos tab draws it, or None when it names no picture.
+/// `media` turns a stored reference into an address the browser can load.
+pub fn item(doc: &Value, media: &dyn Fn(&str) -> String) -> Option<Value> {
+    let s = |k: &str| doc.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+    let n = |k: &str| doc.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+    let id = s("document_id")?;
+    let thumb = s("thumbnail_url").or_else(|| s("image_url"))?;
+    let video = s("media_type") == Some("video");
+    let full = if video { s("video_url").or_else(|| s("source_video_url")) } else { s("full_url").or_else(|| s("image_url")) };
+    Some(json!({
+        "id": id, "type": if video { "video" } else { "photo" },
+        "taken": n("taken_at"), "aw": n("width").filter(|w| *w > 0.0), "ah": n("height").filter(|h| *h > 0.0),
+        "duration": n("duration_s").unwrap_or(0.0), "name": s("file_name"), "photo_id": s("photo_id"),
+        "lat": n("latitude"), "lon": n("longitude"), "place": s("place"), "camera": s("camera"),
+        "description": s("description"), "kind": s("kind"),
+        "labels": doc.get("labels").filter(|l| l.is_array()).cloned().unwrap_or_else(|| json!([])),
+        "thumb": media(thumb), "src": full.map(media), "score": n("score"),
+    }))
 }
 
 #[cfg(test)]
@@ -121,5 +184,17 @@ mod tests {
         assert!(valid_namespace("ns_8f2a-photos.v2"));
         assert!(!valid_namespace("../x"));
         assert!(!valid_namespace(""));
+    }
+
+    #[test]
+    fn a_document_becomes_an_item_and_one_with_no_picture_does_not() {
+        let m = |r: &str| format!("/m?{r}");
+        let v = item(&json!({"document_id": "d1", "thumbnail_url": "t.jpg", "video_url": "v.mp4", "media_type": "video",
+            "taken_at": 1.6e12, "width": 0, "height": 1080, "duration_s": 9.5}), &m).unwrap();
+        assert_eq!((v["type"].as_str(), v["thumb"].as_str(), v["src"].as_str()), (Some("video"), Some("/m?t.jpg"), Some("/m?v.mp4")));
+        assert!(v["aw"].is_null(), "a zero width is unknown, not a width");
+        assert!(item(&json!({"document_id": "d2"}), &m).is_none());
+        assert!(rows(&json!({"detail": "x"})).is_err(), "no list is not an empty library");
+        assert_eq!(rows(&json!({"documents": [1]})).unwrap().len(), 1);
     }
 }

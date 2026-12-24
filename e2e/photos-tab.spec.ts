@@ -5,12 +5,38 @@
 // 375px phone included.
 import { test, expect, Page } from './fixtures';
 
-async function openPhotos(page: Page, conn: object = { configured: false, status: 'disconnected' }) {
+// Two libraries as api/photos.rs answers them. `state.active` and
+// `state.connected` change as the page connects and switches.
+const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const doc = (id: string, over: object = {}) => ({ id: 'doc_' + id, photo_id: id, type: 'photo', taken: Date.parse('2024-06-10T12:00:00Z'), aw: 4000, ah: 3000, duration: 0, name: id + '.jpg', place: 'Lisbon, Portugal', labels: ['beach'], kind: null, thumb: PIXEL, src: PIXEL, ...over });
+async function mockLibraries(page: Page, state: { active: string | null; connected: string[]; searches?: string[] }) {
+  const lib: Record<string, any[]> = {
+    minipeek: [doc('a'), doc('b', { type: 'video', duration: 12 }), doc('c', { taken: Date.parse('2024-06-08T12:00:00Z') }), doc('d', { taken: null })],
+    mixpeek: [doc('z', { place: 'Oslo, Norway' })],
+  };
+  await page.route(/\/api\/photos\/(connections|active|library|search|minipeek|mixpeek)(\?.*)?$/, async (r) => {
+    const u = new URL(r.request().url());
+    const what = u.pathname.split('/').pop()!;
+    const p = u.searchParams.get('provider')!;
+    const conn = (x: string) => state.connected.includes(x) ? { provider: x, configured: true, status: 'connected', namespace: 'ns_' + x, namespace_name: 'On ' + x } : { provider: x, configured: false, status: 'disconnected' };
+    if (what === 'connections') return r.fulfill({ json: { active: state.active, connections: ['minipeek', 'mixpeek'].map(conn) } });
+    if (what === 'active') { state.active = r.request().postDataJSON().provider; return r.fulfill({ json: { active: state.active } }); }
+    if (what === 'library') return r.fulfill({ json: { provider: p, items: u.searchParams.get('offset') === '0' ? lib[p] : [], next: u.searchParams.get('offset') === '0' ? lib[p].length : null } });
+    if (what === 'search') {
+      state.searches?.push(u.searchParams.get('q') + '|' + u.searchParams.get('without'));
+      const read = u.searchParams.get('without')!.includes('media') ? {} : { media: 'video' };
+      return r.fulfill({ json: { items: lib[p].filter((d) => !('media' in read) || d.type === 'video'), read_as: read } });
+    }
+    return r.request().method() === 'GET' ? r.fulfill({ json: conn(what) }) : r.fallback();
+  });
+}
+
+async function openPhotos(page: Page, state: Parameters<typeof mockLibraries>[1] = { active: null, connected: [] }) {
   await page.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');
     for (const k of Object.keys(localStorage)) if (k.startsWith('amux_photos_')) localStorage.removeItem(k);
   });
-  await page.route(/\/api\/photos\/mixpeek(\?.*)?$/, (r) => r.request().method() === 'GET' ? r.fulfill({ json: conn }) : r.fallback());
+  await mockLibraries(page, state);
   await page.goto('/#view=photos');
   await expect(page.locator('#photos-view .ph-app')).toBeVisible({ timeout: 20_000 });
 }
@@ -24,8 +50,9 @@ test('first open welcomes, then the library is a dated grid that renders only wh
   await openPhotos(page);
   const welcome = page.locator('.ph-welcome');
   await expect(welcome).toBeVisible();
-  await expect(welcome.locator('[data-act="connect"]')).toHaveText('Connect Mixpeek');
+  await expect(welcome.locator('[data-act="connect"]')).toHaveText(['Connect minipeek', 'Connect Mixpeek']);
   await expect(welcome.locator('a[href="https://mixpeek.com"]')).toHaveText('Get started with Mixpeek');
+  await expect(welcome.locator('a[href="https://github.com/mixpeek/minipeek"]')).toHaveText('Get minipeek');
   await enterSample(page);
   expect(await page.evaluate(() => (window as any).AmuxPhotos._source().count)).toBe(10000);
   await expect(page.locator('.ph-day').first()).toBeVisible();
@@ -128,15 +155,17 @@ test('Explore opens a collection; the viewer navigates, shows Info, and closing 
 
 test('connect Mixpeek: a refused key says so on the key field; a working one connects and the key never reaches the page', async ({ page }) => {
   const posts: any[] = [];
-  await openPhotos(page);
+  const state = { active: null as string | null, connected: [] as string[] };
+  await openPhotos(page, state);
   await page.route(/\/api\/photos\/mixpeek$/, async (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
     const b = r.request().postDataJSON();
     posts.push(b);
     if (b.api_key === 'wrong') return r.fulfill({ status: 422, json: { status: 'key_rejected', field: 'api_key', message: 'The instance refused this API key.' } });
+    state.active = 'mixpeek'; state.connected.push('mixpeek');
     return r.fulfill({ json: { configured: true, status: 'connected', endpoint: b.endpoint, namespace: b.namespace, namespace_name: 'Family photos', key_set: true, message: 'Connected to Family photos.' } });
   });
-  await page.locator('.ph-welcome [data-act="connect"]').click();
+  await page.locator('.ph-welcome [data-act="connect"][data-provider="mixpeek"]').click();
   const form = page.locator('.ph-sheet');
   await form.locator('input[name="endpoint"]').fill('http://localhost:8000');
   await form.locator('input[name="api_key"]').fill('wrong');
@@ -148,8 +177,10 @@ test('connect Mixpeek: a refused key says so on the key field; a working one con
   await form.locator('input[name="api_key"]').fill('sk_good_key');
   await form.locator('button[type="submit"]').click();
   await expect(form).toHaveCount(0);
-  await expect(page.locator('.ph-banner')).toContainText('Connected to Family photos');
-  await expect(page.locator('.ph-tile').first()).toBeVisible();
+  // Its own photos now, and no samples among them.
+  await expect(page.locator('[data-lib="mixpeek"]:visible')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.ph-tile')).toHaveCount(1);
+  await expect(page.locator('.ph-tile[data-id="z"]')).toBeVisible();
   expect(posts.map((p) => p.namespace)).toEqual(['ns_photos', 'ns_photos']);
   const leaked = await page.evaluate(() => document.documentElement.innerHTML.includes('sk_good_key') || JSON.stringify(localStorage).includes('sk_good_key'));
   expect(leaked).toBe(false);
@@ -168,4 +199,50 @@ test('select, favorite and find it in Favorites', async ({ page }) => {
   await page.locator('.ph-mosaic', { hasText: 'Favorites' }).click();
   await expect(page.locator('.ph-tile[data-id="' + id + '"]')).toBeVisible();
   expect(await noSideScroll(page)).toBe(true);
+});
+
+test('minipeek and Mixpeek are one tap apart, each showing its own photos', async ({ page }) => {
+  const state = { active: 'minipeek', connected: ['minipeek', 'mixpeek'], searches: [] as string[] };
+  await openPhotos(page, state);
+  await expect(page.locator('.ph-tile')).toHaveCount(4);
+  // Two quiet days share a row, and a photo with no date says so.
+  await expect(page.locator('.ph-day').first().locator('.ph-day-one').first()).toBeVisible();
+  await expect(page.locator('.ph-day-one', { hasText: 'No date' })).toBeVisible();
+  await page.locator('[data-lib="mixpeek"]:visible').click();
+  await expect(page.locator('.ph-tile')).toHaveCount(1);
+  await expect(page.locator('.ph-tile[data-id="z"]')).toBeVisible();
+  await expect.poll(() => state.active).toBe('mixpeek');
+  await page.locator('[data-lib="minipeek"]:visible').click();
+  await expect(page.locator('.ph-tile')).toHaveCount(4);
+
+  // A search goes to the library. What it was read as shows, and comes off.
+  const box = page.locator('.ph-search input');
+  await box.fill('the video store');
+  await box.press('Enter');
+  await expect(page.locator('.ph-results')).toContainText('1 results for the video store');
+  await page.locator('[data-without="media"]').click();
+  await expect(page.locator('.ph-tile')).toHaveCount(4);
+  expect(state.searches).toEqual(['the video store|', 'the video store|media']);
+  expect(await noSideScroll(page)).toBe(true);
+});
+
+test('a library that is not connected opens its form; one that fails says why', async ({ page }) => {
+  await openPhotos(page, { active: 'minipeek', connected: ['minipeek'] });
+  await page.locator('[data-lib="mixpeek"]:visible').click();
+  await expect(page.locator('.ph-sheet')).toHaveAttribute('data-provider', 'mixpeek');
+  await page.locator('.ph-sheet [data-act="sheet-close"]').click();
+  await page.route(/\/api\/photos\/library/, (r) => r.fulfill({ status: 502, json: { message: 'Could not reach the instance: refused' } }));
+  await page.reload();
+  await expect(page.locator('.ph-banner.bad')).toContainText('Could not reach the instance');
+  await expect(page.locator('.ph-tile')).toHaveCount(0);
+});
+
+test('archive leaves the grid, Trash hides, and both restore', async ({ page }) => {
+  await openPhotos(page, { active: 'minipeek', connected: ['minipeek'] });
+  await expect(page.locator('.ph-tile')).toHaveCount(4);
+  await page.locator('.ph-tile[data-id="a"]').click();
+  await page.locator('.ph-viewer [data-act="v-trash"]').click();
+  await expect(page.locator('.ph-viewer')).toHaveCount(0);
+  await expect(page.locator('.ph-tile')).toHaveCount(3);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('amux_photos_trashed')!))).toEqual(['a']);
 });

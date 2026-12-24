@@ -3,12 +3,15 @@
 // interface, chrome stays out of the way.
 //
 // Where media comes from is a SOURCE (list / item / similar / collections /
-// suggest). The library a person connects is their own Mixpeek namespace
-// (api/photos.rs holds the connection; the key never reaches this page).
-// Ingestion and search against it are not built yet, so every view runs on
-// SampleSource: 10,000 generated photos and videos, drawn here as SVG, so the
-// tab works offline and at the size the real one must handle. Replacing it
-// means writing a MixpeekSource with the same five methods.
+// suggest). A person's library is a namespace on minipeek (this machine) or
+// Mixpeek (hosted); api/photos.rs holds both connections and gives either one
+// as the same items, so LibrarySource does not know which it reads. With
+// neither connected the tab runs on SampleSource: 10,000 generated photos and
+// videos, drawn here as SVG.
+//
+// Favorites, albums, archive and trash are kept in this browser and keyed by
+// the photo's own id, so they hold across the two libraries. Trash hides an
+// item here; it deletes nothing.
 //
 // Mounted by app.js (_photosEnter) into #photos-view. One instance per page;
 // mount() again after leaving restores the view, the search and the scroll.
@@ -182,6 +185,104 @@
     };
   }
 
+  // A connected library. Its items' facts are read once, page by page, and the
+  // grid, filters and collections run on them here; a search in words goes to
+  // the library, which returns ids in its own order.
+  function LibrarySource(provider) {
+    let items = [];
+    const byId = new Map();
+    const found = new Map(); // query (and what was taken off it) -> {ids, read_as} | {error}
+    const url = (path, q) => API + '/api/photos/' + path + '?' + new URLSearchParams(Object.assign({ provider }, q));
+    async function get(path, q) {
+      const r = await fetch(url(path, q), { headers: headers() });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.message || ('HTTP ' + r.status));
+      return d;
+    }
+    function take(raw) {
+      const id = raw.photo_id || raw.id;
+      if (byId.has(id)) return byId.get(id);
+      const it = Object.assign({}, raw, {
+        id, doc: raw.id, undated: raw.taken == null, taken: raw.taken == null ? 0 : raw.taken,
+        // An unknown shape is drawn 4:3; the picture is cropped to it, never stretched.
+        aw: raw.aw && raw.ah ? raw.aw : 4, ah: raw.aw && raw.ah ? raw.ah : 3, sized: !!(raw.aw && raw.ah),
+        place: raw.place || '', tags: raw.labels || [],
+      });
+      for (const k of ['thumb', 'src']) if (it[k] && it[k].startsWith('/api/')) it[k] = API + it[k];
+      byId.set(id, it); items.push(it);
+      return it;
+    }
+    const self = {
+      kind: provider, loading: false, loaded: false, error: '',
+      get count() { return items.length; },
+      async load(onPage) {
+        if (self.loading) return;
+        self.loading = true; self.error = '';
+        try {
+          for (let next = 0, last = -1; next != null && next !== last;) {
+            const d = await get('library', { offset: next });
+            last = next; next = d.next;
+            d.items.forEach(take);
+            items.sort((a, b) => b.taken - a.taken);
+            onPage();
+          }
+          self.loaded = true;
+        } catch (e) { self.error = e.message; }
+        self.loading = false;
+        onPage();
+      },
+      key: (q, without) => q.trim().toLowerCase() + '|' + [...(without || [])].sort().join(','),
+      async search(q, without) {
+        const key = self.key(q, without);
+        if (found.has(key) && !found.get(key).error) return;
+        found.set(key, { pending: true, ids: [] });
+        try {
+          const d = await get('search', { q, tz: -new Date().getTimezoneOffset(), without: [...(without || [])].join(',') });
+          found.set(key, { ids: d.items.map((raw) => take(raw).id), read_as: d.read_as || {} });
+          items.sort((a, b) => b.taken - a.taken);
+        } catch (e) { found.set(key, { ids: [], error: e.message }); }
+      },
+      result: (q, without) => found.get(self.key(q, without)),
+      list({ query, filters, without }) {
+        const f = filters || {};
+        const hit = query ? found.get(self.key(query, without)) : null;
+        const from = query ? (hit ? hit.ids.map((id) => byId.get(id)) : []) : items;
+        return from.filter((it) => (!f.type || it.type === f.type) && (!f.year || (!it.undated && new Date(it.taken).getFullYear() === Number(f.year)))
+          && (!f.place || it.place === f.place) && (!f.theme || it.tags.includes(f.theme)) && (!f.kind || it.kind === f.kind) && (!f.ids || f.ids.has(it.id)));
+      },
+      item: (id) => byId.get(id),
+      // Shared labels, then the same place, nearest in time.
+      similar(id, k) {
+        const a = byId.get(id);
+        if (!a) return [];
+        const score = (b) => b.tags.filter((t) => a.tags.includes(t)).length * 2 + (a.place && b.place === a.place ? 1 : 0) - Math.abs(b.taken - a.taken) / 3.15e10;
+        return items.filter((b) => b.id !== id).map((b) => [b, score(b)]).sort((x, y) => y[1] - x[1]).slice(0, k || 24).map((x) => x[0]);
+      },
+      collections() {
+        const group = (keys) => {
+          const m = new Map();
+          for (const it of items) for (const k of keys(it)) { if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(it); }
+          return [...m.entries()].map(([k, l]) => ({ key: k, label: k.split(',')[0], count: l.length, cover: l.slice(0, 4) })).sort((a, b) => b.count - a.count);
+        };
+        return { places: group((it) => [it.place]), things: group((it) => it.tags), landscapes: [] };
+      },
+      suggest(q) {
+        const t = String(q || '').trim().toLowerCase();
+        if (!t) return [];
+        const c = self.collections();
+        return [...new Set([t, ...[...c.places, ...c.things].map((x) => x.label).filter((l) => l.toLowerCase().includes(t))])].slice(0, 6);
+      },
+      places: () => self.collections().places.map((c) => c.key),
+      themes: () => self.collections().things.map((c) => ({ id: c.key, label: c.label })),
+      years: () => [...new Set(items.filter((i) => !i.undated).map((i) => new Date(i.taken).getFullYear()))].sort((a, b) => b - a),
+    };
+    return self;
+  }
+  const isLib = () => !!S.src && S.src.kind !== 'sample';
+  // An item's picture and name, whichever source it came from.
+  const pic = (it) => it.thumb || scene(it);
+  const titleOf = (it) => it.theme ? THEME[it.theme].label : (it.tags[0] || it.name || (it.type === 'video' ? 'Video' : 'Photo'));
+
   // ── Drawing ─────────────────────────────────────────────────────────────
   // Each sample is a small scene for its theme. Cached per item.
   const art = new Map();
@@ -224,7 +325,23 @@
   // video container), what the file system says, and what Mixpeek derived.
   // `raw` keeps every field as read, vendor ones included; the sections are a
   // view onto it, not a replacement.
+  function libraryMetadata(it) {
+    const d = new Date(it.taken);
+    return {
+      raw: { Document: Object.fromEntries(Object.entries(it).filter(([k, v]) => v != null && !['thumb', 'src'].includes(k))) },
+      general: [
+        ['Date taken', it.undated ? null : d.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }), 'embedded'],
+        ['Dimensions', it.sized ? it.aw + ' × ' + it.ah + (it.type === 'photo' ? ' · ' + (it.aw * it.ah / 1e6).toFixed(1) + ' MP' : '') : null, 'embedded'],
+      ],
+      camera: [['Device', it.camera, 'embedded']],
+      location: { place: it.place || null, lat: it.lat, lon: it.lon, alt: null },
+      video: it.type === 'video' ? [['Duration', fmtDuration(it.duration), 'embedded']] : null,
+      file: [['Filename', it.name, 'file']],
+      mixpeek: [['Namespace', null, 'mixpeek'], ['Document', it.doc, 'mixpeek'], ['Tags', it.tags.join(', '), 'mixpeek'], ['Kind', it.kind, 'mixpeek'], ['Description', it.description, 'mixpeek']],
+    };
+  }
   function metadata(it, src) {
+    if (!it.theme) return libraryMetadata(it);
     const r = rng(it.seed + 7);
     const d = new Date(it.taken);
     const iso = 50 * Math.pow(2, Math.floor(r() * 6));
@@ -299,38 +416,83 @@
     selected: new Set(), lastPick: -1, list: [], scroll: {}, layout: null,
     conn: { status: 'loading' }, onboarding: !store.get('sample_ok', false),
     favorites: new Set(store.get('favorites', [])), albums: store.get('albums', {}), recent: store.get('recent', []),
-    viewer: null,
+    viewer: null, conns: [], libs: {}, without: new Set(), density: store.get('density', 'medium'),
+    archived: new Set(store.get('archived', [])), trashed: new Set(store.get('trashed', [])),
   };
-  const scrollKey = () => S.view + '|' + S.query + '|' + JSON.stringify(S.filters) + '|' + (S.collection || '') + '|' + (S.albumId || '');
+  const scrollKey = () => (S.src ? S.src.kind : '') + '|' + S.view + '|' + S.query + '|' + JSON.stringify(S.filters) + '|' + (S.collection || '') + '|' + (S.albumId || '');
 
-  // ── Connection (BYO Mixpeek) ───────────────────────────────────────────
+  // ── Connections: minipeek on this machine, Mixpeek hosted ───────────────
+  const PROVIDER = {
+    minipeek: { label: 'minipeek', where: 'On this computer', endpoint: 'http://127.0.0.1:8088', namespace: 'photos',
+      blurb: 'Free, and your photos never leave this computer.', help: 'https://github.com/mixpeek/minipeek', helpLabel: 'Get minipeek',
+      hint: 'Start it with <code>minipeek serve</code>. The namespace can be its name.' },
+    mixpeek: { label: 'Mixpeek', where: 'In the cloud', endpoint: 'https://api.mixpeek.com', namespace: '',
+      blurb: 'Hosted, for a large library and search from anywhere.', help: 'https://mixpeek.com', helpLabel: 'Get started with Mixpeek',
+      hint: 'Use the hosted Mixpeek or one you run yourself. The key stays on this amux; it is never sent to your browser.' },
+  };
+  const connOf = (p) => S.conns.find((c) => c.provider === p) || { provider: p, configured: false, status: 'disconnected' };
+  const connName = (c) => PROVIDER[c.provider] ? PROVIDER[c.provider].label : 'Library';
   async function connLoad(check) {
     S.conn = Object.assign({}, S.conn, { status: 'loading' });
     paintChrome();
     try {
-      const r = await fetch(API + '/api/photos/mixpeek' + (check ? '?check=1' : ''), { headers: headers() });
+      const r = await fetch(API + '/api/photos/connections', { headers: headers() });
       const d = await r.json();
-      S.conn = d.configured ? d : { status: 'disconnected', configured: false };
-      if (!r.ok && !d.configured) S.conn = { status: 'error', configured: false, message: d.message || ('HTTP ' + r.status) };
+      if (!r.ok) throw new Error(d.message || ('HTTP ' + r.status));
+      S.conns = d.connections || [];
+      const broken = S.conns.find((c) => c.status === 'error');
+      if (d.active) await useLibrary(d.active, check);
+      else S.conn = broken ? { status: 'error', configured: false, message: broken.message } : { status: 'disconnected', configured: false };
     } catch (e) {
       S.conn = { status: 'error', configured: false, message: 'amux did not answer: ' + e.message };
     }
-    if (S.conn.configured) S.onboarding = false;
     render();
   }
+  // Read from one library. The other keeps what it has loaded, so switching
+  // back is immediate.
+  async function useLibrary(p, check) {
+    S.conn = connOf(p); S.onboarding = false;
+    const lib = S.libs[p] || (S.libs[p] = LibrarySource(p));
+    if (S.src !== lib) { saveScroll(); S.src = lib; S.collection = null; S.filters = {}; S.without = new Set(); S.selected.clear(); }
+    if (!lib.loaded) lib.load(() => { if (S.src === lib && !S.viewer) render(); });
+    if (S.query) lib.search(S.query, S.without).then(() => { if (S.src === lib) render(); });
+    render();
+    if (!check) return;
+    try {
+      const d = await (await fetch(API + '/api/photos/' + p + '?check=1', { headers: headers() })).json();
+      const c = Object.assign({}, connOf(p), d);
+      S.conns = S.conns.filter((x) => x.provider !== p).concat(c);
+      if (S.src === lib) S.conn = c;
+    } catch (e) { console.warn('photos: connection not re-checked', e); }
+  }
+  async function switchLibrary(p) {
+    if (p === 'sample') { saveScroll(); S.src = S.sample; S.conn = { status: 'disconnected', configured: false }; S.onboarding = false; S.collection = null; S.filters = {}; S.selected.clear(); render(); return; }
+    if (!connOf(p).configured) { openSheet(p); return; }
+    useLibrary(p, true).then(render);
+    const r = await fetch(API + '/api/photos/active', { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ provider: p }) }).catch((e) => ({ ok: false, status: e.message }));
+    if (!r.ok) toast('This choice was not saved: ' + r.status);
+  }
+  // The two libraries side by side, wherever the choice is offered.
+  const switcher = () => '<div class="ph-switch" role="group" aria-label="Library">' + Object.keys(PROVIDER).map((p) => {
+    const c = connOf(p), on = S.src && S.src.kind === p;
+    return '<button data-lib="' + p + '" class="' + (on ? 'on ' : '') + (c.configured ? (c.status === 'connected' ? 'ok' : 'bad') : '') + '" aria-pressed="' + !!on + '" title="' + esc(PROVIDER[p].where + (c.configured ? ': ' + (c.namespace_name || c.namespace) : ', not connected')) + '">' + PROVIDER[p].label + '</button>';
+  }).join('') + '</div>';
   async function connSave(form) {
     const btn = form.querySelector('.ph-btn-primary');
     const msg = form.querySelector('.ph-form-msg');
     form.querySelectorAll('.ph-field').forEach((f) => f.classList.remove('bad'));
     btn.disabled = true; btn.textContent = 'Checking…'; msg.textContent = '';
+    const p = form.dataset.provider;
     const body = { endpoint: form.endpoint.value, api_key: form.api_key.value, namespace: form.namespace.value };
     try {
-      const r = await fetch(API + '/api/photos/mixpeek', { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      const r = await fetch(API + '/api/photos/' + p, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
       const d = await r.json();
       if (r.ok && d.status === 'connected') {
-        S.conn = d; S.onboarding = false; closeSheet();
+        S.conns = S.conns.filter((x) => x.provider !== p).concat(Object.assign({}, d, { provider: p }));
+        delete S.libs[p]; // another namespace may be behind it now
+        closeSheet();
         toast(d.message || 'Connected');
-        render();
+        useLibrary(p, false);
         return;
       }
       msg.textContent = d.message || ('HTTP ' + r.status);
@@ -339,13 +501,15 @@
     } catch (e) {
       msg.textContent = 'amux did not answer: ' + e.message;
     }
-    btn.disabled = false; btn.textContent = S.conn.configured ? 'Save' : 'Connect';
+    btn.disabled = false; btn.textContent = connOf(p).configured ? 'Save' : 'Connect';
   }
-  async function connForget() {
-    if (typeof window.showConfirm === 'function' && !(await window.showConfirm('Disconnect this Mixpeek namespace from Photos? Your media on Mixpeek is not touched.', 'Disconnect'))) return;
-    await fetch(API + '/api/photos/mixpeek', { method: 'DELETE', headers: headers() }).catch((e) => toast('Could not disconnect: ' + e.message));
-    S.conn = { status: 'disconnected', configured: false };
-    closeSheet(); render();
+  async function connForget(p) {
+    if (typeof window.showConfirm === 'function' && !(await window.showConfirm('Disconnect ' + PROVIDER[p].label + ' from Photos? Your media there is not touched.', 'Disconnect'))) return;
+    const r = await fetch(API + '/api/photos/' + p, { method: 'DELETE', headers: headers() }).catch((e) => ({ ok: false, status: e.message }));
+    if (!r.ok) { toast('Could not disconnect: ' + r.status); return; }
+    delete S.libs[p];
+    if (S.src.kind === p) S.src = S.sample;
+    closeSheet(); connLoad(false);
   }
 
   // ── Rendering ──────────────────────────────────────────────────────────
@@ -364,12 +528,25 @@
     check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   };
-  const NAV = [['photos', 'Photos'], ['search', 'Search'], ['explore', 'Explore'], ['favorites', 'Favorites'], ['albums', 'Albums']];
+  Object.assign(ICON, {
+    videos: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9v6l5-3z"/></svg>',
+    screenshots: '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>',
+    documents: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>',
+    recent: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+    archive: '<svg viewBox="0 0 24 24"><path d="M4 8h16v12H4zM3 4h18v4H3zM12 11v5M9.5 14l2.5 2.5 2.5-2.5"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>',
+    density: '<svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM14 4h6v4h-6zM14 11h6v9h-6zM4 14h7v6H4z"/></svg>',
+  });
+  // Google Photos' order: the library, then Collections, then what is out of sight.
+  const NAV = [['photos', 'Photos'], ['search', 'Search'], ['explore', 'Explore'], ['', 'Collections'], ['albums', 'Albums'], ['favorites', 'Favorites'],
+    ['screenshots', 'Screenshots'], ['documents', 'Documents'], ['videos', 'Videos'], ['', ''], ['archive', 'Archive'], ['trash', 'Trash']];
+  const TABS = ['photos', 'search', 'explore', 'albums'];
+  const GRID_VIEWS = { favorites: 'Favorites', screenshots: 'Screenshots', documents: 'Documents', videos: 'Videos', archive: 'Archive', trash: 'Trash' };
 
   function mount(el) {
     if (!S.src) {
       const t0 = performance.now();
-      S.src = SampleSource(10000);
+      S.src = S.sample = SampleSource(10000);
       console.info('[photos] sample library ' + S.src.count + ' items in ' + Math.round(performance.now() - t0) + 'ms');
     }
     if (S.el !== el || !el.querySelector('.ph-app')) {
@@ -402,21 +579,23 @@
     const c = S.conn;
     const pill = c.status === 'loading' ? '<span class="ph-pill">Checking…</span>'
       : c.configured && c.status === 'connected' ? '<button class="ph-pill ok" data-act="settings">' + esc(c.namespace_name || c.namespace) + '</button>'
-      : c.configured ? '<button class="ph-pill bad" data-act="settings">Mixpeek unreachable</button>'
+      : c.configured ? '<button class="ph-pill bad" data-act="settings">' + connName(c) + ' unreachable</button>'
       : '<button class="ph-pill" data-act="connect">Sample library · Connect</button>';
-    app.querySelector('.ph-side').innerHTML = '<div class="ph-brand">Photos</div>' + NAV.map((n) => navBtn(n, 'ph-nav')).join('')
-      + '<div class="ph-side-foot">' + pill + '</div>';
-    app.querySelector('.ph-tabs').innerHTML = NAV.filter((n) => n[0] !== 'favorites').map((n) => navBtn(n, 'ph-tab')).join('');
+    app.querySelector('.ph-side').innerHTML = '<div class="ph-brand">Photos</div><div class="ph-navs">' + NAV.map((n) => n[0] ? navBtn(n, 'ph-nav') : '<div class="ph-nav-h">' + n[1] + '</div>').join('')
+      + '</div><div class="ph-side-foot">' + switcher() + pill + '</div>';
+    app.querySelector('.ph-tabs').innerHTML = NAV.filter((n) => TABS.includes(n[0])).map((n) => navBtn(n, 'ph-tab')).join('');
     const top = app.querySelector('.ph-top');
     const sel = S.selected.size;
     if (sel) {
       top.innerHTML = '<div class="ph-selbar"><button class="ph-icon" data-act="clearsel" aria-label="Clear selection">' + ICON.close + '</button><b>' + sel + ' selected</b><span class="ph-grow"></span>'
-        + '<button class="ph-chipbtn" data-act="fav-sel">' + ICON.favorites + '<span>Favorite</span></button><button class="ph-chipbtn" data-act="album-sel">' + ICON.plus + '<span>Add to album</span></button></div>';
+        + '<button class="ph-chipbtn" data-act="fav-sel">' + ICON.favorites + '<span>Favorite</span></button><button class="ph-chipbtn" data-act="album-sel">' + ICON.plus + '<span>Add to album</span></button>'
+        + (S.view === 'trash' || S.view === 'archive' ? '<button class="ph-chipbtn" data-act="restore-sel">' + ICON.photos + '<span>Restore</span></button>'
+          : '<button class="ph-chipbtn" data-act="archive-sel">' + ICON.archive + '<span>Archive</span></button><button class="ph-chipbtn" data-act="trash-sel">' + ICON.trash + '<span>Trash</span></button>') + '</div>';
       return;
     }
     if (!top.querySelector('.ph-search')) {
       top.innerHTML = '<div class="ph-search"><span class="ph-search-ico">' + ICON.search + '</span><input type="search" placeholder="Search your photos and videos" aria-label="Search your photos and videos" autocomplete="off" enterkeyhint="search"><button class="ph-icon ph-search-x" data-act="clearq" aria-label="Clear search">' + ICON.close + '</button><div class="ph-suggest" hidden></div></div>'
-        + '<span class="ph-top-pill"></span><button class="ph-icon ph-gear" data-act="settings" aria-label="Library settings">' + ICON.gear + '</button>';
+        + '<span class="ph-top-pill"></span><button class="ph-icon" data-act="density" aria-label="Photo size">' + ICON.density + '</button><button class="ph-icon ph-gear" data-act="settings" aria-label="Library settings">' + ICON.gear + '</button>';
       const inp = top.querySelector('input');
       inp.addEventListener('input', () => suggest(inp.value));
       inp.addEventListener('focus', () => suggest(inp.value));
@@ -428,7 +607,7 @@
     }
     top.querySelector('input').value = S.query;
     top.querySelector('.ph-search').classList.toggle('has-q', !!S.query);
-    top.querySelector('.ph-top-pill').innerHTML = pill;
+    top.querySelector('.ph-top-pill').innerHTML = switcher();
   }
 
   function suggest(q) {
@@ -437,9 +616,9 @@
     const list = q.trim() ? S.src.suggest(q) : S.recent.slice(0, 6);
     if (!list.length) { box.hidden = true; return; }
     const head = q.trim() ? '' : '<div class="ph-suggest-h">Recent</div>';
-    const peek = q.trim() ? S.src.list({ query: list[0] }).slice(0, 3) : [];
+    const peek = q.trim() ? (isLib() ? [] : S.src.list({ query: list[0] }).slice(0, 3)) : [];
     box.innerHTML = '<div class="ph-suggest-list">' + head + list.map((s) => '<button data-q="' + esc(s) + '">' + ICON.search + '<span>' + esc(s) + '</span></button>').join('') + '</div>'
-      + (peek.length ? '<div class="ph-suggest-peek">' + peek.map((it) => '<img alt="" src="' + scene(it) + '">').join('') + '<div>Photos and videos of <b>' + esc(list[0]) + '</b></div></div>' : '');
+      + (peek.length ? '<div class="ph-suggest-peek">' + peek.map((it) => '<img alt="" src="' + esc(pic(it)) + '">').join('') + '<div>Photos and videos of <b>' + esc(list[0]) + '</b></div></div>' : '');
     box.hidden = false;
   }
   function hideSuggest() { const b = S.el && S.el.querySelector('.ph-suggest'); if (b) b.hidden = true; }
@@ -449,8 +628,15 @@
     saveScroll();
     S.query = q; S.view = q ? 'search' : (S.view === 'search' ? 'search' : S.view); S.collection = null;
     if (q) { S.recent = [q, ...S.recent.filter((x) => x !== q)].slice(0, 12); store.set('recent', S.recent); }
+    S.without = new Set(); S.filters = {};
     hideSuggest();
+    askLibrary();
     render();
+  }
+  function askLibrary() {
+    if (!S.query || !isLib()) return;
+    const lib = S.src;
+    lib.search(S.query, S.without).then(() => { if (S.src === lib) render(); });
   }
 
   function setView(v) {
@@ -475,30 +661,66 @@
     const f = Object.assign({}, S.filters);
     let title = '';
     if (S.collection) { Object.assign(f, S.collection.filter); title = S.collection.label; }
-    if (S.view === 'favorites') { f.ids = S.favorites; title = 'Favorites'; }
+    if (GRID_VIEWS[S.view]) title = GRID_VIEWS[S.view];
+    if (S.view === 'favorites') f.ids = S.favorites;
+    if (S.view === 'videos') f.type = 'video';
+    if (S.view === 'screenshots') f.kind = 'screenshot';
+    if (S.view === 'documents') f.kind = 'document';
+    if (S.view === 'archive') f.ids = S.archived;
+    if (S.view === 'trash') f.ids = S.trashed;
     if (S.view === 'albums' && S.albumId) { const a = S.albums[S.albumId]; f.ids = new Set(a ? a.ids : []); title = a ? a.name : 'Album'; }
-    S.list = S.src.list({ query: S.view === 'search' ? S.query : '', filters: f });
+    const hides = (it) => S.trashed.has(it.id) ? S.view !== 'trash' : S.archived.has(it.id) && S.view === 'photos';
+    S.list = S.src.list({ query: S.view === 'search' ? S.query : '', filters: f, without: S.without }).filter((it) => !hides(it));
+    const hit = S.view === 'search' && S.query && isLib() ? S.src.result(S.query, S.without) : null;
+    const main = S.view === 'photos' && !S.collection;
     const showFilters = S.view === 'search' || S.collection;
     body.innerHTML = banner + (title ? '<div class="ph-title"><button class="ph-icon" data-act="back" aria-label="Back">' + ICON.left + '</button><h2>' + esc(title) + '</h2><span class="ph-count">' + S.list.length.toLocaleString() + '</span></div>' : '')
       + (showFilters ? filterBar() : '')
-      + (S.view === 'search' && S.query ? '<div class="ph-results">' + S.list.length.toLocaleString() + ' results for <b>' + esc(S.query) + '</b></div>' : '')
+      + (S.view === 'search' && S.query ? '<div class="ph-results">' + (hit && hit.pending ? 'Searching for <b>' : S.list.length.toLocaleString() + ' results for <b>') + esc(S.query) + '</b>' + readAs(hit) + '</div>' : '')
+      + (main ? memories() : '')
       + '<div class="ph-grid-wrap"><div class="ph-sticky" hidden></div><div class="ph-grid" role="grid" aria-label="' + esc(title || 'Library') + '"></div></div>';
+    paintScrub();
     if (!S.list.length) {
-      body.querySelector('.ph-grid-wrap').innerHTML = emptyState();
+      body.querySelector('.ph-grid-wrap').innerHTML = emptyState(hit);
       return;
     }
     layoutGrid();
     restoreScroll(body);
     paintGrid();
+    paintScrub();
+  }
+
+  // What the search was read as, each part removable: the reading is a guess.
+  function readAs(hit) {
+    if (!hit || !hit.read_as) return '';
+    const names = { screenshot: 'Screenshots', document: 'Documents', selfie: 'Selfies', video: 'Videos', photo: 'Photos' };
+    return ['media', 'kind', 'when'].filter((k) => hit.read_as[k]).map((k) => '<button class="ph-chip on" data-without="' + k + '" aria-label="Remove ' + esc(names[hit.read_as[k]] || hit.read_as[k]) + '">' + esc(names[hit.read_as[k]] || hit.read_as[k]) + ICON.close + '</button>').join('');
+  }
+
+  // ── Memories: this week in earlier years, then the last few trips ───────
+  function memories() {
+    const now = new Date();
+    const out = [];
+    for (let y = 1; y <= 20 && out.length < 8; y++) {
+      const c = new Date(now.getFullYear() - y, now.getMonth(), now.getDate()).getTime();
+      const l = S.list.filter((it) => !it.undated && Math.abs(it.taken - c) < 4 * 86400000);
+      if (l.length) out.push({ label: y === 1 ? '1 year ago' : y + ' years ago', items: l });
+    }
+    const trips = new Map();
+    for (const it of S.list) if (it.place && it.place !== 'Home' && !it.undated) { const k = it.place + '|' + new Date(it.taken).getFullYear(); if (!trips.has(k)) trips.set(k, []); trips.get(k).push(it); }
+    for (const [k, l] of trips) { if (out.length >= 12) break; if (l.length >= 6) { const [p, y] = k.split('|'); out.push({ label: p.split(',')[0], sub: y, items: l }); } }
+    S.memories = out;
+    if (!out.length) return '';
+    return '<div class="ph-memories" role="list" aria-label="Memories">' + out.map((m, i) => '<button class="ph-memory" role="listitem" data-memory="' + i + '"><img alt="" loading="lazy" src="' + esc(pic(m.items[0])) + '"><span><b>' + esc(m.label) + '</b>' + (m.sub ? esc(m.sub) : '') + '</span></button>').join('') + '</div>';
   }
 
   function connBanner() {
     const c = S.conn;
-    if (c.configured && c.status === 'connected' && !store.get('banner_seen_' + c.namespace, false)) {
-      return '<div class="ph-banner"><b>Connected to ' + esc(c.namespace_name || c.namespace) + '.</b> Your library appears here once indexing is set up. Until then you are browsing sample photos.<button class="ph-link" data-act="banner-ok">Got it</button></div>';
+    if (c.configured && c.status === 'connected' && isLib() && S.src.error) {
+      return '<div class="ph-banner bad"><b>Connected to ' + esc(c.namespace_name || c.namespace) + ', but the library could not be read.</b> ' + esc(S.src.error) + ' <button class="ph-link" data-act="reload">Try again</button></div>';
     }
     if (c.configured && c.status !== 'connected' && c.status !== 'loading') {
-      return '<div class="ph-banner bad"><b>Can’t reach your Mixpeek.</b> ' + esc(c.message || '') + ' <button class="ph-link" data-act="recheck">Try again</button><button class="ph-link" data-act="settings">Edit</button></div>';
+      return '<div class="ph-banner bad"><b>Can’t reach ' + connName(c) + '.</b> ' + esc(c.message || '') + ' <button class="ph-link" data-act="recheck">Try again</button><button class="ph-link" data-act="settings">Edit</button></div>';
     }
     if (c.status === 'error') return '<div class="ph-banner bad">' + esc(c.message || 'Photos could not read its connection.') + ' <button class="ph-link" data-act="recheck">Try again</button></div>';
     return '';
@@ -506,33 +728,36 @@
 
   function welcome() {
     const pick = [0, 37, 120, 233, 401, 777, 1300, 2021].map((i) => S.src.list({}).at(i * 3)).filter(Boolean);
-    return '<div class="ph-welcome"><div class="ph-welcome-mosaic">' + pick.map((it) => '<img alt="" src="' + scene(it) + '">').join('') + '</div>'
-      + '<h1>Your photos and videos, searchable</h1><p>Photos runs on your own Mixpeek: search everything you have shot in plain words, find similar moments and rediscover places and themes. Your originals stay where they are.</p>'
-      + '<div class="ph-welcome-actions"><button class="ph-btn ph-btn-primary" data-act="connect">Connect Mixpeek</button><a class="ph-btn" href="https://mixpeek.com" target="_blank" rel="noopener">Get started with Mixpeek</a></div>'
+    return '<div class="ph-welcome"><div class="ph-welcome-mosaic">' + pick.map((it) => '<img alt="" src="' + esc(pic(it)) + '">').join('') + '</div>'
+      + '<h1>Your photos and videos, searchable</h1><p>Choose where your library lives. You can connect both and switch between them.</p>'
+      + '<div class="ph-choices">' + Object.entries(PROVIDER).map(([p, o]) => '<div class="ph-choice"><em>' + o.where + '</em><b>' + o.label + '</b><p>' + o.blurb + '</p>'
+        + '<button class="ph-btn ph-btn-primary" data-act="connect" data-provider="' + p + '">Connect ' + o.label + '</button><a class="ph-link" href="' + o.help + '" target="_blank" rel="noopener">' + o.helpLabel + '</a></div>').join('') + '</div>'
       + '<button class="ph-link" data-act="sample">Look around with sample photos</button></div>';
   }
 
   function searchHome() {
     const c = S.src.collections();
-    const chips = ['Beach vacation', 'Sunsets', 'My dog', 'Videos of waterfalls', 'Snow in the mountains'];
+    const chips = isLib() ? ['Sunsets', 'Food', 'Videos last summer', 'Screenshots', 'Selfies with friends'] : ['Beach vacation', 'Sunsets', 'My dog', 'Videos of waterfalls', 'Snow in the mountains'];
     return '<div class="ph-page"><div class="ph-chips">' + chips.map((q) => '<button class="ph-chip" data-q="' + esc(q) + '">“' + esc(q) + '”</button>').join('') + '</div>'
       + (S.recent.length ? '<h3>Recent searches</h3><div class="ph-chips">' + S.recent.slice(0, 8).map((q) => '<button class="ph-chip" data-q="' + esc(q) + '">' + ICON.search + esc(q) + '</button>').join('') + '</div>' : '')
       + rail('Places', c.places.slice(0, 10), 'place') + rail('Things', c.things, 'theme') + rail('Landscapes', c.landscapes.slice(0, 10), 'theme') + '</div>';
   }
   function rail(label, list, key) {
-    return '<h3>' + label + '</h3><div class="ph-rail">' + list.map((c) => '<button class="ph-card" data-col="' + key + '|' + esc(c.key) + '|' + esc(c.label) + '"><img alt="" src="' + scene(c.cover[0]) + '"><span>' + esc(c.label) + '</span></button>').join('') + '</div>';
+    if (!list.length) return '';
+    return '<h3>' + label + '</h3><div class="ph-rail">' + list.map((c) => '<button class="ph-card" data-col="' + key + '|' + esc(c.key) + '|' + esc(c.label) + '"><img alt="" src="' + esc(pic(c.cover[0])) + '"><span>' + esc(c.label) + '</span></button>').join('') + '</div>';
   }
   function explore() {
     const c = S.src.collections();
-    const mosaic = (label, list, key) => '<h3>' + label + '</h3><div class="ph-mosaics">' + list.map((col) => '<button class="ph-mosaic" data-col="' + key + '|' + esc(col.key) + '|' + esc(col.label) + '">'
-      + '<div class="ph-mosaic-imgs">' + col.cover.slice(0, 3).map((it) => '<img alt="" src="' + scene(it) + '">').join('') + '</div>'
+    const mosaic = (label, list, key) => !list.length ? '' : '<h3>' + label + '</h3><div class="ph-mosaics">' + list.map((col) => '<button class="ph-mosaic" data-col="' + key + '|' + esc(col.key) + '|' + esc(col.label) + '">'
+      + '<div class="ph-mosaic-imgs">' + col.cover.slice(0, 3).map((it) => '<img alt="" src="' + esc(pic(it)) + '">').join('') + '</div>'
       + '<div class="ph-mosaic-cap"><b>' + esc(col.label) + '</b><span>' + col.count.toLocaleString() + '</span></div></button>').join('') + '</div>';
-    return '<div class="ph-page">' + mosaic('Places', c.places, 'place') + mosaic('Landscapes', c.landscapes, 'theme') + mosaic('Things', c.things, 'theme') + '</div>';
+    const all = mosaic('Places', c.places, 'place') + mosaic('Landscapes', c.landscapes, 'theme') + mosaic('Things', c.things, 'theme');
+    return '<div class="ph-page">' + (all || '<div class="ph-state"><b>Nothing to group yet</b><p>Places and things appear here once your library records them.</p></div>') + '</div>';
   }
   function albums() {
     const list = Object.entries(S.albums);
     const favs = [...S.favorites].map((id) => S.src.item(id)).filter(Boolean);
-    const card = (act, cover, name, n) => '<button class="ph-mosaic" ' + act + '><div class="ph-mosaic-imgs one">' + (cover ? '<img alt="" src="' + scene(cover) + '">' : '<div class="ph-empty-art">' + ICON.albums + '</div>') + '</div><div class="ph-mosaic-cap"><b>' + esc(name) + '</b><span>' + n + '</span></div></button>';
+    const card = (act, cover, name, n) => '<button class="ph-mosaic" ' + act + '><div class="ph-mosaic-imgs one">' + (cover ? '<img alt="" src="' + esc(pic(cover)) + '">' : '<div class="ph-empty-art">' + ICON.albums + '</div>') + '</div><div class="ph-mosaic-cap"><b>' + esc(name) + '</b><span>' + n + '</span></div></button>';
     return '<div class="ph-page"><div class="ph-title-row"><h2>Albums</h2><button class="ph-btn" data-act="new-album">' + ICON.plus + 'New album</button></div><div class="ph-mosaics">'
       + card('data-nav="favorites"', favs[0], 'Favorites', favs.length)
       + list.map(([id, a]) => card('data-album="' + esc(id) + '"', S.src.item(a.ids[0]), a.name, a.ids.length)).join('') + '</div>'
@@ -544,11 +769,20 @@
     return '<div class="ph-filters">'
       + ['', 'photo', 'video'].map((t) => '<button class="ph-chip' + ((f.type || '') === t ? ' on' : '') + '" data-type="' + t + '">' + (t ? (t === 'photo' ? 'Photos' : 'Videos') : 'All') + '</button>').join('')
       + '<select class="ph-select" data-filter="year" aria-label="Year">' + opt('', 'Any date') + S.src.years().map((y) => opt(y, y, f.year)).join('') + '</select>'
-      + '<select class="ph-select" data-filter="place" aria-label="Location">' + opt('', 'Any place') + S.src.places().map((p) => opt(p, p.split(',')[0], f.place)).join('') + '</select>'
+      + '<select class="ph-select" data-filter="place" aria-label="Location">' + opt('', 'Any place') + S.src.places().slice(0, 200).map((p) => opt(p, p.split(',')[0], f.place)).join('') + '</select>'
       + '<select class="ph-select" data-filter="theme" aria-label="Things">' + opt('', 'Anything') + S.src.themes().map((t) => opt(t.id, t.label, f.theme)).join('') + '</select>'
       + (Object.values(f).some(Boolean) ? '<button class="ph-link" data-act="clearf">Clear</button>' : '') + '</div>';
   }
-  function emptyState() {
+  function emptyState(hit) {
+    const state = (icon, head, text) => '<div class="ph-state"><div class="ph-state-art">' + ICON[icon] + '</div><b>' + head + '</b><p>' + text + '</p></div>';
+    if (hit && hit.pending) return state('search', 'Searching…', '');
+    if (hit && hit.error) return state('search', 'The search did not run', esc(hit.error));
+    if (isLib() && S.src.loading) return state('photos', 'Loading your library…', '');
+    if (isLib() && S.src.error) return state('photos', 'Your library could not be read', esc(S.src.error));
+    if (S.view === 'photos' && !S.collection) return state('photos', 'No photos in this library yet', 'Photos appear here once ' + connName(S.conn) + ' has indexed them.');
+    if (S.view === 'trash') return state('trash', 'Trash is empty', 'Trash hides photos from this tab. It deletes nothing from your library.');
+    if (S.view === 'archive') return state('archive', 'Nothing archived', 'Archived photos leave the main grid and stay searchable.');
+    if (S.view === 'screenshots' || S.view === 'documents' || S.view === 'videos') return state(S.view, 'No ' + S.view + ' here', 'They appear here when your library has some.');
     if (S.view === 'favorites') return '<div class="ph-state"><div class="ph-state-art">' + ICON.favorites + '</div><b>No favorites yet</b><p>Tap the heart on any photo to keep it here.</p></div>';
     if (S.view === 'albums') return '<div class="ph-state"><div class="ph-state-art">' + ICON.albums + '</div><b>This album is empty</b><p>Select photos in your library and choose Add to album.</p></div>';
     const ideas = S.src.suggest((S.query || '').split(/\s+/)[0] || 'sun').slice(1, 4);
@@ -560,20 +794,45 @@
     const grid = S.el.querySelector('.ph-grid');
     const W = Math.max(280, grid.clientWidth);
     const mobile = W < 600;
-    const target = mobile ? 118 : (W > 1500 ? 230 : 196);
+    const target = { small: mobile ? 78 : 112, medium: mobile ? 118 : (W > 1500 ? 200 : 172), large: mobile ? 220 : 320 }[S.density] || 172;
     const gap = mobile ? 2 : 4;
-    const head = mobile ? 44 : 56;
+    const between = mobile ? 14 : 24; // two days side by side
+    const head = mobile ? 44 : 48;
     const rows = [];
     let y = 0;
     const groups = [];
+    // Search results keep the order they were ranked in, as one group.
+    const ranked = S.view === 'search' && S.query && isLib();
     for (const it of S.list) {
-      const day = new Date(it.taken).toDateString();
+      const day = ranked ? 'ranked' : it.undated ? 'undated' : new Date(it.taken).toDateString();
       const g = groups[groups.length - 1];
       if (g && g.day === day) g.items.push(it); else groups.push({ day, items: [it], place: it.place });
     }
-    for (const g of groups) {
-      rows.push({ kind: 'head', top: y, h: head, g });
+    const natural = (g) => g.items.reduce((w, it) => w + target * it.aw / it.ah, 0) + gap * (g.items.length - 1);
+    // Days too small to fill a row stand side by side, as in Google Photos:
+    // one tile per row for a quiet week wastes the screen.
+    let line = [], lineW = 0;
+    const flushLine = () => {
+      if (!line.length) return;
+      rows.push({ kind: 'head', top: y, h: head, heads: line.map((l) => ({ g: l.g, x: l.x, w: l.w })) });
       y += head;
+      const cells = [];
+      for (const l of line) { let x = l.x; for (const it of l.g.items) { const w = target * it.aw / it.ah; cells.push({ it, x, w }); x += w + gap; } }
+      rows.push({ kind: 'row', top: y, h: target, cells });
+      y += target + gap; line = []; lineW = 0;
+    };
+    for (const g of groups) {
+      const w = natural(g);
+      if (w <= W * 0.7) {
+        // A header needs room for its date even over one narrow tile.
+        const need = Math.max(w, mobile ? 110 : 150);
+        if (line.length && lineW + between + need > W) flushLine();
+        const x = line.length ? lineW + between : 0;
+        line.push({ g, x, w: need }); lineW = x + need;
+        continue;
+      }
+      flushLine();
+      if (g.day !== 'ranked') { rows.push({ kind: 'head', top: y, h: head, heads: [{ g, x: 0, w: W }] }); y += head; }
       let row = [], sum = 0;
       const flush = (last) => {
         if (!row.length) return;
@@ -581,7 +840,7 @@
         let h = avail / sum;
         if (last && h > target * 1.4) h = target;
         let x = 0;
-        rows.push({ kind: 'row', top: y, h, cells: row.map((it) => { const w = h * it.aw / it.ah; const c = { it, x, w }; x += w + gap; return c; }) });
+        rows.push({ kind: 'row', top: y, h, cells: row.map((it) => { const cw = h * it.aw / it.ah; const c = { it, x, w: cw }; x += cw + gap; return c; }) });
         y += h + gap; row = []; sum = 0;
       };
       for (const it of g.items) {
@@ -590,6 +849,7 @@
       }
       flush(true);
     }
+    flushLine();
     S.layout = { rows, height: y + 24, W, groups };
     grid.style.height = S.layout.height + 'px';
     grid.innerHTML = '';
@@ -597,6 +857,8 @@
   }
   const today = new Date();
   function dayLabel(g) {
+    if (g.day === 'undated') return { label: 'No date', place: g.place };
+    if (g.day === 'ranked') return { label: 'Best matches', place: '' };
     const d = new Date(g.items[0].taken);
     const diff = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 86400000);
     const label = diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
@@ -627,8 +889,11 @@
       node.style.transform = 'translateY(' + row.top + 'px)';
       node.style.height = row.h + 'px';
       if (row.kind === 'head') {
-        const { label, place } = dayLabel(row.g);
-        node.innerHTML = '<span class="ph-day-check" role="button" tabindex="0" aria-label="Select this day" data-day="' + i + '">' + ICON.check + '</span><b>' + esc(label) + '</b>' + (place && place !== 'Home' ? '<span class="ph-day-place">' + esc(place) + '</span>' : '') + '<span class="ph-day-n">' + row.g.items.length + '</span>';
+        node.innerHTML = row.heads.map((hd, k) => {
+          const { label, place } = dayLabel(hd.g);
+          return '<div class="ph-day-one" style="left:' + hd.x + 'px;width:' + hd.w + 'px"><span class="ph-day-check" role="button" tabindex="0" aria-label="Select all from ' + esc(label) + '" data-day="' + i + '|' + k + '">' + ICON.check + '</span><b>' + esc(label) + '</b>'
+            + (place && place !== 'Home' ? '<span class="ph-day-place">' + esc(place.split(',')[0]) + '</span>' : '') + '</div>';
+        }).join('');
       } else {
         for (const c of row.cells) {
           const t = document.createElement('div');
@@ -638,8 +903,8 @@
           t.dataset.id = c.it.id;
           t.style.left = c.x + 'px';
           t.style.width = c.w + 'px';
-          t.setAttribute('aria-label', (c.it.type === 'video' ? 'Video, ' : 'Photo, ') + THEME[c.it.theme].label + ', ' + c.it.place + ', ' + new Date(c.it.taken).toLocaleDateString());
-          t.innerHTML = '<img alt="" decoding="async" loading="lazy" src="' + scene(c.it) + '">'
+          t.setAttribute('aria-label', (c.it.type === 'video' ? 'Video, ' : 'Photo, ') + [titleOf(c.it), c.it.place, c.it.undated ? '' : new Date(c.it.taken).toLocaleDateString()].filter(Boolean).join(', '));
+          t.innerHTML = '<img alt="" decoding="async" loading="lazy" src="' + esc(pic(c.it)) + '">'
             + (c.it.type === 'video' ? '<span class="ph-badge">' + ICON.play + fmtDuration(c.it.duration) + '</span>' : '')
             + (S.favorites.has(c.it.id) ? '<span class="ph-fav">' + ICON.favorites + '</span>' : '')
             + '<span class="ph-check" role="checkbox" aria-checked="' + S.selected.has(c.it.id) + '" aria-label="Select">' + ICON.check + '</span>';
@@ -655,15 +920,61 @@
     let gi = -1;
     for (let i = lo; i >= 0; i--) if (rows[i].kind === 'head' && rows[i].top <= y) { gi = i; break; }
     if (sticky) {
-      if (gi >= 0 && y > rows[gi].h) { const { label } = dayLabel(rows[gi].g); sticky.textContent = label; sticky.hidden = false; }
+      if (gi >= 0 && y > rows[gi].h) { const { label } = dayLabel(rows[gi].heads[0].g); sticky.textContent = label; sticky.hidden = false; }
       else sticky.hidden = true;
     }
+  }
+  // ── The date scrubber: the whole library on the right edge ─────────────
+  function paintScrub() {
+    const main = S.el.querySelector('.ph-main');
+    let bar = main.querySelector('.ph-scrub');
+    const body = S.el.querySelector('.ph-body');
+    const L = S.layout;
+    if (S.view !== 'photos' || S.collection || !S.list.length || !L || L.height < body.clientHeight * 3) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'ph-scrub';
+      bar.setAttribute('aria-hidden', 'true'); // the keyboard and a screen reader have the grid itself
+      const go = (e) => {
+        const r = bar.getBoundingClientRect();
+        const at = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+        const heads = S.layout.rows.filter((x) => x.kind === 'head');
+        const y = at * S.layout.height;
+        const h = heads.findLast((x) => x.top <= y) || heads[0];
+        const it = h.heads[0].g.items[0];
+        const tip = bar.querySelector('.ph-scrub-tip');
+        tip.textContent = it.undated ? 'No date' : new Date(it.taken).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+        tip.style.top = at * 100 + '%';
+        if (e.buttons || e.type === 'pointerdown') body.scrollTop = S.el.querySelector('.ph-grid').offsetTop + h.top;
+      };
+      bar.addEventListener('pointerdown', (e) => { bar.setPointerCapture(e.pointerId); bar.classList.add('drag'); go(e); });
+      bar.addEventListener('pointermove', go);
+      for (const ev of ['pointerup', 'pointercancel']) bar.addEventListener(ev, () => bar.classList.remove('drag'));
+      main.appendChild(bar);
+    }
+    bar.style.top = body.offsetTop + 8 + 'px';
+    const H = body.clientHeight - 16;
+    let last = -99, year = null, out = '';
+    for (const x of L.rows) {
+      if (x.kind !== 'head' || x.heads[0].g.items[0].undated) continue;
+      const y = new Date(x.heads[0].g.items[0].taken).getFullYear();
+      if (y === year) continue;
+      year = y;
+      const at = x.top / L.height * H;
+      if (at - last > 22) { out += '<span style="top:' + at + 'px">' + y + '</span>'; last = at; }
+    }
+    bar.innerHTML = out + '<i></i><em class="ph-scrub-tip"></em>';
+    placeScrub();
+  }
+  function placeScrub() {
+    const i = S.el.querySelector('.ph-scrub i'), b = S.el.querySelector('.ph-body');
+    if (i) i.style.top = Math.min(100, b.scrollTop / Math.max(1, b.scrollHeight - b.clientHeight) * 100) + '%';
   }
   let rafPending = false;
   function onScroll() {
     if (rafPending) return;
     rafPending = true;
-    requestAnimationFrame(() => { rafPending = false; paintGrid(); S.scroll[scrollKey()] = S.el.querySelector('.ph-body').scrollTop; });
+    requestAnimationFrame(() => { rafPending = false; paintGrid(); placeScrub(); S.scroll[scrollKey()] = S.el.querySelector('.ph-body').scrollTop; });
   }
   let resizeT = null;
   function onResize() {
@@ -678,7 +989,7 @@
       layoutGrid();
       const row = S.layout.rows.find((r) => r.kind === 'row' && r.cells.some((c) => c.it.id === anchor));
       if (row) body.scrollTop = row.top + S.el.querySelector('.ph-grid').offsetTop - 60;
-      paintGrid();
+      paintGrid(); paintScrub();
     }, 120);
   }
   function firstVisibleId() {
@@ -716,6 +1027,14 @@
     for (const id of ids) { if (on === undefined ? !S.favorites.has(id) : on) S.favorites.add(id); else S.favorites.delete(id); }
     store.set('favorites', [...S.favorites]);
   }
+  function hide(ids, where, on) {
+    for (const id of ids) { S.archived.delete(id); S.trashed.delete(id); if (on) S[where].add(id); }
+    store.set('archived', [...S.archived]); store.set('trashed', [...S.trashed]);
+    S.selected.clear();
+    toast(ids.length + (on ? (where === 'trashed' ? ' moved to Trash. Your library keeps them.' : ' archived') : ' restored'));
+    if (S.viewer) closeViewer();
+    render(); refreshTiles();
+  }
   async function addToAlbum(ids) {
     const names = Object.entries(S.albums);
     // photos.js is loaded by app.js, so the shared showPrompt is always
@@ -731,8 +1050,8 @@
   }
 
   // ── Viewer ─────────────────────────────────────────────────────────────
-  function openViewer(id) {
-    const list = S.list.length ? S.list : [];
+  function openViewer(id, from) {
+    const list = from || (S.list.length ? S.list : []);
     S.viewer = { list, i: Math.max(0, list.findIndex((x) => x.id === id)), info: store.get('info_open', false), zoom: 1, px: 0, py: 0, from: document.activeElement };
     if (S.viewer.i < 0 || !list.length) { S.viewer.list = [S.src.item(id)]; S.viewer.i = 0; }
     paintViewer();
@@ -767,14 +1086,18 @@
     layer.innerHTML = '<div class="ph-viewer' + (v.info ? ' info' : '') + '" role="dialog" aria-modal="true" aria-label="Viewer">'
       + '<div class="ph-v-stage"><div class="ph-v-top"><button class="ph-icon" data-act="v-close" aria-label="Close (Esc)">' + ICON.close + '</button><span class="ph-grow"></span>'
       + '<button class="ph-icon' + (fav ? ' on' : '') + '" data-act="v-fav" aria-label="Favorite (F)">' + ICON.favorites + '</button>'
-      + '<button class="ph-icon' + (v.info ? ' on' : '') + '" data-act="v-info" aria-label="Info (I)">' + ICON.info + '</button></div>'
+      + '<button class="ph-icon' + (v.info ? ' on' : '') + '" data-act="v-info" aria-label="Info (I)">' + ICON.info + '</button>'
+      + '<button class="ph-icon" data-act="v-archive" aria-label="Archive">' + ICON.archive + '</button><button class="ph-icon" data-act="v-trash" aria-label="Move to Trash">' + ICON.trash + '</button></div>'
       + (v.i > 0 ? '<button class="ph-v-nav prev" data-act="v-prev" aria-label="Previous">' + ICON.left + '</button>' : '')
       + (v.i < v.list.length - 1 ? '<button class="ph-v-nav next" data-act="v-next" aria-label="Next">' + ICON.right + '</button>' : '')
-      + '<div class="ph-v-media"><img class="ph-v-img" alt="' + esc(THEME[it.theme].label + ' at ' + it.place) + '" src="' + scene(it) + '" draggable="false">'
-      + (it.type === 'video' ? '<div class="ph-v-video"><button class="ph-v-play" data-act="v-play" aria-label="Play">' + ICON.play + '</button><div class="ph-v-bar"><i></i></div><span class="ph-v-time">0:00 / ' + fmtDuration(it.duration) + '</span></div>' : '')
+      + '<div class="ph-v-media">' + (it.type === 'video' && it.src ? '<video class="ph-v-img" controls autoplay playsinline poster="' + esc(pic(it)) + '" src="' + esc(it.src) + '"></video>'
+        : '<img class="ph-v-img" alt="' + esc([titleOf(it), it.place].filter(Boolean).join(' at ')) + '" src="' + esc(it.src || pic(it)) + '" draggable="false">')
+      + (it.type === 'video' && !it.src ? '<div class="ph-v-video"><button class="ph-v-play" data-act="v-play" aria-label="Play">' + ICON.play + '</button><div class="ph-v-bar"><i></i></div><span class="ph-v-time">0:00 / ' + fmtDuration(it.duration) + '</span></div>' : '')
       + '</div>'
-      + '<div class="ph-v-similar"><b>Similar</b><div class="ph-v-strip">' + sim.map((s) => '<button data-open="' + s.id + '"><img alt="" src="' + scene(s) + '"></button>').join('') + '</div>'
-      + '<div class="ph-v-related"><button class="ph-chip" data-col="theme|' + it.theme + '|' + esc(THEME[it.theme].label) + '">' + esc(THEME[it.theme].label) + '</button><button class="ph-chip" data-col="place|' + esc(it.place) + '|' + esc(it.place.split(',')[0]) + '">' + esc(it.place.split(',')[0]) + '</button></div></div>'
+      + '<div class="ph-v-similar"><b>Similar</b><div class="ph-v-strip">' + sim.map((s) => '<button data-open="' + s.id + '"><img alt="" src="' + esc(pic(s)) + '"></button>').join('') + '</div>'
+      + '<div class="ph-v-related">' + (it.theme ? '<button class="ph-chip" data-col="theme|' + it.theme + '|' + esc(THEME[it.theme].label) + '">' + esc(THEME[it.theme].label) + '</button>'
+        : it.tags.slice(0, 4).map((t) => '<button class="ph-chip" data-col="theme|' + esc(t) + '|' + esc(t) + '">' + esc(t) + '</button>').join(''))
+      + (it.place ? '<button class="ph-chip" data-col="place|' + esc(it.place) + '|' + esc(it.place.split(',')[0]) + '">' + esc(it.place.split(',')[0]) + '</button>' : '') + '</div></div>'
       + '</div>' + (v.info ? infoPanel(it, md) : '') + '</div>';
     bindZoom(layer.querySelector('.ph-v-media'));
     layer.querySelector('.ph-viewer').focus && layer.querySelector('.ph-viewer').setAttribute('tabindex', '-1');
@@ -797,7 +1120,7 @@
     media.addEventListener('wheel', (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); v.zoom = Math.min(6, Math.max(1, v.zoom * (e.deltaY < 0 ? 1.12 : 0.89))); if (v.zoom === 1) v.px = v.py = 0; apply(); }, { passive: false });
     // One finger: swipe to the next item, or pan when zoomed.
     let start = null;
-    media.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; start = { x: e.clientX, y: e.clientY, px: v.px, py: v.py }; media.setPointerCapture(e.pointerId); });
+    media.addEventListener('pointerdown', (e) => { if (e.target.closest('button, video')) return; start = { x: e.clientX, y: e.clientY, px: v.px, py: v.py }; media.setPointerCapture(e.pointerId); });
     media.addEventListener('pointermove', (e) => { if (!start || v.zoom === 1) return; v.px = start.px + e.clientX - start.x; v.py = start.py + e.clientY - start.y; apply(); });
     media.addEventListener('pointerup', (e) => {
       if (!start) return;
@@ -823,12 +1146,13 @@
     }, 250);
   }
   function infoPanel(it, md) {
-    const badge = { embedded: 'From the file', file: 'File system', mixpeek: 'Mixpeek' };
+    const badge = { embedded: 'From the file', file: 'File system', mixpeek: isLib() ? PROVIDER[S.src.kind].label : 'Mixpeek' };
     const rows = (list) => list.map(([k, val, src]) => '<div class="ph-kv"><span>' + esc(k) + '</span><b class="' + (val == null || val === '' ? 'na' : '') + '">' + esc(val == null || val === '' ? 'Not available' : val) + '</b><i class="ph-src ' + src + '" title="' + badge[src] + '"></i></div>').join('');
     const sec = (title, body, src) => '<section><h4>' + title + (src ? '<em class="ph-src-l ' + src + '">' + badge[src] + '</em>' : '') + '</h4>' + body + '</section>';
     const L = md.location;
     const conn = S.conn.configured ? (S.conn.namespace_name || S.conn.namespace) : null;
     md.mixpeek[0][1] = conn;
+    const lib = isLib() ? PROVIDER[S.src.kind].label : 'Mixpeek';
     const map = L && L.lat != null ? mapPreview(L.lat, L.lon) : '';
     return '<aside class="ph-info" aria-label="Info"><div class="ph-info-head"><b>Info</b><button class="ph-icon" data-act="v-info" aria-label="Close info">' + ICON.close + '</button></div>'
       + sec('General', rows(md.general), 'embedded')
@@ -836,7 +1160,7 @@
       + sec('Location', L && L.lat != null ? map + rows([['Place', L.place, 'mixpeek'], ['Coordinates', L.lat.toFixed(5) + ', ' + L.lon.toFixed(5), 'embedded'], ['Altitude', L.alt != null ? L.alt + ' m' : null, 'embedded']]) : rows([['Coordinates', null, 'embedded']]))
       + (md.video ? sec('Video', rows(md.video), 'embedded') : '')
       + sec('File', rows(md.file), 'file')
-      + sec('Mixpeek', rows(md.mixpeek) + (conn ? '' : '<p class="ph-hint">Shown for a sample item. Connect Mixpeek to see your own documents, features and clusters.</p>'), 'mixpeek')
+      + sec(lib, rows(md.mixpeek) + (conn ? '' : '<p class="ph-hint">Shown for a sample item. Connect a library to see your own documents, features and clusters.</p>'), 'mixpeek')
       + '<section><details><summary>All metadata as read (' + Object.keys(md.raw).length + ' groups)</summary><pre>' + esc(JSON.stringify(md.raw, null, 2)) + '</pre></details></section></aside>';
   }
   function mapPreview(lat, lon) {
@@ -851,6 +1175,9 @@
   // ── Events ─────────────────────────────────────────────────────────────
   function onClick(e) {
     const t = e.target;
+    const lib = t.closest('[data-lib]'); if (lib) { switchLibrary(lib.dataset.lib); return; }
+    const mem = t.closest('[data-memory]'); if (mem) { const m = S.memories[Number(mem.dataset.memory)]; openViewer(m.items[0].id, m.items); return; }
+    const wo = t.closest('[data-without]'); if (wo) { S.without.add(wo.dataset.without); askLibrary(); render(); return; }
     const q = t.closest('[data-q]'); if (q && S.el.contains(q)) { runSearch(q.dataset.q); return; }
     const nav = t.closest('[data-nav]'); if (nav) { setView(nav.dataset.nav); return; }
     const col = t.closest('[data-col]');
@@ -865,7 +1192,7 @@
     const alb = t.closest('[data-album]'); if (alb) { saveScroll(); S.albumId = alb.dataset.album; render(); return; }
     const open = t.closest('[data-open]'); if (open) { const v = S.viewer; const i = v.list.findIndex((x) => x.id === open.dataset.open); if (i >= 0) { v.i = i; paintViewer(); } else { v.list = [S.src.item(open.dataset.open), ...S.src.similar(open.dataset.open, 30)]; v.i = 0; paintViewer(); } return; }
     const day = t.closest('[data-day]');
-    if (day) { const row = S.layout.rows[Number(day.dataset.day)]; const all = row.g.items.every((i) => S.selected.has(i.id)); row.g.items.forEach((i) => all ? S.selected.delete(i.id) : S.selected.add(i.id)); refreshTiles(); return; }
+    if (day) { const [ri, hi] = day.dataset.day.split('|').map(Number); const its = S.layout.rows[ri].heads[hi].g.items; const all = its.every((i) => S.selected.has(i.id)); its.forEach((i) => all ? S.selected.delete(i.id) : S.selected.add(i.id)); refreshTiles(); return; }
     const tile = t.closest('.ph-tile');
     if (tile) {
       if (t.closest('.ph-check') || S.selected.size || e.shiftKey || e.metaKey || e.ctrlKey) { toggleSelect(tile.dataset.id, e.shiftKey); return; }
@@ -874,7 +1201,14 @@
     const typ = t.closest('[data-type]'); if (typ) { S.filters.type = typ.dataset.type || undefined; render(); return; }
     const act = t.closest('[data-act]'); if (!act) return;
     const a = act.dataset.act;
-    if (a === 'connect' || a === 'settings') openSheet();
+    if (a === 'connect' || a === 'settings') openSheet(act.dataset.provider);
+    else if (a === 'reload') { S.src.load(render); render(); }
+    else if (a === 'density') { S.density = { small: 'medium', medium: 'large', large: 'small' }[S.density] || 'medium'; store.set('density', S.density); render(); }
+    else if (a === 'archive-sel') hide([...S.selected], 'archived', true);
+    else if (a === 'trash-sel') hide([...S.selected], 'trashed', true);
+    else if (a === 'restore-sel') hide([...S.selected], 'trashed', false);
+    else if (a === 'v-archive') hide([S.viewer.list[S.viewer.i].id], 'archived', true);
+    else if (a === 'v-trash') hide([S.viewer.list[S.viewer.i].id], 'trashed', true);
     else if (a === 'sample') { S.onboarding = false; store.set('sample_ok', true); render(); }
     else if (a === 'clearq') { S.query = ''; render(); }
     else if (a === 'clearf') { S.filters = {}; render(); }
@@ -883,7 +1217,6 @@
     else if (a === 'fav-sel') { toggleFav([...S.selected], true); toast(S.selected.size + ' added to Favorites'); S.selected.clear(); render(); }
     else if (a === 'album-sel') { const ids = [...S.selected]; addToAlbum(ids).then(() => { S.selected.clear(); render(); }); }
     else if (a === 'new-album') addToAlbum([]).then(render);
-    else if (a === 'banner-ok') { store.set('banner_seen_' + S.conn.namespace, true); render(); }
     else if (a === 'recheck') connLoad(true);
     else if (a === 'v-close') closeViewer();
     else if (a === 'v-prev') move(-1);
@@ -892,7 +1225,7 @@
     else if (a === 'v-info') { S.viewer.info = !S.viewer.info; store.set('info_open', S.viewer.info); paintViewer(); }
     else if (a === 'v-play') playSample();
     else if (a === 'sheet-close') closeSheet();
-    else if (a === 'forget') connForget();
+    else if (a === 'forget') connForget(act.dataset.provider);
   }
   function onChange(e) {
     const s = e.target.closest('[data-filter]');
@@ -907,7 +1240,7 @@
       else if (e.key === 'ArrowLeft') { e.preventDefault(); move(-1); }
       else if (e.key === 'i' || e.key === 'I') { S.viewer.info = !S.viewer.info; store.set('info_open', S.viewer.info); paintViewer(); }
       else if (e.key === 'f' || e.key === 'F') { toggleFav([S.viewer.list[S.viewer.i].id]); paintViewer(); }
-      else if (e.key === ' ' && S.viewer.list[S.viewer.i].type === 'video') { e.preventDefault(); playSample(); }
+      else if (e.key === ' ' && S.viewer.list[S.viewer.i].type === 'video' && !S.viewer.list[S.viewer.i].src) { e.preventDefault(); playSample(); }
       return;
     }
     if (e.target.matches && e.target.matches('input, select, textarea')) return;
@@ -946,16 +1279,19 @@
   }
 
   // ── Connection sheet ───────────────────────────────────────────────────
-  function openSheet() {
-    const c = S.conn;
+  function openSheet(which) {
+    const p = PROVIDER[which] ? which : (PROVIDER[S.src.kind] ? S.src.kind : 'minipeek');
+    const o = PROVIDER[p];
+    const c = connOf(p);
     const layer = S.el.querySelector('.ph-layer');
     const status = c.configured ? '<div class="ph-conn-status ' + (c.status === 'connected' ? 'ok' : 'bad') + '"><i></i>' + (c.status === 'connected' ? 'Connected to <b>' + esc(c.namespace_name || c.namespace) + '</b>' : esc(c.message || 'Not reachable')) + '</div>' : '';
-    layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off"><div class="ph-sheet-head"><b>' + (c.configured ? 'Your Mixpeek' : 'Connect Mixpeek') + '</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
-      + '<p class="ph-hint">Photos reads one Mixpeek namespace as your library. Use a Mixpeek you run yourself or a hosted one. The key stays on this amux; it is never sent to your browser.</p>' + status
-      + '<label class="ph-field" data-field="endpoint"><span>API endpoint</span><input name="endpoint" class="input" inputmode="url" placeholder="https://api.mixpeek.com or http://localhost:8000" value="' + esc(c.endpoint || '') + '" required></label>'
-      + '<label class="ph-field" data-field="api_key"><span>API key <em>optional for a local instance</em></span><input name="api_key" class="input" type="password" placeholder="' + (c.key_set ? 'Saved. Leave blank to keep it.' : 'mxp_sk_…') + '"></label>'
-      + '<label class="ph-field" data-field="namespace"><span>Namespace ID</span><input name="namespace" class="input" placeholder="ns_…" value="' + esc(c.namespace || '') + '" required></label>'
-      + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions">' + (c.configured ? '<button type="button" class="ph-btn" data-act="forget">Disconnect</button>' : '<a class="ph-btn" href="https://mixpeek.com" target="_blank" rel="noopener">Get started with Mixpeek</a>')
+    layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off" data-provider="' + p + '"><div class="ph-sheet-head"><b>Your library</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
+      + '<div class="ph-switch wide" role="tablist" aria-label="Where it lives">' + Object.entries(PROVIDER).map(([k, v]) => '<button type="button" role="tab" data-act="settings" data-provider="' + k + '" aria-selected="' + (k === p) + '" class="' + (k === p ? 'on ' : '') + (connOf(k).configured ? 'ok' : '') + '">' + v.label + '<small>' + v.where + '</small></button>').join('') + '</div>'
+      + '<p class="ph-hint">' + o.hint + '</p>' + status
+      + '<label class="ph-field" data-field="endpoint"><span>API endpoint</span><input name="endpoint" class="input" inputmode="url" placeholder="' + o.endpoint + '" value="' + esc(c.endpoint || o.endpoint) + '" required></label>'
+      + (p === 'minipeek' ? '<input name="api_key" type="hidden" value="">' : '<label class="ph-field" data-field="api_key"><span>API key</span><input name="api_key" class="input" type="password" placeholder="' + (c.key_set ? 'Saved. Leave blank to keep it.' : 'mxp_sk_…') + '"></label>')
+      + '<label class="ph-field" data-field="namespace"><span>Namespace</span><input name="namespace" class="input" placeholder="ns_…" value="' + esc(c.namespace || o.namespace) + '" required></label>'
+      + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions">' + (c.configured ? '<button type="button" class="ph-btn" data-act="forget" data-provider="' + p + '">Disconnect</button>' : '<a class="ph-btn" href="' + o.help + '" target="_blank" rel="noopener">' + o.helpLabel + '</a>')
       + '<span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">' + (c.configured ? 'Save' : 'Connect') + '</button></div></form>';
     const form = layer.querySelector('form');
     form.addEventListener('submit', (e) => { e.preventDefault(); connSave(form); });

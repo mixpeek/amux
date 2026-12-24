@@ -738,6 +738,31 @@ pub trait HttpTransport: Send + Sync {
     ) -> Result<(u16, Value), String> {
         Err("post_form_basic not implemented by this transport".into())
     }
+    /// POST JSON to a Mixpeek API, which picks the namespace from the
+    /// `X-Namespace` header (`integrations/mixpeek.rs`). Defaulted to an error
+    /// like `post_raw`, so an older mock fails the caller loudly.
+    async fn post_json_ns(
+        &self,
+        _url: &str,
+        _bearer: Option<&str>,
+        _namespace: &str,
+        _body: &Value,
+    ) -> Result<(u16, Value), String> {
+        Err("post_json_ns not implemented by this transport".into())
+    }
+    /// GET bytes, one HTTP range at a time: a photo's or a video's own file.
+    async fn get_range(&self, _url: &str, _range: Option<&str>) -> Result<RangeReply, String> {
+        Err("get_range not implemented by this transport".into())
+    }
+}
+
+/// One answer of `get_range`: the bytes, and the headers a player needs.
+#[derive(Clone, Debug, Default)]
+pub struct RangeReply {
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub content_range: Option<String>,
+    pub body: Vec<u8>,
 }
 
 /// Production transport (reqwest, 30s timeout — the Python side bounds each
@@ -831,6 +856,30 @@ impl HttpTransport for ReqwestTransport {
         let status = res.status().as_u16();
         let text = res.text().await.map_err(|e| e.to_string())?;
         Ok((status, text))
+    }
+    async fn post_json_ns(
+        &self,
+        url: &str,
+        bearer: Option<&str>,
+        namespace: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), String> {
+        let mut req = self.client.post(url).header("X-Namespace", namespace).json(body);
+        if let Some(t) = bearer {
+            req = req.bearer_auth(t);
+        }
+        to_pair(req.send().await.map_err(|e| e.to_string())?).await
+    }
+    async fn get_range(&self, url: &str, range: Option<&str>) -> Result<RangeReply, String> {
+        let mut req = self.client.get(url);
+        if let Some(r) = range {
+            req = req.header("range", r);
+        }
+        let res = req.send().await.map_err(|e| e.to_string())?;
+        let head = |n: &str| res.headers().get(n).and_then(|h| h.to_str().ok()).map(str::to_string);
+        let (status, content_type, content_range) = (res.status().as_u16(), head("content-type"), head("content-range"));
+        let body = res.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        Ok(RangeReply { status, content_type, content_range, body })
     }
     async fn post_json_with_header(
         &self,

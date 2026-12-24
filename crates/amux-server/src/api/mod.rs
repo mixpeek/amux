@@ -218,6 +218,7 @@ pub(crate) mod pane_prompts;
 pub mod pages;
 pub mod page_api;
 pub mod photos;
+mod photos_query;
 pub mod palette;
 pub mod palette_history;
 pub mod pinned;
