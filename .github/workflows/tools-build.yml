@@ -228,6 +228,11 @@ jobs:
             bash "${{ matrix.web }}" --skip-build
           fi
           python3 "$GITHUB_WORKSPACE/amux-src/scripts/tools/amux_tools.py" web-unpack "$DIST" "$RUNNER_TEMP/out/web"
+          # A copy packed once here is what a browser on another machine gets
+          # (api/tools.rs serve_file): GridCraft's 39.9 MB program is 11.1 MB
+          # this way and 14.9 MB when the server gzips it on every open.
+          find "$RUNNER_TEMP/out/web" -type f \( -name '*.wasm' -o -name '*.js' \) -size +500k -print0 |
+            while IFS= read -r -d '' f; do [ -e "$f.br" ] || brotli -q 9 -w 24 -k "$f"; done
       - name: Describe the build
         env:
           ID: ${{ matrix.id }}

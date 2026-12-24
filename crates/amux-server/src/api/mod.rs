@@ -329,7 +329,7 @@ pub mod workers_deadletters;
 use crate::db::SharedStore;
 use axum::Router;
 use std::{sync::Arc, time::Instant};
-use tower_http::compression::CompressionLayer;
+use tower_http::compression::{predicate::{DefaultPredicate, Predicate}, CompressionLayer};
 
 /// Shared application state for handlers.
 #[derive(Clone)]
@@ -1091,7 +1091,8 @@ pub fn router_with_connector_transport(
     // Transparent gzip compression for every response whose client sends
     // Accept-Encoding: gzip. Board slim drops from 690KB to 162KB,
     // sessions from 149KB to 21KB, and the SPA shell from 215KB to 46KB.
-    let app = app.layer(CompressionLayer::new());
+    // A Craft app's program is sent as it is or already compressed (tools::AsIs).
+    let app = app.layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(tools::may_compress)));
 
     // Structured request log (AMUX-2605): the OUTERMOST wrap, so every
     // request — including alias-rewritten and fallback paths — is recorded

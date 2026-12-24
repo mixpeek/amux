@@ -229,6 +229,12 @@ fn exts(id: &str, installed: &Value, key: &str) -> Vec<String> {
     out
 }
 
+/// One line of an app's guidance: the installer's registry, else the one this
+/// server was built with, so an older checkout still says what an app is for.
+fn guide(id: &str, reg: Option<&Value>, key: &str) -> Value {
+    reg.and_then(|r| r.get(key)).or_else(|| SHIPPED["tools"][id].get(key)).cloned().unwrap_or(Value::Null)
+}
+
 /// Where an app's files live, shared by the owner (the Craft tab) and workers
 /// (the craft MCP proxy grants it): `$AMUX_CRAFT_DIR/<id>`; else ~/Craft/<id>
 /// for the real amux home (~/.amux), and `<AMUX_HOME>/craft/<id>` for any
@@ -293,6 +299,11 @@ async fn list() -> Response {
             tools.push(json!({
                 "id": id,
                 "about": reg_tools.get(id).and_then(|r| r.get("about")),
+                // Which app for what, written once in the registry.
+                "use_for": guide(id, reg_tools.get(id), "use_for"),
+                "instead": guide(id, reg_tools.get(id), "instead"),
+                "saves": guide(id, reg_tools.get(id), "saves"),
+                "limits": guide(id, reg_tools.get(id), "limits"),
                 "repo": t.get("repo"),
                 "registered": reg_tools.contains_key(id),
                 // false: a tool workers call through MCP that edits no files
@@ -384,17 +395,77 @@ fn content_type(path: &str) -> &'static str {
 }
 
 /// GET /tools/{id}/ and /tools/{id}/{*rest}: the app's installed browser build.
-pub async fn serve_root(Path(id): Path<String>) -> Response {
-    serve_file(&id, "index.html")
+pub async fn serve_root(Path(id): Path<String>, headers: HeaderMap) -> Response {
+    serve_file(&id, "index.html", &headers).await
 }
 
-pub async fn serve(Path((id, rest)): Path<(String, String)>) -> Response {
-    serve_file(&id, if rest.is_empty() { "index.html" } else { &rest })
+pub async fn serve(Path((id, rest)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    serve_file(&id, if rest.is_empty() { "index.html" } else { &rest }, &headers).await
 }
 
-fn serve_file(id: &str, rest: &str) -> Response {
+/// Set on a response the router's gzip layer must leave alone (api/mod.rs).
+#[derive(Clone, Copy)]
+pub struct AsIs;
+
+/// The router's compression rule: the default one, minus responses marked
+/// [`AsIs`]. An app's program is 10 to 200 MB, and gzipping it again for every
+/// open was about a third of the wait (2026-12-24, docs/design/external-tools.md).
+pub fn may_compress(_: StatusCode, _: axum::http::Version, _: &HeaderMap, ext: &axum::http::Extensions) -> bool {
+    ext.get::<AsIs>().is_none()
+}
+
+/// The page's own script for an app with no `craft-web-host` of its own
+/// (registry `"bridge": "amux-page"`; static/craft-bridge.js says how it works).
+const BRIDGE: &str = "amux-bridge.js";
+
+fn with_bridge(id: &str, html: Vec<u8>) -> Vec<u8> {
+    let tool = &SHIPPED["tools"][id];
+    if tool["bridge"] != "amux-page" {
+        return html;
+    }
+    let text = String::from_utf8_lossy(&html);
+    // First in <head>: it has to see the listeners the app adds as it starts.
+    let Some(at) = text.find("<head").and_then(|h| text[h..].find('>').map(|e| h + e + 1)) else {
+        tracing::warn!(tool = id, verdict = "tool_bridge_no_head", measured = true, n_considered = 1,
+            "the app's page has no <head>, so it cannot be given amux's file bridge and will not open files");
+        return html;
+    };
+    let flag = |key: &str, attr: &'static str| if tool[key] == true { attr } else { "" };
+    let flags = format!("{}{}", flag("start_dialog", " data-start-dialog"), flag("own_save_name", " data-own-save-name"));
+    let native: Vec<&str> = tool["native"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let tag = format!("<script src=\"{BRIDGE}?v={}\" data-app=\"{id}\" data-native=\"{}\"{flags}></script>",
+        amux_dashboard::asset_version(), native.join(" "));
+    format!("{}{tag}{}", &text[..at], &text[at..]).into_bytes()
+}
+
+/// Whether a build's file carries its content's hash in its path (Trunk's
+/// `x-a270a93d6ad3629_bg.wasm`): 12 or more hex digits in a row, one a number.
+/// Only such a file never changes under its name. `anicraft_bg.wasm`,
+/// `filmcraft_web_bg.wasm` and `parts.txt` do, at every update.
+fn hashed_name(rest: &str) -> bool {
+    rest.split(|c: char| !c.is_ascii_hexdigit()).any(|run| run.len() >= 12 && run.bytes().any(|b| b.is_ascii_digit()))
+}
+
+/// Whether the browser asking is on this machine, by the name it asked for.
+/// Bytes sent to itself cost less than compressing and inflating them.
+fn same_machine(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    let name = if host.starts_with('[') { host.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+    let name = name.trim_start_matches('[');
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn accepts(headers: &HeaderMap, coding: &str) -> bool {
+    headers.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).any(|p| {
+        let mut parts = p.split(';').map(str::trim);
+        parts.next().is_some_and(|c| c.eq_ignore_ascii_case(coding)) && !parts.any(|q| matches!(q, "q=0" | "q=0.0" | "q=0.00" | "q=0.000"))
+    })
+}
+
+async fn serve_file(id: &str, rest: &str, req: &HeaderMap) -> Response {
+    let not_found = || (StatusCode::NOT_FOUND, "not found").into_response();
     if !valid_id(id) || rest.split('/').any(|seg| seg == ".." || seg.starts_with('.')) || rest.contains('\\') {
-        return (StatusCode::NOT_FOUND, "not found").into_response();
+        return not_found();
     }
     let base = tools_root().join(id).join("web").join("current");
     let Ok(base) = base.canonicalize() else {
@@ -402,24 +473,72 @@ fn serve_file(id: &str, rest: &str) -> Response {
             "a tool's browser build was asked for and is not installed");
         return (StatusCode::NOT_FOUND, "this app's browser build is not installed; scripts/tools/sync.py installs it").into_response();
     };
-    let Ok(file) = base.join(rest).canonicalize() else {
-        return (StatusCode::NOT_FOUND, "not found").into_response();
+    let set = |resp: &mut Response, ct: &'static str, cache: &'static str| {
+        let h = resp.headers_mut();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+        h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     };
-    if !file.starts_with(&base) || !file.is_file() {
-        return (StatusCode::NOT_FOUND, "not found").into_response();
+    const FOREVER: &str = "public, max-age=31536000, immutable";
+    if rest == BRIDGE {
+        let Some(js) = amux_dashboard::asset("craft-bridge.js") else { return not_found() };
+        let mut resp = js.into_owned().into_response();
+        // Asked for with the dashboard's content version in its address.
+        set(&mut resp, content_type(rest), FOREVER);
+        return resp;
     }
-    let Ok(bytes) = std::fs::read(&file) else {
-        return (StatusCode::NOT_FOUND, "not found").into_response();
-    };
-    let ct = content_type(rest);
-    // index.html names the hashed files of the build it belongs to, so it is
-    // revalidated; the hashed files never change under their name.
-    let cache = if rest.ends_with(".html") { "no-cache" } else { "public, max-age=31536000, immutable" };
-    let mut resp = bytes.into_response();
+    let Ok(file) = base.join(rest).canonicalize() else { return not_found() };
+    if !file.starts_with(&base) || !file.is_file() {
+        return not_found();
+    }
+    if rest.ends_with(".html") {
+        let Ok(bytes) = tokio::fs::read(&file).await else { return not_found() };
+        let page = if rest == "index.html" { with_bridge(id, bytes) } else { bytes };
+        let mut resp = page.into_response();
+        set(&mut resp, content_type(rest), "no-cache");
+        return resp;
+    }
+    // A file whose name can stay the same across updates is asked about each
+    // time, and answered 304 while this build is the installed one.
+    let hashed = hashed_name(rest);
+    let build = base.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    // Weak: the raw and the compressed copy are the same file to a browser.
+    let etag = format!("W/\"{build}\"");
+    let cache = if hashed { FOREVER } else { "no-cache" };
+    let known = req.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
+    let etag = HeaderValue::from_str(&etag).ok();
+    if known {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        set(&mut resp, content_type(rest), cache);
+        if let Some(e) = etag { resp.headers_mut().insert(header::ETAG, e); }
+        return resp;
+    }
+    let local = same_machine(req);
+    // The builder leaves `<file>.br` beside each large file.
+    let packed = PathBuf::from(format!("{}.br", file.display()));
+    let br = !local && accepts(req, "br") && packed.is_file();
+    let Ok(f) = tokio::fs::File::open(if br { &packed } else { &file }).await else { return not_found() };
+    let len = f.metadata().await.map(|m| m.len()).ok();
+    let body = futures::stream::unfold(f, |mut f| async move {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 256 * 1024];
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => { buf.truncate(n); Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), f)) }
+            Err(e) => Some((Err(e), f)),
+        }
+    });
+    let mut resp = axum::body::Body::from_stream(body).into_response();
+    set(&mut resp, content_type(rest), cache);
     let h = resp.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if let Some(e) = etag { h.insert(header::ETAG, e); }
+    if br { h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("br")); }
+    if local || br {
+        if let Some(n) = len { h.insert(header::CONTENT_LENGTH, HeaderValue::from(n)); }
+        resp.extensions_mut().insert(AsIs);
+    }
     resp
 }
 
@@ -427,14 +546,46 @@ fn serve_file(id: &str, rest: &str) -> Response {
 mod tests {
     use super::*;
 
-    #[test]
-    fn ids_and_paths_that_could_leave_the_build_are_refused() {
+    #[tokio::test]
+    async fn ids_and_paths_that_could_leave_the_build_are_refused() {
         assert!(valid_id("figcraft"));
         assert!(!valid_id("../x") && !valid_id("Fig") && !valid_id(""));
         for bad in ["../state.json", "a/../../x", ".hidden", "a\\b"] {
-            let r = serve_file("figcraft", bad);
+            let r = serve_file("figcraft", bad, &HeaderMap::new()).await;
             assert_eq!(r.status(), StatusCode::NOT_FOUND, "{bad}");
         }
+    }
+
+    #[test]
+    fn only_a_name_with_its_hash_is_kept_forever() {
+        for yes in ["designcraft-web-a270a93d6ad3629_bg.wasm", "app/photocraft-web-5096e1ba37a9ce47.part-aa", "snippets/eframe-d31a8450ea12dfc1/inline0.js"] {
+            assert!(hashed_name(yes), "{yes}");
+        }
+        for no in ["anicraft_bg.wasm", "anicraft.js", "filmcraft_web_bg.wasm", "app/parts.txt", "effectcraft_web.js", "guide/index.html"] {
+            assert!(!hashed_name(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn only_an_app_without_a_bridge_gets_ours_first_in_its_head() {
+        let page = b"<!doctype html><html><head lang=x><script>app()</script></head></html>".to_vec();
+        let out = String::from_utf8(with_bridge("anicraft", page.clone())).unwrap();
+        let (ours, theirs) = (out.find(BRIDGE).expect("injected"), out.find("app()").unwrap());
+        assert!(ours < theirs, "{out}");
+        assert!(out.contains("data-app=\"anicraft\" data-native=\".anicraft\""), "{out}");
+        assert_eq!(with_bridge("figcraft", page.clone()), page, "FigCraft speaks for itself");
+        assert_eq!(with_bridge("no-such-app", page.clone()), page);
+        assert_eq!(with_bridge("anicraft", b"<p>no head".to_vec()), b"<p>no head");
+    }
+
+    #[test]
+    fn this_machine_is_told_by_the_name_it_asked_for() {
+        let h = |host: &str| { let mut m = HeaderMap::new(); m.insert(header::HOST, HeaderValue::from_str(host).unwrap()); m };
+        for yes in ["localhost:8824", "127.0.0.1:8824", "[::1]:8824", "LOCALHOST"] { assert!(same_machine(&h(yes)), "{yes}"); }
+        for no in ["mac.tail1234.ts.net", "192.168.1.4:8824", "localhost.example.com", ""] { assert!(!same_machine(&h(no)), "{no}"); }
+        let mut m = HeaderMap::new();
+        m.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip, br;q=0.9, zstd;q=0"));
+        assert!(accepts(&m, "br") && accepts(&m, "gzip") && !accepts(&m, "zstd") && !accepts(&m, "deflate"));
     }
 
     #[test]

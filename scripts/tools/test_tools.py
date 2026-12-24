@@ -4,6 +4,7 @@ build plan, the installer's check-then-switch, and the worker MCP proxy, against
 a fake app CLI that speaks MCP. No network."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -147,6 +148,18 @@ class Plan(unittest.TestCase):
         for tid, t in self.tools.items():
             for e in t["native"]:
                 self.assertEqual(owner.setdefault(e, tid), tid, f"two apps own {e}")
+
+    def test_every_app_says_what_it_is_for_and_the_guide_is_current(self):
+        ids = set(self.tools)
+        for tid, t in self.tools.items():
+            for k in ("about", "use_for", "instead", "saves"):
+                self.assertTrue(t[k], f"{tid} has no {k}")
+            self.assertIn(t["group"], dict(self.at.GROUPS), tid)
+            # An app named as the better choice is one amux has, and not itself.
+            named = {w for w in re.findall(r"[a-z]+craft|blender", t["instead"])}
+            self.assertTrue(named <= ids - {tid}, f"{tid} points to {named - (ids - {tid})}")
+        with open(os.path.join(HERE, "..", "..", "docs", "craft-apps.md")) as f:
+            self.assertEqual(f.read(), self.at.guide_md(self.tools), "run scripts/tools/amux_tools.py guide")
 
     def test_newest_release_wins_nightly_included_drafts_skipped(self):
         up = self.at.resolve(self.tools["figcraft"], self.fake_get)
@@ -483,6 +496,16 @@ class Proxy(unittest.TestCase):
         shutil.rmtree(self.home, ignore_errors=True)
         shutil.rmtree(self.repo, ignore_errors=True)
         shutil.rmtree(self.lib, ignore_errors=True)
+
+    def test_craft_apps_says_which_app_to_use_for_what(self):
+        os.makedirs(os.path.join(self.home, "tools", "lib"), exist_ok=True)
+        shutil.copy(os.path.join(HERE, "..", "..", "tools", "registry.json"), os.path.join(self.home, "tools", "lib", "registry.json"))
+        with open(os.path.join(self.home, "tools", "chosen.json"), "w") as f:
+            json.dump({"apps": ["figcraft"]}, f)
+        _, said = self.call("craft_apps", {})
+        self.assertIn("Screens for an app or website", said)
+        self.assertIn("vectorcraft", said.split("Not chosen")[0], "it names the better app for a similar job")
+        self.assertRegex(said.split("Not chosen")[1], r"anicraft \(Drawn 2D animation")
 
     def test_calls_in_flight_still_answer_after_the_client_closes(self):
         msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
