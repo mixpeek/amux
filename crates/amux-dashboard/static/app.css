@@ -8533,6 +8533,13 @@ select.input { height:var(--control-height); }
 .rec-screen-row { display:flex; align-items:center; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; min-width:0; }
 .rec-screen-row > * { flex:0 0 auto; }
 .rec-screen-row [hidden] { display:none; }
+.rec-notetakers { display:flex; flex-direction:column; gap:var(--space-2); }
+.rec-notetakers[hidden] { display:none; }
+.rec-nt { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3); border:1px solid var(--border); border-radius:var(--radius-md, 8px); }
+.rec-nt-text { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+.rec-nt-text > * { overflow:hidden; text-overflow:ellipsis; }
+.rec-nt-text span { color:var(--dim); font-size:var(--fs-sm, 12px); }
+.rec-nt[data-bad] .rec-nt-text span { color:var(--red); }
 .rec-screen-mode { width:auto; min-height:36px; }
 .rec-screen-window { width:auto; max-width:320px; min-height:36px; }
 .rec-screen-state { font-variant-numeric:tabular-nums; color:var(--red); white-space:nowrap; }

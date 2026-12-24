@@ -1290,6 +1290,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="rec-screen-row" role="group" aria-label="Start a recording">
         <button id="rec-screen-btn" class="btn primary rec-start-btn" type="button" onclick="_scrToggle()" aria-pressed="false">Record screen</button>
         <button id="recorder-btn" class="btn rec-start-btn" type="button" onclick="_recorderToggle()" aria-pressed="false">Record mic</button>
+        <button id="rec-join-btn" class="btn rec-start-btn" type="button" onclick="_ntAsk()" title="amux joins the call as a notetaker, records it and names who said what">Join a meeting</button>
         <select id="rec-screen-mode" class="input rec-screen-mode" aria-label="What part of the screen" onchange="_scrSetMode(this.value)" hidden>
           <option value="display">Entire screen</option>
           <option value="window">A window</option>
@@ -1310,6 +1311,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button id="recorder-pause" class="btn" type="button" onclick="_recorderPauseToggle()" hidden>Pause</button>
         <button id="rec-stop" class="btn danger" type="button" onclick="_recStop()" hidden>Stop</button>
       </div>
+      <div id="rec-notetakers" class="rec-notetakers" role="status" aria-live="polite" hidden></div>
       <div id="recorder-status" class="recorder-status" role="status" aria-live="polite"></div>
       <div id="rec-screen-help" class="ui-help rec-screen-help"></div>
       <div class="ui-help rec-screen-consent">Recording a call may require everyone's consent where they are.</div>
@@ -1397,6 +1399,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <label class="recorder-check" id="rec-screen-camera-row"><input id="rec-screen-camera" type="checkbox" onchange="_scrSetPref('camera', this.checked)"> Show my camera in a bubble while recording the screen (Mac app; the camera is on only while a recording runs)</label>
       <div id="recorder-transcriber" class="ui-help"></div>
       <label class="recorder-check"><input id="recorder-opt-live" type="checkbox" onchange="_recorderSetOption('live', this.checked)"> Transcribe live while recording, so the words so far are saved if anything goes wrong</label>
+      <label class="recorder-check">Google account the notetaker joins with <input id="rec-nt-account" class="input" type="email" autocomplete="off" placeholder="the first one signed in to Chrome" onchange="_ntSetAccount(this.value)"></label>
       <label class="recorder-check"><input id="recorder-opt-notes" type="checkbox" onchange="_recorderSetOption('notes', this.checked)"> Write meeting notes from the transcript and your notes</label>
       <label class="recorder-check"><input id="recorder-opt-organize" type="checkbox" onchange="_recorderSetOption('organize', this.checked)"> Work out what the meeting is about and file it with the workers and groups it concerns</label>
       <div id="recorder-opt-help" class="ui-help"></div>

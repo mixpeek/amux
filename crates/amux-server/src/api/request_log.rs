@@ -5020,6 +5020,15 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/recordings/sessions/{id}/live",
         methods: &["GET", "POST"],
     },
+    // The meeting notetaker (api/notetaker.rs).
+    RouteEntry {
+        path: "/api/recordings/notetaker",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/recordings/notetaker/{id}/{action}",
+        methods: &["POST"],
+    },
     RouteEntry {
         path: "/api/recordings/sessions/{id}/notes",
         methods: &["PUT"],

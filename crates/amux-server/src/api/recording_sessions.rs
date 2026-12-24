@@ -146,7 +146,7 @@ fn meta_of(m: &Value, ended_at: Option<i64>, now: i64) -> Result<RecordingMeta, 
     recordings::parse_meta(&q, "", now)
 }
 
-async fn open_route(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+pub(crate) async fn open_route(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let now = now_ms();
     if let Err((s, m)) = meta_of(&body, None, now) {
         return err(s, m);
@@ -412,7 +412,7 @@ async fn list_route(State(state): State<AppState>) -> Response {
 
 // ---- finish --------------------------------------------------------------------
 
-async fn finish_route(State(state): State<AppState>, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Response {
+pub(crate) async fn finish_route(State(state): State<AppState>, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Response {
     let dir = match recordings::folder(&state).await {
         Ok(d) => d,
         Err(r) => return r,
