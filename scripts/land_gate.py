@@ -1365,7 +1365,26 @@ def pool_queue_dir():
     return d
 
 
-def pool_stack(repo, base, heads):
+def pool_batch_message(repo, base, head, tiers):
+    """The stack commit's message. It squashes the change, so the pool's
+    revert check reads only this message: carry each squashed commit's own
+    Revert: line, and only when every [deep], [owner] or migration commit in
+    the change has one, so a change missing one is still refused. Without it
+    every [deep] change came back revert_missing (land b8bb28762d60-73253-0)."""
+    msg = "land batch: %s" % head[:12]
+    if tiers is None:
+        return msg
+    if revert_leg(repo, base, head, tiers)["missing"]:
+        return msg
+    lines = []
+    for c in git(repo, "rev-list", "--reverse", "--no-merges", "%s..%s" % (base, head)).split():
+        body = git(repo, "show", "-s", "--format=%B", c)
+        for m in re.finditer(r"^Revert:\s*(\S.*)$", body, re.M | re.I):
+            lines.append("Revert: %s %s" % (c[:12], m.group(1).strip()))
+    return msg + ("\n\n" + "\n".join(lines) if lines else "")
+
+
+def pool_stack(repo, base, heads, tiers=None):
     """Chain each head's change (base..head) onto base in order with
     merge-tree, no worktree. Returns ([(head, stack commit)], [heads left out])."""
     tip, chain, left = base, [], []
@@ -1375,7 +1394,7 @@ def pool_stack(repo, base, heads):
             left.append(h)
             continue
         tree = r.stdout.split()[0]
-        c = sh(["git", "-C", repo, "commit-tree", tree, "-p", tip, "-m", "land batch: %s" % h[:12]],
+        c = sh(["git", "-C", repo, "commit-tree", tree, "-p", tip, "-m", pool_batch_message(repo, base, h, tiers)],
                env=dict(os.environ, GIT_AUTHOR_NAME="amux land", GIT_AUTHOR_EMAIL="land@amux.local",
                         GIT_COMMITTER_NAME="amux land", GIT_COMMITTER_EMAIL="land@amux.local"))
         if c.returncode != 0:
@@ -1406,7 +1425,7 @@ def pool_round(repo, check=None):
         return 0
     base = reqs[0]["base"]
     batch = [r for r in reqs if r["base"] == base][:POOL_BATCH_MAX]
-    chain, left = pool_stack(repo, base, [r["head"] for r in batch])
+    chain, left = pool_stack(repo, base, [r["head"] for r in batch], load_tiers(repo)[0])
     by_head = {}
     for r in batch:
         by_head.setdefault(r["head"], []).append(r)

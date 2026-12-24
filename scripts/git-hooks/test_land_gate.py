@@ -918,6 +918,23 @@ def pool_decides_the_ci_line(tmp):
         v = lg.pool_leg(repo, base, heads["b"], sleep=sleep, clock=clock, check=fake_check)
         check("batch: a gate files its request, leads the round and gets its verdict", (v["verdict"], probes), ("pool_pass", [["b"]]))
         check("batch: and leaves nothing queued", (os.listdir(os.path.join(qd, "req")), os.listdir(os.path.join(qd, "res"))), ([], []))
+
+        # A [deep] change: the stack commit squashes it, so it must carry the
+        # change's own Revert: lines, and only when every such commit has one.
+        dtiers = lg.parse_tiers("[deep]\ndeep\n")
+        made = {}
+        for n, trailer in (("with", "\n\nRevert: git revert this"), ("without", "")):
+            g("checkout", "-q", "--detach", base)
+            open(os.path.join(repo, "deep"), "w").write(n + "\n")
+            g("add", "-A"); g("commit", "-qm", "deep " + n + trailer)
+            made[n] = g("rev-parse", "HEAD")
+        g("checkout", "-q", "main")
+        chain, _ = lg.pool_stack(repo, base, [made["with"]], dtiers)
+        check("batch: a [deep] change with its Revert: trailer passes the pool's revert check",
+              lg.revert_leg(repo, base, chain[0][1], dtiers)["verdict"], "revert_ok")
+        chain, _ = lg.pool_stack(repo, base, [made["without"]], dtiers)
+        check("batch: a [deep] change without one is still refused",
+              lg.revert_leg(repo, base, chain[0][1], dtiers)["verdict"], "revert_missing")
     finally:
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
         os.environ.pop("AMUX_LAND_CI_DIR", None)
