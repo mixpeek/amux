@@ -8,9 +8,6 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <meta name="description" content="Sign up for amux Cloud: a dedicated amux server at yourname.amux.io, from $39 a month. amux itself is free to self-host.">
   <link rel="canonical" href="https://amux.io/start/">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script src="/start/scrypt.js"></script>
   <style>
@@ -38,10 +35,9 @@
     .ready h2{margin-top:0;padding-top:0;border:0}
     @media (max-width:600px){.plans{grid-template-columns:1fr}}
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
-<link rel="stylesheet" href="/stage.css?v=20261221">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:image" content="https://amux.io/og/start.jpg">
-  <meta property="og:image:alt" content="Get amux Cloud">
+  <meta property="og:image:alt" content="Get amux Cloud. Your own server, always on.">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
   <meta property="og:title" content="Get amux Cloud: your own amux server">
@@ -54,7 +50,9 @@
   <meta name="twitter:title" content="Get amux Cloud: your own amux server">
   <meta name="twitter:description" content="Sign up for amux Cloud: a dedicated amux server at yourname.amux.io, from $39 a month. amux itself is free to self-host.">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Get amux Cloud: your own amux server", "description": "Sign up for amux Cloud: a dedicated amux server at yourname.amux.io, from $39 a month. amux itself is free to self-host.", "url": "https://amux.io/start/", "image": "https://amux.io/og/start.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -92,11 +90,11 @@
   </header>
   <main class="start-wrap">
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/cloud/">Cloud</a> <span class="sep">›</span> <span>Start</span></div>
-    <header class="st-band has-art">
+    <header class="st-band">
       <div><p class="st-kick">amux Cloud</p>
       <h1>Get amux Cloud.<span class="tt-mute"> Your own server, always on.</span></h1>
       <p class="subtitle">Your own amux server, running 24/7, ready in three to six minutes.</p></div>
-      <img src="/art/start.webp" width="1800" height="1125" alt="A terminal: install amux, start a Codex worker, send it a bug, and it fixes it">
+      <img class="st-field" src="/art/prints/lanes-clear.svg" alt="" aria-hidden="true">
     </header>
     <div id="canceled" class="free-note" style="display:none">Checkout was canceled and nothing was charged. Your choices are still below.</div>
     <ul>

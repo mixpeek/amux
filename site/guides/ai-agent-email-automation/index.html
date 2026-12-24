@@ -22,9 +22,6 @@
   <meta name="twitter:description" content="How to automate email with AI agents: send, reply, and attach files from Claude Code via amux's Gmail API integration. Multi-account, real threading, your domain and signature.">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-email-automation.jpg">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
@@ -144,9 +141,11 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -182,7 +181,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/converge-1.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>AI Agent Email Automation</span></div>
 
 

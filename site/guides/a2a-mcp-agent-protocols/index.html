@@ -21,17 +21,16 @@
   <meta name="twitter:title" content="A2A + MCP: Agent-to-Agent and Model Context Protocol Together">
   <meta name="twitter:description" content="How the two dominant agent protocols work together. Architecture, comparison, and implementation for multi-agent systems.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"A2A + MCP: How Agent-to-Agent and Model Context Protocol Work Together","description":"How Google's A2A protocol and Anthropic's MCP work together in multi-agent systems. Architecture patterns, protocol comparison, and practical implementation.","datePublished":"2026-04-22","dateModified":"2026-04-22","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","logo":{"@type":"ImageObject","url":"https://amux.io/icon-512.png"}},"image":"https://amux.io/og/guides-a2a-mcp-agent-protocols.jpg","mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/guides/a2a-mcp-agent-protocols/"}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"A2A + MCP Agent Protocols","item":"https://amux.io/guides/a2a-mcp-agent-protocols/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the difference between A2A and MCP?","acceptedAnswer":{"@type":"Answer","text":"MCP (Model Context Protocol) connects an agent to tools and data sources — it's the vertical axis. A2A (Agent-to-Agent Protocol) connects agents to each other — it's the horizontal axis. MCP gives an agent capabilities; A2A lets agents delegate tasks to peers. They solve different problems and are designed to work together."}},{"@type":"Question","name":"Do I need both A2A and MCP?","acceptedAnswer":{"@type":"Answer","text":"If you're running a single agent, MCP alone is sufficient — it connects your agent to databases, APIs, and file systems. Once you have multiple agents that need to discover and delegate to each other, A2A adds the coordination layer. Most production multi-agent systems use both."}},{"@type":"Question","name":"Can agents using different LLMs communicate via A2A?","acceptedAnswer":{"@type":"Answer","text":"Yes — that's one of A2A's primary design goals. A2A is model-agnostic. A Claude agent can delegate a task to a GPT agent or a Gemini agent via A2A without knowing or caring which model powers the other agent. The protocol abstracts the implementation behind Agent Cards and standard JSON-RPC messages."}},{"@type":"Question","name":"How does amux implement agent-to-agent communication?","acceptedAnswer":{"@type":"Answer","text":"amux implements agent-to-agent communication via a REST API that predates A2A but solves the same problems: session discovery (GET /api/sessions), message passing (POST /api/sessions/NAME/send), output peeking (GET /api/sessions/NAME/peek), shared state (notes, board), and atomic task claiming (POST /api/board/ID/claim). It's A2A-shaped without requiring A2A protocol support in the underlying agent framework."}},{"@type":"Question","name":"Is A2A production-ready in 2026?","acceptedAnswer":{"@type":"Answer","text":"A2A reached version 0.2 in early 2026 with 150+ participating organizations. It's deployed in Azure AI Foundry, Amazon Bedrock, and several enterprise platforms. The core spec (Agent Cards, tasks, streaming) is stable. Enterprise features like authentication delegation and complex workflow orchestration are still evolving."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-a2a-mcp-agent-protocols.jpg">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -67,7 +66,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/handoff-4.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>A2A + MCP Agent Protocols</span></div>
     <h1>A2A + MCP: How the Two Agent Protocols Work Together</h1>
 <p class="subtitle">MCP connects agents to tools. A2A connects agents to each other. Here's how they fit together in production systems.</p>

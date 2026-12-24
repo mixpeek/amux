@@ -19,17 +19,16 @@
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
-    <link rel="stylesheet" href="/nav.css?v=20261220">
+    <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare.jpg">
   <meta name="twitter:title" content="Comparisons | amux">
   <meta name="twitter:description" content="See how amux compares to other AI coding tools and frameworks.">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Comparisons | amux", "description": "See how amux compares to other AI coding tools and frameworks.", "url": "https://amux.io/compare/", "image": "https://amux.io/og/compare.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -65,7 +64,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="idx">
+    <img class="idx-print" src="/art/prints/lanes-wide.svg" width="2400" height="720" alt="">
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <span>Comparisons</span></div>
     <h1>Comparisons</h1><p class="subtitle">See how amux compares to other AI coding tools and frameworks.</p>
 
@@ -77,9 +77,9 @@
       </div>
       <p style="font-size:0.88rem;color:var(--fg-dim);margin:1rem 0 0;">Freelancer or agency? <a href="/start/?plan=team&amp;source=compare-index" style="color:var(--accent);">Cloud Team</a> is $69/mo for one always-on server that runs every client&rsquo;s agents, shared by your whole team at a flat price. Solo is $39/mo; self-hosting is free. Not sure which kind of tool you need? Start with <a href="/guides/best-ai-agent-multiplexers-2026/" style="color:var(--accent);">the best AI agent multiplexers</a> or <a href="/guides/best-claude-code-session-managers-2026/" style="color:var(--accent);">the best Claude Code session managers</a>.</p>
     </div>
-    <ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/compare/amux-vs-hermes-agent/" style="font-weight:500;color:var(--accent);">NEW: amux vs Hermes Agent</a><br><span style="color:var(--muted);font-size:0.85rem">NousResearch's self-improving personal AI daemon vs amux's parallel coding fleet. One agent with deep memory vs 10-50 agents coordinated by a shared kanban board.</span></li>
-<li style="margin-bottom:1rem"><a href="/compare/amux-vs-cowork/" style="font-weight:500;color:var(--accent);">NEW: amux vs Cowork</a><br><span style="color:var(--muted);font-size:0.85rem">Claude Cowork (single computer-use agent, Anthropic) vs amux (parallel coding fleet, source-available). Different scale, different model, different price.</span></li>
-<li style="margin-bottom:1rem"><a href="/compare/amux-vs-openclaw/" style="font-weight:500;color:var(--accent);">NEW: amux vs OpenClaw</a><br><span style="color:var(--muted);font-size:0.85rem">OpenClaw (messaging-native personal assistant, 347k GitHub stars) vs amux (developer fleet dashboard). Different audiences, different interfaces, complementary tools.</span></li>
+    <ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/compare/amux-vs-hermes-agent/" style="font-weight:500;color:var(--accent);">amux vs Hermes Agent</a><br><span style="color:var(--muted);font-size:0.85rem">NousResearch's self-improving personal AI daemon vs amux's parallel coding fleet. One agent with deep memory vs 10-50 agents coordinated by a shared kanban board.</span></li>
+<li style="margin-bottom:1rem"><a href="/compare/amux-vs-cowork/" style="font-weight:500;color:var(--accent);">amux vs Cowork</a><br><span style="color:var(--muted);font-size:0.85rem">Claude Cowork (single computer-use agent, Anthropic) vs amux (parallel coding fleet, source-available). Different scale, different model, different price.</span></li>
+<li style="margin-bottom:1rem"><a href="/compare/amux-vs-openclaw/" style="font-weight:500;color:var(--accent);">amux vs OpenClaw</a><br><span style="color:var(--muted);font-size:0.85rem">OpenClaw (messaging-native personal assistant, 347k GitHub stars) vs amux (developer fleet dashboard). Different audiences, different interfaces, complementary tools.</span></li>
 <li style="margin-bottom:1rem"><a href="/compare/amux-vs-symphony/" style="font-weight:500">amux vs OpenAI Symphony</a><br><span style="color:var(--muted);font-size:0.85rem">OpenAI released Symphony, a ticket-driven Codex orchestrator. Developer-driven dashboard vs autonomous pipeline. Claude Code vs Codex. Built-in kanban vs Linear dependency.</span></li>
 <li style="margin-bottom:1rem"><a href="/compare/amux-vs-conductor/" style="font-weight:500">amux vs Conductor</a><br><span style="color:var(--muted);font-size:0.85rem">Mac app for parallel agents in git worktrees vs a free-to-self-host AI engineering team on Mac or Linux with a shared board, schedules and a free phone app.</span></li>
 <li style="margin-bottom:1rem"><a href="/compare/amux-vs-vibe-kanban/" style="font-weight:500">amux vs Vibe Kanban</a><br><span style="color:var(--muted);font-size:0.85rem">Vibe Kanban went community maintained and local only in 2026. How it compares with an agent-driven board, messages, schedules and a free phone app.</span></li>

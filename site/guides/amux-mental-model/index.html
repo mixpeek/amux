@@ -19,9 +19,6 @@
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
@@ -108,12 +105,14 @@
     .mm-analogy { background: var(--surface-2); border-left:3px solid var(--accent,var(--accent)); padding:.85rem 1.1rem; border-radius:0 6px 6px 0; margin:1rem 0; }
     @media (max-width:640px){ .mm-table { font-size:.8rem; } .mm-table td:nth-child(2){ white-space:normal; } }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-amux-mental-model.jpg">
   <meta name="twitter:title" content="The amux Mental Model — Every Surface Mapped to How You Already Work">
   <meta name="twitter:description" content="Sessions are employees. The board is the task tracker. Steering is a note on someone&#x27;s desk. Skills are playbooks. Every amux surface explained through the knowledge work you already do.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -150,7 +149,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/handoff-4.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>The amux Mental Model</span></div>
 
     <h1>The amux Mental Model — Every Surface Mapped to How You Already Work</h1>

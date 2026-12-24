@@ -125,7 +125,7 @@ await p.goto(B + '/solutions/skilled-nursing-facilities/');
 await p.evaluate(() => document.addEventListener('click', e => e.preventDefault()));
 await p.click('[data-cta-loc="sol-top"] a');
 cta = await evs(p, 'cta_click');
-ok(cta.length === 1 && cta[0].goal === 'concierge_page' && cta[0].spot === 'sol-top' && cta[0].href === '/concierge/?source=solutions-skilled-nursing-facilities', 'solutions top button -> goal concierge_page ' + JSON.stringify(cta));
+ok(cta.length === 1 && cta[0].goal === 'concierge' && cta[0].spot === 'sol-top' && cta[0].href.startsWith('https://calendly.com/mixpeek/brief-chat?') && cta[0].href.includes('utm_campaign=skilled-nursing-facilities'), 'solutions top button books a call -> goal concierge ' + JSON.stringify(cta));
 ok(p.errs.length === 0, 'no JS errors on a solutions page ' + p.errs.join('|'));
 
 // Header Solutions menu: a <details> that opens by click, tap and keyboard on every page,
@@ -141,7 +141,7 @@ for (const mobile of [false, true]) {
   await p.waitForFunction(() => document.querySelector('.nav-drop > summary').getAttribute('aria-expanded') === 'true', null, { timeout: 2000 }).catch(() => {});
   ok(await menu.isVisible() && await sum.getAttribute('aria-expanded') === 'true', `${w}: click opens it, aria-expanded true`);
   ok(await p.evaluate(() => { const m = document.querySelector('.nav-drop-menu').getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; }), `${w}: open menu fits the screen`);
-  ok((await p.$$eval('.nav-drop-menu a[href^="/solutions/"]', a => a.length)) === 6, `${w}: five industries plus All solutions`);
+  ok((await p.$$eval('.nav-drop-menu a[href^="/solutions/"]', a => a.length)) === 9, `${w}: eight industries plus All solutions`);
   await p.keyboard.press('Escape');
   await p.waitForTimeout(50);
   ok(!(await menu.isVisible()) && await sum.getAttribute('aria-expanded') === 'false', `${w}: Escape closes it`);
@@ -183,7 +183,7 @@ ok(await p.locator('.nav-drop-menu').isVisible(), 'Solutions menu opens with no 
   ok(await tp.evaluate(() => [...document.querySelectorAll('#future, #how, .final')].every(e => { const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g).map(Number); return m[3] === 0 || m[0] > 200; })), 'light mode has no dark bands');
   await tp.evaluate(() => localStorage.clear());
   await tp.goto(B + '/pricing/');
-  ok(await theme() === 'dark', 'other pages still follow the OS when nothing is saved');
+  ok(await theme() === 'light', 'every page starts light when nothing is saved, on a dark OS too');
   await ctx.close();
 }
 
@@ -287,11 +287,11 @@ for (const mobile of [false, true]) {
   ok(await p.isVisible('#demo-empty') && await visible() === 0, `no match says so (${where})`);
   await p.click('#demo-clear');
   ok(await visible() === total && !await p.isVisible('#demo-empty'), `Clear search brings them back (${where})`);
-  await p.click('.filter-btn:text-is("Board")');
+  await p.click('.filter-btn:text-is("Board & schedule")');
   const board = await visible();
   await p.fill('#demo-search', 'subscribe');
   ok(board > 0 && board < total && await visible() >= 1 && await visible() <= board, `search and category filter combine (${where})`);
-  await p.waitForFunction(() => Array.from(window.posthog).some(c => Array.isArray(c) && c[1] === 'cta_click' && c[2] && c[2].goal === 'demo_search'), null, { timeout: 4000 });
+  await p.waitForFunction(() => Array.from(window.posthog).some(c => Array.isArray(c) && c[1] === 'cta_click' && c[2] && c[2].goal === 'demo_search' && c[2].label === 'subscribe'), null, { timeout: 4000 });
   cta = await evs(p, 'cta_click');
   ok(cta.filter(e => e.goal === 'demo_search' && e.spot === 'demos-search' && e.label === 'subscribe').length === 1, `search records one cta_click, goal demo_search (${where})`);
   ok(p.errs.length === 0, `no JS errors on /demos/ (${where})`);

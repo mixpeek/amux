@@ -17,21 +17,20 @@
   <meta name="twitter:title" content="amux vs nodeterm (2026): Agent Canvas on Your Desktop or Agent Team You Run from Your Phone">
   <meta name="twitter:description" content="amux vs nodeterm compared: where you work, kanban, overnight runs, phone access, team sharing, license and price. nodeterm is a desktop app that lays terminals and coding agents out as nodes on a canvas; amux runs Claude Code, Codex and Gemini CLI as a team on an always-on server you steer from a browser or phone.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs nodeterm", "item": "https://amux.io/compare/amux-vs-nodeterm/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs nodeterm: A Canvas for Your Agents, or a Team That Runs Without You?", "description": "amux vs nodeterm compared: where you work, kanban, overnight runs, phone access, team sharing, license and price. nodeterm is a desktop app that lays terminals and coding agents out as nodes on a canvas; amux runs Claude Code, Codex and Gemini CLI as a team on an always-on server you steer from a browser or phone.", "url": "https://amux.io/compare/amux-vs-nodeterm/", "datePublished": "2026-12-19", "dateModified": "2026-12-19", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-nodeterm.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-nodeterm/"}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is nodeterm?", "acceptedAnswer": {"@type": "Answer", "text": "nodeterm (eneskirca/nodeterm, nodeterm.dev) is a desktop app for macOS and Linux, with Windows in beta, that shows terminals and coding agents as draggable nodes on an infinite canvas. Each project is also a kanban board whose cards are live agent sessions. It runs Claude Code, Codex, Gemini, Antigravity, Copilot, opencode, Grok, Cursor and custom CLIs in tmux, and had about 2,600 GitHub stars in December 2026."}}, {"@type": "Question", "name": "Is nodeterm free and open source?", "acceptedAnswer": {"@type": "Answer", "text": "The app is a free download. Its source is published under the Business Source License 1.1, and each release converts to MIT four years after it ships. Reaching your sessions from outside your network goes through a relay that allows 5 device bridges a month on the free tier; Pro removes that cap, and Team Access, which shares your canvas with teammates, is $5 per seat per month."}}, {"@type": "Question", "name": "Is amux a nodeterm alternative?", "acceptedAnswer": {"@type": "Answer", "text": "For running several coding agents at once, yes. nodeterm is a desktop app you sit in, with a spatial canvas, editors, diffs and source control. amux is a server with a web dashboard, an iPhone and iPad app and a Mac app: agents claim cards from a shared board, continue after a usage limit resets, and run on a schedule, on your own machine or on an always-on amux Cloud server."}}, {"@type": "Question", "name": "Can I use nodeterm or amux from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "Both have phone apps. nodeterm mobile for iOS and Android attaches to the tmux sessions on your desktop, so you can watch an agent and type into it; the canvas and board stay on the desktop. amux's iPhone and iPad app and its web app show every worker, the board and the live terminal, and connect to a server rather than your desktop, so they work when your laptop is closed."}}, {"@type": "Question", "name": "Can nodeterm run agents overnight?", "acceptedAnswer": {"@type": "Answer", "text": "Only while the machine stays awake. nodeterm keeps a Mac from idle sleep while an agent works, but its README says no app can hold a laptop awake through a closed lid, and points to its Server Edition on a box that does not sleep. amux runs on a server by design, and amux Cloud gives you one that stays on."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:image" content="https://amux.io/og/compare-amux-vs-nodeterm.jpg">
   <meta property="og:image:alt" content="amux vs nodeterm: A Canvas for Your Agents, or a Team That Runs Without You?">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-nodeterm.jpg">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -68,7 +67,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-1.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs nodeterm</span></div>
 
     <h1>amux vs nodeterm: A Canvas for Your Agents, or a Team That Runs Without You?</h1>

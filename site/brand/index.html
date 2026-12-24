@@ -19,9 +19,6 @@
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Brand","item":"https://amux.io/brand/"}]}</script>
   <style>
@@ -68,12 +65,14 @@
     .bdl li { margin:.35rem 0; }
     @media (max-width:600px) { main.brand-main { padding-left:18px; padding-right:18px; } .bsws { grid-template-columns:1fr 1fr; } .bsw-chip { height:64px; } }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/brand.jpg">
   <meta name="twitter:title" content="amux Brand Guidelines: Logo, Colors, Type and Voice">
   <meta name="twitter:description" content="The amux brand guidelines: the logo and wordmark, the color palette with hex and tokens for dark and light, typography, shape, components and voice. The site, dashboard and apps follow this page.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -114,8 +113,21 @@
     <h1>Brand guidelines</h1>
     <p class="subtitle">The logo, colors, type, shapes and voice of amux. The website, the dashboard, the iPhone and Mac apps, emails and social posts all follow this page. When something here and something in the product disagree, this page wins and the product gets fixed.</p>
 
-    <nav class="bjump" aria-label="Sections"><a href="#logo">Logo</a><a href="#doors">Doors</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#icons">Icons</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#status">Where things stand</a><a href="#downloads">Downloads</a></nav>
+    <nav class="bjump" aria-label="Sections"><a href="#idea">Idea</a><a href="#logo">Logo</a><a href="#doors">Doors</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#icons">Icons</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#downloads">Downloads</a></nav>
 
+    <section id="idea">
+      <h2>The night shift</h2>
+      <p>You hand off in the evening. In the morning there is one thing to decide. Everything amux shows is a picture of that night, and three rules carry it.</p>
+      <ul>
+        <li><strong>Every bar is a stretch of one worker's work.</strong> The bar comes from the mark, whose crossbar is three lanes. It is the button, the label, the progress bar and the art.</li>
+        <li><strong>Color is the hour.</strong> Deep teal at night, pale sky before dawn, gold and apricot in the morning.</li>
+        <li><strong>One color means you.</strong> Burnt apricot marks the thing waiting for a person, and nothing else.</li>
+      </ul>
+      <div style="display:flex;gap:6px;margin:2rem 0 .5rem"><i style="flex:1;height:44px;border-radius:99px;background:#0B3B42" title="#0B3B42"></i><i style="flex:1;height:44px;border-radius:99px;background:#125C63" title="#125C63"></i><i style="flex:1;height:44px;border-radius:99px;background:#2F8288" title="#2F8288"></i><i style="flex:1;height:44px;border-radius:99px;background:#7DB3B0" title="#7DB3B0"></i><i style="flex:1;height:44px;border-radius:99px;background:#C9D8C8" title="#C9D8C8"></i><i style="flex:1;height:44px;border-radius:99px;background:#F6DDA6" title="#F6DDA6"></i><i style="flex:1;height:44px;border-radius:99px;background:#F5B678" title="#F5B678"></i><i style="flex:1;height:44px;border-radius:99px;background:#EC8F55" title="#EC8F55"></i></div>
+      <p class="bnote" style="display:flex;justify-content:space-between"><span>9 pm</span><span>7 am</span></p>
+      <h3>Shift prints</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:20px;margin-top:1rem"><figure style="margin:0"><img src="/art/prints/lanes-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Lanes.</b> Workers side by side across the night</figcaption></figure><figure style="margin:0"><img src="/art/prints/sunrise-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Sunrise.</b> The shift as rings around a rising sun</figcaption></figure><figure style="margin:0"><img src="/art/prints/handoff-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Handoff.</b> Work crossing from one lane to the next</figcaption></figure><figure style="margin:0"><img src="/art/prints/converge-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Converge.</b> Many lanes landing on one</figcaption></figure><figure style="margin:0"><img src="/art/prints/versus-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Versus.</b> One thin lane beside a full team</figcaption></figure><figure style="margin:0"><img src="/art/prints/rank-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Rank.</b> Bars in order</figcaption></figure><figure style="margin:0"><img src="/art/prints/dial-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Dial.</b> The shift as a clock face</figcaption></figure><figure style="margin:0"><img src="/art/prints/hours-1.svg" width="1200" height="900" alt="" loading="lazy" style="display:block;width:100%;border-radius:18px"><figcaption style="margin-top:8px;font-size:14px;color:var(--fg-mute)"><b style="color:var(--fg);font-weight:500">Hours.</b> What got done, hour by hour</figcaption></figure></div>
+    </section>
     <section id="logo">
       <h2>Logo</h2>
       <p>The <strong>mark</strong> is the app icon's A, drawn flat so it holds up at 16 pixels: two legs meet at the apex, and the crossbar is three lanes, the multiplexer. Many agents in, one place to run them. The <strong>lockup</strong> is the mark beside the wordmark; use it wherever the name is read, such as the site header and documents.</p>
@@ -142,17 +154,12 @@
     </section>
     <section id="doors">
       <h2>Three doors</h2>
-      <p>amux is one brand that reaches three kinds of people. They share the logo, the colors and the type. Each door has one color, used only to say which door you are in: a small square before its label, the matching lane in the mark, a rule along the top of its documents and video end cards, and its own primary button.</p>
-      <div class="bgrid2">
-        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/logo/mark-doors-dark.svg" alt="The amux mark with its three lanes in the three door colors" width="140" height="140"></div><div class="bstage bstage-paper"><img src="/brand/logo/mark-doors-light.svg" alt="" width="140" height="140"></div>
-          <figcaption><b>The doors in the mark.</b> Left to right: Self-host, Cloud, Concierge.</figcaption></figure>
-        <figure class="bcard"><div class="bstage bstage-ink" style="flex-direction:column;gap:14px"><img src="/brand/logo/lockup-selfhost-dark.svg" alt="amux, Self-host" height="44"><img src="/brand/logo/lockup-cloud-dark.svg" alt="amux Cloud" height="44"><img src="/brand/logo/lockup-concierge-dark.svg" alt="amux Concierge" height="44"></div>
-          <figcaption><b>Door lockups.</b> For a page, document or video that belongs to one door.</figcaption></figure>
-      </div>
+      <p>amux is one brand that reaches three kinds of people. They share the logo, the colors, the type and the art. A door is named in words, after a short teal bar.</p>
+      <div class="bcard"><div class="bstage bstage-paper" style="flex-wrap:wrap;gap:20px 48px"><img src="/brand/logo/lockup-selfhost-light.svg" alt="amux, Self-host" height="44"><img src="/brand/logo/lockup-cloud-light.svg" alt="amux Cloud" height="44"><img src="/brand/logo/lockup-concierge-light.svg" alt="amux Concierge" height="44"></div></div>
       <ul>
-        <li><strong>Self-host</strong> (teal, <code>#14FFEC</code> on dark, <code>#0D7377</code> on light): developers who run it themselves. One action: star the repo and install it.</li>
-        <li><strong>amux Cloud</strong> (blue, <code>#93C5FD</code> / <code>#1D4ED8</code>): builders who want it hosted. One action: start on Cloud.</li>
-        <li><strong>amux Concierge</strong> (apricot, <code>#FFB37A</code> / <code>#A84A00</code>): business owners and operators. One action: book a call. Concierge pages lean light.</li>
+        <li><strong>Self-host:</strong> developers who run it themselves. One action: star the repo and install it.</li>
+        <li><strong>amux Cloud:</strong> builders who want it hosted. One action: start on Cloud.</li>
+        <li><strong>amux Concierge:</strong> business owners and operators. One action: book a call.</li>
       </ul>
     </section>
     <section id="name">
@@ -168,50 +175,28 @@
 
     <section id="color">
       <h2>Color</h2>
-      <p>Graphite neutrals do almost all the work, so the agents' work and their statuses are what stand out. Teal is the one signal: the next action, things that are live, and focus. It never means a status, so it never competes with Done, Needs you or Failed.</p>
-      <h3>Brand colors</h3>
-      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#212121;color:#EEEEEE"><span>Graphite</span></div><div class="bsw-meta"><b>#212121</b><code>--bg (dark)</code><span>The ground. Dark backgrounds and the app icon tile.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#323232;color:#EEEEEE"><span>Surface</span></div><div class="bsw-meta"><b>#323232</b><code>--bg-2 (dark)</code><span>Cards, boxes and nav on graphite.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#14FFEC;color:#212121"><span>Signal Teal</span></div><div class="bsw-meta"><b>#14FFEC</b><code>--accent (dark)</code><span>The one signal: the next action, things that are live, focus.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0D7377;color:#FFFFFF"><span>Deep Teal</span></div><div class="bsw-meta"><b>#0D7377</b><code>--accent (light)</code><span>The signal on light backgrounds and for teal text.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#EEEEEE;color:#212121"><span>Paper</span></div><div class="bsw-meta"><b>#EEEEEE</b><code>--fg (dark)</code><span>Text on graphite, and the icon's second leg.</span></div></div></div>
-      <div class="bbar" aria-label="Proportions: graphite 70 percent, surface 18 percent, text 8 percent, teal 3 percent, status 1 percent"><span style="flex:70;background:#212121"></span><span style="flex:18;background:#323232"></span><span style="flex:8;background:#EEEEEE"></span><span style="flex:3;background:#14FFEC"></span><span style="flex:1;background:#FBBF24"></span></div>
-      <p class="bnote">Rough proportions on a screen: graphite 70, surface 18, text 8, teal 3, status 1.</p>
-      <h3>Interface tokens, dark (the default)</h3>
-      <p>These are the values in <code>/style.css</code> on the site. A product surface names the token, never the hex.</p>
-      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#212121;color:#EEEEEE"><span>Background</span></div><div class="bsw-meta"><b>#212121</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#323232;color:#EEEEEE"><span>Surface</span></div><div class="bsw-meta"><b>#323232</b><code>--bg-2 / --surface</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3A3A3A;color:#EEEEEE"><span>Raised</span></div><div class="bsw-meta"><b>#3A3A3A</b><code>--bg-3 / --surface-2</code><span>Inputs, hovered rows</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3F3F3F;color:#EEEEEE"><span>Border</span></div><div class="bsw-meta"><b>#3F3F3F</b><code>--line / --border</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#EEEEEE;color:#212121"><span>Text</span></div><div class="bsw-meta"><b>#EEEEEE</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#B0B0B0;color:#212121"><span>Text dim</span></div><div class="bsw-meta"><b>#B0B0B0</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#14FFEC;color:#212121"><span>Accent</span></div><div class="bsw-meta"><b>#14FFEC</b><code>--accent</code><span>One primary action per view; live; focus</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#4ADE80;color:#212121"><span>OK</span></div><div class="bsw-meta"><b>#4ADE80</b><code>--ok / --green</code><span>Done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FBBF24;color:#212121"><span>Warn</span></div><div class="bsw-meta"><b>#FBBF24</b><code>--warn</code><span>Needs you</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FF8A8A;color:#212121"><span>Error</span></div><div class="bsw-meta"><b>#FF8A8A</b><code>--err / --red</code><span>Failed, refused</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#93C5FD;color:#212121"><span>Info</span></div><div class="bsw-meta"><b>#93C5FD</b><code>--blue</code><span>Neutral information</span></div></div></div>
-      <h3>Interface tokens, light</h3>
-      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#FAFAFA;color:#212121"><span>Background</span></div><div class="bsw-meta"><b>#FAFAFA</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F1F1F1;color:#212121"><span>Surface</span></div><div class="bsw-meta"><b>#F1F1F1</b><code>--bg-2 / --surface</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#E8E8E8;color:#212121"><span>Raised</span></div><div class="bsw-meta"><b>#E8E8E8</b><code>--bg-3 / --surface-2</code><span>Inputs, hovered rows</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#DCDCDC;color:#212121"><span>Border</span></div><div class="bsw-meta"><b>#DCDCDC</b><code>--line / --border</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#212121;color:#EEEEEE"><span>Text</span></div><div class="bsw-meta"><b>#212121</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#4D4D4D;color:#EEEEEE"><span>Text dim</span></div><div class="bsw-meta"><b>#4D4D4D</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0D7377;color:#FFFFFF"><span>Accent</span></div><div class="bsw-meta"><b>#0D7377</b><code>--accent</code><span>Primary action, links, focus</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#137333;color:#FFFFFF"><span>OK</span></div><div class="bsw-meta"><b>#137333</b><code>--ok / --green</code><span>Done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#9A4A06;color:#FFFFFF"><span>Warn</span></div><div class="bsw-meta"><b>#9A4A06</b><code>--warn</code><span>Needs you</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#B91C1C;color:#FFFFFF"><span>Error</span></div><div class="bsw-meta"><b>#B91C1C</b><code>--err / --red</code><span>Failed, refused</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#1D4ED8;color:#FFFFFF"><span>Info</span></div><div class="bsw-meta"><b>#1D4ED8</b><code>--blue</code><span>Neutral information</span></div></div></div>
-      <h3>Contrast, measured</h3>
-      <table class="data-table"><thead><tr><th>Pair</th><th>Dark</th><th>Light</th><th>Needs</th></tr></thead><tbody>
-        <tr><td>Text on background</td><td>13.9 : 1</td><td>15.4 : 1</td><td>4.5</td></tr>
-        <tr><td>Dim text on surface</td><td>5.9 : 1</td><td>6.9 : 1</td><td>4.5</td></tr>
-        <tr><td>Accent on background</td><td>12.7 : 1</td><td>5.4 : 1</td><td>3.0</td></tr>
-        <tr><td>Text on an accent fill</td><td>12.7 : 1</td><td>5.6 : 1</td><td>4.5</td></tr>
-        <tr><td>Input border on background</td><td>3.3 : 1</td><td>3.3 : 1</td><td>3.0</td></tr>
-      </tbody></table>
-      <h3>Rules</h3>
-      <ul>
-        <li><strong>One teal action per view.</strong> A filled teal button is the next step. Everything else is a plain button with a border.</li>
-        <li><strong>Teal never means a status.</strong> Do not use it for success, and do not use green to mean "click here".</li>
-        <li><strong>Status needs words and a shape.</strong> Green, amber and red always come with a label and their own icon (Done, Needs you, Failed); color alone is not enough.</li>
-        <li><strong>Contrast:</strong> body text at 4.5:1 or more against its background, large text and icons at 3:1. Text on a teal fill is graphite in dark mode and white in light mode.</li>
-        <li><strong>Terminals stay dark</strong> in the light theme.</li>
-        <li><strong>A lighter or darker shade is a mix of two tokens,</strong> never a new hex.</li>
-      </ul>
-      <h3>Themes people upload</h3>
-      <p>In the app, a theme may set the background, surface, raised and accent colors. amux keeps text, lines and the status colors, so no theme can hide "Failed" or make text unreadable. An uploaded theme is checked against the contrast table above and refused with the failing pair named.</p>
+      <p>Paper and ink do almost all the work. Teal is what amux does: links, the primary button, work in progress. Apricot is what you do. The hour colors above belong to the art and never color a control.</p>
+      <h3>Light, the brand</h3>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#FCFBF8;color:#17191A"><span>Paper</span></div><div class="bsw-meta"><b>#FCFBF8</b><code>--bg</code><span>The ground of every page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FFFFFF;color:#17191A"><span>Card</span></div><div class="bsw-meta"><b>#FFFFFF</b><code>--card</code><span>Panels on paper</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F5F3EE;color:#17191A"><span>Sand</span></div><div class="bsw-meta"><b>#F5F3EE</b><code>--bg-2</code><span>Code, quiet panels</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#E4E0D8;color:#17191A"><span>Line</span></div><div class="bsw-meta"><b>#E4E0D8</b><code>--line</code><span>Hairlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#17191A;color:#FFFFFF"><span>Ink</span></div><div class="bsw-meta"><b>#17191A</b><code>--fg</code><span>Headlines and text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#64676A;color:#FFFFFF"><span>Ink, quiet</span></div><div class="bsw-meta"><b>#64676A</b><code>--fg-mute</code><span>The gray half of a headline, captions</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0D7377;color:#FFFFFF"><span>Teal</span></div><div class="bsw-meta"><b>#0D7377</b><code>--accent</code><span>Links, the primary button, working</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#D1521B;color:#FFFFFF"><span>Apricot</span></div><div class="bsw-meta"><b>#D1521B</b><code>--you</code><span>Waiting for a person, and nothing else</span></div></div></div>
+      <h3>Dark, for people who choose it</h3>
+      <p>Only on the website and in the app. Decks, videos, documents and posts are always light.</p>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#0E1617;color:#FFFFFF"><span>Night</span></div><div class="bsw-meta"><b>#0E1617</b><code>--bg</code><span>The same page at night</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#121C1D;color:#FFFFFF"><span>Card</span></div><div class="bsw-meta"><b>#121C1D</b><code>--card</code><span>Panels</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#152021;color:#FFFFFF"><span>Raised</span></div><div class="bsw-meta"><b>#152021</b><code>--bg-2</code><span>Code, quiet panels</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#EEF3F1;color:#17191A"><span>Text</span></div><div class="bsw-meta"><b>#EEF3F1</b><code>--fg</code><span>Headlines and text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#74DCCF;color:#17191A"><span>Teal</span></div><div class="bsw-meta"><b>#74DCCF</b><code>--accent</code><span>Links and the primary button</span></div></div></div>
+      <p class="bnote">A page names the token, never the hex. Text meets WCAG AA (4.5 to 1) on its ground in both themes.</p>
     </section>
     <section id="type">
       <h2>Type</h2>
       <p>One family in two cuts. IBM Plex Sans for everything people read; IBM Plex Mono for what people copy or compare. They were drawn together, so they sit on one line without clashing.</p>
       <div class="bgrid2">
-        <div class="bcard"><div class="btype-sans">IBM Plex Sans</div><p><b>Headlines, body and interface.</b> Titles, paragraphs, labels, buttons and forms. Weights 400 to 700, 16 pixels for body text, line height 1.6.</p><p class="btype-sample-sans">Run your agent team from one place</p></div>
-        <div class="bcard"><div class="btype-mono">IBM Plex Mono</div><p><b>Code and numbers.</b> Commands, code, IDs, timestamps and numbers in tables, with tabular figures. Weights 400 to 600.</p><p class="btype-sample-mono">amux board done BV-2 · 22/22 · 07:00</p></div>
+        <div class="bcard"><div class="btype-sans">IBM Plex Sans</div><p><b>Headlines, body and interface.</b> Titles, paragraphs, labels, buttons and forms. Weights 400 to 600, headlines at 500 and set tight, 16 pixels for body text, line height 1.6.</p><p class="btype-sample-sans">Hand off tonight, decide in the morning</p></div>
+        <div class="bcard"><div class="btype-mono">IBM Plex Mono</div><p><b>Commands and code.</b> Only what people type or paste. Weights 400 to 600.</p><p class="btype-sample-mono">amux board done BV-2 · 22/22 · 07:00</p></div>
       </div>
       <table class="data-table bscale"><thead><tr><th>Role</th><th>Font</th><th>Size</th><th>Weight</th></tr></thead><tbody>
-        <tr><td>Page title (h1)</td><td>Plex Sans</td><td>40 to 56 px</td><td>700</td></tr>
-        <tr><td>Section (h2)</td><td>Plex Sans</td><td>24 to 28 px</td><td>600</td></tr>
+        <tr><td>Page title (h1)</td><td>Plex Sans</td><td>40 to 80 px</td><td>500</td></tr>
+        <tr><td>Section (h2)</td><td>Plex Sans</td><td>24 to 54 px</td><td>500</td></tr>
         <tr><td>Card title (h3)</td><td>Plex Sans</td><td>16 to 18 px</td><td>600</td></tr>
         <tr><td>Body</td><td>Plex Sans</td><td>16 px</td><td>400</td></tr>
         <tr><td>Label, caption</td><td>Plex Sans</td><td>13 to 14 px</td><td>500</td></tr>
-        <tr><td>Code, commands, IDs, numbers</td><td>Plex Mono</td><td>13 to 14 px</td><td>400 to 500</td></tr>
+        <tr><td>Commands, code</td><td>Plex Mono</td><td>13 to 14 px</td><td>400 to 500</td></tr>
       </tbody></table>
       <p class="bnote">Both are free under the SIL Open Font License. Fallbacks: <code>ui-sans-serif, system-ui, sans-serif</code> and <code>ui-monospace, SFMono-Regular, Menlo, monospace</code>.</p>
     </section>
@@ -222,18 +207,18 @@
       <ul>
         <li><strong>Status has its own shape:</strong> Done is circle-check, Needs you is circle-alert, Failed is octagon-x, Working is a turning loader, Idle is circle-dashed.</li>
         <li><strong>Sizes:</strong> 16 inline with text, 20 in buttons and lists, 24 in navigation.</li>
-        <li><strong>Color:</strong> icons take the text color. Teal only for the active or live state; status colors only on status icons.</li>
+        <li><strong>Color:</strong> icons take the text color. Teal only for the active or live state; apricot only for Needs you.</li>
         <li><strong>Labels:</strong> an icon-only button is fine for close, search, menu and settings. Everything else gets a word or a tooltip, and always an aria-label. On a phone the tap area is at least 44 by 44.</li>
       </ul>
     </section>
     <section id="shape">
       <h2>Shape and space</h2>
       <ul>
-        <li><strong>Corners:</strong> 6 pixels on the site's buttons and inputs, 8 to 12 on cards, 12 on dialogs, a full pill for chips. The app icon's tile is the iOS squircle.</li>
+        <li><strong>Corners:</strong> buttons, chips and labels are full bars. Inputs 14 pixels, cards 18 to 24, large panels 28. The app icon's tile is the iOS squircle.</li>
         <li><strong>Spacing:</strong> a 2-pixel grid; most gaps are 8, 12, 16 or 24.</li>
         <li><strong>Touch:</strong> every control is at least 44 by 44 pixels on a phone, and a phone view gets one row of controls above its content.</li>
         <li><strong>Lines over shadows:</strong> separate surfaces with a 1-pixel border; keep shadows for things that float, like menus and dialogs.</li>
-        <li><strong>Motion:</strong> short and functional (150 to 200 ms). Respect reduced motion.</li>
+        <li><strong>Motion:</strong> bars fill left to right in the order the work happened, once, then hold still. Interface motion is 150 to 200 ms. Respect reduced motion.</li>
       </ul>
     </section>
 
@@ -270,16 +255,6 @@
         </ul></div>
       </div>
       <p class="bnote">Example: <em>"Your agents keep running when your laptop sleeps, and you steer them from your phone."</em></p>
-    </section>
-
-    <section id="status">
-      <h2>Where things stand</h2>
-      <p>Checked December 12, 2026. Anything marked to change follows this page next.</p>
-      <table class="data-table"><thead><tr><th>Surface</th><th>Status</th></tr></thead><tbody>
-        <tr><td>Website (amux.io)</td><td>Follows this page: graphite and teal, IBM Plex Sans and Mono, Lucide icons, the dot wordmark.</td></tr>
-        <tr><td>App icon (site favicon and PWA)</td><td>Follows this page.</td></tr>
-        <tr><td>Dashboard (browser, Mac, iPhone)</td><td>Moving to this page next: default themes, icons and type. Uploaded themes keep their ground and accent; text and status colors come from this page.</td></tr>
-      </tbody></table>
     </section>
 
     <section id="downloads">

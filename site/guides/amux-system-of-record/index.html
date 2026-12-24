@@ -19,20 +19,19 @@
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://amux.io/guides/"}, {"@type": "ListItem", "position": 3, "name": "amux as your system of record", "item": "https://amux.io/guides/amux-system-of-record/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Use amux as the System of Record for AI Agents: Connect Muse, Dots, Instinct and Codex", "description": "Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.", "url": "https://amux.io/guides/amux-system-of-record/", "datePublished": "2026-12-05", "dateModified": "2026-12-05", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/guides-amux-system-of-record.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/guides/amux-system-of-record/"}, "about": [{"@type": "Thing", "name": "System of record"}, {"@type": "Thing", "name": "Muse"}, {"@type": "Thing", "name": "Dots"}, {"@type": "Thing", "name": "Instinct"}, {"@type": "Thing", "name": "Codex"}, {"@type": "Thing", "name": "Model Context Protocol"}, {"@type": "Thing", "name": "Tailscale"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a system of record for AI agents?", "acceptedAnswer": {"@type": "Answer", "text": "The one place that records every request, who made it, which agent did the work and where the result landed. In amux that is your own server: messages have MSG ids, board cards record their author, commits cite the request they close, and amux audit shows each worker’s actions."}}, {"@type": "Question", "name": "Can Muse send work to my coding agents?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. With the /muse skill, a worker sends Muse a command and gets the answer back, and Muse can start work with muse-reply --to <worker>. Muse reads its inbox through its paired Mac, so it needs that Mac, or muse-sync on it, to reach your amux server."}}, {"@type": "Question", "name": "Can ChatGPT or Dots use amux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, through amux’s MCP connector at /mcp. You publish it from Settings, add it as a custom connector in ChatGPT and approve the connection code in amux. It can read workers and the board, message a worker, add a card and move a card."}}, {"@type": "Question", "name": "Does my amux need to be on the public internet?", "acceptedAnswer": {"@type": "Answer", "text": "No. Agents on your tailnet call the API over Tailscale. The ChatGPT connector uses a tunnel that forwards only /mcp and the OAuth paths, so the dashboard and /api stay private."}}, {"@type": "Question", "name": "Which agents can connect?", "acceptedAnswer": {"@type": "Answer", "text": "Any agent that can reach your amux server: one that can make an HTTPS call on your tailnet, add a remote MCP connector, or read and write files on the Mac running amux. amux ships skills for Muse and Codex; others use the API or the connector directly."}}]}</script>
-    <link rel="stylesheet" href="/nav.css?v=20261220">
+    <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-amux-system-of-record.jpg">
   <meta name="twitter:title" content="Use amux as the System of Record for AI Agents: Connect Muse, Dots, Instinct and Codex">
   <meta name="twitter:description" content="Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -68,7 +67,8 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/handoff-1.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>amux as your system of record</span></div>
     <h1>Use amux as the System of Record for Your AI Agents: Connect Muse, Dots, Instinct and Codex</h1>
 <p class="subtitle">One board, one message log and one commit trail for every agent you use. If an agent can reach your amux server, it can hand work to your team and read the result.</p>

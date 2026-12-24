@@ -17,21 +17,20 @@
   <meta name="twitter:title" content="amux vs agtx (2026): Two Kanban Boards for Coding Agents Compared">
   <meta name="twitter:description" content="amux vs agtx compared: the board, agents per phase, phone access, overnight runs, business tools, hosting and price. agtx is a free Apache-2.0 terminal kanban that runs Claude Code, Codex, Gemini CLI and six more in tmux worktrees, with a different agent per phase; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from an always-on server with an iPhone app, self-hosted free or on amux Cloud.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs agtx", "item": "https://amux.io/compare/amux-vs-agtx/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs agtx: Which Board Should Run Your Coding Agents?", "description": "amux vs agtx compared: the board, agents per phase, phone access, overnight runs, business tools, hosting and price. agtx is a free Apache-2.0 terminal kanban that runs Claude Code, Codex, Gemini CLI and six more in tmux worktrees, with a different agent per phase; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from an always-on server with an iPhone app, self-hosted free or on amux Cloud.", "url": "https://amux.io/compare/amux-vs-agtx/", "datePublished": "2026-12-14", "dateModified": "2026-12-14", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-agtx.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-agtx/"}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is agtx?", "acceptedAnswer": {"@type": "Answer", "text": "agtx (fynnfluegge/agtx) is a free, open-source terminal app under Apache-2.0, written in Rust, with about 1,770 GitHub stars in December 2026. It shows a kanban board in your terminal, runs each task in its own git worktree and tmux window, and can hand a task to a different coding agent per phase, for example Codex to plan, Claude Code to implement and Grok to review. It supports Claude Code, Codex, Gemini CLI, Cursor, OpenCode, Copilot, Grok, Antigravity and pi, and can serve the board to your phone as a web app while it runs."}}, {"@type": "Question", "name": "Is agtx free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. agtx is Apache-2.0 licensed and installs with one command on macOS or Linux. It needs tmux, and optionally the GitHub CLI for pull requests. You pay only for the agent subscriptions or API keys you already use."}}, {"@type": "Question", "name": "Is amux an agtx alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Both put coding agents on a kanban board and run each one in tmux. agtx is a terminal app built around one developer's task lifecycle, with spec-driven plugins, a dependency graph and a different agent per phase. amux is a server that runs your agents as a team: they claim cards from a shared board, message each other, run on a schedule and handle work beyond code, and you reach them from any browser, the iPhone app or the Mac app."}}, {"@type": "Question", "name": "Can I use agtx or amux from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "Both. agtx serves its board, diffs and live terminal to a paired phone as an installable web app, on your wifi or your tailnet, for as long as agtx is running on your computer. amux has a native iPhone and iPad app plus a web app, and because amux is a server, the phone keeps working when your laptop is closed if amux runs on another machine or on amux Cloud."}}, {"@type": "Question", "name": "Which is better for freelancers and agencies?", "acceptedAnswer": {"@type": "Answer", "text": "agtx is a strong free choice for one developer in a terminal. For several clients, amux gives each client a group of workers with its own board, rules and schedules, adds a CRM and outbound with your approval, and amux Cloud Team ($69/month) is one always-on server for every client repo, shared by your whole team at a flat price."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:image" content="https://amux.io/og/compare-amux-vs-agtx.jpg">
   <meta property="og:image:alt" content="amux vs agtx: Which Board Should Run Your Coding Agents?">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agtx.jpg">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -68,7 +67,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-1.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs agtx</span></div>
 
     <h1>amux vs agtx: Which Board Should Run Your Coding Agents?</h1>

@@ -17,21 +17,20 @@
   <meta name="twitter:title" content="amux vs Agent Orchestrator (Orchestrator.inc) 2026: Fleets of Coding Agents Compared">
   <meta name="twitter:description" content="amux vs Agent Orchestrator (Orchestrator.inc) compared: agents, the PR and CI loop, phone apps, overnight runs, business tools, cloud and price. Agent Orchestrator is a free Apache-2.0 desktop app that takes each task from worktree to merged PR, with phone apps and Cloud from $20/mo; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from your own always-on server, self-hosted free or on amux Cloud.">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs Agent Orchestrator", "item": "https://amux.io/compare/amux-vs-agent-orchestrator/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs Agent Orchestrator: Which Should Run Your Fleet of Coding Agents?", "description": "amux vs Agent Orchestrator (Orchestrator.inc) compared: agents, the PR and CI loop, phone apps, overnight runs, business tools, cloud and price. Agent Orchestrator is a free Apache-2.0 desktop app that takes each task from worktree to merged PR, with phone apps and Cloud from $20/mo; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from your own always-on server, self-hosted free or on amux Cloud.", "url": "https://amux.io/compare/amux-vs-agent-orchestrator/", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-agent-orchestrator.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-agent-orchestrator/"}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Agent Orchestrator?", "acceptedAnswer": {"@type": "Answer", "text": "Agent Orchestrator (OrchestratorInc/agent-orchestrator, sold as Orchestrator.inc, CLI ao) is a desktop app for running a fleet of coding agents, open source under Apache-2.0 with about 15,800 GitHub stars in December 2026. A main agent splits your request into tasks, starts a worker for each in its own git worktree, and follows every branch through pull request, CI and review until it can merge. It supports more than 30 agent CLIs, runs on macOS, Windows and Linux, and has free iPhone, iPad and Android apps."}}, {"@type": "Question", "name": "Is Agent Orchestrator free?", "acceptedAnswer": {"@type": "Answer", "text": "The desktop app is free for agents on your own machine, with two devices signed in at once. Orchestrator Cloud runs agents in hosted sandboxes: Starter is $20/month (15 agents at once, 5 cloud projects) and Pro $40/month (50 agents, 20 cloud projects), each with a 7-day trial."}}, {"@type": "Question", "name": "Is amux an Agent Orchestrator alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, for a different shape of work. Agent Orchestrator is built around the code-to-merged-PR loop on your desktop. amux is a server that runs your agents as a team: a shared board they claim work from, messages between them, a scheduler, and tools for the business around the code (CRM, outbound with your approval, social posts, published apps). You reach it from any browser, the iPhone app or the Mac app, on your own machine or on amux Cloud."}}, {"@type": "Question", "name": "Which one keeps agents running when my laptop is closed?", "acceptedAnswer": {"@type": "Answer", "text": "Both, in different ways. Agent Orchestrator moves a project into hosted cloud sandboxes on a paid plan, or adds your own Linux VM as a remote host (marked experimental). amux runs on a server from the start: install it free on any Mac or Linux box that stays on, or use amux Cloud, which is your own always-on server at yourname.amux.io from $39/month."}}, {"@type": "Question", "name": "Which is better for freelancers and agencies?", "acceptedAnswer": {"@type": "Answer", "text": "If your work is many small code changes that end in PRs, Agent Orchestrator's CI and review routing saves real time. If you also run outreach, scheduling and client follow-ups, amux handles those with the same agents, and amux Cloud Team ($69/month) is one always-on server for every client repo, shared by your whole team at a flat price."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:image" content="https://amux.io/og/compare-amux-vs-agent-orchestrator.jpg">
   <meta property="og:image:alt" content="amux vs Agent Orchestrator: Which Should Run Your Fleet of Coding Agents?">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agent-orchestrator.jpg">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -68,7 +67,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-3.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs Agent Orchestrator</span></div>
 
     <h1>amux vs Agent Orchestrator: Which Should Run Your Fleet of Coding Agents?</h1>

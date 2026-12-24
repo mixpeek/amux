@@ -19,9 +19,6 @@
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs OpenHands","item":"https://amux.io/compare/amux-vs-openhands/"}]}</script>
@@ -30,12 +27,14 @@
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is OpenHands the same as OpenDevin?","acceptedAnswer":{"@type":"Answer","text":"Yes. OpenDevin was renamed OpenHands in mid-2024 after the project moved under the All Hands AI organization. The codebase, community, and GitHub repository (github.com/All-Hands-AI/OpenHands) are the same project. When you search for OpenDevin, you will find OpenHands."}},{"@type":"Question","name":"Does amux replace OpenHands?","acceptedAnswer":{"@type":"Answer","text":"No. They operate at different levels. OpenHands is a fully autonomous single agent: you give it a task, it plans and executes in a Docker container, running tests and fixing errors by itself. amux is an orchestration layer: you coordinate a fleet of 5-50 coding agents (Claude Code, Codex, Gemini CLI), distributing tasks via a shared kanban board and keeping them running overnight through usage limits. Many teams use OpenHands for complex isolated tasks and amux for coordinating the fleet."}},{"@type":"Question","name":"Can I run OpenHands as a worker inside amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux manages tmux sessions, and you can run any CLI tool inside a tmux session, including the OpenHands CLI. This lets you coordinate multiple OpenHands instances from the amux dashboard, assign them tasks from the kanban board, and monitor their output alongside Claude Code or Codex workers in the same fleet view."}},{"@type":"Question","name":"Which is better for overnight runs?","acceptedAnswer":{"@type":"Answer","text":"amux is designed for overnight multi-task fleet runs. It holds delivery through usage limits and resumes each agent at the provider's reset, lets you set Claude Code's compaction threshold, and alerts you when an agent stalls. You queue 50 tasks, close your laptop, and wake up to results. OpenHands is better suited for single complex isolated tasks where deep autonomy (running tests, searching the web, fixing errors) matters more than fleet scale."}},{"@type":"Question","name":"What does OpenHands cost compared to amux?","acceptedAnswer":{"@type":"Answer","text":"OpenHands cloud (openhands.ai) uses a per-task credit model on top of LLM API costs. The self-hosted OSS version is free but requires Docker and your own LLM API keys. amux is free, source-available software under MIT + Commons Clause. You pay only for the LLM API tokens your agents consume. There is no per-task fee, no per-seat charge, and no usage cap on the self-hosted version."}}]}</script>
 
-  <link rel="stylesheet" href="/nav.css?v=20261220">
+  <link rel="stylesheet" href="/nav.css?v=20261224">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-openhands.jpg">
   <meta name="twitter:title" content="amux vs OpenHands (OpenDevin) 2026 — Fleet Orchestration vs Autonomous Agent">
   <meta name="twitter:description" content="OpenHands executes single complex tasks in a Docker sandbox. amux orchestrates a fleet of 5-50 parallel agents from your own machine. Different tools for different workflows.">
-  <script src="/site.js?v=20261220"></script>
+  <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/site.js?v=20261224"></script>
+  <link rel="stylesheet" href="/stage.css?v=20261224">
 </head>
 <body>
   <header class="site-header">
@@ -72,7 +71,8 @@
     </nav>
   </header>
 
-  <main>
+  <main class="has-rail">
+    <aside class="rail"><div class="rail-in"><img class="rail-print" src="/art/prints/versus-3.svg" width="1200" height="900" alt=""></div></aside>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/compare/">Compare</a> <span class="sep">›</span> <span>amux vs OpenHands</span></div>
 
     <h1>amux vs OpenHands (OpenDevin) 2026</h1>
