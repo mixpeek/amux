@@ -26498,9 +26498,12 @@ async function _resolveLinkedPath(p) {
 // every candidate tried when none exists (owner, 2026-12-24: a repo-relative
 // path printed by a worker in mixpeek/research opened research/research/... and
 // the viewer gave no hint that the repo-root spelling had been tried too).
-// Each resolve is bounded: an unanswered /api/fs/resolve used to hold the
-// viewer on "Loading..." before openFilePreview was even called.
-const _FILE_RESOLVE_TIMEOUT_MS = 5000;
+// The resolve is bounded: an unanswered /api/fs/resolve used to hold the
+// viewer on "Loading..." before openFilePreview was even called. One deadline
+// covers every folder tried. 5 s was too short live (2026-12-24: a phone-sized
+// page behind a busy peek poll timed out twice where curl took 0.5 to 1.7 s),
+// and a timeout costs the wrong file, so it is 10 s.
+const _FILE_RESOLVE_TIMEOUT_MS = 10000;
 async function _resolveLinkedPathInfo(p) {
   const raw = String(p || '').replace(/:\d+$/, '');
   const cwd = (typeof peekSessionDir === 'string' && peekSessionDir) || '';
@@ -26511,9 +26514,10 @@ async function _resolveLinkedPathInfo(p) {
   try {
     // The launch folder first, then each worktree the worker works in (#549).
     const trees = _peekTrees.name === peekSession ? _peekTrees.list.map(t => t.path) : [];
+    const deadline = AbortSignal.timeout(_FILE_RESOLVE_TIMEOUT_MS);
     for (const dir of [cwd, ...trees]) {
       const r = await fetch(API + '/api/fs/resolve?cwd=' + encodeURIComponent(dir)
-        + '&rel=' + encodeURIComponent(raw), { headers: _authHeaders(), signal: AbortSignal.timeout(_FILE_RESOLVE_TIMEOUT_MS) });
+        + '&rel=' + encodeURIComponent(raw), { headers: _authHeaders(), signal: deadline });
       const d = r.ok ? await r.json() : null;
       if (d && Array.isArray(d.tried)) for (const t of d.tried) if (!info.tried.includes(t)) info.tried.push(t);
       // With nothing found the answer is a blind join; the launch folder's wins.
