@@ -872,6 +872,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-calls" title="Calls: phone someone for a worker, follow calls live, approve held ones, read transcripts" onclick="switchView('calls')"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span></button>
   <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico" data-ic="link"></span><span class="tab-lbl">Connectors</span></button>
   <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico" data-ic="lock"></span><span class="tab-lbl">Policies</span></button>
+  <button id="tab-pipelines" title="Pipelines: every land, where it is, what it waits for and whose it is" onclick="switchView('pipelines')"><span class="tab-ico" data-ic="route"></span><span class="tab-lbl">Pipelines</span></button>
   <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico" data-ic="box"></span><span class="tab-lbl">Boxes</span></button>
   <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico" data-ic="key-round"></span><span class="tab-lbl">Vault</span></button>
   <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico" data-ic="keyboard"></span><span class="tab-lbl">Hotkeys</span></button>
@@ -1894,6 +1895,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="craft-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="craft-bar" id="craft-bar"></div>
   <div id="craft-body" class="craft-body"></div>
+</div>
+<div id="pipelines-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="pol-bar pipe-topbar"><div class="pol-title">Pipelines</div><div id="pipelines-filters" class="pipe-filters"></div></div>
+  <div id="pipelines-body" class="pol-body pipe-root"></div>
 </div>
 <div id="boxes-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="pol-bar" id="boxes-list-bar">
@@ -3933,6 +3938,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="peek-tab" id="peek-tab-sidecars" onclick="setPeekTab('sidecars')" title="Named terminals beside this worker: its CLI and folder, each with its own history; nothing is delivered to them"><span class="tab-ico" data-ic="columns-2"></span><span class="tab-lbl">Sidecars</span><span class="peek-tab-count" id="peek-tab-sidecars-count"></span></button>
     <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico" data-ic="file-text"></span><span class="tab-lbl">Artifacts</span></button>
     <button class="peek-tab" id="peek-tab-apps" onclick="setPeekTab('apps')" title="The apps aligned to this worker: its HTML apps, apps inside amux and public apps and files. Assign one in Apps"><span class="tab-ico" data-ic="app-window"></span><span class="tab-lbl">Apps</span><span class="peek-tab-count" id="peek-tab-apps-count"></span></button>
+    <button class="peek-tab" id="peek-tab-pipelines" onclick="setPeekTab('pipelines')" title="Every land of this worker's: where it is, what it waits for and when it went live"><span class="tab-ico" data-ic="route"></span><span class="tab-lbl">Pipelines</span></button>
     <button class="peek-tab" id="peek-tab-boxes" onclick="setPeekTab('boxes')" title="The cloud boxes this worker is responsible for, running and ended"><span class="tab-ico" data-ic="cloud"></span><span class="tab-lbl">Boxes</span><span class="peek-tab-count" id="peek-tab-boxes-count"></span></button>
     <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico" data-ic="globe"></span><span class="tab-lbl">Translate</span></button>
     <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico" data-ic="message-circle"></span><span class="tab-lbl">Chat</span></button>
@@ -4359,6 +4365,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- A worker's own apps: Apps entries whose worker is this one (app.js _peekApps*). -->
   <div id="peek-apps-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-apps-list" class="wapp-list"></div>
+  </div>
+  <!-- The Pipelines view held to this worker (app.js _pipe.peek). -->
+  <div id="peek-pipelines-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
+    <div class="pol-bar pipe-topbar"><div id="peek-pipelines-filters" class="pipe-filters"></div></div>
+    <div id="peek-pipelines-body" class="pol-body pipe-root"></div>
   </div>
   <!-- The boxes this worker owns, now and before (app.js _peekBoxes*). -->
   <div id="peek-boxes-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
