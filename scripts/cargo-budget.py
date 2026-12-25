@@ -68,7 +68,35 @@ def positive(name, default):
     return value
 
 
+def group_anon(pgid):
+    """The group's memory the kernel cannot drop: anonymous and shared pages, from /proc.
+
+    RSS also counts file pages, once in every process that maps them. Fourteen linkers each map the
+    same 1.1 GB library, so on 2026-12-25 a land check whose processes held about 25 GB was stopped at
+    a 40 GB cap, 248 s into its build, and started over. Processes that end while this reads are
+    skipped; reading none at all is a failed probe."""
+    total = rows = 0
+    for d in os.listdir('/proc'):
+        if not d.isdigit():
+            continue
+        try:
+            with open('/proc/%s/stat' % d) as f:
+                pgrp = int(f.read().rsplit(')', 1)[1].split()[2])
+            rows += 1
+            if pgrp != pgid:
+                continue
+            with open('/proc/%s/status' % d) as f:
+                total += sum(int(l.split()[1]) * 1024 for l in f if l.startswith(('RssAnon:', 'RssShmem:')))
+        except (OSError, ValueError, IndexError):
+            continue
+    if not rows:
+        raise ValueError('process memory probe returned no usable population')
+    return total, rows
+
+
 def group_rss(pgid):
+    if os.environ.get('AMUX_CARGO_COUNT_ANON') == '1' and os.path.exists('/proc/self/status'):
+        return group_anon(pgid)
     result = subprocess.run(['ps', '-A', '-o', 'pgid=,rss='],
                             capture_output=True, text=True, check=True, timeout=PS_TIMEOUT_S)
     rows = [line.split() for line in result.stdout.splitlines() if line.strip()]
