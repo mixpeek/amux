@@ -11420,6 +11420,8 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .wapp-main .ui-help { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wapp-empty { padding:var(--space-6) var(--space-4); color:var(--dim); line-height:1.6; }
 .pub-more { min-width:40px; padding:0 var(--space-2); }
+/* A member limited to a group or a worker is not shown what only the owner can do. */
+body.member-limited .owner-only { display:none; }
 .pub-preview { position:relative; height:200px; border:1px solid var(--border); border-radius:var(--radius-control); overflow:hidden; background:var(--bg); }
 /* Frames of apps and files sit on a white backing, so they are light: under a
    dark system theme Chrome drew a shared plain-text file in light text on that

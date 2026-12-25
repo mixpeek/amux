@@ -137,6 +137,16 @@ pub(crate) fn approved_internal(id: &str) -> Option<Link> {
     lookup(load(&crate::config::amux_home()), id).filter(|l| l.kind == "internal" && !l.approved_by.is_empty())
 }
 
+/// The app inside amux `id`, if a member with `scope` may open it: a person approved it, and the
+/// worker it belongs to is in their grant. One the owner added, which names no worker, is the owner's.
+pub(crate) fn member_app(scope: &crate::api::org::MemberScope, id: &str) -> Option<Link> {
+    approved_internal(id).filter(|l| member_sees(scope, l))
+}
+
+fn member_sees(scope: &crate::api::org::MemberScope, l: &Link) -> bool {
+    l.kind == "internal" && !l.is_pending() && !l.worker_of().is_empty() && scope.allows_worker(l.worker_of())
+}
+
 /// The link named `key`: its current name, or one it had before a rename.
 pub(crate) fn lookup(links: Vec<Link>, key: &str) -> Option<Link> {
     let mut by_alias = None;
@@ -161,7 +171,12 @@ pub(crate) fn person_of(state: &AppState, headers: &HeaderMap) -> Option<String>
     if let Some(m) = crate::api::org::local_member_actor(headers) {
         return Some(m.to_string());
     }
-    super::has_owner_session(state, headers).then(|| "owner".to_string())
+    // A server behind the sign-in door has no owner token, so no owner session either: the door says
+    // who the owner is, with a secret only it holds (loopback_trust.rs). Without this its owner could
+    // approve no app at all. On a server with an owner token the same mark also stands for that
+    // token, which a worker can read, so there it still takes a signed-in browser.
+    let by_the_door = state.auth_token.is_none() && matches!(crate::api::human_proof::proven(headers), Some(crate::api::human_proof::Proven::Owner));
+    (by_the_door || super::has_owner_session(state, headers)).then(|| "owner".to_string())
 }
 
 fn links_path(home: &Path) -> PathBuf {
@@ -465,9 +480,11 @@ fn bad(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "error": msg }))).into_response()
 }
 
-pub(crate) async fn list(State(_): State<AppState>) -> Response {
+pub(crate) async fn list(State(_): State<AppState>, headers: HeaderMap) -> Response {
     let home = crate::config::amux_home();
-    let links = load(&home);
+    // A member sees the apps they may open (org.rs), and nothing about any other.
+    let limited = crate::api::org::local_member_scope(&headers).filter(|s| !s.is_global());
+    let links: Vec<Link> = load(&home).into_iter().filter(|l| limited.as_ref().is_none_or(|s| member_sees(s, l))).collect();
     // Whether each app answers right now (Pages shows a live preview, or a
     // placeholder for an app that is not running), checked together.
     let running = futures::future::join_all(links.iter().map(|l| async move {
@@ -479,10 +496,16 @@ pub(crate) async fn list(State(_): State<AppState>) -> Response {
         .zip(running)
         .map(|(l, up)| {
             let mut v = link_json(&home, l);
+            if limited.is_some() {
+                // Where it runs and what it may call are the owner's business.
+                for k in ["port", "file", "approved_by", "api_requested", "api_allow", "app_credential"] {
+                    v[k] = Value::Null;
+                }
+            }
             if l.port > 0 {
                 v["running"] = json!(up);
             }
-            if !l.path.is_empty() {
+            if !l.path.is_empty() && limited.is_none() {
                 let (bytes, files) = shared_size(Path::new(&l.path));
                 v["size_bytes"] = json!(bytes);
                 v["files"] = json!(files);
@@ -1420,6 +1443,45 @@ mod tests {
         assert!(g.contains("only when the owner explicitly asks for an app"), "{g}");
         assert!(!g.contains("never a bare path"), "the old rule told workers to link every file: {g}");
         assert!(g.contains("https://desk.example:8824/f/<absolute path>"), "the link, when asked, is still built on the real address: {g}");
+    }
+
+    /// On a server behind the sign-in door the owner approved nothing: there is no owner token there,
+    /// so no owner session (the first AWS rehearsal, 2026-12-25).
+    #[test]
+    fn the_owner_the_door_names_is_a_person_and_a_token_alone_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        let mut owner = HeaderMap::new();
+        owner.insert(crate::api::human_proof::OWNER_PROOF_HEADER, HeaderValue::from_static("1"));
+        let store = std::sync::Arc::new(crate::db::Store::open(&dir.path().join("t.db")).unwrap());
+        let st = |token: Option<&str>| AppState { store: store.clone(), started: std::time::Instant::now(), build_hash: "test".into(),
+            auth_token: token.map(str::to_string), reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)) };
+        assert_eq!(person_of(&st(None), &owner).as_deref(), Some("owner"));
+        assert_eq!(person_of(&st(None), &HeaderMap::new()), None, "a local process with no proof is nobody");
+        assert_eq!(person_of(&st(Some("tok")), &owner), None, "a worker can read the owner token, so it approves nothing");
+    }
+
+    /// A member limited to a group opened no app at all, and the only other choice was the whole
+    /// server (the first AWS rehearsal, 2026-12-25). They see the approved apps inside amux that
+    /// their group's workers built, and nothing else.
+    #[test]
+    fn a_limited_member_sees_only_approved_inside_apps_of_their_own_workers() {
+        use crate::api::org::MemberScope;
+        let dir = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+        std::fs::write(dir.path().join("sessions/desk.env"), "CC_TAGS=\"buildings\"\n").unwrap();
+        std::fs::write(dir.path().join("sessions/other.env"), "CC_TAGS=\"finance\"\n").unwrap();
+        let mk = |id: &str, kind: &str, by: &str, ok: &str| Link { id: id.into(), kind: kind.into(), port: 8900, created_by: by.into(), approved_by: ok.into(), ..Default::default() };
+        let all = [mk("ours", "internal", "desk", "owner"), mk("waiting", "internal", "desk", ""), mk("public", "app", "desk", "owner"),
+            mk("theirs", "internal", "other", "owner"), mk("owners", "internal", "owner", "owner"), mk("nobodys", "internal", "", "owner")];
+        let seen = |s: &MemberScope| all.iter().filter(|l| member_sees(s, l)).map(|l| l.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(seen(&MemberScope::Group("buildings".into())), ["ours"]);
+        assert_eq!(seen(&MemberScope::Worker("other".into())), ["theirs"]);
+        assert!(seen(&MemberScope::Group("nobody".into())).is_empty());
+        // The owner gave it to another worker: that worker's people see it, the first one's do not.
+        let moved = Link { worker: "other".into(), ..mk("moved", "internal", "desk", "owner") };
+        assert!(member_sees(&MemberScope::Group("finance".into()), &moved) && !member_sees(&MemberScope::Group("buildings".into()), &moved));
     }
 
     /// SNF-demos (2026-11-05) built a password-protected demo with a feedback

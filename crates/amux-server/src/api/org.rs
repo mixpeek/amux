@@ -395,6 +395,21 @@ pub(crate) fn authorize_local_member_request(
     if path == "/api/conversations" || path.starts_with("/api/conversations/") {
         return None;
     }
+    // Apps: a member opens the ones inside amux that the owner approved and a worker in their
+    // grant built. The list filters itself (public_links.rs `list`). Publishing, approving,
+    // renaming and removing stay the owner's. What a person may do inside an app is the app's
+    // to decide, from the name amux gives it (X-Amux-Viewer).
+    if path == "/api/page-links" && *method == Method::GET {
+        return None;
+    }
+    if let Some(id) = path.strip_prefix("/api/page-links/").and_then(|r| r.strip_suffix("/open")) {
+        let ok = *method == Method::POST && super::static_files::public_links::member_app(&scope, id).is_some();
+        return (!ok).then(|| forbidden(&scope, "an app your workers did not build"));
+    }
+    // How the screen is laid out. prefs.rs answers a member with those keys and no other.
+    if path == "/api/prefs" && *method == Method::GET {
+        return None;
+    }
     if path == "/api/sessions" {
         return (*method != Method::GET).then(|| forbidden(&scope, "fleet mutation"));
     }

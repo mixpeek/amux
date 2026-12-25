@@ -2653,6 +2653,8 @@ async function _initIdentity() {
     _localMemberEmail = d.is_local_member ? (d.email || '') : '';
     _localMemberScope = d.is_local_member ? (d.access_scope || {level:'global', name:''}) : null;
     _localMemberTeam = d.is_local_member ? (d.team || null) : null;
+    // A member limited to a group or a worker: what only the owner can do is not drawn for them.
+    document.body.classList.toggle('member-limited', _memberLimited());
     _hdrSave({}, []);   // what this person cleared
     // has_any_model: any provider (Anthropic, OpenAI/Codex, Gemini key or sign-in). An
     // OpenAI-only server was told "No Anthropic API key" (amux Cloud e2e, 2026-10-18).
@@ -84010,6 +84012,8 @@ async function _pubFetch(path, init) {
   if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
   return d;
 }
+// Signed in as a member who may see one group's or one worker's things (Settings > Workspace access).
+function _memberLimited() { return !!_localMemberScope && _localMemberScope.level !== 'global'; }
 let _pubLinks = [];
 // Empty states: a dashed box with what goes here and how it gets here.
 function _pagesEmptyBox(icon, title, text) {
@@ -84077,10 +84081,10 @@ function _pubCard(l) {
   const link = _pubAddr(l), shown = l.short_path || link;
   const linkHtml = internal ? esc(shown) : '<a class="pub-url" href="' + esc(link) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(shown) + '</a>';
   // An app names its port; a file inside amux names its path; a shared HTML app its name.
-  const where = l.kind === 'page' ? 'HTML app ' + esc(l.file || '') : l.file ? esc(l.file) : 'port ' + esc(String(l.port));
+  const where = l.kind === 'page' ? 'HTML app ' + esc(l.file || '') : l.file ? esc(l.file) : l.port ? 'port ' + esc(String(l.port)) : 'inside amux';
   const meta = linkHtml + ' &middot; ' + where + by;
   const state = l.pending ? 'wait' : l.running === false ? 'stopped' : 'running';
-  const audience = internal ? _icon('lock') + ' Only you' : _icon('globe') + ' Anyone with the link';
+  const audience = internal ? _icon('lock') + (_memberLimited() ? ' Your team' : ' Only you') : _icon('globe') + ' Anyone with the link';
   if (l.pending) {
     return `<div class="pub-card pub-pending" data-pub="${esc(l.id)}" data-state="wait" data-public="${internal ? '0' : '1'}" data-search="${esc(_pubSearchText(l))}">
       <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>${_pubStatus(l)}
@@ -84095,7 +84099,7 @@ function _pubCard(l) {
     <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>${_pubStatus(l)}<span class="ui-help pub-card-meta">${meta}</span>
       <span class="ui-help apps-audience">${audience}</span>
       <span class="ui-help pub-api" data-pub-api="${esc(l.id)}">${esc(_pubApiText(l))}</span></div>
-      <button class="btn pub-more" aria-label="More actions for ${name}" onclick="event.stopPropagation();_pubMenu(event,'${id}')">&#x22EE;</button></div>
+      <button class="btn pub-more owner-only" aria-label="More actions for ${name}" onclick="event.stopPropagation();_pubMenu(event,'${id}')">&#x22EE;</button></div>
     <div class="pub-preview" data-preview="${esc(l.id)}" aria-hidden="true">${l.running === false
       ? '<div class="pub-preview-note">Not running. The preview appears when the app on port ' + esc(String(l.port)) + ' is up.</div>'
       : '<div class="pub-preview-note">Loading preview&hellip;</div>'}</div></div>`;
@@ -84308,7 +84312,7 @@ async function _pubApprove(id) {
       + ' until you turn it off.'
     : l && l.kind === 'internal'
     ? (l.file ? 'Show ' + what + ' inside amux? Only you, signed in, can open it.'
-      : 'Open ' + what + ' inside amux? It runs with your amux access, so approve only an app you trust.')
+      : 'Open ' + what + ' inside amux? It runs on this server and can read what its worker can, so approve only an app you trust.')
     : 'Make ' + what + ' public? Anyone with the link can open it, without signing in, until you turn it off.';
   const asked = (l && l.api_requested) || [];
   const api = asked.length ? ' It also asks to call amux: ' + asked.join('; ') + '. Approving allows exactly these.' : '';
@@ -85045,6 +85049,8 @@ async function _pagesFetch(path, init) {
 async function _pagesList() {
   const el = document.getElementById('pages-list');
   if (!el) return;
+  // HTML apps are the owner's for now (/api/pages); a limited member's list is _pubLinks alone.
+  if (_memberLimited()) { el.innerHTML = ''; _appsPages = []; _appsChips(); return; }
   el.innerHTML = '<div class="ui-help">Loading…</div>';
   let d;
   try { d = await _pagesFetch(''); } catch (e) {

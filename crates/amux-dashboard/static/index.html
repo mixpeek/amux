@@ -2337,7 +2337,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="pages-list-wrap" class="pages-list-wrap">
     <div class="pages-top apps-top">
       <div class="pages-top-text"><h1 class="pages-h1">Apps</h1><p class="ui-help">What your workers built for you. Open one, point at what to change, and its worker gets the note.</p></div>
-      <span class="pages-head-actions apps-actions">
+      <span class="pages-head-actions apps-actions owner-only">
         <button class="btn" onclick="_pubNew('internal')">Add a running app</button>
         <button class="btn" onclick="_pubNew('app')">Share an app</button>
         <button class="btn primary" onclick="_pagesNew()">Ask a worker for an app</button>
@@ -2357,7 +2357,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="pages-list" class="pages-list"></div>
     </div>
     <div id="apps-empty" class="apps-empty" hidden></div>
-    <details id="apps-files" class="apps-files">
+    <details id="apps-files" class="apps-files owner-only">
       <summary><span class="apps-files-title">Files shared outside amux</span> <span id="apps-files-n" class="ui-help"></span>
         <span class="pages-head-actions"><button class="btn" onclick="event.preventDefault();_pubNew('file')">Share a file</button></span></summary>
       <p class="ui-help">A file or folder for anyone with the link. Only what you add here is public.</p>
