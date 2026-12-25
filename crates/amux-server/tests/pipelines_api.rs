@@ -1,0 +1,265 @@
+//! `GET /api/pipelines` through the real router, over a real git repository and the files the
+//! land path writes (owner, 2026-12-25, MSG-166779).
+//!
+//! Pinned: a commit on main is a land with its worker, groups, requests, timings and live time;
+//! one the builder has not reached is still in flight; a failed land is one row with its tries;
+//! the calendar counts the same commits and says which days nothing was recorded; a worker,
+//! group, state, place and day filter each narrow it; an isolated worker is hidden from peers
+//! and sees only itself; and GitHub, with no App here, reads unmeasured with its reason.
+use amux_server::api::{router, AppState};
+use amux_server::db::Store;
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::Command;
+use tower::ServiceExt;
+
+const REPO: &str = "acme/widgets";
+
+fn git(dir: &Path, at: i64, args: &[&str]) -> String {
+    let when = format!("@{at} +0000");
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Ethan", "-c", "user.email=e@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .env("GIT_AUTHOR_DATE", &when)
+        .env("GIT_COMMITTER_DATE", &when)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn put(home: &Path, p: &str, text: &str) {
+    let f = home.join(p);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    std::fs::write(f, text).unwrap();
+}
+
+async fn get(app: &axum::Router, uri: &str, who: Option<&str>) -> (StatusCode, Value) {
+    let b = Request::builder().uri(uri);
+    let b = match who {
+        Some(w) => b.header("x-amux-session", w),
+        None => b.header(header::AUTHORIZATION, "Bearer owner-tok"),
+    };
+    let mut req = b.body(Body::empty()).unwrap();
+    req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn put_budget(app: &axum::Router, body: &Value, who: Option<&str>) -> (StatusCode, Value) {
+    let b = Request::builder().method("PUT").uri("/api/pipelines/budgets").header(header::CONTENT_TYPE, "application/json").header(header::AUTHORIZATION, "Bearer owner-tok");
+    // A worker on the owner's machine can hold the owner's bearer; naming itself is what refuses it.
+    let b = match who {
+        Some(w) => b.header("x-amux-session", w),
+        None => b,
+    };
+    let mut req = b.body(Body::from(body.to_string())).unwrap();
+    req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn subjects(v: &Value) -> Vec<String> {
+    v["lands"].as_array().unwrap().iter().map(|r| r["subject"].as_str().unwrap_or("?").to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_land_is_listed_with_who_where_and_when() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::env::set_var("AMUX_HOME", &home);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let repo = tmp.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, now, &["init", "-q", "-b", "main"]);
+    let url = format!("https://github.com/{REPO}.git");
+    git(&repo, now, &["remote", "add", "origin", &url]);
+    let land = |at: i64, subject: &str, trailers: &str| {
+        git(&repo, at, &["commit", "-q", "--allow-empty", "-m", &format!("{subject}\n\nbody\n\n{trailers}")]);
+        git(&repo, at, &["rev-parse", "HEAD"])
+    };
+    let day = 86400;
+    let old = land(now - 20 * day, "chore: before workers were named", "Reviewed-by: nobody");
+    let a = land(now - 3 * day, "feat: a", "Amux-Session: pw-ops\nAmux-Request: MSG-11, MSG-12");
+    let b = land(now - 7200, "fix: b", "Amux-Session: pw-gtm\nAmux-Request: MSG-13");
+    let c = land(now - 600, "fix: hidden", "Amux-Session: pw-iso");
+    git(&repo, now, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let dir = repo.display();
+    put(&home, "sessions/pw-ops.env", &format!("CC_DIR=\"{dir}\"\nCC_TAGS=ops\n"));
+    put(&home, "sessions/pw-gtm.env", &format!("CC_DIR=\"{dir}\"\nCC_TAGS=gtm\n"));
+    put(&home, "sessions/pw-iso.env", &format!("CC_DIR=\"{dir}\"\nCC_TAGS=gtm\nCC_ISOLATED=1\n"));
+    let key = {
+        use sha1::{Digest, Sha1};
+        hex::encode(Sha1::digest(format!("{url} main").as_bytes()))[..16].to_string()
+    };
+    let z = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let timeline = |t: i64, outcome: &str, rest: &str| format!("{} pw-gtm verdict=land_timeline outcome={outcome} sha={} {rest} [{key}]\n", z(t), &b[..9]);
+    let log = [
+        timeline(now - 9000, "failed", "rc=6 gate_s=- total_s=40"),
+        timeline(now - 8000, "failed", "rc=6 gate_s=- total_s=44"),
+        timeline(now - 7190, "landed", "rc=0 gate_s=100 enqueue_s=10 queued_s=20 lease_wait_s=5 compose_s=3 push_s=11 total_s=149"),
+    ];
+    put(&home, "logs/land.log", &log.concat());
+    let deploys = [
+        json!({"sha": old, "at": now - 19 * day, "from_push_s": 60, "kind": "compiled"}),
+        json!({"sha": b, "at": now - 7000, "from_push_s": 200, "kind": "compiled"}),
+    ];
+    put(&home, "deploy-latency.jsonl", &deploys.map(|d| format!("{d}\n")).concat());
+    let me = std::process::id();
+    put(&home, "locks/land-gate-ci/slot-1/owner", &format!("{me} pw-ops {}\n", now - 90));
+    put(&home, &format!("locks/land-gate-ci/wait-{:012}-{me}", now - 30), &format!("{me}\nx\npw-gtm\n"));
+
+    let store = std::sync::Arc::new(Store::open(&home.join("t.db")).unwrap());
+    let app = router(AppState {
+        store,
+        started: std::time::Instant::now(),
+        build_hash: "test".into(),
+        auth_token: Some("owner-tok".into()),
+        reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    });
+    let q = format!("/api/pipelines?repo={REPO}");
+
+    let (s, v) = get(&app, &q, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["measured"], json!(true), "{}", v["sources"]);
+    let row = |v: &Value, sha: &str| {
+        v["lands"].as_array().unwrap().iter().find(|r| r["sha"] == json!(sha) && r["state"] != json!("failed")).cloned().unwrap_or(Value::Null)
+    };
+    let rb = row(&v, &b);
+    assert_eq!((rb["state"].as_str(), rb["worker"].as_str()), (Some("live"), Some("pw-gtm")), "{rb}");
+    assert_eq!((&rb["groups"], &rb["requests"]), (&json!(["gtm"]), &json!(["MSG-13"])));
+    assert_eq!((rb["landed_at"].as_i64(), rb["live_at"].as_i64(), rb["total_s"].as_i64()), (Some(now - 7200), Some(now - 7000), Some(200 + 149)));
+    assert_eq!(rb["commit_url"], json!(format!("https://github.com/{REPO}/commit/{b}")));
+    let st = |r: &Value, n: &str| r["stages"].as_array().unwrap().iter().find(|s| s["name"] == json!(n)).cloned().unwrap();
+    let merge = st(&rb, "push");
+    assert_eq!((merge["secs"].as_i64(), merge["wait_s"].as_i64(), merge["work_s"].as_i64()), (Some(39), Some(25), Some(14)), "25 s behind other lands, 14 s of its own");
+    assert_eq!(st(&rb, "queued")["state"], json!("unmeasured"), "no gate log says how long it stood in line");
+    let build = st(&rb, "build");
+    assert_eq!((build["secs"].as_i64(), build["where"].as_str(), build["end"].as_i64()), (Some(200), Some("local"), Some(now - 7000)));
+    assert_eq!(st(&rb, "review")["state"], json!("unmeasured"), "no receipt says how long the review took");
+    let rc = row(&v, &c);
+    assert_eq!((rc["state"].as_str(), rc["stage"].as_str(), &rc["live_at"]), (Some("active"), Some("build"), &Value::Null), "main has it, the server does not");
+    assert_eq!(row(&v, &a)["requests"], json!(["MSG-11", "MSG-12"]));
+    // A try that fell short of a change that has not landed since is that change, stopped.
+    let failed: Vec<&Value> = v["lands"].as_array().unwrap().iter().filter(|r| r["state"] == json!("failed")).collect();
+    assert_eq!(failed.len(), 0, "both failed tries belong to the change that landed: {failed:?}");
+    assert_eq!((rb["tries"].as_u64(), rb["phase"].as_str(), rc["phase"].as_str()), (Some(3), Some("live"), Some("deployed")), "one change, three tries");
+
+    // The overview: every change counted, and who they wait on.
+    let (_, o) = get(&app, &format!("{q}&parts=overview&by=worker"), None).await;
+    let o = &o["overview"];
+    let count = |p: &str| o["phases"].as_array().unwrap().iter().find(|x| x["name"] == json!(p)).cloned().unwrap_or_default()["count"].clone();
+    assert_eq!((count("live"), count("deployed"), count("written")), (json!(2), json!(1), Value::Null), "{o}");
+    assert_eq!(o["reviews_recorded"], json!(false), "an empty review list is said to be unrecorded");
+    let gtm = o["table"].as_array().unwrap().iter().find(|t| t["name"] == json!("pw-gtm")).cloned().unwrap_or_default();
+    assert_eq!(gtm["live_7d"], json!(1), "{o}");
+    assert_eq!(get(&app, "/api/pipelines?by=moon", None).await.0, StatusCode::BAD_REQUEST);
+
+    // The calendar counts the same commits, and knows what it cannot know.
+    let cal = &v["calendar"];
+    assert_eq!((&cal["measured"], cal["total"].as_u64()), (&json!(true), Some(4)));
+    let days = cal["days"].as_array().unwrap();
+    assert_eq!((&days[0]["measured"], &days[0]["landed"]), (&json!(false), &Value::Null), "a day before the first commit is not a day with none");
+    assert!(days.iter().any(|d| d["measured"] == json!(true) && d["landed"] == json!(0)));
+    let (_, w) = get(&app, &format!("{q}&worker=pw-gtm"), None).await;
+    assert_eq!(w["calendar"]["total"], json!(1));
+    let measured = |v: &Value| v["calendar"]["days"].as_array().unwrap().iter().filter(|d| d["measured"] == json!(true)).count();
+    assert!(measured(&w) < measured(&v), "a worker's days are known only since commits name workers");
+
+    // No App on this server: unmeasured, with the reason.
+    let why = v["workflows"]["why_unmeasured"].as_str();
+    assert_eq!((&v["workflows"]["measured"], why), (&json!(false), Some("no GitHub App is set up on this server")));
+    assert_eq!(v["reconciliation"]["measured"], json!(false));
+    let newest = &v["releases"]["rows"][0];
+    assert_eq!((&v["releases"]["measured"], &newest["sha"], newest["carried"].as_u64()), (&json!(true), &json!(b), Some(2)));
+
+    // The first screen: small, and the rest on request.
+    let (_, small) = get(&app, &format!("{q}&compact=1"), None).await;
+    assert!(small.get("calendar").is_none() && small.get("workflows").is_none(), "only what the first screen draws");
+    assert_eq!((small["top"]["live"]["sha"].clone(), small["top"]["stuck"].as_u64()), (json!(b), Some(0)));
+    assert!(small.to_string().len() * 2 < v.to_string().len(), "{} against {}", small.to_string().len(), v.to_string().len());
+    let rs = row(&small, &b);
+    assert!(rs.get("receipt").is_none() && rs["stages"].as_array().unwrap().iter().all(|s| s["secs"].as_i64() > Some(0)));
+    let (_, one) = get(&app, &format!("{q}&land=commit/{b}"), None).await;
+    assert_eq!((one["lands"].as_array().map(Vec::len), one["lands"][0]["stages"].as_array().map(Vec::len)), (Some(1), Some(7)), "one row, whole");
+    let (_, page) = get(&app, &format!("{q}&limit=1&offset=1&parts=lands"), None).await;
+    assert_eq!((page["lands"].as_array().map(Vec::len), page["truncated"].clone()), (Some(1), json!(true)));
+    assert_eq!(get(&app, "/api/pipelines?parts=moon", None).await.0, StatusCode::BAD_REQUEST);
+
+    // Filters.
+    let (_, g) = get(&app, &format!("{q}&group=ops&state=live"), None).await;
+    assert_eq!(subjects(&g), ["feat: a"]);
+    let day_of = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+    let (_, d) = get(&app, &format!("{q}&day={}", day_of(now - 20 * day)), None).await;
+    assert_eq!(subjects(&d), ["chore: before workers were named"], "a day's lands come from git, however old");
+    assert_eq!(get(&app, &format!("{q}&where=gke"), None).await.1["lands"], json!([]));
+    assert_eq!(get(&app, "/api/pipelines?day=tuesday", None).await.0, StatusCode::BAD_REQUEST);
+
+    // Upcoming releases: nearest to live first, each with its track, its worker and its messages.
+    let (_, up) = get(&app, &format!("{q}&state=upcoming&compact=1"), None).await;
+    let first = &up["lands"][0];
+    assert_eq!((first["sha"].clone(), first["status"].as_str()), (json!(c), Some("Going live")), "{first}");
+    assert_eq!(first["track"].as_array().map(Vec::len), Some(6));
+    assert_eq!(first["messages"], json!([]), "it cites none and its worker was never written to");
+    assert!(first["estimate"]["why"].is_string(), "no audit here, so no estimate, and it says why");
+    let (_, rel) = get(&app, &format!("{q}&state=released&compact=1"), None).await;
+    assert!(rel["lands"].as_array().unwrap().iter().all(|r| r["status"] == json!("Released")), "{rel}");
+    let (_, page) = get(&app, &format!("{q}&land=commit/{b}"), None).await;
+    let detail = &page["lands"][0]["detail"];
+    assert_eq!((detail["commit"]["measured"].clone(), detail["commit"]["author"].as_str()), (json!(true), Some("Ethan")), "{detail}");
+    assert_eq!(page["lands"][0]["messages"][0]["why"], json!("this message is no longer in the history"));
+
+    // In flight, where the record names no repository.
+    let (_, act) = get(&app, "/api/pipelines?state=queued", None).await;
+    let waits: Vec<&str> = act["lands"].as_array().unwrap().iter().filter_map(|r| r["waiting_for"].as_str()).collect();
+    assert_eq!(waits, ["a slot in the CI line, place 1 of 1"]);
+
+    // Spend: nothing to read is unmeasured, never 0.
+    let (_, none) = get(&app, &format!("{q}&parts=spend"), None).await;
+    assert_eq!((&none["spend"]["measured"], none["spend"].get("today")), (&json!(false), None), "{}", none["spend"]);
+    let receipt = json!({"patch_id": "a".repeat(40), "head": b, "lane": "pw-gtm", "at": now - 5, "secs": 60, "pass": true, "blocked_by": [], "legs": {"review": {"key": "subject:fix: b", "secs": 30, "cost_usd": 1.25}}});
+    put(&home, &format!("land-gate/receipts/{}.json", "a".repeat(40)), &receipt.to_string());
+
+    // A budget is the owner's to set: a worker is refused, by the server.
+    let budget = json!({"scope": "worker", "name": "pw-gtm", "day": {"max": 1.0}, "at_max": "hold", "counts": "all"});
+    let (s, refused) = put_budget(&app, &budget, Some("pw-ops")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(put_budget(&app, &budget, Some("pw-gtm")).await.0, StatusCode::FORBIDDEN, "not even its own");
+    assert_eq!(get(&app, "/api/pipelines/budgets", None).await.1["budgets"], json!([]), "a refused change changed nothing");
+    assert_eq!(put_budget(&app, &json!({"scope": "workspace", "day": {"min": 5, "max": 1}}), None).await.0, StatusCode::BAD_REQUEST);
+    let (s, set) = put_budget(&app, &budget, None).await;
+    assert_eq!((s, &set["change"]["old"], &set["change"]["new"]["day"]["max"]), (StatusCode::OK, &Value::Null, &json!(1.0)), "{set}");
+    let mut more = budget.clone();
+    more["day"]["max"] = json!(2.0);
+    put_budget(&app, &more, None).await;
+    let (_, log) = get(&app, "/api/pipelines/budgets", None).await;
+    let last = &log["changes"][0];
+    assert_eq!((log["changes"].as_array().map(Vec::len), &last["old"]["day"]["max"], &last["new"]["day"]["max"], last["by"].is_string(), last["at"].is_i64()), (Some(2), &json!(1.0), &json!(2.0), true, true), "who, when, old and new");
+    put_budget(&app, &budget, None).await;
+    let (_, sp) = get(&app, &format!("{q}&parts=spend"), None).await;
+    let sp = &sp["spend"];
+    assert_eq!((&sp["review"]["today"], &sp["today"]), (&json!(1.25), &json!(0.0)), "a review on a subscription is usage, never money spent: {sp}");
+    assert_eq!((&sp["budgets"][0]["periods"][0]["state"], &sp["budgets"][0]["at_max"]), (&json!("over"), &json!("hold")), "this budget asked to count it: 1.25 of 1.00");
+    let github = sp["by_location"].as_array().unwrap().iter().find(|l| l["name"] == json!("github")).cloned().unwrap_or_default();
+    assert_eq!((&github["usd"], &github["basis"]), (&Value::Null, &json!("cost not recorded")));
+    let (_, first) = get(&app, &format!("{q}&compact=1"), None).await;
+    assert_eq!(first["top"]["spend"]["review_today"], json!(1.25), "{}", first["top"]);
+
+    // Who sees what follows the worker list.
+    let (_, peer) = get(&app, &q, Some("pw-ops")).await;
+    let seen = peer.to_string();
+    assert!(!seen.contains("pw-iso") && !seen.contains("fix: hidden"), "a peer cannot find an isolated worker here");
+    let (_, iso) = get(&app, &q, Some("pw-iso")).await;
+    assert_eq!(subjects(&iso), ["fix: hidden"], "an isolated worker sees its own");
+    assert_eq!((&iso["workflows"]["measured"], iso["calendar"]["total"].as_u64()), (&json!(false), Some(1)));
+}
