@@ -67,6 +67,8 @@ struct State {
     /// `pipe-pane` to a program other than the log.
     pipe: Option<(SyncSender<Vec<u8>>, i32)>,
     viewers: Vec<Viewer>,
+    /// Goes up whenever the picture may have changed (`wait-change`).
+    version: u64,
     created: u64,
     activity: u64,
     /// The name may change (`rename-session`); `spec.name` is the first one.
@@ -80,7 +82,7 @@ struct State {
 
 struct Viewer { id: u64, out: SyncSender<Vec<u8>> }
 
-pub struct Host { spec: Spec, master: AtomicI32, state: Mutex<State>, typing: Mutex<()>, waiting: Condvar }
+pub struct Host { spec: Spec, master: AtomicI32, state: Mutex<State>, typing: Mutex<()>, waiting: Condvar, changed: Condvar }
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -92,6 +94,20 @@ fn bad(b: impl Into<Vec<u8>>) -> Answer { (1, b.into()) }
 impl Host {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn touch(&self, st: &mut State) {
+        st.version += 1;
+        self.changed.notify_all();
+    }
+
+    /// The version once it is past `seen`, or as it is after `wait`. A watcher asks
+    /// again with what it got, so it hears of every change and never polls. A
+    /// terminal that is closing has left the list: there is no screen to go and read.
+    fn wait_change(&self, seen: u64, wait: Duration) -> Answer {
+        let (st, _) = self.changed.wait_timeout_while(self.lock(), wait, |s| s.version == seen && !s.closing).unwrap_or_else(|e| e.into_inner());
+        if st.closing { return bad("the terminal is closing") }
+        ok(st.version.to_string())
     }
 
     /// Start the program on a new pty. The pty and the fork are one libc call.
@@ -163,6 +179,7 @@ impl Host {
                 st.parser = vt100::Parser::new_with_callbacks(r, c, self.spec.history, Asks::default());
             }
             st.activity = now();
+            self.touch(&mut st);
             let reply = std::mem::take(&mut st.parser.callbacks_mut().reply);
             if let Some(Err(e)) = st.log.as_mut().map(|l| l.feed(got)) {
                 // `pane_pipe` then reads 0, and the server arms the log again.
@@ -211,6 +228,7 @@ impl Host {
         let ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
         // SAFETY: TIOCSWINSZ reads a winsize.
         unsafe { libc::ioctl(self.master.load(Ordering::SeqCst), libc::TIOCSWINSZ as _, &ws) };
+        self.touch(&mut st);
     }
 
     fn end_child(&self) {
@@ -353,6 +371,10 @@ impl Host {
                 }
                 ok("")
             }
+            "wait-change" => {
+                let n = |i: usize| free.get(i).and_then(|v: &String| v.parse::<u64>().ok()).unwrap_or(0);
+                self.wait_change(n(0), Duration::from_millis(n(1).min(60_000)))
+            }
             "pipe-pane" => self.pipe(free.first().filter(|c| !c.is_empty())),
             "display-message" | "list-sessions" | "list-panes" | "list-windows" => {
                 let f = flags.get(&'F').or(free.first()).cloned().unwrap_or_else(|| "#{session_name}".into());
@@ -407,6 +429,7 @@ impl Host {
                 let now = st.parser.screen().state_formatted();
                 st.parser = vt100::Parser::new_with_callbacks(r, c, self.spec.history, Asks::default());
                 st.parser.process(&now);
+                self.touch(&mut st);
                 ok("")
             }
             "respawn-pane" => {
@@ -434,6 +457,7 @@ impl Host {
     fn close(self: &Arc<Self>) {
         if std::mem::replace(&mut self.lock().closing, true) { return }
         self.unlist();
+        self.changed.notify_all();
         self.end_child();
         let h = self.clone();
         std::thread::spawn(move || {
@@ -507,6 +531,7 @@ impl Host {
             let status = h.pump();
             let mut st = h.lock();
             (st.dead, st.ended) = (Some(status), now());
+            h.touch(&mut st);
             if let Some(Err(e)) = st.log.as_mut().map(Log::finish) { eprintln!("rmux verdict=log_write_failed error={e}"); }
             let (stay, closing) = (st.remain, st.closing);
             if !stay { st.viewers.clear(); }
@@ -802,14 +827,14 @@ pub fn main(spec: Spec) -> std::io::Result<()> {
     let state = State {
         parser: vt100::Parser::new_with_callbacks(spec.rows, spec.cols, spec.history, Asks::default()),
         env: spec.env.iter().cloned().collect(), size: (spec.rows, spec.cols), child: 0, dead: None, ended: 0, log: None, pipe: None,
-        viewers: vec![], created: now(), activity: now(), name: spec.name.clone(), window: spec.name.clone(),
+        viewers: vec![], version: 1, created: now(), activity: now(), name: spec.name.clone(), window: spec.name.clone(),
         remain: spec.remain, manual: false, closing: false,
     };
     let argv = spec.argv.clone();
     let listener = UnixListener::bind(&path)?;
     std::fs::write(&record, format!("{} {}\n{}\n", std::process::id(), spec.name, spec.job.as_deref().unwrap_or("")))?;
     crate::remove(&spec.said);
-    let h = Arc::new(Host { spec, master: AtomicI32::new(-1), state: Mutex::new(state), typing: Mutex::new(()), waiting: Condvar::new() });
+    let h = Arc::new(Host { spec, master: AtomicI32::new(-1), state: Mutex::new(state), typing: Mutex::new(()), waiting: Condvar::new(), changed: Condvar::new() });
     // Asleep until now: its text goes back, and the program starts under it.
     if let Ok(n) = Nap::load(&h.spec.dir, &h.spec.name) {
         let mut st = h.lock();

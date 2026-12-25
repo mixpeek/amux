@@ -1574,7 +1574,7 @@ pub(crate) fn meta_i64(meta: &Map<String, Value>, key: &str) -> i64 {
 // dropped: nothing in the fleet carries those prefixes anymore).
 // ---------------------------------------------------------------------------
 
-fn tmux_name(name: &str) -> String {
+pub(crate) fn tmux_name(name: &str) -> String {
     format!("amux-{name}")
 }
 /// Session-level target (`=amux-<n>`), exact match (py:4323 tmux_target notes
@@ -23684,6 +23684,26 @@ async fn peek_live_response(name: &str, lines: i64, no_trim: bool) -> Option<Val
     ))
 }
 
+/// The body `GET /peek?live=1&notrim=1` sends a dashboard, and its ETag, for the
+/// screens pushed to a worker's room (rt_screen.rs). Same bytes, same tag: a page
+/// can go from one to the other without drawing twice.
+pub(crate) async fn live_frame(name: &str) -> Option<(String, String)> {
+    let provider = provider_of(&parse_env(name));
+    let lines = if matches!(provider.as_str(), "codex" | "ollama") { 0 } else { 300 };
+    let mut v = peek_live_response(name, lines, true).await?;
+    peek_add_geometry(name, &mut v).await;
+    let body = v.to_string();
+    let tag = peek_etag(body.as_bytes());
+    Some((body, tag))
+}
+
+async fn peek_add_geometry(name: &str, resp: &mut Value) {
+    if let (Some((cols, rows)), Some(obj)) = (peek_pane_geometry(name).await, resp.as_object_mut()) {
+        obj.insert("pane_cols".into(), json!(cols));
+        obj.insert("pane_rows".into(), json!(rows));
+    }
+}
+
 async fn peek_response_at(name: &str, lines: i64, table_cols: usize) -> Value {
     let cfg = parse_env(name);
     let pane = iterm2_id(&cfg);
@@ -37112,12 +37132,7 @@ async fn peek_conditional(headers: &HeaderMap, resp: Response) -> Response {
     let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024 * 1024).await else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "peek body could not be read").into_response();
     };
-    let etag = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        bytes.hash(&mut h);
-        format!("\"pk-{:016x}\"", h.finish())
-    };
+    let etag = peek_etag(&bytes);
     let matched = headers
         .get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -37130,6 +37145,13 @@ async fn peek_conditional(headers: &HeaderMap, resp: Response) -> Response {
         return Response::from_parts(parts, axum::body::Body::empty());
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
+fn peek_etag(body: &[u8]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    body.hash(&mut h);
+    format!("\"pk-{:016x}\"", h.finish())
 }
 
 pub(crate) async fn peek_verb(state: &AppState, name: &str, qs: &[(String, String)]) -> Response {
@@ -37185,11 +37207,7 @@ pub(crate) async fn peek_verb(state: &AppState, name: &str, qs: &[(String, Strin
     } else {
         peek_response_at(name, lines, table_cols).await
     };
-    if let (Some((cols, rows)), Some(obj)) = (peek_pane_geometry(name).await, resp.as_object_mut())
-    {
-        obj.insert("pane_cols".into(), json!(cols));
-        obj.insert("pane_rows".into(), json!(rows));
-    }
+    peek_add_geometry(name, &mut resp).await;
     j200(resp)
 }
 
@@ -37580,6 +37598,11 @@ async fn delete_post_inner(state: &AppState, name: &str, headers: &HeaderMap) ->
     port_block_update(name, None);
     let _ = std::fs::remove_file(mem_file(name));
     let _ = std::fs::remove_file(meta_path(name));
+    if let Err(e) = std::fs::remove_file(super::rt_y::draft_path(&home(), name)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(worker = name, error = %e, verdict = "draft_not_removed", "a deleted worker's unsent message is still on disk");
+        }
+    }
     let _ = std::fs::remove_file(log_path(name));
     // The registry just shrank; drop the cached fleet list so no reader is
     // served a ghost of this worker for the next TTL (AMUX-2960 — the same
@@ -39631,6 +39654,10 @@ async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response
         return fail(&steps, e);
     }
     if let Err(e) = move_if(&meta_path(name), &meta_path(&new_name), "meta", &mut steps) {
+        return fail(&steps, e);
+    }
+    let draft = |n: &str| super::rt_y::draft_path(&home(), n);
+    if let Err(e) = move_if(&draft(name), &draft(&new_name), "draft", &mut steps) {
         return fail(&steps, e);
     }
     if let Err(e) = move_if(&log_path(name), &log_path(&new_name), "log", &mut steps) {

@@ -31,7 +31,8 @@ Server: `crates/amux-server/src/api/rt.rs`. Client: the "Realtime rooms" and
     shows who else is there by the composer; the server mirrors
     `POST /api/sessions/<name>/typing` into it as presence from `server`
     (`data.typing`, `data.ttl_ms`), beside the SSE `typing` event it already
-    sends. A scoped member may join only a worker their scope allows.
+    sends. A scoped member may join only a worker their scope allows. It also
+    carries the worker's screen and the message being written to it (below).
   - `card:<id>` is the intended next kind: add a branch to `normalize_room`
     and `room_access`.
 
@@ -49,6 +50,7 @@ Client to server (`t` is the type):
 | `snapshot` | `room`, `for`, `data` | A writer answering a request for client `for`. |
 | `y` | `room`, `u` (base64 Yjs update v1), optional `id` | Write permission required. The server applies it to its own copy of the room's doc, then relays it. |
 | `y_sync` | `room`, optional `sv` (base64 state vector) | Asks the server for its doc, or for only what a client holding `sv` lacks. |
+| `screen` | `room`, `on` | In a `worker:` room: start or stop getting its screen. |
 | `stats` | `lat_p50`, `lat_p95`, `fps` | Client-measured, every 10 s, feeds `/api/debug/rt`. |
 | `ping` | | |
 
@@ -66,6 +68,7 @@ Server to client (`type`):
 | `presence` | `room`, `from`, `data` | |
 | `snapshot_request` | `room`, `for`, `why` | Sent to one writer peer, the saver first. |
 | `snapshot` | `room`, `source` (`peer` or `disk`), `base`, `from`, `data` | `disk` means nobody else holds it: the file is the truth. |
+| `screen` | `room`, `live`, `etag`, `frame` | The worker's screen, whole. `frame` and `etag` are what `GET /peek?live=1&notrim=1` answers. `live: false`: this terminal cannot be watched, ask for it. |
 | `gap` | `room` | The server dropped ops for this client; resync. |
 | `error` | `room`, `code`, `error` | `forbidden`, `read_only`, `not_joined`, `bad_room`, ... |
 
@@ -141,6 +144,41 @@ Adopters: shared markdown files (the file viewer's editor, live whenever a
 while the room is live). Next: the Apps redesign's shared notes (`doc:` rooms;
 `docs/design/apps-redesign/realtime.md`), Draw, and the message box's
 "is typing".
+
+## Live screens
+
+Owner, 2026-12-24: rmux made for "massive scale agent to agent and human multiplayer".
+Server: `api/rt_screen.rs`. Page: `_screen*` in app.js.
+
+An open worker used to ask for its screen two to four times a second, in every window, and
+each request read the terminal again. Now rmux answers `wait-change <version> <ms>` when a
+terminal has changed. One task per watched worker waits on that, reads the screen once, and
+the room sends one text to every viewer.
+
+- **Cost** follows what changes and never who watches: a quiet terminal sends nothing, and a
+  second viewer costs one socket write. At most 20 screens a second per worker.
+- **A slow viewer** has one screen queued, the newest (coalesce key `screen`).
+- **The poll stays** as the safety net. The page asks every 10 s anyway and reports a screen it
+  was not sent (`screen-push-missed`). A terminal in the old tmux server, a stopped one, or a
+  dropped connection goes straight back to polling.
+- **Hidden windows** ask for none.
+- **Who** may watch is who may join the room, the same rule as `/peek`.
+
+## Shared drafts
+
+The message box of an open worker is the Yjs text `draft` in its room: start it on the laptop
+and finish it on the phone, or write it with someone.
+
+- **People only.** A worker joins a `worker:` room read-only, and is neither sent the draft nor
+  allowed to change it (`is_person`). Text a worker put in the box would go out as the person
+  who pressed Send.
+- **Kept** as plain text in `<AMUX_HOME>/rt/drafts/<worker>.txt`, in a folder only this account
+  can read. Sending or clearing it deletes the file. A rename moves it and a delete removes it; a
+  name with no worker behind it has no shared draft.
+- **This device's copy** (localStorage) is unchanged, so typing and sending never wait. At each
+  join the page compares its copy, the server's, and the last text both had: the side that
+  changed wins, and when both did, both edits are kept.
+- **A new doc per join**, as for markdown files: the server rebuilds its doc from the text.
 
 ## What it is not
 
@@ -230,8 +268,8 @@ that a replayed or reordered op is harmless.
 ## Observability
 
 `GET /api/debug/rt` (behind the normal API auth; scoped members are refused) reports live rooms and clients, ops per
-second, coalesced and dropped counts, saver hand-offs, resyncs, refusals, the
-client-reported latency and fps percentiles, and the client beacons of kind
+second, coalesced and dropped counts, saver hand-offs, resyncs, refusals,
+screens watched and sent, the client-reported latency and fps percentiles, and the client beacons of kind
 `rt` (`ws-failed`, `fallback`, `resync`, `reconnect`), with `measured` and
 `n_considered`. Refusals log `verdict="rt_refused"`, overflow drops
 `rt_queue_overflow_dropped`, and saver changes `rt_saver_handoff`.

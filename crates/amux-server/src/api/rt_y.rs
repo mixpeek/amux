@@ -16,6 +16,9 @@
 //!   file: the server fills it from disk on first use and writes the merged
 //!   text back (debounced). A change made on disk by anything else (a worker,
 //!   an editor) is read back into the doc and reaches every client.
+//! - `worker:<name>`: the message being written to that worker, in the text
+//!   `draft`. Saved as plain text under `<AMUX_HOME>/rt/drafts/` (readable by the
+//!   owner's account only) and rebuilt from it each time the room opens.
 //! - any other room gets a doc the first time someone sends a Yjs update in
 //!   it, held in memory only.
 //!
@@ -37,6 +40,8 @@ use super::doc_edits::Tracker;
 
 /// The shared text of a markdown file room.
 pub(crate) const MD_TEXT: &str = "content";
+/// The unsent message in a worker's room.
+pub(crate) const DRAFT_TEXT: &str = "draft";
 /// How long a doc waits after its last change before it is saved.
 pub(crate) const SAVE_DEBOUNCE_MS: u128 = 700;
 /// The largest markdown file a room will mirror (bigger stays a plain file).
@@ -48,6 +53,8 @@ pub(crate) enum Backing {
     Doc(PathBuf),
     /// `file:<path>.md`: the doc's text is the file.
     Markdown(PathBuf),
+    /// `worker:<name>`: the unsent message, as text.
+    Draft(PathBuf),
     Memory,
 }
 
@@ -266,6 +273,12 @@ pub(crate) fn backing_for(home: &Path, room: &str) -> Option<Backing> {
     if let Some(name) = room.strip_prefix("doc:") {
         return Some(Backing::Doc(doc_path(home, name)));
     }
+    if let Some(name) = room.strip_prefix("worker:").filter(|n| valid_doc_name(n)) {
+        // Only for a worker there is: a deleted one leaves no draft behind, and a page
+        // showing a name this server does not know keeps its own copy, as before.
+        let worker = name.split(':').next().unwrap_or(name);
+        return home.join("sessions").join(format!("{worker}.env")).is_file().then(|| Backing::Draft(draft_path(home, name)));
+    }
     let path = room.strip_prefix("file:")?;
     let lower = path.to_ascii_lowercase();
     (lower.ends_with(".md") || lower.ends_with(".markdown")).then(|| Backing::Markdown(PathBuf::from(path)))
@@ -326,6 +339,11 @@ impl YRoom {
                 room.base = Some(new_doc());
                 room.sync_base();
             }
+            Backing::Draft(path) => match std::fs::read_to_string(&path) {
+                Ok(text) => room.doc.get_or_insert_text(DRAFT_TEXT).insert(&mut room.doc.transact_mut(), 0, &text),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => tracing::warn!(path = %path.display(), error = %e, verdict = "rt_y_load_failed", "a saved draft could not be read; starting empty"),
+            },
             Backing::Memory => {}
         }
         room
@@ -603,6 +621,18 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
     let due = r.dirty.is_some_and(|t| force || r.save_soon || now.duration_since(t).as_millis() >= SAVE_DEBOUNCE_MS);
     match r.backing.clone() {
         Backing::Memory => Saved::Nothing,
+        Backing::Draft(path) => {
+            if !due {
+                return Saved::Nothing;
+            }
+            match save_draft(&path, &r.text(DRAFT_TEXT)) {
+                Ok(()) => {
+                    r.dirty = None;
+                    Saved::Wrote
+                }
+                Err(e) => Saved::Failed(e),
+            }
+        }
         Backing::Doc(path) => {
             if !due {
                 return Saved::Nothing;
@@ -769,6 +799,28 @@ pub(crate) fn line_edits(old: &str, new: &str) -> Vec<(u32, u32, String)> {
         at += len(&a);
     }
     out
+}
+
+/// Where the unsent message to a worker is kept.
+pub(crate) fn draft_path(home: &Path, worker: &str) -> PathBuf {
+    home.join("rt").join("drafts").join(format!("{}.txt", worker.replace(':', "~")))
+}
+
+/// An unsent message can hold anything, so its folder is private. A sent or
+/// cleared one leaves no file.
+fn save_draft(path: &Path, text: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if text.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    write_atomic(path, text.as_bytes())
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
