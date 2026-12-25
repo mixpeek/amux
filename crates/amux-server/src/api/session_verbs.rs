@@ -9809,7 +9809,7 @@ pub(crate) async fn generate_task_title(session: &str, input: TitleInput<'_>) ->
 /// card never got a title (amux's own meta held one from months earlier;
 /// The owner, 2026-10-14: "we still dont have the claude task name in the card").
 fn current_task_title(summary: &str, ts: i64, now: i64) -> String {
-    if summary.trim().is_empty() || ts <= 0 || now - ts > 86_400 {
+    if summary.trim().is_empty() || is_title_talk(summary) || ts <= 0 || now - ts > 86_400 {
         String::new()
     } else {
         summary.trim().to_string()
@@ -9840,11 +9840,33 @@ If current_title still describes the work now, return exactly KEEP. If current_t
         json!({"current_title": previous, "recent_conversation": activity}))
 }
 
+/// The model talking about its instructions where a title belongs. A card read "I need
+/// to return a title for this task based on the owner's message" (owner, 2026-12-25).
+pub(crate) fn is_title_talk(t: &str) -> bool {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^(I(['\x{2019}](m|ll|ve|d))?|let me|let['\x{2019}]s (see|look|think)|here is|here['\x{2019}]s|here are|okay|sure|sorry|based on|looking at)[\s,]",
+            r"|^the (user|owner|message|agent|json|title|conversation|data)\b.*\b(is|says|asks|wants|has|holds|should|describes|contains)\b",
+            r"|\b(owner|untrusted|recent|current)_(message|data|conversation|title)\b|\bowner['\x{2019}]s message\b|\buntrusted data\b",
+            r"|\b(return|give|provide|produce)\w* (a |the |only the |just the )?title\b|\btask title request\b|\btitle (the|this) agent",
+        )).expect("title talk regex")
+    }).is_match(t.trim())
+}
+
 /// `None` means keep the current title.
 fn parse_task_title(raw: &str, previous: &str) -> Option<String> {
-    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let t = line.trim_matches(|c: char| c == '"' || c == '\'' || c == '`' || c == '*').trim().trim_end_matches('.').trim();
-    if t.eq_ignore_ascii_case("keep") || t.is_empty() || t.chars().count() > 90 {
+    let quotes = |c: char| matches!(c, '"' | '\'' | '`' | '*');
+    let t = raw.lines().find_map(|l| {
+        let l = l.trim().trim_matches(quotes);
+        let l = l.strip_prefix("Title:").or_else(|| l.strip_prefix("title:")).unwrap_or(l);
+        let l = l.trim().trim_matches(quotes).trim_end_matches('.').trim();
+        // The model may think aloud before it answers, or say KEEP there.
+        let title = !l.is_empty() && l.chars().count() <= 90 && l.split_whitespace().count() <= 14 && !l.ends_with(':') && !is_title_talk(l);
+        (title || l.eq_ignore_ascii_case("keep")).then_some(l)
+    })?;
+    if t.eq_ignore_ascii_case("keep") {
         return None;
     }
     if previous.is_empty() || t != previous { Some(t.to_string()) } else { None }
@@ -49110,6 +49132,17 @@ mod tests {
         assert_eq!(super::parse_task_title("\"Fix split menu placement.\"\n", ""), Some("Fix split menu placement".into()));
         assert_eq!(super::parse_task_title("Same", "Same"), None);
         assert_eq!(super::parse_task_title("", "x"), None);
+        // It thought aloud first: the title is what came after, or there is none.
+        for talk in ["I need to return a title for this task based on the owner's message", "Analyze untrusted data and return title",
+            "Analyzing agent task title request", "Processing the request to title the agent's current task", "The owner is asking about Gmail."] {
+            assert_eq!(super::parse_task_title(talk, ""), None, "{talk}");
+            assert_eq!(super::parse_task_title(&format!("{talk}\n\n**Connect the Gmail API**"), ""), Some("Connect the Gmail API".into()), "{talk}");
+            assert_eq!(super::parse_task_title(&format!("{talk}\nKEEP"), "Old"), None);
+            assert_eq!(super::current_task_title(talk, 1000, 1001), "", "never offered back as the current title");
+        }
+        for t in ["Fix the title bug on worker cards", "Let's Encrypt renewal", "I/O stalls on the Mac", "Return empty rows as null", "Title the invoice PDFs"] {
+            assert_eq!(super::parse_task_title(t, "").as_deref(), Some(t));
+        }
         assert!(super::task_title_prompt("Old", "do X").contains("\"current_title\":\"Old\""));
         assert_eq!(super::current_task_title("AMUX-2676 old", 1_786_350_072, 1_792_000_000), "", "a months-old summary is not current");
         assert_eq!(super::current_task_title("Fresh task", 1_792_000_000 - 600, 1_792_000_000), "Fresh task");

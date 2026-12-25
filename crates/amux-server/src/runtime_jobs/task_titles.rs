@@ -93,7 +93,9 @@ pub(crate) fn title_due(now: i64, title_ts: i64, transcript_mtime: i64, refresh_
 /// An attempt that produced nothing counts, so one worker is not retried
 /// every tick.
 pub(crate) fn title_stamp(meta: &serde_json::Map<String, Value>) -> i64 {
-    let has_title = !meta.get("task_summary").and_then(Value::as_str).unwrap_or("").trim().is_empty();
+    // One the model wrote about its own instructions is no title: write it again.
+    let title = meta.get("task_summary").and_then(Value::as_str).unwrap_or("").trim();
+    let has_title = !title.is_empty() && !crate::api::session_verbs::is_title_talk(title);
     let set = if has_title { meta.get("task_summary_ts").and_then(Value::as_i64).unwrap_or(0) } else { 0 };
     set.max(meta.get("task_title_attempt_ts").and_then(Value::as_i64).unwrap_or(0))
 }
