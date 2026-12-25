@@ -674,7 +674,9 @@ async fn track(home: &Path, state: &AppState) {
         kept["items"][&id]["safety"] = safety;
         super::attribution::note_as(&state.store, "pipeline_opportunity", &id, "landed", &format!("worker:{worker}"), last["sha"].as_str().map(String::from)).await;
     }
-    let _ = save_state(home, &kept);
+    if let Err(e) = save_state(home, &kept) {
+        tracing::warn!(error = %e, verdict = "opportunity_landing_unsaved", "the landing is read again on the next pass");
+    }
 }
 
 /// The one automatic mode would start now, or why it starts nothing. Off unless the owner turned
