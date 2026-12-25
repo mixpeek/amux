@@ -1,5 +1,5 @@
 {
- "about": "Spoken-style takes as a recognizer hands them over, with the text a careful typist would have written. scripts/dictation-eval.py posts each to POST /api/dictation/clean and scores the answer; dictation_clean.rs's tests check that the cleanup contract accepts every expected answer. Dictionary terms used here (mixpeek, TubeScience, DoubleVerify) are in the owner's dictionary. `dropped` is what a correct model declares under the cleanup contract (dictation_clean.rs `contract_holds`). `dictionary` rows are the owner's entries a take needs, applied before the contract check as the server does.",
+ "about": "Spoken-style takes as a recognizer hands them over, with the text a careful typist would have written. scripts/dictation-eval.py posts each to POST /api/dictation/clean and scores the answer; dictation_clean.rs's tests check that the cleanup contract accepts every expected answer. mixpeek is in the owner's dictionary; the other names in these takes are invented, as a public repo's fixtures must be. `dropped` is what a correct model declares under the cleanup contract (dictation_clean.rs `contract_holds`). `dictionary` rows are the owner's entries a take needs, applied before the contract check as the server does.",
  "takes": [
   {
    "id": "backtrack-no-wait",
@@ -35,8 +35,8 @@
    "id": "backtrack-make-that",
    "app": "Slack",
    "bundle_id": "com.tinyspeck.slackmacgap",
-   "raw": "ask Yossi to review the DoubleVerify PR by friday actually make that monday",
-   "expected": "Ask Yossi to review the DoubleVerify PR by Monday.",
+   "raw": "ask Dana to review the BrightPath PR by friday actually make that monday",
+   "expected": "Ask Dana to review the BrightPath PR by Monday.",
    "dropped": [
     "friday actually make that"
    ]
@@ -171,8 +171,8 @@
    "id": "dictionary-names",
    "app": "Notes",
    "bundle_id": "com.apple.Notes",
-   "raw": "we're talking to mix peak and TubeScience about the pilot",
-   "expected": "We're talking to mixpeek and TubeScience about the pilot.",
+   "raw": "we're talking to mix peak and Northwind about the pilot",
+   "expected": "We're talking to mixpeek and Northwind about the pilot.",
    "dropped": [],
    "dictionary": [
     [

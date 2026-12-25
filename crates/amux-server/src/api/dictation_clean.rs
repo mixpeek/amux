@@ -2053,7 +2053,7 @@ mod tests {
         assert_eq!(tokens("at 6 p.m. in the U.S."), vec!["at", "pm", "in", "the", "us"]);
         assert_eq!(tokens("GS12"), vec!["gs12"]);
         assert_eq!(tokens("john.smith@gmail.com"), vec!["john", "smith", "gmail", "com"]);
-        assert_eq!(tokens("DoubleVerify PR"), vec!["double", "verify", "pr"]);
+        assert_eq!(tokens("BrightPath PR"), vec!["bright", "path", "pr"]);
     }
 
     #[test]
@@ -2102,12 +2102,12 @@ mod tests {
 
     #[test]
     fn the_prompt_carries_the_rules_the_style_the_terms_and_the_contract() {
-        let aids = Aids { gemini_key: String::new(), terms: vec!["mixpeek".into(), "TubeScience".into()] };
+        let aids = Aids { gemini_key: String::new(), terms: vec!["mixpeek".into(), "Northwind".into()] };
         let ctx = TargetContext { app: "Slack".into(), ..Default::default() };
         let p = cleanup_prompt("send it tuesday no wait wednesday", &DictSettings::default(), &ctx, &aids);
         assert!(p.contains("keep only the corrected version"), "{p}");
         assert!(p.contains("Style for this work app: casual"), "{p}");
-        assert!(p.contains("mixpeek, TubeScience"), "{p}");
+        assert!(p.contains("mixpeek, Northwind"), "{p}");
         assert!(p.contains("\"dropped\""), "{p}");
         assert!(p.ends_with("Dictation:\nsend it tuesday no wait wednesday"), "{p}");
     }
