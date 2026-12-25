@@ -120,16 +120,21 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
         run: |
-          set -euo pipefail
-          if [ "$EVENT" = pull_request ]; then
-            node scripts/ci-affected.mjs --event pull_request --base "origin/$BASE_REF" --head HEAD > affected.json
-          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ]; then
-            # e2e scoped to this push's diff; Rust in full (ci-affected.mjs).
-            node scripts/ci-affected.mjs --event push --base "$BEFORE" --head HEAD > affected.json
-          else
-            node scripts/ci-affected.mjs --event "$EVENT" > affected.json
-          fi
-          # The script also appends a readable summary to $GITHUB_STEP_SUMMARY.
+          # VALIDATION BRANCH ONLY (land-ci/pipelines-*): never lands.
+          echo '{"validation":"pipelines"}' > affected.json
+          {
+            echo 'rust=targeted'
+            echo 'rust_filter=test(pipelines) | binary(pipelines_api) | binary(route_table) | binary(route_table_completeness) | binary(diagnostic_contract) | binary(dashboard_assets) | binary(e2e_route_stub_guard) | binary(customer_names_guard) | binary(public_identifiers_guard) | binary(kill_on_drop_guard) | binary(dead_pub_api) | binary(method_not_allowed_body) | binary(deep_links) | binary(env_config) | binary(legacy_port_guard) | binary(timestamp_units_declared) | binary(schema_fixtures) | test(request_log) | test(py_proxy) | test(api::org) | test(peer_list_hides) | test(environment)'
+            echo 'rust_shards=[1]'
+            echo 'e2e=true'
+            echo 'full_e2e=false'
+            echo 'e2e_specs=["pipelines-tab.spec.ts","serious-look.spec.ts","worker-boxes-tab.spec.ts"]'
+            echo 'ios_specs=["pipelines-tab.spec.ts"]'
+            echo 'e2e_shards=[1]'
+            echo 'e2e_shard_total=1'
+            echo 'spa=true'
+            echo 'none=false'
+          } >> "$GITHUB_OUTPUT"
           cat affected.json
       - uses: actions/upload-artifact@v4
         with:
@@ -156,11 +161,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Rust compile gates skipped (not affected)
-        if: needs.affected.outputs.rust == 'targeted' || needs.affected.outputs.rust == 'none'
+        if: needs.affected.outputs.rust == 'none'
         run: |
           echo "skipped: not affected. No Rust compile input changed (rust=$RUST_SCOPE, scripts/ci-affected.mjs); cargo check, clippy and doctests run on every push to main."
       - uses: dtolnay/rust-toolchain@stable
-        if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none'
+        if: needs.affected.outputs.rust != 'none'
         with:
           components: clippy
       # Clippy and doctests are a function of the Rust inputs, so one pass per key
@@ -168,7 +173,7 @@ jobs:
       # the key and neither gate reads it.
       - name: Rust-input key (scripts/ci-rust-key.mjs)
         id: key
-        if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none'
+        if: needs.affected.outputs.rust != 'none'
         run: |
           set -uo pipefail
           if key=$(node scripts/ci-rust-key.mjs); then
@@ -188,13 +193,13 @@ jobs:
         run: |
           echo "skipped: clippy and doctests already passed on identical Rust inputs (key ${{ steps.key.outputs.key }})."
       - uses: Swatinem/rust-cache@v2
-        if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
+        if: needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # No separate `cargo check`: clippy --all-targets compiles the same targets
       # and fails on the same errors. Running both cost 189s (c71df3ef9).
       - name: clippy (deny warnings)
-        if: needs.affected.outputs.rust != 'targeted' && needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
+        if: needs.affected.outputs.rust != 'none' && steps.passed.outputs.cache-hit != 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
       # nextest (the `test` shards below) cannot run doctests, so they run
       # here, beside check and clippy, rather than on the test critical path.
@@ -807,7 +812,7 @@ jobs:
       # when the Actions storage warning hit 90%). The evidence upload above
       # still records every run.
       - name: Upload traces
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-results-${{ matrix.shard }}
