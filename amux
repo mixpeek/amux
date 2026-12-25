@@ -8950,6 +8950,7 @@ ${BOLD}Boundaries and resources:${RESET}
   amux directive ack DIR-<id> "<what stopped, what still runs, first action>"
   amux directive ls [W] [--open]
   amux requests [W|--all] [--open] The owner's requests to a worker: open, on main, live, or closed
+  amux review <verb>             Ask for, give and see reviews of an exact version: request, waiting, approve, changes, status
   amux overlap [paths...]        Who else has unlanded work on these files, in any checkout; run it before you start
   amux call <number> --stdin [--context-file F]  Phone a number with the goal on stdin; held for the owner unless allowlisted
   amux calls [ls [W]|show <id>]  Calls placed for workers: status, outcome, transcript
@@ -13526,6 +13527,137 @@ _directive_call() { # <method> <url> <sender> <json>; a refusal exits non-zero w
   code="${out##*$'\n'}"; out="${out%$'\n'*}"
   printf '%s\n' "$out"
   case "$code" in 2??) ;; *) return 1 ;; esac
+}
+
+# amux review: who reviewed which exact version of a change (docs/design/reviews.md).
+#
+# The server decides who is calling from the worker's token, so a name typed here
+# approves nothing. Asking sends the reviewer one message per version; an answer binds
+# to the version asked about and goes out of date with it.
+cmd_review() {
+  # An isolated worker's launch clears AMUX_SESSION; without its name this would
+  # read as the owner at a terminal, and the server would refuse it.
+  if [[ -z "${AMUX_SESSION:-}${AMUX_WORKER:-}" && -n "${AMUX_ISOLATED_WORKER:-}" ]]; then
+    local -x AMUX_SESSION="$AMUX_ISOLATED_WORKER" AMUX_WORKER="$AMUX_ISOLATED_WORKER"
+  fi
+  local url me verb="${1:-}" raw=""; url="$(cmd_url)"; me="${AMUX_SESSION:-${AMUX_WORKER:-}}"
+  [[ $# -gt 0 ]] && shift
+  local from="" repo="" replaces="" source="" findings="" query="" pos=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) raw=1 ;;
+      --from|--dir|--replaces|--source|--findings|--state|--repo|--reviewer|--requester|--author|--worker|--group|--kind|--change|--limit|--cursor)
+        [[ $# -ge 2 ]] || die "amux review: $1 needs a value"
+        case "$1" in
+          --from) from="$2" ;; --dir) repo="$2" ;; --replaces) replaces="$2" ;; --source) source="$2" ;; --findings) findings="$2" ;;
+          *) query="$query&${1#--}=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$2")" ;;
+        esac; shift ;;
+      -h|--help) verb="help" ;;
+      -*) die "amux review: unknown option $1" ;;
+      *) pos+=("$1") ;;
+    esac; shift
+  done
+  local first="${pos[0]:-}" rest="${pos[*]:1}" body=""
+  case "$verb" in
+    request)
+      [[ -n "$first" && -n "$from" && -n "$rest" ]] || die "usage: amux review request <commit> --from <worker|owner|email> \"<why>\" [--dir <checkout>] [--replaces REV-<n>] [--source MSG-<id>]"
+      repo="$(git -C "${repo:-.}" rev-parse --show-toplevel 2>/dev/null)" || die "amux review: run it in the change's checkout, or name it with --dir"
+      # The name is resolved here, so HEAD means this checkout's.
+      first="$(git -C "$repo" rev-parse --verify --quiet "$first^{commit}")" || die "amux review: no such commit in $repo"
+      body="$(python3 -c 'import json,sys;k=["dir","commit","reviewer","why","replaces","source"];print(json.dumps({a:b for a,b in zip(k,sys.argv[1:]) if b}))' "$repo" "$first" "$from" "$rest" "$replaces" "$source")"
+      _review_call "$raw" one POST "$url/api/reviews" "$me" "$body" ;;
+    approve|changes|decline)
+      [[ -n "$first" && -n "$rest" ]] || die "usage: amux review $verb REV-<n> \"<why>\""
+      local v; case "$verb" in approve) v=approved ;; changes) v=changes_requested ;; *) v=declined ;; esac
+      body="$(python3 -c 'import json,sys;d={"verdict":sys.argv[1],"reason":sys.argv[2]};d.update({"findings":int(sys.argv[3])} if sys.argv[3] else {});print(json.dumps(d))' "$v" "$rest" "$findings")" || die "amux review: --findings is a number"
+      _review_call "$raw" one POST "$url/api/reviews/$first/decide" "$me" "$body" ;;
+    withdraw)
+      [[ -n "$first" ]] || die "usage: amux review withdraw REV-<n> [\"<why>\"]"
+      body="$(python3 -c 'import json,sys;print(json.dumps({"reason":sys.argv[1]}))' "$rest")"
+      _review_call "$raw" one POST "$url/api/reviews/$first/withdraw" "$me" "$body" ;;
+    show)
+      [[ -n "$first" ]] || die "usage: amux review show REV-<n>"
+      _review_call "$raw" show GET "$url/api/reviews/$first" "$me" "" ;;
+    waiting) _review_call "$raw" list GET "$url/api/reviews?state=requested&reviewer=${me:-owner}$query" "$me" "" ;;
+    list|ls) _review_call "$raw" list GET "$url/api/reviews?${query#&}" "$me" "" ;;
+    status)
+      # Exactly this version: both ids are computed from the commit here and compared,
+      # so an approval of any other version is not counted.
+      local ids exact
+      ids="$(git -C "${repo:-.}" show --format= "${first:-HEAD}" | git patch-id --stable)" && exact="$(git -C "${repo:-.}" show --format= "${first:-HEAD}" | git patch-id --verbatim)" || die "amux review: could not read ${first:-HEAD}"
+      ids="${ids%% *}"; exact="${exact%% *}"
+      [[ -n "$ids" ]] || die "amux review: ${first:-HEAD} changes nothing, so there is no version to look up"
+      _review_call "$raw" "status:$exact" GET "$url/api/reviews?limit=500&patch_ids=$ids" "$me" "" ;;
+    *)
+      cat <<'HELP'
+Who reviewed which exact version of a change.
+
+  amux review request <commit> --from <worker|owner|email> "<why>"   ask for one
+  amux review waiting                           what waits on you
+  amux review approve REV-<n> "<what you checked>"
+  amux review changes REV-<n> "<what must change>" [--findings N]
+  amux review decline REV-<n> "<why you did not review it>"
+  amux review withdraw REV-<n>                  take back a request nobody answered
+  amux review show REV-<n>                      one review, its history and versions
+  amux review status [<commit>]                 every review of exactly that version
+  amux review list [--state S] [--repo R] [--reviewer W] [--requester W] [--author W]
+                   [--worker W] [--group G] [--kind worker|person|automatic] [--limit N]
+
+States: requested, approved, changes_requested, declined, withdrawn, out_of_date.
+A rebase keeps an approval; any edit ends it. --json prints the server's answer.
+An approval here does not let a change land: `amux land` keeps its own gates.
+HELP
+      [[ -z "$verb" || "$verb" == help || "$verb" == --help || "$verb" == -h ]] ;;
+  esac
+}
+_review_call() { # <raw> <shape> <method> <url> <worker> <json>; a refusal exits non-zero with the server's reason
+  local out code args=(-sk --max-time 90 -X "$3" -H 'Content-Type: application/json' -w '\n%{http_code}')
+  [[ -n "$5" ]] && args+=(-H "X-Amux-Session: $5")
+  [[ -n "$6" ]] && args+=(-d "$6")
+  out="$(curl --connect-timeout 10 "${args[@]}" "$4")" || die "amux review: no answer from the server; nothing is known to be recorded"
+  code="${out##*$'\n'}"; out="${out%$'\n'*}"
+  if [[ -n "$1" ]]; then
+    printf '%s\n' "$out"
+    case "$code" in 2??) return 0 ;; *) return 1 ;; esac
+  fi
+  printf '%s' "$out" | python3 -c '
+import json, sys, time
+shape, code = sys.argv[1], sys.argv[2]
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit("amux review: HTTP %s with no JSON answer; nothing is known to be recorded" % code)
+if not code.startswith("2"):
+    sys.exit("amux review: refused (%s, %s): %s" % (code, d.get("code"), d.get("error")))
+name = lambda p: (p or {}).get("name") or "nobody"
+when = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "-"
+def line(r):
+    print("%-9s %-17s %s  %s %s  by %s, reviewer %s%s" % (r["id"], r["state"], when(r["decided_at"] or r["requested_at"]), r["repo"], r["commit"][:10],
+        name(r["author"]), name(r["reviewer"]), " (automatic)" if r["reviewer"]["kind"] == "automatic" else ""))
+    print("          " + r["subject"])
+    for k in ("why", "reason"):
+        if r.get(k): print("          %s: %s" % (k, r[k][:300]))
+if shape == "one":
+    line(d["review"]); r = d["review"]
+    if d.get("already_requested"): print("Already asked for this version; nothing new was sent.")
+    if r["delivery"] == "failed": sys.exit("The request is recorded and its message was not delivered: %s. Ask again to retry." % r["delivery_note"])
+    if r["version_proof"] == "claimed": print("This server has not checked what that commit contains, so an approval of it does not count.")
+elif shape == "show":
+    line(d)
+    for h in d["history"]: print("  %s  %-17s %s%s" % (when(h["at"]), h["step"], name(h["by"]), ": " + h["note"][:200] if h["note"] else ""))
+    for a in d["owner_land_approvals"]: print("  owner land approval of %d file(s) in this commit: %s" % (len(a["files"] or []), "approved " + when(a["approved_at"]) if a["approved_at"] else "waiting"))
+else:
+    rows = d["reviews"]
+    if shape.startswith("status:"):
+        exact = shape.split(":", 1)[1]
+        rows = [r for r in rows if r["exact_id"] == exact]
+    for r in rows: line(r)
+    if shape.startswith("status:"):
+        ok = [name(r["reviewer"]) for r in rows if r["counts"]]
+        print("%d review(s) of exactly this version; approved by %s." % (len(rows), ", ".join(ok) or "nobody"))
+    else:
+        print("%d shown, of %d you can see.%s" % (len(rows), d["n_considered"], " More: --cursor %s" % d["next"] if d["next"] else ""))
+' "$2" "$code"
 }
 
 # amux overlap [--days N] [--json] [paths...]: who else has unlanded work on these files.
@@ -20629,6 +20761,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     directive)        shift; cmd_directive "$@" ;;
     requests)         shift; cmd_requests "$@" ;;
     overlap)          shift; cmd_overlap "$@" ;;
+    review)           shift; cmd_review "$@" ;;
     velocity)         shift; cmd_velocity "$@" ;;
     browser|br)      shift; cmd_browser "$@" ;;
     cdp)              shift; cmd_cdp "$@" ;;

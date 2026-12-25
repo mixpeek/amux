@@ -445,6 +445,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-land-batch-consent.sh
+      - name: amux review names its worker and counts only the exact version
+        run: |
+          set -uo pipefail
+          ./scripts/test-cli-review.sh
       - name: amux register stores each provider's own --yolo spelling
         run: |
           set -uo pipefail
