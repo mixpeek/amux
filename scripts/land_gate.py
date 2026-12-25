@@ -38,7 +38,7 @@ an agent's push of commits no passing receipt covers (AMUX_LAND_GATE_REQUIRED=0
 turns that off; AMUX_SKIP_LAND_GATE=1 with AMUX_SKIP_LAND_GATE_REASON skips it
 once, logged). Log: ~/.amux/logs/land-gate.log.
 """
-import argparse, contextlib, fcntl, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import argparse, contextlib, fcntl, fnmatch, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 import urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -186,6 +186,80 @@ def commit_patch_ids(repo, base, head):
         pid = (r.stdout.split() or [""])[0]
         out[c] = pid or "empty:" + git(repo, "rev-parse", c + "^{tree}").strip()
     return out
+
+
+# ---------- generated files ----------
+#
+# .amux/land.conf names files that are rendered from others (landRegenerable), what they are rendered
+# from (landRegenerateInput) and how (landRegenerate). `amux land` replays a commit that conflicts in
+# those files alone, keeps main's copy of them, and renders them again on the result. Without the same
+# here, the gate refused such a change as a conflict, and the push refused it for want of a receipt:
+# the commit no longer had the patch-id that was gated. A real change passed twice on 2026-12-25 and
+# went back both times.
+
+def regen_conf(repo, rev):
+    """{"globs", "inputs", "cmds"} from the .amux/land.conf at `rev`; every list is empty without one."""
+    def get(key):
+        out = sh(["git", "-C", repo, "config", "--blob", rev + ":.amux/land.conf", "--get-all", "amux." + key], timeout=30)
+        return [l for l in out.stdout.splitlines() if l.strip()] if out.returncode == 0 else []
+    c = {"globs": get("landRegenerable"), "inputs": get("landRegenerateInput"), "cmds": get("landRegenerate")}
+    return c if c["globs"] and c["cmds"] else {"globs": [], "inputs": [], "cmds": []}
+
+
+def is_generated(path, conf):
+    return any(fnmatch.fnmatchcase(path, g) for g in conf["globs"])
+
+
+def written_patch_ids(repo, commits, conf):
+    """{commit: the patch-id of what it changes besides generated files}; "" when that is nothing."""
+    out = {}
+    for c in commits:
+        show = subprocess.run(["git", "-C", repo, "show", "--format=", c, "--", ".", *[":(exclude)" + g for g in conf["globs"]]],
+                              capture_output=True).stdout
+        r = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True)
+        pid = (r.stdout.split() or [b""])[0].decode()
+        out[c] = "written:" + pid if pid else ""
+    return out
+
+
+def render_generated(repo, rev, conf):
+    """({path: bytes}, "") as the declared commands render `rev`, or (None, why). They run in a plain
+    copy of the declared inputs, as amux land runs them, so a checkout is never written to."""
+    top = os.path.dirname(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    with tempfile.TemporaryDirectory(prefix="land-gate-render.") as d:
+        have = [i for i in conf["inputs"] if git(repo, "ls-tree", "--name-only", rev, "--", i, check=False).strip()]
+        r = subprocess.run(["bash", "-o", "pipefail", "-c", 'r=$1 v=$2 d=$3; shift 3; git -C "$r" archive "$v" -- "$@" | tar -x -C "$d"', "-",
+                            repo, rev, d, *have], capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            return None, "could not copy the inputs: " + r.stderr.strip()[-200:]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        for cmd in conf["cmds"]:
+            cmd = cmd.split(" :: ", 1)[1] if re.match(r"^(chain|inputs)=.* :: ", cmd) else cmd
+            try:
+                r = subprocess.run(["bash", "-c", cmd], cwd=d, env=dict(env, AMUX_LAND_REPO=top, AMUX_LAND_TREE=d),
+                                   capture_output=True, text=True, timeout=300)
+            except subprocess.TimeoutExpired:
+                return None, "`%s` ran out of time" % cmd[:80]
+            if r.returncode:
+                return None, "`%s` exited %d: %s" % (cmd[:80], r.returncode, (r.stderr or r.stdout).strip()[-300:])
+        out = {}
+        for dp, dirs, fs in os.walk(d):
+            dirs[:] = [x for x in dirs if not os.path.islink(os.path.join(dp, x))]
+            for f in fs:
+                p = os.path.relpath(os.path.join(dp, f), d)
+                if is_generated(p, conf):
+                    with open(os.path.join(dp, f), "rb") as fh:
+                        out[p] = fh.read()
+        return out, ""
+
+
+def stale_generated(repo, rev, conf):
+    """([paths whose committed copy at `rev` is not what its source renders], "") or (None, why)."""
+    out, why = render_generated(repo, rev, conf)
+    if out is None:
+        return None, why
+    return sorted(p for p, b in out.items()
+                  if subprocess.run(["git", "-C", repo, "show", "%s:%s" % (rev, p)], capture_output=True).stdout != b), ""
 
 
 # ---------- tiers ----------
@@ -493,14 +567,48 @@ def compose(repo, tree, base, head, main):
         return git(tree, "rev-parse", "HEAD").strip()
     r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "cherry-pick", "--allow-empty",
             "--keep-redundant-commits", *picks], timeout=600)
-    if r.returncode != 0:
+    conf, kept, turns = regen_conf(repo, main), set(), 0
+    while r.returncode != 0:
+        turns += 1
         files = [f for f in git(tree, "diff", "--name-only", "--diff-filter=U", check=False).splitlines() if f]
+        if files and all(is_generated(f, conf) for f in files) and turns <= len(picks):
+            # Main's copy for now, as amux land's replay keeps; rendered from the whole result below.
+            for f in files:
+                if sh(["git", "-C", tree, "checkout", "--ours", "--", f]).returncode:
+                    sh(["git", "-C", tree, "rm", "-q", "--cached", "--", f])
+                else:
+                    git(tree, "add", "--", f)
+            kept |= set(files)
+            r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "-c", "core.editor=true", "cherry-pick",
+                    "--continue"], timeout=600)
+            if r.returncode and not git(tree, "diff", "--name-only", "--diff-filter=U", check=False).strip() \
+                    and sh(["git", "-C", tree, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).returncode == 0:
+                # Nothing else was in that commit, so git asks whether to keep it empty.
+                sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "--no-edit"])
+                r = sh(["git", "-C", tree, "-c", "core.hooksPath=/dev/null", "-c", "core.editor=true", "cherry-pick",
+                        "--continue"], timeout=600)
+                if r.returncode and sh(["git", "-C", tree, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).returncode:
+                    r = sh(["true"])  # that was the last one
+            continue
         sh(["git", "-C", tree, "cherry-pick", "--abort"])
         log("verdict=land_gate_compose_conflict files=%s main=%s lane=%s" % (
             ",".join(files[:10]) or "-", main[:12], lane() or "human"))
         raise RuntimeError("the change conflicts with origin/main %s in %s; rebase and run again.\n%s"
                            % (main[:12], ", ".join(files[:10]) or "a commit that does not apply",
                               (r.stderr or r.stdout)[-600:]))
+    if kept:
+        out, why = render_generated(tree, "HEAD", conf)
+        if out is None:
+            raise RuntimeError("the change conflicts with origin/main %s only in generated files (%s), and they could not be "
+                               "rendered again: %s" % (main[:12], ", ".join(sorted(kept)), why))
+        for p, b in out.items():
+            os.makedirs(os.path.dirname(os.path.join(tree, p)) or tree, exist_ok=True)
+            with open(os.path.join(tree, p), "wb") as f:
+                f.write(b)
+            git(tree, "add", "--", p)
+        if sh(["git", "-C", tree, "diff", "--cached", "--quiet"]).returncode:
+            git(tree, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "land gate: render generated files on the composed tree")
+        log("verdict=land_gate_compose_regenerated files=%s main=%s lane=%s" % (",".join(sorted(kept)), main[:12], lane() or "human"))
     return git(tree, "rev-parse", "HEAD").strip()
 
 
@@ -3279,6 +3387,8 @@ def gate(a):
     tiers, tiers_src = load_tiers(repo)
     tier = tier_for(tiers, files, lines_changed)
     cpids = commit_patch_ids(repo, base, head)
+    conf = regen_conf(repo, main)
+    written = {p for p in written_patch_ids(repo, cpids, conf).values() if p} if conf["globs"] else set()
     whole = patch_id(repo, base, head)
     print("land gate: %d commit(s), %d file(s), %d lines, tier %s (tiers from %s)"
           % (len(cpids), len(files), lines_changed, tier, tiers_src))
@@ -3407,7 +3517,7 @@ def gate(a):
     oom = out_of_memory(legs, oom_before, oom_kills())
     blocking = BLOCKING
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
-    rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values())), "head": head, "base": base,
+    rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values()) | written), "head": head, "base": base,
            "main": main, "composed": composed, "files": files, "tier": tier, "lane": lane(),
            "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad, "out_of_memory": oom}
     path = write_receipt(rec)
@@ -3508,6 +3618,37 @@ def render(legs):
     return "\n".join(out)
 
 
+def covered_by_render(repo, base, local, uncovered, cpids, cov):
+    """(still uncovered, cpids): commits a receipt covers once generated files are set aside. Such a
+    commit was gated, then replayed over a conflict in those files, or it only renders them. It counts
+    only when the generated files in the pushed tree are what their source renders, so nothing written
+    by hand passes this way. How to render is read from the remote's side of the push."""
+    conf = regen_conf(repo, base)
+    if not conf["globs"]:
+        return uncovered, cpids
+    ids = written_patch_ids(repo, uncovered, conf)
+    ok = [c for c in uncovered if not ids[c] and not cpids[c].startswith("empty:") or ids[c] in cov]
+    if not ok or not any(pid in cov for pid in [*cpids.values(), *ids.values()]):
+        return uncovered, cpids
+    stale, why = stale_generated(repo, local, conf)
+    if stale is None or stale:
+        said = "could not be rendered to check them (%s)" % why if stale is None else "are not what their source renders: " + ", ".join(stale)
+        sys.stderr.write("amux pre-push: %d commit(s) were gated before a conflict in generated files, and those files %s "
+                         "verdict=pre_push_generated_stale\n" % (len(ok), said))
+        log("verdict=pre_push_generated_stale files=%s why=%s lane=%s" % (",".join(stale or []) or "-", why[:200] or "-", lane()))
+        return uncovered, cpids
+    # The hook's later checks look commits up by patch-id too; the receipt that covers them says so.
+    for p in {cov[ids[c]] for c in ok if ids[c] in cov} or {next(cov[x] for x in cpids.values() if x in cov)}:
+        rec = _ci_read(p)
+        if rec:
+            rec["commit_patch_ids"] = sorted(set(rec["commit_patch_ids"]) | {cpids[c] for c in ok})
+            with open(p + ".tmp.%d" % os.getpid(), "w") as f:
+                json.dump(rec, f, indent=1)
+            os.replace(f.name, p)
+    log("verdict=pre_push_receipt_ok_rendered commits=%d lane=%s" % (len(ok), lane()))
+    return [c for c in uncovered if c not in ok], dict(cpids, **{c: ids[c] for c in ok})
+
+
 def pre_push(a):
     """What the pre-push hook runs, from origin/main's copy of this file. Cheap:
     no build. Returns 1 to refuse the push."""
@@ -3546,8 +3687,10 @@ def pre_push(a):
     cpids = commit_patch_ids(repo, base, local)
     cov = covered_commits()
     uncovered = [c for c, pid in cpids.items() if pid not in cov]
+    if uncovered:
+        uncovered, cpids = covered_by_render(repo, base, local, uncovered, cpids, cov)
     if not uncovered:
-        recs = [_ci_read(p) or {} for p in {cov[pid] for pid in cpids.values()}]
+        recs = [_ci_read(p) or {} for p in {cov[pid] for pid in cpids.values() if pid in cov}]
         started = [int(r["at"] - r["secs"]) for r in recs if r.get("secs")]
         log("verdict=pre_push_receipt_ok commits=%d lane=%s head=%s gate_started=%s" % (
             len(cpids), lane(), local, min(started) if started else "-"))
