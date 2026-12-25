@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOps, opView } from '../crates/amux-dashboard/static/state/ops.mjs';
+import { hereRow, offlineRow, worthShowing } from '../crates/amux-dashboard/static/state/here.mjs';
 import { createRetry } from '../crates/amux-dashboard/static/state/retry.mjs';
 import { createInteractions, commandFor } from '../crates/amux-dashboard/static/state/interactions.mjs';
 
@@ -108,4 +109,37 @@ test('a press handed to a background operation never expires into "Outcome unkno
   assert.equal(ledger.get(handed).phase, 'running');
   assert.equal(ledger.get(bare).phase, 'unknown');
   assert.equal(createInteractions({storage}).get(handed).phase, 'running');
+});
+
+test('what waits on the device says so offline, sending, retrying and failed, with the right buttons', () => {
+  const q = o => hereRow({id:'1', kind:'change', title:'Send to a', at:1, ...o}, 10000);
+  const off = q({online:false});
+  assert.match(opView(off).text, /Saved on this device/);
+  assert.deepEqual([off.idle, off.can_retry, off.can_clear], [true, false, true]);
+  assert.equal(opView(q({sending:true})).text, 'Sending');
+  assert.equal(opView(q({error:'HTTP 503'})).text, 'Will be tried again · HTTP 503');
+  assert.equal(opView(q({checking:true})).text, 'Checking whether it arrived');
+  const bad = q({failed:true, error:'the card is archived'});
+  assert.equal(opView(bad).text, 'Failed: the card is archived');
+  assert.deepEqual([bad.phase, bad.can_retry, bad.can_clear], ['failed', true, true]);
+});
+test('an ordinary quick send is not shown; a failure and anything kept offline are at once', () => {
+  const at = 10000, q = o => hereRow({id:'1', kind:'change', title:'x', at, ...o}, at);
+  assert.equal(worthShowing([q({})], at + 1000).length, 0);
+  assert.equal(worthShowing([q({})], at + 4000).length, 1);
+  assert.equal(worthShowing([null, q({failed:true}), q({online:false})], at).length, 2);
+});
+test('device rows live beside server rows: a list read keeps them and a sent one goes away', () => {
+  const ops = createOps();
+  const lost = offlineRow({offline:true, device:true, waiting:1, since:5});
+  ops.put(op()); ops.mirror([lost, hereRow({id:'1', kind:'change', title:'x', at:1, online:false})]);
+  assert.deepEqual([ops.running(), ops.waiting()], [1, 1]);
+  ops.load([op()]);
+  assert.equal(ops.list().length, 3);
+  let drawn = 0; ops.subscribe(() => drawn++);
+  ops.mirror([lost, hereRow({id:'1', kind:'change', title:'x', at:1, online:false})]);
+  assert.equal(drawn, 0, 'nothing changed, nothing drawn');
+  ops.mirror([]);
+  assert.deepEqual(ops.list().map(o => o.id), ['a']);
+  assert.equal(offlineRow({offline:false}), null);
 });

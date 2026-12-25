@@ -58,6 +58,16 @@ kind of feedback", on desktop and phone. The press layer saw clicks, changes and
 
 A write the page makes by itself (a draft, a typing notice) carries `_background: true` and shows nothing.
 
+## What waits on the device
+
+Owner, 2026-12-25: "inclusive of all offline/retry". The same list shows what this device still has to send:
+changes and messages in the outbox, uploads, dictation, recordings, drafts, and the lost connection itself.
+Each queue keeps its own store, retries and rules. `state/here.mjs` turns an item into a row and the row's Try now,
+Retry or Discard calls that queue's own function (`_hereRows`, `_hereAct`). A send that is over in 3 s is not
+shown. These rows are this device's alone and never go to the room: another device cannot send them.
+
+On the simple Home, where the connection pill is hidden too, a lost connection floats until it is hidden.
+
 ## Adding one
 
 The server runs it: add a `Kind` with a `run` function, and answer the request with `ops::start_response`.
@@ -91,4 +101,3 @@ money or reaches a person happened, it stops and says what to check.
 
 - Retry in Notifications is offered only for kinds with a `run` function. The others say where to go.
 - Finished rows are kept for a day, failed ones for two weeks.
-- The page's own long work (uploads, recordings) keeps its own queue on the device and its own display.
