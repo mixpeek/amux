@@ -552,6 +552,46 @@ test('the sidebar hides and comes back, and stays as it was left', async ({ page
   expect(Math.abs((await pane()).width - wide.width)).toBeLessThan(3);
 });
 
+// Owner, 2026-12-24: "Make these 2 the same icon on the same level". The side
+// nav's toggle and Home's list toggle are one icon, one size, on one row, each at
+// the top of its own column. The nav stands at the side from 1100px; below that
+// the tabs are a row on top and the nav's toggle does not show.
+test('the nav toggle and the list toggle are one icon on one row, and both work', async ({ page }, info) => {
+  if (!narrow(page)) await page.setViewportSize({ width: 1440, height: 900 });
+  await boot(page, 'work');
+  const nav = page.locator('#nav-rail-btn'), list = page.locator('#home-side-toggle');
+  if (narrow(page)) { await expect(nav, 'the tabs are a row on top here').toBeHidden(); return; }
+  await expect(nav).toBeVisible();
+  const path = (l: typeof nav) => l.evaluate(b => b.querySelector('svg')!.innerHTML);
+  expect(await path(nav)).toContain('M9 3v18');
+  expect(await path(nav), 'the same icon').toBe(await path(list));
+  const mid = async (l: typeof nav) => { const b = (await l.boundingBox())!; return b.y + b.height / 2; };
+  await expect.poll(async () => Math.abs(await mid(nav) - await mid(list)), 'on one row').toBeLessThanOrEqual(2);
+  const nb = (await nav.boundingBox())!, lb = (await list.boundingBox())!;
+  expect([nb.width, nb.height]).toEqual([lb.width, lb.height]);
+  expect(nb.width).toBeGreaterThanOrEqual(32);
+  await expect(nav).toHaveAttribute('aria-label', 'Show icons only');
+  await page.screenshot({ path: info.outputPath('toggles-one-row.png') });
+
+  const outer = page.locator('.tab-bar-outer');
+  await nav.click();
+  await expect.poll(async () => (await outer.boundingBox())!.width, 'folded to icons').toBeLessThan(64);
+  await expect(nav).toHaveAttribute('aria-label', 'Show tab names');
+  await expect(nav).toBeVisible();
+  const rb = (await nav.boundingBox())!, ob = (await outer.boundingBox())!;
+  expect(rb.x >= ob.x && rb.x + rb.width <= ob.x + ob.width, 'inside the rail').toBe(true);
+  expect(rb.y, 'above the first tab').toBeLessThan((await page.locator('.tab-bar > button:visible').first().boundingBox())!.y);
+  await expect.poll(async () => Math.abs(await mid(nav) - await mid(list)), 'still on one row').toBeLessThanOrEqual(2);
+  await nav.click();
+  await expect.poll(async () => (await outer.boundingBox())!.width, 'names back').toBeGreaterThan(150);
+
+  await list.click();
+  await expect(page.locator('#home-list')).toBeHidden();
+  await expect(list).toHaveAttribute('aria-label', 'Show the sidebar');
+  await list.click();
+  await expect(page.locator('#home-list')).toBeVisible();
+});
+
 const CATALOG = { measured: true, n_considered: 3, models: [
   { id: 'claude-opus-5-6', provider: 'claude', model_type: 'opus', worker_selectable: true },
   { id: 'gpt-6.3-astra', provider: 'codex', model_type: 'gpt', worker_selectable: true },

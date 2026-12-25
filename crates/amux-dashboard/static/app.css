@@ -12810,6 +12810,12 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-find-row { display: flex; gap: var(--space-1-5); flex: none; }
 .home-find { flex: 1; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 0 var(--space-2-5); font: inherit; font-size: var(--fs-md); color: var(--text); background: var(--bg-inset); border: 1px solid transparent; border-radius: var(--radius-lg); }
 .home-find:focus { outline: none; border-color: var(--accent); }
+/* A column's show/hide toggle: the side nav's and Home's list's, one look. */
+.btn.side-toggle { flex: none; width: 32px; height: 32px; min-height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-lg); }
+.btn.side-toggle:hover { background: var(--bg-inset); color: var(--text); }
+.btn.side-toggle:focus-visible { outline: 2px solid var(--accent); }
+@media (pointer: coarse) { .btn.side-toggle { width: 44px; height: 44px; min-height: 44px; } }
+@media (pointer: coarse) and (min-width: 761px) { .home-view.slim .home-side { width: 60px; } }
 .home-new { flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--dim); border-radius: var(--radius-lg); cursor: pointer; }
 .home-new:hover { background: var(--bg-inset); color: var(--text); }
 .home-new:focus-visible { outline: 2px solid var(--accent); }
@@ -12896,7 +12902,7 @@ body.intent-simple { --chrome-tab-h: 0px; }
   .home-view { flex-direction: column; }
   .home-side { width: auto; max-width: none; flex: 1; border-right: 0; padding: var(--space-2) var(--space-3) 0; }
   .home-pane-col { flex: none; }
-  .home-main, .home-new, .home-grip { display: none !important; }
+  .home-main, .home-new, #home-side-toggle, .home-grip { display: none !important; }
   .home-chatx .chatx-back { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; font-size: var(--fs-2xl); }
   .home-view.open .home-side { display: none; }
   .home-view.open .home-pane-col { flex: 1; }
@@ -14226,13 +14232,19 @@ body.nav-side .tab-bar .tab-ico { display: inline-flex; margin: 0; flex: none; }
 body.nav-side .tab-bar .tab-ico .ic { width: 16px; height: 16px; }
 body.nav-side .tab-bar .tab-lbl { display: inline; overflow: hidden; text-overflow: ellipsis; }
 body.nav-side .tab-customize-wrap { gap: var(--space-1); padding: var(--space-2); border-left: 0; border-top: 1px solid var(--border); }
-body.nav-side :is(.tab-customize-btn, .nav-rail-btn) { min-width: 32px; min-height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; }
-body.nav-side :is(.tab-customize-btn, .nav-rail-btn):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+body.nav-side .tab-customize-btn { min-width: 32px; min-height: 32px; border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; }
+body.nav-side .tab-customize-btn:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 body.nav-side .tab-customize-wrap > .tab-customize-btn { flex: 1; text-align: left; padding: 0 var(--space-2-5); font-size: var(--fs-md); }
 body.nav-side .tab-customizer-menu { position: fixed; left: calc(var(--nav-w) + var(--space-2)); right: auto; top: auto; bottom: var(--space-2); max-height: calc(100dvh - var(--chrome-tab-h, 0px) - 24px); }
-.tab-customize-lbl, .nav-rail-btn { display: none; }
+.tab-customize-lbl { display: none; }
 body.nav-side .tab-customize-lbl { display: inline; margin-left: var(--space-2-5); }
-body.nav-side .nav-rail-btn { display: inline-flex; align-items: center; justify-content: center; }
+/* The side nav's own toggle stands at the top of the nav, on the row of the
+   first control under the page's top bar (on Home, the list's own toggle), set
+   by _navTopAlign through --nav-top-gap. Folded to icons it centres over them.
+   The nav is a row on top below 1100px, where it does not show. */
+.nav-top { display: none; }
+body.nav-side .nav-top { display: flex; flex: none; align-items: center; padding: var(--nav-top-gap, var(--space-2)) var(--space-2-5) 0; }
+body.nav-side.nav-rail .nav-top { justify-content: center; padding-left: 0; padding-right: 0; }
 body.nav-side.nav-rail .tab-lbl, body.nav-side.nav-rail .tab-customize-lbl { display: none !important; }
 body.nav-side.nav-rail .tab-bar button { justify-content: center; padding: 0; min-width: 0; min-height: 36px; }
 body.nav-side.nav-rail .tab-customize-wrap { flex-direction: column; }

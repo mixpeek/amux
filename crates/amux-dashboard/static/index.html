@@ -841,6 +841,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 <div class="tab-bar-outer">
+<div class="nav-top"><button type="button" class="btn btn-text side-toggle" id="nav-rail-btn" onclick="_navRailToggle()"></button></div>
 <div class="tab-bar">
   <button id="tab-home" title="Home: chats, and terminals for one piece of work" onclick="switchView('home')"><span class="tab-ico" data-ic="monitor"></span><span class="tab-lbl">Home</span></button>
   <button id="tab-everything" title="Choose what your bar shows" onclick="_homeShowEverything()"><span class="tab-ico" data-ic="ellipsis"></span><span class="tab-lbl">More</span></button>
@@ -889,14 +890,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 <div class="tab-customize-wrap">
   <button class="tab-customize-btn" onclick="event.stopPropagation();toggleTabCustomizer()" title="Show/hide tabs">&#x229E;<span class="tab-customize-lbl">Edit tabs</span></button>
-  <button type="button" class="nav-rail-btn" id="nav-rail-btn" onclick="_navRailToggle()"></button>
   <div class="tab-customizer-menu" id="tab-customizer-menu" style="display:none;"></div>
 </div>
 </div>
 <div id="home-view" class="home-view" style="display:none" aria-label="Home" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="_homeDrop(event)">
   <aside class="home-side" aria-label="Chats and work">
     <div class="home-side-top">
-    <button type="button" id="home-side-toggle" class="home-new" aria-expanded="true" aria-controls="home-list" aria-label="Hide the sidebar" title="Hide the sidebar" onclick="_homeSideToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    <button type="button" id="home-side-toggle" class="btn btn-text side-toggle" aria-expanded="true" aria-controls="home-list" aria-label="Hide the sidebar" title="Hide the sidebar" onclick="_homeSideToggle()"></button>
     <div class="home-mode" role="tablist" aria-label="Chats or Work">
       <button type="button" role="tab" id="home-mode-chats" aria-selected="true" onclick="_homeSetMode('chats')">Chats</button>
       <button type="button" role="tab" id="home-mode-work" aria-selected="false" onclick="_homeSetMode('work')">Work</button>
