@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { sites, problems, inventory } from '../scripts/async-audit.mjs';
+
+const code = `pub async fn install() {
+    tokio::spawn(async move { go().await });
+}
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn t() {
+        tokio::spawn(async {});
+    }
+}
+fn after() {
+    // tokio::spawn(old())
+    std::thread::spawn(|| {});
+}
+`;
+test('finds detached work by function, and not in tests or comments', () => {
+  assert.deepEqual(sites(code, 'x.rs').map(s => s.fn), ['install', 'after']);
+});
+test('an unlisted one, a listed one that is gone and one with no reason are all refused', () => {
+  const found = sites(code, 'x.rs');
+  const listed = { 'x.rs install': { class: 'operation', why: 'x' }, 'x.rs after': { class: 'stream', why: 'x' } };
+  assert.deepEqual(problems(found, listed), []);
+  assert.match(problems(found, { 'x.rs install': listed['x.rs install'] })[0], /x\.rs:13 \(after\)/);
+  assert.match(problems(found, { ...listed, 'x.rs gone': listed['x.rs after'] })[0], /starts nothing now/);
+  assert.match(problems(found, { ...listed, 'x.rs after': { class: 'stream', why: '' } })[0], /needs one of/);
+});
+test('every one in this tree is listed and the page is current', () => {
+  assert.ok(inventory().length > 50, 'the scan read the server');
+  execFileSync('node', ['scripts/async-audit.mjs', '--check'], { stdio: 'pipe' });
+});

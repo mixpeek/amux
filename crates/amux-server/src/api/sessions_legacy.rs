@@ -7145,7 +7145,8 @@ pub async fn create_session_legacy(
         let open_with_prompt = !p.is_empty() && provider == "claude" && !s("work_title").is_empty();
         tokio::spawn(async move {
             if open_with_prompt {
-                let (ok, detail) = crate::api::session_verbs::start_with_prompt(&st, &n, &p, &a).await;
+                let (ok, detail) = crate::api::session_verbs::start_shown("api-create", &st, &n,
+                    crate::api::session_verbs::start_with_prompt(&st, &n, &p, &a)).await;
                 tracing::info!(session = %n, ok, %detail, measured = true, n_considered = 1, verdict = "work_opened_with_prompt",
                     "a Work terminal was started on its task");
                 return;
@@ -7164,7 +7165,8 @@ pub async fn create_session_legacy(
                 }
             }
             // Retried while tmux is stalled; an ordinary failure still answers at once.
-            let (ok, detail) = crate::api::session_verbs::start_until_tmux_answers("api-create", &st, &n, "").await;
+            let (ok, detail) = crate::api::session_verbs::start_shown("api-create", &st, &n,
+                crate::api::session_verbs::start_until_tmux_answers("api-create", &st, &n, "")).await;
             if ok {
                 tracing::info!(session = %n, measured = true, n_considered = 1,
                     verdict = "created_worker_autostarted", "worker started on create");

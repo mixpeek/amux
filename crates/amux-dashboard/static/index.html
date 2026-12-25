@@ -278,6 +278,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button class="btn btn-sm" onclick="_needsYouFetch(true)" title="Refresh">Refresh</button>
         </div>
         <div id="needsyou-panel-list"></div>
+        <!-- Work that goes on after the press that started it (state/ops.mjs). Hidden when there is none. -->
+        <section id="ops-panel" aria-label="In the background" hidden>
+          <div class="notif-panel-header"><span>In the background</span></div>
+          <div class="op-list" role="status"></div>
+        </section>
         <div class="notif-panel-header notif-feed-header"><span>Recent</span></div>
         <div id="notif-panel-list"></div>
       </div>
@@ -1269,6 +1274,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button class="btn" id="mdl-run-all" type="button" onclick="_mdlRunAll()">Run on every runtime that has it</button>
       </div>
       <div id="mdl-status" class="ui-help mdl-status" role="status" aria-live="polite"></div>
+      <div id="mdl-op" class="op-inline" hidden></div>
       <div id="mdl-results" class="mdl-list"></div>
     </div>
     <div class="mdl-section-label">Use it from a worker or an app</div>

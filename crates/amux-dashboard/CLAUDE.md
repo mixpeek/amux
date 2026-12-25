@@ -97,6 +97,13 @@ For worker cards, the send composer, peek overlays, or any control drawn per ses
 - An SSE re-render can overwrite `_syncComposerPending`; after editing the composer, check a
   live dashboard with workers changing status.
 
+## Work that goes on after the press (A4, A8)
+
+Start it with `runOp()` and put `data-op="<kind>:<key>"` where it should show. The server runs and
+retries it (`api/ops.rs`); Notifications, the bell and that element show it on every device. Never a
+poller of your own. A long write must not go through the outbox, which gives up at 15 s and sends it
+again. How: `docs/design/background-operations.md`.
+
 ## Realtime (SSE)
 
 `_sse_events`, `connectSSE` and `_onClientResume` carry live updates:

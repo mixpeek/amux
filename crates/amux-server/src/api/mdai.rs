@@ -2862,6 +2862,12 @@ fn run_key(path: &str) -> Result<String, MdaiError> {
     Ok(rel_key(&root_canon, &file))
 }
 
+/// Show a run with the rest of what amux is doing in the background (api/ops.rs).
+fn report_run(store: &std::sync::Arc<Store>, key: &str, now: super::ops::Now<'_>) {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    super::ops::report(store, "notebook.run", key, &format!("Run {name}"), "", now);
+}
+
 /// Start the detached thread that computes a registered run.
 fn spawn_run(store: std::sync::Arc<Store>, active: std::sync::Arc<runs::ActiveRun>) {
     let a = active.clone();
@@ -2893,6 +2899,12 @@ fn spawn_run(store: std::sync::Arc<Store>, active: std::sync::Arc<runs::ActiveRu
                 }
             };
             runs::journal_clear(&a.key);
+            let now = match outcome.status {
+                _ if a.cancelled() => super::ops::Now::Cancelled,
+                200..=299 => super::ops::Now::Done(""),
+                _ => super::ops::Now::Failed(outcome.body["error"].as_str().unwrap_or("the run failed")),
+            };
+            report_run(&store, &a.key, now);
             runs::finish(&a, outcome);
         });
     if let Err(e) = spawned {
@@ -2933,6 +2945,9 @@ pub(crate) fn resume_interrupted(store: std::sync::Arc<Store>) {
                 measured = true, n_considered = n,
                 "mdai run was cut off by a server restart; resuming it (finished upstream nodes are cached)");
             runs::journal_start(&key, session.as_deref(), attempt + 1);
+            crate::db::interactions::ACTOR.sync_scope(session.clone().unwrap_or_else(|| "owner".into()), || {
+                report_run(&store, &key, super::ops::Now::Running { done: None, total: None, note: "Resumed after a server restart" });
+            });
             spawn_run(store.clone(), active);
         }
     });
@@ -2978,6 +2993,12 @@ async fn run(
         tracing::info!(target: "amux::mdai", path = %key, wait, verdict = "mdai_run_started",
             measured = true, n_considered = 1, "mdai run started");
         runs::journal_start(&key, session.as_deref(), 0);
+        let (st, k) = (state.store.clone(), key.clone());
+        if let Err(e) = crate::db::interactions::spawn_blocking(move || {
+            report_run(&st, &k, super::ops::Now::Running { done: None, total: None, note: "" });
+        }).await {
+            tracing::warn!(target: "amux::mdai", error = %e, verdict = "op_report_unwritten", "a run could not be shown as running; it goes on");
+        }
         spawn_run(state.store.clone(), active.clone());
     }
     if !wait {

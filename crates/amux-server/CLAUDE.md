@@ -42,6 +42,14 @@ Every record names who acted, and never guesses (`api/attribution.rs`, owner 202
 - A script or hook that calls the API sends `X-Amux-Session` and `X-Amux-Worker-Token`.
 - `GET /api/audit/coverage?since_h=24` says how much is attributed and which caller to fix.
 
+## Work that outlives its request (A4)
+
+A person who starts something, or waits for it, sees how it goes and how it ends. Run it with
+`ops::start` (a kind in `ops::KINDS`: tries, time limit, what a restart does) or, when it already has
+a durable job, say where it is with `ops::report`. Work that costs money or reaches a person gets
+one try. `scripts/async-audit.mjs --check` refuses a detached task in the API that is in neither and not
+registered with its reason. How: `docs/design/background-operations.md`.
+
 ## tmux
 
 Every `-t` target comes from the exact-match helpers in `backend/tmux.rs`
