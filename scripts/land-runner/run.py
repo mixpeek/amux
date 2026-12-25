@@ -303,6 +303,8 @@ def main():
         # Linking raises the load average by waiting on the disk, and safe-cargo.sh then gives the next
         # build one job. That rule protects a host shared by many workers; a check here has its own.
         env.setdefault("AMUX_CARGO_CRITICAL_LOAD_PER_CORE", "1000")
+        # The cap below counts what the kernel cannot drop, and not a library once per linker.
+        env["AMUX_CARGO_COUNT_ANON"] = "1"
         # One check has the machine to itself, so a build may use most of it. safe-cargo.sh's own
         # cap is sized for a host shared by many workers, and stopped a full test build here.
         env.setdefault("AMUX_CARGO_MAX_RSS_MB", str(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * 85 // 100 // 2**20))
