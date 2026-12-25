@@ -28796,6 +28796,12 @@ pub fn reconcile_orphaned_steering_claims(conn: &rusqlite::Connection) -> rusqli
     Ok(orphans.len() + settled)
 }
 
+/// CROSS JOIN fixes the order: the week's steering rows first. Left to choose,
+/// SQLite read every message ever sent, inside the startup write.
+pub(crate) const INTERRUPTED_RECEIPTS: &str = "SELECT h.id, h.session, h.text, h.queued_at FROM steering_history h \
+             CROSS JOIN cmd_history c ON c.queue_id = h.id \
+             WHERE h.outcome LIKE 'interrupted:%' AND c.delivery = 'uncertain' AND h.queued_at >= ?1";
+
 /// Messages a restart already marked "delivery unknown" before the transcript
 /// check existed (MSG-69352 is one). Same check, applied to recent
 /// `interrupted:` rows whose Messages row is still `uncertain`: found in the
@@ -28806,9 +28812,7 @@ fn settle_interrupted_receipts(conn: &rusqlite::Connection) -> rusqlite::Result<
     let since = now_f64() - 7.0 * 86400.0;
     let rows: Vec<(String, String, String, f64)> = conn
         .prepare(
-            "SELECT h.id, h.session, h.text, h.queued_at FROM steering_history h \
-             JOIN cmd_history c ON c.queue_id = h.id \
-             WHERE h.outcome LIKE 'interrupted:%' AND c.delivery = 'uncertain' AND h.queued_at >= ?1",
+            INTERRUPTED_RECEIPTS,
         )?
         .query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .flatten()
