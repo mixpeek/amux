@@ -81,7 +81,13 @@ test('a kind is its folder: cards, sizes, list, folders, the menu, and opening a
   await page.evaluate(() => (window as any).switchView('craft'));
   await expect(page.locator('#craft-files .fe-row').first()).toBeVisible();   // the layout is kept
   await page.locator('#craft-bar [data-v="grid"]').click();
-  await kind(page, 'Apps and websites').click();
+  // A reload may put back the folder that was open, or show the Craft home: both
+  // are right, so go home and in again, until the kind's own page is the one shown.
+  await expect(async () => {
+    await page.evaluate(() => (window as any)._craftGo(''));
+    await kind(page, 'Apps and websites').click({ timeout: 3_000 });
+    await expect(page.locator('#craft-body h1')).toContainText('Apps and websites', { timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
 
   // Into a folder and back up.
   await card(page, 'kind-set').locator('.art-open').click();
