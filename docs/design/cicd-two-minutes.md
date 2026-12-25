@@ -610,3 +610,53 @@ held slot had a live owner: nothing was orphaned. The eleven were all waiting on
 
 Signals: `land_pool_one id= result= waited_s= secs=`, `land_pool_claim_reclaimed`,
 `land_pool_run_cancelled`.
+
+## Metrics
+
+`scripts/cicd-audit.py` (every six hours, SCHED-4557) writes `~/.amux/cicd-audit/latest.json`. Its
+`metrics` object has one entry per figure, all of one shape:
+
+| Field | Meaning |
+|---|---|
+| `label`, `unit`, `definition`, `source` | what it is, `s`, `ratio`, `per_hour`, `count` or `usd`, and the records it is read from |
+| `measured`, `why_unmeasured` | false with a reason when the source was gone or gave no number |
+| `n_considered`, `n` | records in the window, and how many gave a number |
+| `p50`, `p90`, `p95`, `max` | for a distribution; null when unmeasured, so a 0 is always a measured 0 |
+| `value`, `count` | for a rate or a total; null when unmeasured |
+| `estimate` | true when the figure is derived from something near it instead of recorded |
+| `baseline` | the previous 7 days: `value`, `n`, and `covers_days`, since some logs are younger than that |
+| `regression` | `verdict`, `ratio`, `why` and the `threshold` in words |
+
+**The verdict.** The window's p50 (or value) against the previous 7 days, the window left out.
+`regressed` needs 1.25x or more, `improved` 0.80x or less, and both an absolute gap (10 s, 0.05 of a
+ratio, 0.25 an hour, 0.05 USD) and 5 records on each side. For lands per hour and the pass rate the
+directions swap. `improved` also needs half the records to have given a number. Anything short of
+that is `unmeasured` with a reason. Utilization, arrivals and batch size are `not_judged`.
+
+| Metrics | What they answer |
+|---|---|
+| `land_to_live` | the headline: start of the `amux land` that landed a commit to the first healthy build containing it, joined per commit through git ancestry |
+| `gate_to_live` | the same from the gate's start, for `git push` lands too (needs the pre-push line below) |
+| `land_total`, `main_to_live` | its two halves |
+| `line_wait.*` | the wait in each gate line, the runner pool, main's lease and main's local queue |
+| `gate`, `gate_unattributed` | a gate's own seconds, and the part no leg accounts for (legs overlap, so a lower bound) |
+| `run_queue`, `runner_provisioning`, `run_time`, `runner_utilization` | land.yml, from one GitHub call kept 10 minutes |
+| `pool_batch`, `pool_probes`, `pool_round_red_rate`, `pool_check_red_rate` | the pool's rounds |
+| `leg.*`, `rust_test`, `rust_build` | each leg, on the pool or here; `rust_build` is the rust leg minus nextest's Summary time |
+| `retry_rate`, `duplicate_land_rate`, `resubmit_rate`, `cancel_rate`, `gone_rate`, `gate_pass_rate` | work done more than once, or thrown away |
+| `arrivals_per_hour`, `landed_per_hour` | gates in, lands out |
+| `deploy.*` | the builder's stages |
+| `runner_cost_per_land`, `review_cost_per_land` | estimates: 0.17 USD per runner hour, and the review's list price |
+
+`holders` names who is in each line now, with worker, stage, age and last progress.
+`end_to_end_p50_s_estimate` is the old headline, land gate p50 plus push to live p50: two medians
+of two populations with no line wait in either. It stays for comparison.
+
+**What the first run corrected.** The `rust` leg was named slowest because only gates that skipped
+the runner pool had one. Legs are now ranked by total time, a pool gate's legs count under their own
+names, and `unattributed` leads: 620206 s of the day's gate time, against 70438 s for rust.
+
+**What it cannot see yet.** Most commits reach main by `git push` after a gate, so they have no
+`amux land` start: 129 of 153 on 12-25. A pool check's verdict carries no nextest summary, so
+compile and test seconds are split for 8 of 25 rust legs. A gate's slot wait is printed to its
+terminal and never logged, so the line waits are derived, from landed changes only.
