@@ -24,9 +24,11 @@ handle @app_link {
   forward_auth 127.0.0.1:8890 {
     uri /_door/ipcheck
     header_up X-Real-IP {client_ip}
+    header_up X-Amux-Peer {remote_host}
     copy_headers X-Door-Person
   }
   request_header -X-Amzn-Oidc-*
+  request_header -X-Amux-Peer
   reverse_proxy https://127.0.0.1:8825 {
     transport http {
       tls_insecure_skip_verify

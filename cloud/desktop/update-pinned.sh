@@ -50,7 +50,7 @@ pin_put_binaries() {   # a directory only root writes -> the user's bin, by rena
 pin_apply_root_files() {   # what root installs, from ROOT_SRC as it stands now
   local d="$ROOT_SRC/cloud/desktop" f
   for f in door.py update.sh update-pinned.sh image-verify.sh edge-harden.sh caddy-errors.caddy \
-           caddy-public-links.caddy caddy-apps-origin.caddy; do
+           caddy-public-links.caddy caddy-apps-origin.caddy egress.sh; do
     [[ -s "$d/$f" ]] || { say "verdict=pinned_commit_too_old: $f is not in it, so this server could not be kept as it is"; return 1; }
   done
   install -m 755 "$d/door.py" /opt/amux-door/door.py.new || return 1
@@ -70,11 +70,11 @@ pin_apply_root_files() {   # what root installs, from ROOT_SRC as it stands now
   install -m 644 "$d/caddy-public-links.caddy" "$c/amux-public-links.caddy"
   install -m 644 "$d/caddy-apps-origin.caddy" "$c/amux-apps-origin.caddy"
   if [[ "$(pin_edge)" == aws-alb ]]; then
-    local dom vpc; dom=$(sed -n 's/^DOMAIN=//p' /etc/amux/alb-edge); vpc=$(sed -n 's/^VPC=//p' /etc/amux/alb-edge)
-    if [[ ! "$dom" =~ ^[a-z0-9.-]+$ || ! "$vpc" =~ ^[0-9.]+/[0-9]+$ || ! -s "$d/caddy-aws-alb.caddy" ]]; then
+    local dom nets; dom=$(sed -n 's/^DOMAIN=//p' /etc/amux/alb-edge); nets=$(sed -n 's/^ALB=//p' /etc/amux/alb-edge)
+    if [[ ! "$dom" =~ ^[a-z0-9.-]+$ || ! "$nets" =~ ^[0-9./\ ]+$ || ! -s "$d/caddy-aws-alb.caddy" ]]; then
       cp -p "$keep"/* "$c"/; rm -f /opt/amux-door/door.py.new; say "verdict=pinned_edge_unknown: /etc/amux/alb-edge or the Caddy template is missing"; return 1
     fi
-    sed -e "s|@DOMAIN@|$dom|g" -e "s|@VPC@|$vpc|g" "$d/caddy-aws-alb.caddy" > "$c/Caddyfile.new" \
+    sed -e "s|@DOMAIN@|$dom|g" -e "s|@ALB@|$nets|g" "$d/caddy-aws-alb.caddy" > "$c/Caddyfile.new" \
       && chown root:caddy "$c/Caddyfile.new" && chmod 640 "$c/Caddyfile.new" && mv "$c/Caddyfile.new" "$c/Caddyfile"
   fi
   if ! runuser -u caddy -- caddy validate --config "$c/Caddyfile" --adapter caddyfile >/dev/null 2>&1; then
@@ -82,7 +82,8 @@ pin_apply_root_files() {   # what root installs, from ROOT_SRC as it stands now
   fi
   mv /opt/amux-door/door.py.new /opt/amux-door/door.py
   systemctl restart amux-door && { systemctl reload caddy || systemctl restart caddy; } || return 1
-  bash "$d/edge-harden.sh" >/dev/null 2>&1
+  # On a server behind a load balancer this says whether the ways in and out are still shut.
+  if ! bash "$d/edge-harden.sh" >/dev/null 2>&1 && [[ "$(pin_edge)" == aws-alb ]]; then say "verdict=pinned_edge_not_locked"; return 1; fi
   local deps="$ROOT_SRC/scripts/tools/linux-runtime-deps.sh" sum
   if [[ -f "$deps" ]]; then
     sum=$(sha256sum "$deps" | cut -c1-16)
@@ -92,17 +93,18 @@ pin_apply_root_files() {   # what root installs, from ROOT_SRC as it stands now
   return 0
 }
 
-pin_edge_answers() {   # the load balancer's view of this server, for up to 40 s
+pin_edge_answers() {   # for up to 40 s: the door as Caddy asks it, and Caddy as this machine sees it
   [[ "$(pin_edge)" == aws-alb ]] || return 0
-  local dom anon apps ok; dom=$(sed -n 's/^DOMAIN=//p' /etc/amux/alb-edge)
+  local dom peer anon apps ok out; dom=$(sed -n 's/^DOMAIN=//p' /etc/amux/alb-edge); peer=$(sed -n 's/^ALB=\([0-9.]*\).*/\1/p' /etc/amux/alb-edge)
   for _ in $(seq 1 20); do
-    ok=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1/_door/health)
-    anon=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$dom:443:127.0.0.1" "https://$dom/api/sessions")
+    ok=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8890/_door/health)
+    anon=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "X-Amux-Peer: $peer" http://127.0.0.1:8890/_door/check)
+    out=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$dom:443:127.0.0.1" "https://$dom/api/sessions")
     apps=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$dom:8443:127.0.0.1" "https://$dom:8443/app/00000000000000000000000000000000/")
-    [[ "$ok$anon$apps" == 200401401 ]] && return 0
+    [[ "$ok$anon$out$apps" == 200401403403 ]] && return 0
     sleep 2
   done
-  say "verdict=pinned_edge_wrong health=$ok dashboard_without_statement=$anon app_without_statement=$apps (200 401 401 expected)"
+  say "verdict=pinned_edge_wrong health=$ok unsigned=$anon dashboard_from_here=$out apps_from_here=$apps (200 401 403 403 expected)"
   return 1
 }
 
@@ -154,7 +156,7 @@ pin_agent_clis() {   # the versions the signed image carries, never "latest"
 pinned_update() {
   PIN_TO="$1"; PIN_FROM=$(cat "$STATE/digest" 2>/dev/null || true); PIN_COMMIT=""
   PIN_OLD_SRC=$(git -C "$ROOT_SRC" rev-parse HEAD 2>/dev/null || true)
-  local here b commit; here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+  local here b f commit; here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
   if [[ ! "$PIN_TO" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     say "verdict=pinned_bad_digest: name the image by digest, sha256: and 64 hex characters, never a tag"; return 2
   fi
@@ -192,7 +194,11 @@ pinned_update() {
   pin_edge_answers || { pin_roll_back "the sign-in of ${commit:0:12} did not answer as it should"; return 1; }
 
   # From here nothing decides whether the server is safe to use, so a failure is reported, not undone.
-  if as_user git -C "$SRC" fetch -q --depth 1 origin "$commit" && as_user git -C "$SRC" checkout -q --detach --force "$commit"; then
+  # The user's checkout copies root's, which the signature vouched for: the user needs no way out for it.
+  for f in "$ROOT_SRC" "$ROOT_SRC/.git"; do
+    git config --system --get-all safe.directory 2>/dev/null | grep -qx -- "$f" || git config --system --add safe.directory "$f"
+  done
+  if as_user git -C "$SRC" fetch -q --update-shallow "$ROOT_SRC" HEAD && as_user git -C "$SRC" checkout -q --detach --force "$commit"; then
     as_user make -C "$SRC" install-cli BIN_DIR="$BIN_DIR" >/dev/null 2>&1 || say "WARN install-cli failed"
     install_worker_hooks
   else

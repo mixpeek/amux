@@ -79,7 +79,8 @@ company's own sign-in (Microsoft Entra, Okta) through Cognito. The server then c
 1. The load balancer adds `x-amzn-oidc-data`, its signed statement of who signed in.
 2. `door.py` accepts a request only with that statement: ES256 against the key AWS publishes, signed by
    this exact load balancer (its ARN), for this client and issuer, not expired (it lasts about two
-   minutes), with a verified email.
+   minutes, and no clock difference is allowed for), with a verified email, on a connection from the
+   load balancer's subnets.
 3. An address in `AMUX_OWNER_EMAILS` is the owner. An address in `AMUX_MEMBERS` is that amux member.
    Anyone else is refused, however they signed in.
 
@@ -94,14 +95,17 @@ door's own cookie are all off. A missing or malformed `/etc/amux-door/alb.json` 
 | `AMUX_ALB_ARN`, `AMUX_ALB_REGION` | the load balancer whose statements count |
 | `AMUX_ALB_CLIENT_ID`, `AMUX_ALB_ISSUER` | the Cognito app client, and `https://cognito-idp.<region>.amazonaws.com/<pool>` |
 | `AMUX_ALB_LOGOUT_URL` | Cognito's `/logout?client_id=...&logout_uri=...`, where Sign out goes |
-| `AMUX_VPC_CIDR` | the private network (/16 or smaller); the web ports admit nothing else |
+| `AMUX_VPC_CIDR` | the private network (/16 or smaller) |
+| `AMUX_ALB_CIDRS` | comma list: the load balancer's subnets. Caddy, the firewall and the door each refuse a connection from anywhere else, this machine included, even with a true statement. Setup refuses a range the server itself is in |
+| `AMUX_EGRESS_DOMAINS` | comma list: the only names a worker can reach, exact (`api.anthropic.com`) or with subdomains (`*.example.com`) |
+| `AMUX_STAFF_USERS` | comma list: one Linux user per person for Session Manager, with no password and no sudo. `ssm-user` has no sudo either. A name taken off the list is closed |
 | `AMUX_OWNER_EMAILS` | comma list |
 | `AMUX_MEMBERS` | `email:global` or `email:group:<name>`, separated by spaces. The whole list: re-run without a name and that person is out |
 | `AMUX_UPDATES=pinned`, `AMUX_IMAGE=ghcr.io/mixpeek/amux@sha256:...` | run exactly this signed image until a person names another |
 | `AMUX_NO_DESKTOP=1`, `AMUX_NO_SSH=1` | no XFCE or RDP; no sshd, port 22 closed (use Session Manager) |
 
 The load balancer needs: HTTPS to the server on 443 (the dashboard) and 8443 (apps), sign-in on both,
-health check `GET /_door/health` over HTTPS expecting 200, and rules on 443 that skip sign-in for `/pub/*`
+health check `GET /_door/health` over HTTPS on 443 expecting 200, for both, and rules on 443 that skip sign-in for `/pub/*`
 and `/.well-known/apple-app-site-association` and nothing else.
 The server decides again which `/pub/` paths are public.
 
@@ -109,12 +113,31 @@ The server decides again which `/pub/` paths are public.
 ask for one again, and the statement does not say whether one was used. Their identity provider has to
 require it (Conditional Access in Entra).
 
+**The way out** (`cloud/desktop/egress.sh`). The workers' Linux user can open connections to this machine
+only, and cannot look up names. Its one way out is Squid on `127.0.0.1:3128`, running as its own user:
+`CONNECT` on 443, to a name in `AMUX_EGRESS_DOMAINS`, and only when that name is a public address. The
+name is checked before it is looked up. Every request and refusal is a line in
+`/var/log/squid/access.log`, and a worker that tries to go around it is logged by the kernel as
+`[AMUX EGRESS]`. `HTTPS_PROXY` and `NO_PROXY` are in `server.env`. Everyone else is denied by default too:
+root and apt get 80 and 443 (Ubuntu's own mirrors are plain HTTP, signed), the door 443, and DNS goes to
+the network's resolver. `systemd-resolved` is off, because it looks names up for any process that asks.
+To change the list, edit `/etc/amux/egress` and run `edge-harden.sh`, or re-run setup.
+
+**A session on the server** has no root. What needs it (an update, a new domain, reading a log) is an SSM
+document run through Run Command, so AWS records who ran which one.
+
 **Updating a pinned server:**
-`sudo bash /opt/amux/src/cloud/desktop/update.sh --to sha256:<digest>`. It checks that amux's CI built and
+`bash /opt/amux/src/cloud/desktop/update.sh --to sha256:<digest>` as root. It checks that amux's CI built and
 signed that image on main, runs `/etc/amux/pre-update` if root put one there (a backup), installs, checks
 `/health` and the sign-in from outside, and puts everything back if either is wrong. The door, the Caddy
 files and the agent CLIs come from the same image and commit. Each attempt is a line in
 `/var/lib/amux-update/history.jsonl`. A database migration is not undone: restore the backup for that.
+
+**A key for another system** that pushes work in (a page API key, `POST /api/page-api/<page>/api-keys`) can be
+held to its one action and ends by itself: `{"name": "ticket feed", "routes": ["POST /work-orders"],
+"expires_in_days": 90}`. Without `expires_in_days` a new key lasts 90 days; `0` means no end. Keys made
+before this keep every route and no end. (An app's own token, `X-Amux-App-Token`, is for the app's
+process on this machine: it is held to the actions the owner approved and has no end date.)
 
 **Apps inside amux** get `X-Amux-Viewer`, the signed-in person (a member's email, or `owner`), on every
 request, on every kind of server. A copy the browser sends is removed, on public links too. The app

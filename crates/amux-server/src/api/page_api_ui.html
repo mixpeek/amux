@@ -194,6 +194,13 @@ async function renderCalls() {
   return html;
 }
 
+// What a key is good for and until when: "POST /orders · ends 3/25/2027".
+function keyLimits(k) {
+  const safe = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  const end = !k.expires_at ? 'no end date' : (new Date(k.expires_at) < new Date() ? 'ended ' : 'ends ') + new Date(k.expires_at).toLocaleDateString();
+  return safe((k.routes ? k.routes.join(', ') : 'every route') + ' · ' + end);
+}
+
 async function renderKeys() {
   if (!selectedPage && pages.length > 0) selectedPage = pages[0].name;
   if (!selectedPage) return '<div class="empty">No pages with APIs. Create one first.</div>';
@@ -220,6 +227,7 @@ async function renderKeys() {
       html += `<div class="key-row">
         <span class="key-name">${k.name}${revoked}</span>
         <span class="key-id">${k.id}</span>
+        <span class="key-id">${keyLimits(k)}</span>
         <span style="color:var(--t2);font-size:12px;margin-left:auto">${k.last_used_at ? 'Last used: ' + new Date(k.last_used_at).toLocaleDateString() : 'Never used'}</span>
         ${!k.revoked_at ? `<button class="btn-o" style="font-size:12px;color:var(--red);border-color:var(--red)" onclick="revokeKey('${k.id}')">Revoke</button>` : ''}
       </div>`;

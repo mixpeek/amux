@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Outbound default deny (bootstrap.sh AMUX_EGRESS_DOMAINS). Run as root by edge-harden.sh whenever
+# /etc/amux/egress exists: one domain a line, exact ("api.anthropic.com") or with its subdomains
+# ("*.example.com"). Idempotent.
+#
+#   - The workers' user may open connections to this machine only. No name lookups either: a lookup is a
+#     message to whoever runs the domain.
+#   - Its one way out is Squid on 127.0.0.1:3128, as Squid's own user: CONNECT, port 443, a name on the
+#     list, and only where that name is a public address. Every request and refusal is a line in
+#     /var/log/squid/access.log. The name is checked before it is looked up.
+#   - Everyone else is denied by default too. What gets out: root and apt (80 and 443: updates, Session
+#     Manager, CloudWatch, the database copy, images), the sign-in door (443, for AWS's keys), DNS to this
+#     network's resolver, AWS's clock, DHCP.
+#
+# One summary line: verdict=egress_locked ... (journalctl -t amux-edge). Anything that stops short says
+# verdict=egress_failed and exits 1, with the firewall as closed as it was.
+set -uo pipefail
+USER_NAME="${AMUX_USER:-amux}"
+LIST=/etc/amux/egress
+CONF=/etc/squid/squid.conf
+PORT=3128
+say() { logger -t amux-edge -- "$*"; echo "$*"; }
+die() { say "verdict=egress_failed $*"; exit 1; }
+[[ -e "$LIST" ]] || exit 0
+
+# ── The proxy ──
+command -v squid >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends squid >/dev/null 2>&1
+command -v squid >/dev/null || die "squid is not installed"
+id proxy >/dev/null 2>&1 || die "squid's user (proxy) does not exist"
+python3 - "$LIST" "$CONF.new" "$PORT" <<'PY' || die "/etc/amux/egress holds something that is not a domain"
+import re, sys
+names, conf, port = [], sys.argv[2], sys.argv[3]
+for line in open(sys.argv[1]):
+    d = line.split("#")[0].strip().lower().rstrip(".")
+    if not d:
+        continue
+    sub = d.startswith(("*.", "."))
+    bare = d.lstrip("*").lstrip(".")
+    # At least two labels and a letter in the last one: never an address, never a whole top level domain.
+    if not re.fullmatch(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", bare):
+        sys.exit("not a domain: %r" % line.strip())
+    names.append(("." if sub else "") + bare)
+# Squid refuses a list where one entry covers another.
+wide = {n for n in names if n.startswith(".")}
+keep = sorted({n for n in names if not any(w != n and ("." + n.lstrip(".")).endswith(w) for w in wide)})
+if not keep:
+    keep = ["nothing.invalid"]
+open(conf, "w").write(f"""# Written by amux cloud/desktop/egress.sh from /etc/amux/egress. Edit that file and run it again.
+http_port 127.0.0.1:{port}
+visible_hostname amux-egress
+logformat amux %tl client=%>a:%>p %Ss/%03>Hs %rm %ru agent="%{{User-Agent}}>h"
+access_log stdio:/var/log/squid/access.log amux
+cache_log /var/log/squid/cache.log
+cache deny all
+via off
+forwarded_for delete
+shutdown_lifetime 1 seconds
+acl tunnel method CONNECT
+acl https port 443
+acl literal url_regex -i ^[0-9.]+(:|$) ^0x ^\\[
+# -n: a name is compared as written, never looked up to be compared.
+acl allowed dstdomain -n {" ".join(keep)}
+acl private dst 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4
+acl private6 dst ::1/128 64:ff9b::/96 fc00::/7 fe80::/10 ff00::/8
+http_access deny !tunnel
+http_access deny !https
+http_access deny literal
+http_access deny !allowed
+http_access deny private
+http_access deny private6
+http_access allow allowed
+http_access deny all
+""")
+print(len(keep))
+PY
+squid -k parse -f "$CONF.new" >/dev/null 2>&1 || { rm -f "$CONF.new"; die "squid does not accept its configuration"; }
+if ! cmp -s "$CONF.new" "$CONF"; then mv "$CONF.new" "$CONF"; systemctl restart squid; else rm -f "$CONF.new"; fi
+systemctl enable squid >/dev/null 2>&1
+systemctl is-active -q squid || systemctl restart squid
+up=0; for _ in $(seq 1 40); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && { up=1; break; }; sleep 0.5; done
+[[ $up == 1 ]] || die "squid does not answer on 127.0.0.1:$PORT"
+
+# ── Names ──
+# systemd-resolved looks up names for any process that asks it over D-Bus or its own socket, which no
+# firewall rule sees. Off, every lookup is a packet from whoever asked.
+if systemctl is-active -q systemd-resolved 2>/dev/null; then
+  servers=$(awk '$1=="nameserver" && $2 ~ /^[0-9.]+$/ {print $2}' /run/systemd/resolve/resolv.conf 2>/dev/null | sort -u)
+  [[ -n "$servers" ]] || die "this network's name server is unknown"
+  cp -P /etc/resolv.conf /etc/resolv.conf.amux-prev; rm -f /etc/resolv.conf
+  while read -r ns; do echo "nameserver $ns"; done <<< "$servers" > /etc/resolv.conf
+  systemctl disable --now systemd-resolved >/dev/null 2>&1; systemctl mask systemd-resolved >/dev/null 2>&1
+  if ! getent hosts github.com >/dev/null; then
+    systemctl unmask systemd-resolved >/dev/null 2>&1; systemctl enable --now systemd-resolved >/dev/null 2>&1
+    rm -f /etc/resolv.conf; mv /etc/resolv.conf.amux-prev /etc/resolv.conf
+    die "names do not resolve without systemd-resolved; put back"
+  fi
+  systemctl restart squid   # it read the old file
+fi
+mapfile -t NS < <(awk '$1=="nameserver" && $2 ~ /^[0-9.]+$/ && $2 !~ /^127\./ {print $2}' /etc/resolv.conf | sort -u)
+[[ ${#NS[@]} -gt 0 ]] || die "/etc/resolv.conf names no server on this network"
+
+# ── The firewall, in ufw's own files so it holds from boot ──
+uid() { id -u "$1" 2>/dev/null; }
+WORKERS=$(uid "$USER_NAME") || die "no user $USER_NAME"
+changed=$(python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "${NS[@]}" <<'PY'
+import os, re, sys
+workers, proxy, door, apt, ns = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+PRIVATE4 = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"]
+PRIVATE6 = ["::1/128", "64:ff9b::/96", "fc00::/7", "fe80::/10", "ff00::/8"]
+def rules(chain, private, v4):
+    a = "-A %s " % chain
+    # Port 53 on this machine too: whatever answers there would look the name up for them.
+    out = [a + "-m owner --uid-owner %s -p %s --dport 53 -j REJECT" % (workers, p) for p in ("udp", "tcp")]
+    out += [a + '! -o lo -m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX EGRESS] " --log-uid' % workers,
+            a + "! -o lo -m owner --uid-owner %s -j REJECT" % workers]
+    for who in filter(None, (proxy, door)):
+        # This machine's own addresses included: neither has business with a port 443 here.
+        out += [a + "-d %s -p tcp --dport 443 -m owner --uid-owner %s -j REJECT" % (net, who) for net in private]
+        out.append(a + "-p tcp --dport 443 -m owner --uid-owner %s -j ACCEPT" % who)
+    out += [a + "-p tcp -m multiport --dports 80,443 -m owner --uid-owner %s -j ACCEPT" % who for who in filter(None, ("0", apt))]
+    if v4:
+        out += [a + "-d %s -p %s --dport 53 -j ACCEPT" % (s, p) for s in ns for p in ("udp", "tcp")]
+        out += [a + "-d 169.254.169.123 -p udp --dport 123 -j ACCEPT", a + "-p udp --sport 68 --dport 67 -j ACCEPT"]
+    return out
+out = "unchanged"
+for path, chain, private, v4 in (("/etc/ufw/before.rules", "ufw-before-output", PRIVATE4, True), ("/etc/ufw/before6.rules", "ufw6-before-output", PRIVATE6, False)):
+    old = open(path).read()
+    s = re.sub(r"# amux-egress begin\n.*?# amux-egress end\n", "", old, flags=re.S)
+    block = "# amux-egress begin\n" + "\n".join(rules(chain, private, v4)) + "\n# amux-egress end\n"
+    # After the metadata rule, before everything of ufw's own (it accepts loopback and known connections).
+    m = re.search(r"# amux-metadata end\n", s)
+    at = m.end() if m else re.search(r"^-A %s " % chain, s, re.M).start()
+    s = s[:at] + block + s[at:]
+    if s != old:
+        with open(path + ".amux", "w") as f:
+            f.write(s)
+        os.chmod(path + ".amux", os.stat(path).st_mode & 0o777)
+        os.replace(path + ".amux", path)
+        out = "changed"
+print(out)
+PY
+) || die "ufw's files could not be written"
+grep -q '^DEFAULT_OUTPUT_POLICY="DROP"' /etc/default/ufw || { ufw default deny outgoing >/dev/null || die "ufw refused the outbound default"; changed=changed; }
+if [[ "$changed" == changed ]]; then ufw reload >/dev/null 2>&1 || die "ufw did not load the rules"; fi
+
+# ── What is loaded, not what was written ──
+iptables -C ufw-before-output ! -o lo -m owner --uid-owner "$WORKERS" -j REJECT 2>/dev/null || die "the workers' rule is not loaded"
+policy=$(iptables -S OUTPUT 2>/dev/null | head -1)
+[[ "$policy" == "-P OUTPUT DROP" ]] || die "the outbound default is '$policy'"
+say "verdict=egress_locked domains=$(grep -m1 '^acl allowed' "$CONF" | wc -w | awk '{print $1-4}') proxy=127.0.0.1:$PORT resolvers=${#NS[@]} workers=loopback_only default=drop"

@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# egress.sh with the real ufw, iptables and Squid: what a worker can reach, and what leaves the machine.
+# Everything outside is a stand-in inside this container: a name server that writes down every question,
+# a "public" service, and a cable whose far end records each packet that got out.
+# Needs root, CAP_NET_ADMIN and CAP_NET_RAW in a throwaway container, with ufw, iptables, iproute2, squid
+# and python3 in it, and no network (checks.yml).
+set -uo pipefail
+if [[ "$(id -u)" != 0 || ! -e /.dockerenv ]]; then echo "not run: needs root in a throwaway container"; exit 2; fi
+for c in ufw iptables ip squid python3 setpriv; do command -v $c >/dev/null || { echo "not run: $c is missing in the container"; exit 2; }; done
+HERE="$(cd "$(dirname "$0")" && pwd)"; SUT=/root/egress.sh; cp "${1:-$HERE/egress.sh}" $SUT
+S=/usr/local/sbin; T=/srv/t; mkdir -p $T /etc/amux; chmod 755 $T
+id amux >/dev/null 2>&1 || useradd -m amux; id amux-door >/dev/null 2>&1 || useradd -r amux-door
+cannot() { echo "CANNOT JUDGE: $*"; exit 2; }
+
+ip link set lo up
+for a in 203.0.113.10 10.0.0.5 10.77.0.2; do ip addr add $a/32 dev lo || cannot "address $a"; done
+ip link add v0 type veth peer name v1 || cannot "no veth"
+ip addr add 198.51.100.1/24 dev v0; ip link set v0 up; ip link set v1 up
+ip neigh add 198.51.100.77 lladdr 02:00:00:00:00:01 dev v0; ip route add default via 198.51.100.77
+echo "nameserver 10.77.0.2" > /etc/resolv.conf || cannot "resolv.conf"
+
+cat > $T/world.py <<'PY'
+import socket, struct, threading
+A = "203.0.113.10"
+NAMES = {"allowed.test": [A], "a.wide.test": [A], "b.a.wide.test": [A], "evil.test": [A], "allowed.test.evil.test": [A], "notallowed.test": [A],
+         "inside.test": ["10.0.0.5"], "meta.test": ["169.254.169.254"], "loop.test": ["127.0.0.1"], "mixed.test": [A, "10.0.0.5"], "gone.test": []}
+def dns():
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("10.77.0.2", 53))
+    while True:
+        q, who = u.recvfrom(1500); i, parts = 12, []
+        while q[i]:
+            parts.append(q[i + 1:i + 1 + q[i]].decode()); i += q[i] + 1
+        name, kind, end = ".".join(parts).lower(), struct.unpack(">H", q[i + 1:i + 3])[0], i + 5
+        open("/srv/t/asked", "a").write("%s\n" % name)
+        ips = NAMES.get(name, []) if kind == 1 else []
+        rr = b"".join(b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + socket.inet_aton(x) for x in ips)
+        u.sendto(q[:2] + struct.pack(">HHHHH", 0x8180 if name in NAMES and NAMES[name] else 0x8183, 1, len(ips), 0, 0) + q[12:end] + rr, who)
+def tcp(addr, port):
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((addr, port)); s.listen(50)
+    while True:
+        c, _ = s.accept(); open("/srv/t/hits", "a").write("%s:%d\n" % (addr, port))
+        try: c.sendall(b"HELLO"); c.close()
+        except OSError: pass
+def cable():   # what reached the far end
+    p = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(3)); p.bind(("v1", 0))
+    while True:
+        f, meta = p.recvfrom(2000)
+        if meta[2] == 4: continue
+        if f[12:14] == b"\x08\x00" and f[23] in (6, 17):
+            h = 14 + (f[14] & 15) * 4
+            open("/srv/t/left", "a").write("%s %s:%d\n" % ({6: "tcp", 17: "udp"}[f[23]], socket.inet_ntoa(f[30:34]), struct.unpack(">H", f[h + 2:h + 4])[0]))
+for f in ("asked", "hits", "left"): open("/srv/t/" + f, "a").close()
+for t, a in [(dns, ()), (cable, ())] + [(tcp, x) for x in ((A, 443), (A, 80), (A, 8443), ("10.0.0.5", 443), ("127.0.0.1", 443), ("127.0.0.1", 9999))]:
+    threading.Thread(target=t, args=a).start()
+PY
+python3 $T/world.py & W=$!; trap 'kill $W; pkill squid' EXIT; sleep 1
+
+# connect HOST PORT [udp]: what happened, in a word. through HOST:PORT: Squid's answer, and what came down the tunnel.
+cat > $T/connect.py <<'PY'
+import socket, sys
+h, p, udp = sys.argv[1], int(sys.argv[2]), len(sys.argv) > 3
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM); s.settimeout(1.5)
+try:
+    s.connect((h, p))
+    if udp: s.send(b"\0" * 12); s.recv(10)
+    print("open", (s.recv(9).decode() if not udp else ""))
+except socket.timeout: print("silence")
+except OSError as e: print("refused", e.errno)
+PY
+cat > $T/through.py <<'PY'
+import socket, sys
+line = sys.argv[1] if " " in sys.argv[1] else "CONNECT %s HTTP/1.1\r\nHost: %s" % (sys.argv[1], sys.argv[1])
+s = socket.create_connection(("127.0.0.1", 3128), timeout=3); s.sendall((line + "\r\nUser-Agent: worker-7\r\nConnection: close\r\n\r\n").encode()); b = b""
+try:
+    while True:
+        d = s.recv(4096)
+        if not d: break
+        b += d
+except OSError: pass
+print(b.split(b" ")[1].decode() if b else "nothing", "HELLO" if b.endswith(b"HELLO") else "")
+PY
+cat > $S/systemctl <<'EOF'
+#!/bin/bash
+case "$*" in
+  *is-active*systemd-resolved*) exit 1 ;;
+  *is-active*squid*) pgrep -x squid >/dev/null ;;
+  *restart*squid*) pkill -x squid; for _ in $(seq 50); do pgrep -x squid >/dev/null || break; sleep 0.1; done; mkdir -p /run/squid /var/log/squid /var/spool/squid; chown proxy /var/log/squid /run/squid; squid -f /etc/squid/squid.conf ;;
+esac
+EOF
+printf '#!/bin/sh\nexit 0\n' > $S/logger; chmod 755 $S/systemctl $S/logger; export PATH="$S:$PATH"
+
+pass=0; fail=0
+ok() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1   [$2]   got: ${got:-}"; fi; }
+as() { local u=$1; shift; setpriv --reuid "$u" --regid "$(id -g "$u")" --clear-groups python3 "$@" 2>&1; }
+via() { got=$(as amux $T/through.py "$1"); }
+fresh() { sleep 0.3; : > $T/left; : > $T/hits; : > $T/asked; }
+
+ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null; ufw --force enable >/dev/null || cannot "ufw does not start here"
+fresh; got=$(as amux $T/connect.py 198.51.100.77 443); sleep 0.3
+[[ "$got" == silence ]] && grep -q "tcp 198.51.100.77:443" $T/left || cannot "a packet does not leave before the rules, so nothing below would mean anything: $got"
+got=$(as amux $T/connect.py 203.0.113.10 443); [[ "$got" == "open HELLO" ]] || cannot "the service does not answer: $got"
+
+printf 'allowed.test\n*.wide.test\ninside.test\nmeta.test\nloop.test\nmixed.test\ngone.test\n' > /etc/amux/egress
+got=$(bash $SUT); ok "the lock" '[[ $? == 0 && "$got" == *verdict=egress_locked*domains=7* ]]'; [[ $fail == 0 ]] || { echo "$got"; tail -5 /var/log/squid/cache.log; exit 1; }
+
+# 1. Through the proxy: a listed name, and nothing else.
+for n in allowed.test:443 a.wide.test:443 b.a.wide.test:443 ALLOWED.test:443; do via $n; ok "$n through the proxy" '[[ "$got" == "200 HELLO" ]]'; done
+fresh
+for n in evil.test:443 notallowed.test:443 allowed.test.evil.test:443 wide.testx:443 203.0.113.10:443 169.254.169.254:443 169.254.169.254:80 127.0.0.1:443 10.0.0.5:443 \
+         "[::1]:443" "[::ffff:203.0.113.10]:443" 0xcb00710a:443 3405803786:443 allowed.test:80 allowed.test:8443 allowed.test:22 \
+         "GET http://allowed.test/ HTTP/1.1" "GET http://169.254.169.254/latest/meta-data/ HTTP/1.1" "GET http://127.0.0.1:3128/squid-internal-mgr/info HTTP/1.1"; do
+  via "$n"; ok "$n was not refused" '[[ "$got" == 403* ]]'
+done
+ok "a refused name was looked up, which tells its owner" '! grep -qE "evil|notallowed|testx" $T/asked'
+for n in inside.test meta.test loop.test mixed.test; do via $n:443; ok "$n, a listed name with a private address, was not refused" '[[ "$got" == 403* ]]'; done
+ok "a refused request reached something" '[[ ! -s $T/hits && ! -s $T/left ]]'
+L=/var/log/squid/access.log
+ok "a refusal is not in the log with who asked for what" 'grep -q "TCP_DENIED/403 CONNECT evil.test:443 agent=\"worker-7\"" $L && grep -qE "client=127.0.0.1:[0-9]+ TCP_DENIED/403 CONNECT meta.test:443" $L'
+
+# 2. Around the proxy: nothing leaves, by any road.
+fresh
+for a in "198.51.100.77 443" "198.51.100.77 80" "198.51.100.77 22" "169.254.169.254 80" "169.254.169.254 443" "198.51.100.77 5000 udp" "198.51.100.77 53 udp" "198.51.100.77 443 udp" "169.254.169.123 123 udp"; do
+  got=$(as amux $T/connect.py $a); ok "a worker straight to $a" '[[ "$got" == refused* ]]'
+done
+for a in "10.77.0.2 53 udp" "10.77.0.2 53"; do got=$(as amux $T/connect.py $a); ok "a worker asking the name server ($a)" '[[ "$got" == refused* ]]'; done
+ok "a worker's name lookup" '! as amux -c "import socket; socket.getaddrinfo(\"secret-data.evil.test\", 443)" >/dev/null'
+sleep 0.4; ok "a worker's packet left the machine, or its question did" '[[ ! -s $T/left && ! -s $T/asked ]]'
+got=$(as amux $T/connect.py 127.0.0.1 9999); ok "a worker cannot reach this machine's own services" '[[ "$got" == "open HELLO" ]]'
+
+# 3. Everyone else: only what they need.
+leaves() { : > $T/left; as "$@" >/dev/null; sleep 0.3; }
+leaves root $T/connect.py 198.51.100.77 443; ok "root cannot fetch updates" 'grep -q "tcp 198.51.100.77:443" $T/left'
+leaves _apt $T/connect.py 198.51.100.77 80; ok "apt cannot reach its mirror" 'grep -q "tcp 198.51.100.77:80" $T/left'
+leaves amux-door $T/connect.py 198.51.100.77 443; ok "the door cannot fetch AWS's keys" 'grep -q "tcp 198.51.100.77:443" $T/left'
+leaves proxy $T/connect.py 198.51.100.77 443; ok "the proxy cannot get out" 'grep -q "tcp 198.51.100.77:443" $T/left'
+leaves nobody $T/connect.py 169.254.169.123 123 udp; ok "the clock is unreachable" 'grep -q "udp 169.254.169.123:123" $T/left'
+: > $T/asked; as nobody -c 'import socket; socket.getaddrinfo("allowed.test", 443)' >/dev/null; ok "names do not resolve for the system" 'grep -qx allowed.test $T/asked'
+: > $T/left
+for w in "root 198.51.100.77 22" "root 198.51.100.77 5000 udp" "nobody 198.51.100.77 443" "amux-door 198.51.100.77 80" "amux-door 169.254.169.254 443" "proxy 169.254.169.254 443" "proxy 198.51.100.77 80"; do
+  read -r who rest <<< "$w"; as $who $T/connect.py $rest >/dev/null
+done
+got=$(as proxy $T/connect.py 10.0.0.5 443); ok "the proxy's user reached a private address" '[[ "$got" == refused* ]]'
+sleep 0.4; got=$(cat $T/left); ok "something else got out" '[[ -z "$got" ]]'
+
+# 4. Again, a changed list, and a bad one.
+was=$(iptables -S | sort); bash $SUT >/dev/null; ok "a second run changed the rules" '[[ "$(iptables -S | sort)" == "$was" && $(grep -c "amux-egress begin" /etc/ufw/before.rules) == 1 ]]'
+printf 'a.wide.test\n*.wide.test\nwide.test\n' > /etc/amux/egress; got=$(bash $SUT); via a.wide.test:443; ok "one entry inside another" '[[ "$got" == "200 HELLO" ]]'
+via allowed.test:443; ok "a name taken off the list still works" '[[ "$got" == 403* ]]'
+for bad in com 10.0.0.1 '*' 'a b.test' 'x.test;y' '*.*.test' 'http://x.test'; do
+  echo "$bad" > /etc/amux/egress; got=$(bash $SUT); ok "'$bad' as a domain" '[[ $? != 0 && "$got" == *verdict=egress_failed* ]]'
+done
+via a.wide.test:443; ok "a bad list took the working one down" '[[ "$got" == "200 HELLO" ]]'
+: > /etc/amux/egress; bash $SUT >/dev/null; via a.wide.test:443; ok "an empty list lets something out" '[[ "$got" == 403* ]]'
+fresh; as amux $T/connect.py 198.51.100.77 443 >/dev/null; sleep 0.3; ok "after all that a worker can leave" '[[ ! -s $T/left ]]'
+echo "$pass passed, $fail failed"; [[ $fail == 0 ]]

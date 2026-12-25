@@ -1,7 +1,8 @@
 """The door behind an AWS load balancer (door.py, "AWS load balancer mode"): only the load balancer's
 own signed statement lets anyone in. The statement is built here the way AWS documents it: ES256, a raw
 r || s signature, base64url WITH padding, the claims about the signer in the header. The keys come
-from a stand-in for AWS's key endpoint, and amux itself is a stand-in that knows one member.
+from a stand-in for AWS's key endpoint, and amux itself is a stand-in that knows one member. Nothing here
+leaves this machine.
 
   python3 -m unittest cloud/desktop/test_door_alb.py      (needs python3-cryptography)
 """
@@ -19,6 +20,18 @@ LOGOUT = "https://example.auth.us-east-2.amazoncognito.com/logout?client_id=exam
 OWNER, MEMBER, REVOKED, STRANGER = "owner@example.com", "dana@example.com", "gone@example.com", "nobody@example.com"
 KID, KID2 = "5b7f1c1e-7c2b-4c5a-9f57-0a1b2c3d4e5f", "00000000-1111-2222-3333-444444444444"
 PROOF = "owner-proof-secret"
+PEER, CIDRS = "10.9.1.7", ["10.9.1.0/24", "10.9.2.0/24"]   # the load balancer, and the subnets it may be in
+# The real door, with one thing changed from outside: where it looks for AWS's keys. The door itself has
+# no such setting (test_the_key_address_is_aws_and_nothing_sets_it). The Caddy test also widens the peers,
+# since there the load balancer has to be this machine.
+RUN = """import ipaddress, os, sys
+import door
+door.ALB_KEYS_URL = sys.argv[1] + "/%(kid)s"
+if sys.argv[2]:
+    real, nets = door.alb_config, [ipaddress.ip_network(sys.argv[2])]
+    door.alb_config = lambda: {**real(), "alb_cidrs": nets}
+sys.argv = ["door.py", "serve"]
+door.main()"""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -78,7 +91,7 @@ def amux(req):
 
 
 class Door:
-    def __init__(self, keys_url, amux_url, cfg="default", mode="alb", extra=None):
+    def __init__(self, keys_url, amux_url, cfg="default", mode="alb", extra=None, peers=""):
         self.tmp = tempfile.mkdtemp()
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         etc = self.etc = os.path.join(self.tmp, "etc"); os.makedirs(etc)
@@ -92,18 +105,19 @@ class Door:
         put("users", subprocess.run([sys.executable, os.path.join(HERE, "door.py"), "hash", "left@example.com"],
                                     input="left-password-1\n", capture_output=True, text=True, check=True).stdout)
         if cfg == "default":
-            cfg = {"alb_arn": ARN, "client_id": CLIENT, "issuer": ISSUER, "region": "us-east-2", "logout_url": LOGOUT, "owners": ["Owner@Example.com"]}
+            cfg = {"alb_arn": ARN, "client_id": CLIENT, "issuer": ISSUER, "region": "us-east-2", "logout_url": LOGOUT,
+                   "alb_cidrs": CIDRS, "owners": ["Owner@Example.com"]}
         if cfg is not None:
             put("alb.json", cfg if isinstance(cfg, str) else json.dumps(cfg))
         e = lambda n: os.path.join(etc, n)
         self.env = dict(os.environ, DOOR_PORT=str(self.port), DOOR_USERS=e("users"), DOOR_SECRET=e("secret"), DOOR_MEMBERS=e("members"),
                         DOOR_JOINED=e("joined"), DOOR_FLEET_ENV=e("none"), DOOR_ENTRY=e("none"), DOOR_ACTIVITY=e("activity.json"),
                         DOOR_UPDATE_STATUS=e("status.json"), DOOR_TOTP=e("totp"), DOOR_ALLOWLIST=e("allowlist.json"), DOOR_OWNER_PROOF=e("proof"),
-                        DOOR_AMUX_URL=amux_url, DOOR_ALB=e("alb.json"), DOOR_ALB_KEYS_URL=keys_url + "/%(kid)s", DOOR_MODE=mode)
+                        DOOR_AMUX_URL=amux_url, DOOR_ALB=e("alb.json"), DOOR_MODE=mode)
         self.env.update(extra or {})
         self.log = os.path.join(self.tmp, "door.log")
         with open(self.log, "w") as out:
-            self.proc = subprocess.Popen([sys.executable, os.path.join(HERE, "door.py"), "serve"], env=self.env, stdout=out, stderr=subprocess.STDOUT)
+            self.proc = subprocess.Popen([sys.executable, "-c", RUN, keys_url, peers], cwd=HERE, env=self.env, stdout=out, stderr=subprocess.STDOUT)
         for _ in range(200):
             try:
                 socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close(); break
@@ -118,7 +132,7 @@ class Door:
             return f.read()
 
     def get(self, path="/_door/check", token=None, headers=None, data=None, uri="/api/sessions", method="GET"):
-        h = {"X-Real-IP": "203.0.113.5", "X-Forwarded-Uri": uri, "X-Forwarded-Method": method, **(headers or {})}
+        h = {"X-Real-IP": "203.0.113.5", "X-Amux-Peer": PEER, "X-Forwarded-Uri": uri, "X-Forwarded-Method": method, **(headers or {})}
         if token is not None:
             h["X-Amzn-Oidc-Data"] = token
         r = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=data, headers=h)
@@ -233,8 +247,23 @@ class Refused(Base):
 
     def test_two_statements_are_one_too_many(self):
         s = socket.create_connection(("127.0.0.1", self.d.port)); t = statement(self.key)
-        s.sendall(("GET /_door/check HTTP/1.0\r\nX-Amzn-Oidc-Data: %s\r\nX-Amzn-Oidc-Data: %s\r\n\r\n" % (t, t)).encode())
+        s.sendall(("GET /_door/check HTTP/1.0\r\nX-Amux-Peer: 10.9.1.7\r\nX-Amzn-Oidc-Data: %s\r\nX-Amzn-Oidc-Data: %s\r\n\r\n" % (t, t)).encode())
         self.assertIn(b" 401 ", s.recv(200)); s.close()
+
+    def test_a_true_statement_from_anywhere_but_the_load_balancer(self):
+        t = statement(self.key)
+        for peer in ("127.0.0.1", "::1", "10.9.3.7", "10.9.0.255", "203.0.113.5", "", "10.9.1.7, 127.0.0.1", "10.9.1.0/24", "localhost", "::ffff:10.9.1.7"):
+            self.refused(t, code=403, reason="door_alb_peer_refused", headers={"X-Amux-Peer": peer})
+        self.assertEqual(self.d.get(token=t, headers={"X-Amux-Peer": "10.9.2.200"})[0], 200, "its other subnet")
+        for lines in ("", "X-Amux-Peer: 10.9.1.7\r\nX-Amux-Peer: 10.9.1.7\r\n"):   # not said, and said twice
+            s = socket.create_connection(("127.0.0.1", self.d.port))
+            s.sendall(("GET /_door/check HTTP/1.0\r\n%sX-Amzn-Oidc-Data: %s\r\n\r\n" % (lines, t)).encode())
+            self.assertIn(b" 403 ", s.recv(200)); s.close()
+
+    def test_the_key_address_is_aws_and_nothing_sets_it(self):
+        out = subprocess.run([sys.executable, "-c", "import door; print(door.ALB_KEYS_URL % {'region': 'us-east-2', 'kid': 'K'})"], cwd=HERE, capture_output=True, text=True,
+                             env=dict(self.d.env, DOOR_ALB_KEYS_URL="http://evil.example/%(kid)s", ALB_KEYS_URL="http://evil.example/")).stdout.strip()
+        self.assertEqual(out, "https://public-keys.auth.elb.us-east-2.amazonaws.com/K")
 
     def test_the_person(self):
         for drop in (("email",), ("email_verified",)):
@@ -301,10 +330,11 @@ class Closed(Base):
         self.assertEqual(len(keys.asked), 20)
 
     def test_a_config_that_is_missing_or_wrong_closes_the_door(self):
-        good = {"alb_arn": ARN, "client_id": CLIENT, "issuer": ISSUER, "region": "us-east-2", "logout_url": LOGOUT, "owners": [OWNER]}
+        good = {"alb_arn": ARN, "client_id": CLIENT, "issuer": ISSUER, "region": "us-east-2", "logout_url": LOGOUT, "alb_cidrs": CIDRS, "owners": [OWNER]}
         bad = [None, "", "{", "[]", "{}"] + [{k: v for k, v in good.items() if k != gone} for gone in good]
         bad += [{**good, "owners": []}, {**good, "owners": "x@y.z"}, {**good, "owners": ["x"]}, {**good, "alb_arn": "*"}, {**good, "region": "us-west-2"},
-                {**good, "region": "evil.example/x"}, {**good, "issuer": "http://x"}, {**good, "client_id": ""}]
+                {**good, "region": "evil.example/x"}, {**good, "issuer": "http://x"}, {**good, "client_id": ""},
+                {**good, "alb_cidrs": []}, {**good, "alb_cidrs": "10.9.1.0/24"}, {**good, "alb_cidrs": ["0.0.0.0/0"]}, {**good, "alb_cidrs": ["127.0.0.1/32"]}, {**good, "alb_cidrs": ["x"]}]
         for cfg in bad:
             d = Door(self.keys.url, self.amux.url, cfg=cfg)
             try:

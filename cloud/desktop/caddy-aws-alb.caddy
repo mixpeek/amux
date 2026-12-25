@@ -1,22 +1,30 @@
 # The whole Caddyfile of a server behind an AWS load balancer that signs people in
-# (bootstrap.sh AMUX_EDGE=aws-alb fills in @DOMAIN@ and @VPC@; docs/ops/identity-sso-mfa-scim.md).
-# Nothing here is public: the network admits only the load balancer, and the door admits only a
-# request carrying the load balancer's signed statement of who signed in.
+# (bootstrap.sh AMUX_EDGE=aws-alb fills in @DOMAIN@ and @ALB@, the
+# load balancer's subnets; docs/ops/identity-sso-mfa-scim.md).
+# Nothing here is public. A connection from anywhere but those subnets gets 403 on every path, from this
+# machine too, so a worker cannot use a statement it got hold of; and the door admits only a request
+# carrying the load balancer's signed statement of who signed in.
 {
+  # A socket only Caddy's own user can open. At its usual address, localhost:2019, any process on the
+  # machine can replace this whole configuration.
+  admin unix//var/lib/caddy/admin.sock
+  order error first
   # The load balancer opens TLS with no server name, so name the certificate it gets. Caddy signs it
   # itself: the load balancer encrypts to its targets and does not check their certificate.
   default_sni @DOMAIN@
   auto_https disable_redirects
   servers {
     # The visitor's address is the one the load balancer appended. Read from the right, and only from
-    # inside the network, so an address a client writes itself is never believed.
-    trusted_proxies static @VPC@
+    # its subnets, so an address a client writes itself is never believed.
+    trusted_proxies static @ALB@
     trusted_proxies_strict
     client_ip_headers X-Forwarded-For
   }
 }
 @DOMAIN@ {
   tls internal
+  @outside not remote_ip @ALB@
+  error @outside 403
   log {
     output file /var/log/caddy/amux-access.log {
       roll_size 50MiB
@@ -38,6 +46,7 @@
   handle /_door/* {
     reverse_proxy 127.0.0.1:8890 {
       header_up X-Real-IP {client_ip}
+      header_up X-Amux-Peer {remote_host}
     }
   }
   import /etc/caddy/amux-public-links.caddy
@@ -52,10 +61,12 @@
     request_header -X-Door-Person
     forward_auth 127.0.0.1:8890 {
       header_up X-Real-IP {client_ip}
+      header_up X-Amux-Peer {remote_host}
       uri /_door/check
       copy_headers X-Door-User X-Amux-Member X-Amux-Front-Door-Owner
     }
     request_header -X-Amzn-Oidc-*
+    request_header -X-Amux-Peer
     log_append door_user {http.request.header.X-Door-User}
     @lane header X-Amux-Session *
     request_header @lane X-Amux-Session "{http.request.header.X-Door-User}/{http.request.header.X-Amux-Session}"
@@ -79,6 +90,8 @@
 }
 @DOMAIN@:8443 {
   tls internal
+  @outside not remote_ip @ALB@
+  error @outside 403
   request_header -X-Forwarded-Host
   request_header -Forwarded
   import /etc/caddy/amux-apps-origin.caddy
@@ -86,6 +99,8 @@
 # Any other host name: the load balancer's health check, which asks by address, and nothing else.
 :443, :8443 {
   tls internal
+  @outside not remote_ip @ALB@
+  error @outside 403
   handle /_door/health {
     reverse_proxy 127.0.0.1:8890
   }

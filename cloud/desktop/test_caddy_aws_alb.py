@@ -47,12 +47,12 @@ class Echo(http.server.ThreadingHTTPServer):
 
 keys = T.Stand(lambda r: (200, pem) if r.path == "/" + T.KID else (404, b"no"))
 dash, apps = Echo("amux"), Echo("apps")
-door = T.Door(keys.url, "http://127.0.0.1:%d" % dash.server_address[1])
-tmp = tempfile.mkdtemp(); web, app = port(), port()
+door = T.Door(keys.url, "http://127.0.0.1:%d" % dash.server_address[1], peers="127.0.0.0/8")   # the load balancer is this machine
+tmp = tempfile.mkdtemp(); short = tempfile.mkdtemp(dir="/tmp"); web, app = port(), port()   # a socket path has a length limit
 
 
 def render(text, trusted="127.0.0.0/8"):
-    text = text.replace("@DOMAIN@", NAME).replace("@VPC@", trusted)
+    text = text.replace("@DOMAIN@", NAME).replace("@ALB@", trusted)
     text = text.replace("127.0.0.1:8890", "127.0.0.1:%d" % door.port)
     for real, stand in (("8824", dash), ("8825", apps)):
         text = text.replace("https://127.0.0.1:%s" % real, "127.0.0.1:%d" % stand.server_address[1])
@@ -67,14 +67,15 @@ def start(trusted):
         with open(os.path.join(HERE, f)) as src, open(os.path.join(tmp, to), "w") as out:
             out.write(render(src.read(), trusted))
     s = open(tmp + "/Caddyfile").read()
-    s = s.replace("{\n", "{\n  admin off\n  skip_install_trust\n  storage file_system %s/store\n" % tmp, 1)
+    assert "admin unix//var/lib/caddy/admin.sock" in s, "any process here could reconfigure Caddy at localhost:2019"
+    s = s.replace("unix//var/lib/caddy/admin.sock", "unix/%s/a.sock" % short)
+    s = s.replace("{\n", "{\n  skip_install_trust\n  storage file_system %s/store\n" % tmp, 1)
     s = s.replace("\n%s {" % NAME, "\nhttps://%s:%d {" % (NAME, web), 1)
     open(tmp + "/Caddyfile", "w").write(s)
     p = subprocess.Popen([CADDY, "run", "--config", tmp + "/Caddyfile", "--adapter", "caddyfile"], stdout=open(tmp + "/caddy.log", "w"), stderr=subprocess.STDOUT)
     for _ in range(100):
         try:
-            if ask(web, "/_door/health", host="127.0.0.1")[0] == 200:
-                return p
+            ask(web, "/_door/health", host="127.0.0.1"); return p   # whatever it answers, it is up
         except (OSError, http.client.HTTPException):
             time.sleep(0.1)
     p.kill(); print(open(tmp + "/caddy.log").read()[-3000:]); sys.exit("caddy did not start")
@@ -107,6 +108,8 @@ def check(what, ok, got):
 
 caddy = start("127.0.0.0/8")
 try:
+    mode = os.stat(short + "/a.sock").st_mode & 0o777
+    check("only Caddy's own user can reconfigure it", mode & 0o077 == 0, oct(mode))
     owner, member = T.statement(key), T.statement(key, {"email": T.MEMBER})
     for p, path in ((web, "/api/sessions"), (web, "/"), (app, "/app/%s/" % LINK), (web, "/PUB/sign/"), (web, "/invite/x"), (web, "/api/x?y=/pub/sign")):
         for tok, h in ((None, {}), (None, FORGED), (T.statement(ec.generate_private_key(ec.SECP256R1())), FORGED)):
@@ -130,6 +133,7 @@ try:
         s, b, _ = ask(web, path); check("public by exact path only: %s" % path, s in (401, 400, 404) or json.loads(b)["path"].startswith("/pub/sign"), (s, b))
     s, b, _ = ask(web, "/_door/health", host="10.0.1.5"); check("the health check asks by address", s == 200, (s, b))
     s, b, _ = ask(web, "/api/sessions", owner, host="10.0.1.5"); check("any other host name reaches nothing", s == 404, (s, b))
+    s, b, _ = ask(web, "/api/x", owner, {"X-Amux-Peer": "6.6.6.6"}); check("the peer is Caddy's word, not the client's", s == 200 and "6.6.6.6" not in b and "x-amux-peer" not in b, (s, b))
     s, b, _ = ask(web, "/_door/login"); check("no password form", s == 404, (s, b))
     s, b, rh = ask(web, "/_door/logout"); check("sign out goes to the provider", s == 302 and rh["Location"] == T.LOGOUT, (s, dict(rh)))
     s, b, _ = ask(web, "/api/x", T.statement(key, {"email": T.STRANGER}), {"X-Forwarded-For": "6.6.6.6, 198.51.100.7"})
@@ -140,11 +144,14 @@ try:
     check("requests are logged", '"door_user":"%s"' % T.MEMBER in logged, logged[:600])
     check("no statement or token is written to the log", owner[:60] not in logged and member[:60] not in logged and "access-token" not in logged, "found in the log")
     caddy.terminate(); caddy.wait(timeout=20)
-    # The same request from an address outside the trusted network: its X-Forwarded-For is not believed.
+    # Now the load balancer is somewhere else, and this machine is any other machine: a worker calling Caddy.
     caddy = start("10.99.0.0/16")
-    ask(web, "/api/x", T.statement(key, {"email": T.STRANGER}), {"X-Forwarded-For": "198.51.100.7"})
-    last = json.loads(door.verdicts().strip().splitlines()[-1])
-    check("X-Forwarded-For from outside the network is ignored", last["ip"] == "127.0.0.1", last)
+    said = door.verdicts()
+    for p, path in ((web, "/api/sessions"), (web, "/"), (web, "/_door/check"), (web, "/_door/health"), (web, "/pub/%s/" % LINK), (web, "/pub/sign/"), (app, "/app/%s/" % LINK)):
+        for h in ({}, {"X-Forwarded-For": "10.99.1.5", "X-Real-IP": "10.99.1.5", "X-Amux-Peer": "10.99.1.5"}):
+            s, b, _ = ask(p, path, owner, h); check("a true statement from outside the load balancer's subnets: %s" % path, s == 403 and '"at"' not in b, (s, b))
+    s, b, _ = ask(web, "/_door/health", host="10.0.1.5"); check("by address too", s == 403, (s, b))
+    check("Caddy stopped them before the door was asked", door.verdicts() == said, door.verdicts()[len(said):])
 finally:
     caddy.kill(); door.stop()
 print("PASS %d checks (%s)" % (n, subprocess.run([CADDY, "version"], capture_output=True, text=True).stdout.split()[0]))

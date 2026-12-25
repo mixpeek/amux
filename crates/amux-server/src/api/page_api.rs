@@ -83,7 +83,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
     key_hash TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     revoked_at TEXT,
-    last_used_at TEXT
+    last_used_at TEXT,
+    routes TEXT,
+    expires_at TEXT
 );
 ";
 
@@ -120,6 +122,25 @@ fn ensure_api_tables(dir: &Path) -> rusqlite::Result<()> {
     let conn = open_page_db(dir)?;
     conn.execute_batch(API_SCHEMA)?;
     conn.execute_batch(AUTH_SCHEMA)?;
+    Ok(())
+}
+
+/// The key table, with what a key is good for (`routes`, null: every route of the page) and until when
+/// (`expires_at`, null: no end) on pages made before keys had either.
+fn ensure_key_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(API_SCHEMA)?;
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('api_keys')")?;
+    let have = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for col in ["routes", "expires_at"] {
+        if !have.iter().any(|h| h == col) {
+            if let Err(e) = conn.execute_batch(&format!("ALTER TABLE api_keys ADD COLUMN {col} TEXT")) {
+                // Another request added it first.
+                if !e.to_string().contains("duplicate column") {
+                    return Err(e);
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -217,6 +238,63 @@ fn match_route<'a>(routes: &'a [RouteSpec], method: &str, path: &str) -> Option<
 fn hash_key(key: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(key.as_bytes()))
+}
+
+/// How long a key works when nobody says.
+const KEY_DAYS: i64 = 90;
+
+/// `METHOD /path`, as a declared route spells it: what a key can be limited to.
+fn route_name(r: &RouteSpec) -> String {
+    format!("{} /{}", r.method.to_ascii_uppercase(), r.path.trim_matches('/'))
+}
+
+/// The limits a new key asks for: `routes` (each one a route this page declares) and
+/// `expires_in_days` (1 to 365; 0 is a deliberate "never"; absent is [`KEY_DAYS`]).
+fn key_limits(body: &Value, cfg: Option<&RoutesConfig>) -> Result<(Option<Vec<String>>, i64), String> {
+    let routes = match body.get("routes") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let declared: Vec<String> = cfg.map(|c| c.routes.iter().map(route_name).collect()).unwrap_or_default();
+            let mut out = Vec::new();
+            for raw in v.as_array().ok_or("routes is a list, such as [\"POST /orders\"]")? {
+                let raw = raw.as_str().ok_or("each route is text, such as \"POST /orders\"")?;
+                let (m, path) = raw.trim().split_once(' ').ok_or_else(|| format!("{raw:?}: write it as \"POST /orders\""))?;
+                let want = format!("{} /{}", m.to_ascii_uppercase(), path.trim().trim_matches('/'));
+                if !declared.contains(&want) {
+                    return Err(format!("{want:?} is not a route of this page; it has: {}", declared.join(", ")));
+                }
+                if !out.contains(&want) {
+                    out.push(want);
+                }
+            }
+            if out.is_empty() {
+                return Err("routes is empty: a key good for nothing. Leave it out for every route".into());
+            }
+            Some(out)
+        }
+    };
+    let days = match body.get("expires_in_days") {
+        None | Some(Value::Null) => KEY_DAYS,
+        Some(v) => v.as_i64().filter(|d| (0..=365).contains(d)).ok_or("expires_in_days is a whole number from 1 to 365, or 0 for never")?,
+    };
+    Ok((routes, days))
+}
+
+/// Whether this key was limited to other routes. A key that cannot be read back is.
+fn key_refuses(dir: &Path, key_id: &str, route: &RouteSpec) -> bool {
+    let read = open_page_db(dir).and_then(|c| {
+        ensure_key_table(&c)?;
+        c.query_row("SELECT routes FROM api_keys WHERE id = ?1", [key_id], |r| r.get::<_, Option<String>>(0))
+    });
+    match read {
+        Ok(None) => false,
+        Ok(Some(list)) => !serde_json::from_str::<Vec<String>>(&list).is_ok_and(|l| l.contains(&route_name(route))),
+        Err(e) => {
+            tracing::warn!(target: "amux::page_api", key_id, error = %e, measured = false, n_considered = 0,
+                verdict = "page_api_key_limits_unread", "an API key's limits could not be read; refused");
+            true
+        }
+    }
 }
 
 fn mint_api_key() -> Option<(String, String)> {
@@ -1028,6 +1106,16 @@ pub(crate) async fn handle_api_request(
             "this endpoint requires a valid API key (Authorization: Bearer pgk_...)",
         );
     }
+    if route.auth_required && !is_internal && key_refuses(page_dir, api_key_id, &route) {
+        tracing::info!(
+            target: "amux::page_api",
+            page = %page_name, method = %method, path = %api_path, key_id = %api_key_id,
+            measured = true, n_considered = 1,
+            verdict = "page_api_key_not_for_route",
+            "API request rejected: the key is limited to other routes"
+        );
+        return problem(StatusCode::FORBIDDEN, "Forbidden", format!("this key is not for {}", route_name(&route)));
+    }
 
     // Rate limiting.
     let rpm = route
@@ -1514,6 +1602,10 @@ async fn create_key(
         .and_then(Value::as_str)
         .unwrap_or("default")
         .to_string();
+    let (routes, days) = match key_limits(&body, load_routes(&dir).as_ref()) {
+        Ok(l) => l,
+        Err(e) => return bad(StatusCode::BAD_REQUEST, e),
+    };
     let Some((key, key_hash)) = mint_api_key() else {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not generate key");
     };
@@ -1527,22 +1619,19 @@ async fn create_key(
     let id2 = id.clone();
     let name2 = key_name.clone();
     let kh = key_hash.clone();
-    match tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+    let limited = routes.as_ref().map(|r| json!(r).to_string());
+    match tokio::task::spawn_blocking(move || -> rusqlite::Result<Option<String>> {
         let conn = open_page_db(&d)?;
-        conn.execute_batch(API_SCHEMA)?;
-        conn.execute(
-            "INSERT INTO api_keys (id, name, key_hash, created_at) VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-            rusqlite::params![id2, name2, kh],
-        )?;
-        Ok(())
+        ensure_key_table(&conn)?;
+        insert_key(&conn, &id2, &name2, &kh, limited.as_deref(), days)
     })
     .await
     {
-        Ok(Ok(())) => {
+        Ok(Ok(expires_at)) => {
             tracing::info!(
                 target: "amux::page_api",
                 page = %name, key_id = %id, key_name = %key_name,
-                created_by = %created_by,
+                created_by = %created_by, expires_at = ?expires_at, routes = ?routes,
                 measured = true, n_considered = 1,
                 verdict = "page_api_key_created",
                 "API key created for page"
@@ -1552,6 +1641,8 @@ async fn create_key(
                 "name": key_name,
                 "key": key,
                 "created_by": created_by,
+                "routes": routes,
+                "expires_at": expires_at,
                 "note": "Save this key; it will not be shown again."
             }))
             .into_response()
@@ -1559,6 +1650,17 @@ async fn create_key(
         Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
     }
+}
+
+/// Store a key's hash and limits, and return when it ends.
+fn insert_key(conn: &rusqlite::Connection, id: &str, name: &str, hash: &str, routes: Option<&str>, days: i64) -> rusqlite::Result<Option<String>> {
+    let end = (days > 0).then(|| format!("+{days} days"));
+    conn.execute(
+        "INSERT INTO api_keys (id, name, key_hash, created_at, routes, expires_at) \
+         VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?4, CASE WHEN ?5 IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now',?5) END)",
+        rusqlite::params![id, name, hash, routes, end],
+    )?;
+    conn.query_row("SELECT expires_at FROM api_keys WHERE id = ?1", [id], |r| r.get(0))
 }
 
 async fn list_keys(UrlPath(name): UrlPath<String>) -> Response {
@@ -1571,9 +1673,9 @@ async fn list_keys(UrlPath(name): UrlPath<String>) -> Response {
     let d = dir.clone();
     match tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<Value>> {
         let conn = open_page_db(&d)?;
-        if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
+        ensure_key_table(&conn)?;
         let mut stmt =
-            conn.prepare("SELECT id, name, created_at, revoked_at, last_used_at FROM api_keys ORDER BY created_at DESC")?;
+            conn.prepare("SELECT id, name, created_at, revoked_at, last_used_at, routes, expires_at FROM api_keys ORDER BY created_at DESC")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(json!({
@@ -1582,6 +1684,8 @@ async fn list_keys(UrlPath(name): UrlPath<String>) -> Response {
                     "created_at": r.get::<_, String>(2)?,
                     "revoked_at": r.get::<_, Option<String>>(3)?,
                     "last_used_at": r.get::<_, Option<String>>(4)?,
+                    "routes": r.get::<_, Option<String>>(5)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()),
+                    "expires_at": r.get::<_, Option<String>>(6)?,
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1702,7 +1806,8 @@ fn row_to_value(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 /// Authenticate an API request using the `Authorization: Bearer pgk_...`
-/// header or `?api_key=pgk_...` query param. Returns the key id or None.
+/// header or `?api_key=pgk_...` query param. Returns the key id or None: unknown, revoked or
+/// past its end. What the key is good for is checked against the route (handle_api_request).
 pub(crate) fn authenticate_api_key(dir: &Path, headers: &HeaderMap, query: &str) -> Option<String> {
     let key = headers
         .get(header::AUTHORIZATION)
@@ -1722,14 +1827,22 @@ pub(crate) fn authenticate_api_key(dir: &Path, headers: &HeaderMap, query: &str)
 
     let h = hash_key(&key);
     let conn = open_page_db(dir).ok()?;
-    if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
-    let id: Option<String> = conn
+    if let Err(e) = ensure_key_table(&conn) {
+        tracing::warn!("api schema: {e}");
+        return None;
+    }
+    let found: Option<(String, bool)> = conn
         .query_row(
-            "SELECT id FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
+            "SELECT id, expires_at IS NOT NULL AND expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
             [&h],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok();
+    if let Some((kid, true)) = &found {
+        tracing::info!(target: "amux::page_api", key_id = %kid, measured = true, n_considered = 1,
+            verdict = "page_api_key_expired", "an API key past its end was refused");
+    }
+    let id = found.filter(|(_, ended)| !ended).map(|(id, _)| id);
 
     if let Some(ref kid) = id {
         if let Err(e) = conn.execute(
@@ -2010,6 +2123,52 @@ mod tests {
         assert_eq!((r.status, r.body.as_str()), (400, r#"{"error":"bad input"}"#));
         assert!(read_response(d.path(), 2).unwrap().is_none(), "a pending call has none yet");
         assert_eq!(read_response(d.path(), 3).unwrap().unwrap().status, 500, "an error that names no status is not a 200");
+    }
+
+    #[tokio::test]
+    async fn an_outside_systems_key_does_its_one_action_until_its_end() {
+        // A page from before keys had limits: the old table gains the columns, the old key still works.
+        let d = page("DROP TABLE api_keys; CREATE TABLE api_keys (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', key_hash TEXT NOT NULL, \
+            created_at TEXT NOT NULL DEFAULT '', revoked_at TEXT, last_used_at TEXT); CREATE TABLE orders (what TEXT);");
+        std::fs::write(d.path().join("routes.json"), r#"{"routes":[
+            {"method":"POST","path":"/orders","handler":"sql","sql_template":"INSERT INTO orders (what) VALUES (:what)"},
+            {"method":"GET","path":"/orders","handler":"sql","sql_template":"SELECT what FROM orders"},
+            {"method":"GET","path":"/open","handler":"sql","sql_template":"SELECT 1 AS ok","auth_required":false}]}"#).unwrap();
+        let cfg = load_routes(d.path()).unwrap();
+        let conn = open_page_db(d.path()).unwrap();
+        conn.execute("INSERT INTO api_keys (id, key_hash) VALUES ('old', ?1)", [hash_key("pgk_old")]).unwrap();
+        ensure_key_table(&conn).unwrap();
+        ensure_key_table(&conn).unwrap();
+        let (routes, days) = key_limits(&json!({"routes": ["post orders/"], "expires_in_days": 30}), Some(&cfg)).unwrap();
+        assert_eq!((routes.as_deref(), days), (Some(&["POST /orders".to_string()][..]), 30));
+        let end = insert_key(&conn, "one", "feed", &hash_key("pgk_one"), Some(&json!(routes).to_string()), days).unwrap().expect("a key has an end");
+        let left: f64 = conn.query_row("SELECT julianday(?1) - julianday('now')", [&end], |r| r.get(0)).unwrap();
+        assert!((29.9..=30.1).contains(&left), "{end}");
+
+        let state = super::super::conversations::tests::test_state(d.path());
+        let ask = async |key: &str, method: Method, path: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::AUTHORIZATION, format!("Bearer {key}").parse().unwrap());
+            let id = authenticate_api_key(d.path(), &h, "");
+            let caller = id.as_deref().map(|k| format!("api_key:{k}")).unwrap_or_else(|| "anonymous".into());
+            handle_api_request(&state, "p", d.path(), &method, path, "", &h, br#"{"what":"fix the tap"}"#, &caller, id.as_deref().unwrap_or("")).await.status().as_u16()
+        };
+        assert_eq!(ask("pgk_one", Method::POST, "orders").await, 200, "its one action");
+        assert_eq!(ask("pgk_one", Method::GET, "orders").await, 403, "and no other route");
+        assert_eq!(ask("pgk_one", Method::GET, "open").await, 200, "a route open to everyone stays open");
+        assert_eq!(ask("pgk_old", Method::GET, "orders").await, 200, "a key from before this keeps every route");
+        assert_eq!(ask("pgk_none", Method::POST, "orders").await, 401);
+        conn.execute("UPDATE api_keys SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 seconds') WHERE id = 'one'", []).unwrap();
+        assert_eq!(ask("pgk_one", Method::POST, "orders").await, 401, "past its end");
+        conn.execute("UPDATE api_keys SET expires_at = NULL, routes = 'not a list' WHERE id = 'one'", []).unwrap();
+        assert_eq!(ask("pgk_one", Method::POST, "orders").await, 403, "limits that cannot be read refuse");
+
+        assert_eq!(key_limits(&json!({}), Some(&cfg)).unwrap(), (None, KEY_DAYS), "an end by default");
+        assert_eq!(key_limits(&json!({"expires_in_days": 0}), Some(&cfg)).unwrap().1, 0, "never, when asked for");
+        for bad in [json!({"routes": []}), json!({"routes": ["POST /nope"]}), json!({"routes": "POST /orders"}), json!({"routes": ["/orders"]}),
+                    json!({"expires_in_days": 366}), json!({"expires_in_days": -1}), json!({"expires_in_days": "30"})] {
+            assert!(key_limits(&bad, Some(&cfg)).is_err(), "{bad}");
+        }
     }
 
     #[tokio::test]

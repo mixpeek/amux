@@ -1256,9 +1256,12 @@ then needs a listed address or your Allow again.</p><div>%(forget)s</div>
 # then missing, unreadable or malformed refuses everyone. It never falls back to the password door.
 ALB_FILE = os.environ.get("DOOR_ALB", "/etc/amux-door/alb.json")
 ALB_REQUIRED = (os.environ.get("DOOR_MODE") or "").strip().lower() == "alb"
-# Where AWS publishes the keys. Overridden only by the tests: root writes this unit's environment.
-ALB_KEYS_URL = os.environ.get("DOOR_ALB_KEYS_URL", "https://public-keys.auth.elb.%(region)s.amazonaws.com/%(kid)s")
+# Where AWS publishes the keys. Nothing configures this: `region` and `kid` are matched whole before
+# they go in, so no setting and no token can point the door at another host.
+ALB_KEYS_URL = "https://public-keys.auth.elb.%(region)s.amazonaws.com/%(kid)s"
 ALB_HEADER = "x-amzn-oidc-data"
+# The address Caddy accepted the connection from, which Caddy always writes itself.
+ALB_PEER_HEADER = "X-Amux-Peer"
 ALB_MAX_TOKEN = 16384
 ALB_KID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ALB_EMAIL = re.compile(r"[^\s@<>\"'\x00-\x1f\x7f]{1,64}@[^\s@<>\"'\x00-\x1f\x7f]{1,190}")
@@ -1302,6 +1305,12 @@ def alb_config():
     if not isinstance(owners, list) or not owners or not all(isinstance(o, str) and ALB_EMAIL.fullmatch(o) for o in owners):
         raise ValueError("owners must list at least one email")
     cfg["owners"] = {o.lower() for o in owners}
+    nets = raw.get("alb_cidrs")
+    if not isinstance(nets, list) or not nets or not all(isinstance(n, str) for n in nets):
+        raise ValueError("alb_cidrs must list the load balancer's subnets")
+    cfg["alb_cidrs"] = [ipaddress.ip_network(n) for n in nets]
+    if any(n.is_loopback or n.prefixlen < 16 for n in cfg["alb_cidrs"]):
+        raise ValueError("alb_cidrs holds a range that is not a load balancer's subnet")
     _alb_cfg_cache.update(stamp=stamp, cfg=cfg)
     return cfg
 
@@ -1472,6 +1481,16 @@ class Door(BaseHTTPRequestHandler):
         self.send(400 if err else 200, body.encode(), [("Content-Type", "text/html; charset=utf-8"),
                                                        ("Cache-Control", "no-store")])
 
+    def from_load_balancer(self, cfg):
+        """Did the connection come from the load balancer's subnets? A true statement from anywhere
+        else, this machine included, is somebody replaying one."""
+        given = self.headers.get_all(ALB_PEER_HEADER) or []
+        try:
+            peer = ipaddress.ip_address(given[0].strip()) if len(given) == 1 else None
+        except ValueError:
+            peer = None
+        return peer is not None and any(peer in n for n in cfg["alb_cidrs"])
+
     # ── behind an AWS load balancer: every route this door has in that mode ──
     def alb_refuse(self, code, title, text, as_page):
         """No WWW-Authenticate, so a browser never offers its own password box."""
@@ -1495,6 +1514,10 @@ class Door(BaseHTTPRequestHandler):
             log(event="check", ip=ip, reason=str(e)[:120], verdict="door_alb_config_invalid")
             self.alb_refuse(503, "Sign-in is not set up", "This server's sign-in settings are incomplete, so nobody can come in. "
                                                          "Tell the person who runs it.", as_page)
+            return None
+        if not self.from_load_balancer(cfg):
+            log(event="check", ip=ip, peer=(self.headers.get(ALB_PEER_HEADER) or "")[:64], verdict="door_alb_peer_refused")
+            self.alb_refuse(403, "Not allowed", "This server answers its load balancer only.", as_page)
             return None
         try:
             given = self.headers.get_all(ALB_HEADER) or []

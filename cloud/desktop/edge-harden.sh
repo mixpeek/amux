@@ -54,6 +54,29 @@ if [[ "$(cat "$SSHD" 2>/dev/null)"$'\n' != "$want_sshd" ]]; then
   fi
 fi
 
+# ── People on the server (bootstrap.sh AMUX_STAFF_USERS) ──
+# One Linux user per person, so a Session Manager session carries a name. None has a password or sudo,
+# and neither does ssm-user: AWS's agent gives it sudo when it creates it, so it is created here first
+# and the agent's file is kept empty. What needs root is an SSM document that says what it does.
+if [[ -e /etc/amux/staff ]]; then
+  if ! id ssm-user >/dev/null 2>&1; then useradd -m -s /bin/bash ssm-user; notes+=("ssm-user without sudo"); fi
+  printf '# amux: nobody in a Session Manager session has sudo (cloud/desktop/edge-harden.sh)\n' > /etc/sudoers.d/ssm-agent-users
+  chmod 440 /etc/sudoers.d/ssm-agent-users
+  while read -r u; do
+    [[ "$u" =~ ^[a-z][a-z0-9-]+$ ]] || continue
+    if ! id "$u" >/dev/null 2>&1; then useradd -m -s /bin/bash "$u" && notes+=("user $u"); fi
+    chage -E -1 "$u"
+  done < /etc/amux/staff
+  for u in ssm-user $(cat /etc/amux/staff); do
+    for g in sudo admin adm docker lxd root disk shadow; do id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx "$g" && gpasswd -d "$u" "$g" >/dev/null 2>&1; done
+  done
+  # Someone taken off the list keeps their files and loses the way in.
+  while read -r u; do
+    [[ -n "$u" ]] && ! grep -qx -- "$u" /etc/amux/staff && id "$u" >/dev/null 2>&1 && usermod -L -s /usr/sbin/nologin "$u" && chage -E 0 "$u" && notes+=("user $u closed")
+  done < <(cat /etc/amux/staff.seen 2>/dev/null)
+  sort -u /etc/amux/staff /etc/amux/staff.seen 2>/dev/null > /etc/amux/staff.seen.new; mv /etc/amux/staff.seen.new /etc/amux/staff.seen
+fi
+
 # ── fail2ban + unattended upgrades ──
 pkgs=()
 [[ $SSH_OFF == 1 ]] || command -v fail2ban-client >/dev/null || pkgs+=(fail2ban)   # it only guards sshd
@@ -114,22 +137,31 @@ iptables -C ufw-before-output -d 169.254.169.254 -p tcp -m multiport --dports 80
   && meta=root_only || say "WARN verdict=edge_metadata_open rules=$meta any process can read this server's first-boot data"
 
 # ── Behind an AWS load balancer (bootstrap.sh AMUX_EDGE=aws-alb) ──
-# The web ports admit only the network the load balancer is in, and nothing opens port 80. Caddy's
-# file is written whole for this edge (caddy-aws-alb.caddy) and needs none of the edits below.
+# The web ports admit only the load balancer's subnets, and nothing opens port 80. Caddy's file is
+# written whole for this edge (caddy-aws-alb.caddy) and needs none of the edits below. Then egress.sh
+# closes the way out. Exit 1 when either could not be done.
 if [[ "$(cat /etc/amux/edge 2>/dev/null)" == aws-alb ]]; then
-  VPC=$(sed -n 's/^VPC=//p' /etc/amux/alb-edge 2>/dev/null)
-  if [[ "$VPC" =~ ^[0-9.]+/[0-9]+$ ]] && command -v ufw >/dev/null; then
-    ufw status 2>/dev/null | grep -qE "^443,8443/tcp +ALLOW +$VPC( |$)" \
-      || ufw allow proto tcp from "$VPC" to any port 443,8443 comment amux-alb >/dev/null
+  failed=0
+  read -ra nets <<< "$(sed -n 's/^ALB=//p' /etc/amux/alb-edge 2>/dev/null)"
+  if [[ ${#nets[@]} -gt 0 ]] && command -v ufw >/dev/null; then
+    have=$(ufw status 2>/dev/null)
+    for n in "${nets[@]}"; do
+      grep -qE "^443,8443/tcp +ALLOW +$n( |$)" <<< "$have" || ufw allow proto tcp from "$n" to any port 443,8443 comment amux-alb >/dev/null || failed=1
+    done
+    # A subnet the load balancer left.
+    while read -r n; do
+      [[ " ${nets[*]} " == *" $n "* ]] || ufw --force delete allow proto tcp from "$n" to any port 443,8443 >/dev/null
+    done < <(grep -E '^443,8443/tcp +ALLOW +[0-9./]+ +# amux-alb' <<< "$have" | awk '{print $3}')
     for p in 80/tcp 443/tcp 8443/tcp; do
       while ufw status 2>/dev/null | grep -qE "^$p( \(v6\))? +ALLOW +Anywhere"; do ufw --force delete allow "$p" >/dev/null || break; done
     done
   else
-    say "WARN verdict=edge_alb_network_unknown: /etc/amux/alb-edge names no VPC range; web rules left as they are"
+    failed=1; say "WARN verdict=edge_alb_network_unknown: /etc/amux/alb-edge names no load balancer subnet; web rules left as they are"
   fi
+  if [[ -e /etc/amux/egress ]]; then bash "$(dirname "$(readlink -f "$0")")/egress.sh" || failed=1; else failed=1; say "WARN verdict=egress_unset: /etc/amux/egress is missing"; fi
   web_open=$(ufw status 2>/dev/null | grep -cE '^(80|443|8443)/tcp( \(v6\))? +ALLOW +Anywhere' || true)
-  say "verdict=edge_hardened edge=aws-alb vpc=${VPC:-unknown} web_rules_open_to_anyone=$web_open ssh=$([[ $SSH_OFF == 1 ]] && echo off || echo on) metadata=$meta changes=\"${notes[*]:-none}\""
-  exit 0
+  say "verdict=edge_hardened edge=aws-alb from=\"${nets[*]:-unknown}\" web_rules_open_to_anyone=$web_open ssh=$([[ $SSH_OFF == 1 ]] && echo off || echo on) metadata=$meta failed=$failed changes=\"${notes[*]:-none}\""
+  [[ $failed == 0 && "$web_open" == 0 && "$meta" == root_only ]]; exit $?
 fi
 
 # ── Cloudflare ranges (always fetched: the detection below needs them) ──
