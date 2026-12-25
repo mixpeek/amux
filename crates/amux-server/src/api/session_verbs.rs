@@ -18099,7 +18099,7 @@ async fn run_recycle(state: &AppState, n: &str) {
     kill_tmux_session(n).await;
     // skip_conv_id=true AND the meta already cleared: belt and braces,
     // because either one alone still leaves a path that could resume.
-    let (ok, msg) = start_session_as("recycle", state, n, "", true).await;
+    let (ok, msg) = start_shown("recycle", state, n, start_session_as("recycle", state, n, "", true)).await;
     update_meta(n, &[(RECYCLE_IN_PROGRESS_KEY, Value::Null), ("recycle_resume_attempts", Value::Null)]);
     if !ok {
         tracing::warn!(session = %n, reason = %chars_truncate(&msg, 200),
@@ -18174,7 +18174,7 @@ pub(crate) async fn resume_interrupted_starts(state: &AppState) -> usize {
         resumed += 1;
         let st = state.clone();
         crate::db::interactions::spawn(async move {
-            let (ok, msg) = start_session_as("boot-resume", &st, &name, "", false).await;
+            let (ok, msg) = start_shown("boot-resume", &st, &name, start_session_as("boot-resume", &st, &name, "", false)).await;
             if !ok {
                 tracing::warn!(session = %name, reason = %chars_truncate(&msg, 200),
                     verdict = "interrupted_start_resume_failed", "resumed start did not launch");
@@ -18716,6 +18716,32 @@ pub(crate) async fn start_session_as(
     START_CALLER
         .scope(caller, start_session(state, name, extra_flags, skip_conv_id))
         .await
+}
+
+/// Run a start nobody is waiting on and show it: running, then how it ended
+/// (kind `worker.start`, api/ops.rs). Its failure was an event the dashboard
+/// never read, so a worker that did not start looked like one still starting.
+pub(crate) async fn start_shown(caller: &'static str, state: &AppState, name: &str, start: impl std::future::Future<Output = (bool, String)>) -> (bool, String) {
+    use super::ops::Now;
+    let title = format!("Start {name}");
+    let note = if caller == "boot-resume" { "Resumed after a server restart" } else { "" };
+    let say = |now| super::ops::report_soon(&state.store, "worker.start", name, &title, "", now);
+    say(Now::Running { done: None, total: None, note }).await;
+    let (ok, msg) = start.await;
+    let why = chars_truncate(&msg, 300);
+    say(if ok { Now::Done("") } else { Now::Failed(&why) }).await;
+    (ok, msg)
+}
+
+/// Retry pressed on a start that failed.
+pub(crate) fn run_start_op(ctx: super::ops::Ctx) -> super::ops::Work {
+    Box::pin(async move {
+        if let Some(why) = start_block_reason(&ctx.key, &parse_env(&ctx.key)) {
+            return Err(super::ops::Fail::Final(why.to_string()));
+        }
+        let (ok, msg) = start_until_tmux_answers("op-retry", &ctx.state, &ctx.key, "").await;
+        if ok { Ok(json!({"worker": ctx.key})) } else { Err(super::ops::Fail::Final(msg)) }
+    })
 }
 
 /// What kind of failure stopped a start, from the message tmux or the OS gave.
@@ -32737,7 +32763,7 @@ async fn post_dispatch(
             let st2 = state.clone();
             let n = name.to_string();
             crate::db::interactions::spawn(async move {
-                let (ok, msg) = start_session_as("api-start", &st2, &n, "", false).await;
+                let (ok, msg) = start_shown("api-start", &st2, &n, start_session_as("api-start", &st2, &n, "", false)).await;
                 if !ok {
                     // A background failure must still be SEEN (ethos rule 4).
                     // The event stream alone was not enough (AMUX-3364): a
@@ -32778,9 +32804,13 @@ async fn post_dispatch(
             let st2 = state.clone();
             let n = name.to_string();
             crate::db::interactions::spawn(async move {
+                let title = format!("Stop {n}");
+                let say = |now| super::ops::report_soon(&st2.store, "worker.stop", &n, &title, "", now);
+                say(super::ops::Now::Running { done: None, total: None, note: "" }).await;
                 let result = stop_for_pause(&st2, &n).await;
                 match result {
                     Ok(()) => {
+                        say(super::ops::Now::Done("")).await;
                         tracing::info!(session = %n, verdict = "stop_process_tree_confirmed");
                         emit_event(&st2, &n, "session.stopped", None, None, "api-stop").await;
                         let _ = crate::db::interactions::progress(&st2.store, "applied").await;
@@ -32789,6 +32819,7 @@ async fn post_dispatch(
                     Err(error) => {
                         let msg = error.to_string();
                         tracing::warn!(session = %n, reason = %msg, "session_stop_failed");
+                        say(super::ops::Now::Failed(&msg)).await;
                         emit_event(
                             &st2,
                             &n,

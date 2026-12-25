@@ -6186,6 +6186,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_opAct": {
+      "kind": "command._opAct",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_opEnded": {
+      "kind": "command._opEnded",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_openConnectionSecurity": {
       "kind": "command._openConnectionSecurity",
       "feedback_required": true,

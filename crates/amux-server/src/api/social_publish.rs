@@ -452,7 +452,8 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
     };
     tracing::info!(group = %group, n = drafts.len(), scheduled_at = when, session = %session, verdict = "social_queued", "social post queued");
     (StatusCode::ACCEPTED, Json(json!({
-        "ok": true, "group_id": group, "scheduled_at": when, "queued": queued, "held_for_owner": held,
+        // The press put it in the queue, and that is done: as "running" its receipt never ended.
+        "ok": true, "phase": "applied", "group_id": group, "scheduled_at": when, "queued": queued, "held_for_owner": held,
         "slots": if slot_tz.is_some() { json!(slots) } else { Value::Null },
         "published_by": if held { "the social-publish job, once the owner approves it and scheduled_at has come" }
             else { "the social-publish job, within a minute of scheduled_at" },
@@ -865,6 +866,10 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
         match result {
             Ok(p) => {
                 posted += 1;
+                if c.attempts > 0 {
+                    // Only a post that was shown as failing has a row to end.
+                    super::ops::report_soon(&state.store, "social.publish", &c.id.to_string(), &format!("Publish to {}", c.draft.platform), "", super::ops::Now::Done("")).await;
+                }
                 record_posted(state, &c, p).await;
             }
             Err(f) => {
@@ -881,6 +886,13 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
                 }
                 let verdict = match status { "queued" => "social_queue_retry", "uncertain" => "social_queue_uncertain", _ => "social_queue_failed" };
                 tracing::warn!(job = "social-publish", id = c.id, platform = %c.draft.platform, attempts, verdict, error = %f.error, "queued social post not published");
+                let again = format!("Will be tried again. {}", f.error);
+                let unsure = format!("It may have been posted: check {} before you post it again. {}", c.draft.platform, f.error);
+                super::ops::report_soon(&state.store, "social.publish", &c.id.to_string(), &format!("Publish to {}", c.draft.platform), "", match status {
+                    "queued" => super::ops::Now::Running { done: None, total: None, note: &again },
+                    "uncertain" => super::ops::Now::Failed(&unsure),
+                    _ => super::ops::Now::Failed(&f.error),
+                }).await;
                 let (id, err, me) = (c.id, f.error.clone(), me.clone());
                 let _ = state.store.write_async(move |conn| {
                     // Only while this pass still holds the claim: a row the

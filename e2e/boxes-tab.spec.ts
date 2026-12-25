@@ -488,7 +488,10 @@ test('New box prices as you choose and Start sends the box\'s goal, size, capaci
     await page.route('**/api/boxes', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback();
       started = JSON.parse(route.request().postData() || '{}');
-      await route.fulfill({ json: { ok: true, exit: 0, stdout: 'verdict=box_up id=box-x\n', stderr: '' } });
+      // The server answers at once and makes the box in the background (api/ops.rs).
+      const at = Date.now();
+      await route.fulfill({ status: 202, json: { ok: true, phase: 'running', op: { id: 'op-box-x', kind: 'box.up', key: 'k', title: 'Start a box', open: '',
+        phase: 'applied', note: '', attempt: 1, max_attempts: 1, created_at: at, updated_at: at, finished_at: at, result: {} } } });
     });
     await openTab(page);
     await page.locator('#boxes-list-bar').getByRole('button', { name: '+ New box' }).click();

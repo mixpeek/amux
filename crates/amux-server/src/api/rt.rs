@@ -344,8 +344,12 @@ pub(crate) fn normalize_room(room: &str) -> Result<String, &'static str> {
     if let Some(name) = room.strip_prefix("worker:") {
         return if super::deep_links::worker_hash(name).is_some() { Ok(room.to_string()) } else { Err("worker rooms are worker:<worker name>") };
     }
+    // ops:all: background operations, published by the server alone (api/ops.rs).
+    if room == super::ops::ROOM {
+        return Ok(room.to_string());
+    }
     let Some(path) = room.strip_prefix("file:") else {
-        return Err("unknown room kind (file:<absolute path>, doc:<name> or worker:<name>)");
+        return Err("unknown room kind (file:<absolute path>, doc:<name>, worker:<name> or ops:all)");
     };
     if !path.starts_with('/') {
         return Err("file rooms need an absolute path");
@@ -364,6 +368,14 @@ pub(crate) fn room_access(ident: &Ident, room: &str) -> Result<Access, &'static 
             // could change them would speak as that person when they press Send.
             _ if !is_person(&ident.who) => Ok(Access::Read),
             _ => Ok(Access::Write),
+        };
+    }
+    if room == super::ops::ROOM {
+        // Everyone's operations, so a scoped member reads their own from
+        // GET /api/ops instead. Nobody writes: the server is the only source.
+        return match &ident.scope {
+            Some(scope) if !scope.is_global() => Err("this room shows everyone's background operations"),
+            _ => Ok(Access::Read),
         };
     }
     if room.starts_with("doc:") {
@@ -624,7 +636,7 @@ impl Inner {
             self.rooms.remove(room);
             y_close(room);
         } else {
-            self.broadcast_members(room);
+            if room != super::ops::ROOM { self.broadcast_members(room); }
         }
     }
 }
@@ -767,6 +779,11 @@ impl Hub {
                 let you = from_of(cid, &g.clients[&cid]);
                 g.send(cid, Item::state(Some(&room), None, json!({"type": "joined", "room": room, "asked": raw_room, "n": msg.get("n"), "seq": seq,
                     "you": you, "can_write": access == Access::Write, "peers": peers})));
+                if room == super::ops::ROOM {
+                    // Every open page is here: no member list, and nobody to ask
+                    // for a snapshot (a page joins with GET /api/ops).
+                    return;
+                }
                 g.broadcast_members(&room);
                 let fresh = msg.get("v").and_then(Value::as_u64).unwrap_or(0) >= Y_FRESH_JOIN;
                 if let Some(state) = may_read_doc(&room, access).then(|| y_state_on_join(&room, fresh)).flatten() {
@@ -1451,6 +1468,26 @@ fn presence_from(room: &str, from: Value, key: &str, data: Value) -> usize {
         g.send(*m, Item::state(Some(room), Some(key.to_string()), body.clone()));
     }
     members.len()
+}
+
+/// State the server itself publishes into a room. The newest for `key` replaces
+/// an older one still queued for a slow page, so each member ends on the truth.
+/// Returns how many members it was queued for.
+pub(crate) fn server_state(room: &str, key: &str, data: Value) -> usize {
+    hub().publish_state(room, key, data)
+}
+
+impl Hub {
+    fn publish_state(&self, room: &str, key: &str, data: Value) -> usize {
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(r) = g.rooms.get(room) else { return 0 };
+        let members = r.members.clone();
+        let body = json!({"type": "state", "room": room, "key": key, "data": data});
+        for m in &members {
+            g.send(*m, Item::state(Some(room), Some(key.to_string()), body.clone()));
+        }
+        members.len()
+    }
 }
 
 pub fn routes() -> Router<AppState> {

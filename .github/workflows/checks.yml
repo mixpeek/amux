@@ -170,6 +170,9 @@ jobs:
       # Also in no workflow until 2026-12-23; it was green.
       - name: peek render registry
         run: node --test tests/peek-render-registry.test.mjs
+      # Work that outlives its request is shown and retried (docs/design/background-operations.md).
+      - name: every detached task in the API is accounted for
+        run: node --test e2e/async-audit.test.mjs e2e/background-ops.test.mjs
       # Browser methods: the backend ladder, agent selection, and the OpAgent
       # adapter against fixtures produced by OpAgent's own Python.
       # One header on every amux.io page: scripts/site-header.html, /nav.css,

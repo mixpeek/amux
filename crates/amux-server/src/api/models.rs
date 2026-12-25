@@ -1363,40 +1363,88 @@ struct PullBody {
     model: String,
 }
 
-async fn pull_ollama(m: &str) -> Response {
+/// Start downloading an Ollama model, or join the download already running.
+async fn pull_ollama(state: &AppState, m: &str) -> Response {
     if m.is_empty() || m.len() > 200 || m.contains(char::is_whitespace) {
         return refusal(StatusCode::BAD_REQUEST, "bad_model", "model name required");
     }
-    let started = Instant::now();
-    let r = http().post(format!("{}/api/pull", ollama_base())).json(&json!({"model": m, "stream": false})).send().await;
-    let out = match r {
-        Ok(r) => {
-            let st = r.status();
-            let v: Value = r.json().await.unwrap_or(Value::Null);
-            if st.is_success() && v["status"] == "success" { Ok(()) } else { Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("Ollama answered {st}"))) }
-        }
-        Err(e) => Err(format!("Ollama is not reachable: {e}")),
-    };
-    let ms = started.elapsed().as_millis() as u64;
-    match out {
-        Ok(()) => {
-            tracing::info!(target: "amux::models", verdict = "ollama_pull", ok = true, model = %m, took_ms = ms, "ollama model pulled");
-            Json(json!({"ok": true, "model": m, "target": "server", "took_ms": ms})).into_response()
-        }
-        Err(e) => {
-            tracing::warn!(target: "amux::models", verdict = "ollama_pull", ok = false, model = %m, error = %e, "ollama pull failed");
-            (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "model": m, "error": e}))).into_response()
-        }
-    }
+    super::ops::start_response(state, super::ops::Spec {
+        kind: "model.pull", key: m, title: format!("Download {m}"), open: "#view=models", params: Value::Null,
+    }).await
 }
 
-/// Download an Ollama model onto this server. Waits until it is pulled.
+/// One attempt at a download (kind `model.pull`). Ollama keeps the layers it
+/// has, so another attempt goes on from there.
+pub(crate) fn run_pull(ctx: super::ops::Ctx) -> super::ops::Work {
+    use super::ops::Fail;
+    Box::pin(async move {
+        let m = ctx.key.clone();
+        let started = Instant::now();
+        let mut r = http().post(format!("{}/api/pull", ollama_base())).json(&json!({"model": m, "stream": true}))
+            // The shared client gives up after 10 minutes in all; a big model takes longer.
+            .timeout(Duration::from_secs(6 * 3600)).send().await
+            .map_err(|e| Fail::Retry(format!("Ollama is not reachable: {e}")))?;
+        let st = r.status();
+        if !st.is_success() {
+            let v: Value = r.json().await.unwrap_or(Value::Null);
+            let why = v["error"].as_str().map(String::from).unwrap_or_else(|| format!("Ollama answered {st}"));
+            return Err(if st.is_server_error() && !pull_is_final(&why) { Fail::Retry(why) } else { Fail::Final(why) });
+        }
+        let mut buf = Vec::<u8>::new();
+        loop {
+            let chunk = tokio::time::timeout(PULL_QUIET, r.chunk()).await
+                .map_err(|_| Fail::Retry(format!("the download said nothing for {} s", PULL_QUIET.as_secs())))?
+                .map_err(|e| Fail::Retry(format!("the download was cut off: {e}")))?;
+            let Some(chunk) = chunk else { break };
+            buf.extend_from_slice(&chunk);
+            while let Some(at) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=at).collect();
+                let v: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
+                if let Some(why) = v["error"].as_str() {
+                    return Err(if pull_is_final(why) { Fail::Final(why.into()) } else { Fail::Retry(why.into()) });
+                }
+                if v["status"] == "success" {
+                    let ms = started.elapsed().as_millis() as u64;
+                    tracing::info!(target: "amux::models", verdict = "ollama_pull", ok = true, model = %m, took_ms = ms, "ollama model pulled");
+                    return Ok(json!({"model": m, "target": "server", "took_ms": ms}));
+                }
+                ctx.progress(v["completed"].as_i64(), v["total"].as_i64(), v["status"].as_str().unwrap_or("")).await;
+            }
+        }
+        Err(Fail::Retry("Ollama closed the download before it finished".into()))
+    })
+}
+
+/// Silence this long is a stuck download. Checking a large file is quiet for a while.
+const PULL_QUIET: Duration = Duration::from_secs(300);
+
+/// A tag that does not exist will not exist on the next try either.
+fn pull_is_final(why: &str) -> bool {
+    let w = why.to_lowercase();
+    ["not found", "does not exist", "invalid", "unauthorized", "no space left"].iter().any(|k| w.contains(k))
+}
+
+/// Download an Ollama model onto this server, in the background.
 async fn ollama_pull(State(state): State<AppState>, headers: HeaderMap, OriginalUri(uri): OriginalUri, Json(b): Json<PullBody>) -> Response {
     // A pull downloads gigabytes onto the owner's disk: the owner's call.
     if let Some(r) = refuse_non_owner(&state, &headers, &uri) {
         return r;
     }
-    pull_ollama(b.model.trim()).await
+    pull_ollama(&state, b.model.trim()).await
+}
+
+/// One attempt at having a runner fetch a model (kind `model.install`).
+pub(crate) fn run_install(ctx: super::ops::Ctx) -> super::ops::Work {
+    use super::ops::Fail;
+    Box::pin(async move {
+        let get = |k: &str| ctx.params[k].as_str().unwrap_or("").to_string();
+        let (rt, model, task) = (get("target"), get("model"), get("task"));
+        let started = Instant::now();
+        let r = runner_job(&rt, json!({"op": "load", "task": task, "model": model}), RUNNER_TIMEOUT).await;
+        let ms = started.elapsed().as_millis() as u64;
+        tracing::info!(target: "amux::models", verdict = "model_install", ok = r.is_ok(), target = %rt, model = %model, took_ms = ms, "model install on a runner");
+        r.map(|_| json!({"model": model, "target": rt, "took_ms": ms})).map_err(|e| Fail::Retry(e.error))
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -1423,18 +1471,14 @@ async fn install_model(State(state): State<AppState>, headers: HeaderMap, Origin
         Err(r) => return refusal(StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_REQUEST), r.code, r.error),
     };
     match rt.kind.as_str() {
-        "server" => pull_ollama(&m.model_ref).await,
+        "server" => pull_ollama(&state, &m.model_ref).await,
         "endpoint" => refusal(StatusCode::BAD_REQUEST, "nothing_to_install", "the endpoint serves this model; there is nothing to install"),
         _ => {
-            let started = Instant::now();
             let task = m.tasks.first().cloned().unwrap_or_else(|| "classify".into());
-            let r = runner_job(&rt.id, json!({"op": "load", "task": task, "model": m.model_ref}), RUNNER_TIMEOUT).await;
-            let ms = started.elapsed().as_millis() as u64;
-            tracing::info!(target: "amux::models", verdict = "model_install", ok = r.is_ok(), target = %rt.id, model = %m.model_ref, took_ms = ms, "model install on a runner");
-            match r {
-                Ok(_) => Json(json!({"ok": true, "model": m.model_ref, "target": rt.id, "took_ms": ms})).into_response(),
-                Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "model": m.model_ref, "target": rt.id, "error": e.error}))).into_response(),
-            }
+            super::ops::start_response(&state, super::ops::Spec {
+                kind: "model.install", key: &format!("{} on {}", m.model_ref, rt.id), title: format!("Install {} on {}", m.name, rt.label),
+                open: "#view=models", params: json!({"target": rt.id, "model": m.model_ref, "task": task}),
+            }).await
         }
     }
 }

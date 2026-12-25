@@ -313,7 +313,9 @@ pub async fn middleware(
     let result = store.write_async(move |conn| {
         let ack_text = ack.to_string();
         let done_at = chrono::Utc::now().timestamp_millis();
-        conn.execute("UPDATE _amux_interactions SET phase=?2,status=?3,acknowledgement=?4,updated_at=?5 WHERE id=?1",
+        // Background work can end before this reply is recorded (api/ops.rs):
+        // "accepted, running" must not then replace how it ended.
+        conn.execute("UPDATE _amux_interactions SET phase=CASE WHEN ?2='running' AND phase IN ('applied','failed','refused') THEN phase ELSE ?2 END,status=?3,acknowledgement=?4,updated_at=?5 WHERE id=?1",
             rusqlite::params![record_id,phase,status,ack_text,done_at])?;
         if ledger_on {
             let attempts: i64 = conn.query_row("SELECT attempts FROM _amux_interactions WHERE id=?1",

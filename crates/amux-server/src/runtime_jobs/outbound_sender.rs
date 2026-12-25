@@ -212,6 +212,7 @@ pub async fn tick(state: &AppState) -> usize {
             (Outcome::Retry(e) | Outcome::Failed(e), _) => {
                 tracing::warn!(id = %label, channel = %ch, error = %e, measured = true, n_considered = 1, verdict = "outbound_server_send_failed",
                     "outbound: an approved message was not sent; it shows as failed in Outbound");
+                crate::api::ops::report_soon(&state.store, "outbound.send", &label, &format!("Send {label} on {ch}"), "", crate::api::ops::Now::Failed(e)).await;
             }
         }
     }

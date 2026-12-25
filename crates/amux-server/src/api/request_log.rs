@@ -2140,6 +2140,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/debug/invariants",
         methods: &["GET"],
     },
+    RouteEntry {
+        path: "/api/debug/ops",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ops",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ops/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ops/{id}/{action}",
+        methods: &["POST"],
+    },
     // AMUX-4682: deterministic stale/unverifiable dependency-citation scan.
     RouteEntry {
         path: "/api/debug/dependency-audit",

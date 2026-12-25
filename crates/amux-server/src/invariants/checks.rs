@@ -1312,6 +1312,11 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("reviews", "decided_at", false),
     ("review_events", "at", false),
     ("review_imports", "read_at", false),
+    // 20261225180000: background operations (api/ops.rs now_ms()), milliseconds.
+    ("_amux_ops", "next_attempt_at", true),
+    ("_amux_ops", "created_at", true),
+    ("_amux_ops", "updated_at", true),
+    ("_amux_ops", "finished_at", true),
     // 20261224180000: signatures (api/signatures/store.rs now()), epoch seconds.
     ("sig_docs", "updated_at", false),
     ("sig_codes", "at", false),

@@ -390,6 +390,8 @@ const config = defineConfig({
     env: {
       AMUX_HOME: homes[t.name],
       AMUX_RS_PORT: String(t.port),
+      // A closed port: no spec may download a model, and background-ops.spec.ts needs one that fails.
+      AMUX_OLLAMA_URL: 'http://127.0.0.1:9',
       // The broad suite tests the fleet screen. A fresh server would open a new
       // person's intent Home instead; that has its own set (e2e/intent).
       AMUX_HOME_DEFAULT: 'fleet',

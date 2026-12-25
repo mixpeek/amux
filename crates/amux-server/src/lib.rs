@@ -805,6 +805,13 @@ async fn async_main() {
     drop(runtime_jobs::autofix::spawn(state.clone()));
     // MDAI runs cut off by the restart that started this process resume here.
     boot_watch::step("mdai_resume");
+    // Before anything that reports a background operation: rows the last process
+    // left open are run again or ended here (api/ops.rs).
+    match crate::api::ops::recover(&state).await {
+        Ok(_) => {}
+        Err(e) => tracing::error!(error = %e, measured = false, n_considered = 0, verdict = "ops_not_recovered",
+            "background operations the last server left unfinished could not be read"),
+    }
     crate::api::mdai::resume_interrupted(state.store.clone());
     boot_watch::step("spawn_jobs_2");
     // AMUX-3579: enrol /api/board/commit-mentions, which had zero consumers.

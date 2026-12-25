@@ -1492,6 +1492,8 @@ async fn begin_scan(state: &AppState, body: StartScan, session: &str) -> Result<
         .map(|mut m| m.insert(scan_id.clone(), cancel.clone()))
         .ok();
 
+    super::ops::report_soon(&state.store, "storage.scan", "scan", SCAN_TITLE, "",
+        super::ops::Now::Running { done: None, total: None, note: "" }).await;
     let store = state.store.clone();
     let sid = scan_id.clone();
     std::thread::Builder::new()
@@ -1501,6 +1503,13 @@ async fn begin_scan(state: &AppState, body: StartScan, session: &str) -> Result<
 
     tracing::info!(scan = %scan_id, roots = roots.len(), by = %session, "reclaim scan started");
     Ok(scan_id)
+}
+
+const SCAN_TITLE: &str = "Scan the disk for space";
+
+/// How the running scan ended, for the Background list (api/ops.rs).
+fn scan_ended(store: &crate::db::SharedStore, now: super::ops::Now<'_>) {
+    super::ops::report(store, "storage.scan", "scan", SCAN_TITLE, "", now);
 }
 
 async fn start_scan(
@@ -1634,6 +1643,7 @@ fn spawn_stall_watchdog(
                         events: vec![],
                     })
                 });
+                scan_ended(&store, super::ops::Now::Failed("The scan hit a bug; it is in the server log."));
                 return;
             }
 
@@ -1685,6 +1695,7 @@ fn spawn_stall_watchdog(
             if let Err(e) = res {
                 tracing::error!(scan = %scan_id, error = %e, "could not mark a stalled scan");
             }
+            scan_ended(&store, super::ops::Now::Failed(&format!("The disk stopped answering at {path}.")));
             return;
         }
     });
@@ -1863,6 +1874,14 @@ fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel
         .lock()
         .map(|mut m| m.remove(&scan_id))
         .ok();
+
+    // The watchdog ends a stalled scan itself; a walk that returns after that is not news.
+    if !cancelled || res.is_err() {
+        let error = res.as_ref().err().map(|e| format!("The scan's results could not be saved: {e}"));
+        scan_ended(&store, error.as_deref().map_or(super::ops::Now::Done(""), super::ops::Now::Failed));
+    } else if store.read().is_ok_and(|c| super::ops::latest(&c, "storage.scan").is_ok_and(|m| m.get("scan").is_some_and(super::ops::is_live))) {
+        scan_ended(&store, super::ops::Now::Cancelled);
+    }
 
     match res {
         Ok(_) => tracing::info!(
