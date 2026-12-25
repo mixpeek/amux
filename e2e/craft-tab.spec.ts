@@ -23,13 +23,14 @@ async function openCraft(page: any, info: any, files: Record<string, string> = {
   await expect(page.locator('#craft-body .craft-kind')).toHaveCount(6);   // four seeded, and Signatures and Draw, which are part of amux
   return craft('figcraft');
 }
-// A file opens in the built-in viewer, and the owner switches to its app (on a
-// phone since 2026-12-23; everywhere but the default types, _CRAFT_DEFAULT_EXTS, since).
+// An app's own format opens in its app. On a phone the built-in viewer comes
+// first (owner, 2026-12-23) and the owner switches to the app.
 async function inItsApp(page: any) {
   const frame = page.locator('#file-body iframe.file-tool-frame');
   await expect(page.locator('#file-overlay')).toHaveClass(/active/);
   const file = await page.locator('#file-overlay').getAttribute('data-path');
   expect(file, 'the viewer names its file').toBeTruthy();
+  if (page.viewportSize()!.width > 700) { await expect(frame, 'its own app opens it').toHaveCount(1); return; }
   await expect(frame, 'the built-in viewer comes first').toHaveCount(0);
   await page.evaluate((x: string) => (window as any)._toolViewSwitch(x, false), file);
 }

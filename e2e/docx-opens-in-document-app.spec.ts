@@ -99,7 +99,8 @@ test('a Word file falls back to the built-in viewer when the app never answers',
   await withWordcraft(page, false);
   await page.addInitScript(() => localStorage.setItem('amux_tool_silent_2', JSON.stringify({ wordcraft: 'v1' })));
   await page.goto('/');
-  await open(page, doc);
+  await openInApp(page, doc);
+  await expect.poll(() => page.evaluate(() => (0, eval)('_fileQuickView')), { message: 'the app was tried and given up on', timeout: 45_000 }).toBe(doc);
   await expect(page.locator('#file-body .office-doc')).toContainText('Quarterly review', { timeout: 30_000 });
   await expect(frameOf(page)).toHaveCount(0);
   await expect(page.locator('#file-body .file-tool-note')).toHaveCount(0);

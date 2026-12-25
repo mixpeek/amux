@@ -111,7 +111,7 @@ test('a CSV shows in the built-in table with no app, or when the app would chang
 
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await install(page, []);
-  await open(page, path.join(dir, 'zip.csv'));
+  await openInApp(page, path.join(dir, 'zip.csv'));
   await expect(page.locator('#file-body')).toHaveClass(/file-csv/);
   await expect(frame(page)).toHaveCount(0);
 });
