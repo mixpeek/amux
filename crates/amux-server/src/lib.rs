@@ -849,6 +849,8 @@ async fn async_main() {
     drop(runtime_jobs::tailnet_watch::spawn());
     // Optional tools: idles unless AMUX_TOOLS=1 (docs/design/external-tools.md).
     drop(runtime_jobs::tools_sync::spawn());
+    // Where CI/CD can be cut, every hour (docs/design/pipeline-opportunities.md).
+    drop(api::opportunities::spawn(state.clone()));
     // Signatures: finished PDFs, reminders, expiry and queued email.
     drop(api::signatures::spawn(state.store.clone()));
     // Telegram long-poll (idles with no error when TELEGRAM_BOT_TOKEN is
