@@ -35,9 +35,13 @@
 //! stays as the fallback for a client whose socket cannot open. A socket from
 //! another origin is refused: a WebSocket is not covered by CORS.
 //!
-//! Undelivered output is capped at PENDING_CAP per shell. Before, a shell
+//! Undelivered output is held to PENDING_CAP per shell by flow control: when
+//! the page reads slower than the program writes, the PTY reader waits, the
+//! kernel's PTY buffer fills, and the program's writes block, the way a real
+//! terminal pauses a fast producer. Nothing is dropped. Before, a shell
 //! printing with no page reading it grew the server's memory without bound
-//! until the idle reaper ran an hour later.
+//! until the idle reaper ran an hour later. (6433c4d3f dropped the oldest
+//! bytes instead, which lost output whenever the page fell behind.)
 //!
 //! Every blocking PTY op runs on `spawn_blocking` — portable-pty is sync and
 //! the long-poll wait would otherwise stall the async executor (the exact
@@ -89,8 +93,8 @@ struct Shared {
     /// Wakes the WebSocket writer (the long-poll waits on `cv`).
     notify: tokio::sync::Notify,
     alive: AtomicBool,
-    /// Output bytes dropped at PENDING_CAP because nothing was reading.
-    dropped: AtomicU64,
+    /// Times the reader waited at PENDING_CAP for a page to catch up.
+    paused: AtomicU64,
     /// Open WebSockets: a shell somebody is watching is never idle-reaped.
     viewers: AtomicUsize,
 }
@@ -100,17 +104,28 @@ const PENDING_CAP: usize = 4 << 20;
 /// Recent output a reattaching page repaints.
 const REPLAY_CAP: usize = 256 << 10;
 
-/// Append `chunk`, then drop the oldest bytes once `buf` passes `cap` by a
-/// quarter (so a full buffer is not shifted on every read). Returns how many
-/// bytes were dropped.
-fn push_capped(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) -> usize {
-    buf.extend_from_slice(chunk);
-    if buf.len() <= cap + cap / 4 {
-        return 0;
+/// Append `chunk` to the undelivered output, first waiting while it holds
+/// `cap` bytes or more and the shell is alive. Consumers notify `cv` after
+/// they drain. Returns false when the lock is poisoned.
+fn push_waiting(sh: &Shared, chunk: &[u8], cap: usize) -> bool {
+    let Ok(mut b) = sh.buf.lock() else { return false };
+    let mut waited = false;
+    while b.len() >= cap && sh.alive.load(Ordering::SeqCst) {
+        if !waited {
+            waited = true;
+            if sh.paused.fetch_add(1, Ordering::Relaxed) == 0 {
+                tracing::info!(target: "amux::terminal", verdict = "terminal_output_backpressure",
+                    cap, measured = true, n_considered = 1,
+                    "a terminal's page reads slower than its program writes; the program is paused until the page catches up");
+            }
+        }
+        match sh.cv.wait_timeout(b, std::time::Duration::from_millis(500)) {
+            Ok((g, _)) => b = g,
+            Err(_) => return false,
+        }
     }
-    let cut = buf.len() - cap;
-    buf.drain(..cut);
-    cut
+    b.extend_from_slice(chunk);
+    true
 }
 
 /// Append `chunk` to a ring that keeps only the newest `cap` bytes.
@@ -243,7 +258,7 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
         cv: Condvar::new(),
         notify: tokio::sync::Notify::new(),
         alive: AtomicBool::new(true),
-        dropped: AtomicU64::new(0),
+        paused: AtomicU64::new(0),
         viewers: AtomicUsize::new(0),
     });
     // Reader thread: drain the PTY into the shared buffer and wake any waiting
@@ -256,13 +271,8 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
                 Ok(0) => break,
                 Ok(n) => {
                     let chunk = &tmp[..n];
-                    if let Ok(mut b) = sh.buf.lock() {
-                        let cut = push_capped(&mut b, chunk, PENDING_CAP);
-                        if cut > 0 && sh.dropped.fetch_add(cut as u64, Ordering::Relaxed) == 0 {
-                            tracing::warn!(target: "amux::terminal", verdict = "terminal_output_dropped",
-                                cap = PENDING_CAP, dropped = cut, measured = true, n_considered = 1,
-                                "a terminal's undelivered output passed its cap; the oldest bytes were dropped (no page is reading it)");
-                        }
+                    if !push_waiting(&sh, chunk, PENDING_CAP) {
+                        break;
                     }
                     if let Ok(mut r) = sh.replay.lock() {
                         push_ring(&mut r, chunk, REPLAY_CAP);
@@ -392,6 +402,8 @@ async fn output(AxPath(id): AxPath<String>, Query(q): Query<OutputQ>) -> Respons
             b = guard;
         }
         let drained: Vec<u8> = std::mem::take(&mut *b);
+        // A reader paused at PENDING_CAP may continue.
+        shared.cv.notify_all();
         let alive = shared.alive.load(Ordering::SeqCst) || !drained.is_empty();
         Some(json!({
             "alive": alive,
@@ -522,6 +534,8 @@ async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, repl
             // Take everything produced since the last frame: under heavy
             // output one frame carries many PTY reads.
             let chunk = wsh.buf.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
+            // A reader paused at PENDING_CAP may continue.
+            wsh.cv.notify_all();
             if !chunk.is_empty() {
                 if sink.send(Message::Binary(chunk.into())).await.is_err() {
                     return;
@@ -642,16 +656,43 @@ mod tests {
         assert_eq!(path_with_cli_dir("", d), Some(d.display().to_string()));
     }
 
+    /// A program that writes faster than anyone reads is paused at the cap,
+    /// and every byte arrives once the reader drains: nothing is dropped.
     #[test]
-    fn undelivered_output_is_capped_and_keeps_the_newest_bytes() {
-        let mut b = Vec::new();
-        assert_eq!(push_capped(&mut b, &[1; 100], 100), 0);
-        assert_eq!(push_capped(&mut b, &[2; 20], 100), 0, "under cap plus a quarter: nothing dropped");
-        let cut = push_capped(&mut b, &[3; 10], 100);
-        assert_eq!(cut, 30);
-        assert_eq!(b.len(), 100);
-        assert_eq!(&b[90..], &[3; 10], "the newest bytes are kept");
-        assert_eq!(b[0], 1);
+    fn a_fast_program_is_paused_at_the_cap_and_loses_nothing() {
+        let id = spawn_pty(80, 24).expect("pty");
+        let sh = store().lock().unwrap().get(&id).unwrap().shared.clone();
+        let total = PENDING_CAP * 2;
+        // Echo off first, so the command line itself adds no bytes to the count.
+        write_pty(&id, b"stty -echo\r").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        sh.buf.lock().unwrap().clear();
+        write_pty(&id, format!("head -c {total} /dev/zero | tr '\\0' Q; echo; echo FLOW_''DONE\r").as_bytes()).unwrap();
+        // Nobody reads for a while: the buffer stops at the cap.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let held = sh.buf.lock().unwrap().len();
+        assert!(held <= PENDING_CAP + 8192, "held {held} bytes, cap {PENDING_CAP}");
+        assert!(sh.paused.load(Ordering::Relaxed) >= 1, "the reader paused");
+        let mut got = 0usize;
+        let mut tail = Vec::new();
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        while Instant::now() < deadline {
+            let chunk = std::mem::take(&mut *sh.buf.lock().unwrap());
+            sh.cv.notify_all();
+            got += chunk.iter().filter(|&&c| c == b'Q').count();
+            tail.extend_from_slice(&chunk);
+            if tail.len() > 64 {
+                tail.drain(..tail.len() - 64);
+            }
+            if String::from_utf8_lossy(&tail).contains("FLOW_DONE") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(got, total, "every byte the program wrote arrived");
+        if let Some(mut s) = store().lock().unwrap().remove(&id) {
+            s.child.kill().ok();
+        }
     }
 
     #[test]

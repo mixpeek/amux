@@ -4917,6 +4917,11 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/terminal/{id}/output",
         methods: &["GET"],
     },
+    // The terminal's WebSocket (an HTTP/1.1 GET upgrade). tests/terminal_ws.rs.
+    RouteEntry {
+        path: "/api/terminal/{id}/ws",
+        methods: &["GET"],
+    },
     RouteEntry {
         path: "/api/terminal/{id}",
         methods: &["DELETE"],
