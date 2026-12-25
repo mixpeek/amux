@@ -3420,6 +3420,7 @@ async function _connectionSignOut() {
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000)});
     if (!r.ok) { _connectionSecurityError('Sign out did not complete. Refresh and try again.'); return; }
   } catch (e) { _connectionSecurityError('Sign out did not complete. ' + e.message); return; }
+  try { await _readCache.clear(); } catch (e) { console.warn('[offline] the copies on this device were not cleared', e); }
   location.assign('/api/_clear_sw');
 }
 // Every device signed in as the owner, each with its own session (#558).
@@ -5485,6 +5486,8 @@ function setOnline(val) {
   updateConnectionStatus();
   if (!was && val) {
     setTimeout(() => _outboxServerBack('online'), 0);
+    // amux answering again, not only the device having a network again.
+    setTimeout(() => { if (_recorderUsed()) _recorderSync('reconnect'); }, 500);
     // The visible sync checklist is the receipt; a toast would cover its rows.
     if (!offlineQueue.length && !drafts.length) showToast('Reconnected');
     // A RECONNECT WITH A BACKLOG SHOWS THE CHECKLIST (owner, 2026-09-24: "when
@@ -5538,13 +5541,19 @@ function _syncBackoffReset() { _syncBackoffMs = 0; }
 // back (measured 2026-11-28, e2e/outbox-server-reconnect.spec.ts, the long
 // outage case: not delivered 2 min after reconnect). It carries a msg_id the
 // server de-duplicates by, so the reconnect sends it again.
+// Marked "gave up" before no answer stopped counting, or by a server that is back now.
+// A command to a worker is sent again by itself only on the day it was pressed.
+function _outboxGaveUp(q) {
+  return !_outboxIsMessage(q) && !_lifecyclePress(q) && q.state === 'blocked' && !q.refused_status && /^Gave up after/.test(q.error || '')
+    && (_outboxKeepMs(q) > 7 * 86400000 || Date.now() - (q.timestamp || 0) < 86400000);
+}
 function _outboxUnreachedResendable(q) {
   return _outboxIsMessage(q) && q.needs_decision === 'unreached' && !_outboxServerAnswered(q)
     && !!_outboxMessageId(q) && !_outboxActive.has(q.id);
 }
 let _outboxServerBackAt = 0;
 function _outboxServerBack(source) {
-  const unreached = offlineQueue.filter(_outboxUnreachedResendable).length;
+  const unreached = offlineQueue.filter(q => _outboxUnreachedResendable(q) || _outboxGaveUp(q)).length;
   const pending = unreached || offlineQueue.some(q => q.state !== 'blocked' || _outboxUncertainMessage(q)) || drafts.length
     || _uploadSyncPending || _dictSyncPending || _outboxOwnedMissing() > 0;
   if (!pending || !online || navigator.onLine === false) return false;
@@ -5559,6 +5568,7 @@ function _outboxServerBack(source) {
   if (!unreached) { go(); return true; }
   _mutateQueue(current => current.forEach(q => {
     if (_outboxUnreachedResendable(q)) _outboxRearmUnreached(q, 'server_back');
+    else if (_outboxGaveUp(q)) Object.assign(q, { state: 'pending', attempts: 0, error: '' });
   })).then(go, go);
   return true;
 }
@@ -5970,9 +5980,13 @@ async function _runSyncBanner(quiet = false, token = null) {
   // re-capture its own replay (double-queue), with auth headers applied FRESH
   // (they were not stamped at queue time, and a stale token would 401).
   const failedResources = new Set();
+  // Held back: whatever names something a stopped or failed change is about. A rename
+  // sent before the note it renames would fail for good.
+  for (const q of offlineQueue) if (q.state === 'blocked' && !_outboxIsMessage(q)) for (const n of AmuxState.overlay.names(q)) failedResources.add(n);
   for (const item of items.filter(i => i.type === 'queue' && i.replay !== false)) {
     const q = item.item;
-    if (failedResources.has(q.url)) { item.status = 'waiting'; item.label += ' — sends after the one before it'; renderBanner(); continue; }
+    const waitsFor = !_outboxIsMessage(q) && AmuxState.overlay.names(q).some(n => failedResources.has(n) || /^(?:local-|-\d)/.test(n) && !_localIds[n]);
+    if (failedResources.has(q.url) || waitsFor) { item.status = 'waiting'; item.label += ' — sends after the one before it'; renderBanner(); continue; }
     item.status = 'running';
     renderBanner();
     _syncSetPhase('deliver');
@@ -5984,6 +5998,7 @@ async function _runSyncBanner(quiet = false, token = null) {
       return;
     }
     Object.assign(q, fresh);
+    let passing = true;   // no answer, or one that may change: never counts toward giving up
     if (q.state === 'blocked' && !_outboxUncertainMessage(q)) { item.status = 'failed'; return; }
     const interaction = _interactionReplay(q);
     try {
@@ -5998,7 +6013,7 @@ async function _runSyncBanner(quiet = false, token = null) {
         q.state = 'blocked';
         throw new Error('Gave up after ' + q.attempts + ' failed attempts');
       }
-      if (!_outboxQueueable(q.url, q.options || {}) || (!_outboxUncertainMessage(q) && q.timestamp && Date.now() - (q.reviewed_at || q.timestamp) > 7 * 86400000)) {
+      if (!_outboxQueueable(q.url, { ...q.options, body: q.options.body ?? '' }) || (!_outboxUncertainMessage(q) && q.timestamp && Date.now() - (q.reviewed_at || q.timestamp) > _outboxKeepMs(q))) {
         q.state = 'blocked';
         throw new Error('Needs review before retry: expired or unsupported operation');
       }
@@ -6011,7 +6026,7 @@ async function _runSyncBanner(quiet = false, token = null) {
         return;
       }
       try { if (typeof _peekMessagesRender === 'function') _peekMessagesRender(); } catch (_) {}
-      const opts = { ...q.options, headers: _ownerMentionHeaders(q.url, q.options.body, _authHeaders(q.options.headers)) };
+      const opts = { ...q.options, body: await _outboxBody(q), headers: _ownerMentionHeaders(q.url, q.options.body, _authHeaders(q.options.headers)) };
       let retryableMessageRefusal = false;
       const attemptStarted = Date.now();
       _outboxMessageProgress(q, 'attempt', attemptStarted);
@@ -6031,6 +6046,8 @@ async function _runSyncBanner(quiet = false, token = null) {
         renderBanner();
         return;
       }
+      if (r.status === 409 && await _outboxFileTaken(q, r)) { item.status = 'waiting'; item.label += ' — name taken; saving beside it'; return; }
+      passing = [401, 408, 425, 429, 502, 503, 504].includes(r.status);
       if (!r.ok) {
         // 5xx is retryable because a server that FAILED may succeed next time.
         // 501 and 505 are not that: they are the server saying the capability
@@ -6055,7 +6072,13 @@ async function _runSyncBanner(quiet = false, token = null) {
         { const mid = _outboxMessageId(q); if (mid) _outboxAckedMsgIds.add(mid); }
       }
       await _interactionAcknowledge(interaction.id, r);
-      await _mutateQueue(current => { const at = current.findIndex(entry => entry.id === q.id); if (at >= 0) current.splice(at, 1); });
+      const given = await _outboxGivenId(q, r);
+      await _mutateQueue(current => {
+        const at = current.findIndex(entry => entry.id === q.id); if (at >= 0) current.splice(at, 1);
+        if (given) AmuxState.overlay.renameIn(current, given[0], given[1]);
+      });
+      if (q.big) { _outboxBig.delete(q.id); _readStore.dropBig(q.id).catch(e => console.warn('[outbox] a sent change was not cleaned up', e)); }
+      _outboxSent(q);
       item.status = 'done';
     } catch(e) {
       if (e.outboxExpired) {
@@ -6087,10 +6110,11 @@ async function _runSyncBanner(quiet = false, token = null) {
         ...(q.delivery_uncertain ? {measured:false, why_unmeasured:'Server has not confirmed message acceptance'} : {}), feedback:{message:q.error}});
       // A transient miss costs no attempt, so no outage, however long, turns a
       // queued change into one that gave up or waits for a decision.
-      if (!transient) { q.attempts = (q.attempts || 0) + 1; _writeError = q.error; }
+      // Nor does a sign-in that ran out (401): the change goes once the person is back in.
+      if (!transient) { if (_outboxIsMessage(q) || !passing) q.attempts = (q.attempts || 0) + 1; _writeError = q.error; }
       else transientMisses++;
       await _mutateQueue(current => { const saved = current.find(entry => entry.id === q.id); if (saved) Object.assign(saved, {state: q.state, error: q.error, attempts: q.attempts, delivery_uncertain:!!q.delivery_uncertain, checking_since:q.checking_since || 0, needs_decision: q.needs_decision || '', refused_status: q.refused_status || 0, releases: q.releases || 0}); });
-      if (!q.needs_decision) failedResources.add(q.url);
+      if (!q.needs_decision) { failedResources.add(q.url); if (!_outboxIsMessage(q)) for (const n of AmuxState.overlay.names(q)) failedResources.add(n); }
       item.status = q.delivery_uncertain ? 'checking' : transient ? 'waiting' : 'failed';
       item.label += ' — ' + (transient ? 'sends when the connection is back' : q.error);
       try { amuxTrack('outbox_retry_failed', {id: q.id, status: q.state || 'pending', error: transient ? String(e.message || e) : q.error, transient: transient ? 1 : 0}); } catch (_) {}
@@ -6195,6 +6219,64 @@ async function _runSyncBanner(quiet = false, token = null) {
   }
 }
 
+// What a person wrote is kept until it is sent or they discard it. A command to a
+// worker is about that hour: after a week it waits for a person to say it still holds.
+function _outboxKeepMs(q) {
+  return (/\/api\/(sessions|workers|schedules|system-jobs|bridge|approvals|email|gmail|outbound)\//.test(q.url) ? 7 : 365) * 86400000;
+}
+// Ids made on this device, and what amux called them. Kept, so that a screen left open
+// on the old id still works.
+let _localIds = {};
+try { _localIds = JSON.parse(localStorage.getItem('amux_local_ids') || '{}'); } catch (e) { console.warn('[outbox] the made ids were not read', e); }
+async function _outboxGivenId(q, r) {
+  const p = AmuxState.overlay.parts(q), mine = p.method === 'POST' ? AmuxState.overlay.localId(p.path, AmuxState.overlay.interactionOf(q)) : null;
+  if (mine === null) return null;
+  const d = await r.clone().json().catch(() => ({}));
+  if (d.id === undefined || d.id === null) return null;
+  _localIds[mine] = d.id;
+  const keys = Object.keys(_localIds);
+  for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete _localIds[k];
+  try { localStorage.setItem('amux_local_ids', JSON.stringify(_localIds)); } catch (e) { console.warn('[outbox] the made ids were not saved', e); }
+  if (_jrnlActiveId === mine) _jrnlActiveId = d.id;
+  return [mine, d.id];
+}
+// A name taken, or a file somebody changed while this device was away. Both are kept:
+// this one is saved beside it, and the changes waiting behind it follow.
+async function _outboxFileTaken(q, r) {
+  const p = AmuxState.overlay.parts(q);
+  if (p.path !== '/api/file' || p.method !== 'PUT') return false;
+  const why = (await r.clone().json().catch(() => ({}))).code;
+  if (why !== 'file_exists' && why !== 'file_changed') return false;
+  const n = (q.renames || 0) + 2, first = q.first_path || p.body.path;
+  if (n > 60) return false;
+  const when = why === 'file_changed' || q.copy_when ? q.copy_when || new Date(q.timestamp).toLocaleString('sv').slice(0, 16).replace(':', '.') : '';
+  const to = AmuxState.overlay.freeName(first, n, when);
+  await _mutateQueue(current => {
+    const i = current.findIndex(e => e.id === q.id); if (i < 0) return;
+    const { expected_etag, ...body } = p.body;
+    Object.assign(current[i], { renames: n - 1, first_path: first, copy_when: when, state: 'pending', error: '', options: { ...current[i].options,
+      headers: { ...current[i].options.headers, 'x-amux-interaction-id': 'int_' + crypto.randomUUID() }, body: JSON.stringify({ ...body, path: to, create_only: true }) } });
+    AmuxState.overlay.renameIn(current.slice(i + 1), p.body.path, to);
+  });
+  if (when) showToast(first.split('/').pop() + ' changed while you were away. Yours is saved beside it as ' + to.split('/').pop());
+  _outboxDiagnostic('offline_file_kept_beside', { why, measured: true, n_considered: 1 });
+  _syncBackoffReset();
+  setTimeout(() => runSyncBanner(true), 50);
+  return true;
+}
+// The screen showing it reads again, now from amux.
+let _outboxSentT = 0; const _outboxSentPaths = new Set();
+function _outboxSent(q) {
+  _outboxSentPaths.add(AmuxState.overlay.parts(q).path);
+  clearTimeout(_outboxSentT);
+  _outboxSentT = setTimeout(() => {
+    const had = [..._outboxSentPaths], about = re => had.some(p => re.test(p)); _outboxSentPaths.clear();
+    if (activeView === 'journal' && about(/^\/api\/journal/)) _journalLoad();
+    if (about(/^\/api\/cal-events/)) fetchCalEvents();
+    if (activeView === 'scratchpad' && about(/^\/api\/(file|fs\/)/)) _scratchpadLoad();
+    if (activeView === 'files' && about(/^\/api\/(file|fs\/)/) && typeof loadFiles === 'function') loadFiles(_filesPath);
+  }, 400);
+}
 async function _syncOneDraft(draft) {
   draft.syncing = true; saveDrafts(); render();
   const root = API + '/api/sessions/' + encodeURIComponent(draft.name);
@@ -6716,8 +6798,8 @@ async function apiCall(url, options) {
   // when this tab believes it is offline. `online` is this tab's belief, and a
   // worker delete pressed under a stale `false` was queued with no request
   // sent (2026-11-16). The network answers, and a failure is shown, not queued.
-  if (!online && !_OUTBOX_SKIP.test(String(url))) {
-    await _queueOp(url, options);
+  if (!online && !_OUTBOX_SKIP.test(String(url)) && !_OUTBOX_NOW.test(String(url))) {
+    if (await _queueOp(url, options) && options && options._onQueued) options._onQueued();
     return null;
   }
   try {
@@ -6760,7 +6842,8 @@ async function apiCall(url, options) {
     // The GET paths (fetchSessions, the status poll) reset unconditionally and
     // correctly: the outbox only intercepts POST/PATCH/PUT/DELETE, so a
     // successful GET really did reach the server.
-    if (_isLocallyQueued(r)) return null;
+    if (_isLocallyQueued(r)) { if (options._onQueued) options._onQueued(); return null; }
+    if (r.headers.get('X-Amux-Cache')) return r;   // a copy saved here says nothing about the connection
     if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('api_recovered'), 0);
     consecutiveFailures = 0;
     // No _warnIgnoredFields call here: apiCall goes through fetch, which the
@@ -6806,6 +6889,15 @@ function _ownerMentionHeaders(url, body, headers) {
     return Object.fromEntries(h.entries());
   } catch (e) { return headers; }
 }
+const _OUTBOX_BIG = 64 * 1024;
+const _outboxBig = new Map();
+async function _outboxBody(q) {
+  if (!q.big) return q.options.body;
+  let body = _outboxBig.get(q.id);
+  if (body === undefined) { body = await _readStore.getBig(q.id); if (body !== undefined) _outboxBig.set(q.id, body); }
+  if (body === undefined) throw Object.assign(new Error('What was to be sent is no longer on this device'), { outboxBlocked: true });
+  return body;
+}
 async function _queueOp(url, options) {
   // THE SINGLE ENFORCEMENT POINT for what may enter the outbox.
   //
@@ -6847,9 +6939,20 @@ async function _queueOp(url, options) {
       }
     } catch (e) {}
   }
-  const entry = { id: options._outboxId || crypto.randomUUID(), url, options: { method: options.method, headers: options.headers, body }, timestamp: Date.now(), state: 'pending', not_attempted:true };
+  // One id for every attempt, kept with the entry: the server runs a command it has
+  // already done under this id once, also when the page reloaded in between.
+  const headers = Object.fromEntries(new Headers(options.headers || {}).entries());
+  headers['x-amux-interaction-id'] ||= 'int_' + crypto.randomUUID();
+  delete headers.authorization;   // added fresh when it is sent
+  const entry = { id: options._outboxId || crypto.randomUUID(), url, options: { method: options.method, headers, body }, timestamp: Date.now(), state: 'pending', not_attempted:true };
   if (options._queueError) Object.assign(entry, {error:options._queueError, not_attempted:false, attempted_at:Date.now()});
   let queuedHere = false;
+  // localStorage holds about 5 MB in all. A long body goes to IndexedDB, and the entry
+  // points at it. Messages stay whole: their id is read out of the body.
+  if (typeof body === 'string' && body.length > _OUTBOX_BIG && !_outboxIsMessage(entry) && !AmuxState.overlay.overlaid(AmuxState.overlay.parts(entry).path)) {
+    try { await _readStore.putBig(entry.id, body); _outboxBig.set(entry.id, body); entry.options.body = ''; entry.big = body.length; }
+    catch (e) { console.warn('[outbox] a long change stays in the queue itself', e); }
+  }
   try {
     await _mutateQueue(current => {
       const existing = current.find(q => q.id === entry.id);
@@ -6862,7 +6965,8 @@ async function _queueOp(url, options) {
         _outboxDiagnostic('stop_intent_coalesced', {target:url.split('/').at(-2), queue_count:current.length});
         return;
       }
-      if (current.length >= 200) throw new Error('Queue full — this change was not queued; keep the draft');
+      if (AmuxState.overlay.joinSave(current, entry, id => _outboxActive.has(id))) return;
+      if (current.length >= 1000) throw new Error('Queue full — this change was not queued; keep the draft');
       current.push(entry);
       queuedHere = true;
     });
@@ -6960,6 +7064,17 @@ const _origFetch = window.fetch.bind(window);
 // 15 s, queued and sent again, up to five times: a second billed machine, or the
 // same shell command twice. Making and ending a box are background operations on
 // the server now (api/ops.rs), and none of this may be replayed hours later.
+// Joined 2026-12-25, from an audit of every write the page sends (docs/design/offline.md):
+//   - a SECRET (an API key, a password, a connector's credentials) was written in
+//     plain text to this device's queue and stayed there until it was sent;
+//   - KEYSTROKES, a git push, a checkout page, a disk clean-up or a dialled call done
+//     hours after the press is not what the person asked for;
+//   - a page of a wizard, a preview, a sign-in needs its answer now.
+// They go to the network at once, and a failure is said.
+// The recorder has its own queue on this device. Its "open a session" and "finish" went
+// through this one offline, got the made-up "ok", and it then sent audio to a session amux
+// had never opened, backing off longer each time (found by the offline run, 2026-12-25).
+const _OUTBOX_NOW = /\/api\/(?:recordings\/(?:sessions|upload)(?:[\/?#]|$)|vault(?:[\/?#]|$)|settings\/env|connectors(?:\/[^/]+\/(?:credentials|accounts))?(?:[?#]|$)|dictation\/config|gmail\/connect|whatsapp\/link|journal\/config|stripe\/|sessions\/connect|sessions\/[^/?#]+\/(?:keys|git-push|git|worktree|promote|chat\/interrupt)(?:[?#]|$)|pull(?:[?#]|$)|tailnet\/|reclaim\/|torrents|tools\/|calls(?:[\/?#]|$)|system-jobs\/|intent\/plan|outcome\/plan|policy\/evaluate|policy\/use-cases|env\/apply|fs\/open(?:[?#]|$)|chatgpt-app\/|idle-workers\/|usage\/profiles|transcription\/transcribe|page-links|pages\/[^?#]*\/(?:sql|site-view|open))/;
 const _OUTBOX_SKIP = /\/api\/(inference\/|boxes(?:[\/?#]|$)|ops\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/|replay\/)/;
 const _OUTBOX_METHODS = { POST: 1, PATCH: 1, PUT: 1, DELETE: 1 };
 function _outboxQueueable(url, init) {
@@ -6971,14 +7086,17 @@ function _outboxQueueable(url, init) {
   if (init && init._skipOutbox) return false;
   const body = init && init.body;
   if (body !== undefined && typeof body !== 'string') return false;   // FormData/Blob can't persist
-  return !_OUTBOX_SKIP.test(url);
+  return !_OUTBOX_SKIP.test(url) && !_OUTBOX_NOW.test(url);
 }
-function _outboxAccepted() {
+function _outboxAccepted(url, init) {
   // MARKED so connectivity logic can tell it apart (AMUX-2585). This Response
   // never left the browser; it is manufactured here. A 202 is `ok`, so any
   // caller treating "response arrived" as "server reachable" draws exactly the
   // wrong conclusion from it — see the guard in apiCall.
-  return new Response(JSON.stringify({ ok: true, queued: true, offline: true }),
+  // A new entry or event answers with itself and the id it has until amux gives it
+  // one, so the screen that made it goes on as it does online (state/overlay.mjs).
+  const made = url ? AmuxState.overlay.queuedReply({ id: '', url, options: init || {}, timestamp: Date.now() }) : null;
+  return new Response(JSON.stringify({ ...made, ok: true, queued: true, offline: true }),
                       { status: 202, headers: { 'Content-Type': 'application/json',
                                                 'X-Amux-Outbox': 'queued' } });
 }
@@ -6996,7 +7114,7 @@ function _outboxDropAnswerNow() {
   return _mutateQueue(current => {
     considered = current.length;
     for (let i = current.length - 1; i >= 0; i--) {
-      if (_OUTBOX_ANSWER_NOW.test(String(current[i].url || '').split('?')[0])) { current.splice(i, 1); dropped++; }
+      if (_OUTBOX_ANSWER_NOW.test(String(current[i].url || '').split('?')[0]) || _OUTBOX_NOW.test(String(current[i].url || ''))) { current.splice(i, 1); dropped++; }
     }
   }).then(() => {
     if (!dropped) return;
@@ -7004,7 +7122,7 @@ function _outboxDropAnswerNow() {
     try { updateConnectionStatus(); } catch (_) {}
   }).catch(() => {});
 }
-try { if (_readQueue().some(q => _OUTBOX_ANSWER_NOW.test(String(q.url || '').split('?')[0]))) _outboxDropAnswerNow(); } catch (_) {}
+try { if (_readQueue().some(q => _OUTBOX_ANSWER_NOW.test(String(q.url || '').split('?')[0]) || _OUTBOX_NOW.test(String(q.url || '')))) _outboxDropAnswerNow(); } catch (_) {}
 /** True for a Response this client synthesised for the outbox — i.e. one that
  *  is NOT evidence of anything about the network. */
 function _isLocallyQueued(r) {
@@ -7231,6 +7349,31 @@ async function _boundedMutationFetch(input, init) {
   }
 }
 
+// Every read, kept on this device as it is used and answered from there when amux is
+// out of reach, with the changes still waiting to be sent laid over it.
+const _readStore = AmuxState.idbStore();
+let _savedShown = 0;
+const _readCache = AmuxState.createReadCache({ store: _readStore, origin: location.origin, diagnostic: _interactionDiagnostic,
+  device: () => navigator.onLine !== false, server: () => online !== false,
+  onServe: at => { if (at && (!_savedShown || at < _savedShown)) _savedShown = at; } });
+async function _readFetch(url, input, init, ask) {
+  const over = AmuxState.overlay.overlaid(url.pathname);
+  const waiting = () => over ? offlineQueue : [];
+  let r;
+  try { r = await _readCache.read(url.href, init, ask); }
+  catch (e) {
+    const d = waiting().length ? AmuxState.overlay.overlay(url.href, null, waiting()) : null;
+    if (!d) throw e;
+    return new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Amux-Cache': 'device' } });
+  }
+  if (!waiting().length || !(r.ok || r.status === 404)) return r;
+  try {
+    const had = r.ok ? await r.clone().json() : null, d = AmuxState.overlay.overlay(url.href, had, waiting());
+    if (d === had || !d) return r;
+    const headers = new Headers(r.headers); headers.delete('content-length'); headers.delete('etag');
+    return new Response(JSON.stringify(d), { status: 200, headers });
+  } catch (e) { console.warn('[offline] waiting changes were not shown over', url.pathname, e); return r; }
+}
 // Automatic retries for what the outbox does not hold (state/retry.mjs): a read a
 // person pressed for, and a write the server proves it never got.
 const _netRetry = AmuxState.createRetry({fetch:_origFetch, diagnostic:_interactionDiagnostic,
@@ -7246,7 +7389,7 @@ async function _outboxFetch(input, init) {
       if (_pendingStop(_readQueue(), url, init)) {
         _outboxDiagnostic('stop_intent_coalesced', {target:url.split('/').at(-2)});
         if (online) setTimeout(() => runSyncBanner(true), 0);
-        return _outboxAccepted();
+        return _outboxAccepted(url, init);
       }
       return _outboxFetch(input, {...init, _stopLocked:true});
     });
@@ -7274,12 +7417,16 @@ async function _outboxFetch(input, init) {
     // terminal submission verification or the server's model-backed intake.
     _interactionFail(receipt.id, null, true);
     if (online) setTimeout(() => runSyncBanner(true), 0);
-    return _outboxAccepted();
+    return _outboxAccepted(url, init);
   }
-  if (!online) {
+  const unnamed = /\/(local-[\w-]+|-\d+)(?=[\/?#]|$)/.exec(url);
+  // One more change to a file with changes waiting joins them, or it would overtake them.
+  const behind = !_outboxIsMessage({ url, options: init }) && offlineQueue.length && AmuxState.overlay.names({ url, options: init }).some(n => /^(file:|local-|-)/.test(n) && offlineQueue.some(q => AmuxState.overlay.names(q).includes(n)));
+  if (!online || unnamed || behind) {
+    if (online) setTimeout(() => runSyncBanner(true), 0);
     const queued = await _queueOp(url, init || {});
     _interactionFail(receipt.id, queued ? null : 'Queue unavailable', queued);
-    return Promise.resolve(queued ? _outboxAccepted() : new Response('Queue unavailable', {status: 507}));
+    return Promise.resolve(queued ? _outboxAccepted(url, init) : new Response('Queue unavailable', {status: 507}));
   }
   _interactionSet(receipt.id, {phase:'sending'});
   const durableId = /\/api\/board\/[^/?]+$/.test(url) && (init?.method || '').toUpperCase() === 'PATCH' ? receipt.id : null;
@@ -7300,7 +7447,7 @@ async function _outboxFetch(input, init) {
       // the first retry failed (outage-recovery "pool timeout", 2 CI runs).
       if (await _queueOp(url, {...(init || {}), _queueError:_writeError})) {
         _interactionFail(receipt.id, null, true);
-        return _outboxAccepted();
+        return _outboxAccepted(url, init);
       }
     }
     if (durableId) {
@@ -7348,7 +7495,7 @@ async function _outboxFetch(input, init) {
     _writeError = 'Server unreachable; changes are pending';
     const queued = await _queueOp(url, init || {});
     _interactionFail(receipt.id, e, queued);
-    return queued ? _outboxAccepted() : new Response('Queue unavailable', {status: 507});
+    return queued ? _outboxAccepted(url, init) : new Response('Queue unavailable', {status: 507});
   }).finally(() => { if (durableId) _outboxActive.delete(durableId); });
   };
   return durableId ? _outboxDeliveryLock('amux-outbox-delivery:' + durableId, deliver) : deliver();
@@ -7360,8 +7507,13 @@ window.fetch = async function(input, init) {
     init = {...init, method:request.method, headers:request.headers, signal:request.signal,
       body:['GET','HEAD'].includes(request.method) ? undefined : await request.blob()};
   }
-  const url = new URL(String(input), location.origin);
+  let url = new URL(String(input), location.origin);
   const method = (init?.method || 'GET').toUpperCase();
+  // An id made here that amux has since replaced.
+  const made = /\/(local-[\w-]+|-\d+)(?=\/|$)/.exec(url.pathname);
+  if (made && url.origin === location.origin && _localIds[made[1]] !== undefined) {
+    url = new URL(url.href); url.pathname = url.pathname.replace(made[1], encodeURIComponent(_localIds[made[1]])); input = url.href;
+  }
   // The dashboard's own bookkeeping reads (interaction status, effects, sync)
   // are never part of a press. A status poll that fired during a tap became
   // that tap's receipt, and its 404 toasted "<button>: Interaction not found"
@@ -7371,7 +7523,7 @@ window.fetch = async function(input, init) {
     const receipt = _interactionAccept(url.href, init);
     _interactionSet(receipt.id, {phase:'sending', feedback:{message:'Loading'}});
     let response;
-    try { response = await _netRetry.read(input, init); }
+    try { response = await _readFetch(url, input, init, () => navigator.onLine === false ? _origFetch(input, init) : _netRetry.read(input, init)); }
     catch (error) { _interactionFail(receipt.id, error, false); throw error; }
     // A read returns its response NOW; its receipt is bookkeeping and is
     // recorded beside it. Awaited, it held the response hostage: in the Mac
@@ -7386,6 +7538,7 @@ window.fetch = async function(input, init) {
       error:String(error && error.message || error), measured:true, n_considered:1}));
     return response;
   }
+  if (url.origin === location.origin && method === 'GET' && url.pathname.startsWith('/api/')) return _readFetch(url, input, init, () => _origFetch(input, init));
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/') ||
       !_OUTBOX_METHODS[method] || url.pathname === '/api/client-debug') return _origFetch(input, init);
   // Upload chunks belong to their parent's workflow; do not claim that each
@@ -7411,8 +7564,10 @@ window.fetch = async function(input, init) {
     }
     return response;
   } catch (error) {
-    _interactionSet(receipt.id, {phase:'unknown', measured:false,
-      why_unmeasured:'Connection ended without an acknowledgement; inspect before retrying',
+    const away = navigator.onLine === false;
+    _interactionSet(receipt.id, {phase:away ? 'failed' : 'unknown', measured:away,
+      feedback:{message:away ? 'This needs a connection, so it was not done' : 'No answer from amux. Check before you try again'},
+      why_unmeasured:away ? undefined : 'Connection ended without an acknowledgement; inspect before retrying',
       acknowledgement:{error:String(error.message || error)}});
     throw error;
   }
@@ -46549,11 +46704,12 @@ async function _fileSaveOnce() {
     // The version this text was edited from, so a save never replaces a newer
     // one (owner, 2026-10-29: "proper collision reconcilation etc. handled for
     // multiple users in a workspace"). Without it the last save won silently.
-    let refused = null;
+    let refused = null, queued = false;
     if (!sent) r = await apiCall(API + '/api/file', {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({path: _fileData.path, content, expected_etag: _fileData.etag || undefined}),
+      _onQueued: () => { queued = true; },
       _onRefused: (status, body) => { refused = { status, body }; }
     });
     if (!r && refused && refused.status === 409 && refused.body && refused.body.code === 'file_changed') {
@@ -46562,8 +46718,8 @@ async function _fileSaveOnce() {
       return;
     }
     if (!r) {  // offline-queued (or error) — reflect locally; the PUT replays on reconnect
-      _fileData.content = content;
-      btn.textContent = online ? 'Error' : 'Queued';
+      if (queued) _fileData.content = content;   // a refused save stays unsaved, so closing still asks
+      btn.textContent = queued ? 'Saved here' : 'Error';
       btn.classList.remove('saving');
       setTimeout(() => { btn.textContent = 'Save'; btn.classList.remove('saving'); }, 1500);
       return;
@@ -48451,17 +48607,18 @@ async function _spCaptureSave(text) {
     _spLastData.data.entries = [entry, ...(_spLastData.data.entries || [])];
     _spRender(_spPath, _spLastData.data);
   }
-  let r = null;
+  let r = null, queued = false;
   for (let tries = 0; tries < 20; tries++) {
     let exists = false;
     r = await apiCall(API + '/api/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: dir + '/' + name, content: text, create_only: true }),
+      _onQueued: () => { queued = true; },
       _onRefused: (status, body) => { exists = status === 409 && body && body.code === 'file_exists'; } });
     if (r || !exists) break;
     fresh.push(name);
     name = entry.name = _spUniqueName(base, '.md', fresh);
   }
-  if (!r) { showToast(online ? 'Could not save ' + name : 'Saved offline: ' + name + ' syncs when you reconnect'); return !online; }
+  if (!r) { showToast(queued ? 'Saved on this device: ' + name + ' is sent when amux is back' : 'Could not save ' + name); return queued; }
   const d = await r.json().catch(() => ({}));
   if (!d.ok) { showToast('Could not save ' + name + (d.error ? ': ' + d.error : '')); _scratchpadLoad(); return false; }
   showToast('Saved ' + name);
@@ -71853,7 +72010,7 @@ async function _calEditorSave() {
       fetchGcalEvents();
     }
     _calEditorClose();
-    showToast(editing ? 'Saved' : 'Event created');
+    showToast(online && navigator.onLine !== false ? (editing ? 'Saved' : 'Event created') : 'Saved on this device. Sent when the connection is back');
   } catch (e) {
     btn.disabled = false;
     showToast('Not saved: ' + e.message);
@@ -101731,7 +101888,7 @@ function _navVisit(kind, id, title, query) {
   const q = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
   if (q) { const pq = (_NAV.picks[q] = _NAV.picks[q] || {}), pp = pq[k] || [0, 0]; pq[k] = [pp[0] + 1, now]; }
   if (_NAV.local) return;
-  fetch(API + '/api/palette/visit', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+  fetch(API + '/api/palette/visit', { _background: true, method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ kind, id: String(id), title: String(title || ''), query: q }), keepalive: true })
     .then(r => { if (!r.ok) console.warn('[amux] palette visit not recorded', r.status); })
     .catch(e => console.warn('[amux] palette visit not recorded', e));
@@ -108947,6 +109104,13 @@ function _hereTitle(q) {
   const id = new Headers((q.options && q.options.headers) || {}).get('X-Amux-Interaction-Id');
   const label = id && _interactions.get(id)?.command?.label;
   if (label) return label;
+  const p = AmuxState.overlay.parts(q), leaf = x => String(x || '').split('/').pop(), b = p.body || {};
+  const verb = { POST: 'New', DELETE: 'Delete', PATCH: 'Change to', PUT: 'Change to' }[p.method];
+  if (p.path === '/api/file') return 'Save ' + leaf(b.path);
+  if (p.path.startsWith('/api/fs/')) return { rename: 'Rename ' + leaf(b.path) + ' to ' + (b.new_name || ''), move: 'Move ' + leaf(b.path), delete: 'Delete ' + leaf(b.path), mkdir: 'New folder ' + leaf(b.path) }[leaf(p.path)] || 'Change to a file';
+  if (/^\/api\/journal\/[^/]+\/media/.test(p.path)) return 'Add a photo to the journal';
+  for (const [re, what] of [[/^\/api\/journal/, 'journal entry'], [/^\/api\/(cal-events|gcal)/, 'calendar event'], [/^\/api\/conversations\/.*posts/, 'message'], [/^\/api\/saved-messages/, 'saved message'], [/^\/api\/schedules/, 'schedule']])
+    if (re.test(p.path)) return verb + ' ' + what + (b.title ? ' ' + b.title : '');
   const card = String(q.url).match(/\/api\/board\/([^/?#]+)/);
   if (card) return 'Change card ' + decodeURIComponent(card[1]);
   const area = (String(q.url).match(/\/api\/([\w-]+)/) || [])[1] || 'amux';
@@ -108982,7 +109146,9 @@ async function _hereRows() {
       failed: m.state === 'failed' && (m.attempts || 0) >= _RECORDER_MAX_AUTO, sending: m.state === 'syncing', clear: false }));
   }
   if (up) _hereOfflineSince = 0; else _hereOfflineSince = _hereOfflineSince || Date.now();
-  const lost = AmuxState.offlineRow({ offline: !up, device: navigator.onLine === false, waiting: rows.length, since: _hereOfflineSince });
+  const lost = AmuxState.offlineRow({ offline: !up, device: navigator.onLine === false, waiting: rows.length, since: _hereOfflineSince,
+    copies: _savedShown ? new Date(_savedShown).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '' });
+  if (up) _savedShown = 0;
   return AmuxState.worthShowing([lost, ...rows]);
 }
 async function _hereRefresh() {
@@ -109015,3 +109181,39 @@ async function _hereAct(op, verb) {
 }
 setInterval(_amuxWakeful(() => { void _hereRefresh(); }), 2500);
 for (const name of ['online', 'offline']) window.addEventListener(name, () => setTimeout(_hereRefresh, 50));
+
+// ── Ready before it is needed ──
+//
+// A read is kept once it has been made. What a person reaches for with no connection
+// is read ahead: notes with their text, the journal, the calendar, recordings and the
+// newest conversations. One at a time, when the page is idle on a good link, and only
+// what is not already here from the last six hours.
+const _WARM_MS = 6 * 3600 * 1000;
+let _warming = false;
+async function _warmOffline() {
+  if (_warming || window._peekEmbed || document.hidden || !online || navigator.onLine === false || !_linkIsCheap()) return;
+  _warming = true;
+  let read = 0, failed = 0;
+  const want = async path => {
+    const key = AmuxState.cacheKey(path, location.origin), had = key && await _readCache.has(key);
+    if (!key || (had && Date.now() - had.at < _WARM_MS)) return null;
+    if (document.hidden || !online) throw new Error('stopped');
+    await new Promise(r => setTimeout(r, 400));
+    try { const r = await fetch(API + path, { signal: AbortSignal.timeout(20000) }); r.ok ? read++ : failed++; return r.ok ? await r.json().catch(() => null) : null; }
+    catch (e) { failed++; if (failed > 3) throw e; return null; }
+  };
+  try {
+    await _spLoadRoot();
+    for (const p of ['/api/scratchpad/config', '/api/journal', '/api/journal/tags', '/api/journal/config', '/api/cal-events', '/api/recordings?limit=100', '/api/recordings/config', '/api/recordings/options',
+      '/api/conversations', '/api/saved-messages', '/api/pinned', '/api/dictation/dict', '/api/dictation/settings', '/api/skills', '/api/groups', '/api/prefs', '/api/identity', '/api/map', '/api/habits', '/api/reports']) await want(p);
+    const dir = _SP_ROOT, ls = await want('/api/ls?path=' + encodeURIComponent(dir) + '&hidden=0&titles=1');
+    for (const e of ((ls && ls.entries) || []).filter(e => e.type === 'file' && /\.(md|txt|markdown)$/i.test(e.name) && e.size < 300000).sort((a, b) => b.modified - a.modified).slice(0, 100))
+      await want('/api/file?path=' + encodeURIComponent(dir + '/' + e.name));
+  } catch (e) { console.warn('[offline] reading ahead stopped', e.message); }
+  finally { _warming = false; }
+  if (read || failed) try { amuxTrack('offline_read_ahead', { read, failed, measured: true, n_considered: read + failed }); } catch (e) { console.warn('[offline] beacon not sent', e); }
+}
+setTimeout(_warmOffline, 20000);
+setInterval(_amuxWakeful(() => { void _warmOffline(); }), 30 * 60 * 1000);
+// Ask the browser not to clear what is kept here; an installed app is usually granted it.
+setTimeout(() => { try { if (offlineQueue.length || _peekIndex) navigator.storage?.persist?.().catch(() => {}); } catch (e) { console.warn('[offline] storage was not made permanent', e); } }, 8000);

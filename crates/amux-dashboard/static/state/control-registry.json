@@ -6216,6 +6216,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outboxFileTaken": {
+      "kind": "command._outboxFileTaken",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_outboxLock": {
       "kind": "command._outboxLock",
       "feedback_required": true,
@@ -6254,6 +6260,12 @@
     },
     "_outboxRetryNow": {
       "kind": "command._outboxRetryNow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_outboxSent": {
+      "kind": "command._outboxSent",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

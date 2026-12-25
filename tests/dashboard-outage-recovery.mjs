@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as overlay from '../crates/amux-dashboard/static/state/overlay.mjs';
 const require = createRequire(import.meta.url);
 const { parse } = require('espree');
 const source = readFileSync(new URL('../crates/amux-dashboard/static/app.js', import.meta.url), 'utf8');
@@ -38,7 +39,9 @@ function fixture(names = [], shared = {}) {
     // Chat tab (AMUX-5350): no chat open, every worker renders as a terminal.
     _chat: {name: null}, _chatShowing: () => false, _workerRenderer: () => 'terminal', _workersAsOfNote: () => '',
     window:{isSecureContext:true}, APP_VER:'test', _writeError: '', _outboxActive: new Set(), _bdSaveRequests: new Set(), consecutiveFailures: 0,
-    _OUTBOX_SKIP: /\/api\/client-debug/, _OUTBOX_METHODS: {POST:1,PATCH:1,PUT:1,DELETE:1},
+    // The real overlay module; device storage and the screen refresh are seams.
+    AmuxState: {overlay}, Headers, URL, _outboxBig: new Map(), _OUTBOX_BIG: 65536, _readStore: {putBig: async () => {}, getBig: async () => undefined, dropBig: async () => {}}, _outboxSent() {}, _localIds: {}, _jrnlActiveId: null, _recorderUsed: () => false,
+    _OUTBOX_NOW: /\/api\/never-queued/, _OUTBOX_SKIP: /\/api\/client-debug/, _OUTBOX_METHODS: {POST:1,PATCH:1,PUT:1,DELETE:1},
     _getDeviceName: () => 'test device', _authHeaders: h => h, _ownerMentionHeaders: (u, b, h) => h, esc: s => s, escJs: s => s, _icon: n => '<svg data-ic="' + n + '"></svg>', describeOp: q => q.url,
     showToast() {}, amuxTrack() {}, updateConnectionStatus() {}, fetchSessions() {}, fetchBoard() {},
     _loadCmdHistoryFromServer: () => Promise.resolve(), _peekMessagesBadge() {}, _outboxBoardAcknowledged() {},
@@ -49,7 +52,7 @@ function fixture(names = [], shared = {}) {
   const ctx = vm.createContext(sandbox);
   // Load production dependencies too: replay must execute, not fail on a stale fixture.
   for (const name of ['_DELIVERY_STEAL_MS', '_LIFECYCLE_KEEP_MS', '_BLANK_SEND_KEEP_MS', '_OUTBOX_MAX_RELEASES', '_STORAGE_STEAL_MS', '_syncBannerShownAt', '_RECEIPT_TIMEOUT_MSG', '_geoFix', '_GEO_FIX_MAX_AGE_MS', '_OUTBOX_DECIDE_AFTER_MS', '_OUTBOX_STALE_SEND_MS', '_SYNC_STALL_MS', '_SYNC_LOCK_STEAL_MS', '_upqResetSinceOk', '_UPQ_DEAD_MS', '_UPQ_REPORT_EVERY_MS', '_upqEpisode', '_syncPhase', '_outboxOwned', '_outboxAckedMsgIds', '_OUTBOX_SETTLED_KEY']) vm.runInContext(declaration(name), ctx);
-  for (const name of ['_outboxDeliveryLock', '_lifecyclePress', '_outboxBlankSend', '_outboxDropLifecycle', '_outboxSettleLifecycle', '_ageLabel', '_outboxStorageLock', '_syncSetPhase', '_syncLockRequest', '_upqTimeoutReport', '_upqReadOk', '_upqListBounded', '_syncBannerBeacon', '_sendContext', '_pendingStop', '_localStorageBytes', '_writeUserStorage', '_beaconGate', '_outboxDiagnostic', '_outboxAgeMs', '_outboxIsStalled', '_outboxAgeLabel', '_outboxNeedsAttention', '_localWriteNotice', '_localMessageRequest', '_validateMessageAcknowledgement', '_validateBoardAcknowledgement', '_readQueue', '_lockRequest', '_outboxLock', '_outboxSettledRead', '_outboxRestoreOwned', '_outboxOwnedMissing', '_mutateQueue', '_outboxViewsRefresh', '_outboxQueueable', '_outboxMessageId', '_outboxMessageProgress', '_outboxUncertainMessage', '_outboxConfirmMessage', '_queueOp', '_boundedMutationFetch', '_syncOneDraft', '_syncBackoffReset', '_scheduleSyncRetry', '_outboxNetworkError', '_clearSyncTransientToast', '_outboxPermanentRefusal', '_runSyncBanner', 'runSyncBanner', ...names, '_outboxIsMessage', '_outboxNeedsDecision', '_outboxMarkDecision', '_outboxServerAnswered', '_outboxBlockedMessageDecision', '_outboxRearmUnreached', '_outboxSettleDecisions']) vm.runInContext(code(name), ctx);
+  for (const name of ['_outboxBody', '_outboxKeepMs', '_outboxGivenId', '_outboxFileTaken', '_outboxGaveUp', '_outboxDeliveryLock', '_lifecyclePress', '_outboxBlankSend', '_outboxDropLifecycle', '_outboxSettleLifecycle', '_ageLabel', '_outboxStorageLock', '_syncSetPhase', '_syncLockRequest', '_upqTimeoutReport', '_upqReadOk', '_upqListBounded', '_syncBannerBeacon', '_sendContext', '_pendingStop', '_localStorageBytes', '_writeUserStorage', '_beaconGate', '_outboxDiagnostic', '_outboxAgeMs', '_outboxIsStalled', '_outboxAgeLabel', '_outboxNeedsAttention', '_localWriteNotice', '_localMessageRequest', '_validateMessageAcknowledgement', '_validateBoardAcknowledgement', '_readQueue', '_lockRequest', '_outboxLock', '_outboxSettledRead', '_outboxRestoreOwned', '_outboxOwnedMissing', '_mutateQueue', '_outboxViewsRefresh', '_outboxQueueable', '_outboxMessageId', '_outboxMessageProgress', '_outboxUncertainMessage', '_outboxConfirmMessage', '_queueOp', '_boundedMutationFetch', '_syncOneDraft', '_syncBackoffReset', '_scheduleSyncRetry', '_outboxNetworkError', '_clearSyncTransientToast', '_outboxPermanentRefusal', '_runSyncBanner', 'runSyncBanner', ...names, '_outboxIsMessage', '_outboxNeedsDecision', '_outboxMarkDecision', '_outboxServerAnswered', '_outboxBlockedMessageDecision', '_outboxRearmUnreached', '_outboxSettleDecisions']) vm.runInContext(code(name), ctx);
   return {ctx, stored, timers, timerDelays, element};
 }
 const patch = {method:'PATCH', body:'{"title":"saved","expect_rev":1}'};
@@ -137,11 +140,11 @@ test('full device storage refuses a new queue entry without false acceptance', a
 
 test('full queue preserves all older writes and refuses the new one', async () => {
   const {ctx, stored} = fixture();
-  ctx.offlineQueue = Array.from({length:200}, (_,id) => ({id}));
+  ctx.offlineQueue = Array.from({length:1000}, (_,id) => ({id, url:'/api/x/' + id}));
   stored.set('amux_offline_queue', JSON.stringify(ctx.offlineQueue));
   assert.equal(await ctx._queueOp('/api/board/TASK-1', patch), false);
   assert.equal(ctx.offlineQueue[0].id, 0);
-  assert.equal(ctx.offlineQueue.length, 200);
+  assert.equal(ctx.offlineQueue.length, 1000);
 });
 
 test('wrong-card acknowledgement retains the queued mutation', async () => {
