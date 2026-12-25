@@ -21,7 +21,11 @@ old() { python3 -c 'import os,sys,time;t=time.time()-3*3600
 for p in sys.argv[1:]:
   os.path.exists(p) and os.utime(p,(t,t))' "$@"; }
 gd() { git -C "$1" rev-parse --absolute-git-dir; }
-age() { old "$(gd "$1")/HEAD" "$(gd "$1")/logs/HEAD" "$(gd "$1")/COMMIT_EDITMSG" "$1"; }
+# The last entry of the HEAD log carries the time, so its own stamp is moved back too.
+relog() { python3 -c 'import re,sys,time
+p=sys.argv[1]; t=int(time.time())-3*3600
+s=open(p).read(); open(p,"w").write(re.sub(r"(> )\d+( [+-]\d{4}\t?)", lambda m: m[1]+str(t)+m[2], s))' "$1" 2>/dev/null || true; }
+age() { relog "$(gd "$1")/logs/HEAD"; old "$(gd "$1")/HEAD" "$(gd "$1")/COMMIT_EDITMSG" "$1"; }
 
 git init -q --bare -b main "$T/origin.git"
 git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
@@ -64,7 +68,7 @@ echo '{"mode":"apply","idle_days":3}' > "$T/settings.json"
 echo '{"items":[]}' > "$T/lands.json"
 printf '["%s"]\n' "$(cd "$W/inuse" && pwd -P)" > "$T/cwds.json"
 run() { python3 "$REAPER" --repo "$R" --sessions-json "$T/sessions.json" --cwds-json "$T/cwds.json" \
-  --settings-json "$T/settings.json" --lands-json "$T/lands.json" --state "$T/state.json" --grace-h 1 --json "$T/out.json" "$@" > "$T/log.txt" 2>&1; }
+  --settings-json "$T/settings.json" --lands-json "$T/lands.json" --state "$T/state.json" --grace-h 1 --json "$T/out.json" "$@" > "$T/log.txt" 2>&1 || { [ $? = 9 ] || grep -E 'remove_failed|Error|Traceback' "$T/log.txt" | head -5 | sed 's/^/  note: exit 1: /'; }; }
 v() { python3 -c 'import json,os,sys
 d={os.path.basename(r["path"]):r for r in json.load(open(sys.argv[1]))}
 print(d.get(sys.argv[2],{}).get(sys.argv[3] if len(sys.argv)>3 else "verdict","absent"))' "$T/out.json" "$@"; }
@@ -223,7 +227,7 @@ mkdir -p "$T/land-gate"; git -C "$R" worktree add -q --detach "$T/land-gate/tree
 python3 -c 'import fcntl,sys,time
 f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); time.sleep(300)' "$T/land-gate/tree.lock" & P3=$!
 sleep 1; run
-check "a gate tree whose lock is held is kept" yes "$(case "$(v tree)" in keep_land|keep_in_use) echo yes;; esac)"
+check "a gate tree whose lock is held is kept" yes "$(v tree | grep -qE 'keep_land|keep_in_use' && echo yes || echo no)"
 kill $P3; wait $P3 2>/dev/null || true; run
 check "and is removable once the gate lets go" would_remove "$(v tree)"
 
@@ -239,7 +243,16 @@ setting '{"mode":"apply","idle_days":3}'
 echo "[]" > "$T/sessions.json"
 printf 'cwd=/x\n' > "$(gd "$W/worker3h")/amux-owner"; run
 check "nobody recorded: not the same as gone, waits the full 3 days" keep_active "$(v worker3h)"
-mkdir -p "$(gd "$W/worker3h")/rebase-merge"; run
+rm -f "$(gd "$W/worker3h")/amux-owner"; printf 'session=reaper-test-owner\n' > "$(gd "$W/worker3h")/amux-owner"
+touch "$(gd "$W/worker3h")/logs/HEAD"; run
+check "git gc rewriting its HEAD log is not use" would_remove "$(v worker3h)"
+touch "$(gd "$W/worker3h")/index.lock"; run
+check "a git command holding the index -> keep_in_progress" keep_in_progress "$(v worker3h)"
+touch -t 202001010000 "$(gd "$W/worker3h")/index.lock"; run
+check "a lock left by a killed git does not hold it for ever" would_remove "$(v worker3h)"
+touch "$W/worker3h/.amux-keep"; run
+check ".amux-keep -> keep_locked" keep_locked "$(v worker3h)"
+rm "$W/worker3h/.amux-keep"; mkdir -p "$(gd "$W/worker3h")/rebase-merge"; run
 check "a rebase part way through -> keep_in_progress" keep_in_progress "$(v worker3h)"
 
 echo "[14] state that cannot be read, a main checkout, a clone, a symlink"
@@ -315,7 +328,7 @@ check "with the commit" raced "$(git -C "$W/racedcommit" log -1 --format=%s)"
 
 echo "[19] a run that dies half way"
 new crash1; new crash2
-AMUX_REAPER_TEST_CRASH_AT=moved run --apply --only-under "$W/crash1" || true
+AMUX_REAPER_TEST_CRASH_AT=moved run --apply --only-under "$W/crash1"
 check "died after the move: the folder is not in place" no "$([ -d "$W/crash1" ] && echo yes || echo no)"
 setting '{"mode":"dry_run"}'; run
 check "a dry run only reports it" 1 "$(grep -c 'verdict=interrupted_pending' "$T/log.txt")"

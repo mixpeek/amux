@@ -32,7 +32,8 @@ Why so many stayed behind (measured 2026-12-25): 547 worktrees, and the hourly
 run judged 11 to 145 of them, because every run re-read `git cherry` and
 `git status` for each from nothing on a loaded Mac. A landed commit stays landed,
 so that answer is now kept per commit and only the new part of main is compared;
-a worktree already kept for a cheap reason is not walked.
+a worktree already kept for a cheap reason is not walked. The idle clock was wrong
+too: it read the mtime of each HEAD log, and every `git gc` rewrites all of them.
 
 Removal never happens in place. `git worktree move` takes the checkout into
 ~/.amux/worktree-trash (one rename), it is judged AGAIN there, and only then
@@ -88,6 +89,9 @@ BUILD_IGNORED = {"target", "node_modules", ".venv", "venv", "__pycache__", ".pyt
 BUILD_UNTRACKED = {"target", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
                    ".DS_Store", "test-results", "playwright-report"}
 BUILD_SUFFIX = (".pyc", ".pyo", ".tsbuildinfo", ".egg-info", ".o", ".rlib", ".rmeta")
+# Made again by amux's own lint, build and clean-up tick; .gitignore names them.
+GENERATED = {"eslint.globals.generated.json", "CLEANUP-NOTICE.txt", "Amux.app", "AmuxApp.xcodeproj"}
+STALE_LOCK_H = 24
 IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "index.lock")
 WHY = {
     "would_remove": "landed or saved, clean, unused: can be removed",
@@ -103,7 +107,7 @@ WHY = {
     "keep_in_use": "a process is working in it",
     "keep_land": "a land or gate names it",
     "keep_active": "used recently",
-    "keep_locked": "locked with git worktree lock",
+    "keep_locked": "marked to keep (git worktree lock or .amux-keep)",
     "keep_in_progress": "a rebase, merge or other git step is part way through",
     "keep_changed": "it changed while it was being judged",
     "keep_unmeasured": "something could not be read, so it is kept",
@@ -325,7 +329,8 @@ def process_args():
         if not more:
             break
         mine |= more
-    return [c for pid, _, c in rows if pid not in mine]
+    # $TMPDIR ends in a slash on macOS, so a typed path often holds two.
+    return [re.sub(r"/{2,}", "/", c) for pid, _, c in rows if pid not in mine]
 
 
 def names_path(cmds, *paths):
@@ -403,9 +408,22 @@ def owner_state(owner, sessions, src="marker"):
 
 
 def idle_seconds(gitdir, path, now):
-    """Seconds since git moved here, a top-level entry changed, or a build wrote."""
+    """Seconds since git moved here, a top-level entry changed, or a build wrote.
+
+    The HEAD log is read for the time of its last entry, never for its mtime:
+    `git gc` rewrites every worktree's log. On 2026-12-25 one gc at 12:19 made
+    375 worktrees of the amux repository, 135 of them unused for 3 days or more,
+    read as used that minute.
+    """
     ts = []
-    for p in (Path(gitdir) / "HEAD", Path(gitdir) / "logs" / "HEAD", Path(gitdir) / "COMMIT_EDITMSG", Path(path),
+    try:
+        last = (Path(gitdir) / "logs" / "HEAD").read_text(errors="replace").splitlines()[-1]
+        ts.append(float(last.split("\t")[0].split()[-2]))
+    except (FileNotFoundError, IndexError, ValueError):
+        pass   # gc can empty a log; HEAD's own time still stands
+    except OSError:
+        return None
+    for p in (Path(gitdir) / "HEAD", Path(gitdir) / "COMMIT_EDITMSG", Path(path),
               Path(path) / "target", Path(path) / "target" / "debug"):
         try:
             ts.append(os.stat(p).st_mtime)
@@ -430,7 +448,7 @@ def landed_ids(top, up):
 def cherry(path, up, head, limit=""):
     """The commits of head whose patch-id is not on up, or None when git failed.
     With limit, only what up gained since limit is compared."""
-    rc, out = git(path, "cherry", up, head, *([limit] if limit else []), timeout=READ_TIMEOUT)
+    rc, out = git(path, "cherry", up, head, *([limit] if limit else []), timeout=2 * READ_TIMEOUT)
     return [l[2:] for l in out.splitlines() if l.startswith("+ ")] if rc == 0 else None
 
 
@@ -494,7 +512,8 @@ def landed_state(top, path, head, up, cache=None):
 def is_build_output(rel, ignored, root):
     parts = [p for p in rel.rstrip("/").split("/") if p]
     known = BUILD_IGNORED if ignored else BUILD_UNTRACKED
-    if not parts or not (any(p in known for p in parts) or parts[-1].endswith(BUILD_SUFFIX)):
+    if not parts or not (any(p in known for p in parts) or parts[-1].endswith(BUILD_SUFFIX) or (ignored and parts[-1] in GENERATED)
+                         or rel == "CLEANUP-NOTICE.txt"):
         return False
     # A repository someone cloned into build/ is not build output.
     return not os.path.lexists(os.path.join(root, *parts, ".git"))
@@ -588,7 +607,14 @@ def judge(e, ctx):
              created=int(os.stat(gitfile).st_mtime))
     if e["locked"]:
         return {**r, "verdict": "keep_locked"}
+    marked = next((str(a) for a in (Path(rp), Path(rp).parent) if (a / ".amux-keep").exists()), "")
+    if marked:
+        return {**r, "verdict": "keep_locked", "reason": f".amux-keep in {marked}"}
     busy = [m for m in IN_PROGRESS if os.path.lexists(os.path.join(gitdir, m))]
+    if busy == ["index.lock"] and now - os.lstat(os.path.join(gitdir, "index.lock")).st_mtime > STALE_LOCK_H * 3600:
+        # Left by a git that was killed (15 of 16 on 2026-12-25). It says nothing
+        # about work: the process check and git status below still decide.
+        busy = []
     if busy:
         return {**r, "verdict": "keep_in_progress", "reason": ", ".join(busy)}
     up = ctx["upstream"].get(e["repo"])
