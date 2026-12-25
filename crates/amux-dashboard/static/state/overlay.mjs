@@ -18,7 +18,7 @@ export const interactionOf = q => { const h = q.options?.headers || {}; const k 
 export function parts(q, origin = 'http://x') {
   const url = new URL(q.url, origin);
   let body = null;
-  try { body = JSON.parse(q.options?.body || 'null'); } catch (_) {}
+  try { body = JSON.parse(q.options?.body || 'null'); } catch (_) { body = null; /* not JSON (a file, a form): nothing to show over a read */ }
   return {path:url.pathname, method:(q.options?.method || 'GET').toUpperCase(), body};
 }
 /** The id a new item has until amux gives it one: the same wherever it is worked out. */
@@ -50,7 +50,7 @@ export function renameIn(queue, from, to) {
   for (const q of queue) {
     const url = q.url.replace(/^([^?]*)/, p => p.split('/').map(s => s === encodeURIComponent(from) || s === String(from) ? encodeURIComponent(to) : s).join('/'));
     let body = q.options?.body;
-    try { if (typeof body === 'string') { const b = JSON.parse(body), next = JSON.stringify(deep(b)); if (next !== JSON.stringify(b)) body = next; } } catch (_) {}
+    try { if (typeof body === 'string') { const b = JSON.parse(body), next = JSON.stringify(deep(b)); if (next !== JSON.stringify(b)) body = next; } } catch (_) { body = q.options.body; /* not JSON, so it names no id */ }
     if (url !== q.url || body !== q.options?.body) { q.url = url; q.options = {...q.options, body}; n++; }
   }
   return n;

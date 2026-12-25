@@ -6228,11 +6228,24 @@ function _outboxKeepMs(q) {
 // on the old id still works.
 let _localIds = {};
 try { _localIds = JSON.parse(localStorage.getItem('amux_local_ids') || '{}'); } catch (e) { console.warn('[outbox] the made ids were not read', e); }
+async function _outboxFindId(p) {
+  const r = await _origFetch(API + p.path, { headers: _authHeaders(), signal: AbortSignal.timeout(20000) });
+  const rows = r.ok ? await r.json().catch(() => null) : null, taken = new Set(Object.values(_localIds).map(String));
+  if (!Array.isArray(rows)) return undefined;
+  const same = (a, b) => String(a ?? '') === String(b ?? '') || Number(a) === Number(b);
+  const hit = rows.filter(x => !taken.has(String(x.id)) && Object.entries(p.body || {}).every(([k, v]) => !(k in x) || typeof v === 'object' || same(x[k], v)))
+    .sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+  _outboxDiagnostic('made_id_looked_up', { found: hit ? 1 : 0, measured: true, n_considered: rows.length });
+  return hit && hit.id;
+}
 async function _outboxGivenId(q, r) {
   const p = AmuxState.overlay.parts(q), mine = p.method === 'POST' ? AmuxState.overlay.localId(p.path, AmuxState.overlay.interactionOf(q)) : null;
   if (mine === null) return null;
   const d = await r.clone().json().catch(() => ({}));
-  if (d.id === undefined || d.id === null) return null;
+  // The first answer was lost, and the receipt of a server before 2026-12-25 names no id:
+  // the newest item there with every word that was sent is the one.
+  if (d.id === undefined || d.id === null) d.id = await _outboxFindId(p);
+  if (d.id === undefined || d.id === null) throw new Error('Saved, but amux did not say what it is called yet');
   _localIds[mine] = d.id;
   const keys = Object.keys(_localIds);
   for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete _localIds[k];
@@ -109124,7 +109137,7 @@ async function _hereRows() {
     return make({ kind: 'change', id: q.id, title: _hereTitle(q), at: q.timestamp, tries: q.attempts, error: q.error || '',
       failed: (q.state === 'blocked' && !checking) || !!q.needs_decision, checking, sending: _outboxActive.has(q.id) });
   });
-  for (const d of drafts) rows.push(make({ kind: 'draft', id: d.name, title: 'Create and start ' + d.name, at: d.timestamp, clear: false }));
+  for (const d of drafts) rows.push(make({ kind: 'draft', id: d.name, title: 'Create and start ' + d.name, at: d.created_at, error: d.error || '', sending: !!d.syncing, clear: false }));
   for (const c of _dictPendingRows) {
     const failed = !!c.error && !c.net && (c.attempts || 0) >= _DICT_MAX_AUTO || _dictNoResend(c);
     rows.push(make({ kind: 'dictation', id: c.id, title: _dictClipLabel(c), at: c.started || c.last, tries: c.attempts, error: c.error || '', failed,
@@ -109139,7 +109152,7 @@ async function _hereRows() {
   // not answer leaves its rows out of this pass and says so.
   const read = (what, list) => Promise.race([list(), new Promise((_, no) => setTimeout(() => no(new Error('storage did not answer')), 2000))])
     .catch(e => { console.warn('[ops] ' + what + ' waiting on this device could not be read', e); return []; });
-  for (const u of await read('uploads', _upqList)) rows.push(make({ kind: 'upload', id: u.id, title: 'Upload ' + (u.name || 'a file'), at: u.created_at || u.timestamp || Date.now(), error: u.error || '' }));
+  for (const u of await read('uploads', _upqList)) rows.push(make({ kind: 'upload', id: u.id, title: 'Upload ' + (u.name || 'a file'), at: u.ts, error: u.error || '' }));
   if (_recorderUsed()) for (const m of await read('recordings', _recorderList)) {
     if (!['local', 'failed', 'syncing'].includes(m.state)) continue;
     rows.push(make({ kind: 'recording', id: m.id, title: 'Save recording' + (m.title ? ' ' + m.title : ''), at: m.ended_at || m.started_at, tries: m.attempts, error: m.error || '',

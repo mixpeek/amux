@@ -56,6 +56,7 @@ function grabFn(name) {
 // test stops testing the thing that ships.
 globalThis.location = { origin: "https://localhost:8824" };
 const geval = eval;
+geval(grabConst("_OUTBOX_NOW").replace(/^const /, "var "));
 geval(grabConst("_OUTBOX_SKIP").replace(/^const /, "var "));
 geval(grabConst("_OUTBOX_METHODS").replace(/^const /, "var "));
 geval(grabFn("_outboxQueueable"));

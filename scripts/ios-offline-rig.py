@@ -12,6 +12,7 @@ Controller on http://127.0.0.1:18990:
   /start  /stop  /state  /shot?name=x (simulator screenshot)
   /peek?w=<worker>       the worker's pane
   /history?token=<s>     messages the server recorded containing s
+  /notes?token=<s>       note files the server lists with s in the name, and their folder
 Scratch, screenshots and logs go to $IOS_OFFLINE_RIG_DIR (default: a temp dir).
 """
 import http.server, json, os, ssl, subprocess, sys, threading, time, urllib.request, urllib.parse
@@ -19,9 +20,11 @@ import http.server, json, os, ssl, subprocess, sys, threading, time, urllib.requ
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.environ.get("IOS_OFFLINE_RIG_DIR") or __import__("tempfile").mkdtemp(prefix="ios-offline-rig-")
 HOME = os.path.join(ROOT, "home")
-PORT = 18961
+PORT = int(os.environ.get("IOS_OFFLINE_RIG_PORT") or 18961)
+CTL = int(os.environ.get("IOS_OFFLINE_RIG_CTL") or 18990)   # one rig per pair: a second lane sets both
 URL = f"https://127.0.0.1:{PORT}"
-SERVER = os.path.expanduser("~/.local/bin/amux-server-rs")
+SERVER = os.environ.get("IOS_OFFLINE_RIG_SERVER") or os.path.expanduser("~/.local/bin/amux-server-rs")
+NOTES = os.path.join(ROOT, "notes")   # never the folder in this Mac's home
 STATIC = os.path.join(REPO, "crates", "amux-dashboard", "static")
 UDID = sys.argv[1] if len(sys.argv) > 1 else "booted"
 SHOTS = os.path.join(ROOT, "shots")
@@ -110,11 +113,20 @@ class H(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self.reply({"error": str(e)})
             return self.reply({"count": len(rows), "rows": [list(r) for r in rows]})
+        if u.path == "/notes":
+            tok = q.get("token", ["\0"])[0]
+            try:
+                d = call("GET", "/api/scratchpad/config")[1]["dir"]
+                names = [e["name"] for e in call("GET", "/api/ls?hidden=0&path=" + urllib.parse.quote(d))[1].get("entries", []) if tok in e["name"]]
+            except Exception as e: return self.reply({"error": str(e), "count": 0})
+            return self.reply({"count": len(names), "names": names, "own_folder": d == NOTES})
         self.reply({"error": "no route"})
 
 def seed():
     """Two workers and two cards, once per home."""
     try:
+        os.makedirs(NOTES, exist_ok=True)
+        call("PUT", "/api/scratchpad/config", {"dir": NOTES})
         if any(s.get("name") == "offline-demo" for s in call("GET", "/api/sessions")[1]):
             return
         for name, desc in (("offline-demo", "Stub worker for the iOS offline test"), ("plane-notes", "Second stub worker")):
@@ -127,6 +139,6 @@ def seed():
 if __name__ == "__main__":
     print(start(), ROOT, flush=True)
     seed()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 18990), H)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", CTL), H)
     try: srv.serve_forever()
     finally: stop()

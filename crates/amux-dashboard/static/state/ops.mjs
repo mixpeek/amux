@@ -27,7 +27,7 @@ export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
   const SEEN = 'amux_ops_seen_at';
   const rows = new Map(), listeners = new Set(), waiters = new Map();
   let loaded = false, seenAt = 0;
-  try { seenAt = Number(storage?.getItem(SEEN)) || 0; } catch (_) {}
+  try { seenAt = Number(storage?.getItem(SEEN)) || 0; } catch (e) { console.warn('[ops] what was already looked at is not known; it shows as new', e); }
   const changed = () => { for (const l of listeners) l(); };
   function end(op) {
     for (const done of waiters.get(op.id) || []) done(op);
@@ -86,7 +86,7 @@ export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
     unseen() { return this.failures().length; },
     seen() {
       seenAt = now();
-      try { storage?.setItem(SEEN, String(seenAt)); } catch (_) {}
+      try { storage?.setItem(SEEN, String(seenAt)); } catch (e) { console.warn('[ops] looked at, but not remembered on this device', e); }
       changed();
     },
     wait(id) {

@@ -1400,7 +1400,7 @@ pub(crate) async fn start_background_scan(state: &AppState) -> Result<String, St
             large_file_mb: None,
             stale_days: None,
         },
-        "disk-watch",
+        DISK_WATCH,
     )
     .await
 }
@@ -1472,8 +1472,12 @@ async fn begin_scan(state: &AppState, body: StartScan, session: &str) -> Result<
         .map(|mut m| m.insert(scan_id.clone(), cancel.clone()))
         .ok();
 
-    super::ops::report_soon(&state.store, "storage.scan", "scan", SCAN_TITLE, "",
-        super::ops::Now::Running { done: None, total: None, note: "" }).await;
+    // Only one a person asked for. amux scans by itself after a start, and every
+    // restart then showed the owner a failed scan nobody had started.
+    if session != DISK_WATCH {
+        super::ops::report_soon(&state.store, "storage.scan", "scan", SCAN_TITLE, "",
+            super::ops::Now::Running { done: None, total: None, note: "" }).await;
+    }
     let store = state.store.clone();
     let sid = scan_id.clone();
     std::thread::Builder::new()
@@ -1486,9 +1490,13 @@ async fn begin_scan(state: &AppState, body: StartScan, session: &str) -> Result<
 }
 
 const SCAN_TITLE: &str = "Scan the disk for space";
+const DISK_WATCH: &str = "disk-watch";
 
-/// How the running scan ended, for the Background list (api/ops.rs).
+/// How the running scan ended, for the Background list (api/ops.rs), when it is in it.
 fn scan_ended(store: &crate::db::SharedStore, now: super::ops::Now<'_>) {
+    if !store.read().is_ok_and(|c| super::ops::latest(&c, "storage.scan").is_ok_and(|m| m.get("scan").is_some_and(super::ops::is_live))) {
+        return;
+    }
     super::ops::report(store, "storage.scan", "scan", SCAN_TITLE, "", now);
 }
 
@@ -1853,7 +1861,7 @@ fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel
     if !cancelled || res.is_err() {
         let error = res.as_ref().err().map(|e| format!("The scan's results could not be saved: {e}"));
         scan_ended(&store, error.as_deref().map_or(super::ops::Now::Done(""), super::ops::Now::Failed));
-    } else if store.read().is_ok_and(|c| super::ops::latest(&c, "storage.scan").is_ok_and(|m| m.get("scan").is_some_and(super::ops::is_live))) {
+    } else {
         scan_ended(&store, super::ops::Now::Cancelled);
     }
 
