@@ -21,6 +21,8 @@ fn working_tree_migrations_require_live_database_opt_in() {
                 "--nocapture",
             ])
             .env("AMUX_MIGRATION_GUARD_TEST_CHILD", "1")
+            // This is about the migrations, so no copied database (db_template.rs).
+            .env("AMUX_DB_TEMPLATE", "0")
             .env_remove("AMUX_ALLOW_LIVE_DB");
             if allow {
                 cmd.env("AMUX_ALLOW_LIVE_DB", "1");

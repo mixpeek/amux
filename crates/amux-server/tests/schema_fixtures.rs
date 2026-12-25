@@ -144,7 +144,7 @@ fn no_test_fixture_hand_rolls_the_full_issues_schema() {
 #[test]
 fn the_migrated_test_db_carries_the_newest_columns() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    amux_server::db::migrate::apply_all(&mut c).expect("migrations apply to a fresh db");
+    amux_server::db::migrate::run_migrations(&mut c, None).expect("migrations apply to a fresh db");
     let cols: Vec<String> = c
         .prepare("PRAGMA table_info(issues)")
         .unwrap()
@@ -201,7 +201,7 @@ fn the_migrated_test_db_carries_the_newest_columns() {
 #[test]
 fn the_indexes_that_carry_a_query_are_in_the_migrated_schema() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    amux_server::db::migrate::apply_all(&mut c).expect("migrations apply to a fresh db");
+    amux_server::db::migrate::run_migrations(&mut c, None).expect("migrations apply to a fresh db");
     let have: Vec<String> = c
         .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IS NOT NULL")
         .unwrap()

@@ -21,6 +21,8 @@ pub mod read_manager;
 pub mod attempts;
 pub mod board_store;
 pub mod commands;
+#[cfg(debug_assertions)]
+mod db_template;
 pub mod harness_store;
 pub mod interactions;
 pub mod memories;
