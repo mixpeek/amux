@@ -1243,7 +1243,9 @@ const SCAFFOLDING: &[&str] = &[
 /// Does the model's answer keep to the contract? Every word it wrote was
 /// spoken (a word or two of slack for a long take); every spoken word it left
 /// out is in a run it declared, or is scaffolding; every declared run was
-/// really spoken, in that order; and it left out at most half the take. A
+/// really spoken, in that order; and it left out at most half the take (by
+/// the words missing from its text, so a run declared with kept words around
+/// it costs nothing). A
 /// summary, an answer or a translation fails; a corrected take passes. Err
 /// names the clause that failed, as a verdict.
 pub(crate) fn contract_holds(said: &str, a: &ModelAnswer, extra: &[&str]) -> Result<(), &'static str> {
@@ -1271,7 +1273,6 @@ pub(crate) fn contract_holds(said: &str, a: &ModelAnswer, extra: &[&str]) -> Res
     }
     // Each declared run is spoken words in order.
     let mut declared: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-    let mut n_declared = 0usize;
     for run in &a.dropped {
         let r = tokens(run);
         if r.is_empty() {
@@ -1280,12 +1281,15 @@ pub(crate) fn contract_holds(said: &str, a: &ModelAnswer, extra: &[&str]) -> Res
         if !spoken.windows(r.len()).any(|w| w == r.as_slice()) {
             return Err("dictation_clean_contract_dropped_not_spoken");
         }
-        n_declared += r.len();
         for w in r {
             *declared.entry(w).or_default() += 1;
         }
     }
-    if n_declared > spoken.len() / 2 + 3 {
+    // What was really left out, not what was declared: a model often names a
+    // run with the words around the correction, which it kept ("the meeting
+    // is on friday" for "friday sorry I mean"), and that is no cut.
+    let missing: i64 = left.values().map(|n| (*n).max(0)).sum();
+    if missing as usize > spoken.len() / 2 + 3 {
         return Err("dictation_clean_contract_dropped_too_much");
     }
     let mut undeclared = 0usize;
@@ -2038,12 +2042,15 @@ mod tests {
         assert_eq!(contract_holds("what time is the standup tomorrow", &answer("The standup is at 9 tomorrow morning.", &[]), &[]),
             Err("dictation_clean_contract_added"), "an answer");
         assert_eq!(contract_holds("send it on wednesday", &answer("Envíalo el miércoles.", &[]), &[]), Err("dictation_clean_contract_added"), "a translation");
+        // Flash Lite's habit, seen live on 2026-12-24: the run named with the words it kept.
+        assert_eq!(contract_holds("the meeting is on friday sorry I mean thursday",
+            &answer("The meeting is on Thursday.", &["the meeting is on friday", "sorry I mean"]), &[]), Ok(()));
         assert_eq!(contract_holds(said, &answer("The meeting is on Thursday.", &["monday sorry"]), &[]),
             Err("dictation_clean_contract_dropped_not_spoken"));
         assert_eq!(contract_holds(said, &answer("Thursday.", &["the meeting is on friday sorry I mean", "and bring the quarterly numbers for the board"]), &[]),
             Err("dictation_clean_contract_dropped_too_much"));
-        assert_eq!(contract_holds(said, &answer("The meeting is on Thursday.", &["friday sorry I mean"]), &[]),
-            Err("dictation_clean_contract_dropped_undeclared"), "the second half went without a word");
+        assert_eq!(contract_holds(said, &answer("The meeting is on Thursday and bring the quarterly numbers.", &["friday sorry I mean"]), &[]),
+            Err("dictation_clean_contract_dropped_undeclared"), "the end went without a word");
         assert_eq!(contract_holds(said, &answer("", &[]), &[]), Err("dictation_clean_contract_empty"));
     }
 

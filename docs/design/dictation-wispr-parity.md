@@ -80,5 +80,33 @@ its prompt said "return the SAME words" and its guard rejected any answer that d
    returns the replacement; the Mac bar uses it when a take starts with text selected and the
    command chord held.
 
-Eval: `scripts/dictation-eval.py` against `crates/amux-server/tests/fixtures/dictation_cleanup_eval.json`
-(scores at the end of this file once measured).
+Eval: `scripts/dictation-eval.py` against `crates/amux-server/tests/fixtures/dictation_cleanup_eval.json`.
+
+## Outcome (2026-12-24)
+
+Landed: 8a4ba9624 (cleanup contract, Gemini route, Styles, repository names, the command
+endpoint, the Dictation tab's Styles), 5b03ec6ad (command mode in the Mac bar: hold control with
+the dictation key over selected text), and the contract fix in the commit that adds this section.
+
+Eval, 19 takes, at the Mac bar's 800 ms budget against the live server:
+
+| Run | Exact | Mean similarity | Model used |
+|---|---|---|---|
+| Before (d82bdb8ef) | 3/19 | 0.80 | 0 of 19 (`dictation_format_cli_only`) |
+| Before, old CLI model given 10 s | 4/19 | 0.78 | 10 of 19, 3 to 17 s a take |
+| After (8a4ba9624) | 15/19 | 0.981 | 18 of 19, 0.5 to 0.7 s a take |
+
+The one take the model did not clean after 8a4ba9624 ("the meeting is on friday sorry I mean
+thursday") was a contract refusal: Flash Lite declared its dropped run with the words it kept
+around the correction, and the cap counted declared words. The cap now counts the words really
+missing from the answer. The other three misses are layout choices ("6 p.m." for "6pm", a full
+stop after each list item, "Hi Sam." for "Hi Sam,").
+
+## Still open
+
+- Whisper mode: no separate mode. The engines hear what the microphone gives them; a gain
+  boost for quiet speech would belong in the recorder, and nothing measured asks for it yet.
+- File tagging in code editors (Cursor's `@file`): the code style turns spoken file names into
+  `main.rs`, but nothing reads the open workspace's file list.
+- Cleanup levels as one control (Wispr's None to High): amux keeps its separate switches.
+- Snippets already landed before this work (ae3b10cf1, migration 0208).
