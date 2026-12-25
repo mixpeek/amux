@@ -81971,7 +81971,7 @@ function _termBeacon(event, extra) {
 function _xtermAddons(term) {
   const out = { search: null };
   try {
-    if (window.Unicode11Addon) { term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; }
+    if (window.Unicode11Addon) { term.loadAddon(new window.Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; }
   } catch (e) { console.warn('[amux] terminal: Unicode 11 widths unavailable; emoji and CJK may misalign', e); }
   try {
     if (window.SearchAddon) { out.search = new SearchAddon.SearchAddon(); term.loadAddon(out.search); }
