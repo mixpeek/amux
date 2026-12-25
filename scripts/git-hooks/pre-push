@@ -664,6 +664,22 @@ def _script_tests_gate(refs):
                  "new failing case(s), the remote fails only the others:\n" + "\n".join(
                      c + _case_error(_SCRIPT_TEST_OUT.get((local, t), ""), c) for c in sorted(new_cases[t])))
                 for t, why, _ in failing if t not in inherited and t not in slow]
+        # One rerun on this push's tree before blocking: a test that passes on
+        # rerun is named and does not block (CLAUDE.md, "Gate before main").
+        # On 2026-12-25 one land was refused three times, each by a different
+        # slow test cut under load (turn-clock, slots rc=124), each passing
+        # when run again on the same commit.
+        flaky = []
+        if mine:
+            again = _script_test_failures(local, [t for t, _ in mine], per)
+            if again is not None:
+                still = {t for t, _, _ in again}
+                flaky = [t for t, _ in mine if t not in still]
+                mine = [(t, why) for t, why in mine if t in still]
+        if flaky:
+            sys.stderr.write("amux pre-push: %s failed once and passed on rerun; named, not blocking "
+                             "verdict=script_tests_flaky\n" % ", ".join(os.path.basename(t) for t in flaky))
+            _audit("script_tests", "verdict=script_tests_flaky sha=%s tests=%s" % (short, ",".join(flaky)))
         secs = (datetime.datetime.now() - t0).total_seconds()
         slowest = ",".join("%s:%.0f" % (os.path.basename(t), n) for t, n in
                            sorted(per.items(), key=lambda x: -x[1])[:3])

@@ -269,6 +269,28 @@ def main():
         r = git(work, "push", "origin", "main")
         check("a change the wrapped test rejects is refused", r.returncode != 0, True)
         check("the refusal names the wrapper", "scripts/test-wrapper.sh" in r.stderr.split("BLOCKED")[-1], True)
+
+        # A test that fails once and passes when run again on the same commit is
+        # named and does not block (2026-12-25: one land refused three times by
+        # three different slow tests cut under load, each green on rerun).
+        git(work, "checkout", "--", ".")
+        write(work, "scripts/installer.sh", WIDGET)
+        mark = os.path.join(tmp, "flake-ran-once")
+        write(work, "scripts/flaky.sh", WIDGET)
+        write(work, "scripts/test-flaky.sh",
+              "#!/usr/bin/env bash\n# tests scripts/flaky.sh\n"
+              "if [ ! -e %s ]; then touch %s; echo 'FAIL: cut under load'; exit 1; fi\necho ok\n" % (mark, mark))
+        write(work, ".github/workflows/checks.yml", CHECKS + "      - run: ./scripts/test-wrapper.sh\n"
+              "      - run: bash scripts/test-flaky.sh\n")
+        commit(work, "adds a flaky test", ".")
+        check("adding the flaky test is allowed",
+              git(work, "push", "origin", "main", env={"AMUX_SKIP_SCRIPT_TESTS": "1"}).returncode, 0)
+        write(work, "scripts/flaky.sh", "#!/usr/bin/env bash\n# reworded\necho GOOD\n")
+        commit(work, "rewords flaky.sh", "scripts")
+        r = git(work, "push", "origin", "main")
+        check("a test that passes on rerun does not block", r.returncode, 0)
+        check("and is named as flaky", "test-flaky.sh failed once and passed on rerun" in r.stderr
+              and "verdict=script_tests_flaky" in r.stderr, True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

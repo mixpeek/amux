@@ -582,3 +582,10 @@ runner.
 
 AFTER: the next audit, from `land_pool_round ... waves=` lines. Expect waves at most 3 for a
 red round of 12, and the gate p50 to fall with the queue.
+
+Landing that fix showed a second cost: the push checks' script tests block on one failed
+run. The change was refused three times, each by a different slow test cut under load
+(test-land-gate-turn-clock.py, then test-land-gate-slots.sh at rc=124), each green when run
+again on the same commit; each refusal cost a 15 min gate. Fix: a script test that fails on
+the pushed commit is run once more before it blocks, and one that passes then is named
+(`verdict=script_tests_flaky`) and does not block, as the gate already does for Rust and e2e.
