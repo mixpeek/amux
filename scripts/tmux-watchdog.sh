@@ -124,6 +124,15 @@ recover_fleet() {
 }
 
 # ---- Mode 1: tmux server is dead ----
+# amux's own terminals (crates/rmux) have no shared server to lose: each is
+# a process, and the server's terminal-recovery job starts a worker whose
+# terminal died. Only the dead-worker scan below applies to them.
+term_dir="${AMUX_DIR}/shims/rmux"
+[[ -x "$term_dir/tmux" ]] && PATH="$term_dir:$PATH"
+own_terminals=0
+[[ "$(tmux -V 2>/dev/null)" == *rmux* ]] && own_terminals=1
+
+if (( ! own_terminals )); then
 if ! tmux list-sessions &>/dev/null; then
     live_pid=$(cat "$SERVER_PID_FILE" 2>/dev/null || true)
     if tmux_alive "$live_pid"; then
@@ -203,6 +212,8 @@ if [[ -n "$cur_pid" && -n "$prev_pid" && "$cur_pid" != "$prev_pid" ]]; then
     log "memory_pressure: $(memory_pressure 2>/dev/null | grep 'free percentage' || echo 'unavailable')"
     recover_fleet "was replaced (pid ${prev_pid} -> ${cur_pid})"
     exit $?
+fi
+
 fi
 
 # ---- Mode 2: tmux is alive, check for dead worker processes ----

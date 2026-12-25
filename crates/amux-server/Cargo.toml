@@ -29,6 +29,7 @@ chrono.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 async-trait.workspace = true
 regex.workspace = true
+rmux = { path = "../rmux" }
 # boundaries.toml is written for Python's `re`: three rules use lookbehind or
 # lookahead, which `regex` cannot compile — so those rules were silently inert
 # (including the one that refuses `tmux kill-server`). `fancy-regex` is already

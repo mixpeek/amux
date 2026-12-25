@@ -3103,6 +3103,8 @@ impl FleetSignals {
             _ => None,
         };
         match &tmux_out {
+            // One worker with no terminal is a stopped worker, not a lost fleet.
+            Ok(o) if lane.is_some() && String::from_utf8_lossy(&o.stderr).contains("can't find session") => {}
             Ok(o) if !o.status.success() => tracing::warn!(
                 status = %o.status,
                 stderr = %String::from_utf8_lossy(&o.stderr).trim(),

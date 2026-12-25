@@ -61,7 +61,7 @@ const OWNER_ENV: &str = "AMUX_TOOL_OWNER";
 const HOME_ENV: &str = "AMUX_TOOL_HOME";
 /// Set inside a group, so a nested `claude -p` does not ask for another one.
 const INSIDE_ENV: &str = "AMUX_TOOL_IN_GROUP";
-const RUNNER: &str = "amux-tool-runner";
+pub(crate) const RUNNER: &str = "amux-tool-runner";
 /// Raise this when [`Request`] or [`Reply`] changes: commands then start a new
 /// host beside the old one, which finishes what it runs and ends when idle.
 const PROTOCOL: u32 = 1;
@@ -235,10 +235,17 @@ pub fn start_exports(home: &Path, worker: &str) -> String {
 /// The server does this at boot too: safe-cargo.sh, `amux land` and the pre-push
 /// hook use the program for workers that started before it existed.
 pub fn install(home: &Path) -> std::io::Result<PathBuf> {
-    let (shim, runner) = (home.join("bin").join("amux-tool-shell"), home.join("bin").join(RUNNER));
-    install_runner(&std::env::current_exe()?, &runner)?;
+    let shim = home.join("bin").join("amux-tool-shell");
+    let runner = install_program(home)?;
     install_shim(&shim, &shim_text(&runner))?;
     Ok(shim)
+}
+
+/// The program alone: worker terminals run it too (`rmux.rs`).
+pub fn install_program(home: &Path) -> std::io::Result<PathBuf> {
+    let runner = home.join("bin").join(RUNNER);
+    install_runner(&std::env::current_exe()?, &runner)?;
+    Ok(runner)
 }
 
 /// The program commands and hosts run: this server's own binary, copied, under a

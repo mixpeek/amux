@@ -1,0 +1,12 @@
+[package]
+name = "vt100"
+version = "0.16.2"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/doy/vt100-rust"
+description = "vt100 0.16.2 with two changes for amux-term: history kept as bytes, and strikethrough and bold+dim kept"
+
+[dependencies]
+itoa = "1.0.15"
+unicode-width = "0.2.1"
+vte = "0.15.0"
