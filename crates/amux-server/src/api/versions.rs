@@ -105,9 +105,18 @@ fn open() -> rusqlite::Result<Connection> {
     let _ = std::fs::create_dir_all(&dir);
     let c = Connection::open(dir.join("versions.db"))?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
+    // SQLite answers "locked" at once, whatever the busy timeout, when two
+    // openers of a new store both switch it to WAL: a write in that moment lost
+    // its version, and main's run failed on it (2026-12-25). So it is asked again.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while let Err(e) = c.pragma_update(None, "journal_mode", "WAL") {
+        if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) || std::time::Instant::now() >= until {
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     c.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         CREATE TABLE IF NOT EXISTS versions (
+        "CREATE TABLE IF NOT EXISTS versions (
              id        INTEGER PRIMARY KEY,
              asset     TEXT NOT NULL,
              seq       INTEGER NOT NULL,
