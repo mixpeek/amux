@@ -16,7 +16,7 @@ export async function useRecordingsDir(page: Page): Promise<{ dir: string; token
   const dir = path.join(home || os.tmpdir(), `amux-e2e-recordings-${port}`);
   fs.mkdirSync(dir, { recursive: true });
   const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
-  const saved = await page.request.post('/api/recordings/config', { headers: { Authorization: `Bearer ${token}` }, data: { dir } });
+  const saved = await page.request.post(new URL('/api/recordings/config', page.url()).href, { headers: { Authorization: `Bearer ${token}` }, data: { dir } });
   expect(saved.status(), await saved.text()).toBe(200);
   return { dir, token };
 }

@@ -23,6 +23,9 @@ declare function _uiComponentCheck(root: Element | null): { measured: boolean; n
 // --mute-audio as in playwright.config.ts: this option replaces the config's args.
 test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', ...(process.env.AMUX_E2E_AUDIO === '1' ? [] : ['--mute-audio'])] } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'MediaRecorder is only dependable in the Chromium build');
+// Each test finds its own recording by id in the shared folder, so they run side by side: one after
+// another they took 55 to 60 s, the last minute of every land that touched recording.
+test.describe.configure({ mode: 'parallel' });
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => {
@@ -105,6 +108,34 @@ test('a recording made offline stays on the device and syncs exactly once when a
   // A later sync pass must not upload it again.
   await page.evaluate(() => (window as any)._recorderSync(true));
   expect(audioFilesFor(dir, id)).toHaveLength(1);
+});
+
+test('one lost request holds a recording back for seconds, not until the next minute', async ({ page }) => {
+  await useTempFolder(page);
+  await openRecord(page);
+  let lost = 0;
+  await page.route(/\/api\/recordings\/sessions\/[^/]+\/finish/, (r) => (lost++ ? r.continue() : r.abort('connectionreset')));
+  const id = await record(page, 2);
+  const row = page.locator(`.recorder-item[data-rec-id="${id}"]`);
+  await expect(row).toHaveAttribute('data-sync-state', 'synced', { timeout: 15_000 });
+  expect(lost, 'the first finish was dropped and another was sent').toBeGreaterThanOrEqual(2);
+});
+
+test('a recording amux no longer knows is opened again and sent whole', async ({ page }) => {
+  const dir = await useTempFolder(page);
+  await openRecord(page);
+  await page.locator('#recorder-btn').click();
+  await expect.poll(() => liveChunks(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  const id = await page.evaluate(() => _recorderLive!.id);
+  // Its session goes: the folder was cleared by hand while it recorded.
+  await expect.poll(() => fs.existsSync(path.join(dir, '.sessions', id)), { timeout: 20_000 }).toBe(true);
+  fs.rmSync(path.join(dir, '.sessions', id), { recursive: true });
+  await page.locator('#rec-stop').click();
+  const row = page.locator(`.recorder-item[data-rec-id="${id}"]`);
+  await expect(row).toHaveAttribute('data-sync-state', 'synced', { timeout: 15_000 });
+  expect(audioFilesFor(dir, id)).toHaveLength(1);
+  // The copy on the device goes only when the folder's bytes are the same: nothing was lost.
+  expect(await page.evaluate(async (rid) => (await _recorderChunks(rid)).length, id)).toBe(0);
 });
 
 test('a reload mid-recording keeps what was captured and finishes it as a recovered recording', async ({ page }) => {
@@ -213,8 +244,6 @@ test('a sync that runs as a recording starts leaves it recording', async ({ page
 });
 
 test('a second window never takes over a recording another window is still making', async ({ page, context }) => {
-  // The poll below waits up to 45 s for the lease to lapse; the default 30 s
-  // test budget cut it short whenever a run was slow (23 s typical, 30.2 s seen).
   test.setTimeout(60_000);
   await useTempFolder(page);
   await openRecord(page);
@@ -230,10 +259,15 @@ test('a second window never takes over a recording another window is still makin
   await expect.poll(() => liveChunks(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
   // The first window closes mid-recording: once its lease lapses, the second adopts it.
   await page.close();
+  await other.evaluate(() => (window as any)._recorderSync(true));
+  expect((await other.evaluate(async (rid) => _recorderGet(rid), id))!.state, 'not before the lease is up').toBe('recording');
+  // The lease is 15 s since the last saved second. Its age is what is read, so set that back rather
+  // than wait it out.
+  await other.evaluate(async (rid) => (window as any)._recorderPatch(rid, { last_chunk_at: Date.now() - (0, eval)('_RECORDER_LEASE_MS') - 1 }), id);
   await expect.poll(async () => {
     await other.evaluate(() => (window as any)._recorderSync(true));
     return (await other.evaluate(async (rid) => _recorderGet(rid), id))!.state;
-  }, { timeout: 45_000, intervals: [3000] }).toBe('synced');
+  }, { timeout: 45_000 }).toBe('synced');
   expect((await other.evaluate(async (rid) => _recorderGet(rid), id))!.recovered).toBe(true);
 });
 
