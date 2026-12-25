@@ -18053,8 +18053,12 @@ function autoGrow(el) {
   // (see _composerSetHeight). An empty box sizes to its content again.
   if (el.classList.contains('user-sized') && !el.value) _composerSetHeight(el, 0);
   if (_fieldSizingSupported || el.classList.contains('user-sized')) return;
+  // Measuring collapses the box for an instant; the terminal above grows, and the browser
+  // moves its scroll to fit. Every key moved it 58px under a four-line draft (2026-12-25).
+  const above = document.getElementById('peek-body'), top = above ? above.scrollTop : 0;
   el.style.height = 'auto';
   el.style.height = Math.min(el.scrollHeight, parseFloat(getComputedStyle(el).maxHeight) || 999) + 'px';
+  if (above && above.scrollTop !== top) above.scrollTop = top;
 }
 // A COMPOSER YOU CAN SIZE BY HAND (owner, 2026-10-20: "i want to be able to
 // drag this input box by a corner and manually make it bigger"). The box sits
@@ -27979,7 +27983,9 @@ function _peekWatchBottom() {
   };
   // Content and viewport change independently: history/cache paints, font
   // wrapping, the plan strip, and the phone keyboard all move the bottom.
-  _peekBottomResize = new ResizeObserver(schedule);
+  // At once, not next frame: this runs before the page is painted, and waiting showed one
+  // frame out of place each time the message box or the output grew by a line.
+  _peekBottomResize = new ResizeObserver(_peekKeepBottom);
   _peekBottomResize.observe(body);
   _peekBottomMutation = new MutationObserver(() => {
     _peekBottomResize.disconnect();
