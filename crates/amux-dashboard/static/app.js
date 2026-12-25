@@ -81953,7 +81953,7 @@ function _xtermAddons(term) {
     if (window.Unicode11Addon) { term.loadAddon(new window.Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; }
   } catch (e) { console.warn('[amux] terminal: Unicode 11 widths unavailable; emoji and CJK may misalign', e); }
   try {
-    if (window.SearchAddon) { out.search = new SearchAddon.SearchAddon(); term.loadAddon(out.search); }
+    if (window.SearchAddon) { out.search = new window.SearchAddon.SearchAddon(); term.loadAddon(out.search); }
   } catch (e) { console.warn('[amux] terminal: search unavailable', e); }
   return out;
 }
@@ -81990,7 +81990,7 @@ function _xtermWebgl(term) {
   if (coarse) { _termBeacon('webgl-skipped', { verdict: 'touch_dom_renderer' }); return null; }
   if (!_xtermHardwareGl()) return null;
   try {
-    const gl = new WebglAddon.WebglAddon();
+    const gl = new window.WebglAddon.WebglAddon();
     gl.onContextLoss(() => {
       try { gl.dispose(); } catch (e) { _termQuiet('dispose', e); }
       console.warn('[amux] terminal: WebGL context lost; using the DOM renderer');
