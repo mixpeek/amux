@@ -19345,9 +19345,9 @@ async function _workerPriorityPick(name) {
     '<label class="ui-field">Priority<select id="wprio-level" class="input">'
     + _WORKER_PRIORITIES.map(x => opt(x.id, x.label + ': ' + x.note, x.id === w.priority)).join('')
     + (own ? opt('', 'Same as its group or the global setting', false) : '') + '</select></label>'
-    + '<label class="ui-field" style="margin-top:var(--space-3);">For how long<select id="wprio-until" class="input">'
+    + '<label class="ui-field wprio-gap">For how long<select id="wprio-until" class="input">'
     + ends.map((e, i) => opt(e[0], e[1], i === 0)).join('') + '</select></label>'
-    + (_workerPriorityUnreached(w) ? '<div class="ui-help" style="margin-top:var(--space-3);">' + esc(_workerPriorityUnreached(w)) + '</div>' : ''));
+    + (_workerPriorityUnreached(w) ? '<div class="ui-help wprio-gap">' + esc(_workerPriorityUnreached(w)) + '</div>' : ''));
   if (!await shown) return;
   const level = document.getElementById('wprio-level').value;
   await _workerResourceSet(name, 'AMUX_WORKER_PRIORITY', level || null, document.getElementById('wprio-until').value);
@@ -80285,7 +80285,7 @@ function _resourcesRender() {
       const over = rssLimit && w.rss_kb > rssLimit;
       const barColor = over ? 'var(--red)' : rssMb > 512 ? 'var(--yellow)' : 'var(--green)';
       const unreached = _workerPriorityUnreached(w);
-      h += '<tr data-resource-worker="' + esc(w.session) + '"' + (unreached ? '' : ' style="border-bottom:1px solid var(--border);"') + '>';
+      h += '<tr data-resource-worker="' + esc(w.session) + '"' + (unreached ? '' : ' class="res-line"') + '>';
       h += '<td class="res-worker" title="' + esc(w.session) + '">' + esc(w.session) + '</td>';
       h += '<td class="res-priority"><button class="btn" aria-label="Priority of ' + esc(w.session) + ': ' + esc(_workerPriorityText(w.priority, w.priority_until)) + '" onclick="_workerPriorityPick(\'' + escJs(w.session) + '\')">' + esc(_workerPriorityText(w.priority, w.priority_until)) + '</button>'
         + '<div class="res-from">' + esc(w.priority_from ? 'From ' + w.priority_from : 'Default') + '</div></td>';
@@ -80294,7 +80294,7 @@ function _resourcesRender() {
       h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + w.n_procs + '</td>';
       h += '<td style="padding:var(--space-1) var(--space-2);"><div style="height:10px;background:var(--border);border-radius:var(--radius-sm);overflow:hidden;"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:' + barColor + ';border-radius:var(--radius-sm);"></div></div></td>';
       h += '</tr>';
-      if (unreached) h += '<tr data-priority-unreached="' + esc(w.session) + '" style="border-bottom:1px solid var(--border);"><td colspan="6"><div class="res-note">' + esc(unreached) + '</div></td></tr>';
+      if (unreached) h += '<tr data-priority-unreached="' + esc(w.session) + '" class="res-line"><td colspan="6"><div class="res-note">' + esc(unreached) + '</div></td></tr>';
     });
     h += '</tbody></table></div>';
   } else {

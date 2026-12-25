@@ -5486,6 +5486,8 @@
   .worker-config-grid-board { margin-top:0; }
   .worker-config-btn { font-size:var(--fs-2xs); min-height:32px; padding:var(--space-1) var(--space-2); }
   /* Metrics > Resources: the worker and its priority stay in view on a phone; the rest scrolls. */
+  .res-line { border-bottom:1px solid var(--border); }
+  .wprio-gap { margin-top:var(--space-3); }
   .res-worker { padding:var(--space-1) var(--space-2); font-weight:500; white-space:nowrap; }
   .res-priority { padding:var(--space-1) var(--space-2); }
   .res-priority .btn { white-space:nowrap; }
