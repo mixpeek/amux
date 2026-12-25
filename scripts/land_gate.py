@@ -38,7 +38,7 @@ an agent's push of commits no passing receipt covers (AMUX_LAND_GATE_REQUIRED=0
 turns that off; AMUX_SKIP_LAND_GATE=1 with AMUX_SKIP_LAND_GATE_REASON skips it
 once, logged). Log: ~/.amux/logs/land-gate.log.
 """
-import argparse, fcntl, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
+import argparse, fcntl, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 import urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1156,6 +1156,92 @@ def prebuild_lib_harnesses(cargo, tree, env, expr, timeout):
     return built
 
 
+# ---------- one build for a check that has its machine to itself ----------
+#
+# A check on a runner compiled amux-server's library three times (GKE run 51811058345, 12-25): the
+# unit-test harness alone (271 s), the library for the integration tests (197 s), then the library
+# again for the e2e server (250 s), because `cargo build -p amux-server` resolves features for other
+# packages than the tests' `-p` list does. Each was one busy core of sixteen for most of its time.
+# AMUX_LAND_GATE_ONE_BUILD=1 builds everything the check runs with one cargo command, always for the
+# same packages, and the e2e leg starts the server that build made. Off by default: the two library
+# compiles at once take about 20 GB, which a Mac shared by many workers does not have.
+
+def one_build():
+    return os.environ.get("AMUX_LAND_GATE_ONE_BUILD") == "1"
+
+
+_server = {"ready": threading.Event(), "tree": None, "path": None}
+
+
+def workspace_pkgs(tree):
+    """The packages of the crates the root Cargo.toml lists as members."""
+    try:
+        with open(os.path.join(tree, "Cargo.toml")) as f:
+            m = re.search(r"^members\s*=\s*\[(.*?)\]", f.read(), re.M | re.S)
+    except OSError:
+        return []
+    pkgs = crate_pkgs(tree)
+    return sorted(pkgs[d] for d in re.findall(r'"crates/([^"/]+)"', m.group(1) if m else "") if d in pkgs)
+
+
+def steady_scope(scope, tree):
+    """`scope` for every workspace package, so its features, and so the hash of every library, are
+    the same whatever the change touches and for a rerun of one test too."""
+    if "--workspace" in scope:
+        return scope
+    named = {scope[i + 1] for i, f in enumerate(scope[:-1]) if f == "-p"}
+    targets, skip = [], False
+    for f in scope:
+        if skip or f == "-p":
+            skip = not skip
+            continue
+        targets.append(f)
+    return [x for p in sorted(named | set(workspace_pkgs(tree))) for x in ("-p", p)] + targets
+
+
+UNITS_ROW = re.compile(r"<td>(Fresh|Dirty|Total) units:</td>\s*<td>(\d+)</td>")
+
+
+def log_build(target, secs, rc, since):
+    """How much of the build was reused, from cargo's own timing report."""
+    try:
+        page = max(glob.glob(os.path.join(target, "cargo-timings", "cargo-timing-2*.html")), key=os.path.getmtime)
+        if os.path.getmtime(page) < since:
+            raise ValueError("no report for this build")
+        with open(page) as f:
+            text = f.read()
+        n = {k: int(v) for k, v in UNITS_ROW.findall(text)}
+        m = re.search(r"const UNIT_DATA = (\[.*?\]);", text, re.S)
+        slow = sorted(json.loads(m.group(1)) if m else [], key=lambda u: -u["duration"])[:6]
+        log("verdict=rust_one_build measured=true rc=%d secs=%d fresh=%s dirty=%s total=%s slowest=%s" % (
+            rc, secs, n.get("Fresh", "-"), n.get("Dirty", "-"), n.get("Total", "-"),
+            ",".join("%s%s:%.0fs" % (u["name"], u["target"].replace(" ", ""), u["duration"]) for u in slow)))
+        for old in sorted(glob.glob(os.path.join(target, "cargo-timings", "*.html")), key=os.path.getmtime)[:-4]:
+            os.unlink(old)
+    except (OSError, ValueError, KeyError) as e:
+        log("verdict=rust_one_build measured=false rc=%d secs=%d why=%s" % (rc, secs, str(e)[:120]))
+
+
+def build_once(cargo, tree, env, scope, timeout):
+    """Compile all of `scope` in one graph, and hand the server it links to the e2e leg. The run that
+    follows finds everything built and reports any compile error."""
+    t0 = time.time()
+    try:
+        r = sh([*cargo, "test", "--no-run", "--timings", *scope], cwd=tree, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        log("verdict=rust_one_build_timeout secs=%d" % (time.time() - t0))
+        return False
+    log_build(env["CARGO_TARGET_DIR"], time.time() - t0, r.returncode, t0 - 1)
+    # Cargo links a package's programs whenever it builds one of its integration tests.
+    dirs = {v: k for k, v in crate_pkgs(tree).items()}
+    tests = {scope[i + 1] for i, f in enumerate(scope[:-1]) if f == "--test"}
+    served = "--workspace" in scope or bool(tests & test_targets(tree, dirs.get("amux-server", "-")))
+    binp = os.path.join(env["CARGO_TARGET_DIR"], "debug", "amux-server")
+    if r.returncode == 0 and served and tree not in _base_trees and os.access(binp, os.X_OK):
+        _server.update(tree=tree, path=binp)
+    return r.returncode == 0
+
+
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     env = dict(os.environ, CARGO_TARGET_DIR=target_dir(tree))
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
@@ -1167,9 +1253,17 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     # while the gate's wall clock said 70 (2026-12-13, docs/design/cicd-two-minutes.md).
     t0 = time.time()
     scope = build_scope(expr, tree)
+    if one_build():
+        scope = steady_scope(scope, tree)
     if scope != ["--workspace"]:
         log("verdict=rust_build_scoped targets=%s" % " ".join(scope))
-    prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
+    if one_build():
+        try:
+            build_once(cargo, tree, env, scope, timeout)
+        finally:
+            _server["ready"].set()
+    else:
+        prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
     prebuild_s = time.time() - t0
     if prebuild_s >= 5:
         log("verdict=rust_prebuild_secs prebuild_s=%d" % prebuild_s)
@@ -2293,6 +2387,11 @@ def e2e_server(tree, base):
     target = target_dir()
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     t0 = time.time()
+    if one_build():
+        _server["ready"].wait(E2E_TIMEOUT_S)
+        if _server["tree"] == tree and _server["path"]:
+            log("verdict=e2e_server_shared waited_s=%d" % (time.time() - t0))
+            return {"AMUX_E2E_SERVER_BIN": _server["path"]}, "shared"
     try:
         r = sh([*cargo, "build", "-p", "amux-server"], cwd=tree, env=dict(os.environ, CARGO_TARGET_DIR=target),
                timeout=E2E_TIMEOUT_S)
@@ -2998,6 +3097,7 @@ def gate(a):
     if "rust" not in legs:
         legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
             repo, tree, files, base_tree, composed, legs["load"], e2e_ci=e2e_ci)
+    _server["ready"].set()  # no Rust test was affected, or the leg never built: e2e builds its own
     ts.join()
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
     if legs["e2e"].get("verdict") == "e2e_via_ci":
