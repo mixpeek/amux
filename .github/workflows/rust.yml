@@ -339,7 +339,10 @@ jobs:
           KEY: ${{ steps.key.outputs.key }}
         run: |
           set -uo pipefail
+          # tmux itself too: tests/tmux_control.rs covers workers still in a tmux server.
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
+          bash scripts/ci-rmux.sh /tmp/rmux-bin || exit 1
+          export PATH="/tmp/rmux-bin:$PATH"
           bash scripts/test-tree-clean.sh --self-test || exit 1
           echo "targeted: running only the tests that read the changed files: $RUST_FILTER"
           if [ "$HIT" = true ]; then
@@ -467,7 +470,10 @@ jobs:
           ARCHIVE: ${{ needs.test-build.outputs.archive }}
         run: |
           set -uo pipefail
+          # tmux itself too: tests/tmux_control.rs covers workers still in a tmux server.
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
+          bash scripts/ci-rmux.sh /tmp/rmux-bin || exit 1
+          export PATH="/tmp/rmux-bin:$PATH"
           # static/ is not in the Rust key, so restored binaries embed an older
           # dashboard; the tests must read this commit's.
           if [ "$ARCHIVE" = cache ]; then

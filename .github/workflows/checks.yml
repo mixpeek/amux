@@ -807,7 +807,8 @@ jobs:
       - name: amux start relaunches a stopped worker whose pane is still open
         run: |
           set -uo pipefail
-          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
+          bash scripts/ci-rmux.sh /tmp/rmux-bin || exit 1
+          export PATH="/tmp/rmux-bin:$PATH"
           bash scripts/test-cli-start-after-stop.sh
       # A renamed worker's stale AMUX_WORKER (read first by the server as
       # X-Amux-Worker) is corrected from the pane name, like AMUX_SESSION.
@@ -816,7 +817,8 @@ jobs:
       - name: start-all gets past a worker whose folder is gone
         run: |
           set -uo pipefail
-          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
+          bash scripts/ci-rmux.sh /tmp/rmux-bin || exit 1
+          export PATH="/tmp/rmux-bin:$PATH"
           bash scripts/test-cli-start-all-bad-dir.sh
       - name: the commit-intent manifest round-trips
         run: |

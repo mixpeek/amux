@@ -150,6 +150,13 @@ fn socket_ownership_failure(verdict: &str) -> bool {
 }
 
 pub async fn observe() -> Observation {
+    if crate::rmux::active() {
+        // Each terminal is a process with a socket of its own: there is no shared
+        // server for another to replace.
+        let host = tokio::task::spawn_blocking(crate::rmux::any_host).await.ok().flatten();
+        return Observation { measured: true, n_considered: 1, why_unmeasured: None, socket_path: String::new(),
+            responding_pid: host, probe_error: None, owners: Vec::new(), verdict: "a_process_per_terminal".into() };
+    }
     observe_with_evidence(true).await
 }
 
@@ -216,6 +223,9 @@ async fn observe_with_evidence(capture: bool) -> Observation {
 /// Capture the first probe timeout without depending on the main runtime's
 /// ability to schedule its invariant monitor during a host-wide stall.
 pub(crate) fn capture_after_probe_timeout(probe: serde_json::Value) {
+    if crate::rmux::active() {
+        return; // the evidence is about a tmux server
+    }
     // Unit fixtures intentionally create hung children; they must not probe
     // the operator's real fleet or write incident samples into their home.
     #[cfg(test)]
@@ -707,6 +717,9 @@ where
 
 /// Whether new-session may create a server. False means pass tmux's -N flag.
 pub async fn may_create_server() -> Result<bool, String> {
+    if crate::rmux::active() {
+        return Ok(true);
+    }
     let t0 = std::time::Instant::now();
     let (observation, looks) = settled(|| observe_with_evidence(false), SETTLE_FOR, SETTLE_STEP).await;
     if looks > 1 {

@@ -300,7 +300,7 @@ pub(crate) fn refresh_fleet_shims(dir: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     install_shims(dir, &["pkill", "pgrep"], PKILL_GUARD_SHIM)?;
-    install_shims(dir, &["tmux"], TMUX_FLEET_SHIM)?;
+    if crate::rmux::active() { crate::rmux::link(dir, &crate::rmux::program(&home()))? } else { install_shims(dir, &["tmux"], TMUX_FLEET_SHIM)? };
     Ok(true)
 }
 
@@ -313,7 +313,9 @@ pub(crate) fn tmux_fleet_exports(name: &str) -> String {
             verdict = "pkill_guard_shim_install_failed",
             "the pkill/pgrep guard could not be installed; a misordered pkill from this worker can kill the whole machine");
     }
-    match install_shims(&dir, &["tmux"], TMUX_FLEET_SHIM) {
+    // amux's own `tmux` refuses to end the fleet by itself.
+    let installed = if crate::rmux::active() { crate::rmux::link(&dir, &crate::rmux::program(&home())) } else { install_shims(&dir, &["tmux"], TMUX_FLEET_SHIM) };
+    match installed {
         Ok(()) => format!(
             "export AMUX_FLEET_TMUX_SOCKET={}; export PATH={}:\"$PATH\"; ",
             sh_quote(&crate::backend::tmux_health::default_socket()),
@@ -1590,6 +1592,9 @@ pub(crate) async fn run_cmd(
     args: &[&str],
     timeout: Duration,
 ) -> Option<std::process::Output> {
+    if bin == "tmux" && crate::rmux::active() {
+        return crate::rmux::run(args, timeout).await;
+    }
     let mut cmd = tokio::process::Command::new(bin);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
@@ -17457,6 +17462,20 @@ fn tmux_rows() -> String {
         .unwrap_or_else(|| "50".into())
 }
 
+/// The log command for one terminal: its own process keeps the log, or, in a tmux
+/// server that still runs it, the Python writer below.
+fn log_pipe_for(session: &str, log_path: &Path) -> String {
+    if crate::rmux::active() && (crate::rmux::hosts(session) || !::rmux::front::old::tmux().is_some_and(|b| ::rmux::front::old::has(b, session))) {
+        return format!("amux-log {} {} {} {}", log_rotate_bytes(), log_raw_capture() as u8, log_flush_ms(), sh_quote(&log_path.to_string_lossy()));
+    }
+    log_pipe_command(log_path)
+}
+
+/// Whether a worker of this name is configured here.
+pub(crate) fn has_config(name: &str) -> bool {
+    valid_session_name(name) && env_path(name).is_file()
+}
+
 /// The `pipe-pane` writer program (AMUX-2628).
 ///
 /// **Why this is not `for line in sys.stdin.buffer`.** That is what shipped,
@@ -17782,7 +17801,7 @@ async fn launch_in_one_step(
     if let Err(error) = std::fs::create_dir_all(logs_dir()) {
         tracing::warn!(session = %name, %error, verdict = "start_log_dir_failed", "this terminal's output will not be logged");
     }
-    let (st, pt, log) = (st(name), pt(name), log_pipe_command(&log_path(name)));
+    let (st, pt, log) = (st(name), pt(name), log_pipe_for(&tmux_name(name), &log_path(name)));
     // `-i`: the owner's shell rc runs, as it does in a terminal he opens himself.
     args.extend([shell, "-i".into(), script.to_string_lossy().into_owned()]);
     args.extend([";".to_string(), "pipe-pane".into(), "-t".into(), pt, log]);
@@ -18762,6 +18781,8 @@ async fn start_session_inner(
     if cfg.get("CC_ARCHIVED") == Some("1") {
         return (false, "session is archived; wake it first".into());
     }
+    // Nothing runs in it: a terminal still in tmux comes over now, text and all.
+    crate::rmux::adopt(&tmux_name(name)).await;
     let previous = if one_step { String::new() } else { boot_frame_fingerprint(&tmux_capture(name, 15).await) };
     update_meta(
         name,
@@ -20167,8 +20188,19 @@ async fn start_session_inner(
             );
         }
         for (key, value) in &vault_values {
-            if !tmux(&["set-environment", "-t", &stq, key, value]).await.is_some_and(|o| o.status.success()) {
-                tracing::warn!(session = name, key, measured = true, n_considered = 1,
+            // Tried again: the worker would otherwise run without it and nobody would know why.
+            let (mut handed, mut why) = (false, String::new());
+            for wait in [0, 200, 1000] {
+                sleep_ms(wait).await;
+                let out = tmux(&["set-environment", "-t", &stq, key, value]).await;
+                handed = out.as_ref().is_some_and(|o| o.status.success());
+                if handed {
+                    break;
+                }
+                why = out.map_or_else(|| "no answer in time".into(), |o| String::from_utf8_lossy(&o.stderr).trim().replace(value.as_str(), "<redacted>"));
+            }
+            if !handed {
+                tracing::warn!(session = name, key, %why, measured = true, n_considered = 1,
                     verdict = "vault_env_refresh_failed",
                     "vault: a secret could not be handed to the new tmux session (AMUX-5375)");
             }
@@ -20506,7 +20538,7 @@ async fn start_session_inner(
         }
     }
     let ptq = pt(name);
-    let pipe_cmd = log_pipe_command(&lp);
+    let pipe_cmd = log_pipe_for(&tmux_name(name), &lp);
     // NO `-o` here. tmux's `-o` means "only open a pipe if none exists", and
     // its implementation closes the existing pipe and then declines to open a
     // replacement — i.e. on an ALREADY-PIPED pane it is a toggle OFF. Starting
@@ -21619,6 +21651,7 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
         // prompt, the prompt was not recognised, and a provider switch waited
         // out all 15 s for a CLI that had exited after 3 (2026-12-17).
         if at_shell_prompt(&strip_ansi(&out)) || pane_has_live_child(name).await == Some(false) {
+            sleep_terminal(name).await;
             return (true, "stopped".into());
         }
     }
@@ -21654,7 +21687,23 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     if pane_has_live_child(name).await != Some(false) {
         return (false, "could not confirm the worker process stopped".into());
     }
+    sleep_terminal(name).await;
     (true, "stopped (hard-kill)".into())
+}
+
+/// A stopped worker's terminal needs no process: it writes the screen and
+/// history to a file and ends (crates/rmux, nap.rs). It reads as before, and
+/// the next start goes on under the same text. A pane where anything still runs
+/// says no and stays as it is.
+async fn sleep_terminal(name: &str) {
+    if !crate::rmux::hosts(&tmux_name(name)) {
+        return;
+    }
+    let stq = st(name);
+    let out = tmux(&["sleep-session", "-t", &stq]).await;
+    let ok = out.as_ref().is_some_and(|o| o.status.success());
+    tracing::info!(session = name, ok, detail = %out.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string()).unwrap_or_default(),
+        measured = true, n_considered = 1, verdict = "terminal_sleep", "a stopped worker's terminal was put to sleep");
 }
 
 async fn kill_tmux_session(name: &str) {
@@ -22185,6 +22234,7 @@ async fn stop_tree_locked(state: &AppState, name: &str) -> anyhow::Result<()> {
             !is_running(name).await,
             "worker is still running after pause"
         );
+        sleep_terminal(name).await;
     }
     clear_stopped_report(state, name).await?;
     tracing::info!(
@@ -28849,7 +28899,7 @@ pub async fn pipe_reconcile_tick() -> usize {
             continue;
         }
         let lp = log_path(name);
-        let cmd = log_pipe_command(&lp);
+        let cmd = log_pipe_for(sess, &lp);
         let pt = pane_target(sess);
         match tmux(&["pipe-pane", "-t", &pt, &cmd]).await {
             Some(result) if result.status.success() => {

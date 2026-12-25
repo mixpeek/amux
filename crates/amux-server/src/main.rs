@@ -20,6 +20,10 @@ fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     cap_malloc_arenas();
     #[cfg(unix)]
+    if let Some(code) = ::rmux::front::main_if_called() {
+        std::process::exit(code);
+    }
+    #[cfg(unix)]
     if let Some(code) = amux_server::tool_host::main_if_called().or_else(amux_server::api::customer_isolation::main_if_called) {
         std::process::exit(code);
     }

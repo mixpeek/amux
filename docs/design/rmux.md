@@ -1,0 +1,53 @@
+# rmux: the terminals workers run in
+
+Every worker, Home Work terminal and sidecar runs in a terminal amux keeps itself.
+Until December 2026 that was tmux. `crates/rmux` is the part of tmux amux used, in
+Rust, one small process per terminal.
+
+## Why
+
+macOS shares CPU by launchd job. Every worker ran under one tmux server, so the
+whole fleet had one job's share. Measured 2026-12-24 with 60 workers at load 104 to
+124: a process that only burns CPU got 0.13 of a core there and 0.98 in a job of its
+own, and the same Claude start took 5.6 to 8.7 s to submit its prompt against 0.6 to
+0.7 s. One server was also one crash: on 2026-10-29 and 2026-12-21 every worker went
+at once.
+
+## Shape
+
+- **One process per terminal** (`host.rs`): it holds the pty, the screen, the
+  history (as text, not cells) and the worker's log, and answers on a socket in
+  `~/.amux/run/rmux`. It is a launchd job, or a systemd user scope.
+- **tmux's command line** (`front.rs`): the server puts a link named `tmux` first on
+  its own PATH and every worker's, so the server, the CLI, hooks and scripts call it
+  as before. In the server the same code answers without starting a process
+  (`crates/amux-server/src/rmux.rs`).
+- **The program is the server's own binary** under another name, because macOS ties a
+  worker's access to folders to that binary's signature.
+- **The screen** is `vendor/vt100`, changed to follow tmux on wrapping, clearing,
+  scroll regions and tabs.
+
+## Asleep
+
+A stopped or paused worker has no process. Its terminal writes its text to a `.nap`
+file and ends (`nap.rs`). Peek reads the file; the next start goes on under the old
+text. No environment is written, because it can hold keys.
+
+## When one dies
+
+A terminal leaves a `.run` record while it lives. A record whose process is gone is
+a crash: the `terminal-recovery` job logs `verdict=terminal_host_lost` and starts
+that worker again, at most three times an hour. The others are not touched.
+
+## Leaving tmux
+
+A worker still in a tmux server is answered through it (`front::old`). A stopped
+one comes over with its text when it starts. `AMUX_RMUX_MOVE_IDLE=1` restarts idle
+ones, one at a time, by the checks behind "stop idle workers"
+(`runtime_jobs/idle_reaper.rs`), and each resumes its conversation.
+
+## Proof
+
+- `crates/rmux/tests/`: the program end to end, the log byte for byte against the
+  Python writer it replaced, and random output at sizes down to one cell.
+- amux's own terminal tests and `e2e/chaos` run on it (`scripts/ci-rmux.sh`).

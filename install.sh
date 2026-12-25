@@ -4,7 +4,7 @@
 #   ./install.sh
 #
 # What it does, in order:
-#   1. checks prerequisites (rust toolchain, tmux; herdr is optional) —
+#   1. checks prerequisites (rust toolchain; herdr is optional) —
 #      prompts before installing anything, never silently
 #   2. compile Rust binaries from a pinned commit into private verified artifacts
 #   3. installs the server, Rust CLI and validated Bash CLI into ~/.local/bin
@@ -31,7 +31,6 @@
 #   AMUX_LAUNCHD_LABEL  launchd label             (default: com.amux.server-rs)
 #   AMUX_LAUNCHD_DIR    plist dir                 (default: ~/Library/LaunchAgents)
 #   AMUX_NO_BUILDER=1   skip the auto-rebuild agent
-#   AMUX_ALLOW_NO_TMUX=1  install anyway without tmux (dashboard-only)
 set -euo pipefail
 
 BOLD=$'\033[1m' DIM=$'\033[2m' GREEN=$'\033[32m' YELLOW=$'\033[33m' RED=$'\033[31m' RESET=$'\033[0m'
@@ -92,24 +91,10 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 say "rust toolchain: $(cargo --version)"
 
-if command -v tmux >/dev/null 2>&1; then
-  say "tmux: $(tmux -V)"
-elif [[ "${AMUX_ALLOW_NO_TMUX:-}" == "1" ]]; then
-  warn "tmux not found — continuing (AMUX_ALLOW_NO_TMUX=1). The dashboard will run, but worker sessions need tmux."
-else
-  warn "tmux not found — amux hosts worker sessions in tmux."
-  if [[ "$OS" == "Darwin" ]]; then
-    echo "  install it with:  brew install tmux"
-  else
-    echo "  install it with your package manager, e.g.:  sudo apt install tmux"
-  fi
-  die "install tmux and re-run ./install.sh (or AMUX_ALLOW_NO_TMUX=1 ./install.sh for a dashboard-only install)"
-fi
-
 if command -v herdr >/dev/null 2>&1; then
   say "herdr: found (optional backend for headless workers)"
 else
-  echo "  herdr: not found — optional. tmux is the default session backend;"
+  echo "  herdr: not found — optional. amux hosts workers in its own terminals;"
   echo "         install herdr later and set AMUX_HERDR_SESSION=1 per worker to use it."
 fi
 

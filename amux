@@ -177,6 +177,13 @@ _amux_heal_url
 # without a separate edit per site. Scoped to amux- prefixed panes: a human's
 # own tmux session (or no tmux at all) leaves AMUX_SESSION exactly as unset as
 # before this.
+# amux's own `tmux` (crates/rmux) answers for every worker's terminal. The
+# server installs it; a shell opened outside a worker does not have it on PATH.
+_rmux_dir="${AMUX_HOME:-$HOME/.amux}/shims/rmux"
+if [[ -x "$_rmux_dir/tmux" && "${RMUX_OFF:-}" != 1 ]]; then
+  case ":$PATH:" in *":$_rmux_dir:"*) ;; *) export PATH="$_rmux_dir:$PATH" ;; esac
+fi
+
 # The caller's OWN pane name, or nothing. Without -t, display-message answers
 # for the most recently active client's session whenever the caller is not in
 # a pane (a shell schedule, launchd, cron), so a send from outside tmux was
@@ -1737,7 +1744,9 @@ cmd_start() {
   # AMUX-4203: ECONNREFUSED can mean a live, overloaded server. tmux's
   # implicit start unlinks that server's socket and strands its entire fleet.
   local tmux_start_flag=""
-  if tmux -N display-message -p '#{pid}' >/dev/null 2>&1; then
+  if [[ "${RMUX_OFF:-}" != 1 && "$(command tmux -V 2>/dev/null)" == *rmux* ]]; then
+    :  # each terminal is a process of its own; there is no server to replace
+  elif tmux -N display-message -p '#{pid}' >/dev/null 2>&1; then
     tmux_start_flag=-N
   else
     local socket_path socket_owners="" socket_err socket_rc=0 reason="" lsof_bin=""
@@ -10430,7 +10439,7 @@ cmd_whoami() {
   # the live binding. The tmux pane is the ground truth when present.
   local env_id="${AMUX_SESSION:-}"
   local live_id=""
-  if [[ -n "${TMUX:-}" ]]; then
+  if [[ -n "${TMUX_PANE:-}" ]]; then
     live_id=$(_own_pane_session)
     live_id="${live_id#amux-}"
   fi
