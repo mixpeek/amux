@@ -272,6 +272,8 @@ pub mod worker_files;
 pub mod artifacts;
 pub mod worker_projection;
 pub mod settings;
+pub mod analytics;
+pub mod bookings;
 pub mod simple;
 pub mod skill_examples;
 pub mod skills;
@@ -496,6 +498,9 @@ pub fn router_with_connector_transport(
         .merge(photos::routes())
         // Documents to sign: the sender at /api/signatures, the signer at /pub/sign.
         .merge(signatures::routes(signatures::Parts::live()))
+        // Craft > Scheduling (guests at /pub/book) and Craft > Analytics (events at /pub/t).
+        .merge(bookings::routes())
+        .merge(analytics::routes(crate::config::amux_home()))
         .merge(palette::routes())
         .merge(palette_history::routes())
         .merge(session_verbs::routes())

@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --bg:#f4f6f9; --card:#fff; --line:#cfd7e2; --text:#101828; --dim:#4a5568; --tint:#1d4ed8; --on:#fff; --soft:#e8eefc; --bad:#b01818; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171a; --card:#1f2226; --line:#434a54; --text:#f1f4f9; --dim:#b9c0cb; --tint:#93b4ff; --on:#10203f; --soft:#283248; --bad:#f7a3a3; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1000px; margin:0 auto; padding:max(24px,env(safe-area-inset-top)) 16px 48px; }
+h1 { font-size:24px; line-height:1.25; margin:2px 0 14px; } h2 { font-size:18px; margin:0 0 14px; }
+p { margin:0 0 12px; } .dim,.wait { color:var(--dim); } .wait { text-align:center; padding:64px 0; } .err { color:var(--bad); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; }
+.book { display:grid; grid-template-columns:minmax(230px,300px) 1fr; }
+.side { padding:26px; border-right:1px solid var(--line); overflow-wrap:anywhere; } .side ul { list-style:none; padding:0; margin:0 0 16px; color:var(--dim); } .side li { margin:0 0 8px; } .about { white-space:pre-wrap; }
+.pick { padding:26px; display:grid; grid-template-columns:minmax(280px,1fr); gap:26px; } .pick.day { grid-template-columns:minmax(280px,1fr) 210px; }
+.month { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; } .month b { font-size:16px; }
+.grid { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; text-align:center; } .grid span { font-size:12px; color:var(--dim); padding:6px 0; }
+button,input,textarea,select { font:inherit; color:inherit; }
+button { cursor:pointer; min-height:44px; border-radius:10px; border:1px solid var(--line); background:var(--card); padding:8px 16px; } button:disabled { cursor:default; opacity:.45; }
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible { outline:2px solid var(--tint); outline-offset:2px; }
+.main { background:var(--tint); border-color:var(--tint); color:var(--on); font-weight:600; }
+.d { aspect-ratio:1; min-height:40px; width:100%; max-width:52px; margin:auto; padding:0; border:0; border-radius:50%; background:none; } .d.on { background:var(--soft); color:var(--tint); font-weight:700; opacity:1; } .d[aria-pressed=true] { background:var(--tint); color:var(--on); }
+.d.now::after { content:""; display:block; width:4px; height:4px; border-radius:50%; background:currentColor; margin:-2px auto 0; }
+.times { display:flex; flex-direction:column; gap:8px; max-height:420px; overflow:auto; padding:3px; } .times button { border-color:var(--tint); color:var(--tint); font-weight:600; } .times .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; } .times .two .main { color:var(--on); } .times .two span { display:grid; place-content:center; background:var(--soft); border-radius:10px; font-weight:600; }
+label { display:block; font-weight:600; margin:0 0 14px; } input,textarea,select { display:block; width:100%; margin-top:6px; padding:10px 12px; min-height:44px; border:1px solid var(--line); border-radius:10px; background:var(--card); font-weight:400; } textarea { min-height:90px; resize:vertical; }
+.zone { margin-top:16px; } .form { max-width:460px; } .row { display:flex; gap:10px; flex-wrap:wrap; }
+.list { display:grid; gap:12px; } .list a { display:block; padding:18px 20px; text-decoration:none; color:inherit; } .list a:hover { border-color:var(--tint); }
+.done { max-width:520px; margin:24px auto; padding:32px 26px; text-align:center; } .done .when { font-weight:600; } a { color:var(--tint); }
+table { width:100%; border-collapse:collapse; } td,th { padding:10px 8px; border-bottom:1px solid var(--line); text-align:left; } td.c { text-align:center; } td input { width:24px; min-height:24px; height:24px; margin:0 auto; }
+@media (max-width:760px) { main { padding:0 0 32px; } .book { grid-template-columns:1fr; border:0; border-radius:0; } .side { border-right:0; border-bottom:1px solid var(--line); padding:20px 16px; } .pick,.pick.day { grid-template-columns:1fr; padding:20px 16px; } .times { max-height:none; } .list,.done { margin:16px; } }

@@ -258,8 +258,9 @@ pub(crate) fn valid_id(s: &str) -> bool {
 }
 
 /// Names a link may not take: a route beside `/api/page-links/<id>`, and
-/// `/pub/sign`, where people sign documents (api/signatures/).
-const RESERVED_NAMES: &[&str] = &["site-view", "sign"];
+/// `/pub/sign`, where people sign documents (api/signatures/). `/pub/book` is Scheduling
+/// and `/pub/t` is where Analytics events arrive.
+const RESERVED_NAMES: &[&str] = &["site-view", "sign", "book", "t"];
 
 /// Ports an app link may never reach: amux itself (its API and dashboard),
 /// the cloud front door, and SSH.

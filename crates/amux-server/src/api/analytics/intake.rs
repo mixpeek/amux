@@ -1,0 +1,184 @@
+//! Where websites and apps send events: `/pub/t`. It speaks the capture and flags
+//! calls PostHog's own libraries make, so one of those works here by changing its
+//! host to `<amux address>/pub/t`. The project key only lets someone add events: it is
+//! in every page's source, so nothing here reads anything back but flag values.
+
+use super::store::{self, Event};
+use super::{blocking, flags, now_ms, Db, No, Res};
+use crate::api::AppState;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Extension};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use base64::Engine;
+use serde_json::{json, Map, Value};
+use std::io::Read;
+
+const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_BATCH: usize = 5_000;
+const MAX_EVENT: usize = 256 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    let cap = || post(capture).options(preflight);
+    let flag = || post(decide).options(preflight);
+    Router::new()
+        .route("/pub/t/a.js", get(script))
+        .route("/pub/t/e/", cap())
+        .route("/pub/t/i/v0/e/", cap())
+        .route("/pub/t/capture/", cap())
+        .route("/pub/t/batch/", cap())
+        .route("/pub/t/flags/", flag())
+        .route("/pub/t/decide/", flag())
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+}
+
+/// Any website may send events, so any origin may call. No cookie is read or set.
+fn cors(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("POST, OPTIONS"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("content-type, content-encoding"));
+    h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400"));
+    r
+}
+async fn preflight() -> Response {
+    cors(StatusCode::NO_CONTENT.into_response())
+}
+async fn script() -> Response {
+    let mut r = cors(([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=3600"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], include_str!("a.js")).into_response());
+    r.headers_mut().insert("cross-origin-resource-policy", HeaderValue::from_static("cross-origin"));
+    r
+}
+
+/// The body as JSON: plain, gzipped, or a base64 form field, as the libraries send it.
+pub fn decode(body: &[u8]) -> Res<Value> {
+    let bad = || No::bad("body", "That is not an event.");
+    let un = |b: &[u8]| -> Res<Vec<u8>> {
+        if !b.starts_with(&[0x1f, 0x8b]) {
+            return Ok(b.to_vec());
+        }
+        let mut out = vec![];
+        flate2::read::GzDecoder::new(b).take(4 * MAX_BODY as u64 + 1).read_to_end(&mut out).map_err(|_| bad())?;
+        if out.len() > 4 * MAX_BODY { Err(bad()) } else { Ok(out) }
+    };
+    let mut b = un(body)?;
+    if b.starts_with(b"data=") {
+        let form = url::form_urlencoded::parse(&b).find(|(k, _)| k == "data").map(|(_, v)| v.into_owned()).ok_or_else(bad)?;
+        b = un(&base64::engine::general_purpose::STANDARD.decode(form.replace(' ', "+")).map_err(|_| bad())?)?;
+    }
+    serde_json::from_slice(&b).map_err(|_| bad())
+}
+
+fn time(v: &Value) -> Option<i64> {
+    match v {
+        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s).map(|t| t.timestamp_millis()).ok()
+            .or_else(|| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").map(|t| t.and_utc().timestamp_millis()).ok()),
+        Value::Number(n) => n.as_i64().map(|n| if n < 100_000_000_000 { n * 1000 } else { n }),
+        _ => None,
+    }
+}
+
+fn first<'a>(v: &'a Value, keys: &[&str]) -> &'a str {
+    keys.iter().find_map(|k| v[*k].as_str().filter(|s| !s.is_empty())).unwrap_or("")
+}
+
+/// The project key and the events in a body, whichever shape it has.
+pub fn events(v: Value, now: i64) -> Res<(String, Vec<Event>)> {
+    let mut key = first(&v, &["api_key", "token"]).to_string();
+    let sent = time(&v["sent_at"]);
+    let list = match v {
+        Value::Array(a) => a,
+        Value::Object(mut o) => match o.remove("batch") {
+            Some(Value::Array(a)) => a,
+            _ => vec![Value::Object(o)],
+        },
+        _ => return Err(No::bad("body", "That is not an event.")),
+    };
+    if list.len() > MAX_BATCH {
+        return Err(No::bad("batch", "Send at most 5000 events at once."));
+    }
+    let mut out = vec![];
+    // Anything in a batch that is not an event is left out, not a reason to fail.
+    for mut e in list.into_iter().filter(Value::is_object) {
+        let mut props = match e["properties"].take() { Value::Object(o) => o, _ => Map::new() };
+        if key.is_empty() {
+            key = first(&e, &["api_key", "token"]).to_string();
+        }
+        if key.is_empty() {
+            key = props.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+        }
+        props.remove("token");
+        for k in ["$set", "$set_once"] {
+            if e[k].is_object() {
+                props.insert(k.into(), e[k].take());
+            }
+        }
+        let name: String = first(&e, &["event"]).chars().take(200).collect();
+        let own = props.get("distinct_id").map(|d| d.as_str().map_or_else(|| d.to_string(), str::to_string));
+        let person: String = Some(first(&e, &["distinct_id", "$distinct_id"]).to_string()).filter(|p| !p.is_empty()).or(own).unwrap_or_default().chars().take(400).collect();
+        // Session recordings and flag calls are other products' data, not events.
+        if name.is_empty() || person.is_empty() || name == "$snapshot" || name == "$feature_flag_called" {
+            continue;
+        }
+        // The sender's clock may be wrong: keep how long ago it was, not its time.
+        let ts = match (time(&e["timestamp"]), e["offset"].as_i64()) {
+            (Some(t), _) => sent.map_or(t, |s| now - (s - t)),
+            (None, Some(ago)) => now - ago,
+            _ => now,
+        };
+        let props = Value::Object(props);
+        if props.to_string().len() > MAX_EVENT {
+            continue;
+        }
+        let uuid = Some(first(&e, &["uuid"]).to_string()).filter(|u| !u.is_empty()).or_else(|| props["$insert_id"].as_str().map(str::to_string)).unwrap_or_else(|| super::new_id(32));
+        out.push(Event { uuid: uuid.chars().take(80).collect(), ts: ts.clamp(0, now + 60_000), event: name, person, props });
+    }
+    Ok((key, out))
+}
+
+async fn capture(Extension(db): Extension<Db>, h: HeaderMap, body: Bytes) -> Response {
+    let r = async {
+        let (key, list) = events(decode(&body)?, now_ms())?;
+        let bot = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(is_bot);
+        blocking(move || {
+            let Some(p) = store::project_by_key(&db.read()?, &key)? else {
+                tracing::warn!(verdict = "analytics_unknown_key", measured = true, n_considered = list.len(), "events for a project key amux does not have");
+                return Ok(Err(No(StatusCode::UNAUTHORIZED, "key", "amux has no project with this key.".into())));
+            };
+            if !bot {
+                db.write(|c| store::add(c, &p, &list))?;
+                super::prune(&db, &p);
+            }
+            Ok(Ok(()))
+        }).await?
+    }.await;
+    cors(match r {
+        Ok(()) => axum::Json(json!({"status": 1})).into_response(),
+        Err(e) => e.into_response(),
+    })
+}
+
+fn is_bot(ua: &str) -> bool {
+    let u = ua.to_ascii_lowercase();
+    ["bot/", "bot;", "crawler", "spider", "headlesschrome", "lighthouse", "googlebot", "bingbot", "gptbot", "claudebot"].iter().any(|b| u.contains(b))
+}
+
+async fn decide(Extension(db): Extension<Db>, body: Bytes) -> Response {
+    let r = async {
+        let v = decode(&body)?;
+        let key = first(&v, &["api_key", "token"]).to_string();
+        blocking(move || {
+            let c = db.read()?;
+            let Some(p) = store::project_by_key(&c, &key)? else {
+                return Ok(Err(No(StatusCode::UNAUTHORIZED, "key", "amux has no project with this key.".into())));
+            };
+            Ok(Ok(flags::answer(&c, &p, first(&v, &["distinct_id"]), &v["person_properties"])?))
+        }).await?
+    }.await;
+    cors(match r {
+        Ok(v) => axum::Json(v).into_response(),
+        Err(e) => e.into_response(),
+    })
+}

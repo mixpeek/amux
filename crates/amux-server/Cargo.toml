@@ -51,6 +51,10 @@ tower-http.workspace = true
 # CompressionLayer and captures already-gzipped bytes (AF-57). Already in the
 # tree via tower-http's compression-gzip, so this adds no new transitive weight.
 flate2 = "1"
+# Scheduling and Analytics: hours and days in the owner's time zone.
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+url = "2"
 # quick-xml: read RSS and Atom press feeds for crm-watch (CRM row 25).
 # Already in the tree via calamine, so this adds no new crate.
 quick-xml = "0.42"
