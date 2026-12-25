@@ -168,6 +168,10 @@ pub fn serve(room: &Room, command: &str, at: std::net::TcpListener, data: &Path,
     })
 }
 
+/// Homebrew's OpenSSL settings and public certificates, which its Node reads
+/// before it runs anything. Its `private` folder is not in this.
+const HOMEBREW_TLS: &str = "^(/opt/homebrew|/usr/local)/etc/(openssl(@[0-9.]+)?/(openssl[.]cnf|cert[.]pem|certs(/.*)?)|ca-certificates/cert[.]pem)$";
+
 /// The Seatbelt profile: deny everything, then the system's tools, then this room.
 /// `out` is where the command's output goes: programs such as `cat` look at their
 /// own output before writing, so its metadata alone is readable.
@@ -193,6 +197,7 @@ fn seatbelt(room: &Path, out: &Path, tools: &[PathBuf]) -> String {
          (allow file-read-metadata{parents} (literal \"/etc\") (literal \"/tmp\") (literal \"/var\") (literal \"/usr\") (literal \"/usr/local\") (literal \"/opt\") (literal \"/Library\"))\n\
          (allow file-read* (literal \"/\") (literal \"/private/etc/localtime\") (literal \"/private/var/select/sh\") (literal \"/private/var/select/developer_dir\") \
          (literal \"/dev/random\") (literal \"/dev/urandom\") (subpath \"/dev/fd\") {})\n\
+         (allow file-read* (regex #\"{HOMEBREW_TLS}\"))\n\
          (allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") {})\n",
         out.display(),
         read.join(" "),

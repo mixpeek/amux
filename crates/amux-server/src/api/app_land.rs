@@ -40,6 +40,8 @@ pub struct Land {
     pub requested_by: String,
     pub request: String,
     pub release: bool,
+    /// `npm`, or empty for no packages.
+    pub install: String,
 }
 
 pub fn land_dir(home: &Path, id: &str) -> PathBuf {
@@ -175,6 +177,9 @@ impl Run {
 
             self.stage("checks").await?;
             let room = release::checkout(&mirror, &sha, &dir.join("work")).await.map_err(failed)?;
+            let (ready, said_) = super::app_packages::install(&self.home, &room, &l.install).await;
+            self.log.push_str(&said_);
+            ready.map_err(failed)?;
             let (ran, said_) = release::command(&room, "checks", &l.checks, &[("AMUX_COMMIT", sha.clone())], RUN_LIMIT).await;
             self.log.push_str(&said_);
             ran.map_err(failed)?;

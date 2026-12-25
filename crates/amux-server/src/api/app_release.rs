@@ -9,6 +9,7 @@
 //! Log signal: `verdict=app_release_finished` with the state, stage and reason
 //! of every release, and `app_release_recovered` for each one a restart ended.
 
+use super::app_packages;
 use super::app_run;
 use super::app_sandbox::{self as sandbox, Ended, Room};
 use crate::db::{SharedStore, WriteOutcome};
@@ -369,6 +370,8 @@ pub struct Job {
     /// `page`, or `port` with the command that serves `$PORT`.
     pub kind: String,
     pub start: String,
+    /// `npm`, or empty for no packages.
+    pub install: String,
 }
 
 pub(crate) struct Stop {
@@ -466,6 +469,14 @@ impl Run {
         r
     }
 
+    /// A fresh checkout with its packages in place, when the link asks for them.
+    async fn room(&mut self, mirror: &Path, sha: &str, at: &Path) -> Result<Room, String> {
+        let room = checkout(mirror, sha, at).await?;
+        let (r, log) = app_packages::install(&self.home, &room, &self.job.install).await;
+        self.log.push_str(&log);
+        r.map(|_| room)
+    }
+
     async fn steps(&mut self) -> Result<(), Stop> {
         let _turn = ONE.acquire().await.map_err(|e| failed(e.to_string()))?;
         let job = self.job.clone();
@@ -479,14 +490,14 @@ impl Run {
         let env = [("AMUX_COMMIT", sha.clone())];
 
         self.stage("checks").await?;
-        let room = checkout(&mirror, &sha, &dir.join("work-checks")).await.map_err(failed)?;
+        let room = self.room(&mirror, &sha, &dir.join("work-checks")).await.map_err(failed)?;
         self.command(&room, "checks", &job.checks, &env, RUN_LIMIT).await.map_err(failed)?;
 
         if job.kind == "port" {
             return self.port(&mirror, &sha, &env).await;
         }
         self.stage("build").await?;
-        let room = checkout(&mirror, &sha, &dir.join("work-build")).await.map_err(failed)?;
+        let room = self.room(&mirror, &sha, &dir.join("work-build")).await.map_err(failed)?;
         if !job.build.is_empty() {
             self.command(&room, "build", &job.build, &env, RUN_LIMIT).await.map_err(failed)?;
         }
@@ -544,7 +555,7 @@ impl Run {
     async fn port(&mut self, mirror: &Path, sha: &str, env: &[(&str, String)]) -> Result<(), Stop> {
         let (job, home) = (self.job.clone(), self.home.clone());
         self.stage("build").await?;
-        let room = checkout(mirror, sha, &app_run::room_dir(&home, &job.app, &job.id)).await.map_err(failed)?;
+        let room = self.room(mirror, sha, &app_run::room_dir(&home, &job.app, &job.id)).await.map_err(failed)?;
         if !job.build.is_empty() {
             self.command(&room, "build", &job.build, env, RUN_LIMIT).await.map_err(failed)?;
         }
@@ -602,7 +613,7 @@ impl Run {
             return Ok(());
         }
         // A room no command has run in: a link planted by the build cannot redirect this write.
-        let room = checkout(mirror, sha, &dir.join("work-health")).await?;
+        let room = self.room(mirror, sha, &dir.join("work-health")).await?;
         let copy = room.root.join("tmp").join("served.html");
         std::fs::write(&copy, &served).map_err(|e| e.to_string())?;
         let mut env = env.to_vec();
@@ -649,17 +660,17 @@ pub async fn begin(store: &SharedStore, home: &Path, app: &str, sha: &str, by: &
     let id = ulid::Ulid::new().to_string();
     let (i, a, s, who, req) = (id.clone(), app.to_string(), sha.to_string(), by.to_string(), request.to_string());
     write(store, move |c| {
-        c.execute("INSERT INTO app_releases (id, app, repo, branch, sha, checks, build, artifact, health, linked_by, kind, start, requested_by, request, created_at) \
-            SELECT ?1, app, repo, branch, ?3, checks, build, artifact, health, linked_by, kind, start, ?4, ?5, ?6 FROM app_repos \
+        c.execute("INSERT INTO app_releases (id, app, repo, branch, sha, checks, build, artifact, health, linked_by, kind, start, install, requested_by, request, created_at) \
+            SELECT ?1, app, repo, branch, ?3, checks, build, artifact, health, linked_by, kind, start, install, ?4, ?5, ?6 FROM app_repos \
             WHERE app = ?2 AND NOT EXISTS (SELECT 1 FROM app_releases WHERE app = ?2 AND finished_at IS NULL)",
             params![i, a, s, who, req, now()])
     }).await?;
     // Read back: the insert adds nothing with no link, or while another release runs.
     let (i, a) = (id.clone(), app.to_string());
     let (job, linked) = store.read_async(move |c| {
-        let job = c.query_row("SELECT id, app, repo, branch, sha, checks, build, artifact, health, linked_by, kind, start FROM app_releases WHERE id = ?1", [i], |r| {
+        let job = c.query_row("SELECT id, app, repo, branch, sha, checks, build, artifact, health, linked_by, kind, start, install FROM app_releases WHERE id = ?1", [i], |r| {
             Ok(Job { id: r.get(0)?, app: r.get(1)?, repo: r.get(2)?, branch: r.get(3)?, sha: r.get(4)?, checks: r.get(5)?,
-                build: r.get(6)?, artifact: r.get(7)?, health: r.get(8)?, linked_by: r.get(9)?, kind: r.get(10)?, start: r.get(11)? })
+                build: r.get(6)?, artifact: r.get(7)?, health: r.get(8)?, linked_by: r.get(9)?, kind: r.get(10)?, start: r.get(11)?, install: r.get(12)? })
         }).optional()?;
         let linked = c.query_row("SELECT 1 FROM app_repos WHERE app = ?1", [a], |_| Ok(())).optional()?.is_some();
         Ok((job, linked))

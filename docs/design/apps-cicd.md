@@ -9,7 +9,8 @@ sandbox on this server, switches the App, checks its health, and puts the last v
 check fails. No outside CI service or host takes part. Vision: A1, A3, A6, A13, A14, A16, A17.
 
 **Built now:** landing, releasing and rolling back HTML apps (`/api/pages`, one `index.html` and a
-`page.db`) and apps on a port. **Not built:** folder links, and packages for checks. See "Left".
+`page.db`) and apps on a port, with npm packages for their checks. **Not built:** folder links. See
+"Left".
 
 ## The record
 
@@ -25,6 +26,7 @@ check fails. No outside CI service or host takes part. Vision: A1, A3, A6, A13, 
 | `health` | HTML app: optional command run after the switch, with `AMUX_APP_HTML` naming the served file. On a port: the path that must answer 2xx or 3xx, `/` unless named |
 | `kind`, `start` | `page`, or `port` with the command that serves `$PORT` |
 | `release_on_land` | release the App after every land. Off unless asked for |
+| `install` | `npm` to install `package-lock.json`'s packages first. Off unless asked for |
 | `linked_by` | `owner` or `worker:<name>`; decides whether amux's GitHub credential is used |
 
 `app_release_workers` holds which workers the owner allowed for the App. `app_releases` holds one
@@ -86,6 +88,30 @@ between versions (`~/.amux/app-data/<app>`).
 | Both versions share the data folder, and a rollback does not undo data | amux cannot know what an App's data means; keep changes readable by the version before |
 | The first release leaves the worker's own process alone | amux stops only what it started; that process is where the first rollback goes |
 
+## Packages
+
+A lockfile already lists every file it needs with its address and hash. So amux fetches them, and the
+repository's code never holds a connection:
+
+1. Before any of the commit's code runs, amux reads `package-lock.json` from the checkout.
+2. It downloads each tarball from an allowed registry, checks its sha512, and keeps it in
+   `~/.amux/app-packages`, 2 GB at most, the longest unused going first.
+3. `npm ci --offline` runs in the sandbox against copies of those files. Install scripts run there too,
+   confined like the checks.
+
+This happens for each checkout: checks, build (which a version on a port runs from), the health command,
+and a land's checks. The second one reads the cache.
+
+| Decision | Reason |
+|---|---|
+| amux downloads; the sandbox stays without a network | a proxy into the sandbox would be a way out for the code inside it |
+| Off by default, per link | most Apps need nothing, and it is the one step that reaches outside |
+| `https://registry.npmjs.org` alone, unless the owner names others in `AMUX_APPS_REGISTRIES` | a lockfile is the repository's text: it must not choose which hosts this server asks |
+| No redirects, no logins in an address, no git or file packages, sha512 required | each would let a lockfile reach further than one checked public file |
+| The cache is named by content and checked on every use | one App's packages cannot change another's |
+| npm first | one lockfile format; the others are refused, not guessed |
+| Every version for another system marked optional is skipped | they are most of a lockfile's size and never installed |
+
 ## Landing
 
 `amux app land NAME [--request MSG-N]` sends the commits since `origin/<branch>` as a git bundle.
@@ -132,7 +158,7 @@ for a release already running, so two lands cannot go live in the wrong order.
 | Only the owner links an App that has a public link, pending or approved | it changes who controls what strangers see |
 | A release to an already public App needs no new approval | the approval covers the link; a worker can already edit that page's HTML |
 | Releases are asked for, never triggered by a webhook | nothing outside amux can start code here |
-| No network in the sandbox | loopback reaches amux's own API and outside reaches anywhere |
+| No network in the sandbox, packages included | loopback reaches amux's own API and outside reaches anywhere |
 | No sandbox on the host means no land and no release | running unconfined would be a silent downgrade |
 
 ## Threat model
@@ -185,5 +211,5 @@ behind an existing link and creates none.
 
 1. Folder links: a release folder behind the link. Apps on a port that call out: a named list of
    hosts, and amux's own API with the App's credential.
-2. Installing packages: a fetch step through an allowlisted proxy, before a step with no network.
+2. Other lockfiles: pnpm, yarn, `uv.lock`, `Cargo.lock`. Private registries, which need a login.
 3. Remotes other than GitHub that need a login: a deploy key per link, to fetch and to land.

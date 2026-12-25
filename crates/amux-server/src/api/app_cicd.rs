@@ -126,7 +126,7 @@ fn known(app: &str) -> Result<&'static str, Box<Response>> {
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 
-const REL_COLS: &str = "id, app, repo, branch, sha, subject, checks, build, artifact, health, linked_by, requested_by, request, state, stage, stages, error, created_at, finished_at, artifact_sha256, kind, start, port";
+const REL_COLS: &str = "id, app, repo, branch, sha, subject, checks, build, artifact, health, linked_by, requested_by, request, state, stage, stages, error, created_at, finished_at, artifact_sha256, kind, start, port, install";
 
 fn release_json(r: &Row) -> rusqlite::Result<Value> {
     let s = |i: usize| r.get::<_, String>(i);
@@ -139,7 +139,7 @@ fn release_json(r: &Row) -> rusqlite::Result<Value> {
         "requested_by": s(11)?, "request": s(12)?, "state": s(13)?, "stage": s(14)?,
         "stages": serde_json::from_str::<Value>(&s(15)?).unwrap_or_else(|_| json!([])),
         "error": s(16)?, "created_at": created, "finished_at": finished, "total_s": finished.map(|f| f - created),
-        "artifact_sha256": s(19)?, "kind": s(20)?, "start": s(21)?, "port": r.get::<_, u16>(22)?, "where": "local",
+        "artifact_sha256": s(19)?, "kind": s(20)?, "start": s(21)?, "port": r.get::<_, u16>(22)?, "install": s(23)?, "where": "local",
     }))
 }
 
@@ -149,7 +149,7 @@ fn releases(c: &Connection, app: Option<&str>, n: usize) -> rusqlite::Result<Vec
     rows
 }
 
-const LAND_COLS: &str = "id, app, repo, branch, checks, linked_by, requested_by, request, base, head, sha, subject, commits, attempts, state, stage, stages, error, release_id, created_at, finished_at";
+const LAND_COLS: &str = "id, app, repo, branch, checks, linked_by, requested_by, request, base, head, sha, subject, commits, attempts, state, stage, stages, error, release_id, created_at, finished_at, install";
 
 fn land_json(r: &Row) -> rusqlite::Result<Value> {
     let s = |i: usize| r.get::<_, String>(i);
@@ -160,7 +160,7 @@ fn land_json(r: &Row) -> rusqlite::Result<Value> {
         "id": s(0)?, "app": s(1)?, "repo": repo, "branch": s(3)?, "checks": s(4)?, "linked_by": s(5)?, "requested_by": s(6)?, "request": s(7)?,
         "base": s(8)?, "head": s(9)?, "sha": sha, "commit_url": url, "subject": s(11)?, "commits": r.get::<_, i64>(12)?, "attempts": r.get::<_, i64>(13)?,
         "state": state, "stage": s(15)?, "stages": serde_json::from_str::<Value>(&s(16)?).unwrap_or_else(|_| json!([])), "error": s(17)?,
-        "release": s(18)?, "created_at": created, "finished_at": finished, "total_s": finished.map(|f| f - created), "where": "local",
+        "release": s(18)?, "install": s(21)?, "created_at": created, "finished_at": finished, "total_s": finished.map(|f| f - created), "where": "local",
     }))
 }
 
@@ -171,10 +171,10 @@ fn lands(c: &Connection, app: Option<&str>, n: usize) -> rusqlite::Result<Vec<Va
 }
 
 fn app_json(c: &Connection, app: &str) -> rusqlite::Result<Value> {
-    let link = c.query_row("SELECT repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land, kind, start FROM app_repos WHERE app = ?1", [app], |r| {
+    let link = c.query_row("SELECT repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land, kind, start, install FROM app_repos WHERE app = ?1", [app], |r| {
         Ok(json!({"repo": r.get::<_, String>(0)?, "branch": r.get::<_, String>(1)?, "checks": r.get::<_, String>(2)?, "build": r.get::<_, String>(3)?,
             "artifact": r.get::<_, String>(4)?, "health": r.get::<_, String>(5)?, "linked_by": r.get::<_, String>(6)?, "linked_at": r.get::<_, i64>(7)?,
-            "release_on_land": r.get::<_, bool>(8)?, "kind": r.get::<_, String>(9)?, "start": r.get::<_, String>(10)?}))
+            "release_on_land": r.get::<_, bool>(8)?, "kind": r.get::<_, String>(9)?, "start": r.get::<_, String>(10)?, "install": r.get::<_, String>(11)?}))
     }).optional()?;
     let mut q = c.prepare("SELECT session FROM app_release_workers WHERE app = ?1 ORDER BY session")?;
     let workers = q.query_map([app], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -231,7 +231,7 @@ async fn one(State(state): State<AppState>, UrlPath((app, id)): UrlPath<(String,
     let got = state.store.read_async(move |c| {
         Ok(c.query_row(&format!("SELECT {REL_COLS}, log FROM app_releases WHERE app = ?1 AND id = ?2"), params![app, id], |r| {
             let mut v = release_json(r)?;
-            v["log"] = json!(r.get::<_, String>(23)?);
+            v["log"] = json!(r.get::<_, String>(24)?);
             Ok(v)
         }).optional()?)
     }).await;
@@ -246,7 +246,7 @@ async fn one_land(State(state): State<AppState>, UrlPath((app, id)): UrlPath<(St
     let got = state.store.read_async(move |c| {
         Ok(c.query_row(&format!("SELECT {LAND_COLS}, log FROM app_lands WHERE app = ?1 AND id = ?2"), params![app, id], |r| {
             let mut v = land_json(r)?;
-            v["log"] = json!(r.get::<_, String>(21)?);
+            v["log"] = json!(r.get::<_, String>(22)?);
             Ok(v)
         }).optional()?)
     }).await;
@@ -325,12 +325,16 @@ async fn link(State(state): State<AppState>, UrlPath(app): UrlPath<String>, head
     if [&checks, &build, &health, &start].iter().any(|c| c.len() > 2000) {
         return bad(StatusCode::BAD_REQUEST, "a command is at most 2000 characters; put a longer one in a script in the repository");
     }
+    let install = s("install", "");
+    if !super::app_packages::valid(&install) {
+        return bad(StatusCode::BAD_REQUEST, "install is npm, which reads package-lock.json, or nothing");
+    }
     let on_land = body["release_on_land"].as_bool().unwrap_or(false);
     let (a, who, url) = (app.clone(), by.text(), remote.url());
     let (w2, u2) = (who.clone(), url.clone());
     if let Err(e) = release::write(&state.store, move |c| {
-        c.execute("INSERT OR REPLACE INTO app_repos (app, repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land, kind, start) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![a, u2, branch, checks, build, artifact, health, w2, crate::config::now_f64() as i64, on_land, kind, start])
+        c.execute("INSERT OR REPLACE INTO app_repos (app, repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land, kind, start, install) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![a, u2, branch, checks, build, artifact, health, w2, crate::config::now_f64() as i64, on_land, kind, start, install])
     }).await {
         return broke(e);
     }
@@ -433,13 +437,13 @@ async fn start_land(State(state): State<AppState>, UrlPath(app): UrlPath<String>
     }
     let a = app.clone();
     let link = state.store.read_async(move |c| {
-        let link = c.query_row("SELECT repo, branch, checks, linked_by, release_on_land FROM app_repos WHERE app = ?1", [&a], |r| {
-            Ok(([r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?], r.get::<_, bool>(4)?))
+        let link = c.query_row("SELECT repo, branch, checks, linked_by, install, release_on_land FROM app_repos WHERE app = ?1", [&a], |r| {
+            Ok(([r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?], r.get::<_, bool>(5)?))
         }).optional()?;
         let waiting: i64 = c.query_row("SELECT COUNT(*) FROM app_lands WHERE app = ?1 AND finished_at IS NULL", [&a], |r| r.get(0))?;
         Ok((link, waiting))
     }).await;
-    let ([repo, branch, checks, linked_by], release_on_land) = match link {
+    let ([repo, branch, checks, linked_by, install], release_on_land) = match link {
         Err(e) => return broke(e),
         Ok((None, _)) => return bad(StatusCode::CONFLICT, format!("{app} is not linked to a repository")),
         Ok((_, n)) if n >= app_land::QUEUE => return bad(StatusCode::TOO_MANY_REQUESTS, format!("{n} lands of {app} are already waiting")),
@@ -458,15 +462,15 @@ async fn start_land(State(state): State<AppState>, UrlPath(app): UrlPath<String>
         Err(e) => return broke(e),
     }
     let home = crate::config::amux_home();
-    let land = Land { id: ulid::Ulid::new().to_string(), app: app.clone(), repo, branch, checks, linked_by, requested_by: by.text(), request: request.clone(), release: release_on_land };
+    let land = Land { id: ulid::Ulid::new().to_string(), app: app.clone(), repo, branch, checks, linked_by, requested_by: by.text(), request: request.clone(), release: release_on_land, install };
     let dir = app_land::land_dir(&home, &land.id);
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("change.bundle"), &body)) {
         return broke(e);
     }
     let l = land.clone();
     if let Err(e) = release::write(&state.store, move |c| {
-        c.execute("INSERT INTO app_lands (id, app, repo, branch, checks, linked_by, requested_by, request, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![l.id, l.app, l.repo, l.branch, l.checks, l.linked_by, l.requested_by, l.request, crate::config::now_f64() as i64])
+        c.execute("INSERT INTO app_lands (id, app, repo, branch, checks, linked_by, requested_by, request, created_at, install) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![l.id, l.app, l.repo, l.branch, l.checks, l.linked_by, l.requested_by, l.request, crate::config::now_f64() as i64, l.install])
     }).await {
         return broke(e);
     }
