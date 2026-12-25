@@ -42,6 +42,7 @@ export AMUX_AUTHORITY_FETCH=0
 VERDICTS="$TMP/verdicts"; : > "$VERDICTS"
 # Every cell writes its gate verdict here, never to the live ~/.amux copy.
 export AMUX_ACTIVATION_GATE_STATE="$TMP/gate.json"
+export AMUX_CI_PUSHED_AT_DIR="$TMP/pushed-at-default"
 printf '#!/usr/bin/env bash\nv=$(awk -v s="$1" '"'"'$1==s {print $2}'"'"' "%s" | tail -1); echo "${v:-green}"\n' "$VERDICTS" > "$TMP/verdict"
 chmod +x "$TMP/verdict"
 

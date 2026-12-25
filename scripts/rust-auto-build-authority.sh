@@ -219,6 +219,35 @@ again=[w+" attempt "+str(r.get("run_attempt",1)) for w in need for r in [sorted(
 if again: print("WARN CI-GATE "+runs[0].get("head_sha","?")[:9]+" green only after a re-run ("+", ".join(again)+") verdict=ci_green_after_rerun", file=sys.stderr)
 print("green")'
 }
+# When <sha> was PUSHED: the created_at of its first workflow run, from GitHub's
+# JSON. The commit time is before the land gate ran, so push_to_live counted from it
+# read p50 342 s for deploys that took 35 s from the push.
+record_pushed_at() { # <sha> <runs json>
+  local sha="$1"
+  [ ! -s "$PUSHED_AT/$sha" ] || return 0
+  printf '%s' "$2" | python3 -c '
+import json,sys,datetime as dt
+r=json.load(sys.stdin).get("workflow_runs") or []
+if r: print(int(min(dt.datetime.fromisoformat(x["created_at"].replace("Z","+00:00")).timestamp() for x in r)))' \
+    > "$PUSHED_AT/.$sha" 2>/dev/null && [ -s "$PUSHED_AT/.$sha" ] && mv -f "$PUSHED_AT/.$sha" "$PUSHED_AT/$sha" \
+    || rm -f "$PUSHED_AT/.$sha"
+}
+# The first read of a new tip is often seconds after the push, before GitHub has
+# created a run, and once the local gate has passed nothing read GitHub for that
+# commit again: 18 of the 50 deploys to 2026-12-25 had no push time and reported
+# from_push_s=unmeasured. Ask again after the gate, at most 5 times per commit.
+ensure_pushed_at() { # <sha>
+  local sha="$1" n runs
+  [ -z "${AMUX_CI_VERDICT_CMD:-}" ] && [ ! -s "$PUSHED_AT/$sha" ] || return 0
+  [ ! -e "$CI_CACHE/$sha.localonly" ] || return 0
+  [ $(( $(date +%s) - $(git -C "$REPO" log -1 --format=%ct "$sha") )) -lt 86400 ] || return 0
+  n=$(cat "$PUSHED_AT/.$sha.tries" 2>/dev/null | wc -c | tr -d ' ' || true)
+  [ "${n:-0}" -lt 5 ] || return 0
+  printf x >> "$PUSHED_AT/.$sha.tries" 2>/dev/null || return 0
+  runs=$(ci_runs_json "$sha") || return 0
+  record_pushed_at "$sha" "$runs"
+  [ ! -s "$PUSHED_AT/$sha" ] || rm -f "$PUSHED_AT/.$sha.tries"
+}
 ci_verdict() {   # green | red | pending | none | unmeasured
   local sha="$1" cached
   # A COMMIT ON NO REMOTE BRANCH HAS NO GITHUB RUNS (2026-12-04). A local ref
@@ -254,19 +283,10 @@ ci_verdict() {   # green | red | pending | none | unmeasured
         echo "$cached"; return
       fi ;;
   esac
-  local token v
-  local runs
+  local v runs
   if runs=$(ci_runs_json "$sha"); then
     v=$(printf '%s' "$runs" | ci_judge_runs 2>>"$LOG") || v=unmeasured
-    # When it was PUSHED: the first workflow run's created_at. The commit time
-    # is before the land gate ran, so push_to_live counted from it read p50
-    # 342 s for deploys that took 35 s from the push.
-    [ -s "$PUSHED_AT/$sha" ] || printf '%s' "$runs" | python3 -c '
-import json,sys,datetime as dt
-r=json.load(sys.stdin).get("workflow_runs") or []
-if r: print(int(min(dt.datetime.fromisoformat(x["created_at"].replace("Z","+00:00")).timestamp() for x in r)))' \
-      > "$PUSHED_AT/.$sha" 2>/dev/null && [ -s "$PUSHED_AT/.$sha" ] && mv -f "$PUSHED_AT/.$sha" "$PUSHED_AT/$sha" \
-      || rm -f "$PUSHED_AT/.$sha"
+    record_pushed_at "$sha" "$runs"
   else
     v=unmeasured
   fi
@@ -483,6 +503,9 @@ say "BUILD $target from detached $REF worktree=$WORK (source checkout=$REPO)"
 # ELECTED sha: passing $REF made it refuse every held-back green commit.
 rc=0
 handed_off=1
+ensure_pushed_at "$target" &
+pushed_pid=$!
 AMUX_REPO="$WORK" AMUX_RS_ACTIVATION_REF="$target" "$WORK/scripts/rust-auto-build.sh" || rc=$?
+wait "$pushed_pid" 2>/dev/null || true   # one bounded read; ending here would kill it
 
 exit "$rc"
