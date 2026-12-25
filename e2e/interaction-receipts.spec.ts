@@ -407,6 +407,30 @@ test('replay mismatch retains a refused receipt instead of reporting success',as
 });
 
 
+test('a receipt being read stays in the list when newer actions pass it', async ({page}) => {
+  await seedReviewReceipts(page, Array.from({length:28}, (_, i) => 'int_read_' + i));
+  await boot(page);
+  await openRecentActions(page);
+  const list = page.locator('#notif-panel .interaction-list');
+  await expect(list.locator('article')).toHaveCount(20);
+  const id = await list.locator('article').nth(16).getAttribute('data-interaction-id');
+  const read = list.locator(`article[data-interaction-id="${id}"]`);
+  await read.locator('details > summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(read.locator('details')).toHaveAttribute('open', '');
+  // Six more finished actions: past the newest 20, where it used to vanish
+  // with its open details and the keyboard focus.
+  await page.route('**/api/prefs', route => route.fulfill({json:{ok:true,applied:true,key:'read-while',value:'1'}}));
+  await page.evaluate(async () => { for (let i = 0; i < 6; i++) await fetch('/api/prefs', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{"key":"read-while","value":"1"}'}); });
+  await expect(read.locator('details')).toHaveAttribute('open', '');
+  await expect(read.locator('details > summary')).toBeFocused();
+  // Closed and left, it goes with the next update like any other old receipt.
+  await page.keyboard.press('Enter');
+  await page.locator('#settings-btn').focus();
+  await page.evaluate(() => fetch('/api/prefs', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{"key":"read-while","value":"1"}'}));
+  await expect(read).toHaveCount(0);
+});
+
 test('Notifications exposes scrollable receipts without adding a header control or replaying commands', async ({page}, testInfo) => {
   const ids = Array.from({length:28}, (_, i) => 'int_panel_' + i);
   let writes = 0;
@@ -433,7 +457,10 @@ test('Notifications exposes scrollable receipts without adding a header control 
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.height);
   await expect.poll(() => beacons.some(b => b.verdict === 'interaction_inspector_visible' && b.measured && b.n_considered === 1)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('notifications-receipts-top.png')});
-  const last = panel.locator('.interaction-list article').last();
+  // By id, and not the oldest shown: a background write adds a receipt, which
+  // moves every position and drops the oldest one nobody is reading.
+  const readId = await panel.locator('.interaction-list article').nth(16).getAttribute('data-interaction-id');
+  const last = panel.locator(`.interaction-list article[data-interaction-id="${readId}"]`);
   const detailsSummary = last.locator('details > summary');
   await detailsSummary.focus();
   await page.keyboard.press('Enter');

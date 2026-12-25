@@ -216,12 +216,17 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
     const last = receipts.at(-1);
     status.textContent = pending.length ? pending.length + ' active' : last ? phaseLabels[last.phase] : 'Actions';
     hub.dataset.phase = pending.some(r => ['unknown','blocked'].includes(r.phase)) ? 'blocked' : pending.length ? 'running' : last?.phase || 'idle';
-    const visible = [...pending, ...receipts.filter(r => settled.has(r.phase)).slice(-20)].reverse();
     const focused = document.activeElement;
     const focusedReceipt = panel?.classList.contains('active') && list.contains(focused)
       && focused.matches('article > details > summary') ? focused.closest('article').dataset.interactionId : null;
     const expanded = new Set([...list.querySelectorAll('article > details[open]')]
       .map(details => details.parentElement.dataset.interactionId));
+    // The newest 20, and any older one being read: a background write must not
+    // take the receipt someone has open, or its focus, off the list.
+    const done = receipts.filter(r => settled.has(r.phase));
+    const visible = [...pending, ...done.filter((r, i) => i >= done.length - 20 || r.id === focusedReceipt || expanded.has(r.id))].reverse();
+    const heldOpen = visible.length - pending.length - Math.min(done.length, 20);
+    if (heldOpen > 0) diagnostic({verdict:'interaction_receipt_held_open', measured:true, n_considered:done.length, held:heldOpen});
     // Removing the focused summary may fire focusout; that is the render, not a thief.
     rendering = true; list.replaceChildren(); rendering = false;
     if (!visible.length) { const empty = document.createElement('p'); empty.textContent = 'No recent actions'; list.append(empty); }
