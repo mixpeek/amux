@@ -77222,7 +77222,7 @@ function _peopleHtml(people, spend) {
   return people.map(p => {
     const usd = p.owner ? cost.get('owner') : cost.get('member:' + p.email);
     const sub = [p.owner ? 'Owner' : p.support ? 'amux support, by your agreement' : _personScope(p.scope), p.how === 'company' ? 'company account' : 'password and authenticator',
-      p.state === 'off' ? 'turned off' : p.state === 'invited' ? 'has not signed in yet' : '', p.added_by ? 'added by ' + p.added_by : '',
+      p.state === 'off' ? ((p.unfinished || []).length ? 'turning off, still open: ' + p.unfinished.join(', ') : 'turned off') : p.state === 'invited' ? 'has not signed in yet' : '', p.added_by ? 'added by ' + p.added_by : '',
       usd > 0 ? '$' + usd.toFixed(2) + ' in 30 days' : ''].filter(Boolean).join(' · ');
     const b = (op, label, cls) => `<button class="btn btn-sm${cls || ''}" data-person="${esc(p.email)}" data-op="${op}" onclick="personDo(this)">${label}</button>`;
     return `<div class="person-row${p.state === 'off' ? ' is-off' : ''}"><div class="person-who">${_cvAvatar(p.email, false, p.email)}<div><div class="person-name">${esc(p.email)}</div><div class="person-sub">${esc(sub)}</div></div></div>`

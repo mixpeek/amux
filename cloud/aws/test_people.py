@@ -91,6 +91,39 @@ class Tests(unittest.TestCase):
         self.p.answer({"op": "off", "email": "old@other.example", "by": "boss"}); self.assertEqual(got, [("on", "r-look", "AWSDenyAll"), ("on", "r-emergency", "AWSDenyAll")])
         self.p.answer({"op": "on", "email": "old@other.example", "by": "boss"}); self.assertEqual(got[2:], [("off", "r-look", "AWSDenyAll"), ("off", "r-emergency", "AWSDenyAll")])
 
+    def test_a_refused_step_leaves_no_other_step_undone_and_is_tried_again(self):
+        got, broken = [], {"r-look", "sign-out"}
+        class Iam:
+            def attach_role_policy(self, **k):
+                if k["RoleName"] in broken: raise OSError("throttled")
+                got.append(k["RoleName"])
+            def detach_role_policy(self, **k):
+                if k["RoleName"] in broken: raise OSError("throttled")
+        self.p = P.People("pool", self.c, self.amux, Iam(), "old@other.example r-look r-emergency"); self.c.add("old", "old@other.example", "CONFIRMED")
+        real = self.c.admin_user_global_sign_out
+        def out(**k):
+            if "sign-out" in broken: raise OSError("network")
+            real(**k)
+        self.c.admin_user_global_sign_out = out
+        self.no("not fully off yet. Still open: AWS role r-look, open sign-ins", op="off", email="old@other.example", by="boss")
+        row = lambda: next(x for x in self.p.answer({"op": "list"})["people"] if x["email"] == "old@other.example")
+        self.assertEqual((got, self.door(), self.c.u["old"]["Enabled"]), (["r-emergency"], {}, False)); self.assertEqual(row()["unfinished"], ["AWS role r-look", "open sign-ins"])
+        broken.clear(); self.p.finish(); self.assertIn("r-look", got); self.assertIn(("out", "old"), self.c.calls); self.assertEqual(row()["unfinished"], [])
+        n = len(got); self.p.finish(); self.assertEqual(len(got), n)                       # done is done
+        broken.add("r-emergency")                                                           # half on is off
+        with self.assertRaises(OSError): self.p.answer({"op": "on", "email": "old@other.example", "by": "boss"})
+        self.assertEqual((self.door(), self.c.u["old"]["Enabled"], row()["state"]), ({}, False, "off")); self.assertIn("AWS role r-emergency", row()["unfinished"])
+
+    def test_someone_is_turned_off_while_amux_does_not_answer(self):
+        ok, self.p.call = self.p.call, lambda *a: (0, {})
+        self.p.answer({"op": "off", "email": "old@other.example", "by": "boss"}); self.assertEqual(self.door(), {}); self.p.call = ok
+
+    def test_a_failed_add_can_be_made_again(self):
+        real, self.c.admin_create_user = self.c.admin_create_user, lambda **k: (_ for _ in ()).throw(OSError("network"))
+        with self.assertRaises(OSError): self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"})
+        self.assertNotIn("sam@broker.example", self.door()); self.c.admin_create_user = real
+        self.assertEqual(len(self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"})["one_time_password"]), 20)
+
     def test_after_a_restore_whoever_cognito_has_off_is_off(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); self.c.add("old", "old@other.example", "CONFIRMED", enabled=False)
         self.p.reconcile(); self.assertEqual(list(self.door()), ["sam@broker.example"]); self.assertEqual(self.state("old@other.example"), "off")

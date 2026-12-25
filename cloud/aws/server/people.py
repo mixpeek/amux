@@ -130,7 +130,7 @@ class People:
             us, b = users.get(e, []), book.get(e, {})
             own = [u for u in us if u["UserStatus"] != "EXTERNAL_PROVIDER"]
             rows.append({"email": e, "owner": e in owners, "scope": scopes.get(e, b.get("scope", "")), "added_by": b.get("by", ""), "added_at": b.get("at", 0),
-                         "support": bool(e) and e == self.support, "how": "company" if e.split("@")[1] in domains and not own else "password",
+                         "unfinished": b.get("unfinished") or [], "support": bool(e) and e == self.support, "how": "company" if e.split("@")[1] in domains and not own else "password",
                          "state": "off" if b.get("off") or (us and not any(u["Enabled"] for u in us)) else
                          "invited" if own and own[0]["UserStatus"] == "FORCE_CHANGE_PASSWORD" or not us else "active"})
         return {"people": rows, "company_domains": sorted(domains)}
@@ -210,16 +210,22 @@ class People:
             raise No("%s is here already" % e)
         if sum(1 for p in book.values() if p.get("at", 0) > time.time() - 3600) >= AN_HOUR:
             raise No("%d people were added in the last hour, which is the limit" % AN_HOUR)
-        self.member(e, scope)
+        if e == self.support and book.get(e, {}).get("off"):
+            raise No("they are turned off: turn them on instead")
         pw = None
-        if e.split("@")[1] not in self.config()[1]:
-            pw = one_time()
-            if self.own(e):
-                self.fresh(e, pw)
-            else:
-                self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, MessageAction="SUPPRESS",
-                                         UserAttributes=[{"Name": "email", "Value": e}, {"Name": "email_verified", "Value": "true"}])
-        self.save(e, scope=scope, by=by, at=int(time.time()), off=False)
+        try:
+            self.member(e, scope)
+            if e.split("@")[1] not in self.config()[1]:
+                pw = one_time()
+                if self.own(e):
+                    self.fresh(e, pw)
+                else:
+                    self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, MessageAction="SUPPRESS",
+                                             UserAttributes=[{"Name": "email", "Value": e}, {"Name": "email_verified", "Value": "true"}])
+        except Exception:   # nobody saw a password, so nobody was added: the same request can be made again
+            self.door({k: v for k, v in self.tokens().items() if k != e})
+            raise
+        self.save(e, scope=scope, by=by, at=int(time.time()), off=False, unfinished=[])
         say("person_added", email=e, scope=scope, by=by, how="password" if pw else "company")
         return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": 7} if pw else {})}
 
@@ -232,19 +238,44 @@ class People:
             self.c.admin_set_user_password(UserPoolId=self.pool, Username=n, Password=pw, Permanent=False)
             self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=n)
 
-    def off(self, d):
-        e, by = self.check(d)
-        scope = self.book()["people"].get(e, {}).get("scope") or self.scopes().get(e, "")
+    def end(self, e):
+        """Everything that lets them in, each step on its own: one that AWS refuses must not spare the ones after it.
+        Returns what is still open. The book remembers that, and `finish` tries again every minute until nothing is."""
+        left = []
+
+        def step(what, f, *a, **k):
+            try:
+                return f(*a, **k)
+            except Exception as x:   # noqa: BLE001 - named, and tried again
+                left.append(what)
+                say("person_off_step_failed", email=e, step=what, why=getattr(x, "response", {}).get("Error", {}).get("Code", type(x).__name__))
         # The door first: it is asked about every request, so this is the moment they are out.
-        self.door({k: v for k, v in self.tokens().items() if k != e})
-        self.save(e, off=True, scope=scope, off_by=by, off_at=int(time.time()))
+        step("the door", lambda: self.door({k: v for k, v in self.tokens().items() if k != e}))
         if e == self.support:
             for r in self.roles:
-                self.iam.attach_role_policy(RoleName=r, PolicyArn=NOTHING)
-        for u in self.users().get(e, []):
-            self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=u["Username"])
-            self.c.admin_disable_user(UserPoolId=self.pool, Username=u["Username"])
-        say("person_off", email=e, by=by)
+                step("AWS role " + r, self.iam.attach_role_policy, RoleName=r, PolicyArn=NOTHING)
+        for u in (step("their sign-in", self.users) or {}).get(e, []):
+            step("new sign-ins", self.c.admin_disable_user, UserPoolId=self.pool, Username=u["Username"])
+            step("open sign-ins", self.c.admin_user_global_sign_out, UserPoolId=self.pool, Username=u["Username"])
+        self.save(e, unfinished=left)
+        return left
+
+    def finish(self):
+        for e, p in self.book()["people"].items():
+            if p.get("off") and p.get("unfinished") and not self.end(e):
+                say("person_off_finished", email=e)
+
+    def off(self, d):
+        e, by = self.check(d)
+        try:
+            scope = self.book()["people"].get(e, {}).get("scope") or self.scopes().get(e, "")
+        except No:   # amux itself is not answering: that is no reason to leave them in
+            scope = ""
+        self.save(e, off=True, scope=scope, off_by=by, off_at=int(time.time()), unfinished=["everything"])
+        left = self.end(e)
+        say("person_off", email=e, by=by, left=", ".join(left) or "nothing")
+        if left:
+            raise No("%s is not fully off yet. Still open: %s. This server tries again every minute." % (e, ", ".join(left)))
         return {"email": e, "state": "off"}
 
     def on(self, d):
@@ -254,13 +285,17 @@ class People:
             raise No("%s is not turned off" % e)
         if not p.get("scope"):
             raise No("their access is not known here: add them again")
-        for u in self.users().get(e, []):
-            self.c.admin_enable_user(UserPoolId=self.pool, Username=u["Username"])
-        self.member(e, p["scope"])
-        if e == self.support:
-            for r in self.roles:
-                self.iam.detach_role_policy(RoleName=r, PolicyArn=NOTHING)
-        self.save(e, off=False, by=by, at=int(time.time()))
+        try:
+            for u in self.users().get(e, []):
+                self.c.admin_enable_user(UserPoolId=self.pool, Username=u["Username"])
+            self.member(e, p["scope"])
+            if e == self.support:
+                for r in self.roles:
+                    self.iam.detach_role_policy(RoleName=r, PolicyArn=NOTHING)
+        except Exception:
+            self.end(e)   # half on is off
+            raise
+        self.save(e, off=False, unfinished=[], by=by, at=int(time.time()))
         say("person_on", email=e, by=by)
         return {"email": e, "state": "on"}
 
@@ -331,6 +366,16 @@ def serve(people, sock, uid):
                 say("people_failed", why=code)
                 out = {"ok": False, "error": "Cognito refused it (%s)" % code}
             c.sendall(json.dumps(out).encode() + b"\n")
+
+    def again():
+        while True:
+            time.sleep(60)
+            with lock:
+                try:
+                    people.finish()
+                except Exception as e:   # noqa: BLE001 - said, and tried again
+                    say("person_off_retry_failed", why=type(e).__name__)
+    threading.Thread(target=again, daemon=True).start()
     while True:
         c, _ = sock.accept()
         threading.Thread(target=one, args=(c,), daemon=True).start()
