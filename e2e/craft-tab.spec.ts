@@ -6,7 +6,7 @@
 import { test, expect } from './fixtures';
 import fs from 'fs';
 import path from 'path';
-import { seedCraftFixture } from './craft-fixture';
+import { inApp, seedCraftFixture } from './craft-fixture';
 
 // Every project's workers share one Craft folder, so each test names its files.
 async function openCraft(page: any, info: any, files: Record<string, string> = {}) {
@@ -81,7 +81,13 @@ test('a kind is its folder: cards, sizes, list, folders, the menu, and opening a
   await page.evaluate(() => (window as any).switchView('craft'));
   await expect(page.locator('#craft-files .fe-row').first()).toBeVisible();   // the layout is kept
   await page.locator('#craft-bar [data-v="grid"]').click();
-  await kind(page, 'Apps and websites').click();
+  // A reload may put back the folder that was open, or show the Craft home: both
+  // are right, so go home and in again, until the kind's own page is the one shown.
+  await expect(async () => {
+    await page.evaluate(() => (window as any)._craftGo(''));
+    await kind(page, 'Apps and websites').click({ timeout: 3_000 });
+    await expect(page.locator('#craft-body h1')).toContainText('Apps and websites', { timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
 
   // Into a folder and back up.
   await card(page, 'kind-set').locator('.art-open').click();
@@ -97,7 +103,7 @@ test('a kind is its folder: cards, sizes, list, folders, the menu, and opening a
   await page.evaluate(() => document.querySelectorAll('.explore-menu-popup').forEach(e => e.remove()));
   await c.locator('.art-open').click();
   await inItsApp(page);
-  await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#doc')).toHaveValue('a worker made this');
+  await expect(inApp(page).locator('#doc')).toHaveValue('a worker made this');
 });
 
 test('New saves into the folder under the typed name and never replaces a file', async ({ page }, info) => {
@@ -105,7 +111,7 @@ test('New saves into the folder under the typed name and never replaces a file',
   const folder = await openCraft(page, info, { [tag + '.figcraft']: 'already here' });
   await kind(page, 'Apps and websites').click();
   await page.locator('#craft-bar .craft-new').click();
-  const app = page.frameLocator('#craft-body iframe.file-tool-frame');
+  const app = inApp(page, '#craft-body');
   await expect(app.locator('#status')).toHaveText('app home');
   await expect(page.locator('#craft-state')).toHaveText('Not saved yet');
   // The editor fills the window below the bar: a frame with no height set draws 150px tall.
@@ -132,7 +138,7 @@ test('New saves into the folder under the typed name and never replaces a file',
   // Opening another file in the viewer, or another tab, leaves this editor working.
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(folder, tag + '.figcraft'));
   await inItsApp(page);
-  await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#doc')).toHaveValue('already here');
+  await expect(inApp(page).locator('#doc')).toHaveValue('already here');
   await page.evaluate(() => { (window as any).closeFilePreview(); (window as any).switchView('files'); (window as any).switchView('craft'); });
   await app.locator('#doc').fill('third version');
   await app.locator('#save').click();

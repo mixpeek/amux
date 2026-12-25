@@ -37,7 +37,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-const MEMBER_COOKIE: &str = "amux_member";
+pub(crate) const MEMBER_COOKIE: &str = "amux_member";
 const VERIFIED_MEMBER_HEADER: &str = "x-amux-local-member-verified";
 pub(crate) const MEMBER_SCOPE_LEVEL_HEADER: &str = "x-amux-local-member-scope-level";
 pub(crate) const MEMBER_SCOPE_NAME_HEADER: &str = "x-amux-local-member-scope-name";

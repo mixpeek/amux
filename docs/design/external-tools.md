@@ -25,7 +25,7 @@ workers reach them through the MCP registry they already get, and the registry i
 | Builder | `.github/workflows/tools-build.yml` | Every 6 h (and on dispatch): for each app, the commit it is pinned to in the registry; builds what is not built yet: the CLI for each machine amux runs on (`CLI_TARGETS`: macOS aarch64 on `macos-15`; Linux x86_64 on `ubuntu-22.04` and Linux aarch64 on `ubuntu-22.04-arm`, with the system packages the apps' own CI installs; glibc 2.35, so Ubuntu 22.04 and later and Debian 12), the browser build. Artifacts are named `tool-<id>-<sha12>-{cli-<target>,web}`. Runs on GitHub's runners, not the Mac, which runs the fleet. The build jobs have a read-only token and no secrets, since upstream build scripts run there. A separate `publish` job, which runs no upstream code and alone has `contents: write`, copies each build to the public prerelease `tools-builds` as `<name>.zip` and `<name>.zip.sha256` and removes copies of commits no longer current. |
 | Installer | `scripts/tools/sync.py` (schedule, every 6 h; installs only the apps chosen in Craft > Apps; `--only` or `AMUX_TOOLS_APPS` overrides) | For each app: the same pinned commit; fetch that commit's builds by name, the CLI for this machine's target (`host_target`; a machine with none built logs `tool_cli_unsupported` and gets the browser build only) (download capped at 4 MB/s). With a GitHub token it takes the Actions artifact; with none (a customer box, `tools_sync_tokenless`), or when the artifact has expired, it takes the `tools-builds` release copy and refuses one whose sha256 does not match. On Linux, `ldd` must find every library the CLI links, else `tool_cli_missing_libs` names them and `scripts/tools/linux-runtime-deps.sh` (run by `cloud/desktop/bootstrap.sh`, `update.sh` and the Docker image) installs them. Check them (the CLI answers an MCP `tools/list`, the web build has `index.html` and its wasm); switch `current` by rename; keep the previous build. Writes `~/.amux/tools/state.json`. |
 | Worker access | `scripts/tools/mcp_proxy.py`, registered once in `~/.amux/mcp.json` as `craft` | One small process per worker with three tools (`craft_apps`, `craft_tools`, `craft_call`). It starts an app's headless MCP server on first call, confined to the worker's folder and its scratch folder, and stops it after 30 idle minutes. |
-| Files view | server `/tools/<id>/` + dashboard | A file with an app's extension opens in that app's browser build inside amux, fed through `craft-web-host`; a save goes back through `PUT /api/file` with the ETag it opened, so a worker's newer save is never overwritten. |
+| Files view | the apps origin + dashboard | A file with an app's extension opens in that app's browser build inside amux, fed through `craft-web-host`; a save goes back through `PUT /api/file` with the ETag it opened, so a worker's newer save is never overwritten. |
 
 Shared code: `scripts/tools/amux_tools.py` (registry, upstream resolution, artifact names) is
 imported by both the builder's plan and the installer, so they cannot disagree about a name.
@@ -43,17 +43,51 @@ Two bridges, named by the registry's `bridge`:
 - `amux-page`: **the page bridge**, `static/craft-bridge.js`, for an app whose browser build takes no
   files from a page. AniCraft, DesignCraft, EffectCraft, MaterialCraft, PhotoCraft, SoundCraft and
   TextureCraft (checked 2026-12-24). The server puts it first in the app's page. It drops the file on
-  the canvas as a person would, sends what the app offers as a download to amux as a save, and reports
+  the canvas as a person would, sends what the app offers as a download to amux as a save (it hides the
+browser's own Save window, which would write a second copy amux never hears of), and reports
   unsaved work from the app's own "leave site?" answer. Nothing upstream is patched, so an update needs
   no rebase. An app that starts listening for messages has grown its own bridge, and this one stands
   aside.
 
-Two registry switches cover what differs: `start_dialog` (MaterialCraft opens behind its Home dialog,
-which takes no drop; the script presses Escape first) and `own_save_name` (TextureCraft names a save after
+Two registry switches cover what differs: `start_dialog` (MaterialCraft opens its Home window
+over the file and no key closes it; the script has the app read its own "Show at startup" setting as off) and `own_save_name` (TextureCraft names a save after
 the project, so the script puts the open file's name back). `e2e/craft-page-bridge.spec.ts` runs the
 whole loop against a stand-in that only knows drops and downloads.
 
 LoopCraft cannot be bridged: its browser build has no open or save at all. Workers use its CLI.
+
+## Where an app's page runs
+
+An app is code amux did not write. Beside the dashboard it could read the page and call the API as
+the signed-in person, and no text scan of its WebAssembly can rule that out. So its page runs on the
+**apps origin** (`static_files/apps_origin.rs`: port 8825, `:8443` on an amux Cloud server,
+`AMUX_APPS_URL` to name another), under `/app/<one fixed id>/<app>/`. `/tools/` answers 410.
+
+- **Three frames.** The outer one is the dashboard's own and holds no script. It lets only the app's
+  folder load inside it, so neither the app nor the shell can be sent to another site with the file
+  in the address. It holds `amux-shell.html` (made by `api/tools.rs`), which frames the app. An app talks only to a parent on its own origin, and the shell is one, so no app changed.
+  `static/craft-shell.js` passes the `craft-web-host` messages between them, and runs three file
+  commands of the app's page API for CSV.
+- **A policy on every response** (`policy`, api/tools.rs): an app loads, connects to and runs only what
+  is in its own folder. The dashboard, other apps and the internet are out of reach, so FigCraft's
+  online sharing, LightCraft's map and links to an app's website do nothing. The frame allows no
+  new windows, forms or leaving the page.
+- **The dashboard checks each message** (`_toolMessage`, app.js): from the apps origin only, known
+  kinds, each field's type, and a file name that is plain and not hidden.
+- **Sign-in cookies.** Cookies ignore ports, so an app can plant one. A request that carries a
+  sign-in cookie twice is refused (`cross_site.rs`, which already refused writes from the apps origin).
+
+What this does not cover. The two origins share a host, which `mixpeek-security` accepted on 2026-12-25
+for pinned Craft apps only; an app a user built, once public, needs a separate domain in
+`AMUX_APPS_URL`. An app can still send the file it was
+given to another machine over a peer connection (WebRTC): no browser rule covers that, and Chrome 151
+ignores the policy's `webrtc` directive (tried 2026-12-25). The server takes
+peer connections out of each app's page before its code runs, which stops a careless app and not a
+determined one, so pins and reading what changed still matter. An app can also change the file it was given, or fill its folder with new ones. A
+device that reaches amux but not the apps origin gets the built-in viewer, or a note that names the
+address. Settings an app kept in the browser start fresh once.
+
+`e2e/craft-hostile-app.spec.ts` opens a file in an app that tries 16 ways out.
 
 ## How an app's program is served
 
@@ -218,6 +252,71 @@ is a later step, after the file loop is proven.
 Any outside app with a CLI or a browser build fits the same registry: give it an entry, and if its
 build differs, a `cli_package`/`web` override. The builder, installer and proxy read only the
 registry, so a second family of apps needs no new code unless its packaging is new.
+
+## Next: Craft over artifacts (plan, 2026-12-25)
+
+Serves VISION.md A18 to A20 (not on `main` when this was written). The owner's example: a person
+uses a spreadsheet on the same table that another app and the CRM use, and forks the Grid view to
+set it up their way without copying the data.
+
+What was read for this plan: `app.js` (the file host), `craft-bridge.js`, `api/tools.rs`,
+`realtime-rooms.md`, and the installed GridCraft build's `HOSTING.md` and MCP tool list. Nothing
+below has been built or tried in a browser yet.
+
+### Step 1. Open and save by artifact id, with a grant check
+
+- Today the host reads `GET /api/file/raw?path=` and writes `PUT /api/file` with the ETag. The app
+  never sees a path, only a name and bytes, so ids need no change in any Craft app.
+- The host opens `file:<workspace>/<path>`. The server resolves the id and calls the shared
+  `authorize(request, artifact, verb)` for `read` on open and `change` on save. The request carries
+  two principals, the person and `app:<id>`, and both must be allowed. Craft does not get a check
+  of its own. The ETag rule stays: a newer save is never overwritten.
+- `read` without `change` opens the app with Save answering "read only", and offers a copy (a fork).
+- A path still works and resolves to its id, so links and the Files tab do not break.
+
+The frame is separated already ("Where an app's page runs"), so the check binds the app as well as
+the person, and the server can name the app honestly: on a shared origin one app could claim to be
+another.
+
+Done when: a person with `read` cannot save, and a refused save is logged as `artifact_grant_refused`.
+
+### Step 2. GridCraft on a table artifact
+
+- GridCraft's web build has `window.gridcraft` (`request`, `execute`, `docInspect`), and its MCP
+  tools read ranges and set cells. So the host can fill a sheet and read edits without upstream work.
+- Rows go in with a hidden primary key column. Edits come out as `{key, column, old, new}`, and the
+  server applies one only if the cell still holds `old`; otherwise the person sees both values.
+- No change event is documented, only `dirty`. First version: compare the visible range after
+  `dirty`. A change event is worth asking upstream for; the owner sends that request.
+- Large tables load a window of rows, with sort and filter run by the server.
+- A formula column belongs to the view and is never written to the table.
+- **Fork the view, keep the data.** A view is its own artifact: columns, order, widths, filters,
+  formula columns, and the table id it mounts. Forking copies the view and keeps the mount. The
+  table's grants decide what the fork's owner may read and write.
+- Page apps keep tables in a sealed `page.db` that refuses `ATTACH`. Grid therefore reads and
+  writes through the table API, never the file.
+
+Done when: one table is open in Grid and a page app, an edit in either shows in the other, a
+forked view shows the same rows, and the table's history names who made each edit.
+
+### Step 3. Craft documents in live rooms
+
+- `rt_y` already orders, merges, saves and attributes edits for Markdown files and `doc:` rooms.
+- Start with Grid over a table: its edits are already small, so they map to a room directly.
+- Whole-file formats need each app to send edits, which is upstream work. Until then they keep the
+  ETag loop and show who else has the file open.
+- Excel files wait for the xlsx merge failure through yrs 0.28.
+
+### Needed from other lanes
+
+`apps-experience-km89` writes the artifact ids, `authorize()` and `/api/tables/<id>`
+(`docs/design/table-artifacts.md`, a draft on 2026-12-25, in security review). Craft uses them and
+adds no second version. Decided 2026-12-25 by
+`amux-platform`: rows carry a version and `change` is compare-and-set (409 with the current row);
+`list` returns a permanent row key; every write publishes `{row key, version, actor}` on the
+table's room; `authorize()` accepts `file:` from its first commit.
+
+Open there: a `view` kind for a forked Grid view.
 
 ## Not done yet
 

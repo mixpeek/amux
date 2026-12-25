@@ -84,14 +84,12 @@ pub fn routes() -> Router<AppState> {
         // route or it falls through to the dashboard shell.
         .route("/pub/{id}/", axum::routing::any(public_links::serve_routed))
         .route("/pub/{id}/{*rest}", axum::routing::any(public_links::serve_routed))
-        // An outside app's browser build (api/tools.rs), on this origin so the
-        // Files view can frame it and pass it files. `/tools/{id}` alone would
-        // resolve the build's relative URLs against `/tools/`, so it redirects.
-        .route("/tools/{id}", axum::routing::get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-            Redirect::permanent(&format!("/tools/{id}/"))
+        // A Craft app's browser build used to be served here, where its code could
+        // act as the signed-in person. It is on the apps origin now (api/tools.rs);
+        // a page still open from before is told so rather than given the dashboard.
+        .route("/tools/{*rest}", axum::routing::any(|| async {
+            (StatusCode::GONE, "Craft apps moved to their own address. Reload amux.")
         }))
-        .route("/tools/{id}/", axum::routing::get(super::tools::serve_root))
-        .route("/tools/{id}/{*rest}", axum::routing::get(super::tools::serve))
         .route("/{*path}", axum::routing::any(serve_path))
 }
 

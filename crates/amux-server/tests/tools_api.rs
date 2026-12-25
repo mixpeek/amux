@@ -1,10 +1,10 @@
 //! Outside apps (docs/design/external-tools.md): GET /api/tools reads the
-//! installer's state honestly, /tools/{id}/ serves the installed browser build
-//! through the full router (the SPA catch-all must not swallow it), nothing
+//! installer's state honestly, the apps origin serves the installed browser build
+//! and the dashboard's own origin does not, nothing
 //! outside the build is reachable, and an installed app's file type may be
 //! saved as bytes through PUT /api/file.
 
-use amux_server::api::{router, AppState};
+use amux_server::api::{apps_router, router, AppState};
 use amux_server::db::Store;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -67,12 +67,14 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     assert!(also.as_array().unwrap().contains(&json!(".sketch")), "shipped formats join the record: {also}");
     assert_eq!(also.as_array().unwrap().iter().filter(|e| **e == ".fig").count(), 1, "no duplicates: {also}");
 
-    let (_, _, body) = get(&app, "/api/tools").await;
+    let (_, _, body) = get(&app, "https://mac.example.ts.net:8824/api/tools").await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["measured"], true);
     let fig = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "figcraft").unwrap();
     assert_eq!(fig["web"], true);
-    assert_eq!(fig["web_url"], "/tools/figcraft/");
+    let web_url = fig["web_url"].as_str().expect("an installed browser build has an address").to_string();
+    assert!(web_url.starts_with("https://mac.example.ts.net:") && web_url.ends_with("/figcraft/"), "{web_url}");
+    assert!(!web_url.starts_with("https://mac.example.ts.net:8824/"), "the dashboard's own origin: {web_url}");
     let deck = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft").unwrap();
     assert_eq!(deck["web"], false);
 
@@ -90,12 +92,31 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     assert_eq!(by("figcraft")["files"], true);
     std::fs::remove_file(home.join("tools/lib/registry.json")).unwrap();
 
-    let (st, ct, body) = get(&app, "/tools/figcraft/").await;
+    // Beside the dashboard an app could act as the signed-in person, so it is not there.
+    let (st, _, body) = get(&app, "/tools/figcraft/index.html").await;
+    assert_eq!(st, StatusCode::GONE, "{body}");
+    let app_at = web_url.trim_start_matches("https://mac.example.ts.net").split_once('/').map(|(_, p)| format!("/{p}")).unwrap();
+    let craft = app_at.trim_end_matches("/figcraft/").to_string();
+    let dashboard = app;
+    let app = apps_router();
+    let on = |host: &str, rest: &str| format!("https://{host}{craft}/{rest}");
+    let mac = "mac.example.ts.net:8825";
+    let (st, ct, body) = get(&app, &on(mac, "figcraft/index.html")).await;
     assert_eq!((st, body.as_str()), (StatusCode::OK, "<html>figcraft</html>"));
     assert!(ct.starts_with("text/html"));
-    let (st, ct, _) = get(&app, "/tools/figcraft/figcraft_bg-1.wasm").await;
+    let (st, ct, _) = get(&app, &on(mac, "figcraft/figcraft_bg-1.wasm")).await;
     assert_eq!((st, ct.as_str()), (StatusCode::OK, "application/wasm"));
-    for bad in ["/tools/figcraft/../../state.json", "/tools/figcraft/%2e%2e/%2e%2e/state.json", "/tools/deckcraft/", "/tools/Fig/"] {
+    // The shell and every file carry the policy, and none sets a cookie.
+    let (st, _, body) = get(&app, &on(mac, "figcraft/amux-shell.html")).await;
+    assert!(st == StatusCode::OK && body.contains("data-app=\"figcraft\"") && body.contains("data-dashboards=\"https://mac.example.ts.net:"), "{body}");
+    for f in ["figcraft/index.html", "figcraft/amux-shell.html", "figcraft/amux-shell.js", "figcraft/figcraft_bg-1.wasm", "figcraft/none.js"] {
+        let res = app.clone().oneshot(Request::get(on(mac, f)).body(Body::empty()).unwrap()).await.unwrap();
+        let csp = res.headers().get("content-security-policy").unwrap_or_else(|| panic!("{f} has no policy")).to_str().unwrap();
+        assert!(csp.contains("default-src 'none'") && csp.contains("/figcraft/ data: blob:;"), "{f}: {csp}");
+        assert!(res.headers().get("set-cookie").is_none(), "{f} sets a cookie");
+    }
+    let bads = ["figcraft/../../state.json", "figcraft/%2e%2e/%2e%2e/state.json", "deckcraft/index.html", "Fig/index.html", "a%3B%20script-src%20*/amux-shell.html"].map(|b| on(mac, b));
+    for bad in bads.iter().map(String::as_str) {
         let (st, _, body) = get(&app, bad).await;
         assert!(!body.contains("\"tools\""), "{bad} leaked the state file");
         assert!(st != StatusCode::OK || !body.contains("figcraft"), "{bad} -> {st}");
@@ -103,7 +124,7 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
 
     // An app's program: raw to a browser on this machine, the builder's .br copy
     // to any other, and asked about again unless its name carries its hash.
-    let ask = |uri: &'static str, h: Vec<(&'static str, String)>| {
+    let ask = |uri: String, h: Vec<(&'static str, String)>| {
         let app = app.clone();
         async move {
             let mut req = Request::get(uri);
@@ -120,17 +141,18 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     std::fs::write(build.join("fig_bg.wasm.br"), b"packed").unwrap();
     std::fs::write(build.join("fig-a270a93d6ad3629_bg.wasm"), &program).unwrap();
     let br = || ("accept-encoding", "gzip, br".to_string());
-    let (st, enc, cache, etag, b) = ask("/tools/figcraft/fig_bg.wasm", vec![("host", "localhost:8824".into()), br()]).await;
+    let (st, enc, cache, etag, b) = ask(on("localhost:8825", "figcraft/fig_bg.wasm"), vec![br()]).await;
     assert_eq!((st, enc.as_str(), cache.as_str()), (StatusCode::OK, "", "no-cache"));
     assert_eq!(b.len(), program.len(), "sent as it is on this machine");
-    let (st, _, _, _, b) = ask("/tools/figcraft/fig_bg.wasm", vec![("host", "localhost:8824".into()), ("if-none-match", etag)]).await;
+    let (st, _, _, _, b) = ask(on("localhost:8825", "figcraft/fig_bg.wasm"), vec![("if-none-match", etag)]).await;
     assert_eq!((st, b.len()), (StatusCode::NOT_MODIFIED, 0));
-    let (_, enc, _, _, b) = ask("/tools/figcraft/fig_bg.wasm", vec![("host", "mac.example.ts.net".into()), br()]).await;
+    let (_, enc, _, _, b) = ask(on("mac.example.ts.net", "figcraft/fig_bg.wasm"), vec![br()]).await;
     assert_eq!((enc.as_str(), &b[..]), ("br", &b"packed"[..]), "another machine gets the packed copy");
-    let (_, enc, cache, _, b) = ask("/tools/figcraft/fig-a270a93d6ad3629_bg.wasm", vec![("host", "mac.example.ts.net".into()), br()]).await;
+    let (_, enc, cache, _, b) = ask(on("mac.example.ts.net", "figcraft/fig-a270a93d6ad3629_bg.wasm"), vec![br()]).await;
     assert_eq!(enc, "gzip", "with no packed copy the router still compresses for another machine");
     assert!(b.len() < program.len() && cache.contains("immutable"), "{cache}");
 
+    let app = dashboard;
     let doc = dir.path().join("work/design.figcraft");
     std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
     assert_eq!(put(&app, json!({"path": doc, "content_base64": "AAEC"})).await, StatusCode::OK);

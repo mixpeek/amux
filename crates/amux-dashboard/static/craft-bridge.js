@@ -19,6 +19,23 @@
   const add = EventTarget.prototype.addEventListener;
   let own = false, dropOn = null, opened = '', ready = false, used = false, drew = false, dirty = false, seq = 0, alias = '';
   const leaving = [];
+
+  // With the browser's own Save window an app would write a second copy somewhere
+  // else, and amux would never hear of it. Without one, apps download (MaterialCraft).
+  window.showSaveFilePicker = undefined;
+
+  // MaterialCraft's Home window opens over the file and no key closes it. Its own
+  // setting keeps it shut, so the app reads that setting as off here (registry
+  // `start_dialog`: the setting's place, its text on and off, and a first copy).
+  const start = me.dataset.startDialog && JSON.parse(me.dataset.startDialog);
+  if (start) {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      const v = read.call(this, key);
+      return key !== start.key ? v : v === null ? start.first : v.replace(start.on, start.off);
+    };
+  }
+
   EventTarget.prototype.addEventListener = function (type, fn, opts) {
     if (type === 'message' && this === window) own = true;
     if (type === 'beforeunload' && this === window && fn) leaving.push(fn);
@@ -42,14 +59,6 @@
   post('starting');
   settle();
 
-  // An app that starts behind a dialog takes no drop until it is closed
-  // (registry `start_dialog`): MaterialCraft's Home.
-  const closeStart = async () => {
-    if (me.dataset.startDialog === undefined) return;
-    const to = document.activeElement && document.activeElement !== document.body ? document.activeElement : dropOn;
-    for (const type of ['keydown', 'keyup']) to.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-    await new Promise(r => setTimeout(r, 250));
-  };
   const drop = (name, bytes) => {
     const dt = new DataTransfer(), r = dropOn.getBoundingClientRect();
     dt.items.add(new File([bytes], name));
@@ -65,7 +74,7 @@
     // does not keep the old copy in a tab or ask about it.
     if (opened) { leaving.length = 0; add.call(window, 'beforeunload', e => e.stopImmediatePropagation(), true); location.reload(); return; }
     opened = m.name; used = drew = false; alias = '';
-    closeStart().then(() => drop(m.name, m.bytes));
+    drop(m.name, m.bytes);
   });
 
   // A download is a save. The blob is kept when its address is made, since the

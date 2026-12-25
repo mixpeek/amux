@@ -10,7 +10,7 @@
 import { test, expect } from './fixtures';
 import fs from 'fs';
 import path from 'path';
-import { seedCraftFixture } from './craft-fixture';
+import { inApp, seedCraftFixture } from './craft-fixture';
 
 function seed(info: any, name: string, body: string) {
   const home = String(info.project.metadata?.home || '');
@@ -29,7 +29,7 @@ async function openInApp(page: any, file: string) {
   if (await page.evaluate(() => (window as any)._toolPhone())) {
     await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
   }
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
   await expect(app.locator('#status')).toHaveText(/^opened /);
   return app;
 }

@@ -10,7 +10,7 @@ import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
-import { fakeApp } from './craft-fixture';
+import { appShell, fakeApp, inApp, stubApps } from './craft-fixture';
 
 const WORD = { id: 'wordcraft', label: 'WordCraft', native: ['.wordcraft'], also: ['.docx', '.odt', '.rtf'],
   web: true, web_url: '/tools/wordcraft/', web_tag: 'v1' };
@@ -18,7 +18,7 @@ const WORD = { id: 'wordcraft', label: 'WordCraft', native: ['.wordcraft'], also
 async function withWordcraft(page: Page, loads = true) {
   await page.route(/\/api\/tools(\?.*)?$/, r => r.fulfill({ json: {
     tools: [WORD], registry: true, mcp_registered: false, checked_at: Date.now(), measured: true, n_considered: 1 } }));
-  if (loads) await page.route(/\/tools\/wordcraft\/index\.html/, r => r.fulfill({ contentType: 'text/html', body: fakeApp('wordcraft') }));
+  if (loads) await stubApps(page, { wordcraft: fakeApp('wordcraft') });
 }
 
 function samples(home: string, tag: string) {
@@ -48,12 +48,12 @@ test('a Word file opens in the preview, and in the document app from the menu; Q
   const dir = samples(home, info.project.name), doc = path.join(dir, 'review.docx');
   await withWordcraft(page);
   await page.goto('/');
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
   await open(page, doc);
   await expect(page.locator('#file-body .office-doc')).toContainText('Quarterly review', { timeout: 30_000 });
   await expect(frameOf(page), 'the preview comes first').toHaveCount(0);
   await menuTool(page, 'Open in Documents');
-  await expect(frameOf(page)).toHaveAttribute('src', /\/tools\/wordcraft\/index\.html\?host=parent/);
+  await expect(appShell(page)).toHaveAttribute('src', /\/tools\/wordcraft\/amux-shell\.html\?author=/);
   await expect(app.locator('#status')).toHaveText('opened review.docx');
 
   await menuTool(page, 'Quick view');
@@ -74,7 +74,7 @@ test('a second draw of the open Word file keeps the app and its unsaved edits; l
   const doc = path.join(samples(home, info.project.name + '-edits'), 'review.docx');
   await withWordcraft(page);
   await page.goto('/');
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
   await openInApp(page, doc);
   await expect(app.locator('#status')).toHaveText('opened review.docx');
   await app.locator('#doc').fill('my unsaved words');
@@ -106,37 +106,39 @@ test('a Word file falls back to the built-in viewer when the app never answers',
   await expect(page.locator('#file-body .file-tool-note')).toHaveCount(0);
 });
 
-test('a slow first download of the app is waited for; one that fails is not held against the app', async ({ page }, info) => {
+test('a slow first download of the app is waited for', async ({ page }, info) => {
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   test.setTimeout(120_000);
   const home = String(info.project.metadata?.home || '');
   const doc = path.join(samples(home, info.project.name + '-slow'), 'review.docx');
   await withWordcraft(page, false);
   await page.goto('/');
-  const state = (html: string, entries: any[]) => page.evaluate(([h, es]) => {
-    const w = { document: { readyState: 'complete', documentElement: { innerHTML: h } }, location: { href: 'x' },
-      performance: { getEntriesByType: () => es } };
-    return (0, eval)('_toolLoadState')({ contentWindow: w });
-  }, [html, entries] as const);
-  const html = 'init("./app_bg.wasm")';
-  expect(await state(html, [])).toBe('loading');
-  expect(await state(html, [{ name: 'https://x/app_bg.wasm', decodedBodySize: 9 }])).toBe('loaded');
-  expect(await state(html, [{ name: 'https://x/app_bg.wasm', decodedBodySize: 0 }])).toBe('failed');
-  expect(await state('no program', [])).toBe('loaded');
-
   // Through the page: an app still downloading past the 15 s is not given up on.
   let release = () => {};
   const held = new Promise<void>(r => { release = r; });
   await page.route(/\/tools\/wordcraft\/app_bg\.wasm/, async r => { await held; await r.fulfill({ body: 'x' }); });
-  await page.route(/\/tools\/wordcraft\/index\.html/, r => r.fulfill({ contentType: 'text/html',
-    body: '<!doctype html><div id="s">Loading</div><script>fetch("./app_bg.wasm").then(() => { document.getElementById("s").textContent = "arrived"; })</script>' }));
+  await stubApps(page, { wordcraft: '<!doctype html><div id="s">Loading</div><script>fetch("./app_bg.wasm").then(() => { document.getElementById("s").textContent = "arrived"; })</script>' });
   await openInApp(page, doc);
-  await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#s')).toHaveText('Loading');
+  await expect(inApp(page).locator('#s')).toHaveText('Loading');
   await page.waitForTimeout(18_000);
   await expect(frameOf(page)).toHaveCount(1);
   expect(await page.evaluate(() => localStorage.getItem('amux_tool_silent_2'))).toBeNull();
   release();
-  await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#s')).toHaveText('arrived');
+  await expect(inApp(page).locator('#s')).toHaveText('arrived');
   // Arrived and still says nothing: now the built-in viewer takes over.
   await expect(page.locator('#file-body .office-doc')).toContainText('Quarterly review', { timeout: 40_000 });
+});
+
+test('a download of the app that fails gives the built-in viewer, and is not held against the app', async ({ page }, info) => {
+  test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
+  test.setTimeout(90_000);
+  const home = String(info.project.metadata?.home || '');
+  const doc = path.join(samples(home, info.project.name + '-failed'), 'review.docx');
+  await withWordcraft(page, false);
+  await page.route(/\/tools\/wordcraft\/app_bg\.wasm/, r => r.abort());
+  await stubApps(page, { wordcraft: '<!doctype html><div id="s">Loading</div><script>fetch("./app_bg.wasm").catch(() => {})</script>' });
+  await page.goto('/');
+  await openInApp(page, doc);
+  await expect(page.locator('#file-body .office-doc')).toContainText('Quarterly review', { timeout: 60_000 });
+  expect(await page.evaluate(() => localStorage.getItem('amux_tool_silent_2')), 'the next open tries the app again').toBeNull();
 });

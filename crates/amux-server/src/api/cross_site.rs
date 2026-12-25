@@ -13,7 +13,13 @@
 //! `same-site` on a write (or a WebSocket upgrade) is refused; when that header
 //! is absent, an `Origin` that is not this server's own is refused. A request
 //! with neither header is not a browser acting for a page (the CLI, workers,
-//! webhooks, the native apps) and passes, as before.
+//! webhooks, the native apps) and passes, as before. A sign-in cookie does not change
+//! that: the iPhone's share extension writes with the owner's and names no origin
+//! (ios/AmuxShare), and a cloud server's door adds the member's to a script's request.
+//!
+//! A sign-in cookie sent twice is refused on every request. Cookies ignore ports, so a
+//! page on the apps origin (apps_origin.rs) can plant one of the same name beside the
+//! real one, and nothing in the request says which is which (mixpeek-security, 2026-12-25).
 //!
 //! `/pub/` and `/app/` are exempt: they relay to apps whose own requests are the
 //! app's business, and they never carry the owner's authority.
@@ -22,10 +28,24 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+/// How many times the request carries the cookie `name`.
+fn times_sent(headers: &HeaderMap, name: &str) -> usize {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter(|c| c.trim().split_once('=').is_some_and(|(k, _)| k == name))
+        .count()
+}
+
 /// Why a request is refused, or None to let it through.
 pub(crate) fn refusal(method: &Method, path: &str, authority: Option<&str>, headers: &HeaderMap) -> Option<&'static str> {
     if path.starts_with("/pub/") || path.starts_with("/app/") {
         return None;
+    }
+    if [super::static_files::OWNER_COOKIE, super::org::MEMBER_COOKIE].iter().any(|c| times_sent(headers, c) > 1) {
+        return Some("sign-in-cookie-twice");
     }
     let upgrade = headers
         .get(header::UPGRADE)
@@ -84,7 +104,11 @@ pub(crate) async fn guard(req: Request, next: Next) -> Response {
     if let Some(site) = refusal(req.method(), req.uri().path(), req.uri().authority().map(|a| a.as_str()), req.headers()) {
         tracing::warn!(method = %req.method(), path = %req.uri().path(), site, measured = true, n_considered = 1,
             verdict = "cross_site_request_refused",
-            "a browser sent a state-changing request on behalf of another site; refused");
+            "a request that another site may have sent, or that carries two sign-ins, was refused");
+        if site == "sign-in-cookie-twice" {
+            return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "application/json")],
+                r#"{"error":"this browser sent two sign-in cookies for amux. Clear this site's cookies and sign in again.","code":"sign_in_cookie_twice"}"#).into_response();
+        }
         return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "application/json")],
             r#"{"error":"cross-site request refused: open amux at its own address and try again"}"#).into_response();
     }
@@ -130,6 +154,15 @@ mod tests {
         // HTTP/2: no Host header, the authority comes from the URI.
         assert_eq!(refusal(&post, api, Some("sandbox.amux.io"), &h(&[("origin", "https://sandbox.amux.io")])), None);
         assert_eq!(refusal(&post, api, Some("sandbox.amux.io"), &h(&[("origin", "https://other.amux.io")])), Some("foreign-origin"));
+        // The iPhone's share extension, and a script behind a cloud door: a sign-in, no origin.
+        for one in ["__Host-amux_owner=abc", "amux_member=abc"] {
+            assert_eq!(refusal(&post, api, None, &h(&[("cookie", one)])), None, "{one}");
+        }
+        // Two of one sign-in cookie: one was planted. Refused on a read as well.
+        for twice in ["amux_member=a; theme=dark; amux_member=b", "__Host-amux_owner=a; __Host-amux_owner=b"] {
+            assert_eq!(refusal(&Method::GET, api, None, &h(&[("cookie", twice), ("sec-fetch-site", "same-origin")])), Some("sign-in-cookie-twice"), "{twice}");
+        }
+        assert_eq!(refusal(&Method::GET, api, None, &h(&[("cookie", "amux_member=a; __Host-amux_owner=b; x_amux_member=c")])), None);
         // Relays to apps are the app's business.
         assert_eq!(refusal(&post, "/pub/abc/form", None, &h(&[("sec-fetch-site", "cross-site")])), None);
         assert_eq!(refusal(&post, "/app/abc/form", None, &h(&[("sec-fetch-site", "same-site")])), None);
