@@ -129,6 +129,7 @@ pub mod search_firehose;
 pub mod spawn_guard;
 #[cfg(unix)]
 pub mod rmux;
+#[cfg(unix)]
 pub mod tool_host;
 pub(crate) mod macos_privacy;
 pub mod tls;
