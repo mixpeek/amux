@@ -867,7 +867,9 @@ impl HttpTransport for ReqwestTransport {
         namespace: &str,
         body: &Value,
     ) -> Result<(u16, Value), String> {
-        let mut req = self.client.post(url).header("X-Namespace", namespace).json(body);
+        // Mixpeek's search can take over a minute to answer after a quiet spell
+        // (measured 2026-12-25), and its answer is worth the wait.
+        let mut req = self.client.post(url).header("X-Namespace", namespace).json(body).timeout(std::time::Duration::from_secs(120));
         if let Some(t) = bearer {
             req = req.bearer_auth(t);
         }

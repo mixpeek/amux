@@ -238,12 +238,15 @@
       async search(q, without) {
         const key = self.key(q, without);
         if (found.has(key) && !found.get(key).error) return;
-        found.set(key, { pending: true, ids: [] });
+        const asked = { pending: true, ids: [] };
+        found.set(key, asked);
+        const slow = setTimeout(() => { asked.slow = true; if (S.src === self && !S.viewer) render(); }, 5000);
         try {
           const d = await get('search', { q, tz: -new Date().getTimezoneOffset(), without: [...(without || [])].join(',') });
           found.set(key, { ids: d.items.map((raw) => take(raw).id), read_as: d.read_as || {} });
           items.sort((a, b) => b.taken - a.taken);
         } catch (e) { found.set(key, { ids: [], error: e.message }); }
+        clearTimeout(slow);
       },
       result: (q, without) => found.get(self.key(q, without)),
       list({ query, filters, without }) {
@@ -1032,7 +1035,7 @@
   }
   function emptyState(hit) {
     const state = (icon, head, text) => '<div class="ph-state"><div class="ph-state-art">' + ICON[icon] + '</div><b>' + head + '</b><p>' + text + '</p></div>';
-    if (hit && hit.pending) return state('search', 'Searching…', '');
+    if (hit && hit.pending) return state('search', 'Searching…', hit.slow ? 'The first search after a quiet spell can take a minute while ' + connName(S.conn) + ' wakes up. The next ones are quick.' : '');
     if (hit && hit.error) return state('search', 'The search did not run', esc(hit.error));
     if (isLib() && S.src.loading) return state('photos', 'Loading your library…', '');
     if (isLib() && S.src.error) return state('photos', 'Your library could not be read', esc(S.src.error));
