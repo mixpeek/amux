@@ -1174,6 +1174,9 @@ fn spawn_checkpointer(
 ) -> anyhow::Result<mpsc::Sender<()>> {
     let conn = Connection::open(db_path)?;
     configure_connection(&conn)?;
+    // `PRAGMA wal_checkpoint` without a name covers every attached file, and
+    // the writer checkpoints none of them itself (amux-cicd, 2026-12-25).
+    let history_wal = attach_history_if_exists(&conn, db_path)?.then(|| format!("{}-wal", history_db_path(db_path).display()));
     conn.pragma_update(None, "wal_autocheckpoint", 0)?;
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     std::thread::Builder::new()
@@ -1205,7 +1208,8 @@ fn spawn_checkpointer(
                     let wal_bytes = std::fs::metadata(conn.path().map(|p| format!("{p}-wal")).unwrap_or_default())
                         .map(|m| m.len())
                         .ok();
-                    tracing::info!(target: "store", verdict = "wal_background_checkpoint", measured = true,
+                    let history_wal_bytes = history_wal.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
+                    tracing::info!(target: "store", verdict = "wal_background_checkpoint", measured = true, history_wal_bytes,
                         n_considered = runs, failed, full_passes = full, max_frames_left = max_backlog,
                         max_pass_ms = max_ms, wal_bytes, "WAL checkpointed off the writer thread");
                     (runs, failed, full, max_backlog, max_ms) = (0, 0, 0, 0, 0);
@@ -2733,6 +2737,30 @@ mod background_checkpoint_tests {
 
     fn one<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> T {
         store.read().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// The background checkpointer copies the history's log too. The writer turns
+    /// its own checkpoints off for every attached file, so nothing else would.
+    #[test]
+    fn the_history_file_is_checkpointed_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("amux.db");
+        event(&Store::open(&db).unwrap(), "before").unwrap();
+        split_history(&db);
+        let store = Store::open(&db).unwrap();
+        let size = || std::fs::metadata(history_db_path(&db)).unwrap().len();
+        let before = size();
+        store.write(|c| {
+            for _ in 0..300 {
+                c.execute("INSERT INTO session_events (ts, session, type, data) VALUES (1.0, 'w', 't', ?1)", ["x".repeat(4000)])?;
+            }
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while size() < before + 1_000_000 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(size() >= before + 1_000_000, "1.2 MB of rows never left the log: {before} -> {}", size());
     }
 
     /// The owner's split of 2026-12-25: rows recorded before it stay readable, new ones
