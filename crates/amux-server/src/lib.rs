@@ -798,6 +798,8 @@ async fn async_main() {
     drop(runtime_jobs::outbound_sender::spawn(state.clone()));
     // Expiring group membership (owner, 2026-12-08).
     drop(runtime_jobs::group_expiry::spawn(state.clone()));
+    // Automatic reviews into the review record (owner, 2026-12-25).
+    drop(api::reviews_import::spawn(state.store.clone()));
     api::event_subs::warm_catalog(&state);
     // Z15: daily digest of needsyou cards, dry run until the owner opts in.
     drop(runtime_jobs::decision_digest::spawn(state.clone()));

@@ -391,6 +391,11 @@ pub(crate) fn authorize_local_member_request(
             return None;
         }
     }
+    // Reviews (reviews.rs): the list is filtered to this member's workers, and
+    // only the reviewer a request names can answer it.
+    if path == "/api/reviews" || path.starts_with("/api/reviews/") {
+        return None;
+    }
     // Messages (conversations.rs): every handler checks the conversation
     // against this member's scope before reading or writing.
     if path == "/api/conversations" || path.starts_with("/api/conversations/") {

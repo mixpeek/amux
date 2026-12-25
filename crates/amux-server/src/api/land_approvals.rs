@@ -55,7 +55,7 @@ fn path(home: &Path) -> PathBuf {
     home.join(FILE)
 }
 
-fn load(home: &Path) -> serde_json::Map<String, Value> {
+pub(crate) fn load(home: &Path) -> serde_json::Map<String, Value> {
     std::fs::read_to_string(path(home))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())

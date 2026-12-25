@@ -248,6 +248,9 @@ pub mod reports;
 pub mod request_log;
 pub mod route_metrics;
 pub mod review;
+pub mod reviews;
+mod reviews_git;
+pub mod reviews_import;
 pub mod saved_messages;
 pub mod schedules;
 pub mod scope;
@@ -455,6 +458,7 @@ pub fn router_with_connector_transport(
         .nest("/api/usage", usage::routes())
         .nest("/api/velocity", velocity::routes())
         .nest("/api/review", review::routes())
+        .merge(reviews::routes())
         .nest("/api/alert", alerts::routes())
         .route("/api/stats/daily", axum::routing::get(stats::daily))
         // The writer for the baseline `daily` already reads (AMUX-2871).
