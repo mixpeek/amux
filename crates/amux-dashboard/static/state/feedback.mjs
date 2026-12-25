@@ -79,7 +79,7 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
   // render restores it (interaction_focus_restored) and it is gone by the next
   // read, and nothing recorded what took it (AF-1427).
   let lastInput = 0, rendering = false;
-  for (const eventName of ['pointerdown','keydown']) document.addEventListener(eventName, () => { lastInput = performance.now(); }, true);
+  for (const eventName of ['pointerdown','keydown','pointerup','touchend','drop','paste']) document.addEventListener(eventName, () => { lastInput = performance.now(); }, true);
   list.addEventListener('focusout', event => {
     if (rendering || !event.target.matches?.('article > details > summary')) return;
     const to = event.relatedTarget;
@@ -188,7 +188,9 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
         action:element.dataset.action, reason:busy ? 'busy' : 'within_' + DOUBLE_MS + 'ms'});
     }
   }, true);
-  for (const eventName of ['click','change','submit']) document.addEventListener(eventName, event => {
+  for (const eventName of ['click','change','submit','keydown']) document.addEventListener(eventName, event => {
+    // Enter in a field is a press of that field: search, rename, add.
+    if (eventName === 'keydown' && (event.key !== 'Enter' || event.isComposing)) return;
     const element = event.target.closest(selectors);
     if (!element || element.closest('#interaction-feedback')) return;
     declare(element);
@@ -296,6 +298,41 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
       diagnostic({verdict:restored === retainedExpanded.length ? 'interaction_disclosures_preserved' : 'interaction_disclosures_lost',
         measured:true, n_considered:retainedExpanded.length, restored});
     }
+  }
+  // EVERY GESTURE, not only a press of a control (owner, 2026-12-25: "every
+  // interaction should have some kind of feedback"). A shortcut, a swipe, a drop
+  // or a paste has no button to show it on, so its write shows on a bar at the
+  // top of the screen, on a phone as on a desk, and its failure reaches a toast.
+  // A press shows on the bar too: its control may have scrolled away or closed.
+  const BAR_AFTER_MS = 250;
+  const loose = new Map();    // receipt id -> when, for writes with no control
+  const moving = new Set();   // receipt ids the bar stands for
+  const bar = document.createElement('div');
+  bar.id = 'activity-bar';
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-label', 'Working');
+  bar.hidden = true;
+  document.body.append(bar);
+  let barTimer = 0;
+  function track(id) {
+    moving.add(id);
+    if (!barTimer && bar.hidden) barTimer = setTimeout(() => { barTimer = 0; bar.hidden = !moving.size; }, BAR_AFTER_MS);
+    setTimeout(() => untrack(id), STUCK_MS);
+  }
+  function untrack(id) {
+    if (!moving.delete(id) || moving.size) return;
+    clearTimeout(barTimer); barTimer = 0; bar.hidden = true;
+  }
+  function settleLoose(receipt) {
+    const since = loose.get(receipt.id);
+    if (since === undefined) return;
+    loose.delete(receipt.id);
+    if (!['refused','failed'].includes(receipt.phase)) return;
+    setTimeout(() => {
+      if (lastToastAt >= since) return;
+      globalThis.showToast?.('Not done: ' + (receipt.feedback?.message || phaseLabels[receipt.phase]));
+      diagnostic({verdict:'gesture_failure_toast', measured:true, n_considered:1, path:receipt.request?.path, phase:receipt.phase});
+    }, SPEAK_MS);
   }
   function bind(element, receipt) {
     const write = !['GET','HEAD'].includes(receipt.request?.method);
@@ -429,6 +466,14 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
       }
     }
     const element = controls.get(receipt.id);
+    if (receipt.phase === 'accepted' && receipt.origin?.actor !== 'system') {
+      const gesture = performance.now() - lastInput < ARM_MS;
+      if (!element && gesture && !['GET','HEAD'].includes(receipt.request?.method)) loose.set(receipt.id, Date.now());
+      if (element || loose.has(receipt.id)) track(receipt.id);
+    } else if (handedOff(receipt) || !['accepted','sending','running'].includes(receipt.phase)) {
+      untrack(receipt.id);
+      settleLoose(receipt);
+    }
     render(receipt);
     if (element && (handedOff(receipt) || !['accepted','sending','running'].includes(receipt.phase))) settle(element, receipt);
   });

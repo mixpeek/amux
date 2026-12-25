@@ -40,6 +40,44 @@ test('a failing download says so on two pages, is retried by itself, and is canc
   await expect.poll(() => page.evaluate(() => (window as any).__ended?.ok)).toBe(false);
 });
 
+test('a gesture with no button shows it is working and says when it failed', async ({ page }) => {
+  await boot(page);
+  await page.route('**/api/e2e-gesture', async route => { await new Promise(r => setTimeout(r, 900)); await route.fulfill({ status: 409, json: { error: 'the folder is locked' } }); });
+  await page.evaluate(() => document.addEventListener('keydown', e => { if (e.key === 'F9') fetch('/api/e2e-gesture', { method: 'POST', _skipOutbox: true } as any); }));
+  await expect(page.locator('#activity-bar')).toBeHidden();
+  await page.keyboard.press('F9');
+  await expect(page.locator('#activity-bar')).toBeVisible();
+  await expect(page.locator('#toast')).toContainText('the folder is locked');
+  await expect(page.locator('#activity-bar')).toBeHidden();
+});
+
+test('with no bell on screen the operation floats, inside the screen, and can be hidden', async ({ page }, info) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const at = Date.now();
+    (0, eval)('_ops').put({ id: 'e2e-float', kind: 'worker.start', key: 'e2e', title: 'Start e2e', open: '', note: '', attempt: 1, max_attempts: 1, phase: 'failed',
+      error: 'out of memory', can_retry: true, created_at: at, updated_at: at, finished_at: at + 1 });
+  });
+  await expect(page.locator('#ops-float')).toBeHidden();
+  await page.evaluate(() => { (document.querySelector('.header-row') as HTMLElement).style.display = 'none'; });
+  await expect(page.locator('#activity-bar'), 'nothing is running').toBeHidden();
+  const float = page.locator('#ops-float');
+  await expect(float).toContainText('out of memory');
+  await expect(float.getByRole('button', { name: /^Retry/ })).toBeVisible();
+  const b = (await float.boundingBox())!;
+  expect(b.x >= 0 && b.x + b.width <= page.viewportSize()!.width, 'inside the screen').toBe(true);
+  await page.screenshot({ path: info.outputPath('ops-float.png') });
+  await page.waitForTimeout(5);
+  await float.getByRole('button', { name: 'Hide' }).click();
+  await expect(float).toBeHidden();
+  await page.evaluate(() => {
+    const at = Date.now();
+    (0, eval)('_ops').put({ id: 'e2e-float-2', kind: 'worker.start', key: 'e2e2', title: 'Start e2e2', open: '', note: '', attempt: 1, max_attempts: 1, phase: 'running', created_at: at, updated_at: at, finished_at: null });
+  });
+  await expect(page.locator('#activity-bar')).toBeVisible();
+  await expect(float, 'running work covers nothing').toBeHidden();
+});
+
 test('a row in place follows its operation, and a failure stays on the bell until it is looked at', async ({ page }, info) => {
   await boot(page);
   const put = (o: any) => page.evaluate(o => {

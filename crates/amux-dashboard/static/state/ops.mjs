@@ -70,7 +70,8 @@ export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
       return [...rows.values()].sort((a, b) => Number(opLive(b)) - Number(opLive(a)) || b.updated_at - a.updated_at);
     },
     running: () => [...rows.values()].filter(opLive).length,
-    unseen: () => [...rows.values()].filter(op => op.phase === 'failed' && op.finished_at > seenAt).length,
+    failures: () => [...rows.values()].filter(op => op.phase === 'failed' && op.finished_at > seenAt).sort((a, b) => b.finished_at - a.finished_at),
+    unseen() { return this.failures().length; },
     seen() {
       seenAt = now();
       try { storage?.setItem(SEEN, String(seenAt)); } catch (_) {}
@@ -155,10 +156,33 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
       return host;
     }));
   }
+  // No bell on screen: the newest failure nobody has seen floats instead, until
+  // it is hidden. What is running only moves the bar at the top of the screen: a
+  // card would cover the controls under it for as long as a download takes.
+  const float = make('div');
+  float.id = 'ops-float';
+  float.setAttribute('role', 'status');
+  float.hidden = true;
+  const floatRow = make('div', 'op-host');
+  const close = make('button', 'btn btn-sm op-close', '×');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Hide');
+  close.addEventListener('click', () => ops.seen());
+  float.append(floatRow, close);
+  document.body.append(float);
+  function floating() {
+    const away = !!bell && !bell.getClientRects().length;
+    const op = away ? ops.failures()[0] : null;
+    document.body.toggleAttribute('data-ops-running', away && ops.running() > 0);
+    float.hidden = !op;
+    if (op) put(floatRow, op, true); else floatRow.replaceChildren();
+  }
+  // Fires when the bell is shown or hidden with its header.
+  if (bell) new ResizeObserver(floating).observe(bell);
   function render() {
     // Moving nodes drops the focus in some engines: give it back.
     const focused = document.activeElement?.closest?.('.op-act');
-    panel(); inline();
+    panel(); inline(); floating();
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
     if (bell) {
       const n = ops.running(), bad = ops.unseen();
