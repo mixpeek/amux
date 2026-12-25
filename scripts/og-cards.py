@@ -187,7 +187,13 @@ def tags_for(url_path, src):
     names = []
     for li in (re.findall(r"<li[^>]*>(.*?)</li>", m.group(1), re.S) if m else []):
         alt = re.search(r'alt="([^"]+)"', li)
-        name = html.unescape(alt.group(1)) if alt else ""
+        if alt:
+            name = html.unescape(alt.group(1))
+        else:
+            # a lettermark chip (site/ix): the name is the visible text, the
+            # aria-hidden letter beside it is decoration
+            vis = re.sub(r'<span[^>]*aria-hidden="true"[^>]*>.*?</span>', "", li, flags=re.S)
+            name = html.unescape(re.sub(r"<[^>]+>", "", vis)).strip()
         if name and len(name) <= 18 and name not in names:
             names.append(name)
     return names[:3] if len(names) >= 2 else BUSINESS_TAGS

@@ -67,7 +67,7 @@ export function expectedPrint(rel, html) {
   if (slug === 'index.html' && INDEX_PRINTS[section]) return img(INDEX_PRINTS[section], 2400, 720, 'idx-print');
   if (slug === 'index.html' && SINGLE_PRINTS[section] && /<main(?: class="has-rail")?>/.test(html)) return `<aside class="rail"><div class="rail-in">${img(SINGLE_PRINTS[section], 1200, 900, 'rail-print')}</div></aside>`;
   // A page with a product figure, its own <main> class or its own body class has its own layout.
-  if (file !== 'index.html' || !PRINTS[section] || !/<main(?: class="has-rail")?>/.test(html) || /<body[^>]+class=/.test(html) || html.includes('<figure class="fig"')) return '';
+  if (file !== 'index.html' || !PRINTS[section] || !/<main(?: class="has-rail")?>/.test(html) || /<body[^>]+class=/.test(html) || html.includes('<figure class="fig"') || html.includes('<figure class="ix')) return '';
   const fam = PRINTS[section], h = hash(slug);
   return `<aside class="rail"><div class="rail-in">${img(`${fam[h % fam.length]}-${1 + (h >>> 4) % 4}`, 1200, 900, 'rail-print')}</div></aside>`;
 }

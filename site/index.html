@@ -89,7 +89,7 @@
   .apps a:hover { color: var(--accent); }
 
   /* the real product */
-  .stage { position: relative; margin: clamp(56px, 8vw, 104px) 0 0; border-radius: 28px; background: var(--ground-0) url(/art/prints/lanes-wide.svg) center / cover; padding: clamp(20px, 5vw, 72px) clamp(20px, 9vw, 128px) 0; }
+  .stage { position: relative; margin: clamp(56px, 8vw, 104px) 0 0; border-radius: 28px; background: var(--ground-0); padding: clamp(20px, 5vw, 72px) clamp(20px, 9vw, 128px) 0; }
   .browser { border-radius: 14px 14px 0 0; overflow: hidden; background: #fff; }
   .browser-bar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; background: #fff; border-bottom: 1px solid #E4E0D8; }
   .browser-bar i { width: 10px; height: 10px; border-radius: 50%; background: #DAD5CB; }
@@ -110,7 +110,6 @@
   .cell h3 { margin: 0 0 6px; font-size: 1.3rem; font-weight: 500; letter-spacing: -.025em; }
   .cell p { margin: 0; color: var(--fg-dim); font-size: 15.5px; line-height: 1.5; }
   .cell p a { color: var(--accent); text-decoration: none; }
-  .cell.art { background: var(--ground-1) url(/art/prints/sunrise-1.svg) center bottom / cover; border: 0; }
   .say { align-self: flex-end; max-width: 88%; padding: 11px 17px; border-radius: 22px 22px 6px 22px; background: #125C63; color: #fff; font-size: 15px; line-height: 1.4; }
   .say.it { align-self: flex-start; border-radius: 22px 22px 22px 6px; background: var(--bg-2); color: var(--fg); }
   .say b { font-weight: 500; }
@@ -264,6 +263,7 @@
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
+<link rel="stylesheet" href="/ix/ix.css?v=20261224b">
 
 
 <!-- =================== HERO: hand off tonight, one question in the morning =================== -->
@@ -299,6 +299,7 @@
 
     <!-- The real dashboard, recorded 2026-10-18 (site/walkthrough/), trimmed for the hero. -->
     <div class="stage">
+      <div class="ix-lanes" data-variant="sunrise"></div>
       <div class="browser">
         <div class="browser-bar" aria-hidden="true"><i></i><i></i><i></i><span class="url">yourname.amux.io</span></div>
         <video data-lightbox id="demo-desk" muted loop playsinline preload="none" data-poster="/home/demo-desktop.jpg" data-src="/home/demo-desktop.mp4"
@@ -350,7 +351,7 @@
 <section id="always-on" data-cta-loc="home-always-on">
   <div class="container">
     <div class="head reveal"><h2 class="h">Walk away. <span>The team keeps working.</span></h2><p class="lede">Agents run on the amux server, so no terminal window has to stay open.</p></div>
-    <figure class="fig reveal"><img src="/art/fig/home-team.webp" width="2100" height="1145" alt="Six workers on one screen. The api worker found why login returns 500 after a deploy, fixed it and ran 142 passing tests; the docs worker is waiting on you to ship release notes." loading="lazy" decoding="async"></figure>
+    <figure class="ix reveal" data-ix="workers" data-preset="home-team" aria-label="Six workers on one screen. The api worker found why login returns 500 after a deploy, fixed it and ran 142 passing tests; the docs worker is waiting on you to ship release notes."><p class="ix-static">Six workers on one screen. The api worker found why login returns 500 after a deploy, fixed it and ran 142 passing tests; the docs worker is waiting on you to ship release notes.</p></figure>
     <div class="duo reveal">
       <div><h3>One server</h3><p>Every worker lives on one amux server: your Mac, a Linux box, or amux Cloud. Disconnect and they keep going. On Cloud they keep going while your laptop sleeps.</p></div>
       <div><h3>Every screen</h3><p>The web dashboard, the iPhone app and the Mac app show the same live sessions. Answer a waiting agent from whichever one is closest.</p></div>
@@ -375,7 +376,7 @@
     </div>
     <div class="proof reveal">
       <div><strong>946<span style="color:var(--fg-mute)"> of 971</span></strong><p>commits on amux&rsquo;s main branch from November 4 to December 3, 2026 were written by amux workers, each signed with the worker that made it. <a href="https://github.com/mixpeek/amux/commits/main" target="_blank" rel="noopener">See the commits</a></p></div>
-      <img src="/art/prints/hours-clear.svg" width="1600" height="1000" alt="" loading="lazy">
+      <div class="ix-lanes" data-variant="lanes"></div>
     </div>
   </div>
 </section>
@@ -398,11 +399,11 @@
   <div class="container">
     <div class="head reveal"><h2 class="h">Start your team tonight.</h2></div>
     <div class="ways">
-      <div class="way reveal" data-door="selfhost"><img src="/art/prints/lanes-3.svg" width="1200" height="900" alt="" loading="lazy">
+      <div class="way reveal" data-door="selfhost"><div class="ix-lanes" data-variant="lanes"></div>
         <div class="in"><h3>Self-host <small>Free, with every feature</small></h3><p>One Rust binary on your Mac or Linux box.</p>
           <div class="act"><div class="install-line"><span class="pmt">$</span><code>curl -fsSL https://amux.io/install.sh | bash</code><button class="copy-btn" type="button" aria-label="Copy install command">copy</button></div><a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.7.5.5 5.7.5 12c0 5 3.3 9.3 7.9 10.8.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.6-1.5 7.9-5.8 7.9-10.8C23.5 5.7 18.3.5 12 .5z"/></svg> Star on GitHub</a></div></div>
       </div>
-      <div class="way cloud reveal" data-door="cloud"><img src="/art/prints/sunrise-3.svg" width="1200" height="900" alt="" loading="lazy">
+      <div class="way cloud reveal" data-door="cloud"><div class="ix-lanes" data-variant="sunrise"></div>
         <div class="in"><h3>amux Cloud <small>From $39 a month</small></h3><p>Your own server at yourname.amux.io. It keeps working while your laptop sleeps.</p>
           <div class="act"><div class="plans">
             <a class="plan" href="/start/?plan=solo"><b>Solo</b><span>$39</span></a>
@@ -410,7 +411,7 @@
             <a class="plan" href="/start/?plan=max"><b>Max</b><span>$129</span></a>
           </div><a class="btn btn-primary" href="/start/?source=home-get">Start on Cloud</a></div></div>
       </div>
-      <div class="way reveal" data-door="concierge" data-cta-loc="home-get-concierge"><img src="/art/prints/converge-3.svg" width="1200" height="900" alt="" loading="lazy">
+      <div class="way reveal" data-door="concierge" data-cta-loc="home-get-concierge"><div class="ix-lanes" data-variant="converge"></div>
         <div class="in"><h3>amux Concierge <small>Done for you</small></h3><p>We set amux up on a computer you own, automate the workflow that eats your week, and keep it running. Your team approves every item.</p>
           <div class="act"><a class="btn btn-primary" href="/concierge/?source=home-get">See Concierge</a></div></div>
       </div>
@@ -436,6 +437,7 @@
 </section>
 
 <!-- =================== FOOTER =================== -->
+<script src="/ix/presets.js?v=20261224b" defer></script><script src="/ix/ix.js?v=20261224b" defer></script>
 <footer class="site-foot">
   <div class="site-foot-inner">
     <div class="site-foot-brand">
