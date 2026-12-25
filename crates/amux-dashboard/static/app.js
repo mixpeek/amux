@@ -2653,10 +2653,7 @@ async function _initIdentity() {
     _localMemberEmail = d.is_local_member ? (d.email || '') : '';
     _localMemberScope = d.is_local_member ? (d.access_scope || {level:'global', name:''}) : null;
     _localMemberTeam = d.is_local_member ? (d.team || null) : null;
-    // A member limited to a group or a worker: what only the owner can do is not drawn for them.
-    document.body.classList.toggle('member-limited', _memberLimited());
-    // Opened straight at the Apps tab, the list was asked for before this was known.
-    if (_memberLimited() && activeView === 'pages') { _pubList(); _pagesList(); }
+    _applyMemberLimit();
     _hdrSave({}, []);   // what this person cleared
     // has_any_model: any provider (Anthropic, OpenAI/Codex, Gemini key or sign-in). An
     // OpenAI-only server was told "No Anthropic API key" (amux Cloud e2e, 2026-10-18).
@@ -81953,7 +81950,7 @@ function _termBeacon(event, extra) {
 function _xtermAddons(term) {
   const out = { search: null };
   try {
-    if (window.Unicode11Addon) { term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; }
+    if (window.Unicode11Addon) { term.loadAddon(new window.Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; }
   } catch (e) { console.warn('[amux] terminal: Unicode 11 widths unavailable; emoji and CJK may misalign', e); }
   try {
     if (window.SearchAddon) { out.search = new SearchAddon.SearchAddon(); term.loadAddon(out.search); }
@@ -84016,6 +84013,11 @@ async function _pubFetch(path, init) {
 }
 // Signed in as a member who may see one group's or one worker's things (Settings > Workspace access).
 function _memberLimited() { return !!_localMemberScope && _localMemberScope.level !== 'global'; }
+// What only the owner can do is not drawn for them. Opened straight at the Apps tab, its list was asked for before this was known.
+function _applyMemberLimit() {
+  document.body.classList.toggle('member-limited', _memberLimited());
+  if (_memberLimited() && activeView === 'pages') { _pubList(); _pagesList(); }
+}
 let _pubLinks = [];
 // Empty states: a dashed box with what goes here and how it gets here.
 function _pagesEmptyBox(icon, title, text) {
