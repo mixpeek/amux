@@ -239,16 +239,16 @@ def api(method, path, body=None):
 # amux", and "maybe you make that a group wide thing or even global wide".
 # AMUX_LAND_OWNER_APPROVAL=0 in the Scope tab at global or group level turns
 # it off. Only those two layers count: a worker may write its own worker layer
-# and its own shell, so a value there would let it waive its own gate. The
-# boundary registry and its guard stay gated either way: boundaries are the
-# owner's to change by rule, and a land is how a repo change reaches them.
+# and its own shell, so a value there would let it waive its own gate. Off
+# covers every [owner] file (owner, 2026-12-25: "this workspace auto approve
+# all"); boundaries.toml and its guard were an exception until then. Landing them
+# does not put them in force here: the installed copies are the owner's to install.
 OWNER_APPROVAL_KEY = "AMUX_LAND_OWNER_APPROVAL"
 # From the account, never from $HOME or another variable: a worker sets its own
 # environment, and a redirected home would let it write the "global" file
 # itself (land review F1).
 import pwd
 SCOPE_HOME = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".amux")
-ALWAYS_OWNER = ("boundaries.toml", "scripts/hooks/boundary-guard.py")
 _OFF = ("0", "false", "off", "no")
 
 
@@ -303,12 +303,8 @@ def owner_leg(repo, base, head, tiers, request=True):
         return {"verdict": "owner_not_needed"}
     required, source = owner_approval_setting(lane())
     if not required:
-        waived = [f for f in files if f not in ALWAYS_OWNER]
-        files = [f for f in files if f in ALWAYS_OWNER]
-        log("verdict=owner_approval_off source=%s waived=%s still_gated=%s lane=%s" % (
-            source, ",".join(waived) or "-", ",".join(files) or "-", lane() or "human"))
-        if not files:
-            return {"verdict": "owner_not_required", "source": source, "waived": waived}
+        log("verdict=owner_approval_off source=%s waived=%s lane=%s" % (source, ",".join(files), lane() or "human"))
+        return {"verdict": "owner_not_required", "source": source, "waived": files}
     pid = patch_id(repo, base, head, "--", *files)
     code, body = api("GET", "/api/land/approvals?patch_id=" + pid)
     if code == 200 and body.get("approved"):

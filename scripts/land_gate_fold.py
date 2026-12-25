@@ -85,7 +85,7 @@ def member(repo, main, ident, top, tiers, light):
     touched = set(m["files"])
     for c in m["commits"]:
         touched.update(f for f in g.git(repo, "show", "--name-only", "--no-renames", "--format=", c).splitlines() if f)
-    if any(g.in_tier(tiers, "owner", f) or f in g.ALWAYS_OWNER for f in touched):
+    if any(g.in_tier(tiers, "owner", f) for f in touched):
         return None, "owner_gated"
     if g.revert_leg(repo, base, head, tiers)["missing"]:
         return None, "revert_missing"

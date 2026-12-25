@@ -205,18 +205,25 @@ def main():
         lg = open(os.path.join(tmp, ".amux", "logs", "land-gate.log")).read()
         check("the skip and its reason are in the log", "test of the logged skip" in lg, True)
 
-        # [owner] path: needs the owner's approval of this exact diff.
+        # [owner] path: needs the owner's approval of this exact diff. The pushed
+        # hook reads the account's real global scope, which this test cannot
+        # redirect by design: where the owner turned approval off, it just lands.
+        real_off = (land_gate._env_value(os.path.join(land_gate.SCOPE_HOME, "amux.env"),
+                                         land_gate.OWNER_APPROVAL_KEY) or "").lower() in land_gate._OFF
         write(work, "boundaries.toml", "[payments]\ncap = 1\n")
         commit(work, "feat: cap payments\n\nRevert: git revert", "boundaries.toml")
         receipt()
         r = run(work, "push", "origin", "main", env=agent)
-        check("an owner-gated change without approval is refused", r.returncode != 0, True)
-        check("the refusal names the approval link", "#land-approve=" in r.stderr, True)
-        check("an ask was filed with the server", bool(Approvals.requests) and
-              Approvals.requests[-1].get("files") == ["boundaries.toml"], True)
-        Approvals.approved.add(Approvals.requests[-1]["patch_id"])
-        r = run(work, "push", "origin", "main", env=agent)
-        check("once that diff is approved, it lands", r.returncode, 0)
+        if real_off:
+            check("with approval off for the workspace, it lands and asks nobody", (r.returncode, Approvals.requests), (0, []))
+        else:
+            check("an owner-gated change without approval is refused", r.returncode != 0, True)
+            check("the refusal names the approval link", "#land-approve=" in r.stderr, True)
+            check("an ask was filed with the server", bool(Approvals.requests) and
+                  Approvals.requests[-1].get("files") == ["boundaries.toml"], True)
+            Approvals.approved.add(Approvals.requests[-1]["patch_id"])
+            r = run(work, "push", "origin", "main", env=agent)
+            check("once that diff is approved, it lands", r.returncode, 0)
 
         # [deep] path: needs a Revert: trailer.
         write(work, ".github/workflows/ci.yml", "on: [push]\n")
@@ -231,22 +238,17 @@ def main():
 
         # Tiers come from origin/main: dropping boundaries.toml from [owner] in
         # the same push does not lower that push's tier.
-        tiers = open(os.path.join(work, "scripts/review-tiers.txt")).read().replace("boundaries.toml\n", "")
-        write(work, "scripts/review-tiers.txt", tiers)
-        write(work, "boundaries.toml", "[payments]\ncap = 2\n")
-        commit(work, "chore: relax\n\nRevert: git revert", "scripts", "boundaries.toml")
-        receipt()
-        n = len(Approvals.requests)
-        r = run(work, "push", "origin", "main", env=agent)
-        check("a push cannot drop its own tier", r.returncode != 0, True)
-        # The pushed hook reads the account's real global scope, which this
-        # test cannot redirect by design. With the owner's approval off there,
-        # review-tiers.txt is waived and only the boundary registry is asked.
-        real_off = (land_gate._env_value(os.path.join(land_gate.SCOPE_HOME, "amux.env"),
-                                         land_gate.OWNER_APPROVAL_KEY) or "").lower() in land_gate._OFF
-        want = ["boundaries.toml"] if real_off else ["boundaries.toml", "scripts/review-tiers.txt"]
-        check("and the ask lists the owner files still gated", len(Approvals.requests) > n and
-              sorted(Approvals.requests[-1]["files"]) == want, True)
+        if not real_off:
+            tiers = open(os.path.join(work, "scripts/review-tiers.txt")).read().replace("boundaries.toml\n", "")
+            write(work, "scripts/review-tiers.txt", tiers)
+            write(work, "boundaries.toml", "[payments]\ncap = 2\n")
+            commit(work, "chore: relax\n\nRevert: git revert", "scripts", "boundaries.toml")
+            receipt()
+            n = len(Approvals.requests)
+            r = run(work, "push", "origin", "main", env=agent)
+            check("a push cannot drop its own tier", r.returncode != 0, True)
+            check("and the ask lists the owner files", len(Approvals.requests) > n and
+                  sorted(Approvals.requests[-1]["files"]) == ["boundaries.toml", "scripts/review-tiers.txt"], True)
 
         # AMUX_LAND_OWNER_APPROVAL: the owner turns his approval off at global
         # or group scope (owner, 2026-11-13: "I dont want to approve PRs").
@@ -307,8 +309,8 @@ def main():
         open(os.path.join(scope, "env", "core.env"), "w").write(key + "=off\n")
         check("off at the group, it is not needed", leg(auth)["verdict"], "owner_not_required")
         o = leg(auth, "boundaries.toml")
-        check("the boundary registry still waits on the owner", o["verdict"], "owner_pending")
-        check("and the ask names only it", o.get("files"), ["boundaries.toml"])
+        check("nor for the boundary registry (owner, 12-25: auto approve all)", o["verdict"], "owner_not_required")
+        check("and the waiver names both files", sorted(o.get("waived") or []), sorted([auth, "boundaries.toml"]))
     finally:
         srv.shutdown()
 

@@ -64,8 +64,8 @@ This file says how to work here. Each folder's `CLAUDE.md` says what is true of 
   `AMUX_SKIP_LAND_GATE_REASON` skips once, logged). Tiers are in `scripts/review-tiers.txt`:
   `[owner]` paths need the owner's approval of that exact diff, `[deep]` paths a `Revert:`
   trailer. `AMUX_LAND_OWNER_APPROVAL=0` at global or group scope (Scope tab) turns the
-  owner's approval off; `boundaries.toml` and the boundary guard stay gated, and a worker
-  layer or a shell export does not count. Close a finding with `scripts/land_gate.py --resolve <id> "<why>"`.
+  owner's approval off for every `[owner]` path; a worker layer or a shell export does not
+  count. Close a finding with `scripts/land_gate.py --resolve <id> "<why>"`.
 - **Set and forget: commit, `amux land --detach`, end your turn.** Do not wait for load and do
   not build or test locally just to land: the gate does that, and on a critical host its Rust
   and e2e server tests run on CI. You are woken once, only if the land is refused. A Home Work
