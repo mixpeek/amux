@@ -3683,7 +3683,13 @@ mod tests {
         let creates: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        // Prompts accepted. Each leaves one `idle` row, as the real server does:
+        // a turn ends when a row appears that was not there before its prompt.
+        // A row that was always there ended no turn, and both tests below sat
+        // out their whole 20 s wait.
+        let turns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         {
+            let (prompted, finished) = (Arc::clone(&turns), turns);
             let models = Arc::clone(&models);
             let creates = Arc::clone(&creates);
             let app = axum::Router::new()
@@ -3699,15 +3705,17 @@ mod tests {
                 )
                 .route(
                     "/api/session/{id}/prompt",
-                    axum::routing::post(|| async {
-                        axum::Json(json!({"data": {"id": "msg_m7"}})).into_response()
+                    axum::routing::post(move || {
+                        prompted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        async { axum::Json(json!({"data": {"id": "msg_m7"}})).into_response() }
                     }),
                 )
                 .route(
                     "/api/session/{id}/message",
-                    axum::routing::get(|| async {
-                        axum::Json(json!({"data": [{"type": "idle", "outcome": "succeeded"}]}))
-                            .into_response()
+                    axum::routing::get(move || {
+                        let n = finished.load(std::sync::atomic::Ordering::SeqCst);
+                        let rows = vec![json!({"type": "idle", "outcome": "succeeded"}); n];
+                        async move { axum::Json(json!({"data": rows})).into_response() }
                     }),
                 )
                 .route(
@@ -3760,7 +3768,8 @@ mod tests {
         // One turn so a session exists (the model switch needs something live).
         let mut rx = proto.events(&w);
         proto.send_prompt(&w, prompt("m7-1")).await.expect("admit");
-        let _ = collect_until_terminal(&mut rx, Duration::from_secs(20)).await;
+        let evs = collect_until_terminal(&mut rx, Duration::from_secs(20)).await;
+        assert!(matches!(evs.last(), Some(WorkerEvent::TurnCompleted(_))), "the turn never ended: {evs:?}");
 
         let live = proto
             .set_model(&w, "opencode-go/deepseek-v4.1-flash")
@@ -3814,7 +3823,8 @@ mod tests {
 
         let mut rx = proto.events(&w);
         proto.send_prompt(&w, prompt("m7-2")).await.expect("admit");
-        let _ = collect_until_terminal(&mut rx, Duration::from_secs(20)).await;
+        let evs = collect_until_terminal(&mut rx, Duration::from_secs(20)).await;
+        assert!(matches!(evs.last(), Some(WorkerEvent::TurnCompleted(_))), "the turn never ended: {evs:?}");
 
         assert!(
             models.lock().unwrap().is_empty(),
@@ -4127,7 +4137,13 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        // Prompts accepted. A turn ends when an `idle` row appears that was not
+        // there before its prompt; this one ends after three permission polls,
+        // so the same ask is seen again after it was answered.
+        let turns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         {
+            let (prompted, finished) = (Arc::clone(&turns), turns);
+            let polled = Arc::clone(&permission_polls);
             let replies = Arc::clone(&replies);
             let polls = Arc::clone(&permission_polls);
             let app = axum::Router::new()
@@ -4139,20 +4155,20 @@ mod tests {
                 )
                 .route(
                     "/api/session/{id}/prompt",
-                    axum::routing::post(|| async {
-                        axum::Json(json!({"data": {"id": "msg_perm"}})).into_response()
+                    axum::routing::post(move || {
+                        prompted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        async { axum::Json(json!({"data": {"id": "msg_perm"}})).into_response() }
                     }),
                 )
-                // The turn is already over: the watcher polls permissions
+                // The turn ends on the third poll: the watcher polls permissions
                 // BEFORE it reads the outcome, so one iteration proves the chain.
                 .route(
                     "/api/session/{id}/message",
-                    axum::routing::get(|| async {
-                        axum::Json(json!({
-                            "data": [{"type": "idle", "outcome": "succeeded"}],
-                            "cursor": "cur_perm"
-                        }))
-                        .into_response()
+                    axum::routing::get(move || {
+                        let asked = polled.load(std::sync::atomic::Ordering::SeqCst);
+                        let n = if asked >= 3 { finished.load(std::sync::atomic::Ordering::SeqCst) } else { 0 };
+                        let rows = vec![json!({"type": "idle", "outcome": "succeeded"}); n];
+                        async move { axum::Json(json!({"data": rows, "cursor": "cur_perm"})).into_response() }
                     }),
                 )
                 .route(
@@ -4245,7 +4261,8 @@ reason = "The vault holds card and secret data."
             .send_prompt(&w, prompt("m6-perm-1"))
             .await
             .expect("admit");
-        let _ = collect_until_terminal(&mut rx, Duration::from_secs(20)).await;
+        let evs = collect_until_terminal(&mut rx, Duration::from_secs(20)).await;
+        assert!(matches!(evs.last(), Some(WorkerEvent::TurnCompleted(_))), "the turn never ended: {evs:?}");
 
         // The wire carried `reject` — the boundary's decision, not a default.
         let sent = replies.lock().unwrap().clone();
@@ -4256,7 +4273,7 @@ reason = "The vault holds card and secret data."
         );
         // And it was asked once, because an answered id is not re-answered.
         assert!(
-            permission_polls.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            permission_polls.load(std::sync::atomic::Ordering::SeqCst) >= 3,
             "the watcher must poll permission asks during a turn"
         );
     }

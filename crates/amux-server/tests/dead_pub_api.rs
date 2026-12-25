@@ -24,7 +24,7 @@
 //! `pub fn`, 1 unreferenced), which is what makes a hard assertion affordable
 //! rather than a wall of noise somebody force-merges past.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Known-unreferenced, with the reason — same contract as
@@ -88,30 +88,52 @@ fn pub_fn_names(src: &str) -> Vec<String> {
     out
 }
 
-/// Occurrences of `name` as a whole word.
-fn word_count(hay: &str, name: &str) -> usize {
-    let is_w = |c: char| c.is_alphanumeric() || c == '_';
-    let mut n = 0;
-    let b = hay.as_bytes();
-    for (i, _) in hay.match_indices(name) {
-        let before_ok = i == 0 || !is_w(b[i - 1] as char);
-        let j = i + name.len();
-        let after_ok = j >= b.len() || !is_w(b[j] as char);
-        if before_ok && after_ok {
-            n += 1;
+/// How often each defined name occurs in `corpus` as a whole word.
+///
+/// One pass over the text, looking each word up, rather than one pass per name:
+/// 2,000 names over 40 MB of source took 93 s in the CI run of 2026-12-25. The
+/// loop calls no function per byte, and `maybe` (a bit per hash) turns away
+/// most words before the map sees them: tests are built without optimisation.
+fn word_counts<'a>(defs: &'a BTreeMap<String, usize>, corpus: &[String]) -> HashMap<&'a [u8], usize> {
+    fn mix(h: usize, b: u8) -> usize {
+        h.wrapping_mul(31).wrapping_add(b as usize)
+    }
+    let mut counts: HashMap<&[u8], usize> = defs.keys().map(|n| (n.as_bytes(), 0)).collect();
+    let mut maybe = vec![false; 1 << 16];
+    for name in defs.keys() {
+        maybe[name.bytes().fold(0, mix) & 0xffff] = true;
+    }
+    let maybe = &maybe[..];
+    let is_word: [bool; 256] = std::array::from_fn(|b| {
+        let c = b as u8 as char;
+        c.is_alphanumeric() || c == '_'
+    });
+    for text in corpus {
+        let b = text.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            let (start, mut h) = (i, 0usize);
+            while i < b.len() && is_word[b[i] as usize] {
+                h = h.wrapping_mul(31).wrapping_add(b[i] as usize); // mix(), in place
+                i += 1;
+            }
+            if i > start && maybe[h & 0xffff] {
+                if let Some(n) = counts.get_mut(&b[start..i]) {
+                    *n += 1;
+                }
+            }
+            i += 1;
         }
     }
-    n
+    counts
 }
 
 /// The census itself, over an explicit corpus so the detector is testable
 /// (`the_detector_can_actually_fail` below feeds it a planted case).
 fn unreferenced(defs: &BTreeMap<String, usize>, corpus: &[String]) -> Vec<String> {
+    let counts = word_counts(defs, corpus);
     defs.iter()
-        .filter(|(name, def_sites)| {
-            let total: usize = corpus.iter().map(|t| word_count(t, name)).sum();
-            total <= **def_sites
-        })
+        .filter(|(name, def_sites)| counts[name.as_bytes()] <= **def_sites)
         .map(|(n, _)| n.clone())
         .collect()
 }

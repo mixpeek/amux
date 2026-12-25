@@ -833,10 +833,21 @@ async fn the_rig_can_tell_a_dead_server_from_a_live_one() {
 /// Recovery is more than retaining table rows: pending observations are replayed,
 /// uncertain side effects stay uncertain, finished reviewers are adopted, and
 /// their full evidence remains after disposable checkout cleanup.
+///
+/// One test per case. Each has its own server, home and database, and in one
+/// test the three ran one after another for 30 s.
 #[tokio::test]
-async fn interrupted_harness_work_recovers_without_duplicate_effects_or_false_passes() {
+async fn interrupted_harness_work_recovers_a_finished_failing_review() {
     recover_completed_review("0", "fail", false).await;
+}
+
+#[tokio::test]
+async fn interrupted_harness_work_does_not_pass_a_review_whose_process_failed() {
     recover_completed_review("37", "pass", false).await;
+}
+
+#[tokio::test]
+async fn interrupted_harness_work_recovers_a_review_that_outlived_the_server() {
     recover_completed_review("0", "fail", true).await;
 }
 

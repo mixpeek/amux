@@ -56,26 +56,65 @@ const ALLOW: &[(&str, &str)] = &[
     ("frustrations.md", "an entry's SESSION names the live lane that filed it, and AF-780 keeps it as written until that lane signs off"),
 ];
 
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
 fn fnv(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    s.bytes().fold(FNV_START, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
 }
+
+/// Each byte of a word in lower case, and 0 for a byte that ends one.
+const WORD: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        if (b as u8).is_ascii_alphanumeric() {
+            t[b] = (b as u8).to_ascii_lowercase();
+        }
+        b += 1;
+    }
+    t
+};
 
 /// The words of `text` that are a listed name, alone or joined with the next word.
 fn named(text: &str) -> Vec<String> {
-    let l = text.to_ascii_lowercase();
-    let words: Vec<&str> = l.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    named_in(text, NAMES)
+}
+
+/// One pass that hashes as it reads. FNV-1a of two words joined is the first
+/// word's hash carried on through the second, so a pair needs no string either.
+/// The loop calls no function per byte: tests are built without optimisation,
+/// where each call costs more than the work.
+fn named_in(text: &str, names: &[u64]) -> Vec<String> {
+    let b = text.as_bytes();
     let mut out = Vec::new();
-    for (i, w) in words.iter().enumerate() {
-        if NAMES.contains(&fnv(w)) {
-            out.push(w.to_string());
+    // The word before this one: where it starts and ends, and its hash.
+    let (mut from, mut to, mut before) = (0, 0, FNV_START);
+    let mut i = 0;
+    while i < b.len() {
+        if WORD[b[i] as usize] == 0 {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let (mut word, mut pair) = (FNV_START, before);
+        while i < b.len() {
+            let c = WORD[b[i] as usize];
+            if c == 0 {
+                break;
+            }
+            word = (word ^ c as u64).wrapping_mul(FNV_PRIME);
+            pair = (pair ^ c as u64).wrapping_mul(FNV_PRIME);
+            i += 1;
         }
         // Both halves of a pair are real words, so "wts" and "o" do not join into a name.
-        if let Some(next) = words.get(i + 1).filter(|n| w.len() >= 3 && n.len() >= 3) {
-            let pair = format!("{w}{next}");
-            if NAMES.contains(&fnv(&pair)) {
-                out.push(pair);
-            }
+        if to - from >= 3 && i - start >= 3 && names.contains(&pair) {
+            out.push(format!("{}{}", &text[from..to], &text[start..i]).to_ascii_lowercase());
         }
+        if names.contains(&word) {
+            out.push(text[start..i].to_ascii_lowercase());
+        }
+        (from, to, before) = (start, i, word);
     }
     out
 }
@@ -84,7 +123,14 @@ fn named(text: &str) -> Vec<String> {
 fn the_name_check_can_fail() {
     // A made-up name is not flagged, and the hash really is FNV-1a 64 (its published test vector).
     assert_eq!(fnv("a"), 0xaf63_dc4c_8601_ec8c);
-    assert!(named("Contoso and Fabrikam, at acme-property.amux.io; wts o").is_empty());
+    let text = "Contoso and Fabrikam, at acme-property.amux.io; wts o";
+    assert!(named(text).is_empty());
+    // With those made-up names listed, each is found: alone, in any case, and
+    // as two words joined. A short half never joins.
+    let listed = [fnv("contoso"), fnv("fabrikam"), fnv("acmeproperty"), fnv("atacme")];
+    assert_eq!(named_in(text, &listed), ["contoso", "fabrikam", "acmeproperty"]);
+    assert_eq!(named_in("Acme\u{2014}PROPERTY", &listed), ["acmeproperty"]);
+    assert!(named_in("contosos acme the property, at acme", &listed).is_empty());
 }
 
 #[test]
