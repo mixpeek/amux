@@ -13504,7 +13504,11 @@ span.box-grants { padding-left:var(--space-2); }
 #craft-view .craft-group h2, #craft-view .craft-files-head h2 { font-size:var(--fs-base);font-weight:600;margin:0; }
 #craft-view .craft-group { margin-top:var(--space-5); }
 #craft-view .craft-group h2 { color:var(--dim);margin-bottom:var(--space-2); }
-#craft-view .craft-tiles { display:grid;grid-template-columns:repeat(auto-fill, minmax(17rem, 1fr));gap:var(--space-3); }
+#craft-view .craft-tiles { display:grid;grid-template-columns:repeat(auto-fill, minmax(16rem, 1fr));gap:var(--space-3); }
+#craft-view .craft-add { grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1-5) var(--space-2); }
+#craft-view .craft-add-btn { display:inline-flex;align-items:center;gap:var(--space-1);min-height:36px;padding:0 var(--space-3);border:1px dashed var(--border);border-radius:var(--radius-pill);background:transparent;color:var(--dim);font:inherit;font-size:var(--fs-md);cursor:pointer; }
+#craft-view .craft-add-btn:hover { color:var(--text);border-color:var(--accent); }
+#craft-view .craft-add-btn:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
 #craft-view .craft-kind { display:flex;align-items:center;gap:var(--space-3);min-height:72px;padding:var(--space-3);text-align:left;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-xl);cursor:pointer;font-family:var(--font-ui); }
 #craft-view .craft-kind:hover { border-color:var(--accent); }
 #craft-view .craft-kind:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
@@ -13566,6 +13570,7 @@ span.box-grants { padding-left:var(--space-2); }
   #craft-view .craft-body { padding:var(--space-3); }
   #craft-view .craft-tiles { grid-template-columns:1fr;gap:var(--space-2); }
   #craft-view .craft-kind { min-height:64px;padding:var(--space-2) var(--space-3); }
+  #craft-view .craft-add-btn { min-height:44px; }
   #craft-view .craft-group { margin-top:var(--space-4); }
   #craft-view .craft-grid { grid-template-columns:repeat(2, minmax(0, 1fr));gap:var(--space-2); }
   #craft-view .craft-size-s { grid-template-columns:repeat(3, minmax(0, 1fr)); }

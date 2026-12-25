@@ -1764,6 +1764,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_craftSignatures": {
+      "kind": "command._craftSignatures",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_craftUp": {
       "kind": "command._craftUp",
       "feedback_required": true,
@@ -2780,6 +2786,12 @@
     },
     "_drawNew": {
       "kind": "command._drawNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_drawNewFrom": {
+      "kind": "command._drawNewFrom",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

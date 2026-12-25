@@ -20,14 +20,13 @@ async function openCraft(page: any, info: any, files: Record<string, string> = {
   }
   await page.goto('/');
   await page.evaluate(() => (window as any).switchView('craft'));
-  await expect(page.locator('#craft-body .craft-kind')).toHaveCount(4);
+  await expect(page.locator('#craft-body .craft-kind')).toHaveCount(6);   // four seeded, and Signatures and Draw, which are part of amux
   return craft('figcraft');
 }
-// On a phone a file opens in the built-in viewer, and the owner switches to its
-// app (2026-12-23); wider, it opens in the app at once.
+// A file opens in the built-in viewer, and the owner switches to its app (on a
+// phone since 2026-12-23; everywhere but the default types, _CRAFT_DEFAULT_EXTS, since).
 async function inItsApp(page: any) {
   const frame = page.locator('#file-body iframe.file-tool-frame');
-  if (page.viewportSize()!.width > 700) return;
   await expect(page.locator('#file-overlay')).toHaveClass(/active/);
   const file = await page.locator('#file-overlay').getAttribute('data-path');
   expect(file, 'the viewer names its file').toBeTruthy();
@@ -40,7 +39,7 @@ const card = (page: any, name: string) => page.locator('#craft-files .craft-card
 test('home offers kinds of asset with an icon and a description, never an app', async ({ page }, info) => {
   await openCraft(page, info, { 'home-landing.figcraft': 'a', 'home-deep/inside.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>' });
   const tiles = page.locator('#craft-body .craft-kind');
-  await expect(tiles.locator('b')).toHaveText(['Slides', 'Apps and websites', 'Logos and illustrations', 'Music']);
+  await expect(tiles.locator('b')).toHaveText(['Slides', 'Signatures', 'Draw', 'Apps and websites', 'Logos and illustrations', 'Music']);
   for (const t of await tiles.all()) {
     await expect(t.locator('.craft-ico svg')).toHaveCount(1);
     await expect(t.locator('.craft-kind-text .craft-dim')).not.toHaveText('');
@@ -178,4 +177,28 @@ test('the controls are one row with room to tap', async ({ page }, info) => {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), where).toBe(true);
   }
+});
+
+test('Draw is a kind here: its folder lists drawings, and New starts one in the Draw tab', async ({ page }, info) => {
+  await openCraft(page, info);
+  await kind(page, 'Draw').click();
+  await expect(page.locator('#craft-body h1')).toContainText('Draw');
+  await page.locator('#craft-bar .craft-new').click();
+  await expect(page.locator('#draw-view')).toBeVisible();
+  await expect(page.locator('#draw-title')).toHaveValue(/^Untitled/, { timeout: 30000 });
+  // Back in Craft, the kind is where it was left.
+  await page.evaluate(() => (window as any).switchView('craft'));
+  await expect(page.locator('#craft-body h1')).toContainText('Draw');
+});
+
+test('home finds a kind by what it is for, and offers what is not installed', async ({ page }, info) => {
+  await openCraft(page, info);
+  await page.locator('#craft-bar .craft-q').fill('signed');
+  await expect(page.locator('#craft-body .craft-kind b')).toHaveText(['Signatures']);
+  await page.locator('#craft-bar .craft-q').fill('');
+  // An app nobody chose is offered beside the ones it belongs with.
+  await page.evaluate(() => { (window as any).eval("_toolsCache.find(a => a.id === 'deckcraft').chosen = false; _craftRender()"); });
+  const docs = page.locator('#craft-body .craft-group', { has: page.locator('h2', { hasText: 'Documents' }) });
+  await expect(docs.locator('.craft-add-btn')).toHaveText(['Slides']);
+  await expect(docs.locator('.craft-kind b')).toHaveText(['Signatures']);
 });

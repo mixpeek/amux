@@ -403,6 +403,7 @@ pub(crate) const SHIPPED_COMMANDS: &[(&str, &str)] = &[
     // publishing of apps/pages". A skill reaches isolated workers too, which
     // get no launch rules and so never see worker_links_guide.
     ("amux-publish", include_str!("../../../../skills/amux-publish.md")),
+    ("signatures", include_str!("../../../../skills/signatures.md")),
     // Governance PR 21: access reviews, evidence packs and incident timelines
     // from the ledger, traces and commits. Read-only; it recommends.
     ("compliance", include_str!("../../../../skills/compliance.md")),
@@ -1021,7 +1022,7 @@ mod write_tests {
     #[test]
     fn the_core_skills_ship() {
         let names: Vec<&str> = SHIPPED_COMMANDS.iter().map(|(n, _)| *n).collect();
-        for want in ["slop", "iterate", "codex", "muse", "imessage", "pr-merge", "e2e-test", "worker-audit", "big-goal", "goal-accelerator", "amux-publish", "socratic-tutor"] {
+        for want in ["slop", "iterate", "codex", "muse", "imessage", "pr-merge", "e2e-test", "worker-audit", "big-goal", "goal-accelerator", "amux-publish", "signatures", "socratic-tutor"] {
             assert!(names.contains(&want), "{want} is not shipped: {names:?}");
         }
         let audit = SHIPPED_COMMANDS.iter().find(|(n, _)| *n == "worker-audit").unwrap().1;

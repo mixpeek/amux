@@ -95,6 +95,12 @@ tempfile.workspace = true
 portable-pty = "0.9.0"
 serde_yaml = "0.9.34"
 wait-timeout = "0.2"
+# Signatures (api/signatures/): read and write the PDF, measure and subset the
+# embedded font, and send through any SMTP server. All pure Rust, so a finished
+# document is made the same way on every host.
+lopdf = { version = "0.48", default-features = false }
+ttf-parser = "0.25"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-rustls-tls"] }
 
 [dev-dependencies]
 proptest.workspace = true

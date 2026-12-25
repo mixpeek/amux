@@ -35,7 +35,7 @@ test('the apps list has Blender, not chosen, and a worker cannot install it', as
   expect((await page.request.post('/api/tools/no-such-app/install', { headers: h })).status()).toBe(404);
 });
 
-test('the Apps view lists every app with Install, and Blender under Desktop apps', async ({ page }, info) => {
+test('the Apps view lists every app with Install, and Blender with the other 3D things', async ({ page }, info) => {
   seed(info);
   // The page signs itself in; signIn's ?_token= visit redirects, and a call made
   // during that redirect lost its page.
@@ -49,6 +49,8 @@ test('the Apps view lists every app with Install, and Blender under Desktop apps
   await expect(card).toBeVisible({ timeout: 15000 });
   await expect(card.locator('.craft-app-state')).toHaveText('Not installed');
   await expect(card.locator('.btn.primary')).toContainText('Install');
-  await expect(page.locator('.craft-apps .craft-group', { has: card }).locator('h2')).toHaveText('Desktop apps');
-  await expect(page.locator('.craft-app')).toHaveCount((d.tools as any[]).filter(t => t.registered !== false).length);
+  await expect(page.locator('.craft-apps .craft-group', { has: card }).locator('h2')).toHaveText('3D and technical');
+  await expect(card).toContainText('desktop app');
+  await expect(page.locator('.craft-app')).toHaveCount((d.tools as any[]).filter(t => t.registered !== false).length + 2);   // and the two that are part of amux
+  await expect(page.locator('.craft-app[data-app="signatures"]')).toContainText('Part of amux');
 });

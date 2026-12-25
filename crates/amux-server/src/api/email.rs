@@ -332,7 +332,7 @@ fn gmail_scope_allowed(home: &std::path::Path, lane: &str) -> Option<Vec<String>
 /// its FIRST allowed account rather than to a global default it may not hold —
 /// otherwise "scoped to the personal account" would still send as owner@ whenever
 /// `from` was omitted, which is the same bug wearing a default.
-fn gmail_scope_check(
+pub(crate) fn gmail_scope_check(
     home: &std::path::Path,
     lane: &str,
     from: &str,

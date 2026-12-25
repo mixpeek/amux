@@ -1766,6 +1766,46 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/pub/sign",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/sign/",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/sign/a/{file}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/open",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/code",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/verify",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/submit",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/decline",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/check",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/sign/api/document",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/pub/{id}",
         methods: &["*"],
     },
@@ -4565,6 +4605,70 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/slash-commands/{name}",
         methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/signatures",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/config",
+        methods: &["GET", "PUT"],
+    },
+    RouteEntry {
+        path: "/api/signatures/config/test",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/templates",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/signatures/templates/{id}",
+        methods: &["DELETE"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}",
+        methods: &["GET", "PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/source",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/finished",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/audit",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/send",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/void",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/remind",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/copy",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/template",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/signers/{signer}",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/signatures/{id}/signers/{signer}/link",
+        methods: &["POST"],
     },
     RouteEntry {
         path: "/api/tools",

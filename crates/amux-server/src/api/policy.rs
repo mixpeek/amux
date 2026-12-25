@@ -221,7 +221,7 @@ pub(crate) fn primitive_of(path: &str) -> Primitive {
     } else if starts(&["/api/scope", "/api/env", "/api/settings", "/api/prefs", "/api/vault"]) {
         Primitive::Environment
     } else if starts(&["/api/gmail", "/api/email", "/api/calendar", "/api/telegram", "/api/push",
-        "/api/alert", "/api/tunnel", "/api/outbound", "/api/social", "/api/calls", "/api/crm"]) {
+        "/api/alert", "/api/tunnel", "/api/outbound", "/api/social", "/api/calls", "/api/crm", "/api/signatures"]) {
         Primitive::Outbound
     } else if starts(&["/api/connectors"]) {
         Primitive::Connectors

@@ -1584,6 +1584,11 @@ impl GmailClient {
         }))
     }
 
+    /// Send a message built elsewhere, exactly as it is (Signatures' own mail).
+    pub async fn send_raw(&self, account: &str, rfc822: &[u8]) -> Result<(), String> {
+        self.api(account, "POST", &format!("{GMAIL_BASE}/messages/send"), Some(&json!({ "raw": base64url(rfc822) }))).await.map(|_| ())
+    }
+
     /// Python `_gmail_find_message_by_rfc822`: indexed `rfc822msgid:` lookup
     /// -> metadata resource (or None).
     /// Where a message carrying `token` sits in `account`'s mailbox: its Gmail

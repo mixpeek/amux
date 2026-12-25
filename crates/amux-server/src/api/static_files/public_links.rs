@@ -217,8 +217,9 @@ pub(crate) fn valid_id(s: &str) -> bool {
         && !s.ends_with('-')
 }
 
-/// Names a link may not take: a route beside `/api/page-links/<id>`.
-const RESERVED_NAMES: &[&str] = &["site-view"];
+/// Names a link may not take: a route beside `/api/page-links/<id>`, and
+/// `/pub/sign`, where people sign documents (api/signatures/).
+const RESERVED_NAMES: &[&str] = &["site-view", "sign"];
 
 /// Ports an app link may never reach: amux itself (its API and dashboard),
 /// the cloud front door, and SSH.

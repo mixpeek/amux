@@ -82,9 +82,12 @@ falls back to the built-in table when neither is exact (`tool_csv_opened` with `
 Owner, 2026-12-23: "a view so that I can see all of the applications ... Make sure that it has
 Blender as an example and these should all be opt-in installs".
 
-- The Craft tab's home has a Make | Apps switch. Apps lists every registry app, installed or not,
-  grouped as Make files, Desktop apps and For workers, with its state and Install or Remove. Make
-  shows only installed apps.
+- The Craft tab's home has a Make | Apps switch. Both list the same things in the same groups and
+  order (`_CRAFT_KINDS` in app.js: Documents, Design, Photo and video, Sound, 3D and technical, For
+  workers). Apps shows every registry app with its state and Install or Remove. Make shows what is
+  installed as tiles, and offers the rest of each group under them, one tap to install.
+- Two kinds are part of amux and need no install: Signatures (`docs/design/signatures.md`) and Draw,
+  whose drawings are files in the Draw tab's default folder. `builtin: true` marks them.
 - `~/.amux/tools/chosen.json` is what this machine chose. Only `POST`/`DELETE
   /api/tools/{id}/install` writes it, and never for a worker (403 `tools_owner_choice`). Install
   runs `sync.py --only <id>` in the background; Remove runs `sync.py --remove <id>`, which takes the

@@ -131,6 +131,7 @@ pub mod ids {
     pub const HEARTBEAT: &str = "heartbeat";
     pub const TAILNET_WATCH: &str = "tailnet-watch";
     pub const TOOLS_SYNC: &str = "tools-sync";
+    pub const SIGNATURES: &str = "signatures";
     pub const TELEGRAM_POLL: &str = "telegram-poll";
     pub const BRIDGE_OUTBOUND: &str = "bridge-outbound";
     pub const BRIDGE_DISCORD: &str = "bridge-discord";
@@ -208,6 +209,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::HEARTBEAT,
     ids::TAILNET_WATCH,
     ids::TOOLS_SYNC,
+    ids::SIGNATURES,
     ids::TELEGRAM_POLL,
     ids::BRIDGE_OUTBOUND,
     ids::BRIDGE_DISCORD,
@@ -716,6 +718,14 @@ pub const CATALOG: &[Doc] = &[
         }],
         pref: None,
         detail: Some("/health"),
+    },
+    Doc {
+        id: ids::SIGNATURES,
+        name: "Signatures",
+        purpose: "Finishes and seals documents everyone has signed, sends queued signing email, reminds signers and expires old requests, every minute. Does nothing until Signatures is first used.",
+        env: &[EnvControl { var: "AMUX_SIGNATURES_SECS", effect: "0 stops it: signed documents are then finished only when someone acts on one", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/signatures"),
     },
     Doc {
         id: ids::TELEGRAM_POLL,

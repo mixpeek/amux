@@ -263,6 +263,7 @@ pub mod simple;
 pub mod skill_examples;
 pub mod skills;
 pub mod signals;
+pub mod signatures;
 pub mod event_subs;
 pub mod worker_deleted;
 pub mod standing_approvals;
@@ -479,6 +480,8 @@ pub fn router_with_connector_transport(
         // guard moved into the module's dispatch.
         // The Photos tab's BYO Mixpeek connection (api/photos.rs).
         .merge(photos::routes())
+        // Documents to sign: the sender at /api/signatures, the signer at /pub/sign.
+        .merge(signatures::routes(signatures::Parts::live()))
         .merge(palette::routes())
         .merge(palette_history::routes())
         .merge(session_verbs::routes())

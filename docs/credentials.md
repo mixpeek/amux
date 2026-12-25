@@ -170,6 +170,18 @@ The maintained helper defaults to loopback port 18102. `AMUX_IOS_NATIVE_URL` and
 XCTest runner; they must identify the same simulator and a loopback URL. Ordinary
 use leaves these overrides unset so Appium starts the correct device runner.
 
+## Mail server for Signatures
+
+For a host with no connected Gmail account (`docs/design/signatures.md`). Set them in
+Craft > Signatures > settings, which never shows the password again.
+
+- `AMUX_SMTP_HOST`, `AMUX_SMTP_PORT` (587; 465 for TLS from the start), `AMUX_SMTP_USER`,
+  `AMUX_SMTP_PASSWORD`, `AMUX_SMTP_FROM`.
+
+The seal and record keys are files, `~/.amux/signatures/seal.key` and `mac.key` (0600), made
+on first use. Losing `mac.key` makes every stored document unreadable: it is in the backup of
+`~/.amux`.
+
 ## Brex (tokenized card scaffolding, DISABLED by default, AR 2026-09-12)
 
 Names only; values live in `~/.amux/server.env`. The feature is off unless
