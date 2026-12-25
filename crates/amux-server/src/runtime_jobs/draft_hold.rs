@@ -52,6 +52,12 @@ pub fn alert_after_s() -> f64 {
         * 60.0
 }
 
+/// Every open card this job made: the refs that start with `steer-draft:`, as a
+/// range. LIKE cannot use the index on source_ref, so it read every card on the
+/// board inside the writer (22 s at a start, 2026-12-25).
+const OPEN_CARDS: &str = "SELECT id, source_ref FROM issues WHERE source_ref >= 'steer-draft:' AND source_ref < 'steer-draft;' \
+     AND COALESCE(archived,0)=0 AND status NOT IN ('done','verified','discarded')";
+
 pub fn card_ref(worker: &str) -> String {
     format!("steer-draft:{worker}")
 }
@@ -175,10 +181,7 @@ pub async fn reconcile(store: &SharedStore, held: &[Held], threshold_s: f64, now
             }
             // Close every open card whose worker is no longer held.
             let open: Vec<(String, String)> = {
-                let mut stmt = conn.prepare(
-                    "SELECT id, source_ref FROM issues WHERE source_ref LIKE 'steer-draft:%' \
-                     AND COALESCE(archived,0)=0 AND status NOT IN ('done','verified','discarded')",
-                )?;
+                let mut stmt = conn.prepare(OPEN_CARDS)?;
                 let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 rows.flatten().collect()
             };
@@ -234,6 +237,13 @@ mod tests {
         assert!(is_draft_hold("composer draft appeared before paste"));
         assert!(!is_draft_hold("session is in resume picker"));
         assert!(!is_draft_hold("unknown (no skip recorded since this process started)"));
+    }
+
+    #[test]
+    fn open_cards_are_found_through_their_index() {
+        let conn = crate::db::migrate::test_memdb();
+        let plan: String = conn.query_row(&format!("EXPLAIN QUERY PLAN {OPEN_CARDS}"), [], |r| r.get(3)).unwrap();
+        assert!(plan.contains("idx_issues_source_ref"), "{plan}");
     }
 
     async fn cards(store: &SharedStore) -> Vec<(String, String, String)> {

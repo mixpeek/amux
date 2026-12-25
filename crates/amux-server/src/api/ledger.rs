@@ -443,14 +443,17 @@ pub fn prune(conn: &Connection, cutoff_ms: i64) -> rusqlite::Result<usize> {
         &format!("SELECT MIN(seq) FROM _amux_ledger l WHERE l.ts >= ?1 OR l.hash IS NULL
                   OR EXISTS (SELECT 1 FROM _amux_ledger_holds h WHERE {HOLD_MATCH})"),
         [cutoff_ms], |r| r.get(0))?;
-    let held_stop: Option<i64> = conn.query_row(
-        &format!("SELECT MIN(seq) FROM _amux_ledger l WHERE EXISTS (SELECT 1 FROM _amux_ledger_holds h WHERE {HOLD_MATCH})"),
-        [], |r| r.get(0))?;
+    // Is the row it stopped at a held one? Asked of that row alone: looking for
+    // the first held row read the whole ledger when nothing was held, 5.5
+    // million rows from disk inside the writer (2026-12-25).
+    let held_stop: bool = conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM _amux_ledger l, _amux_ledger_holds h WHERE l.seq=?1 AND {HOLD_MATCH})"),
+        [stop], |r| r.get(0))?;
     let upto: Option<i64> = match stop {
         Some(s) => conn.query_row("SELECT MAX(seq) FROM _amux_ledger WHERE seq < ?1", [s], |r| r.get(0))?,
         None => conn.query_row("SELECT MAX(seq) FROM _amux_ledger", [], |r| r.get(0))?,
     };
-    if held_stop.is_some() && held_stop == stop {
+    if held_stop {
         let older: i64 = conn.query_row("SELECT COUNT(*) FROM _amux_ledger WHERE seq >= ?1 AND ts < ?2",
             rusqlite::params![stop, cutoff_ms], |r| r.get(0))?;
         counters::bump(&counters::HELD_BACK, older.max(0) as u64);
