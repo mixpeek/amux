@@ -3612,6 +3612,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/social/queue/{id}/reschedule",
         methods: &["POST"],
     },
+    RouteEntry {
+        path: "/api/social/queue/{id}/edit",
+        methods: &["POST"],
+    },
     // Posting slots and per-account analytics (api/social_slots.rs).
     RouteEntry {
         path: "/api/social/slots",

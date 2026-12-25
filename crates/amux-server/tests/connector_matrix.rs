@@ -573,6 +573,11 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
     let whatsapp = list["connectors"].as_array().unwrap().iter().find(|c| c["id"] == "whatsapp-native").unwrap();
     assert_eq!((whatsapp["auth"].as_str(), whatsapp["status"].as_str()), (Some("device"), Some("needs_auth")), "not linked: {whatsapp}");
     assert!(whatsapp["device"].get("pair_code").is_none(), "the pairing code is not listed: {whatsapp}");
+    for (id, status) in [("whatsapp-native", "needs_auth"), ("apple-health", "needs_device")] {
+        let (code, v) = rig.post(&format!("/api/connectors/{id}/test"), json!({})).await;
+        assert_eq!((code, v["ok"].as_bool(), v["status"].as_str()), (200, Some(false), Some(status)), "{id}: {v}");
+        assert!(!v.to_string().contains("pair_code"), "{id}: {v}");
+    }
     let health_row = |list: &Value| list["connectors"].as_array().unwrap().iter().find(|c| c["id"] == "apple-health").unwrap().clone();
     let row = health_row(&list);
     assert_eq!((row["auth"].as_str(), row["status"].as_str()), (Some("device"), Some("needs_device")), "no upload yet: {row}");

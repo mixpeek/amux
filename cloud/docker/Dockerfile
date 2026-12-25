@@ -87,6 +87,8 @@ COPY tools tools
 COPY browser-methods.toml browser-methods.toml
 # The skills amux ships: api/skills.rs embeds skills/amux-contribute.md with include_str!.
 COPY skills skills
+# api/workspace_plan.rs embeds tests/workspace-eval/cases.json with include_str!.
+COPY tests tests
 
 # --release is REQUIRED, not a preference. `rust-embed` is built without the
 # `debug-embed` feature, so a DEBUG binary reads the dashboard from

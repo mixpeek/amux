@@ -586,6 +586,15 @@ fn cred_source_label_keys(category: &str, all_set: bool, in_server_env: bool, ke
     }
 }
 
+/// The linked WhatsApp session's own status. Bounded: a link in progress holds
+/// the session lock, and a list or a test must not wait on it. A timeout reads
+/// as unmeasured, never as unlinked.
+async fn whatsapp_status() -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(2), crate::bridge::whatsapp_native::status())
+        .await
+        .unwrap_or_else(|_| json!({"measured": false, "why_unmeasured": "the WhatsApp session did not answer within 2 s"}))
+}
+
 /// A device row's status and detail: Apple Health from the last upload, the
 /// owner's WhatsApp from the linked-device session (`wa`, read once per list).
 fn device_status(id: &str, home: &std::path::Path, wa: &Value) -> (&'static str, Value) {
@@ -1556,11 +1565,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
     })
     .await
     .unwrap_or((false, None));
-    // Bounded: a link in progress holds the session lock, and the whole list
-    // must not wait on it. A timeout reads as unmeasured, never as unlinked.
-    let wa = tokio::time::timeout(std::time::Duration::from_secs(2), crate::bridge::whatsapp_native::status())
-        .await
-        .unwrap_or_else(|_| json!({"measured": false, "why_unmeasured": "the WhatsApp session did not answer within 2 s"}));
+    let wa = whatsapp_status().await;
     let items: Vec<Value> = REGISTRY
         .iter()
         .map(|p| {
@@ -3254,8 +3259,11 @@ async fn test_connection(
         return (parts.status, "test response unreadable").into_response();
     };
     if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-        // Waiting for the owner is not a test result.
-        if v.get("ok").is_some() && v["status"] != "needs_owner_approval" {
+        // Waiting for the owner is not a test result. A device's status is read
+        // live by the list, so a stored test could only contradict it: Test,
+        // then link, would have read "last live test failed".
+        let device = provider(&id).is_some_and(|p| matches!(p.auth, Auth::Device { .. }));
+        if v.get("ok").is_some() && v["status"] != "needs_owner_approval" && !device {
             record_test(&ctx.home, &id, &v);
         }
     }
@@ -3384,6 +3392,18 @@ async fn test_connection_inner(
             };
         }
         return Json(json!({"ok":false,"status":"needs_auth","measured":false,"detail":format!("connect first — POST /api/connectors/{}/auth",p.id)})).into_response();
+    }
+    // A device has no key to try: its test is what the device last said. It
+    // used to fall through to the key lookup below and panic there, which
+    // closed the connection on whoever pressed Test (2026-12-24).
+    if let Auth::Device { connect } = p.auth {
+        let wa = if p.id == "whatsapp-native" { whatsapp_status().await } else { Value::Null };
+        let (status, device) = device_status(p.id, &ctx.home, &wa);
+        let measured = device["measured"] != json!(false);
+        tracing::info!(target: "amux::connectors", id = p.id, status, measured, n_considered = 1, verdict = "device_connector_tested",
+            "a device connector was tested from its own status");
+        return Json(json!({"ok": status == "connected", "status": status, "measured": measured,
+            "detail": if status == "connected" { Value::Null } else { json!(connect) }, "device": device})).into_response();
     }
     if let Auth::LoginPassword { .. } = p.auth {
         let accounts = store_accounts(&ctx.home, p.id);
