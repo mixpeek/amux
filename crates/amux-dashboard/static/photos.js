@@ -991,7 +991,7 @@
     const videos = S.src.list({}).filter((it) => it.type === 'video').length;
     const pictures = S.src.count - videos;
     peopleSheet('Find people', '<p>Mixpeek looks for faces in ' + pictures.toLocaleString() + ' photos' + (videos ? ' and up to 6 frames from each of ' + videos.toLocaleString() + (videos === 1 ? ' video' : ' videos') : '') + '.</p>'
-      + '<p><b>Price:</b> Mixpeek lists $0.005 for each picture and $0.005 for each face in it. With two faces in every photo, that is about $' + Math.max(0.05, (pictures * 3 + videos * 6 * 3) * 0.005).toFixed(2) + ' for the whole library. A picture is sent once, so looking again covers only what is new.</p>'
+      + '<p><b>Price:</b> about $' + Math.max(0.05, (pictures + videos * 6) * 0.00226).toFixed(2) + ' for the whole library: $0.23 for 100 pictures, and at least $0.05 each time. A picture is sent once, so looking again covers only what is new.</p>'
       + '<p class="ph-hint">Mixpeek stores a set of numbers for each face. The names you give stay on this computer.</p>', 'Find people', async () => { await peopleCall({ find: true }); watchImport(); });
   }
   function openEditPerson(id) {
