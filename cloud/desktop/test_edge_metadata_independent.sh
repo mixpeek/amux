@@ -506,6 +506,24 @@ else
   fi
 fi
 
+# C8: Caddy's admin port on loopback answers root and Caddy, and nobody else. Port 2018 beside it is the control.
+id caddy >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin caddy
+reset_clean
+for p in 2018 2019; do (cd /var/empty 2>/dev/null || cd /opt; exec python3 -m http.server --bind 127.0.0.1 "$p") >/dev/null 2>&1 & done
+sleep 2
+port() { timeout 8 runuser -u "$1" -- /usr/bin/curl -s -o /dev/null --noproxy '*' --max-time 3 "http://127.0.0.1:$2/"; }
+if ! port amux 2019; then
+  void "C8: the port did not answer before the script ran"
+else
+  run_sut "$SAFE/run4.out"
+  for u in root caddy; do check "C8: $u reaches Caddy's admin port" port "$u" 2019; done
+  for u in "${USERS[@]}"; do check "C8: $u does not" not port "$u" 2019; check "C8: $u still reaches the port beside it" port "$u" 2018; done
+  run_sut "$SAFE/run5.out"
+  check "C8: a second run leaves it as it is" not port amux 2019
+  check "C8: no warning about it" not grep -q verdict=edge_caddy_admin_open "$SAFE/run5.out"
+fi
+kill $(jobs -p) 2>/dev/null
+
 echo
 [[ $void -gt 0 ]] && echo "$void void (not judged)"
 echo "$pass passed, $fail failed"

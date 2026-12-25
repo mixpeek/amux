@@ -98,14 +98,20 @@ U=/etc/apt/apt.conf.d/20auto-upgrades
 want_u=$'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n'
 [[ "$(cat "$U" 2>/dev/null)"$'\n' == "$want_u" ]] || { printf '%s' "$want_u" > "$U"; notes+=("unattended upgrades on"); }
 
-# ── The provider's metadata address, for root only ──
+# ── The provider's metadata address, for root only, and Caddy's admin port, for root and Caddy ──
+# Caddy's admin port (127.0.0.1:2019) takes a whole new configuration from whoever connects: a worker could have
+# turned the sign-in door off with one request. `systemctl reload caddy` runs as caddy, so it still may.
 # In ufw's own files, so it holds from boot. First in the chain: ufw accepts loopback and known
 # connections next. Web ports alone, since on Google's servers the same address answers DNS.
 meta=unchanged
 if [[ -f /etc/ufw/before.rules ]]; then
   meta=$(python3 - <<'EOF3'
-import os, re, sys
+import os, pwd, re, sys
 out = "unchanged"
+try:
+    caddy = pwd.getpwnam("caddy").pw_uid
+except KeyError:
+    caddy = None
 # fd00:ec2::254 is AWS's over IPv6.
 for path, chain, addrs in (("/etc/ufw/before.rules", "ufw-before-output", ["169.254.169.254"]),
                            ("/etc/ufw/before6.rules", "ufw6-before-output", ["fe80::a9fe:a9fe", "fd00:ec2::254"])):
@@ -116,7 +122,8 @@ for path, chain, addrs in (("/etc/ufw/before.rules", "ufw-before-output", ["169.
     s = re.sub(r"# amux-metadata begin\n.*?# amux-metadata end\n", "", old, flags=re.S)
     rule = "# amux-metadata begin\n" + "".join(
         f"-A {chain} -d {addr} -p tcp -m multiport --dports 80,443 -m owner ! --uid-owner 0 -j REJECT\n"
-        for addr in addrs) + "# amux-metadata end\n"
+        for addr in addrs) + (f"-A {chain} -o lo -p tcp --dport 2019 -m owner --uid-owner {caddy} -j ACCEPT\n" if caddy else "") + (
+        f"-A {chain} -o lo -p tcp --dport 2019 -m owner ! --uid-owner 0 -j REJECT\n# amux-metadata end\n")
     first = re.search(rf"^-A {chain} ", s, re.M)
     if not first:
         sys.exit(print("failed"))
@@ -131,11 +138,13 @@ print(out)
 EOF3
 )
   if [[ "$meta" == changed ]]; then
-    if ! ufw status 2>/dev/null | grep -q '^Status: active' || ufw reload >/dev/null 2>&1; then notes+=("metadata address for root only"); else meta=failed; fi
+    if ! ufw status 2>/dev/null | grep -q '^Status: active' || ufw reload >/dev/null 2>&1; then notes+=("metadata address and Caddy's admin port for root only"); else meta=failed; fi
   fi
 fi
 iptables -C ufw-before-output -d 169.254.169.254 -p tcp -m multiport --dports 80,443 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null \
   && meta=root_only || say "WARN verdict=edge_metadata_open rules=$meta any process can read this server's first-boot data"
+iptables -C ufw-before-output -o lo -p tcp --dport 2019 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null \
+  || say "WARN verdict=edge_caddy_admin_open rules=$meta any process can change this server's web configuration"
 
 # ── Behind an AWS load balancer (bootstrap.sh AMUX_EDGE=aws-alb) ──
 # The web ports admit only the load balancer's subnets, and nothing opens port 80. Caddy's file is
