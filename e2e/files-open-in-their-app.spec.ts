@@ -47,6 +47,11 @@ function folder(info: any, tag: string, files: Record<string, string>) {
   return dir;
 }
 const open = (page: Page, p: string) => page.evaluate(x => (window as any).openFilePreview(x), p);
+// Office files open in amux's preview first (owner, 2026-12-24); this is "Open in <app>" from the menu.
+const openInApp = async (page: Page, p: string) => {
+  await page.evaluate(x => (window as any).openFilePreview(x), p);
+  await page.evaluate(x => (window as any)._toolViewSwitch(x, false), p);
+};
 const frame = (page: Page) => page.locator('#file-body iframe.file-tool-frame');
 const inside = (page: Page) => page.frameLocator('#file-body iframe.file-tool-frame');
 
@@ -54,11 +59,11 @@ test('a CSV opens in the spreadsheet app and a save writes the same CSV back', a
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const dir = folder(info, 'csv', { 'plain.csv': 'Region,Revenue\nNorth,12\n', 'sales.csv': 'Region,ZIP\nNorth,01234\nSouth,00501\n' });
   await install(page);
-  await open(page, path.join(dir, 'plain.csv'));
+  await openInApp(page, path.join(dir, 'plain.csv'));
   await expect(inside(page).locator('#status')).toHaveText('opened plain.csv');   // numbers stay numbers
 
   const f = path.join(dir, 'sales.csv');
-  await open(page, f);
+  await openInApp(page, f);
   await expect(inside(page).locator('#status')).toHaveText('opened sales.csv as text');
   await inside(page).locator('#doc').fill('Region,ZIP\nNord,01234\nSouth,00501\n');
   await inside(page).locator('#save').click();
@@ -78,7 +83,7 @@ test('Edit on a CSV in the app shows the saved text and asks before dropping cha
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const dir = folder(info, 'edit', { 'sales.csv': 'a,b\n1,2\n' }), f = path.join(dir, 'sales.csv');
   await install(page);
-  await open(page, f);
+  await openInApp(page, f);
   await expect(inside(page).locator('#status')).toHaveText('opened sales.csv');
   await inside(page).locator('#doc').fill('a,b\n1,3\n');
   await inside(page).locator('#save').click();
@@ -99,7 +104,7 @@ test('a CSV shows in the built-in table with no app, or when the app would chang
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const dir = folder(info, 'builtin', { 'zip.csv': 'Region,ZIP\nNorth,01234\n' });
   await install(page, APPS, true);
-  await open(page, path.join(dir, 'zip.csv'));
+  await openInApp(page, path.join(dir, 'zip.csv'));
   await expect(page.locator('#file-body')).toHaveClass(/file-csv/);
   await expect(page.locator('#file-body')).toContainText('01234');
   await expect(frame(page)).toHaveCount(0);
@@ -122,6 +127,11 @@ test('each format goes to its app; pictures, code and a phone\'s PDFs stay in th
   await install(page);
   for (const [n, app] of Object.entries(to)) {
     await open(page, path.join(dir, n));
+    if (/^[b-f]\./.test(n)) {   // Office: the preview first, the app when asked
+      await expect(page.locator('#file-title')).toContainText(n);
+      await expect(frame(page), n + ' opens in the preview').toHaveCount(0);
+      await page.evaluate(x => (window as any)._toolViewSwitch(x, false), path.join(dir, n));
+    }
     await expect(frame(page), n).toHaveAttribute('src', new RegExp(`/tools/${app}/`));
     await expect(inside(page).locator('#status'), n).toHaveText('opened ' + n);
   }

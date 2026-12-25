@@ -40764,9 +40764,10 @@ function _toolsFor(path) {
 }
 // FILE OPEN DEFAULTS (owner, 2026-12-24: "default all file opens to the native
 // amux file preview with an option to switch to craft apps, unless the file ext
-// is specific to the craft app, for example pdf"). These formats have a craft app
-// available from the menu. Extensions in _CRAFT_DEFAULT_EXTS (e.g. .pdf) still
-// open in their craft app by default; all others open in the native viewer.
+// is specific to the craft app, for example pdf"). So Word, Excel, CSV and
+// PowerPoint (_PREVIEW_FIRST_EXTS), which amux draws itself, open in its preview
+// with their app in the menu. An app's own format (.anicraft, .tcraft) and the
+// ones amux has nothing to draw with (.psd, .dwg, .fla) open in the app.
 // Left out on purpose, with "Edit" in the ⋯ menu where an app takes them:
 // pictures, video and sound (opened to be looked at or played, which the
 // built-in viewers do at once) and text, code, Markdown and HTML (amux's editors).
@@ -40777,20 +40778,24 @@ const _TOOL_VIEW_EXTS = [
   '.pdf', '.psd', '.psb', '.ai', '.fig', '.sketch', '.xd', '.idml', '.indd',
   '.dxf', '.dwg', '.dng', '.lottie', '.fla',
 ];
-const _CRAFT_DEFAULT_EXTS = ['.pdf'];
+const _PREVIEW_FIRST_EXTS = [
+  '.xlsx', '.xls', '.xlsm', '.xlsb', '.ods', '.csv', '.tsv',
+  '.docx', '.docm', '.dotx', '.doc', '.odt', '.rtf',
+  '.pptx', '.pptm', '.ppsx', '.potx', '.ppt', '.pps', '.pot',
+];
 let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
 // ON A PHONE THE BUILT-IN VIEWER IS THE DEFAULT (owner, 2026-12-23: "on mobile it
 // should use the lightweight non craft version of everything with an option to
 // switch"). A Craft app is a large download that sat on "Loading GridCraft..." on
 // a phone; the ⋯ menu's "Open in <app>" still opens it, for that file.
-let _fileAppView = '';    // the path the owner asked to open in its app on a phone
+let _fileAppView = '';    // the path the owner asked to open in its app, where the preview comes first
 function _toolPhone() {
   try { return !!(window.matchMedia && matchMedia('(max-width: 700px)').matches); } catch (e) { return false; }
 }
 function _toolQuick(path) {
   if (_fileQuickView === path) return true;
   if (_toolPhone() && _fileAppView !== path) return true;
-  if (!_CRAFT_DEFAULT_EXTS.includes(_toolExt(path)) && _fileAppView !== path) return true;
+  if (_PREVIEW_FIRST_EXTS.includes(_toolExt(path)) && _fileAppView !== path) return true;
   return false;
 }
 function _toolViewerFor(path) {
