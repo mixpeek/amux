@@ -164,7 +164,7 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
-    fn from_body(body: &Value) -> Self {
+    pub(crate) fn from_body(body: &Value) -> Self {
         let s = |k: &str| body[k].as_str().unwrap_or("").trim().to_string();
         Engine { provider: s("provider").to_ascii_lowercase(), model: s("model") }
     }
@@ -226,7 +226,7 @@ async fn repo_of(worker: &str) -> Option<String> {
     git(&dir, &["rev-parse", "--show-toplevel"]).await.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-async fn git(dir: &str, args: &[&str]) -> Option<String> {
+pub(crate) async fn git(dir: &str, args: &[&str]) -> Option<String> {
     let run = tokio::process::Command::new("git").arg("-C").arg(dir).args(args)
         .stdin(std::process::Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(std::time::Duration::from_secs(8), run).await.ok()?.ok()?;
@@ -241,11 +241,8 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     let text = body["text"].as_str().unwrap_or("").trim().to_string();
     // A retry of a start whose answer was lost names the terminal it made.
     let request: String = body["request_id"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
-    static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one_at_a_time = STARTING.lock().await;
-    if let Some((name, title)) = started_by_request(&request) {
-        tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_start_repeated", "a repeated start was answered with the terminal it already made");
-        return Json(json!({"ok": true, "name": name, "title": title, "repeated": true})).into_response();
+    if let Some(r) = repeated(&request) {
+        return r;
     }
     let picked = match picked_dir(&body) {
         Ok(d) => d,
@@ -272,6 +269,39 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
         },
         other => return refuse(StatusCode::BAD_REQUEST, format!("checkout is \"scratch\" or \"copy\", not \"{other}\"")),
     };
+    let yolo = body["yolo"].as_bool().unwrap_or(false);
+    launch(state, headers, Launch { text, title: None, request, worker, picked, repo, yolo, engine: Engine::from_body(&body) }).await
+}
+
+/// The answer to a start whose first answer was lost.
+fn repeated(request: &str) -> Option<Response> {
+    let (name, title) = started_by_request(request)?;
+    tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_start_repeated", "a repeated start was answered with the terminal it already made");
+    Some(Json(json!({"ok": true, "name": name, "title": title, "repeated": true})).into_response())
+}
+
+/// A start with its choices made: `POST /api/work`, and an opportunity's (`opportunities.rs`).
+#[derive(Default)]
+pub(crate) struct Launch {
+    pub text: String,
+    /// Named by the caller; None names it from the text.
+    pub title: Option<String>,
+    pub request: String,
+    pub worker: String,
+    pub picked: Option<String>,
+    /// The repository it gets its own copy of.
+    pub repo: Option<String>,
+    pub yolo: bool,
+    pub engine: Engine,
+}
+
+pub(crate) async fn launch(state: AppState, headers: HeaderMap, l: Launch) -> Response {
+    let Launch { text, title: named, request, worker, picked, repo, yolo, engine } = l;
+    static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = STARTING.lock().await;
+    if let Some(r) = repeated(&request) {
+        return r;
+    }
     let mut taken = outcome_plan::taken_names(&crate::config::amux_home());
     if let Some(repo) = &repo {
         // A folder already there is someone's checkout, and a start would reuse it.
@@ -282,7 +312,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     // words of "Can u go thru all the wt- folders" (owner, 2026-12-22).
     // The words name it at once and the model's name follows: waiting for the
     // model cost 2.4 s before anything had started.
-    let title = title_of(&text);
+    let title = named.clone().unwrap_or_else(|| title_of(&text));
     let base = if text.is_empty() { "terminal".to_string() } else { slug_of(&title) };
     // The id, folder and tmux session are never reused: a short code follows the words
     // ("speech-to-7k2f"), so an old terminal's folder, conversation or history is never
@@ -290,8 +320,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     let name = outcome_plan::unique(&format!("{base}-{}", short_code()), &taken);
     let in_picked = picked.is_some();
     let dir = picked.unwrap_or_else(|| scratch_dir(&name).to_string_lossy().into_owned());
-    let engine = Engine::from_body(&body);
-    let mut create = create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir, &engine);
+    let mut create = create_body(&name, &title, &text, yolo, &dir, &engine);
     create["work_for"] = json!(worker);
     if let Some(repo) = repo {
         create["dir"] = json!(repo);
@@ -302,7 +331,9 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     if !made.status().is_success() {
         return made;
     }
-    name_later(&name, &text);
+    if named.is_none() {
+        name_later(&name, &text);
+    }
     if !request.is_empty() {
         sv::set_env_key(&name, REQUEST_KEY, &request);
     }

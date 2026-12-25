@@ -132,6 +132,7 @@ pub mod ids {
     pub const HEARTBEAT: &str = "heartbeat";
     pub const TAILNET_WATCH: &str = "tailnet-watch";
     pub const TOOLS_SYNC: &str = "tools-sync";
+    pub const PIPELINE_OPPORTUNITIES: &str = "pipeline-opportunities";
     pub const SIGNATURES: &str = "signatures";
     pub const TELEGRAM_POLL: &str = "telegram-poll";
     pub const BRIDGE_OUTBOUND: &str = "bridge-outbound";
@@ -210,6 +211,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::HEARTBEAT,
     ids::TAILNET_WATCH,
     ids::TOOLS_SYNC,
+    ids::PIPELINE_OPPORTUNITIES,
     ids::SIGNATURES,
     ids::TELEGRAM_POLL,
     ids::BRIDGE_OUTBOUND,
@@ -706,6 +708,14 @@ pub const CATALOG: &[Doc] = &[
         env: NO_ENV,
         pref: None,
         detail: None,
+    },
+    Doc {
+        id: ids::PIPELINE_OPPORTUNITIES,
+        name: "Pipeline opportunities",
+        purpose: "Every hour, computes where CI/CD time or money can be cut from the land gate's receipts and GitHub's run lists (scripts/cicd_opportunities.py, no model), follows the work started on one to main, and measures what it saved. Idle on a server whose lands were never checked. Starts work by itself only when the owner turned that on.",
+        env: &[EnvControl { var: "AMUX_PIPELINE_OPPORTUNITIES_SECS", effect: "0 stops the hourly job; the last list stays and a person can still ask for a new one", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/pipelines/opportunities"),
     },
     Doc {
         id: ids::TOOLS_SYNC,
