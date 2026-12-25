@@ -23,6 +23,9 @@
 # is retried after AMUX_PREBUILD_RETRY_S (600).
 set -euo pipefail
 
+# The launcher runs a copy of this file; bash has it open, so it can go now.
+[ -z "${AMUX_PREBUILD_SELF:-}" ] || [ "$AMUX_PREBUILD_SELF" != "$0" ] || rm -f -- "$0"
+
 REPO="${1:?repo}"
 SHA="${2:?sha}"
 LOG="${AMUX_RS_BUILD_LOG:-$HOME/.amux/logs/rust-auto-build.log}"
@@ -73,11 +76,20 @@ if [ -n "${AMUX_DEPLOY_JOBS:-}" ]; then JOBS="$AMUX_DEPLOY_JOBS"
 elif [ "$(uname -s)" = Darwin ]; then JOBS="$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || echo 2)"
 else JOBS="${CARGO_BUILD_JOBS:-2}"; fi
 NICE="${AMUX_DEPLOY_NICE:-10}"
+# On a strained host, the builder's own yield (rust-auto-build.sh strained-yield).
+# Until 2026-12-25 a prebuild was killed within a minute, so this never mattered.
+LOAD1="${AMUX_TEST_LOAD1:-$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg 2>/dev/null)}"
+CORES="${AMUX_TEST_CORES:-$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+if awk -v l="${LOAD1:-0}" -v c="${CORES:-1}" -v t="${AMUX_DEPLOY_STRAINED_LOAD_PER_CORE:-1.5}" 'BEGIN{exit !(c>0 && t>0 && l/c >= t)}'; then
+  [ "${NICE:-0}" -lt 10 ] 2>/dev/null && NICE=10
+  HALF=$(( CORES / 2 )); [ "$HALF" -lt 2 ] && HALF=2
+  [ "${JOBS:-0}" -gt "$HALF" ] 2>/dev/null && JOBS="$HALF"
+fi
 # The committed wrapper at this commit, never the shared checkout's.
 CARGO="${AMUX_PREBUILD_CARGO:-$STABLE/scripts/safe-cargo.sh}"
-say "started jobs=$JOBS nice=$NICE verdict=prebuild_started"
+say "started jobs=$JOBS nice=$NICE load=${LOAD1:-unread} verdict=prebuild_started"
 t0=$(date +%s)
-if (cd "$STABLE" && CARGO_TARGET_DIR="$TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$JOBS" nice -n "$NICE" "$CARGO" build --profile deploy -p amux-server) > "$OUT" 2>&1; then
+if (cd "$STABLE" && AMUX_CARGO_DEPLOY_TURN=1 CARGO_TARGET_DIR="$TARGET" CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$JOBS" nice -n "$NICE" "$CARGO" build --profile deploy -p amux-server) > "$OUT" 2>&1; then
   echo "$SHA" > "$DONE"; rm -f "$FAILED"
   say "done elapsed_s=$(( $(date +%s) - t0 )) verdict=prebuild_done"
 else

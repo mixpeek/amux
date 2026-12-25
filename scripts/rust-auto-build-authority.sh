@@ -286,10 +286,15 @@ if r: print(int(min(dt.datetime.fromisoformat(x["created_at"].replace("Z","+00:0
 # commit, in a scratch worktree. A pass is the gate's verdict; a failure or an
 # error says nothing, and the walk waits for GitHub as before. Once per sha.
 # AMUX_DEPLOY_LOCAL_GATE=0 turns it off.
-# Start rust-prebuild.sh on <sha> in the background when its Rust inputs differ from
-# the last prebuilt commit, so the deploy compile overlaps the local gate. Same guards
-# as the prebuild below (off switch, once per sha, a failed one rests 10 minutes).
-early_prebuild() { # <sha>
+# Start rust-prebuild.sh on <sha> in the background when it changes something the
+# compile reads, so the deploy compile overlaps the local gate. Off switch, once per
+# sha, a failed one rests 10 minutes.
+#
+# IN ITS OWN SESSION (2026-12-25). launchd kills what is left of a job's process
+# group when the job exits, and nohup does not leave the group: of 581 prebuilds
+# started, 1 finished. Every other one compiled for the length of the gate, was
+# killed when the pass ended, and the builder started the same compile again.
+start_prebuild() { # <sha> <what for> <verdict>
   local sha="$1" done pre
   [ "${AMUX_DEPLOY_PREBUILD:-1}" = 1 ] && [ -f "$WORK/scripts/rust-prebuild.sh" ] || return 0
   # Absent until the first prebuild finishes; under set -e a bare failed
@@ -298,13 +303,34 @@ early_prebuild() { # <sha>
   [ "$done" != "$sha" ] || return 0
   { [ "$(cat "$HOME/.amux/prebuild-done.failed" 2>/dev/null)" = "$sha" ] \
       && [ -n "$(find "$HOME/.amux/prebuild-done.failed" -mmin -10 2>/dev/null)" ]; } && return 0
-  [ -n "$done" ] && git -C "$REPO" diff --quiet "$done" "$sha" -- crates Cargo.toml Cargo.lock 2>/dev/null && return 0
-  pgrep -f "rust-prebuild.*$sha" >/dev/null 2>&1 && return 0
+  [ -n "$done" ] && ! compile_inputs_differ "$done" "$sha" && return 0
+  # A docs, script or dashboard commit goes live on the binary already
+  # installed (rust-auto-build.sh restamp_without_compile). Compiling it holds
+  # the builder's lock against that and gives nothing back.
+  local installed
+  installed=$(sed -n 's/.*"compiled_at": *"\([0-9a-f]\{40\}\)".*/\1/p' "${AMUX_RS_INSTALL:-$HOME/.local/bin/amux-server-rs}.identity.json" 2>/dev/null || true)
+  if [ -n "$installed" ] && ! compile_inputs_differ "$installed" "$sha"; then return 0; fi
+  # Its command line is the copy's path below, then the repo and the sha.
+  pgrep -f "amux-prebuild-sh.*$sha" >/dev/null 2>&1 && return 0
+  # From a copy of the target's script: this worktree moves on the next pass,
+  # and bash reads a running script by offset. The copy removes itself.
   pre=$(mktemp "${TMPDIR:-/tmp}/amux-prebuild-sh.XXXXXX") || return 0
   cp "$WORK/scripts/rust-prebuild.sh" "$pre"
-  ( nohup bash "$pre" "$REPO" "$sha" >/dev/null 2>&1; rm -f "$pre" ) &
+  AMUX_PREBUILD_SELF="$pre" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' \
+    bash "$pre" "$REPO" "$sha" </dev/null >/dev/null 2>&1 &
   disown 2>/dev/null || true
-  say "PREBUILD tip $sha alongside the local gate (pid $!) verdict=prebuild_launched_early"
+  say "PREBUILD tip $sha $2 (pid $!) verdict=$3"
+}
+# Whether two commits differ in anything the compile reads apart from the
+# dashboard, which is served from a snapshot. The includes outside crates/ are
+# the list the builder last read (rust-auto-build.sh compile_includes); without
+# it only crates/ and the manifests count. An unreadable commit counts as differing.
+compile_inputs_differ() { # <a> <b>
+  local paths=() p
+  while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done \
+    < <(sed 1d "${AMUX_RS_BUILD_STAMP:-$HOME/.amux/rust-build-stamp}.includes" 2>/dev/null || true)
+  ! git -C "$REPO" diff --quiet "$1" "$2" -- crates Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo \
+    ${paths[@]+"${paths[@]}"} ':(exclude)crates/amux-dashboard/static' 2>/dev/null
 }
 
 local_gate() { # <sha>: prints green when gate.yml's steps pass here
@@ -393,7 +419,7 @@ if [ "${AMUX_DEPLOY_CI_GATE:-1}" != "0" ]; then
       # Compile while the gate runs, not after it: with the gate local and
       # synchronous, the prebuild below (which waits for a pending verdict) started
       # only once the gate had passed, so 73c7a9f32 gated for 101 s and then compiled.
-      early_prebuild "$sha"
+      start_prebuild "$sha" "alongside the local gate" prebuild_launched_early
       [ "$(local_gate "$sha")" = green ] && v=green
     fi
     [ -n "$tip_state" ] || tip_state="$v"
@@ -445,23 +471,12 @@ else
   printf '%s\n' "$REPO" > "$MARKER"
 fi
 
-# Before the pass below, which takes about 10 s and is the gap between a push
-# and its compile. BUILD WHILE CI RUNS (owner, 2026-10-29: "we need to speed up how this
+# BUILD WHILE CI RUNS (owner, 2026-10-29: "we need to speed up how this
 # works"). With the tip still pending, compile it now in the builder's stable
 # directory, so when it goes green its activation finds nothing to compile.
-# From a copy of the target's script, in the background: this worktree moves
-# on the next pass, and bash reads a running script by offset.
 # AMUX_DEPLOY_PREBUILD=0 turns it off.
-if [ "${AMUX_DEPLOY_PREBUILD:-1}" = 1 ] && [ "$target" != "$tip" ] && [ "${tip_state:-}" = pending ] \
-   && [ -f "$WORK/scripts/rust-prebuild.sh" ] && [ "$(cat "$HOME/.amux/prebuild-done" 2>/dev/null)" != "$tip" ] \
-   && ! { [ "$(cat "$HOME/.amux/prebuild-done.failed" 2>/dev/null)" = "$tip" ] \
-          && [ -n "$(find "$HOME/.amux/prebuild-done.failed" -mmin -10 2>/dev/null)" ]; } \
-   && ! git -C "$REPO" diff --quiet "$target" "$tip" -- crates Cargo.toml Cargo.lock 2>/dev/null; then
-  pre=$(mktemp "${TMPDIR:-/tmp}/amux-prebuild-sh.XXXXXX")
-  cp "$WORK/scripts/rust-prebuild.sh" "$pre"
-  ( nohup bash "$pre" "$REPO" "$tip" >/dev/null 2>&1; rm -f "$pre" ) &
-  disown 2>/dev/null || true
-  say "PREBUILD tip $tip while its CI runs (pid $!) verdict=prebuild_launched"
+if [ "$target" != "$tip" ] && [ "${tip_state:-}" = pending ]; then
+  start_prebuild "$tip" "while its CI runs" prebuild_launched
 fi
 say "BUILD $target from detached $REF worktree=$WORK (source checkout=$REPO)"
 # The builder's own authority check compares against this ref, so hand it the
