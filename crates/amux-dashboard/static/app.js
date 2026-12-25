@@ -482,6 +482,14 @@ function _icon(name, cls, label) {
   return '<svg class="ic' + (cls ? ' ' + cls : '') + '" data-ic="' + name + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' + a + '>' + body + '</svg>';
 }
 
+// The amux mark with work running through its lanes, for a screen or pane that
+// is loading. cls: 'sm' (18px, beside a line of text), 'lg' (40px, a whole
+// screen), or nothing (28px). The words beside it say what is loading, so it is
+// hidden from screen readers. The boot screen in index.html holds a copy.
+function _amuxLoader(cls) {
+  return '<span class="amux-loader' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><i></i><i></i><i></i></span>';
+}
+
 // Populate tab-ico spans from data-ic attributes at load time
 (function () {
   const fill = () => document.querySelectorAll('.tab-ico[data-ic], .bw-ic[data-ic]').forEach(el => {
@@ -11877,7 +11885,7 @@ function render() {
           '<span style="color:var(--dim);font-size:var(--fs-lg);">This is a connection problem, not an ' +
           'empty workspace. Workers may exist and be unreachable.</span><br>' +
           '<a href="/api/_clear_sw" style="color:var(--accent);font-size:var(--fs-md);">Clear cache &amp; reload</a></div>'
-        : '<div class="empty"><span class="loading-spinner"></span>Connecting to server…<br>' +
+        : '<div class="empty">' + _amuxLoader() + 'Connecting to server…<br>' +
           '<a href="/api/_clear_sw" style="color:var(--dim);font-size:var(--fs-sm);margin-top:var(--space-2);display:inline-block;">Stuck? Clear cache</a></div>');
     } else {
       _setCardsHtml(el, '<div class="empty">' + (sessions.some(s => s.lifecycle === 'paused') ? 'No active workers. Resume a paused worker to continue.' : 'No workers yet.<br>Tap <strong>+</strong> to create one.') +
@@ -16509,7 +16517,7 @@ function _workStartPane() {
   const live = _workStartLive[st.id] || {}, id = escJs(st.id);
   const html = '<div class="home-starting" role="status">' + (st.text ? '<div class="chat-msg chat-user"><div class="chat-bubble">' + esc(st.text) + '</div></div>' : '')
     + (live.failed ? '<div class="home-starting-say failed">Not started: ' + esc(live.failed) + '</div><div class="home-card-actions"><button type="button" class="btn primary" onclick="_workStartRun(_workStarts().find(x=>x.id===\'' + id + '\'))">Try again</button><button type="button" class="btn" onclick="_workStartCancel(\'' + id + '\')">Edit it</button></div>'
-      : '<div class="home-starting-say"><span class="home-ring" aria-hidden="true"></span>' + esc(live.say || 'Opening a terminal') + '</div>') + '</div>';
+      : '<div class="home-starting-say">' + _amuxLoader('sm') + esc(live.say || 'Opening a terminal') + '</div>') + '</div>';
   if (el.innerHTML !== html) el.innerHTML = html;
   return true;
 }
@@ -23030,7 +23038,7 @@ function _peekCliEnter() {
   lastPeekHTML = ''; _lastLiveHTML = ''; _lastPeekRaw = ''; _peekHistoryRaw = ''; _peekHistoryHTML = '';
   _peekEtag = null; _peekLiveEtag = null; _peekModePainted = null;
   const body = document.getElementById('peek-body');
-  if (body && !_peekCli.state) body.innerHTML = '<div class="peek-loading"><div class="peek-spin-lg"></div><span>Opening the terminal…</span></div>';
+  if (body && !_peekCli.state) body.innerHTML = '<div class="peek-loading">' + _amuxLoader() + '<span>Opening the terminal…</span></div>';
   _peekCliOpen(false);
 }
 function _peekCliLeave() {
@@ -23414,7 +23422,7 @@ function _chatMount(name, host) {
   if (body) {
     body.classList.add('peek-chat');
     if (body.id === 'peek-body') document.getElementById('peek-overlay')?.classList.add('chat-look');
-    body.innerHTML = '<div class="peek-loading"><div class="peek-spin-lg"></div><span>Loading chat…</span></div>';
+    body.innerHTML = '<div class="peek-loading">' + _amuxLoader() + '<span>Loading chat…</span></div>';
     // Follow the stream only while the reader is at the bottom; scrolling up
     // to read earlier output pins the view until they come back down.
     _chat.onScroll = () => {
@@ -24454,7 +24462,7 @@ function openPeek(name, opts) {
   const _peekTask = _peekSess && _peekSess.task_name;
   _bindPeekTaskIdentity(_peekSess, openIdentity);
   updatePeekStatus();
-  document.getElementById('peek-body').innerHTML = '<div class="peek-loading"><div class="peek-spin-lg"></div><span>Loading latest…</span></div>';
+  document.getElementById('peek-body').innerHTML = '<div class="peek-loading">' + _amuxLoader() + '<span>Loading latest…</span></div>';
   // Get terminal bytes on the wire before badge, message and settings reads
   // compete for the browser's connections. The view identity is now ready.
   _peekLastChangeMs = performance.now();

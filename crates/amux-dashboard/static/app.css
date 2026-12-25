@@ -4106,11 +4106,6 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: var(--space-3); padding: var(--space-10) var(--space-5); color: var(--dim); font-size: var(--fs-lg);
   }
-  .peek-loading .peek-spin-lg {
-    width: 22px; height: 22px; border-radius: var(--radius-round);
-    border: 2.5px solid var(--border); border-top-color: var(--accent);
-    animation: peek-spin 0.7s linear infinite;
-  }
 
   /* Habits */
   .habit-card {
@@ -4359,14 +4354,29 @@
   }
   .conn-status.offline::before { background: color-mix(in srgb, var(--red) 80%, var(--on-solid)); }
 
-  /* Loading spinner */
-  @keyframes _spin { to { transform: rotate(360deg); } }
-  .loading-spinner {
-    width: 18px; height: 18px; border: 2px solid var(--border);
-    border-top-color: var(--accent); border-radius: var(--radius-round);
-    animation: _spin 0.8s linear infinite;
-    display: inline-block; vertical-align: middle; margin-right: var(--space-2);
-  }
+  /* The amux loader: the mark, with work running through its three lanes. For a
+     screen or a pane that is loading (16px and up); a button or a row keeps its
+     small spinner. Markup: _amuxLoader() in app.js. Only transforms move, so it
+     keeps running while the page is busy booting. It stays quiet: the color of the
+     words beside it, 40px at most, and it fades in after a moment, so a quick load
+     never flashes a logo. Same timing as the EffectCraft
+     project in site/brand/loader, and the rules are on amux.io/brand. */
+  .amux-loader { --loader-size: 28px; position: relative; display: inline-block; flex: none; width: var(--loader-size); height: var(--loader-size); color: var(--dim); animation: amux-loader-in 0.3s ease-out 0.2s both; }
+  .amux-loader.sm { --loader-size: 18px; }
+  .amux-loader.lg { --loader-size: 40px; }
+  .amux-loader::before { content: ''; position: absolute; inset: 0; background: currentColor;
+    -webkit-mask: var(--loader-legs) center / 100% 100% no-repeat; mask: var(--loader-legs) center / 100% 100% no-repeat;
+    --loader-legs: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cmask id='m'%3E%3Crect width='64' height='64' fill='white'/%3E%3Crect x='9.5' y='34' width='45' height='12' rx='6' fill='black'/%3E%3C/mask%3E%3Cpath mask='url(%23m)' d='M32 9 L11 55 M32 9 L53 55' stroke='black' stroke-width='7' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E"); }
+  .amux-loader i { position: absolute; left: 18.75%; top: 57.03%; width: 17.19%; height: 10.94%; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .amux-loader i:nth-child(2) { left: 41.41%; }
+  .amux-loader i:nth-child(3) { left: 64.06%; }
+  .amux-loader i::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--accent); animation: amux-loader 2s cubic-bezier(.65, 0, .35, 1) infinite both; }
+  .amux-loader i:nth-child(2)::before { animation-delay: 0.2s; }
+  .amux-loader i:nth-child(3)::before { animation-delay: 0.4s; }
+  @keyframes amux-loader-in { from { opacity: 0; } }
+  @keyframes amux-loader { 0% { transform: translateX(-100%); } 25%, 60% { transform: none; } 80%, 100% { transform: translateX(100%); } }
+  @media (prefers-reduced-motion: reduce) { .amux-loader, .amux-loader i::before { animation: none; } }
+  .empty > .amux-loader { display: block; margin: 0 auto var(--space-3); }
 
   /* Queue modal */
   .queue-overlay {
@@ -12827,7 +12837,6 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-starting { max-width: 680px; width: 100%; margin: 0 auto; padding: var(--space-6) var(--space-4); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-4); }
 .home-starting-say { display: flex; align-items: center; gap: var(--space-2-5); color: var(--dim); font-size: var(--fs-lg); }
 .home-starting-say.failed { color: var(--red); }
-.home-starting-say .home-ring { width: 18px; height: 18px; border-width: 2px; }
 .home-chatx { display: none; flex: 1; min-height: 0; flex-direction: column; }
 .home-view.thread .home-chatx { display: flex; }
 .home-view.thread .home-main { display: none !important; }
@@ -12882,10 +12891,6 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-ico { width: 40px; height: 40px; border-radius: var(--radius-xl); }
 .home-see-all { flex: none; min-height: 44px; color: var(--dim); }
 .home-see-all::after { content: ' \2192'; }
-.home-ring { flex: none; width: 32px; height: 32px; border-radius: var(--radius-round); border: 3px solid color-mix(in srgb, var(--accent) 18%, transparent);
-  border-top-color: var(--accent); animation: home-spin 1.1s linear infinite; }
-@keyframes home-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .home-ring { animation: none; border-right-color: var(--accent); } }
 #home-chat .home-pane-body { padding-top: var(--space-1-5); padding-bottom: var(--space-1-5); }
 @media (max-width: 600px) {
   .home-pane-body { padding-left: var(--space-3); padding-right: var(--space-3); }

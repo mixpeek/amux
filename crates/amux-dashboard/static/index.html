@@ -125,7 +125,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-home-pendi
 setTimeout(function(){document.documentElement.classList.remove('boot-peek-pending');},12000);}}catch(e){}})();
 </script>
 <div id="js-fallback" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:var(--space-4);z-index:99999;background:var(--bg);color:var(--dim);font-family:var(--font-ui);">
-  <div style="font-size:var(--fs-3xl);">Loading amux...</div>
+  <span class="amux-loader lg" aria-hidden="true"><i></i><i></i><i></i></span>
+  <div style="font-size:var(--fs-base);">Loading amux…</div>
   <div id="js-fallback-retry" style="display:none;text-align:center;">
     <div id="js-fallback-msg" style="margin-bottom:var(--space-3);color:var(--dim);">Still loading. A slow connection can take a moment.</div>
     <button class="btn" onclick="location.reload()">Reload</button>
