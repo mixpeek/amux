@@ -530,7 +530,10 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // its CSS-zoom path, and at 110% the spreadsheet editor selected the
         // wrong cell (2026-10-26; the page's zoom-mode beacon read apple_webkit:false).
         cfg.applicationNameForUserAgent = "Amux-Desktop/2.0"
-        webView = WKWebView(frame: .zero, configuration: cfg)
+        // Right-click on an amux link opens it in a tab, window or split (amux-linkmenu.swift).
+        LinkMenuHandler.install(cfg)
+        let linkWeb = LinkMenuWebView(frame: .zero, configuration: cfg)
+        webView = linkWeb
         QuietTestCopy.keepRendering(webView)
         webView.allowsMagnification = true
         webView.allowsBackForwardNavigationGestures = true
@@ -559,6 +562,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window.contentView = webView
         super.init(window: window)
         window.delegate = self
+        linkWeb.owner = self
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxWindowLabel")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxWindowLabel")
         // The page's Split button (app.js _nativeSplit): this page again in a

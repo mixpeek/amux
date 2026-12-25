@@ -1309,6 +1309,8 @@ extension AppDelegate {
                     sub.performActionForItem(at: i); chosen = true
                 }
             }
+        // A link's right-click menu (amux-linkmenu.swift, link-context-menu-e2e.py).
+        case "/link-menu": linkMenuTestHook(q)
         case "/menu-move-tab": arrangeTarget?.moveTabToNewWindow(NSMenuItem())
         case "/close-tab": arrangeTarget?.performClose(nil)
         case "/new-window": newWindow(nil)
