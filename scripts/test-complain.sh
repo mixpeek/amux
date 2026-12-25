@@ -3,7 +3,7 @@
 # happened, how to reproduce it and what it cost, and a task gets two.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-H=$(mktemp -d -t complain-test)
+H=$(mktemp -d -t complain-test.XXXXXX)
 trap 'rm -rf "${H:?}"' EXIT
 # Outside a pane, so the CLI takes the identity from the environment (inside
 # one it corrects a stale AMUX_SESSION from the pane name, AMUX-4033).

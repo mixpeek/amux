@@ -3597,6 +3597,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/social/queue/{id}/edit",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/social/queue/{id}/approve",
         methods: &["POST"],
     },

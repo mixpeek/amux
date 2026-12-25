@@ -629,7 +629,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn eval_cases_through_the_real_planner() {
-        let cases: Value = serde_json::from_str(include_str!("../../../../tests/workspace-eval/cases.json")).unwrap();
+        let cases: Value = serde_json::from_str(
+            // Read when it runs: compiled in, every test build needs tests/, which the cloud image does not copy.
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/workspace-eval/cases.json")).unwrap(),
+        )
+        .unwrap();
         let mut plans = Map::new();
         for c in cases["cases"].as_array().unwrap() {
             let started = std::time::Instant::now();
