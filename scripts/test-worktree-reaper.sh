@@ -13,13 +13,15 @@ ok()   { printf '  ok   %s\n' "$*"; }
 bad()  { printf '  FAIL %s\n' "$*"; fails=$((fails+1)); }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+# Never this machine's queues, trash or state, and no server.
+export AMUX_HOME="$T/amux" CC_HOME="$T/amux"; mkdir -p "$T/amux/locks"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AMUX_SESSION=reaper-test-owner
 g() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
 old() { python3 -c 'import os,sys,time;t=time.time()-3*3600
 for p in sys.argv[1:]:
   os.path.exists(p) and os.utime(p,(t,t))' "$@"; }
 gd() { git -C "$1" rev-parse --absolute-git-dir; }
-age() { old "$(gd "$1")/HEAD" "$(gd "$1")/logs/HEAD"; }
+age() { old "$(gd "$1")/HEAD" "$(gd "$1")/logs/HEAD" "$(gd "$1")/COMMIT_EDITMSG" "$1"; }
 
 git init -q --bare -b main "$T/origin.git"
 git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
@@ -58,9 +60,11 @@ g "$R" push -q origin HEAD:main; g "$R" fetch -q origin; g "$R" checkout -q --de
 for w in landed cherry rewritten unlanded dirty inuse scoped halfgone staged; do age "$W/$w"; done
 
 echo "[]" > "$T/sessions.json"
+echo '{"mode":"apply","idle_days":3}' > "$T/settings.json"
+echo '{"items":[]}' > "$T/lands.json"
 printf '["%s"]\n' "$(cd "$W/inuse" && pwd -P)" > "$T/cwds.json"
 run() { python3 "$REAPER" --repo "$R" --sessions-json "$T/sessions.json" --cwds-json "$T/cwds.json" \
-  --state "$T/state.json" --grace-h 1 --json "$T/out.json" "$@" > "$T/log.txt" 2>&1; }
+  --settings-json "$T/settings.json" --lands-json "$T/lands.json" --state "$T/state.json" --grace-h 1 --json "$T/out.json" "$@" > "$T/log.txt" 2>&1; }
 v() { python3 -c 'import json,os,sys
 d={os.path.basename(r["path"]):r for r in json.load(open(sys.argv[1]))}
 print(d.get(sys.argv[2],{}).get(sys.argv[3] if len(sys.argv)>3 else "verdict","absent"))' "$T/out.json" "$@"; }
@@ -103,8 +107,10 @@ echo "[]" > "$T/sessions.json"
 
 echo "[4] owners unmeasured: no handoff is claimed"
 python3 "$REAPER" --repo "$R" --sessions-json "$T/nope.json" --cwds-json "$T/cwds.json" --state "$T/state.json" \
+  --settings-json "$T/settings.json" --lands-json "$T/lands.json" \
   --grace-h 1 --json "$T/out.json" > "$T/log.txt" 2>&1
 check "unlanded with owners unmeasured -> keep_unlanded" keep_unlanded "$(v unlanded)"
+check "landed, with owners unmeasured, is kept" keep_active "$(v landed)"
 check "summary says owners UNMEASURED" "1" "$(grep -c 'owners=UNMEASURED' "$T/log.txt")"
 
 echo "[5] --only-under limits removal to one prefix"
@@ -134,6 +140,212 @@ check "one removed under the cap" "1" "$(grep -c 'verdict=removed ' "$T/log.txt"
 check "the other deferred" "1" "$(grep -c 'verdict=remove_deferred ' "$T/log.txt")"
 run --apply
 check "the deferred one goes on the next run" "1" "$(grep -c 'verdict=removed ' "$T/log.txt")"
+
+# ---- the owner's rules, 2026-12-25 (MSG-166849). Each case is one way to lose work.
+new() { mk "$1"; age "$W/$1"; }          # landed, clean, its worker gone, 3h unused
+kept() { check "$1 is still on disk" yes "$([ -d "$W/$1" ] && echo yes || echo no)"; }
+setting() { printf '%s\n' "$1" > "$T/settings.json"; }
+
+echo "[9] an unattended --apply does what AMUX_WORKTREE_CLEAN says"
+new gate1
+setting '{"mode":"dry_run"}'; run --apply
+check "dry_run: reported only" would_remove "$(v gate1)"; kept gate1
+check "and says why" 1 "$(grep -c 'verdict=dry_run_by_setting' "$T/log.txt")"
+check "no hand-over flag for the cleanup tick" no "$([ -e "$T/worktree-clean.applying" ] && [ "$(find "$T/worktree-clean.applying" -newer "$T/settings.json")" ] && echo yes || echo no)"
+setting '{"mode":"off"}'; run --apply
+check "off: judges nothing" 1 "$(grep -c 'verdict=off' "$T/log.txt")"; kept gate1
+rm -f "$T/settings.json"; run --apply
+check "settings unreadable: kept" keep_unmeasured "$(v gate1)"; kept gate1
+setting '{"mode":"dry_run"}'
+python3 "$REAPER" clean --apply --repo "$R" --sessions-json "$T/sessions.json" --cwds-json "$T/cwds.json" --settings-json "$T/settings.json" \
+  --lands-json "$T/lands.json" --state "$T/state.json" --grace-h 1 --json "$T/out.json" > "$T/log.txt" 2>&1
+check "clean --apply typed on purpose removes" removed "$(v gate1)"
+setting '{"mode":"apply","idle_days":3}'
+
+echo "[10] files git does not track"
+new untr; echo x > "$W/untr/notes.md"; age "$W/untr"
+new built; mkdir -p "$W/built/target/debug" "$W/built/node_modules/a"; echo x > "$W/built/target/debug/bin"; echo x > "$W/built/node_modules/a/i.js"
+age "$W/built"; old "$W/built/target" "$W/built/target/debug"
+printf 'secret.env\ncopy.env\nbuild/\n' > "$R/.git/info/exclude"; echo same > "$R/copy.env"
+new ign; echo k > "$W/ign/secret.env"; age "$W/ign"
+new igncopy; echo same > "$W/igncopy/copy.env"; age "$W/igncopy"
+new ignrepo; git init -q "$W/ignrepo/build"; age "$W/ignrepo"
+run --apply
+check "an untracked file -> keep_untracked" keep_untracked "$(v untr)"; kept untr
+check "target and node_modules do not hold it" removed "$(v built)"
+check "an ignored file of its own -> keep_untracked" keep_untracked "$(v ign)"; kept ign
+check "an ignored copy of the main checkout's file does not hold it" removed "$(v igncopy)"
+check "a repository inside an ignored build folder -> keep_untracked" keep_untracked "$(v ignrepo)"; kept ignrepo
+: > "$R/.git/info/exclude"; rm -f "$R/copy.env"
+new newdir; mkdir "$W/newdir/build"; echo x > "$W/newdir/build/main.c"; age "$W/newdir"; run --apply
+check "an untracked build/ git does not ignore may be source -> keep_untracked" keep_untracked "$(v newdir)"; kept newdir
+
+echo "[11] edits git status does not show"
+new hid; g "$W/hid" update-index --assume-unchanged f; echo hidden >> "$W/hid/f"; age "$W/hid"
+new skipwt; g "$W/skipwt" update-index --skip-worktree f; age "$W/skipwt"
+run --apply
+check "an assume-unchanged edit -> keep_dirty" keep_dirty "$(v hid)"; kept hid
+check "a flag with no edit does not hold it" removed "$(v skipwt)"
+new onedel; echo z > "$W/onedel/z"; g "$W/onedel" add z; g "$W/onedel" commit -m z; g "$W/onedel" push -q origin HEAD:main; g "$R" fetch -q origin
+rm "$W/onedel/z"; age "$W/onedel"; run --apply
+check "one deleted file is an edit, not half a removal" handoff_dirty "$(v onedel)"; kept onedel
+
+echo "[12] a process, a land or a gate that names it"
+new proc; new argv; new ticket; new served; new ownerland
+sh -c "cd '$W/proc' && exec sleep 300" & P1=$!
+python3 -c 'import time; time.sleep(300)' "$W/argv/f" & P2=$!
+new argv-longer
+trap 'kill $P1 $P2 2>/dev/null; rm -rf "$T"' EXIT
+sleep 1
+live() { python3 "$REAPER" --repo "$R" --sessions-json "$T/sessions.json" --settings-json "$T/settings.json" --lands-json "$T/lands.json" \
+  --state "$T/state.json" --grace-h 1 --json "$T/out.json" "$@" > "$T/log.txt" 2>&1; }
+live
+check "a real process working in it -> keep_in_use" keep_in_use "$(v proc)"
+check "a real command line naming it -> keep_in_use" keep_in_use "$(v argv)"
+check "a longer name is not the same path" would_remove "$(v argv-longer)"
+kill $P1 $P2 2>/dev/null; wait $P1 $P2 2>/dev/null || true
+echo q > "$W/ticket/q"; g "$W/ticket" add q; g "$W/ticket" commit -m q; g "$W/ticket" push -q origin HEAD:main; g "$R" fetch -q origin; age "$W/ticket"
+mkdir -p "$T/amux/locks/land-abc.q"
+printf 'someone\n%s\n%s\n1\n' "$(git -C "$W/ticket" rev-parse HEAD)" "$R/.git" > "$T/amux/locks/land-abc.q/001-1"
+run
+check "an amux land ticket for its commit -> keep_land" keep_land "$(v ticket)"
+rm -f "$T/amux/locks/land-abc.q/001-1"
+printf 'reaper-test-owner\n%s\n%s\n1\n' 1111111111111111111111111111111111111111 "$R/.git" > "$T/amux/locks/land-abc.q/002-1"
+run
+check "a ticket of its worker in this repository -> keep_land" keep_land "$(v ownerland)"
+rm -f "$T/amux/locks/land-abc.q/002-1"
+echo "{\"items\":[{\"state\":\"queued\",\"lane\":\"x\",\"sha\":\"$(git -C "$W/ticket" rev-parse HEAD)\",\"repo\":\"$R/.git\"}]}" > "$T/lands.json"; run
+check "the server's land queue names its commit -> keep_land" keep_land "$(v ticket)"
+echo '{"error":"x"}' > "$T/lands.json"; run --apply
+check "a land queue that cannot be read -> keep_unmeasured" keep_unmeasured "$(v served)"; kept served
+echo '{"items":[]}' > "$T/lands.json"
+mkdir -p "$T/land-gate"; git -C "$R" worktree add -q --detach "$T/land-gate/tree" origin/main >/dev/null 2>&1; age "$T/land-gate/tree"
+python3 -c 'import fcntl,sys,time
+f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); time.sleep(300)' "$T/land-gate/tree.lock" & P3=$!
+sleep 1; run
+check "a gate tree whose lock is held is kept" yes "$(case "$(v tree)" in keep_land|keep_in_use) echo yes;; esac)"
+kill $P3; wait $P3 2>/dev/null || true; run
+check "and is removable once the gate lets go" would_remove "$(v tree)"
+
+echo "[13] who used it, and when"
+new worker3h
+echo '[{"name":"reaper-test-owner","running":false,"archived":true}]' > "$T/sessions.json"; run
+check "archived worker, past the grace -> would_remove" would_remove "$(v worker3h)"
+echo '[{"name":"reaper-test-owner","running":false,"archived":false}]' > "$T/sessions.json"; run
+check "live worker, 3h unused -> keep_active" keep_active "$(v worker3h)"
+setting '{"mode":"apply","idle_days":3,"per_worker":{"reaper-test-owner":0.1}}'; run
+check "that worker's own setting of 0.1 day -> would_remove" would_remove "$(v worker3h)"
+setting '{"mode":"apply","idle_days":3}'
+echo "[]" > "$T/sessions.json"
+printf 'cwd=/x\n' > "$(gd "$W/worker3h")/amux-owner"; run
+check "nobody recorded: not the same as gone, waits the full 3 days" keep_active "$(v worker3h)"
+mkdir -p "$(gd "$W/worker3h")/rebase-merge"; run
+check "a rebase part way through -> keep_in_progress" keep_in_progress "$(v worker3h)"
+
+echo "[14] state that cannot be read, a main checkout, a clone, a symlink"
+new broken; echo garbage > "$(gd "$W/broken")/index"; age "$W/broken"
+new nogit; echo nonsense > "$W/nogit/.git"
+ln -s "$W" "$T/link"; git -C "$R" worktree add -q --detach "$T/link/viasym" origin/main >/dev/null 2>&1; age "$W/viasym"
+printf '["%s"]\n' "$W/viasym" > "$T/cwds.json"
+run --apply --never "$T/link/served"
+check "a corrupt index -> keep_unmeasured" keep_unmeasured "$(v broken)"; kept broken
+check "an unreadable .git file -> keep_unmeasured" keep_unmeasured "$(v nogit)"; kept nogit
+check "in use through its real path -> keep_in_use" keep_in_use "$(v viasym)"; kept viasym
+check "--never through a symlink still protects it" skip_shared_checkout "$(v served)"; kept served
+check "the main checkout" skip_shared_checkout "$(v repo)"
+echo '[]' > "$T/cwds.json"
+mkdir -p "$T/amux/tmp/lane"; git clone -q "$T/origin.git" "$T/amux/tmp/lane/aclone" 2>/dev/null
+run --apply --clones
+check "a worktree reached by a symlink is removable once unused" removed "$(v viasym)"
+check "a full clone -> keep_clone" keep_clone "$(v aclone)"
+check "the clone is still there" yes "$([ -d "$T/amux/tmp/lane/aclone/.git" ] && echo yes)"
+
+echo "[15] a merge with its own edits is not on main"
+mk evil; echo 1 > "$W/evil/m"; g "$W/evil" add m; g "$W/evil" commit -m evil-side; SIDE=$(git -C "$W/evil" rev-parse HEAD)
+g "$W/evil" push -q origin "$SIDE:refs/heads/side"; g "$W/evil" checkout -q --detach origin/main
+git -C "$W/evil" merge -q --no-commit "$SIDE" >/dev/null 2>&1; echo resolved-by-hand > "$W/evil/m"; g "$W/evil" add m; g "$W/evil" commit -m evil-merge
+g "$R" checkout -q -B tmpmain origin/main; GIT_COMMITTER_NAME=picker git -C "$R" cherry-pick "$SIDE" >/dev/null 2>&1
+g "$R" push -q origin HEAD:main; g "$R" fetch -q origin; g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain
+age "$W/evil"; run --apply
+check "its side commit landed, its merge edit did not -> handoff_unlanded" handoff_unlanded "$(v evil)"; kept evil
+
+echo "[16] the landed answer is kept, and only new main is compared"
+mk later; echo l > "$W/later/l"; g "$W/later" add l; g "$W/later" commit -m later; age "$W/later"; run
+check "not on main yet" handoff_unlanded "$(v later)"
+g "$R" checkout -q -B tmpmain origin/main; GIT_COMMITTER_NAME=picker git -C "$R" cherry-pick "$(git -C "$W/later" rev-parse HEAD)" >/dev/null 2>&1
+echo more > "$R/more"; g "$R" add more; g "$R" commit -m more; g "$R" push -q origin HEAD:main; g "$R" fetch -q origin
+g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain; run
+check "landed after a rebase, seen on the next run" would_remove "$(v later)"
+check "by patch-id" patch_equivalent "$(v later landed)"
+
+echo "[17] saved commits: written, listed, restored"
+HEAD_LATER=$(git -C "$W/later" rev-parse HEAD)
+mk away; echo a1 > "$W/away/a1"; g "$W/away" add a1; g "$W/away" commit -m "left behind"; AWAY=$(git -C "$W/away" rev-parse HEAD)
+g "$W/away" checkout -q --detach origin/main; age "$W/away"
+run --apply
+check "later removed" removed "$(v later)"
+check "its own commit is under refs/amux/retired" "$HEAD_LATER" "$(git -C "$R" rev-parse "refs/amux/retired/later-${HEAD_LATER:0:9}" 2>/dev/null)"
+check "a commit only its HEAD log named is saved too" "$AWAY" "$(git -C "$R" rev-parse "refs/amux/retired/away-${AWAY:0:9}" 2>/dev/null)"
+python3 "$REAPER" saved --repo "$R" --state "$T/state.json" > "$T/saved.txt"
+check "saved lists it" 1 "$(grep -c "^away-${AWAY:0:9} .*left behind" "$T/saved.txt")"
+python3 "$REAPER" restore "away-${AWAY:0:9}" --repo "$R" --to "$T/back" > "$T/restore.txt"
+check "restore checks the commit out" "$AWAY" "$(git -C "$T/back" rev-parse HEAD 2>/dev/null)"
+check "with its file" a1 "$(cat "$T/back/a1" 2>/dev/null)"
+check "restore refuses a folder that exists" 1 "$(python3 "$REAPER" restore "away-${AWAY:0:9}" --repo "$R" --to "$T/back" | grep -c 'exists already')"
+check "restore of an unknown name fails" 1 "$(python3 "$REAPER" restore nope --repo "$R" >/dev/null; echo $?)"
+new refsfail; echo n > "$W/refsfail/n"; g "$W/refsfail" add n; g "$W/refsfail" commit -m refsfail
+g "$R" checkout -q -B tmpmain origin/main; GIT_COMMITTER_NAME=picker git -C "$R" cherry-pick "$(git -C "$W/refsfail" rev-parse HEAD)" >/dev/null 2>&1
+g "$R" push -q origin HEAD:main; g "$R" fetch -q origin; g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain; age "$W/refsfail"
+mkdir -p "$R/.git/refs/amux/retired"; touch "$R/.git/refs/amux/retired/refsfail-$(git -C "$W/refsfail" rev-parse HEAD | cut -c1-9).lock"
+run --apply
+check "a ref that cannot be written stops the removal" remove_failed "$(v refsfail)"; kept refsfail
+
+echo "[18] reused while it is being judged"
+new reused; new raced; new racedcommit
+AMUX_REAPER_TEST_BEFORE_MOVE='case "$1" in */reused) echo new > "$1/work.txt";; esac' run --apply --only-under "$W/reused"
+check "a file written before the move -> kept" keep_changed "$(v reused)"; kept reused
+check "with the file" new "$(cat "$W/reused/work.txt" 2>/dev/null)"
+AMUX_REAPER_TEST_MOVED='echo late > "$2/late.txt"' run --apply --only-under "$W/raced"
+check "a file written as it moved -> moved back" keep_changed "$(v raced)"; kept raced
+check "with the file" late "$(cat "$W/raced/late.txt" 2>/dev/null)"
+check "and git still knows it" "" "$(git -C "$W/raced" status --porcelain --untracked-files=no 2>&1)"
+AMUX_REAPER_TEST_MOVED='cd "$2" && echo c > c && git add c && git commit -qm raced' run --apply --only-under "$W/racedcommit"
+check "a commit made as it moved -> moved back" keep_changed "$(v racedcommit)"; kept racedcommit
+check "with the commit" raced "$(git -C "$W/racedcommit" log -1 --format=%s)"
+
+echo "[19] a run that dies half way"
+new crash1; new crash2
+AMUX_REAPER_TEST_CRASH_AT=moved run --apply --only-under "$W/crash1" || true
+check "died after the move: the folder is not in place" no "$([ -d "$W/crash1" ] && echo yes || echo no)"
+setting '{"mode":"dry_run"}'; run
+check "a dry run only reports it" 1 "$(grep -c 'verdict=interrupted_pending' "$T/log.txt")"
+setting '{"mode":"apply","idle_days":3}'; run --apply --only-under "$T/nowhere"
+check "the next run puts it back" 1 "$(grep -c 'verdict=interrupted_moved_back' "$T/log.txt")"; kept crash1
+check "whole" "" "$(git -C "$W/crash1" status --porcelain 2>&1)"
+AMUX_REAPER_TEST_CRASH_AT=verified run --apply --only-under "$W/crash2" || true
+HELD=$(ls -d "$T/amux/worktree-trash"/crash2.*[0-9]); rm -f "$HELD/.git" "$HELD/f"
+run --apply --only-under "$T/nowhere"
+check "died while deleting: the next run finishes" 1 "$(grep -c 'verdict=interrupted_finished' "$T/log.txt")"
+check "nothing left in the trash" "" "$(ls "$T/amux/worktree-trash")"
+check "nor in git's list" 0 "$(git -C "$R" worktree list | grep -c crash2 || true)"
+check "it is in the history" 1 "$(python3 -c 'import json,sys;print(sum(h["path"].endswith("/crash2") for h in json.load(open(sys.argv[1]))["history"]))' "$T/state.json")"
+
+echo "[20] a folder that is already gone"
+mk vanished; echo v > "$W/vanished/v"; g "$W/vanished" add v; g "$W/vanished" commit -m vanished; VAN=$(git -C "$W/vanished" rev-parse HEAD)
+rm -rf "${W:?}/vanished"; run --apply
+check "its unlanded commit is saved before git's record goes" "$VAN" "$(git -C "$R" rev-parse "refs/amux/retired/vanished-${VAN:0:9}" 2>/dev/null)"
+check "git's record is gone" 0 "$(git -C "$R" worktree list | grep -c vanished || true)"
+
+echo "[21] the report and one run at a time"
+run --size-budget-s 60
+check "the list prints a total" 1 "$(python3 "$REAPER" list --state "$T/state.json" | grep -c 'Can be removed now:')"
+check "sizes and reasons are in the report" yes "$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1])); t=d["totals"]; print("yes" if t["count"]==len(d["entries"]) and t["sized"]>0 and all(b["why"] for b in t["by_verdict"].values()) else t)' "$T/state.json")"
+python3 -c 'import fcntl,sys,time
+f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); time.sleep(300)' "$T/state.json.lock" & P4=$!
+sleep 1; run --apply
+check "a second run at the same time does nothing" 1 "$(grep -c 'verdict=already_running' "$T/log.txt")"
+kill $P4; wait $P4 2>/dev/null || true
 
 echo
 if [ "$fails" = 0 ]; then echo "worktree-reaper suite: PASS"; else echo "worktree-reaper suite: FAIL ($fails)"; exit 1; fi

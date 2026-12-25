@@ -8645,6 +8645,7 @@ verb parity. New verbs land in amux-rs (crates/amux-cli).${RESET}
 ${BOLD}Worker management:${RESET}
   amux register <name> [flags]   Register a worker with Claude Code flags
   amux worktree <name> [show|profiles|widen <p>...|profile <p>]   Sparse worktree profile, size, widen
+  amux worktrees [list|clean [--apply]|saved|restore <name>]   Every checkout, why it is kept or removable, and the clean-up
   amux start <name> [--detach]   Start a registered worker in tmux (-d = don't attach)
                                 (--dry-run: print the command without spawning)
   amux exec <name> [flags]       Register + start in one step
@@ -14726,6 +14727,36 @@ cmd_watch() {
   rm -f "$tmp"; return "$rc"
 }
 
+# amux worktrees [list|clean|saved|restore]: every worktree and clone of the
+# fleet's repositories, why each is kept or removable, and the clean-up (owner,
+# 2026-12-25, MSG-166849). Runs origin/main's reaper, so it answers with the
+# rules the server job uses, at low priority.
+cmd_worktrees() {
+  local repo="${AMUX_REPO_DIR:-$HOME/Dev/amux}" tmp rc
+  case "${1:-list}" in
+    -h|--help|help) cat <<'EOT'
+amux worktrees [list] [--json] [--reason <word>]   Every checkout: size, worker, why it is kept or removable
+amux worktrees clean                               Judge them again; removes nothing
+amux worktrees clean --apply                       Remove what is landed or saved, clean and unused
+amux worktrees saved                               Commits kept when their worktree was removed
+amux worktrees restore <name> [--to <folder>]      Check a saved commit out again
+Settings: AMUX_WORKTREE_CLEAN (off, dry_run, apply), AMUX_WORKTREE_IDLE_DAYS (3, per worker)
+EOT
+      return 0 ;;
+    list|clean|saved|restore) : ;;
+    --*) set -- list "$@" ;;
+    *) die "amux worktrees: unknown verb '$1' (list|clean|saved|restore)" ;;
+  esac
+  [ $# -gt 0 ] || set -- list
+  tmp="$(mktemp "${TMPDIR:-/tmp}/worktree-reaper.XXXXXX")" || die "amux worktrees: mktemp failed"
+  if ! git -C "$repo" show origin/main:scripts/worktree-reaper.py > "$tmp" 2>/dev/null || [ ! -s "$tmp" ]; then
+    rm -f "$tmp"; die "amux worktrees: origin/main of $repo has no scripts/worktree-reaper.py (set AMUX_REPO_DIR)"
+  fi
+  case "$1" in clean) shift; set -- clean --quiet --budget-s 420 --jobs 3 --size-budget-s 60 "$@" ;; esac
+  nice -n 10 python3 "$tmp" "$@"; rc=$?
+  rm -f "$tmp"; return "$rc"
+}
+
 _ci_wait() {
   local run="" repo="" timeout=3600 poll="${AMUX_CI_WATCH_POLL_S:-60}" json=0
   while [ $# -gt 0 ]; do
@@ -20036,6 +20067,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
   case "${1:-}" in
     register|reg)     shift; cmd_register "$@" ;;
     worktree|wt)      shift; cmd_worktree "$@" ;;
+    worktrees)        shift; cmd_worktrees "$@" ;;
     start)            shift; cmd_start "$@" ;;
     exec|run)         shift; cmd_exec "$@" ;;
     attach|a)         shift; cmd_attach "$@" ;;

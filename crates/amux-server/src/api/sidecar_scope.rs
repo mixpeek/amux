@@ -44,7 +44,7 @@ const PER_WORKER: &[&str] = &["board", "tasks", "issues", "history", "messages",
     "search", "graph", "artifacts", "ledger", "traces", "transcripts", "memory", "memories", "tokens", "audit", "channels", "compliance",
     "decision-digest", "directives", "events", "harness", "interactions", "intent", "log-search", "metrics", "needs-input", "outbound",
     "palette", "peek", "review", "rt", "saved-messages", "sessions-git", "state", "task-history", "trace", "usage", "velocity", "why",
-    "worker-worktrees", "chat-delegate", "bridge", "scope", "env"];
+    "worker-worktrees", "worktrees", "chat-delegate", "bridge", "scope", "env"];
 
 /// Ways around every rule above: the whole database, a shell, every pane on the machine, a full export.
 const NEVER: &[&str] = &["sql", "terminal", "tmux-sessions", "iterm2", "sync", "move"];

@@ -242,6 +242,8 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_WORKER_OWN_GROUP", SO, "this worker's commands get a CPU group of their own (macOS; 0 turns it off)"),
     k("AMUX_WORKER_PRIORITY", SO, "CPU priority of this worker's commands (high, normal, low, background)"),
     k("AMUX_WORKSPACE_ISOLATION", SO, "own git worktree and TMPDIR for this worker"),
+    k("AMUX_WORKTREE_CLEAN", PO, "what the worktree clean-up may do: off, dry_run (the default) or apply"),
+    k("AMUX_WORKTREE_IDLE_DAYS", SF, "days a landed, clean worktree of this worker sits unused before it is removed (3)"),
     k("AMUX_WORK_IDLE_MINUTES", SF, "minutes a Home Work terminal sits idle before it shuts down (unset or 0, the default: never; opt-in)"),
     k("CC_AUTO_CONTINUE", SO, "legacy board continue switch"),
     k("CC_AUTO_PICKUP", SO, "pick up todo cards"),

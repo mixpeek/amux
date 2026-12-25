@@ -13,26 +13,39 @@ repo, so a worktree made anywhere (a lane's ad-hoc `git worktree add` under
 ~/.amux/tmp/<worker>/, CC_WORKTREE, AMUX_WORKSPACE_ISOLATION's .worktrees/<w>,
 land-gate scratch) is seen, and decides one of:
 
-  remove            every commit is on origin/main (same sha, or a patch-equivalent
-                    or same-author-time-and-subject replay), nothing uncommitted,
-                    no process has its cwd inside, and idle past the grace period
-                    (24h when the owning worker is running, 6h otherwise).
-                    Removal is `git worktree remove` WITHOUT --force, so git
-                    re-checks cleanliness itself; branches are never deleted, and a
-                    replayed commit is first kept under refs/amux/retired/.
-  handoff_unlanded  commits not on main and the owner is gone, archived, or stopped
-                    and idle 48h: never deleted; one card per worktree on the board
-                    (deduped by path@head) so the work gets landed or discarded.
-  keep_*            dirty, in use, active, unlanded with a live owner, locked,
-                    unmeasured. A dirty orphan is reported the same way as an
-                    unlanded one.
-  skip_*            the repo's main checkout (the shared checkout), server-owned
-                    trees (e2e-worktree, activation-source, deploy-build-src), a
-                    Claude session scratchpad.
+  remove            ALL of: nothing uncommitted and no untracked or ignored file
+                    except known build output; every commit is on origin/main by
+                    patch-id, or is saved first under refs/amux/retired/; no
+                    process works in it or names it, and no land, gate or pool
+                    ticket names its commit or its worker; its worker is archived
+                    or gone, or it has been unused for AMUX_WORKTREE_IDLE_DAYS
+                    (default 3, scoped per worker); it is not a main checkout.
+  handoff_*         unlanded commits or uncommitted changes and no live owner:
+                    never deleted, reported in the list (and as a card with
+                    --file-cards) so the work gets landed or discarded.
+  keep_*            anything else, including every state that could not be read
+                    (keep_unmeasured, with the reason).
+  skip_*            a repo's main checkout, server-owned trees, a Claude session
+                    scratchpad.
+
+Why so many stayed behind (measured 2026-12-25): 547 worktrees, and the hourly
+run judged 11 to 145 of them, because every run re-read `git cherry` and
+`git status` for each from nothing on a loaded Mac. A landed commit stays landed,
+so that answer is now kept per commit and only the new part of main is compared;
+a worktree already kept for a cheap reason is not walked.
+
+Removal never happens in place. `git worktree move` takes the checkout into
+~/.amux/worktree-trash (one rename), it is judged AGAIN there, and only then
+deleted; a change made in between moves it back. A journal beside it lets the next
+run finish or undo a run that died half way. `restore` brings back a saved commit.
+
+Settings: AMUX_WORKTREE_CLEAN = off | dry_run (default) | apply decides what an
+unattended --apply may do. `clean --apply`, typed on purpose, always applies.
+Verbs (`amux worktrees ...`): list, clean, saved, restore. The report the server
+shows on GET /api/worktrees is the --state file.
 
 Every line carries verdict=; the summary carries measured=, n_considered= and the
-counts, and says which probes did not run (owners, in-use) instead of reading them
-as "none". Dry-run by default; --apply removes.
+counts, and says which probes did not run instead of reading them as "none".
 
 Owner attribution, best first: the marker file `amux-owner` in the worktree's git
 admin dir (written at creation by scripts/git-hooks/post-checkout), a session whose
@@ -42,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import fcntl
 import json
 import os
 import re
@@ -50,6 +64,7 @@ import ssl
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -57,6 +72,47 @@ HOME = Path.home()
 AMUX_HOME = Path(os.environ.get("CC_HOME") or os.environ.get("AMUX_HOME") or HOME / ".amux")
 PROTECTED_NAMES = ("e2e-worktree", "activation-source", "deploy-build-src")
 GIT_TIMEOUT = 30
+READ_TIMEOUT = int(os.environ.get("AMUX_REAPER_READ_TIMEOUT_S", "60"))   # one git status or git cherry
+DEFAULT_IDLE_DAYS = 3.0
+MODES = ("off", "dry_run", "apply")
+RETIRED = "refs/amux/retired/"
+HISTORY_MAX = 500
+CARDS_PER_DAY = 10
+# Folders a build or a tool makes again. The first set is trusted wherever git
+# ignores it; an untracked one that git does NOT ignore must be in the second,
+# because "build/" can also be somebody's new source folder.
+BUILD_IGNORED = {"target", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+                 "dist", "build", "out", ".next", ".turbo", ".cache", ".parcel-cache", ".vite", "coverage", "htmlcov",
+                 "test-results", "playwright-report", "blob-report", ".gradle", ".tox", ".swiftpm", "DerivedData", ".build",
+                 ".DS_Store", ".hypothesis", ".wrangler", ".svelte-kit", ".astro", ".docusaurus"}
+BUILD_UNTRACKED = {"target", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+                   ".DS_Store", "test-results", "playwright-report"}
+BUILD_SUFFIX = (".pyc", ".pyo", ".tsbuildinfo", ".egg-info", ".o", ".rlib", ".rmeta")
+IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "index.lock")
+WHY = {
+    "would_remove": "landed or saved, clean, unused: can be removed",
+    "removed": "removed",
+    "remove_deferred": "can be removed; waits for the next run",
+    "would_remove_outside_scope": "can be removed; outside the path this run was limited to",
+    "remove_failed": "removal did not finish; nothing was lost",
+    "handoff_unlanded": "commits that are not on main, and no worker is using it",
+    "handoff_dirty": "uncommitted changes, and no worker is using it",
+    "keep_unlanded": "commits that are not on main",
+    "keep_dirty": "uncommitted changes",
+    "keep_untracked": "files git does not track that are not build output",
+    "keep_in_use": "a process is working in it",
+    "keep_land": "a land or gate names it",
+    "keep_active": "used recently",
+    "keep_locked": "locked with git worktree lock",
+    "keep_in_progress": "a rebase, merge or other git step is part way through",
+    "keep_changed": "it changed while it was being judged",
+    "keep_unmeasured": "something could not be read, so it is kept",
+    "keep_clone": "a full clone with its own history; never removed automatically",
+    "prune_missing_dir": "the folder is already gone; only git's record is left",
+    "skip_shared_checkout": "the repository's main checkout",
+    "skip_server_owned": "belongs to the server",
+    "skip_session_scratchpad": "inside a live Claude session's scratch folder",
+}
 # `git worktree remove` deletes file by file. On 2026-12-24 two mixpeek
 # worktrees of 24k and 82k files were killed at a 60 s limit part way through,
 # left half deleted, and the next run would have read the deletions as work.
@@ -66,8 +122,8 @@ REMOVE_TIMEOUT = int(os.environ.get("AMUX_REAPER_REMOVE_TIMEOUT_S", "900"))
 def git(cwd, *args, timeout=GIT_TIMEOUT):
     """(rc, stdout). rc 124 on timeout, 127 when git could not run."""
     try:
-        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
-                           timeout=timeout, stdin=subprocess.DEVNULL)
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="surrogateescape",
+                           timeout=timeout, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
         return p.returncode, p.stdout
     except subprocess.TimeoutExpired:
         return 124, ""
@@ -116,6 +172,89 @@ def repo_toplevel_of_common(cd):
     return str(Path(cd).parent) if Path(cd).name == ".git" else cd
 
 
+def api_get(path, timeout=30):
+    """(status, body). status 0 when the server did not answer."""
+    try:
+        # The server job names itself: launchd's PATH may hold no amux command.
+        url = os.environ.get("AMUX_REAPER_URL") or subprocess.run(["amux", "url"], capture_output=True, text=True, timeout=10).stdout.strip()
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with urllib.request.urlopen(url + path, context=ctx, timeout=timeout) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as ex:
+        return ex.code, None
+    except Exception:  # noqa: BLE001 - any failure is "unmeasured", said in the summary
+        return 0, None
+
+
+def fetch_settings(args):
+    """{mode, idle_days, per_worker}, or None when the server could not be read.
+
+    A server without the route has nobody's setting to read, so that is the
+    defaults; a server that did not answer is unmeasured, and nothing is removed.
+    """
+    raw = None
+    if args.settings_json:
+        try:
+            raw = json.loads(Path(args.settings_json).read_text())
+        except (OSError, ValueError):
+            return None
+    else:
+        code, body = api_get("/api/worktrees?view=settings")
+        if code == 404:
+            raw = {}
+        elif code == 200 and isinstance(body, dict):
+            raw = body.get("settings")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        per = {k: float(v) for k, v in (raw.get("per_worker") or {}).items()}
+        days = float(raw.get("idle_days", DEFAULT_IDLE_DAYS))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    mode = raw.get("mode", "dry_run")
+    return {"mode": mode if mode in MODES else "dry_run", "idle_days": days, "per_worker": per}
+
+
+def fetch_lands(args):
+    """[(worker, sha, common git dir)] of every queued or running land, or None.
+
+    Two queues exist: `amux land`'s tickets under ~/.amux/locks/land-*.q (worker,
+    sha, git dir, one per line) and the server's own at /api/land.
+    """
+    out = []
+    try:
+        for q in sorted((AMUX_HOME / "locks").glob("land-*.q")):
+            for t in q.iterdir():
+                try:
+                    lines = t.read_text(errors="replace").splitlines()
+                except FileNotFoundError:
+                    continue   # its land finished as we read
+                if t.name.startswith("."):
+                    continue
+                lines += [""] * 3
+                out.append((lines[0].strip(), lines[1].strip(), real(lines[2].strip()) if lines[2].strip() else ""))
+    except OSError:
+        return None
+    if args.lands_json:
+        try:
+            body = json.loads(Path(args.lands_json).read_text())
+        except (OSError, ValueError):
+            return None
+        code = 200
+    else:
+        code, body = api_get("/api/land")
+    if code == 404:
+        return out
+    if code != 200 or not isinstance(body, dict) or not isinstance(body.get("items"), list):
+        return None
+    for it in body["items"]:
+        if it.get("state") in ("queued", "running"):
+            out.append((it.get("lane") or "", it.get("sha") or "", real(it["repo"]) if it.get("repo") else ""))
+    return out
+
+
 def fetch_sessions(args):
     """{name: {running, archived, worktree_path, dir}} or None when unmeasured."""
     raw = None
@@ -125,15 +264,7 @@ def fetch_sessions(args):
         except (OSError, ValueError):
             return None
     elif not args.no_sessions:
-        try:
-            url = subprocess.run(["amux", "url"], capture_output=True, text=True, timeout=10).stdout.strip()
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            with urllib.request.urlopen(url + "/api/sessions", context=ctx, timeout=30) as r:
-                raw = json.load(r)
-        except Exception:  # noqa: BLE001 - any failure is "unmeasured", said in the summary
-            return None
+        raw = api_get("/api/sessions")[1]
     if not isinstance(raw, list):
         return None
     out = {}
@@ -160,6 +291,48 @@ def process_cwds():
         return None
     cwds = {line[1:] for line in p.stdout.splitlines() if line.startswith("n/")}
     return {real(c) for c in cwds} if cwds else None
+
+
+def process_args():
+    """Every other process's command line, or None. Our own git children name the
+    worktrees we read, so this process's descendants are left out."""
+    try:
+        p = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, errors="replace", timeout=45)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    rows = []
+    for line in p.stdout.splitlines():
+        f = line.split(None, 2)
+        if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
+            rows.append((int(f[0]), int(f[1]), f[2]))
+    if p.returncode != 0 or not rows:
+        return None
+    mine = {os.getpid()}
+    while True:
+        more = {pid for pid, ppid, _ in rows if ppid in mine} - mine
+        if not more:
+            break
+        mine |= more
+    return [c for pid, _, c in rows if pid not in mine]
+
+
+def names_path(cmds, *paths):
+    # macOS: /tmp and /var are links into /private, and a command line keeps what was typed.
+    paths = {*paths, *(p[len("/private"):] for p in paths if p.startswith("/private/"))}
+    pats = [re.compile(re.escape(p) + r"(?![\w.-])") for p in paths]
+    return any(any(p in c for p in paths) and any(x.search(c) for x in pats) for c in cmds)
+
+
+def gate_lock_held(path):
+    """The land gate holds <tree>.lock while it uses a gate tree."""
+    try:
+        with open(path + ".lock") as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
 
 
 def read_marker(gitdir):
@@ -204,19 +377,30 @@ def attribute(path, marker, sessions):
     return "", "other", "path"
 
 
-def owner_state(owner, sessions):
+def owner_state(owner, sessions, src="marker"):
     if sessions is None:
         return "unmeasured"
     if not owner or owner not in sessions:
-        return "gone" if owner else "unknown"
+        # ~/.amux/tmp/<name>/ is often a topic, never a worker: only a recorded
+        # name that is missing says its worker is gone.
+        return "gone" if owner and src != "path" else "unknown"
     s = sessions[owner]
     if s["archived"]:
         return "archived"
     return "running" if s["running"] else "stopped"
 
 
-def idle_seconds(gitdir, now):
-    ts = [os.stat(p).st_mtime for p in (Path(gitdir) / "HEAD", Path(gitdir) / "logs" / "HEAD") if p.exists()]
+def idle_seconds(gitdir, path, now):
+    """Seconds since git moved here, a top-level entry changed, or a build wrote."""
+    ts = []
+    for p in (Path(gitdir) / "HEAD", Path(gitdir) / "logs" / "HEAD", Path(gitdir) / "COMMIT_EDITMSG", Path(path),
+              Path(path) / "target", Path(path) / "target" / "debug"):
+        try:
+            ts.append(os.stat(p).st_mtime)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
     return now - max(ts) if ts else None
 
 
@@ -231,19 +415,57 @@ def landed_ids(top, up):
     return _landed_ids[key]
 
 
-def landed_state(top, path, head, up):
-    """('merged'|'patch_equivalent'|'rewritten'|'unlanded'|'unmeasured', [unlanded 'sha subject'])."""
+def cherry(path, up, head, limit=""):
+    """The commits of head whose patch-id is not on up, or None when git failed.
+    With limit, only what up gained since limit is compared."""
+    rc, out = git(path, "cherry", up, head, *([limit] if limit else []), timeout=READ_TIMEOUT)
+    return [l[2:] for l in out.splitlines() if l.startswith("+ ")] if rc == 0 else None
+
+
+def landed_state(top, path, head, up, cache=None):
+    """('merged'|'patch_equivalent'|'rewritten'|'unlanded'|'unmeasured', [unlanded 'sha subject']).
+
+    cache (per commit) holds a landed answer for good, because main only grows,
+    and for an unlanded one the main it was compared with.
+    """
+    cache = {} if cache is None else cache
+    c = cache.get(head) or {}
+    rc, upsha = git(top, "rev-parse", "--verify", "-q", up)
+    upsha = upsha.strip()
+    if rc != 0 or not upsha:
+        return "unmeasured", []
+    if c.get("state") in ("merged", "patch_equivalent", "rewritten"):
+        return c["state"], []
+    if c.get("state") == "unlanded" and c.get("up") == upsha:
+        return "unlanded", c["missing"]
+
+    def keep(state, missing=(), plus=()):
+        cache[head] = {"state": state, "up": upsha, "missing": list(missing)[:40], "plus": list(plus)}
+        return state, list(missing)
+
     rc, _ = git(top, "merge-base", "--is-ancestor", head, up)
     if rc == 0:
-        return "merged", []
+        return keep("merged")
     if rc not in (0, 1):
         return "unmeasured", []
-    rc, out = git(path, "cherry", up, head, timeout=25)
+    plus = None
+    if c.get("plus") and c.get("up") and git(top, "merge-base", "--is-ancestor", c["up"], up)[0] == 0:
+        newer = cherry(path, up, head, c["up"])
+        if newer is not None:
+            plus = [x for x in c["plus"] if x in set(newer)]
+    if plus is None:
+        plus = cherry(path, up, head)
+    if plus is None:
+        return "unmeasured", []
+    # git cherry skips merges, so work done while resolving one would read as landed.
+    rc, merges = git(path, "log", "--merges", "--format=", "--cc", "--name-only", f"{up}..{head}", timeout=READ_TIMEOUT)
     if rc != 0:
         return "unmeasured", []
-    plus = [l[2:] for l in out.splitlines() if l.startswith("+ ")]
+    if merges.strip():
+        rc, out = git(path, "log", "--merges", "--format=%h %s", f"{up}..{head}", timeout=READ_TIMEOUT)
+        return keep("unlanded", [l + " (merge with its own edits)" for l in out.splitlines()] or ["a merge with its own edits"])
     if not plus:
-        return "patch_equivalent", []
+        return keep("patch_equivalent")
     rc, out = git(top, "log", "--no-walk=unsorted", "--format=%H%x09%at%x09%s", *plus)
     ids = landed_ids(top, up)
     commits, missing = [], []
@@ -253,8 +475,73 @@ def landed_state(top, path, head, up):
         if ids is None or f"{at}\t{subj}" not in ids:
             missing.append(f"{sha[:10]} {subj}")
     if rc == 0 and commits and not missing:
-        return "rewritten", []
-    return "unlanded", missing or commits
+        return keep("rewritten")
+    return keep("unlanded", missing or commits, plus)
+
+
+def is_build_output(rel, ignored, root):
+    parts = [p for p in rel.rstrip("/").split("/") if p]
+    known = BUILD_IGNORED if ignored else BUILD_UNTRACKED
+    if not parts or not (any(p in known for p in parts) or parts[-1].endswith(BUILD_SUFFIX)):
+        return False
+    # A repository someone cloned into build/ is not build output.
+    return not os.path.lexists(os.path.join(root, *parts, ".git"))
+
+
+def same_file(a, b):
+    try:
+        if os.path.islink(a):
+            return os.path.islink(b) and os.readlink(a) == os.readlink(b)
+        if not (os.path.isfile(a) and os.path.isfile(b)) or os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, "rb") as x, open(b, "rb") as y:
+            return x.read() == y.read()
+    except OSError:
+        return False
+
+
+def read_status(path, top):
+    """What removing this checkout would lose, or (None, why)."""
+    rc, out = git(path, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignored=matching",
+                  timeout=READ_TIMEOUT)
+    if rc != 0:
+        return None, "git status " + ("timed out" if rc == 124 else f"failed ({rc})")
+    st = {"tracked": [], "deleted": 0, "untracked": [], "build": 0}
+    for rec in out.split("\0"):
+        if len(rec) < 4:
+            continue
+        code, rel = rec[:2], rec[3:]
+        if code in ("??", "!!"):
+            if is_build_output(rel, code == "!!", path):
+                st["build"] += 1
+            elif code == "!!" and same_file(os.path.join(path, rel), os.path.join(top, rel)):
+                st["build"] += 1   # a copy of the main checkout's own file (.env, .cargo/config.toml)
+            else:
+                st["untracked"].append(rel)
+        else:
+            st["tracked"].append(rel)
+            st["deleted"] += code == " D"
+    return st, ""
+
+
+def hidden_edits(path):
+    """Files flagged assume-unchanged or skip-worktree that exist and differ:
+    git status does not show them. None when they could not be read."""
+    rc, out = git(path, "ls-files", "-v", "-z", timeout=READ_TIMEOUT)
+    if rc != 0:
+        return None
+    # The flags are a lowercase letter (assume-unchanged) or S (skip-worktree).
+    names = [r[2:] for r in out.split("\0") if len(r) > 2 and (r[0].islower() or r[0] == "S")]
+    names = [n for n in names if os.path.lexists(os.path.join(path, n))]
+    changed = []
+    for n in names[:200]:
+        rc1, want = git(path, "rev-parse", ":" + n)
+        rc2, have = git(path, "hash-object", "--", n)
+        if rc1 != 0 or rc2 != 0:
+            return None
+        if want.strip() != have.strip():
+            changed.append(n)
+    return changed if len(names) <= 200 else None
 
 
 def judge(e, ctx):
@@ -265,6 +552,8 @@ def judge(e, ctx):
         return {**r, "verdict": "skip_shared_checkout"}
     if Path(rp).name in PROTECTED_NAMES and Path(rp).parent == Path(real(AMUX_HOME)):
         return {**r, "verdict": "skip_server_owned"}
+    if rp.startswith(real(trash_root()) + "/"):
+        return {**r, "verdict": "skip_server_owned", "reason": "a removal that has not finished"}
     if re.search(r"/claude-\d+/", rp + "/"):
         return {**r, "verdict": "skip_session_scratchpad"}
     if e["prunable"] or not Path(path).is_dir():
@@ -276,84 +565,263 @@ def judge(e, ctx):
         return {**r, "verdict": "keep_unmeasured", "reason": "no readable .git file"}
     if not os.path.isabs(gitdir):
         gitdir = str((Path(path) / gitdir).resolve())
+    if not Path(gitdir).is_dir():
+        return {**r, "verdict": "keep_unmeasured", "reason": "its git record is missing"}
     marker = read_marker(gitdir)
     owner, mech, src = attribute(path, marker, ctx["sessions"])
-    ostate = owner_state(owner, ctx["sessions"])
-    idle = idle_seconds(gitdir, now)
-    r.update(owner=owner or "-", mechanism=mech, owner_source=src, owner_state=ostate,
+    ostate = owner_state(owner, ctx["sessions"], src)
+    idle = idle_seconds(gitdir, path, now)
+    r.update(owner=owner or "-", mechanism=mech, owner_source=src, owner_state=ostate, gitdir=gitdir,
              idle_h=round(idle / 3600, 1) if idle is not None else None,
              created=int(os.stat(gitfile).st_mtime))
     if e["locked"]:
         return {**r, "verdict": "keep_locked"}
-    cwds = ctx["cwds"]
-    in_use = None if cwds is None else any(c == rp or c.startswith(rp + "/") for c in cwds)
-    r["in_use"] = in_use
+    busy = [m for m in IN_PROGRESS if os.path.lexists(os.path.join(gitdir, m))]
+    if busy:
+        return {**r, "verdict": "keep_in_progress", "reason": ", ".join(busy)}
     up = ctx["upstream"].get(e["repo"])
     if not up or not e["head"]:
         return {**r, "verdict": "keep_unmeasured", "reason": "no origin/main in repo"}
-    land, unlanded = landed_state(e["repo"], path, e["head"], up)
+    land, unlanded = landed_state(e["repo"], path, e["head"], up, ctx["landed"])
     r["landed"] = land
     if unlanded:
         r["unlanded"] = unlanded[:40]
         r["n_unlanded"] = len(unlanded)
-    rc, out = git(path, "status", "--porcelain", "--untracked-files=normal", timeout=25)
-    if rc != 0:
-        return {**r, "verdict": "keep_unmeasured", "reason": f"git status rc={rc}"}
-    lines = [l for l in out.splitlines() if l.strip()]
-    r["dirty_tracked"] = sum(1 for l in lines if not l.startswith("??"))
-    r["untracked"] = sum(1 for l in lines if l.startswith("??"))
-    # An interrupted removal leaves only unstaged deletions of committed files.
-    # On a landed HEAD nothing is lost by finishing it, so it is judged as
-    # clean and removed with --force below. A staged deletion, an edit or an
-    # untracked file is someone's change and keeps the old rules.
-    if lines and land not in ("unlanded", "unmeasured") and all(l.startswith(" D ") for l in lines):
-        r["half_removed"] = len(lines)
-        lines = []
-    if ctx["size"]:
-        try:
-            du = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=20).stdout.split()
-            r["size_mb"] = int(du[0]) // 1024 if du else None
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            r["size_mb"] = None
+    # Why it must stay, cheapest first. The worktree is only walked when nothing
+    # cheaper has settled it: on a loaded Mac that walk took 60 s for one checkout.
+    keep = None
+    if land == "unmeasured":
+        keep = ("keep_unmeasured", "the landed check did not run")
+    probes = {"processes' folders": ctx["cwds"], "process list": ctx["cmds"], "land queues": ctx["lands"], "workers": ctx["sessions"],
+              "settings": ctx["settings"]}
+    unread = [k for k, v in probes.items() if v is None]
+    in_use = None if ctx["cwds"] is None or ctx["cmds"] is None else (
+        any(c == rp or c.startswith(rp + "/") for c in ctx["cwds"]) or names_path(ctx["cmds"], *{rp, path}))
+    r["in_use"] = in_use
+    lands = [l for l in ctx["lands"] or [] if e["head"] == l[1] or (owner and l[0] == owner and l[2] in ("", ctx["common"].get(e["repo"])))]
+    if in_use:
+        keep = keep or ("keep_in_use", "")
+    if lands or ("/land-gate/" in rp and gate_lock_held(rp)):
+        keep = keep or ("keep_land", f"land of {lands[0][1][:9]} by {lands[0][0] or 'unknown'}" if lands else "the land gate holds this tree")
+    st = ctx["settings"] or {}
+    days = st.get("per_worker", {}).get(owner, st.get("idle_days", DEFAULT_IDLE_DAYS))
+    limit_h = ctx["grace_h"] if ostate in ("gone", "archived") else days * 24
+    active = idle is None or idle < limit_h * 3600
     # Orphaned: no live owner AND nobody has moved its HEAD for a while. An
     # unattributed checkout touched minutes ago belongs to someone mid-task.
     orphan = idle is not None and (
         (ostate in ("gone", "archived", "unknown") and idle >= ctx["grace_h"] * 3600)
         or (ostate == "stopped" and idle >= ctx["orphan_h"] * 3600))
-    if land == "unmeasured":
-        return {**r, "verdict": "keep_unmeasured", "reason": "landed check did not run"}
+    if keep and not ctx["full"]:
+        return {**r, "verdict": keep[0], **({"reason": keep[1]} if keep[1] else {})}
+    if land == "unlanded" and not ctx["full"]:
+        return {**r, "verdict": "handoff_unlanded" if orphan else "keep_unlanded"}
+    if active and not orphan and not ctx["full"]:
+        return {**r, "verdict": "keep_active", "reason": f"unused for less than {limit_h:g}h"}
+    status, why = read_status(path, e["repo"])
+    if status is None:
+        return {**r, "verdict": keep[0] if keep else "keep_unmeasured", "reason": (keep and keep[1]) or why}
+    r.update(dirty_tracked=len(status["tracked"]), untracked=len(status["untracked"]), build_paths=status["build"])
+    if status["untracked"]:
+        r["untracked_paths"] = status["untracked"][:10]
+    if keep:
+        return {**r, "verdict": keep[0], **({"reason": keep[1]} if keep[1] else {})}
     if land == "unlanded":
-        if orphan:
-            return {**r, "verdict": "handoff_unlanded"}
-        return {**r, "verdict": "keep_unlanded"}
-    if lines:
-        if orphan and r["dirty_tracked"]:
-            return {**r, "verdict": "handoff_dirty"}
-        return {**r, "verdict": "keep_dirty"}
-    if in_use is None:
-        return {**r, "verdict": "keep_unmeasured", "reason": "in-use probe (lsof) produced nothing"}
-    if in_use:
-        return {**r, "verdict": "keep_in_use"}
-    grace_h = ctx["grace_running_h"] if ostate == "running" else ctx["grace_h"]
-    if idle is None or idle < grace_h * 3600:
-        return {**r, "verdict": "keep_active", "reason": f"idle under {grace_h}h"}
-    return {**r, "verdict": "remove", "gitdir": gitdir}
+        return {**r, "verdict": "handoff_unlanded" if orphan else "keep_unlanded"}
+    if status["tracked"]:
+        # A removal by the older reaper that was killed part way leaves most of the
+        # tracked files deleted and nothing else changed. Those files are all in a
+        # landed commit, so finishing it loses nothing. One deleted file is an edit.
+        rc, tracked = git(path, "ls-files", "-z")
+        if status["deleted"] == len(status["tracked"]) and rc == 0 and status["deleted"] * 2 > tracked.count("\0"):
+            r["half_removed"] = status["deleted"]
+        else:
+            return {**r, "verdict": "handoff_dirty" if orphan else "keep_dirty"}
+    if status["untracked"]:
+        return {**r, "verdict": "keep_untracked", "reason": ", ".join(status["untracked"][:3])}
+    if active:
+        return {**r, "verdict": "keep_active", "reason": f"unused for less than {limit_h:g}h"}
+    if unread:
+        return {**r, "verdict": "keep_unmeasured", "reason": "could not read: " + ", ".join(unread)}
+    hidden = hidden_edits(path)
+    if hidden is None:
+        return {**r, "verdict": "keep_unmeasured", "reason": "could not read files hidden from git status"}
+    if hidden:
+        return {**r, "verdict": "keep_dirty", "reason": "edits hidden from git status: " + ", ".join(hidden[:3])}
+    return {**r, "verdict": "remove"}
 
 
-def do_remove(r):
+def safe_name(path):
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", Path(path).name).strip("_") or "worktree"
+
+
+def save_commit(top, sha, name, path, saved):
+    """Keep sha under refs/amux/retired/ and read it back. The ref, or None."""
+    ref = f"{RETIRED}{name}-{sha[:9]}"
+    if git(top, "update-ref", ref, sha)[0] != 0:
+        return None
+    rc, got = git(top, "rev-parse", "--verify", "-q", ref + "^{commit}")
+    if rc != 0 or got.strip() != sha:
+        return None
+    if not any(x["ref"] == ref and x["repo"] == top for x in saved):
+        saved.append({"ref": ref, "sha": sha, "repo": top, "path": path, "at": int(time.time())})
+    return ref
+
+
+def save_everything(top, path, gitdir, head, up, saved):
+    """Refs for HEAD and for any commit only this worktree's own HEAD log reaches
+    (an amended or checked-out-away commit), or None when one could not be kept."""
+    name, refs = safe_name(path), []
+    if git(top, "merge-base", "--is-ancestor", head, up)[0] != 0:
+        ref = save_commit(top, head, name, path, saved)
+        if not ref:
+            return None
+        refs.append(ref)
+    try:
+        lines = (Path(gitdir) / "logs" / "HEAD").read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        lines = []
+    except OSError:
+        return None
+    for sha in {l.split(" ", 2)[1] for l in lines if l.count(" ") >= 2} - {head, "0" * 40}:
+        if git(top, "cat-file", "-e", sha + "^{commit}")[0] != 0:
+            continue   # git already dropped it
+        rc, out = git(top, "for-each-ref", "--contains", sha, "--count=1", "--format=%(refname)", timeout=READ_TIMEOUT)
+        if rc != 0:
+            return None
+        if not out.strip():
+            ref = save_commit(top, sha, name, path, saved)
+            if not ref:
+                return None
+            refs.append(ref)
+    return refs
+
+
+def trash_root():
+    return AMUX_HOME / "worktree-trash"
+
+
+def write_json(p, obj):
+    tmp = f"{p}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+
+
+def test_seam(name, *a):
+    """Suites only: a command to run, or a crash, at a named point of a removal."""
+    if os.environ.get("AMUX_REAPER_TEST_CRASH_AT") == name:
+        os._exit(9)
+    cmd = os.environ.get("AMUX_REAPER_TEST_" + name.upper())
+    if cmd:
+        subprocess.run(["sh", "-c", cmd, "sh", *a], check=False)
+
+
+def move_back(top, held, path):
+    if os.path.lexists(path):
+        return False
+    git(top, "worktree", "repair", held)
+    return git(top, "worktree", "move", held, path, timeout=READ_TIMEOUT)[0] == 0 and Path(path).is_dir()
+
+
+def delete_held(top, held):
+    """Delete a checkout already in the trash, then git's record of it."""
+    root = real(trash_root())
+    if not real(held).startswith(root + "/"):
+        return False
+    try:
+        subprocess.run(["rm", "-rf", "--", held], timeout=REMOVE_TIMEOUT, check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if os.path.lexists(held):
+        return False
+    git(top, "worktree", "remove", "--force", held)
+    return True
+
+
+def finish_interrupted(apply, note):
+    """A run that died part way: a checkout moved but not yet judged again goes
+    back where it was; one judged removable is deleted. Returns what was done."""
+    done = []
+    for j in sorted(trash_root().glob("*.json")):
+        try:
+            d = json.loads(j.read_text())
+            held, path, top = d["held"], d["path"], d["repo"]
+        except (OSError, ValueError, KeyError):
+            note(f"verdict=interrupted_unreadable journal={j}")
+            continue
+        if not apply:
+            note(f"verdict=interrupted_pending path={path} phase={d.get('phase')}")
+            continue
+        if d.get("phase") == "verified":
+            ok = delete_held(top, held)
+            v = "interrupted_finished" if ok else "interrupted_pending"
+            if ok:
+                done.append(d)
+        elif not os.path.lexists(held):
+            ok, v = True, "interrupted_nothing_moved"
+        else:
+            ok = move_back(top, held, path)
+            v = "interrupted_moved_back" if ok else "interrupted_pending"
+        note(f"verdict={v} path={path}" + ("" if ok else f" held={held}"))
+        if ok:
+            j.unlink()
+    return done
+
+
+def do_remove(r, e, ctx, saved):
+    """(verdict, why, refs). Moves the checkout aside, judges it again, deletes it."""
     top, path = r["repo"], r["path"]
-    if r.get("landed") == "rewritten":
-        rc, head = git(path, "rev-parse", "HEAD")
-        name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(path).name)
-        if rc != 0 or git(top, "update-ref", f"refs/amux/retired/{name}-{head.strip()[:9]}", head.strip())[0] != 0:
-            return "remove_failed", "could not keep the replayed commit under refs/amux/retired"
-    force = ["--force"] if r.get("half_removed") else []
-    rc, _ = git(top, "worktree", "remove", *force, path, timeout=REMOVE_TIMEOUT)
-    if rc == 124:
-        return "remove_failed", f"git worktree remove timed out after {REMOVE_TIMEOUT}s; the next run finishes it"
+    test_seam("before_move", path)
+    root = trash_root()
+    root.mkdir(parents=True, exist_ok=True)
+    key = f"{safe_name(path)}.{int(time.time() * 1000)}"
+    held, journal = str(root / key), root / (key + ".json")
+    # The commit it stands on now, not the one it was judged on.
+    fresh = {**ctx, "now": time.time(), "cwds": process_cwds() if ctx["live_cwds"] else ctx["cwds"], "cmds": process_args(), "full": False}
+    rc, head = git(path, "rev-parse", "HEAD")
+    head = head.strip()
+    again = judge({**e, "head": head}, fresh) if rc == 0 else {"verdict": "keep_unmeasured", "reason": "HEAD unreadable"}
+    if again["verdict"] != "remove":
+        return ("keep_changed" if again["verdict"] != "keep_unmeasured" else "keep_unmeasured",
+                again.get("reason") or WHY.get(again["verdict"], ""), [])
+    refs = save_everything(top, path, r["gitdir"], head, ctx["upstream"][top], saved)
+    if refs is None:
+        return "remove_failed", "its commits could not be saved under " + RETIRED, []
+    write_json(journal, {"path": path, "held": held, "repo": top, "head": head, "refs": refs, "phase": "moving",
+                         "owner": r.get("owner"), "landed": r.get("landed"), "size_kb": r.get("size_kb"), "at": int(time.time())})
+    rc, _ = git(top, "worktree", "move", path, held, timeout=READ_TIMEOUT)
+    test_seam("moved", path, held)
     if rc != 0:
-        return "remove_failed", "git worktree remove refused (changed since judged, or untracked files)"
-    return "removed", "finished an interrupted removal" if force else ""
+        if os.path.lexists(held) and not move_back(top, held, path):
+            return "remove_failed", f"half moved; the next run puts it back from {held}", refs
+        journal.unlink()
+        return "remove_failed", "git would not move it (another disk, a submodule, or changed)", refs
+    # Nobody can start using the old path now. Anything that got in before the
+    # move travelled with it and shows here.
+    cwds, rp = (process_cwds() if ctx["live_cwds"] else ctx["cwds"]), real(held)
+    status, why = read_status(held, top)
+    rc, head2 = git(held, "rev-parse", "HEAD")
+    edits = status and [t for t in status["tracked"] if not r.get("half_removed")]
+    problem = ("its process list could not be read again" if cwds is None else
+               "a process started working in it" if any(c == rp or c.startswith(rp + "/") for c in cwds) else
+               why if status is None else
+               "files changed" if edits or status["untracked"] else
+               "a new commit" if rc != 0 or head2.strip() != head else "")
+    if problem:
+        if move_back(top, held, path):
+            journal.unlink()
+            return "keep_changed", problem, refs
+        return "remove_failed", f"{problem}; the next run puts it back from {held}", refs
+    d = json.loads(journal.read_text())
+    write_json(journal, {**d, "phase": "verified"})
+    test_seam("verified", path, held)
+    if not delete_held(top, held):
+        return "remove_failed", "deleting it did not finish; the next run does", refs
+    journal.unlink()
+    return "removed", "finished an interrupted removal" if r.get("half_removed") else "", refs
 
 
 def file_card(r, args):
@@ -382,14 +850,188 @@ def file_card(r, args):
         return getattr(ex, "code", 0), None, False
 
 
+def measure_size(path, timeout):
+    """{'size_kb','build_kb'} or None. APFS shares blocks between copies, so this
+    is what the files add up to, an upper bound on what removing them frees."""
+    def du(p):
+        out = subprocess.run(["nice", "-n", "15", "du", "-skx", p], capture_output=True, text=True, timeout=timeout).stdout.split()
+        return int(out[0])
+    try:
+        build = [p for p in (os.path.join(path, x) for x in ("target", "node_modules", ".venv", "server/.venv"))
+                 if os.path.isdir(p) and not os.path.islink(p)]
+        return {"size_kb": du(path), "build_kb": sum(du(b) for b in build), "at": int(time.time())}
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        return None
+
+
+def find_clones(known, budget_s):
+    """Full clones (a .git folder) in the scratch places: reported, never removed."""
+    deadline, out = time.time() + budget_s, []
+    level = [str(AMUX_HOME / "work"), str(AMUX_HOME / "tmp")]
+    for _ in range(3):
+        nxt = []
+        for d in level:
+            if time.time() > deadline:
+                return out, False
+            try:
+                with os.scandir(d) as it:
+                    kids = [x.path for x in it if x.is_dir(follow_symlinks=False) and x.name not in BUILD_IGNORED and x.name != ".git"]
+            except OSError:
+                continue
+            for k in kids:
+                if real(k) in known:
+                    continue
+                if os.path.isdir(k + "/.git"):
+                    out.append(k)
+                else:
+                    nxt.append(k)
+        level = nxt
+    return out, True
+
+
+def gb(kb):
+    return f"{(kb or 0) / 1048576:.1f} GB"
+
+
+def totals(entries, sizes):
+    """Counts and sizes by verdict, for the report and the list."""
+    by = {}
+    for p, r in entries.items():
+        b = by.setdefault(r["verdict"], {"count": 0, "kb": 0, "unmeasured_size": 0, "why": WHY.get(r["verdict"], "")})
+        b["count"] += 1
+        if p in sizes:
+            b["kb"] += sizes[p]["size_kb"]
+        else:
+            b["unmeasured_size"] += 1
+    ready = [p for p, r in entries.items() if r["verdict"] in ("would_remove", "remove_deferred", "would_remove_outside_scope")]
+    return {"count": len(entries), "kb": sum(sizes[p]["size_kb"] for p in entries if p in sizes),
+            "sized": sum(p in sizes for p in entries), "reclaimable_count": len(ready),
+            "reclaimable_kb": sum(sizes[p]["size_kb"] for p in ready if p in sizes),
+            "build_kb": sum(sizes[p].get("build_kb", 0) for p in entries if p in sizes), "by_verdict": by}
+
+
+def load_state(p):
+    try:
+        d = json.loads(Path(p).read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cmd_list(a):
+    st = load_state(a.state)
+    entries, sizes = st.get("entries", {}), st.get("sizes", {})
+    if a.json:
+        print(json.dumps({"measured": bool(st.get("last_run")), "n_considered": len(entries), "last_run": st.get("last_run"),
+                          "totals": totals(entries, sizes), "worktrees": [{**r, **sizes.get(p, {}), "why": WHY.get(r["verdict"], "")}
+                                                                          for p, r in sorted(entries.items())]}, indent=1))
+        return 0
+    if not st.get("last_run"):
+        print("No worktree has been judged yet. Run: amux worktrees clean   (a dry run)")
+        return 1
+    t = totals(entries, sizes)
+    for p, r in sorted(entries.items(), key=lambda x: (x[1]["verdict"], -sizes.get(x[0], {}).get("size_kb", 0))):
+        if a.reason and a.reason not in r["verdict"]:
+            continue
+        size = gb(sizes[p]["size_kb"]) if p in sizes else "size ?"
+        print(f"{r['verdict']:<18} {size:>9}  {p}  [{r.get('owner', '-')}, unused {r.get('idle_h', '?')}h]  {r.get('reason') or WHY.get(r['verdict'], '')}")
+    print(f"\n{t['count']} checkouts, {gb(t['kb'])} measured in {t['sized']} of them, judged up to {time.strftime('%m-%d %H:%M', time.localtime(st['last_run']))}")
+    for v, b in sorted(t["by_verdict"].items(), key=lambda x: -x[1]["kb"]):
+        print(f"  {b['count']:>4}  {gb(b['kb']):>9}  {v}: {b['why']}")
+    print(f"Can be removed now: {t['reclaimable_count']}, {gb(t['reclaimable_kb'])}. To do it: amux worktrees clean --apply")
+    return 0
+
+
+def cmd_saved(a):
+    st, n = load_state(a.state), 0
+    info = {(x["repo"], x["ref"]): x for x in st.get("saved", [])}
+    for top in repo_tops(a.repo, None):
+        rc, out = git(top, "for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(objectname:short=9)%09%(committerdate:short)%09%(subject)", RETIRED)
+        if rc != 0:
+            print(f"could not read {top}")
+            continue
+        for line in out.splitlines():
+            ref, sha, day, subj = (line.split("\t", 3) + [""] * 3)[:4]
+            x = info.get((top, ref), {})
+            print(f"{ref[len(RETIRED):]}  {sha}  {day}  {subj}  [{top}{', was ' + x['path'] if x.get('path') else ''}]")
+            n += 1
+    print(f"{n} saved. Bring one back: amux worktrees restore <name> [--to <folder>]")
+    return 0
+
+
+def cmd_restore(a):
+    found = []
+    for top in repo_tops(a.repo, None):
+        rc, sha = git(top, "rev-parse", "--verify", "-q", RETIRED + a.name.removeprefix(RETIRED) + "^{commit}")
+        if rc == 0:
+            found.append((top, sha.strip()))
+    if len(found) != 1:
+        print(f"worktrees restore: {a.name} is saved in {len(found)} repositories" + (" (name one with --repo)" if found else "; see: amux worktrees saved"))
+        return 1
+    top, sha = found[0]
+    dest = os.path.abspath(a.to or str(AMUX_HOME / "tmp" / "restored" / a.name.removeprefix(RETIRED)))
+    if os.path.lexists(dest):
+        print(f"worktrees restore: {dest} exists already; choose another folder with --to")
+        return 1
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    rc, _ = git(top, "worktree", "add", "--detach", dest, sha, timeout=REMOVE_TIMEOUT)
+    if rc != 0 or git(dest, "rev-parse", "HEAD")[1].strip() != sha:
+        print(f"worktrees restore: git could not check {sha[:9]} out at {dest} (verdict=restore_failed)")
+        return 1
+    print(f"restored {sha[:9]} at {dest}. The saved ref stays until you delete it. (verdict=restored)")
+    return 0
+
+
+def repo_tops(given, sessions):
+    repos = list(given)
+    if not repos:
+        env = os.environ.get("AMUX_WT_REAPER_REPOS")
+        repos = env.split(":") if env else [str(HOME / "Dev" / "amux"), str(HOME / "Dev" / "mixpeek")]
+        for s in (sessions or {}).values():
+            for p in (s["worktree_repo"], s["dir"]):
+                if p and Path(p).is_dir():
+                    repos.append(p)
+    tops, seen = [], set()
+    for p in dict.fromkeys(repos):
+        cd = common_dir(p) if Path(p).is_dir() else None
+        if cd and cd not in seen:
+            seen.add(cd)
+            tops.append(repo_toplevel_of_common(cd))
+    return tops
+
+
+def verbs(argv):
+    """`amux worktrees <verb>`: everything except the judging run."""
+    ap = argparse.ArgumentParser(prog="amux worktrees")
+    sp = ap.add_subparsers(dest="verb", required=True)
+    for name, h in (("list", "every checkout and why it is kept or removable"), ("saved", "commits kept when their worktree was removed"),
+                    ("restore", "check a saved commit out again")):
+        p = sp.add_parser(name, help=h)
+        p.add_argument("--state", default=str(AMUX_HOME / "state" / "worktree-reaper.json"))
+        p.add_argument("--repo", action="append", default=[])
+        if name == "list":
+            p.add_argument("--json", action="store_true")
+            p.add_argument("--reason", default="", help="only verdicts containing this word")
+        if name == "restore":
+            p.add_argument("name")
+            p.add_argument("--to", default="")
+    a = ap.parse_args(argv)
+    return {"list": cmd_list, "saved": cmd_saved, "restore": cmd_restore}[a.verb](a)
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("list", "saved", "restore"):
+        return verbs(argv)
+    typed = bool(argv) and argv[0] == "clean"
+    argv = argv[typed:]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--apply", action="store_true", help="remove what is judged removable (default: dry run)")
     ap.add_argument("--repo", action="append", default=[], help="repo to read (repeatable)")
     ap.add_argument("--only-under", default="", help="remove only worktrees under this path")
     ap.add_argument("--never", action="append", default=[], help="path never touched (repeatable)")
-    ap.add_argument("--grace-h", type=float, default=float(os.environ.get("AMUX_WT_REAPER_GRACE_H", 6)))
-    ap.add_argument("--grace-running-h", type=float, default=float(os.environ.get("AMUX_WT_REAPER_GRACE_RUNNING_H", 24)))
+    ap.add_argument("--grace-h", type=float, default=float(os.environ.get("AMUX_WT_REAPER_GRACE_H", 6)),
+                    help="hours unused before a checkout whose worker is archived or gone may go")
     ap.add_argument("--orphan-h", type=float, default=48, help="a stopped owner idle this long counts as gone")
     # The judging budget. A schedule's shell run is killed at 600 s (SCHED-5558's
     # first run, 16:10 on 2026-12-23, judged 518 worktrees at 900 s and was killed
@@ -402,11 +1044,15 @@ def main(argv=None):
     ap.add_argument("--sessions-json", default="")
     ap.add_argument("--no-sessions", action="store_true")
     ap.add_argument("--cwds-json", default="", help="test seam: JSON list of process cwds")
+    ap.add_argument("--settings-json", default="", help="test seam: the settings the server would return")
+    ap.add_argument("--lands-json", default="", help="test seam: the body GET /api/land would return")
+    ap.add_argument("--full", action="store_true", help="read git status even when something cheaper already keeps a checkout")
+    ap.add_argument("--clones", action="store_true", help="also list full clones in the scratch folders")
+    ap.add_argument("--size-budget-s", type=float, default=0, help="seconds to spend measuring sizes not known yet")
     ap.add_argument("--file-cards", action="store_true", help="file one board card per handoff worktree")
     ap.add_argument("--max-cards", type=int, default=10)
     ap.add_argument("--card-session", default=os.environ.get("AMUX_WT_REAPER_SESSION") or os.environ.get("AMUX_SESSION") or "amux-frustrations")
     ap.add_argument("--state", default=str(AMUX_HOME / "state" / "worktree-reaper.json"))
-    ap.add_argument("--size", action="store_true", help="measure du -sk per worktree (slow)")
     ap.add_argument("--json", default="", help="write every verdict to this file")
     ap.add_argument("--quiet", action="store_true", help="print only removals, handoffs and the summary")
     args = ap.parse_args(argv)
@@ -415,39 +1061,52 @@ def main(argv=None):
         sys.stdout.reconfigure(line_buffering=True)
     except (AttributeError, ValueError):
         pass
+    Path(args.state).parent.mkdir(parents=True, exist_ok=True)
+    lock = open(args.state + ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("worktree-reaper: verdict=already_running measured=no n_considered=0")
+        return 0
     now = time.time()
+    settings = fetch_settings(args)
+    mode = settings["mode"] if settings else "unreadable"
+    # An unattended --apply (a schedule, the server job) does what the setting says.
+    # Someone who typed `clean --apply` has decided.
+    apply = args.apply and (typed or mode == "apply")
+    if mode == "off" and not typed:
+        print("worktree-reaper: verdict=off measured=no n_considered=0 (AMUX_WORKTREE_CLEAN=off)")
+        return 0
+    if args.apply and not apply:
+        print(f"worktree-reaper: verdict=dry_run_by_setting mode={mode} (AMUX_WORKTREE_CLEAN=apply lets this run remove)")
 
     sessions = fetch_sessions(args)
-    repos = list(args.repo)
-    if not repos:
-        env = os.environ.get("AMUX_WT_REAPER_REPOS")
-        repos = env.split(":") if env else [str(HOME / "Dev" / "amux"), str(HOME / "Dev" / "mixpeek")]
-        for s in (sessions or {}).values():
-            for p in (s["worktree_repo"], s["dir"]):
-                if p and Path(p).is_dir():
-                    repos.append(p)
-    tops, seen = [], set()
-    for p in repos:
-        cd = common_dir(p) if Path(p).is_dir() else None
-        if cd and cd not in seen:
-            seen.add(cd)
-            tops.append(repo_toplevel_of_common(cd))
-
+    tops = repo_tops(args.repo, sessions)
     state_p = Path(args.state)
-    try:
-        state = json.loads(state_p.read_text())
-    except (OSError, ValueError):
-        state = {}
+    state = load_state(state_p)
     judged_at, carded = state.get("judged_at", {}), state.get("carded", {})
+    landed, sizes, saved = state.get("landed", {}), state.get("sizes", {}), state.get("saved", [])
+    history, known = state.get("history", []), state.get("entries", {})
 
-    entries, upstream = [], {}
+    def removed_row(r, refs):
+        history.append({"path": r["path"], "repo": r["repo"], "at": int(time.time()), "head": r.get("head"), "owner": r.get("owner"),
+                        "landed": r.get("landed"), "size_kb": sizes.get(r["path"], {}).get("size_kb"), "saved": refs,
+                        "commit": r.get("head_full")})
+
+    for d in finish_interrupted(apply, lambda m: print("worktree-reaper: " + m)):
+        removed_row({**d, "head": d["head"][:10], "head_full": d["head"]}, d.get("refs", []))
+        known.pop(d["path"], None)
+
+    entries, upstream, common, unreadable = [], {}, {}, []
     for top in tops:
         lst = list_worktrees(top)
         if lst is None:
             print(f"worktree-reaper: verdict=repo_unreadable repo={top}")
+            unreadable.append(top)
             continue
         rc, _ = git(top, "rev-parse", "--verify", "-q", "refs/remotes/origin/main")
         upstream[top] = "refs/remotes/origin/main" if rc == 0 else ""
+        common[top] = common_dir(top)
         for i, e in enumerate(lst):
             if e["bare"]:
                 continue
@@ -455,15 +1114,19 @@ def main(argv=None):
             entries.append(e)
     # Least recently judged first, so a budget cut rotates instead of re-judging the same ones.
     entries.sort(key=lambda e: judged_at.get(e["path"], 0))
-    ctx = {"now": now, "sessions": sessions, "upstream": upstream,
+    ctx = {"now": now, "sessions": sessions, "upstream": upstream, "common": common, "settings": settings,
            "never": {real(p) for p in args.never + [str(HOME / "Dev" / "amux")]},
+           "live_cwds": not args.cwds_json,
            "cwds": (set(map(real, json.loads(Path(args.cwds_json).read_text()))) if args.cwds_json else process_cwds()),
-           "grace_h": args.grace_h, "grace_running_h": args.grace_running_h,
-           "orphan_h": args.orphan_h, "size": args.size}
+           "cmds": process_args(), "lands": fetch_lands(args), "landed": landed, "full": args.full,
+           "grace_h": args.grace_h, "orphan_h": args.orphan_h}
 
     results, over = [], 0
-    deadline = now + args.budget_s
+    # The budget covers judging, not the probes above: they took 100 s of 150 on
+    # a loaded Mac, and the run then judged 15 of 520.
+    deadline = time.time() + args.budget_s
     hard_deadline = deadline + 90
+    by_path = {e["path"]: e for e in entries}
     with cf.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futs = {}
         for e in entries:
@@ -476,68 +1139,106 @@ def main(argv=None):
             if res is None:
                 over += 1
                 continue
-            judged_at[res["path"]] = int(now)
+            judged_at[res["path"]] = res["judged_at"] = int(now)
             results.append(res)
+    if args.clones:
+        clones, all_seen = find_clones({real(e["path"]) for e in entries}, 30)
+        if not all_seen:
+            print("worktree-reaper: verdict=clone_scan_incomplete")
+        results += [{"path": c, "repo": c, "verdict": "keep_clone", "judged_at": int(now)} for c in clones]
 
     only = real(args.only_under) if args.only_under else ""
     removed = failed = cards = 0
-    pruned_repos = set()
+    today = [t for t in state.get("card_times", []) if t > now - 86400]
     for r in sorted(results, key=lambda r: r["path"]):
-        v = r["verdict"]
-        if v == "prune_missing_dir" and args.apply and r["repo"] not in pruned_repos:
-            git(r["repo"], "worktree", "prune")
-            pruned_repos.add(r["repo"])
+        v, path = r["verdict"], r["path"]
+        if v == "prune_missing_dir" and apply and not path.startswith("/Volumes/"):
+            # One record at a time and its commits first: `git worktree prune` drops
+            # every missing one at once, with whatever only its HEAD still named.
+            e = by_path[path]
+            up = upstream.get(r["repo"])
+            if e["locked"] or os.path.lexists(path) or not up:
+                pass
+            elif git(r["repo"], "merge-base", "--is-ancestor", e["head"], up)[0] == 0 or save_commit(r["repo"], e["head"], safe_name(path), path, saved):
+                git(r["repo"], "worktree", "remove", "--force", path)
         if v == "remove":
-            if not args.apply:
+            r["head_full"] = by_path[path]["head"]
+            if not apply:
                 r["verdict"] = "would_remove"
-            elif only and not (real(r["path"]) + "/").startswith(only.rstrip("/") + "/"):
+            elif only and not (real(path) + "/").startswith(only.rstrip("/") + "/"):
                 r["verdict"] = "would_remove_outside_scope"
             elif removed + failed >= args.max_remove or time.time() >= hard_deadline:
                 r["verdict"] = "remove_deferred"
-                judged_at.pop(r["path"], None)
+                judged_at.pop(path, None)
             else:
-                r["verdict"], why = do_remove(r)
+                r["verdict"], why, refs = do_remove(r, by_path[path], ctx, saved)
                 if why:
                     r["reason"] = why
                 removed += r["verdict"] == "removed"
                 failed += r["verdict"] == "remove_failed"
+                if r["verdict"] == "removed":
+                    removed_row(r, refs)
         if v in ("handoff_unlanded", "handoff_dirty"):
-            key = f"{r['path']}@{r['head']}"
+            key = f"{path}@{r['head']}"
             if key in carded:
                 r["card"] = carded[key]
-            elif args.file_cards and cards < args.max_cards:
+            elif args.file_cards and cards < args.max_cards and len(today) < CARDS_PER_DAY:
                 code, cid, created = file_card(r, args)
                 r["card"] = cid or f"refused:{code}"
                 if cid and 200 <= code < 300:
                     carded[key] = cid
                     cards += 1
-        loud = r["verdict"] in ("removed", "remove_failed", "remove_deferred", "would_remove", "handoff_unlanded", "handoff_dirty")
+                    today.append(int(now))
+        loud = r["verdict"] in ("removed", "remove_failed", "remove_deferred", "would_remove", "keep_changed", "handoff_unlanded", "handoff_dirty")
         if not args.quiet or loud:
             extra = " ".join(f"{k}={r[k]}" for k in ("owner", "owner_state", "mechanism", "landed", "idle_h",
                                                      "dirty_tracked", "untracked", "n_unlanded", "in_use", "card", "reason")
                              if r.get(k) not in (None, ""))
-            print(f"worktree-reaper: verdict={r['verdict']} path={r['path']} {extra}".rstrip())
+            print(f"worktree-reaper: verdict={r['verdict']} path={path} {extra}".rstrip())
 
     counts = {}
     for r in results:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
+    # The report covers every checkout, not only the ones this run reached. One
+    # repository that could not be read keeps its last answers.
     present = {e["path"] for e in entries}
-    state = {"judged_at": {k: v for k, v in judged_at.items() if k in present}, "carded": carded,
-             "last_run": int(now), "last_counts": counts}
+    def still(p, r):
+        return p in present or r.get("repo") in unreadable or (r["verdict"] == "keep_clone" and not args.clones and os.path.isdir(p))
+    known = {p: r for p, r in known.items() if still(p, r)}
+    known.update({r["path"]: r for r in results if r["verdict"] != "removed"})
+    for p in [r["path"] for r in results if r["verdict"] == "removed"]:
+        known.pop(p, None)
+    size_until = time.time() + args.size_budget_s
+    order = sorted(known, key=lambda p: (known[p]["verdict"] not in ("would_remove", "remove_deferred"), sizes.get(p, {}).get("at", 0)))
+    for p in order:
+        if time.time() >= size_until:
+            break
+        if sizes.get(p, {}).get("at", 0) < now - 86400 and os.path.isdir(p):
+            m = measure_size(p, max(5, size_until - time.time()))
+            if m:
+                sizes[p] = m
+    heads = {e["head"] for e in entries}
+    state = {"judged_at": {k: v for k, v in judged_at.items() if k in present}, "carded": carded, "card_times": today,
+             "landed": {h: v for h, v in landed.items() if h in heads}, "sizes": {p: v for p, v in sizes.items() if p in known},
+             "saved": saved, "history": history[-HISTORY_MAX:], "entries": known, "totals": totals(known, sizes), "why": WHY,
+             "last_run": int(now), "last_counts": counts, "last_judged": len(results), "last_considered": len(entries),
+             "mode": "apply" if apply else "dry_run", "setting": mode, "repos_unreadable": unreadable}
     try:
-        state_p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = state_p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state))
-        os.replace(tmp, state_p)
-    except OSError:
-        pass
+        write_json(state_p, state)
+        # mac-cleanup-tick.sh's own worktree arm stands down while this is fresh.
+        flag = state_p.with_name("worktree-clean.applying")
+        if apply and not typed:
+            flag.write_text(str(int(now)))
+    except OSError as ex:
+        print(f"worktree-reaper: verdict=state_not_written error={ex}")
     if args.json:
         Path(args.json).write_text(json.dumps(results, indent=1))
+    t = state["totals"]
+    probe = lambda k: "measured" if ctx[k] is not None else "UNMEASURED"  # noqa: E731
     print("worktree-reaper: summary measured=yes mode=%s repos=%d n_considered=%d judged=%d over_budget=%d "
-          "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s counts=%s" % (
-              "apply" if args.apply else "dry_run", len(tops), len(entries), len(results), over, removed, failed,
-              cards, "measured" if sessions is not None else "UNMEASURED",
-              "measured" if ctx["cwds"] is not None else "UNMEASURED",
+          "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s reclaimable=%d reclaimable_gb=%.1f counts=%s" % (
+              "apply" if apply else "dry_run", len(tops), len(entries), len(results), over, removed, failed,
+              cards, probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
               json.dumps(dict(sorted(counts.items())), separators=(",", ":"))))
     return 1 if failed else 0
 

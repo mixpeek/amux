@@ -1,0 +1,39 @@
+name: worktrees-check
+on:
+  push:
+    branches: ['land-ci/worktrees-*']
+jobs:
+  scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: ./scripts/test-worktree-reaper.sh
+      - if: always()
+        run: ./scripts/test-mac-cleanup-worktrees.sh
+      - if: always() && matrix.os == 'ubuntu-latest'
+        run: ./scripts/test-harness-wired.sh; python3 scripts/check_rules_tree.py
+      - if: always()
+        run: |
+          git update-ref refs/remotes/origin/main HEAD
+          export AMUX_REPO_DIR=$PWD
+          bash amux worktrees help && bash amux worktrees saved --repo $PWD
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: {components: clippy}
+      - uses: Swatinem/rust-cache@v2
+        with: {save-if: false}
+      - run: cargo clippy -p amux-server --lib --tests -- -D warnings
+      - if: always()
+        run: cargo test -p amux-server --lib -- worktrees worktree_hygiene environment registry sidecar_scope request_log
+      - if: always()
+        run: cargo test -p amux-server --test system_jobs --test route_table --test route_table_completeness --test env_config

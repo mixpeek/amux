@@ -254,6 +254,7 @@ pub mod session_verbs;
 mod shell_owner_proof_independent;
 pub mod sessions_git;
 pub mod worker_worktrees;
+pub mod worktrees;
 pub(crate) mod owner_sessions;
 pub(crate) mod owner_direction;
 mod peer_update;
@@ -743,6 +744,7 @@ pub fn router_with_connector_transport(
             "/api/worker-worktrees",
             axum::routing::get(worker_worktrees::worker_worktrees),
         )
+        .route("/api/worktrees", axum::routing::get(worktrees::worktrees))
         .route(
             "/api/board/themes",
             axum::routing::get(board_themes::board_themes),

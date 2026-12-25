@@ -6,5 +6,7 @@
 
 # Never the live worktrees: each full run spent up to 120 s on them and could remove one.
 export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
+# Nor the live hand-over flag, which would make the arm under test stand down.
+export AMUX_CLEANUP_WORKTREE_HANDOVER=/nonexistent/amux-test
 # Under a full disk each run hunted real large files for 2 minutes.
 export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"

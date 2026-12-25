@@ -127,6 +127,7 @@ pub mod ids {
     pub const CDC_POLLER: &str = "cdc-poller";
     pub const PANE_SIZE: &str = "pane_size";
     pub const WORKTREE_HYGIENE: &str = "worktree-hygiene";
+    pub const WORKTREE_CLEAN: &str = "worktree-clean";
     pub const GROUP_EXPIRY: &str = "group-expiry";
     pub const STORAGE: &str = "storage";
     pub const HEARTBEAT: &str = "heartbeat";
@@ -205,6 +206,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CDC_POLLER,
     ids::PANE_SIZE,
     ids::WORKTREE_HYGIENE,
+    ids::WORKTREE_CLEAN,
     ids::GROUP_EXPIRY,
     ids::STORAGE,
     ids::HEARTBEAT,
@@ -474,6 +476,18 @@ pub const CATALOG: &[Doc] = &[
         env: NO_ENV,
         pref: None,
         detail: None,
+    },
+    Doc {
+        id: ids::WORKTREE_CLEAN,
+        name: "Worktree clean-up",
+        purpose: "Judges every worktree of the fleet's repositories and, when allowed, removes those that are landed or saved, clean and unused; without it old checkouts fill the disk.",
+        env: &[EnvControl {
+            var: "AMUX_WORKTREE_CLEAN",
+            effect: "off (judge nothing), dry_run (default: report only) or apply (remove)",
+            off: None,
+        }],
+        pref: None,
+        detail: Some("/api/worktrees"),
     },
     Doc {
         id: ids::WORKTREE_HYGIENE,

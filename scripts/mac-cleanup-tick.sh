@@ -535,6 +535,8 @@ WORKTREE_BUDGET_S=${AMUX_CLEANUP_WORKTREE_BUDGET_S:-120}
 # removes as before. Empty to always remove in the tick.
 WORKTREE_TRASH=${AMUX_CLEANUP_WORKTREE_TRASH-$LANE_TMP_ROOT/.trash}
 WORKTREE_DEPTH=${AMUX_CLEANUP_WORKTREE_DEPTH:-2}
+# Written by scripts/worktree-reaper.py on each unattended run that may remove.
+WORKTREE_HANDOVER=${AMUX_CLEANUP_WORKTREE_HANDOVER:-$HOME/.amux/state/worktree-clean.applying}
 # `git cherry` bound for the landed-by-patch check below; past it the worktree
 # is kept and counted unmeasured.
 WORKTREE_CHERRY_S=${AMUX_CLEANUP_WORKTREE_CHERRY_S:-20}
@@ -2887,6 +2889,14 @@ worktree_pass_bg() { # <checkouts left unjudged>
 }
 
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
+  # One cleaner (owner, 2026-12-25): once the server's worktree-clean job is set to
+  # apply and has run in the last 3 hours, worktrees are its to judge. It checks
+  # lands, ignored files and per-worker limits, which this arm does not.
+  if [ -n "$(find "$WORKTREE_HANDOVER" -mmin -180 2>/dev/null)" ]; then
+    WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0; WORKTREES_OVER=0
+    echo "mac-cleanup: scratch worktrees: left to the server's worktree-clean job, see: amux worktrees (verdict=worktree_arm_handed_over)"
+    return 0
+  fi
   if [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 0 ] && worktree_pass_live; then
     WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0; WORKTREES_OVER=0
     echo "mac-cleanup: scratch worktrees: left to the background pass still running (pid $(cat "$STATE_DIR/worktree-pass.pid")): $(cat "$STATE_DIR/worktree-pass.log" 2>/dev/null | grep -c 'reaped worktree' || true) removed so far (verdict=worktree_pass_running)"
