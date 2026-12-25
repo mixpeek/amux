@@ -1271,7 +1271,10 @@ test('Converse: with no OpenAI credits the call carries on with the free voice, 
   };
   try {
     const panel = await openConverse(page, worker);
-    await page.evaluate(() => { const s = document.getElementById('vx-engine') as HTMLSelectElement; s.value = 'openai'; });
+    // The menu is empty until /api/converse/config answers, and that answer sets
+    // the choice from the saved one, so wait for it and choose as a person does.
+    await expect(page.locator('#vx-engine option[value="openai"]:not([disabled])')).toHaveCount(1);
+    await page.evaluate(() => { const s = document.getElementById('vx-engine') as HTMLSelectElement; s.value = 'openai'; s.dispatchEvent(new Event('change')); });
     await page.locator('#vx-call').click();
     await expect.poll(() => page.evaluate(() => (window as any).__native.map((m: any) => m.op))).toEqual(['start']);
     // What OpenAI answered on the owner's phone.
