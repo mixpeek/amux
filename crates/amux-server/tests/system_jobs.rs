@@ -87,6 +87,12 @@ const ALLOWED_BARE_SPAWNS: &[(&str, &str)] = &[
          resumes their queued messages, logs `chat_recovery_pass`, and exits. Same class as \
          reconcile_on_startup",
     ),
+    (
+        "app_release::recover",
+        "one-shot startup pass: it ends the App releases a restart cut off, puts the last \
+         version back where one had switched, logs `app_release_recovery_pass`, and exits. \
+         Same class as reconcile_on_startup",
+    ),
 ];
 
 /// Every `tokio::spawn(` in `src` that is not on the allow-list, returned with

@@ -4638,6 +4638,9 @@ pub enum RenameDisposition {
 pub const SESSION_SCOPED_FIELDS: &[(&str, RenameDisposition)] = &[
     ("goal_samples", RenameDisposition::Migrate),
     ("directives", RenameDisposition::Migrate),
+    // The owner's permission to release an App (app_cicd.rs) stays with the worker.
+    ("app_release_workers", RenameDisposition::Migrate),
+    ("app_releases.requested_by", RenameDisposition::KeepForAudit("who asked for a release, under the name it had then")),
     // -- the lane's own state: must follow the rename --
     ("issues", RenameDisposition::Migrate),
     ("issues.reviewer", RenameDisposition::Migrate),

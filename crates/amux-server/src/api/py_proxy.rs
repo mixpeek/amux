@@ -200,6 +200,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/sql", "SQL browser — schema/rows/query, read-only unless write:true"),
     ("/api/pages", "Apps tab: HTML apps backed by a worker and their own SQLite file; sql, ask, version, file, snapshots (api/pages.rs)"),
     ("/api/page-api", "REST endpoints an Apps page serves: its routes, keys, calls and OpenAPI document (api/page_api.rs)"),
+    ("/api/app-cicd", "an App's git repository, the workers allowed to release it, and its releases (api/app_cicd.rs)"),
     ("/api/skills", "skills list + save/delete"),
     ("/api/peek", "peek rendering steps (PEEK_SERVER_STEPS)"),
     ("/api/slash-commands", "slash commands"),

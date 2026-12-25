@@ -1289,6 +1289,11 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // off the migrations. 44 numeric timestamp columns; 5 are milliseconds and
     // they are the whole trap.
     ("_amux_invariant_incident", "resolved_at", false),
+    // 20261225170000: App repositories and releases (api/app_release.rs now()), epoch seconds.
+    ("app_repos", "linked_at", false),
+    ("app_release_workers", "allowed_at", false),
+    ("app_releases", "created_at", false),
+    ("app_releases", "finished_at", false),
     // 20261224180000: signatures (api/signatures/store.rs now()), epoch seconds.
     ("sig_docs", "updated_at", false),
     ("sig_codes", "at", false),

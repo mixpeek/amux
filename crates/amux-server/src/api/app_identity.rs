@@ -103,7 +103,7 @@ pub fn mint() -> Option<(String, String)> {
 
 /// Paths no allowlist can open to an app, whoever approves it: an app must not
 /// change its own access, the members, sign-in, or mint credentials.
-const NEVER: &[&str] = &["/api/page-links", "/api/org", "/api/auth", "/api/connectors", "/api/vault", "/api/grants", "/api/scope"];
+const NEVER: &[&str] = &["/api/page-links", "/api/app-cicd", "/api/org", "/api/auth", "/api/connectors", "/api/vault", "/api/grants", "/api/scope"];
 
 /// Normalise and validate one allowlist entry: `METHOD /api/path`, where
 /// METHOD is GET, POST, PUT, PATCH, DELETE or `*`, a `*` segment matches one

@@ -31,7 +31,10 @@ pub mod land_queue;
 pub mod land_red;
 pub mod worker_control;
 pub mod worker_identity;
+pub mod app_cicd;
 pub mod app_identity;
+pub mod app_release;
+pub mod app_sandbox;
 pub mod capabilities;
 pub mod cli_sandbox;
 pub mod turn_checkpoints;
@@ -669,6 +672,7 @@ pub fn router_with_connector_transport(
         .nest("/api/sql", sql::routes())
         .nest("/api/pages", pages::api_routes())
         .nest("/api/page-api", page_api::routes())
+        .nest("/api/app-cicd", app_cicd::routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
         // Models: one inference API for Ollama on this server and on-device runners (models.rs).
