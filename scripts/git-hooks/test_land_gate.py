@@ -985,6 +985,24 @@ def pool_decides_the_ci_line(tmp):
                 with open(os.path.join(rh, "receipts", "r.json"), "w") as f:
                     json.dump({"pass": True, "commit_patch_ids": [pid], "legs": {"push_hooks": leg}}, f)
                 check("pool: the push hook reads %s" % leg["verdict"], hook._gate_already_ran([(heads["a"], base, "")]), want)
+            # Whether a push has a receipt is asked before any suite runs: on 2026-12-25 one with
+            # none ran 387 s of them first, holding main, and then did it all again.
+            import io
+            asked, real_in = [], sys.stdin
+            hook._gate_already_ran = lambda refs: False
+            hook._kill_switch_engaged = lambda: None
+            for n in ("_spa_gates", "_harness_guard_gate", "_script_tests_gate"):
+                setattr(hook, n, lambda refs, n=n: asked.append(n) or 0)
+            for refuse, want in ((1, ["receipt"]), (0, ["receipt", "_spa_gates", "_harness_guard_gate", "_script_tests_gate"])):
+                asked.clear()
+                hook._land_gate_leg = lambda text, refuse=refuse: asked.append("receipt") or refuse
+                sys.stdin = io.StringIO("refs/heads/x %s refs/heads/main %s\n" % (heads["a"], base))
+                try:
+                    rc = hook.main()
+                finally:
+                    sys.stdin = real_in
+                check("hook: %s" % ("a push with no receipt is refused before any suite" if refuse else "one with a receipt runs them all"),
+                      (asked, rc != 0 if refuse else True), (want, True))
         finally:
             os.chdir(old_cwd)
             if old_home is None:

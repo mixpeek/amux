@@ -1024,6 +1024,19 @@ def main():
         sys.stderr.write("amux pre-push: rule tree / slop ratchet could not run (%s); not blocking "
                          "(verdict=rules_slop_unmeasured)\n" % _e)
 
+    # LAND GATE (_land_gate_leg above). Before the session early-returns too:
+    # the gate itself tells an agent's push from a person's. And before the suites
+    # below: whether a push has a passing receipt is read in seconds, and on
+    # 2026-12-25 a push with none ran 387 s of them first, holding main's lease,
+    # was refused, and was tried again from the head of the queue.
+    try:
+        if _land_gate_leg(stdin_text):
+            return 1
+    except Exception as e:
+        sys.stderr.write("amux pre-push: the land gate errored (%s); not blocking "
+                         "verdict=land_gate_unmeasured\n" % e)
+        _audit("land_gate", "verdict=land_gate_unmeasured error=%s" % str(e)[:200])
+
     # SPA GATES (_spa_gates above). Also before the session early-returns: a
     # red spa-gates holds the deploy for everyone, whoever pushed it.
     try:
@@ -1042,16 +1055,6 @@ def main():
     except Exception as e:
         sys.stderr.write("amux pre-push: the pushed-commit gates errored (%s); CI still runs "
                          "them verdict=spa_gates_unmeasured\n" % e)
-
-    # LAND GATE (_land_gate_leg above). Before the session early-returns too:
-    # the gate itself tells an agent's push from a person's.
-    try:
-        if _land_gate_leg(stdin_text):
-            return 1
-    except Exception as e:
-        sys.stderr.write("amux pre-push: the land gate errored (%s); not blocking "
-                         "verdict=land_gate_unmeasured\n" % e)
-        _audit("land_gate", "verdict=land_gate_unmeasured error=%s" % str(e)[:200])
 
     sess = os.environ.get("AMUX_SESSION", "")
     if not sess or os.environ.get("AMUX_ALLOW_FOREIGN"):
