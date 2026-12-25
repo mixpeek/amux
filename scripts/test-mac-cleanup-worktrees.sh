@@ -314,6 +314,29 @@ reap_idle_worktrees "$FIX/root16" 2 1 > "$FIX/out16.txt"
 check "the fresh one is counted active early" "yes" "$(yn grep -q '1 active told from their reflog before any git call' "$FIX/out16.txt")"
 check "and kept" "yes" "$(yn [ -d "$FIX/root16/fresh" ])"
 
+echo "17. a backlog is worked off by one background pass, with the arm's own rules (12-24: 7 of 272 judged an hour, free space 193 to 100 GB)"
+STATE_DIR="$FIX/state17"; WORKTREE_TASK_GLOB=""
+mkdir -p "$FIX/root17"
+for w in done1 done2 dirty; do git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root17/$w" main; backdate "$FIX/root17/$w"; done
+echo changed > "$FIX/root17/dirty/f"; touch -t 202001010000 "$FIX/root17/dirty/f"
+pass_live_is() { local i; for i in $(seq 1 60); do if worktree_pass_live; then [ "$1" = yes ] && { echo yes; return; }; else [ "$1" = no ] && { echo no; return; }; fi; sleep 0.5; done; echo timeout; }
+WORKTREE_BUDGET_S=0 WORKTREE_BACKLOG_MIN=9 reap_idle_worktrees "$FIX/root17@2" 2 0 > "$FIX/out17a.txt"
+check "under the limit nothing is started" "no" "$(yn grep -q worktree_pass_started "$FIX/out17a.txt")"
+WORKTREE_BUDGET_S=0 WORKTREE_BACKLOG_MIN=3 reap_idle_worktrees "$FIX/root17@2" 2 1 > "$FIX/out17b.txt"
+check "a dry run starts nothing" "no" "$(yn grep -q worktree_pass_started "$FIX/out17b.txt")"
+# The pass scans the roots the tick scans.
+WORKTREE_ROOTS="$FIX/root17@2"; WORKTREE_BUDGET_S=0 WORKTREE_BACKLOG_MIN=3 reap_idle_worktrees "$WORKTREE_ROOTS" 2 0 > "$FIX/out17c.txt"
+check "three left unjudged start one" "yes" "$(yn grep -q 'verdict=worktree_pass_started' "$FIX/out17c.txt")"
+check "it ends by itself" "no" "$(pass_live_is no)"
+check "the finished checkouts are gone" "no no" "$(yn [ -d "$FIX/root17/done1" ]) $(yn [ -d "$FIX/root17/done2" ])"
+check "the one with a change stays" "yes" "$(yn [ -d "$FIX/root17/dirty" ])"
+check "and its log says what it did" "yes" "$(yn grep -q 'removed 2 of 3, 0 not judged (verdict=worktree_pass_done)' "$STATE_DIR/worktree-pass.log")"
+# While one runs, the tick leaves the arm to it.
+( exec -a "bash $STATE_DIR/worktree-pass.sh" sleep 30 ) & sp=$!; echo "$sp" > "$STATE_DIR/worktree-pass.pid"; sleep 0.3
+WORKTREE_BUDGET_S=60 reap_idle_worktrees "$WORKTREE_ROOTS" 2 0 > "$FIX/out17d.txt"
+check "a running pass is not doubled" "yes" "$(yn grep -q 'verdict=worktree_pass_running' "$FIX/out17d.txt")"
+kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || true
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else

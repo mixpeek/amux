@@ -2859,7 +2859,39 @@ wt_list_once() {
   cat "$f"
 }
 
+# THE BACKLOG IS WORKED OFF OUTSIDE THE TICK. The arm has two minutes an hour. At load
+# 100 on 2026-12-24 a removal took 15 to 25 s, so a tick judged 7 of 272 checkouts and
+# removed 4 while workers made more than that an hour, at 4.5 GB each for mixpeek: free
+# space went from 193 to 100 GB in five hours (disk RCA 20261224-181936). When more than
+# WORKTREE_BACKLOG_MIN are left unjudged, one detached pass runs the same arm, with the
+# same rules, for up to WORKTREE_PASS_S. The tick leaves the arm to it while it runs.
+WORKTREE_BACKLOG_MIN=${AMUX_CLEANUP_WORKTREE_BACKLOG_MIN:-25}
+WORKTREE_PASS_S=${AMUX_CLEANUP_WORKTREE_PASS_S:-1500}
+worktree_pass_live() { # 0 = a pass is running
+  local pid; pid=$(cat "$STATE_DIR/worktree-pass.pid" 2>/dev/null || true)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -qF worktree-pass.sh
+}
+worktree_pass_bg() { # <checkouts left unjudged>
+  local over=${1:-0} me="$STATE_DIR/worktree-pass.sh"
+  [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 0 ] && [ "$WORKTREE_PASS_S" -gt 0 ] && [ "$over" -ge "$WORKTREE_BACKLOG_MIN" ] || return 0
+  # A copy: the schedule runs the tick from a temp file it deletes.
+  mkdir -p "$STATE_DIR" && cp "${BASH_SOURCE[0]}" "$me.new.$$" 2>/dev/null && mv -f "$me.new.$$" "$me" || {
+    echo "mac-cleanup: worktree pass: not started, its script could not be copied to $me (verdict=worktree_pass_failed)"; return 0; }
+  AMUX_CLEANUP_LIB_ONLY=0 AMUX_CLEANUP_WORKTREE_PASS=1 AMUX_CLEANUP_WORKTREE_BUDGET_S="$WORKTREE_PASS_S" \
+    AMUX_CLEANUP_STATE_DIR="$STATE_DIR" AMUX_CLEANUP_WORKTREE_ROOTS="$WORKTREE_ROOTS" AMUX_CLEANUP_WORKTREE_REPOS="$WORKTREE_REPOS" \
+    AMUX_CLEANUP_WORKTREE_TASK_GLOB="$WORKTREE_TASK_GLOB" AMUX_CLEANUP_WORKTREE_TRASH="$WORKTREE_TRASH" AMUX_CLEANUP_WORKTREE_IDLE_H="$WORKTREE_IDLE_H" \
+    AMUX_CLEANUP_LSOF_CMD="$LSOF_CMD" \
+    perl -e 'use POSIX (); POSIX::setsid(); exec @ARGV' nice -n 10 /bin/bash "$me" </dev/null >"$STATE_DIR/worktree-pass.log" 2>&1 &
+  echo "$!" > "$STATE_DIR/worktree-pass.pid"
+  echo "mac-cleanup: worktree pass: $over checkouts not judged, one background pass of up to ${WORKTREE_PASS_S}s started (pid $!, log $STATE_DIR/worktree-pass.log) (verdict=worktree_pass_started)"
+}
+
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
+  if [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 0 ] && worktree_pass_live; then
+    WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0; WORKTREES_OVER=0
+    echo "mac-cleanup: scratch worktrees: left to the background pass still running (pid $(cat "$STATE_DIR/worktree-pass.pid")): $(cat "$STATE_DIR/worktree-pass.log" 2>/dev/null | grep -c 'reaped worktree' || true) removed so far (verdict=worktree_pass_running)"
+    return 0
+  fi
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
   local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how trc n_trashed=0
@@ -2992,6 +3024,8 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   done < "$cands"
   echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE} (${WORKTREES_FROM_REGISTRY:-0} from git's worktree registry), eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; ${n_active_early} active told from their reflog before any git call; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
   [ "$dry" = 1 ] || worktree_trash_delete_bg "$n_trashed"
+  WORKTREES_OVER=$n_over
+  [ "$dry" = 1 ] || worktree_pass_bg "$n_over"
   # The ledger keeps this pass's judgements and the earlier ones of candidates
   # still present; a removed or vanished checkout drops out. getline in BEGIN,
   # never NR==FNR: an empty first file would make that hold for every line.
@@ -4414,6 +4448,12 @@ arm_plan_for_disk() {
 }
 
 [ "${AMUX_CLEANUP_LIB_ONLY:-0}" = "1" ] && return 0 2>/dev/null
+if [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 1 ]; then   # worktree_pass_bg: this arm alone, then done
+  reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"
+  echo "mac-cleanup: worktree pass: done in ${SECONDS}s, removed ${WORKTREES_REAPED} of ${WORKTREES_FOUND}, ${WORKTREES_OVER:-0} not judged (verdict=worktree_pass_done)"
+  rm -f -- "${STATE_DIR:?}/worktree-pass.pid"
+  exit 0
+fi
 
 # Counters the cleanup arms set. Zero here, because tick_arm can skip any arm and
 # the report and done line below read them under set -u.
