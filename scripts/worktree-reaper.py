@@ -163,8 +163,20 @@ def list_worktrees(repo):
 
 
 def common_dir(path):
-    rc, out = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=10)
-    return real(out.strip()) if rc == 0 and out.strip() else None
+    """The repository's shared git dir, read from the files: one `git rev-parse`
+    per worker folder took minutes on a loaded Mac with 200 workers."""
+    for a in (Path(real(path)), *Path(real(path)).parents):
+        g = a / ".git"
+        if g.is_dir():
+            return real(g)
+        if g.is_file():
+            try:
+                gd = Path(os.path.join(a, g.read_text().split("gitdir:", 1)[1].strip()))
+                c = gd / "commondir"
+                return real(gd / c.read_text().strip()) if c.is_file() else real(gd)
+            except (OSError, IndexError):
+                return None
+    return None
 
 
 def repo_toplevel_of_common(cd):
