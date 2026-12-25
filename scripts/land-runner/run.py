@@ -252,12 +252,15 @@ def main():
             raise RuntimeError(why)
         state, said = claim_slot(root)
         print(said, flush=True)
+        out["warm"], out["cold_because"] = "warm=true" in said, said.rsplit("=", 1)[1]
         drop_old_layout(root)
         target, base_target, trees = (os.path.join(state, d) for d in ("target", "target-base", "trees"))
         for t in (base_target, target):
             free = shutil.disk_usage(state).free // 2**30
             if free < MIN_FREE_GB and os.path.isdir(t):
                 print("verdict=land_runner_target_dropped free_gb=%d target=%s" % (free, os.path.basename(t)), flush=True)
+                if t == target:
+                    out["warm"], out["cold_because"] = False, "disk_full"
                 shutil.rmtree(t, ignore_errors=True)
         src = prepare(work, a.base, a.head, state)
         print(ensure_node(src, root), flush=True)
@@ -293,7 +296,7 @@ def main():
             v, why = explain_unmeasured(os.path.join(trees, "land"), a.base, a.head, env)
             failing = why + failing
         out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
-                   legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs")} for k, l in rec["legs"].items()})
+                   legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs"), "summary": l.get("summary")} for k, l in rec["legs"].items()})
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
         out["failing"] = [str(e)[-800:]]
     if state:
