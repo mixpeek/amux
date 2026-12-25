@@ -126,6 +126,7 @@ pub mod ids {
     pub const BOARD_DRIVE: &str = "board-drive";
     pub const CDC_POLLER: &str = "cdc-poller";
     pub const PANE_SIZE: &str = "pane_size";
+    pub const TERMINAL_RECOVERY: &str = "terminal-recovery";
     pub const WORKTREE_HYGIENE: &str = "worktree-hygiene";
     pub const GROUP_EXPIRY: &str = "group-expiry";
     pub const STORAGE: &str = "storage";
@@ -204,6 +205,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::BOARD_DRIVE,
     ids::CDC_POLLER,
     ids::PANE_SIZE,
+    ids::TERMINAL_RECOVERY,
     ids::WORKTREE_HYGIENE,
     ids::GROUP_EXPIRY,
     ids::STORAGE,
@@ -487,6 +489,14 @@ pub const CATALOG: &[Doc] = &[
         id: ids::PANE_SIZE,
         name: "Pane-size repair",
         purpose: "Restores a worker's tmux window width after a peek shrank it to the reader's viewport.",
+        env: NO_ENV,
+        pref: None,
+        detail: None,
+    },
+    Doc {
+        id: ids::TERMINAL_RECOVERY,
+        name: "Terminal recovery",
+        purpose: "Starts a worker again when its terminal's process ended without being closed, at most three times an hour.",
         env: NO_ENV,
         pref: None,
         detail: None,

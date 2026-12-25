@@ -17623,7 +17623,7 @@ async function doStop(name) {
 
 async function copyMoshCmd(name) {
   const host = location.hostname === 'localhost' ? 'localhost' : location.hostname;
-  const cmd = `mosh ${host} -- tmux attach-session -t amux-${name}`;
+  const cmd = `mosh ${host} -- sh -c 'exec "$HOME/.amux/shims/rmux/tmux" attach-session -t amux-${name}'`;
   try {
     await navigator.clipboard.writeText(cmd);
     showToast('Copied mosh command');

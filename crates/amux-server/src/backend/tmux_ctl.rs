@@ -330,6 +330,9 @@ pub async fn run_traced(args: &[&str], timeout: Duration) -> (Option<std::proces
 
 async fn run_traced_inner(args: &[&str], timeout: Duration) -> (Option<std::process::Output>, bool) {
     let t = Instant::now();
+    if crate::rmux::active() {
+        return (crate::rmux::run(args, timeout).await, true);
+    }
     let line = if enabled() { command_line(args) } else { None };
     let Some(line) = line else { return (spawn(args, timeout).await, false) };
     let st = stats_ref();

@@ -2741,15 +2741,17 @@ mod tests {
     /// Asked through a real tmux server of the test's own.
     #[test]
     fn a_drive_the_workers_cannot_read_is_told_from_one_they_can() {
-        if Command::new("tmux").arg("-V").output().is_err() {
+        let Ok(v) = Command::new("tmux").arg("-V").output() else {
             eprintln!("tmux is not installed; nothing was checked");
             return;
-        }
+        };
         // A socket path has about 100 bytes.
         let t = tempfile::Builder::new().prefix("tp").tempdir_in("/tmp").unwrap();
         let sock = t.path().join("s").to_string_lossy().to_string();
         let at = ["-S", sock.as_str(), "-f", "/dev/null"];
-        assert_eq!(workers_can_read(&at, t.path()), None, "no server to ask");
+        // rmux has no server to be missing: it asks in a terminal of its own.
+        let unasked = if String::from_utf8_lossy(&v.stdout).contains("rmux") { Some(true) } else { None };
+        assert_eq!(workers_can_read(&at, t.path()), unasked, "with no terminal open");
         assert!(Command::new("tmux").env_remove("TMUX").args(at).args(["new-session", "-d", "sleep 60"]).status().unwrap().success());
         let open = t.path().join("it's open");
         std::fs::create_dir(&open).unwrap();

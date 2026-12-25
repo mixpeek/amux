@@ -21,6 +21,19 @@ use std::time::{Duration, Instant};
 const T: Duration = Duration::from_secs(5);
 const ROUNDS: usize = 12;
 
+/// tmux itself, for this process and what it starts. The fleet's `tmux` may be rmux,
+/// which has no control mode; this client is for workers still in a tmux server.
+fn real_tmux_first() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<_> = std::env::split_paths(&path).collect();
+    let real = dirs.iter().find(|d| {
+        Command::new(d.join("tmux")).arg("-V").output().is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("rmux"))
+    });
+    let Some(real) = real.cloned() else { return false };
+    std::env::set_var("PATH", std::env::join_paths(std::iter::once(real).chain(dirs)).unwrap());
+    true
+}
+
 fn tmux_at(sock: &str, args: &[&str]) -> std::process::Output {
     Command::new("tmux").arg("-S").arg(sock).args(args).output().expect("tmux runs")
 }
@@ -43,10 +56,11 @@ impl Drop for StopServer {
 #[ignore = "recovery suite only: scripts/test-harness-recovery.sh runs it with --ignored"]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_control_client_survives_closing_sessions_and_its_own_kill() {
-    let Ok(v) = Command::new("tmux").arg("-V").output() else {
+    if !real_tmux_first() {
         eprintln!("tmux is not installed; skipping");
         return;
-    };
+    }
+    let v = Command::new("tmux").arg("-V").output().expect("tmux runs");
     let version = String::from_utf8_lossy(&v.stdout).trim().to_string();
     let dir = tempfile::tempdir().unwrap();
     std::env::remove_var("TMUX");

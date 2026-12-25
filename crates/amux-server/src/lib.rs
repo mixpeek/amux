@@ -128,6 +128,7 @@ pub mod runtime_jobs;
 pub mod search_firehose;
 pub mod spawn_guard;
 #[cfg(unix)]
+pub mod rmux;
 pub mod tool_host;
 pub(crate) mod macos_privacy;
 pub mod tls;
@@ -189,6 +190,7 @@ pub fn run() {
     // close-on-exec cleared, and every process spawned before adopt_or_bind
     // (gh, bash, pgrep from boot jobs) would otherwise hold port 8824.
     listener_handoff::seal_inherited();
+    crate::rmux::setup(&config::amux_home());
     let stack = worker_stack_bytes();
     let maintenance = tokio::runtime::Builder::new_multi_thread()
         .thread_name("amux-maintenance")
@@ -213,6 +215,28 @@ pub fn run() {
         .build()
         .expect("tokio runtime");
     rt.block_on(async_main());
+}
+
+/// When this machine started, from the kernel. None where it does not say.
+pub(crate) fn boot_time() -> Option<std::time::SystemTime> {
+    let s = sysinfo_boot_secs()?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(s))
+}
+
+#[cfg(target_os = "macos")]
+fn sysinfo_boot_secs() -> Option<u64> {
+    // SAFETY: sysctlbyname fills a timeval of the size given.
+    unsafe {
+        let mut tv: libc::timeval = std::mem::zeroed();
+        let mut n = std::mem::size_of_val(&tv);
+        let ok = libc::sysctlbyname(c"kern.boottime".as_ptr(), (&mut tv as *mut libc::timeval).cast(), &mut n, std::ptr::null_mut(), 0) == 0;
+        (ok && tv.tv_sec > 0).then_some(tv.tv_sec as u64)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sysinfo_boot_secs() -> Option<u64> {
+    std::fs::read_to_string("/proc/stat").ok()?.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
 }
 
 /// Store-backed [`opencode::structured::ConversationSink`] (AMUX-2613
@@ -746,6 +770,7 @@ async fn async_main() {
     // repair at boot, then holds the line on a 20s sweep against an
     // expiring viewer lease.
     drop(runtime_jobs::pane_size::spawn());
+    drop(crate::rmux::spawn(state.clone()));
     // Phantom deletions in sparse worker worktrees (2026-09-30, gs12 workers).
     drop(runtime_jobs::worktree_hygiene::spawn());
     // AUTOFIX (AMUX-2681) — notice, file, hand off. Runs in the SERVER, on

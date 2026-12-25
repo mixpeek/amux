@@ -5,7 +5,9 @@ members = [
     "crates/amux-server",
     "crates/amux-cli",
     "crates/amux-dashboard",
+    "crates/rmux",
 ]
+exclude = ["crates/rmux/vendor"]
 
 # Workspace-wide dependency versions: every crate inherits from here so the
 # whole system agrees on one version of each concern (RR-0001).

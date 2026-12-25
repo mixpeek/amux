@@ -1,0 +1,11 @@
+[package]
+name = "rmux"
+version = "0.1.0"
+edition = "2021"
+description = "The part of tmux amux uses: one small process per terminal, in its own CPU group"
+
+[dependencies]
+libc = "0.2"
+regex.workspace = true
+vt100 = { path = "vendor/vt100" }
+
