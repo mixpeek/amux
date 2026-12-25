@@ -129,6 +129,7 @@ pub mod ids {
     pub const TERMINAL_RECOVERY: &str = "terminal-recovery";
     pub const WORKTREE_HYGIENE: &str = "worktree-hygiene";
     pub const APP_INSTANCES: &str = "app-instances";
+    pub const WORKTREE_CLEAN: &str = "worktree-clean";
     pub const GROUP_EXPIRY: &str = "group-expiry";
     pub const REVIEWS_IMPORT: &str = "reviews-import";
     pub const STORAGE: &str = "storage";
@@ -211,6 +212,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::TERMINAL_RECOVERY,
     ids::WORKTREE_HYGIENE,
     ids::APP_INSTANCES,
+    ids::WORKTREE_CLEAN,
     ids::GROUP_EXPIRY,
     ids::REVIEWS_IMPORT,
     ids::STORAGE,
@@ -502,6 +504,18 @@ pub const CATALOG: &[Doc] = &[
         }],
         pref: None,
         detail: Some("/api/app-cicd"),
+    },
+    Doc {
+        id: ids::WORKTREE_CLEAN,
+        name: "Worktree clean-up",
+        purpose: "Judges every worktree of the fleet's repositories and, when allowed, removes those that are landed or saved, clean and unused; without it old checkouts fill the disk.",
+        env: &[EnvControl {
+            var: "AMUX_WORKTREE_CLEAN",
+            effect: "off (judge nothing), dry_run (default: report only) or apply (remove)",
+            off: None,
+        }],
+        pref: None,
+        detail: Some("/api/worktrees"),
     },
     Doc {
         id: ids::WORKTREE_HYGIENE,

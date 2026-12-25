@@ -51,12 +51,19 @@ use std::path::Path;
 use std::time::Duration;
 
 const TICK_SECS: u64 = 600;
+const CLEAN_TICK_SECS: u64 = 1800;
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn spawn() -> super::PeriodicTask {
     super::spawn_periodic(super::registry::ids::WORKTREE_HYGIENE, TICK_SECS, || async {
         sweep().await;
     })
+}
+
+/// Old worktrees: judge them all, remove what the setting allows
+/// (`api/worktrees.rs`, scripts/worktree-reaper.py).
+pub fn spawn_clean() -> super::PeriodicTask {
+    super::spawn_periodic(super::registry::ids::WORKTREE_CLEAN, CLEAN_TICK_SECS, crate::api::worktrees::clean_tick)
 }
 
 async fn git(dir: &Path, args: &[&str]) -> Option<String> {

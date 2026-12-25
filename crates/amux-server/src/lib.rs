@@ -793,6 +793,8 @@ async fn async_main() {
     drop(crate::rmux::spawn(state.clone()));
     // Phantom deletions in sparse worker worktrees (2026-09-30, gs12 workers).
     drop(runtime_jobs::worktree_hygiene::spawn());
+    // Old worktrees (owner, 2026-12-25): a dry run until AMUX_WORKTREE_CLEAN=apply.
+    drop(runtime_jobs::worktree_hygiene::spawn_clean());
     // AUTOFIX (AMUX-2681) — notice, file, hand off. Runs in the SERVER, on
     // purpose: the thing that watches for breakage must not share fate with
     // the thing that breaks, so nothing in it touches a pane, a send or a turn

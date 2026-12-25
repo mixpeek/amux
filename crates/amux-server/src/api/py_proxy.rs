@@ -186,6 +186,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/templates", "worker templates the New Worker modal lists (api/worker_create.rs, AMUX-2871)"),
     ("/api/git-check", "is this dir a git worktree — gates the Worktree checkbox (api/worker_create.rs)"),
     ("/api/git-branches", "existing branches for the create modal's chip row (api/worker_create.rs)"),
+    ("/api/worktrees", "old worktrees: what the clean-up job removed or would remove, what it keeps and why, and the saved refs"),
     ("/api/worktree-profiles", "sparse worktree profiles from the repo's scripts/worktree.sh, for the create modal (api/worker_create.rs, AMUX-5341)"),
     ("/api/suggest-branch", "branch-name suggestions; deterministic with no goal text, helper CLI with one (api/worker_create.rs)"),
     ("/api/outcome/plan", "name, directory and groups for a described outcome, from its text and attachments (api/outcome_plan.rs)"),

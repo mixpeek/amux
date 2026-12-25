@@ -338,6 +338,12 @@ WORKTREE_BUDGET_S=60 reap_idle_worktrees "$WORKTREE_ROOTS" 2 0 > "$FIX/out17d.tx
 check "a running pass is not doubled" "yes" "$(yn grep -q 'verdict=worktree_pass_running' "$FIX/out17d.txt")"
 kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || true
 
+echo "18. one cleaner: the arm stands down while the server's worktree-clean job removes"
+touch "$FIX/applying"; WORKTREE_HANDOVER="$FIX/applying" reap_idle_worktrees "$WORKTREE_ROOTS" 2 0 > "$FIX/out18a.txt"
+check "a fresh flag hands over" "yes" "$(yn grep -q 'verdict=worktree_arm_handed_over' "$FIX/out18a.txt")"
+touch -t 202001010000 "$FIX/applying"; WORKTREE_BUDGET_S=60 WORKTREE_HANDOVER="$FIX/applying" reap_idle_worktrees "$WORKTREE_ROOTS" 2 1 > "$FIX/out18b.txt"
+check "a flag older than 3 h does not" "no" "$(yn grep -q 'verdict=worktree_arm_handed_over' "$FIX/out18b.txt")"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else
