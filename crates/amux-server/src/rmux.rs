@@ -129,10 +129,23 @@ const MOVE_IDLE_MIN: i64 = 5;
 
 /// Move one idle worker out of tmux, by the checks that guard the owner's own
 /// "stop idle workers" (idle_reaper): never one that works, waits, holds a job, a
-/// queued message, unsent text or a wake-up, or is open on a screen. It resumes
-/// its conversation. One per pass, so a bad reading costs one restart.
+/// queued message, unsent text or a wake-up, or is open on a screen. Isolated,
+/// pinned and orchestrator workers move too. It resumes its conversation, with its
+/// terminal's text. One per pass, and none while one that was stopped to move has
+/// not started: a start that keeps failing costs one worker's wait.
 async fn move_one(state: &crate::api::AppState) {
+    use crate::api::session_verbs as sv;
     use crate::runtime_jobs::idle_reaper as idle;
+    // On disk, so a server that restarted in between finishes the move.
+    let stranded = tokio::task::spawn_blocking(|| {
+        let started = |n: &String| ["CC_ARCHIVED", "CC_PAUSED"].iter().all(|k| sv::parse_env(n).get(k) != Some("1"));
+        sv::all_lane_names().into_iter().filter(started).find(|n| sv::idle_stopped_at(n) > 0 && sv::load_meta(n).get("idle_stop_reason").and_then(|r| r.as_str()) == Some(idle::MOVING))
+    }).await.unwrap_or_default();
+    if let Some(name) = stranded {
+        let (ok, detail) = sv::start_session_as("rmux-move", state, &name, "", false).await;
+        tracing::warn!(session = %name, ok, %detail, measured = true, n_considered = 1, verdict = "rmux_move_finished", "a worker stopped to move to rmux was started again");
+        return;
+    }
     if !crate::api::session_verbs::env_flag_on(crate::environment::process(MOVE_KEY).as_deref()) {
         return;
     }
@@ -140,11 +153,13 @@ async fn move_one(state: &crate::api::AppState) {
     if !there.iter().any(|n| n.starts_with("amux-")) {
         return;
     }
-    for c in idle::offer(state).await {
-        if c.idle_s < MOVE_IDLE_MIN * 60 || !there.contains(&format!("amux-{}", c.name)) {
+    let mut all = idle::survey(state).await.unwrap_or_default();
+    all.sort_by_key(|c| std::cmp::Reverse(c.idle_s));
+    for c in all {
+        if !idle::may_move(&c, MOVE_IDLE_MIN) || !there.contains(&format!("amux-{}", c.name)) {
             continue;
         }
-        match idle::stop_one(state, &c.name, idle::Why::Owner, MOVE_IDLE_MIN).await {
+        match idle::stop_one(state, &c.name, idle::Why::Move, MOVE_IDLE_MIN).await {
             Ok(_) => {
                 let (ok, detail) = crate::api::session_verbs::start_session_as("rmux-move", state, &c.name, "", false).await;
                 tracing::warn!(session = %c.name, ok, %detail, left = there.len(), measured = true, n_considered = there.len(), verdict = "worker_moved_to_rmux",

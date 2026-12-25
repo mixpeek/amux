@@ -22301,7 +22301,10 @@ pub(crate) async fn stop_idle_locked(state: &AppState, name: &str, reason: &str,
     let screen = tmux_capture(name, 2000).await;
     stop_tree_locked(state, name).await?;
     save_session_log(name, &screen);
-    kill_tmux_session(name).await;
+    // One moving to rmux is left open: its start brings the text over from it.
+    if reason != crate::runtime_jobs::idle_reaper::MOVING {
+        kill_tmux_session(name).await;
+    }
     // Nothing is booting any more. A leftover marker sends the next message to
     // the boot queue, and it then waits a minute for the wake pass.
     update_meta(name, &[("idle_stopped_at", json!(now_i64())), ("idle_stop_reason", json!(reason)), ("boot_readiness_pending", json!(false))]);

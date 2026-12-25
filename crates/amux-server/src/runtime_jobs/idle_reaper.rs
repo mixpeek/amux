@@ -107,12 +107,19 @@ pub enum Why {
     /// The owner chose it from a refused start to make room. Recorded like a
     /// memory stop, because that is why it happened.
     Owner,
+    /// Restarted out of the old tmux server (`crate::rmux`), which the owner asked for
+    /// every worker: isolated, pinned and orchestrator ones too (MSG-166628). What
+    /// protects work in hand still holds each of them.
+    Move,
 }
+/// The stop reason of a worker on its way to rmux, kept until it has started there.
+pub const MOVING: &str = "moving_to_rmux";
 impl Why {
     pub fn as_str(self) -> &'static str {
         match self {
             Why::Idle => "idle",
             Why::Memory | Why::Owner => "memory_pressure",
+            Why::Move => MOVING,
         }
     }
 }
@@ -132,6 +139,12 @@ pub fn verdict(c: &Candidate, pressure: bool, pressure_min: i64) -> Option<Why> 
 /// switch being off, which governs automation only. Pure.
 pub fn owner_may_stop(c: &Candidate, pressure_min: i64) -> bool {
     c.holds.iter().all(|h| *h == "turned_off") && c.idle_s >= pressure_min * 60
+}
+
+/// May this worker be restarted out of tmux? Who it is does not matter, only
+/// whether something would be lost. Pure.
+pub fn may_move(c: &Candidate, idle_min: i64) -> bool {
+    c.holds.iter().all(|h| matches!(*h, "turned_off" | "isolated" | "pinned" | "orchestrator")) && c.idle_s >= idle_min * 60
 }
 
 /// What to stop, longest idle first. Pure; the caller re-measures memory after
@@ -360,7 +373,12 @@ pub async fn stop_one(state: &AppState, name: &str, why: Why, pressure_min: i64)
         let conn = store.read().map_err(|_| "unmeasured")?;
         let c = measure(&conn, &signals, &n).ok_or("not_idle")?;
         drop(conn);
-        if why == Why::Owner {
+        if why == Why::Move {
+            if !may_move(&c, pressure_min) {
+                let kept = c.holds.iter().find(|h| !matches!(**h, "turned_off" | "isolated" | "pinned" | "orchestrator"));
+                return Err(kept.unwrap_or(&"not_idle").to_string());
+            }
+        } else if why == Why::Owner {
             if let Some(h) = c.holds.iter().find(|h| **h != "turned_off") {
                 return Err(h.to_string());
             }
@@ -502,6 +520,17 @@ mod tests {
     fn the_first_pass_comes_before_the_job_reads_stalled() {
         let budget = crate::runtime_jobs::registry::stall_after_s(TICK.as_secs_f64());
         assert!(FIRST_TICK.as_secs_f64() + 15.0 < budget, "first pass {FIRST_TICK:?}, stalled after {budget} s");
+    }
+
+    #[test]
+    fn a_move_takes_every_kind_of_worker_and_none_with_work_in_hand() {
+        for h in ["turned_off", "isolated", "pinned", "orchestrator"] {
+            assert!(may_move(&c("a", 5, &[h]), 5), "{h}");
+        }
+        for h in ["not_idle", "background_job", "task_lease", "queued_message", "browser_open", "being_viewed", "unmeasured"] {
+            assert!(!may_move(&c("a", 9999, &["isolated", h]), 5), "{h}");
+        }
+        assert!(!may_move(&c("a", 4, &[]), 5));
     }
 
     fn c(name: &str, idle_min: i64, holds: &[&'static str]) -> Candidate {
