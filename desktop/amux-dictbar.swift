@@ -47,6 +47,12 @@ final class GlobalDictation {
     private var micAt: Date?
     private var target: NSRunningApplication?
     private var cancelAsked = false
+    /// Command mode: the text selected when a take began with ⌃ held. The take
+    /// is then an instruction for it ("make this shorter"), sent to
+    /// /api/dictation/command, and the answer replaces the selection.
+    private var commandSelection: String?
+    /// amux://test/dictbar?op=command&selection=...: a test copy's stand-in for ⌃ and a selection.
+    fileprivate static var testCommand: String?
     fileprivate var takeSerial = 0         // one more per take: a late restore knows a new take began
     private var limitWork: DispatchWorkItem?
     private var limitWarn: DispatchWorkItem?
@@ -419,6 +425,8 @@ final class GlobalDictation {
         running = true
         stopAsked = false
         cancelAsked = false
+        commandSelection = desktopTestMode ? Self.testCommand : (NSEvent.modifierFlags.contains(.control) ? selectedText() : nil)
+        if let sel = commandSelection { dlog("verdict=dictation_command_mode selection_chars=\(sel.count) app=\(target?.bundleIdentifier ?? "-")") }
         holdEscape(true)
         takeSerial += 1
         takeHolds(how: how)
@@ -492,6 +500,12 @@ final class GlobalDictation {
                 self.running = false
                 self.prepare()
                 let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
+                let selection = self.commandSelection
+                self.commandSelection = nil
+                if let sel = selection, !cancelled, !tooLong, !r.text.isEmpty, !(t is RelayTake) {
+                    self.command(dictApply(r.text, self.dictionary), selection: sel, context: context, stopAt: stopAt)
+                    return
+                }
                 if let relay = t as? RelayTake { self.relayed(r, relay, context: context, ms: ms, stopAt: stopAt, cancelled: cancelled, tooLong: tooLong); return }
                 // The server's engine is OpenAI: its words are typed, Apple's
                 // only when it does not answer in time.
@@ -1630,6 +1644,7 @@ extension GlobalDictation {
             holdKeyEvent(keyCode: UInt16(v("code") ?? "") ?? 0, flags: UInt(v("flags") ?? "") ?? 0)
         case "toggle": toggleKey()
         case "moved": Self.testMoved = v("on") != "0"
+        case "command": Self.testCommand = v("on") == "0" ? nil : (v("selection") ?? "")
         case "picture": if let p = v("path") { bar?.picture(to: p) }
         case "hover": bar?.hover(v("on") != "0")
         case "dock": if let p = DictBarPlace(rawValue: v("place") ?? "") { bar?.dock(p) }
@@ -1916,6 +1931,8 @@ extension GlobalDictation {
     /// other modifier (which makes a held key a chord, not dictation).
     func holdKeyEvent(keyCode: UInt16, flags: UInt, at: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if let d = Self.prefs.hold.isDown(keyCode: keyCode, flags: flags) { globeChanged(down: d, at: at) }
+        // ⌃ with the hold key asks for command mode; it does not make the press a chord.
+        else if keyCode == 59 || keyCode == 62 { if running, commandSelection == nil, flags & NSEvent.ModifierFlags.control.rawValue != 0 { commandSelection = selectedText() } }
         else if down { used = true; cancelPrelisten() }
     }
 
@@ -2308,6 +2325,62 @@ extension GlobalDictation {
             dlog("verdict=global_dictation_cleaned model=\((o?["model"] as? Bool) == true ? 1 : 0) outcome=\(o?["verdict"] as? String ?? "-") changed=\((o?["changed"] as? Bool) == true ? 1 : 0) context_used=\(used.ifEmpty("-")) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
             land(text, how: (o?["model"] as? Bool) == true ? "model" : "rules", extra: "")
             self.save(r, ms: ms, app: into, pasted: text, cleaned: true); drop()
+        }
+    }
+}
+
+// ── Command mode (Wispr Flow's): hold ⌃ with the dictation key over selected text ──
+extension GlobalDictation {
+    /// The focused field's selected text in the app the take is for, or nil
+    /// (nothing selected, a password field, or no Accessibility permission).
+    fileprivate func selectedText() -> String? {
+        guard let app = target, app.processIdentifier != ProcessInfo.processInfo.processIdentifier, AXIsProcessTrusted() else { return nil }
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(el, 0.2)
+        var f: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXFocusedUIElementAttribute as CFString, &f) == .success, let fv = f else { return nil }
+        let field = fv as! AXUIElement
+        var sub: CFTypeRef?
+        if AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &sub) == .success, (sub as? String) == (kAXSecureTextFieldSubrole as String) { return nil }
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextAttribute as CFString, &v) == .success, let s = v as? String,
+              !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return s
+    }
+
+    /// The take was an instruction for the selection: the server rewrites the
+    /// selection and the answer is pasted over it, only into the app it was
+    /// said to. Nothing is pasted when the server cannot do it, so the
+    /// selection is never replaced by the instruction itself.
+    fileprivate func command(_ instruction: String, selection: String, context: [String: String], stopAt: Date) {
+        let into = target, t0 = Date()
+        bar?.finishing(true)
+        var body: [String: Any] = ["instruction": instruction, "selection": selection, "budget_ms": 8000]
+        if !context.isEmpty { body["context"] = context }
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictation/command", method: "POST", body: body, timeout: 9) { [weak self] obj in
+            guard let self = self else { return }
+            self.bar?.finishing(false)
+            let o = obj as? [String: Any]
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            guard let text = o?["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                let why = (o?["verdict"] as? String) ?? (o?["error"] as? String) ?? "no_answer"
+                dlog("verdict=dictation_command_failed why=\(why.prefix(60).replacingOccurrences(of: " ", with: "_")) ms=\(ms)")
+                self.lastText = instruction
+                self.bar?.say("Command did not run. Your text is unchanged", seconds: 5)
+                return
+            }
+            let front = NSWorkspace.shared.frontmostApplication
+            let moved = desktopTestMode ? Self.testMoved : (into != nil && front?.processIdentifier != into?.processIdentifier)
+            self.lastText = text
+            self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
+            if moved {
+                dlog("verdict=dictation_command_done pasted=0 moved=1 ms=\(ms)")
+                self.bar?.say("You moved to another app. \u{2303}\u{2318}V pastes it", seconds: 8)
+                return
+            }
+            let pasted = self.paste(text)
+            dlog("verdict=dictation_command_done pasted=\(pasted ? 1 : 0) moved=0 ms=\(ms) selection_chars=\(selection.count) answer_chars=\(text.count) route=\((o?["route"] as? String) ?? "-")")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.writeTestState() }
         }
     }
 }

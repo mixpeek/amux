@@ -36,6 +36,10 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   read on the Mac, never sent; terminals skipped). The clipboard hands them over on request, so the
   log says whether the app took them (`global_dictation_paste_taken` / `_not_taken`), and the bar
   offers to copy when it did not. "press enter" said last presses Return after that, off by default.
+  Command mode: a take begun with ⌃ held over selected text is an instruction for that text; the
+  bar sends it and the selection to `POST /api/dictation/command` and pastes the answer over the
+  selection, or pastes nothing when the server cannot. A test copy stands in for ⌃ and the
+  selection with `amux://test/dictbar?op=command&selection=` (`dictbar-command-e2e.py`).
 - **The dictation bar runs on every macOS the app does.** From macOS 26 the Mac hears the take
   (`DictationTake`); below it, or with no on-device recognizer, `RelayTake`
   (`amux-dictation-relay.swift`) records it and the server's words are pasted, only into the app
