@@ -1328,7 +1328,20 @@ def build_once(cargo, tree, env, scope, timeout):
             if watch.is_alive():
                 watch.join()
     log_build(env["CARGO_TARGET_DIR"], time.time() - t0, r.returncode, t0 - 1)
+    log_stop(r.stdout + r.stderr)
     return compile_errors(r.stdout + r.stderr) if r.returncode else []
+
+
+def log_stop(text):
+    """Why cargo-budget stopped a build. Its exit code is 124 for time, memory and disk alike, and the
+    gate kept only the code."""
+    for l in text.splitlines():
+        if '"cargo_budget_stopped"' in l:
+            try:
+                e = json.loads(l[l.index("{"):])
+                log("verdict=rust_build_stopped reason=%s peak_mb=%s" % (e.get("reason"), (e.get("peak_rss_bytes") or 0) >> 20))
+            except ValueError:
+                log("verdict=rust_build_stopped reason=unread")
 
 
 def server_artifact(line):
