@@ -22,6 +22,7 @@ pub mod attempts;
 pub mod board_store;
 pub mod commands;
 pub mod harness_store;
+pub mod history;
 pub mod interactions;
 pub mod memories;
 pub mod migrate;
@@ -461,6 +462,7 @@ impl Store {
         // touch the DB. Health returns 503 until `open` completes.
         let mut conn = Connection::open(db_path)?;
         configure_connection(&conn)?;
+        history::fold(&mut conn)?;
         migrate::apply_all_guarded(&mut conn, db_path)?;
         // AMUX_LEDGER into the table the receipt trigger reads (api/ledger.rs).
         if let Err(e) = crate::api::ledger::configure(&conn) {
@@ -894,6 +896,7 @@ impl Store {
         )
         .and_then(|conn| {
             conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            history::attach(&conn)?;
             conn.pragma_update(None, "query_only", "ON")?;
             conn.pragma_update(None, "foreign_keys", "ON")?;
             conn.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0))?;
@@ -1048,6 +1051,8 @@ fn configure_connection(c: &Connection) -> rusqlite::Result<()> {
     c.pragma_update(None, "synchronous", "NORMAL")?;
     c.pragma_update(None, "foreign_keys", "ON")?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
+    // The writer, every pooled reader and the checkpointer come through here.
+    history::attach(c)?;
     Ok(())
 }
 

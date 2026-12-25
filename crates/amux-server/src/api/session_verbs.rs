@@ -8559,13 +8559,18 @@ fn get_default_model() -> String {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn ensure_fleet_tables(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    // In a split store this table is in the history file, and one here would hide it.
+    if !crate::db::history::holds(conn, "session_events")? {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS session_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,
+                session TEXT NOT NULL DEFAULT '', type TEXT NOT NULL,
+                data TEXT, idem TEXT, source TEXT NOT NULL DEFAULT '');
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_sev_idem ON session_events(idem) WHERE idem IS NOT NULL;",
+        )?;
+    }
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS session_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,
-            session TEXT NOT NULL DEFAULT '', type TEXT NOT NULL,
-            data TEXT, idem TEXT, source TEXT NOT NULL DEFAULT '');
-         CREATE UNIQUE INDEX IF NOT EXISTS idx_sev_idem ON session_events(idem) WHERE idem IS NOT NULL;
-         CREATE TABLE IF NOT EXISTS steering_queue (
+        "CREATE TABLE IF NOT EXISTS steering_queue (
             id TEXT PRIMARY KEY, session TEXT NOT NULL, text TEXT NOT NULL,
             queued_at REAL NOT NULL, guard TEXT);
          CREATE TABLE IF NOT EXISTS steering_history (
