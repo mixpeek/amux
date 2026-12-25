@@ -5560,6 +5560,20 @@ function _scheduleSyncRetry() {
   _syncBackoffMs = _syncBackoffMs ? Math.min(_syncBackoffMs * 2, _SYNC_MAX_MS) : _SYNC_MIN_MS;
   _syncRetryTimer = setTimeout(() => { runSyncBanner(true); }, _syncBackoffMs);
 }
+// A DROPPED CONNECTION IS NOT A FAILURE (owner, 2026-12-25: "offline sync
+// needs to feel like magic it should just continue until it succeeds"). A
+// send that never got an answer ("Load failed", "Failed to fetch", a timeout)
+// or got a server-busy answer (5xx other than 501/505, 408, 429) stays queued
+// with no attempt counted, shows as waiting rather than failed, and goes out
+// on the next retry, the online edge or the server coming back. Only an
+// answer that says no (a 4xx, a conflict) is a failure someone looks at.
+function _outboxNetworkError(e) {
+  if (!e) return false;
+  if (typeof e === 'string') return /timed out|offline|network/i.test(e);
+  const name = String(e.name || ''), msg = String(e.message || '');
+  if (name === 'AbortError' || name === 'TimeoutError') return true;
+  return /load failed|failed to fetch|networkerror|network connection|internet connection|connection (was )?(lost|dropped|reset|refused)|timed out|offline/i.test(msg);
+}
 // A SYNC PASS THAT NEVER SETTLES FREEZES THE OUTBOX (owner, 2026-10-21, the
 // Mac app: a message sat "Saved on this device · waiting to sync" for 9 to 67
 // minutes and went out only when he sent another). Every retry tick returned
@@ -5817,6 +5831,7 @@ async function _runSyncBanner(quiet = false, token = null) {
   // paints nothing: its "Syncing 2/3" landed over the pass that replaced it
   // and stuck on the pill (2026-10-24).
   const current = () => !token || _syncFlightToken === token;
+  let transientMisses = 0;   // misses this pass absorbed by waiting (see _outboxNetworkError)
   // A real browser offline switch cannot deliver anything. Keep work durable
   // without painting a failed checklist over the editor on each timer tick.
   // Server reachability still retries freely when the browser is online.
@@ -5828,7 +5843,22 @@ async function _runSyncBanner(quiet = false, token = null) {
   // Keep every operation durable until its individual acknowledgement. A
   // reload, timeout, or second replay must never erase an in-flight write.
   _syncSetPhase('queue_settle');
-  await _mutateQueue(current => { _outboxSettleDecisions(current); });
+  await _mutateQueue(current => {
+    _outboxSettleDecisions(current);
+    // Work that gave up on a dropped connection before 2026-12-25 goes back in
+    // line: a change blocked only by its attempt count (no refusal from the
+    // server), and a message parked as "Never reached the server" over a
+    // network error that carries a msg_id the server de-duplicates by.
+    for (const q of current) {
+      // A worker pause or resume is left to its own lifecycle rules, and
+      // nothing over a day old is revived.
+      if (q.state === 'blocked' && !q.refused_status && !q.needs_decision && !q.delivery_uncertain && /^Gave up after \d+ failed attempts$/.test(String(q.error || ''))
+        && !/\/api\/workers\/[^/?]+\/(pause|resume)$/.test(String(q.url || '')) && Date.now() - (q.timestamp || 0) < 86400000)
+        Object.assign(q, {state: 'pending', attempts: 0, error: 'Not sent yet, retrying automatically'});
+      else if (_outboxIsMessage(q) && q.needs_decision === 'unreached' && _outboxMessageId(q) && !_outboxServerAnswered(q) && _outboxNetworkError({message: q.error}))
+        _outboxRearmUnreached(q, 'network_only');
+    }
+  });
   await _outboxSettleLifecycle();
   const blockedResources = new Set();
   const queue = offlineQueue.filter(q => {
@@ -5932,7 +5962,7 @@ async function _runSyncBanner(quiet = false, token = null) {
   const failedResources = new Set();
   for (const item of items.filter(i => i.type === 'queue' && i.replay !== false)) {
     const q = item.item;
-    if (failedResources.has(q.url)) { item.status = 'waiting'; item.label += ' — waiting for the previous message'; renderBanner(); continue; }
+    if (failedResources.has(q.url)) { item.status = 'waiting'; item.label += ' — sends after the one before it'; renderBanner(); continue; }
     item.status = 'running';
     renderBanner();
     _syncSetPhase('deliver');
@@ -6002,7 +6032,7 @@ async function _runSyncBanner(quiet = false, token = null) {
         // (AMUX-4900) where it was then filed as a server fault.
         if (!retryableMessageRefusal && (_outboxPermanentRefusal(r.status)
           || !(r.status >= 500 || [401, 408, 429].includes(r.status)))) Object.assign(q, {state: 'blocked', refused_status: r.status});
-        throw new Error(await _apiErrText(r));
+        throw Object.assign(new Error(await _apiErrText(r)), {outboxTransient: q.state !== 'blocked' && r.status !== 401});
       }
       if (/\/api\/board\/[^/?]+$/.test(q.url) && (q.options.method || '').toUpperCase() === 'PATCH') {
         const acknowledged = await r.clone().json();
@@ -6039,17 +6069,21 @@ async function _runSyncBanner(quiet = false, token = null) {
         if (q.delivery_uncertain && q.checking_since && Date.now() - q.checking_since > _OUTBOX_DECIDE_AFTER_MS) _outboxMarkDecision(q, 'unconfirmed');
         else if (q.state === 'blocked' && !q.delivery_uncertain) _outboxBlockedMessageDecision(q);
       }
+      const transient = !q.delivery_uncertain && q.state !== 'blocked' && !q.needs_decision
+        && (e.outboxTransient || _outboxNetworkError(e));
       if (!q.needs_decision) q.error = q.delivery_uncertain && _outboxMessageId(q)
-        ? 'Awaiting confirmation — checking automatically' : String(e.message || e);
+        ? 'Awaiting confirmation — checking automatically' : transient ? 'Not sent yet, retrying automatically' : String(e.message || e);
       _interactionSet(interaction.id, {phase:q.delivery_uncertain ? 'unknown' : q.state === 'blocked' ? 'refused' : 'queued',
         ...(q.delivery_uncertain ? {measured:false, why_unmeasured:'Server has not confirmed message acceptance'} : {}), feedback:{message:q.error}});
-      q.attempts = (q.attempts || 0) + 1;
-      _writeError = q.error;
+      // A transient miss costs no attempt, so no outage, however long, turns a
+      // queued change into one that gave up or waits for a decision.
+      if (!transient) { q.attempts = (q.attempts || 0) + 1; _writeError = q.error; }
+      else transientMisses++;
       await _mutateQueue(current => { const saved = current.find(entry => entry.id === q.id); if (saved) Object.assign(saved, {state: q.state, error: q.error, attempts: q.attempts, delivery_uncertain:!!q.delivery_uncertain, checking_since:q.checking_since || 0, needs_decision: q.needs_decision || '', refused_status: q.refused_status || 0, releases: q.releases || 0}); });
       if (!q.needs_decision) failedResources.add(q.url);
-      item.status = q.delivery_uncertain ? 'checking' : 'failed';
-      item.label += ' — ' + q.error;
-      try { amuxTrack('outbox_retry_failed', {id: q.id, status: q.state || 'pending', error: q.error}); } catch (_) {}
+      item.status = q.delivery_uncertain ? 'checking' : transient ? 'waiting' : 'failed';
+      item.label += ' — ' + (transient ? 'sends when the connection is back' : q.error);
+      try { amuxTrack('outbox_retry_failed', {id: q.id, status: q.state || 'pending', error: transient ? String(e.message || e) : q.error, transient: transient ? 1 : 0}); } catch (_) {}
     }
     });
     renderBanner();
@@ -6068,7 +6102,10 @@ async function _runSyncBanner(quiet = false, token = null) {
     _syncSetPhase('upload');
     try { await _syncOneUpload(item.file, progress); item.status = 'done'; item.progress = ''; }
     catch (error) {
-      item.status = 'failed'; item.label += ' — ' + String(error.message || error);
+      const transient = _outboxNetworkError(error) || navigator.onLine === false;
+      item.status = transient ? 'waiting' : 'failed';
+      item.label += ' — ' + (transient ? 'sends when the connection is back' : String(error.message || error));
+      if (transient) transientMisses++;
       _uploadStorageError('sync-unconfirmed', error);
     }
     // A repaint queued by the last progress tick must not land AFTER the pass
@@ -6119,7 +6156,12 @@ async function _runSyncBanner(quiet = false, token = null) {
   const checkingCount = items.filter(i => i.status === 'checking').length;
   const waitingCount = items.filter(i => i.status === 'waiting').length;
   if (!current()) { _outboxDiagnostic('sync_dropped_pass_finished', {done: doneCount, failed: failCount}); return; }
-  titleEl.textContent = doneCount + ' synced' + (checkingCount ? ', ' + checkingCount + ' awaiting confirmation' : '') + (waitingCount ? ', ' + waitingCount + ' waiting' : '') + (failCount ? ', ' + failCount + ' failed' : '') + (skipped ? ', ' + skipped + ' skipped' : '');
+  titleEl.textContent = doneCount + ' synced' + (checkingCount ? ', ' + checkingCount + ' awaiting confirmation' : '') + (waitingCount ? ', ' + waitingCount + ' waiting to send' : '') + (failCount ? ', ' + failCount + ' failed' : '') + (skipped ? ', ' + skipped + ' skipped' : '');
+  // A4: each pass that left work waiting on the connection says so once, with
+  // how many misses it absorbed, so "it never sent" can be told from "it is
+  // still trying" in server-rs.log (verdict=outbox_waiting_for_connection).
+  if (transientMisses) _outboxDiagnostic('outbox_waiting_for_connection', {waiting: waitingCount, misses: transientMisses, failed: failCount,
+    measured: true, n_considered: items.length});
   updateConnectionStatus();
   fetchSessions();
   fetchBoard();
@@ -6357,7 +6399,7 @@ function _outboxRearmUnreached(q, why) {
   // delivery pass gives up, without sending, on anything at 5 attempts, so
   // keeping the count made a rearm that never sent (blocked, rearmed, blocked).
   return Object.assign(q, {needs_decision: '', state: 'pending', delivery_uncertain: false,
-    attempts: ['mislabelled_refused', 'server_reachable', 'server_back'].includes(why) ? 0 : (q.attempts || 0)});
+    attempts: ['mislabelled_refused', 'server_reachable', 'server_back', 'network_only'].includes(why) ? 0 : (q.attempts || 0)});
 }
 function _outboxMarkDecision(q, reason, now = Date.now()) {
   Object.assign(q, {needs_decision: reason, state: 'blocked', delivery_uncertain: false,
