@@ -19,6 +19,10 @@
   "class": "own-record",
   "why": "an incoming message: it becomes a post"
  },
+ "api/browser.rs close_action": {
+  "class": "awaited",
+  "why": "writes a browser step's record and picture; the next step waits for it (action_closed)"
+ },
  "api/browser.rs sync_logins": {
   "class": "awaited",
   "why": "the reply carries the result; spawned so a hang-up does not cut a login copy in half"
@@ -458,5 +462,9 @@
  "integrations/browser.rs start": {
   "class": "housekeeping",
   "why": "hides the browser window"
+ },
+ "integrations/browser_keeper.rs keep_for": {
+  "class": "stream",
+  "why": "holds one connection to a page while a worker drives it"
  }
 }

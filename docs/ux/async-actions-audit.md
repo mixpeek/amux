@@ -30,6 +30,7 @@ The request, or the work above it, waits for this and carries its result.
 | Where | What |
 | --- | --- |
 | `api/box_ui.rs supervise` | reads the tunnel's error text |
+| `api/browser.rs close_action` | writes a browser step's record and picture; the next step waits for it (action_closed) |
 | `api/browser.rs sync_logins` | the reply carries the result; spawned so a hang-up does not cut a login copy in half |
 | `api/calls_bridge.rs start` | reaps the bridge when it exits |
 | `api/contract.rs launch_review` | reaps the reviewer when it exits; its verdict is read from files |
@@ -104,6 +105,7 @@ The connection or listener is the feature; its page shows it directly.
 | `bridge/whatsapp_native.rs spawn` | the linked WhatsApp device |
 | `integrations/browser.rs keep_awake` | holds a page awake while it is driven |
 | `integrations/browser.rs spawn_exit_monitor` | watches for browsers that died |
+| `integrations/browser_keeper.rs keep_for` | holds one connection to a page while a worker drives it |
 
 ## housekeeping
 

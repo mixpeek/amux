@@ -104,6 +104,15 @@ retries it (`api/ops.rs`); Notifications, the bell and that element show it on e
 poller of your own. A long write must not go through the outbox, which gives up at 15 s and sends it
 again. How: `docs/design/background-operations.md`.
 
+## With no connection (A4)
+
+Every read is kept as it is used and every change waits in the outbox, for all screens: write a plain
+`fetch` and it works offline. `docs/design/offline.md` has the rules. When you add a write, decide
+whether it may be sent hours later; a secret, a keystroke, a payment or a step that needs its answer goes
+in `_OUTBOX_NOW`. When you add a list a person adds to, give it a row in `LISTS` (`state/overlay.mjs`), so a
+new item shows before amux has it. A feature with its own queue passes `_skipOutbox`: the outbox answers
+"ok" for something the server has not seen.
+
 ## Realtime (SSE)
 
 `_sse_events`, `connectSSE` and `_onClientResume` carry live updates:

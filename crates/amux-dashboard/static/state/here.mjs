@@ -17,11 +17,11 @@ export function hereRow({id, kind, title, at, tries = 0, error = '', failed = fa
     can_retry:retry && (failed || (online && !sending)), can_clear:clear});
 }
 
-export function offlineRow({offline, device, waiting, since}) {
+export function offlineRow({offline, device, waiting, since, copies}) {
   if (!offline) return null;
   return row({id:'here:connection:' + since, kind:'here.connection', key:'connection', phase:'waiting', idle:true, float:true,
     title:device ? 'This device is offline' : 'amux cannot be reached',
-    say:(waiting ? waiting + (waiting === 1 ? ' change is' : ' changes are') + ' saved here and will be sent' : 'What you do now is saved here and sent') + ' when it is back. Trying by itself',
+    say:(waiting ? waiting + (waiting === 1 ? ' change is' : ' changes are') + ' saved here and will be sent' : 'What you do now is saved here and sent') + ' when it is back. Trying by itself' + (copies ? '. Showing copies saved here, the oldest from ' + copies : ''),
     created_at:since, updated_at:since, can_retry:true, can_clear:false});
 }
 

@@ -322,10 +322,11 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
     const since = loose.get(receipt.id);
     if (since === undefined) return;
     loose.delete(receipt.id);
-    if (!['refused','failed'].includes(receipt.phase)) return;
+    const lost = receipt.phase === 'unknown' && !receipt.acknowledgement?.status;
+    if (!lost && !['refused','failed'].includes(receipt.phase)) return;
     setTimeout(() => {
       if (lastToastAt >= since) return;
-      globalThis.showToast?.('Not done: ' + (receipt.feedback?.message || phaseLabels[receipt.phase]));
+      globalThis.showToast?.((lost ? '' : 'Not done: ') + (receipt.feedback?.message || phaseLabels[receipt.phase]));
       diagnostic({verdict:'gesture_failure_toast', measured:true, n_considered:1, path:receipt.request?.path, phase:receipt.phase});
     }, SPEAK_MS);
   }
@@ -398,12 +399,14 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
     const status = receipt.acknowledgement?.status;
     const phase = receipt.phase === 'unknown' && status >= 200 && status < 300 ? 'applied' : receipt.phase;
     if (state.worst === null || (RANK[phase] ?? 2) > (RANK[state.worst] ?? 2)) state.worst = phase;
-    state.message = ['refused','failed'].includes(receipt.phase) ? receipt.feedback?.message : state.message;
+    // No answer at all: say so. It is not known to have failed, and it is not done.
+    state.lost = state.lost || (receipt.phase === 'unknown' && !status);
+    state.message = state.lost || ['refused','failed'].includes(receipt.phase) ? receipt.feedback?.message : state.message;
     outcome.set(element, state);
     if ([...controls.values()].includes(element)) return;   // another request from this press is still running
     outcome.delete(element);
     pressBusy(element, false);
-    const failed = ['refused','failed'].includes(state.worst);
+    const failed = ['refused','failed'].includes(state.worst) || !!state.lost;
     const cls = failed ? 'press-failed' : ['queued','running'].includes(state.worst) ? 'press-queued'
       : ['applied','reconciled','noop'].includes(state.worst) ? 'press-done' : null;
     if (cls && element.isConnected) {
