@@ -323,6 +323,7 @@ def main():
     rust_leg_goes_to_ci(tmp)
     flaky_tests_are_quarantined(tmp)
     pool_decides_the_ci_line(tmp)
+    review_is_retried_once(tmp)
     the_gate_drops_its_test_programs(tmp)
     compose_replays_like_rebase(tmp)
     compose_survives_a_killed_gate(tmp)
@@ -876,6 +877,34 @@ def review_convergence(tmp):
     out = land_review.run(repo, h4, h5, "quick", "req:MSG-3", "", "HEAD")
     check("a review that could not run says unmeasured, never pass", out["verdict"], "review_unmeasured")
 
+
+
+def review_is_retried_once(tmp):
+    """A review that could not run is asked once more by the gate itself; a second silence still blocks."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+    saved, lg.LOG = lg.LOG, os.path.join(tmp, "retry-land-gate.log")
+    try:
+        def answers(*seq):
+            left, ran = list(seq), []
+
+            def review():
+                ran.append(1)
+                v = left.pop(0)
+                if v == "crash":
+                    raise RuntimeError("no login")
+                return {"verdict": v, "secs": 10, "cost_usd": 1.0, "calls": [v], "errors": [], "open": [], "blocking": []}
+            return lg.review_twice(review), len(ran)
+        r, n = answers("review_unmeasured", "review_pass")
+        check("review: an unmeasured one is asked again, and its answer counts", (r["verdict"], n, r["gate_tries"]), ("review_pass", 2, 2))
+        check("review: both tries' time, cost and calls are in the receipt", (r["secs"], r["cost_usd"], len(r["calls"])), (20, 2.0, 2))
+        r, n = answers("crash", "review_unmeasured", "review_pass")
+        check("review: a second silence is not asked a third time", (r["verdict"], n), ("review_unmeasured", 2))
+        check("review: and it still blocks the land", r["verdict"] in lg.BLOCKING, True)
+        for v in ("review_pass", "review_blocking", "review_capped"):
+            check("review: %s is not asked again" % v, answers(v, "review_pass")[1], 1)
+    finally:
+        lg.LOG = saved
 
 
 def pool_decides_the_ci_line(tmp):

@@ -3540,13 +3540,9 @@ def gate(a):
             review_out["r"] = {"verdict": "review_skipped", "why": a.no_review}
             return
         import land_review
-        try:
-            with metered("review"):
-                r = land_review.run(tree, main, composed, tier, land_review.change_key(repo, base, head),
-                                    a.model, "origin/main")
-            review_out["r"] = r
-        except Exception as e:  # the review is a leg, never the gate's crash
-            review_out["r"] = {"verdict": "review_unmeasured", "errors": [str(e)], "open": [], "blocking": []}
+        with metered("review"):
+            review_out["r"] = review_twice(lambda: land_review.run(
+                tree, main, composed, tier, land_review.change_key(repo, base, head), a.model, "origin/main"))
     th = threading.Thread(target=do_review)
     th.start()
     # The e2e and checks legs run beside the Rust leg (owner, 2026-12-12:
@@ -3638,6 +3634,26 @@ def gate(a):
     print(render(legs) if not a.json else json.dumps(rec, indent=1))
     print("receipt: %s\nverdict=%s" % (path, verdict))
     return 0 if not bad else 1
+
+
+def review_twice(review):
+    """review(), and once more when it could not measure the change. Its state
+    keeps the reviewers that did answer, so the second run asks only the others.
+    A second silence still blocks the land: nobody has read that part."""
+    secs = cost = 0.0
+    calls = []
+    for n in (1, 2):
+        try:
+            r = review()
+        except Exception as e:  # the review is a leg, never the gate's crash
+            r = {"verdict": "review_unmeasured", "errors": [str(e)], "open": [], "blocking": []}
+        secs, cost = secs + (r.get("secs") or 0), cost + (r.get("cost_usd") or 0)
+        calls += r.get("calls") or []
+        if r.get("verdict") != "review_unmeasured":
+            break
+        log("verdict=land_review_unmeasured_try try=%d of=2 errors=%s" % (n, json.dumps(r.get("errors") or [])[:300]))
+    r.update(gate_tries=n, secs=round(secs, 1), cost_usd=round(cost, 4), calls=calls)
+    return r
 
 
 def render(legs):
