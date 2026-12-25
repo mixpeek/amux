@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { useRecordingsDir } from './recordings-dir';
 import { cleanup } from './teardown';
+import { startOwnServer } from './own-server';
 
 declare const _recorderLive: { id: string } | null;
 declare function _recorderChunks(id: string): Promise<unknown[]>;
@@ -102,7 +103,11 @@ test('a voice note made while amux is unreachable stays on this device through a
 
 test('changing the folder in the Record tab moves where the next note lands, and the note opens in the file viewer', async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto('/');
+  // The folder is one setting per server. Moving it on the shared one broke the recorder specs
+  // running beside this, and their setup moved it back under this one.
+  const own = await startOwnServer();
+  try {
+  await page.goto(own.url);
   const { dir } = await useRecordingsDir(page);
   const moved = path.join(dir, `moved-${Date.now().toString(36)}`);
   await page.route(UPLOADS, (r) => r.abort('internetdisconnected'));
@@ -111,9 +116,6 @@ test('changing the folder in the Record tab moves where the next note lands, and
   const row = page.locator(`.recorder-item[data-rec-id="${id}"]`);
   await expect(row).toHaveAttribute('data-sync-state', 'local');
 
-  // The folder is one setting per server, shared with every recorder spec, so
-  // it is moved for as short a time as possible and always put back.
-  try {
     await page.locator('.recorder-settings summary').click();
     await page.locator('#recorder-dir').fill(moved);
     await page.locator('.recorder-dir-row button').click();
@@ -143,7 +145,7 @@ test('changing the folder in the Record tab moves where the next note lands, and
     await expect(page.locator('#files-view')).toBeVisible();
     await expect.poll(() => page.evaluate(() => String(_filesPath || ''))).toMatch(new RegExp(`/${path.basename(moved)}/?$`));
   } finally {
-    await cleanup('put the recordings folder back', () => useRecordingsDir(page));
+    await cleanup('stop the server of its own', () => own.stop());
   }
 });
 });
