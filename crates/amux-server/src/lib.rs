@@ -694,6 +694,14 @@ async fn async_main() {
             crate::api::session_verbs::refresh_changed_worker_contexts(&state).await;
         });
     }
+    // App releases this exec() cut off: put the last version back where one had
+    // already switched (api/app_release.rs).
+    {
+        let store = state.store.clone();
+        tokio::spawn(async move {
+            crate::api::app_release::recover(&store, &crate::config::amux_home()).await;
+        });
+    }
     // Chat workers have no tmux to outlive this exec(): report turns it cut
     // off and resume their queued messages (api/chat_worker.rs).
     {

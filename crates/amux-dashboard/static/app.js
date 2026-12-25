@@ -85104,6 +85104,18 @@ async function _pagesList() {
         <span class="ui-help apps-audience">${_icon('lock')} Only you${p.data_updated_at ? ' &middot; data changed ' + esc(ago(p.data_updated_at)) : ''}</span></div>
         <button class="btn pub-more" aria-label="More actions for ${esc(p.title)}" onclick="event.stopPropagation();_pagesMenu(event,'${escJs(p.name)}')">&#x22EE;</button></div></div>`).join('');
   _appsChips();
+  _appCicd().then(c => c.decorate()).catch(e => console.warn('app releases:', e));
+}
+// An App's git repository and releases (app-cicd.js), loaded the first time they are needed.
+let _appCicdLoading = null;
+function _appCicd() {
+  return _appCicdLoading || (_appCicdLoading = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/app-cicd.js?v=' + APP_VER;
+    s.onload = () => resolve(window.AmuxAppCicd);
+    s.onerror = () => { _appCicdLoading = null; reject(new Error('app-cicd.js did not load')); };
+    document.head.appendChild(s);
+  }));
 }
 let _appsPages = [];
 let _appsFilesSeen = null;   // the shared files the list last showed (null before its first render)
@@ -85115,13 +85127,14 @@ function _pagesMenu(e, name) {
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = item('open', _icon('external-link'), 'Open') + item('annotate', _icon('pencil'), 'Annotate and send')
     + item('versions', _icon('clock'), 'Versions') + item('history', _icon('clock'), 'History of its HTML') + item('worker', _icon('bot'), 'Its worker')
-    + item('copy', _icon('copy'), 'Copy address');
+    + item('repo', _icon('git-branch'), 'Repository and releases') + item('copy', _icon('copy'), 'Copy address');
   m.addEventListener('click', async ev => {
     const it = ev.target.closest('[data-act]');
     if (!it) return;
     ev.stopPropagation(); _pubMenuClose();
     const act = it.dataset.act;
     if (act === 'copy') return _copyTextWithToast(location.origin + '/pages/' + name, 'Address copied: it opens for you, signed in');
+    if (act === 'repo') return _appCicd().then(c => c.open(name)).catch(e2 => showToast(e2.message, true));
     if (act === 'history') {
       const pg = _appsPages.find(p => p.name === name);
       if (pg && pg.file) return openHistoryPanel('file:' + pg.file, (pg.title || name) + ' (HTML)');

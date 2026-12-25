@@ -463,11 +463,16 @@ jobs:
       - name: cargo nextest (shard ${{ matrix.shard }}/${{ strategy.job-total }}) — tree-residue guarded
         env:
           AMUX_REQUIRE_TMUX: '1'
+          AMUX_REQUIRE_APP_SANDBOX: '1'
           RUST_FILTER: ${{ needs.affected.outputs.rust_filter }}
           ARCHIVE: ${{ needs.test-build.outputs.archive }}
         run: |
           set -uo pipefail
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
+          # An App's checks run in bubblewrap (api/app_sandbox.rs). Ubuntu's
+          # AppArmor default stops it starting a namespace.
+          command -v bwrap >/dev/null || { sudo apt-get update && sudo apt-get install -y bubblewrap; } || exit 1
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
           # static/ is not in the Rust key, so restored binaries embed an older
           # dashboard; the tests must read this commit's.
           if [ "$ARCHIVE" = cache ]; then

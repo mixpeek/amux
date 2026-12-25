@@ -1,0 +1,384 @@
+//! An App released from a git repository, over the real router, with real git
+//! and the host's real sandbox (docs/design/apps-cicd.md). Tests that run a
+//! repository's commands need that sandbox. Where there is none (a land runner's
+//! container) they say so and stop; `AMUX_REQUIRE_APP_SANDBOX=1`, set in rust.yml,
+//! makes its absence a failure so CI cannot skip them unseen.
+
+use amux_server::api::{app_release, router, worker_identity, AppState};
+use amux_server::db::Store;
+use axum::body::Body;
+use axum::http::Request;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const OWNER: &str = "owner-secret";
+const LANE: &str = "app-lane";
+const OLD: &str = "<!doctype html><title>old</title>";
+const NEW: &str = "<!doctype html><title>new</title>";
+
+struct Env {
+    home: PathBuf,
+    token: String,
+    store: Arc<Store>,
+}
+
+/// One home and store for the process: both are process-wide in the server.
+fn env() -> &'static Env {
+    static E: OnceLock<Env> = OnceLock::new();
+    E.get_or_init(|| {
+        let dir = amux_server::test_tempdirs::keep(tempfile::tempdir().unwrap());
+        let home = dir.path().canonicalize().unwrap().join("home");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::env::set_var("AMUX_HOME", &home);
+        std::env::set_var("AMUX_PAGES_DIR", home.join("pages"));
+        std::fs::write(home.join("sessions").join(format!("{LANE}.env")), "CC_DIR=\"/tmp\"\n").unwrap();
+        let token = worker_identity::mint(&home, LANE).expect("a worker token");
+        let store = Arc::new(Store::open(&home.join("t.db")).unwrap());
+        Env { home, token, store }
+    })
+}
+
+#[derive(Clone, Copy)]
+enum As {
+    /// The owner's signed-in browser.
+    Owner,
+    /// The owner bearer alone, which a worker can read.
+    Bearer,
+    Worker,
+    /// The worker's name with no token.
+    Claim,
+}
+
+async fn call(who: As, method: &str, path: &str, body: Value) -> (u16, Value) {
+    use sha2::Digest;
+    let mut r = Request::builder().method(method).uri(path).header("content-type", "application/json").header("authorization", format!("Bearer {OWNER}"));
+    r = match who {
+        As::Owner => r.header("cookie", format!("__Host-amux_owner={}", hex::encode(sha2::Sha256::digest(format!("amux-owner-session:{OWNER}"))))),
+        As::Bearer => r,
+        As::Worker => r.header("x-amux-session", LANE).header("x-amux-worker-token", &env().token),
+        As::Claim => r.header("x-amux-session", LANE),
+    };
+    let app = router(AppState {
+        store: env().store.clone(),
+        started: std::time::Instant::now(),
+        build_hash: "test".into(),
+        auth_token: Some(OWNER.into()),
+        reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    });
+    let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
+    let res = app.oneshot(r.body(body).unwrap()).await.unwrap();
+    let code = res.status().as_u16();
+    let b = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (code, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+fn sandboxed() -> bool {
+    match amux_server::api::app_sandbox::runner() {
+        Ok(_) => true,
+        Err(why) => {
+            assert!(std::env::var("AMUX_REQUIRE_APP_SANDBOX").is_err(), "this run must have a sandbox: {why}");
+            eprintln!("SKIPPED, not passed: no sandbox on this host ({why})");
+            false
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git").current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn repo_with(repo: &Path, html: &str) {
+    std::fs::create_dir_all(repo).unwrap();
+    git(repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("index.html"), html).unwrap();
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "the new page"]);
+}
+
+/// An App named `name` serving OLD, and a repository on `main` holding `html`.
+fn app(name: &str, html: &str) -> PathBuf {
+    let page = env().home.join("pages").join(name);
+    std::fs::create_dir_all(&page).unwrap();
+    std::fs::write(page.join("index.html"), OLD).unwrap();
+    let repo = env().home.join("repos").join(name);
+    repo_with(&repo, html);
+    repo
+}
+
+fn served(name: &str) -> String {
+    std::fs::read_to_string(env().home.join("pages").join(name).join("index.html")).unwrap()
+}
+
+async fn link(name: &str, repo: &Path, extra: Value) {
+    let mut b = json!({"repo": repo, "checks": "grep -q html index.html"});
+    for (k, v) in extra.as_object().unwrap() {
+        b[k] = v.clone();
+    }
+    let (code, v) = call(As::Owner, "PUT", &format!("/api/app-cicd/{name}"), b).await;
+    assert_eq!(code, 200, "{v}");
+}
+
+async fn release(name: &str, who: As, body: Value) -> Value {
+    let (code, v) = call(who, "POST", &format!("/api/app-cicd/{name}/release"), body).await;
+    assert_eq!(code, 202, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    for _ in 0..600 {
+        let (_, v) = call(As::Owner, "GET", &format!("/api/app-cicd/{name}/releases/{id}"), Value::Null).await;
+        if !v["finished_at"].is_null() {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the release did not end in 60 s");
+}
+
+#[tokio::test]
+async fn the_owner_links_and_unlinks_and_the_app_keeps_serving() {
+    let repo = app("linked", NEW);
+    link("linked", &repo, json!({})).await;
+    let (_, v) = call(As::Owner, "GET", "/api/app-cicd", Value::Null).await;
+    assert_eq!(v["measured"], true);
+    assert!(v["apps"].as_array().unwrap().iter().any(|a| a["app"] == "linked" && a["link"]["branch"] == "main" && a["link"]["linked_by"] == "owner"), "{v}");
+    let (code, v) = call(As::Owner, "PUT", "/api/app-cicd/linked", json!({"repo": repo})).await;
+    assert_eq!((code, v["error"].as_str().unwrap().contains("checks is required")), (400, true));
+    assert_eq!(call(As::Owner, "DELETE", "/api/app-cicd/linked", Value::Null).await.0, 200);
+    let (_, v) = call(As::Owner, "GET", "/api/app-cicd/linked", Value::Null).await;
+    assert!(v["link"].is_null());
+    assert_eq!(call(As::Owner, "POST", "/api/app-cicd/linked/release", Value::Null).await.0, 409);
+    assert_eq!(served("linked"), OLD);
+}
+
+#[tokio::test]
+async fn only_the_owner_or_an_allowed_worker_links_and_releases() {
+    let repo = app("guarded", NEW);
+    link("guarded", &repo, json!({})).await;
+    let rel = "/api/app-cicd/guarded/release";
+    let other = json!({"repo": "https://github.com/a/b", "checks": "true"});
+    for who in [As::Worker, As::Claim, As::Bearer] {
+        assert_eq!(call(who, "POST", rel, Value::Null).await.0, 403);
+        assert_eq!(call(who, "PUT", "/api/app-cicd/guarded", other.clone()).await.0, 403);
+        assert_eq!(call(who, "DELETE", "/api/app-cicd/guarded", Value::Null).await.0, 403);
+        assert_eq!(call(who, "PUT", &format!("/api/app-cicd/guarded/workers/{LANE}"), Value::Null).await.0, 403, "nobody but the owner allows a worker");
+    }
+    assert_eq!(served("guarded"), OLD);
+    assert_eq!(call(As::Owner, "PUT", &format!("/api/app-cicd/guarded/workers/{LANE}"), Value::Null).await.0, 200);
+    assert_eq!(call(As::Claim, "POST", rel, Value::Null).await.0, 403, "the name without its token is a claim");
+    // Allowed to release, and still not to change the owner's link.
+    assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", other.clone()).await.0, 403);
+    if sandboxed() {
+        let r = release("guarded", As::Worker, json!({"request": "MSG-1"})).await;
+        assert_eq!((r["state"].as_str(), r["requested_by"].as_str(), r["request"].as_str()), (Some("live"), Some("worker:app-lane"), Some("MSG-1")), "{r}");
+    }
+    // Its own link: a remote address yes, a path on this server no, and none on a public App.
+    assert_eq!(call(As::Owner, "DELETE", "/api/app-cicd/guarded", Value::Null).await.0, 200);
+    assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", json!({"repo": repo, "checks": "true"})).await.0, 403);
+    assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", other.clone()).await.0, 200);
+    let links = env().home.join("public-links.json");
+    std::fs::write(&links, json!({"links": [{"id": "abc-def", "kind": "page", "path": "guarded"}]}).to_string()).unwrap();
+    assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", other).await.0, 403);
+    std::fs::remove_file(links).unwrap();
+    assert_eq!(call(As::Owner, "DELETE", &format!("/api/app-cicd/guarded/workers/{LANE}"), Value::Null).await.0, 200);
+    assert_eq!(call(As::Worker, "POST", rel, Value::Null).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_green_commit_is_built_and_goes_live() {
+    if !sandboxed() {
+        return;
+    }
+    let repo = app("green", "<html>source</html>");
+    link("green", &repo, json!({"build": "mkdir dist && sed s/source/built/ index.html > dist/app.html", "artifact": "dist/app.html",
+        "health": "grep -q built \"$AMUX_APP_HTML\""})).await;
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+    let r = release("green", As::Owner, json!({"sha": &sha[..10]})).await;
+    assert_eq!((r["state"].as_str(), r["sha"].as_str(), r["subject"].as_str()), (Some("live"), Some(sha.as_str()), Some("the new page")), "{r}");
+    assert_eq!(served("green"), "<html>built</html>");
+    let names: Vec<_> = r["stages"].as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap(), s["state"].as_str().unwrap(), s["where"].as_str().unwrap())).collect();
+    assert_eq!(names, ["fetch", "checks", "build", "switch", "health"].map(|n| (n, "done", "local")));
+    let (_, v) = call(As::Owner, "GET", "/api/app-cicd/green", Value::Null).await;
+    assert_eq!((v["live"]["sha"].as_str(), v["edited_since"].as_bool()), (Some(sha.as_str()), Some(false)), "{v}");
+    std::fs::write(env().home.join("pages/green/index.html"), "<html>by hand</html>").unwrap();
+    let (_, v) = call(As::Owner, "GET", "/api/app-cicd/green", Value::Null).await;
+    assert_eq!(v["edited_since"], true);
+    // The checkouts are gone; the version it replaced is kept.
+    let dir = env().home.join("app-releases/green").join(r["id"].as_str().unwrap());
+    assert!(!dir.join("work-build").exists() && dir.join("previous.html").is_file());
+}
+
+#[tokio::test]
+async fn a_failed_check_never_releases() {
+    if !sandboxed() {
+        return;
+    }
+    let repo = app("red", NEW);
+    link("red", &repo, json!({"checks": "echo the reason; exit 3"})).await;
+    let r = release("red", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), r["stage"].as_str(), r["error"].as_str()), (Some("failed"), Some("checks"), Some("checks exited 3")), "{r}");
+    assert!(r["log"].as_str().unwrap().contains("the reason"));
+    assert_eq!(served("red"), OLD);
+}
+
+#[tokio::test]
+async fn a_failed_health_check_puts_the_last_version_back() {
+    if !sandboxed() {
+        return;
+    }
+    let repo = app("sick", NEW);
+    link("sick", &repo, json!({"health": "grep -q new \"$AMUX_APP_HTML\" && exit 4"})).await;
+    let r = release("sick", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), r["stage"].as_str()), (Some("rolled_back"), Some("health")), "{r}");
+    // Exit 4 needs the new page in the served file, so the switch had happened.
+    assert_eq!(r["error"], "health exited 4; the last version is serving again");
+    assert_eq!(served("sick"), OLD);
+}
+
+#[tokio::test]
+async fn a_commit_off_the_branch_is_refused() {
+    if !sandboxed() {
+        return;
+    }
+    let repo = app("branchy", NEW);
+    git(&repo, &["checkout", "-q", "-b", "pull"]);
+    std::fs::write(repo.join("index.html"), "<html>a stranger's</html>").unwrap();
+    git(&repo, &["commit", "-q", "-am", "a pull request"]);
+    let theirs = git(&repo, &["rev-parse", "HEAD"]);
+    link("branchy", &repo, json!({})).await;
+    let r = release("branchy", As::Owner, json!({"sha": theirs})).await;
+    assert_eq!((r["state"].as_str(), r["stage"].as_str(), r["log"].as_str()), (Some("failed"), Some("fetch"), Some("")), "{r}");
+    assert_eq!(served("branchy"), OLD);
+}
+
+#[tokio::test]
+async fn a_commit_cannot_read_a_file_outside_its_checkout() {
+    if !sandboxed() {
+        return;
+    }
+    let target = env().home.join("private.txt");
+    std::fs::write(&target, "<html>hunter2</html>").unwrap();
+    // A link in the repository to that file, served as the page.
+    let repo = app("linky", NEW);
+    std::os::unix::fs::symlink(&target, repo.join("page.html")).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "a link"]);
+    link("linky", &repo, json!({"artifact": "page.html"})).await;
+    let r = release("linky", As::Owner, Value::Null).await;
+    assert_eq!(r["error"], "the build left no readable page.html", "{r}");
+    // The check reads the same file itself.
+    link("linky", &repo, json!({"checks": format!("cat {}", target.display())})).await;
+    let r = release("linky", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), r["stage"].as_str()), (Some("failed"), Some("checks")), "{r}");
+    assert!(!r.to_string().contains("hunter2"), "{r}");
+    assert_eq!(served("linky"), OLD);
+}
+
+#[tokio::test]
+async fn a_build_cannot_redirect_what_amux_writes() {
+    if !sandboxed() {
+        return;
+    }
+    let target = env().home.join("untouched.txt");
+    std::fs::write(&target, "mine").unwrap();
+    let repo = app("planter", NEW);
+    // The build plants links where the served copy goes for the health check.
+    let plant = format!("ln -s {} \"$HOME/served.html\"; mv \"$HOME\" \"$HOME-was\"; ln -s {} \"$HOME\"", target.display(), env().home.display());
+    link("planter", &repo, json!({"build": plant, "health": "grep -q new \"$AMUX_APP_HTML\""})).await;
+    let r = release("planter", As::Owner, Value::Null).await;
+    assert_eq!(r["state"], "live", "{r}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
+    assert!(!env().home.join("served.html").exists());
+}
+
+// ── A crash ──
+
+/// Run by `crash_at` in a process of its own, which is then killed.
+#[tokio::test]
+#[ignore = "the child half of the crash tests"]
+async fn crash_child() {
+    let Ok(home) = std::env::var("CRASH_HOME").map(PathBuf::from) else { return };
+    let store = Arc::new(Store::open(&home.join("t.db")).unwrap());
+    let job = app_release::Job {
+        id: "01R".into(), app: "crashy".into(), repo: home.join("repo").to_string_lossy().into_owned(), branch: "main".into(), sha: String::new(),
+        checks: std::env::var("CRASH_CHECKS").unwrap(), build: String::new(), artifact: "index.html".into(),
+        health: std::env::var("CRASH_HEALTH").unwrap(), linked_by: "owner".into(),
+    };
+    let j = job.clone();
+    store.write(move |c| {
+        c.execute("INSERT INTO app_releases (id, app, repo, branch, checks, artifact, health, linked_by, requested_by, created_at) \
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'owner', 'owner', 1)", rusqlite::params![j.id, j.app, j.repo, j.branch, j.checks, j.artifact, j.health])?;
+        Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+    }).unwrap();
+    app_release::run(store, home, job).await;
+}
+
+/// The restart: a new process on the same files.
+#[tokio::test]
+#[ignore = "the restart half of the crash tests"]
+async fn recover_child() {
+    let Ok(home) = std::env::var("CRASH_HOME").map(PathBuf::from) else { return };
+    let store = Arc::new(Store::open(&home.join("t.db")).unwrap());
+    assert_eq!(app_release::recover(&store, &home).await, 1);
+    assert_eq!(app_release::recover(&store, &home).await, 0, "a second start finds nothing to do");
+}
+
+fn child(home: &Path, test: &str, checks: &str, health: &str) -> std::process::Child {
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--ignored"])
+        .env("CRASH_HOME", home).env("AMUX_HOME", home).env("AMUX_PAGES_DIR", home.join("pages"))
+        .env("CRASH_CHECKS", checks).env("CRASH_HEALTH", health)
+        .spawn().unwrap()
+}
+
+/// SIGKILL a real process while its release is in `stage`, then start over on
+/// the same files: what served at the kill, what serves after, and the row.
+async fn crash_at(stage: &str, checks: &str, health: &str) -> (String, String, String, String) {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().canonicalize().unwrap();
+    let page = home.join("pages/crashy");
+    std::fs::create_dir_all(&page).unwrap();
+    std::fs::write(page.join("index.html"), OLD).unwrap();
+    repo_with(&home.join("repo"), NEW);
+    let mut run = child(&home, "crash_child", checks, health);
+    let mut at = String::new();
+    for _ in 0..1200 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Ok(c) = rusqlite::Connection::open_with_flags(home.join("t.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+            at = c.query_row("SELECT stage FROM app_releases WHERE id = '01R'", [], |r| r.get(0)).unwrap_or_default();
+        }
+        if at == stage {
+            break;
+        }
+    }
+    run.kill().unwrap();
+    run.wait().unwrap();
+    assert_eq!(at, stage, "the release never reached {stage}");
+    let read = || std::fs::read_to_string(page.join("index.html")).unwrap();
+    let during = read();
+    assert!(child(&home, "recover_child", "", "").wait().unwrap().success());
+    let c = rusqlite::Connection::open(home.join("t.db")).unwrap();
+    let (state, err) = c.query_row("SELECT state, error FROM app_releases WHERE id = '01R' AND finished_at IS NOT NULL", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    (during, read(), state, err)
+}
+
+#[tokio::test]
+async fn a_crash_before_the_switch_leaves_the_old_version() {
+    if !sandboxed() {
+        return;
+    }
+    let (during, after, state, err) = crash_at("checks", "sleep 60", "").await;
+    assert_eq!((during.as_str(), after.as_str(), state.as_str()), (OLD, OLD, "interrupted"), "{err}");
+}
+
+#[tokio::test]
+async fn a_crash_after_the_switch_puts_the_old_version_back() {
+    if !sandboxed() {
+        return;
+    }
+    let (during, after, state, err) = crash_at("health", "true", "sleep 60").await;
+    assert_eq!((during.as_str(), after.as_str(), state.as_str()), (NEW, OLD, "rolled_back"), "{err}");
+}
