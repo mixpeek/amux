@@ -6206,7 +6206,7 @@ async function _syncOneDraft(draft) {
     if (!draft.msg_id) { draft.msg_id = crypto.randomUUID(); saveDrafts(); }
     const sent = await _boundedMutationFetch(root + '/send', {
       method:'POST', headers:_authHeaders({'Content-Type':'application/json'}),
-      body:JSON.stringify({text:draft.prompt, msg_id:draft.msg_id}),
+      body:JSON.stringify({text:draft.prompt, msg_id:draft.msg_id, record_history:true}),
     });
     if (!sent.ok) throw new Error('Send prompt: ' + await _apiErrText(sent));
   }
@@ -11222,7 +11222,7 @@ async function _mdTaskSend() {
   try {
     // The composer's own send: a busy worker gets it queued for its next pause.
     const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(name) + '/send', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(30000) });
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, record_history: true }), signal: AbortSignal.timeout(30000) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.ok === false) throw new Error(d.error || d.message || ('HTTP ' + r.status));
     const queued = String(d.message || '').startsWith('queued');
@@ -11355,7 +11355,7 @@ async function _mdAskStart(names, from) {
       // null when unread: the poll then never takes the message from before the ask as its answer
       row.before = await _mdAskReadLast(n).catch(() => null);
       const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(n) + '/send', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(30000) });
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, record_history: true }), signal: AbortSignal.timeout(30000) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || d.ok === false) throw new Error(d.error || d.message || ('HTTP ' + r.status));
       row.queued = String(d.message || '').startsWith('queued');
@@ -58458,7 +58458,7 @@ async function _crmRedraft(t) {
   const text = 'Redraft CRM touch ' + t.id + ' (' + _crmChannelName(t.channel) + ' ' + t.action + ' to ' + (t.contact_name || t.account_name || t.name || 'them') + '). The owner says: ' + String(note).trim()
     + '\nRead the person first (GET /api/crm/contacts/' + t.contact_id + '/brief), then PATCH /api/crm/touches/' + t.id + ' with the new body. It comes back to the owner for approval.';
   try {
-    const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(t.assignee) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(t.assignee) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, record_history: true }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
     showToast(String(d.message || '').startsWith('queued') ? 'Queued for ' + t.assignee : 'Sent to ' + t.assignee);
@@ -58638,7 +58638,7 @@ async function _crmAsk() {
   const w = (document.getElementById('crm-ask-w') || {}).value, text = (document.getElementById('crm-ask-t') || {}).value || '';
   if (!w || !text.trim()) return;
   try {
-    const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(w) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(w) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, record_history: true }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
     showToast(String(d.message || '').startsWith('queued') ? 'Queued for ' + w : 'Sent to ' + w);
@@ -83215,7 +83215,7 @@ async function _resendRows(rows) {
     try {
       const resp = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(r.session) + '/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: r.text }),
+        body: JSON.stringify({ text: r.text, record_history: true }),
         signal: AbortSignal.timeout(10000)
       });
       if (resp.ok) sent++; else failed++;
