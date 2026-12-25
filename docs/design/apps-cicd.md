@@ -8,8 +8,8 @@ and releases that commit to the App. amux fetches it, runs the repository's chec
 sandbox on this server, switches the App, checks its health, and puts the last version back if the
 check fails. No outside CI service or host takes part. Vision: A1, A3, A6, A13, A14, A16, A17.
 
-**Built now:** landing and releasing HTML apps (`/api/pages`, one `index.html` and a `page.db`).
-**Not built:** apps on a port, folder links, and network access for checks. See "Left".
+**Built now:** landing, releasing and rolling back HTML apps (`/api/pages`, one `index.html` and a
+`page.db`) and apps on a port. **Not built:** folder links, and packages for checks. See "Left".
 
 ## The record
 
@@ -22,7 +22,8 @@ check fails. No outside CI service or host takes part. Vision: A1, A3, A6, A13, 
 | `checks` | the command that must exit 0. Required |
 | `build` | optional command that makes the artifact |
 | `artifact` | the file to serve, `index.html` unless named |
-| `health` | optional command run after the switch, with `AMUX_APP_HTML` naming the served file |
+| `health` | HTML app: optional command run after the switch, with `AMUX_APP_HTML` naming the served file. On a port: the path that must answer 2xx or 3xx, `/` unless named |
+| `kind`, `start` | `page`, or `port` with the command that serves `$PORT` |
 | `release_on_land` | release the App after every land. Off unless asked for |
 | `linked_by` | `owner` or `worker:<name>`; decides whether amux's GitHub credential is used |
 
@@ -53,6 +54,37 @@ no point where the App changed and the record does not say so.
 **Pipelines** reads `GET /api/app-cicd`: `apps` (link, current release, whether the page was edited
 since) and `releases` with `stages` in the shape the Pipelines rows use (`name`, `state`, `at`,
 `secs`, `where`). It keeps no second copy (A10).
+
+**By hand.** `amux app rollback NAME` returns to the version before the live one. It refuses when the
+page was edited since its release, so nobody's edit is lost.
+
+## Apps on a port
+
+amux becomes the one that runs the App. The link in the Apps tab names a port, and a release moves
+that name from one version to the next; the App's address, approval and members stay.
+
+1. `build` in a checkout that the version then runs from.
+2. `start`: the new version runs on a free loopback port beside the one serving. It has 60 seconds to
+   answer `health`. If it stops, or never answers, the App was not touched.
+3. `switch`: the row records both ports, then the link is written in one step.
+4. `health`: three more requests over two seconds. A failure moves the link back and stops the new version.
+
+The version it replaced keeps running, so a rollback is one write. The one before that is stopped.
+Every 10 seconds amux starts the serving version again if it has stopped, on the same port, waiting
+longer each time up to five minutes. That covers a crash, an amux update and a restart of the machine.
+
+A version gets `PORT`, `HOST` (127.0.0.1), `AMUX_COMMIT` and `AMUX_APP_DATA`, the one folder that lasts
+between versions (`~/.amux/app-data/<app>`).
+
+| Decision | Reason |
+|---|---|
+| A version runs in the same sandbox as its checks, plus its port and data folder | the repository's code is no more trusted after its checks than during them |
+| It has no way out to the network | loopback reaches amux's API; an App that calls amux or the internet cannot be released yet, and linking one with amux access is refused |
+| On Linux amux opens the port and hands it to the sandbox; on macOS the App binds it | Linux gives the sandbox its own network, where nothing else can be reached |
+| An App that listens on every address is refused | macOS's localhost rule allows that bind, which would put the App on the local network with no approval |
+| The process list is the record of what runs | a pid file goes stale; a command line does not |
+| Both versions share the data folder, and a rollback does not undo data | amux cannot know what an App's data means; keep changes readable by the version before |
+| The first release leaves the worker's own process alone | amux stops only what it started; that process is where the first rollback goes |
 
 ## Landing
 
@@ -102,7 +134,6 @@ for a release already running, so two lands cannot go live in the wrong order.
 | Releases are asked for, never triggered by a webhook | nothing outside amux can start code here |
 | No network in the sandbox | loopback reaches amux's own API and outside reaches anywhere |
 | No sandbox on the host means no land and no release | running unconfined would be a silent downgrade |
-| The first slice serves HTML apps | it has one file to switch and no process to run; an app on a port needs something to own its process first |
 
 ## Threat model
 
@@ -129,7 +160,8 @@ GitHub. A pull request runs only after someone with write access merges it.
 behind an existing link and creates none.
 
 **What remains.**
-- The sandbox shares the kernel. Memory and total disk are not capped, only time and file size.
+- The sandbox shares the kernel. Memory and total disk are not capped, only time and file size. An App
+  on a port has no time limit, and its log is emptied past 20 MB.
 - On macOS a process that leaves its group can outlive the time limit, still confined.
 - Workers run as the owner's user. One without an OS sandbox can edit `~/.amux/pages` directly,
   as today; the App then shows as edited since its release.
@@ -146,12 +178,12 @@ behind an existing link and creates none.
 - Private GitHub repositories: set `AMUX_GITHUB_APP_ID` and `AMUX_GITHUB_APP_KEY` (the path of the
   key file) in `server.env`, and install that GitHub App on the repository with Contents set to read
   and write. Releasing a public repository needs nothing; landing on GitHub always needs this.
-- Linux servers need `bwrap` installed and able to start a namespace.
+- Linux servers need `bwrap` installed and able to start a namespace, and `python3` for Apps on a port.
 - For each App: Apps, the App's menu, Repository and releases. Link it and name the worker allowed.
 
 ## Left
 
-1. Apps on a port: amux starts the new version on a second port, checks it over HTTP, then moves
-   the link. Folder links: a release folder behind the link.
+1. Folder links: a release folder behind the link. Apps on a port that call out: a named list of
+   hosts, and amux's own API with the App's credential.
 2. Installing packages: a fetch step through an allowlisted proxy, before a step with no network.
 3. Remotes other than GitHub that need a login: a deploy key per link, to fetch and to land.
