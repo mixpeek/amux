@@ -47,6 +47,13 @@ g commit -qam tests
 run "$BASE" && ok "code after #[cfg(test)] is not counted" || bad "test code: $(cat "$T/out")"
 
 g reset -q --hard "$BASE"
+printf 'fn t() { x().unwrap(); }\n' > crates/x/src/lib_tests.rs; mkdir -p crates/x/src/y; cp crates/x/src/lib_tests.rs crates/x/src/y/tests.rs
+g add -A && g commit -qm "tests in files of their own"
+run "$BASE" && ok "nor is a module's tests in a file of its own" || bad "test files: $(cat "$T/out")"
+cp crates/x/src/lib_tests.rs crates/x/src/contests.rs; g add -A && g commit -qm "not a test file"
+run "$BASE" && bad "a file that only ends in tests.rs passed" || ok "a source file whose name merely ends that way still counts"
+
+g reset -q --hard "$BASE"
 python3 - <<'PY'
 open('crates/x/src/lib.rs','a').write('// line\n' * 5100)
 PY
