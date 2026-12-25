@@ -70,6 +70,34 @@ with tempfile.TemporaryDirectory() as d:
     assert os.listdir(d + "/h/.nvm/versions/node") == ["v22.23.5"], "nothing half-unpacked is left"
     def down(url): raise OSError("no network")
     assert "why=OSError" in run.ensure_node(d + "/t", d + "/h2", down, "x86_64"), "a runner with no network still runs"
+# Two checks on one volume never share a clone or a target, a finished slot stays warm, and compiled
+# output that cannot be trusted is dropped.
+with tempfile.TemporaryDirectory() as d:
+    clock, host = [1000.0], ["h1"]
+    now, boot = (lambda: clock[0]), (lambda: host[0])
+    def claim(): return run.claim_slot(d, now, boot)
+    def end(slot, finished=True):
+        if finished: run.mark_slot(slot, True, now, boot)
+        run._held.pop().close()
+    a, said = claim(); assert "slot=1 warm=false cold_because=new" in said, said
+    b, said = claim(); assert a != b and "slot=2" in said, said
+    end(b); obj = a + "/target/debug/x"
+    os.makedirs(obj); os.makedirs(a + "/target-base/debug"); os.makedirs(a + "/src/.git/worktrees/land")
+    lock = a + "/src/.git/worktrees/land/index.lock"; open(lock, "w").close()
+    end(a); clock[0] += 60
+    s, said = claim(); assert s == a and "warm=true" in said and os.path.isdir(obj), said
+    assert not os.path.exists(lock), "a killed git's lock is cleared"
+    end(s, finished=False)
+    s, said = claim(); assert "warm=true" in said and os.path.isdir(obj), "a check killed on a live host keeps its files: " + said
+    end(s, finished=False); host[0] = "h2"
+    s, said = claim(); assert "cold_because=host_lost" in said and not os.path.exists(obj) and not os.path.exists(a + "/target-base"), said
+    os.makedirs(obj); end(s); clock[0] -= 30
+    s, said = claim(); assert "cold_because=clock_behind" in said and not os.path.exists(obj), said
+    os.makedirs(obj); end(s); open(s + "/used.json", "w").write("{")
+    s, said = claim(); assert "cold_because=record_unreadable" in said and not os.path.exists(obj), said
+    os.makedirs(obj); end(s); os.unlink(s + "/used.json")
+    s, said = claim(); assert "cold_because=no_record" in said and not os.path.exists(obj), said
+    end(s)
 log = "   Compiling x\nerror[E0063]: missing field `a` in initializer\n --> src/l.rs:1:2\n  |\n\nerror: could not compile `x` (lib test) due to 1 previous error\n"
 errs = run.compile_errors(log)
 assert len(errs) == 1 and "src/l.rs:1:2" in errs[0], errs

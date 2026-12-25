@@ -11,7 +11,7 @@ exactly base..head, whatever main has done since, and a commit already on main c
 Verdicts: land_pass, land_fail, land_unmeasured (no answer; never a pass). The review is the
 caller's. Changes to [owner] paths are unmeasured here: their approval lives on the owner's server.
 """
-import argparse, hashlib, io, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time
+import argparse, fcntl, glob, hashlib, io, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time
 import urllib.request
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -128,6 +128,80 @@ def ensure_node(tree, home, get=fetch, machine=None):
         return "verdict=land_runner_node_unpinned why=%s detail=%s" % (type(e).__name__, str(e)[:200])
 
 
+_held = []  # open lock files: a check holds its slot until its process ends
+
+
+def boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return "unknown"
+
+
+def claim_slot(root, now=time.time, boot=boot_id):
+    """(slot directory, verdict line): the first ~/land-state/slot-N no other check is using.
+
+    A slot is everything one check compiles from and into: clone, checkouts, targets. Two runner pods
+    share one volume, and both used one target with their checkouts at the same path, so cargo told
+    their sources apart by file time only: a check whose files were older than the other's build
+    could have been handed the other change's library and passed on it (found 12-25).
+
+    The slot keeps its checkouts between checks, so a file's mtime moves only when its bytes do and
+    always past the last build. Two things could break that, and each drops the compiled output: a
+    clock behind the last check's end, and a check that never ended before its host went away, which
+    may have left half-written files."""
+    for n in range(1, 10):
+        slot = os.path.join(root, "slot-%d" % n)
+        os.makedirs(slot, exist_ok=True)
+        f = open(os.path.join(slot, "lock"), "a+")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.close()
+            continue
+        _held.append(f)
+        why, used = "", os.path.join(slot, "used.json")
+        try:
+            with open(used) as u:
+                last = json.load(u)
+            if now() < last["at"]:
+                why = "clock_behind"
+            elif not last["ended"] and last["boot"] != boot():
+                why = "host_lost"
+        except FileNotFoundError:
+            why = "new" if not glob.glob(os.path.join(slot, "target*")) else "no_record"
+        except (OSError, ValueError, KeyError, TypeError):
+            why = "record_unreadable"
+        if why:
+            for t in glob.glob(os.path.join(slot, "target*")):
+                shutil.rmtree(t)
+        mark_slot(slot, False, now, boot)
+        # A git that was killed leaves its lock, and every later check would fail on it.
+        for l in glob.glob(os.path.join(slot, "src/.git/**/index.lock"), recursive=True):
+            os.unlink(l)
+        return slot, "verdict=land_runner_slot slot=%d warm=%s cold_because=%s" % (n, "false" if why else "true", why or "-")
+    raise RuntimeError("nine checks are running on this volume")
+
+
+def mark_slot(slot, ended, now=time.time, boot=boot_id):
+    tmp = os.path.join(slot, "used.json.new")
+    with open(tmp, "w") as f:
+        json.dump({"at": now(), "ended": ended, "boot": boot()}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(slot, "used.json"))
+
+
+def drop_old_layout(root, now=time.time):
+    """Before slots, one target, clone and mirror sat in the root. Free them a day after their last use."""
+    old = os.path.join(root, "target", "debug")
+    if os.path.isdir(old) and now() - os.path.getmtime(old) > 86400:
+        for d in ("target", "src", "mirror.git"):
+            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+        print("verdict=land_runner_old_layout_dropped", flush=True)
+
+
 def prepare(work, base, head, state):
     """The gate's clone, checked out at base, with node_modules for head's lockfile."""
     mirror, src = os.path.join(state, "mirror.git"), os.path.join(state, "src")
@@ -154,7 +228,7 @@ def main():
     for k in ("id", "base", "head", "out"):
         ap.add_argument("--" + k, required=True)
     a = ap.parse_args()
-    t0, work, state = time.time(), os.getcwd(), os.path.expanduser("~/land-state")
+    t0, work, root, state = time.time(), os.getcwd(), os.path.expanduser("~/land-state"), None
     out = {"id": a.id, "base": a.base, "head": a.head, "verdict": "land_unmeasured", "blocked_by": [],
            "failing": [], "flaky": [], "inherited": [], "run_url": os.environ.get("LAND_RUN_URL", "")}
     try:
@@ -163,16 +237,20 @@ def main():
         why = refuse(work, a.base, a.head)
         if why:
             raise RuntimeError(why)
-        os.makedirs(state, exist_ok=True)
-        target = os.path.join(state, "target")
-        free = shutil.disk_usage(state).free // 2**30
-        if free < MIN_FREE_GB:
-            print("verdict=land_runner_target_dropped free_gb=%d" % free, flush=True)
-            shutil.rmtree(target, ignore_errors=True)
+        state, said = claim_slot(root)
+        print(said, flush=True)
+        drop_old_layout(root)
+        target, base_target, trees = (os.path.join(state, d) for d in ("target", "target-base", "trees"))
+        for t in (base_target, target):
+            free = shutil.disk_usage(state).free // 2**30
+            if free < MIN_FREE_GB and os.path.isdir(t):
+                print("verdict=land_runner_target_dropped free_gb=%d target=%s" % (free, os.path.basename(t)), flush=True)
+                shutil.rmtree(t, ignore_errors=True)
         src = prepare(work, a.base, a.head, state)
         print(ensure_node(src, os.path.expanduser("~")), flush=True)
         prep = time.time() - t0
-        env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
+        env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_BASE_TARGET=base_target,
+                   AMUX_LAND_GATE_TREES=trees, AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
                    AMUX_REQUIRE_TMUX="1", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
         env.pop("GITHUB_TOKEN", None)
@@ -189,12 +267,14 @@ def main():
         rec = json.load(open(m.group(1)))
         v, failing, flaky, inherited = verdict_of(rec)
         if v == "land_unmeasured" and "rust" in (rec.get("blocked_by") or []):
-            v, why = explain_unmeasured(os.path.expanduser("~/.amux/tmp/land-gate/land"), a.base, a.head, env)
+            v, why = explain_unmeasured(os.path.join(trees, "land"), a.base, a.head, env)
             failing = why + failing
         out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
                    legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs")} for k, l in rec["legs"].items()})
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
         out["failing"] = [str(e)[-800:]]
+    if state:
+        mark_slot(state, True)
     out["secs"] = round(time.time() - t0)
     with open(a.out, "w") as f:
         json.dump(out, f, indent=1)

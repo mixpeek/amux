@@ -358,7 +358,10 @@ def revert_leg(repo, base, head, tiers):
 # ---------- the composed tree ----------
 
 def gate_tree(name, suffix=""):
-    return os.path.join(os.path.expanduser("~/.amux/tmp/land-gate"), re.sub(r"[^\w.-]", "_", name or "human") + suffix)
+    # AMUX_LAND_GATE_TREES: a runner keeps its checkouts on the warm volume, beside the target.
+    # Written again by every new pod, each source had a new mtime and cargo compiled the whole
+    # workspace for a one-line change (12-25).
+    return os.path.join(os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TREES") or "~/.amux/tmp/land-gate"), re.sub(r"[^\w.-]", "_", name or "human") + suffix)
 
 
 _held = []  # open lock files: a gate holds its checkout until its process ends
@@ -406,10 +409,12 @@ def checkout(repo, tree, ref):
 def compose(repo, tree, base, head, main):
     """origin/main with the change's commits replayed on it, hooks off. The
     result's commits are new; their trees are what lands."""
-    checkout(repo, tree, main)
     if sh(["git", "-C", repo, "merge-base", "--is-ancestor", main, head]).returncode == 0:
-        git(tree, "reset", "-q", "--hard", head)
+        # Straight to head: by way of main, a file the last check left as it is in head was
+        # written twice, and its new mtime made cargo compile it again.
+        checkout(repo, tree, head)
         return head
+    checkout(repo, tree, main)
     # Replay as `git rebase` does, which is how amux land itself replays: a
     # commit whose patch is already on main (landed under another sha, by a
     # batch or an earlier land of the same work) is dropped. A plain range
@@ -856,7 +861,16 @@ DEP_MANIFEST = re.compile(r"(^|/)Cargo\.(toml|lock)$")
 _variant = {}
 
 
-def target_dir():
+_base_trees = set()  # checkouts of main itself, which may build in a target of their own
+
+
+def target_dir(tree=None):
+    """The cargo target for `tree`. Main's checkout has its own one when AMUX_LAND_GATE_BASE_TARGET
+    names it: cargo tells two checkouts in one target apart by file time alone, so in a shared one
+    each judged failure compiled the server again, and again for the next change."""
+    base = os.environ.get("AMUX_LAND_GATE_BASE_TARGET")
+    if base and tree in _base_trees:
+        return os.path.expanduser(base)
     return os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TARGET", LAND_GATE_TARGET))
 
 
@@ -939,12 +953,12 @@ def drop_variant_target():
 PROGRAM = re.compile(r"^(.+)-[0-9a-f]{16}$")
 
 
-def gate_target_user():
+def gate_target_user(tree=None):
     """A shared lock on the gate's target, held while a gate builds and runs
     tests there. Returns the open file, or None when it could not be taken."""
     try:
-        os.makedirs(target_dir(), exist_ok=True)
-        f = open(os.path.join(target_dir(), ".amux-gate-users"), "a")
+        os.makedirs(target_dir(tree), exist_ok=True)
+        f = open(os.path.join(target_dir(tree), ".amux-gate-users"), "a")
         fcntl.flock(f, fcntl.LOCK_SH)
         return f
     except OSError as e:
@@ -966,7 +980,7 @@ def drop_test_programs(user, tree):
     if os.environ.get("AMUX_LAND_GATE_KEEP_PROGRAMS") == "1":
         user.close()
         return None
-    target = target_dir()
+    target = target_dir(tree)
     deps = os.path.join(target, "debug", "deps")
 
     def kept(why):
@@ -1143,7 +1157,7 @@ def prebuild_lib_harnesses(cargo, tree, env, expr, timeout):
 
 
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
-    env = dict(os.environ, CARGO_TARGET_DIR=target_dir())
+    env = dict(os.environ, CARGO_TARGET_DIR=target_dir(tree))
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     turns = tempfile.TemporaryDirectory(prefix="land-gate-turn.")   # removed with this call
     if cargo == [SAFE_CARGO]:
@@ -1236,6 +1250,9 @@ def rust_leg(repo, tree, files, base_tree_fn):
         return rust_leg_run(tree, expr, skipped, base_tree_fn)
     finally:
         drop_test_programs(user, tree)
+        for bt in sorted(_base_trees):
+            if target_dir(bt) != target_dir(tree) and os.path.isdir(target_dir(bt)):
+                drop_test_programs(gate_target_user(bt), bt)
 
 
 def rust_leg_run(tree, expr, skipped, base_tree_fn):
@@ -2925,6 +2942,7 @@ def gate(a):
             if "t" not in base_cache:
                 bt = gate_tree(tree_name, "-base")
                 checkout(repo, bt, main)
+                _base_trees.add(bt)
                 base_cache["t"] = bt
             return base_cache["t"]
 
