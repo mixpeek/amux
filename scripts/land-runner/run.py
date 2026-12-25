@@ -98,7 +98,8 @@ def fetch(url):
 
 
 def ensure_node(tree, home, get=fetch, machine=None):
-    """Install the Node that rust.yml pins where land_gate.pin_node looks for it.
+    """Install the Node that rust.yml pins under `home`, the volume, where land_gate.pin_node looks
+    for it (NVM_DIR). In the pod's own home every check downloaded it again.
     setup.sh installs the newest Node 22, and 22.24.0 drops fresh localhost
     connections: a browser test failed with "socket hang up" on a change that had
     nothing to do with it (land-runner, 2026-12-24). Returns the verdict; a runner
@@ -122,7 +123,8 @@ def ensure_node(tree, home, get=fetch, machine=None):
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             with tarfile.open(fileobj=io.BytesIO(blob)) as t:
                 t.extractall(tmp, filter="data")
-            os.replace(os.path.join(tmp, name), dst)
+            if not os.path.isdir(dst):  # another pod on this volume may have just put it there
+                os.replace(os.path.join(tmp, name), dst)
         return "verdict=land_runner_node_installed node=%s" % pin.group(1)
     except (OSError, KeyError, ValueError, tarfile.TarError) as e:
         return "verdict=land_runner_node_unpinned why=%s detail=%s" % (type(e).__name__, str(e)[:200])
@@ -258,10 +260,10 @@ def main():
                 print("verdict=land_runner_target_dropped free_gb=%d target=%s" % (free, os.path.basename(t)), flush=True)
                 shutil.rmtree(t, ignore_errors=True)
         src = prepare(work, a.base, a.head, state)
-        print(ensure_node(src, os.path.expanduser("~")), flush=True)
+        print(ensure_node(src, root), flush=True)
         prep = time.time() - t0
         env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_BASE_TARGET=base_target,
-                   AMUX_LAND_GATE_TREES=trees, AMUX_LAND_GATE_ONE_BUILD="1", AMUX_CARGO_SPLIT_LIB_TESTS="0", AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
+                   NVM_DIR=os.path.join(root, ".nvm"), AMUX_LAND_GATE_TREES=trees, AMUX_LAND_GATE_ONE_BUILD="1", AMUX_CARGO_SPLIT_LIB_TESTS="0", AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
                    AMUX_REQUIRE_TMUX="1", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
         env.pop("GITHUB_TOKEN", None)
