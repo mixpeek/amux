@@ -261,10 +261,14 @@ fn install_runner(exe: &Path, runner: &Path) -> std::io::Result<()> {
     }
     let dir = runner.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = tempfile::Builder::new().prefix(".amux-tool-runner").tempfile_in(dir)?.into_temp_path();
+    // Copied to a name that does not exist yet: only then does macOS share the
+    // blocks (clonefile). Onto a temp file made first, every scratch server wrote
+    // the whole program again, 0.2 to 0.5 GB each, dozens an hour (2026-12-25).
+    let hold = tempfile::Builder::new().prefix(".amux-tool-runner").tempdir_in(dir)?;
+    let tmp = hold.path().join(RUNNER);
     std::fs::copy(exe, &tmp)?;
     std::fs::File::options().write(true).open(&tmp)?.set_modified(want.1)?;
-    tmp.persist(runner).map_err(|e| e.error)
+    std::fs::rename(&tmp, runner)
 }
 
 /// Whether `comm` (a path or a name, as `ps` prints it) is a tool host or a
@@ -1126,5 +1130,37 @@ mod tests {
         let got = host_pids(d.path(), |p| p == 10);
         assert_eq!(got, HashMap::from([(10, "worker-a".to_string())]));
         assert!(host_pids(Path::new("/nonexistent"), |_| true).is_empty());
+    }
+
+    /// Bytes a file holds that no other file shares.
+    #[cfg(target_os = "macos")]
+    fn own_bytes(p: &Path) -> i64 {
+        let c = CString::new(p.as_os_str().as_bytes()).unwrap();
+        let mut a: libc::attrlist = unsafe { std::mem::zeroed() };
+        a.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        a.forkattr = 0x8; // ATTR_CMNEXT_PRIVATESIZE
+        let mut b = [0u8; 12];
+        // SAFETY: the buffer holds the length word and the one i64 asked for.
+        let rc = unsafe { libc::getattrlist(c.as_ptr(), (&raw mut a).cast(), b.as_mut_ptr().cast(), b.len(), 0x20) };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+        i64::from_ne_bytes(b[4..12].try_into().unwrap())
+    }
+
+    /// Every scratch server installs one: 0.5 GB each was the Mac's largest writer.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_runner_shares_its_blocks_with_the_server_binary() {
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("amux-server-rs");
+        std::fs::write(&exe, (0..8u32 << 20).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect::<Vec<_>>()).unwrap();
+        std::fs::File::open(&exe).unwrap().sync_all().unwrap();
+        let runner = d.path().join("bin").join(RUNNER);
+        install_runner(&exe, &runner).unwrap();
+        assert_eq!(std::fs::read(&runner).unwrap(), std::fs::read(&exe).unwrap());
+        assert!(own_bytes(&runner) < 1 << 20, "the copy holds {} bytes of its own", own_bytes(&runner));
+        std::fs::write(&exe, b"a newer build").unwrap();
+        install_runner(&exe, &runner).unwrap();
+        assert_eq!(std::fs::read(&runner).unwrap(), b"a newer build", "and a new build replaces it");
+        assert_eq!(std::fs::read_dir(d.path().join("bin")).unwrap().count(), 1, "nothing is left beside it");
     }
 }
