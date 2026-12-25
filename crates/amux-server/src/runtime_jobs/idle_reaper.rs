@@ -439,6 +439,40 @@ async fn wake_for_messages(state: &AppState) -> usize {
     woken
 }
 
+/// The model a worker was told to run and is not running, when it is time to try again.
+/// Pure. `c.at` is the last try, so a worker is not typed at every pass.
+fn model_due(row: &Value, now: i64, tries: u32) -> Option<String> {
+    let c = &row["model_change"];
+    let (want, active) = (c["model"].as_str()?, row["active_model"].as_str().unwrap_or(""));
+    let waits = matches!(c["state"].as_str(), Some("turn_end" | "failed")) && !c["why"].as_str().unwrap_or("").contains("not found");
+    let since = now - c["at"].as_i64().unwrap_or(now);
+    (row["running"] == true && row["provider"] == "claude" && c["provider"] == "claude" && waits && !want.is_empty() && !active.is_empty()
+        && !crate::api::sessions_legacy::model_matches(active, want) && since >= 90 * i64::from(1u32 << tries.min(4)))
+        .then(|| want.to_string())
+}
+
+/// Switches of model that did not take: tried again on each idle worker. One with nothing
+/// in hand may be restarted for it, from the second try.
+async fn finish_model_changes(state: &AppState, all: &[Candidate]) {
+    static TRIES: Mutex<Option<HashMap<String, (String, u32)>>> = Mutex::new(None);
+    let Ok(rows) = crate::api::sessions_legacy::legacy_sessions_values(state.store.clone()).await else { return };
+    let now = chrono::Utc::now().timestamp();
+    for row in rows.iter().filter(|r| r["model_change"].is_object()) {
+        let name = row["name"].as_str().unwrap_or("");
+        let want = row["model_change"]["model"].as_str().unwrap_or("").to_string();
+        let tries = TRIES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(name).filter(|(m, _)| *m == want).map_or(0, |t| t.1);
+        let Some(want) = model_due(row, now, tries) else { continue };
+        let Some(c) = all.iter().find(|c| c.name == name && !c.holds.iter().any(|h| matches!(*h, "not_idle" | "queued_message" | "unmeasured"))) else { continue };
+        let restart = tries > 0 && may_move(c, 2);
+        let said = sv::retry_model_change(state, name, &want, restart).await;
+        if said != "unsent_text" {
+            TRIES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(name.to_string(), (want.clone(), tries + 1));
+        }
+        tracing::info!(session = name, model = %want, said, tries = tries + 1, restart, measured = true, n_considered = 1,
+            verdict = "model_change_retried", "a model switch that had not taken effect was tried again");
+    }
+}
+
 /// One pass: wake what has mail, stop what is past its limit, then, short of
 /// memory, stop the longest idle one at a time until a new worker would fit.
 pub async fn tick(state: &AppState) -> usize {
@@ -448,6 +482,7 @@ pub async fn tick(state: &AppState) -> usize {
             "could not read the fleet; no idle worker was stopped");
         return 0;
     };
+    finish_model_changes(state, &all).await;
     let (pct, p_min) = (mem_pct_limit(), pressure_min());
     let before = Memory::read();
     let mut stopped = 0;
@@ -531,6 +566,22 @@ mod tests {
             assert!(!may_move(&c("a", 9999, &["isolated", h]), 5), "{h}");
         }
         assert!(!may_move(&c("a", 4, &[]), 5));
+    }
+
+    #[test]
+    fn a_model_switch_is_tried_until_the_worker_runs_it() {
+        let row = |state: &str, why: &str, active: &str| json!({"name": "a", "running": true, "provider": "claude", "active_model": active,
+            "model_change": {"model": "claude-opus-5-6", "provider": "claude", "state": state, "why": why, "at": 1000}});
+        let due = |r: &Value, now, tries| model_due(r, now, tries).is_some();
+        for (s, why) in [("turn_end", "the worker is mid-turn"), ("failed", "composer could not be cleared before pasting (C-u ineffective)")] {
+            assert!(due(&row(s, why, "claude-opus-5-5"), 1090, 0), "{s}");
+            assert!(!due(&row(s, why, "claude-opus-5-5"), 1090, 1), "later each time");
+            assert!(due(&row(s, why, "claude-opus-5-5"), 1000 + 90 * 16, 9), "and never given up");
+            assert!(!due(&row(s, why, "claude-opus-5-6"), 9000, 0), "it runs it");
+        }
+        assert!(!due(&row("refused", "", "claude-opus-5-5"), 9000, 0));
+        assert!(!due(&row("failed", "Model 'x' not found", "claude-opus-5-5"), 9000, 0), "the agent has no such model");
+        assert!(!due(&row("turn_end", "", ""), 9000, 0), "what it runs is not known");
     }
 
     fn c(name: &str, idle_min: i64, holds: &[&'static str]) -> Candidate {

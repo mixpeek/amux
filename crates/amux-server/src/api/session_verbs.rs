@@ -40335,7 +40335,8 @@ async fn deliver_hot_config(state: &AppState, name: &str, cmd: &str, ack: &str) 
                                 set_confirmed_active_model(&n, "claude", Some(model));
                                 record_model_change(&n, "claude", model, "applied", "delivered when the turn ended");
                             }
-                            HotOutcome::Failed(why) => record_model_change(&n, "claude", model, "failed",
+                            // Not refused: still wanted, and tried again (retry_model_change).
+                            HotOutcome::Failed(why) => record_model_change(&n, "claude", model, if why.contains(CC_SLASH_REJECT) { "refused" } else { "turn_end" },
                                 &format!("delivered when the turn ended, but {why}")),
                             HotOutcome::Queued => {}
                         }
@@ -40348,13 +40349,45 @@ async fn deliver_hot_config(state: &AppState, name: &str, cmd: &str, ack: &str) 
             let _ = send_text(&st, &n, &c, true, SendOrigin::Automation).await;
             spawn_switch_confirm_watcher(&n);
             if let Some(model) = c.strip_prefix("/model ") {
-                record_model_change(&n, "claude", model, "failed",
+                record_model_change(&n, "claude", model, "turn_end",
                     "the turn did not end in 30 minutes; the switch was sent anyway and is unconfirmed");
             }
         });
         return HotOutcome::Queued;
     }
     deliver_hot_config_now(state, name, cmd, ack, before).await
+}
+
+/// Try again to put an idle Claude worker on the model its owner chose. One try at the
+/// end of a turn, held in this process's memory, lost the switch to a full input box or a
+/// server restart: a worker ran 28 h on the old model (owner, 2026-12-25). Typed first;
+/// with `restart` (nothing in hand to lose) a worker that cannot be typed to starts again
+/// on the model, in its conversation. What it said, for the log.
+pub(crate) async fn retry_model_change(state: &AppState, name: &str, model: &str, restart: bool) -> &'static str {
+    if composer_state(&tmux_capture_live_frame(name).await).typed().is_some() {
+        return "unsent_text";
+    }
+    let cmd = format!("/model {model}");
+    let (now, why) = if restart {
+        let rep = apply_live_config_change(state, name, "claude", true, &[(cmd, CC_MODEL_ACK)], true, "model swap").await;
+        let why = rep.hot_error.clone().unwrap_or_else(|| rep.note.trim().trim_matches(|c| c == '(' || c == ')').to_string());
+        (if rep.rejected { "refused" } else if rep.applied { "applied" } else { "turn_end" }, why)
+    } else {
+        // A live /model also rewrites the default every other session starts on: put it back.
+        let (home, defaults) = (claude_home(), claude_global_defaults(&claude_home()));
+        let said = deliver_hot_config(state, name, &cmd, CC_MODEL_ACK).await;
+        restore_claude_global_defaults(&home, &defaults, name);
+        match said {
+            HotOutcome::Applied => ("applied", "switched when the worker was next idle".to_string()),
+            HotOutcome::Queued => ("turn_end", "the worker is mid-turn; it switches when the turn ends".to_string()),
+            HotOutcome::Failed(w) => (if w.contains(CC_SLASH_REJECT) { "refused" } else { "turn_end" }, w),
+        }
+    };
+    if now == "applied" {
+        set_confirmed_active_model(name, "claude", Some(model));
+    }
+    record_model_change(name, "claude", model, now, &why);
+    now
 }
 
 /// Deliver one config slash command to a pane that is not mid-turn and wait

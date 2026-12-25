@@ -8584,7 +8584,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
     // WHERE A REQUESTED MODEL/PROVIDER CHANGE STANDS (owner, 12-11). The
     // PATCH recorded `model_change`; here it meets what the worker is seen
     // running. Seen on it: applied. Still waiting past the turn-end hold, or
-    // started since without it: failed, logged once as
+    // started since without it: failed (idle_reaper goes on trying), logged once as
     // verdict=model_change_not_applied so a sweep catches it.
     for v in out.iter_mut() {
         let Some(name) = v["name"].as_str().map(str::to_string) else { continue };
@@ -8604,7 +8604,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
         let started = signals.started.get(&name).copied().unwrap_or(0.0) as i64;
         let (new_state, why) = if !active.is_empty() && model_matches(&active, &want) {
             ("applied", format!("seen running {active}"))
-        } else if st == "turn_end" && age > 35 * 60 {
+        } else if st == "turn_end" && age > 86_400 {
             ("failed", format!("still not on {want} {} minutes after the request", age / 60))
         } else if st == "next_start" && started > at && !active.is_empty() && age > 120 {
             ("failed", format!("started since the request but runs {active}, not {want}"))
