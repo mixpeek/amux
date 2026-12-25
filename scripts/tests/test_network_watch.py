@@ -1,0 +1,79 @@
+"""Tests for scripts/network_watch.py's request-log reader. Run: python3 scripts/tests/test_network_watch.py
+
+On 2026-12-25 the append-only tables, _amux_request_log among them, moved out of amux.db into
+amux-history.db (scripts/split-history-db.py). The watch read only amux.db, so every run exited 2
+with "no such table: _amux_request_log" and the 10-minute network watch went dark.
+"""
+import importlib.util, os, sqlite3, sys, tempfile, unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp())
+os.environ["NETWORK_WATCH_DB"] = str(TMP / "amux.db")
+os.environ["NETWORK_WATCH_STATE"] = str(TMP / "state")
+os.environ.pop("NETWORK_WATCH_HISTORY_DB", None)
+SCRIPT = Path(os.environ.get("NETWORK_WATCH_SCRIPT", Path(__file__).resolve().parent.parent / "network_watch.py"))
+spec = importlib.util.spec_from_file_location("network_watch", SCRIPT)
+nw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nw)
+
+
+def make_db(path: Path, with_log: bool, rows=()):
+    if path.exists():
+        path.unlink()
+    con = sqlite3.connect(path)
+    con.execute("create table sessions (name text)")
+    if with_log:
+        con.execute("create table _amux_request_log (ts real, client_ip text, status integer)")
+        con.executemany("insert into _amux_request_log values (?,?,?)", rows)
+    con.commit()
+    con.close()
+
+
+class RequestLogLocation(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.live, self.hist = self.dir / "amux.db", self.dir / "amux-history.db"
+        nw.DB, nw.HISTORY_DB = self.live, self.hist
+
+    def test_history_sibling_is_the_default(self):
+        # The schedule sets no history path, so the default must sit next to the live database.
+        fresh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fresh)
+        self.assertEqual(fresh.HISTORY_DB, TMP / "amux-history.db")
+
+    def test_after_the_split_reads_the_history_database(self):
+        make_db(self.live, with_log=False)
+        make_db(self.hist, with_log=True, rows=[(100.0, "100.64.0.9", 401), (101.0, "100.64.0.9", 200),
+                                                 (102.0, "127.0.0.1", 200)])
+        reqs = nw.requests_since(50.0, set())
+        self.assertEqual(reqs["db"], "amux-history.db")
+        clients = {ip: (n, fails) for ip, n, fails, _ in reqs["clients"]}
+        self.assertEqual(clients["100.64.0.9"], (2, 1))
+        self.assertEqual(reqs["newest"], 102.0)
+
+    def test_before_the_split_reads_the_live_database(self):
+        make_db(self.live, with_log=True, rows=[(10.0, "127.0.0.1", 200)])
+        reqs = nw.requests_since(0.0, set())
+        self.assertEqual(reqs["db"], "amux.db")
+        self.assertEqual(len(reqs["clients"]), 1)
+
+    def test_history_wins_when_both_hold_the_table(self):
+        # The split leaves an empty shell behind for a moment; the history copy is the live log.
+        make_db(self.live, with_log=True)
+        make_db(self.hist, with_log=True, rows=[(5.0, "127.0.0.1", 200)])
+        self.assertEqual(nw.request_log_db(), self.hist)
+
+    def test_neither_holds_it_names_every_file_read(self):
+        make_db(self.live, with_log=False)
+        with self.assertRaises(nw.CouldNotRun) as cm:
+            nw.requests_since(0.0, set())
+        msg = str(cm.exception)
+        self.assertIn(str(self.hist), msg)
+        self.assertIn("missing", msg)
+        self.assertIn(str(self.live), msg)
+        self.assertIn("no table", msg)
+
+
+if __name__ == "__main__":
+    result = unittest.main(exit=False, verbosity=1).result
+    sys.exit(0 if result.wasSuccessful() else 1)

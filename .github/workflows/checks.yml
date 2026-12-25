@@ -1347,6 +1347,8 @@ jobs:
           # Policy unit tests, including opt-in (default off). `|| exit 1`: this
           # step has no -e, so a middle line's failure would otherwise not count.
           python3 scripts/tests/test_claude_rotate.py || exit 1
+          # Network watch reads the request log from the history database the live one was split into.
+          python3 scripts/tests/test_network_watch.py || exit 1
           ./scripts/test-main-ci-watch.sh
       - name: SessionStart freshness + deployment and watchdog recovery (2/3)
         run: |

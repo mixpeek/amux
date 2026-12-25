@@ -69,6 +69,13 @@ STATE = Path(
     )
 ).expanduser()
 DB = Path(os.environ.get("NETWORK_WATCH_DB", "~/.amux/amux.db")).expanduser()
+# The request log moved to amux-history.db when the append-only tables were split out
+# of the live database on 2026-12-25 (scripts/split-history-db.py; the server ATTACHes it,
+# cb9ee1501). Reading only amux.db then failed every run with "no such table". The
+# watch reads whichever of the two holds the table, history first, and names it.
+HISTORY_DB = Path(
+    os.environ.get("NETWORK_WATCH_HISTORY_DB", str(DB.with_name("amux-history.db")))
+).expanduser()
 TAILSCALE = os.environ.get("NETWORK_WATCH_TAILSCALE", "tailscale")
 AMUX = os.environ.get("NETWORK_WATCH_AMUX", "amux")
 # Per client per run window. A dashboard with a stale token polls a few 401s an
@@ -329,11 +336,33 @@ def collect() -> dict:
     }
 
 
+def request_log_db() -> Path:
+    """The database that holds _amux_request_log: the history database after the split,
+    the live one before it. Refuses, naming every file it read, when neither has it."""
+    tried = []
+    for db in dict.fromkeys((HISTORY_DB, DB)):
+        if not db.exists():
+            tried.append(f"{db} (missing)")
+            continue
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+            hit = con.execute(
+                "select 1 from sqlite_master where type='table' and name='_amux_request_log'"
+            ).fetchone()
+            con.close()
+        except sqlite3.Error as exc:
+            tried.append(f"{db} ({exc})")
+            continue
+        if hit:
+            return db
+        tried.append(f"{db} (no table)")
+    raise CouldNotRun("request log not found: " + "; ".join(tried))
+
+
 def requests_since(since: float, peer_ips: set[str]) -> dict:
-    if not DB.exists():
-        raise CouldNotRun(f"request log not found: {DB}")
+    db = request_log_db()
     try:
-        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
         rows = con.execute(
             "select coalesce(client_ip,''), count(*), sum(status in (401,403)), max(ts) "
             "from _amux_request_log where ts > ? group by 1",
@@ -343,7 +372,7 @@ def requests_since(since: float, peer_ips: set[str]) -> dict:
         con.close()
     except sqlite3.Error as exc:
         raise CouldNotRun(f"request log: {exc}") from exc
-    return {"clients": rows, "newest": newest or since, "peer_ips": peer_ips}
+    return {"clients": rows, "newest": newest or since, "peer_ips": peer_ips, "db": db.name}
 
 
 def evaluate(snap: dict, base: dict, reqs: dict) -> list[dict]:
@@ -514,7 +543,7 @@ def main() -> int:
     print(
         f"{len(snap['wide'])} wide listeners, {len(snap['peers'])} tailnet nodes, "
         f"{len(snap['egress'])} processes with public egress, firewall {snap['firewall']}, "
-        f"{len(reqs['clients'])} clients in the request window, "
+        f"{len(reqs['clients'])} clients in the request window ({reqs['db']}), "
         f"{len(rows)} anomalies, {len(fresh)} unseen" + (" (baseline recorded)" if first else "")
     )
     for r in fresh:
