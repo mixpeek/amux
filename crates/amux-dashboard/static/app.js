@@ -95013,7 +95013,7 @@ async function _cvLoadThread() {
     Object.assign(_cvProfiles, d.profiles || {});
     _cvRenderThread(true);
     // Seen in the pane is read in Threads.
-    if (!document.hidden && t.posts.length > 1) fetch(API + '/api/conversations/threads/' + t.root, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"read":true}' }).catch(() => {});
+    if (!document.hidden && t.posts.length > 1) fetch(API + '/api/conversations/threads/' + t.root, { _background: true, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"read":true}' }).catch(() => {});
   } catch (e) {}
 }
 function _cvRenderThread(scroll) {
@@ -95380,7 +95380,7 @@ function _cvOnInput(el) {
   _cvDraftSave(t ? t.conv : _cv.sel, t ? t.root : 0, el.value, true);
   if (el.value.trim() && Date.now() - _cv.typingAt > 3000 && _cv.sel && _cv.sel[0] !== '@') {
     _cv.typingAt = Date.now();
-    fetch(API + '/api/conversations/' + encodeURIComponent(_cv.sel) + '/typing', { method: 'POST' }).catch(() => {});
+    fetch(API + '/api/conversations/' + encodeURIComponent(_cv.sel) + '/typing', { _background: true, method: 'POST' }).catch(() => {});
   }
 }
 function _cvAcPick(i) {
@@ -95922,7 +95922,7 @@ function _cvDraftSave(conv, root, body, soon) {
   try { localStorage.setItem('amux_cv_drafts', JSON.stringify(all)); } catch (e) { console.warn('draft not kept on this device', e); }
   clearTimeout(_cvDraftT[k]);
   // Quiet when offline: this device has it, and the next keystroke tries again.
-  _cvDraftT[k] = setTimeout(() => fetch(API + '/api/conversations' + _cvUrl(conv) + '/draft', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body, root: root || 0 }) }).catch(() => {}), soon ? 1200 : 0);
+  _cvDraftT[k] = setTimeout(() => fetch(API + '/api/conversations' + _cvUrl(conv) + '/draft', { _background: true, method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body, root: root || 0 }) }).catch(() => {}), soon ? 1200 : 0);
 }
 function _cvDraftLoad(el, conv, root) {
   const v = _cvDrafts()[conv + '#' + (root || 0)] || '';
@@ -95964,7 +95964,7 @@ function _cvActivityFeed() {
   const cur = _cv.actTab || 'all';
   return _cvFeed('@mentions', 'Activity', '/activity', d => {
     const items = (d.items || []).filter(i => cur === 'all' || i.kind === cur);
-    if (d.items && d.items.some(i => i.ts > d.seen)) fetch(API + '/api/conversations/activity', { method: 'POST' }).catch(() => {});
+    if (d.items && d.items.some(i => i.ts > d.seen)) fetch(API + '/api/conversations/activity', { _background: true, method: 'POST' }).catch(() => {});
     return _cvChips('actTab', [['all', 'All'], ['mention', 'Mentions'], ['reply', 'Thread replies'], ['reaction', 'Reactions']], cur)
       + (items.map(i => (i.kind === 'reaction' ? '<div class="cv-act-line">' + esc(i.emoji) + ' ' + esc(i.by) + ' reacted to your message \u00B7 ' + esc(_cvSqWhen(i.ts)) + '</div>' : '')
         + _cvPostHtml(i.post, true).replace('class="cv-post', 'class="cv-post' + (i.ts > d.seen ? ' cv-new' : ''))).join('') || '<div class="cv-empty">Nothing here yet.</div>');
@@ -101613,11 +101613,11 @@ async function _clipCopy(id) {
   _clipLoad();
 }
 async function _clipPin(id, pinned) {
-  await fetch('/api/clipboard/' + id + '/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned }) }).catch(() => {});
+  await apiCall('/api/clipboard/' + id + '/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned }) });
   _clipLoad();
 }
 async function _clipForget(id) {
-  await fetch('/api/clipboard/' + id, { method: 'DELETE' }).catch(() => {});
+  await apiCall('/api/clipboard/' + id, { method: 'DELETE' });
   _clipLoad();
 }
 

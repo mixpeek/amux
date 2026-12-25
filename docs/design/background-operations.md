@@ -45,6 +45,19 @@ Every detached task in the API, with its class and why: `docs/ux/async-actions-a
 | `POST /api/ops/{id}/retry`, `/cancel` | The owner, or whoever started it |
 | `GET /api/debug/ops` | Per kind: how many, failed, retried, longest |
 
+## Every gesture
+
+A press shows on its control (`state/feedback.mjs`). Owner, 2026-12-25: "every interaction should have some
+kind of feedback", on desktop and phone. The press layer saw clicks, changes and submits only, so:
+
+- Enter in a field is a press of that field.
+- A write from a shortcut, a swipe, a drop or a paste has no control. While it runs, a 2 px bar moves at the
+  top of the screen (a press shows there too), and a failure is a toast with the server's reason.
+- The simple Home has no bell. There the bar moves while an operation runs, and a failure floats at the top
+  right with its Retry until it is hidden. Cancel needs a screen with the bell.
+
+A write the page makes by itself (a draft, a typing notice) carries `_background: true` and shows nothing.
+
 ## Adding one
 
 The server runs it: add a `Kind` with a `run` function, and answer the request with `ops::start_response`.
