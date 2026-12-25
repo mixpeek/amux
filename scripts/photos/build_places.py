@@ -4,9 +4,13 @@
     python3 scripts/photos/build_places.py cities15000.zip ~/.amux/photos/places.tsv
 
 cities15000.zip: every city of 15,000 people or more, from https://download.geonames.org/export/dump/ (CC BY 4.0: credit
-GeoNames wherever the names are shown to others). Columns used: 1 name, 4 latitude, 5 longitude, 8 country code, 14 people.
+GeoNames wherever the names are shown to others). Columns used: 1 name, 4 latitude, 5 longitude, 7 kind, 8 country code,
+10 region, 14 people.
+
+People look for "Lisbon", not for the part of Lisbon they stood in. Parts of a city are left out: those GeoNames marks
+(PPLX), and any place inside a city of the same region with ten times its people or named after it with a number ("Paris 15 Vaugirard").
 """
-import io, os, sys, zipfile
+import io, math, os, re, sys, zipfile
 
 COUNTRY = {"US": "United States", "GB": "United Kingdom"}
 
@@ -21,12 +25,26 @@ def countries():
 
 
 def rows(lines, names):
-    out = []
+    got = []
     for line in lines:
         c = line.rstrip("\n").split("\t")
-        if len(c) > 14 and c[1]:
-            out.append((-int(c[14] or 0), float(c[4]), float(c[5]), f"{c[1]}, {names.get(c[8], c[8])}"))
-    return [r[1:] for r in sorted(out)]
+        if len(c) > 14 and c[1] and c[7] != "PPLX":
+            got.append((int(c[14] or 0), float(c[4]), float(c[5]), c[1], c[8], c[10]))
+    got.sort(key=lambda r: (-r[0], r[3]))
+    out, cities = [], {}  # cities by the whole degree they are in, largest first
+    for people, lat, lon, name, country, region in got:
+        inside = any(
+            place == (country, region) and (size >= 10 * max(people, 1) or re.match(re.escape(city) + r" \d", name))
+            # as wide as a city of 5,000 people a square km, 25 km at most
+            and 111.2 * math.hypot(lat - la, (lon - lo) * math.cos(math.radians(lat))) < min(25, math.sqrt(size / 15708))
+            for y in (-1, 0, 1) for x in (-1, 0, 1)
+            for size, la, lo, place, city in cities.get((math.floor(lat) + y, math.floor(lon) + x), ()))
+        if inside:
+            continue
+        if people >= 150000:
+            cities.setdefault((math.floor(lat), math.floor(lon)), []).append((people, lat, lon, (country, region), name))
+        out.append((lat, lon, f"{name}, {names.get(country, country)}"))
+    return out
 
 
 def main():
