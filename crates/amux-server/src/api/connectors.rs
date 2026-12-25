@@ -553,6 +553,8 @@ fn browser_leg_now(site: &str, profile: &str, in_use: bool, jar: Option<&crate::
 /// The old fallback called every non-server.env key "gmail-oauth-client.json
 /// (reused)", so X, LinkedIn and Instagram, whose keys are named accounts,
 /// pointed at a Google file (connectors-consolidation.md, discrepancy 3).
+/// The rows call [`cred_source_label_keys`]; this form is the tests' shorthand.
+#[cfg(test)]
 fn cred_source_label(category: &str, all_set: bool, in_server_env: bool, named: &[String], browser: Option<&Value>) -> Value {
     cred_source_label_keys(category, all_set, in_server_env, false, named, browser)
 }
