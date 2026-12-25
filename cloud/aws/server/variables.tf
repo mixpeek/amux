@@ -147,7 +147,7 @@ variable "dns_block_lists" {
 }
 
 variable "egress_domains" {
-  description = "The only names the server can look up, and the only hosts its outbound proxy lets through (AMUX_EGRESS_DOMAINS). *. in front covers every name below, not the name itself."
+  description = "The only names the server can look up. The AI workers get a much shorter list, worker_domains: these are for root, which installs, updates, backs up and reports. *. in front covers every name below, not the name itself."
   type        = list(string)
   default = [
     "api.anthropic.com",
@@ -165,10 +165,10 @@ variable "egress_domains" {
   ]
 }
 
-variable "egress_extra" {
-  description = "Hosts this customer's work needs on top of egress_domains, such as a mail provider."
+variable "worker_domains" {
+  description = "The only hosts amux and its AI workers can reach, through the server's outbound proxy (AMUX_EGRESS_DOMAINS): the model provider, and what this customer's work needs, such as a mail provider. A host where anyone can post, a code host for one, is a way out for the customer's data."
   type        = list(string)
-  default     = []
+  default     = ["api.anthropic.com"]
 }
 
 variable "sign_rate_limit" {

@@ -110,7 +110,7 @@ resource "aws_ssm_parameter" "settings" {
       AMUX_ALB_LOGOUT_URL = local.logout_url
       AMUX_VPC_CIDR       = var.vpc_cidr
       AMUX_ALB_CIDRS      = join(",", aws_subnet.public[*].cidr_block)
-      AMUX_EGRESS_DOMAINS = join(",", concat(var.egress_domains, var.egress_extra))
+      AMUX_EGRESS_DOMAINS = join(",", var.worker_domains)
       AMUX_OWNER_EMAILS   = join(",", var.owner_emails)
       AMUX_MEMBERS        = var.members
       AMUX_STAFF_USERS    = join(",", keys(var.staff))

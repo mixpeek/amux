@@ -220,7 +220,7 @@ resource "aws_route53_resolver_firewall_rule" "block" {
 # server (cloud/desktop) holds the same list and is what stops that.
 resource "aws_route53_resolver_firewall_domain_list" "allowed" {
   name    = "${var.name}-allowed"
-  domains = concat(var.egress_domains, var.egress_extra)
+  domains = distinct(concat(var.egress_domains, var.worker_domains))
 }
 
 resource "aws_route53_resolver_firewall_domain_list" "everything" {

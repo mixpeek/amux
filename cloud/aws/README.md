@@ -14,7 +14,7 @@ These files build a private amux server in an AWS account that starts empty, che
 
 What a visitor passes on the way in: the web firewall, then the load balancer, which sends anyone without a session to Amazon Cognito (password and authenticator app). It adds a signed statement of who they are, and `amux-door` on the server checks that signature again. The server has no public address, and only the load balancer's two networks can reach it.
 
-What the server can reach on the way out: the names in `egress_domains`, over HTTPS. Any other name does not resolve and is logged. A proxy on the server holds the same list for connections.
+What gets out: amux and its AI workers reach only the hosts in `worker_domains`, by default the model provider alone, through a proxy on the server that logs every refusal. Root, which installs, updates and backs up, can also look up the names in `egress_domains`. Any other name does not resolve and is logged. HTTPS only.
 
 ## Before the first build
 
