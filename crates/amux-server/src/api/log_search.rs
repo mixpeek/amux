@@ -1,6 +1,7 @@
 //! GET /api/log-search?q=&max= — grep session log files.
 //!
-//! Returns `{matches: {session_name: [{line, text}, ...]}, q}`.
+//! Returns `{matches: {session_name: [{line, text}, ...]}, more: {session_name: n}, q}`:
+//! each worker's newest matching lines, newest first, and how many further passages match.
 
 use axum::extract::Query;
 use axum::response::{IntoResponse, Response};
@@ -52,9 +53,10 @@ pub async fn search(Query(q): Query<SearchQuery>) -> Response {
         })
         .await
         {
-            Ok(Ok((matches, tail_bytes))) => {
+            Ok(Ok(crate::search_firehose::LogHits { matches, more, tail_bytes })) => {
                 return Json(json!({
                     "matches": matches,
+                    "more": more,
                     "q": query,
                     "source": "index",
                     "unindexed_bytes_scanned": tail_bytes,

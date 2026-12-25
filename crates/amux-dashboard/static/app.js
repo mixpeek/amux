@@ -1296,7 +1296,7 @@ let expanded = new Set();
 let searchQuery = '';
 let activeTag = '';
 let logSearchMode = false;
-let _logMatches = {};       // name -> matched snippet string
+let _logMatches = {}, _logMore = {};   // name -> its newest matching lines; how many more passages match
 let _logSearchTimer = null;
 let _logSearchAbort = null;
 // Filters modal facets (session list). Multi-select within a facet.
@@ -11698,7 +11698,7 @@ function _renderSessionCard(s) {
       const sq = searchQuery.replace(/'/g,"\\'");
       return hits.slice(0, 2).map((h, hi) =>
         `<div class="card-log-hit" onclick="event.stopPropagation();_peekOpenLogAt('${s.name}',${parseInt(h.line, 10) || 0},'${sq}')"><span class="log-hit-loc">${esc(s.name)}:${h.line}</span> <span class="log-hit-text">${esc(h.text.slice(0, 80))}</span></div>`
-      ).join('') + (hits.length > 2 ? `<div class="card-log-hit" style="color:var(--dim);font-style:italic;" onclick="event.stopPropagation();openPeek('${s.name}',{query:'${sq}'})">+${hits.length - 2} more matches</div>` : '');
+      ).join('') + (_logMore[s.name] ? `<div class="card-log-hit" style="color:var(--dim);font-style:italic;" onclick="event.stopPropagation();openPeek('${s.name}',{query:'${sq}'})">+${_logMore[s.name].toLocaleString()} more matches</div>` : '');
     })() : ''}
     ${(s.tags||[]).length || model ? `<div class="card-key">
         ${(s.tags||[]).map(g => `<span class="grp-chip" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
@@ -38994,10 +38994,10 @@ async function _runLogSearch() {
   _logSearchAbort = new AbortController();
   const sig = _logSearchAbort.signal;
   try {
-    const r = await fetch(API + '/api/log-search?q=' + encodeURIComponent(q) + '&max=50', { signal: sig });
+    const r = await fetch(API + '/api/log-search?q=' + encodeURIComponent(q) + '&max=2', { signal: sig });
     if (sig.aborted) return;
     const d = await r.json();
-    _logMatches = d.matches || {};
+    _logMatches = d.matches || {}; _logMore = d.more || {};
     render();
   } catch (e) {
     if (e.name !== 'AbortError') { _logMatches = {}; render(); }

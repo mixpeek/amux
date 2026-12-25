@@ -520,6 +520,8 @@ pub fn ingest(home: &Path, budget: u64) -> rusqlite::Result<IngestReport> {
         report.bytes += end as u64;
         left = left.saturating_sub(end as u64);
     }
+    // Read now, off a disk that may be cold, so the first search after a start is not.
+    owners(home, &conn)?;
     Ok(report)
 }
 
@@ -595,6 +597,102 @@ impl RangeReader {
     }
 }
 
+/// Which file each indexed chunk came from, in memory. "the" matches 300,000 chunks,
+/// and asking the `docs` table about each one was nearly all of a search's time (4.6 s
+/// from disk for one worker, 0.2 s with this). About 12 MB for a million chunks.
+#[derive(Default, Clone)]
+struct Owners {
+    /// Ascending chunk ids, and beside each the place of its file in `files`.
+    ids: Vec<i64>,
+    file: Vec<u32>,
+    files: Vec<Source>,
+    /// How many ids the last full read found; a log's chunks are replaced as it rotates.
+    full: usize,
+    /// The newest chunk as it was read: another one under its id means ids were reused.
+    newest: Option<(i64, String, i64)>,
+}
+
+impl Owners {
+    /// Read every chunk, or only those past `from`. `docs_source` alone answers it.
+    fn read(&mut self, conn: &Connection, from: Option<i64>) -> rusqlite::Result<()> {
+        let mut at: std::collections::HashMap<String, u32> =
+            self.files.iter().enumerate().map(|(i, f)| (f.path.to_string_lossy().into_owned(), i as u32)).collect();
+        let mut kinds = conn.prepare("SELECT kind, session FROM docs WHERE source = ?1 LIMIT 1")?;
+        let mut st = conn.prepare(if from.is_some() {
+            "SELECT source, id FROM docs WHERE id > ?1"
+        } else {
+            "SELECT source, id FROM docs INDEXED BY docs_source WHERE ?1 IS NULL"
+        })?;
+        let mut rows = st.query([from])?;
+        let mut new: Vec<(i64, u32)> = vec![];
+        while let Some(r) = rows.next()? {
+            let source = r.get_ref(0)?.as_str()?;
+            let file = match at.get(source) {
+                Some(f) => *f,
+                None => {
+                    let (kind, session): (String, String) = kinds.query_row([source], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    let n = self.files.len() as u32;
+                    self.files.push(Source { kind: if kind == "log" { "log" } else { "transcript" }, session, path: source.into() });
+                    at.insert(source.to_string(), n);
+                    n
+                }
+            };
+            new.push((r.get(1)?, file));
+        }
+        new.sort_unstable();
+        self.ids.extend(new.iter().map(|(id, _)| id));
+        self.file.extend(new.iter().map(|(_, f)| f));
+        Ok(())
+    }
+}
+
+/// The map as of now. A search reads only the chunks added since the last one.
+fn owners(home: &Path, conn: &Connection) -> rusqlite::Result<std::sync::Arc<Owners>> {
+    type Kept = Option<(PathBuf, u64, std::sync::Arc<Owners>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
+    let path = db_path(home);
+    let ino = std::fs::metadata(&path).map(|m| m.ino()).unwrap_or(0);
+    let row = |id: i64| conn.query_row("SELECT id, source, start FROM docs WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional();
+    let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+    // One read transaction: the ids and the newest one are of the same moment.
+    let tx = conn.unchecked_transaction()?;
+    let top: Option<i64> = conn.query_row("SELECT max(id) FROM docs", [], |r| r.get(0))?;
+    let mut map = match kept.take() {
+        Some((p, i, m)) if p == path && i == ino && m.ids.len() <= m.full * 2 + 10_000 => {
+            let same = match &m.newest {
+                Some(n) => row(n.0)?.as_ref() == Some(n),
+                None => false,
+            };
+            if same { m } else { Default::default() }
+        }
+        _ => Default::default(),
+    };
+    let last = map.ids.last().copied();
+    if top != last {
+        let m = std::sync::Arc::make_mut(&mut map);
+        m.read(conn, last)?;
+        if last.is_none() {
+            m.full = m.ids.len();
+        }
+        m.newest = match top {
+            Some(t) => row(t)?,
+            None => None,
+        };
+    }
+    drop(tx);
+    *kept = Some((path, ino, map.clone()));
+    Ok(map)
+}
+
+/// One letter as the start of a word is in nearly every chunk of a log, and says
+/// nothing: here it is that word alone. Two letters on are a start, as typed.
+fn in_logs(match_expr: &str) -> &str {
+    match match_expr.as_bytes() {
+        [.., b'"', c, b'"', b'*'] if c.is_ascii_alphanumeric() => &match_expr[..match_expr.len() - 1],
+        _ => match_expr,
+    }
+}
+
 /// A case-insensitive matcher for the query words, longest first so a word
 /// that contains another is highlighted whole.
 fn word_regex(words: &[String]) -> Option<Regex> {
@@ -653,25 +751,23 @@ pub fn search(
     if kinds.is_empty() || !db_path(home).exists() {
         return Ok((vec![], 0, false));
     }
+    let match_expr = in_logs(match_expr);
     let conn = open(home)?;
-    let kind_list = kinds
-        .iter()
-        .map(|k| format!("'{}'", k.replace('\'', "''")))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sess = if session.is_some() {
-        " AND d.session = ?3"
-    } else {
-        ""
-    };
-    let sql = format!(
-        "SELECT d.id, d.kind, d.session, d.source, d.line, d.ts, d.start, d.end,
-                bm25(docs_fts) AS rank
-         FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
-         WHERE docs_fts MATCH ?1 AND d.kind IN ({kind_list}){sess}
-         ORDER BY rank LIMIT ?2"
-    );
-    let mut st = conn.prepare(&sql)?;
+    // Asked of the map, so a match elsewhere is passed over without being ranked or read.
+    let map = owners(home, &conn)?;
+    let wanted: Vec<bool> = map.files.iter().map(|f| kinds.contains(&f.kind) && session.is_none_or(|s| s == f.session)).collect();
+    if !wanted.contains(&true) {
+        return Ok((vec![], 0, false));
+    }
+    let m = map.clone();
+    conn.create_scalar_function("wanted", 1, rusqlite::functions::FunctionFlags::SQLITE_UTF8, move |c| {
+        Ok(m.ids.binary_search(&c.get::<i64>(0)?).is_ok_and(|i| wanted[m.file[i] as usize]))
+    })?;
+    let sql = "SELECT d.id, d.kind, d.session, d.source, d.line, d.ts, d.start, d.end, m.rank
+         FROM (SELECT rowid AS id, bm25(docs_fts) AS rank FROM docs_fts
+               WHERE docs_fts MATCH ?1 AND wanted(rowid) ORDER BY rank LIMIT ?2) m
+         JOIN docs d ON d.id = m.id ORDER BY m.rank";
+    let mut st = conn.prepare(sql)?;
     let words = query_words(q);
     let re = word_regex(&words);
     let reader = std::cell::RefCell::new(RangeReader::default());
@@ -716,30 +812,14 @@ pub fn search(
             "rank": r.get::<_, f64>(8)?,
         }))
     };
-    let hits: Vec<Value> = match session {
-        Some(s) => st
-            .query_map(params![match_expr, limit as i64, s], map)?
-            .collect::<rusqlite::Result<_>>()?,
-        None => st
-            .query_map(params![match_expr, limit as i64], map)?
-            .collect::<rusqlite::Result<_>>()?,
-    };
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT 1 FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
-         WHERE docs_fts MATCH ?1 AND d.kind IN ({kind_list}){sess} LIMIT ?2)"
-    );
-    let total: i64 = match session {
-        Some(s) => conn.query_row(
-            &count_sql,
-            params![match_expr, (count_cap + 1) as i64, s],
-            |r| r.get(0),
-        )?,
-        None => conn.query_row(
-            &count_sql,
-            params![match_expr, (count_cap + 1) as i64],
-            |r| r.get(0),
-        )?,
-    };
+    let hits: Vec<Value> = st
+        .query_map(params![match_expr, limit as i64], map)?
+        .collect::<rusqlite::Result<_>>()?;
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM docs_fts WHERE docs_fts MATCH ?1 AND wanted(rowid) LIMIT ?2)",
+        params![match_expr, (count_cap + 1) as i64],
+        |r| r.get(0),
+    )?;
     Ok((
         hits,
         (total as usize).min(count_cap),
@@ -747,55 +827,79 @@ pub fn search(
     ))
 }
 
-/// `/api/log-search`: `{session: [{line, text}]}`, up to `max_per` lines per
-/// session, from the index plus a direct scan of each file's unindexed tail.
-/// Returns the matches and how many tail bytes had to be scanned.
+/// What `/api/log-search` answers.
+pub struct LogHits {
+    /// `{session: [{line, text}]}`: each worker's newest matching lines, newest first.
+    pub matches: BTreeMap<String, Vec<Value>>,
+    /// For each worker with more, how many further passages of its logs match.
+    pub more: BTreeMap<String, usize>,
+    /// How many bytes the index had not reached were read directly.
+    pub tail_bytes: u64,
+}
+
+/// Up to `max_per` of the newest matching lines of each worker's logs, from the index
+/// plus a direct scan of each file's unindexed tail.
 pub fn log_search(
     home: &Path,
     match_expr: &str,
     q: &str,
     max_per: usize,
-) -> rusqlite::Result<(BTreeMap<String, Vec<Value>>, u64)> {
-    let words = query_words(q);
+) -> rusqlite::Result<LogHits> {
+    let (match_expr, words) = (in_logs(match_expr), query_words(q));
     let mut out: BTreeMap<String, Vec<(String, u64, String)>> = BTreeMap::new();
+    let mut more: BTreeMap<String, usize> = BTreeMap::new();
     let conn = open(home)?;
     {
-        let mut st = conn.prepare(
-            "SELECT d.session, d.source, d.line, d.start, d.end
-             FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
-             WHERE docs_fts MATCH ?1 AND d.kind = 'log'
-             ORDER BY d.source, d.line",
-        )?;
-        let rows = st.query_map([match_expr], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-            ))
-        })?;
-        let mut reader = RangeReader::default();
-        for row in rows {
-            let (session, source, line, start, end) = row?;
-            let bucket = out.entry(session).or_default();
-            if bucket.len() >= max_per {
-                continue;
+        let map = owners(home, &conn)?;
+        // The newest matching chunks of each file. Only those shown are read.
+        let mut found: Vec<(usize, Vec<i64>)> = vec![(0, vec![]); map.files.len()];
+        let mut st = conn.prepare("SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?1 ORDER BY rowid DESC")?;
+        let mut rows = st.query([match_expr])?;
+        while let Some(r) = rows.next()? {
+            let id: i64 = r.get(0)?;
+            let Ok(i) = map.ids.binary_search(&id) else { continue };
+            let f = &mut found[map.file[i] as usize];
+            f.0 += 1;
+            if f.1.len() < max_per + 2 {
+                f.1.push(id);
             }
-            let Some((nums, body)) = reader.load("log", &source, line, start, end) else {
-                continue;
-            };
-            for (n, text) in matching_lines(&body, &nums, &words) {
+        }
+        // The current log first, then the one it was rotated from.
+        let mut files: Vec<usize> = (0..found.len()).filter(|i| found[*i].0 > 0 && map.files[*i].kind == "log").collect();
+        files.sort_by(|a, b| map.files[*a].path.cmp(&map.files[*b].path));
+        let mut place = conn.prepare("SELECT source, line, start, end FROM docs WHERE id = ?1")?;
+        let mut reader = RangeReader::default();
+        for i in files {
+            let (n, ids) = &found[i];
+            let bucket = out.entry(map.files[i].session.clone()).or_default();
+            let mut read = 0;
+            for id in ids {
                 if bucket.len() >= max_per {
                     break;
                 }
-                bucket.push((source.clone(), n, text));
+                read += 1;
+                let Some((source, line, start, end)) = place
+                    .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                    .optional()?
+                else {
+                    continue;
+                };
+                let Some((nums, body)) = reader.load("log", &source, line, start, end) else {
+                    continue;
+                };
+                let lines = matching_lines(&body, &nums, &words);
+                let room = max_per - bucket.len();
+                bucket.extend(lines.into_iter().rev().take(room).map(|(n, text)| (source.clone(), n, text)));
+            }
+            if *n > read {
+                *more.entry(map.files[i].session.clone()).or_default() += n - read;
             }
         }
     }
     // The bytes the index has not reached yet, read straight from the file.
     let mut tail_bytes = 0u64;
-    for src in sources(home).into_iter().filter(|s| s.kind == "log") {
+    // The current log last: what it holds is the newest of all.
+    for src in sources(home).into_iter().rev().filter(|s| s.kind == "log") {
         let key = src.path.to_string_lossy().into_owned();
         let Ok(meta) = std::fs::metadata(&src.path) else {
             continue;
@@ -816,10 +920,6 @@ pub fn log_search(
         if offset >= meta.len() {
             continue;
         }
-        let bucket = out.entry(src.session.clone()).or_default();
-        if bucket.len() >= max_per {
-            continue;
-        }
         let Ok(mut f) = std::fs::File::open(&src.path) else {
             continue;
         };
@@ -829,6 +929,7 @@ pub fn log_search(
         }
         tail_bytes += buf.len() as u64;
         let text = String::from_utf8_lossy(&buf);
+        let mut late = std::collections::VecDeque::new();
         for (i, raw) in text.split('\n').enumerate() {
             // Cheap test on the raw bytes first; only a candidate pays for the
             // escape-stripping regex. Cleaning every line made this tail scan
@@ -840,10 +941,17 @@ pub fn log_search(
             let clean = clean_line(raw);
             let lc = clean.to_lowercase();
             if words.iter().all(|w| lc.contains(w.as_str())) {
-                bucket.push((key.clone(), line + 1 + i as u64, truncate(&clean)));
-                if bucket.len() >= max_per {
-                    break;
-                }
+                late.push_front((key.clone(), line + 1 + i as u64, truncate(&clean)));
+            }
+        }
+        // Newer than anything the index has for this worker.
+        if !late.is_empty() {
+            let bucket = out.entry(src.session.clone()).or_default();
+            let kept = std::mem::take(bucket);
+            let over = (late.len() + kept.len()).saturating_sub(max_per);
+            bucket.extend(late.into_iter().chain(kept).take(max_per));
+            if over > 0 {
+                *more.entry(src.session.clone()).or_default() += over;
             }
         }
     }
@@ -867,7 +975,7 @@ pub fn log_search(
             (s, hits)
         })
         .collect();
-    Ok((matches, tail_bytes))
+    Ok(LogHits { matches, more, tail_bytes })
 }
 
 /// Bytes past the cursor that the next ingest pass can take: through the last
@@ -1104,11 +1212,11 @@ mod tests {
         .unwrap();
         assert!(hits.is_empty(), "session scope holds");
 
-        let (lines, tail) = log_search(home.path(), &m, "browser routing", 50).unwrap();
+        let LogHits { matches: lines, tail_bytes: tail, .. } = log_search(home.path(), &m, "browser routing", 50).unwrap();
         assert_eq!(tail, 0, "caught up: nothing scanned directly");
         assert_eq!(
             json!(lines["alpha"]),
-            json!([{"line":2,"text":"browser started"},{"line":3,"text":"the routing driver failed"}])
+            json!([{"line":3,"text":"the routing driver failed"},{"line":2,"text":"browser started"}])
         );
 
         // Appended but not yet ingested: found through the tail scan.
@@ -1117,14 +1225,14 @@ mod tests {
             .open(logs.join("beta.log"))
             .unwrap();
         std::io::Write::write_all(&mut f, b"browser routing appended\n").unwrap();
-        let (lines, tail) = log_search(home.path(), &m, "browser routing", 50).unwrap();
+        let LogHits { matches: lines, tail_bytes: tail, .. } = log_search(home.path(), &m, "browser routing", 50).unwrap();
         assert!(tail > 0);
         assert_eq!(
             json!(lines["beta"]),
             json!([{"line":2,"text":"browser routing appended"}])
         );
         ingest(home.path(), 1 << 20).unwrap();
-        let (lines, tail) = log_search(home.path(), &m, "browser routing", 50).unwrap();
+        let LogHits { matches: lines, tail_bytes: tail, .. } = log_search(home.path(), &m, "browser routing", 50).unwrap();
         assert_eq!(tail, 0);
         assert_eq!(
             json!(lines["beta"]),
@@ -1153,6 +1261,53 @@ mod tests {
         let (hits, ..) =
             search(home.path(), &m, "browser routing", &["log"], None, 10, 100).unwrap();
         assert!(hits.is_empty());
+    }
+
+    /// The newest lines come back, across a rotation and the unindexed tail, with how
+    /// many more there are; and ids used again after a rewrite name the new file.
+    #[test]
+    fn a_worker_shows_its_newest_matching_lines_and_how_many_more() {
+        let home = tempfile::tempdir().unwrap();
+        let logs = home.path().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let lines = |from: usize, to: usize| (from..to).map(|i| format!("needle number {i}\n")).collect::<String>();
+        std::fs::write(logs.join("a.log.1"), lines(0, 200)).unwrap();
+        std::fs::write(logs.join("a.log"), lines(200, 400)).unwrap();
+        std::fs::write(logs.join("b.log"), "a needle here\n").unwrap();
+        ingest(home.path(), 1 << 20).unwrap();
+        let ask = |max| log_search(home.path(), &match_of("needle"), "needle", max).unwrap();
+        let texts = |h: &LogHits, w: &str| h.matches[w].iter().map(|l| l["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let h = ask(2);
+        assert_eq!(texts(&h, "a"), ["needle number 399", "needle number 398"]);
+        assert_eq!(h.more.get("a"), Some(&(400 / CHUNK_LINES - 1)), "passages, over both files");
+        assert_eq!(h.more.get("b"), None);
+        // More than the current log holds goes on into the rotated one.
+        let h = ask(250);
+        assert_eq!((texts(&h, "a")[199].as_str(), texts(&h, "a")[200].as_str()), ("needle number 200", "needle number 199"));
+        // Not indexed yet, and the newest.
+        let mut f = std::fs::OpenOptions::new().append(true).open(logs.join("a.log")).unwrap();
+        std::io::Write::write_all(&mut f, b"needle just now\n").unwrap();
+        assert_eq!(texts(&ask(2), "a"), ["needle just now", "needle number 399"]);
+        // The last file indexed goes and another takes its ids.
+        std::fs::remove_file(logs.join("b.log")).unwrap();
+        ingest(home.path(), 1 << 20).unwrap();
+        ask(2);
+        std::fs::write(logs.join("c.log"), "needle in c\n").unwrap();
+        ingest(home.path(), 1 << 20).unwrap();
+        let h = ask(2);
+        assert_eq!(texts(&h, "c"), ["needle in c"]);
+        assert!(!h.matches.contains_key("b"));
+        let (hits, total, _) = search(home.path(), &match_of("needle"), "needle", &["log"], Some("c"), 10, 100).unwrap();
+        assert_eq!((hits.len(), total), (1, 1));
+    }
+
+    #[test]
+    fn one_letter_is_a_word_in_logs_and_two_are_a_start() {
+        assert_eq!(in_logs(&match_of("a")), "\"a\"");
+        assert_eq!(in_logs(&match_of("land g")), "\"land\" AND \"g\"");
+        for q in ["ab", "é", "\"a\""] {
+            assert_eq!(in_logs(&match_of(q)), match_of(q));
+        }
     }
 
     /// A partial last line waits for its newline; the budget is respected.
