@@ -109,4 +109,21 @@ with an estate line naming MSG-165468 and a word to that customer's lane; pods s
 cold cargo pod (6 CPU, 40Gi) on a node that allocates about 15.8 CPU and 57Gi; tell mixpeek-cicd when
 it lands, so ci-gke-cargo can go to two runners on the second node.
 
-The Hetzner box stays until the set has passed real checks, then `provision.py down`.
+## Hetzner retired (owner, 2026-12-25, MSG-166663)
+
+"If we no longer use hetzner for cicd make sure we remove it and ensure we're using cicd (with
+mixpeek) optimized." Until then the box ran 37 of the last 38 checks and the GKE set one, because a
+round never had two checks out: the GKE check took 1569 s against the box's 1650 s p50, so the box
+bought no speed. The pool's search now sends two checks at once (fc0ab82d8), so the pool is two GKE
+runners:
+
+- Two scale sets, `amux-land` and `amux-land-2`, each one runner on its own warm volume
+  (`amux-land-state`, `amux-land-state-2`), both labelled `amux-land`, so `land.yml` is unchanged and
+  GitHub hands a check to whichever set is free (Mixpeek 59e181bdd1a, `render.py` AMUX_LAND_SETS).
+- Each pod requests 8 CPU, so the two never share a c3d node, and the cold cargo pod fits beside
+  either: `ci-eph-spot` stays at a maximum of 2. A second runner costs about 0.17 USD an hour of
+  spot, only while it runs a check; the box cost 138 USD a month whether it ran or not.
+- The box was drained (deregistered once its last check ended, so none was cut off) and deleted
+  with `provision.py down --approved MSG-166663`; `land-gate.log` has the
+  `hetzner_runner_deregistered` and `hetzner_land_machine_deleted` lines.
+- `amux-land-state-2` starts empty, so the first check on `amux-land-2` builds cold.
