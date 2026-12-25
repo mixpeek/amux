@@ -651,6 +651,7 @@ pub(crate) fn transcribe_with_live(dir: &Path, sidecar: &Value, eng: Option<&Cli
 
 async fn get_live(State(state): State<AppState>, AxPath(id): AxPath<String>) -> Response {
     let dir = match recordings::folder(&state).await { Ok(d) => d, Err(r) => return r };
+    let dir = super::recording_sessions::opened_in(dir, &id);
     let sdir = super::recording_sessions::session_dir(&dir, &id);
     if sdir.is_dir() {
         let live = read_live(&sdir);
@@ -682,6 +683,7 @@ async fn put_notes(State(state): State<AppState>, AxPath(id): AxPath<String>, bo
         return err(StatusCode::PAYLOAD_TOO_LARGE, "notes are at most 200 KB");
     }
     let dir = match recordings::folder(&state).await { Ok(d) => d, Err(r) => return r };
+    let dir = super::recording_sessions::opened_in(dir, &id);
     let sdir = super::recording_sessions::session_dir(&dir, &id);
     if !sdir.join("manifest.json").is_file() {
         // Filed already: the notes go on the sidecar, and owed notes are rewritten with them.
@@ -726,6 +728,7 @@ fn parse_workers(b: &Value) -> Result<Vec<(String, String)>, String> {
 /// Tag workers on a recording in progress: they receive it once it is transcribed.
 async fn put_session_send_to(State(state): State<AppState>, AxPath(id): AxPath<String>, Json(b): Json<Value>) -> Response {
     let dir = match recordings::folder(&state).await { Ok(d) => d, Err(r) => return r };
+    let dir = super::recording_sessions::opened_in(dir, &id);
     let sdir = super::recording_sessions::session_dir(&dir, &id);
     let list = if b["workers"].as_array().is_some_and(|a| a.is_empty()) { Ok(vec![]) } else { parse_workers(&b) };
     let list = match list { Ok(l) => l, Err(e) => return err(StatusCode::BAD_REQUEST, e) };

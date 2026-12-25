@@ -82,6 +82,46 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
     MANIFEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The folder each session was opened in. The recordings folder is a setting, and changing it while
+/// a recording ran left every later second looking in the new folder: 404, and the recording sat
+/// "waiting for a connection" on the device for good (found 2026-12-25, behind a browser test that
+/// failed about one run in three). A session stays where it began; the next one uses the new folder.
+/// In memory: after a restart the client is told 404 and opens the session again.
+static OPENED_IN: Mutex<std::collections::BTreeMap<String, PathBuf>> = Mutex::new(std::collections::BTreeMap::new());
+
+fn remember(dir: &Path, id: &str) {
+    let mut m = OPENED_IN.lock().unwrap_or_else(|e| e.into_inner());
+    if m.len() > 256 {
+        m.retain(|i, d| session_dir(d, i).is_dir());
+    }
+    m.insert(id.to_string(), dir.to_path_buf());
+}
+
+/// Where to look for session `id`: `now`, the folder in the settings, unless it began in another
+/// folder and is still there, open or filed.
+pub(crate) fn opened_in(now: PathBuf, id: &str) -> PathBuf {
+    let was = OPENED_IN.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+    match was {
+        Some(d) if d != now && (session_dir(&d, id).join(MANIFEST).is_file() || recordings::find_sidecar_pub(&d, id).is_some()) => {
+            tracing::info!(id, measured = true, n_considered = 1, verdict = "recording_session_in_former_folder",
+                "recordings: the folder changed since this session began; it stays in the one it began in");
+            d
+        }
+        _ => now,
+    }
+}
+
+/// `now` and every other folder a session was opened in, for the tick that assembles them.
+pub(crate) fn session_folders(now: &Path) -> Vec<PathBuf> {
+    let mut v = vec![now.to_path_buf()];
+    for d in OPENED_IN.lock().unwrap_or_else(|e| e.into_inner()).values() {
+        if !v.contains(d) {
+            v.push(d.clone());
+        }
+    }
+    v
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sessions", get(list_route).post(open_route))
@@ -177,6 +217,7 @@ pub(crate) async fn open_route(State(state): State<AppState>, Json(body): Json<V
         Ok(d) => d,
         Err(r) => return r,
     };
+    let dir = opened_in(dir, &id);
     let body2 = body.clone();
     let out = tokio::task::spawn_blocking(move || -> Result<(Value, bool), String> {
         let _g = lock();
@@ -184,6 +225,7 @@ pub(crate) async fn open_route(State(state): State<AppState>, Json(body): Json<V
             return Ok((json!({"state": "finished", "id": id, "recording": sidecar}), false));
         }
         let sdir = session_dir(&dir, &id);
+        remember(&dir, &id);
         if let Some(mut m) = read_manifest(&sdir) {
             if add_video_track(&mut m, &tracks) {
                 write_manifest(&sdir, &m).map_err(|e| e.to_string())?;
@@ -276,6 +318,7 @@ async fn chunk_route(
         Ok(d) => d,
         Err(r) => return r,
     };
+    let dir = opened_in(dir, &id);
     let out = tokio::task::spawn_blocking(move || store_chunk(&dir, &id, &track, seq, &body, &sha, q.start_ms, q.dur_ms)).await;
     match out {
         Ok(Ok(v)) => Json(v).into_response(),
@@ -377,6 +420,7 @@ async fn get_route(State(state): State<AppState>, AxPath(id): AxPath<String>) ->
         Ok(d) => d,
         Err(r) => return r,
     };
+    let dir = opened_in(dir, &id);
     let out = tokio::task::spawn_blocking(move || {
         let _g = lock();
         if let Some(m) = read_manifest(&session_dir(&dir, &id)) {
@@ -417,6 +461,7 @@ pub(crate) async fn finish_route(State(state): State<AppState>, AxPath(id): AxPa
         Ok(d) => d,
         Err(r) => return r,
     };
+    let dir = opened_in(dir, &id);
     let d2 = dir.clone();
     let id2 = id.clone();
     let marked = tokio::task::spawn_blocking(move || mark_finishing(&d2, &id2, &body, false)).await;
@@ -881,6 +926,21 @@ mod tests {
 
     fn put(dir: &Path, id: &str, track: &str, seq: u64, b: &[u8], start: i64, dur: i64) -> Result<Value, (StatusCode, String)> {
         store_chunk(dir, id, track, seq, b, &hex::encode(sha2::Sha256::digest(b)), Some(start), Some(dur))
+    }
+
+    #[test]
+    fn a_session_stays_in_the_folder_it_began_in() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (id, t0) = ("sess-moved-1", 1_793_000_000_000);
+        assert_eq!(opened_in(b.path().into(), id), b.path(), "one nobody opened is looked for in the folder set now");
+        open(a.path(), id, "bytes", &["mic"], t0);
+        remember(a.path(), id);
+        assert_eq!(opened_in(b.path().into(), id), a.path(), "the setting moved to b; the session did not");
+        assert_eq!(opened_in(a.path().into(), id), a.path());
+        assert!(session_folders(b.path()).starts_with(&[b.path().to_path_buf()]) && session_folders(b.path()).contains(&a.path().to_path_buf()),
+            "the tick assembles it there too");
+        std::fs::remove_dir_all(session_dir(a.path(), id)).unwrap();
+        assert_eq!(opened_in(b.path().into(), id), b.path(), "gone from a, so the client is told 404 and opens it again");
     }
 
     #[test]
