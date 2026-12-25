@@ -89,10 +89,10 @@ try {
     assert.equal(await page.locator('#board-columns .board-card').count(),0);
     assert.match(await page.locator('#board-columns-activity').innerText(),/Second outcome/);
     await page.screenshot({path:`/tmp/amux-board-activity-${width}.png`});
-    // Worker detail uses the same state in both list and kanban views.
+    // A worker's own Board tab carries no activity box (owner, 2026-12-25).
     await page.evaluate(()=>{openPeek('studio-plg');setPeekTab('issues');});
-    await page.locator('#peek-issues-list-activity [data-worker="studio-plg"]').waitFor();
-    assert.equal(await page.locator('#peek-issues-list-activity [data-worker="linked-worker"]').count(),0);
+    await page.locator('#peek-issues-panel [data-id]').first().waitFor();
+    assert.equal(await page.locator('#peek-issues-panel .board-activity').count(),0);
     await page.waitForFunction(()=>getComputedStyle(document.getElementById('peek-overlay')).opacity==='1');
     assert.equal(await page.evaluate(()=>_uiComponentCheck().issues.filter(i=>i.endsWith(':board-row-content-overflow')).length),0);
     if(width===390) {
@@ -103,7 +103,7 @@ try {
     }
     payload=[worker('studio-plg',null,{lifecycle:'paused',running:false}),payload[1],payload[2]];
     await page.evaluate(data=>window.__activityStreams.find(s=>s.onmessage).onmessage({data:JSON.stringify({type:'sessions',payload:data})}),payload);
-    await page.waitForFunction(()=>document.getElementById('peek-issues-list-activity').hidden);
+    await page.waitForFunction(()=>!document.querySelector('#board-columns-activity [data-worker="studio-plg"]'));
     console.log(`PASS ${width}px: missing link visible, exact-card highlight, same-status SSE switch, filtered task retained, worker scope, pause clears activity, wrapped rows contained`);
     await context.close();
     payload=[worker('studio-plg',null),worker('linked-worker','FX-1'),worker('paused-worker','FX-9',{lifecycle:'paused',running:false})];

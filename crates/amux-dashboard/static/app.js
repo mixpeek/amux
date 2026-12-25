@@ -10459,7 +10459,7 @@ function _boardActivityForCard(item) {
   return _boardActivityEntries(item.session).find(a => (a.cardId || a.observedId) === item.id) || null;
 }
 
-function _renderBoardActivity(host, workerName, insideHost = true) {
+function _renderBoardActivity(host) {
   if (!host || !host.parentNode) return;
   const id = host.id + '-activity';
   let strip = document.getElementById(id);
@@ -10468,10 +10468,9 @@ function _renderBoardActivity(host, workerName, insideHost = true) {
     strip.id = id;
     strip.className = 'board-activity';
     strip.setAttribute('aria-label', 'Current worker activity');
-    if (insideHost) host.insertBefore(strip, host.firstChild);
-    else host.parentNode.insertBefore(strip, host);
+    host.parentNode.insertBefore(strip, host);
   }
-  const entries = _boardActivityEntries(workerName);
+  const entries = _boardActivityEntries();
   strip.hidden = !entries.length;
   strip.innerHTML = entries.map(a => {
     const id = a.cardId || a.observedId;
@@ -10480,8 +10479,8 @@ function _renderBoardActivity(host, workerName, insideHost = true) {
     return '<div class="board-activity-item' + (!a.linked && !a.cardless ? ' board-activity-unlinked' : '') + '" data-worker="' + esc(a.name) + '" data-card-id="' + esc(id) + '">'
       + '<div class="board-activity-copy"><strong>' + esc(a.name) + '</strong> <span>' + state + '</span>'
       + (id ? '<button class="board-activity-task" onclick="openBoardDetail(\'' + escJs(id) + '\')">' + esc(label) + '</button>' : '')
-      + (!a.linked && !a.cardless ? '<div class="board-activity-note">No current board task is confirmed. Open the terminal to see the running work.</div>' : '') + '</div>'
-      + '<button class="btn btn-sm" onclick="openPeek(\'' + escJs(a.name) + '\')" title="Open ' + esc(a.name) + '">' + (insideHost ? 'Open terminal' : 'Open') + '</button></div>';
+      + '</div>'
+      + '<button class="btn btn-sm" onclick="openPeek(\'' + escJs(a.name) + '\')" title="Open ' + esc(a.name) + '">Open</button></div>';
   }).join('');
 }
 
@@ -21737,29 +21736,12 @@ function togglePeekIssuesAll() {
   renderPeekIssues();
 }
 
-// AMUX-4863: THE ACTIVITY STRIP IS RENDERED AFTER THE LIST, NOT BEFORE IT.
-//
-// `_renderBoardActivity` puts the strip INSIDE `#peek-issues-list`, because that
-// is the element carrying `overflow-y: auto` and the strip has to scroll away
-// with the board (085f5a16; before it the strip sat in the non-scrolling flex
-// parent and held fixed vertical space on a phone).
-//
-// Inside is exactly what `list.innerHTML = ...` destroys, and every exit path of
-// the render below assigns it: the empty-board line, the list view, and both
-// branches of the kanban view. Calling the strip first, as the body used to,
-// created it and then wiped it on every single render. Seven e2e specs across
-// all three browser projects failed on `#peek-issues-list-activity` not being
-// found, and the message reads like a stale selector rather than a render order.
-//
-// Wrapped rather than fixed at each `list.innerHTML` site. There are five exit
-// paths today and the next branch added would have to remember; here the strip
-// is re-rendered after the body returns, whatever route it took.
+// No worker-activity box here (owner, 2026-12-25: "Get rid of this in the
+// board"): the page is already that worker's, its header says Working, and the
+// card it is on says Working now. The strip stays on the global board only.
 function renderPeekIssues() {
   _renderPeekIssuesBody();
   _peekBoardPolicySync();
-  // Re-read the host: the body may have replaced the panel's contents.
-  const list = document.getElementById('peek-issues-list');
-  if (list) _renderBoardActivity(list, _peekIssuesAllSessions ? '' : peekSession);
 }
 // All board configuration toggles live in the Board tab (owner, 2026-09-24:
 // "auto drain backlog should be a toggle on the board page and all board
@@ -67803,9 +67785,8 @@ function renderBoard() {
   _boardTabsPaint();
   const container = document.getElementById('board-columns');
   // Global columns scroll horizontally. Keep activity above them, outside the
-  // host whose contents every board view replaces. Worker detail instead keeps
-  // its strip inside its vertical scrolling list and mounts it after rendering.
-  _renderBoardActivity(container, '', false);
+  // host whose contents every board view replaces.
+  _renderBoardActivity(container);
   // Update view toggle buttons
   var bvS = document.getElementById('bv-session');
   var bvC = document.getElementById('bv-status');

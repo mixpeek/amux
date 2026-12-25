@@ -3885,18 +3885,9 @@
   /* Kanban view of session issues: let the inner .board-columns scroll horizontally */
   .peek-tasks-list.peek-issues-kanban { overflow-y: auto; }
   .peek-tasks-list.peek-issues-kanban .board-columns { flex: 1; min-height: 0; }
-  /* THE ACTIVITY BANNER MUST SCROLL WITH THE BOARD (owner, 2026-09-16:
-     "I should be able to scroll this down. It should not be fixed.").
-     `_renderBoardActivity` inserts the strip as a SIBLING BEFORE its host, and
-     on this panel the host is `#peek-issues-list`, which is the element that
-     carries `overflow-y: auto`. So the banner landed in the non-scrolling flex
-     parent and stayed pinned while the cards scrolled underneath it, costing
-     fixed vertical space on a phone. Moving the strip inside the list instead
-     is not available: `renderPeekIssues` rewrites `list.innerHTML` at four
-     points across two functions with early returns between them, so a child
-     would be wiped on the next render.
-     Scoped to this panel by id. Other `.peek-tasks-panel` tabs set their own
-     inline `overflow-y: auto` and must keep scrolling themselves. */
+  /* The whole tab scrolls, toolbar included (owner, 2026-09-16: "I should be
+     able to scroll this down. It should not be fixed."). Scoped by id: other
+     `.peek-tasks-panel` tabs set their own inline `overflow-y: auto`. */
   #peek-issues-panel { overflow-y: auto; -webkit-overflow-scrolling: touch; }
   #peek-issues-panel > .peek-tasks-list,
   #peek-issues-panel > .peek-tasks-list.peek-issues-kanban { overflow-y: visible; flex: 0 0 auto; }
@@ -5220,7 +5211,6 @@
   .board-activity-copy { min-width:0; flex:1; }
   .board-activity-copy > span { color:var(--dim); }
   .board-activity-task { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; max-width:100%; padding:var(--space-1) 0 0; border:0; background:none; color:var(--accent); text-align:left; cursor:pointer; font:inherit; line-height:1.35; overflow-wrap:anywhere; }
-  .board-activity-note { margin-top:var(--space-1); color:var(--dim); font-size:var(--fs-sm); }
   .board-card-observed { border-color:var(--yellow); }
   .board-card-observed .board-card-live-label { color:var(--yellow); }
   .board-card-observed .board-card-live-label { background:color-mix(in srgb, var(--yellow) 10%, transparent); border-color:color-mix(in srgb, var(--yellow) 35%, transparent); }
@@ -5229,9 +5219,8 @@
     .board-activity-item { flex-direction:column; gap:var(--space-1-5); }
     /* The strip is as tall as its tallest card, and a card off to the right
        with three lines of task made the whole band 137px for 72px cards on
-       screen (2026-12-12). One line of task, no note, on a phone. */
+       screen (2026-12-12). One line of task on a phone. */
     .board-activity-task { -webkit-line-clamp:1; }
-    .board-activity-note { display:none; }
   }
   /* Safari consumes the first tap when hover reveals a hidden child. Touch
      controls must already be visible so that tap opens the card. */
@@ -14798,7 +14787,6 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 /* One line with an ellipsis. A line clamp does not hold inside this flex row, so a long title
    wrapped a word per line and stretched the pill into a tall oval (owner, 2026-12-25). */
 #board-columns-activity .board-activity-task { display: block; flex: 1 1 0; min-width: 40px; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#board-columns-activity .board-activity-note { display: none; }
 #board-columns-activity .btn { border: 0; background: none; color: var(--dim); font-size: var(--fs-xs); }
 
 /* The list. */
