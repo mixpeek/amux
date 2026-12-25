@@ -215,6 +215,10 @@ def account_defaults(admin, values):
     if ask("ec2", "get_serial_console_access_status")["SerialConsoleAccessEnabled"]:
         ec2.disable_serial_console_access()
         did.append("no serial console")
+    share = "/ssm/documents/console/public-sharing-permission"
+    if ask("ssm", "get_service_setting", SettingId=share)["ServiceSetting"]["SettingValue"] != "Disable":
+        admin.client("ssm").update_service_setting(SettingId=share, SettingValue="Disable")
+        did.append("no public command documents")
     want = {"MinimumPasswordLength": 14, "RequireSymbols": True, "RequireNumbers": True, "RequireUppercaseCharacters": True, "RequireLowercaseCharacters": True,
             "AllowUsersToChangePassword": True, "MaxPasswordAge": 90, "PasswordReusePrevention": 24}
     have = ask("iam", "get_account_password_policy").get("PasswordPolicy", {})

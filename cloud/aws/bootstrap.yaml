@@ -222,7 +222,7 @@ Resources:
           - {Sid: TheRecordsKey, Effect: Deny, Action: ["kms:ScheduleKeyDeletion", "kms:Disable*", "kms:PutKeyPolicy"], Resource: !GetAtt Key.Arn}
           - Sid: AccountDefaults # encryption, public buckets and snapshots, metadata, passwords: set by stack.py bootstrap
             Effect: Deny
-            Action: ["ec2:DisableEbsEncryptionByDefault", "ec2:DisableSnapshotBlockPublicAccess", "ec2:EnableSnapshotBlockPublicAccess", "ec2:DisableImageBlockPublicAccess", "ec2:ModifyInstanceMetadataDefaults", "ec2:EnableSerialConsoleAccess", "s3:PutAccountPublicAccessBlock", "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy"]
+            Action: ["ec2:DisableEbsEncryptionByDefault", "ec2:DisableSnapshotBlockPublicAccess", "ec2:EnableSnapshotBlockPublicAccess", "ec2:DisableImageBlockPublicAccess", "ec2:ModifyInstanceMetadataDefaults", "ec2:EnableSerialConsoleAccess", "s3:PutAccountPublicAccessBlock", "ssm:UpdateServiceSetting", "ssm:ResetServiceSetting", "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy"]
             Resource: "*"
           - Sid: Detectors
             Effect: Deny
