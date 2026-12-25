@@ -62,3 +62,18 @@
 #notif-btn[data-ops="running"] { animation:amux-press-bar 1.6s ease-in-out infinite; }
 @media (max-width:600px) { .op-act { min-height:44px; min-width:44px; } }
 @media (prefers-reduced-motion:reduce) { #notif-btn[data-ops="running"] { animation:none; box-shadow:inset 0 -3px 0 0 var(--accent); } }
+
+/* Fixed, so it never moves the page. Shown while something a person did is running. */
+#activity-bar { position:fixed; top:env(safe-area-inset-top, 0px); left:0; right:0; height:2px; z-index:10060; overflow:hidden; pointer-events:none; }
+#activity-bar::before { content:""; position:absolute; inset:0 60% 0 0; background:var(--accent); animation:amux-activity 1.1s ease-in-out infinite; }
+#activity-bar[hidden], #ops-float[hidden] { display:none; }
+body[data-ops-running] #activity-bar { display:block; }
+@keyframes amux-activity { from { transform:translateX(-100%); } to { transform:translateX(250%); } }
+@media (prefers-reduced-motion:reduce) { #activity-bar::before { inset:0; animation:none; } }
+/* A failure where the bell is not on screen (the simple Home). */
+#ops-float { position:fixed; top:calc(env(safe-area-inset-top, 0px) + var(--space-3)); right:var(--space-3); z-index:10050; width:min(340px, calc(100vw - 24px));
+  display:flex; align-items:center; gap:var(--space-1); padding:var(--space-2) var(--space-3); background:var(--card); color:var(--text);
+  border:1px solid var(--border); border-radius:var(--radius-lg); box-shadow:var(--shadow-md); }
+#ops-float .op-host { flex:1 1 auto; min-width:0; }
+#ops-float .op-close { flex:0 0 auto; }
+@media (max-width:600px) { #ops-float .op-close { min-height:44px; min-width:44px; } }
