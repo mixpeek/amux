@@ -1615,6 +1615,26 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
 # does not merge onto the stack is left for the next round too, where it
 # leads its own stack.
 POOL_BATCH_MAX = int(os.environ.get("AMUX_LAND_GATE_POOL_BATCH_MAX", "12"))
+# Probes run at once in a red round's search, one per land runner (Hetzner and
+# the GKE scale set, 2 on 2026-12-25). The first wave checks the stack's tip and
+# a split point together. On 12-25 every red round of 9 to 11 lands ran 5 probes
+# one after another, 30 min each, while the second runner sat idle.
+POOL_PARALLEL = max(1, int(os.environ.get("AMUX_LAND_GATE_POOL_PARALLEL", "2")))
+
+
+def pool_points(lo, hi, k):
+    """Up to k probe indexes splitting [lo, hi) into k+1 parts, ascending."""
+    return sorted({lo + (hi - lo) * j // (k + 1) for j in range(1, k + 1)} & set(range(lo, hi)))
+
+
+def pool_wave(repo, base, chain, idxs, check):
+    """Check each chain[i] for i in idxs, at once when there are several."""
+    if len(idxs) == 1:
+        return {idxs[0]: check(repo, base, chain[idxs[0]][1])}
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(idxs)) as ex:
+        futs = {i: ex.submit(check, repo, base, chain[i][1]) for i in idxs}
+        return {i: f.result() for i, f in futs.items()}
 
 
 def pool_queue_dir():
@@ -1724,41 +1744,58 @@ def pool_round(repo, check=None):
                 pass
     if not chain:
         return 0
-    probes = 0
-    lo, hi = 0, len(chain) - 1        # chain[lo-1] is known green (or base)
-    res = check(repo, base, chain[hi][1])
-    probes += 1
-    first = dict(res, batch=len(chain), batch_left=len(left))
-    if res["verdict"] in ("pool_fallback", "pool_unmeasured") or res["verdict"] == "pool_pass":
-        for h, _ in chain:
-            decide(h, first)
-        decided = len(chain)
-    else:
-        # Bisect for the first red prefix: chain[hi] is red.
-        while lo < hi:
-            mid = (lo + hi) // 2
-            r = check(repo, base, chain[mid][1])
-            probes += 1
+    n = len(chain)
+    k = POOL_PARALLEL
+    lo, hi = 0, n - 1                 # chain[lo-1] is known green (or base); chain[hi] is red once seen
+    probes = waves = 0
+    res, red = None, False
+    idxs = [n - 1] + (pool_points(0, n - 1, k - 1) if k > 1 else [])
+    while True:
+        got = pool_wave(repo, base, chain, sorted(idxs), check)
+        probes += len(got)
+        waves += 1
+        stop = False
+        if waves == 1 and got[n - 1]["verdict"] != "pool_fail":
+            # Only a red tip starts a search. A green tip clears the whole stack and
+            # an unmeasured or fallback tip decides it, as the lone first check
+            # always did; what the split point beside it read changes neither.
+            got = {n - 1: got[n - 1]}
+        for i in sorted(got):
+            r = got[i]
+            if i < lo:
+                continue
             if r["verdict"] == "pool_pass":
                 # Known good now, so its gates are told now: on 12-24 five
                 # passed requests sat through a further 30-minute probe that
                 # was only looking for somebody else's red.
-                for h, _ in chain[lo:mid + 1]:
-                    decide(h, dict(r, batch=len(chain), bisected=True))
-                lo = mid + 1
-            elif r["verdict"] == "pool_fail":
-                hi, res = mid, r
-            else:
-                hi = mid   # unmeasured probe: decide nothing past it this round
-                res = r
+                meta = {"batch": n, "batch_left": len(left)} if i == n - 1 else {"batch": n, "bisected": True}
+                for h, _ in chain[lo:i + 1]:
+                    decide(h, dict(r, **meta))
+                lo = i + 1
+                continue
+            if r["verdict"] == "pool_fail":
+                hi, res, red = i, r, True
                 break
-        if res["verdict"] == "pool_fail":
-            decide(chain[hi][0], dict(res, batch=len(chain), bisected=len(chain) > 1))
-            decided = hi + 1
-        else:
-            decided = lo
-    log("verdict=land_pool_round batch=%d left_out=%d decided=%d probes=%d base=%s lane=%s" % (
-        len(chain), len(left), decided, probes, base[:12], lane() or "human"))
+            # Unmeasured or no run: the tip decides every member left with it, as
+            # a single check always has; a split point decides nothing past it.
+            if i == n - 1 and not red:
+                for h, _ in chain[lo:]:
+                    decide(h, dict(r, batch=n, batch_left=len(left)))
+                lo = n
+            else:
+                hi, res = i, r
+            stop = True
+            break
+        if stop or lo >= n or lo >= hi:
+            break
+        idxs = pool_points(lo, hi, k)
+    if red and res is not None and res["verdict"] == "pool_fail" and lo >= hi:
+        decide(chain[hi][0], dict(res, batch=n, bisected=n > 1))
+        decided = hi + 1
+    else:
+        decided = lo
+    log("verdict=land_pool_round batch=%d left_out=%d decided=%d probes=%d waves=%d parallel=%d base=%s lane=%s" % (
+        len(chain), len(left), decided, probes, waves, k, base[:12], lane() or "human"))
     return decided
 
 

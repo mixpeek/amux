@@ -1027,6 +1027,7 @@ def pool_decides_the_ci_line(tmp):
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
 
         # Batching: one check for every waiting land, bisect on red.
+        lg.POOL_PARALLEL = 1   # the serial search first; two runners at once below
         probes, told = [], []   # told: whose result was out when each probe began
 
         def fake_check(repo_, base_, head, **kw):
@@ -1063,6 +1064,60 @@ def pool_decides_the_ci_line(tmp):
         probes.clear()
         lg.pool_round(repo, fake_check)
         check("batch: next round checks it alone", (probes, res("d")), ([["d"]], "pool_pass"))
+        for n in os.listdir(os.path.join(qd, "res")):
+            os.remove(os.path.join(qd, "res", n))
+        # Two runners: the tip and a split point go out together, then two splits a wave.
+        lg.POOL_PARALLEL = 2
+        check("parallel: split points cover the range", (lg.pool_points(0, 3, 1), lg.pool_points(0, 9, 2), lg.pool_points(2, 3, 2)),
+              ([1], [3, 6], [2]))
+        import threading
+        live, peak, gate_ = [0], [0], threading.Lock()
+
+        def slow_check(repo_, base_, head, **kw):
+            with gate_:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+            time.sleep(0.05)
+            try:
+                return fake_check(repo_, base_, head, **kw)
+            finally:
+                with gate_:
+                    live[0] -= 1
+        probes.clear()
+        for n in ("a", "b", "c", "d"):
+            file_req(n)
+        lg.pool_round(repo, slow_check)
+        check("parallel: a red stack's first wave checks the tip and a split point at once",
+              (sorted(map(tuple, probes[:2])), peak[0]), ([("a", "b"), ("a", "b", "c", "d")], 2))
+        check("parallel: the red member is found in two waves, not three",
+              ([res(n) for n in "abcd"], len(probes), "waves=2 parallel=2" in open(lg.LOG).read()),
+              (["pool_pass", "pool_pass", "pool_fail", None], 3, True))
+        for n in os.listdir(os.path.join(qd, "res")):
+            os.remove(os.path.join(qd, "res", n))
+        os.remove(os.path.join(qd, "req", "d"))
+        st["c_red"] = False
+        probes.clear()
+
+        def flaky_split(repo_, base_, head, **kw):
+            files = g("ls-tree", "--name-only", head).split()
+            probes.append(sorted(f for f in files if f in "abcd"))
+            return {"verdict": "pool_pass" if "d" in files else "pool_fail"}
+        for n in ("a", "b", "c", "d"):
+            file_req(n)
+        lg.pool_round(repo, flaky_split)
+        check("parallel: a green tip clears the stack even when its split point read red",
+              ([res(n) for n in "abcd"], len(probes)), (["pool_pass"] * 4, 2))
+        for n in os.listdir(os.path.join(qd, "res")):
+            os.remove(os.path.join(qd, "res", n))
+        for n in ("a", "b", "c", "d"):
+            file_req(n)
+        lg.pool_round(repo, lambda *a_, **k_: {"verdict": "pool_fallback", "why": "no runner"})
+        check("parallel: a tip and split point that both get no run still decide the stack, not loop",
+              [res(n) for n in "abcd"], ["pool_fallback"] * 4)
+        for n in os.listdir(os.path.join(qd, "res")):
+            os.remove(os.path.join(qd, "res", n))
+        st["c_red"] = True
+        lg.POOL_PARALLEL = 1
         for n in os.listdir(os.path.join(qd, "res")):
             os.remove(os.path.join(qd, "res", n))
         st["c_red"] = False

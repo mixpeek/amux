@@ -553,3 +553,32 @@ went live (f7d0b3064, about 22:15Z), so this is the BEFORE:
 
 AFTER: the next audit, from gates started after 22:15Z. Expect load_wait near 60 s, no
 ci-line slot held through a pool wait, and pool rounds deciding several lands each.
+
+## 2026-12-25, ninth audit (09:20Z): the pool's red rounds searched on one runner
+
+Audit over the last 24 h: land gate p50 6041 s, p90 24192 s over 74 runs (39 passed, 3 under
+120 s); slowest legs rust 2981 s, pool 1818 s, load_wait 300 s, push_hooks 211 s; push to live
+p50 279 s, p90 764 s over 50 deploys. This is the AFTER for the eighth audit's fixes, and the
+gates measured in it mostly started before them:
+
+- rust 3695 s to 2981 s. Every rust leg with a time is the per-gate rust.yml offload (14 of
+  25) or a local run under critical load (6); a gate that goes through the pool reads
+  rust_skipped and adds nothing. The leg is the slowest one only because the pool's legs are
+  not counted under it.
+- pool 1588 s to 1818 s per check, and the queue is the real cost: a gate's p50 is 6041 s
+  against 1818 s for the check it waits for. The cross-base batching worked (rounds of 9, 9,
+  11 and 10 lands), but each round was red and searched one probe at a time: probes=5 for
+  every round of 9 to 11 since 00:10Z, 25 to 30 min each, about 2.5 h a round, deciding 2,
+  4 and 2 lands. The GKE runner (back since 01:00Z, maxRunners 1) sat idle through every
+  search, because a round never had more than one check out.
+
+Fix: a red round's search runs one probe per runner at once (AMUX_LAND_GATE_POOL_PARALLEL,
+default 2). The first wave checks the tip and a split point together; each later wave
+checks two split points, so the search is base 3 instead of base 2. A green tip still clears
+the whole stack, whatever the split point read. Each round logs `waves=` and `parallel=`.
+For a red round of 9 to 11 lands that is 3 waves where it was 5 probes: about 90 min a
+round instead of 150. A green round is unchanged, apart from one extra check on the second
+runner.
+
+AFTER: the next audit, from `land_pool_round ... waves=` lines. Expect waves at most 3 for a
+red round of 12, and the gate p50 to fall with the queue.
