@@ -97,3 +97,21 @@ test('The file is handed over again until the media editor takes it', async ({ p
   await page.setContent(`<div style="display:none">${screen}</div>`);
   expect(await page.evaluate(code => (0, eval)(code), empty)).toBe(false);
 });
+
+// Queue post 80 (2026-12-25): the page's own advert, listed beside its posts,
+// was new since the click, so it was taken for the post and the post was
+// reported as published without its caption.
+const link = JSON.parse(`"${/const POST_LINK_JS: &str = "(.*)";/.exec(src)![1]}"`).replace('__HEAD__', JSON.stringify('Most video archives'));
+
+test('the published post is a post, never an advert in the list', async ({ page }) => {
+  const ad = '<div data-urn="urn:li:inAppPromotedContent:(urn:li:inAppPromotion:23649,urn:li:organization:1)">Focus on hiring</div>';
+  const find = async (html: string, seen: string[] | null) => {
+    await page.setContent(html);
+    return page.evaluate(([code, s]) => { (window as any).__amuxSeenUrns = s; return (0, eval)(code as string); }, [link, seen] as const);
+  };
+  const old = '<div data-urn="urn:li:activity:1">An older post</div>', mine = '<div data-urn="urn:li:activity:2">Most video archives are searched</div>';
+  expect(await find(ad + old, ['urn:li:activity:1']), 'still processing: keep looking').toBe('');
+  expect(await find(ad + mine + old, ['urn:li:activity:1'])).toBe('https://www.linkedin.com/feed/update/urn:li:activity:2/');
+  expect(await find(ad + '<div data-urn="urn:li:ugcPost:3">no words</div>' + old, ['urn:li:activity:1']), 'a new one with no caption').toBe('https://www.linkedin.com/feed/update/urn:li:ugcPost:3/');
+  expect(await find('<div role="alert"><a href="https://www.linkedin.com/feed/update/urn:li:share:9/">View post</a></div>' + ad, null)).toContain('urn:li:share:9');
+});

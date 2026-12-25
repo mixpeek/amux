@@ -423,6 +423,13 @@ const ATTACH_TRIES: usize = 6;
 /// when the composer's Post is enabled; else "wait".
 const MEDIA_STEP_JS: &str = "(()=>{const n=[...document.querySelectorAll('button')].find(b=>/^\\s*(next|done)\\s*$/i.test(b.innerText||'')&&!b.disabled&&b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden');if(n){n.click();return 'next'}const b=[...document.querySelectorAll('button')].filter(b=>/^\\s*post\\s*$/i.test(b.innerText||'')&&b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden').pop();return b&&!b.disabled?'post':'wait'})()";
 
+/// JS for the published post's link: the confirmation's "View post", else the
+/// listed post with this caption (`__HEAD__`), else one that was not listed
+/// before. Only a real post counts: LinkedIn puts adverts for its own products
+/// in a page's post list (`urn:li:inAppPromotedContent:`), and on 2026-12-25 one
+/// was taken for queue post 80 while that post was still processing.
+const POST_LINK_JS: &str = "(()=>{const real=e=>/^urn:li:(activity|ugcPost|share):/.test(e.getAttribute('data-urn')||'');const to=e=>'https://www.linkedin.com/feed/update/'+e.getAttribute('data-urn')+'/';const a=[...document.querySelectorAll('a[href*=\"/feed/update/urn:li:\"]')].find(a=>/view post/i.test(a.innerText||'')||a.closest('[role=alert],[aria-live]'));if(a)return a.href;const l=[...document.querySelectorAll('[data-urn^=\"urn:li:\"]')].filter(real);const p=l.find(e=>(e.innerText||'').includes(__HEAD__));if(p)return to(p);const seen=window.__amuxSeenUrns;const n=seen&&l.find(e=>!seen.includes(e.getAttribute('data-urn')));return n?to(n):''})()";
+
 const POST_BUTTON_JS: &str = "(()=>{const b=[...document.querySelectorAll('button')].filter(b=>/^\\s*post\\s*$/i.test(b.innerText||'')&&b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden').pop();return b&&!b.disabled?b:null})()";
 
 /// JS for the editor Post submits: the LAST VISIBLE match. The media step
@@ -770,10 +777,7 @@ async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Fail
             // The confirmation's "View post" link, or (a page lands on its post
             // list) the newest post carrying this caption.
             let head: String = d.caption.trim().chars().take(40).collect();
-            let link_js = format!(
-                "(()=>{{const a=[...document.querySelectorAll('a[href*=\"/feed/update/urn:li:\"]')].find(a=>/view post/i.test(a.innerText||'')||a.closest('[role=alert],[aria-live]'));if(a)return a.href;const p=[...document.querySelectorAll('[data-urn^=\"urn:li:\"]')].find(e=>(e.innerText||'').includes({}));if(p)return 'https://www.linkedin.com/feed/update/'+p.getAttribute('data-urn')+'/';const seen=window.__amuxSeenUrns;const n=seen&&[...document.querySelectorAll('[data-urn^=\"urn:li:\"]')].find(e=>!seen.includes(e.getAttribute('data-urn')));return n?'https://www.linkedin.com/feed/update/'+n.getAttribute('data-urn')+'/':''}})()",
-                json!(head)
-            );
+            let link_js = POST_LINK_JS.replace("__HEAD__", &json!(head).to_string());
             let mut url = String::new();
             for _ in 0..60 {
                 if let Ok(Value::String(h)) = eval(state, &link_js).await {
