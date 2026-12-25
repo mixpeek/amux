@@ -10062,6 +10062,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wsMenu": {
+      "kind": "command._wsMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_wsOpenForm": {
       "kind": "command._wsOpenForm",
       "feedback_required": true,

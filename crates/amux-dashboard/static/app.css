@@ -14277,7 +14277,26 @@ body.nav-side .tab-customize-lbl { display: inline; margin-left: var(--space-2-5
    them. The nav is a row on top below 1100px, where it does not show. */
 .nav-top { display: none; }
 body.nav-side .nav-top { display: flex; flex: none; align-items: center; justify-content: flex-end; padding: var(--space-2) var(--space-2) 0; }
-body.nav-side.nav-rail .nav-top { justify-content: center; padding-left: 0; padding-right: 0; }
+body.nav-side.nav-rail .nav-top { flex-direction: column; gap: var(--space-1); padding-left: 0; padding-right: 0; }
+/* The workspace switcher (owner, 2026-12-25): the amux mark with a dot that follows the
+   connection, and the name of the server or workspace this window is on. */
+.btn.ws-btn { flex: 1; min-width: 0; height: 32px; min-height: 32px; padding: 0 var(--space-1-5); display: inline-flex; align-items: center; gap: var(--space-2); justify-content: flex-start; border-radius: var(--radius-lg); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.btn.ws-btn:hover, .btn.ws-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.btn.ws-btn:focus-visible { outline: 2px solid var(--accent); }
+.ws-mark { position: relative; flex: none; display: inline-flex; }
+.ws-mark img { border-radius: var(--radius-md); }
+.ws-dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--card); background: var(--dim); }
+.ws-dot.online { background: var(--green); } .ws-dot.polling { background: var(--yellow); } .ws-dot.offline { background: var(--red); }
+.ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-chev { flex: none; display: inline-flex; color: var(--dim); } .ws-chev .ic { width: 14px; height: 14px; }
+body.nav-side.nav-rail .ws-btn { flex: none; width: 36px; height: 36px; padding: 0; justify-content: center; }
+body.nav-side.nav-rail :is(.ws-name, .ws-chev) { display: none; }
+#ws-menu { position: fixed; min-width: 260px; max-width: 320px; max-height: calc(100dvh - 80px); overflow-y: auto; }
+.ws-me { padding: var(--space-2-5) var(--space-3); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.ws-me b { display: block; font-size: var(--fs-md); } .ws-me span { color: var(--dim); font-size: var(--fs-sm); }
+.ws-sec { padding: var(--space-2) var(--space-3) var(--space-1); color: var(--dim); font-size: var(--fs-sm); font-weight: 600; }
+#ws-menu .card-menu-item > .ws-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .btn.ws-btn { height: 44px; min-height: 44px; } }
 /* The nav's own names only: a worker's tabs share .tab-lbl, and with tabs set to
    text they were left showing bare counts (owner, 2026-12-25). */
 body.nav-side.nav-rail .tab-bar .tab-lbl, body.nav-side.nav-rail .tab-customize-lbl { display: none !important; }

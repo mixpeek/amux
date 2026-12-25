@@ -841,7 +841,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 <div class="tab-bar-outer">
-<div class="nav-top"><button type="button" class="btn btn-text side-toggle" id="nav-rail-btn" onclick="_navRailToggle()"></button></div>
+<div class="nav-top"><button type="button" class="btn btn-text ws-btn" id="ws-btn" aria-haspopup="menu" aria-expanded="false" onclick="_wsMenu(event)"><span class="ws-mark"><img src="/icon.svg" alt="" width="20" height="20"><i class="ws-dot"></i></span><span class="ws-name" id="ws-name">amux</span><span class="ws-chev" aria-hidden="true"></span></button><button type="button" class="btn btn-text side-toggle" id="nav-rail-btn" onclick="_navRailToggle()"></button></div>
 <div class="tab-bar">
   <button id="tab-home" title="Home: chats, and terminals for one piece of work" onclick="switchView('home')"><span class="tab-ico" data-ic="monitor"></span><span class="tab-lbl">Home</span></button>
   <button id="tab-everything" title="Choose what your bar shows" onclick="_homeShowEverything()"><span class="tab-ico" data-ic="ellipsis"></span><span class="tab-lbl">More</span></button>
