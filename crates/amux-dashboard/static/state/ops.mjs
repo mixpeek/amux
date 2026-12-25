@@ -99,7 +99,7 @@ export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
 }
 
 /** Draws the store. `act(id, 'retry' | 'cancel')` asks the server. */
-export function installOps(ops, {act, section, bell, icon = () => '', diagnostic = () => {}, max = 8}) {
+export function installOps(ops, {act, section, bell, icon = () => '', diagnostic = () => {}, max = 3, doneMs = 600000}) {
   const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const SHAPE = {applied:['check', 'ic-ok'], failed:['octagon-x', 'ic-err'], cancelled:['x', 'ic-dim'], waiting:['circle-alert', 'ic-warn']};
   function button(op, verb, label) {
@@ -156,10 +156,20 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
       else { el.hidden = true; el.replaceChildren(); }
     }
   }
+  // Three rows, then a button: on a phone a long list put Recent actions off the screen.
+  let all = false;
+  const more = make('button', 'btn btn-text op-more');
+  more.type = 'button';
+  more.dataset.action = 'op-show-all';
+  more.addEventListener('click', event => { event.stopPropagation(); all = !all; render(); });
   function panel() {
     if (!section) return;
-    const show = ops.list().slice(0, max);
+    const rows = ops.list().filter(op => opLive(op) || op.phase === 'failed' || Date.now() - op.finished_at < doneMs);
+    const show = all ? rows : rows.slice(0, max);
     section.hidden = !show.length;
+    more.hidden = rows.length <= max;
+    more.textContent = all ? 'Show fewer' : 'Show all ' + rows.length;
+    if (!more.isConnected) section.append(more);
     const list = section.querySelector('.op-list');
     const have = new Map([...list.children].map(e => [e.dataset.opHost, e]));
     list.replaceChildren(...show.map(op => {

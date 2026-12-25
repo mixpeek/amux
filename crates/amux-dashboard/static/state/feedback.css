@@ -58,6 +58,8 @@
 .op-row[data-phase="failed"] .op-text { color:var(--red); }
 .op-row progress { display:block; width:100%; height:4px; margin-top:var(--space-1); accent-color:var(--accent); }
 .op-act { flex:0 0 auto; }
+.op-more { display:block; width:100%; min-height:44px; }
+.op-more[hidden] { display:none; }
 .op-list .op-row { padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); min-height:44px; }
 #notif-btn[data-ops="running"] { animation:amux-press-bar 1.6s ease-in-out infinite; }
 @media (max-width:600px) { .op-act { min-height:44px; min-width:44px; } }

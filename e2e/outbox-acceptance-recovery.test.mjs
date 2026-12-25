@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import * as overlay from '../crates/amux-dashboard/static/state/overlay.mjs';
 const source=fs.readFileSync(process.env.AMUX_OUTBOX_SOURCE || 'crates/amux-dashboard/static/app.js','utf8');
 function section(start,end){const a=source.indexOf(start),b=source.indexOf(end,a);assert(a>=0 && b>a, start);return source.slice(a,b);}
 const run=section('function _outboxMessageProgress(', 'async function _syncOneDraft(');
@@ -54,7 +55,7 @@ function installMissingStubs(src,ctx){
 function harness(queue,replies,transport=null){
  const requests=[],patches=[],signals=[],timers=[],beacons=[],peekNudges=[];
  const element={classList:{add(){},remove(){},contains(){return false;}},textContent:'',innerHTML:''};
- const ctx=vm.createContext({peekSession:'test-worker',_outboxDeliveryLock:(name,work)=>work(),_peekKickFast:()=>peekNudges.push(Date.now()),Date,Set,console,Response,JSON,navigator:{onLine:true},_upqList:async()=>[],_uploadSyncPending:false,_dictSyncClips:async()=>[],_dictPendingBadge:async()=>{},_dictPendingN:0,_dictAttentionN:0,_dictSyncPending:false,_dictPendingRows:[],_dictFlushing:0,_syncChecklist:[],_syncBannerRequested:false,_syncBannerAuto:false,_syncPillText:'',_syncChecklistAt:0,updateConnectionStatus(){},_clearSyncTransientToast(){},_syncBannerBeacon:(phase,items)=>beacons.push({phase,n:(items||[]).length}),encodeURIComponent,decodeURIComponent,document:{getElementById:()=>element},drafts:[],offlineQueue:queue,_outboxActive:new Set(),_outboxOwned:new Map(),_outboxAckedMsgIds:new Set(),_outboxOwnedMissing:()=>0,describeOp:()=> 'test send',esc:s=>s,_icon:(n)=>'<svg data-icon="'+n+'"></svg>',
+ const ctx=vm.createContext({AmuxState:{overlay},_outboxBody:async q=>q.options.body,_outboxBig:new Map(),localStorage:{getItem:()=>null,setItem(){}},peekSession:'test-worker',_outboxDeliveryLock:(name,work)=>work(),_peekKickFast:()=>peekNudges.push(Date.now()),Date,Set,console,Response,JSON,navigator:{onLine:true},_upqList:async()=>[],_uploadSyncPending:false,_dictSyncClips:async()=>[],_dictPendingBadge:async()=>{},_dictPendingN:0,_dictAttentionN:0,_dictSyncPending:false,_dictPendingRows:[],_dictFlushing:0,_syncChecklist:[],_syncBannerRequested:false,_syncBannerAuto:false,_syncPillText:'',_syncChecklistAt:0,updateConnectionStatus(){},_clearSyncTransientToast(){},_syncBannerBeacon:(phase,items)=>beacons.push({phase,n:(items||[]).length}),encodeURIComponent,decodeURIComponent,document:{getElementById:()=>element},drafts:[],offlineQueue:queue,_outboxActive:new Set(),_outboxOwned:new Map(),_outboxAckedMsgIds:new Set(),_outboxOwnedMissing:()=>0,describeOp:()=> 'test send',esc:s=>s,_icon:(n)=>'<svg data-icon="'+n+'"></svg>',
   _outboxLock:async(_,f)=>f(),_readQueue:()=>queue,_interactionReplay:()=>({id:'int-test'}),_outboxQueueable:()=>true,_mutateQueue:async f=>f(queue),_authHeaders:h=>h,
   _boundedMutationFetch:async(url,opts)=>{requests.push({url,opts});if(transport)return transport(url,opts);const r=replies.shift();assert(r,'unexpected request');if(r instanceof Error)throw r;return new Response(JSON.stringify(r.body),{status:r.status});},
   _apiErrText:async r=>(await r.json()).error,_ownerMentionHeaders:(u,b,h)=>h,_interactionSet:(_,v)=>patches.push(v),_interactionAcknowledge:async()=>{},
