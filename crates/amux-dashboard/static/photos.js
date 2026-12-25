@@ -447,8 +447,8 @@
     minipeek: { label: 'minipeek', where: 'On this computer', endpoint: 'http://127.0.0.1:8088', namespace: 'photos',
       blurb: 'Free, and your photos never leave this computer.', help: 'https://github.com/mixpeek/minipeek', helpLabel: 'Get minipeek',
       hint: 'Start it with <code>minipeek serve</code>. The namespace can be its name.' },
-    mixpeek: { label: 'Mixpeek', where: 'In the cloud', endpoint: 'https://api.mixpeek.com', namespace: '',
-      blurb: 'Hosted, for a large library and search from anywhere.', help: 'https://mixpeek.com', helpLabel: 'Get started with Mixpeek',
+    mixpeek: { label: 'Mixpeek', where: 'In the cloud', endpoint: 'https://api.mixpeek.com', namespace: 'photos',
+      blurb: 'Hosted, for a large library and search from anywhere.', help: 'https://studio.mixpeek.com', helpLabel: 'Open Mixpeek Studio',
       hint: 'Use the hosted Mixpeek or one you run yourself. The key stays on this amux; it is never sent to your browser.' },
   };
   const connOf = (p) => S.conns.find((c) => c.provider === p) || { provider: p, configured: false, status: 'disconnected' };
@@ -475,6 +475,7 @@
     S.conn = connOf(p); S.onboarding = false;
     const lib = S.libs[p] || (S.libs[p] = LibrarySource(p));
     if (S.src !== lib) { saveScroll(); S.src = lib; S.collection = null; S.filters = {}; S.without = new Set(); S.selected.clear(); }
+    if (S.conn.status === 'signup_pending') { render(); watchSignup(); return; }
     if (!lib.loaded) lib.load(() => { if (S.src === lib && !S.viewer) render(); });
     if (S.query) lib.search(S.query, S.without).then(() => { if (S.src === lib) render(); });
     render();
@@ -514,12 +515,13 @@
     for (const e of [...items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean)) await walk(e);
     return out;
   }
+  const ZIP = /\.zip$/i;
   const MEDIA = /\.(jpe?g|png|webp|gif|hei[cf]|tiff?|bmp|mp4|mov|m4v|avi|mkv|webm|3gp|mts|mpe?g)$/i;
   async function addFiles(files) {
     if (!isLib()) { openSheet(); return; }
     // Google Takeout's .json files carry the dates and places.
-    const take = files.filter((f) => MEDIA.test(f.name) || /\.json$/i.test(f.name));
-    const n = take.filter((f) => MEDIA.test(f.name)).length;
+    const take = files.filter((f) => MEDIA.test(f.name) || ZIP.test(f.name) || /\.json$/i.test(f.name));
+    const n = take.filter((f) => MEDIA.test(f.name) || ZIP.test(f.name)).length;
     if (!n) { toast('There are no photos or videos in that.'); return; }
     const batch = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     S.job = { state: 'running', phase: 'copying', found: take.length, done: 0, failures: [], failed: 0, indexed: 0, skipped: 0 };
@@ -557,7 +559,7 @@
     if (d.state === 'running') S.jobTimer = setTimeout(watchImport, 1000);
     else S.jobSeen = 0;
   }
-  const PHASE = { copying: 'Copying to amux', starting: 'Starting', scanning: 'Looking for photos', preparing: 'Setting up the library', reading: 'Reading and uploading', indexing: 'Indexing', faces: 'Looking for faces', grouping: 'Working out who is who' };
+  const PHASE = { copying: 'Copying to amux', unpacking: 'Unpacking zip files', starting: 'Starting', scanning: 'Looking for photos', preparing: 'Setting up the library', reading: 'Reading and uploading', indexing: 'Indexing', faces: 'Looking for faces', grouping: 'Working out who is who' };
   function jobCard() {
     const j = S.job;
     if (!j || (j.state !== 'running' && store.get('job_seen', 0) === (j.finished || j.updated))) return '';
@@ -584,7 +586,8 @@
     if (!isLib()) { openSheet(); return; }
     const layer = S.el.querySelector('.ph-layer');
     layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off"><div class="ph-sheet-head"><b>Add photos to ' + PROVIDER[S.src.kind].label + '</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
-      + '<label class="ph-drop"><input type="file" multiple accept="image/*,video/*,.heic,.heif,.json">' + ICON.photos + '<b>Drop photos, videos or folders here</b><span>or choose files</span></label>'
+      + '<label class="ph-drop"><input type="file" multiple accept="image/*,video/*,.heic,.heif,.json,.zip">' + ICON.photos + '<b>Drop photos, videos or folders here</b><span>or choose files</span></label>'
+      + '<details class="ph-more"><summary>Bring your Google Photos</summary><ol class="ph-hint"><li><a class="ph-link" href="https://takeout.google.com/settings/takeout/custom/photos" target="_blank" rel="noopener">Open Google Takeout</a>, with only Google Photos chosen, and make the export.</li><li>Google emails you when it is ready. Download every part into one folder.</li><li>Name that folder below, or drop the zip files above. amux unpacks them and keeps your dates and places.</li></ol></details>'
       + '<label class="ph-field" data-field="dir"><span>Or a folder on the computer amux runs on</span><input name="dir" class="input" placeholder="/Volumes/Bulk/media/google-photos/takeout" spellcheck="false"></label>'
       + '<p class="ph-hint">' + (S.src.kind === 'mixpeek' ? 'A preview of each photo, and frames of each video, go to Mixpeek. Indexing there is billed to your Mixpeek account.' : 'Everything stays on this computer.') + ' Originals are not changed. Adding a folder twice skips what is already here.</p>'
       + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions"><span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">Add folder</button></div></form>';
@@ -625,7 +628,7 @@
     try {
       const r = await fetch(API + '/api/photos/' + p, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
       const d = await r.json();
-      if (r.ok && d.status === 'connected') {
+      if (r.ok && (d.status === 'connected' || d.status === 'signup_pending')) {
         S.conns = S.conns.filter((x) => x.provider !== p).concat(Object.assign({}, d, { provider: p }));
         delete S.libs[p]; // another namespace may be behind it now
         closeSheet();
@@ -635,7 +638,7 @@
       }
       msg.textContent = d.message || ('HTTP ' + r.status);
       const f = form.querySelector('[data-field="' + (d.field || 'endpoint') + '"]');
-      if (f) f.classList.add('bad');
+      if (f) { f.classList.add('bad'); const more = f.closest('details'); if (more) more.open = true; }
     } catch (e) {
       msg.textContent = 'amux did not answer: ' + e.message;
     }
@@ -718,6 +721,7 @@
     const c = S.conn;
     const pill = c.status === 'loading' ? '<span class="ph-pill">Checking…</span>'
       : c.configured && c.status === 'connected' ? '<button class="ph-pill ok" data-act="settings">' + esc(c.namespace_name || c.namespace) + '</button>'
+      : c.status === 'signup_pending' ? '<span class="ph-pill">Finish signing up</span>'
       : c.configured ? '<button class="ph-pill bad" data-act="settings">' + connName(c) + ' unreachable</button>'
       : '<button class="ph-pill" data-act="connect">Sample library · Connect</button>';
     app.querySelector('.ph-side').innerHTML = '<div class="ph-brand">Photos</div><div class="ph-navs">' + NAV.map((n) => n[0] ? navBtn(n, 'ph-nav') : '<div class="ph-nav-h">' + n[1] + '</div>').join('')
@@ -792,6 +796,7 @@
     const body = S.el.querySelector('.ph-body');
     if (S.onboarding && !S.conn.configured && S.conn.status !== 'loading') { body.innerHTML = welcome(); return; }
     if (S.conn.status === 'loading' && !S.src) { body.innerHTML = '<div class="ph-state">Loading…</div>'; return; }
+    if (S.conn.status === 'signup_pending') { body.innerHTML = '<div class="ph-page">' + signupSteps(S.conn) + '</div>'; return; }
     const banner = connBanner();
     if (S.view === 'explore' && !S.collection) { body.innerHTML = banner + explore(); restoreScroll(body); return; }
     if (S.view === 'albums' && !S.albumId) { body.innerHTML = banner + albums(); restoreScroll(body); return; }
@@ -863,6 +868,45 @@
     }
     if (c.status === 'error') return '<div class="ph-banner bad">' + esc(c.message || 'Photos could not read its connection.') + ' <button class="ph-link" data-act="recheck">Try again</button></div>';
     return '';
+  }
+
+  // What is left of a new Mixpeek account, as steps. The page checks by itself.
+  function signupSteps(c) {
+    const s = c.signup || {}, left = (k) => (s.missing || ['card_on_file', 'email_confirmed']).includes(k);
+    const step = (done, head, text) => '<li class="' + (done ? 'done' : '') + '"><b>' + head + '</b><span>' + (done ? 'Done' : text) + '</span></li>';
+    return '<div class="ph-banner ph-steps"><b>Almost there</b><ol>' + step(true, 'Create your Mixpeek account', '')
+      + step(!left('card_on_file'), 'Save a card', 'Nothing is charged. ' + (s.card_url ? '<a class="ph-link" href="' + esc(s.card_url) + '" target="_blank" rel="noopener">Open the card page</a>' : ''))
+      + step(!left('email_confirmed'), 'Confirm your email', 'Press Confirm in the email Mixpeek sent you.') + '</ol><p class="ph-hint">This page moves on by itself when both are done.</p></div>';
+  }
+  async function watchSignup() {
+    clearTimeout(S.signupTimer);
+    const c = connOf('mixpeek');
+    if (c.status !== 'signup_pending' || !S.el) return;
+    if (S.el.offsetParent && !document.hidden) {
+      try {
+        const r = await fetch(API + '/api/photos/mixpeek?check=1', { headers: headers() });
+        const d = await r.json();
+        if (r.ok && d.status) {
+          const n = Object.assign({}, d, { provider: 'mixpeek' });
+          const moved = n.status !== c.status || JSON.stringify(n.signup) !== JSON.stringify(c.signup);
+          S.conns = S.conns.filter((x) => x.provider !== 'mixpeek').concat(n);
+          if (n.status === 'connected') { delete S.libs.mixpeek; toast('Your library is ready'); await useLibrary('mixpeek', false); openAdd(); return; }
+          if (moved && S.src.kind === 'mixpeek') { S.conn = n; render(); }
+        }
+      } catch (e) { console.warn('photos: sign-up not re-checked', e); }
+    }
+    S.signupTimer = setTimeout(watchSignup, 5000);
+  }
+  async function signUp(form) {
+    const btn = form.querySelector('[type=submit]'), msg = form.querySelector('.ph-form-msg');
+    btn.disabled = true; msg.textContent = '';
+    try {
+      const r = await fetch(API + '/api/photos/signup', { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ email: form.elements.email.value.trim(), accept_terms: form.elements.terms.checked }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || ('HTTP ' + r.status));
+      S.conns = S.conns.filter((x) => x.provider !== 'mixpeek').concat(d);
+      closeSheet(); await useLibrary('mixpeek', false); watchSignup();
+    } catch (e) { msg.textContent = e.message; btn.disabled = false; }
   }
 
   function welcome() {
@@ -1417,6 +1461,8 @@
     const act = t.closest('[data-act]'); if (!act) return;
     const a = act.dataset.act;
     if (a === 'connect' || a === 'settings') openSheet(act.dataset.provider);
+    else if (a === 'have-key') openSheet('mixpeek', true);
+    else if (a === 'new-account') openSheet('mixpeek');
     else if (a === 'add') openAdd();
     else if (a === 'find-people') openFindPeople();
     else if (a === 'edit-person') openEditPerson(S.collection.person);
@@ -1500,25 +1546,30 @@
   }
 
   // ── Connection sheet ───────────────────────────────────────────────────
-  function openSheet(which) {
+  function openSheet(which, haveKey) {
     const p = PROVIDER[which] ? which : (PROVIDER[S.src.kind] ? S.src.kind : 'minipeek');
     const o = PROVIDER[p];
     const c = connOf(p);
+    const make = p === 'mixpeek' && !c.configured && !haveKey;
     const layer = S.el.querySelector('.ph-layer');
     const status = c.configured ? '<div class="ph-conn-status ' + (c.status === 'connected' ? 'ok' : 'bad') + '"><i></i>' + (c.status === 'connected' ? 'Connected to <b>' + esc(c.namespace_name || c.namespace) + '</b>' : esc(c.message || 'Not reachable')) + '</div>' : '';
     layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off" data-provider="' + p + '"><div class="ph-sheet-head"><b>Your library</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
       + '<div class="ph-switch wide" role="tablist" aria-label="Where it lives">' + Object.entries(PROVIDER).map(([k, v]) => '<button type="button" role="tab" data-act="settings" data-provider="' + k + '" aria-selected="' + (k === p) + '" class="' + (k === p ? 'on ' : '') + (connOf(k).configured ? 'ok' : '') + '">' + v.label + '<small>' + v.where + '</small></button>').join('') + '</div>'
-      + '<p class="ph-hint">' + o.hint + '</p>' + status
-      + '<label class="ph-field" data-field="endpoint"><span>API endpoint</span><input name="endpoint" class="input" inputmode="url" placeholder="' + o.endpoint + '" value="' + esc(c.endpoint || o.endpoint) + '" required></label>'
-      + (p === 'minipeek' ? '<input name="api_key" type="hidden" value="">' : '<label class="ph-field" data-field="api_key"><span>API key</span><input name="api_key" class="input" type="password" placeholder="' + (c.key_set ? 'Saved. Leave blank to keep it.' : 'mxp_sk_…') + '"></label>')
-      + '<label class="ph-field" data-field="namespace"><span>Namespace</span><input name="namespace" class="input" placeholder="ns_…" value="' + esc(c.namespace || o.namespace) + '" required></label>'
-      + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions">' + (c.configured ? '<button type="button" class="ph-btn" data-act="forget" data-provider="' + p + '">Disconnect</button>' : '<a class="ph-btn" href="' + o.help + '" target="_blank" rel="noopener">' + o.helpLabel + '</a>')
-      + '<span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">' + (c.configured ? 'Save' : 'Connect') + '</button></div></form>';
+      + status + (make ? '<p class="ph-hint">New to Mixpeek? You need an email and a card on file. Nothing is charged to start, and the free allowance is enough to try it with a few hundred photos.</p>'
+        + '<label class="ph-field" data-field="email"><span>Email</span><input name="email" type="email" class="input" placeholder="you@example.com" required></label>'
+        + '<label class="ph-check-row"><input name="terms" type="checkbox" required><span>I agree to <a class="ph-link" href="https://mixpeek.com/terms" target="_blank" rel="noopener">Mixpeek’s terms</a></span></label>'
+        : '<p class="ph-hint">' + o.hint + '</p>'
+        + (p === 'minipeek' ? '<input name="api_key" type="hidden" value="">' : '<label class="ph-field" data-field="api_key"><span>API key</span><input name="api_key" class="input" type="password" placeholder="' + (c.key_set ? 'Saved. Leave blank to keep it.' : 'Paste your Mixpeek key') + '"></label>')
+        + '<details class="ph-more"' + (c.configured ? ' open' : '') + '><summary>Address and library name</summary>'
+        + '<label class="ph-field" data-field="endpoint"><span>Address</span><input name="endpoint" class="input" inputmode="url" placeholder="' + o.endpoint + '" value="' + esc(c.endpoint || o.endpoint) + '" required></label>'
+        + '<label class="ph-field" data-field="namespace"><span>Library (a Mixpeek namespace). A new name makes a new library.</span><input name="namespace" class="input" placeholder="photos" value="' + esc(c.namespace || o.namespace) + '" required></label></details>')
+      + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions">' + (c.configured ? '<button type="button" class="ph-btn" data-act="forget" data-provider="' + p + '">Disconnect</button>' : p === 'mixpeek' ? '<button type="button" class="ph-btn" data-act="' + (make ? 'have-key' : 'new-account') + '">' + (make ? 'I have a key' : 'Create an account') + '</button>' : '<a class="ph-btn" href="' + o.help + '" target="_blank" rel="noopener">' + o.helpLabel + '</a>')
+      + '<span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">' + (make ? 'Create my library' : c.configured ? 'Save' : 'Connect') + '</button></div></form>';
     const form = layer.querySelector('form');
-    form.addEventListener('submit', (e) => { e.preventDefault(); connSave(form); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); if (make) signUp(form); else connSave(form); });
     // At once: a delayed focus pulled the cursor back into this field while
     // someone was already typing in the next one.
-    form.endpoint.focus();
+    (make ? form.elements.email : p === 'mixpeek' ? form.elements.api_key : form.querySelector('[type=submit]')).focus();
   }
   function closeSheet() { const l = S.el && S.el.querySelector('.ph-layer'); if (l && l.querySelector('.ph-sheet')) l.innerHTML = ''; }
 

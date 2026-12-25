@@ -44,9 +44,21 @@ minipeek has no People: its face extractor needs a package amux does not install
 
 Mixpeek's documents carry signed `https` addresses and the browser loads them itself. minipeek names files on this machine, so they come through `/api/photos/media`, which asks minipeek for the file. minipeek serves only files a document in the namespace names. amux passes on pictures and video only, 4 MB at a time.
 
+## Connecting
+
+- **New to Mixpeek:** an email and a tick on the terms (`POST /api/photos/signup`). amux makes the account, keeps its key, and shows what only a person can do: save a card and press Confirm in Mixpeek's email. It checks every 5 seconds, then makes the library and opens Add photos.
+- **With a key:** paste it. The address and library name are filled in. A library that does not exist is made.
+- A library nothing was added to is empty, never an error.
+
+## Place names
+
+A photo with coordinates and no place gets the name of the nearest city within 40 km, worked out in amux (`api/photos_places.rs`) from `~/.amux/photos/places.tsv`. Coordinates are never sent anywhere to be named. `scripts/photos/build_places.py` makes the file from GeoNames (CC BY 4.0, credit them). Without it photos keep their coordinates and have no place.
+
 ## Adding photos
 
 Drop files or folders on the tab, or name a folder on the computer amux runs on. `scripts/photos/import_photos.py` does the work for both backends, as its own process, so an amux deploy does not stop it.
+
+Zip files, as Google Takeout makes, are unpacked first into `Unpacked by amux` beside them, every part before any photo is read, because Google can put a photo and its `.json` in different parts. A missing, unfinished or damaged part stops the import and says which.
 
 1. It finds every photo and video under the folder and hashes each. A hash already in the library is skipped.
 2. It reads the date, place and size: Google Takeout's `.json` beside the file first, then EXIF or the video's own tags.

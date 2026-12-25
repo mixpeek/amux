@@ -160,6 +160,24 @@ class Import(unittest.TestCase):
         self.s.made, self.home = set(), self.home + "2"; os.makedirs(self.home); self.go()
         self.assertEqual(search(), ("mixpeek://amux_photos@v1/photo_vec", 0.129))
 
+    def test_google_takeout_zips_are_unpacked_together_and_a_missing_or_broken_part_stops_first(self):
+        import zipfile
+        def part(n, files):
+            with zipfile.ZipFile(os.path.join(self.dir, f"takeout-20261224T131129Z-1-{n:03}.zip"), "w") as z:
+                for k, v in files.items(): z.writestr(k, v)
+        side = json.dumps({"photoTakenTime": {"timestamp": "1500000000"}, "geoData": {"latitude": 1.5, "longitude": 2.5}})
+        F = "Takeout/Google Photos/Photos from 2017/"
+        part(1, {F + "a.png": png(1), "../../escape.png": png(9)}); part(3, {F + "b.png": png(2)})
+        code, d = self.go(); self.assertEqual((code, d["state"]), (1, "failed")); self.assertIn("Part 2 of takeout-20261224T131129Z-1 is missing", d["error"]); self.assertEqual(self.s.up, {})
+        part(2, {F + "a.png.supplemental-metadata.json": side, "Takeout/archive_browser.html": "x"})
+        self.put("takeout-20261224T131129Z-1-004.zip.crdownload", b"x"); self.assertIn("still downloading", self.go()[1]["error"])
+        os.remove(os.path.join(self.dir, "takeout-20261224T131129Z-1-004.zip.crdownload"))
+        code, d = self.go(); self.assertEqual((code, d["state"], d["found"], d["indexed"]), (0, "done", 2, 2), d)
+        one = next(m for m in self.s.up.values() if m["file_name"] == "a.png"); self.assertEqual((one["taken_at"], one["latitude"]), (1500000000000, 1.5), "its .json was in another part")
+        self.assertFalse(os.path.exists(os.path.join(self.t.name, "escape.png"))); self.assertFalse(os.path.exists(os.path.join(self.dir, "escape.png")))
+        code, d = self.go(); self.assertEqual((d["indexed"], d["skipped"]), (0, 2))
+        self.put("takeout-20261224T131129Z-1-004.zip", b"PK broken"); self.assertIn("damaged or incomplete", self.go()[1]["error"])
+
     def similar_asks(self):
         return self.s.asks["photo_similar"]["stages"][0]["config"]["parameters"]["searches"][0]["query"]
 
