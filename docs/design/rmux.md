@@ -39,6 +39,23 @@ A terminal leaves a `.run` record while it lives. A record whose process is gone
 a crash: the `terminal-recovery` job logs `verdict=terminal_host_lost` and starts
 that worker again, at most three times an hour. The others are not touched.
 
+## When the server goes
+
+A terminal does not need the amux server. On macOS it is a launchd job of its own; on
+Linux it has a systemd scope of its own, or runs under a unit with `KillMode=process`.
+Its socket, screen, history and log are its own too. While the server is stopped, killed,
+frozen or removed, the agent goes on working, and `tmux attach`, `send-keys` and
+`capture-pane` still reach it. A viewer that stops reading is let go. Claude's hooks let
+the work through when the server does not answer; a frozen server costs each one a few
+seconds.
+
+What waits for the server: messages sent through amux, the dashboard, schedules, and
+starting a worker again if its own terminal dies in that time. When the server is back it
+finds the running terminals by their sockets and starts no second agent.
+
+`e2e/chaos/server-down-workers.mjs` proves this for each way the server can go. CI runs it
+on Linux; run it on a Mac for the launchd part.
+
 ## Leaving tmux
 
 A worker still in a tmux server is answered through it (`front::old`). A stopped
