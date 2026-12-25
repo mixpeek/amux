@@ -276,5 +276,16 @@ wait "$w8" "$w8b" 2>/dev/null
 rm -f "$D"/slot-* "$D"/wait-* "$HOME/.amux/locks/detached/$h8" "$HOME/.amux/locks/detached/$$"
 ok "an empty line prints nothing" '[ -z "$(_land_status_precheck_line me)" ]'
 
+echo "a repository that declares its precheck light waits for neither the machine nor a slot"
+R="$TMP/light"; git init -q -b main "$R"; mkdir -p "$R/.amux"
+printf '[amux]\n\tlandPrecheckLight = true\n' > "$R/.amux/land.conf"
+( cd "$R" && git add .amux/land.conf && git -c user.name=t -c user.email=t@t commit -qm conf && git update-ref refs/remotes/origin/main HEAD )
+light() { ( cd "$1" && AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=3 _land_precheck_admit me "$log" enqueue ); }
+rm -f "$D"/slot-* "$D"/wait-*; ln -s "$holder@$(_land_pstart $holder)" "$D/slot-1" 2>/dev/null
+: > "$log"; t0=$(date +%s); light "$R"
+ok "it starts at once on a critical machine with every slot held" '[ $(( $(date +%s) - t0 )) -lt 3 ] && grep -q "verdict=land_precheck_light" "$log" && ! grep -q mem_wait "$log"'
+rm -f "$D"/slot-* "$D"/wait-*; R2="$TMP/heavy"; git init -q -b main "$R2"; : > "$log"; light "$R2"
+ok "a repository that declares nothing still waits (the control)" 'grep -q "verdict=land_precheck_mem_wait" "$log" && ! grep -q precheck_light "$log"'
+
 echo "test-land-precheck-bounds: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

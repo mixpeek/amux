@@ -11114,6 +11114,15 @@ _land_precheck_admit() {
   case "$poll" in ''|*[!0-9]*|0) poll=30 ;; esac
   _LAND_PC_SLOT=""
   t0=$(date +%s)
+  # A LIGHT PRECHECK WAITS FOR NEITHER (2026-12-25, owner P0). The wait and the three
+  # slots bound Mixpeek's prechecks, 149 s p50 and 544 s p90 of type checks and tests.
+  # amux's runs 6 to 10 s, and on a machine that is critical all day each of its lands
+  # stood here the whole 600 s first, after its gate had passed. A repository whose
+  # precheck is that small says so: `landPrecheckLight = true` in .amux/land.conf.
+  if [ "$(_land_cfg --bool --get amux.landPrecheckLight 2>/dev/null || true)" = true ]; then
+    _land_pc_say "$log" "$me" "$phase precheck runs at once: this repository declares it light (verdict=land_precheck_light)"
+    return 0
+  fi
   if _land_pc_is_head; then
     _land_pc_say "$log" "$me" "$phase precheck runs at once: this ticket heads the queue, so it takes no slot and waits on no memory (verdict=land_precheck_head_runs)"
     return 0
