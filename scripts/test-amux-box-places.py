@@ -124,6 +124,24 @@ class Places(unittest.TestCase):
         self.box("up", "--goal", "g", "--place", "acme-gcp", "--dry-run", "--no-accounts")
         self.assertIn("acme-project", self.out + (self.t / "gcloud").read_text())
 
+    def test_a_time_the_account_would_not_allow_is_refused_and_not_cut_short(self):
+        self.up("--ttl", "30h")
+        self.assertIn("ends every box after 24 h", self.out); self.assertEqual(self.calls("ec2 run"), [])
+
+    def test_a_box_in_somebody_elses_cloud_gets_only_the_keys_named_for_it(self):
+        import importlib.util
+        (self.t / "home2/.amux").mkdir(parents=True); (self.t / "home2/.claude").mkdir()
+        (self.t / "home2/.amux/server.env").write_text("ANTHROPIC_API_KEY=ours\nACME_KEY=theirs\nOPENAI_API_KEY=ours-too\n")
+        (self.t / "home2/.claude/CLAUDE.md").write_text("our private instructions")
+        spec = importlib.util.spec_from_file_location("box_mod", BOX); B = importlib.util.module_from_spec(spec); spec.loader.exec_module(B)
+        B.local_home = lambda: self.t / "home2"; B.amux_api = lambda *a, **k: (200, "{}")
+        B._PLACE.update(name="acme", provider="aws", settings={}, title="Acme", ours=False, keys={"ANTHROPIC_API_KEY": "ACME_KEY"})
+        c = B.collect_config(set())
+        self.assertEqual((c["server_env"], c["files"]), ({"ANTHROPIC_API_KEY": "theirs"}, 0))
+        B._PLACE["ours"] = True
+        c = B.collect_config(set())
+        self.assertEqual(c["server_env"].get("ANTHROPIC_API_KEY"), "ours"); self.assertGreater(c["files"], 0)
+
     def test_the_wrong_account_stops_everything(self):
         self.up(FAKE_ACCOUNT=OURS)
         self.assertIn("verdict=box_wrong_account", self.out); self.assertEqual(self.calls("ec2 run"), [])

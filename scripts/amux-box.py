@@ -248,7 +248,8 @@ def use_place(name: str, kept=None) -> dict:
         raise SystemExit(f"amux box: place {name}: " + "; ".join(filter(None, [
             missing and "missing " + ", ".join(missing) + " (never taken from anywhere else)", odd and "not a place's to set: " + ", ".join(odd)])))
     _PLACE.clear()
-    _PLACE.update(name=name, provider=p["provider"], settings=settings, title=p.get("title") or name)
+    _PLACE.update(name=name, provider=p["provider"], settings=settings, title=p.get("title") or name,
+                  ours=p.get("ours") is True, keys={k: str(v) for k, v in (p.get("keys") or {}).items()})
     if p["provider"] == "modal":   # which Modal workspace: a profile in ~/.modal.toml, never this shell's tokens
         for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_PROFILE", "MODAL_ENVIRONMENT"):
             os.environ.pop(k, None)
@@ -319,7 +320,7 @@ def cmd_places(a):
         if name not in have:
             raise SystemExit(f"amux box: no place named {name} in {places_file()}")
         p = have[name]
-        row = {"name": name, "title": p.get("title") or name, "provider": p["provider"], "ok": None, "detail": ""}
+        row = {"name": name, "title": p.get("title") or name, "provider": p["provider"], "ours": p.get("ours") is True, "ok": None, "detail": ""}
         try:
             use_place(name)
             row["where"] = where_line()
@@ -565,7 +566,7 @@ def load(box_id) -> dict:
 
 def save(st):
     if _PLACE and "place" not in st:
-        st["place"] = {k: _PLACE[k] for k in ("name", "provider", "settings", "title")}
+        st["place"] = {k: _PLACE[k] for k in ("name", "provider", "settings", "title", "ours", "keys")}
     p = state_path(st["id"])
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(st, indent=1))
@@ -1370,7 +1371,7 @@ VERIFY_ON_BOX = (
     "curl -sf -m 2 -H 'Metadata-Flavor: Google' "
     "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip "
     "| grep -q . && echo external_ip=present || echo external_ip=none; "
-    "test -z \"$(ls /home/*/.ssh/authorized_keys 2>/dev/null | xargs -r cat 2>/dev/null | grep -v google)\" && echo static_keys=none"
+    "test -z \"$(ls /home/*/.ssh/authorized_keys 2>/dev/null | xargs -r cat 2>/dev/null | grep -vE 'google| box-[a-z0-9-]+$')\" && echo static_keys=none"
 )
 
 
@@ -1441,7 +1442,7 @@ def cmd_verify(a):
             check("idle watchdog installed", "idle_watchdog=ok" in out)
             if is_gcp(st):   # it asks Google's metadata service, which would read "none" anywhere else
                 check("the box sees no public IP", "external_ip=none" in out)
-            check("no static SSH keys on the box", "static_keys=none" in out)
+            check("no SSH key on the box but its own" if is_aws(st) else "no static SSH keys on the box", "static_keys=none" in out)
             if host:
                 providers = host_checks(out, st, check)
                 try:
@@ -1698,7 +1699,32 @@ def filter_env_text(text: str, include: set, denied: dict, where: str) -> str:
     return "\n".join(keep) + "\n"
 
 
+def guest_config(include: set) -> dict:
+    """What a box in somebody else's cloud gets of this server's: nothing but the keys named for it, by the
+    place (`keys`: their name on the box -> the name in server.env here) or --include-key. Our model keys,
+    sign-ins, instructions and settings stay here."""
+    have = {k: v for k, _, v in parse_env_text((local_home() / ".amux" / "server.env").read_text(errors="replace"))} \
+        if (local_home() / ".amux" / "server.env").exists() else {}
+    want = {**{k: k for k in include}, **_PLACE["keys"]}
+    denied = {k: f"{src} is not in server.env" for k, src in want.items() if not have.get(src)}
+    buf = io.BytesIO()
+    tarfile.open(fileobj=buf, mode="w:gz").close()
+    return {"tar": buf.getvalue(), "server_env": {k: have[src] for k, src in want.items() if have.get(src)}, "prefs": {}, "prefs_read": True,
+            "denied": denied, "files": 0, "skipped": []}
+
+
+def guest() -> bool:
+    """A box in a cloud that is not ours (a place without "ours": true)."""
+    return bool(_PLACE) and not _PLACE["ours"]
+
+
 def collect_config(include: set) -> dict:
+    if guest():
+        return guest_config(include)
+    return _collect_config(include)
+
+
+def _collect_config(include: set) -> dict:
     """What the box gets from this server: {tar, server_env, prefs, denied, files, skipped}. Values
     stay in this process and leave it only on the SSH session's stdin."""
     home = local_home()
@@ -2183,6 +2209,10 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
         wanted = ["reach", "bootstrap", "ready", "import", "config", "files", "github", "accounts", "worker"]
     else:
         wanted = ["reach", "ready", "import", "config", "files", "github", "accounts", "worker"]
+    if guest() and not only:
+        wanted = [w for w in wanted if w not in ("import", "accounts")]
+        say(f"verdict=box_guest id={st['id']} place={_PLACE['name']}: our settings, sign-ins and model keys stay here; "
+            f"keys it gets: {', '.join(sorted(_PLACE['keys'])) or 'none'}")
     deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
     while True:
         rc, _, err = on_box(g, st, "true", timeout=90)
@@ -2202,7 +2232,8 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
             record("bootstrap", False, str(e))
             return finish()
         if is_aws(st):
-            login = read_login(st["id"]) or write_login(st["id"])
+            login = read_login(st["id"]) if login_path(st["id"]).exists() else write_login(st["id"])
+            st["owner_login"] = {"email": login["email"], "file": str(login_path(st["id"]))}
             rc, _, err = on_box(g, st, "sudo sh -c 'umask 077; install -d -m 755 /etc/amux; cat > /etc/amux/standalone.env'",
                                 stdin=standalone_env(scrypt_hash(login["password"]), login["email"]), timeout=90)
             if rc != 0:
@@ -3032,6 +3063,9 @@ def host_checks(out: str, st: dict, check) -> dict:
         providers[p] = {"installed": installed, "logged_in": logged, "how": login.partition(":")[2] or None,
                         "logged_in_here": here[p]}
         check(f"{p} CLI installed", installed, kv.get(f"cli_{p}", "unreported"))
+        if guest():   # somebody else's cloud: signed in only with a key its place names for it
+            check(f"{p}: none of our sign-ins is on it", not logged or bool(_PLACE["keys"]), f"box: {login}")
+            continue
         check(f"{p} signed in as it is here", logged or not here[p],
               f"box: {login}; here: {'signed in' if here[p] else 'not signed in'}")
     local_n = len(local_claude_pairs())
@@ -3040,6 +3074,9 @@ def host_checks(out: str, st: dict, check) -> dict:
     except ValueError:
         signed = None
     providers["claude_accounts"] = {"signed_on_box": signed, "local": local_n, "measured": signed is not None}
+    if guest():
+        check("none of our Claude accounts is on it", not signed, f"{signed or 0} on the box")
+        return providers
     check("Claude accounts signed in", signed is not None and signed >= local_n,
           f"{signed if signed is not None else '?'} of {local_n} local account(s)")
     return providers
@@ -3246,8 +3283,9 @@ def main(argv=None):
     pc.add_argument("--json", action="store_true")
     pc.add_argument("--aws-stack", default="", help="save NAME as the place this CloudFormation stack made (cloud/aws/boxes.yaml)")
     pc.add_argument("--aws-region", default="us-east-1")
-    pc.add_argument("--aws-profile", default="", help="the AWS profile that may read the stack and use its role")
-    pc.add_argument("--aws-external-id", default="")
+    pc.add_argument("--aws-profile", default="", help="the AWS profile that may use the role the stack made")
+    pc.add_argument("--aws-external-id-file", default="", help="a file holding the stack's ExternalId, so it is on no command line")
+    pc.add_argument("--ours", action="store_true", help="our own cloud: its boxes get this server's settings, sign-ins and model keys")
     pc.add_argument("--title", default="", help="what people see, e.g. 'Acme (their AWS)'")
     vp = sub.add_parser("verify")
     vp.add_argument("id")
