@@ -209,6 +209,7 @@ pub mod observability;
 pub mod offline_origin;
 pub mod orchestrate;
 pub mod orchestrations;
+pub(crate) mod opportunities;
 pub mod org;
 pub(crate) mod pane_prompts;
 pub mod pages;
@@ -597,6 +598,7 @@ pub fn router_with_connector_transport(
         .merge(intent::routes())
         .merge(intent_store::routes())
         .merge(work::routes())
+        .merge(opportunities::routes())
         .merge(intent_items::routes())
         .merge(worker_exec::routes())
         .merge(chat_threads::routes())
