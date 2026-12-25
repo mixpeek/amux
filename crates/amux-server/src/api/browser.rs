@@ -4382,7 +4382,14 @@ pub(crate) fn download_file_name(asked: Option<&str>, disposition: &str, url: &s
 /// Select element `e`'s contents (JS, `e` in scope), so typed text replaces them.
 const SELECT_E_CONTENTS: &str = "if(typeof e.select==='function'&&('value' in e)){e.select();}\
 else{var r=document.createRange();r.selectNodeContents(e);var s=getSelection();s.removeAllRanges();s.addRange(r);}";
-/// The same for whatever is focused (`type` with replace:true).
+/// True when typed text would be lost: what has focus takes none. A frame, an
+/// embed or a closed shadow root cannot be looked into, so it is let through.
+const NOTHING_TO_TYPE_IN: &str = "(function(){var e=document.activeElement;\
+     while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;\
+     if(document.designMode==='on')return false;\
+     e=e||document.body;if(!e)return true;\
+     return !(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME|FRAME|EMBED|OBJECT)$/.test(e.tagName)||(e.tagName.indexOf('-')>0&&!e.shadowRoot));})()";
+/// The same as SELECT_E_CONTENTS for whatever is focused (`type` with replace:true).
 const SELECT_FOCUSED_CONTENTS: &str = "(function(){var e=document.activeElement;if(!e||e===document.body)return false;\
 if(typeof e.select==='function'&&('value' in e)){e.select();return true}\
 if(e.isContentEditable){var r=document.createRange();r.selectNodeContents(e);var s=getSelection();s.removeAllRanges();s.addRange(r);return true}return false})()";
@@ -4752,6 +4759,15 @@ async fn action_inner(
         }
         "type" => {
             let text = get_str("text").unwrap_or_default();
+            // Text typed while a button, a box or nothing has focus goes nowhere,
+            // and Chrome still answers ok.
+            if cdp.eval(NOTHING_TO_TYPE_IN, 10).await.ok() == Some(json!(true)) {
+                tracing::warn!(session = %session, verdict = "browser_act_refused", code = "no_focus",
+                    measured = true, n_considered = 1, "browser type refused: what has focus takes no text");
+                audited_return!(err(StatusCode::BAD_REQUEST, json!({ "code": "no_focus",
+                    "error": "no field has focus, so the text would go nowhere; nothing was typed",
+                    "hint": "click the field first, or use input with its ref to fill it in one step" })));
+            }
             // replace:true clears the focused field first (select its contents,
             // so the text replaces them through the browser's own input path).
             if body.get("replace").and_then(Value::as_bool) == Some(true) {

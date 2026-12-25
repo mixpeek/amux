@@ -204,7 +204,11 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
             to_chrome.send(Cdp::Text(json!({ "id": next_id, "method": $method, "params": $params }).to_string())).await
         }};
     }
-    if chrome_call!("Page.enable", json!({})).is_err() || chrome_call!("Page.startScreencast", cast(1600, 1600)).is_err() {
+    // A page whose window is minimized or covered is not drawn, so the picture
+    // stands still (measured 2026-12-24: no change shown in 3 s; held awake, 21 to
+    // 120 ms). `browser::keep_awake` runs only for verbs and for two minutes, and
+    // an owner can watch for longer. The emulation ends with this connection.
+    if chrome_call!("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).is_err() || chrome_call!("Page.enable", json!({})).is_err() || chrome_call!("Page.startScreencast", cast(1600, 1600)).is_err() {
         give_up!("the tab closed".into());
     }
     let mut tick = tokio::time::interval(TICK);

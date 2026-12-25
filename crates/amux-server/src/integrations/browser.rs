@@ -5413,7 +5413,16 @@ pub(crate) fn query_js(selector: &str) -> String {
     format!("document.querySelector({})", json!(t))
 }
 
-/// Python `_bu_click_selector`'s resolve-then-click, verbatim in behavior:
+/// Moves focus to `e` as pressing the mouse on it does: to it, or to its nearest
+/// focusable ancestor. `element.click()` moves none, so a worker that clicked a
+/// field and then typed lost the text while both steps said ok (measured in
+/// Chrome 2026-12-24: activeElement stayed the body).
+const FOCUS_AS_A_PRESS_JS: &str = "(function(){var r=e.getRootNode(),f=e;\
+     if(r.activeElement&&e.contains(r.activeElement))return;\
+     for(;f&&f!==e.ownerDocument.body;f=f.parentElement){\
+     if(f.focus){f.focus({preventScroll:true});if(r.activeElement===f)return;}}})();";
+
+/// Python `_bu_click_selector`'s resolve-then-click, plus the focus a press moves:
 /// distinguishes no-match from hidden from clicked, because a click that
 /// silently hits nothing is indistinguishable from one that worked.
 fn selector_click_js(selector: &str) -> String {
@@ -5423,6 +5432,7 @@ fn selector_click_js(selector: &str) -> String {
          e.scrollIntoView({{block:'center'}});\
          var r=e.getBoundingClientRect();\
          if(r.width===0&&r.height===0)return 'NOTVISIBLE';\
+         {FOCUS_AS_A_PRESS_JS}\
          e.click();\
          return 'OK|'+(e.tagName||'')+'|'+((e.textContent||'').trim().slice(0,60));}})()",
         sel = query_js(selector)
@@ -5440,6 +5450,7 @@ fn index_click_js(index: usize) -> String {
          e.scrollIntoView({{block:'center'}});\
          var r=e.getBoundingClientRect();\
          if(!r.width&&!r.height)return 'NOTVISIBLE';\
+         {FOCUS_AS_A_PRESS_JS}\
          e.click();\
          {SECRET_FIELD_JS}\
          return 'OK|'+(e.tagName||'')+'|'+((e.textContent||(amuxSecret(e)?'':e.value)||'').trim().slice(0,60));}})()"
@@ -7984,6 +7995,10 @@ mod tests {
         // Selector JSON-encodes through format!: quotes must survive.
         let js = selector_click_js("a[href=\"x\"]");
         assert!(js.contains("querySelector(\"a[href=\\\"x\\\"]\")"), "{js}");
+        for js in [js, index_click_js(3)] {
+            let focus = js.find("f.focus(").expect("a click moves focus, or typing after it goes nowhere");
+            assert!(focus < js.find("e.click()").unwrap(), "{js}");
+        }
     }
 
     #[test]
