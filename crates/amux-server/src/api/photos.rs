@@ -126,6 +126,7 @@ async fn activate(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Va
 }
 
 /// The connection a read names, or the active one.
+#[allow(clippy::result_large_err)]
 pub(super) fn reading(ctx: &PhotosCtx, q: &HashMap<String, String>) -> Result<(&'static str, MixpeekClient), Response> {
     let p = match q.get("provider") {
         Some(p) => known(p).ok_or_else(unknown_provider)?,
@@ -350,6 +351,13 @@ async fn view(Extension(ctx): Extension<Arc<PhotosCtx>>, Path(provider): Path<St
     if check == Check::NamespaceNotFound && v["last_status"] == json!("signup_pending") && client.create_namespace(ctx.http.as_ref()).await.is_ok() {
         check = client.check(ctx.http.as_ref()).await;
     }
+    // Mixpeek having a bad moment says nothing about the sign-up: keep the
+    // steps, so the page goes on asking and notices the card when it is saved.
+    if v["last_status"] == json!("signup_pending") && matches!(check, Check::Error { .. } | Check::Unreachable { .. }) {
+        log_check(&v, &check);
+        let message = v["signup"]["message"].as_str().unwrap_or("").to_string();
+        return Json(public(&v, "signup_pending", &message)).into_response();
+    }
     let mut v = v;
     v["signup"] = steps(&check);
     v["last_status"] = json!(check.status());
@@ -409,7 +417,16 @@ async fn signup(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Valu
 }
 
 fn log_check(v: &Value, check: &Check) {
-    tracing::info!(endpoint = v["endpoint"].as_str().unwrap_or(""), namespace = v["namespace"].as_str().unwrap_or(""),
+    // What it answered: a check that failed is only explained by its code.
+    let (http, detail) = match check {
+        Check::Connected { .. } => (200, ""),
+        Check::SignupPending { .. } => (403, ""),
+        Check::NamespaceNotFound => (404, ""),
+        Check::KeyRejected { http } => (*http, ""),
+        Check::Error { http, detail } => (*http, detail.as_str()),
+        Check::Unreachable { detail } => (0, detail.as_str()),
+    };
+    tracing::info!(http, detail, endpoint = v["endpoint"].as_str().unwrap_or(""), namespace = v["namespace"].as_str().unwrap_or(""),
         status = check.status(), measured = true, n_considered = 1, verdict = "photos_mixpeek_checked",
         "BYO Mixpeek connection checked");
 }
@@ -655,7 +672,8 @@ mod tests {
     }
 
     /// Mixpeek as a new account meets it. `step`: 0 nothing done, 1 the card is
-    /// saved, 2 open with no library, 3 open with its library.
+    /// saved, 2 open with no library, 3 open with its library, 4 a server
+    /// error, 5 no answer.
     struct NewAccount(std::sync::atomic::AtomicU8);
     #[async_trait::async_trait]
     impl HttpTransport for NewAccount {
@@ -664,6 +682,8 @@ mod tests {
                 0 => json!(["card_on_file", "email_confirmed"]),
                 1 => json!(["email_confirmed"]),
                 2 => return Ok((404, json!({}))),
+                4 => return Ok((503, json!({"error": "busy"}))),
+                5 => return Err("timed out".into()),
                 _ => return Ok((200, json!({"namespace_name": "photos"}))),
             };
             Ok((403, json!({"error": {"code": "agent_signup_not_active", "message": "Finish signing up.", "details": {"missing": missing, "card_setup_url": "https://pay.example/2"}}})))
@@ -738,6 +758,13 @@ mod tests {
         go(1);
         let (_, v) = at(&a, "GET", "/api/photos/mixpeek?check=1", None).await;
         assert_eq!((v["signup"]["missing"].clone(), v["signup"]["card_url"].as_str()), (json!(["email_confirmed"]), Some("https://pay.example/2")));
+        for down in [4, 5] {
+            go(down);
+            let (_, v) = at(&a, "GET", "/api/photos/mixpeek?check=1", None).await;
+            assert_eq!((v["status"].as_str(), v["signup"]["missing"].clone()), (Some("signup_pending"), json!(["email_confirmed"])),
+                "a failed check does not end the sign-up: {v}");
+        }
+        go(1);
         let (_, v) = at(&a, "GET", "/api/photos/connections", None).await;
         assert_eq!((v["active"].as_str(), v["connections"][1]["message"].as_str().unwrap().contains("press Confirm")), (Some("mixpeek"), true));
         go(2);
