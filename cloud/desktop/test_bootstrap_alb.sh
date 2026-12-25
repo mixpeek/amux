@@ -115,6 +115,10 @@ done
 run AMUX_STAFF_USERS=lee; ok "someone who left can still open a session" '[[ $rc == 0 && "$(getent passwd dana | cut -d: -f7)" == */nologin && "$(chage -l dana | sed -n "s/^Account expires.*: //p")" != never && "$(getent passwd lee | cut -d: -f7)" == /bin/bash ]]'
 echo 1 > /srv/egress-rc; run; ok "a server whose way out is open was called finished" '[[ $rc == 1 ]] && grep -q verdict=edge_not_locked /tmp/out.log'; echo 0 > /srv/egress-rc
 printf 401 > /srv/from-here; run; ok "a Caddy that answers this machine was called finished" '[[ $rc == 1 ]] && grep -q verdict=alb_edge_wrong /tmp/out.log'; printf 403 > /srv/from-here
+for v in WORKER_IDENTITY LOOPBACK_TRUST CONNECTOR_TOKEN_SCOPE PUBLISHED_APP_API EMAIL_APPROVAL_SCOPE CAPABILITIES SCHEDULE_AUTHORITY CUSTOMER_ISOLATION; do
+  ok "AMUX_$v does not refuse on a customer's server" 'grep -qx "AMUX_$v=enforce" /home/amux/.amux/server.env'
+done
+ok "workers are not kept to their own folders" '[[ "$(grep -c "^AMUX_CAP_ISOLATION=boundary$" /home/amux/.amux/amux.env)" == 1 ]]'
 echo Kept > /srv/groups/ops; run; ok "a group's own settings were written over" '[[ "$(cat /srv/groups/ops)" == Kept ]]'
 run "AMUX_ALB_COMPANY=Company:example.com,example.org"; ok "the customer's own sign-in did not reach the door with its domains" '[[ $rc == 0 && "$(jq -c .company /etc/amux-door/alb.json)" == "{\"name\":\"Company\",\"domains\":[\"example.com\",\"example.org\"]}" ]]'
 run "AMUX_ALB_COMPANY=Company:"; ok "a customer's sign-in for any address was accepted" '[[ $rc != 0 ]]'

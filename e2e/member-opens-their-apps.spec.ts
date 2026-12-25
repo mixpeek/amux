@@ -22,7 +22,10 @@ test('a group member sees and opens their group\'s approved app, and the app kno
   await owner.goto('/');
   await owner.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN, { timeout: 20000 });
   const [token, ui, origin] = await owner.evaluate(() => [(window as any)._AMUX_AUTH_TOKEN, (window as any)._AMUX_UI_TOKEN, location.origin]);
-  const api = await playwrightRequest.newContext({ baseURL: origin, ignoreHTTPSErrors: true, extraHTTPHeaders: { Authorization: `Bearer ${token}`, 'X-Amux-UI-Token': ui } });
+  // Naming an app's worker takes a person: the owner's browser session, not the token alone.
+  await owner.goto('/?_token=' + encodeURIComponent(token));
+  await owner.waitForURL(/_fresh=1/, { timeout: 20000 });
+  const api = await playwrightRequest.newContext({ baseURL: origin, ignoreHTTPSErrors: true, storageState: await owner.context().storageState(), extraHTTPHeaders: { Authorization: `Bearer ${token}`, 'X-Amux-UI-Token': ui } });
   const must = async (r: any, code: number) => { expect(r.status(), await r.text()).toBe(code); return r.json(); };
   const links: string[] = [];
   const guestContext = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block' });

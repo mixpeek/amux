@@ -1574,7 +1574,7 @@ async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_t
         }
         "board" => execute_board_action(state, &sub.action_target, event_type, &text).await,
         "schedule" => execute_schedule_action(state, &sub.action_target, ev).await,
-        "shell" => execute_shell_action(&sub.action_target, &text).await,
+        "shell" => execute_shell_action(&sub.owner, &sub.action_target, &text).await,
         "notify" => notify_owner(state, sub, &text, ev).await,
         _ => "unsupported_action".to_string(),
     };
@@ -1906,7 +1906,11 @@ async fn execute_schedule_action(state: &AppState, schedule_id: &str, ev: &Value
     }
 }
 
-async fn execute_shell_action(command: &str, _text: &str) -> String {
+async fn execute_shell_action(owner: &str, command: &str, _text: &str) -> String {
+    let command = match super::customer_isolation::server_command(owner, command, None) {
+        Ok(c) => c,
+        Err(why) => return format!("refused:{why}"),
+    };
     match tokio::process::Command::new("bash")
         .arg("-c")
         .arg(command)

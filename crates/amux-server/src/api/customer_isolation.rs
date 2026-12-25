@@ -576,6 +576,39 @@ pub fn wrap(home: &Path, lane: &str, work_dir: &Path, inner: &str) -> Result<Opt
     r
 }
 
+/// A command THIS SERVER runs for a worker (its shell schedule, a schedule's check, an event's shell
+/// action, a card's verify command), as it has to be run: inside the worker's boundary when it has one.
+/// Without this a boundary worker left its boundary by asking amux to run the command instead (found
+/// before the first customer server went live, 2026-12-25). `Err` is the reason it may not run at all.
+/// `also` is one more folder the command needs, such as the checkout a verify command tests.
+pub fn server_command(lane: &str, cmd: &str, also: Option<&Path>) -> Result<String, String> {
+    let home = crate::config::amux_home();
+    let m = mode();
+    if m == Mode::Off || boundary_for(&home, lane).is_none() {
+        return Ok(cmd.to_string());
+    }
+    server_command_in(&home, lane, cmd, also, m, &runner(), &user_home())
+}
+
+fn server_command_in(home: &Path, lane: &str, cmd: &str, also: Option<&Path>, m: Mode, rn: &Runner, hd: &Path) -> Result<String, String> {
+    // Its folder. A lane that has none, or no longer exists, gets an empty one of its own: never the home.
+    let dir = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{lane}.env"))).get("CC_DIR")
+        .map(|d| super::capabilities::normalize(Path::new(d.trim().trim_matches('"'))))
+        .unwrap_or_else(|| home.join("isolation").join("no-folder"));
+    let (r, o, p) = wrap_with(home, lane, &dir, &format!("exec /bin/bash -o pipefail -c {}", super::session_verbs::sh_quote(cmd)), m, rn, || {
+        let mut p = plan_in(home, lane, &dir, hd, &std::env::var("PATH").unwrap_or_default())?;
+        if let Some(a) = also {
+            p.mounts.push(Mount { kind: "rw", path: super::capabilities::normalize(a).to_string_lossy().into_owned(), source: "the checkout this command is about".into() });
+        }
+        Some(p)
+    });
+    let (verdict, detail) = outcome_str(&o);
+    counters::bump(verdict);
+    tracing::info!(session = lane, verdict = %format!("customer_isolation_{verdict}"), %detail, mounts = p.map(|p| p.mounts.len()).unwrap_or(0),
+        measured = true, n_considered = 1, "customer isolation for a command the server runs for a worker");
+    r.map(|w| w.unwrap_or_else(|| cmd.to_string()))
+}
+
 fn state_path(home: &Path) -> PathBuf {
     home.join("isolation").join("launches.json")
 }
@@ -765,6 +798,28 @@ mod tests {
         assert!(!p.mounts.iter().any(|m| m.path.ends_with("sessions") || m.path.ends_with("auth_token")), "{p:?}");
         assert!(has(&p, "hide", ".claude/projects"), "{p:?}");
         assert!(p.mounts.iter().any(|m| m.kind == "tmp" && m.path.contains("isolation/acme/tmp")), "{p:?}");
+    }
+
+    /// A boundary worker's shell schedule ran outside its boundary: `cat ~/.amux/front-door-owner` in one
+    /// was the owner's proof.
+    #[test]
+    fn a_command_the_server_runs_for_a_boundary_worker_runs_inside_it() {
+        let f = setup();
+        let run = |lane: &str, m: Mode, rn: &Runner, also: Option<&Path>| server_command_in(&f.home, lane, "cat ~/x | tail -1", also, m, rn, &f.hd);
+        let w = run("contoso", Mode::Enforce, &Runner::Bwrap, None).unwrap();
+        assert!(w.starts_with("bwrap ") && w.contains(&*f.hd.to_string_lossy()) && w.contains("pipefail") && w.contains("cat ~/x | tail -1"), "{w}");
+        assert!(!w.contains("customers/fabrikam"), "another customer's folder: {w}");
+        assert_eq!(run("contoso", Mode::Report, &Runner::Bwrap, None).unwrap(), "cat ~/x | tail -1", "report changes nothing");
+        assert!(run("contoso", Mode::Enforce, &Runner::Unavailable("no bwrap".into()), None).is_err(), "no runner: it does not run at all");
+        let co = f.hd.join("checkouts/candidate");
+        std::fs::create_dir_all(&co).unwrap();
+        assert!(run("contoso", Mode::Enforce, &Runner::Bwrap, Some(&co)).unwrap().contains("checkouts/candidate"));
+        // The boundary is the whole server's, and the schedule names no worker, or one that is gone.
+        std::fs::write(f.home.join("amux.env"), format!("{KEY}=boundary\n")).unwrap();
+        for lane in ["", "gone"] {
+            let w = run(lane, Mode::Enforce, &Runner::Bwrap, None).unwrap();
+            assert!(w.starts_with("bwrap ") && !w.contains("customers/"), "{lane:?}: {w}");
+        }
     }
 
     #[test]

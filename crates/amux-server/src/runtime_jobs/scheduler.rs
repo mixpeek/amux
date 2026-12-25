@@ -2588,6 +2588,7 @@ impl LiveDeliverer {
                     None => {
                         let files = det::new_run_files(&shell_runs_dir(&sid), SHELL_RUN_LOGS_KEPT)
                             .ok_or_else(|| format!("could not create {}", shell_runs_dir(&sid).display()))?;
+                        let cmd = crate::api::customer_isolation::server_command(&owner, &cmd, None)?;
                         let mut command = det::detached_command(&cmd, &files)
                             .map_err(|e| format!("could not prepare the run's output files: {e}"))?;
                         // The lane's env first, so the owner's secrets and the

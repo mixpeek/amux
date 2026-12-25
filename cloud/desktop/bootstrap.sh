@@ -242,7 +242,7 @@ if [[ "$EDGE" == aws-alb ]]; then DESKTOP_PKGS+=" squid iptables"; fi   # egress
 # shellcheck disable=SC2086  # a list of package names
 apt_install $DESKTOP_PKGS dbus-user-session python3-cryptography \
   tmux git curl wget jq unzip python3 python3-pip python3-yaml ripgrep ffmpeg procps \
-  openssh-client gettext-base build-essential ca-certificates gnupg ufw docker.io \
+  openssh-client gettext-base build-essential ca-certificates gnupg ufw docker.io bubblewrap socat \
   debian-keyring debian-archive-keyring apt-transport-https \
   fonts-noto fonts-noto-color-emoji
 
@@ -573,6 +573,14 @@ if [[ "$EDGE" == aws-alb ]]; then
   for v in HTTPS_PROXY https_proxy; do set_env $v http://127.0.0.1:3128; done
   for v in NO_PROXY no_proxy; do set_env $v localhost,127.0.0.1,::1; done
   set_env NODE_USE_ENV_PROXY 1   # Node reads the two above only when told to
+  # Every check amux ships as "report first" refuses here from the start: a customer's new server has no old habits to break.
+  # A worker proves itself with its own token, an app with its own, and being on this machine proves nothing.
+  for v in WORKER_IDENTITY LOOPBACK_TRUST CONNECTOR_TOKEN_SCOPE PUBLISHED_APP_API EMAIL_APPROVAL_SCOPE CAPABILITIES SCHEDULE_AUTHORITY CUSTOMER_ISOLATION; do
+    set_env "AMUX_$v" enforce
+  done
+  # Each worker runs where the rest of the home, and all of amux's own files, are not there: the owner's proof above all.
+  # Folders two workers share are granted by name (AMUX_CAP_FOLDERS).
+  as_user bash -c 'set -e; f=~/.amux/amux.env; umask 077; touch "$f"; grep -q "^AMUX_CAP_ISOLATION=" "$f" || echo AMUX_CAP_ISOLATION=boundary >> "$f"'
 fi
 # A pinned server changes only through update.sh --to, never from the dashboard's Pull button.
 if [[ "$UPDATES" == pinned ]]; then env_without AMUX_REPO_DIR </dev/null; env_without AMUX_ACTIVATION_ROLLBACK </dev/null; fi

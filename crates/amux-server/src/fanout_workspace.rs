@@ -546,7 +546,9 @@ where
     let tool_path = verification_tool_path(permit).await?;
     let tool_path = if path_prefix.is_empty() { tool_path } else { format!("{path_prefix}:{tool_path}") };
     for command in commands {
-        let mut cmd = verification_process(&tool_path,candidate,command);
+        let lane = workspace.branch.trim_start_matches("amux/fanout/");
+        let inside = crate::api::customer_isolation::server_command(lane, command, Some(std::path::Path::new(candidate)))?;
+        let mut cmd = verification_process(&tool_path,candidate,&inside);
         cmd.env(
             "AMUX_SESSION",
             workspace.branch.trim_start_matches("amux/fanout/"),
