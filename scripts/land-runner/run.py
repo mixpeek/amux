@@ -11,7 +11,7 @@ exactly base..head, whatever main has done since, and a commit already on main c
 Verdicts: land_pass, land_fail, land_unmeasured (no answer; never a pass). The review is the
 caller's. Changes to [owner] paths are unmeasured here: their approval lives on the owner's server.
 """
-import argparse, fcntl, glob, hashlib, io, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time
+import argparse, fcntl, glob, hashlib, io, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, time, types
 import urllib.request
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -225,6 +225,25 @@ def prepare(work, base, head, state):
     return src
 
 
+def start_meter(work, base):
+    """The base commit's scripts/land_usage.py, started, or None. This file runs alone, outside any
+    checkout, so the module is read from git. It records; it never fails a check."""
+    try:
+        m = types.ModuleType("land_usage")
+        exec(compile(git(work, "show", base + ":scripts/land_usage.py"), "land_usage.py", "exec"), m.__dict__)
+        return m.Meter().start()
+    except Exception as e:
+        print("verdict=land_runner_usage_unmeasured why=%s" % str(e)[:200], flush=True)
+        return None
+
+
+def without_points(v):
+    """`v` without the sampled points, for the job log; the artifact keeps them."""
+    if isinstance(v, dict):
+        return {k: without_points(x) for k, x in v.items() if k != "samples"}
+    return v
+
+
 def print_gate_log(path="~/.amux/logs/land-gate.log"):
     """The gate's own verdict lines: where its time went and how much of the build was reused. The
     file is on the pod, which is gone a minute later."""
@@ -242,6 +261,7 @@ def main():
         ap.add_argument("--" + k, required=True)
     a = ap.parse_args()
     t0, work, root, state = time.time(), os.getcwd(), os.path.expanduser("~/land-state"), None
+    meter = None
     out = {"id": a.id, "base": a.base, "head": a.head, "verdict": "land_unmeasured", "blocked_by": [],
            "failing": [], "flaky": [], "inherited": [], "run_url": os.environ.get("LAND_RUN_URL", "")}
     try:
@@ -250,6 +270,7 @@ def main():
         why = refuse(work, a.base, a.head)
         if why:
             raise RuntimeError(why)
+        meter = start_meter(work, a.base)
         state, said = claim_slot(root)
         print(said, flush=True)
         out["warm"], out["cold_because"] = "warm=true" in said, said.rsplit("=", 1)[1]
@@ -265,6 +286,9 @@ def main():
         src = prepare(work, a.base, a.head, state)
         print(ensure_node(src, root), flush=True)
         prep = time.time() - t0
+        if meter:
+            meter.sample()
+            out["prep_usage"] = meter.usage()
         env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_BASE_TARGET=base_target,
                    NVM_DIR=os.path.join(root, ".nvm"), AMUX_LAND_GATE_TREES=trees, AMUX_LAND_GATE_ONE_BUILD="1", AMUX_CARGO_SPLIT_LIB_TESTS="0", AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
@@ -296,15 +320,19 @@ def main():
             v, why = explain_unmeasured(os.path.join(trees, "land"), a.base, a.head, env)
             failing = why + failing
         out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
-                   legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs"), "summary": l.get("summary")} for k, l in rec["legs"].items()})
+                   legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs"), "summary": l.get("summary"),
+                             **{x: l[x] for x in ("usage", "steps") if x in l}} for k, l in rec["legs"].items()})
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
         out["failing"] = [str(e)[-800:]]
+    if meter:
+        meter.stop()
+        out["usage"] = meter.usage()
     if state:
         mark_slot(state, True)
     out["secs"] = round(time.time() - t0)
     with open(a.out, "w") as f:
         json.dump(out, f, indent=1)
-    print(json.dumps(out, indent=1))
+    print(json.dumps(without_points(out), indent=1))
     print("verdict=%s id=%s secs=%d" % (out["verdict"], a.id, out["secs"]))
     return 0 if out["verdict"] == "land_pass" else 1
 

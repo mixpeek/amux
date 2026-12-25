@@ -38,7 +38,7 @@ an agent's push of commits no passing receipt covers (AMUX_LAND_GATE_REQUIRED=0
 turns that off; AMUX_SKIP_LAND_GATE=1 with AMUX_SKIP_LAND_GATE_REASON skips it
 once, logged). Log: ~/.amux/logs/land-gate.log.
 """
-import argparse, fcntl, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import argparse, contextlib, fcntl, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 import urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +57,45 @@ TURN_ENV = "AMUX_CARGO_TURN_FILE"
 E2E_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_E2E_TIMEOUT_S", "2400"))
 MIGRATIONS = "crates/amux-server/migrations/"
 SMOKE_FALLBACK = ["worker-toolbar-boot.spec.ts", "settings-layout.spec.ts"]
+
+
+def start_meter():
+    """What each leg uses (scripts/land_usage.py). A record: without it the gate runs the same."""
+    try:
+        import land_usage
+        return land_usage.Meter().start()
+    except Exception as e:
+        log("verdict=land_usage_unmeasured why=%s" % str(e)[:200])
+        return None
+
+
+METER = None  # set by gate()
+
+
+@contextlib.contextmanager
+def metered(name):
+    if METER is None:
+        yield
+        return
+    with METER.leg(name):
+        yield
+
+
+def record_usage(legs):
+    """Put each leg's use on it, and the Rust leg's build and test apart."""
+    if METER is None:
+        return
+    METER.stop()
+    for name in sorted(METER.legs):
+        leg, _, part = name.partition(".")
+        if leg not in legs or str(legs[leg].get("verdict", "")).endswith(("_skipped", "_none", "_not_affected", "_not_needed")):
+            continue
+        u = METER.usage(name)
+        if part:
+            u.pop("samples", None)  # the leg's own points cover it
+            legs[leg].setdefault("steps", {})[part] = u
+        else:
+            legs[leg]["usage"] = u
 
 
 def sh_from_turn(cmd, cwd, env, timeout):
@@ -1259,7 +1298,8 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         log("verdict=rust_build_scoped targets=%s" % " ".join(scope))
     if one_build():
         try:
-            build_once(cargo, tree, env, scope, timeout)
+            with metered("rust.build" if tree not in _base_trees else "rust.build_main"):
+                build_once(cargo, tree, env, scope, timeout)
         finally:
             _server["ready"].set()
     else:
@@ -1273,8 +1313,11 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         expr = pruned
     cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
     t_run = time.time()
+    # First pass only: a rerun of a few failures would overwrite the numbers of the real run.
+    step = "rust.tests" if METER is not None and "rust.tests" not in METER.legs else "rust.tests_again"
     try:
-        r = sh(cmd, cwd=tree, env=env, timeout=timeout)
+        with metered(step):
+            r = sh(cmd, cwd=tree, env=env, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return None, ran_out(e, timeout), time.time() - t0
     text = r.stdout + r.stderr
@@ -3002,6 +3045,8 @@ def quarantine_update(legs, extra=(), card=quarantine_card, now=time.time):
 
 
 def gate(a):
+    global METER
+    METER = start_meter()
     repo = git(".", "rev-parse", "--show-toplevel").strip()
     sh(["git", "-C", repo, "fetch", "-q", "origin", "main"], timeout=300)
     main = git(repo, "rev-parse", "origin/main").strip()
@@ -3062,8 +3107,9 @@ def gate(a):
             return
         import land_review
         try:
-            r = land_review.run(tree, main, composed, tier, land_review.change_key(repo, base, head),
-                                a.model, "origin/main")
+            with metered("review"):
+                r = land_review.run(tree, main, composed, tier, land_review.change_key(repo, base, head),
+                                    a.model, "origin/main")
             review_out["r"] = r
         except Exception as e:  # the review is a leg, never the gate's crash
             review_out["r"] = {"verdict": "review_unmeasured", "errors": [str(e)], "open": [], "blocking": []}
@@ -3077,11 +3123,14 @@ def gate(a):
 
     def do_side():
         try:
-            side["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
+            with metered("e2e"):
+                side["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
             added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
-            side["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
-            side["push_hooks"] = ({"verdict": "push_hooks_skipped", "why": skip} if skip
-                                  else push_hooks_leg(repo, tree, composed, main, files))
+            with metered("checks"):
+                side["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
+            with metered("push_hooks"):
+                side["push_hooks"] = ({"verdict": "push_hooks_skipped", "why": skip} if skip
+                                      else push_hooks_leg(repo, tree, composed, main, files))
         except Exception as e:  # a leg is never the gate's crash
             side.setdefault("e2e", {"verdict": "e2e_unmeasured", "detail": str(e)})
             side.setdefault("checks", {"verdict": "checks_unmeasured", "detail": str(e)})
@@ -3099,8 +3148,9 @@ def gate(a):
         ts = threading.Thread(target=do_side)
     ts.start()
     if "rust" not in legs:
-        legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
-            repo, tree, files, base_tree, composed, legs["load"], e2e_ci=e2e_ci)
+        with metered("rust"):
+            legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
+                repo, tree, files, base_tree, composed, legs["load"], e2e_ci=e2e_ci)
     _server["ready"].set()  # no Rust test was affected, or the leg never built: e2e builds its own
     ts.join()
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
@@ -3116,6 +3166,7 @@ def gate(a):
         time.time() - t_legs, legs["rust"].get("secs", "-"), legs["e2e"].get("secs", "-"),
         (review_out.get("r") or {}).get("secs", "-")))
     legs["review"] = review_out.get("r") or {"verdict": "review_unmeasured"}
+    record_usage(legs)
     blocking = BLOCKING
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
     rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values())), "head": head, "base": base,
