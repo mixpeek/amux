@@ -877,6 +877,12 @@ def rust_filter(files, pkgs, tree=None):
             else:
                 for mod in module_paths(tree, pkgs, f):
                     clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, mod))
+        elif tm and test_binary(rest) and tree and not os.path.exists(os.path.join(tree, f)):
+            # The change deletes this test file, so there is no binary to run.
+            # Naming it made nextest refuse the whole filter and no Rust test
+            # ran (2026-12-25, tests/mdai_live_e2e.rs).
+            tests_scoped.add(pkg)
+            log("verdict=rust_test_file_deleted file=%s" % f)
         elif tm and test_binary(rest):
             edited.add(test_binary(rest))
             tests_scoped.add(pkg)

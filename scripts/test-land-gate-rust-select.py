@@ -72,6 +72,10 @@ s = sel(["crates/srv/tests/suite/main.rs"])
 check("(package(=amux-server) & binary(=suite))" in s, "a tests/<dir>/main.rs binary still runs by name")
 s = sel(["crates/srv/tests/golden.rs"])
 check("(package(=amux-server) & binary(=golden))" in s, "a changed test file still runs")
+s = sel(["crates/srv/tests/gone.rs", "crates/srv/tests/golden.rs"])
+check(not any("binary(=gone)" in c for c in s) and "(package(=amux-server) & binary(=golden))" in s,
+      "a deleted test file is not asked for, and the rest of the change still runs: %s" % sorted(s))
+check("verdict=rust_test_file_deleted file=crates/srv/tests/gone.rs" in open(g.LOG).read(), "and the log says so")
 
 # 2. a CLI-only change
 s = sel(["amux"])
