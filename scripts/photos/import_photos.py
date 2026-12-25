@@ -114,10 +114,10 @@ class Api:
                 return False
             raise
 
-    def namespace(self):
+    def namespace(self, extractor=None):
         """The namespace, with the extractor in it. A new Mixpeek workspace has only its default extractor, and a
         collection that names another is refused until the namespace lists it."""
-        need = {"feature_extractor_name": EXTRACTOR, "version": "v1"}
+        need = {"feature_extractor_name": extractor or EXTRACTOR, "version": "v1"}
         if not self.has("/namespaces/" + self.ns):
             self.call("POST", "/namespaces", {"namespace_name": self.ns, "description": "Photos and videos.", "feature_extractors": [need]})
             # Mixpeek answers 403 for a new namespace for a few seconds.
@@ -167,6 +167,33 @@ class Api:
                 "stages": [{"stage_name": "find", "stage_id": "feature_search", "stage_type": "filter", "config": {
                     "stage_id": "feature_search", "parameters": {"final_top_k": 40, "searches": [
                         {"feature_uri": URI, "top_k": 40, "query": ask}]}}}]})
+
+    def all(self, path, size=200, **body):
+        """Every row of a list call, page by page."""
+        out = []
+        while True:
+            v = self.call("POST", path, {"limit": size, "offset": len(out), **body})
+            rows = v.get("results") or v.get("documents") or []
+            out += rows
+            self.tick()
+            if not rows:
+                return out
+
+    def run(self, objects, collection, tick):
+        """One batch over these objects, waited for."""
+        b = self.call("POST", "/buckets/photos/batches", {"object_ids": objects, "collection_ids": [collection]})["batch_id"]
+        self.call("POST", f"/buckets/photos/batches/{b}/submit", {})
+        pause = 1
+        while True:
+            v = self.call("GET", f"/buckets/photos/batches/{b}")
+            state = str(v.get("status")).upper()
+            if state in DONE:
+                if state not in ("COMPLETED", "COMPLETED_WITH_ERRORS"):
+                    raise Refused(200, str(v.get("failure_reason") or v.get("error") or f"the batch ended {state}"))
+                return v
+            tick(v)
+            time.sleep(pause)
+            pause = min(pause * 1.5, 5)
 
     def add(self, name, jpeg, fields):
         up = self.call("POST", "/buckets/photos/uploads", {"filename": name, "content_type": "image/jpeg", "file_size_bytes": len(jpeg),
@@ -400,14 +427,79 @@ def scan(folder):
     return out
 
 
+FACES, FACE_VECTOR = "face_identity_extractor", "insightface__arcface"
+
+
+def load(path, empty):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return empty
+
+
+def find_people(api, st, home, stop):
+    """Faces in every picture of the library, then who is who, in people.json. A picture is sent once: Mixpeek
+    looks again, and bills again, at one it found no face in. The names stay in people-edits.json here and are never sent."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves it off; it is amux's own folder
+    import people
+    st.write(True, phase="preparing")
+    api.namespace(FACES)
+    if not api.has("/collections/faces"):
+        api.call("POST", "/collections", {
+            "collection_name": "faces", "description": "One document per face, for People.",
+            "source": {"type": "bucket", "bucket_ids": [api.call("GET", "/buckets/photos")["bucket_id"]]},
+            "feature_extractor": {"feature_extractor_name": FACES, "version": "v1", "input_mappings": {"image": "image"},
+                                  "field_passthrough": [{"source_path": "photo_id"}]}})
+    faces_in = api.call("GET", "/collections/faces")["collection_id"]
+    rows = api.all("/buckets/photos/objects/list")
+    objects, sizes = [o["object_id"] for o in rows], {o.get("photo_id"): (o.get("px_width"), o.get("px_height")) for o in rows}
+    if not objects:
+        raise ValueError("There are no photos in this library yet.")
+    out, edits = os.path.join(home, "people.json"), load(os.path.join(home, "people-edits.json"), {})
+    sent_file = os.path.join(home, "people-sent.json")
+    sent = set(load(sent_file, []))
+    objects, size = [o for o in objects if o not in sent], BATCH["mixpeek"]
+    st.write(True, phase="faces", found=len(objects))
+    for i in range(0, len(objects), size):
+        if stop["now"]:
+            raise Stopped()
+        part = objects[i:i + size]
+        api.run(part, faces_in, lambda v: st.write(batch_percent=percent(v)))
+        sent.update(part)
+        with open(sent_file + ".part", "w", encoding="utf-8") as f:
+            json.dump(sorted(sent), f)
+        os.replace(sent_file + ".part", sent_file)
+        st.write(True, done=i + len(part), batch_percent=None)
+    st.write(True, phase="grouping")
+    faces = {}
+    for d in api.all("/collections/faces/documents/list", return_vectors=True):
+        v, b, (w, h) = d.get(FACE_VECTOR), d.get("bbox") or {}, sizes.get(d.get("photo_id"), (None, None))
+        if not v or not d.get("photo_id"):
+            continue
+        box = None
+        if w and h and all(k in b for k in ("x1", "y1", "x2", "y2")):
+            shrunk = min(1, SIDE / max(w, h))  # the box is on the preview that was sent
+            box = [round(min(1, max(0, b[k] / (n * shrunk))), 4) for k, n in (("x1", w), ("y1", h), ("x2", w), ("y2", h))]
+        faces[d["document_id"]] = {"id": d["document_id"], "photo_id": d["photo_id"], "vector": v, "quality": d.get("quality_score"), "box": box}
+    before = load(out, {}).get("groups") or {}
+    groups = people.carry(people.group(faces.values(), joined=edits.get("joined") or []), before)
+    with open(out + ".part", "w", encoding="utf-8") as f:
+        json.dump({"people": people.describe(groups, faces), "groups": groups, "faces": len(faces), "at": time.time()}, f)
+    os.replace(out + ".part", out)
+
+
 def main():
     a = argparse.ArgumentParser()
-    for n in ("endpoint", "namespace", "dir", "home"):
+    for n in ("endpoint", "namespace", "home"):
         a.add_argument("--" + n, required=True)
+    what = a.add_mutually_exclusive_group(required=True)
+    what.add_argument("--dir")
+    what.add_argument("--people", action="store_true")
     a.add_argument("--provider", choices=list(BATCH), default="minipeek")
     a = a.parse_args()
     os.makedirs(a.home, exist_ok=True)
-    st = Status(a.home, dir=a.dir, namespace=a.namespace)
+    st = Status(a.home, dir=a.dir, namespace=a.namespace, job="people" if a.people else "import")
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
     api = Api(a.endpoint, a.namespace, os.environ.get("PHOTOS_API_KEY"), st.write)
@@ -444,7 +536,8 @@ def main():
         if not objects:
             return
         st.write(True, phase="indexing", batch_percent=None, eta_s=None)
-        b = api.call("POST", "/buckets/photos/batches", {"object_ids": [o for o, _ in objects]})
+        # Named, or the batch would run every collection on this bucket: faces cost extra and are asked for on their own.
+        b = api.call("POST", "/buckets/photos/batches", {"object_ids": [o for o, _ in objects], "collection_ids": [photos_in]})
         api.call("POST", f"/buckets/photos/batches/{b['batch_id']}/submit", {})
         pause = 0.3
         while True:
@@ -470,11 +563,16 @@ def main():
         st.write(True, phase="reading", batch_percent=None)
 
     try:
+        if a.people:
+            find_people(api, st, a.home, stop)
+            st.write(True, state="done", phase="done", batch_percent=None, finished=time.time())
+            return 0
         files = scan(a.dir)
         st.write(True, found=len(files), phase="preparing")
         if not files:
             raise ValueError("There are no photos or videos in this folder.")
         api.prepare()
+        photos_in = api.call("GET", "/collections/photos")["collection_id"]
         st.write(True, phase="reading")
         with open(index_path, "a", encoding="utf-8") as index:
             for i, path in enumerate(files):

@@ -30,6 +30,16 @@ The filters run after retrieval, so a narrow one over a large library can leave 
 
 Retrain: `OMP_NUM_THREADS=1 python3 scripts/photos/train_query_classifier.py --write`. It prints scores on hand-written queries beside a keyword baseline.
 
+## People
+
+On a Mixpeek library, **Find people** in Explore groups photos by who is in them. It runs only when asked, after showing the price, because it costs extra and Mixpeek then holds a vector for each face.
+
+`import_photos.py --people` sends each picture once to a second collection, `faces` (`face_identity_extractor`), reads all the face vectors back, and `people.py` groups them here. A face under 0.3 quality is ignored. Two faces are one person at a cosine of 0.45, a starting point: on 12 public photos the closest two different people scored 0.297, and nobody appeared twice. Set it on a real library.
+
+Results, names and merges live beside the import files: `people.json`, `people-edits.json`, `people-sent.json`. Names are never sent. A group keeps its id between runs, and people merged by hand stay merged.
+
+minipeek has no People: its face extractor needs a package amux does not install.
+
 ## Media
 
 Mixpeek's documents carry signed `https` addresses and the browser loads them itself. minipeek names files on this machine, so they come through `/api/photos/media`, which asks minipeek for the file. minipeek serves only files a document in the namespace names. amux passes on pictures and video only, 4 MB at a time.
