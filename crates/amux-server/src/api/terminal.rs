@@ -24,21 +24,38 @@
 //! This is no new capability: the same bearer/ui-token auth guards it, and an
 //! agent that can reach this endpoint can already run shell on this box.
 //!
+//! `GET /api/terminal/{id}/ws[?replay=1]` is the live transport the SPA prefers
+//! (2026-12-25, docs/perf/terminal-hillclimb-2026-12-25.md): a WebSocket that
+//! carries output down as binary frames the moment the PTY produces it, and
+//! keys up as binary frames, with `{"t":"resize","cols","rows"}` text frames for
+//! size. The server sends `{"t":"exit"}` when the shell ends and
+//! `{"t":"exit","reason":"gone"}` for an id it does not hold (the server
+//! restarted). `replay=1` first repaints the last REPLAY_CAP bytes, so a
+//! reloaded page reattaches to a shell with its screen. The long-poll above
+//! stays as the fallback for a client whose socket cannot open. A socket from
+//! another origin is refused: a WebSocket is not covered by CORS.
+//!
+//! Undelivered output is capped at PENDING_CAP per shell. Before, a shell
+//! printing with no page reading it grew the server's memory without bound
+//! until the idle reaper ran an hour later.
+//!
 //! Every blocking PTY op runs on `spawn_blocking` — portable-pty is sync and
 //! the long-poll wait would otherwise stall the async executor (the exact
 //! class the sessions single-flight fix was about).
 
 use super::AppState;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxPath, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -48,6 +65,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}/input", post(input))
         .route("/{id}/resize", post(resize))
         .route("/{id}/output", get(output))
+        .route("/{id}/ws", get(ws))
         .route("/{id}", delete(kill))
 }
 
@@ -64,8 +82,43 @@ struct Session {
 
 struct Shared {
     buf: Mutex<Vec<u8>>,
+    /// The last REPLAY_CAP bytes of output, delivered or not: what a
+    /// reattaching page repaints.
+    replay: Mutex<VecDeque<u8>>,
     cv: Condvar,
+    /// Wakes the WebSocket writer (the long-poll waits on `cv`).
+    notify: tokio::sync::Notify,
     alive: AtomicBool,
+    /// Output bytes dropped at PENDING_CAP because nothing was reading.
+    dropped: AtomicU64,
+    /// Open WebSockets: a shell somebody is watching is never idle-reaped.
+    viewers: AtomicUsize,
+}
+
+/// Undelivered output kept per shell.
+const PENDING_CAP: usize = 4 << 20;
+/// Recent output a reattaching page repaints.
+const REPLAY_CAP: usize = 256 << 10;
+
+/// Append `chunk`, then drop the oldest bytes once `buf` passes `cap` by a
+/// quarter (so a full buffer is not shifted on every read). Returns how many
+/// bytes were dropped.
+fn push_capped(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) -> usize {
+    buf.extend_from_slice(chunk);
+    if buf.len() <= cap + cap / 4 {
+        return 0;
+    }
+    let cut = buf.len() - cap;
+    buf.drain(..cut);
+    cut
+}
+
+/// Append `chunk` to a ring that keeps only the newest `cap` bytes.
+fn push_ring(ring: &mut VecDeque<u8>, chunk: &[u8], cap: usize) {
+    let chunk = if chunk.len() > cap { &chunk[chunk.len() - cap..] } else { chunk };
+    let over = (ring.len() + chunk.len()).saturating_sub(cap);
+    ring.drain(..over);
+    ring.extend(chunk.iter().copied());
 }
 
 fn store() -> &'static Mutex<HashMap<String, Session>> {
@@ -95,7 +148,7 @@ fn reap_idle(map: &mut HashMap<String, Session>) {
     let cutoff = idle_secs();
     let dead: Vec<String> = map
         .iter()
-        .filter(|(_, s)| s.last_activity.elapsed().as_secs() > cutoff)
+        .filter(|(_, s)| s.last_activity.elapsed().as_secs() > cutoff && s.shared.viewers.load(Ordering::SeqCst) == 0)
         .map(|(k, _)| k.clone())
         .collect();
     for id in dead {
@@ -157,6 +210,8 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
     let mut cmd = CommandBuilder::new(&shell);
     cmd.env("TERM", "xterm-256color");
+    // xterm.js draws 24-bit color; programs only use it when told.
+    cmd.env("COLORTERM", "truecolor");
     // `/api/settings/env` is a runtime file update; it intentionally does not
     // mutate Rust's process-global environment. Resolve the current file-backed
     // values for every new terminal so a key the UI just saved is usable from
@@ -184,8 +239,12 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared {
         buf: Mutex::new(Vec::new()),
+        replay: Mutex::new(VecDeque::new()),
         cv: Condvar::new(),
+        notify: tokio::sync::Notify::new(),
         alive: AtomicBool::new(true),
+        dropped: AtomicU64::new(0),
+        viewers: AtomicUsize::new(0),
     });
     // Reader thread: drain the PTY into the shared buffer and wake any waiting
     // long-poll. Ends (marking the session dead) on EOF/exit.
@@ -196,16 +255,27 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
             match reader.read(&mut tmp) {
                 Ok(0) => break,
                 Ok(n) => {
+                    let chunk = &tmp[..n];
                     if let Ok(mut b) = sh.buf.lock() {
-                        b.extend_from_slice(&tmp[..n]);
+                        let cut = push_capped(&mut b, chunk, PENDING_CAP);
+                        if cut > 0 && sh.dropped.fetch_add(cut as u64, Ordering::Relaxed) == 0 {
+                            tracing::warn!(target: "amux::terminal", verdict = "terminal_output_dropped",
+                                cap = PENDING_CAP, dropped = cut, measured = true, n_considered = 1,
+                                "a terminal's undelivered output passed its cap; the oldest bytes were dropped (no page is reading it)");
+                        }
+                    }
+                    if let Ok(mut r) = sh.replay.lock() {
+                        push_ring(&mut r, chunk, REPLAY_CAP);
                     }
                     sh.cv.notify_all();
+                    sh.notify.notify_one();
                 }
                 Err(_) => break,
             }
         }
         sh.alive.store(false, Ordering::SeqCst);
         sh.cv.notify_all();
+        sh.notify.notify_one();
     });
     let id = next_id();
     let mut map = store().lock().map_err(|_| "store poisoned".to_string())?;
@@ -235,14 +305,7 @@ async fn input(AxPath(id): AxPath<String>, body: Option<Json<InputBody>>) -> Res
         let bytes = crate::integrations::email::base64url_decode(&data)
             .or_else(|_| b64_std_decode(&data))
             .map_err(|_| "input data is not valid base64".to_string())?;
-        let mut map = store().lock().map_err(|_| "store poisoned".to_string())?;
-        let Some(s) = map.get_mut(&id) else {
-            return Ok(false);
-        };
-        s.writer.write_all(&bytes).map_err(|e| e.to_string())?;
-        let _ = s.writer.flush();
-        s.last_activity = Instant::now();
-        Ok(true)
+        write_pty(&id, &bytes)
     })
     .await;
     match res {
@@ -276,20 +339,7 @@ async fn resize(AxPath(id): AxPath<String>, body: Option<Json<ResizeBody>>) -> R
             .into_response();
     };
     let res = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-        let mut map = store().lock().map_err(|_| "store poisoned".to_string())?;
-        let Some(s) = map.get_mut(&id) else {
-            return Ok(false);
-        };
-        s.master
-            .resize(PtySize {
-                rows: rows.max(1),
-                cols: cols.max(1),
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| e.to_string())?;
-        s.last_activity = Instant::now();
-        Ok(true)
+        resize_pty(&id, cols, rows)
     })
     .await;
     match res {
@@ -359,6 +409,164 @@ async fn output(AxPath(id): AxPath<String>, Query(q): Query<OutputQ>) -> Respons
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
+    }
+}
+
+/// Write `bytes` to the shell's PTY. Ok(false): no such terminal.
+fn write_pty(id: &str, bytes: &[u8]) -> Result<bool, String> {
+    let mut map = store().lock().map_err(|_| "store poisoned".to_string())?;
+    let Some(s) = map.get_mut(id) else {
+        return Ok(false);
+    };
+    s.writer.write_all(bytes).map_err(|e| e.to_string())?;
+    let _ = s.writer.flush();
+    s.last_activity = Instant::now();
+    Ok(true)
+}
+
+/// Resize the shell's PTY. Ok(false): no such terminal.
+fn resize_pty(id: &str, cols: u16, rows: u16) -> Result<bool, String> {
+    let mut map = store().lock().map_err(|_| "store poisoned".to_string())?;
+    let Some(s) = map.get_mut(id) else {
+        return Ok(false);
+    };
+    s.master
+        .resize(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| e.to_string())?;
+    s.last_activity = Instant::now();
+    Ok(true)
+}
+
+#[derive(serde::Deserialize, Default)]
+struct WsQ {
+    #[serde(default)]
+    replay: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct WsCtl {
+    t: String,
+    #[serde(default)]
+    cols: u16,
+    #[serde(default)]
+    rows: u16,
+}
+
+async fn ws(
+    upgrade: WebSocketUpgrade,
+    AxPath(id): AxPath<String>,
+    Query(q): Query<WsQ>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if super::rt::cross_origin(&headers, &uri) {
+        let origin = headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
+        tracing::warn!(target: "amux::terminal", origin, verdict = "terminal_ws_cross_origin_refused",
+            measured = true, n_considered = 1, "terminal socket from another origin refused");
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "cross-origin terminal socket refused" }))).into_response();
+    }
+    let shared = store().lock().ok().and_then(|mut m| {
+        m.get_mut(&id).map(|s| {
+            s.last_activity = Instant::now();
+            s.shared.clone()
+        })
+    });
+    let replay = q.replay.is_some_and(|v| v != "0");
+    upgrade.on_upgrade(move |socket| run_ws(socket, id, shared, replay))
+}
+
+/// Tell the page why the socket ends, then close it. A page that already left
+/// cannot be told; that is logged, not an error.
+async fn send_exit<S>(sink: &mut S, msg: Value)
+where
+    S: futures::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    if let Err(e) = sink.send(Message::Text(msg.to_string().into())).await {
+        tracing::debug!(target: "amux::terminal", error = %e, verdict = "terminal_ws_peer_gone", "socket closed before the exit notice");
+        return;
+    }
+    if let Err(e) = sink.close().await {
+        tracing::debug!(target: "amux::terminal", error = %e, verdict = "terminal_ws_peer_gone", "socket close after the exit notice failed");
+    }
+}
+
+struct ViewerGuard(Arc<Shared>);
+impl Drop for ViewerGuard {
+    fn drop(&mut self) {
+        self.0.viewers.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, replay: bool) {
+    let (mut sink, mut stream) = socket.split();
+    let Some(sh) = shared else {
+        send_exit(&mut sink, json!({ "t": "exit", "reason": "gone" })).await;
+        return;
+    };
+    sh.viewers.fetch_add(1, Ordering::SeqCst);
+    let _guard = ViewerGuard(sh.clone());
+    if replay {
+        // Pending bytes are also in the replay ring: drop them and send the ring.
+        if let Ok(mut b) = sh.buf.lock() {
+            b.clear();
+        }
+        let first: Vec<u8> = sh.replay.lock().map(|r| r.iter().copied().collect()).unwrap_or_default();
+        if !first.is_empty() && sink.send(Message::Binary(first.into())).await.is_err() {
+            return;
+        }
+    }
+    let wsh = sh.clone();
+    let writer = async move {
+        loop {
+            // Take everything produced since the last frame: under heavy
+            // output one frame carries many PTY reads.
+            let chunk = wsh.buf.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
+            if !chunk.is_empty() {
+                if sink.send(Message::Binary(chunk.into())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            if !wsh.alive.load(Ordering::SeqCst) {
+                send_exit(&mut sink, json!({ "t": "exit" })).await;
+                return;
+            }
+            // notify_one stores a permit, so output that lands between the
+            // take above and this await is not missed.
+            wsh.notify.notified().await;
+        }
+    };
+    let reader = async move {
+        while let Some(Ok(msg)) = stream.next().await {
+            match msg {
+                Message::Binary(b) => {
+                    let id = id.clone();
+                    let ok = tokio::task::spawn_blocking(move || write_pty(&id, &b)).await;
+                    if !matches!(ok, Ok(Ok(true))) {
+                        break;
+                    }
+                }
+                Message::Text(t) => {
+                    if let Ok(c) = serde_json::from_str::<WsCtl>(t.as_str()) {
+                        if c.t == "resize" && c.cols > 0 && c.rows > 0 {
+                            let id = id.clone();
+                            let done = tokio::task::spawn_blocking(move || resize_pty(&id, c.cols, c.rows)).await;
+                            if !matches!(done, Ok(Ok(true))) {
+                                tracing::warn!(target: "amux::terminal", verdict = "terminal_resize_failed",
+                                    result = ?done, measured = true, n_considered = 1, "terminal socket resize did not apply");
+                            }
+                        }
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    };
+    tokio::select! {
+        _ = writer => {}
+        _ = reader => {}
     }
 }
 
@@ -432,6 +640,69 @@ mod tests {
         let already = format!("/usr/bin:{}", d.display());
         assert_eq!(path_with_cli_dir(&already, d), None, "already on PATH: not added twice");
         assert_eq!(path_with_cli_dir("", d), Some(d.display().to_string()));
+    }
+
+    #[test]
+    fn undelivered_output_is_capped_and_keeps_the_newest_bytes() {
+        let mut b = Vec::new();
+        assert_eq!(push_capped(&mut b, &[1; 100], 100), 0);
+        assert_eq!(push_capped(&mut b, &[2; 20], 100), 0, "under cap plus a quarter: nothing dropped");
+        let cut = push_capped(&mut b, &[3; 10], 100);
+        assert_eq!(cut, 30);
+        assert_eq!(b.len(), 100);
+        assert_eq!(&b[90..], &[3; 10], "the newest bytes are kept");
+        assert_eq!(b[0], 1);
+    }
+
+    #[test]
+    fn the_replay_ring_holds_only_the_newest_bytes() {
+        let mut r = VecDeque::new();
+        push_ring(&mut r, b"hello ", 8);
+        push_ring(&mut r, b"world", 8);
+        assert_eq!(r.iter().copied().collect::<Vec<u8>>(), b"lo world");
+        push_ring(&mut r, b"0123456789", 8);
+        assert_eq!(r.iter().copied().collect::<Vec<u8>>(), b"23456789", "a chunk larger than the ring keeps its tail");
+    }
+
+    /// The shipped socket path end to end: a real shell in a PTY, keys up the
+    /// socket, its echo back down, a resize the shell sees, and exit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_terminal_socket_carries_keys_output_resize_and_exit() {
+        use tokio_tungstenite::tungstenite::Message as M;
+        let id = spawn_pty(80, 24).expect("pty");
+        let app: Router = Router::new().route("/{id}/ws", get(ws));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (mut sock, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/{id}/ws")).await.expect("connect");
+        sock.send(M::Text(r#"{"t":"resize","cols":91,"rows":17}"#.into())).await.unwrap();
+        sock.send(M::Binary(b"stty size; echo AMUX_''WS_OK\r".to_vec())).await.unwrap();
+        let mut seen = Vec::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !String::from_utf8_lossy(&seen).contains("AMUX_WS_OK") {
+            match tokio::time::timeout_at(deadline, sock.next()).await {
+                Ok(Some(Ok(M::Binary(b)))) => seen.extend_from_slice(&b),
+                Ok(Some(Ok(_))) => {}
+                other => panic!("no echo over the socket: {other:?}; saw {:?}", String::from_utf8_lossy(&seen)),
+            }
+        }
+        assert!(String::from_utf8_lossy(&seen).contains("17 91"), "the shell saw the resize: {:?}", String::from_utf8_lossy(&seen));
+        sock.send(M::Binary(b"exit\r".to_vec())).await.unwrap();
+        let mut exited = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, sock.next()).await {
+            if let M::Text(t) = m {
+                if t.contains("\"exit\"") {
+                    exited = true;
+                    break;
+                }
+            }
+        }
+        assert!(exited, "the socket says when the shell ends");
+        let (mut gone, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/pty-none/ws")).await.expect("connect");
+        match tokio::time::timeout_at(deadline, gone.next()).await {
+            Ok(Some(Ok(M::Text(t)))) => assert!(t.contains("gone"), "unknown id says gone: {t}"),
+            other => panic!("unknown id: {other:?}"),
+        }
     }
 
     #[test]
