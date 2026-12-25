@@ -2653,8 +2653,6 @@ async function _initIdentity() {
     _localMemberEmail = d.is_local_member ? (d.email || '') : '';
     _localMemberScope = d.is_local_member ? (d.access_scope || {level:'global', name:''}) : null;
     _localMemberTeam = d.is_local_member ? (d.team || null) : null;
-    _wsAccountUrl = typeof d.account_url === 'string' && d.account_url.startsWith('https://') ? d.account_url : '';
-    _wsDraw();
     _applyMemberLimit();
     _hdrSave({}, []);   // what this person cleared
     // has_any_model: any provider (Anthropic, OpenAI/Codex, Gemini key or sign-in). An
@@ -3699,6 +3697,7 @@ function _addConnectionSave() {
 
 
 function _applyIdentityToSettings() {
+  _wsDraw();
   const label = document.getElementById('settings-device-label');
   const row = document.getElementById('settings-device-row');
   const cur = document.getElementById('settings-device-current');
@@ -5254,7 +5253,6 @@ function updateConnectionStatus() {
     el.setAttribute('aria-label', el.textContent + offNote + ' — connection details');
     if (el.id === 'conn-status') el.title = el.textContent + offNote + ' — connection details';
   });
-  _wsDraw();
   const notice = document.getElementById('session-read-notice');
   if (notice && notice.innerHTML) { notice.innerHTML = ''; notice._noticeHTML = ''; }
   // Keep an open error modal current, including successful Retry. Preserve
@@ -57145,7 +57143,6 @@ function _navRailToggle() {
 // ── The workspace switcher ──
 // Top of the side nav (owner, 2026-12-25): which server or workspace this window is on, whether it is
 // connected, who is signed in, and the way to another one. Everything it does already existed in Settings.
-let _wsAccountUrl = '';
 const _wsBare = u => String(u || '').replace(/\/+$/, '');
 function _wsOrgName(o) { return o.is_personal ? 'My workspace' : (o.name || o.id); }
 function _wsServerName() {
@@ -57176,6 +57173,20 @@ function _wsDraw() {
   if (el.textContent !== name) el.textContent = name;
   if (btn.title !== say) { btn.title = say; btn.setAttribute('aria-label', say); }
 }
+// It watches the pill, so nothing that updates the connection has to know about this.
+(function wsWatch() {
+  const go = () => {
+    const pill = document.getElementById('conn-status');
+    if (pill) new MutationObserver(_wsDraw).observe(pill, { attributes: true, attributeFilter: ['class'], childList: true, characterData: true, subtree: true });
+    _wsDraw();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+})();
+// Where the account and its bill are, when this server has one: the link Settings shows.
+function _wsAccountUrl() {
+  const box = document.getElementById('settings-account'), a = document.getElementById('settings-account-link');
+  return box && box.style.display !== 'none' && a && /^https:/.test(a.href) ? a.href : '';
+}
 function _wsMenuClose(back) {
   const m = document.getElementById('ws-menu'), btn = document.getElementById('ws-btn');
   if (!m) return;
@@ -57199,7 +57210,7 @@ function _wsMenu(e) {
     + conns.map((c, i) => row('srv:' + i, '', c.name === new URL(c.url).host ? c.name.split('.')[0] : c.name, _wsBare(c.url) === here, c.url)).join('')
     + (limited ? '' : row('add', 'plus', 'Add a server'));
   html += '<div class="card-menu-sep"></div>' + row('settings', 'settings', limited ? 'Settings' : 'Workspace settings')
-    + (_wsAccountUrl ? row('billing', 'user', 'Account and billing') : '')
+    + (_wsAccountUrl() ? row('billing', 'user', 'Account and billing') : '')
     + row('out', 'log-out', 'Sign out');
   const m = document.createElement('div');
   m.id = 'ws-menu'; m.className = 'card-menu open'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Workspace and account');
@@ -57210,7 +57221,7 @@ function _wsMenu(e) {
     else if (act.startsWith('srv:')) { const c = conns[+act.slice(4)]; if (c && _wsBare(c.url) !== here) _switchServerUrl(+act.slice(4)); }
     else if (act === 'add') _openConnectionSecurity();
     else if (act === 'settings') { document.getElementById('settings-menu')?.classList.contains('open') || toggleSettings(); _settingsTab('account'); }
-    else if (act === 'billing') window.open(_wsAccountUrl, '_blank', 'noopener');
+    else if (act === 'billing') window.open(_wsAccountUrl(), '_blank', 'noopener');
     else if (act === 'out') _connectionSignOut();
   };
   m.addEventListener('click', ev => { const it = ev.target.closest('[data-act]'); if (it) { ev.stopPropagation(); go(it.dataset.act); } });

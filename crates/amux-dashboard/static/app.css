@@ -14285,7 +14285,7 @@ body.nav-side.nav-rail .nav-top { flex-direction: column; gap: var(--space-1); p
 .btn.ws-btn:focus-visible { outline: 2px solid var(--accent); }
 .ws-mark { position: relative; flex: none; display: inline-flex; }
 .ws-mark img { border-radius: var(--radius-md); }
-.ws-dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--card); background: var(--dim); }
+.ws-dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: var(--radius-round); border: 2px solid var(--card); background: var(--dim); }
 .ws-dot.online { background: var(--green); } .ws-dot.polling { background: var(--yellow); } .ws-dot.offline { background: var(--red); }
 .ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-chev { flex: none; display: inline-flex; color: var(--dim); } .ws-chev .ic { width: 14px; height: 14px; }
