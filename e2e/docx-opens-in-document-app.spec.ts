@@ -28,6 +28,11 @@ function samples(home: string, tag: string) {
   return dir;
 }
 const open = (page: Page, p: string) => page.evaluate(x => (window as any).openFilePreview(x), p);
+// Office files open in amux's preview first (owner, 2026-12-24); this is "Open in <app>" from the menu.
+const openInApp = async (page: Page, p: string) => {
+  await page.evaluate(x => (window as any).openFilePreview(x), p);
+  await page.evaluate(x => (window as any)._toolViewSwitch(x, false), p);
+};
 const frameOf = (page: Page) => page.locator('#file-body iframe.file-tool-frame');
 const menuTool = async (page: Page, name: string) => {
   await page.locator('#file-menu-btn').click();
@@ -35,7 +40,7 @@ const menuTool = async (page: Page, name: string) => {
   await page.locator('#file-actions .file-tab-tool').click();
 };
 
-test('a Word file opens in the document app; Quick view and back; slides with no app stay built in', async ({ page }, info) => {
+test('a Word file opens in the preview, and in the document app from the menu; Quick view and back; slides with no app stay built in', async ({ page }, info) => {
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   test.setTimeout(90_000);
   const home = String(info.project.metadata?.home || '');
@@ -45,6 +50,9 @@ test('a Word file opens in the document app; Quick view and back; slides with no
   await page.goto('/');
   const app = page.frameLocator('#file-body iframe.file-tool-frame');
   await open(page, doc);
+  await expect(page.locator('#file-body .office-doc')).toContainText('Quarterly review', { timeout: 30_000 });
+  await expect(frameOf(page), 'the preview comes first').toHaveCount(0);
+  await menuTool(page, 'Open in Documents');
   await expect(frameOf(page)).toHaveAttribute('src', /\/tools\/wordcraft\/index\.html\?host=parent/);
   await expect(app.locator('#status')).toHaveText('opened review.docx');
 
@@ -67,7 +75,7 @@ test('a second draw of the open Word file keeps the app and its unsaved edits; l
   await withWordcraft(page);
   await page.goto('/');
   const app = page.frameLocator('#file-body iframe.file-tool-frame');
-  await open(page, doc);
+  await openInApp(page, doc);
   await expect(app.locator('#status')).toHaveText('opened review.docx');
   await app.locator('#doc').fill('my unsaved words');
   // What the server's copy arriving after this device's copy does.
@@ -121,7 +129,7 @@ test('a slow first download of the app is waited for; one that fails is not held
   await page.route(/\/tools\/wordcraft\/app_bg\.wasm/, async r => { await held; await r.fulfill({ body: 'x' }); });
   await page.route(/\/tools\/wordcraft\/index\.html/, r => r.fulfill({ contentType: 'text/html',
     body: '<!doctype html><div id="s">Loading</div><script>fetch("./app_bg.wasm").then(() => { document.getElementById("s").textContent = "arrived"; })</script>' }));
-  await open(page, doc);
+  await openInApp(page, doc);
   await expect(page.frameLocator('#file-body iframe.file-tool-frame').locator('#s')).toHaveText('Loading');
   await page.waitForTimeout(18_000);
   await expect(frameOf(page)).toHaveCount(1);
