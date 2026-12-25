@@ -7,6 +7,7 @@
 //! | `GET /api/app-cicd/{app}` | one App |
 //! | `PUT`, `DELETE /api/app-cicd/{app}` | link, unlink: the owner or an allowed worker |
 //! | `POST /api/app-cicd/{app}/release` | release a commit: the same |
+//! | `POST /api/app-cicd/{app}/rollback` | go back to the version before the live one: the same |
 //! | `POST /api/app-cicd/{app}/land` | land a git bundle of commits on the branch: the same |
 //! | `GET /api/app-cicd/{app}/releases/{id}`, `/lands/{id}` | one, with its log |
 //! | `PUT`, `DELETE /api/app-cicd/{app}/workers/{worker}` | allow a worker: the owner |
@@ -17,6 +18,8 @@
 
 use super::app_land::{self, Land};
 use super::app_release::{self as release, Begin, Remote};
+use super::app_run;
+use super::static_files::public_links;
 use super::AppState;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -35,6 +38,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{app}", get(detail).put(link).delete(unlink))
         .route("/{app}/release", post(start))
         .route("/{app}/releases/{id}", get(one))
+        .route("/{app}/rollback", post(rollback))
         .route("/{app}/land", post(start_land).layer(axum::extract::DefaultBodyLimit::max(app_land::MAX_BUNDLE)))
         .route("/{app}/lands/{id}", get(one_land))
         .route("/{app}/workers/{worker}", put(allow).delete(disallow))
@@ -100,22 +104,29 @@ fn authorize(state: &AppState, headers: &HeaderMap, app: &str, what: &str) -> Re
 
 /// A link to this App exists for people outside amux, approved or waiting.
 fn has_public_link(app: &str) -> bool {
-    super::static_files::public_links::load(&crate::config::amux_home()).iter().any(|l| l.kind == "page" && l.path == app)
+    let all = public_links::load(&crate::config::amux_home());
+    all.iter().any(|l| l.kind == "page" && l.path == app) || public_links::lookup(all, app).is_some_and(|l| l.port > 0 && l.is_public())
 }
 
-fn known(app: &str) -> Result<(), Box<Response>> {
-    if !super::pages::valid_name(app) {
+/// What `app` names: an HTML App (`page`) or an App on a port (`port`), by its
+/// name in the Apps tab.
+fn known(app: &str) -> Result<&'static str, Box<Response>> {
+    if !super::pages::valid_name(app) && !public_links::valid_id(app) {
         return Err(Box::new(bad(StatusCode::BAD_REQUEST, "an App's name is lowercase letters, digits and dashes")));
     }
-    if !super::pages::root().join(app).join("index.html").is_file() {
-        return Err(Box::new(bad(StatusCode::NOT_FOUND, format!("no HTML App named {app}; only those can be released from a repository so far"))));
+    let page = super::pages::valid_name(app) && super::pages::root().join(app).join("index.html").is_file();
+    let port = app_run::link_port(&crate::config::amux_home(), app).is_some();
+    match (page, port) {
+        (true, true) => Err(Box::new(bad(StatusCode::CONFLICT, format!("an HTML App and an App on a port are both named {app}; rename the one on a port in Apps")))),
+        (true, false) => Ok("page"),
+        (false, true) => Ok("port"),
+        _ => Err(Box::new(bad(StatusCode::NOT_FOUND, format!("no App named {app}")))),
     }
-    Ok(())
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 
-const REL_COLS: &str = "id, app, repo, branch, sha, subject, checks, build, artifact, health, linked_by, requested_by, request, state, stage, stages, error, created_at, finished_at, artifact_sha256";
+const REL_COLS: &str = "id, app, repo, branch, sha, subject, checks, build, artifact, health, linked_by, requested_by, request, state, stage, stages, error, created_at, finished_at, artifact_sha256, kind, start, port";
 
 fn release_json(r: &Row) -> rusqlite::Result<Value> {
     let s = |i: usize| r.get::<_, String>(i);
@@ -128,7 +139,7 @@ fn release_json(r: &Row) -> rusqlite::Result<Value> {
         "requested_by": s(11)?, "request": s(12)?, "state": s(13)?, "stage": s(14)?,
         "stages": serde_json::from_str::<Value>(&s(15)?).unwrap_or_else(|_| json!([])),
         "error": s(16)?, "created_at": created, "finished_at": finished, "total_s": finished.map(|f| f - created),
-        "artifact_sha256": s(19)?, "where": "local",
+        "artifact_sha256": s(19)?, "kind": s(20)?, "start": s(21)?, "port": r.get::<_, u16>(22)?, "where": "local",
     }))
 }
 
@@ -160,18 +171,19 @@ fn lands(c: &Connection, app: Option<&str>, n: usize) -> rusqlite::Result<Vec<Va
 }
 
 fn app_json(c: &Connection, app: &str) -> rusqlite::Result<Value> {
-    let link = c.query_row("SELECT repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land FROM app_repos WHERE app = ?1", [app], |r| {
+    let link = c.query_row("SELECT repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land, kind, start FROM app_repos WHERE app = ?1", [app], |r| {
         Ok(json!({"repo": r.get::<_, String>(0)?, "branch": r.get::<_, String>(1)?, "checks": r.get::<_, String>(2)?, "build": r.get::<_, String>(3)?,
             "artifact": r.get::<_, String>(4)?, "health": r.get::<_, String>(5)?, "linked_by": r.get::<_, String>(6)?, "linked_at": r.get::<_, i64>(7)?,
-            "release_on_land": r.get::<_, bool>(8)?}))
+            "release_on_land": r.get::<_, bool>(8)?, "kind": r.get::<_, String>(9)?, "start": r.get::<_, String>(10)?}))
     }).optional()?;
     let mut q = c.prepare("SELECT session FROM app_release_workers WHERE app = ?1 ORDER BY session")?;
     let workers = q.query_map([app], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let live = c.query_row(&format!("SELECT {REL_COLS} FROM app_releases WHERE app = ?1 AND state = 'live' ORDER BY id DESC LIMIT 1"), [app], release_json).optional()?;
-    // Edited by hand or restored since the release: the App no longer serves that commit.
-    let edited = match release::live_hash(c, app)? {
-        Some(h) => json!(release::serving(app).as_deref() != Some(h.as_str())),
-        None => Value::Null,
+    // Edited, restored or pointed elsewhere since the release: the App no longer serves that commit.
+    let edited = match (live.as_ref().and_then(|l| l["kind"].as_str()), release::live_hash(c, app)?) {
+        (Some("port"), _) => json!(app_run::link_port(&crate::config::amux_home(), app) != app_run::live_port(c, app)?),
+        (Some(_), Some(h)) => json!(release::serving(app).as_deref() != Some(h.as_str())),
+        _ => Value::Null,
     };
     Ok(json!({"app": app, "link": link, "workers": workers, "live": live, "edited_since": edited,
         "last": releases(c, Some(app), 1)?.into_iter().next(), "public": has_public_link(app)}))
@@ -199,11 +211,13 @@ async fn list(State(state): State<AppState>) -> Response {
 }
 
 async fn detail(State(state): State<AppState>, UrlPath(app): UrlPath<String>) -> Response {
-    if let Err(r) = known(&app) {
-        return *r;
-    }
+    let kind = match known(&app) {
+        Ok(k) => k,
+        Err(r) => return *r,
+    };
     match state.store.read_async(move |c| {
         let mut v = app_json(c, &app)?;
+        v["kind"] = json!(kind);
         v["releases"] = json!(releases(c, Some(&app), 20)?);
         v["lands"] = json!(lands(c, Some(&app), 20)?);
         Ok(v)
@@ -217,7 +231,7 @@ async fn one(State(state): State<AppState>, UrlPath((app, id)): UrlPath<(String,
     let got = state.store.read_async(move |c| {
         Ok(c.query_row(&format!("SELECT {REL_COLS}, log FROM app_releases WHERE app = ?1 AND id = ?2"), params![app, id], |r| {
             let mut v = release_json(r)?;
-            v["log"] = json!(r.get::<_, String>(20)?);
+            v["log"] = json!(r.get::<_, String>(23)?);
             Ok(v)
         }).optional()?)
     }).await;
@@ -264,7 +278,7 @@ fn worker_limits(state: &AppState, app: &str, by: &By, what: &str) -> Result<(),
 }
 
 async fn link(State(state): State<AppState>, UrlPath(app): UrlPath<String>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    let by = match known(&app).and_then(|_| authorize(&state, &headers, &app, "link")) {
+    let (kind, by) = match known(&app).and_then(|k| Ok((k, authorize(&state, &headers, &app, "link")?))) {
         Ok(b) => b,
         Err(r) => return *r,
     };
@@ -291,19 +305,32 @@ async fn link(State(state): State<AppState>, UrlPath(app): UrlPath<String>, head
     if !release::valid_artifact(&artifact) {
         return bad(StatusCode::BAD_REQUEST, "artifact is a file inside the repository, such as dist/index.html");
     }
-    let (checks, build, health) = (s("checks", ""), s("build", ""), s("health", ""));
+    let (checks, build, start) = (s("checks", ""), s("build", ""), if kind == "port" { s("start", "") } else { String::new() });
+    let health = s("health", if kind == "port" { "/" } else { "" });
+    if kind == "port" {
+        if start.is_empty() {
+            return bad(StatusCode::BAD_REQUEST, "start is required: the command that serves the App on 127.0.0.1, port $PORT");
+        }
+        if !health.starts_with('/') || health.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return bad(StatusCode::BAD_REQUEST, "for an App on a port, health is the path to request, such as /health");
+        }
+        let calls = public_links::lookup(public_links::load(&crate::config::amux_home()), &app).is_some_and(|l| !l.api_allow.is_empty() || !l.api_requested.is_empty());
+        if calls {
+            return bad(StatusCode::CONFLICT, "this App calls amux, and a released version runs with no way out to the network; amux cannot release it yet");
+        }
+    }
     if checks.is_empty() {
         return bad(StatusCode::BAD_REQUEST, "checks is required: the command that must pass before a commit is released");
     }
-    if [&checks, &build, &health].iter().any(|c| c.len() > 2000) {
+    if [&checks, &build, &health, &start].iter().any(|c| c.len() > 2000) {
         return bad(StatusCode::BAD_REQUEST, "a command is at most 2000 characters; put a longer one in a script in the repository");
     }
     let on_land = body["release_on_land"].as_bool().unwrap_or(false);
     let (a, who, url) = (app.clone(), by.text(), remote.url());
     let (w2, u2) = (who.clone(), url.clone());
     if let Err(e) = release::write(&state.store, move |c| {
-        c.execute("INSERT OR REPLACE INTO app_repos (app, repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![a, u2, branch, checks, build, artifact, health, w2, crate::config::now_f64() as i64, on_land])
+        c.execute("INSERT OR REPLACE INTO app_repos (app, repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land, kind, start) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![a, u2, branch, checks, build, artifact, health, w2, crate::config::now_f64() as i64, on_land, kind, start])
     }).await {
         return broke(e);
     }
@@ -369,6 +396,25 @@ async fn start(State(state): State<AppState>, UrlPath(app): UrlPath<String>, hea
         Ok(Begin::Busy) => bad(StatusCode::CONFLICT, format!("a release of {app} is already running")),
         Ok(Begin::NoLink) => bad(StatusCode::CONFLICT, format!("{app} is not linked to a repository")),
         Err(e) => broke(e),
+    }
+}
+
+async fn rollback(State(state): State<AppState>, UrlPath(app): UrlPath<String>, headers: HeaderMap) -> Response {
+    let (kind, by) = match known(&app).and_then(|k| Ok((k, authorize(&state, &headers, &app, "roll back")?))) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let (home, who) = (crate::config::amux_home(), by.text());
+    let done = match kind {
+        "port" => app_run::roll_back(&state.store, &home, &app, &who).await,
+        _ => release::roll_back(&state.store, &home, &app, &who).await,
+    };
+    match done {
+        Err(why) => bad(StatusCode::CONFLICT, format!("not rolled back: {why}")),
+        Ok(id) => {
+            super::attribution::note(&state.store, "app_release", &id, "rolled_back", &who, None).await;
+            detail(State(state), UrlPath(app)).await
+        }
     }
 }
 
@@ -441,6 +487,17 @@ async fn start_land(State(state): State<AppState>, UrlPath(app): UrlPath<String>
 pub(crate) async fn forget(store: &crate::db::SharedStore, app: &str) -> Result<(), String> {
     let a = app.to_string();
     release::write(store, move |c| Ok(c.execute("DELETE FROM app_release_workers WHERE app = ?1", [&a])? + c.execute("DELETE FROM app_repos WHERE app = ?1", [&a])?)).await
+}
+
+/// The same for an App on a port, under every name it had. Its public access has
+/// already ended, so a failure here is reported and does not undo that.
+pub(crate) async fn forget_names(store: &crate::db::SharedStore, names: &[String]) {
+    for app in names.iter().filter(|n| !super::pages::root().join(n).join("index.html").is_file()) {
+        if let Err(e) = forget(store, app).await {
+            tracing::error!(target: "amux::apps", app = %app, error = %e, measured = true, n_considered = 1, verdict = "app_release_permissions_left",
+                "an App was removed and its repository link and allowed workers could not be");
+        }
+    }
 }
 
 async fn grant(state: AppState, app: String, worker: String, headers: HeaderMap, on: bool) -> Response {

@@ -35,6 +35,7 @@ pub mod app_cicd;
 pub mod app_identity;
 pub mod app_land;
 pub mod app_release;
+pub mod app_run;
 pub mod app_sandbox;
 pub mod capabilities;
 pub mod cli_sandbox;

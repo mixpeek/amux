@@ -175,6 +175,7 @@ window.AmuxApps = (() => {
           + (l.running === false ? '<p class="ui-help">Not running: nothing answers on port ' + esc(String(l.port)) + '.</p>' : ''))
         + await domains(l)
         + section('Worker', '<div class="ax-line"><span class="ax-grow"><span class="pub-chip">' + esc(v.app.worker) + '</span></span>' + act('assign', _pubWorker(l) ? 'Change worker' : 'Assign worker') + (_pubWorker(l) ? act('worker', 'Open worker') : '') + '</div>')
+        + (l.port > 0 ? section('Repository', '<div class="ax-line"><span class="ax-grow ui-help">Release this app from a git repository, checked on this server.</span>' + act('repo', 'Repository and releases') + '</div>') : '')
         + section('Turn off', '<div class="ax-line"><span class="ax-grow ui-help">Nobody can open it any more, here or at its domains. What it serves stays on this machine.</span>' + act('unpublish', 'Turn off', { cls: 'danger', arg: l.id }) + '</div>');
     },
     async overview(v) {
@@ -298,7 +299,7 @@ window.AmuxApps = (() => {
     close: (v, arg, el, root) => close(root),
     tab: (v, arg, el, root) => show(root, arg),
     async assign(v, arg, el, root) { await _pubAssignWorker(v.link); return redraw(root); },
-    repo: async v => (await _appCicd()).open(v.name),
+    repo: async v => (await _appCicd()).open(v.link || v.name),
     launch: v => { if (v.link) { window.open(_pubAbs(_pubAddr(_pubLinks.find(l => l.id === v.link))), '_blank', 'noopener'); return; } if (peekSession) { closePeek(); switchView('pages'); } _pagesOpen(v.name); },
     worker: v => (sessions || []).some(s => s.name === v.app.worker) ? openPeek(v.app.worker) : showToast('No worker named ' + v.app.worker),
     copy: (v, arg) => _copyTextWithToast(arg, 'Copied'),

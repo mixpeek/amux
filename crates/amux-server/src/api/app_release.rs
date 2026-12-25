@@ -9,6 +9,7 @@
 //! Log signal: `verdict=app_release_finished` with the state, stage and reason
 //! of every release, and `app_release_recovered` for each one a restart ended.
 
+use super::app_run;
 use super::app_sandbox::{self as sandbox, Ended, Room};
 use crate::db::{SharedStore, WriteOutcome};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -365,6 +366,9 @@ pub struct Job {
     pub artifact: String,
     pub health: String,
     pub linked_by: String,
+    /// `page`, or `port` with the command that serves `$PORT`.
+    pub kind: String,
+    pub start: String,
 }
 
 pub(crate) struct Stop {
@@ -478,6 +482,9 @@ impl Run {
         let room = checkout(&mirror, &sha, &dir.join("work-checks")).await.map_err(failed)?;
         self.command(&room, "checks", &job.checks, &env, RUN_LIMIT).await.map_err(failed)?;
 
+        if job.kind == "port" {
+            return self.port(&mirror, &sha, &env).await;
+        }
         self.stage("build").await?;
         let room = checkout(&mirror, &sha, &dir.join("work-build")).await.map_err(failed)?;
         if !job.build.is_empty() {
@@ -528,6 +535,59 @@ impl Run {
             Err(e) => {
                 rollback_failed(&job.app, &job.id, &e);
                 Err(failed(format!("{why}; ROLLBACK FAILED: {e}. The App's snapshots hold the last version")))
+            }
+        }
+    }
+
+    /// An App on a port: the new version is started and checked beside the one
+    /// serving, then the App's link moves to it.
+    async fn port(&mut self, mirror: &Path, sha: &str, env: &[(&str, String)]) -> Result<(), Stop> {
+        let (job, home) = (self.job.clone(), self.home.clone());
+        self.stage("build").await?;
+        let room = checkout(mirror, sha, &app_run::room_dir(&home, &job.app, &job.id)).await.map_err(failed)?;
+        if !job.build.is_empty() {
+            self.command(&room, "build", &job.build, env, RUN_LIMIT).await.map_err(failed)?;
+        }
+        self.stage("start").await?;
+        let log = room.root.with_extension("log");
+        discard(&log);
+        let port = app_run::start(&home, &job.app, &job.id, sha, &job.start, 0).await.map_err(failed)?;
+        let id = job.id.clone();
+        let mut up = write(&self.store, move |c| c.execute("UPDATE app_releases SET port = ?2 WHERE id = ?1", params![id, port])).await;
+        if up.is_ok() {
+            up = app_run::ready(&home, &job.id, port, &job.health).await;
+        }
+        if let Err(why) = up {
+            app_run::stop(&home, &job.id).await;
+            self.log.push_str(&format!("$ start: {}\n{}\n", job.start, tail(&log)));
+            return Err(failed(why));
+        }
+        let end = self.switch_port(port).await;
+        self.log.push_str(&format!("$ start: {}\n{}\n", job.start, tail(&log)));
+        if end.is_err() {
+            app_run::stop(&home, &job.id).await;
+        }
+        end
+    }
+
+    async fn switch_port(&mut self, port: u16) -> Result<(), Stop> {
+        let (job, home) = (self.job.clone(), self.home.clone());
+        self.stage("switch").await?;
+        let old = app_run::link_port(&home, &job.app).ok_or_else(|| failed("the App's link is gone"))?;
+        let id = job.id.clone();
+        // Recorded before the link changes: this is what recovery reads.
+        write(&self.store, move |c| c.execute("UPDATE app_releases SET previous_port = ?2 WHERE id = ?1", params![id, old])).await.map_err(failed)?;
+        super::static_files::public_links::set_port(&home, &job.app, old, port).map_err(failed)?;
+        let settled = match self.stage("health").await {
+            Ok(()) => app_run::settled(&home, &job.app, port, &job.health).await,
+            Err(s) => Err(s.why),
+        };
+        let Err(why) = settled else { return Ok(()) };
+        match super::static_files::public_links::set_port(&home, &job.app, port, old) {
+            Ok(()) => Err(Stop { state: "rolled_back", why: format!("{why}; the last version is serving again") }),
+            Err(e) => {
+                rollback_failed(&job.app, &job.id, &e);
+                Err(Stop { state: "edited", why: format!("{why}; {e}") })
             }
         }
     }
@@ -589,17 +649,17 @@ pub async fn begin(store: &SharedStore, home: &Path, app: &str, sha: &str, by: &
     let id = ulid::Ulid::new().to_string();
     let (i, a, s, who, req) = (id.clone(), app.to_string(), sha.to_string(), by.to_string(), request.to_string());
     write(store, move |c| {
-        c.execute("INSERT INTO app_releases (id, app, repo, branch, sha, checks, build, artifact, health, linked_by, requested_by, request, created_at) \
-            SELECT ?1, app, repo, branch, ?3, checks, build, artifact, health, linked_by, ?4, ?5, ?6 FROM app_repos \
+        c.execute("INSERT INTO app_releases (id, app, repo, branch, sha, checks, build, artifact, health, linked_by, kind, start, requested_by, request, created_at) \
+            SELECT ?1, app, repo, branch, ?3, checks, build, artifact, health, linked_by, kind, start, ?4, ?5, ?6 FROM app_repos \
             WHERE app = ?2 AND NOT EXISTS (SELECT 1 FROM app_releases WHERE app = ?2 AND finished_at IS NULL)",
             params![i, a, s, who, req, now()])
     }).await?;
     // Read back: the insert adds nothing with no link, or while another release runs.
     let (i, a) = (id.clone(), app.to_string());
     let (job, linked) = store.read_async(move |c| {
-        let job = c.query_row("SELECT id, app, repo, branch, sha, checks, build, artifact, health, linked_by FROM app_releases WHERE id = ?1", [i], |r| {
+        let job = c.query_row("SELECT id, app, repo, branch, sha, checks, build, artifact, health, linked_by, kind, start FROM app_releases WHERE id = ?1", [i], |r| {
             Ok(Job { id: r.get(0)?, app: r.get(1)?, repo: r.get(2)?, branch: r.get(3)?, sha: r.get(4)?, checks: r.get(5)?,
-                build: r.get(6)?, artifact: r.get(7)?, health: r.get(8)?, linked_by: r.get(9)? })
+                build: r.get(6)?, artifact: r.get(7)?, health: r.get(8)?, linked_by: r.get(9)?, kind: r.get(10)?, start: r.get(11)? })
         }).optional()?;
         let linked = c.query_row("SELECT 1 FROM app_repos WHERE app = ?1", [a], |_| Ok(())).optional()?.is_some();
         Ok((job, linked))
@@ -635,13 +695,20 @@ pub async fn run(store: SharedStore, home: PathBuf, job: Job) {
     }).await;
     tracing::warn!(target: "amux::apps", app = %job.app, release = %job.id, state, stage = %stage, reason = %why, recorded = kept.is_ok(), record_error = kept.as_ref().err().map(String::as_str).unwrap_or(""),
         measured = true, n_considered = 1, verdict = "app_release_finished", "an App release ended");
-    tidy(&home, &job.app, &job.id);
+    let app = job.app.clone();
+    let mut keep = store.read_async(move |c| Ok(app_run::versions(c, &app)?)).await.unwrap_or_default().into_iter().map(|v| v.id).collect::<Vec<_>>();
+    if state == "live" {
+        keep.push(job.id.clone());
+    }
+    tidy(&home, &job.app, &job.id, &keep);
 }
 
-/// Drop the checkouts, which can be large, and the oldest releases' files.
-fn tidy(home: &Path, app: &str, id: &str) {
+/// Drop the checkouts, which can be large, and the oldest releases' files. A
+/// version in `keep` runs from its own.
+fn tidy(home: &Path, app: &str, id: &str, keep: &[String]) {
     let dir = release_dir(home, app, id);
-    for w in ["work-checks", "work-build", "work-health"] {
+    let kept = keep.iter().any(|k| k == id);
+    for w in ["work-checks", "work-build", "work-health", "work-run"].into_iter().filter(|w| !(kept && *w == "work-run")) {
         discard(&dir.join(w));
         discard(&dir.join(format!("{w}.log")));
     }
@@ -649,7 +716,7 @@ fn tidy(home: &Path, app: &str, id: &str) {
         .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     all.sort(); // ULIDs sort by time.
     let extra = all.len().saturating_sub(KEEP_RELEASES);
-    for old in all.into_iter().take(extra) {
+    for old in all.into_iter().take(extra).filter(|p| !p.file_name().is_some_and(|n| keep.iter().any(|k| n.to_string_lossy() == *k))) {
         discard(&old);
     }
 }
@@ -659,8 +726,8 @@ fn tidy(home: &Path, app: &str, id: &str) {
 /// health is unknown, so the saved one goes back. Returns how many were ended.
 pub async fn recover(store: &SharedStore, home: &Path) -> usize {
     let rows = store.read_async(|c| {
-        let mut q = c.prepare("SELECT id, app, artifact_sha256, previous_sha256, stages FROM app_releases WHERE finished_at IS NULL")?;
-        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
+        let mut q = c.prepare("SELECT id, app, artifact_sha256, previous_sha256, stages, kind, port, previous_port FROM app_releases WHERE finished_at IS NULL")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, u16>(6)?, r.get::<_, u16>(7)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }).await;
@@ -672,11 +739,23 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
         }
     };
     let mut ended = 0;
-    for (id, app, artifact, previous, stages) in rows {
+    for (id, app, artifact, previous, stages, kind, port, previous_port) in rows {
         if is_running(&id) {
             continue;
         }
-        let (state, why) = if artifact.is_empty() {
+        let (state, why) = if kind == "port" {
+            let moved = previous_port > 0 && port > 0 && app_run::link_port(home, &app) == Some(port);
+            let back = if moved { super::static_files::public_links::set_port(home, &app, port, previous_port) } else { Ok(()) };
+            app_run::stop(home, &id).await;
+            match (moved, back) {
+                (false, _) => ("interrupted", "amux stopped before the switch; the App was not changed".to_string()),
+                (true, Ok(())) => ("rolled_back", "amux stopped before the health check answered; the last version is serving".into()),
+                (true, Err(e)) => {
+                    rollback_failed(&app, &id, &e);
+                    ("failed", format!("amux stopped during the release; ROLLBACK FAILED: {e}"))
+                }
+            }
+        } else if artifact.is_empty() {
             ("interrupted", "amux stopped before the switch; the App was not changed".to_string())
         } else {
             match put_back(home, &app, &id, &artifact, &previous) {
@@ -701,9 +780,31 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
             Err(e) => tracing::warn!(target: "amux::apps", app = %app, release = %id, error = %e, measured = true, n_considered = 1,
                 verdict = "app_release_recovery_unrecorded", "an App release cut off by a restart was settled and could not be recorded"),
         }
-        tidy(home, &app, &id);
+        let a = app.clone();
+        let keep = store.read_async(move |c| Ok(app_run::versions(c, &a)?)).await.unwrap_or_default().into_iter().map(|v| v.id).collect::<Vec<_>>();
+        tidy(home, &app, &id, &keep);
     }
     ended
+}
+
+/// Put back the page the App's live release replaced. Refused when the page was
+/// edited since, so nobody's edit is lost.
+pub async fn roll_back(store: &SharedStore, home: &Path, app: &str, by: &str) -> Result<String, String> {
+    let _turn = ONE.acquire().await.map_err(|e| e.to_string())?;
+    let a = app.to_string();
+    let live = store.read_async(move |c| {
+        Ok(c.query_row("SELECT id, artifact_sha256, previous_sha256 FROM app_releases WHERE app = ?1 AND kind = 'page' AND state = 'live' ORDER BY id DESC LIMIT 1", [a],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional()?)
+    }).await.map_err(|e| format!("{e:#}"))?;
+    let Some((id, artifact, previous)) = live else { return Err("no release of this App is live".into()) };
+    match put_back(home, app, &id, &artifact, &previous)? {
+        Restored::Edited => return Err("the page was edited since its release; restore a version from the App's Versions instead".into()),
+        Restored::Yes => {}
+    }
+    let (i, why) = (id.clone(), format!("rolled back by {by}"));
+    write(store, move |c| c.execute("UPDATE app_releases SET state = 'rolled_back', error = ?2 WHERE id = ?1", params![i, why])).await?;
+    tracing::warn!(target: "amux::apps", app, release = %id, by, measured = true, n_considered = 1, verdict = "app_release_rolled_back", "an App was moved back to its last version");
+    Ok(id)
 }
 
 /// The hash the App's newest live release put in place.

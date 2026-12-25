@@ -30,7 +30,7 @@
     let d;
     try { d = await call(''); } catch (e) { console.warn('app releases:', e); return; }
     for (const a of d.apps) {
-      const text = document.querySelector('#pages-list [data-page="' + CSS.escape(a.app) + '"] .pub-card-text');
+      const text = document.querySelector(['#pages-list [data-page', '#apps-grid [data-pub'].map((s) => s + '="' + CSS.escape(a.app) + '"] .pub-card-text').join(','));
       if (!text || !a.link) continue;
       text.querySelector('[data-app-repo]')?.remove();
       const el = document.createElement('span');
@@ -57,12 +57,15 @@
       + field('branch', 'Branch', l.branch, 'Only commits already on it are released.', 'main')
       + field('checks', 'Checks', l.checks, 'Must pass before anything is released. Runs with no network and none of your files.', 'npm test')
       + field('build', 'Build (optional)', l.build)
-      + field('artifact', 'Page to serve', l.artifact, '', 'index.html')
-      + field('health', 'Health check (optional)', l.health, 'Runs after the switch. If it fails, the last version goes back.')
+      + (d.kind === 'port'
+        ? field('start', 'Start', l.start, 'Serves 127.0.0.1, port $PORT. Keeps its files in $AMUX_APP_DATA. It has no way out to the network.', 'node server.js')
+          + field('health', 'Health path', l.health, 'Must answer before and after the switch. If it fails, the last version goes back.', '/')
+        : field('artifact', 'Page to serve', l.artifact, '', 'index.html')
+          + field('health', 'Health check (optional)', l.health, 'Runs after the switch. If it fails, the last version goes back.'))
       + field('workers', 'Workers that may land and release', workers, 'Names, separated by commas. They can push checked commits to the branch and release them. Only you can change this.')
       + '<label><input type="checkbox" data-cicd="release_on_land"' + (l.release_on_land ? ' checked' : '') + '> Release every land</label>'
       + (d.public ? '<div class="ui-help">This App has a public link: each release changes what people outside see.</div>' : '')
-      + (d.link ? '<div><button type="button" class="btn" data-cicd-act="release">Release the newest commit</button> <button type="button" class="btn" data-cicd-act="unlink">Unlink</button></div>' : '')
+      + (d.link ? '<div><button type="button" class="btn" data-cicd-act="release">Release the newest commit</button> ' + (d.live ? '<button type="button" class="btn" data-cicd-act="rollback">Roll back</button> ' : '') + '<button type="button" class="btn" data-cicd-act="unlink">Unlink</button></div>' : '')
       + '<div data-cicd-releases>' + d.releases.slice(0, 5).map((r) => '<div>' + line(r) + '</div>').join('') + '</div>'
       + (d.lands.length ? '<b>Lands</b>' + d.lands.slice(0, 5).map((r) => '<div>' + line(r) + '</div>').join('') : '');
     const shown = showFormModal('Repository and releases: ' + name, html, d.link ? 'Save' : 'Link');
@@ -91,6 +94,13 @@
         showToast('Unlinked. ' + name + ' keeps serving its page.');
         return;
       }
+      if (button.dataset.cicdAct === 'rollback') {
+        await change(at(name) + '/rollback', 'POST', {});
+        _modalClose(false);
+        showToast('Rolled back. ' + name + ' serves the version before.');
+        decorate();
+        return;
+      }
       const { id } = await change(at(name) + '/release', 'POST', {});
       const list = document.querySelector('[data-cicd-releases]');
       const row = document.createElement('div');
@@ -103,7 +113,7 @@
         await new Promise((ok) => setTimeout(ok, 2000));
         if (!row.isConnected) break;
       }
-    } catch (e) { showToast((button.dataset.cicdAct === 'unlink' ? 'Not unlinked: ' : 'Not released: ') + e.message, true); }
+    } catch (e) { showToast(({ unlink: 'Not unlinked: ', rollback: 'Not rolled back: ' }[button.dataset.cicdAct] || 'Not released: ') + e.message, true); }
     button.disabled = false;
   }
 

@@ -917,6 +917,7 @@ pub(crate) async fn revoke(State(state): State<AppState>, headers: HeaderMap, Ax
     let before = links.len();
     let was_pending = links.iter().any(|l| l.id == id && l.is_pending());
     let domains = links.iter().find(|l| l.id == id).map(|l| l.domains.clone()).unwrap_or_default();
+    let names: Vec<String> = links.iter().filter(|l| l.id == id && l.port > 0).flat_map(|l| std::iter::once(&l.id).chain(&l.aliases)).cloned().collect();
     links.retain(|l| l.id != id);
     if links.len() == before {
         return bad(StatusCode::NOT_FOUND, "no such link");
@@ -931,6 +932,7 @@ pub(crate) async fn revoke(State(state): State<AppState>, headers: HeaderMap, Ax
     super::domains::release(&home, domains);
     tracing::warn!(id = %id, by = %who, measured = true, n_considered = 1, verdict = "public_link_revoked", "Apps link removed");
     drop(_g);
+    super::super::app_cicd::forget_names(&state.store, &names).await;
     if was_pending {
         super::super::approval_cards::resolved("publish", &id, "rejected", &who, Some("removed before it was approved".into())).await;
     }
@@ -1101,6 +1103,26 @@ fn set_site(home: &Path, id: &str, person: &str, b: &RenameBody) -> Response {
         }
         Err((s, e)) => bad(s, &e),
     }
+}
+
+/// Point the app `key` at another port of this machine, from `from`: how a
+/// release of it goes live (app_run.rs). Its name, approval and address stay.
+pub(crate) fn set_port(home: &Path, key: &str, from: u16, to: u16) -> Result<(), String> {
+    if let Some(why) = refused_port(to) {
+        return Err(why.into());
+    }
+    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut links = load(home);
+    let id = lookup(links.clone(), key).map(|l| l.id);
+    let Some(link) = links.iter_mut().find(|l| Some(&l.id) == id.as_ref()) else { return Err("the App's link is gone".into()) };
+    if link.port != from {
+        return Err(format!("the App moved to port {} meanwhile; it was left there", link.port));
+    }
+    link.port = to;
+    save(home, &links).map_err(|e| format!("the App's link could not be saved: {e}"))?;
+    super::super::app_identity::forget_tree();
+    tracing::info!(app = key, from, to, measured = true, n_considered = 1, verdict = "app_port_switched", "an App's link was pointed at another port");
+    Ok(())
 }
 
 /// `PATCH /api/page-links/<id>` with `{"worker": "<name>"}`: align the app to

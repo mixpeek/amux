@@ -726,6 +726,8 @@ async fn async_main() {
         tokio::spawn(async move {
             let home = crate::config::amux_home();
             let releases = crate::api::app_release::recover(&store, &home).await;
+            // After recovery, so a version it ended is not started again.
+            crate::api::app_run::spawn(store.clone());
             // Last: a land cut off in its push asks the remote what arrived.
             let lands = crate::api::app_land::recover(&store, &home).await;
             tracing::info!(releases, lands, measured = true, n_considered = releases + lands, verdict = "app_release_recovery_pass",

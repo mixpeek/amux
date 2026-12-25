@@ -128,6 +128,7 @@ pub mod ids {
     pub const PANE_SIZE: &str = "pane_size";
     pub const TERMINAL_RECOVERY: &str = "terminal-recovery";
     pub const WORKTREE_HYGIENE: &str = "worktree-hygiene";
+    pub const APP_INSTANCES: &str = "app-instances";
     pub const GROUP_EXPIRY: &str = "group-expiry";
     pub const STORAGE: &str = "storage";
     pub const HEARTBEAT: &str = "heartbeat";
@@ -208,6 +209,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::PANE_SIZE,
     ids::TERMINAL_RECOVERY,
     ids::WORKTREE_HYGIENE,
+    ids::APP_INSTANCES,
     ids::GROUP_EXPIRY,
     ids::STORAGE,
     ids::HEARTBEAT,
@@ -478,6 +480,18 @@ pub const CATALOG: &[Doc] = &[
         env: NO_ENV,
         pref: None,
         detail: None,
+    },
+    Doc {
+        id: ids::APP_INSTANCES,
+        name: "Released Apps on a port",
+        purpose: "Keeps the serving version of each App amux released on a port running: every 10 seconds it starts one that stopped, on the same port, and ends versions no App or rollback needs. Without it a crashed App stays down.",
+        env: &[EnvControl {
+            var: "AMUX_APP_INSTANCES_SECS",
+            effect: "0 stops the check: a released App that stops stays stopped",
+            off: Some("0"),
+        }],
+        pref: None,
+        detail: Some("/api/app-cicd"),
     },
     Doc {
         id: ids::WORKTREE_HYGIENE,

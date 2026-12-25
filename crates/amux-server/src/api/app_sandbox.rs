@@ -83,6 +83,91 @@ fn path_var(tools: &[PathBuf]) -> String {
     dirs.join(":")
 }
 
+/// Carries connections from the socket amux opened, on fd `argv[1]`, to the App's
+/// port inside its own network namespace, where nothing else is.
+const BRIDGE: &str = r#"
+import socket, sys, threading
+s = socket.socket(fileno=int(sys.argv[1])); p = int(sys.argv[2])
+def pipe(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d: break
+            b.sendall(d)
+    except OSError: pass
+    try: b.shutdown(socket.SHUT_WR)
+    except OSError: pass
+def one(c):
+    u = None
+    for h in ('127.0.0.1', '::1'):
+        try: u = socket.create_connection((h, p), 5); break
+        except OSError: pass
+    if u:
+        u.settimeout(None)
+        t = threading.Thread(target=pipe, args=(c, u), daemon=True); t.start()
+        pipe(u, c); t.join(); u.close()
+    c.close()
+while True:
+    c, _ = s.accept()
+    threading.Thread(target=one, args=(c,), daemon=True).start()
+"#;
+
+/// Start an App's long-running command in `room` and leave it running. It
+/// listens on `$PORT`, the port `at` holds, and reaches no other address. `data`
+/// is the one folder it keeps between versions. `name` is in its command line.
+///
+/// When the command ends, everything it started ends with it: a process left
+/// behind would hold the port and make a dead version look alive.
+pub fn serve(room: &Room, command: &str, at: std::net::TcpListener, data: &Path, name: &str, env: &[(&str, String)], out: &Path) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let kind = runner()?;
+    let tools = toolchains();
+    let port = at.local_addr().map_err(|e| e.to_string())?.port();
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(out).map_err(|e| format!("log file: {e}"))?;
+    let err = file.try_clone().map_err(|e| format!("log file: {e}"))?;
+    let tmp = room.root.join("tmp");
+    let mut keep = None;
+    let mut cmd = if kind == "seatbelt" {
+        let out = out.canonicalize().map_err(|e| format!("log file: {e}"))?;
+        let parents: String = data.ancestors().skip(1).map(|p| format!(" (literal \"{}\")", p.display())).collect();
+        let more = format!("(allow file-read* file-write* (subpath \"{}\"))\n(allow file-read-metadata{parents})\n\
+            (allow network-bind (local ip \"localhost:{port}\"))\n(allow network-inbound (local ip \"localhost:{port}\"))\n", data.display());
+        // The App binds the port itself.
+        drop(at);
+        let mut c = std::process::Command::new("/usr/bin/sandbox-exec");
+        c.arg("-p").arg(seatbelt(&room.root, &out, &tools) + &more);
+        c.args(["/bin/sh", "-c", "ulimit -c 0; /bin/sh -c \"$1\"; kill -s KILL 0", name, command]);
+        c
+    } else {
+        use std::os::fd::AsRawFd;
+        let fd = at.as_raw_fd();
+        keep = Some(at);
+        let mut c = std::process::Command::new("bwrap");
+        // It outlives this server, so it is not tied to the thread that starts it.
+        c.args(bwrap(&room.root, &tools).into_iter().filter(|a| a != "--die-with-parent"));
+        c.arg("--bind").arg(data).arg(data).arg("--chdir").arg(room.src()).arg("--");
+        c.args(["/bin/sh", "-c", "ulimit -c 0; python3 -c \"$2\" \"$3\" \"$PORT\" & /bin/sh -c \"$1\"; kill -s KILL -- -1", name, command, BRIDGE]).arg(fd.to_string());
+        // SAFETY: fcntl is async-signal-safe; it lets this one descriptor pass to the child.
+        unsafe {
+            c.pre_exec(move || if libc::fcntl(fd, libc::F_SETFD, 0) == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+        }
+        c
+    };
+    cmd.current_dir(room.src()).env_clear().env("PATH", path_var(&tools)).env("HOME", &tmp).env("TMPDIR", &tmp).env("LANG", "C.UTF-8")
+        .env("PORT", port.to_string()).env("HOST", "127.0.0.1").envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .stdin(Stdio::null()).stdout(file).stderr(err);
+    // SAFETY: setsid is async-signal-safe: its own session, so ending this server ends nothing here.
+    unsafe {
+        cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+    let started = cmd.spawn().map_err(|e| format!("could not start the App: {e}"));
+    drop(keep);
+    // Collected when it ends, or the process list would keep it as a zombie.
+    started.map(|mut c| {
+        std::thread::spawn(move || c.wait());
+    })
+}
+
 /// The Seatbelt profile: deny everything, then the system's tools, then this room.
 /// `out` is where the command's output goes: programs such as `cat` look at their
 /// own output before writing, so its metadata alone is readable.

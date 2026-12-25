@@ -85129,6 +85129,7 @@ function _pubMenu(e, id) {
     + (internal ? '' : item('manage', _icon('globe'), 'Manage and domains'))
     + item('rename', (_icon('pencil')), 'Name and address')
     + item('worker', _icon('settings'), _pubWorker(l) ? 'Change worker' : 'Assign worker')
+    + (l.port > 0 ? item('repo', _icon('git-branch'), 'Repository and releases') : '')
     + '<div class="card-menu-sep"></div>' + item('remove', (_icon('x')), internal ? 'Remove from Apps' : 'Turn off');
   m.addEventListener('click', ev => {
     const it = ev.target.closest('[data-act]');
@@ -85143,6 +85144,7 @@ function _pubMenu(e, id) {
     else if (it.dataset.act === 'manage') _pubManage(id);
     else if (it.dataset.act === 'rename') _pubRename(id);
     else if (it.dataset.act === 'worker') _pubAssignWorker(id);
+    else if (it.dataset.act === 'repo') _appCicd().then(c => c.open(id)).catch(e2 => showToast(e2.message, true));
     else if (it.dataset.act === 'remove') _pubRevoke(id);
   });
   document.body.appendChild(m);

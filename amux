@@ -8884,7 +8884,7 @@ ${BOLD}Browser:${RESET}
 ${BOLD}Apps links (apps and files, managed in the Apps tab):${RESET}
   amux publish [--internal|--origin] PORT [TITLE]   An app: public (--origin: on its own host), or inside amux only
   amux publish [--internal] --file PATH    A file or folder: public, or inside amux only; --list, --revoke ID
-  amux app link|land|release|status APP    An App from a git repository: check, land, switch, roll back (amux app help)
+  amux app link|land|release|rollback|status APP   An App from a git repository (amux app help)
 
 ${BOLD}Boundaries and resources:${RESET}
   amux boundaries [--json]       The worker boundaries (boundaries.toml), their guard, 24h firings
@@ -9696,10 +9696,11 @@ cmd_app() {
   case "$verb" in
     help|-h|--help)
       cat <<EOF
-${BOLD}amux app${RESET}: an HTML App released from a git repository, on this server
+${BOLD}amux app${RESET}: an App released from a git repository, on this server
 
   amux app link APP REPO --checks CMD [--branch main] [--build CMD]
            [--artifact index.html] [--health CMD] [--release-on-land]
+           [--start CMD] [--health /PATH]      for an App on a port
                                  REPO is https://github.com/owner/name or another https:// address
   amux app land APP [--request MSG-N] [--base REF] [--no-wait]
                                  Run in your checkout: send the commits since REF (origin/BRANCH
@@ -9711,24 +9712,27 @@ ${BOLD}amux app${RESET}: an HTML App released from a git repository, on this ser
                                  Fetch the commit (the branch's newest unless named), run its
                                  checks and build in a sandbox, switch the App, check its health.
                                  A failure leaves or puts back the version that was serving.
+  amux app rollback APP          Go back to the version before the live one
   amux app status [APP]          The link, what is live, and recent releases
   amux app log APP ID            What a release's or land's commands printed
   amux app unlink APP            Stop releasing it from the repository; the App keeps serving
 
 A released commit must already be on the linked branch: land it first. Checks and builds have no
 network and none of amux's files. The health command finds the served page in \$AMUX_APP_HTML.
+An App on a port: --start serves 127.0.0.1 port \$PORT, keeps its files in \$AMUX_APP_DATA, and
+reaches no other address. It starts beside the version it replaces, which stays for a rollback.
 The owner allows a worker for an App in Apps: the App's menu, Repository and releases.
 EOF
       return 0 ;;
-    link|land|release|log|unlink) [[ -n "$app" ]] || die "usage: amux app $verb APP   (amux app help)" ;;
+    link|land|release|rollback|log|unlink) [[ -n "$app" ]] || die "usage: amux app $verb APP   (amux app help)" ;;
     status) ;;
-    *) die "unknown: amux app $verb   (link, land, release, status, log, unlink)" ;;
+    *) die "unknown: amux app $verb   (link, land, release, rollback, status, log, unlink)" ;;
   esac
   [[ -z "$app" || "$app" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "an App's name is lowercase letters, digits and dashes"
   local method=GET path="/api/app-cicd${app:+/$app}" body="" sha="" request="" wait=1 base="" kind=releases
   case "$verb" in
     link)
-      local repo="${1:-}" checks="" branch="" build="" artifact="" health="" on_land=""
+      local repo="${1:-}" checks="" branch="" build="" artifact="" health="" on_land="" start=""
       [[ -n "$repo" && "$repo" != --* ]] || die "usage: amux app link APP REPO --checks CMD"
       shift
       while [[ $# -gt 0 ]]; do
@@ -9739,15 +9743,17 @@ EOF
           --branch) branch="$2" ;;
           --build) build="$2" ;;
           --artifact) artifact="$2" ;;
+          --start) start="$2" ;;
           --health) health="$2" ;;
           *) die "unknown option: $1" ;;
         esac
         shift 2
       done
       method=PUT
-      body=$(python3 -c 'import json,sys;v=dict(zip(["repo","checks","branch","build","artifact","health","release_on_land"],sys.argv[1:]));v["release_on_land"]=bool(v["release_on_land"]);print(json.dumps(v))' \
-        "$repo" "$checks" "$branch" "$build" "$artifact" "$health" "$on_land") ;;
+      body=$(python3 -c 'import json,sys;v=dict(zip(["repo","checks","branch","build","artifact","health","release_on_land","start"],sys.argv[1:]));v["release_on_land"]=bool(v["release_on_land"]);print(json.dumps(v))' \
+        "$repo" "$checks" "$branch" "$build" "$artifact" "$health" "$on_land" "$start") ;;
     unlink) method=DELETE ;;
+    rollback) method=POST; path="$path/rollback" ;;
     log)
       [[ "${1:-}" =~ ^[0-9A-Z]+$ ]] || die "usage: amux app log APP ID   (ids: amux app status $app)"
       # One id space: a release or a land.
@@ -9812,7 +9818,7 @@ def app(a):
     l = a["link"]
     print(a["app"] + ("  " + l["repo"] + "  " + l["branch"] if l else "  not linked to a repository"))
     if l:
-        for k in ("checks", "build", "artifact", "health", "linked_by"):
+        for k in ("checks", "build", "start" if l["kind"] == "port" else "artifact", "health", "linked_by"):
             if l[k]: print("  %-9s %s" % (k.replace("_", " "), l[k]))
     if l and l["release_on_land"]: print("  every land is released")
     print("  %-9s %s" % ("workers", ", ".join(a["workers"]) or "none allowed; the owner releases it"))

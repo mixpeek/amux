@@ -182,10 +182,12 @@ async fn only_the_owner_or_an_allowed_worker_links_and_releases() {
     assert_eq!(call(As::Owner, "DELETE", "/api/app-cicd/guarded", Value::Null).await.0, 200);
     assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", json!({"repo": repo, "checks": "true"})).await.0, 403);
     assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", other.clone()).await.0, 200);
+    let _links = LINKS.lock().await;
     let links = env().home.join("public-links.json");
     std::fs::write(&links, json!({"links": [{"id": "abc-def", "kind": "page", "path": "guarded"}]}).to_string()).unwrap();
     assert_eq!(call(As::Worker, "PUT", "/api/app-cicd/guarded", other).await.0, 403);
     std::fs::remove_file(links).unwrap();
+    drop(_links);
     assert_eq!(call(As::Owner, "DELETE", &format!("/api/app-cicd/guarded/workers/{LANE}"), Value::Null).await.0, 200);
     assert_eq!(call(As::Worker, "POST", rel, Value::Null).await.0, 403);
 }
@@ -470,6 +472,199 @@ async fn a_land_cut_off_in_its_push_is_answered_by_the_branch() {
     assert_eq!(states, ["landed", "interrupted", "interrupted"]);
 }
 
+// ── Apps on a port ──
+
+/// The Apps tab's links are one file, so one test uses it at a time.
+static LINKS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const SERVER: &str = r#"
+import http.server, os, sys
+data = os.path.join(os.environ['AMUX_APP_DATA'], 'hits')
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        n = int(open(data).read()) + 1 if os.path.exists(data) else 1
+        open(data, 'w').write(str(n))
+        code = 500 if FAIL_AFTER and n > FAIL_AFTER else 200
+        self.send_response(code); self.end_headers(); self.wfile.write(NAME.encode())
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer((HOST, int(os.environ['PORT'])), H).serve_forever()
+"#;
+
+fn server(name: &str, fail_after: i64, host: &str) -> String {
+    format!("NAME, FAIL_AFTER, HOST = '{name}', {fail_after}, '{host}'\n{SERVER}")
+}
+
+fn links_file() -> PathBuf {
+    env().home.join("public-links.json")
+}
+
+fn linked_port() -> u16 {
+    serde_json::from_str::<Value>(&std::fs::read_to_string(links_file()).unwrap()).unwrap()["links"][0]["port"].as_u64().unwrap() as u16
+}
+
+async fn says(port: u16) -> String {
+    for _ in 0..100 {
+        if let Ok(r) = reqwest::get(format!("http://127.0.0.1:{port}/")).await {
+            return r.text().await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    "nothing".into()
+}
+
+/// An App on a port named `name`, served by this test as `first`, and its repository.
+async fn port_app(name: &str) -> (PathBuf, tokio::task::JoinHandle<()>) {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let first = tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/", axum::routing::get(|| async { "first" }))).await.unwrap() });
+    std::fs::write(links_file(), json!({"links": [{"id": name, "kind": "internal", "port": port, "approved_by": "owner"}]}).to_string()).unwrap();
+    let repo = env().home.join("repos").join(name);
+    repo_with(&repo, "<html></html>");
+    (repo, first)
+}
+
+async fn supervise() {
+    let store: amux_server::db::SharedStore = env().store.clone();
+    amux_server::api::app_run::supervise(&store, &env().home).await;
+}
+
+#[tokio::test]
+async fn an_app_on_a_port_moves_between_versions_and_back() {
+    if !sandboxed() {
+        return;
+    }
+    let _links = LINKS.lock().await;
+    let (repo, _first) = port_app("svc-moves").await;
+    let start = linked_port();
+    let (code, v) = call(As::Owner, "PUT", "/api/app-cicd/svc-moves", json!({"repo": repo, "checks": "true"})).await;
+    assert!(code == 400 && v["error"].as_str().unwrap().starts_with("start is required"), "{v}");
+    let l = json!({"repo": repo, "checks": "true", "start": "exec python3 server.py"});
+    let (code, v) = call(As::Owner, "PUT", "/api/app-cicd/svc-moves", l).await;
+    assert_eq!((code, v["kind"].as_str(), v["link"]["health"].as_str()), (200, Some("port"), Some("/")), "{v}");
+
+    commit(&repo, "server.py", &server("one", 0, "127.0.0.1"), "one");
+    let one = release("svc-moves", As::Owner, Value::Null).await;
+    assert_eq!(one["state"], "live", "{one}");
+    let names: Vec<_> = one["stages"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["fetch", "checks", "build", "start", "switch", "health"]);
+    let p1 = linked_port();
+    assert_ne!(p1, start);
+    assert_eq!((says(p1).await, says(start).await), ("one".into(), "first".into()));
+
+    commit(&repo, "server.py", &server("two", 0, "127.0.0.1"), "two");
+    let two = release("svc-moves", As::Owner, Value::Null).await;
+    assert_eq!(two["state"], "live", "{two}");
+    let p2 = linked_port();
+    // The version it replaced is still up, for the rollback.
+    assert_eq!((says(p2).await, says(p1).await), ("two".into(), "one".into()));
+
+    // The serving version dies: it is started again, on the same port.
+    amux_server::api::app_run::stop(&env().home, two["id"].as_str().unwrap()).await;
+    assert!(reqwest::get(format!("http://127.0.0.1:{p2}/")).await.is_err());
+    supervise().await;
+    assert_eq!((says(p2).await, linked_port()), ("two".into(), p2));
+
+    let (code, v) = call(As::Owner, "POST", "/api/app-cicd/svc-moves/rollback", Value::Null).await;
+    assert_eq!((code, v["live"]["id"].as_str(), v["edited_since"].as_bool()), (200, one["id"].as_str(), Some(false)), "{v}");
+    assert_eq!((linked_port(), says(p1).await), (p1, "one".into()));
+
+    // It is removed from Apps: nothing amux started is left running, and no
+    // permission waits for the next App with its name.
+    assert_eq!(call(As::Owner, "DELETE", "/api/page-links/svc-moves", Value::Null).await.0, 200);
+    supervise().await;
+    assert!(reqwest::get(format!("http://127.0.0.1:{p1}/")).await.is_err());
+    let (_, v) = call(As::Owner, "GET", "/api/app-cicd", Value::Null).await;
+    assert!(!v["apps"].as_array().unwrap().iter().any(|a| a["app"] == "svc-moves"), "{v}");
+}
+
+#[tokio::test]
+async fn a_version_that_never_serves_or_turns_sick_does_not_replace_the_old_one() {
+    if !sandboxed() {
+        return;
+    }
+    let _links = LINKS.lock().await;
+    let (repo, _first) = port_app("svc-sick").await;
+    let start = linked_port();
+    let l = json!({"repo": repo, "checks": "true", "start": "exec python3 server.py"});
+    assert_eq!(call(As::Owner, "PUT", "/api/app-cicd/svc-sick", l).await.0, 200);
+    commit(&repo, "server.py", "import sys; sys.exit('no config')", "dies");
+    let r = release("svc-sick", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), r["stage"].as_str(), r["error"].as_str()), (Some("failed"), Some("start"), Some("the new version stopped before it answered")), "{r}");
+    assert!(r["log"].as_str().unwrap().contains("no config"), "{r}");
+    // Healthy for the first request, failing after it: sick only once it is live.
+    commit(&repo, "server.py", &server("sick", 1, "127.0.0.1"), "sick");
+    let r = release("svc-sick", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), r["stage"].as_str(), r["error"].as_str()),
+        (Some("rolled_back"), Some("health"), Some("/ answered HTTP 500; the last version is serving again")), "{r}");
+    assert_eq!((linked_port(), says(start).await), (start, "first".into()));
+    assert!(reqwest::get(format!("http://127.0.0.1:{}/", r["port"])).await.is_err(), "the sick version was stopped");
+    // macOS lets it bind every address, so amux refuses it. On Linux nothing outside can reach it.
+    if cfg!(target_os = "macos") {
+        commit(&repo, "server.py", &server("open", 0, "0.0.0.0"), "open");
+        let r = release("svc-sick", As::Owner, Value::Null).await;
+        assert!(r["state"] == "failed" && r["error"].as_str().unwrap().contains("every network address"), "{r}");
+    }
+    std::fs::remove_file(links_file()).unwrap();
+}
+
+#[tokio::test]
+async fn a_running_app_reaches_neither_this_machine_nor_its_files() {
+    if !sandboxed() {
+        return;
+    }
+    let _links = LINKS.lock().await;
+    let (repo, _first) = port_app("svc-shut").await;
+    let start = linked_port();
+    std::fs::write(env().home.join("private-run.txt"), "hunter2").unwrap();
+    let probe = format!("import socket\ndef out():\n    try: socket.create_connection(('127.0.0.1', {start}), 3); return 'reached'\n    except OSError: return 'shut'\n\
+        def read():\n    try: return open('{}').read()\n    except OSError: return 'denied'\nWHAT = out() + ' ' + read()\n", env().home.join("private-run.txt").display());
+    commit(&repo, "server.py", &(probe + &server("x", 0, "127.0.0.1").replace("NAME.encode()", "WHAT.encode()")), "probe");
+    let l = json!({"repo": repo, "checks": "true", "start": "exec python3 server.py"});
+    assert_eq!(call(As::Owner, "PUT", "/api/app-cicd/svc-shut", l).await.0, 200);
+    let r = release("svc-shut", As::Owner, Value::Null).await;
+    assert_eq!(r["state"], "live", "{r}");
+    assert_eq!(says(linked_port()).await, "shut denied");
+    std::fs::write(links_file(), json!({"links": []}).to_string()).unwrap();
+    supervise().await;
+}
+
+#[tokio::test]
+async fn a_crash_after_the_port_moved_moves_it_back() {
+    let _links = LINKS.lock().await;
+    let (_repo, _first) = port_app("svc-crash").await;
+    let start = linked_port();
+    std::fs::write(links_file(), json!({"links": [{"id": "svc-crash", "kind": "internal", "port": 45999, "approved_by": "owner"}]}).to_string()).unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&d.path().join("t.db")).unwrap());
+    store.write(move |c| {
+        c.execute("INSERT INTO app_releases (id, app, repo, branch, checks, artifact, linked_by, requested_by, kind, stage, port, previous_port, created_at) \
+            VALUES ('01P', 'svc-crash', '/r', 'main', 'true', '', 'owner', 'owner', 'port', 'health', 45999, ?1, 1)", [start])?;
+        Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+    }).unwrap();
+    assert_eq!(app_release::recover(&store, &env().home).await, 1);
+    let state: String = store.read().unwrap().query_row("SELECT state FROM app_releases", [], |r| r.get(0)).unwrap();
+    assert_eq!((state.as_str(), linked_port()), ("rolled_back", start));
+    std::fs::remove_file(links_file()).unwrap();
+}
+
+#[tokio::test]
+async fn a_page_goes_back_to_the_version_before_its_release() {
+    if !sandboxed() {
+        return;
+    }
+    let repo = app("goes-back", NEW);
+    link("goes-back", &repo, json!({})).await;
+    assert_eq!(release("goes-back", As::Owner, Value::Null).await["state"], "live");
+    let path = "/api/app-cicd/goes-back/rollback";
+    assert_eq!(call(As::Bearer, "POST", path, Value::Null).await.0, 403);
+    let page = env().home.join("pages/goes-back/index.html");
+    std::fs::write(&page, "<html>by hand</html>").unwrap();
+    assert_eq!(call(As::Owner, "POST", path, Value::Null).await.0, 409, "an edit is not thrown away");
+    std::fs::write(&page, NEW).unwrap();
+    let (code, v) = call(As::Owner, "POST", path, Value::Null).await;
+    assert_eq!((code, v["last"]["state"].as_str(), served("goes-back").as_str()), (200, Some("rolled_back"), OLD), "{v}");
+}
+
 // ── A crash ──
 
 /// Run by `crash_at` in a process of its own, which is then killed.
@@ -481,7 +676,7 @@ async fn crash_child() {
     let job = app_release::Job {
         id: "01R".into(), app: "crashy".into(), repo: home.join("repo").to_string_lossy().into_owned(), branch: "main".into(), sha: String::new(),
         checks: std::env::var("CRASH_CHECKS").unwrap(), build: String::new(), artifact: "index.html".into(),
-        health: std::env::var("CRASH_HEALTH").unwrap(), linked_by: "owner".into(),
+        health: std::env::var("CRASH_HEALTH").unwrap(), linked_by: "owner".into(), kind: "page".into(), start: String::new(),
     };
     let j = job.clone();
     store.write(move |c| {
