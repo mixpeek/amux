@@ -114,3 +114,63 @@ test('a card with no message shows no Request section', async ({ page, request }
   await page.waitForTimeout(500);
   await expect(page.locator('#bd-request')).toBeHidden();
 });
+
+// Board off (owner, 2026-12-25: "The board isnt always enabled"): a message
+// with no card still has its request record, opened from the message itself
+// through the same derivation and renderer, without the board parts.
+test('a message with no card opens its request view from the message', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const id = 91601;
+  const body = answer('', 'working');
+  Object.assign(body, { id, msg: 'MSG-' + id, card: null, card_note: 'no card is linked to this message', commits: [], files: [],
+    progress: [], progress_measured: false, state_why: 'the worker started a turn after the message arrived' });
+  await page.route(`**/api/requests/MSG-${id}`, route => route.fulfill({ json: body }));
+  await page.route(/\/api\/requests\/rollup\?sessions=w-req/, route => route.fulfill({ json: { measured: true, n_considered: 1, by: {
+    'w-req': { measured: true, n_considered: 4, session: 'w-req', measured_at: Math.floor(Date.now() / 1000) - 120,
+      counts: { moving: 1, waiting: 1, done: 2 },
+      lines: [{ msg: 'MSG-91602', bucket: 'waiting', on: 'you: which account?', measured_at: 0 }] } } } }));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._cmdHistItemHTML === 'function');
+  await page.evaluate(id => {
+    const w = window as any;
+    const host = document.createElement('div');
+    host.id = 'req-fixture';
+    host.innerHTML = w._cmdHistItemHTML({ id, text: 'track the status of this', type: 'user', kind: 'human', session: 'w-req', ts: Date.now() }, w._msgCtxMessages());
+    host.style.cssText = 'position:fixed;inset:0;z-index:calc(var(--layer-confirmation) - 1);overflow:auto;background:var(--bg);';
+    document.body.prepend(host);
+  }, id);
+  const chip = page.locator('#req-fixture .msg-req-chip');
+  await expect(chip).toHaveText('\u2192 status');
+  await chip.click();
+  const modal = page.locator('#modal-backdrop.open');
+  await expect(modal).toContainText('Request MSG-' + id);
+  const view = modal.locator('.bd-request-modal');
+  await expect(view.locator('.bd-req-pill')).toHaveText('Working');
+  await expect(view).toContainText('No commit cites MSG-' + id);
+  await expect(view.locator('.bd-req-rollup')).toContainText('1 moving');
+  await expect(view.locator('.bd-req-rollup')).toContainText('measured');
+  await expect(view).toContainText('Waiting on you: which account?');
+  await expect(view.locator('.bd-req-links button', { hasText: 'Card' })).toHaveCount(0);
+  const fit = await view.evaluate(el => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(fit.sw, 'no sideways scroll in the request view').toBeLessThanOrEqual(fit.cw + 1);
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
+// Board on: the hourly rollup shows on Home's Work rows, with when it was measured.
+test("Home's Work rows carry the worker's request rollup", async ({ page }) => {
+  await page.route(/\/api\/requests\/rollup\?sessions=/, route => route.fulfill({ json: { measured: true, n_considered: 1, by: {
+    'w-work': { measured: true, n_considered: 3, session: 'w-work', measured_at: Math.floor(Date.now() / 1000) - 60,
+      counts: { moving: 2, waiting: 0, done: 1 }, lines: [] } } } }));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._homeRenderWork === 'function' && document.getElementById('home-list'));
+  const line = await page.evaluate(async () => {
+    // Page globals declared with let are reachable by bare name, not on window.
+    await (0, eval)("_reqRollupLoad(['w-work'])");
+    (0, eval)("sessions.push({ name: 'w-work', work: true, work_title: 'rollup row', status: 'idle', last_activity: Date.now() / 1000 }); _homeRenderWork();");
+    return document.querySelector('#home-list [data-work="w-work"]')?.textContent || '';
+  });
+  expect(line).toContain('Requests: 2 moving');
+  expect(line).toContain('1 done');
+  expect(line).toContain('measured');
+});

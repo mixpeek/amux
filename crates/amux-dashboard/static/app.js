@@ -16042,7 +16042,8 @@ function _homeRenderWork() {
     // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
     const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
     const landing = !needs && !working && s.landing > 0;
-    return { at, needs, working, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : ''),
+    const roll = _reqRollupLine((_reqRollups[s.name] || {}).v);
+    return { at, needs, working, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
@@ -16051,6 +16052,9 @@ function _homeRenderWork() {
       attrs: 'data-start="' + esc(st.id) + '" onclick="_workStartShow(this.dataset.start)"' };
   })), 'workAll', '_homeRenderWork()');
   _homeListHtml(html);
+  // The rows' request rollups arrive behind the paint, and repaint only when one changed.
+  _reqRollupLoad(list.map(s => s.name)).then(changed => { if (changed && _home.mode === 'work') _homeRenderWork(); })
+    .catch(e => console.warn('[home] request rollups not read', e));
   const open = _home.term && (sessions || []).find(s => s.name === _home.term);
   if (open) try { document.getElementById('home-term').contentWindow._embedRow?.({ ...open }); } catch (e) { console.warn('[home] the open terminal was not updated', e); }
 }
@@ -34802,12 +34806,35 @@ function _msgCardChip(cardId, message, linkedCard) {
     + (lastCommit ? ' \u00B7 \u2318' : '') + '</button>';
 }
 
+// A person's message with no card (the worker's board is off, or intake made
+// none) still has a request record: the chip opens it from the message itself,
+// through the same derivation and renderer as a card's Request section.
+function _msgReqChip(message) {
+  if (!message || message.id == null || _msgKind(message) !== 'human') return '';
+  const id = String(message.id);
+  return '<button type="button" class="msg-card-chip msg-req-chip" onclick="event.stopPropagation();_msgShowRequest(\'' + escJs(id) + '\')" '
+    + 'aria-label="Request status of MSG-' + esc(id) + '" title="Where this request stands">\u2192 status</button>';
+}
+async function _msgShowRequest(id) {
+  const msg = String(id || '').replace(/^MSG-/i, '');
+  let d, roll = null;
+  try {
+    const r = await fetch(API + '/api/requests/MSG-' + encodeURIComponent(msg), { headers: _authHeaders() });
+    d = await r.json();
+    if (!r.ok || !d.measured) throw new Error(d.error || d.why_unmeasured || ('HTTP ' + r.status));
+  } catch (e) { showToast('Could not read MSG-' + msg + ': ' + e.message, true); return; }
+  try { roll = await _reqRollupOne((d.message || {}).session || ''); } catch (e) { console.warn('[requests] rollup not read for the request view', e); }
+  _bdAudit('message-request-view', { verdict: 'opened', msg, card: (d.card || {}).id || '', measured: true, n_considered: 1 });
+  showAlertHtml('Request MSG-' + msg, '<section class="bd-request bd-request-modal" aria-label="Where this request stands">' + _bdRequestHtml(d, { modal: true, rollup: roll }) + '</section>');
+}
+
 function _msgCardChips(message) {
   if (!message || typeof message === 'string') return '';
   // The scalar is retained for old servers and historical rows. New servers
   // return the complete durable epic lineage, because one source prompt can be
   // decomposed into a parent plus several independently actionable children.
   const linked = Array.isArray(message.linked_cards) ? message.linked_cards : [];
+  if (!linked.length && !message.card_id) return _msgReqChip(message);
   if (!linked.length) return _msgCardChip(message.card_id || '', message, null);
   const seen = new Set();
   return linked.map(card => {
@@ -68765,6 +68792,42 @@ async function _bdSimple(item) {
 // the server from facts amux already keeps; nothing is sent to the worker. It
 // refreshes on a light poll while the card is open and the request is not
 // finished.
+// The hourly rollup of each worker's requests (GET /api/requests/rollup,
+// runtime job request-rollup). Read at most every 5 minutes per worker.
+const _reqRollups = {};   // name -> {at, v}
+async function _reqRollupLoad(names) {
+  const now = Date.now();
+  const want = [...new Set((names || []).filter(Boolean))].filter(n => !_reqRollups[n] || now - _reqRollups[n].at > 300000);
+  if (!want.length) return false;
+  want.forEach(n => { _reqRollups[n] = { at: now, v: (_reqRollups[n] || {}).v || null }; });
+  const r = await fetch(API + '/api/requests/rollup?sessions=' + encodeURIComponent(want.join(',')), { headers: _authHeaders() });
+  if (!r.ok) return false;
+  const d = await r.json();
+  let changed = false;
+  for (const n of want) {
+    const v = (d.by || {})[n] || null;
+    if (JSON.stringify(v) !== JSON.stringify(_reqRollups[n].v)) changed = true;
+    _reqRollups[n] = { at: now, v };
+  }
+  return changed;
+}
+async function _reqRollupOne(name) {
+  if (!name) return null;
+  try { await _reqRollupLoad([name]); } catch (e) { console.warn('[requests] rollup not read', e); }
+  const v = (_reqRollups[name] || {}).v;
+  return v && v.measured ? v : null;
+}
+// "2 moving · 1 waiting · 5 done · 14:00": one line, with when it was measured.
+function _reqRollupLine(v) {
+  if (!v || !v.measured) return '';
+  const c = v.counts || {};
+  const parts = [];
+  if (c.moving) parts.push(c.moving + ' moving');
+  if (c.waiting) parts.push(c.waiting + ' waiting');
+  if (c.done) parts.push(c.done + ' done');
+  if (!parts.length) return '';
+  return parts.join(' \u00B7 ') + ' \u00B7 measured ' + _bdReqWhen(v.measured_at);
+}
 let _bdReqFocus = null;   // {card, msg}: the message a chip opened this card for
 let _bdReqTimer = null;
 const _BD_REQ_STATES = { received: 'Received', working: 'Working', waiting_on_owner: 'Waiting on you', landed: 'Landed', live: 'Live', closed: 'Closed' };
@@ -68808,10 +68871,12 @@ async function _bdRenderRequest(item, keepMsg) {
   } catch (e) { console.warn('[board] request status not read', e); }
   if (boardDetailId !== id || !document.getElementById('board-detail-overlay').classList.contains('active')) return;
   if (!d || !d.measured) { box.hidden = true; return; }
+  const roll = await _reqRollupOne((d.message || {}).session || '');
+  if (boardDetailId !== id) return;
   box.hidden = false;
   box.dataset.msg = String(d.id);
   box.dataset.state = d.state || '';
-  box.innerHTML = _bdRequestHtml(d);
+  box.innerHTML = _bdRequestHtml(d, { rollup: roll });
   // Poll until the request is finished; a closed card stops it.
   if (!['live', 'closed'].includes(d.state)) {
     _bdReqTimer = setTimeout(() => {
@@ -68822,7 +68887,10 @@ async function _bdRenderRequest(item, keepMsg) {
     }, 20000);
   }
 }
-function _bdRequestHtml(d) {
+function _bdRequestHtml(d, opt) {
+  opt = opt || {};
+  // In the message's own view (no card) a link first closes that dialog.
+  const pre = opt.modal ? '_modalClose(true);' : '';
   const m = d.message || {};
   const st = d.state || 'received';
   const worker = m.session || '';
@@ -68854,14 +68922,20 @@ function _bdRequestHtml(d) {
     + files.slice(0, 200).map(f => '<li><code>' + esc(f) + '</code></li>').join('') + '</ul></details>' : '';
   const L = d.links || {};
   const btn = (label, onclick, title) => '<button type="button" class="btn btn-sm" onclick="' + onclick + '" title="' + esc(title) + '">' + esc(label) + '</button>';
-  const links = [btn('Message', "_bdOpenMessage('" + escJs(String(d.id)) + "')", 'Open ' + msgId + ' in Messages, with the messages around it')];
-  if (worker) links.push(btn('Worker', "closeBoardDetail();openPeek('" + escJs(worker) + "')", 'Open ' + worker));
+  const links = [btn('Message', pre + "_bdOpenMessage('" + escJs(String(d.id)) + "')", 'Open ' + msgId + ' in Messages, with the messages around it')];
+  if (worker) links.push(btn('Worker', pre + "closeBoardDetail();openPeek('" + escJs(worker) + "')", 'Open ' + worker));
+  if (opt.modal && card.id) links.push(btn('Card', "_modalClose(true);_msgOpenCard('" + escJs(card.id) + "','" + escJs(String(d.id)) + "')", 'Open ' + card.id));
   if (L.trace) links.push('<a class="btn btn-sm" href="' + esc(API + L.trace) + '" target="_blank" rel="noopener noreferrer" title="Everything done under this message\'s trace">Trace</a>');
   if (L.transcript_path) links.push('<a class="btn btn-sm" href="#path=' + encodeURIComponent(L.transcript_path) + '" title="The conversation that wrote the commit">Conversation</a>');
+  const roll = opt.rollup;
+  const rollLine = _reqRollupLine(roll);
+  const rollWait = roll && roll.measured ? (roll.lines || []).filter(l => l.bucket === 'waiting').slice(0, 3) : [];
+  const rollHtml = rollLine ? '<div class="bd-req-sub">' + esc(worker) + '\'s requests</div><div class="bd-req-rollup" data-measured-at="' + esc(String(roll.measured_at || '')) + '">' + esc(rollLine) + '</div>'
+    + (rollWait.length ? '<ul class="bd-req-commits">' + rollWait.map(l => '<li class="bd-req-step"><span class="bd-req-at">' + esc(l.msg) + '</span><span>Waiting on ' + esc(l.on || '') + '</span></li>').join('') + '</ul>' : '') : '';
   return head + text + why + others + actLine
     + '<div class="bd-req-sub">Timeline</div>' + timeline
     + '<div class="bd-req-sub">Produced</div>' + commitsHtml + filesHtml
-    + '<div class="bd-req-sub">Logs</div><div class="bd-req-links">' + links.join('') + '</div>';
+    + '<div class="bd-req-sub">Logs</div><div class="bd-req-links">' + links.join('') + '</div>' + rollHtml;
 }
 
 // ANSWER IN THE CARD (owner, 2026-10-01). A card waiting on the owner shows an

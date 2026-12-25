@@ -31,8 +31,12 @@ use std::collections::HashMap;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/requests", get(list_for_card))
+        .route("/api/requests/rollup", get(rollup_read))
         .route("/api/requests/{id}", get(one))
 }
+
+/// Hook events that mean the worker stopped to wait for a person.
+const WAITING_EVENTS: [&str; 2] = ["Notification", "PermissionRequest"];
 
 /// One commit that cites the message.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -62,6 +66,12 @@ pub(crate) struct Facts {
     pub picked_up: bool,
     /// The worker holds this card's lease right now.
     pub worker_on_card: bool,
+    /// The worker's newest hook report, after it picked the message up, says
+    /// it is waiting for input (a permission prompt or a notification).
+    pub worker_waiting: bool,
+    /// The message is a question and the worker's own turn for it ended
+    /// before the owner's next message (the ledger's "answered", AF-1059).
+    pub answered: bool,
 }
 
 /// The state and a one-line reason for it. A commit on main outranks every
@@ -93,6 +103,12 @@ pub(crate) fn derive_state(f: &Facts) -> (&'static str, String) {
     if f.card_waiting_on_owner {
         return ("waiting_on_owner", "the card is waiting on the owner".into());
     }
+    if f.worker_waiting {
+        return ("waiting_on_owner", "the worker is waiting for input".into());
+    }
+    if f.answered {
+        return ("closed", "answered in the worker's turn for it".into());
+    }
     if f.worker_on_card {
         return ("working", "the worker holds this card".into());
     }
@@ -113,16 +129,17 @@ pub(crate) const LOG_FORMAT: &str = "%x1e%H%x1f%ct%x1f%s%x1f%(trailers:key=Amux-
 /// Commits from `git log --format=LOG_FORMAT --name-only` whose message cites
 /// `MSG-<id>` exactly: `MSG-1659341` does not cite MSG-165934.
 pub(crate) fn parse_citing(log: &str, id: i64) -> Vec<CitingCommit> {
-    static MSG: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"MSG-(\d+)").expect("static regex"));
+    static MSG: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"MSG-(\d+)").ok());
     let mut out = Vec::new();
+    let Some(msg_re) = MSG.as_ref() else { return out };
     for rec in log.split('\x1e') {
         let f: Vec<&str> = rec.split('\x1f').collect();
         if f.len() < 8 {
             continue;
         }
         let body = f[6];
-        if !MSG.captures_iter(body).any(|c| c[1].parse::<i64>().ok() == Some(id)) {
+        if !msg_re.captures_iter(body).any(|c| c[1].parse::<i64>().ok() == Some(id)) {
             continue;
         }
         let first = |s: &str| s.split(',').next().unwrap_or("").trim().to_string();
@@ -258,9 +275,10 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
     let msg_s = row.ts as f64 / 1000.0;
 
     // The card, its other messages, the worker's lease and turn events.
-    let (card, others, picked, last_event) = {
+    let (card, others, picked, last_event, next_ms, stop) = {
         let card_id = card_id.clone();
         let session = session.clone();
+        let row_ts = row.ts;
         state.store.read_async(move |c| {
             let card = match &card_id {
                 Some(cid) => c.query_row(
@@ -287,7 +305,19 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
                 "SELECT ts, COALESCE(json_extract(data,'$.event'),''), json_extract(data,'$.tool_name') FROM session_events \
                  WHERE session=?1 AND type='session.native_status' ORDER BY ts DESC LIMIT 1",
                 [&session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-            Ok((card, others, picked, last))
+            // The owner's next message to this worker bounds the message's own turn.
+            let human = super::history::HUMAN_TYPES.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
+            let next_ms: Option<i64> = c.query_row(&format!(
+                "SELECT ts FROM cmd_history WHERE session=?1 AND ts>?2 AND COALESCE(type,'') IN ({human}) AND {}='owner' ORDER BY ts LIMIT 1",
+                super::history::sender_sql()), rusqlite::params![session, row_ts], |r| r.get(0)).optional()?;
+            let stop: Option<f64> = match picked {
+                Some(p) => c.query_row(
+                    "SELECT ts FROM session_events WHERE session=?1 AND type='session.native_status' AND ts>?2 \
+                     AND json_extract(data,'$.event')='Stop' ORDER BY ts LIMIT 1",
+                    rusqlite::params![session, p], |r| r.get(0)).optional()?,
+                None => None,
+            };
+            Ok((card, others, picked, last, next_ms, stop))
         }).await?
     };
 
@@ -383,6 +413,9 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
         card_waiting_on_owner: card_status.as_deref() == Some("needsyou"),
         picked_up: picked.is_some(),
         worker_on_card: lease_mine,
+        worker_waiting: worker_waiting(picked, last_event.as_ref().map(|(at, ev, _)| (*at, ev.as_str()))),
+        answered: super::sessions_legacy::is_question(&row.text)
+            && stop.is_some_and(|st| next_ms.is_none_or(|n| st < n as f64 / 1000.0)),
     };
     let (state_name, state_why) = derive_state(&facts);
 
@@ -404,6 +437,9 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
     }
     if let Some(at) = picked {
         timeline.push(json!({"at": at, "what": "picked_up", "text": "The worker started a turn"}));
+    }
+    if let Some(at) = stop {
+        timeline.push(json!({"at": at, "what": "turn_ended", "text": "The worker's turn ended"}));
     }
     for c in &commits {
         timeline.push(json!({"at": c.ts as f64, "what": "landed", "text": format!("{} {}", c.sha.chars().take(9).collect::<String>(), c.subject)}));
@@ -457,6 +493,201 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
         "links": links,
         "derived": "no model call; read from cmd_history, the card, turn events and git",
     })))
+}
+
+/// Whether the worker's newest hook report, made after it picked the message
+/// up, is a wait for a person.
+pub(crate) fn worker_waiting(picked: Option<f64>, last: Option<(f64, &str)>) -> bool {
+    match (picked, last) {
+        (Some(p), Some((at, ev))) => at >= p && WAITING_EVENTS.contains(&ev),
+        _ => false,
+    }
+}
+
+/// One of a worker's requests, as the hourly rollup sees it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RollupItem {
+    pub id: i64,
+    pub text: String,
+    /// The ledger's status (`amux requests`): open, on-main, live, answered, closed.
+    pub ledger: String,
+    pub card: Option<String>,
+    pub card_status: Option<String>,
+    pub ask: Option<String>,
+    pub picked_up: bool,
+    pub worker_waiting: bool,
+}
+
+/// moving, waiting or done, and what it waits on.
+pub(crate) fn rollup_bucket(r: &RollupItem) -> (&'static str, String) {
+    match r.ledger.as_str() {
+        "live" => return ("done", "live".into()),
+        "on-main" => return ("done", "on main".into()),
+        "answered" => return ("done", "answered".into()),
+        "closed" => return ("done", "closed".into()),
+        _ => {}
+    }
+    match r.card_status.as_deref() {
+        Some(s @ ("done" | "verified" | "discarded")) => return ("done", format!("card {s}")),
+        Some("needsyou") => {
+            let ask = r.ask.as_deref().map(str::trim).filter(|a| !a.is_empty()).unwrap_or("a decision");
+            return ("waiting", format!("you: {}", ask.chars().take(140).collect::<String>()));
+        }
+        _ => {}
+    }
+    if r.worker_waiting {
+        return ("waiting", "you: the worker is waiting for input".into());
+    }
+    if matches!(r.card_status.as_deref(), Some("doing" | "review")) || r.picked_up {
+        let how = if r.card_status.as_deref() == Some("review") { "in review" } else { "being worked" };
+        return ("moving", how.into());
+    }
+    ("waiting", "the worker: not started".into())
+}
+
+/// The summary of one worker's requests, every line stamped with when it was
+/// measured. Open lines first (waiting, then moving), then the newest done.
+pub(crate) fn rollup_summary(session: &str, items: &[RollupItem], measured_at: i64) -> Value {
+    let mut lines: Vec<(u8, Value)> = items.iter().map(|r| {
+        let (bucket, on) = rollup_bucket(r);
+        let rank = match bucket { "waiting" => 0, "moving" => 1, _ => 2 };
+        (rank, json!({"msg": format!("MSG-{}", r.id), "bucket": bucket, "on": on, "card": r.card,
+            "text": r.text.chars().take(160).collect::<String>(), "measured_at": measured_at}))
+    }).collect();
+    let count = |b: &str| lines.iter().filter(|(_, l)| l["bucket"] == b).count();
+    let counts = json!({"moving": count("moving"), "waiting": count("waiting"), "done": count("done")});
+    lines.sort_by_key(|(rank, _)| *rank);
+    let mut done_kept = 0;
+    let lines: Vec<Value> = lines.into_iter().filter(|(rank, _)| {
+        if *rank < 2 { return true; }
+        done_kept += 1;
+        done_kept <= 5
+    }).map(|(_, l)| l).collect();
+    json!({"measured": true, "n_considered": items.len(), "session": session, "measured_at": measured_at,
+        "counts": counts, "lines": lines, "window_days": ROLLUP_DAYS,
+        "derived": "the request ledger (amux requests) plus each request's card and the worker's hook reports; no model call"})
+}
+
+/// The ledger window the rollup reads.
+pub(crate) const ROLLUP_DAYS: f64 = 7.0;
+
+fn rollup_path() -> std::path::PathBuf {
+    super::session_verbs::home().join("request-rollups.json")
+}
+
+fn rollups_read() -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(rollup_path()).ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// Roll one worker's requests up from the ledger, its cards and its hook reports.
+pub(crate) async fn rollup_worker(state: &AppState, session: &str) -> Option<Value> {
+    let ledger = super::sessions_legacy::owner_requests_now(state.clone(), session.to_string(), ROLLUP_DAYS).await?;
+    if ledger["measured"] != json!(true) {
+        return None;
+    }
+    let rows: Vec<(i64, String, String)> = ledger["requests"].as_array().into_iter().flatten().filter_map(|r| {
+        let id = r["id"].as_str().and_then(parse_id)?;
+        Some((id, r["status"].as_str().unwrap_or("open").to_string(), r["text"].as_str().unwrap_or("").to_string()))
+    }).collect();
+    let who = session.to_string();
+    let items = state.store.read_async(move |c| {
+        let last: Option<(f64, String)> = c.query_row(
+            "SELECT ts, COALESCE(json_extract(data,'$.event'),'') FROM session_events WHERE session=?1 AND type='session.native_status' ORDER BY ts DESC LIMIT 1",
+            [&who], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let mut out = Vec::new();
+        let mut newest_open: Option<usize> = None;
+        for (id, ledger, text) in rows {
+            let mut item = RollupItem { id, text, ledger: ledger.clone(), ..Default::default() };
+            if ledger == "open" {
+                let (ts, card): (i64, Option<String>) = c.query_row("SELECT COALESCE(ts,0), card_id FROM cmd_history WHERE id=?1", [id],
+                    |r| Ok((r.get(0)?, r.get(1)?))).optional()?.unwrap_or((0, None));
+                if let Some(cid) = card.filter(|c| !c.is_empty()) {
+                    let (st, ask): (Option<String>, Option<String>) = c.query_row("SELECT status, ask_question FROM issues WHERE id=?1", [&cid],
+                        |r| Ok((r.get(0)?, r.get(1)?))).optional()?.unwrap_or((None, None));
+                    item.card = Some(cid);
+                    item.card_status = st;
+                    item.ask = ask;
+                }
+                let picked: Option<f64> = c.query_row(
+                    "SELECT ts FROM session_events WHERE session=?1 AND type='session.native_status' AND ts>=?2 \
+                     AND json_extract(data,'$.event')='UserPromptSubmit' ORDER BY ts LIMIT 1",
+                    rusqlite::params![who, ts as f64 / 1000.0 - 5.0], |r| r.get(0)).optional()?;
+                item.picked_up = picked.is_some();
+                if item.picked_up && newest_open.is_none() {
+                    // The ledger lists newest first; a wait belongs to the newest picked-up request.
+                    item.worker_waiting = worker_waiting(picked, last.as_ref().map(|(at, ev)| (*at, ev.as_str())));
+                    newest_open = Some(out.len());
+                }
+            }
+            out.push(item);
+        }
+        Ok(out)
+    }).await.ok()?;
+    Some(rollup_summary(session, &items, chrono::Utc::now().timestamp()))
+}
+
+/// One pass of the hourly rollup: every worker whose board is on and whose
+/// summary is older than `every_s`. The file is rewritten whole by rename, so
+/// a reader never sees half of it.
+pub(crate) async fn rollup_pass(state: &AppState, every_s: i64) -> (usize, usize) {
+    let home = super::session_verbs::home();
+    let drain = std::env::var(crate::runtime_jobs::board_drive::DISPATCH_BACKLOG_KEY).ok();
+    let mut all = rollups_read();
+    let now = chrono::Utc::now().timestamp();
+    let mut considered = 0;
+    let mut written = 0;
+    for e in std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("env") {
+            continue;
+        }
+        let Some(name) = p.file_stem().and_then(|s| s.to_str()).map(String::from) else { continue };
+        let env = super::session_verbs::EnvFile::load(&p);
+        if super::session_verbs::env_flag_on(env.get("CC_ARCHIVED"))
+            || super::board_lifecycle::board_unused_in(&home, &name, drain.as_deref()) {
+            continue;
+        }
+        considered += 1;
+        let fresh = all.get(&name).and_then(|v| v["measured_at"].as_i64()).is_some_and(|t| now - t < every_s);
+        if fresh {
+            continue;
+        }
+        if let Some(v) = rollup_worker(state, &name).await {
+            all.insert(name, v);
+            written += 1;
+        }
+    }
+    let tmp = rollup_path().with_extension("json.tmp");
+    if written > 0 {
+        let ok = std::fs::write(&tmp, Value::Object(all).to_string()).and_then(|_| std::fs::rename(&tmp, rollup_path()));
+        if let Err(e) = ok {
+            tracing::warn!(target: "amux::requests", error = %e, measured = true, n_considered = considered,
+                verdict = "request_rollup_write_failed", "the request rollups could not be written");
+        }
+    }
+    (considered, written)
+}
+
+/// GET /api/requests/rollup?session=X or ?sessions=a,b: the stored hourly
+/// summaries. A worker with none says so: its board is off, it has no
+/// requests in the window, or the job has not reached it yet.
+async fn rollup_read(Query(q): Query<HashMap<String, String>>) -> Response {
+    let names: Vec<String> = q.get("sessions").or_else(|| q.get("session")).map(|s| s.split(',').map(str::trim)
+        .filter(|n| !n.is_empty()).take(500).map(str::to_string).collect()).unwrap_or_default();
+    if names.is_empty() {
+        return bad(StatusCode::BAD_REQUEST, "session or sessions is required");
+    }
+    let all = rollups_read();
+    let mut by = serde_json::Map::new();
+    for n in &names {
+        by.insert(n.clone(), all.get(n).cloned().unwrap_or_else(|| json!({"measured": false, "n_considered": 0,
+            "why_unmeasured": "no rollup yet: the worker's board is off, or the hourly job has not reached it"})));
+    }
+    Json(json!({"measured": true, "n_considered": names.len(), "by": by,
+        "cadence": "hourly, runtime job request-rollup"})).into_response()
 }
 
 /// A remote's web address: `git@github.com:o/r.git` and
@@ -545,6 +776,48 @@ mod tests {
         assert_eq!(p[0]["text"], "amux: todo -> doing");
         assert_eq!(p[0]["day"], "2026-12-24");
         assert_eq!(p[1]["time"], "08:00");
+    }
+
+    #[test]
+    fn a_board_off_message_gets_its_state_from_hook_reports() {
+        // No card at all: what the hooks report still moves the state.
+        let mut f = facts();
+        f.picked_up = true;
+        assert_eq!(derive_state(&f).0, "working");
+        f.worker_waiting = true;
+        assert_eq!(derive_state(&f).0, "waiting_on_owner");
+        let mut f = facts();
+        f.picked_up = true;
+        f.answered = true;
+        assert_eq!(derive_state(&f).0, "closed");
+        assert!(worker_waiting(Some(10.0), Some((11.0, "Notification"))));
+        assert!(!worker_waiting(Some(10.0), Some((9.0, "Notification"))), "a wait from before the pickup is not this message's");
+        assert!(!worker_waiting(Some(10.0), Some((11.0, "PostToolUse"))));
+        assert!(!worker_waiting(None, Some((11.0, "Notification"))));
+    }
+
+    #[test]
+    fn the_rollup_sorts_requests_into_moving_waiting_and_done() {
+        let item = |id: i64, ledger: &str, card: Option<&str>, picked: bool| RollupItem {
+            id, text: format!("req {id}"), ledger: ledger.into(), card_status: card.map(str::to_string), picked_up: picked, ..Default::default()
+        };
+        let mut needs = item(4, "open", Some("needsyou"), true);
+        needs.ask = Some("which account?".into());
+        let mut waiting = item(6, "open", None, true);
+        waiting.worker_waiting = true;
+        let items = vec![
+            item(1, "live", None, true), item(2, "open", Some("doing"), false), item(3, "open", Some("todo"), false),
+            needs, item(5, "open", Some("done"), true), waiting, item(7, "open", None, true),
+        ];
+        let v = rollup_summary("w", &items, 1_700_000_000);
+        assert_eq!(v["counts"], json!({"moving": 2, "waiting": 3, "done": 2}));
+        let lines = v["lines"].as_array().unwrap();
+        assert_eq!(lines[0]["bucket"], "waiting", "waiting comes first");
+        assert!(lines.iter().any(|l| l["on"] == "you: which account?"));
+        assert!(lines.iter().any(|l| l["on"] == "the worker: not started"));
+        assert!(lines.iter().all(|l| l["measured_at"] == 1_700_000_000), "every line says when it was measured");
+        let many: Vec<RollupItem> = (0..9).map(|i| item(i, "on-main", None, true)).collect();
+        assert_eq!(rollup_summary("w", &many, 0)["lines"].as_array().unwrap().len(), 5, "done lines are capped");
     }
 
     #[test]

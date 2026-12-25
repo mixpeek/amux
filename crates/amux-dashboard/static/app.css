@@ -13889,6 +13889,8 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .bd-req-files ul { margin:var(--space-1) 0 0; padding-left:var(--space-4); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 .bd-req-links { display:flex; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; }
 .bd-req-links .btn { flex:none; }
+.bd-req-rollup { font-size:var(--fs-sm); }
+.bd-request-modal { margin:0; text-align:left; }
 @media (max-width: 600px) {
   .bd-req-links .btn { min-height:44px; display:inline-flex; align-items:center; }
   .bd-req-at { min-width:5.5em; }

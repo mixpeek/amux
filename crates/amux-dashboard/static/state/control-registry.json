@@ -5352,6 +5352,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_msgShowRequest": {
+      "kind": "command._msgShowRequest",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mutateQueue": {
       "kind": "command._mutateQueue",
       "feedback_required": true,

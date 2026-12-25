@@ -84,6 +84,7 @@ pub mod goal_check;
 pub mod goal_keeper;
 pub mod task_titles;
 pub mod desc_refresh;
+pub mod request_rollup;
 pub mod email_events;
 pub mod linkedin_events;
 pub mod conversation_schedule;

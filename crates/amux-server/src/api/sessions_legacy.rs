@@ -1626,6 +1626,14 @@ fn owner_requests_one(state: &AppState, session: String, days: f64) -> Value {
     }
 }
 
+/// The ledger for one worker computed now, for a caller that needs it fresh
+/// (the hourly request rollup). None when the compute failed.
+pub(crate) async fn owner_requests_now(state: AppState, session: String, days: f64) -> Option<Value> {
+    let key = format!("{session}|{days}");
+    let _ = compute_owner_requests(state, session, days, key.clone()).await;
+    OWNER_REQUESTS_CACHE.lock().ok().and_then(|c| c.get(&key).filter(|(at, _)| at.elapsed().as_secs() < 60).map(|(_, v)| v.clone()))
+}
+
 /// Compute the answer and cache it. Split from the handler so an expired
 /// answer can be refreshed behind the reply.
 async fn compute_owner_requests(state: AppState, session: String, days: f64, key: String) -> Response {

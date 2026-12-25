@@ -99,6 +99,7 @@ pub mod ids {
     pub const GOAL_KEEPER: &str = "goal-keeper";
     pub const TASK_TITLES: &str = "task-titles";
     pub const DESC_REFRESH: &str = "desc-refresh";
+    pub const REQUEST_ROLLUP: &str = "request-rollup";
     pub const EVENT_DISPATCH: &str = "event-dispatch";
     pub const EMAIL_EVENTS: &str = "email-events";
     pub const LINKEDIN_EVENTS: &str = "linkedin-events";
@@ -230,6 +231,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::GOAL_KEEPER,
     ids::TASK_TITLES,
     ids::DESC_REFRESH,
+    ids::REQUEST_ROLLUP,
     ids::EVENT_DISPATCH,
     ids::EMAIL_EVENTS,
     ids::LINKEDIN_EVENTS,
@@ -1029,6 +1031,16 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: None,
+    },
+    Doc {
+        id: ids::REQUEST_ROLLUP,
+        name: "Request rollup",
+        purpose: "Every hour, for each worker whose board is on, sorts the owner's requests of the last 7 days (the amux requests ledger, each request's card and the worker's hook reports) into moving, waiting and on what, and done, with when it was measured. No model call and nothing sent to a worker. Shown in a card's Request section and on Home's Work rows.",
+        env: &[
+            EnvControl { var: "AMUX_REQUEST_ROLLUP_EVERY_S", effect: "seconds between one worker's rollups, default 3600; 0 disables the rollup", off: Some("0") },
+        ],
+        pref: None,
+        detail: Some("/api/requests/rollup"),
     },
     Doc {
         id: ids::HOST_GUARD,
