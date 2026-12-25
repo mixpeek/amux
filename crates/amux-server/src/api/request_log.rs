@@ -2258,6 +2258,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "POST"],
     },
     RouteEntry {
+        path: "/api/pipelines",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/boxes",
         methods: &["GET", "POST"],
     },

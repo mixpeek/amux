@@ -219,6 +219,8 @@ pub mod pinned;
 pub mod planning;
 pub mod policy;
 pub mod boxes;
+pub mod pipelines;
+pub(crate) mod pipelines_data;
 pub mod box_ui;
 pub mod prefs;
 pub mod py_proxy;
@@ -436,6 +438,7 @@ pub fn router_with_connector_transport(
         )
         .nest("/api/policy", policy::routes())
         .nest("/api/boxes", boxes::routes())
+        .merge(pipelines::routes())
         .nest("/api/prefs", prefs::routes())
         .nest("/api/clipboard", clipboard::routes())
         .nest("/api/brex", brex::routes())
