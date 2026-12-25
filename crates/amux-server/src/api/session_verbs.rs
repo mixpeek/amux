@@ -5449,53 +5449,86 @@ pub(crate) fn transcript_evidence(name: &str) -> (Option<String>, Option<u64>) {
 /// sessions-list build re-walked every project dir for each lane found this
 /// way: 8,262 dirs on 2026-10-31, and the walk's stats were a fifth of the
 /// server's CPU while the Mac sat at load 29 on 28 cores (RCA
-/// 20261031-164721). A scan slower than 250 ms logs
+/// 20261031-164721).
+///
+/// ONE WALK ANSWERS EVERYBODY (2026-12-24). A deploy empties the memory, and
+/// then each conversation had a walk of its own, up to 16 at once for the same
+/// one: 520 walks of 13,000 dirs in 52 min, 66 min of thread time. Listing the
+/// dirs costs what looking for one name in each does, so a walk now remembers
+/// every conversation it passes; one runs at a time, and whoever waited for it
+/// takes its answer. A walk slower than 250 ms logs
 /// `transcript_conversation_scan_slow`.
 pub(crate) fn find_conversation_jsonl(projects: &Path, conv_id: &str) -> Option<PathBuf> {
-    static HITS: std::sync::OnceLock<std::sync::Mutex<ConversationHits>> = std::sync::OnceLock::new();
+    static HITS: std::sync::OnceLock<ConversationHits> = std::sync::OnceLock::new();
     find_conversation_jsonl_in(projects, conv_id, HITS.get_or_init(Default::default)).0
 }
 
-type ConversationHits = std::collections::HashMap<(PathBuf, String), PathBuf>;
+/// What the last walk of each projects dir saw.
+#[derive(Default)]
+struct ConversationHits {
+    seen: std::sync::Mutex<std::collections::HashMap<PathBuf, ConversationWalk>>,
+    /// Held for the length of a walk, never while only reading `seen`.
+    walking: std::sync::Mutex<()>,
+}
+
+struct ConversationWalk {
+    started: std::time::Instant,
+    /// conversation id -> its project dir, which its neighbours share.
+    dirs: std::collections::HashMap<String, std::sync::Arc<Path>>,
+}
+
+impl ConversationHits {
+    /// The remembered path, if its file is still there.
+    fn get(&self, projects: &Path, conv_id: &str) -> Option<PathBuf> {
+        let dir = self.seen.lock().ok()?.get(projects)?.dirs.get(conv_id)?.clone();
+        Some(dir.join(format!("{conv_id}.jsonl"))).filter(|p| p.is_file())
+    }
+}
 
 /// The path, and whether finding it walked the project dirs.
-fn find_conversation_jsonl_in(
-    projects: &Path,
-    conv_id: &str,
-    hits: &std::sync::Mutex<ConversationHits>,
-) -> (Option<PathBuf>, bool) {
+fn find_conversation_jsonl_in(projects: &Path, conv_id: &str, hits: &ConversationHits) -> (Option<PathBuf>, bool) {
     if conv_id.is_empty() || conv_id.contains('/') || conv_id.contains("..") {
         return (None, false);
     }
-    let key = (projects.to_path_buf(), conv_id.to_string());
-    if let Some(p) = hits.lock().ok().and_then(|h| h.get(&key).cloned()) {
-        if p.is_file() {
-            return (Some(p), false);
-        }
+    if let Some(p) = hits.get(projects, conv_id) {
+        return (Some(p), false);
+    }
+    let asked = std::time::Instant::now();
+    let _walking = hits.walking.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A walk that began after this was asked saw all there was to see.
+    let answered = hits.seen.lock().is_ok_and(|s| s.get(projects).is_some_and(|w| w.started >= asked));
+    if let Some(p) = hits.get(projects, conv_id) {
+        return (Some(p), false);
+    }
+    if answered {
+        return (None, false);
     }
     let started = std::time::Instant::now();
-    let mut dirs = 0usize;
     let Ok(rd) = std::fs::read_dir(projects) else {
         return (None, true);
     };
-    let found = rd
-        .flatten()
-        .map(|e| {
-            dirs += 1;
-            e.path().join(format!("{conv_id}.jsonl"))
-        })
-        .find(|p| p.is_file());
+    let (mut n, mut dirs) = (0usize, std::collections::HashMap::new());
+    for project in rd.flatten() {
+        n += 1;
+        let project: std::sync::Arc<Path> = project.path().into();
+        for f in std::fs::read_dir(&project).into_iter().flatten().flatten() {
+            let name = f.file_name();
+            let Some(id) = name.to_str().and_then(|f| f.strip_suffix(".jsonl")) else { continue };
+            if !f.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.entry(id.to_string()).or_insert_with(|| project.clone());
+            }
+        }
+    }
+    let conversations = dirs.len();
+    if let Ok(mut s) = hits.seen.lock() {
+        s.insert(projects.to_path_buf(), ConversationWalk { started, dirs });
+    }
+    let found = hits.get(projects, conv_id);
     let ms = started.elapsed().as_millis() as u64;
     if ms > 250 {
-        tracing::warn!(conv_id = %conv_id, ms, dirs, found = found.is_some(), measured = true, n_considered = dirs,
-            verdict = "transcript_conversation_scan_slow",
+        tracing::warn!(conv_id = %conv_id, ms, dirs = n, conversations, found = found.is_some(), measured = true,
+            n_considered = n, verdict = "transcript_conversation_scan_slow",
             "finding a conversation's transcript walked every project dir slowly");
-    }
-    if let (Some(p), Ok(mut h)) = (&found, hits.lock()) {
-        if h.len() > 4096 {
-            h.clear();
-        }
-        h.insert(key, p.clone());
     }
     (found, true)
 }
@@ -59915,7 +59948,7 @@ mod steer_freeze_tests {
         }
         let want = projects.join("-p37").join("cafe1234.jsonl");
         std::fs::write(&want, "{}").unwrap();
-        let hits = std::sync::Mutex::new(ConversationHits::new());
+        let hits = ConversationHits::default();
         assert_eq!(find_conversation_jsonl_in(projects, "cafe1234", &hits), (Some(want.clone()), true), "the first find walks");
         for _ in 0..5 {
             assert_eq!(find_conversation_jsonl_in(projects, "cafe1234", &hits), (Some(want.clone()), false), "later finds do not");
@@ -59924,6 +59957,43 @@ mod steer_freeze_tests {
         std::fs::rename(&want, &moved).unwrap();
         assert_eq!(find_conversation_jsonl_in(projects, "cafe1234", &hits), (Some(moved), true), "a moved transcript is found again");
         assert_eq!(find_conversation_jsonl_in(projects, "nope", &hits), (None, true));
+    }
+
+    /// 2026-12-24: after each deploy every conversation had a walk of its own,
+    /// and callers that asked together each made one.
+    #[test]
+    fn one_walk_finds_every_conversation_and_answers_whoever_waited_for_it() {
+        let d = tempfile::tempdir().unwrap();
+        let projects = d.path();
+        for i in 0..20 {
+            std::fs::create_dir_all(projects.join(format!("-p{i}"))).unwrap();
+            std::fs::write(projects.join(format!("-p{i}/c{i}.jsonl")), "{}").unwrap();
+        }
+        let hits = ConversationHits::default();
+        let (walks, asking) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        let held = hits.walking.lock().unwrap();
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let (hits, walks, asking) = (&hits, &walks, &asking);
+                s.spawn(move || {
+                    let id = if i % 4 == 0 { "gone".to_string() } else { format!("c{i}") };
+                    asking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let (found, walked) = find_conversation_jsonl_in(projects, &id, hits);
+                    assert_eq!(found, (i % 4 != 0).then(|| projects.join(format!("-p{i}/c{i}.jsonl"))));
+                    walks.fetch_add(usize::from(walked), std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+            // Every caller has asked and waits before the first walk may start.
+            while asking.load(std::sync::atomic::Ordering::SeqCst) < 16 {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            drop(held);
+        });
+        assert_eq!(walks.into_inner(), 1, "sixteen callers, one walk");
+        assert!(!find_conversation_jsonl_in(projects, "c19", &hits).1, "one nobody asked for is known too");
+        std::fs::write(projects.join("-p1/late.jsonl"), "{}").unwrap();
+        assert_eq!(find_conversation_jsonl_in(projects, "late", &hits), (Some(projects.join("-p1/late.jsonl")), true), "a new one is found");
     }
 
     #[test]
