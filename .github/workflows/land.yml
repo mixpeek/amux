@@ -16,10 +16,20 @@ jobs:
     runs-on: [amux-land]
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      # The repository's objects stay on the runner's volume, so a check fetches the few commits it
+      # lacks. actions/checkout cloned all of history into every new pod, 27 s of each check (12-25).
+      # run.py reads commits here and no files, so nothing is checked out.
+      - name: Fetch the change
+        run: |
+          set -euo pipefail
+          store="$HOME/land-state/objects.git"
+          [ -d "$store" ] || git init -q --bare "$store"
+          mine="refs/land/$GITHUB_RUN_ID"
+          git -C "$store" fetch -q --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "+$GITHUB_REF:$mine"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+          git clone -q --shared --no-checkout "$store" "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" update-ref --no-deref HEAD "$(git -C "$store" rev-parse "$mine")"
+          find "$store/refs/land" -type f -mtime +1 -delete
       - name: Run the land gate on base..head
         env:
           LAND_ID: ${{ inputs.id }}
