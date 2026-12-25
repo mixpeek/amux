@@ -31,3 +31,22 @@ test('your own typing from another tab never shows; someone else\'s shows above 
   await typing('peer-lane', false);
   await expect(line).toHaveCount(0, { timeout: 10000 });
 });
+
+// AF-2050: Home > Work's composer typed under the pseudo-session __home__:work, and every
+// typing ping for it got 400 'invalid session name' (161 in a day from the owner's Mac app).
+test('typing in a Home composer sends no typing ping for the __home__ pseudo-session', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', r => { if (r.url().includes('/typing')) sent.push(decodeURIComponent(r.url())); });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._typingPing === 'function', { timeout: 20000 });
+  await page.evaluate(async () => {
+    const w = window as any;
+    w._typingPing('__home__:work', true);
+    w._typingPing('__home__:work', false);
+    await w._typingLearnSelf('__home__:chats');
+    w._typingPing('e2e-probe', true);
+  });
+  // The real worker's ping goes out, so a pass is not a page that sends nothing at all.
+  await expect.poll(() => sent.some(u => u.includes('/api/sessions/e2e-probe/typing')), { timeout: 10000 }).toBe(true);
+  expect(sent.filter(u => u.includes('__home__')), 'no typing ping names a __home__ pseudo-session').toEqual([]);
+});

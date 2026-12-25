@@ -18157,8 +18157,12 @@ const _typingState = new Map();          // session -> Map(actor -> {label, unti
 const _typingSent = new Map();           // session -> {active, at}
 let _typingSelf = '';
 let _typingTimer = null;
+// Home's own composers (Home > Work, Home > Chats) carry a __home__ pseudo-session that no
+// worker owns; the server answers 400 'invalid session name' to a typing ping for it (161 in
+// a day from the Mac app, AF-2050). Presence only means something on a real worker.
+function _typingRealWorker(session) { return !!session && !String(session).startsWith('__home__'); }
 function _typingPing(session, active) {
-  if (!session) return;
+  if (!_typingRealWorker(session)) return;
   const last = _typingSent.get(session);
   const now = Date.now();
   // Starts and stops go out at once; a continuing stream re-arms every 3s.
@@ -18229,6 +18233,7 @@ function _typingSelfKnown() {
   return _typingSelf;
 }
 function _typingLearnSelf(session) {
+  if (!_typingRealWorker(session)) return Promise.resolve();
   if (!_typingSelfAsk) _typingSelfAsk = fetch('/api/sessions/' + encodeURIComponent(session) + '/typing', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({active: false}), _skipOutbox: true, _background: true,
   }).then(r => r.ok ? r.json() : null).then(d => { if (d && d.actor) _typingSelf = d.actor; else _typingSelfAsk = null; })
