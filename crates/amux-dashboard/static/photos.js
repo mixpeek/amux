@@ -571,7 +571,7 @@
     const facts = [j.found ? n(j.done) + ' of ' + n(j.found) : '', j.indexed ? n(j.indexed) + ' searchable' : '', j.skipped ? n(j.skipped) + ' already here' : '', j.failed ? n(j.failed) + ' failed' : '', j.cost_usd ? '$' + j.cost_usd.toFixed(2) : '', eta].filter(Boolean).join(' · ');
     return '<b>' + head + '</b><span class="ph-job-facts">' + facts + '</span><span class="ph-grow"></span>'
       + (run ? (j.phase === 'copying' ? '' : '<button class="ph-link" data-act="job-stop">Stop</button>') : (['stopped', 'interrupted'].includes(j.state) && j.dir ? '<button class="ph-link" data-act="job-resume">Resume</button>' : '') + '<button class="ph-link" data-act="job-close">Dismiss</button>')
-      + (run ? '<div class="ph-job-bar' + (j.found ? '' : ' idle') + '" role="progressbar" aria-label="Import" aria-valuemin="0" aria-valuemax="100"' + (j.found ? ' aria-valuenow="' + pct + '"' : '') + '><i style="width:' + pct + '%"></i></div>' : '')
+      + (run ? '<div class="ph-job-bar' + (j.found ? '' : ' idle') + '" role="progressbar" aria-label="Import" aria-valuemin="0" aria-valuemax="100"' + (j.found ? ' aria-valuenow="' + pct + '"' : '') + '><i data-geo="width:' + pct + '%"></i></div>' : '')
       + (j.error ? '<p>' + esc(j.error) + '</p>' : '')
       + ((j.failures || []).length ? '<details' + (S.jobOpen ? ' open' : '') + '><summary>Files that failed</summary>' + j.failures.map((f) => '<div><b>' + esc(f.file) + '</b> ' + esc(f.error) + '</div>').join('') + '</details>' : '');
   }
@@ -581,6 +581,7 @@
     const d = el.querySelector('details'); if (d) S.jobOpen = d.open;
     const html = jobCard();
     el.hidden = !html; el.innerHTML = html;
+    geometry(el);
   }
   function openAdd() {
     if (!isLib()) { openSheet(); return; }
@@ -798,7 +799,7 @@
     if (S.conn.status === 'loading' && !S.src) { body.innerHTML = '<div class="ph-state">Loading…</div>'; return; }
     if (S.conn.status === 'signup_pending') { body.innerHTML = '<div class="ph-page">' + signupSteps(S.conn) + '</div>'; return; }
     const banner = connBanner();
-    if (S.view === 'explore' && !S.collection) { body.innerHTML = banner + explore(); restoreScroll(body); return; }
+    if (S.view === 'explore' && !S.collection) { body.innerHTML = banner + explore(); geometry(body); restoreScroll(body); return; }
     if (S.view === 'albums' && !S.albumId) { body.innerHTML = banner + albums(); restoreScroll(body); return; }
     if (S.view === 'search' && !S.query && !S.collection) { body.innerHTML = banner + searchHome(); restoreScroll(body); return; }
     // A grid: the library, a search, a collection, favorites or an album.
@@ -929,6 +930,13 @@
     if (!list.length) return '';
     return '<h3>' + label + '</h3><div class="ph-rail">' + list.map((c) => '<button class="ph-card" data-col="' + key + '|' + esc(c.key) + '|' + esc(c.label) + '"><img alt="" src="' + esc(pic(c.cover[0])) + '"><span>' + esc(c.label) + '</span></button>').join('') + '</div>';
   }
+  // Computed places and sizes, set on the drawn elements as the grid's tiles
+  // are. Everything about how a thing looks stays in photos.css.
+  function geometry(root) {
+    for (const el of root.querySelectorAll('[data-geo]')) {
+      for (const part of el.dataset.geo.split(';')) { const [k, v] = part.split(':'); el.style[k] = v; }
+    }
+  }
   // A face cut out of its photo: the box is fractions of the picture, so the
   // grid's own thumbnail serves.
   function face(cover, size) {
@@ -940,7 +948,7 @@
     if (h * shape < size) h = size / shape;
     const w = h * shape;
     const at = (mid, full) => Math.min(0, Math.max(size - full, size / 2 - mid * full));
-    return '<img alt="" src="' + esc(pic(it)) + '" style="width:' + w.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;left:' + at((b[0] + b[2]) / 2, w).toFixed(1) + 'px;top:' + at((b[1] + b[3]) / 2, h).toFixed(1) + 'px">';
+    return '<img alt="" src="' + esc(pic(it)) + '" data-geo="width:' + w.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;left:' + at((b[0] + b[2]) / 2, w).toFixed(1) + 'px;top:' + at((b[1] + b[3]) / 2, h).toFixed(1) + 'px">';
   }
   const nameOf = (p) => p.name || 'Add a name';
   function people() {
@@ -968,6 +976,7 @@
     const layer = S.el.querySelector('.ph-layer');
     layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off"><div class="ph-sheet-head"><b>' + head + '</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
       + inner + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions"><span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">' + submit + '</button></div></form>';
+    geometry(layer);
     const form = layer.querySelector('form');
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1139,9 +1148,10 @@
       if (row.kind === 'head') {
         node.innerHTML = row.heads.map((hd, k) => {
           const { label, place } = dayLabel(hd.g);
-          return '<div class="ph-day-one" style="left:' + hd.x + 'px;width:' + hd.w + 'px"><span class="ph-day-check" role="button" tabindex="0" aria-label="Select all from ' + esc(label) + '" data-day="' + i + '|' + k + '">' + ICON.check + '</span><b>' + esc(label) + '</b>'
+          return '<div class="ph-day-one" data-geo="left:' + hd.x + 'px;width:' + hd.w + 'px"><span class="ph-day-check" role="button" tabindex="0" aria-label="Select all from ' + esc(label) + '" data-day="' + i + '|' + k + '">' + ICON.check + '</span><b>' + esc(label) + '</b>'
             + (place && place !== 'Home' ? '<span class="ph-day-place">' + esc(place.split(',')[0]) + '</span>' : '') + '</div>';
         }).join('');
+        geometry(node);
       } else {
         for (const c of row.cells) {
           const t = document.createElement('div');
@@ -1209,9 +1219,10 @@
       if (y === year) continue;
       year = y;
       const at = x.top / L.height * H;
-      if (at - last > 22) { out += '<span style="top:' + at + 'px">' + y + '</span>'; last = at; }
+      if (at - last > 22) { out += '<span data-geo="top:' + at + 'px">' + y + '</span>'; last = at; }
     }
     bar.innerHTML = out + '<i></i><em class="ph-scrub-tip"></em>';
+    geometry(bar);
     placeScrub();
   }
   function placeScrub() {
