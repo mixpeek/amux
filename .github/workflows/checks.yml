@@ -668,7 +668,7 @@ jobs:
         run: python3 -m unittest cloud/desktop/test_door_page.py cloud/desktop/test_door_throttle.py cloud/desktop/test_door_allowlist.py cloud/desktop/test_door_owner_proof.py cloud/desktop/test_door_totp.py
       - name: The AWS server's checks, runbook tool and permission boundary, against recorded answers
         run: |
-          python3 -c 'import yaml, botocore' 2>/dev/null || pip install --quiet pyyaml botocore
+          python3 -c 'import yaml, botocore, cryptography' 2>/dev/null || pip install --quiet pyyaml botocore cryptography
           python3 -m unittest cloud/aws/test_aws.py
           python3 cloud/connectors/test_microsoft365.py
       - name: Python reading a shared site-packages defaults grpc to fork-safe (Mac crashes RCA 20261018-105230)
