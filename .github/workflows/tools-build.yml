@@ -215,6 +215,9 @@ jobs:
           # FigCraft's 25 MiB cap is Cloudflare's per-file upload limit; amux
           # serves the build from this machine, so it is raised (12-14: 26.6 MiB).
           FIGCRAFT_WASM_MAX_BYTES: "67108864"
+          # LoopCraft, same reason (12-24: 47 MB after wasm-opt, 72 MB before it,
+          # and the first, deferred pass checks the unoptimized file).
+          LOOPCRAFT_WASM_MAX_BYTES: "100663296"
         run: |
           set -euo pipefail
           "$DEFER_WASM_OPT_BUILD" bash "${{ matrix.web }}"
