@@ -180,11 +180,22 @@ run "a_staff_name_the_server_already_uses" {
 
 run "company_sign_in" {
   variables {
-    company_sign_in = { type = "OIDC", name = "Company", second_factor_confirmed = true, issuer = "https://login.example.com/v2.0", client_id = "abc", email_domains = ["example.com"] }
+    company_sign_in = { type = "OIDC", name = "Company", second_factor_confirmed = true, issuer = "https://login.example.com/v2.0", client_id = "abc", client_secret_stored = true, email_domains = ["example.com"] }
   }
   assert {
     condition     = strcontains(aws_cloudformation_stack.sign_in.template_body, "{{resolve:secretsmanager:") && jsondecode(aws_cloudformation_stack.sign_in.template_body).Resources.Client.Properties.SupportedIdentityProviders == ["COGNITO", "Company"]
     error_message = "The provider's secret is a reference, and people may sign in either way."
+  }
+}
+
+run "company_sign_in_before_its_secret_is_stored" {
+  command = plan
+  variables {
+    company_sign_in = { type = "OIDC", name = "Company", second_factor_confirmed = true, issuer = "https://login.example.com/v2.0", client_id = "abc", email_domains = ["example.com"] }
+  }
+  assert {
+    condition     = length(aws_secretsmanager_secret.company_sign_in) == 1 && !strcontains(aws_cloudformation_stack.sign_in.template_body, "UserPoolIdentityProvider")
+    error_message = "the first apply makes the place for the secret and leaves the sign-in as it was"
   }
 }
 

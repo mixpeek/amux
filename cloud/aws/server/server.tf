@@ -117,7 +117,7 @@ resource "aws_ssm_parameter" "settings" {
       AMUX_ALB_CIDRS      = join(",", aws_subnet.public[*].cidr_block)
       AMUX_EGRESS_DOMAINS = join(",", var.worker_domains)
       AMUX_OWNER_EMAILS   = join(",", var.owner_emails)
-      AMUX_ALB_COMPANY    = var.company_sign_in == null ? "" : "${var.company_sign_in.name}:${join(",", var.company_sign_in.email_domains)}"
+      AMUX_ALB_COMPANY    = local.company == null ? "" : "${local.company.name}:${join(",", local.company.email_domains)}"
       AMUX_MEMBERS        = var.members
       AMUX_STAFF_USERS    = join(",", keys(var.staff))
       AMUX_IMAGE          = var.amux_image

@@ -75,6 +75,12 @@ resource "aws_cognito_user_pool_domain" "people" {
   managed_login_version = 2
 }
 
+locals {
+  # With OIDC the provider's secret has to be in Secrets Manager before Cognito can be told of the provider, and the first
+  # apply is what makes the place for it. Until client_secret_stored says it is there, people sign in as before.
+  company = try(var.company_sign_in.type, "") == "OIDC" && !try(var.company_sign_in.client_secret_stored, false) ? null : var.company_sign_in
+}
+
 # The load balancer's client, and the customer's own sign-in when there is one. CloudFormation makes them because
 # Terraform's resources would write both secrets into the state file. Its outputs name only the client's id, and the
 # provider's secret is read from Secrets Manager by reference.
@@ -97,7 +103,7 @@ resource "aws_cloudformation_stack" "sign_in" {
             AllowedOAuthScopes                       = ["openid", "email"]
             CallbackURLs                             = local.callback
             LogoutURLs                               = ["${local.site}/"]
-            SupportedIdentityProviders               = concat(["COGNITO"], var.company_sign_in == null ? [] : [var.company_sign_in.name])
+            SupportedIdentityProviders               = concat(["COGNITO"], local.company == null ? [] : [local.company.name])
             ExplicitAuthFlows                        = ["ALLOW_REFRESH_TOKEN_AUTH"] # no password sign-in except on Cognito's own page
             PreventUserExistenceErrors               = "ENABLED"
             EnableTokenRevocation                    = true
@@ -109,24 +115,24 @@ resource "aws_cloudformation_stack" "sign_in" {
             WriteAttributes                          = ["email"] # Cognito insists, because the pool requires it
             EnablePropagateAdditionalUserContextData = false
           }
-        }, var.company_sign_in == null ? {} : { DependsOn = "Company" })
+        }, local.company == null ? {} : { DependsOn = "Company" })
       },
-      var.company_sign_in == null ? {} : {
+      local.company == null ? {} : {
         Company = {
           Type = "AWS::Cognito::UserPoolIdentityProvider"
           Properties = {
             UserPoolId     = aws_cognito_user_pool.people.id
-            ProviderName   = var.company_sign_in.name
-            ProviderType   = var.company_sign_in.type
-            IdpIdentifiers = var.company_sign_in.email_domains
+            ProviderName   = local.company.name
+            ProviderType   = local.company.type
+            IdpIdentifiers = local.company.email_domains
             # The door admits a verified address only, and Cognito calls a mapped one unverified unless the provider says so.
-            AttributeMapping = { email = var.company_sign_in.email_claim, email_verified = var.company_sign_in.email_verified_claim }
-            ProviderDetails = var.company_sign_in.type == "SAML" ? {
-              MetadataURL = var.company_sign_in.metadata_url
+            AttributeMapping = { email = local.company.email_claim, email_verified = local.company.email_verified_claim }
+            ProviderDetails = local.company.type == "SAML" ? {
+              MetadataURL = local.company.metadata_url
               IDPSignout  = "true"
               } : {
-              oidc_issuer               = var.company_sign_in.issuer
-              client_id                 = var.company_sign_in.client_id
+              oidc_issuer               = local.company.issuer
+              client_id                 = local.company.client_id
               client_secret             = "{{resolve:secretsmanager:${aws_secretsmanager_secret.company_sign_in[0].arn}:SecretString}}"
               authorize_scopes          = "openid email profile"
               attributes_request_method = "GET"

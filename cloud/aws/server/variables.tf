@@ -231,7 +231,8 @@ variable "company_sign_in" {
   description = <<-EOT
     The customer's own sign-in, off (null) by default. Cognito asks a federated person for no second factor, so
     second_factor_confirmed states that their identity provider requires one, and nothing is made without it.
-    type OIDC needs issuer and client_id, and the client secret in the secret this stack makes for it.
+    type OIDC needs issuer and client_id, and the client secret in the secret this stack makes for it. So it takes two
+    applies: the first makes the secret, and client_secret_stored = true in the second turns the sign-in on.
     type SAML needs metadata_url.
     email_domains are the only addresses their provider may sign in. email_verified_claim is the claim in which it says the
     address is verified, and it has to be true. Microsoft Entra sends none by itself: with SAML, add a claim named
@@ -246,6 +247,7 @@ variable "company_sign_in" {
     email_verified_claim    = optional(string, "email_verified")
     issuer                  = optional(string)
     client_id               = optional(string)
+    client_secret_stored    = optional(bool, false)
     metadata_url            = optional(string)
   })
   default = null

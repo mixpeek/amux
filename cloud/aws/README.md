@@ -145,6 +145,57 @@ A name taken out of `members` is out after that command. Delete the person in Co
 
 `ami_id` is different. Changing it **replaces the server**, so only change it to restore one.
 
+## Let people sign in with their company's account
+
+Someone who types an address at the company's domain is sent to the company's own sign-in and comes back signed in. Their company keeps its own passwords and second factor. `members` still says who may come in: a colleague who is not listed is refused.
+
+Cognito asks these people for no second factor of its own. So `second_factor_confirmed = true` is a statement: the customer has told you their provider requires one for this app.
+
+**Microsoft (Entra), with SAML.** No secret is exchanged. In the [Entra admin center](https://entra.microsoft.com), their administrator opens Enterprise applications > New application > Create your own application > "not in the gallery", then Single sign-on > SAML:
+
+| Field | Value |
+|---|---|
+| Identifier (Entity ID) | `saml_entity_id` |
+| Reply URL | `saml_acs_url` |
+| Attributes & Claims, add | name `email`, source attribute `user.mail` |
+| Attributes & Claims, add | name `email_verified`, constant value `true`: Entra sends none by itself |
+| Users and groups | the people who may use amux |
+| Security > Conditional Access | a policy that requires multifactor authentication for this app |
+
+They send you the App Federation Metadata Url. The first two values are in the stack's `company_callback` output.
+
+```hcl
+company_sign_in = {
+  type = "SAML", name = "Acme", email_domains = ["acme.com"], second_factor_confirmed = true
+  metadata_url = "https://login.microsoftonline.com/<tenant>/federationmetadata/2007-06/federationmetadata.xml?appid=<app>"
+}
+```
+
+**When somebody leaves.** Turning their account off at the company stops new sign-ins at once. A browser that is already signed in stays so until its session ends, up to `session_hours` (8). To end it now, sign them out here too, which takes effect within a few minutes (measured 2026-12-25), and take them out of `members`:
+
+```bash
+aws cognito-idp list-users --region us-east-2 --user-pool-id <user_pool_id> --filter 'email = "sam@acme.com"' --query 'Users[].Username'
+aws cognito-idp admin-user-global-sign-out --region us-east-2 --user-pool-id <user_pool_id> --username <that name>
+```
+
+**Any provider with OpenID Connect** (Okta, Google Workspace, another). They register a web app whose redirect address is `oidc_redirect_uri` in the same output, and give you its issuer, client id and client secret. It takes two applies, because the secret needs a place first:
+
+```hcl
+company_sign_in = {
+  type = "OIDC", name = "Acme", email_domains = ["acme.com"], second_factor_confirmed = true
+  issuer = "https://acme.okta.com", client_id = "..."
+}
+```
+
+```bash
+cloud/aws/stack.py server $V $A $M
+aws secretsmanager put-secret-value --region us-east-2 --secret-id <build>/company-sign-in --secret-string file://<file with the secret>
+# add client_secret_stored = true, then once more:
+cloud/aws/stack.py server $V $A $M
+```
+
+Then tell the server, as for any setting: `<name>-apply`, above.
+
 ## Update amux
 
 Nothing updates by itself. Copy the server, record the new version, then install it.

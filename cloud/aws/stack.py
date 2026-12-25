@@ -313,6 +313,14 @@ class Terraform:
                 "region": self.values["region"], "encrypt": "true", "key": "%s/%s.tfstate" % (self.stage, name)}
         self("init", "-input=false", "-reconfigure", "-lockfile=readonly", *["-backend-config=%s=%s" % kv for kv in back.items()])
 
+    def apply_plan(self, plan, last):
+        r = self.run_([os.environ.get("TERRAFORM", "terraform"), "apply", "-input=false", plan], cwd=self.dir, env=self.env, stderr=subprocess.PIPE, text=True)
+        said = getattr(r, "stderr", None) or ""
+        sys.stderr.write(said)
+        if r.returncode and (last or "Provider produced inconsistent final plan" not in said):
+            raise Stop("terraform apply failed in %s (above). Fix it and run the same command again." % self.stage)
+        return not r.returncode
+
     def apply_only(self, *addresses):
         self("apply", "-auto-approve", "-input=false", *["-target=" + a for a in addresses], *self.vars)
 
@@ -320,11 +328,16 @@ class Terraform:
         """Show a plan, apply exactly that plan, and write down what it made for verify.py to hold AWS to."""
         with tempfile.TemporaryDirectory() as t:   # readable by this user alone
             plan = os.path.join(t, "plan")
-            self("plan", "-input=false", "-out=" + plan, *self.vars)
-            planned = json.loads(self("show", "-json", plan, capture=True))
-            if not yes and input("\nBuild this? Type yes: ").strip() != "yes":
-                raise Stop("Nothing was changed.")
-            self("apply", "-input=false", plan)
+            for last in (False, True):
+                self("plan", "-input=false", "-out=" + plan, *self.vars)
+                planned = json.loads(self("show", "-json", plan, capture=True))
+                if not yes and input("\nBuild this? Type yes: ").strip() != "yes":
+                    raise Stop("Nothing was changed.")
+                if self.apply_plan(plan, last):
+                    break
+                # The AWS plugin can't finish a plan in which an alarm watches something the same run changes. What it did
+                # stays, and a new plan from there works. The new plan is shown and asked about like the first.
+                say("The AWS plugin could not finish that plan in one run. Planning the rest.")
         write_built(self.values["folder"], self.stage, planned, json.loads(self("show", "-json", capture=True)))
 
     def state(self):

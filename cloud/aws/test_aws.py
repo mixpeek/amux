@@ -497,6 +497,26 @@ class Deleting(unittest.TestCase):
         self.assertIn("2 server copies", str(e.exception))
         self.assertEqual(ran, [])
 
+    def test_a_plan_the_aws_plugin_cannot_finish_is_planned_again_once_and_no_other_failure_is(self):
+        def tf(*says):
+            t, says, ran = stack.Terraform.__new__(stack.Terraform), list(says), []
+            def run(cmd, **k):
+                ran.append(cmd[1])
+                said = says.pop(0) if cmd[1] == "apply" else ""
+                return types.SimpleNamespace(returncode=1 if said else 0, stdout="{}", stderr=said)
+            t.dir, t.env, t.vars, t.stage, t.values, t.run_ = ".", {}, [], "server", {"folder": "."}, run
+            keep, stack.write_built = stack.write_built, lambda *a: None
+            try:
+                t.apply(True)
+                return ran.count("apply")
+            except stack.Stop:
+                return "stopped after %d" % ran.count("apply")
+            finally:
+                stack.write_built = keep
+        odd = "Error: Provider produced inconsistent final plan"
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual((tf(""), tf(odd, ""), tf(odd, odd), tf("Error: AccessDenied")), (1, 2, "stopped after 2", "stopped after 1"))
+
     def test_the_ledger_goes_a_day_later_and_not_before(self):
         written = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=5)
         calls = []

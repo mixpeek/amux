@@ -224,7 +224,7 @@ locals {
 # A name that is not on the list does not resolve. This stops lookups, not a connection to a bare address: the proxy on the
 # server (cloud/desktop) holds the same list and is what stops that.
 resource "aws_route53_resolver_firewall_domain_list" "allowed" {
-  name = "${var.name}-allowed"
+  name    = "${var.name}-allowed"
   domains = distinct(concat(var.egress_domains, var.worker_domains, local.microsoft))
 }
 
