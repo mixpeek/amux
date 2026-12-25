@@ -43,6 +43,10 @@ This file says how to work here. Each folder's `CLAUDE.md` says what is true of 
 - **Before you start on a file, `amux overlap <paths>`.** It lists unlanded work on them in
   every checkout and in the land queue, computed from git. If a peer has the same work, ask
   in one line who finishes it.
+- **When you finish a task, complain.** `amux board done` asks for it: name what slowed the
+  task down (a flaky test, a broken script, a stale doc) with `amux complain`, two at most, and
+  do not fix it in the same task. amux-frustrations groups them nightly
+  (`docs/ops/complaints.md`).
 - **You run inside amux.** Fix rough edges at the root. Log friction to `frustrations.md`
   (format in `.claude/rules/frustrations.md`).
 

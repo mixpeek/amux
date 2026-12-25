@@ -27,6 +27,9 @@ cell "dispatch: land"                   grep -q '^    land)' amux
 cell "dispatch: watch"                  grep -q '^    watch)' amux
 cell "amux watch --help prints usage"   bash -c 'AMUX_REPO_DIR="$PWD" bash amux watch --help 2>&1 | grep -q "add"'
 cell "land --help names --adopt"        bash -c 'bash amux land --help 2>&1 | grep -q -- "--adopt"'
+cell "dispatch: complain"               grep -q '^    complain)' amux
+cell "amux complain --help prints usage" bash -c 'bash amux complain --help 2>&1 | grep -q -- "--repro"'
+cell "board done asks for complaints"   grep -q 'amux complain --card \$id' amux
 echo
 if [ "$FAILED" -eq 0 ]; then echo "PASS ($CELLS outcome cells)"; exit 0; fi
 echo "FAIL ($FAILED of $CELLS outcome cells)"; exit 1

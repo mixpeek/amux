@@ -5130,7 +5130,13 @@ if "ask_type" in ign or "ask_actor" in ign:
       local _rc=0
       echo "$result" | _board_outcome "$id" "$status" || _rc=$?
       _board_move_finish "$_rc" "$result" "$id" "$status"
-      return $?
+      _rc=$?
+      # A task just finished: ask for its complaints here, in the output the
+      # worker already reads, rather than with a turn of its own (MSG-165934).
+      if [[ "$_rc" -eq 0 && "$status" == done && -n "${AMUX_SESSION:-}" && "${AMUX_COMPLAIN_PROMPT:-1}" != 0 ]]; then
+        echo "amux: $id is done. What slowed it down (a flaky test, a broken script, a stale doc)? File the worst one or two, and do not fix them now: amux complain --card $id --what \"...\" --repro \"...\" --cost \"...\"" >&2
+      fi
+      return "$_rc"
       ;;
     needs|report-blocker)
       # report_blocker (RR-0052, Invariant 4): the worker hit a prerequisite it
@@ -8842,6 +8848,7 @@ ${BOLD}Boundaries and resources:${RESET}
 
 ${BOLD}Urgent owner alert (USE SPARINGLY — push + iMessage to the owner):${RESET}
   amux alert "message" [reason]  Fire an immediate alert to the amux owner
+  amux complain --what --repro --cost  After a task: file what slowed it down (two at most)
   amux approvals ls|add|revoke|uses  Standing approvals: asks the owner already answered
                                  Only for things needing attention NOW.
 
@@ -9965,6 +9972,165 @@ print("pinned to %s: %d file(s)" % (d.get("session"), len(d.get("file_paths") or
   "$overlay" "$file" "$@" &
   disown
   echo "Pinned: $(basename "$file")"
+}
+
+# COMPLAIN (owner, 2026-12-24, MSG-165934, after leodev's "let your agents
+# complain"): when a worker finishes a task it names what slowed it down,
+# at most two things, and does not fix them now. Each complaint is one file
+# in the complaints inbox (~/.amux/complaints/<YYYY-MM-DD>/), so filing one
+# starts no model turn anywhere. The receiving lane (AMUX_COMPLAINTS_TO,
+# default amux-frustrations) groups the day's complaints every night, files
+# each group as a card on its own board and fixes what is safe; anything
+# inside the owner boundary waits for the owner. docs/ops/complaints.md.
+_complain_usage() {
+  cat <<'EOF'
+usage: amux complain --what "<what happened>" --repro "<how to reproduce it>" --cost "<what it cost you>" [--card ID]
+       amux complain --stdin [--card ID]     (lines starting What:, Repro:, Cost:)
+       amux complain ls [--days N]           the complaints filed, newest first
+       amux complain mark <CMP-id>... --card ID [--status grouped|fixed|declined]
+                                             the receiving lane records what it did
+
+Name what slowed this task down: a flaky test, a broken script, a stale doc,
+a command that lied. Two per task at most, so pick the worst. Do not fix it
+now. It goes to the complaints inbox, which AMUX_COMPLAINTS_TO (default
+amux-frustrations) groups and works through every night.
+EOF
+}
+
+cmd_complain() {
+  local what="" repro="" cost="" card="" raw=""
+  case "${1:-}" in
+    ls|list) shift; _complain_ls "$@"; return $? ;;
+    mark)    shift; _complain_mark "$@"; return $? ;;
+  esac
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --what)  [[ -n "${2:-}" ]] || die "--what needs text"; what="$2"; shift 2 ;;
+      --repro) [[ -n "${2:-}" ]] || die "--repro needs text"; repro="$2"; shift 2 ;;
+      --cost)  [[ -n "${2:-}" ]] || die "--cost needs text"; cost="$2"; shift 2 ;;
+      --card)  [[ -n "${2:-}" ]] || die "--card needs a card id"; card="$2"; shift 2 ;;
+      --stdin|-) raw=$(cat); shift ;;
+      --help|-h) _complain_usage; return 0 ;;
+      *) _complain_usage >&2; die "amux complain: unknown argument '$1'" ;;
+    esac
+  done
+  local home="${AMUX_HOME:-$HOME/.amux}"
+  local who="${AMUX_WORKER:-${AMUX_SESSION:-owner}}"
+  local to="${AMUX_COMPLAINTS_TO:-amux-frustrations}"
+  local out
+  out=$(RAW="$raw" WHAT="$what" REPRO="$repro" COST="$cost" CARD="$card" WHO="$who" TO="$to" \
+    HOMEDIR="$home" REPO="$(git rev-parse --show-toplevel 2>/dev/null || pwd)" python3 - <<'PY'
+import os, re, json, time, datetime, pathlib, sys, secrets
+f = {k: os.environ.get(k, "").strip() for k in ("WHAT", "REPRO", "COST")}
+raw = os.environ.get("RAW", "")
+if raw:
+    cur = None
+    for line in raw.splitlines():
+        m = re.match(r"\s*(what|repro|reproduce|cost)\s*:\s*(.*)$", line, re.I)
+        if m:
+            cur = {"what": "WHAT", "repro": "REPRO", "reproduce": "REPRO", "cost": "COST"}[m.group(1).lower()]
+            f[cur] = m.group(2).strip()
+        elif cur and line.strip():
+            f[cur] = (f[cur] + "\n" + line.rstrip()).strip()
+missing = [n for n, k in (("what happened", "WHAT"), ("how to reproduce it", "REPRO"), ("what it cost", "COST")) if not f[k]]
+if missing:
+    print(json.dumps({"ok": False, "error": "a complaint needs " + ", ".join(missing)}))
+    sys.exit(0)
+who, card, to = os.environ["WHO"], os.environ["CARD"], os.environ["TO"]
+root = pathlib.Path(os.environ["HOMEDIR"]) / "complaints"
+today = datetime.date.today().isoformat()
+# Two per task: the same worker and card, any day. With no card, two per
+# worker per day.
+key = card or ("day:" + today)
+mine = 0
+for p in root.glob("*/*.json"):
+    try:
+        d = json.loads(p.read_text())
+    except Exception:
+        continue
+    if d.get("from") == who and d.get("task_key") == key:
+        mine += 1
+if mine >= 2:
+    print(json.dumps({"ok": False, "error": "two complaints already filed for " + (card or "today") + "; pick the worst two",
+                      "code": "complaint_cap", "filed": mine}))
+    sys.exit(0)
+d = {
+    "id": "CMP-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2),
+    "from": who, "to": to, "card": card or None, "task_key": key,
+    "repo": os.environ.get("REPO", ""),
+    "what": f["WHAT"], "repro": f["REPRO"], "cost": f["COST"],
+    "filed_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+    "status": "open",
+}
+day = root / today
+day.mkdir(parents=True, exist_ok=True)
+tmp = day / (d["id"] + ".json.tmp")
+tmp.write_text(json.dumps(d, indent=2) + "\n")
+tmp.rename(day / (d["id"] + ".json"))
+print(json.dumps({"ok": True, "id": d["id"], "to": to, "path": str(day / (d["id"] + ".json")), "n": mine + 1}))
+PY
+)
+  echo "$out" | python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+if not d.get("ok"):
+    sys.stderr.write("amux complain: " + d.get("error", "not filed") + "\n")
+    sys.exit(2)
+print("%s filed for %s (%d of 2 for this task): %s" % (d["id"], d["to"], d["n"], d["path"]))
+'
+}
+
+_complain_mark() {
+  local card="" status="grouped"
+  local -a ids=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --card)   card="${2:-}"; shift 2 ;;
+      --status) status="${2:-}"; shift 2 ;;
+      CMP-*)    ids+=("$1"); shift ;;
+      *) die "usage: amux complain mark <CMP-id>... --card ID [--status grouped|fixed|declined]" ;;
+    esac
+  done
+  [[ ${#ids[@]} -gt 0 && -n "$card" ]] || die "usage: amux complain mark <CMP-id>... --card ID [--status grouped|fixed|declined]"
+  case "$status" in grouped|fixed|declined) ;; *) die "--status is grouped, fixed or declined" ;; esac
+  HOMEDIR="${AMUX_HOME:-$HOME/.amux}" CARD="$card" ST="$status" BY="${AMUX_WORKER:-${AMUX_SESSION:-owner}}" \
+    python3 - "${ids[@]}" <<'PY'
+import os, sys, json, pathlib, datetime
+root = pathlib.Path(os.environ["HOMEDIR"]) / "complaints"
+rc = 0
+for cid in sys.argv[1:]:
+    hits = list(root.glob("*/" + cid + ".json"))
+    if not hits:
+        print("not found:", cid); rc = 2; continue
+    p = hits[0]
+    d = json.loads(p.read_text())
+    d.update(status=os.environ["ST"], card=d.get("card"), handled_in=os.environ["CARD"], handled_by=os.environ["BY"],
+             handled_at=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+    tmp = p.with_suffix(".json.tmp"); tmp.write_text(json.dumps(d, indent=2) + "\n"); tmp.rename(p)
+    print("%s -> %s in %s" % (cid, os.environ["ST"], os.environ["CARD"]))
+sys.exit(rc)
+PY
+}
+
+_complain_ls() {
+  local days=7
+  [[ "${1:-}" == "--days" ]] && { days="${2:-7}"; }
+  HOMEDIR="${AMUX_HOME:-$HOME/.amux}" DAYS="$days" python3 - <<'PY'
+import os, json, pathlib, datetime
+root = pathlib.Path(os.environ["HOMEDIR"]) / "complaints"
+since = (datetime.date.today() - datetime.timedelta(days=int(os.environ["DAYS"]))).isoformat()
+rows = []
+for p in sorted(root.glob("*/*.json"), reverse=True):
+    if p.parent.name < since:
+        continue
+    try:
+        rows.append(json.loads(p.read_text()))
+    except Exception as e:
+        print("unreadable:", p, e)
+print("%d complaint(s) in the last %s day(s), %d open" % (len(rows), os.environ["DAYS"], sum(1 for r in rows if r.get("status") == "open")))
+for r in rows:
+    print("%s  %-6s %-22s %s" % (r["id"], r.get("status", "?"), r.get("from", "?")[:22], r.get("what", "").splitlines()[0][:90]))
+PY
 }
 
 cmd_alert() {
@@ -19931,6 +20097,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     boundaries)       shift; cmd_boundaries "$@" ;;
     tunnel|t)         shift; cmd_tunnel "$@" ;;
     alert)            shift; cmd_alert "$@" ;;
+    complain)         shift; cmd_complain "$@" ;;
     approvals)        shift; cmd_approvals "$@" ;;
     iac)              shift; cmd_config "$@" ;;
     export)           shift; cmd_export "$@" ;;
