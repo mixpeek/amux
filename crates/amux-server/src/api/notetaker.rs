@@ -256,19 +256,29 @@ impl Tab {
 
 async fn run(state: AppState, id: String, code: String) {
     let t0 = Instant::now();
+    let title = format!("Notetaker in {code}");
+    let say = |now| super::ops::report_soon(&state.store, "notetaker.call", &id, &title, "", now);
+    say(super::ops::Now::Running { done: None, total: None, note: "Joining the meeting" }).await;
     let mut tab = match Tab::open().await {
         Ok(t) => t,
-        Err(e) => return failed(&id, &e),
+        Err(e) => {
+            failed(&id, &e);
+            return say(super::ops::Now::Failed(&e)).await;
+        }
     };
     let out = attend(&state, &id, &code, &mut tab).await;
     tab.close().await;
     match out {
         Ok(why) => {
+            say(super::ops::Now::Done(why)).await;
             set(&id, |v| { v["state"] = json!("done"); v["say"] = json!(why); });
             tracing::info!(id = %id, secs = t0.elapsed().as_secs(), why, measured = true, n_considered = 1, verdict = "notetaker_left",
                 "[notetaker] it left the meeting; the recording is filed");
         }
-        Err(e) => failed(&id, &e),
+        Err(e) => {
+            failed(&id, &e);
+            say(super::ops::Now::Failed(&e)).await;
+        }
     }
 }
 

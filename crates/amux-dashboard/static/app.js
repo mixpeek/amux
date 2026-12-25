@@ -6945,7 +6945,11 @@ const _origFetch = window.fetch.bind(window);
 // handed the Models tab the synthetic {ok:true,queued:true}, which it drew as
 // "Done." over a result reading "undefined" (owner's screenshot). A replayed
 // run or Ollama pull hours later is a download nobody is waiting for.
-const _OUTBOX_SKIP = /\/api\/(inference\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/)/;
+// `boxes` joined 2026-12-25. Starting one or running a command on one was cut at
+// 15 s, queued and sent again, up to five times: a second billed machine, or the
+// same shell command twice. Making and ending a box are background operations on
+// the server now (api/ops.rs), and none of this may be replayed hours later.
+const _OUTBOX_SKIP = /\/api\/(inference\/|boxes(?:[\/?#]|$)|ops\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/)/;
 const _OUTBOX_METHODS = { POST: 1, PATCH: 1, PUT: 1, DELETE: 1 };
 function _outboxQueueable(url, init) {
   if (!url || typeof url !== 'string') return false;
@@ -6975,7 +6979,7 @@ function _outboxAccepted() {
 // A worker delete queued before it joined the skip list is dropped the same
 // way: replayed days later it would remove a worker nobody is looking at, and
 // the person who pressed it has already seen the worker come back.
-const _OUTBOX_ANSWER_NOW = /\/api\/(?:inference\/|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|email\/(?:approve|reject)\/|sessions\/[^/?#]+\/delete(?:[?#]|$))/;
+const _OUTBOX_ANSWER_NOW = /\/api\/(?:inference\/|boxes(?:[\/?#]|$)|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|email\/(?:approve|reject)\/|sessions\/[^/?#]+\/delete(?:[?#]|$))/;
 function _outboxDropAnswerNow() {
   let dropped = 0, considered = 0;
   return _mutateQueue(current => {
@@ -7194,6 +7198,7 @@ async function _boundedMutationFetch(input, init) {
   // A resume answers when the worker is up: up to 60 s of shell setup, then the
   // provider's own start. Cut at 15 it was sent again, 8 times (2026-12-18).
   const secs = /\/api\/workers\/[^/?]+\/(pause|resume)$/.test(String(input)) ? 120
+    : /\/api\/work$/.test(String(input)) ? 60   // opening a terminal on its task took 41 s (request log, 2026-12)
     : /\/api\/sessions\/[^/?]+\/config$/.test(String(input)) && /"(provider|dir|model|toggle_yolo)":/.test(String(init && init.body || '')) ? 60 : 15;
   const timer = setTimeout(() => controller.abort('Request timed out (' + secs + 's)'), secs * 1000);
   const signal = init && init.signal
@@ -7215,6 +7220,13 @@ async function _boundedMutationFetch(input, init) {
   }
 }
 
+// Automatic retries for what the outbox does not hold (state/retry.mjs): a read a
+// person pressed for, and a write the server proves it never got.
+const _netRetry = AmuxState.createRetry({fetch:_origFetch, diagnostic:_interactionDiagnostic,
+  online:() => online !== false,
+  status:async id => (await _origFetch(API + '/api/interactions/' + encodeURIComponent(id), {headers:_authHeaders(), signal:AbortSignal.timeout(5000)})).status});
+// Keystrokes and page actions: late or out of order is worse than not at all.
+const _WRITE_ONCE = /^\/api\/(terminal|browser|computer|rt|upload|speedtest|dictat)/;
 async function _outboxFetch(input, init) {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
   if (!_outboxQueueable(url, init)) return _origFetch(input, init);
@@ -7348,7 +7360,7 @@ window.fetch = async function(input, init) {
     const receipt = _interactionAccept(url.href, init);
     _interactionSet(receipt.id, {phase:'sending', feedback:{message:'Loading'}});
     let response;
-    try { response = await _origFetch(input, init); }
+    try { response = await _netRetry.read(input, init); }
     catch (error) { _interactionFail(receipt.id, error, false); throw error; }
     // A read returns its response NOW; its receipt is bookkeeping and is
     // recorded beside it. Awaited, it held the response hostage: in the Mac
@@ -7373,7 +7385,8 @@ window.fetch = async function(input, init) {
   const options = _interactionRequestOptions(receipt, init);
   _interactionSet(receipt.id, {phase:'sending'});
   try {
-    const response = await _origFetch(input, options);
+    const response = _WRITE_ONCE.test(url.pathname) || (options.body !== undefined && typeof options.body !== 'string')
+      ? await _origFetch(input, options) : await _netRetry.write(receipt.id, input, options);
     // A write waits for its receipt, but not forever: the Send button sat
     // disabled while the receipt's local bookkeeping stalled (owner,
     // 2026-10-29, the same stall as the Pages "Loading..."). Past 4 s the
@@ -7535,7 +7548,7 @@ function _notifUpdateBadge() {
     needsYou = !_needsYouData ? 0 : !_needsYouData.asks ? _needsYouData.n_considered || 0
       : _hdrShown(_hdrAskItems()).length;
   } catch (e) {}
-  const total = _notifUnread + needsYou;
+  const total = _notifUnread + needsYou + (typeof _ops === 'object' ? _ops.unseen() : 0);
   badge.textContent = total > 99 ? '99+' : String(total);
   badge.style.display = total > 0 ? 'flex' : 'none';
 }
@@ -8006,6 +8019,7 @@ function toggleNotifPanel() {
     _notifUpdateBannerBtn();
     _notifItems.forEach(n => n.read = true);
     _notifSave();
+    _ops.seen();
     setTimeout(() => _notifUpdateBadge(), 300);
   }
 }
@@ -41712,7 +41726,6 @@ function _craftRender() {
 // Blender as an example and these should all be opt-in installs"). Every app in
 // the registry, installed or not, with Install and Remove. Nothing installs
 // until it is chosen here (GET/POST/DELETE /api/tools[/<id>/install]).
-let _craftAppsPoll = null;
 function _craftAppState(a) {
   if (a.installing) return { cls: 'busy', text: 'Installing…' };
   if (a.installed) {
@@ -41765,21 +41778,10 @@ function _craftAppsRender(body) {
           + '<div class="craft-app-top">' + _craftIco(k.icon, k.tone) + '<div class="craft-app-title"><b>' + esc(a.label || a.id) + '</b>'
           + '<span class="craft-dim">' + esc(a.source === 'download' ? k.name + ' · desktop app' : a.builtin ? k.group : k.name) + (a.homepage ? ' · <a href="' + esc(a.homepage) + '" target="_blank" rel="noopener">' + esc(a.homepage.replace(/^https?:\/\//, '')) + '</a>' : '') + '</span></div></div>'
           + '<div class="craft-app-about">' + (a.use_for ? _craftAppNamed(a.use_for) : esc(a.about || k.about || '')) + '</div>' + _craftAppGuide(a) + extra
-          + '<div class="craft-app-foot"><span class="craft-app-state craft-app-' + st.cls + '" role="status">' + esc(st.text) + '</span><span class="craft-gap"></span>' + btn + '</div></div>';
+          + '<div class="craft-app-foot"><span class="craft-app-state craft-app-' + st.cls + '" role="status">' + esc(st.text) + '</span><span class="craft-gap"></span>' + btn + '</div>'
+          + (a.builtin ? '' : '<div class="op-inline" data-op="tool.install:' + esc(a.id) + '" hidden></div>') + '</div>';
       }).join('') + '</div></section>';
     }).join('') + '</div>';
-  _craftAppsWatch();
-}
-// While anything installs, read the list every few seconds until it settles.
-function _craftAppsWatch() {
-  const busy = (_toolsCache || []).some(a => a.installing);
-  if (busy && !_craftAppsPoll) {
-    _craftAppsPoll = setInterval(async () => {
-      await _toolsList(true);
-      if (_craft.tab === 'apps' && !_craft.kind && !_craft.edit) _craftRender();
-      if (!(_toolsCache || []).some(a => a.installing)) { clearInterval(_craftAppsPoll); _craftAppsPoll = null; }
-    }, 4000);
-  }
 }
 async function _craftAppsRefresh() { await _toolsList(true); _craftRender(); }
 async function _craftAppInstall(id) {
@@ -100163,6 +100165,7 @@ function _rtDispatch(m) {
     case 'snapshot': h.last = m.base; if (h.onSnapshot) h.onSnapshot(m); break;
     case 'snapshot_request': if (h.onSnapshotRequest) h.onSnapshotRequest(m); break;
     case 'ack': if (h.onAck) h.onAck(m); break;
+    case 'state': if (h.onState) h.onState(m); break;
     case 'y':
       // A Yjs update, ordered like an op. A gap asks the SERVER for what this
       // tab lacks (it holds the merged doc), not a peer.
@@ -104695,10 +104698,10 @@ async function _boxExec(id) {
 
 async function _boxDown(id) {
   if (!(await showConfirm('Stop ' + id + ' now? The machine, its service account and its grants are removed and a receipt is written.', 'Stop box', true))) return;
-  const r = await _boxAct(id, 'down', '/api/boxes/' + encodeURIComponent(id) + '/down');
-  const line = ((r.stdout || '').split('\n').find(l => l.startsWith('amux box receipt:')) || r.error || r.stderr || '').trim();
-  _box.out[id] = esc(line || ('exit ' + r.exit));
-  showToast(r.ok ? 'Box stopped' : 'Stop did not finish cleanly');
+  _box.busy[id] = 'down'; _box.out[id] = ''; _boxRender();
+  const r = await runOp(API + '/api/boxes/' + encodeURIComponent(id) + '/down', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  delete _box.busy[id];
+  _box.out[id] = esc(r.ok ? (r.result && r.result.receipt) || '' : r.error);
   await _boxLoad();
 }
 
@@ -104997,17 +105000,9 @@ async function _boxNew(worker) {
       .concat(bring.filter(r => r.kind === 'github').map(r => 'github:' + r.value)) };
   if (!body.goal) { showToast('A box needs a goal'); return; }
   if (!body.size) { showToast('Choose a size'); return; }
-  showToast('Starting a box for ' + body.owner + '…');
-  let r;
-  try {
-    const resp = await fetch(API + '/api/boxes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    r = await resp.json();
-    if (!resp.ok && !('exit' in r)) throw new Error(r.error || ('HTTP ' + resp.status));
-  } catch (e) { showToast('Box not started: ' + e.message); return; }
-  const lines = (r.stdout || '').split('\n');
-  const up = lines.find(l => l.includes('verdict=box_up'));
-  const refused = lines.find(l => l.includes('box_refused_over_cap'));
-  showToast(up ? 'Box started' : refused ? 'Refused: the owner is over its daily cap' : 'Box not started: ' + ((r.stdout || r.stderr || '').trim().split('\n').pop() || 'exit ' + r.exit));
+  const r = await runOp(API + '/api/boxes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.op) showToast('Box not started: ' + r.error);
+  const up = r.ok;
   if (up) {
     _box.worker = '';
     _box.state = 'running';
@@ -105421,24 +105416,28 @@ function _mdlRenderResults() {
   }).join('');
 }
 
+// A download goes on after this page is left; #mdl-op shows how far it is.
+async function _mdlFetchModel(url, body, name) {
+  _mdlSetStatus('');
+  const r = await runOp(API + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    op => { const el = document.getElementById('mdl-op'); if (el) el.dataset.op = op.kind + ':' + op.key; _opsUi.render(); });
+  // A failure is already said by #mdl-op, with its Retry; without an operation nothing else says it.
+  _mdlSetStatus(r.ok ? name + ' is ready' + (r.result && r.result.took_ms ? ' (' + Math.round(r.result.took_ms / 1000) + ' s)' : '') + '.' : r.op ? '' : 'Not started: ' + r.error);
+  _mdlLoad();
+  return r;
+}
+
 async function _mdlPull() {
   const name = ((document.getElementById('mdl-pull-name') || {}).value || '').trim();
   if (!name) { _mdlSetStatus('Type an Ollama tag to download, e.g. qwen2.5:0.5b.'); return; }
-  _mdlSetStatus('Downloading ' + name + ' onto the server...');
-  const j = await _mdlJson('/api/inference/ollama/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: name }) });
-  _mdlSetStatus(j.ok ? 'Downloaded ' + name + ' in ' + Math.round((j.took_ms || 0) / 1000) + ' s. Add it as a model to use it by name.' : 'Download failed: ' + j.error);
-  _mdlLoad();
+  await _mdlFetchModel('/api/inference/ollama/pull', { model: name }, name);
 }
 
 async function _mdlInstall(id) {
   const m = _mdl.models.find(x => x.id === id);
   if (!m) return;
   const where = (m.runtimes || []).find(r => r.available && r.installed === false);
-  _mdlSetStatus('Installing ' + m.name + (where ? ' on ' + (where.label || where.id) : '') + '...');
-  const j = await _mdlJson('/api/inference/models/' + encodeURIComponent(id) + '/install', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(where ? { target: where.id } : {}) });
-  _mdlSetStatus(j.ok ? 'Installed ' + m.name + ' on ' + j.target + ' in ' + Math.round((j.took_ms || 0) / 1000) + ' s.' : 'Install failed: ' + j.error);
-  _mdlLoad();
+  await _mdlFetchModel('/api/inference/models/' + encodeURIComponent(id) + '/install', where ? { target: where.id } : {}, m.name);
 }
 
 async function _mdlRemove(id) {
@@ -107318,3 +107317,73 @@ async function _vhRestore(i) {
   try { _vh.rows = await _vhLoad(asset); } catch (e) { _vh.error = e.message || String(e); }
   _vhRender();
 }
+
+// ── Background operations (docs/design/background-operations.md) ──
+//
+// Work that goes on after the press that started it: app installs, model
+// downloads, boxes, worker starts, notebook runs, moves. The server runs and
+// retries it (api/ops.rs) and says every change in the `ops:all` room; the rows,
+// the bell and any data-op element are drawn by state/ops.mjs. To add one, start
+// it with runOp() and put data-op="<kind>:<key>" where it should show. Never a
+// poller, and never a "still running" toast of your own.
+// var: the bell's badge may be drawn before this line runs.
+var _ops = AmuxState.createOps({ storage: _receiptStorage, onEnd: _opEnded });
+const _opsUi = AmuxState.installOps(_ops, { act: _opAct, icon: _icon, diagnostic: _interactionDiagnostic,
+  section: document.getElementById('ops-panel'), bell: document.getElementById('notif-btn') });
+_ops.subscribe(_notifUpdateBadge);
+
+// The device that pressed hears how it ended; the others have the bell.
+function _opEnded(op) {
+  const mine = op.interaction_id && _interactions.get(op.interaction_id);
+  if (mine) _interactionSet(op.interaction_id, { phase: op.phase === 'cancelled' ? 'refused' : op.phase, feedback: { message: AmuxState.opView(op).text } });
+  if (op.kind === 'tool.install' && typeof _craft === 'object' && _craft.tab === 'apps' && activeView === 'craft') _craftAppsRefresh();
+  if (op.kind.startsWith('box.') && activeView === 'boxes') _boxLoad();
+  if (!mine || op.phase === 'cancelled') return;
+  if (op.phase === 'failed') showToast(op.title + ' failed: ' + (op.error || 'no reason given'));
+  else if (amuxNotifyAllowed('toast')) showToast(op.title + ': done');
+}
+
+async function _opsLoad() {
+  try {
+    const r = await fetch(API + '/api/ops');
+    const d = await r.json();
+    if (!r.ok || !d.measured) throw new Error(d.why_unmeasured || 'HTTP ' + r.status);
+    _ops.load(d.ops);
+  } catch (e) { console.warn('[ops] not loaded', e); return false; }
+  return true;
+}
+
+async function _opAct(id, verb) {
+  const op = _ops.get(id);
+  try {
+    const r = await fetch(API + '/api/ops/' + encodeURIComponent(id) + '/' + verb, { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    if (d.op) _ops.put(d.op);
+  } catch (e) { showToast((op ? op.title + ': ' : '') + (verb === 'retry' ? 'not retried: ' : 'not cancelled: ') + e.message); }
+}
+
+// Start one and wait for its end. {ok, result, error, op}; `op` is missing when
+// the server did not take it, and then the caller says so.
+async function runOp(url, init, started) {
+  let d;
+  try {
+    const r = await fetch(url, { ...init, _skipOutbox: true });
+    d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.op) return { ok: false, error: d.error || 'HTTP ' + r.status };
+  } catch (e) { return { ok: false, error: e.message || String(e) }; }
+  _ops.put(d.op);
+  if (started) started(d.op);
+  const op = await _ops.wait(d.op.id);
+  return { ok: op.phase === 'applied', result: op.result, error: op.error || AmuxState.opView(op).text, op };
+}
+
+// The room is the feed. A page that may not join it (a member who sees some
+// workers) or has no socket yet reads the list while it has something running.
+const _opsRoom = window._peekEmbed ? null : rtJoin('ops:all', {
+  onJoined: () => { _opsLoad(); },
+  onState: m => _ops.put(m.data),
+  onError: () => { _opsRoom.leave(); _opsLoad(); },
+});
+setInterval(_amuxWakeful(() => { if (!(_opsRoom && _opsRoom.joined && _rt.open) && _ops.running()) _opsLoad(); }), 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) _opsLoad(); });

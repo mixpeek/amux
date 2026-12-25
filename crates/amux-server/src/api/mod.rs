@@ -212,6 +212,7 @@ pub mod metrics;
 pub mod traces;
 pub mod observability;
 pub mod offline_origin;
+pub mod ops;
 pub mod orchestrate;
 pub mod orchestrations;
 pub mod org;
@@ -504,6 +505,8 @@ pub fn router_with_connector_transport(
         // Realtime rooms (api/rt.rs): one WebSocket per tab multiplexing
         // ephemeral per-resource rooms, with an SSE + POST fallback.
         .merge(rt::routes())
+        // Work that outlives its request: progress, retry, cancel (api/ops.rs).
+        .merge(ops::routes())
         .merge(conversations::routes())
         // Identity is config-introspection over server.env + ~/.claude.json
         // this server already reads — NATIVE, not a fleet capability

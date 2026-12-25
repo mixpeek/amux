@@ -3,6 +3,9 @@ import { effectsDue, withDeadline } from './effects.mjs';
 export const phases = Object.freeze(['accepted', 'queued', 'sending', 'running', 'waiting', 'blocked', 'applied', 'noop', 'refused', 'failed', 'reconciled', 'unknown']);
 export const settled = new Set(['applied', 'noop', 'refused', 'failed', 'reconciled']);
 export const phaseLabels = Object.freeze({accepted:'Accepted', queued:'Queued', sending:'Sending', running:'Running', waiting:'Waiting', blocked:'Needs attention', applied:'Completed', noop:'No change', refused:'Not applied', failed:'Failed', reconciled:'Confirmed', unknown:'Outcome unknown'});
+// The server took the work and goes on with it as a background operation
+// (ops.mjs shows it); the press that started it is over.
+export const handedOff = receipt => receipt.phase === 'running' && !!receipt.acknowledgement?.op_id;
 const copy = value => JSON.parse(JSON.stringify(value));
 const id = () => 'int_' + globalThis.crypto.randomUUID();
 
@@ -40,7 +43,7 @@ export function createInteractions({storage, now = Date.now, diagnostic = () => 
     const saved = JSON.parse(storage?.getItem(key) || '[]');
     if (Array.isArray(saved)) receipts = saved.filter(r => r?.id && phases.includes(r.phase) && r.command?.kind && Array.isArray(r.effects));
     // A reload is not proof that an in-flight command finished.
-    receipts = receipts.map(r => ['sending','accepted','running'].includes(r.phase)
+    receipts = receipts.map(r => ['sending','accepted','running'].includes(r.phase) && !handedOff(r)
       ? {...r, phase:'unknown', measured:false, why_unmeasured:'Page reloaded before completion was observed'} : r);
     receipts = receipts.map(r => r.effect_sync?.phase === 'syncing'
       ? {...r, effect_sync:{...r.effect_sync, phase:'pending', measured:false, next_attempt_at:0}} : r);
@@ -103,7 +106,7 @@ export function createInteractions({storage, now = Date.now, diagnostic = () => 
       const result = read && response.ok && !body.error
         ? {phase:'reconciled', message:'Loaded'}
         : classify(status, body, response.headers.get('X-Amux-Outbox') === 'queued');
-      const acknowledgement = {status, locally_queued:response.headers.get('X-Amux-Outbox') === 'queued', applied:body.applied, rev:body.rev || body.global_rev, version:body.version, ignored_fields:body.ignored_fields || [], error:body.error, remedy:body.fix || body.remedy || body.how_to_ack};
+      const acknowledgement = {status, locally_queued:response.headers.get('X-Amux-Outbox') === 'queued', op_id:body.op?.id, applied:body.applied, rev:body.rev || body.global_rev, version:body.version, ignored_fields:body.ignored_fields || [], error:body.error, remedy:body.fix || body.remedy || body.how_to_ack};
       // Effects come from authority, never invented from HTTP success or a rev.
       for (const effect of body.effects || []) api.effect(receiptId, effect);
       const measured = body.measured !== false && result.phase !== 'unknown';
@@ -115,7 +118,7 @@ export function createInteractions({storage, now = Date.now, diagnostic = () => 
     },
     expire(age = 120000) {
       for (const receipt of [...receipts]) {
-        if (['accepted','sending','running'].includes(receipt.phase) && now() - receipt.updated_at > age) {
+        if (['accepted','sending','running'].includes(receipt.phase) && !handedOff(receipt) && now() - receipt.updated_at > age) {
           update(receipt.id, {phase:'unknown', measured:false, why_unmeasured:'Completion has not been observed; inspect before retrying'});
         }
       }

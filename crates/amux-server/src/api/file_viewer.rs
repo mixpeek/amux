@@ -1900,8 +1900,12 @@ async fn run_prepare(state: AppState, ffmpeg: PathBuf, src: PathBuf, out: PathBu
             .unwrap_or_default(),
         std::process::id()
     ));
+    let title = format!("Prepare {src_name} for playing");
+    let say = |now| super::ops::report_soon(&state.store, "media.prepare", &key, &title, "", now);
+    say(super::ops::Now::Running { done: None, total: None, note: "" }).await;
     match do_prepare(&state, &ffmpeg, &src, &out, &tmp, &key, generation).await {
         Ok(()) => {
+            say(super::ops::Now::Done("")).await;
             let sz = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
             tracing::info!(
                 "[media-prep] {src_name} → {} ready ({sz} bytes)",
@@ -1913,6 +1917,7 @@ async fn run_prepare(state: AppState, ffmpeg: PathBuf, src: PathBuf, out: PathBu
         Err(e) => {
             let msg: String = e.chars().take(300).collect(); // python str(e)[:300]
             tracing::warn!("[media-prep] {src_name} FAILED: {msg}");
+            say(super::ops::Now::Failed(&msg)).await;
             let k = key.clone();
             job_write(&state, move |conn| {
                 conn.execute(

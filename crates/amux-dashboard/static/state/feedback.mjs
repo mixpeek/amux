@@ -1,5 +1,5 @@
 import { createElement, Activity, ChevronDown } from 'lucide';
-import { settled, phaseLabels } from './interactions.mjs';
+import { settled, phaseLabels, handedOff } from './interactions.mjs';
 import { actionFromHandler } from './controls.mjs';
 
 // The command registry is generated from app.js (scripts/build-state.mjs) and
@@ -205,7 +205,7 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
   function render(receipt) {
     if (receipt && controls.has(receipt.id)) {
       const element = controls.get(receipt.id);
-      const active = ['accepted','sending','running'].includes(receipt.phase);
+      const active = ['accepted','sending','running'].includes(receipt.phase) && !handedOff(receipt);
       if (!active) controls.delete(receipt.id);
       const busy = active || [...controls.values()].includes(element);
       element.dataset.interactionPhase = receipt.phase;
@@ -343,7 +343,7 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
     && (typeof element.checkVisibility !== 'function'
       || element.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}))
     && !element.closest('[inert], [aria-hidden="true"], .modal-overlay:not(.active), .board-edit-overlay:not(.active)');
-  const RANK = {applied:0, reconciled:0, noop:0, queued:1, unknown:2, refused:3, failed:3};
+  const RANK = {applied:0, reconciled:0, noop:0, queued:1, running:1, unknown:2, refused:3, failed:3};
   // Outcome, once every request the press started has settled.
   function settle(element, receipt) {
     if (writes.delete(receipt.id)
@@ -367,7 +367,7 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
     outcome.delete(element);
     pressBusy(element, false);
     const failed = ['refused','failed'].includes(state.worst);
-    const cls = failed ? 'press-failed' : state.worst === 'queued' ? 'press-queued'
+    const cls = failed ? 'press-failed' : ['queued','running'].includes(state.worst) ? 'press-queued'
       : ['applied','reconciled','noop'].includes(state.worst) ? 'press-done' : null;
     if (cls && element.isConnected) {
       element.classList.remove('press-done','press-failed','press-queued');
@@ -425,7 +425,7 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
     }
     const element = controls.get(receipt.id);
     render(receipt);
-    if (element && !['accepted','sending','running'].includes(receipt.phase)) settle(element, receipt);
+    if (element && (handedOff(receipt) || !['accepted','sending','running'].includes(receipt.phase))) settle(element, receipt);
   });
   render();
   return {render, source:pressSource, coverage:() => {

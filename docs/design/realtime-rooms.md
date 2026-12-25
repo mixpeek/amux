@@ -33,6 +33,9 @@ Server: `crates/amux-server/src/api/rt.rs`. Client: the "Realtime rooms" and
     (`data.typing`, `data.ttl_ms`), beside the SSE `typing` event it already
     sends. A scoped member may join only a worker their scope allows. It also
     carries the worker's screen and the message being written to it (below).
+  - `ops:all`: background operations (`background-operations.md`). Only the
+    server writes, as `state` messages; it has no member list, and a page reads
+    `GET /api/ops` when it joins. A scoped member may not join.
   - `card:<id>` is the intended next kind: add a branch to `normalize_room`
     and `room_access`.
 
@@ -66,6 +69,7 @@ Server to client (`type`):
 | `y` | `room`, `seq`, `prev`, `from`, `u` | Another member's update, ordered like an op. `from.actor` is `server` for a change read from disk. |
 | `y_state` | `room`, `u`, `sv` | The server's doc (the whole doc, or a diff for `y_sync` with `sv`) and its state vector. Sent on every join. |
 | `presence` | `room`, `from`, `data` | |
+| `state` | `room`, `key`, `data` | Published by the server alone. The newest for `key` replaces a queued one. |
 | `snapshot_request` | `room`, `for`, `why` | Sent to one writer peer, the saver first. |
 | `snapshot` | `room`, `source` (`peer` or `disk`), `base`, `from`, `data` | `disk` means nobody else holds it: the file is the truth. |
 | `screen` | `room`, `live`, `etag`, `frame` | The worker's screen, whole. `frame` and `etag` are what `GET /peek?live=1&notrim=1` answers. `live: false`: this terminal cannot be watched, ask for it. |

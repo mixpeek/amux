@@ -1,0 +1,180 @@
+// Background operations on the page (server: api/ops.rs; design:
+// docs/design/background-operations.md). One store of rows, fed by the `ops:all`
+// room and GET /api/ops, and one way to draw them:
+//   - the "In the background" part of the Notifications panel,
+//   - the bell, which says that something is running or has failed,
+//   - any element with data-op="<kind>:<key>", which shows that operation in place.
+// A feature starts work with runOp() or a plain fetch and writes no poller.
+export const opLive = op => !op.finished_at;
+
+export function opKey(op) { return op.kind + ':' + op.key; }
+
+export function opView(op, now = Date.now()) {
+  const percent = op.total > 0 ? Math.max(0, Math.min(100, Math.floor((op.done || 0) / op.total * 100))) : null;
+  const wait = Math.max(0, Math.ceil(((op.next_attempt_at || now) - now) / 1000));
+  const said = {
+    queued: 'Starting',
+    running: [percent === null ? 'Running' : percent + '%', op.note, op.attempt > 1 ? 'try ' + op.attempt + ' of ' + op.max_attempts : ''].filter(Boolean).join(' · '),
+    waiting: (wait ? 'Trying again in ' + (wait > 90 ? Math.round(wait / 60) + ' min' : wait + ' s') : 'Trying again') + (op.error ? ' · ' + op.error : ''),
+    applied: op.note || 'Done',
+    cancelled: op.note || 'Cancelled',
+    failed: ['Failed: ' + (op.error || 'no reason given'), op.caution].filter(Boolean).join(' '),
+  }[op.phase] || op.phase;
+  return {percent, text:said, live:opLive(op), failed:op.phase === 'failed'};
+}
+
+export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
+  const SEEN = 'amux_ops_seen_at';
+  const rows = new Map(), listeners = new Set(), waiters = new Map();
+  let loaded = false, seenAt = 0;
+  try { seenAt = Number(storage?.getItem(SEEN)) || 0; } catch (_) {}
+  const changed = () => { for (const l of listeners) l(); };
+  function end(op) {
+    for (const done of waiters.get(op.id) || []) done(op);
+    waiters.delete(op.id);
+  }
+  function take(op, live) {
+    const had = rows.get(op.id);
+    // The room and a list read race: the newer row wins, and a tie is the same row.
+    if (had && had.updated_at > op.updated_at) return false;
+    rows.set(op.id, op);
+    if (!opLive(op)) {
+      end(op);
+      // Told once. `live`: it came through the room, so it ended just now even
+      // when this page never saw it running. A list read is history.
+      if (had ? opLive(had) : live) onEnd(op);
+    }
+    return true;
+  }
+  return {
+    put(op) { if (op?.id && take(op, true)) changed(); },
+    load(list) {
+      const here = new Set(list.map(op => op.id));
+      for (const op of list) take(op, false);
+      // Still going here and gone there: it ended and was cleared while this page slept.
+      for (const [id, op] of rows) if (opLive(op) && !here.has(id)) {
+        rows.delete(id);
+        end({...op, phase:'cancelled', note:'It ended while this page was away', finished_at:now()});
+      }
+      loaded = true;
+      changed();
+    },
+    get loaded() { return loaded; },
+    get: id => rows.get(id),
+    find(key) {
+      let best;
+      for (const op of rows.values()) if (opKey(op) === key && (!best || op.created_at >= best.created_at)) best = op;
+      return best;
+    },
+    list() {
+      return [...rows.values()].sort((a, b) => Number(opLive(b)) - Number(opLive(a)) || b.updated_at - a.updated_at);
+    },
+    running: () => [...rows.values()].filter(opLive).length,
+    unseen: () => [...rows.values()].filter(op => op.phase === 'failed' && op.finished_at > seenAt).length,
+    seen() {
+      seenAt = now();
+      try { storage?.setItem(SEEN, String(seenAt)); } catch (_) {}
+      changed();
+    },
+    wait(id) {
+      const op = rows.get(id);
+      if (op && !opLive(op)) return Promise.resolve(op);
+      return new Promise(done => waiters.set(id, [...(waiters.get(id) || []), done]));
+    },
+    subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
+  };
+}
+
+/** Draws the store. `act(id, 'retry' | 'cancel')` asks the server. */
+export function installOps(ops, {act, section, bell, icon = () => '', diagnostic = () => {}, max = 8}) {
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const SHAPE = {applied:['check', 'ic-ok'], failed:['octagon-x', 'ic-err'], cancelled:['x', 'ic-dim'], waiting:['circle-alert', 'ic-warn']};
+  function button(op, verb, label) {
+    const b = make('button', 'btn btn-sm op-act', label);
+    b.type = 'button';
+    b.dataset.action = 'op-' + verb;
+    b.dataset.interactionKind = 'command.op.' + verb;
+    b.setAttribute('aria-label', label + ': ' + op.title);
+    b.addEventListener('click', event => { event.stopPropagation(); act(op.id, verb); });
+    return b;
+  }
+  function body(op, titled) {
+    const v = opView(op);
+    const row = make('div', 'op-row');
+    row.dataset.opId = op.id;
+    row.dataset.phase = op.phase;
+    const main = make('div', 'op-main');
+    if (titled) {
+      const title = make(op.open ? 'a' : 'div', 'op-title', op.title);
+      if (op.open) title.href = op.open;
+      main.append(title);
+    }
+    const text = make('div', 'op-text');
+    const shape = SHAPE[op.phase];
+    if (shape) { const i = make('span', 'op-icon'); i.innerHTML = icon(shape[0], shape[1]); text.append(i); }
+    text.append(document.createTextNode(v.text));
+    main.append(text);
+    if (v.live) {
+      const bar = make('progress');
+      bar.setAttribute('aria-label', op.title);
+      if (v.percent !== null) { bar.max = 100; bar.value = v.percent; }
+      main.append(bar);
+    }
+    row.append(main);
+    if (op.can_cancel) row.append(button(op, 'cancel', 'Cancel'));
+    if (op.can_retry) row.append(button(op, 'retry', 'Retry'));
+    return row;
+  }
+  // Replacing a row on every progress tick would take the focus from its button
+  // and drop a click in flight, so a row whose buttons are the same is updated.
+  function put(host, op, titled) {
+    const had = host.firstElementChild;
+    const next = body(op, titled);
+    const same = had && had.dataset.opId === op.id && [...had.querySelectorAll('.op-act')].map(b => b.dataset.action).join() === [...next.querySelectorAll('.op-act')].map(b => b.dataset.action).join();
+    if (same) { had.dataset.phase = op.phase; had.querySelector('.op-main').replaceWith(next.querySelector('.op-main')); }
+    else host.replaceChildren(next);
+  }
+  function inline(root = document) {
+    for (const el of root.querySelectorAll('[data-op]')) {
+      const op = ops.find(el.dataset.op);
+      // In place, only what a person still needs: going, or failed.
+      if (op && (opLive(op) || op.phase === 'failed')) { el.hidden = false; put(el, op, false); }
+      else { el.hidden = true; el.replaceChildren(); }
+    }
+  }
+  function panel() {
+    if (!section) return;
+    const show = ops.list().slice(0, max);
+    section.hidden = !show.length;
+    const list = section.querySelector('.op-list');
+    const have = new Map([...list.children].map(e => [e.dataset.opHost, e]));
+    list.replaceChildren(...show.map(op => {
+      const host = have.get(op.id) || make('div', 'op-host');
+      host.dataset.opHost = op.id;
+      put(host, op, true);
+      return host;
+    }));
+  }
+  function render() {
+    // Moving nodes drops the focus in some engines: give it back.
+    const focused = document.activeElement?.closest?.('.op-act');
+    panel(); inline();
+    if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
+    if (bell) {
+      const n = ops.running(), bad = ops.unseen();
+      bell.dataset.ops = bad ? 'failed' : n ? 'running' : '';
+      bell.title = 'Notifications' + (n ? ', ' + n + ' running in the background' : '') + (bad ? ', ' + bad + ' failed' : '');
+    }
+  }
+  ops.subscribe(render);
+  // A view drawn later gets its operation at once; a waiting one counts down.
+  new MutationObserver(records => {
+    for (const r of records) for (const node of r.addedNodes) {
+      if (node.nodeType === 1 && (node.matches('[data-op]') || node.querySelector('[data-op]'))) { inline(node.parentElement || document); return; }
+    }
+  }).observe(document.body, {childList:true, subtree:true});
+  setInterval(() => { if (!document.hidden && ops.list().some(op => op.phase === 'waiting')) render(); }, 1000);
+  render();
+  if (!section) diagnostic({verdict:'ops_panel_missing', measured:false, n_considered:0, why_unmeasured:'Notifications panel is missing'});
+  return {render};
+}

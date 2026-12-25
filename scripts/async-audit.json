@@ -1,0 +1,462 @@
+{
+ "api/board.rs patch_item": {
+  "class": "housekeeping",
+  "why": "reconciles cards after a change; the sweeps do it again"
+ },
+ "api/box_ui.rs ensure": {
+  "class": "own-record",
+  "why": "the box screen shows the tunnel's state"
+ },
+ "api/box_ui.rs supervise": {
+  "class": "awaited",
+  "why": "reads the tunnel's error text"
+ },
+ "api/bridge.rs slack_hook": {
+  "class": "own-record",
+  "why": "an incoming message: it becomes a post"
+ },
+ "api/bridge.rs whatsapp_hook": {
+  "class": "own-record",
+  "why": "an incoming message: it becomes a post"
+ },
+ "api/browser.rs sync_logins": {
+  "class": "awaited",
+  "why": "the reply carries the result; spawned so a hang-up does not cut a login copy in half"
+ },
+ "api/browser_watch.rs start": {
+  "class": "stream",
+  "why": "the watch is what the page shows"
+ },
+ "api/calls_bridge.rs start": {
+  "class": "awaited",
+  "why": "reaps the bridge when it exits"
+ },
+ "api/calls_live.rs follow": {
+  "class": "own-record",
+  "why": "the call has its own record and screen; resumed after a restart"
+ },
+ "api/calls_live.rs prepare_and_dial": {
+  "class": "own-record",
+  "why": "the call has its own record and screen"
+ },
+ "api/calls_live.rs question": {
+  "class": "own-record",
+  "why": "the call has its own record and screen"
+ },
+ "api/cdp_proxy.rs grant": {
+  "class": "stream",
+  "why": "a connection"
+ },
+ "api/cdp_proxy.rs spawn_shooter": {
+  "class": "stream",
+  "why": "pictures for a connection"
+ },
+ "api/chat_delegate.rs recover_all": {
+  "class": "own-record",
+  "why": "delivers an answer a restart held back"
+ },
+ "api/chat_delegate.rs spawn_follower": {
+  "class": "own-record",
+  "why": "the job is a file, followed again after a restart; its answer arrives in the chat"
+ },
+ "api/chat_worker.rs deliver_delegate_result": {
+  "class": "own-record",
+  "why": "the chat queue is on disk and the chat shows it"
+ },
+ "api/chat_worker.rs deliver_with_id": {
+  "class": "own-record",
+  "why": "the chat queue is on disk and the chat shows it"
+ },
+ "api/chat_worker.rs recover": {
+  "class": "own-record",
+  "why": "the chat queue, after a restart"
+ },
+ "api/chat_worker.rs spawn_terminal_watch": {
+  "class": "stream",
+  "why": "follows an open terminal"
+ },
+ "api/chat_worker.rs start": {
+  "class": "own-record",
+  "why": "delivers the steering queue"
+ },
+ "api/chat_worker.rs terminal_closed": {
+  "class": "own-record",
+  "why": "the chat queue is on disk and the chat shows it"
+ },
+ "api/contract.rs launch_review": {
+  "class": "awaited",
+  "why": "reaps the reviewer when it exits; its verdict is read from files"
+ },
+ "api/contract.rs run_prereviews": {
+  "class": "own-record",
+  "why": "the card shows the review; contract-watch repeats it"
+ },
+ "api/contract.rs run_reviews": {
+  "class": "own-record",
+  "why": "the card shows the review; contract-watch repeats it"
+ },
+ "api/contract.rs spawn_verification": {
+  "class": "own-record",
+  "why": "the card shows the check; contract-watch runs one that was lost"
+ },
+ "api/conversations.rs post_inner": {
+  "class": "own-record",
+  "why": "each delivery is recorded on the post"
+ },
+ "api/converse.rs upsert": {
+  "class": "housekeeping",
+  "why": "closes a finished call's helpers"
+ },
+ "api/converse_sideband.rs run": {
+  "class": "stream",
+  "why": "the voice call"
+ },
+ "api/converse_sideband.rs spawn": {
+  "class": "stream",
+  "why": "the voice call"
+ },
+ "api/converse_tools.rs run_once": {
+  "class": "awaited",
+  "why": "the voice call waits for it"
+ },
+ "api/dictation.rs dictate": {
+  "class": "awaited",
+  "why": "the reply carries the take"
+ },
+ "api/dictation.rs final_pass": {
+  "class": "awaited",
+  "why": "the take waits for it"
+ },
+ "api/dictation.rs spawn_worker": {
+  "class": "awaited",
+  "why": "drains the speech helper's log"
+ },
+ "api/dictation_clean.rs ask_model": {
+  "class": "awaited",
+  "why": "the take waits for it, up to its budget"
+ },
+ "api/dictation_clean.rs model_gate": {
+  "class": "housekeeping",
+  "why": "refreshes a cached check"
+ },
+ "api/doc_edits.rs record": {
+  "class": "housekeeping",
+  "why": "writes the edit history"
+ },
+ "api/event_subs.rs refresh_catalog": {
+  "class": "housekeeping",
+  "why": "refreshes a cached list"
+ },
+ "api/file_viewer.rs do_prepare": {
+  "class": "awaited",
+  "why": "reads the encoder's error text for media.prepare"
+ },
+ "api/file_viewer.rs prepare": {
+  "class": "operation",
+  "why": "media.prepare"
+ },
+ "api/file_visits.rs spawn_seed": {
+  "class": "housekeeping",
+  "why": "seeds a ranking once"
+ },
+ "api/goal_loop.rs watch_goal_registration": {
+  "class": "housekeeping",
+  "why": "watches that a goal registered; logs a verdict"
+ },
+ "api/healthkit.rs export_soon": {
+  "class": "housekeeping",
+  "why": "rewrites the health files; the next upload does it again"
+ },
+ "api/iterm2.rs last_open_panes": {
+  "class": "housekeeping",
+  "why": "refreshes a cached list"
+ },
+ "api/land_queue.rs tick": {
+  "class": "own-record",
+  "why": "the land queue is a table; the lane is told how it ended"
+ },
+ "api/land_red.rs maybe_tick": {
+  "class": "housekeeping",
+  "why": "a periodic check of main"
+ },
+ "api/location.rs ingest_visits": {
+  "class": "housekeeping",
+  "why": "matches map pins to visits"
+ },
+ "api/location.rs spawn_area_names": {
+  "class": "housekeeping",
+  "why": "names places on the map; asked again when shown"
+ },
+ "api/mdai.rs complete_measured": {
+  "class": "awaited",
+  "why": "the model call the run waits for"
+ },
+ "api/mdai.rs resume_interrupted": {
+  "class": "operation",
+  "why": "notebook.run, resumed after a restart"
+ },
+ "api/mdai.rs spawn_run": {
+  "class": "operation",
+  "why": "notebook.run"
+ },
+ "api/mdai/warm_helper.rs prepare": {
+  "class": "housekeeping",
+  "why": "warms a helper for the next call"
+ },
+ "api/native_status.rs post": {
+  "class": "housekeeping",
+  "why": "end of turn work"
+ },
+ "api/notetaker.rs send": {
+  "class": "operation",
+  "why": "notetaker.call"
+ },
+ "api/ops.rs launch": {
+  "class": "operation",
+  "why": "the runner itself"
+ },
+ "api/outbound.rs files_gate": {
+  "class": "own-record",
+  "why": "files the message for approval again; the reply says so"
+ },
+ "api/outbound.rs pace_gate": {
+  "class": "housekeeping",
+  "why": "writes a time on the row"
+ },
+ "api/page_api.rs log_central": {
+  "class": "housekeeping",
+  "why": "writes the call log"
+ },
+ "api/page_api.rs stream_worker_response": {
+  "class": "stream",
+  "why": "an event stream"
+ },
+ "api/pages.rs schedule_ask_delivery": {
+  "class": "own-record",
+  "why": "undelivered asks stay in the page's folder until one goes"
+ },
+ "api/reclaim.rs begin_scan": {
+  "class": "operation",
+  "why": "storage.scan"
+ },
+ "api/reclaim.rs spawn": {
+  "class": "awaited",
+  "why": "the scan reads directories through it"
+ },
+ "api/reclaim.rs spawn_stall_watchdog": {
+  "class": "operation",
+  "why": "storage.scan: ends one that hangs"
+ },
+ "api/recording_ask.rs post_ask": {
+  "class": "awaited",
+  "why": "the reply carries the answer; it is saved if the page left"
+ },
+ "api/recordings.rs retranscribe": {
+  "class": "own-record",
+  "why": "the recording's own file holds its transcript state, and the job retries it"
+ },
+ "api/request_log.rs count_within": {
+  "class": "awaited",
+  "why": "a timer for the query beside it"
+ },
+ "api/request_log.rs middleware": {
+  "class": "housekeeping",
+  "why": "writes the request log"
+ },
+ "api/request_log.rs spawn_with": {
+  "class": "housekeeping",
+  "why": "writes the request log"
+ },
+ "api/schedules.rs run_now": {
+  "class": "own-record",
+  "why": "the run is a row in schedule_runs with its outcome"
+ },
+ "api/session_verbs.rs apply_live_config_change": {
+  "class": "housekeeping",
+  "why": "restores a config file"
+ },
+ "api/session_verbs.rs cmd_hist_record_with_id": {
+  "class": "housekeeping",
+  "why": "files a card for a message; capture_reconcile repeats it"
+ },
+ "api/session_verbs.rs config_patch_with_liveness": {
+  "class": "operation",
+  "why": "worker.start: the second half of a restart"
+ },
+ "api/session_verbs.rs deliver_hot_config": {
+  "class": "housekeeping",
+  "why": "delivers a setting at the end of the turn; logs a verdict"
+ },
+ "api/session_verbs.rs drop": {
+  "class": "awaited",
+  "why": "the send itself, detached from a client that leaves"
+ },
+ "api/session_verbs.rs pipe_reconcile_loop": {
+  "class": "own-record",
+  "why": "a registered runtime job"
+ },
+ "api/session_verbs.rs post_dispatch": {
+  "class": "operation",
+  "why": "worker.start and worker.stop"
+ },
+ "api/session_verbs.rs report_post": {
+  "class": "housekeeping",
+  "why": "end of turn work; the sweeps do it again"
+ },
+ "api/session_verbs.rs resume_interrupted_recycles": {
+  "class": "operation",
+  "why": "worker.start: the second half of a restart"
+ },
+ "api/session_verbs.rs resume_interrupted_starts": {
+  "class": "operation",
+  "why": "worker.start, resumed after a restart"
+ },
+ "api/session_verbs.rs send_text_inner_bound_body": {
+  "class": "awaited",
+  "why": "a check the send waits for"
+ },
+ "api/session_verbs.rs spawn_direct_draft_idle_submit": {
+  "class": "housekeeping",
+  "why": "submits a held draft; logs a verdict"
+ },
+ "api/session_verbs.rs spawn_switch_confirm_watcher": {
+  "class": "housekeeping",
+  "why": "answers one dialog; left alone, the worker shows as waiting"
+ },
+ "api/session_verbs.rs spawn_task_title": {
+  "class": "housekeeping",
+  "why": "names a task; without one the text is shown"
+ },
+ "api/session_verbs.rs steer_deliver_loop": {
+  "class": "own-record",
+  "why": "the steering queue's own job"
+ },
+ "api/session_verbs.rs steer_mutate": {
+  "class": "own-record",
+  "why": "the steering queue is a table and the message shows its state"
+ },
+ "api/sessions_git.rs sessions_git": {
+  "class": "housekeeping",
+  "why": "refreshes a cached answer"
+ },
+ "api/sessions_legacy.rs build_array": {
+  "class": "awaited",
+  "why": "joined by its caller"
+ },
+ "api/sessions_legacy.rs capture_panes": {
+  "class": "awaited",
+  "why": "joined by its caller"
+ },
+ "api/sessions_legacy.rs capture_stall_stack": {
+  "class": "housekeeping",
+  "why": "saves a diagnostic"
+ },
+ "api/sessions_legacy.rs create_session_legacy": {
+  "class": "operation",
+  "why": "worker.start; a held first prompt is in the steering queue"
+ },
+ "api/sessions_legacy.rs drop": {
+  "class": "housekeeping",
+  "why": "refreshes a cached answer"
+ },
+ "api/sessions_legacy.rs owner_requests_one": {
+  "class": "housekeeping",
+  "why": "refreshes a cached answer"
+ },
+ "api/sessions_legacy.rs record_task_changes": {
+  "class": "housekeeping",
+  "why": "writes history"
+ },
+ "api/sessions_legacy.rs subagent_activity_for_request": {
+  "class": "housekeeping",
+  "why": "refreshes a cached answer"
+ },
+ "api/sidecars.rs spawn_in_background": {
+  "class": "own-record",
+  "why": "the helper has its own record, with its error, in the call screen"
+ },
+ "api/signals.rs dispatch_one": {
+  "class": "own-record",
+  "why": "each fire is recorded on its subscription"
+ },
+ "api/signatures/mod.rs nudge": {
+  "class": "own-record",
+  "why": "the signatures job does the same every minute"
+ },
+ "api/skill_examples.rs prewarm": {
+  "class": "housekeeping",
+  "why": "warms a cache"
+ },
+ "api/skill_examples.rs spawn_warmer": {
+  "class": "housekeeping",
+  "why": "warms a cache"
+ },
+ "api/sse.rs async_stream": {
+  "class": "stream",
+  "why": "an event stream"
+ },
+ "api/static_files/app_ports.rs port_for_box": {
+  "class": "stream",
+  "why": "a listener"
+ },
+ "api/static_files/app_ports.rs spawn": {
+  "class": "stream",
+  "why": "a listener"
+ },
+ "api/static_files/endpoint_links.rs schedule_delivery": {
+  "class": "own-record",
+  "why": "undelivered asks stay in the page's folder until one goes"
+ },
+ "api/terminal.rs spawn_pty": {
+  "class": "stream",
+  "why": "a terminal"
+ },
+ "api/tiering.rs cold_read_blocked": {
+  "class": "housekeeping",
+  "why": "raises an alert"
+ },
+ "api/tiering.rs kick": {
+  "class": "operation",
+  "why": "storage.move"
+ },
+ "api/tiering.rs spawn": {
+  "class": "housekeeping",
+  "why": "the first pass of a registered runtime job"
+ },
+ "api/tiering.rs tick": {
+  "class": "housekeeping",
+  "why": "raises an alert"
+ },
+ "api/tiering.rs tick_inner": {
+  "class": "housekeeping",
+  "why": "raises an alert"
+ },
+ "api/turn_end.rs on_turn_end": {
+  "class": "housekeeping",
+  "why": "end of turn work"
+ },
+ "api/usage.rs get_usage": {
+  "class": "housekeeping",
+  "why": "writes usage history"
+ },
+ "api/work.rs name_later": {
+  "class": "housekeeping",
+  "why": "names a task; without one the text is shown"
+ },
+ "bridge/whatsapp_native.rs spawn": {
+  "class": "stream",
+  "why": "the linked WhatsApp device"
+ },
+ "integrations/browser.rs keep_awake": {
+  "class": "stream",
+  "why": "holds a page awake while it is driven"
+ },
+ "integrations/browser.rs spawn_exit_monitor": {
+  "class": "stream",
+  "why": "watches for browsers that died"
+ },
+ "integrations/browser.rs start": {
+  "class": "housekeeping",
+  "why": "hides the browser window"
+ }
+}

@@ -47,3 +47,18 @@
 .press-failed { outline:3px solid var(--red); }
 .press-queued { outline:2px dashed var(--yellow); }
 @media (prefers-reduced-motion:reduce) { .press-busy, [data-interaction-kind][aria-busy="true"].press-busy { animation:none; box-shadow:inset 0 -3px 0 0 var(--accent); } }
+
+/* Background operations (state/ops.mjs): the rows in Notifications, and the same
+   row in place wherever a view puts data-op="<kind>:<key>". */
+.op-row { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
+.op-main { flex:1 1 auto; min-width:0; }
+.op-title { font-weight:600; font-size:var(--fs-base); overflow-wrap:anywhere; }
+.op-text { color:var(--dim); font-size:var(--fs-sm); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.op-icon { margin-right:var(--space-1); }
+.op-row[data-phase="failed"] .op-text { color:var(--red); }
+.op-row progress { display:block; width:100%; height:4px; margin-top:var(--space-1); accent-color:var(--accent); }
+.op-act { flex:0 0 auto; }
+.op-list .op-row { padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); min-height:44px; }
+#notif-btn[data-ops="running"] { animation:amux-press-bar 1.6s ease-in-out infinite; }
+@media (max-width:600px) { .op-act { min-height:44px; min-width:44px; } }
+@media (prefers-reduced-motion:reduce) { #notif-btn[data-ops="running"] { animation:none; box-shadow:inset 0 -3px 0 0 var(--accent); } }

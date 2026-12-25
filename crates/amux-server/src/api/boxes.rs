@@ -290,7 +290,8 @@ fn cap(s: &[u8]) -> String {
 }
 
 /// Run `amux box <args>` and answer with its exit, output and any JSON line it printed.
-async fn run_box(action: &str, id: &str, args: Vec<String>, envs: Vec<(String, String)>, cwd: Option<PathBuf>, timeout_s: u64) -> Response {
+/// Run `amux box <args>` to its end. Err is an action that gave no result.
+async fn box_output(action: &str, id: &str, args: Vec<String>, envs: Vec<(String, String)>, cwd: Option<PathBuf>, timeout_s: u64) -> Result<Value, (StatusCode, String)> {
     let mut cmd = tokio::process::Command::new(amux_cli());
     cmd.arg("box").args(&args).envs(envs).kill_on_drop(true);
     // The server's own lane identity must not ride along: the box's owner is in its record.
@@ -303,11 +304,11 @@ async fn run_box(action: &str, id: &str, args: Vec<String>, envs: Vec<(String, S
         Ok(Ok(o)) => o,
         Ok(Err(e)) => {
             tracing::warn!(action, id, error = %e, verdict = "box_action_failed", "amux box did not start");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": format!("amux box did not start: {e}")}))).into_response();
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("amux box did not start: {e}")));
         }
         Err(_) => {
             tracing::warn!(action, id, timeout_s, verdict = "box_action_failed", "amux box timed out");
-            return (StatusCode::GATEWAY_TIMEOUT, Json(json!({"ok": false, "error": format!("amux box {action} took over {timeout_s} s")}))).into_response();
+            return Err((StatusCode::GATEWAY_TIMEOUT, format!("amux box {action} took over {timeout_s} s")));
         }
     };
     let stdout = cap(&out.stdout);
@@ -315,7 +316,50 @@ async fn run_box(action: &str, id: &str, args: Vec<String>, envs: Vec<(String, S
     let code = out.status.code().unwrap_or(-1);
     let result = stdout.lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object));
     tracing::info!(action, id, exit = code, ms = started.elapsed().as_millis() as u64, verdict = "box_action_ran", "amux box ran");
-    Json(json!({"ok": code == 0, "exit": code, "stdout": stdout, "stderr": stderr, "result": result})).into_response()
+    Ok(json!({"ok": code == 0, "exit": code, "stdout": stdout, "stderr": stderr, "result": result}))
+}
+
+async fn run_box(action: &str, id: &str, args: Vec<String>, envs: Vec<(String, String)>, cwd: Option<PathBuf>, timeout_s: u64) -> Response {
+    match box_output(action, id, args, envs, cwd, timeout_s).await {
+        Ok(v) => Json(v).into_response(),
+        Err((code, e)) => (code, Json(json!({"ok": false, "error": e}))).into_response(),
+    }
+}
+
+/// What a failed `amux box` run said last.
+fn box_why(v: &Value) -> String {
+    let last = |k: &str| v[k].as_str().unwrap_or("").lines().rev().map(str::trim).find(|l| !l.is_empty()).map(str::to_string);
+    last("stderr").or_else(|| last("stdout")).unwrap_or_else(|| format!("exit {}", v["exit"]))
+}
+
+/// Creating a box (kind `box.up`), once: it costs money, so nothing repeats it
+/// without a person. It runs here and not in the request, whose page used to end
+/// it half made by reloading or by the outbox's 15 s limit.
+pub(crate) fn run_up(ctx: super::ops::Ctx) -> super::ops::Work {
+    use super::ops::Fail;
+    Box::pin(async move {
+        let owner = ctx.params["owner"].as_str().unwrap_or("").to_string();
+        let args: Vec<String> = serde_json::from_value(ctx.params["args"].clone()).map_err(|e| Fail::Final(e.to_string()))?;
+        let home = crate::config::amux_home();
+        let cwd = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{owner}.env"))).get("CC_DIR").map(|d| PathBuf::from(d.trim()));
+        let v = box_output("up", &owner, args, box_env(&home, &owner), cwd, 290).await.map_err(|(_, e)| Fail::Final(e))?;
+        let out = v["stdout"].as_str().unwrap_or("");
+        if v["ok"] == true && out.contains("verdict=box_up") {
+            return Ok(json!({"owner": owner, "box": v["result"]}));
+        }
+        Err(Fail::Final(if out.contains("box_refused_over_cap") { "Refused: the owner is over its daily cap".into() } else { box_why(&v) }))
+    })
+}
+
+/// Ending a box (kind `box.down`). Tried again until it ends: one left up costs money.
+pub(crate) fn run_down(ctx: super::ops::Ctx) -> super::ops::Work {
+    use super::ops::Fail;
+    Box::pin(async move {
+        let args = vec!["down".into(), ctx.key.clone(), "--why".into(), "ended from the dashboard".into()];
+        let v = box_output("down", &ctx.key, args, vec![], None, 290).await.map_err(|(_, e)| Fail::Retry(e))?;
+        let receipt = v["stdout"].as_str().unwrap_or("").lines().find(|l| l.starts_with("amux box receipt:")).unwrap_or("").trim().to_string();
+        if v["ok"] == true { Ok(json!({"box": ctx.key, "receipt": receipt})) } else { Err(Fail::Retry(box_why(&v))) }
+    })
 }
 
 pub(crate) fn owner_gate(state: &AppState, headers: &HeaderMap, uri: &Uri, what: &str) -> Result<(), Box<Response>> {
@@ -344,7 +388,9 @@ async fn down(State(state): State<AppState>, headers: HeaderMap, uri: Uri, AxPat
     if let Err(r) = owner_gate(&state, &headers, &uri, "end a box").and_then(|_| known_box(&id)) {
         return *r;
     }
-    run_box("down", &id, vec!["down".into(), id.clone(), "--why".into(), "ended from the dashboard".into()], vec![], None, 300).await
+    super::ops::start_response(&state, super::ops::Spec {
+        kind: "box.down", key: &id, title: format!("End box {id}"), open: "#view=boxes", params: Value::Null,
+    }).await
 }
 
 async fn exec(State(state): State<AppState>, headers: HeaderMap, uri: Uri, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Response {
@@ -431,13 +477,16 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json
     if body["standard"] == json!(true) {
         args.push("--standard".into());
     }
-    let cwd = super::session_verbs::EnvFile::load(&env_path).get("CC_DIR").map(|d| PathBuf::from(d.trim()));
     let envs = box_env(&home, &owner);
     match place_args(&home, &envs, &body) {
         Ok(p) => args.extend(p),
         Err(why) => return refuse(StatusCode::CONFLICT, why),
     }
-    run_box("up", &owner, args, envs, cwd, 300).await
+    // The same box asked for twice while the first is being made is one box.
+    let key = format!("{owner}: {}", args[1..].join(" "));
+    super::ops::start_response(&state, super::ops::Spec {
+        kind: "box.up", key: &key, title: format!("Start a box for {owner}"), open: "#view=boxes", params: json!({"owner": owner, "args": args}),
+    }).await
 }
 
 /// The box settings in effect for `worker`, or for everyone when no worker is chosen. With no worker

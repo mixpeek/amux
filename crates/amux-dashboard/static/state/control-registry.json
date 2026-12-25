@@ -1866,18 +1866,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_craftAppsRender": {
-      "kind": "command._craftAppsRender",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_craftAppsWatch": {
-      "kind": "command._craftAppsWatch",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_craftEnter": {
       "kind": "command._craftEnter",
       "feedback_required": true,
@@ -6026,6 +6014,18 @@
     },
     "_onClientResume": {
       "kind": "command._onClientResume",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_opAct": {
+      "kind": "command._opAct",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_opEnded": {
+      "kind": "command._opEnded",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -20,6 +20,7 @@ node scripts/build-state.mjs --check
 # docs/ux/button-feedback-audit.md is current (AMUX-5417). Fails on a new
 # write started by pointerdown/touch, or an async control the layer cannot see.
 node scripts/button-audit.mjs --check
+node scripts/async-audit.mjs --check
 
 # Buttons, fields and popups come from the shared components (docs/design/page-system.md).
 node scripts/lint-components.mjs

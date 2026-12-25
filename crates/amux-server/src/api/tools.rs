@@ -7,7 +7,7 @@
 //! reads them, so a half-installed build is never served.
 
 use super::AppState;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -15,7 +15,6 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -46,10 +45,16 @@ fn write_chosen(ids: &BTreeSet<String>) -> std::io::Result<()> {
     std::fs::rename(tmp, root.join("chosen.json"))
 }
 
-/// Apps with an install running now, started from the Apps view.
-static INSTALLING: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(Default::default);
-/// The last Apps-view install that failed, per app: its exit and last line.
-static FAILED: LazyLock<Mutex<std::collections::BTreeMap<String, String>>> = LazyLock::new(Default::default);
+/// The newest install of each app: running, failed or done (api/ops.rs).
+async fn installs(state: &AppState) -> std::collections::HashMap<String, Value> {
+    match state.store.read_async(|c| Ok(super::ops::latest(&c, "tool.install")?)).await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "tool_installs_unread", "which apps are installing could not be read");
+            Default::default()
+        }
+    }
+}
 
 fn installed_any(t: &Value) -> bool {
     ["cli", "web", "app"].iter().any(|k| t.get(*k).is_some_and(Value::is_object))
@@ -89,7 +94,7 @@ fn sync_command(args: &[&str]) -> Option<tokio::process::Command> {
 /// `POST /api/tools/{id}/install`: opt this machine into one app and install
 /// it now, in the background (a Blender download is ~360 MB). `GET /api/tools`
 /// shows `installing` until it ends, then the app or its error.
-async fn install(headers: HeaderMap, Path(id): Path<String>) -> Response {
+async fn install(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Some(r) = person_only(&headers) {
         return r;
     }
@@ -105,51 +110,46 @@ async fn install(headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Err(e) = write_chosen(&chosen) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": format!("the choice was not saved: {e}")}))).into_response();
     }
-    if !INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone()) {
-        return (StatusCode::ACCEPTED, Json(json!({"ok": true, "installing": true, "already": true}))).into_response();
-    }
-    let Some(mut cmd) = sync_command(&["--only", &id]) else {
-        INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    if crate::runtime_jobs::tools_sync::find_script().is_none() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "chosen": true,
             "error": "the installer (scripts/tools/sync.py) is not on this machine; the app installs when it is"}))).into_response();
-    };
-    FAILED.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    tracing::info!(app = %id, measured = true, n_considered = 1, verdict = "tool_install_started", "the owner chose an app; installing it");
-    let app = id.clone();
-    tokio::spawn(async move {
-        let out = match cmd.spawn() {
-            Ok(child) => tokio::time::timeout(std::time::Duration::from_secs(45 * 60), child.wait_with_output()).await
-                .map_err(|_| "stopped after 45 minutes".to_string())
-                .and_then(|r| r.map_err(|e| e.to_string())),
-            Err(e) => Err(format!("python3 could not start: {e}")),
-        };
-        let fail = match out {
-            Ok(o) if o.status.success() => None,
-            Ok(o) => Some(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("the installer failed").chars().take(300).collect()),
-            Err(e) => Some(e),
-        };
-        match &fail {
-            None => tracing::info!(app = %app, measured = true, n_considered = 1, verdict = "tool_install_done", "an app the owner chose finished installing"),
-            Some(why) => tracing::warn!(app = %app, why = %why, measured = true, n_considered = 1, verdict = "tool_install_failed", "an app the owner chose did not install"),
+    }
+    super::ops::start_response(&state, super::ops::Spec {
+        kind: "tool.install", key: &id, title: format!("Install {}", label_of(&id)), open: "#view=craft", params: Value::Null,
+    }).await
+}
+
+fn label_of(id: &str) -> String {
+    let own = |v: &Value| v["tools"][id]["label"].as_str().map(str::to_string);
+    read_registry().as_ref().and_then(own).or_else(|| own(&SHIPPED)).unwrap_or_else(|| id.to_string())
+}
+
+/// One attempt at an install (kind `tool.install`). The installer keeps what it
+/// finished, so running it again after a cut or a failed download is safe.
+pub(crate) fn run_install(ctx: super::ops::Ctx) -> super::ops::Work {
+    use super::ops::Fail;
+    Box::pin(async move {
+        let mut cmd = sync_command(&["--only", &ctx.key])
+            .ok_or_else(|| Fail::Final("the installer (scripts/tools/sync.py) is not on this machine".into()))?;
+        let child = cmd.spawn().map_err(|e| Fail::Final(format!("python3 could not start: {e}")))?;
+        let out = child.wait_with_output().await.map_err(|e| Fail::Retry(e.to_string()))?;
+        if out.status.success() {
+            return Ok(json!({"installed": ctx.key}));
         }
-        if let Some(why) = fail {
-            FAILED.lock().unwrap_or_else(|e| e.into_inner()).insert(app.clone(), why);
-        }
-        INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).remove(&app);
-    });
-    (StatusCode::ACCEPTED, Json(json!({"ok": true, "installing": true}))).into_response()
+        Err(Fail::Retry(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("the installer failed").chars().take(300).collect()))
+    })
 }
 
 /// `DELETE /api/tools/{id}/install`: opt out. The app's builds go; the files
 /// made with it (~/Craft/<id>) stay.
-async fn uninstall(headers: HeaderMap, Path(id): Path<String>) -> Response {
+async fn uninstall(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Some(r) = person_only(&headers) {
         return r;
     }
     if !valid_id(&id) {
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "not an app id"}))).into_response();
     }
-    if INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+    if installs(&state).await.get(&id).is_some_and(super::ops::is_live) {
         return (StatusCode::CONFLICT, Json(json!({"ok": false, "error": "it is installing; remove it when that ends"}))).into_response();
     }
     let mut chosen = read_chosen().unwrap_or_else(|| {
@@ -165,7 +165,6 @@ async fn uninstall(headers: HeaderMap, Path(id): Path<String>) -> Response {
         Some(mut cmd) => matches!(cmd.status().await, Ok(st) if st.success()),
         None => false,
     };
-    FAILED.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     tracing::info!(app = %id, removed, measured = true, n_considered = 1, verdict = "tool_uninstalled", "the owner removed an app");
     Json(json!({"ok": true, "removed": removed, "files_kept": craft_dir(&id).to_string_lossy()})).into_response()
 }
@@ -253,7 +252,7 @@ fn dirs_home() -> PathBuf {
     std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("/"))
 }
 
-async fn list() -> Response {
+async fn list(State(app): State<AppState>) -> Response {
     let registry = read_registry();
     let Some(mut state) = read_state().or_else(|| registry.as_ref().map(|_| json!({"measured": true, "tools": {}}))) else {
         return Json(json!({
@@ -276,8 +275,7 @@ async fn list() -> Response {
         }
     }
     let chosen = read_chosen();
-    let installing = INSTALLING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let failed = FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let installs = installs(&app).await;
     let mut tools = Vec::new();
     if let Some(map) = state.get("tools").and_then(Value::as_object) {
         for (id, t) in map {
@@ -289,7 +287,9 @@ async fn list() -> Response {
             let web_live = web.is_some() && tools_root().join(id).join("web/current/index.html").is_file();
             let pending: Vec<&Value> = [t.get("cli_pending"), t.get("web_pending")].into_iter().flatten().collect();
             let mut errors: Vec<Value> = [t.get("cli_error"), t.get("web_error"), t.get("app_error")].into_iter().flatten().cloned().collect();
-            if let Some(why) = failed.get(id) {
+            // An app removed since is not one that failed to install.
+            let wanted = chosen.as_ref().is_none_or(|c| c.contains(id));
+            if let Some(why) = installs.get(id).filter(|op| wanted && op["phase"] == "failed").and_then(|op| op["error"].as_str()) {
                 errors.push(json!(why));
             }
             // A vendor's own app (Blender): its program and version.
@@ -334,7 +334,7 @@ async fn list() -> Response {
                 // Opt-in: chosen in the Apps view, or (on a machine that never
                 // chose) already installed.
                 "chosen": chosen.as_ref().map(|c| c.contains(id)).unwrap_or_else(|| installed_any(t)),
-                "installing": installing.contains(id),
+                "installing": installs.get(id).is_some_and(super::ops::is_live),
             }));
         }
     }

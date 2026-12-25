@@ -1896,6 +1896,15 @@ async fn run_and_record(path: &str, op: Op, rep: &mut TickReport) {
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r);
+    if let Some(state) = STATE.get() {
+        let again = res.as_ref().err().map(|e| format!("Will be tried again. {e}")).unwrap_or_default();
+        let now = match &res {
+            Ok(_) => super::ops::Now::Done(""),
+            Err(e) if op.phase == Phase::Copy && op.attempts + 1 >= MAX_COPY_ATTEMPTS => super::ops::Now::Failed(e),
+            Err(_) => super::ops::Now::Running { done: None, total: None, note: &again },
+        };
+        super::ops::report_soon(&state.store, "storage.move", path, &move_title(op.kind, path), "", now).await;
+    }
     match res {
         Ok((st, job)) => {
             rep.moved += 1;
@@ -2356,7 +2365,12 @@ struct MoveReq {
     to: String,
 }
 
-async fn request_move(headers: HeaderMap, Json(body): Json<MoveReq>) -> Response {
+fn move_title(kind: Kind, path: &str) -> String {
+    let name = path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path);
+    format!("Move {name} to {}", if kind == Kind::ToHdd { "the cold drive" } else { "this Mac" })
+}
+
+async fn request_move(axum::extract::State(app): axum::extract::State<AppState>, headers: HeaderMap, Json(body): Json<MoveReq>) -> Response {
     let kind = match body.to.as_str() {
         "hdd" => Kind::ToHdd,
         "mac" => Kind::ToMac,
@@ -2386,6 +2400,8 @@ async fn request_move(headers: HeaderMap, Json(body): Json<MoveReq>) -> Response
     match r {
         Ok(Ok(())) => {
             tracing::info!(path = %body.path, to = %body.to, by = %by, verdict = "tier_move_requested", "tiering: move requested");
+            super::ops::report_soon(&app.store, "storage.move", &body.path, &move_title(kind, &body.path), "",
+                super::ops::Now::Running { done: None, total: None, note: "Queued" }).await;
             let started = kick("request");
             (StatusCode::ACCEPTED, Json(json!({"queued": true, "started": started}))).into_response()
         }

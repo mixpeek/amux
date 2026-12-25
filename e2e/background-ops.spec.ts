@@ -1,0 +1,64 @@
+// Background operations (docs/design/background-operations.md): work that goes on
+// after its press shows its progress, retries and failure on every open page, from
+// the real server through the ops:all room. Ollama is pointed at a closed port, so a
+// model download is a real operation that fails and waits to be tried again.
+import { test, expect, Page } from './fixtures';
+
+const boot = async (page: Page) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/');
+  await page.waitForFunction(() => (window as any)._AMUX_AUTH_TOKEN !== undefined && typeof (window as any).runOp === 'function');
+  await page.waitForFunction(() => (0, eval)('_opsRoom.joined && _ops.loaded'), null, { timeout: 20000 });
+};
+const openPanel = async (page: Page) => {
+  if (!await page.locator('#notif-panel').isVisible()) await page.getByRole('button', { name: 'Notifications', exact: true }).click();
+  await expect(page.locator('#notif-panel')).toBeVisible();
+};
+
+test('a failing download says so on two pages, is retried by itself, and is cancelled from the other one', async ({ page, context }, info) => {
+  const model = 'e2e-ops-' + info.project.name;
+  const other = await context.newPage();
+  await boot(page);
+  await boot(other);
+  await page.evaluate(m => { (window as any).runOp('/api/inference/ollama/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: m }) }).then((r: any) => { (window as any).__ended = r; }); }, model);
+  for (const p of [page, other]) {
+    await openPanel(p);
+    const row = p.locator('#ops-panel .op-row', { hasText: 'Download ' + model });
+    await expect(row).toContainText('Trying again', { timeout: 15000 });
+    await expect(row).toContainText('Ollama is not reachable');
+    await expect(row).toHaveAttribute('data-phase', 'waiting');
+  }
+  // The retry is the server's: nobody presses anything.
+  const row = other.locator('#ops-panel .op-row', { hasText: 'Download ' + model });
+  await expect.poll(() => other.evaluate(m => (0, eval)('_ops').find('model.pull:' + m)?.attempt, model), { timeout: 20000 }).toBeGreaterThanOrEqual(2);
+  const box = await row.getByRole('button', { name: /^Cancel/ }).boundingBox();
+  if (info.project.name !== 'desktop') expect(box!.height, '44 px touch target').toBeGreaterThanOrEqual(44);
+  expect(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing pushed sideways').toBe(true);
+  await other.screenshot({ path: info.outputPath('ops-panel.png') });
+  await row.getByRole('button', { name: /^Cancel/ }).click();
+  await expect(page.locator('#ops-panel .op-row', { hasText: 'Download ' + model })).toHaveAttribute('data-phase', 'cancelled');
+  await expect.poll(() => page.evaluate(() => (window as any).__ended?.ok)).toBe(false);
+});
+
+test('a row in place follows its operation, and a failure stays on the bell until it is looked at', async ({ page }, info) => {
+  await boot(page);
+  const put = (o: any) => page.evaluate(o => {
+    const at = Date.now();
+    (0, eval)('_ops').put({ id: 'e2e-inline', kind: 'tool.install', key: 'e2e', title: 'Install e2e', open: '', note: '', attempt: 1, max_attempts: 3, created_at: 1, updated_at: at, finished_at: null, ...o });
+  }, o);
+  await page.evaluate(() => { const d = document.createElement('div'); d.id = 'e2e-inline'; d.dataset.op = 'tool.install:e2e'; document.body.append(d); });
+  await put({ phase: 'running', done: 1, total: 4 });
+  await expect(page.locator('#e2e-inline')).toContainText('25%');
+  await expect(page.locator('#notif-btn')).toHaveAttribute('data-ops', 'running');
+  const badge = () => page.locator('#notif-badge').textContent().then(t => Number(t) || 0);
+  const before = await badge();
+  await put({ phase: 'failed', error: 'no space left', finished_at: Date.now() + 1000, updated_at: Date.now() + 1000, can_retry: true });
+  await expect(page.locator('#e2e-inline')).toContainText('Failed: no space left');
+  await expect(page.locator('#e2e-inline').getByRole('button', { name: /^Retry/ })).toBeVisible();
+  await expect(page.locator('#notif-btn')).toHaveAttribute('data-ops', 'failed');
+  await expect.poll(badge).toBe(before + 1);
+  await page.waitForTimeout(1100);
+  await openPanel(page);
+  await expect(page.locator('#notif-btn')).not.toHaveAttribute('data-ops', 'failed');
+  await page.screenshot({ path: info.outputPath('ops-failed.png') });
+});
