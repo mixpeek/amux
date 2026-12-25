@@ -20,6 +20,18 @@ refuse() { say "REFUSED — $*"; exit 0; }
 # for minutes, and the only trace was the gate's GitHub read. Every exit before
 # the builder runs either refused (logged) or is an error, so say which line.
 handed_off=0
+# WATCH THE REF BETWEEN PASSES (2026-12-25). launchd starts a job at most every
+# 10 s whatever StartInterval says, so a push waited 8 s at p50 and 13 s at p90
+# for the next pass, and a build that finished waited again. A pass that leaves
+# nothing to do stays for up to this many seconds, reads the ref once a second
+# and starts the next pass the moment it moves. On only under launchd's own job;
+# children get 0, since the local gate runs this script's tests.
+LINGER_S="${AMUX_AUTHORITY_LINGER_S:-}"
+if [ -z "$LINGER_S" ]; then
+  case "${XPC_SERVICE_NAME:-}" in com.amux.server-rs-builder*) LINGER_S=45 ;; *) LINGER_S=0 ;; esac
+fi
+case "$LINGER_S" in *[!0-9]*) LINGER_S=0 ;; esac
+export AMUX_AUTHORITY_LINGER_S=0
 trap '_rc=$?; [ "$_rc" = 0 ] || [ "$handed_off" = 1 ] || say "EXITED $_rc before reaching the builder (last command near line ${BASH_LINENO[0]:-$LINENO}) verdict=authority_launcher_died"' EXIT
 # The gate's last verdict, as JSON, for readers outside this log (`amux
 # requests` says why a landed fix is not live). Written by rename so a reader
@@ -507,5 +519,42 @@ ensure_pushed_at "$target" &
 pushed_pid=$!
 AMUX_REPO="$WORK" AMUX_RS_ACTIVATION_REF="$target" "$WORK/scripts/rust-auto-build.sh" || rc=$?
 wait "$pushed_pid" 2>/dev/null || true   # one bounded read; ending here would kill it
+
+next_pass() { # <why>
+  say "NEXT PASS now: $1 verdict=authority_next_pass"
+  AMUX_AUTHORITY_LINGER_S="$LINGER_S" exec bash "$0"
+}
+ref_now() { # the ref's sha: its loose file without a fork, else git
+  local v=""
+  [ -z "$ref_file" ] || read -r v < "$ref_file" 2>/dev/null || true
+  [ -n "$v" ] || v=$(git -C "$REPO" rev-parse -q --verify "${REF}^{commit}" 2>/dev/null || true)
+  printf '%s' "$v"
+}
+linger() {
+  local lock="${AMUX_RS_BUILD_LOCK:-$HOME/.amux/rust-build.lock}" ref_file="" common held=0 end live now
+  [ "$LINGER_S" -gt 0 ] || return 0
+  common=$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  case "$REF" in
+    refs/*) ref_file="$common/$REF" ;;
+    */*) ref_file="$common/refs/remotes/$REF" ;;
+  esac
+  if [ -d "$lock" ]; then
+    held=1   # a prebuild is compiling: the next pass installs it when it ends
+  else
+    # Anything else unfinished (a cooldown, a deferral, a refusal) keeps the
+    # timer's own pace.
+    live=$(curl -sk --max-time 4 "${AMUX_RS_HEALTH_URL:-https://localhost:${AMUX_RS_PORT:-8824}/api/health}" 2>/dev/null \
+      | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("commit_full") or "")' 2>/dev/null || true)
+    [ "$live" = "$target" ] || return 0
+  fi
+  end=$((SECONDS + LINGER_S))
+  while [ "$SECONDS" -lt "$end" ]; do
+    now=$(ref_now)
+    if [ -n "$now" ] && [ "$now" != "$tip" ]; then next_pass "$REF moved to $now"; fi
+    if [ "$held" = 1 ] && [ ! -d "$lock" ]; then next_pass "the build that held the lock ended"; fi
+    sleep 1
+  done
+}
+[ "$rc" != 0 ] || linger
 
 exit "$rc"
