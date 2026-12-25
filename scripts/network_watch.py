@@ -77,6 +77,10 @@ HISTORY_DB = Path(
     os.environ.get("NETWORK_WATCH_HISTORY_DB", str(DB.with_name("amux-history.db")))
 ).expanduser()
 TAILSCALE = os.environ.get("NETWORK_WATCH_TAILSCALE", "tailscale")
+# Listing every TCP socket walks every process. With ~100 listening processes on this
+# host (2026-12-25) one lsof took 18 to 41 s at load 1/core, user time 0.05 s: it waits,
+# it does not compute. The 30 s default failed the watch; the time is printed per run.
+LSOF_TIMEOUT = int(os.environ.get("NETWORK_WATCH_LSOF_TIMEOUT", "120"))
 AMUX = os.environ.get("NETWORK_WATCH_AMUX", "amux")
 # Per client per run window. A dashboard with a stale token polls a few 401s an
 # hour (measured 2026-11-04: 154 in 7 days from the owner's laptop), a guesser
@@ -285,7 +289,8 @@ def is_app_bundle(path: str) -> bool:
 
 
 def collect() -> dict:
-    listen = parse_lsof(run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]))
+    t0 = time.monotonic()
+    listen = parse_lsof(run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], timeout=LSOF_TIMEOUT))
     if not listen:
         # amux itself listens, so an empty answer means lsof saw nothing.
         raise CouldNotRun("lsof returned no listeners")
@@ -294,7 +299,8 @@ def collect() -> dict:
         host, port = split_hostport(r["name"])
         if not is_loopback(host.strip("[]")):
             wide.append({**r, "host": host, "port": port})
-    est = parse_lsof(run(["lsof", "-nP", "-iTCP", "-sTCP:ESTABLISHED", "-F", "pcn"]))
+    est = parse_lsof(run(["lsof", "-nP", "-iTCP", "-sTCP:ESTABLISHED", "-F", "pcn"], timeout=LSOF_TIMEOUT))
+    lsof_s = time.monotonic() - t0
     egress: dict[str, set[str]] = {}
     paths: dict[int, str] = {}
     for r in est:
@@ -327,6 +333,7 @@ def collect() -> dict:
     serving = serve not in ("", "{}", "null")
     fw = run(["/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate"]).strip()
     return {
+        "lsof_s": lsof_s,
         "wide": wide,
         "egress": egress,
         "peers": peers,
@@ -542,7 +549,7 @@ def main() -> int:
         fix(fresh)
     print(
         f"{len(snap['wide'])} wide listeners, {len(snap['peers'])} tailnet nodes, "
-        f"{len(snap['egress'])} processes with public egress, firewall {snap['firewall']}, "
+        f"{len(snap['egress'])} processes with public egress (lsof {snap.get('lsof_s', 0):.0f}s), firewall {snap['firewall']}, "
         f"{len(reqs['clients'])} clients in the request window ({reqs['db']}), "
         f"{len(rows)} anomalies, {len(fresh)} unseen" + (" (baseline recorded)" if first else "")
     )

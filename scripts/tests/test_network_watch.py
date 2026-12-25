@@ -74,6 +74,40 @@ class RequestLogLocation(unittest.TestCase):
         self.assertIn("no table", msg)
 
 
+class LsofBudget(unittest.TestCase):
+    """On 2026-12-25 one socket listing took 18 to 41 s on this host (~100 listening processes,
+    user time 0.05 s), so the 30 s default timed out and failed the watch."""
+
+    def setUp(self):
+        self.calls, self.real_run = [], nw.run
+
+        def fake(cmd, timeout=30):
+            self.calls.append((cmd, timeout))
+            if cmd[0] == "lsof" and "-sTCP:LISTEN" in cmd:
+                return "p40063\ncamux-server-rs\nn*:8824\n"
+            if cmd[0] == "lsof":
+                return "p40063\ncamux-server-rs\nn127.0.0.1:8824->127.0.0.1:50000\n"
+            if cmd[-1] == "--json" and "serve" not in cmd:
+                return '{"Self": {"ID": "me", "DNSName": "me.", "TailscaleIPs": ["100.64.0.1"]}, "Peer": {}}'
+            if "serve" in cmd:
+                return "{}"
+            return "Firewall is disabled. (State = 0)"
+
+        nw.run = fake
+
+    def tearDown(self):
+        nw.run = self.real_run
+
+    def test_both_socket_listings_get_the_long_budget(self):
+        snap = nw.collect()
+        lsof = [t for c, t in self.calls if c[0] == "lsof"]
+        self.assertEqual(len(lsof), 2)
+        self.assertTrue(all(t == nw.LSOF_TIMEOUT for t in lsof), lsof)
+        self.assertGreaterEqual(nw.LSOF_TIMEOUT, 120)
+        self.assertIn("lsof_s", snap)
+        self.assertEqual([w["port"] for w in snap["wide"]], ["8824"])
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.exit(0 if result.wasSuccessful() else 1)
