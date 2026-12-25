@@ -15141,6 +15141,7 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
         [ -z "$ident" ] || [ -z "$ticket" ] || mkdir "$claim" 2>/dev/null || [ ! -d "$claim" ] || continue 2
         if mkdir "$s" 2>/dev/null; then
           printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
+          printf '%s land_gate verdict=land_gate_slot_waited line=%s waited_s=%s place=%s slot=%s lane=%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "${dir##*/}" "$waited" "${place:-0}" "${s##*/}" "${AMUX_WORKER:-${AMUX_SESSION:-human}}" >> "$HOME/.amux/logs/land-gate.log" 2>/dev/null || true
           [ "$solo" = 0 ] || : > "$s/solo"
           [ -z "$ticket" ] || rm -f -- "$ticket"
           [ -z "$ident" ] || [ -z "$ticket" ] || rmdir "$claim" 2>/dev/null || true
