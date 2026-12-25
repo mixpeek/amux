@@ -55,7 +55,7 @@ test('first open welcomes, then the library is a dated grid that renders only wh
   const welcome = page.locator('.ph-welcome');
   await expect(welcome).toBeVisible();
   await expect(welcome.locator('[data-act="connect"]')).toHaveText(['Connect minipeek', 'Connect Mixpeek']);
-  await expect(welcome.locator('a[href="https://mixpeek.com"]')).toHaveText('Get started with Mixpeek');
+  await expect(welcome.locator('a[href="https://studio.mixpeek.com"]')).toHaveText('Open Mixpeek Studio');
   await expect(welcome.locator('a[href="https://github.com/mixpeek/minipeek"]')).toHaveText('Get minipeek');
   await enterSample(page);
   expect(await page.evaluate(() => (window as any).AmuxPhotos._source().count)).toBe(10000);
@@ -171,6 +171,11 @@ test('connect Mixpeek: a refused key says so on the key field; a working one con
   });
   await page.locator('.ph-welcome [data-act="connect"][data-provider="mixpeek"]').click();
   const form = page.locator('.ph-sheet');
+  await form.locator('[data-act="have-key"]').click();
+  // A key is all most people have: the rest is filled in and folded away.
+  await expect(form.locator('input[name="endpoint"]')).toBeHidden();
+  await expect(form.locator('input[name="namespace"]')).toHaveValue('photos');
+  await form.locator('summary').click();
   await form.locator('input[name="endpoint"]').fill('http://localhost:8000');
   await form.locator('input[name="api_key"]').fill('wrong');
   await form.locator('input[name="namespace"]').fill('ns_photos');
@@ -188,6 +193,32 @@ test('connect Mixpeek: a refused key says so on the key field; a working one con
   expect(posts.map((p) => p.namespace)).toEqual(['ns_photos', 'ns_photos']);
   const leaked = await page.evaluate(() => document.documentElement.innerHTML.includes('sk_good_key') || JSON.stringify(localStorage).includes('sk_good_key'));
   expect(leaked).toBe(false);
+});
+
+test('a new Mixpeek account: an email, two steps shown as they are done, then straight to adding photos', async ({ page }) => {
+  const state = { active: null as string | null, connected: [] as string[] };
+  await openPhotos(page, state);
+  let missing = ['card_on_file', 'email_confirmed'];
+  const conn = () => ({ provider: 'mixpeek', label: 'Mixpeek', configured: true, key_set: true, namespace: 'photos', namespace_name: 'photos',
+    ...(missing.length ? { status: 'signup_pending', signup: { missing, card_url: 'https://pay.example/card' } } : { status: 'connected' }) });
+  let sent: any;
+  await page.route(/\/api\/photos\/signup$/, (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: conn() }); });
+  await page.route(/\/api\/photos\/mixpeek\?check=1$/, (r) => r.fulfill({ json: conn() }));
+  await page.route(/\/api\/photos\/library\?/, (r) => r.fulfill({ json: { provider: 'mixpeek', items: [], next: null } }));
+  await page.locator('.ph-welcome [data-act="connect"][data-provider="mixpeek"]').click();
+  const form = page.locator('.ph-sheet');
+  await form.locator('input[name="email"]').fill('me@example.com');
+  await form.locator('button[type="submit"]').click();
+  expect(sent, 'nothing is sent before the terms are agreed to').toBeUndefined();
+  await form.locator('input[name="terms"]').check();
+  await form.locator('button[type="submit"]').click();
+  await expect(page.locator('.ph-steps a')).toHaveAttribute('href', 'https://pay.example/card');
+  expect(sent).toEqual({ email: 'me@example.com', accept_terms: true });
+  missing = ['email_confirmed'];
+  await expect(page.locator('.ph-steps li.done')).toHaveCount(2, { timeout: 15000 });
+  missing = [];
+  await expect(page.locator('.ph-sheet')).toContainText('Add photos to Mixpeek', { timeout: 15000 });
+  await expect(page.locator('.ph-steps')).toHaveCount(0);
 });
 
 test('select, favorite and find it in Favorites', async ({ page }) => {

@@ -4394,6 +4394,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/photos/signup",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/photos/library",
         methods: &["GET"],
     },

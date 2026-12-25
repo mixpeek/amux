@@ -32,6 +32,9 @@ pub enum Check {
     /// 404: the instance answered and has no such namespace (or the endpoint
     /// is not a Mixpeek API).
     NamespaceNotFound,
+    /// The key is good and its new organization is not open yet: a card, the
+    /// email's confirmation, or both are still to come.
+    SignupPending { missing: Vec<String>, card_url: Option<String> },
     /// The instance answered with something else.
     Error { http: u16, detail: String },
     /// No answer: wrong address, the instance is down, or the network.
@@ -44,6 +47,7 @@ impl Check {
             Check::Connected { .. } => "connected",
             Check::KeyRejected { .. } => "key_rejected",
             Check::NamespaceNotFound => "namespace_not_found",
+            Check::SignupPending { .. } => "signup_pending",
             Check::Error { .. } => "error",
             Check::Unreachable { .. } => "unreachable",
         }
@@ -56,6 +60,14 @@ impl Check {
             Check::KeyRejected { .. } => "The instance refused this API key.".into(),
             Check::NamespaceNotFound => {
                 "The instance has no namespace with that ID, or this address is not a Mixpeek API.".into()
+            }
+            Check::SignupPending { missing, .. } => {
+                let left = |k: &str| missing.iter().any(|m| m == k);
+                match (left("card_on_file"), left("email_confirmed")) {
+                    (true, false) => "One step left: save a card. Nothing is charged.".into(),
+                    (false, true) => "One step left: press Confirm in the email from Mixpeek.".into(),
+                    _ => "Two steps left: save a card (nothing is charged) and press Confirm in the email from Mixpeek.".into(),
+                }
             }
             Check::Error { http, .. } => format!("The instance answered with an error (HTTP {http})."),
             Check::Unreachable { .. } => "Could not reach the instance at that address.".into(),
@@ -84,6 +96,46 @@ pub fn valid_namespace(ns: &str) -> bool {
     !ns.is_empty() && ns.len() <= 128 && ns.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 
+/// The first value under this key, however deep the answer nests it.
+fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(o) => o.get(key).or_else(|| o.values().find_map(|x| find(x, key))),
+        Value::Array(a) => a.iter().find_map(|x| find(x, key)),
+        _ => None,
+    }
+}
+
+/// The instance's own sentence for a refusal, else its status number.
+fn sentence(status: u16, v: &Value) -> String {
+    find(v, "message").and_then(Value::as_str).filter(|m| !m.is_empty())
+        .map(|m| m.chars().take(300).collect()).unwrap_or_else(|| format!("Mixpeek answered HTTP {status}."))
+}
+
+fn pending(v: &Value) -> Option<Check> {
+    if !v.to_string().contains("agent_signup_not_active") { return None; }
+    let missing = find(v, "missing").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let card_url = find(v, "card_setup_url").and_then(Value::as_str).filter(|u| u.starts_with("https://")).map(str::to_string);
+    Some(Check::SignupPending { missing, card_url })
+}
+
+/// A new Mixpeek organization for this person. The key in the answer is shown
+/// once, and works after they save a card and confirm the email.
+pub async fn sign_up(http: &dyn HttpTransport, endpoint: &str, email: &str) -> Result<(String, Check), String> {
+    let body = json!({"email": email, "agent_name": "amux Photos", "accept_terms": true});
+    let (st, v) = http.post_json(&format!("{endpoint}/v1/signup/agent"), None, &body).await
+        .map_err(|e| format!("Could not reach Mixpeek: {}", e.chars().take(200).collect::<String>()))?;
+    let key = v["api_key"].as_str().filter(|k| !k.is_empty());
+    match key {
+        Some(k) if (200..300).contains(&st) => {
+            let missing = find(&v, "missing").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            let card_url = v["card_setup_url"].as_str().filter(|u| u.starts_with("https://")).map(str::to_string);
+            Ok((k.to_string(), Check::SignupPending { missing, card_url }))
+        }
+        _ if st == 409 => Err("This email already has a sign-up waiting. Confirm it from the email Mixpeek sent, then connect with its key.".into()),
+        _ => Err(sentence(st, &v)),
+    }
+}
+
 impl MixpeekClient {
     fn url(&self, path: &str) -> String {
         format!("{}/v1{path}", self.endpoint)
@@ -100,7 +152,7 @@ impl MixpeekClient {
                     .and_then(Value::as_str)
                     .map(str::to_string),
             },
-            Ok((401 | 403, _)) => Check::KeyRejected { http: 401 },
+            Ok((401 | 403, body)) => pending(&body).unwrap_or(Check::KeyRejected { http: 401 }),
             Ok((404, _)) => Check::NamespaceNotFound,
             Ok((st, body)) => Check::Error {
                 http: st,
@@ -108,6 +160,15 @@ impl MixpeekClient {
             },
             Err(e) => Check::Unreachable { detail: e.chars().take(200).collect() },
         }
+    }
+
+    /// Make this client's namespace, ready for photos.
+    pub async fn create_namespace(&self, http: &dyn HttpTransport) -> Result<(), String> {
+        let body = json!({"namespace_name": self.namespace, "description": "Photos and videos.",
+            "feature_extractors": [{"feature_extractor_name": "image_extractor", "version": "v1"}]});
+        let (st, v) = http.post_json(&self.url("/namespaces"), self.bearer(), &body).await
+            .map_err(|e| format!("Could not reach the instance: {}", e.chars().take(200).collect::<String>()))?;
+        if (200..300).contains(&st) || st == 409 { Ok(()) } else { Err(sentence(st, &v)) }
     }
 
     fn bearer(&self) -> Option<&str> {
@@ -118,7 +179,7 @@ impl MixpeekClient {
         match http.post_json_ns(&self.url(path), self.bearer(), &self.namespace, body).await {
             Ok((st, v)) if (200..300).contains(&st) => Ok(v),
             Ok((401 | 403, _)) => Err("The instance refused this API key.".into()),
-            Ok((404, _)) => Err(format!("The namespace has no photo library yet ({path} was not found).")),
+            Ok((404, _)) => Err(format!("{NO_LIBRARY} ({path} was not found).")),
             Ok((st, v)) => Err(format!("The instance answered HTTP {st}: {}", v.to_string().chars().take(200).collect::<String>())),
             Err(e) => Err(format!("Could not reach the instance: {}", e.chars().take(200).collect::<String>())),
         }
@@ -128,8 +189,16 @@ impl MixpeekClient {
     pub async fn page(&self, http: &dyn HttpTransport, offset: u64, limit: u64) -> Result<Vec<Value>, String> {
         let body = json!({"limit": limit, "offset": offset, "return_presigned_urls": true,
             "sort": {"field": "taken_at", "direction": "desc"}});
-        let v = self.post(http, &format!("/collections/{COLLECTION}/documents/list"), &body).await?;
-        rows(&v)
+        match self.post(http, &format!("/collections/{COLLECTION}/documents/list"), &body).await {
+            Ok(v) => rows(&v),
+            // A namespace nothing was added to yet has no collection. That is
+            // an empty library, once the namespace itself is known to answer.
+            Err(e) if e.starts_with(NO_LIBRARY) => match self.check(http).await {
+                Check::Connected { .. } => Ok(vec![]),
+                other => Err(other.message()),
+            },
+            Err(e) => Err(e),
+        }
     }
 
     /// The documents the library's retriever returns for a query, best first.
@@ -147,6 +216,7 @@ impl MixpeekClient {
     }
 }
 
+const NO_LIBRARY: &str = "The namespace has no photo library yet";
 pub const COLLECTION: &str = "photos";
 pub const RETRIEVER: &str = "photo_search";
 pub const SIMILAR: &str = "photo_similar";

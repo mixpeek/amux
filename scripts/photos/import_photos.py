@@ -6,7 +6,8 @@
 amux runs this for the Photos tab (POST /api/photos/import). It works the same on both: they take the same calls.
 For each file it reads the date, place and size (Google Takeout's .json beside the file, else EXIF, else the
 container), makes a JPEG of at most 1024 px (a video: up to 6 frames), uploads that, and submits a batch every
-so many files. Originals never leave this machine.
+so many files. Originals never leave this machine. Zip files with photos in them, as Google Takeout makes, are unpacked
+first, all of them before any photo is read: Google can put a photo and its .json in different parts.
 
 The two differ in what a request costs. minipeek is free and says nothing while a batch runs, so its batches are
 small. Mixpeek bills every batch at least $0.05 and allows a new account few requests a minute, so there 100 pictures
@@ -16,7 +17,7 @@ would be simpler and needs a paid plan.)
 <home>/status.json is rewritten as it goes; the tab draws its progress from it. <home>/index.jsonl keeps one row per
 indexed file, so a second run skips what is done and a stopped run resumes. Exit 0 done, 1 could not run, 3 stopped.
 """
-import argparse, hashlib, io, json, os, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, hashlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -433,6 +434,70 @@ class Status:
         self.d["failures"] = (self.d["failures"] + [{"file": name, "error": str(why)[:300]}])[-100:]
 
 
+UNPACKED = "Unpacked by amux"
+
+
+def unpack(folder, st, stop):
+    """Every zip of photos under this folder, into one tree beside them. A file already there whole is left alone, so a
+    stopped run carries on. The zips are kept."""
+    found, parts = [], {}
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != UNPACKED)
+        for f in sorted(files):
+            if re.match(r"takeout-.*\.zip\.(crdownload|download|part)$", f, re.I) or re.match(r"takeout-.*\.(crdownload|part)$", f, re.I):
+                raise ValueError(f"{f} is still downloading. Add the folder again when every part has arrived.")
+            if f.lower().endswith(".zip") and not f.startswith("."):
+                found.append(os.path.join(root, f))
+                m = re.match(r"(takeout-.+-)(\d{3})\.zip$", f, re.I)
+                if m:
+                    parts.setdefault(m[1], set()).add(int(m[2]))
+    for name, have in parts.items():  # the last part's number is not known, a hole before it is
+        lost = sorted(set(range(1, max(have) + 1)) - have)
+        if lost:
+            raise ValueError(f"Part {', '.join(map(str, lost))} of {name.rstrip('-')} is missing. Without it some photos would have no date. Download it, then add the folder again.")
+    work, need, to = [], 0, os.path.realpath(os.path.join(folder, UNPACKED))
+    for path in found:
+        try:
+            with zipfile.ZipFile(path) as z:
+                rows = [i for i in z.infolist() if not i.is_dir() and os.path.splitext(i.filename)[1].lower() in PHOTO | VIDEO | {".json"}]
+        except (zipfile.BadZipFile, OSError) as e:
+            raise ValueError(f"{os.path.basename(path)} is damaged or incomplete ({e}). Download it again.") from None
+        if not any(os.path.splitext(i.filename)[1].lower() != ".json" or i.filename.startswith("Takeout/") for i in rows):
+            continue
+        for i in rows:
+            out = os.path.realpath(os.path.join(to, i.filename))
+            if not out.startswith(to + os.sep):
+                continue  # a name that climbs out of the folder
+            if not (os.path.exists(out) and os.path.getsize(out) == i.file_size):
+                work.append((path, i.filename, out))
+                need += i.file_size
+    free = shutil.disk_usage(folder).free
+    if need > free - (1 << 30):
+        raise ValueError(f"Unpacking needs {need / 1e9:.1f} GB and this disk has {free / 1e9:.1f} GB free. Move the zip files to a larger disk.")
+    st.write(True, phase="unpacking", found=len(work), done=0)
+    z, at = None, None
+    try:
+        for n, (path, name, out) in enumerate(work):
+            if stop["now"]:
+                raise Stopped()
+            if at != path:
+                if z:
+                    z.close()
+                z, at = zipfile.ZipFile(path), path
+            st.write(done=n, current=os.path.basename(name))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            try:
+                with z.open(name) as src, open(out + ".part", "wb") as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
+            except (zipfile.BadZipFile, EOFError) as e:
+                os.remove(out + ".part")
+                raise ValueError(f"{os.path.basename(path)} is damaged ({e}). Download it again.") from None
+            os.replace(out + ".part", out)
+    finally:
+        if z:
+            z.close()
+
+
 def scan(folder):
     out = []
     for root, dirs, files in os.walk(folder):
@@ -581,8 +646,9 @@ def main():
             find_people(api, st, a.home, stop)
             st.write(True, state="done", phase="done", batch_percent=None, finished=time.time())
             return 0
+        unpack(a.dir, st, stop)
         files = scan(a.dir)
-        st.write(True, found=len(files), phase="preparing")
+        st.write(True, found=len(files), done=0, phase="preparing")
         if not files:
             raise ValueError("There are no photos or videos in this folder.")
         api.prepare()

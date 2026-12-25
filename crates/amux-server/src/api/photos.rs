@@ -15,6 +15,7 @@
 //! - `GET    /api/photos/{provider}`           the saved connection, no key (`?check=1` re-checks it live)
 //! - `POST   /api/photos/{provider}`           `{endpoint, api_key?, namespace}`: check, save, make active
 //! - `DELETE /api/photos/{provider}`           forget it
+//! - `POST   /api/photos/signup`               `{email, accept_terms}`: a new Mixpeek account, its key kept here
 //! - `GET    /api/photos/library?provider=&offset=`   one page of items, newest first
 //! - `GET    /api/photos/search?provider=&q=&tz=`     items for a plain-language search, and what it was read as
 //! - `GET    /api/photos/similar?provider=&id=`       items that look like this document's picture, nearest first
@@ -48,6 +49,7 @@ pub fn routes_with(ctx: Arc<PhotosCtx>) -> Router<AppState> {
     Router::new()
         .route("/api/photos/connections", get(connections))
         .route("/api/photos/active", post(activate))
+        .route("/api/photos/signup", post(signup))
         .route("/api/photos/library", get(library))
         .route("/api/photos/search", get(search))
         .route("/api/photos/similar", get(similar))
@@ -102,6 +104,9 @@ async fn connections(Extension(ctx): Extension<Arc<PhotosCtx>>) -> Response {
             Ok(None) => json!({"configured": false, "status": "disconnected"}),
             Err(e) => json!({"configured": false, "status": "error", "message": "The saved connection could not be read.", "why_unmeasured": e}),
         };
+        if v["status"] == json!("signup_pending") {
+            v["message"] = saved(&ctx, p).ok().flatten().map(|s| s["signup"]["message"].clone()).unwrap_or_default();
+        }
         v["provider"] = json!(p);
         v["label"] = json!(label(p));
         v
@@ -160,6 +165,14 @@ fn with_originals(ctx: &PhotosCtx, provider: &str, namespace: &str, mut items: V
     items
 }
 
+/// Items with the name of the place their coordinates are in.
+fn placed(ctx: &PhotosCtx, mut items: Vec<Value>) -> Vec<Value> {
+    if let Some(t) = super::photos_places::table(&ctx.home.join("photos").join("places.tsv")) {
+        t.fill(&mut items);
+    }
+    items
+}
+
 fn failed(provider: &str, message: String) -> Response {
     tracing::warn!(provider, error = %message, verdict = "photos_library_read_failed", "a photo library could not be read");
     (StatusCode::BAD_GATEWAY, Json(json!({"status": "error", "provider": provider, "message": message}))).into_response()
@@ -173,7 +186,7 @@ async fn library(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<Hash
     let docs = match client.page(ctx.http.as_ref(), offset, PAGE).await { Ok(d) => d, Err(e) => return failed(p, e) };
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r))).collect();
     let skipped = docs.len() - items.len();
-    let items = with_originals(&ctx, p, &client.namespace, items);
+    let items = placed(&ctx, with_originals(&ctx, p, &client.namespace, items));
     if skipped > 0 {
         tracing::warn!(provider = p, skipped, n_considered = docs.len(), verdict = "photos_documents_without_a_picture", "documents with no picture were left out");
     }
@@ -205,7 +218,7 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r)))
         .filter(|i| super::photos_query::passes(i, &read))
         .filter(|i| seen.insert(i["photo_id"].as_str().or(i["id"].as_str()).unwrap_or("").to_string())).collect();
-    let items = with_originals(&ctx, p, &client.namespace, items);
+    let items = placed(&ctx, with_originals(&ctx, p, &client.namespace, items));
     tracing::info!(provider = p, n_considered = docs.len(), kept = items.len(), measured = true, verdict = "photos_searched", "photo search");
     Json(json!({"provider": p, "items": items, "read_as": read, "considered": docs.len()})).into_response()
 }
@@ -220,7 +233,7 @@ async fn similar(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<Hash
     let mut seen: std::collections::HashSet<String> = own.into_iter().chain([id.clone()]).collect();
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r)))
         .filter(|i| seen.insert(i["photo_id"].as_str().or(i["id"].as_str()).unwrap_or("").to_string())).collect();
-    let items = with_originals(&ctx, p, &client.namespace, items);
+    let items = placed(&ctx, with_originals(&ctx, p, &client.namespace, items));
     Json(json!({"provider": p, "items": items, "considered": docs.len()})).into_response()
 }
 
@@ -286,6 +299,7 @@ fn public(v: &Value, status: &str, message: &str) -> Value {
         "message": message,
         "checked_at": v["checked_at"],
         "connected_at": v["connected_at"],
+        "signup": if status == "signup_pending" { v["signup"].clone() } else { Value::Null },
         "measured": true,
         "n_considered": 1,
     })
@@ -310,8 +324,15 @@ async fn view(Extension(ctx): Extension<Arc<PhotosCtx>>, Path(provider): Path<St
         let status = v["last_status"].as_str().unwrap_or("connected").to_string();
         return Json(public(&v, &status, "")).into_response();
     }
-    let check = client_of(&v).check(ctx.http.as_ref()).await;
+    let client = client_of(&v);
+    let mut check = client.check(ctx.http.as_ref()).await;
+    // A sign-up that has just been finished has no library yet: make it, so
+    // the person's next step is adding photos.
+    if check == Check::NamespaceNotFound && v["last_status"] == json!("signup_pending") && client.create_namespace(ctx.http.as_ref()).await.is_ok() {
+        check = client.check(ctx.http.as_ref()).await;
+    }
     let mut v = v;
+    v["signup"] = steps(&check);
     v["last_status"] = json!(check.status());
     v["checked_at"] = json!(crate::config::now_f64());
     // A failed write only loses the timestamp; the answer below is still live.
@@ -320,6 +341,52 @@ async fn view(Extension(ctx): Extension<Arc<PhotosCtx>>, Path(provider): Path<St
     }
     log_check(&v, &check);
     Json(public(&v, check.status(), &check.message())).into_response()
+}
+
+/// What is left of a sign-up, for the page to show as steps.
+fn steps(check: &Check) -> Value {
+    match check {
+        Check::SignupPending { missing, card_url } => json!({"missing": missing, "card_url": card_url, "message": check.message()}),
+        _ => Value::Null,
+    }
+}
+
+/// Where new accounts are made. A private deployment has no public sign-up.
+const HOSTED: &str = "https://api.mixpeek.com";
+
+async fn signup(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Value>) -> Response {
+    let bad = |field: &str, message: &str| (StatusCode::BAD_REQUEST, Json(json!({"status": "invalid", "field": field, "message": message}))).into_response();
+    let email = body["email"].as_str().unwrap_or("").trim().to_string();
+    if email.len() > 254 || email.contains(char::is_whitespace) || !email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.')) {
+        return bad("email", "Enter your email address.");
+    }
+    if body["accept_terms"] != json!(true) {
+        return bad("accept_terms", "Mixpeek needs you to agree to its terms.");
+    }
+    // The key of a new account is shown once, so it must not replace one in use.
+    if matches!(saved(&ctx, "mixpeek"), Ok(Some(_)) | Err(_)) {
+        return (StatusCode::CONFLICT, Json(json!({"status": "invalid", "field": "email", "message": "Mixpeek is already connected here. Disconnect it first to start a new account."}))).into_response();
+    }
+    let (key, check) = match mixpeek::sign_up(ctx.http.as_ref(), HOSTED, &email).await {
+        Ok(x) => x,
+        Err(m) => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"status": "invalid", "field": "email", "message": m}))).into_response(),
+    };
+    let now = crate::config::now_f64();
+    let v = json!({"endpoint": HOSTED, "namespace": "photos", "api_key": key, "namespace_name": "photos",
+        "last_status": check.status(), "checked_at": now, "connected_at": now, "signup": steps(&check)});
+    if let Err(e) = crate::integrations::secure_store::write(&store(&ctx, "mixpeek"), v.to_string().as_bytes()).and_then(|_| {
+        // Read back: this key cannot be asked for again.
+        crate::integrations::secure_store::read_json::<Value>(&store(&ctx, "mixpeek")).map(|_| ())
+    }) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"status": "error", "message": format!("The account was made, but its key could not be saved: {e}")}))).into_response();
+    }
+    if let Err(e) = set_active(&ctx, "mixpeek") {
+        tracing::warn!(error = %e, verdict = "photos_active_not_saved", "signed up, but the choice of library was not saved");
+    }
+    tracing::info!(measured = true, n_considered = 1, verdict = "photos_mixpeek_signed_up", "a Mixpeek account was made for Photos");
+    let mut out = public(&v, check.status(), &check.message());
+    out["provider"] = json!("mixpeek");
+    Json(out).into_response()
 }
 
 fn log_check(v: &Value, check: &Check) {
@@ -354,15 +421,23 @@ async fn connect(Extension(ctx): Extension<Arc<PhotosCtx>>, Path(provider): Path
             .and_then(|p| p["api_key"].as_str().filter(|k| !k.is_empty()).map(str::to_string))
     };
     let client = MixpeekClient { endpoint: endpoint.clone(), api_key: api_key.clone(), namespace: namespace.clone() };
-    let check = client.check(ctx.http.as_ref()).await;
+    let mut check = client.check(ctx.http.as_ref()).await;
+    // Naming a library that does not exist yet is how a person makes one.
+    if check == Check::NamespaceNotFound {
+        match client.create_namespace(ctx.http.as_ref()).await {
+            Ok(()) => check = client.check(ctx.http.as_ref()).await,
+            Err(m) => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"configured": previous.is_some(), "status": "namespace_not_found", "field": "namespace",
+                "message": format!("There is no library called {namespace} there, and it could not be made: {m}")}))).into_response(),
+        }
+    }
     let now = crate::config::now_f64();
     let v = json!({
         "endpoint": endpoint, "namespace": namespace, "api_key": api_key.unwrap_or_default(),
         "namespace_name": match &check { Check::Connected { namespace_name } => json!(namespace_name), _ => Value::Null },
-        "last_status": check.status(), "checked_at": now, "connected_at": now,
+        "last_status": check.status(), "checked_at": now, "connected_at": now, "signup": steps(&check),
     });
     log_check(&v, &check);
-    if !matches!(check, Check::Connected { .. }) {
+    if !matches!(check, Check::Connected { .. } | Check::SignupPending { .. }) {
         // Nothing is saved: a connection that cannot read its namespace is not a connection.
         return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
             "configured": previous.is_some(), "status": check.status(), "message": check.message(),
@@ -558,6 +633,95 @@ mod tests {
         assert_eq!(v["configured"], json!(false));
         let (_, v) = call(&a, "GET", None, "").await;
         assert_eq!(v["configured"], json!(false));
+    }
+
+    /// Mixpeek as a new account meets it. `step`: 0 nothing done, 1 the card is
+    /// saved, 2 open with no library, 3 open with its library.
+    struct NewAccount(std::sync::atomic::AtomicU8);
+    #[async_trait::async_trait]
+    impl HttpTransport for NewAccount {
+        async fn get(&self, _: &str, _: Option<&str>) -> Result<(u16, Value), String> {
+            let missing = match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                0 => json!(["card_on_file", "email_confirmed"]),
+                1 => json!(["email_confirmed"]),
+                2 => return Ok((404, json!({}))),
+                _ => return Ok((200, json!({"namespace_name": "photos"}))),
+            };
+            Ok((403, json!({"error": {"code": "agent_signup_not_active", "message": "Finish signing up.", "details": {"missing": missing, "card_setup_url": "https://pay.example/2"}}})))
+        }
+        async fn post_json(&self, url: &str, key: Option<&str>, b: &Value) -> Result<(u16, Value), String> {
+            if url.ends_with("/v1/signup/agent") {
+                assert_eq!((key, b["accept_terms"].as_bool()), (None, Some(true)));
+                if b["email"] == json!("used@example.com") { return Ok((409, json!({"error": {"message": "pending"}}))); }
+                return Ok((200, json!({"api_key": "sk_new_1", "card_setup_url": "https://pay.example/1", "activation": {"missing": ["card_on_file", "email_confirmed"]}})));
+            }
+            assert!(url.ends_with("/v1/namespaces") && key == Some("sk_new_1"), "{url}");
+            if self.0.compare_exchange(2, 3, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_err() {
+                return Ok((403, json!({"error": {"message": "Namespace limit exceeded for FREE tier."}})));
+            }
+            Ok((200, json!({})))
+        }
+        async fn post_form(&self, _: &str, _: &[(String, String)]) -> Result<(u16, Value), String> { Err("unused".into()) }
+        async fn post_json_ns(&self, _: &str, _: Option<&str>, _: &str, _: &Value) -> Result<(u16, Value), String> { Ok((404, json!({}))) }
+    }
+
+    fn app_on(home: &std::path::Path, http: Arc<dyn HttpTransport>) -> Router {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState {
+            store: Arc::new(crate::db::Store::open(&dir.path().join("p.db")).unwrap()),
+            started: std::time::Instant::now(), build_hash: "test".into(), auth_token: None,
+            reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        std::mem::forget(dir);
+        routes_with(Arc::new(PhotosCtx { home: home.to_path_buf(), http })).with_state(state)
+    }
+
+    #[tokio::test]
+    async fn an_email_is_enough_to_end_up_with_an_empty_library() {
+        let home = tempfile::tempdir().unwrap();
+        let mx = Arc::new(NewAccount(0.into()));
+        let a = app_on(home.path(), mx.clone());
+        let go = |s: u8| mx.0.store(s, std::sync::atomic::Ordering::SeqCst);
+        for (b, field) in [(json!({"email": "me", "accept_terms": true}), "email"), (json!({"email": "me@example.com"}), "accept_terms")] {
+            let (st, v) = at(&a, "POST", "/api/photos/signup", Some(b)).await;
+            assert_eq!((st, v["field"].as_str()), (StatusCode::BAD_REQUEST, Some(field)));
+        }
+        let (st, v) = at(&a, "POST", "/api/photos/signup", Some(json!({"email": "used@example.com", "accept_terms": true}))).await;
+        assert_eq!((st, v["message"].as_str().unwrap().contains("already has a sign-up")), (StatusCode::UNPROCESSABLE_ENTITY, true));
+        let (st, v) = at(&a, "POST", "/api/photos/signup", Some(json!({"email": "me@example.com", "accept_terms": true}))).await;
+        assert_eq!((st, v["status"].as_str(), v["signup"]["card_url"].as_str()), (StatusCode::OK, Some("signup_pending"), Some("https://pay.example/1")), "{v}");
+        assert!(!v.to_string().contains("sk_new_1"));
+        assert_eq!(at(&a, "POST", "/api/photos/signup", Some(json!({"email": "me@example.com", "accept_terms": true}))).await.0, StatusCode::CONFLICT, "a second sign-up would lose the first key");
+        go(1);
+        let (_, v) = at(&a, "GET", "/api/photos/mixpeek?check=1", None).await;
+        assert_eq!((v["signup"]["missing"].clone(), v["signup"]["card_url"].as_str()), (json!(["email_confirmed"]), Some("https://pay.example/2")));
+        let (_, v) = at(&a, "GET", "/api/photos/connections", None).await;
+        assert_eq!((v["active"].as_str(), v["connections"][1]["message"].as_str().unwrap().contains("press Confirm")), (Some("mixpeek"), true));
+        go(2);
+        let (_, v) = at(&a, "GET", "/api/photos/mixpeek?check=1", None).await;
+        assert_eq!((v["status"].as_str(), v["signup"].clone()), (Some("connected"), Value::Null), "the library is made without asking: {v}");
+        let (st, v) = at(&a, "GET", "/api/photos/library?provider=mixpeek", None).await;
+        assert_eq!((st, v["items"].clone(), v["next"].clone()), (StatusCode::OK, json!([]), Value::Null), "nothing added yet is empty, not broken");
+    }
+
+    #[tokio::test]
+    async fn connecting_to_a_library_that_does_not_exist_makes_it_or_says_why_not() {
+        let home = tempfile::tempdir().unwrap();
+        let mx = Arc::new(NewAccount(2.into()));
+        let a = app_on(home.path(), mx.clone());
+        let body = json!({"endpoint": "https://api.mixpeek.com", "api_key": "sk_new_1", "namespace": "photos"});
+        let (st, v) = at(&a, "POST", "/api/photos/mixpeek", Some(body.clone())).await;
+        assert_eq!((st, v["status"].as_str()), (StatusCode::OK, Some("connected")), "{v}");
+        struct Full;
+        #[async_trait::async_trait]
+        impl HttpTransport for Full {
+            async fn get(&self, _: &str, _: Option<&str>) -> Result<(u16, Value), String> { Ok((404, json!({}))) }
+            async fn post_json(&self, _: &str, _: Option<&str>, _: &Value) -> Result<(u16, Value), String> { Ok((403, json!({"error": {"message": "Namespace limit exceeded for FREE tier."}}))) }
+            async fn post_form(&self, _: &str, _: &[(String, String)]) -> Result<(u16, Value), String> { Err("unused".into()) }
+        }
+        let home = tempfile::tempdir().unwrap();
+        let (st, v) = at(&app_on(home.path(), Arc::new(Full)), "POST", "/api/photos/mixpeek", Some(body)).await;
+        assert_eq!((st, v["field"].as_str(), v["message"].as_str().unwrap().contains("limit exceeded")), (StatusCode::UNPROCESSABLE_ENTITY, Some("namespace"), true), "{v}");
     }
 
     #[tokio::test]
