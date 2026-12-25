@@ -3132,7 +3132,10 @@ def pre_push(a):
     cov = covered_commits()
     uncovered = [c for c, pid in cpids.items() if pid not in cov]
     if not uncovered:
-        log("verdict=pre_push_receipt_ok commits=%d lane=%s" % (len(cpids), lane()))
+        recs = [_ci_read(p) or {} for p in {cov[pid] for pid in cpids.values()}]
+        started = [int(r["at"] - r["secs"]) for r in recs if r.get("secs")]
+        log("verdict=pre_push_receipt_ok commits=%d lane=%s head=%s gate_started=%s" % (
+            len(cpids), lane(), local, min(started) if started else "-"))
         return rc
     skip = os.environ.get("AMUX_SKIP_LAND_GATE", "").strip().lower() in ("1", "true", "yes", "on")
     reason = os.environ.get("AMUX_SKIP_LAND_GATE_REASON", "").strip()
