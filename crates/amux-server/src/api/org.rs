@@ -404,6 +404,11 @@ pub(crate) fn authorize_local_member_request(
     if path == "/api/page-links" && *method == Method::GET {
         return None;
     }
+    // Pipelines: the handler shows a member the lands of the workers in their grant and names
+    // nobody else (pipelines.rs `Viewer`).
+    if path == "/api/pipelines" && *method == Method::GET {
+        return None;
+    }
     if let Some(id) = path.strip_prefix("/api/page-links/").and_then(|r| r.strip_suffix("/open")) {
         let ok = *method == Method::POST && super::static_files::public_links::member_app(&scope, id).is_some();
         return (!ok).then(|| forbidden(&scope, "an app your workers did not build"));
