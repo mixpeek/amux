@@ -1073,14 +1073,57 @@ fn save_order_holds(home: &Path, holds: &[Value]) -> std::io::Result<()> {
 pub(crate) fn record_order_hold(home: &Path, item: &str, amount: f64, merchant: &str, session: &str, seen: &Value) -> String {
     let id = format!("hold_{:x}", (now_f64() * 1e6) as u128);
     let mut holds = load_order_holds(home);
-    holds.push(json!({"id": id, "merchant": merchant, "merchant_key": merchant_key(merchant), "item": item,
+    let hold = json!({"id": id, "merchant": merchant, "merchant_key": merchant_key(merchant), "item": item,
         "amount_usd": amount, "session": session, "at": now_f64(), "url_after": seen["url_after"],
-        "heading": seen["heading"], "notices": seen["notices"]}));
-    if let Err(e) = save_order_holds(home, &holds) {
-        tracing::warn!(error = %e, merchant = %merchant, verdict = "order_hold_unwritable",
-            "could not record an uncertain order's hold; a retry will not be refused");
+        "heading": seen["heading"], "notices": seen["notices"], "captcha": captcha_showing(seen)});
+    holds.push(hold.clone());
+    match save_order_holds(home, &holds) {
+        Ok(()) => super::approval_cards::file_spawn(order_hold_ask(&hold)),
+        Err(e) => tracing::warn!(error = %e, merchant = %merchant, verdict = "order_hold_unwritable",
+            "could not record an uncertain order's hold; a retry will not be refused"),
     }
     id
+}
+
+/// Was a CAPTCHA on the page after the submit? It usually means the order did
+/// not go through, which helps the owner decide the hold.
+fn captcha_showing(seen: &Value) -> bool {
+    seen["pending"]["challenges"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|x| x.to_string().to_ascii_lowercase().contains("captcha")))
+}
+
+/// The Needs-you card for a hold (owner, 2026-12-25: "we should have had it go
+/// through the approval flow (like outbound)"). Before it, only a hand-made
+/// request carrying the owner's credential could clear one.
+/// The page address is cut to its host: a checkout link is a live session.
+fn order_hold_ask(h: &Value) -> super::approval_cards::Ask {
+    let s = |k: &str| h[k].as_str().unwrap_or_default().to_string();
+    let (merchant, worker, amount) = (s("merchant"), s("session"), h["amount_usd"].as_f64().unwrap_or(0.0));
+    let after = s("url_after");
+    let host = after.split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or_default();
+    let place = if host.is_empty() { String::new() } else { format!(" ({host})") };
+    let captcha = if h["captcha"].as_bool() == Some(true) {
+        "\n\nA CAPTCHA was showing after the click, so the order may not have gone through."
+    } else {
+        ""
+    };
+    super::approval_cards::Ask {
+        kind: "order_hold",
+        item_id: s("id"),
+        requester: worker.clone(),
+        title: format!("Let {worker} try its {merchant} order again"),
+        question: format!("Check {merchant} for a ${amount:.2} charge. If there is none, let {worker} try the order again?"),
+        unblocks: format!("Approve clears the hold and tells {worker} to try again. Reject keeps {merchant} on hold."),
+        desc: format!(
+            "{worker} pressed the pay button at {merchant} for ${amount:.2}, and the page{place} showed neither a \
+             confirmation nor a refusal. The card may have been charged, so a second try is held until you have \
+             looked.{captcha}"
+        ),
+        ask_type: "budget",
+        expires_at: None,
+        meta: json!({"merchant": merchant, "amount_usd": amount}),
+    }
 }
 
 /// The open hold at this merchant, if any.
@@ -1100,10 +1143,22 @@ fn refuse_if_held(home: &Path, merchant: &str, session: &str, base_audit: &Value
     tracing::warn!(session = %session, merchant = %merchant, hold = %h["id"], measured = true, n_considered = 1,
         verdict = "order_retry_held",
         "charge refused: an earlier submit at this merchant has an uncertain outcome and the owner has not cleared it");
+    // A hold from before holds had cards gets one now. One the owner chose to
+    // keep is not asked about again by every retry.
+    let hid = h["id"].as_str().unwrap_or("?").to_string();
+    let kept = super::approval_cards::decision_of("order_hold", &hid).as_deref() == Some("rejected");
+    if !kept {
+        super::approval_cards::file_spawn(order_hold_ask(&h));
+    }
+    let next = if kept {
+        "the owner looked and kept this merchant on hold. Do not retry; ask the owner if the order is still needed."
+    } else {
+        "the owner decides this hold in Needs you. Wait: approving it clears the hold and sends you a message."
+    };
     Some(err(StatusCode::CONFLICT, json!({"ok": false, "held": true, "hold": h,
         "error": format!("uncertain: an earlier submit at {merchant} may already have charged the card. Check the merchant before retrying. \
-            A retry here is refused until the owner clears hold {} (verdict=order_retry_held)", h["id"].as_str().unwrap_or("?")),
-        "next": "tell the owner. The owner checks the merchant, then clears it with DELETE /api/vault/order-holds/<id>."})))
+            A retry here is refused until the owner clears hold {hid} (verdict=order_retry_held)"),
+        "next": next})))
 }
 
 async fn list_order_holds() -> Response {
@@ -1111,7 +1166,7 @@ async fn list_order_holds() -> Response {
 }
 
 /// The owner clears a hold once the merchant shows whether it was paid.
-async fn clear_order_hold(headers: HeaderMap, AxPath(hid): AxPath<String>) -> Response {
+pub(crate) async fn clear_order_hold(headers: HeaderMap, AxPath(hid): AxPath<String>) -> Response {
     if non_owner_worker(&headers, "vault_order_hold_clear") {
         return err(StatusCode::FORBIDDEN, json!({"error": "a worker may not clear an order hold",
             "why": "the hold exists so the owner checks the merchant before any retry"}));
@@ -1137,7 +1192,33 @@ async fn clear_order_hold(headers: HeaderMap, AxPath(hid): AxPath<String>) -> Re
     audit(&home, json!({"ts": now_f64(), "event": "order_hold_cleared", "hold": hid, "by": by}));
     tracing::info!(hold = %hid, by = %by, measured = true, n_considered = 1, verdict = "order_hold_cleared",
         "an uncertain order's hold was cleared");
+    super::approval_cards::resolved("order_hold", &hid, "approved", &by, None).await;
     Json(json!({"ok": true})).into_response()
+}
+
+/// The owner looked and the hold stays: its card closes, retries stay refused.
+pub(crate) async fn keep_order_hold(headers: HeaderMap, hid: String, reason: Option<String>) -> Response {
+    // The same rule as `clear_order_hold`: whoever may approve the card may reject it.
+    if non_owner_worker(&headers, "vault_order_hold_keep") {
+        return err(StatusCode::FORBIDDEN, json!({"error": "a worker may not decide an order hold"}));
+    }
+    let by = if is_worker_origin(&headers) {
+        origin_name(&headers)
+    } else {
+        match owner_decider(&headers, "vault_order_hold_keep") {
+            Ok(by) => by,
+            Err(refused) => return refused,
+        }
+    };
+    let home = amux_home();
+    if !load_order_holds(&home).iter().any(|h| h["id"].as_str() == Some(hid.as_str())) {
+        return err(StatusCode::NOT_FOUND, json!({"error": "no such order hold"}));
+    }
+    audit(&home, json!({"ts": now_f64(), "event": "order_hold_kept", "hold": hid, "by": by}));
+    tracing::info!(hold = %hid, by = %by, measured = true, n_considered = 1, verdict = "order_hold_kept",
+        "the owner kept an uncertain order's hold");
+    super::approval_cards::resolved("order_hold", &hid, "rejected", &by, reason).await;
+    Json(json!({"ok": true, "kept": hid})).into_response()
 }
 
 /// An address that names a failed or abandoned checkout (a cancel_url, a
@@ -2723,6 +2804,33 @@ mod tests {
         assert_eq!(refused.status(), StatusCode::CONFLICT);
         let audit = std::fs::read_to_string(audit_path(home)).unwrap();
         assert!(audit.contains("refused_order_held"), "{audit}");
+    }
+
+    /// The owner's card says what to check, and never carries the checkout
+    /// link, which is a live session.
+    #[test]
+    fn a_hold_asks_the_owner_in_plain_words_without_the_checkout_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        record_order_hold(home, "vlt_fake1", 12.5, "Example Shop", "w1",
+            &json!({"url_after": "https://pay.example.com/g/cs_live_secret#frag",
+                "pending": {"challenges": ["js.stripe.com/v3/HCaptcha.html"]}}));
+        let a = order_hold_ask(&order_hold_for(home, "Example Shop").unwrap());
+        assert_eq!((a.kind, a.requester.as_str()), ("order_hold", "w1"));
+        assert!(a.question.contains("Example Shop") && a.question.contains("$12.50"), "{}", a.question);
+        assert!(a.desc.contains("CAPTCHA") && a.desc.contains("(pay.example.com)"), "{}", a.desc);
+        let all = format!("{a:?}");
+        assert!(!all.contains("cs_live_secret") && !all.contains("vlt_fake1"), "{all}");
+        record_order_hold(home, "vlt_fake1", 1.0, "Plain Shop", "w1", &json!({"pending": {"challenges": []}}));
+        assert!(!order_hold_ask(&order_hold_for(home, "Plain Shop").unwrap()).desc.contains("CAPTCHA"));
+    }
+
+    #[tokio::test]
+    async fn a_worker_cannot_decide_a_hold() {
+        let mut h = HeaderMap::new();
+        h.insert("x-amux-session", "w1".parse().unwrap());
+        assert_eq!(keep_order_hold(h.clone(), "hold_x".into(), None).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(clear_order_hold(h, AxPath("hold_x".to_string())).await.status(), StatusCode::FORBIDDEN, "approve and reject follow one rule");
     }
 
     #[test]

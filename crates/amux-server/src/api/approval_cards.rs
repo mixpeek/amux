@@ -1,7 +1,8 @@
 //! Approvals are Needs-you cards (governance PR 12).
 //!
-//! WHAT THIS IS. Five things wait on a person: a held external email
-//! (email_approval.rs), a spend grant (grants.rs, from a vault charge), a
+//! WHAT THIS IS. These wait on a person: a held external email
+//! (email_approval.rs), a spend grant (grants.rs, from a vault charge), an
+//! order whose outcome is unknown (order holds in vault.rs), a
 //! publish request (public_links.rs), an owner-gated land (land_approvals.rs)
 //! and a capability ask (capabilities.rs). Each used to surface its own way, or
 //! not at all. Now each files ONE `needsyou` card (A1: the board is the
@@ -153,6 +154,11 @@ fn read_link(kind: &str, item_id: &str) -> Option<Link> {
     let store = STORE.get()?;
     let conn = store.read().ok()?;
     get_in(&conn, kind, item_id).ok().flatten()
+}
+
+/// How this item was last decided, if it was.
+pub fn decision_of(kind: &str, item_id: &str) -> Option<String> {
+    read_link(kind, item_id)?.decision
 }
 
 fn new_issue(ask: &Ask) -> crate::db::board_store::NewIssue {
@@ -663,6 +669,7 @@ pub fn remember_in(conn: &Connection, link: &Link, granted_by: &str, until: Opti
             "a {} approval cannot be remembered: {}",
             link.kind,
             if link.kind == "land" { "each owner-gated diff is approved on its own" }
+            else if link.kind == "order_hold" { "each uncertain order is checked on its own" }
             else { "granting a capability is already permanent" }
         ));
     }
@@ -715,6 +722,22 @@ fn bad(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"ok": false, "error": msg}))).into_response()
 }
 
+/// Tell the worker whose order was held what the owner decided, once.
+async fn tell_order_hold(state: &AppState, link: &Link, approve: bool) {
+    let merchant = link.meta["merchant"].as_str().unwrap_or("the merchant");
+    let hold = &link.item_id;
+    let text = if approve {
+        format!("The owner checked {merchant} and cleared the hold {hold}. You may run the same `amux order` once more.")
+    } else {
+        format!("The owner checked {merchant} and kept the hold {hold}. Do not retry that order.")
+    };
+    let mid = format!("order-hold-{hold}-{approve}");
+    if let Err(e) = super::session_verbs::steer_enqueue_idempotent(state, &link.requester, &text, "", "harness:order-hold", &mid).await {
+        tracing::warn!(worker = %link.requester, hold = %hold, error = %e, measured = true, n_considered = 1,
+            verdict = "order_hold_decision_undelivered", "the owner decided an order hold but its worker was not told");
+    }
+}
+
 /// Call the item's OWN approve or reject path with the caller's headers.
 pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve: bool, body: Value) -> Response {
     let id = link.item_id.clone();
@@ -759,6 +782,18 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
             } else {
                 super::grants::reject(headers, AxPath(id)).await
             }
+        }
+        "order_hold" => {
+            let reason = body.get("reason").and_then(Value::as_str).map(str::to_string);
+            let r = if approve {
+                super::vault::clear_order_hold(headers, AxPath(id)).await
+            } else {
+                super::vault::keep_order_hold(headers, id, reason).await
+            };
+            if r.status().is_success() && !link.requester.is_empty() {
+                tell_order_hold(state, link, approve).await;
+            }
+            r
         }
         "publish" => {
             if approve {

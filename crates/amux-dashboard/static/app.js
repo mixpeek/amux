@@ -9363,6 +9363,7 @@ function _niPick(i) { _niIdx = i; _niPanel = ''; _niAllArmed = false; _niRender(
 function _niEffect(it) {
   const move = it.card ? ' and moves ' + it.card + ' to To do' : '', who = it.worker || 'the worker';
   if (it.kind === 'email') return 'Send delivers this email to ' + ((it.email || {}).to || 'the recipient') + ' now.';
+  if (it.approval && it.approval.kind === 'order_hold') return 'Approve clears the hold and tells ' + who + ' to try the order again. Check for a charge first.';
   if (it.approval) return it.outbound ? 'Approve releases this ' + (it.outbound.channel || '') + ' message exactly as shown.' : 'Approve allows this one ' + (it.approval.kind || '') + ' request. Nothing else changes.';
   if (it.land_patch_id) return 'Approve lets this exact change land on main.';
   if (_niOwnerMustAct(it)) return 'This tells ' + who + ' to check it and continue' + move + '.';
@@ -9652,7 +9653,7 @@ async function _niDecide(it, action, typed, rule, surface = 'needs-input triage'
         body: JSON.stringify(body), _skipOutbox: true });
       const d = await _niJson(r);
       if (r.ok) {
-        done.push((action === 'decline' ? 'Rejected ' : 'Approved ') + it.approval.kind + (d.card ? ', ' + d.card + ' closed' : ''));
+        done.push((action === 'decline' ? 'Rejected ' : 'Approved ') + it.approval.kind.replace('_', ' ') + (d.card ? ', ' + d.card + ' closed' : ''));
         if (d.standing_approval) done.push('remembered as SA-' + d.standing_approval);
         if (d.standing_approval_error) errs.push('remember: ' + d.standing_approval_error);
       } else {
