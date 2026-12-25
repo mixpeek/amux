@@ -327,6 +327,8 @@ fn resolve_bin(name: &str) -> &str {
         "df" => "/bin/df",
         "ps" => "/bin/ps",
         "pgrep" => "/usr/bin/pgrep",
+        // rmux is the `tmux` on this process's PATH; tmux itself does not have its workers.
+        "tmux" if crate::rmux::active() => "tmux",
         "tmux" => {
             if std::path::Path::new("/usr/local/bin/tmux").exists() {
                 "/usr/local/bin/tmux"

@@ -44,7 +44,11 @@ that worker again, at most three times an hour. The others are not touched.
 A worker still in a tmux server is answered through it (`front::old`). A stopped
 one comes over with its text when it starts. `AMUX_RMUX_MOVE_IDLE=1` restarts idle
 ones, one at a time, by the checks behind "stop idle workers"
-(`runtime_jobs/idle_reaper.rs`), and each resumes its conversation.
+(`runtime_jobs/idle_reaper.rs`), and each resumes its conversation. Isolated, pinned and
+orchestrator workers move too. One that works, waits on someone, runs a job, holds
+unsent text or a wake-up stays until that is over (`verdict=rmux_move_held` says which).
+A worker stopped to move and not yet started is started before any other moves, also
+after a server restart (`verdict=rmux_move_finished`).
 
 ## Proof
 
