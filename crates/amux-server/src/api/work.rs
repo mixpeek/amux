@@ -67,20 +67,36 @@ pub(crate) fn is_work(name: &str) -> bool {
     sv::env_flag_on(sv::parse_env(name).get(WORK_KEY))
 }
 
-/// The words of a request that say what it is about.
+/// The words of a request that say what it is about: no small words, none of
+/// the asking ("I want you to make sure"), no links.
 fn telling_words(text: &str) -> Vec<&str> {
     const SMALL: &[&str] = &["a", "an", "and", "are", "at", "be", "can", "could", "do", "for", "from", "go", "i", "if", "im", "in", "is", "it", "its", "me",
         "my", "of", "on", "or", "please", "should", "so", "tell", "that", "the", "their", "them", "this", "through", "thru", "to", "u", "up", "we", "what",
-        "with", "you", "your", "all"];
-    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        "with", "you", "your", "all",
+        "every", "our", "us", "these", "those", "some", "any", "there", "as", "by", "but", "not", "when", "how", "why", "who", "which", "where", "will", "would", "was", "were", "has", "have", "had",
+        "want", "need", "needs", "make", "sure", "help", "let", "lets", "give", "get", "use", "try", "just", "also", "now", "maybe", "think", "like", "really",
+        "able", "going", "doing", "yourself", "couple", "thing", "things", "stuff", "hey", "ok", "okay", "dont",
+        "s", "t", "re", "ve", "ll", "d", "m", "don"];
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !w.contains("://"))
+        .flat_map(|w| w.split(|c: char| !c.is_ascii_alphanumeric())).filter(|w| !w.is_empty()).collect();
     let telling: Vec<&str> = words.iter().copied().filter(|w| !SMALL.contains(&w.to_lowercase().as_str())).collect();
     if telling.is_empty() { words } else { telling }
 }
 
-/// The worker and folder name: the title's words, two at most.
+/// The words an id and its folder carry before the short code.
+const ID_WORDS: usize = 3;
+/// The words a title has until the model has named the task.
+const TITLE_WORDS: usize = 4;
+/// The longest name taken from the model; it is asked for five words at most.
+const NAME_WORDS_MAX: usize = 7;
+const NAME_CHARS_MAX: usize = 60;
+
+/// The worker and folder name: the title's first words.
 fn slug_of(title: &str) -> String {
-    let s = title.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(2).collect::<Vec<_>>().join("-");
-    if s.is_empty() { "terminal".into() } else { s.chars().take(40).collect() }
+    let s = title.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(ID_WORDS).collect::<Vec<_>>().join("-");
+    let s: String = s.chars().take(40).collect();
+    let s = s.trim_end_matches('-');
+    if s.is_empty() { "terminal".into() } else { s.into() }
 }
 
 /// Four letters and digits that are not misread for each other, always starting with a letter.
@@ -94,8 +110,10 @@ fn title_of(text: &str) -> String {
     if text.trim().is_empty() {
         return BLANK_TITLE.into();
     }
-    let words = telling_words(text);
-    let mut c = words.iter().take(2).copied().collect::<Vec<_>>().join(" ");
+    // A folder and a list row are read by more than the prompt is.
+    let text = sv::redact_prompt_secrets(text);
+    let words = telling_words(&text);
+    let mut c = words.iter().take(TITLE_WORDS).copied().collect::<Vec<_>>().join(" ");
     if c.is_empty() {
         return BLANK_TITLE.into();
     }
@@ -103,15 +121,18 @@ fn title_of(text: &str) -> String {
     c
 }
 
-/// A model's name for a task, held to two plain words; None when it is not a name.
-pub(crate) fn two_words(raw: &str) -> Option<String> {
+/// A model's name for a task, whole or not at all: a name cut mid-phrase says
+/// the wrong thing ("Old worktree" for "Old worktree cleanup"). None when it is
+/// too long or is an answer to the task.
+pub(crate) fn name_from_model(raw: &str) -> Option<String> {
     let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let words: Vec<String> = line.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '-').collect::<String>())
-        .filter(|w| !w.is_empty()).collect();
-    if words.is_empty() || words.len() > 4 {
-        return None;   // a sentence is an answer, not a name
-    }
-    Some(words[..words.len().min(2)].join(" ").chars().take(40).collect())
+    // `typed_title` also takes out what an env file cannot carry.
+    let name = typed_title(line);
+    let name = name.trim_matches(|c: char| matches!(c, '\'' | '*' | '#' | '.' | '“' | '”') || c.is_whitespace());
+    let first = name.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | ',')).next().unwrap_or("").to_lowercase();
+    let answer = matches!(first.as_str(), "i" | "sure" | "sorry" | "okay");
+    let fits = name.split_whitespace().count() <= NAME_WORDS_MAX && name.chars().count() <= NAME_CHARS_MAX;
+    (fits && !answer && name.chars().any(char::is_alphanumeric)).then(|| name.to_string())
 }
 
 /// The model was slow or the terminal was blank: name it when it answers. Its
@@ -739,7 +760,7 @@ mod tests {
     #[test]
     fn a_title_is_safe_in_an_env_file_and_a_blank_terminal_has_one() {
         assert_eq!(title_of("  "), "Terminal");
-        assert_eq!(title_of("say \"hi\" to $USER"), "Say hi", "no quote or $ reaches the env file");
+        assert_eq!(title_of("say \"hi\" to $USER"), "Say hi USER", "no quote or $ reaches the env file");
     }
 
     #[tokio::test]
@@ -757,14 +778,31 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_two_words_at_most_and_the_folder_has_the_same_ones() {
-        assert_eq!(two_words("\"Worktree cleanup.\"\n").as_deref(), Some("Worktree cleanup"));
-        assert_eq!(two_words("Old worktree cleanup").as_deref(), Some("Old worktree"));
-        assert_eq!(two_words("Sure, I will look through the folders now"), None, "a sentence is not a name");
-        assert_eq!(two_words(" \n"), None);
+    fn a_name_from_the_model_is_kept_whole_or_not_taken() {
+        assert_eq!(name_from_model("\"Stale worktree cleanup.\"\n").as_deref(), Some("Stale worktree cleanup"));
+        assert_eq!(name_from_model("CI/CD speed for amux").as_deref(), Some("CI/CD speed for amux"), "a slash is part of the name");
+        assert_eq!(name_from_model("Agent audit: user management and RL capture").as_deref(), Some("Agent audit: user management and RL capture"));
+        assert_eq!(name_from_model("Open source Rust alternatives to each SaaS tool"), None, "too long is refused, never cut");
+        assert_eq!(name_from_model("Sure, I will look now"), None, "an answer is not a name");
+        assert_eq!(name_from_model("I can't do that"), None);
+        assert_eq!(name_from_model("I/O error in backups").as_deref(), Some("I/O error in backups"));
+        assert_eq!(name_from_model("Fix $HOME `path`").as_deref(), Some("Fix HOME path"), "safe in an env file");
+        assert_eq!(name_from_model(" \n"), None);
+        assert_eq!(name_from_model("\"...\""), None);
+    }
+
+    #[test]
+    fn an_id_says_what_the_task_is_about_and_not_the_asking() {
+        let id = |t: &str| slug_of(&title_of(t));
+        assert_eq!(id("I want you to audit every asynchronous action across amux"), "audit-asynchronous-action");
+        assert_eq!(id("Make sure outbound logs who clicked approve"), "outbound-logs-clicked");
+        assert_eq!(id("We're doing an amux ux cleanup for tabs"), "amux-ux-cleanup");
+        assert_eq!(id("look at https://github.com/mixpeek/amux and fix the readme"), "look-fix-readme", "a link names nothing");
+        assert!(!id("password: Hunter2Winter! for netsuite").contains("hunter2"), "a secret never reaches a folder name");
+        assert_eq!(slug_of(&"x".repeat(39).chars().chain(" yy zz".chars()).collect::<String>()), "x".repeat(39), "a cut id does not end in a dash");
         assert_eq!(slug_of("Worktree cleanup"), "worktree-cleanup");
         assert_eq!(slug_of("日本語"), "terminal");
-        assert_eq!(title_of("Can u go thru all the wt- folders in /Dev"), "Wt folders", "with no model, its telling words");
+        assert_eq!(title_of("Can u go thru all the wt- folders in /Dev"), "Wt folders Dev", "with no model, its telling words");
         assert_eq!(slug_of(&title_of("Can u go thru all the wt- folders")), "wt-folders");
         assert_eq!(title_of("do it"), "Do it");
     }

@@ -50,7 +50,9 @@ Work terminal opens in that pane. A phone shows the list, or what it opened.
 Work is a raw terminal for one thing (`api/work.rs`): an isolated worker with
 `CC_WORK=1`, in a scratch folder, with no board, schedules, groups or
 description, left out of the Workers list. It and its folder are
-named from the task, two words at most. It is archived after
+named from the first message, with nothing for the owner to type: the title is the
+helper model's three to five words, and the id and folder are the message's first three
+telling words and a short code, fixed at the start. It is archived after
 `AMUX_WORK_IDLE_MINUTES` idle (opt-in: unset or 0, the default, keeps it up), which ends its
 processes and keeps its conversation; the owner's next send wakes it. It is opened
 with its task (`claude -- "<task>"`), and a start is retried under one request id, so
