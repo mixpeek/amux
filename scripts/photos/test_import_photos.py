@@ -26,7 +26,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             s.puts.append(raw[:2]); return self.answer({})
         body = json.loads(raw or b"{}")
         if p.startswith("/v1/namespaces"):
-            if self.command == "GET": return self.answer({"feature_extractors": s.extractors}) if s.extractors else self.answer({}, 404)
+            if self.command == "GET": return self.answer({"feature_extractors": s.extractors, "budget": {"headroom_monthly_usd": s.left}}) if s.extractors else self.answer({}, 404)
             s.lag = 0 if s.extractors else 2
             s.extractors = body["feature_extractors"]; return self.answer({})
         if s.lag:  # a new namespace is not known everywhere at once
@@ -67,7 +67,10 @@ class Fake(http.server.BaseHTTPRequestHandler):
                                 "additional_data": {"failed_uploads": [{"upload_id": u, "error": "never arrived"} for u in lost]}})
         if p.endswith("/batches"):
             s.batches.append(body["object_ids"]); s.into.append(body.get("collection_ids")); return self.answer({"batch_id": str(len(s.batches) - 1)})
+        if p.endswith("/estimate-cost"):
+            return self.answer({"estimated_usd": 0.05})
         if p.endswith("/submit"):
+            s.submitted += 1
             return self.answer({})
         ids = s.batches[int(p.rsplit("/", 1)[1])]
         if s.into[int(p.rsplit("/", 1)[1])] == ["col_faces"]: return self.answer({"status": "COMPLETED"})
@@ -81,7 +84,7 @@ class Import(unittest.TestCase):
         self.t = tempfile.TemporaryDirectory(); self.dir = os.path.join(self.t.name, "in"); self.home = os.path.join(self.t.name, "home"); os.mkdir(self.dir)
         self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         self.s.made, self.s.up, self.s.batches, self.s.puts, self.s.refuse = set(), {}, [], [], set()
-        self.s.lose, self.s.into = set(), []; self.s.chosen, self.s.has_ours = {}, False
+        self.s.lose, self.s.into, self.s.left, self.s.submitted = set(), [], 1.0, 0; self.s.chosen, self.s.has_ours = {}, False
         self.s.lag = self.s.limit = self.s.bulk = 0
         self.s.extractors = [{"feature_extractor_name": "universal_extractor", "version": "v1"}]
         threading.Thread(target=self.s.serve_forever, daemon=True).start()
@@ -177,6 +180,11 @@ class Import(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.t.name, "escape.png"))); self.assertFalse(os.path.exists(os.path.join(self.dir, "escape.png")))
         code, d = self.go(); self.assertEqual((d["indexed"], d["skipped"]), (0, 2))
         self.put("takeout-20261224T131129Z-1-004.zip", b"PK broken"); self.assertIn("damaged or incomplete", self.go()[1]["error"])
+
+    def test_the_price_is_shown_and_an_import_the_budget_cannot_cover_is_not_started(self):
+        self.put("a.png", png(1)); code, d = self.go("--provider", "mixpeek"); self.assertEqual((code, d["indexed"], d["cost_usd"], self.s.submitted), (0, 1, 0.05, 1))
+        self.s.left = 0.02; self.put("b.png", png(2)); code, d = self.go("--provider", "mixpeek")
+        self.assertEqual((code, d["state"], self.s.submitted), (1, "failed", 1)); self.assertIn("$0.05 for this and the library has $0.02", d["error"])
 
     def similar_asks(self):
         return self.s.asks["photo_similar"]["stages"][0]["config"]["parameters"]["searches"][0]["query"]
