@@ -1,0 +1,8 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "TheTrail", "Effect": "Deny", "Action": ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail", "cloudtrail:PutEventSelectors"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/*-deploy"}}},
+    {"Sid": "Detectors", "Effect": "Deny", "Action": ["guardduty:DeleteDetector", "securityhub:DisableSecurityHub", "securityhub:BatchDisableStandards", "config:StopConfigurationRecorder", "config:DeleteConfigurationRecorder", "config:DeleteDeliveryChannel", "access-analyzer:DeleteAnalyzer", "inspector2:Disable"], "Resource": "*"},
+    {"Sid": "OnlyRecordedSessions", "Effect": "Deny", "Action": "ssm:StartSession", "NotResource": ["arn:aws:ec2:*:*:instance/*", "arn:aws:ssm:*:*:document/SSM-SessionManagerRunShell"]}
+  ]
+}

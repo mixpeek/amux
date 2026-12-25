@@ -1,0 +1,306 @@
+# What an administrator makes first in an empty AWS account: the audit record, the place Terraform keeps its state, and the
+# role that builds everything else. `stack.py bootstrap` deploys it and sets the account defaults CloudFormation can't.
+#
+# It is CloudFormation because it has to come before Terraform's state exists, and because running it again is safe. It is the
+# administrator's because of who may undo it: the deploy role's boundary, below, refuses every change to what is in this file.
+# A company in an AWS organization gets those refusals from the organization. An account on its own has none, so they are here.
+#
+# Bucket names are left to CloudFormation: a deleted bucket's name can't be relied on the same day.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "amux: audit record, Terraform state and the deploy role (cloud/aws/bootstrap.yaml)"
+
+Parameters:
+  Name:
+    Type: String
+    AllowedPattern: "[a-z][a-z0-9-]{1,18}[a-z0-9]"
+  KeepRecordDays:
+    Type: Number
+    Default: 400
+  DeployPrincipals:
+    Type: CommaDelimitedList
+    Description: ARNs that may take the deploy role
+  DeploySessionNames:
+    Type: CommaDelimitedList
+    Description: Session names the deploy role accepts, so the record says who acted
+  DeployRequiresMfa:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+  AuditPrincipal:
+    Type: String
+    Default: ""
+    Description: The ARN of the one person who may take the read-only role. Empty makes no such role
+
+Conditions:
+  NeedsMfa: !Equals [!Ref DeployRequiresMfa, "true"]
+  HasAuditor: !Not [!Equals [!Ref AuditPrincipal, ""]]
+
+Resources:
+  Key:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub "${Name}: audit record, Terraform state and alarms"
+      EnableKeyRotation: true
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RolesByTheirOwnPolicies
+            Effect: Allow
+            Principal: {AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"}
+            Action: "kms:*"
+            Resource: "*"
+          # The deploy role's own boundary refuses these as well, so ending this key takes an administrator who changes this
+          # policy first. Both steps ring an alarm.
+          - Sid: NobodyEndsIt
+            Effect: Deny
+            Principal: "*"
+            Action: ["kms:ScheduleKeyDeletion", "kms:DisableKey"]
+            Resource: "*"
+            Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:aws:iam::${AWS::AccountId}:role/${Name}-deploy"}}
+          - Sid: Trail
+            Effect: Allow
+            Principal: {Service: cloudtrail.amazonaws.com}
+            Action: ["kms:GenerateDataKey*", "kms:DescribeKey", "kms:Decrypt"]
+            Resource: "*"
+            Condition: {StringEquals: {"aws:SourceArn": !Sub "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${Name}"}}
+          - Sid: AlarmsAndConfig
+            Effect: Allow
+            Principal: {Service: [cloudwatch.amazonaws.com, budgets.amazonaws.com, config.amazonaws.com]}
+            Action: ["kms:GenerateDataKey*", "kms:Decrypt"]
+            Resource: "*"
+            Condition: {StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}}
+          - Sid: Events # EventBridge sends no source to a topic's key or policy, so there is nothing to put in a condition
+            Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: ["kms:GenerateDataKey*", "kms:Decrypt"]
+            Resource: "*"
+          - Sid: Logs
+            Effect: Allow
+            Principal: {Service: !Sub "logs.${AWS::Region}.amazonaws.com"}
+            Action: ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+            Resource: "*"
+            Condition: {ArnLike: {"kms:EncryptionContext:aws:logs:arn": !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"}}
+
+  KeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${Name}-record"
+      TargetKeyId: !Ref Key
+
+  # ── the audit record ──
+  Record:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: !GetAtt Key.Arn}
+      LifecycleConfiguration:
+        Rules:
+          - Id: keep
+            Status: Enabled
+            ExpirationInDays: !Ref KeepRecordDays
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}
+
+  RecordPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Record
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: TlsOnly, Effect: Deny, Principal: "*", Action: "s3:*", Resource: [!GetAtt Record.Arn, !Sub "${Record.Arn}/*"], Condition: {Bool: {"aws:SecureTransport": "false"}}}
+          # Nobody erases it. Deleting the account's record on purpose means an administrator removing this policy first.
+          - {Sid: NobodyErases, Effect: Deny, Principal: "*", Action: ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration"], Resource: [!GetAtt Record.Arn, !Sub "${Record.Arn}/*"]}
+          - {Sid: TrailReadsAcl, Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: "s3:GetBucketAcl", Resource: !GetAtt Record.Arn, Condition: {StringEquals: {"aws:SourceArn": !Sub "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${Name}"}}}
+          - {Sid: TrailWrites, Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: "s3:PutObject", Resource: !Sub "${Record.Arn}/AWSLogs/${AWS::AccountId}/*", Condition: {StringEquals: {"aws:SourceArn": !Sub "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${Name}", "s3:x-amz-acl": bucket-owner-full-control}}}
+          - {Sid: ConfigChecks, Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: ["s3:GetBucketAcl", "s3:ListBucket"], Resource: !GetAtt Record.Arn, Condition: {StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}}}
+          - {Sid: ConfigWrites, Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: "s3:PutObject", Resource: !Sub "${Record.Arn}/config/AWSLogs/${AWS::AccountId}/Config/*", Condition: {StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId, "s3:x-amz-acl": bucket-owner-full-control}}}
+
+  TrailLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 400
+      KmsKeyId: !GetAtt Key.Arn
+
+  TrailLogRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: "sts:AssumeRole", Condition: {StringEquals: {"aws:SourceArn": !Sub "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${Name}"}}}]
+      Policies:
+        - PolicyName: write
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{Effect: Allow, Action: ["logs:CreateLogStream", "logs:PutLogEvents"], Resource: !GetAtt TrailLog.Arn}]
+
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: RecordPolicy
+    Properties:
+      TrailName: !Ref Name
+      IsLogging: true
+      S3BucketName: !Ref Record
+      KMSKeyId: !GetAtt Key.Arn
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+      CloudWatchLogsLogGroupArn: !GetAtt TrailLog.Arn
+      CloudWatchLogsRoleArn: !GetAtt TrailLogRole.Arn
+      AdvancedEventSelectors:
+        - Name: Every change and read of the account
+          FieldSelectors: [{Field: eventCategory, Equals: [Management]}]
+        # So an attempt on a backup is on the record. The record's own bucket is left out: each delivery would record itself.
+        - Name: Writes and deletes in every other bucket
+          FieldSelectors:
+            - {Field: eventCategory, Equals: [Data]}
+            - {Field: resources.type, Equals: ["AWS::S3::Object"]}
+            - {Field: readOnly, Equals: ["false"]}
+            - {Field: resources.ARN, NotStartsWith: [!Sub "${Record.Arn}/"]}
+
+  # ── Terraform's state ──
+  State:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: !GetAtt Key.Arn}
+      LifecycleConfiguration:
+        Rules: [{Id: old-versions, Status: Enabled, NoncurrentVersionExpiration: {NoncurrentDays: 180}, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}}]
+
+  StatePolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref State
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: TlsOnly, Effect: Deny, Principal: "*", Action: "s3:*", Resource: [!GetAtt State.Arn, !Sub "${State.Arn}/*"], Condition: {Bool: {"aws:SecureTransport": "false"}}}
+          - {Sid: KeepHistory, Effect: Deny, Principal: "*", Action: ["s3:DeleteObjectVersion", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration"], Resource: [!GetAtt State.Arn, !Sub "${State.Arn}/*"]}
+
+  # S3's own lock file needs Terraform 1.10. This works with every version the stack accepts.
+  Lock:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: LockID, AttributeType: S}]
+      KeySchema: [{AttributeName: LockID, KeyType: HASH}]
+      SSESpecification: {SSEEnabled: true, SSEType: KMS, KMSMasterKeyId: !GetAtt Key.Arn}
+      # No point-in-time recovery: it holds a lock for as long as a command runs, and deleting it would leave a backup behind.
+
+  # ── the role that builds, and what it can never do ──
+  # A boundary caps a role whatever its policies say. RolesCarryIt makes every role it creates carry the same boundary, so it
+  # can't make itself a stronger one.
+  Boundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "${Name}-boundary"
+      Description: What no role built here can do
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: Everything, Effect: Allow, Action: "*", Resource: "*"}
+          - Sid: OtherRegions # these few services have no region, and AWS answers for them from us-east-1
+            Effect: Deny
+            NotAction: ["iam:*", "sts:*", "budgets:*", "ce:*", "health:*", "support:*", "pricing:*", "s3:ListAllMyBuckets", "ec2:DescribeRegions"]
+            Resource: "*"
+            Condition: {StringNotEquals: {"aws:RequestedRegion": !Ref AWS::Region}}
+          - {Sid: TheTrail, Effect: Deny, Action: ["cloudtrail:Delete*", "cloudtrail:Put*", "cloudtrail:Stop*", "cloudtrail:Update*"], Resource: "*"}
+          - {Sid: TheRecord, Effect: Deny, Action: ["s3:Delete*", "s3:Put*"], Resource: [!GetAtt Record.Arn, !Sub "${Record.Arn}/*"]}
+          - {Sid: TheRecordsLog, Effect: Deny, Action: ["logs:DeleteLogGroup", "logs:DeleteLogStream", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey"], Resource: [!GetAtt TrailLog.Arn, !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TrailLog}"]}
+          - {Sid: TheStatesHistory, Effect: Deny, Action: ["s3:DeleteObjectVersion", "s3:DeleteBucket*", "s3:PutBucket*", "s3:PutLifecycleConfiguration", "s3:PutEncryptionConfiguration"], Resource: [!GetAtt State.Arn, !Sub "${State.Arn}/*"]}
+          - {Sid: TheRecordsKey, Effect: Deny, Action: ["kms:ScheduleKeyDeletion", "kms:Disable*", "kms:PutKeyPolicy"], Resource: !GetAtt Key.Arn}
+          - Sid: AccountDefaults # encryption, public buckets and snapshots, metadata, passwords: set by stack.py bootstrap
+            Effect: Deny
+            Action: ["ec2:DisableEbsEncryptionByDefault", "ec2:DisableSnapshotBlockPublicAccess", "ec2:EnableSnapshotBlockPublicAccess", "ec2:DisableImageBlockPublicAccess", "ec2:ModifyInstanceMetadataDefaults", "ec2:EnableSerialConsoleAccess", "s3:PutAccountPublicAccessBlock", "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy"]
+            Resource: "*"
+          - Sid: Detectors
+            Effect: Deny
+            Action: ["guardduty:DeleteDetector", "securityhub:DisableSecurityHub", "securityhub:BatchDisableStandards", "config:StopConfigurationRecorder", "config:DeleteConfigurationRecorder", "config:DeleteDeliveryChannel", "access-analyzer:DeleteAnalyzer", "inspector2:Disable"]
+            Resource: "*"
+          - Sid: OnlyDeployEndsKeysAndBackups
+            Effect: Deny
+            Action: ["kms:ScheduleKeyDeletion", "kms:DisableKey", "backup:Delete*", "backup:Put*", "backup:Update*", "s3:BypassGovernanceRetention", "s3:DeleteObject*", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration", "s3:PutObjectRetention"]
+            Resource: "*"
+            Condition: {ArnNotEquals: {"aws:PrincipalArn": !Sub "arn:aws:iam::${AWS::AccountId}:role/${Name}-deploy"}}
+          - Sid: OnlyRecordedSessions # no tunnels, no SSH, no command by another document
+            Effect: Deny
+            Action: "ssm:StartSession"
+            NotResource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/*", !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/SSM-SessionManagerRunShell"]
+          - {Sid: LongLivedKeys, Effect: Deny, Action: ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"], Resource: "*"}
+          - {Sid: TheAccount, Effect: Deny, Action: ["organizations:*", "account:*"], Resource: "*"}
+          - {Sid: RolesCarryIt, Effect: Deny, Action: "iam:CreateRole", Resource: "*", Condition: {StringNotEquals: {"iam:PermissionsBoundary": !Sub "arn:aws:iam::${AWS::AccountId}:policy/${Name}-boundary"}}}
+          - {Sid: AndKeepIt, Effect: Deny, Action: ["iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary"], Resource: "*"}
+          - Sid: ThisFile
+            Effect: Deny
+            Action: ["iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:Put*", "iam:Set*", "iam:Update*"]
+            Resource:
+              - !Sub "arn:aws:iam::${AWS::AccountId}:policy/${Name}-boundary"
+              - !Sub "arn:aws:iam::${AWS::AccountId}:role/${Name}-deploy"
+              - !Sub "arn:aws:iam::${AWS::AccountId}:role/${Name}-audit"
+              - !GetAtt TrailLogRole.Arn
+
+  Deploy:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Name}-deploy"
+      Description: Builds and changes this account's amux server
+      MaxSessionDuration: 14400
+      PermissionsBoundary: !Ref Boundary
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/AdministratorAccess"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {AWS: !Ref DeployPrincipals}
+            Action: "sts:AssumeRole"
+            Condition:
+              StringEquals: {"sts:RoleSessionName": !Ref DeploySessionNames}
+              Bool: !If [NeedsMfa, {"aws:MultiFactorAuthPresent": "true"}, !Ref "AWS::NoValue"]
+
+  Audit:
+    Type: AWS::IAM::Role
+    Condition: HasAuditor
+    Properties:
+      RoleName: !Sub "${Name}-audit"
+      Description: Reads the account's settings. Never the contents of a backup, a log archive or a secret
+      MaxSessionDuration: 3600 # no boundary: it only reads, and it has to look in every region
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/SecurityAudit", "arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {AWS: !Ref AuditPrincipal}, Action: "sts:AssumeRole"}
+      Policies:
+        - PolicyName: verify
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow # what verify.py reads that the two policies above leave out
+                Resource: "*"
+                Action: ["backup:Describe*", "backup:Get*", "backup:List*", "cognito-idp:DescribeUserPool", "cognito-idp:GetUserPoolMfaConfig", "cognito-idp:ListUserPools", "ec2:GetEbsEncryptionByDefault", "ec2:GetInstanceMetadataDefaults", "ec2:GetSnapshotBlockPublicAccessState", "inspector2:BatchGetAccountStatus", "inspector2:List*", "securityhub:Get*", "wafv2:Get*", "wafv2:List*", "route53resolver:Get*", "route53resolver:List*", "servicequotas:Get*", "servicequotas:List*", "tag:GetResources", "budgets:ViewBudget", "ssm:GetDocument", "cloudformation:ListStackResources"]
+              - Effect: Deny
+                Resource: "*"
+                Action: ["s3:GetObject", "s3:GetObjectVersion", "secretsmanager:GetSecretValue", "ssm:GetParameter*", "ssm:StartSession", "ssm:SendCommand", "sts:AssumeRole", "cognito-idp:DescribeUserPoolClient"]
+
+Outputs:
+  KeyArn: {Value: !GetAtt Key.Arn}
+  RecordBucket: {Value: !Ref Record}
+  StateBucket: {Value: !Ref State}
+  LockTable: {Value: !Ref Lock}
+  TrailName: {Value: !Ref Trail}
+  TrailLogGroup: {Value: !Ref TrailLog}
+  BoundaryArn: {Value: !Ref Boundary}
+  DeployRoleArn: {Value: !GetAtt Deploy.Arn}
+  AuditRoleArn:
+    Condition: HasAuditor
+    Value: !GetAtt Audit.Arn

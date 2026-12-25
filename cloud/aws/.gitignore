@@ -1,0 +1,4 @@
+# The provider lock file pins the exact provider builds: it is committed here (the root .gitignore hides it elsewhere).
+!.terraform.lock.hcl
+backend.tf
+*.tfplan

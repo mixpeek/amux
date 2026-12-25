@@ -1,0 +1,6 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "OnlyDeployEndsKeysAndBackups", "Effect": "Deny", "Action": ["kms:ScheduleKeyDeletion", "kms:DisableKey", "backup:DeleteRecoveryPoint", "backup:UpdateRecoveryPointLifecycle", "backup:DeleteBackupVault", "backup:DeleteBackupPlan", "backup:UpdateBackupPlan", "backup:DeleteBackupVaultLockConfiguration", "backup:PutBackupVaultLockConfiguration", "backup:DeleteBackupVaultAccessPolicy", "backup:PutBackupVaultAccessPolicy", "s3:BypassGovernanceRetention", "s3:PutObjectRetention", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration", "s3:DeleteObjectVersion"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/*-deploy"}}}
+  ]
+}

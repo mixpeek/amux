@@ -1,0 +1,251 @@
+# One customer's amux server in its own AWS account
+
+These files build a private amux server in an AWS account that starts empty, check it, and delete it again. The account needs no AWS organization and nothing from any other account.
+
+| File | What it is |
+|---|---|
+| `bootstrap.yaml` | Made by the account's administrator: the audit record, Terraform's state, the deploy role and what that role can never do |
+| `account/` | Terraform: AWS's detectors, the alarms on the account, the budget |
+| `server/` | Terraform: network, front door, sign-in, the machine, backups, alarms on the server |
+| `server/setup.sh` | Runs on the server, before and after `cloud/desktop/bootstrap.sh` |
+| `stack.py` | The commands below |
+| `verify.py` | Measures the account against 41 controls, and compares what is there with what was planned. Reads only |
+| `scp/` | The same refusals as policies for an AWS organization. Nothing here applies them |
+
+What a visitor passes on the way in: the web firewall, then the load balancer, which sends anyone without a session to Amazon Cognito (password and authenticator app). It adds a signed statement of who they are, and `amux-door` on the server checks that signature again. The server has no public address, and only the load balancer's two networks can reach it.
+
+What the server can reach on the way out: the names in `egress_domains`, over HTTPS. Any other name does not resolve and is logged. A proxy on the server holds the same list for connections.
+
+## Before the first build
+
+**By hand, once per account.** AWS has no way to do these from an empty account without a person:
+
+1. Create the AWS account.
+2. Give the root user a second factor. Make no access key for it.
+3. Create one administrator with a second factor. Sign in with `aws login --profile acme-admin` (AWS CLI 2.32 or later). It gives a session of a few hours, and no access key is stored anywhere. `stack.py` refuses a stored key.
+4. If `stack.py quota` says the account is too small, ask for more vCPUs. It prints the command. New accounts often start below the 4 that a `t3.xlarge` needs.
+
+**On your machine:** Terraform 1.5.7 or later, the AWS CLI, and Python 3.9 or later with `boto3`.
+
+**A folder of values**, outside this repository. `bootstrap.json`:
+
+```json
+{
+  "account_id": "111122223333",
+  "region": "us-east-2",
+  "name": "acme",
+  "environment": "rehearsal",
+  "deploy_principals": ["arn:aws:iam::111122223333:user/dana"],
+  "deploy_session_names": ["dana"],
+  "deploy_requires_mfa": true,
+  "audit_principal": "arn:aws:iam::111122223333:user/lee"
+}
+```
+
+`account.tfvars`:
+
+```hcl
+alert_emails = ["ops@example.com"]
+budget_usd   = 350
+```
+
+`server.tfvars`:
+
+```hcl
+name         = "acme-team"
+domain       = "team.example.com"
+ami_id       = "ami-..."                                 # command below
+amux_commit  = "<40 characters>"                         # a commit on main
+amux_image   = "ghcr.io/mixpeek/amux@sha256:<64 characters>" # the image CI built from it
+owner_emails = ["dana@example.com"]
+members      = "lee@example.com:global sam@example.com:group:ops"
+staff = {                                                # who may open a session on the server
+  dana = { principal = "arn:aws:iam::111122223333:user/dana", root = true }
+}
+```
+
+Everything else has a default, listed in `account/variables.tf` and `server/variables.tf`. Find the Ubuntu 24.04 image with:
+
+```bash
+aws ssm get-parameter --region us-east-2 --query Parameter.Value --output text \
+  --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+```
+
+`environment` decides one thing. A `rehearsal` can be deleted whole, with every backup, if that starts within three days. A `live` account keeps its protections, and `stack.py delete` refuses it.
+
+`stack.py` writes `account.built.json` and `server.built.json` into the folder: what was planned and what was made. `verify.py` needs them, and they hold names only.
+
+## Create
+
+```bash
+V=~/acme-values; A="--profile acme-admin"; M="--mfa-serial arn:aws:iam::111122223333:mfa/dana"
+cloud/aws/stack.py quota     $V $A
+cloud/aws/stack.py bootstrap $V $A
+cloud/aws/stack.py account   $V $A $M
+cloud/aws/stack.py server    $V $A $M      # stops for the DNS records
+cloud/aws/stack.py server    $V $A $M      # the rest
+```
+
+Every command may be run again and goes on from where things stand. `account` and `server` show their plan and ask first; `--yes` skips that. An authenticator code works once, so wait for a new one between commands.
+
+**By hand, during the build.** Each command prints its own when it gets there:
+
+| After | Do | Why it isn't automatic |
+|---|---|---|
+| `account` | Confirm AWS's email at each alert address | AWS wants the reader's consent |
+| first `server` | Make the certificate's DNS record, and leave it | The domain's DNS is outside this account |
+| first `server` | Add `CAA 0 issue "amazon.com"` on the parent domain, if it has CAA records that don't name Amazon | Without it AWS refuses the certificate, now and at each renewal |
+| second `server` | Point the domain at the load balancer, **not proxied** | Same |
+| second `server` | Put in the two secrets. The server waits an hour for them | So no secret passes through Terraform |
+| second `server` | Create each person in Cognito. The email must match `owner_emails` or `members` | People are added on purpose, one at a time |
+
+Follow the first boot in CloudWatch. It ends with `verdict=aws_setup_done`:
+
+```bash
+aws logs tail --region us-east-2 --follow <the log group ending in /server> --log-stream-name-prefix <instance id>/amux-aws
+```
+
+The log starts once the CloudWatch agent is on, near the end. Before that, or if it never appears, `aws ec2 get-console-output --latest --instance-id <instance id>` shows why.
+
+Then measure it:
+
+```bash
+cloud/aws/verify.py $V $A --md controls.md --json controls.json
+```
+
+A control it could not read says `not measured` and is never counted as a pass. On the first day three controls can fail honestly: the daily copy has not run yet, Security Hub is still reading the account, and Inspector may name Ubuntu packages waiting for an update.
+
+## Look after the server
+
+There is no SSH. Each person in `staff` takes their own role, with a second factor, and gets a session as a Linux user of their own. It has no password and no sudo. AWS records what is typed and printed to CloudWatch and to the encrypted backup bucket, and refuses to start a session when either is missing or not encrypted. Tunnels and every other kind of session are refused.
+
+```bash
+aws ssm start-session --region us-east-2 --target <instance id> --profile <your staff role>
+```
+
+Work that needs root goes through one named command, for people with `root = true`. The script and the reason are written to CloudWatch before it runs. If they can't be, it does not run.
+
+```bash
+aws ssm send-command --region us-east-2 --document-name acme-team-root --instance-ids <instance id> --profile <your staff role> \
+  --parameters "reason=Check why the disk filled up,script=$(base64 < check.sh | tr -d '\n')"
+aws ssm get-command-invocation --region us-east-2 --command-id <id> --instance-id <instance id> --query StandardOutputContent --output text
+```
+
+## Change people, the address or a setting
+
+Edit `server.tfvars`, run `stack.py server`, then tell the server to read it:
+
+```bash
+aws ssm send-command --region us-east-2 --document-name acme-team-apply --instance-ids <instance id>
+```
+
+A name taken out of `members` is out after that command. Delete the person in Cognito too: `aws cognito-idp admin-delete-user`.
+
+`ami_id` is different. Changing it **replaces the server**, so only change it to restore one.
+
+## Update amux
+
+Nothing updates by itself. Copy the server, record the new version, then install it.
+
+```bash
+aws backup start-backup-job --region us-east-2 --backup-vault-name <backup_vault> --iam-role-arn <backup_role_arn> \
+  --resource-arn arn:aws:ec2:us-east-2:<account>:instance/<instance id> --lifecycle DeleteAfterDays=7
+aws backup describe-backup-job --region us-east-2 --backup-job-id <id>   # wait for COMPLETED
+# server.tfvars: the new amux_commit and amux_image, then:
+cloud/aws/stack.py server $V $A $M
+aws ssm send-command --region us-east-2 --document-name acme-team-update --instance-ids <instance id> --parameters digest=sha256:<64 characters>
+```
+
+`update.sh` checks the image's signature, and puts the previous version back if the new one does not answer. To go back later, do the same with the old commit and digest.
+
+## Restore
+
+A new server replaces the old one. It comes from the newest daily copy, and the database is then brought up to the last minute that reached S3. The account's quota has room for one server, so the old one stops first and amux is down meanwhile.
+
+```bash
+aws backup list-recovery-points-by-backup-vault --region us-east-2 --backup-vault-name <backup_vault> \
+  --query 'reverse(sort_by(RecoveryPoints,&CreationDate))[].[CreationDate,Status,RecoveryPointArn]' --output table
+```
+
+In `server.tfvars`:
+
+```hcl
+ami_id                = "ami-..."            # the end of that recovery point's ARN
+restore_database_from = "i-..."              # the OLD instance's id
+restore_database_at   = ""                   # or a minute, 2027-01-31T14:05:00Z
+```
+
+```bash
+cloud/aws/stack.py server $V $A $M
+```
+
+The server's log shows `verdict=restore_done` with the database's integrity check. If there is no usable daily copy, use the Ubuntu image as `ami_id`: the database comes back, and files in the home folder do not. Afterwards set the two `restore_` values back to `""`. On a live server the old disk is kept: delete it once you are sure.
+
+Rehearse a restore every three months, and before a customer's first day.
+
+## Export a customer's data
+
+```bash
+aws ssm send-command --region us-east-2 --document-name acme-team-export --instance-ids <instance id>
+aws ssm get-command-invocation --region us-east-2 --command-id <id> --instance-id <instance id> --query StandardOutputContent --output text
+aws s3 presign --region us-east-2 --expires-in 3600 s3://<bucket>/export/...      # as the deploy role
+```
+
+It writes two files that last 30 days: `amux.json`, which another amux can import, and the files from the server's home folder. Neither holds a password, key or sign-in.
+
+## Delete a rehearsal
+
+```bash
+cloud/aws/stack.py delete $V server    $A $M
+cloud/aws/stack.py delete $V account   $A
+cloud/aws/stack.py delete $V bootstrap $A
+cloud/aws/stack.py leftovers $V        $A
+# a day later:
+cloud/aws/stack.py delete $V server --finish $A
+cloud/aws/stack.py leftovers $V        $A
+```
+
+**Start within three days of the build.** The backup vault is locked, and for three days, the shortest AWS allows, that lock can still be taken off. After that nobody can delete a copy before its 7 days, AWS included. `delete` reads the lock's date first. If it has passed, it changes nothing and says how to stop new copies and when to come back.
+
+The ledger's bucket is locked for one day in a rehearsal, and nothing shortens that either. `delete server` leaves it, `leftovers` lists it as pending, and `--finish` removes it the next day. It does not stop a new build.
+
+The last two deletes run as the administrator, because the deploy role is not allowed to turn a detector off or erase the record. Then remove the DNS records.
+
+`leftovers` reads every enabled region and lists what is still there, what is waiting out a time AWS sets, and every service it could not read. Exit status 0 means nothing is left, 1 means something is left or pending, and 2 means it could not look everywhere.
+
+**Building again the same day works.** What AWS holds on to does not block it:
+
+| Held by AWS | What the files do |
+|---|---|
+| KMS keys, destroyed after 7 days at the earliest | The alias goes at once, and the next build makes a new key |
+| Names of buckets, secrets, log groups, the sign-in address and the backup vault | Each build puts a new random ending on them |
+| Backups in the vault, and old versions in the buckets | A rehearsal deletes them first, inside the three days |
+| The locked ledger bucket | Left for `--finish`, under a name the next build does not use |
+| A log group that a late delivery brings back | `delete` looks again for two minutes and removes it |
+| GuardDuty, Config, Security Hub and Access Analyzer allow one of each | `stack.py account` takes over one that is already on |
+| Config's service role | Taken over when it is there |
+
+The account defaults stay on after a delete: no public buckets, encrypted disks, metadata by token. They cost nothing and the next build sets them again.
+
+## When an agreement ends (live)
+
+1. Export the data, as above.
+2. Take a final copy and keep it 30 days: the `start-backup-job` command above with `DeleteAfterDays=30`. Tag it with the date it goes.
+3. Remove the DNS record. Remove everyone from `members`.
+4. After 30 days, with the customer's agreement in writing: stop new copies by deleting the backup plan's selection, and wait until the vault is empty. Then turn off termination protection on the bootstrap stack, set `environment` to `rehearsal`, run `stack.py server` so the protections come off, and delete as above.
+5. The ledger's bucket stays until its last lock ends, 400 days after the last checkpoint. It holds signatures and hashes, no customer content. The account can't be fully emptied before then.
+
+## What the deploy role can never do
+
+`bootstrap.yaml` puts a boundary on it, and on every role it makes: stop or change the trail, erase the record or its key, work outside the one region, turn off encryption by default or the public access block, turn off a detector, create a user or an access key, open any session but the recorded one, or make a role without the same boundary.
+
+Only the deploy role can delete a backup, take off a lock, change how long something is kept, or end the server's key. The buckets, the vault and the key say so themselves, so that holds for an administrator too: they would have to take the deploy role, by name. An administrator can still stop the trail in an account on its own, because AWS has no other place to refuse it. That rings an alarm.
+
+**In an organization**, attach the three files in `scp/` to the customer's account, after `stack.py bootstrap`. Then nobody in that account can do any of it, the administrator included. AWS does not apply such policies to the organization's own management account, so keep every customer in a member account. Detach them before `stack.py delete $V account`.
+
+## Tests
+
+```bash
+python3 -m unittest cloud/aws/test_aws.py                          # no credentials, in CI
+cd cloud/aws/server && terraform init -backend=false && terraform test   # Terraform 1.7+, builds against a pretend AWS
+```

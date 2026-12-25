@@ -1,0 +1,45 @@
+#!/bin/bash
+# user_data of an amux server (cloud/aws/server/server.tf). It holds no secret and nothing about the customer: anyone who
+# can describe the instance can read it. It installs /usr/local/sbin/amux-aws-apply and runs it. That reads the server's
+# settings, checks out the pinned commit and hands over to cloud/aws/server/setup.sh from it. Every later change runs the
+# same command (the <name>-apply document). journalctl -t amux-aws has the output.
+set -euo pipefail
+exec > >(tee -a /var/log/amux-aws.log /dev/console | logger -t amux-aws) 2>&1   # the console too: aws ec2 get-console-output
+export AMUX_AWS_LOGGED=1
+trap 'echo "verdict=aws_first_boot_failed line=$LINENO"' ERR
+
+# Only port 443 leaves this network.
+sed -i 's|http://|https://|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
+export DEBIAN_FRONTEND=noninteractive
+apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 update -qq
+apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 install -y -qq --no-install-recommends git jq python3-boto3 gnupg curl ca-certificates >/dev/null
+
+install -d -m 755 /etc/amux /opt/amux
+printf 'REGION=%s\nSETTINGS=%s\n' '${region}' '${settings}' > /etc/amux/aws-where
+
+cat > /usr/local/sbin/amux-aws-apply <<'EOF'
+#!/bin/bash
+# Bring this server in line with its settings in AWS. Safe to run again.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+. /etc/amux/aws-where
+umask 077
+python3 - "$REGION" "$SETTINGS" > /etc/amux/aws.json.new <<'PY'
+import sys, boto3
+print(boto3.client("ssm", region_name=sys.argv[1]).get_parameter(Name=sys.argv[2])["Parameter"]["Value"])
+PY
+jq -e '.commit | test("^[0-9a-f]{40}$")' /etc/amux/aws.json.new >/dev/null
+mv /etc/amux/aws.json.new /etc/amux/aws.json
+umask 022
+commit=$(jq -r .commit /etc/amux/aws.json)
+src=/opt/amux/src
+[ -d $src/.git ] || git init -q $src
+git -C $src remote get-url origin >/dev/null 2>&1 || git -C $src remote add origin "$(jq -r .repo /etc/amux/aws.json)"
+git -C $src cat-file -e "$commit^{commit}" 2>/dev/null || git -C $src fetch -q --depth 1 origin "$commit"
+git -C $src checkout -q --force --detach "$commit"
+[ "$(git -C $src rev-parse HEAD)" = "$commit" ]
+chown -R root:root $src; chmod -R go-w $src
+exec bash $src/cloud/aws/server/setup.sh
+EOF
+chmod 755 /usr/local/sbin/amux-aws-apply
+/usr/local/sbin/amux-aws-apply
