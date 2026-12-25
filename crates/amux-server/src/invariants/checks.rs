@@ -1304,6 +1304,14 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("app_lands", "created_at", false),
     ("app_lands", "finished_at", false),
     ("app_releases", "finished_at", false),
+    // 20261225172643: reviews (api/reviews.rs now()), epoch seconds.
+    ("review_changes", "created_at", false),
+    ("review_versions", "version_at", false),
+    ("reviews", "requested_at", false),
+    ("reviews", "first_response_at", false),
+    ("reviews", "decided_at", false),
+    ("review_events", "at", false),
+    ("review_imports", "read_at", false),
     // 20261224180000: signatures (api/signatures/store.rs now()), epoch seconds.
     ("sig_docs", "updated_at", false),
     ("sig_codes", "at", false),

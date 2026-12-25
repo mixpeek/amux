@@ -772,8 +772,16 @@ fn pids_from_lsof(out: &str, own: u32) -> Vec<u32> {
 /// space-separated tail of `ps -E` (macOS). The last occurrence wins, since on
 /// macOS the command line comes first and may itself mention the variable.
 fn session_from_env(env: &str) -> Option<String> {
+    worker_from_env(env, &["AMUX_SESSION="])
+}
+
+/// Every variable a launch names its worker in. An isolated worker's launch
+/// clears AMUX_SESSION and leaves its name in the others.
+const WORKER_VARS: &[&str] = &["AMUX_SESSION=", "AMUX_WORKER=", "AMUX_ISOLATED_WORKER=", "AMUX_STATUS_WORKER="];
+
+fn worker_from_env(env: &str, vars: &[&str]) -> Option<String> {
     env.split(['\0', ' ', '\n'])
-        .filter_map(|kv| kv.strip_prefix("AMUX_SESSION="))
+        .filter_map(|kv| vars.iter().find_map(|v| kv.strip_prefix(v)))
         .map(str::trim)
         .rfind(|v| !v.is_empty())
         .map(str::to_string)
@@ -855,25 +863,66 @@ const LINEAGE_DEPTH: usize = 4;
 /// process two levels up does. The process and its parents are recorded either
 /// way, so a caller with no worker anywhere above it is still named.
 fn caller_of_pid(pid: u32) -> InferredCaller {
+    caller_of_pid_within(pid, LINEAGE_DEPTH, session_from_env).0
+}
+
+/// [`caller_of_pid`] looking up to `most` parents, and whether it reached the
+/// top of the process tree. "No worker" means nothing if it did not.
+fn caller_of_pid_within(pid: u32, most: usize, named: fn(&str) -> Option<String>) -> (InferredCaller, bool) {
     let mut chain: Vec<String> = Vec::new();
     let mut at = pid;
-    for depth in 0..=LINEAGE_DEPTH {
+    let mut top = false;
+    for depth in 0..=most {
         let up = parent_and_comm(at);
         if let Some((_, comm)) = &up {
             chain.push(comm.clone());
         }
-        if let Some(w) = process_env(at).as_deref().and_then(session_from_env) {
-            return InferredCaller {
+        if let Some(w) = process_env(at).as_deref().and_then(named) {
+            return (InferredCaller {
                 verdict: if depth == 0 { "resolved" } else { "resolved_parent" },
                 pid: Some(pid), worker: Some(w), lineage: Some(chain.join("<")),
-            };
+            }, true);
         }
         match up {
-            Some((ppid, _)) if ppid > 1 && ppid != std::process::id() && depth < LINEAGE_DEPTH => at = ppid,
-            _ => break,
+            Some((ppid, _)) if ppid > 1 && ppid != std::process::id() && depth < most => at = ppid,
+            Some((ppid, _)) => {
+                top = ppid <= 1 || ppid == std::process::id();
+                break;
+            }
+            None => break,
         }
     }
-    InferredCaller { verdict: "no_session", pid: Some(pid), worker: None, lineage: (!chain.is_empty()).then(|| chain.join("<")) }
+    (InferredCaller { verdict: "no_session", pid: Some(pid), worker: None, lineage: (!chain.is_empty()).then(|| chain.join("<")) }, top)
+}
+
+/// Whether the local process on the other end of `peer_port` runs under a
+/// worker: `Ok(Some(worker))`, `Ok(None)` when it was followed to the top of
+/// the process tree and no worker is above it, `Err(why)` when that could not
+/// be established. For a decision only a person may make (api/reviews.rs).
+pub(crate) async fn worker_behind(peer_port: u16) -> Result<Option<String>, &'static str> {
+    let task = tokio::task::spawn_blocking(move || {
+        let args = ["-nP".to_string(), format!("-iTCP:{peer_port}"), "-sTCP:ESTABLISHED".into(), "-Fp".into()];
+        let out = LSOF_PATHS.iter().find_map(|bin| std::process::Command::new(bin).args(&args).output().ok()).ok_or("lsof is not installed")?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let own = std::process::id();
+        let pids = pids_from_lsof(&text, own);
+        let Some(&pid) = pids.first() else {
+            // Our own end is still open and nobody visible holds the other: it
+            // belongs to another user (the Tailscale proxy, say). Workers run as
+            // this user, so theirs are always visible. Our end gone too means the
+            // caller hung up before it could be looked at.
+            return if text.lines().any(|l| l == format!("p{own}")) { Ok(None) } else { Err("the caller hung up before it could be traced") };
+        };
+        match caller_of_pid_within(pid, 40, |e| worker_from_env(e, WORKER_VARS)) {
+            (InferredCaller { worker: Some(w), .. }, _) => Ok(Some(w)),
+            (_, true) => Ok(None),
+            (_, false) => Err("its parent processes could not be read"),
+        }
+    });
+    match tokio::time::timeout(std::time::Duration::from_secs(8), task).await {
+        Ok(Ok(r)) => r,
+        _ => Err("the lookup took too long"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5972,6 +6021,11 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/land/approvals/reject",
         methods: &["POST"],
     },
+    // Who reviewed which version of a change (api/reviews.rs).
+    RouteEntry { path: "/api/reviews", methods: &["GET", "POST"] },
+    RouteEntry { path: "/api/reviews/{id}", methods: &["GET"] },
+    RouteEntry { path: "/api/reviews/{id}/decide", methods: &["POST"] },
+    RouteEntry { path: "/api/reviews/{id}/withdraw", methods: &["POST"] },
     RouteEntry {
         path: "/api/schedules/{id}/reown",
         methods: &["POST"],

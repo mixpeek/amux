@@ -4646,6 +4646,7 @@ pub const SESSION_SCOPED_FIELDS: &[(&str, RenameDisposition)] = &[
     ("issues", RenameDisposition::Migrate),
     ("issues.reviewer", RenameDisposition::Migrate),
     ("issues.shepherd", RenameDisposition::Migrate),
+    ("reviews.reviewer", RenameDisposition::Migrate),
     ("issues.requested_by", RenameDisposition::Migrate),
     ("issues.callback_session", RenameDisposition::Migrate),
     // RR-0052: the lease holder is the lane's own live claim. Left on the old
@@ -4759,7 +4760,7 @@ pub fn simple_rename_tables() -> Vec<&'static str> {
         .collect()
 }
 
-pub const RENAME_MIGRATIONS: [(&str, &str); 16] = [
+pub const RENAME_MIGRATIONS: [(&str, &str); 20] = [
     (
         "issues",
         "UPDATE issues SET session=?1 WHERE session=?2 AND deleted IS NULL",
@@ -4845,6 +4846,26 @@ pub const RENAME_MIGRATIONS: [(&str, &str); 16] = [
     (
         "_amux_approval_cards.requester",
         "UPDATE _amux_approval_cards SET requester = ?1 WHERE requester = ?2 AND decided_at IS NULL",
+    ),
+    // Reviews (api/reviews.rs): who still owes an answer, who asked, and who
+    // wrote it (nobody reviews their own change). review_events keeps the
+    // name each step was taken under. OR IGNORE: the new name may already
+    // have reviewed the same version.
+    (
+        "reviews.reviewer",
+        "UPDATE OR IGNORE reviews SET reviewer = ?1 WHERE reviewer = ?2 AND reviewer_kind = 'worker'",
+    ),
+    (
+        "reviews.requester",
+        "UPDATE reviews SET requester = ?1 WHERE requester = ?2 AND requester_kind = 'worker'",
+    ),
+    (
+        "reviews.author",
+        "UPDATE reviews SET author = ?1 WHERE author = ?2 AND author_kind = 'worker'",
+    ),
+    (
+        "review_changes.author",
+        "UPDATE review_changes SET author = ?1 WHERE author = ?2",
     ),
 ];
 
