@@ -14,7 +14,6 @@ async function setup(page: Page) {
   });
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: [{name: 'up-worker', running: true, status: 'idle', dir: '/tmp/up'}]}));
   await page.route(/\/api\/sessions\/up-worker\/peek\?/, r => r.fulfill({json: {name: 'up-worker', live: 'Worker output', history: ''}}));
-  await page.route(/\/api\/sessions\/up-worker\/subagents$/, r => r.fulfill({json: {session: 'up-worker', subagents: []}}));
   await page.goto('/', {waitUntil: 'domcontentloaded'});
   await page.waitForFunction(() => typeof (window as any).openPeek === 'function');
   await page.evaluate(() => (window as any).openPeek('up-worker'));

@@ -20190,7 +20190,6 @@ function setPeekTab(tab) {
   // The chips and Send/Queue follow the composer's target (worker or chat).
   { const c = document.getElementById('peek-chips'); if (c) renderChips(c, '', true); }
   _syncComposerPending();
-  _peekAgentsPaint();
   const bodyShown = tab === 'terminal' || tab === 'cli' || !!chatTarget;
   document.getElementById('peek-terminal-panel').style.display = bodyShown ? '' : 'none';
   document.getElementById('peek-split-wrap').style.display = bodyShown ? '' : 'none';
@@ -24032,7 +24031,6 @@ function openPeek(name, opts) {
   _peekBootReveal('worker_opened', name);
   if (_frozenWorker(name)) return;
   _composerReturn();   // a borrowed composer comes home before this worker's draft loads
-  _peekAgentsReset();
   _vxOnPeekOpen(name);   // switching worker ends another worker's live conversation
   if (_chat.name && _chat.name !== name) _chatUnmount('peek-body');
   _workerRoomJoin(name);
@@ -24267,127 +24265,11 @@ function openPeek(name, opts) {
   _syncUrlHash();
 }
 
-// Read-only terminal navigation. Never send terminal keys to choose a child:
-// a provider may interpret them as composer edits or commands (AMUX-4368).
-let _peekAgents = {session:null, items:[], selected:null, loadedAt:0, loading:false, error:false};
-function _peekAgentsReset() {
-  _peekAgents = {session:null, items:[], selected:null, loadedAt:0, loading:false, error:false};
-  _peekAgentsPaint();
-}
-function _peekAgentsLog(action, extra) {
-  fetch(API + '/api/client-debug', {method:'POST', headers:_authHeaders({'Content-Type':'application/json'}),
-    body:JSON.stringify({kind:'subagent-navigation',action,session:peekSession,ver:APP_VER,...extra})}).catch(()=>{});
-}
-function _peekAgentsPaint() {
-  const nav = document.getElementById('peek-agent-nav');
-  if (!nav) return;
-  const state = _peekAgents;
-  const isChat = _peekTab === 'chat' || (typeof _peekChatTarget === 'function' && !!_peekChatTarget());
-  // Showing or hiding the navigator changes #peek-body's top padding (CSS
-  // :has rule, 58px on phones), which moves the output under a fixed
-  // scrollTop. A selected search hit or message that this leaves out of view
-  // (pushed off the bottom, or under the navigator) is brought back the way a
-  // jump places it (680b0ecd3's CI red: the subagent list arriving pushed a
-  // search hit below a phone's visible output). A selection the user had
-  // already scrolled away from stays where they left it (8e96231f1's CI red).
-  const wasHidden = nav.hidden;
-  const willHide = isChat || (!state.items.length && !state.error);
-  const keepSel = wasHidden !== willHide && !isChat
-    ? document.querySelector('#peek-body .peek-highlight.current, #peek-body .peek-msg-current') : null;
-  const keepWasVisible = !!keepSel && _peekJumpGeometry(keepSel).visible;
-  nav.hidden = willHide;
-  if (keepWasVisible && !_peekJumpGeometry(keepSel).visible) {
-    _peekJumpTo(keepSel);
-    try { amuxTrack('peek_agent_nav_selection_kept', {measured: true, n_considered: 1}); } catch (_) {}
-  }
-  const index = state.selected ? state.items.findIndex(s=>s.id===state.selected.id && s.conversation===state.selected.conversation)+1 : 0;
-  const label = document.getElementById('peek-agent-label');
-  const silent = state.items.filter(s => s.state === 'silent').length;
-  const sel = state.selected;
-  const quiet = sel?.state === 'silent' ? ' · silent '+_peekAgentSilentFor(sel.silent_s) : (!index && silent ? ' · '+silent+' silent' : '');
-  label.textContent = state.error ? 'Agents unavailable' : (index ? 'Agent '+index : 'Main') + ' · '+(index+1)+'/'+(state.items.length+1) + quiet;
-  label.title = state.error ? 'Use either arrow to retry'
-    : (sel?.description || sel?.id || 'Main worker') + (sel?.state === 'silent' ? ' (no transcript writes, waiting on '+(sel.waiting_on||'unknown')+')' : '');
-  nav.querySelectorAll('button').forEach(b=>b.disabled=state.loading);
-  const input=document.getElementById('peek-cmd-input');
-  if (input) { input.placeholder = 'Message…'; input.setAttribute('aria-label', state.selected ? 'Message the main worker' : 'Message the worker'); }
-}
-function _peekAgentSilentFor(sec) {
-  const s = Number(sec) || 0;
-  return s >= 3600 ? Math.floor(s/3600)+'h' : Math.max(1, Math.floor(s/60))+'m';
-}
-async function _peekAgentsLoad(force=false) {
-  const name = peekSession;
-  const state = _peekAgents;
-  if (!name || state.loading || (!force && Date.now()-state.loadedAt<30000)) return;
-  state.session=name; state.loading=true; _peekAgentsPaint();
-  try {
-    const r=await fetch(API+'/api/sessions/'+encodeURIComponent(name)+'/subagents', {headers:_authHeaders(),signal:AbortSignal.timeout(15000)});
-    const data=await r.json();
-    if (!r.ok || data.session!==name || !Array.isArray(data.subagents)) throw new Error('Invalid subagent list');
-    if (_peekAgents!==state || peekSession!==name) return;
-    // Keep the navigation order stable while a child's mtime changes.
-    const ids = s=>s.conversation+':'+s.id;
-    const fresh=new Map(data.subagents.map(s=>[ids(s),s]));
-    const ordered=state.items.filter(s=>fresh.has(ids(s))).map(s=>fresh.get(ids(s)));
-    const known=new Set(ordered.map(ids));
-    const all = ordered.concat(data.subagents.filter(s=>!known.has(ids(s))));
-    const cutoff = Date.now() / 1000 - 300;
-    // A silent subagent stays listed: Claude Code can show it running for hours (MSG-90283).
-    state.items = all.filter(s => s.last_active > cutoff || s.state === 'silent');
-    state.error=false; state.loadedAt=Date.now();
-    _peekAgentsLog('list',{count:state.items.length});
-  } catch(e) {
-    if (_peekAgents!==state || peekSession!==name) return;
-    state.error=true; state.loadedAt=Date.now();
-    _peekAgentsLog('list-failed',{error:String(e)});
-  } finally {
-    state.loading=false;
-    if (_peekAgents===state) _peekAgentsPaint();
-  }
-}
-async function _peekAgentStep(delta) {
-  if (_peekAgents.error) await _peekAgentsLoad(true);
-  const state=_peekAgents;
-  if (state.loading || !state.items.length || !peekSession) return;
-  const index=state.selected ? state.items.findIndex(s=>s.id===state.selected.id && s.conversation===state.selected.conversation)+1 : 0;
-  const next=(index+delta+state.items.length+1)%(state.items.length+1);
-  state.selected=next ? state.items[next-1] : null;
-  hidePeekLoading(); // the parent load indicator does not describe this selected view
-  _peekOpenGeneration++; // invalidate pending parent/child replies on every switch
-  _peekAgentsPaint();
-  _peekAgentsLog('select',{agent:state.selected?.id || 'main'});
-  if (state.selected) {
-    lastPeekHTML='<span class="peek-agent-heading">Loading subagent output…</span>';
-    applyPeekSearch(true,false);
-    await _peekAgentRefresh();
-  } else {
-    lastPeekHTML=_peekEarlierHTML()+_peekHistoryHTML+_lastLiveHTML;
-    applyPeekSearch(true,false);
-    refreshPeek();
-  }
-}
-async function _peekAgentRefresh() {
-  const name=peekSession, state=_peekAgents, selected=state.selected;
-  if (!name || !selected) return;
-  const identity=_peekIdentity(name);
-  const sequence=state.outputSequence=(state.outputSequence || 0)+1;
-  try {
-    const r=await fetch(API+'/api/sessions/'+encodeURIComponent(name)+'/subagents?agent='+encodeURIComponent(selected.id)+'&conversation='+encodeURIComponent(selected.conversation),
-      {headers:_authHeaders(),signal:AbortSignal.timeout(15000)});
-    const data=await r.json();
-    if (!_peekIdentityCurrent(identity) || state!==_peekAgents || state.selected!==selected || state.outputSequence!==sequence) return;
-    if (!r.ok || data.session!==name || data.agent!==selected.id || data.conversation!==selected.conversation || typeof data.output!=='string') throw new Error(data.error || 'Invalid subagent output');
-    const html='<span class="peek-agent-heading">Subagent: '+esc(selected.description || selected.id)+'</span>\n\n'+(data.output ? _peekHtml(data.output) : '<span class="peek-agent-heading">No output yet.</span>');
-    if (lastPeekHTML!==html) {lastPeekHTML=html; applyPeekSearch(true,false);}
-    document.getElementById('peek-status').textContent='Recent subagent output · Updated '+new Date().toLocaleTimeString()+' · v'+APP_VER;
-  } catch(e) {
-    if (!_peekIdentityCurrent(identity) || state!==_peekAgents || state.selected!==selected || state.outputSequence!==sequence) return;
-    lastPeekHTML='<span class="peek-agent-heading">Could not load subagent output. Retrying automatically; use the arrows to switch.</span>';
-    applyPeekSearch(true,false);
-    _peekAgentsLog('output-failed',{agent:selected.id,error:String(e)});
-  }
-}
+// Subagents are reached in the terminal itself: the ↑ Up and ↓ Down chips
+// send real arrow keys, which Claude Code uses to move through its background
+// agents. amux's own floating Main/Agent switcher drew over the output and
+// repeated that (owner, 2026-12-25: "this should just be supported by the up
+// down keyboard buttons").
 
 function closePeek() {
   if (_frozenWorker(null)) return;
@@ -24401,7 +24283,6 @@ function closePeek() {
   _peekFollowBottom = false;
   _workerRoomJoin(null);
   _peekStopBottomWatch();
-  _peekAgentsReset();
   _closePeekFilters();
   _peekLeaseStop();   // AMUX-2634: stop holding the worker's pane at our width
   // Reset peek notes
@@ -27793,7 +27674,7 @@ let _peekLastScrollTop = 0;
 let _peekBottomResize = null, _peekBottomMutation = null, _peekBottomFrame = 0;
 
 function _peekKeepBottom() {
-  if (!_peekFollowBottom || _peekScrollLocked || peekSearchQuery.trim() || _peekAgents.selected || peekSelecting) return;
+  if (!_peekFollowBottom || _peekScrollLocked || peekSearchQuery.trim() || peekSelecting) return;
   const body = document.getElementById('peek-body');
   if (!document.getElementById('peek-overlay').classList.contains('active')) return;
   const gap = body.scrollHeight - body.scrollTop - body.clientHeight;
@@ -28237,7 +28118,6 @@ function _peekAfterConversation(saved, current) {
   return current;
 }
 async function _peekLoadEarlier(options) {
-  if (_peekAgents.selected) return 'subagent-tail';
   // Thin peek already holds the pane's whole tmux scrollback; transcript
   // pages are never drawn there, so loading them can find nothing and the
   // old message ("Earlier output could not be loaded") was false.
@@ -28405,7 +28285,6 @@ function refreshPeek(liveOnly) {
   return request.promise;
 }
 async function _refreshPeekFrame(liveOnly, request) {
-  if (_peekAgents.selected) return _peekAgentRefresh();
   const name = peekSession;
   // The Chat tab shows this worker's companion, not its terminal (AMUX-5350).
   const _chatTarget = _peekChatTarget();
@@ -28437,7 +28316,6 @@ async function _refreshPeekFrame(liveOnly, request) {
     const _et = liveOnly ? _peekLiveEtag : _peekEtag;
     const response = fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/peek?lines=' + lines + (liveOnly ? '&live=1&notrim=1' : '&cols=' + _peekVisibleCols()) + (_cliView ? '&view=terminal' : ''),
       { ...(_et ? { headers: { 'If-None-Match': _et } } : {}), signal: _peekAc.signal });
-    _peekAgentsLoad();
     if (performance.now() - _peekPlanLast > 8000) { _peekPlanLast = performance.now(); _peekLoadPlan(); }
     const r = await response;
     if (!_peekIdentityCurrent(identity)) return;
@@ -28680,7 +28558,6 @@ function _paintPeekRegions(body) {
   // The Chat tab renders into this same element. A terminal tick must not
   // overwrite it; the transcript repaints when the tab switches back.
   if (body.classList.contains('peek-chat')) { _peekChatPaintSkips++; return; }
-  if (_peekAgents.selected) { body.innerHTML=lastPeekHTML; _peekReclassifyPrompts(); return; }
   const hist = _peekEarlierHTML() + _peekHistoryHTML;
   if (!hist && !_lastLiveHTML && lastPeekHTML) { body.innerHTML = lastPeekHTML; _peekReclassifyPrompts(); return; }  // IDB cached open paint
   body.innerHTML = '<div id="pk-hist">' + hist + '</div><div id="pk-live">' + _lastLiveHTML + '</div>';
@@ -28762,7 +28639,7 @@ function applyPeekSearch(keepIndex, doScroll) {
   // search built, unwrap the old highlights instead. A busy worker's live
   // frame changes every second (its status timer), so a new frame swaps only
   // #pk-live and keeps the scrollback DOM, exactly as an unsearched tick does.
-  const hist = _peekAgents.selected ? null : _peekEarlierHTML() + _peekHistoryHTML;
+  const hist = _peekEarlierHTML() + _peekHistoryHTML;
   // Only the standard composition (scrollback + live frame) is split; a
   // cached paint, a selected subagent or any other writer of lastPeekHTML
   // is rebuilt from lastPeekHTML exactly as before.
@@ -29205,14 +29082,8 @@ function _peekJumpGeometry(el) {
   const bounds = body.getBoundingClientRect(), rect = el.getBoundingClientRect();
   const scale = _peekScrollScale(body);
   const viewportTop = bounds.top + body.clientTop * scale;
-  // Padding protects the first line at rest; explicit jumps must also respect
-  // the controls that float above the scrolling output.
-  let inset = Math.max(12, parseFloat(getComputedStyle(body).paddingTop) || 0);
-  for (const control of document.querySelectorAll('#peek-overlay .peek-agent-nav')) {
-    if (!control.getClientRects().length) continue;
-    const r = control.getBoundingClientRect();
-    if (r.bottom > viewportTop && r.top < bounds.bottom) inset = Math.max(inset, (r.bottom - viewportTop) / scale + 6);
-  }
+  // Padding protects the first line at rest.
+  const inset = Math.max(12, parseFloat(getComputedStyle(body).paddingTop) || 0);
   const offset = (rect.top - viewportTop) / scale;
   const max = Math.max(0, body.scrollHeight - body.clientHeight);
   const wanted = Math.max(0, Math.min(max, body.scrollTop + offset - inset));
@@ -29305,7 +29176,7 @@ async function _peekMsgMove(direction, event) {
       _peekNavBeacon('no-targets', prompts, null);
       const label = _peekMsgNavKind === 'all' ? 'messages'
         : ((_MSG_KIND[_peekMsgNavKind] || _MSG_KIND.unknown).label.toLowerCase() + ' messages');
-      const why = earlier === 'subagent-tail' ? 'Only recent subagent output is loaded.' : earlier === 'beginning' ? 'Reached the beginning of the saved output.'
+      const why = earlier === 'beginning' ? 'Reached the beginning of the saved output.'
         : earlier === 'scrollback' ? "Searched this worker's whole terminal scrollback."
         : earlier === 'busy' ? 'Earlier output is still loading; try again in a moment.'
         : earlier === 'stale' || earlier === 'identity-mismatch' ? 'The worker changed while loading; reopen it to search again.'

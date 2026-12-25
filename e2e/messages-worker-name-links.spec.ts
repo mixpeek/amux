@@ -91,7 +91,6 @@ test('a worker name in a worker\'s terminal view is a link that opens that worke
     { name: 'wk-peek-a', running: true, status: 'idle', dir: '/tmp/wk-peek-a' }, ...SESSIONS] }));
   await page.route(/\/api\/sessions\/wk-peek-a\/peek\?/, r => r.fulfill({ json: { name: 'wk-peek-a',
     live: '⏺ Ready: tell amux-trial-sync, and see /tmp/amux-trial-sync/x\n', history: '' } }));
-  await page.route(/\/api\/sessions\/wk-peek-a\/subagents$/, r => r.fulfill({ json: { session: 'wk-peek-a', subagents: [] } }));
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => typeof (window as any).openPeek === 'function'
     && (0, eval)('typeof sessions !== "undefined" && sessions.some(s => s.name === "amux-trial-sync")'));

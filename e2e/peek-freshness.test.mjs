@@ -15,7 +15,7 @@ function fixture() {
     performance:{now:()=>clock}, setTimeout:(fn,ms)=>{timers.set(++timer,{fn,ms}); return timer;}, clearTimeout:id=>timers.delete(id),
     sessions:[{name:'alpha',provider:'codex'}], sessionProvider:s=>s.provider || 'claude',
     peekSession:'alpha', peekSelecting:false, peekSearchQuery:'', API:'', APP_VER:'test',
-    _peekAgents:{selected:null}, _peekAgentsLoad(){}, _peekLoadPlan(){}, _peekPlanLast:10000,
+    _peekLoadPlan(){}, _peekPlanLast:10000,
     _peekIdentity:name=>({name,generation}), _peekIdentityCurrent:id=>id.name===ctx.peekSession && id.generation===generation,
     _peekIdentityDiscard(){}, _peekHasSelection:()=>false, _peekPollBeacon:(action,name,extra)=>beacons.push({action,name,...extra}),
     _peekChatTarget:()=>null, _peekChatPaintSkips:0, _workerRenderer:()=>'terminal', _peekTab:'terminal',   // terminal workers, Chat tab closed

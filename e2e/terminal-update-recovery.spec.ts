@@ -16,7 +16,6 @@ async function boot(page: Page) {
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({json:[{
     name: worker, running: true, status: 'active', dir: '/tmp/terminal-recovery',
   }]}));
-  await page.route(`**/api/sessions/${worker}/subagents`, route => route.fulfill({json:{session:worker,subagents:[]}}));
   await page.route('**/api/client-debug', route => {
     beacons.push(route.request().postDataJSON());
     return route.fulfill({json:{ok:true}});

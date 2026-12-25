@@ -9,8 +9,6 @@ const W = 'send-stuck-w';
 async function open(page: Page) {
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ name: W, running: true, status: 'idle', dir: '/tmp' }] }));
   await page.route(/\/api\/sessions\/send-stuck-w\/peek\?/, r => r.fulfill({ json: { name: W, live: 'ready', history: '' } }));
-  await page.route(/\/api\/sessions\/send-stuck-w\/subagents$/, r => r.fulfill({ json: { session: W, subagents: [] } }));
-  allowUnusedRoute(page, /\/api\/sessions\/send-stuck-w\/subagents$/);
   allowUnusedRoute(page, /\/api\/sessions\/send-stuck-w\/peek\?/);
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');

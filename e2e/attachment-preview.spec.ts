@@ -12,7 +12,6 @@ async function setup(page: Page, diag: any[]) {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: [{name: 'pv-worker', running: true, status: 'idle', dir: '/tmp/pv'}]}));
   await page.route(/\/api\/sessions\/pv-worker\/peek\?/, r => r.fulfill({json: {name: 'pv-worker', live: 'Worker output', history: ''}}));
-  await page.route(/\/api\/sessions\/pv-worker\/subagents$/, r => r.fulfill({json: {session: 'pv-worker', subagents: []}}));
   await page.route('**/api/client-debug', r => { try { diag.push(JSON.parse(r.request().postData() || '{}')); } catch {} return r.fulfill({json: {ok: true}}); });
   await page.route(/\/api\/upload\//, async r => {
     const url = r.request().url();

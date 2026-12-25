@@ -7,7 +7,6 @@ async function open(page: Page) {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: [{name: 'focus-worker', running: true, status: 'idle', dir: '/tmp/f'}]}));
   await page.route(/\/api\/sessions\/focus-worker\/peek\?/, r => r.fulfill({json: {name: 'focus-worker', live: 'Worker output', history: ''}}));
-  await page.route(/\/api\/sessions\/focus-worker\/subagents$/, r => r.fulfill({json: {session: 'focus-worker', subagents: []}}));
   await page.goto('/', {waitUntil: 'domcontentloaded'});
   await page.waitForFunction("typeof openPeek === 'function'");
   await page.evaluate(() => (window as any).openPeek('focus-worker'));
@@ -28,7 +27,6 @@ test('opening a worker with a search keeps the search box focused, not the input
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: [{name: 'focus-worker', running: true, status: 'idle', dir: '/tmp/f'}]}));
   await page.route(/\/api\/sessions\/focus-worker\/peek\?/, r => r.fulfill({json: {name: 'focus-worker', live: 'Worker output', history: ''}}));
-  await page.route(/\/api\/sessions\/focus-worker\/subagents$/, r => r.fulfill({json: {session: 'focus-worker', subagents: []}}));
   await page.goto('/', {waitUntil: 'domcontentloaded'});
   await page.waitForFunction("typeof openPeek === 'function'");
   await page.evaluate(() => (window as any).openPeek('focus-worker', {query: 'error'}));

@@ -23,8 +23,6 @@ test('the worker activity banner scrolls away with the board instead of staying 
   }]}));
   await page.route(/\/api\/sessions\/scrolltest\/peek\?/, r =>
     r.fulfill({json: {name: 'scrolltest', live: 'working', history: ''}}));
-  await page.route('**/api/sessions/scrolltest/subagents', r =>
-    r.fulfill({json: {session: 'scrolltest', subagents: []}}));
   // Enough cards that the list is genuinely taller than a phone screen; with
   // nothing to scroll the assertion below would pass vacuously.
   await page.route(/\/api\/board(?:\?.*)?$/, r => r.fulfill({json:

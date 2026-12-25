@@ -21,10 +21,8 @@ async function boot(page: Page) {
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ name: W, running: true, status: 'active', dir: DIR,
     desc: 'The md tag test worker', task_name: TASK, task_source: 'board' }] }));
   await page.route(/\/api\/sessions\/md-tag-w\/peek\?/, r => r.fulfill({ json: { name: W, live: 'ready', history: '' } }));
-  await page.route(/\/api\/sessions\/md-tag-w\/subagents$/, r => r.fulfill({ json: { session: W, subagents: [] } }));
   // Only the test that opens the worker reads these.
   allowUnusedRoute(page, /\/api\/sessions\/md-tag-w\/peek\?/);
-  allowUnusedRoute(page, /\/api\/sessions\/md-tag-w\/subagents$/);
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction(w => typeof (window as any).openFilePreview === 'function'

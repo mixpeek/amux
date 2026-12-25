@@ -11,7 +11,6 @@ async function setup(page: Page, diag: any[]) {
   const workers = ['fz-a', 'fz-b'];
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: workers.map(name => ({name, running: true, status: 'idle', dir: '/tmp/' + name}))}));
   await page.route(/\/api\/sessions\/fz-[ab]\/peek\?/, r => r.fulfill({json: {name: 'fz', live: 'Worker output', history: ''}}));
-  await page.route(/\/api\/sessions\/fz-[ab]\/subagents$/, r => r.fulfill({json: {session: 'fz', subagents: []}}));
   await page.route('**/api/client-debug', r => { try { diag.push(JSON.parse(r.request().postData() || '{}')); } catch {} return r.fulfill({json: {ok: true}}); });
   await page.goto('/', {waitUntil: 'domcontentloaded'});
   await page.waitForFunction("typeof openPeek === 'function' && typeof closePeek === 'function'");

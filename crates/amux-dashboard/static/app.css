@@ -84,9 +84,6 @@
     --text: var(--term-text); --dim: var(--term-dim); --accent: var(--term-accent); --border: var(--term-border);
     --green: var(--term-green); --red: var(--term-red); --yellow: var(--term-yellow); --cyan: var(--term-cyan);
   }
-  body.light .peek-agent-nav button {
-    background: var(--term-bg); border-color: color-mix(in srgb, var(--bg) 20%, transparent); color: var(--term-text);
-  }
   /* Connection status — hardcoded neon colors are invisible on white */
   body.light .conn-status.online  { color: var(--dim); background: none; }
   body.light .conn-status.online::before  { background: var(--green); }
@@ -1168,12 +1165,6 @@
   }
   .overlay-header h2 { font-size: var(--fs-3xl); }
   .peek-output-wrap { position:relative; display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
-  .peek-output-controls {
-    position:absolute; z-index:7; top:6px; right:6px; width:max-content;
-    display:flex; align-items:center; justify-content:flex-end; gap:var(--space-1);
-    padding:var(--space-0-5); background:color-mix(in srgb, var(--bg) 94%, transparent); border:1px solid color-mix(in srgb, var(--on-solid) 12%, transparent);
-    border-radius:var(--radius-lg); box-shadow:var(--shadow-sm);
-  }
   #peek-body { touch-action:pan-x pan-y pinch-zoom; min-width:0; width:100%; box-sizing:border-box; border-radius:var(--radius-lg); padding-top:var(--space-2-5); }
   .overlay-body {
     flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto;
@@ -1190,20 +1181,6 @@
     -webkit-touch-callout: default; cursor: text;
     touch-action: pan-y;
   }
-  /* The floating controls now hold only the subagent navigator; with it
-     hidden there is nothing to float, and no box should show. */
-  .peek-output-controls:not(:has(.peek-agent-nav:not([hidden]))) { display: none; }
-  .peek-agent-nav {
-    position: static;
-    display: flex; gap: var(--space-1);
-  }
-  .peek-agent-nav button {
-    height: 28px; min-width: 32px; border-radius: var(--radius-md); padding: 0 var(--space-1-5);
-    border: 1px solid color-mix(in srgb, var(--on-solid) 15%, transparent); background: var(--bg);
-    color: var(--dim); font-size: var(--fs-base); cursor: pointer;
-    -webkit-tap-highlight-color: transparent; transition: all 0.15s;
-  }
-  .peek-agent-nav button:active { background: var(--accent); color: var(--on-accent); }
   .peek-earlier-bar {
     text-align: center; color: var(--dim); font-size: var(--fs-xs);
     padding: var(--space-2) 0; cursor: pointer;
@@ -3683,7 +3660,6 @@
        desktop clearance is collapsed to 6px and the first output row sits
        underneath the controls. */
     #peek-overlay #peek-body { padding: var(--space-1-5); }
-    #peek-overlay .peek-output-wrap:has(.peek-agent-nav:not([hidden])) #peek-body { padding-top: var(--space-16); }
     /* Reclaim the "Updated … · vX" status line on mobile — its ~20px is
        better spent on the terminal. (The version/updated info is still
        visible on desktop and via the layout-debug tap on the body.) */
@@ -7761,13 +7737,6 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 }
 
 /* AMUX-4368: terminal agent controls remain usable on a phone. */
-.peek-agent-nav[hidden] { display:none; }
-.peek-agent-nav { align-items:center; }
-#peek-agent-label { max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-xs); color:var(--dim); }
-.peek-agent-nav button { min-width:44px; height:44px; }
-.peek-agent-nav button:disabled { opacity:0.5; cursor:wait; }
-.peek-agent-heading { color:var(--dim); font-weight:600; }
-.peek-output-wrap:has(.peek-agent-nav:not([hidden])) #peek-body { padding-top:var(--space-16); }
 
 /* AMUX-4374: the failed attachment has a named, keyboard-accessible action. */
 .peek-attach-chip button.chip-retry { border:0; background:transparent; padding:var(--space-1); font:inherit; color:var(--accent); }

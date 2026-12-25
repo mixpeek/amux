@@ -23,7 +23,6 @@ async function boot(page: Page, options?: {
   await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.fulfill({ json: [{
     name: worker, dir: '/tmp/terminal-contract', running: true, status: 'working',
   }] }));
-  await page.route(`**/api/sessions/${worker}/subagents`, route => route.fulfill({json:{session:worker,subagents:[]}}));
   const tasksRoute = `**/api/sessions/${worker}/tasks`;
   await page.route(tasksRoute, route => route.fulfill({ json: { tasks: [], counts: {}, total: 0 } }));
   allowUnusedRoute(page, tasksRoute); // plan polling is throttled and optional to these terminal contracts
@@ -147,22 +146,9 @@ test('terminal controls stay compact and the bottom affordance distinguishes nav
   const transcript = Array.from({ length: 220 }, (_, i) => `terminal output row ${i}`).join('\n');
   const state = await boot(page, { transcript, live: 'latest output\n' });
 
-  const layout = await page.evaluate(() => {
-    const el = document.querySelector('.peek-output-controls')!;
-    const controls = el.getBoundingClientRect();
-    const body = document.getElementById('peek-body')!.getBoundingClientRect();
-    return { shown: getComputedStyle(el).display !== 'none', controlsWidth: controls.width,
-      bodyWidth: body.width, controlsRight: controls.right, bodyRight: body.right };
-  });
-  // The floating controls hold only the subagent navigator (2f238d67 removed
-  // the copy button from them), so with no subagents nothing floats at all.
-  // When they do show, they stay compact and pinned to the body's right edge.
-  if (layout.shown) {
-    expect(layout.controlsWidth).toBeLessThan(260);
-    expect(Math.abs(layout.controlsRight - layout.bodyRight)).toBeLessThan(12);
-  } else {
-    expect(layout.controlsWidth).toBe(0);
-  }
+  // Nothing floats over the terminal: the subagent switcher that last lived
+  // there was removed (owner, 2026-12-25); the arrow-key chips reach subagents.
+  await expect(page.locator('.peek-output-controls')).toHaveCount(0);
 
   await readEarlier(page, !!testInfo.project.use.hasTouch);
   await page.evaluate(() => {

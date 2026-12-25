@@ -14,7 +14,6 @@ async function setup(page: Page, deletes: string[], deleteStatus = 200) {
     ? [{name: 'doomed-worker', running: true, status: 'idle', dir: '/tmp/doomed'}]
     : []}));
   await page.route(/\/api\/sessions\/doomed-worker\/peek\?/, r => r.fulfill({json: {name: 'doomed-worker', live: 'Worker output', history: ''}}));
-  await page.route(/\/api\/sessions\/doomed-worker\/subagents$/, r => r.fulfill({json: {session: 'doomed-worker', subagents: []}}));
   await page.route('**/api/client-debug', r => r.fulfill({json: {ok: true}}));
   await page.route(/\/api\/sessions\/doomed-worker\/delete$/, r => {
     deletes.push(r.request().method());

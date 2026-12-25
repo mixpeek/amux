@@ -6,7 +6,6 @@ async function setup(page:Page) {
   await page.addInitScript(()=>localStorage.setItem('amux_walkthrough_done','1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/,r=>r.fulfill({json:['upload-a','upload-b'].map(name=>({name,running:true,status:'idle',dir:'/tmp/'+name}))}));
   await page.route(/\/api\/sessions\/upload-[ab]\/peek\?/,r=>r.fulfill({json:{name:r.request().url().includes('upload-a')?'upload-a':'upload-b',live:'Worker output',history:''}}));
-  await page.route(/\/api\/sessions\/upload-[ab]\/subagents$/,r=>r.fulfill({json:{session:r.request().url().includes('upload-a')?'upload-a':'upload-b',subagents:[]}}));
   // Readiness belongs to the upload UI; unrelated pending assets must not
   // prevent this scenario from exercising its actual upload contract.
   await page.goto('/',{waitUntil:'domcontentloaded'});

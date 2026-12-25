@@ -137,8 +137,6 @@ test('a file shows the same back button in its own header, and it goes back', as
 test('a worker shows the same back button beside its name, and it goes back', async ({page}) => {
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: [{name: 'nav-w', running: true, status: 'idle', dir: '/tmp'}]}));
   await page.route(/\/api\/sessions\/nav-w\/peek\?/, r => r.fulfill({json: {name: 'nav-w', live: 'output', history: ''}}));
-  await page.route(/\/api\/sessions\/nav-w\/subagents$/, r => r.fulfill({json: {session: 'nav-w', subagents: []}}));
-  allowUnusedRoute(page, /\/api\/sessions\/nav-w\/subagents$/);
   allowUnusedRoute(page, /\/api\/sessions\/nav-w\/peek\?/);
   // Registered after the page loaded, so the worker list may not poll again first.
   allowUnusedRoute(page, /\/api\/sessions(?:\?.*)?$/);

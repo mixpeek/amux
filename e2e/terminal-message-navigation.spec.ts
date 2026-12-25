@@ -112,8 +112,7 @@ test('header arrows land at the start of a long message and hold through refresh
     return { offset: target.getBoundingClientRect().top - body.getBoundingClientRect().top,
       top: body.scrollTop, locked: eval('_peekScrollLocked'), height: target.getBoundingClientRect().height,
       paddingTop: parseFloat(getComputedStyle(body).paddingTop),
-      targetTop: target.getBoundingClientRect().top,
-      controlsBottom: document.querySelector('.peek-output-controls')!.getBoundingClientRect().bottom };
+      targetTop: target.getBoundingClientRect().top };
   });
   expect(landing.height).toBeGreaterThan(400);
   expect(landing.offset).toBeGreaterThanOrEqual(0);
@@ -121,7 +120,6 @@ test('header arrows land at the start of a long message and hold through refresh
   // lands at the scroller's padded content start and never underneath them.
   expect(landing.offset).toBeGreaterThanOrEqual(landing.paddingTop - 2);
   expect(landing.offset).toBeLessThan(landing.paddingTop + 20);
-  expect(landing.targetTop).toBeGreaterThanOrEqual(landing.controlsBottom);
   expect(landing.top).toBeGreaterThan(100);
   expect(landing.locked).toBe(true);
   await page.evaluate(() => (window as any)._peekReclassifyPrompts());
@@ -318,8 +316,8 @@ test('toolbar has one horizontal row, explicit filters and reachable named actio
   await expect(page.locator('#peek-tab-customizer-menu')).toBeVisible();
   await expect(tabs).toHaveAttribute('aria-expanded', 'true');
   await tabs.click();
-  // The removed modal must stay absent; subagent-arrows.spec.ts exercises
-  // the replacement terminal navigation, output, retry and parent restoration.
+  // The removed modal must stay absent; subagent-arrows.spec.ts checks that
+  // the arrow-key chips are how subagents are reached now.
   await expect(page.locator('#peek-subagents-btn')).toHaveCount(0);
   await expect(page.locator('#subagents-overlay')).toHaveCount(0);
 });

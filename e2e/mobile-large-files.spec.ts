@@ -15,7 +15,6 @@ async function setup(page: Page) {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json:[{name:'large-mobile',running:true,status:'idle',dir:'/tmp'}]}));
   await page.route(/\/api\/sessions\/large-mobile\/peek\?/, r => r.fulfill({json:{name:'large-mobile',live:'Verify the uploaded artifact',history:''}}));
-  await page.route('**/api/sessions/large-mobile/subagents', r => r.fulfill({json:{session:'large-mobile',subagents:[]}}));
   await page.goto('/');
   await page.evaluate(() => (window as any).openPeek('large-mobile'));
   await expect(page.locator('#peek-overlay')).toHaveCSS('opacity','1');
