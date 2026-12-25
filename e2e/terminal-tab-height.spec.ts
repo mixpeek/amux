@@ -13,7 +13,9 @@ test('the Terminal tab does not grow on scroll and resize', async ({ page }) => 
   allowUnusedRoute(page, '**/api/terminal/pty-fake/resize');
   await page.route('**/api/terminal/pty-fake', r => r.fulfill({ json: { ok: true } }));
   allowUnusedRoute(page, '**/api/terminal/pty-fake');
-  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  // The PTY routes above are HTTP stubs; a WebSocket would reach the real
+  // server, which holds no 'pty-fake'. Keep this page on the long-poll.
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_term_transport', 'poll'); });
   await page.goto('/');
   await page.waitForFunction("typeof switchView === 'function' && typeof _termConnect === 'function'");
   await page.evaluate("switchView('terminal')");

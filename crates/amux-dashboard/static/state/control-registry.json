@@ -8682,6 +8682,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_termBeacon": {
+      "kind": "command._termBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_termConnect": {
       "kind": "command._termConnect",
       "feedback_required": true,
@@ -8694,8 +8700,62 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_termInit": {
+      "kind": "command._termInit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termInputSender": {
+      "kind": "command._termInputSender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termKey": {
+      "kind": "command._termKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_termLinkOpen": {
       "kind": "command._termLinkOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termMake": {
+      "kind": "command._termMake",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termOnExit": {
+      "kind": "command._termOnExit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termPollStart": {
+      "kind": "command._termPollStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termReattach": {
+      "kind": "command._termReattach",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termSendResize": {
+      "kind": "command._termSendResize",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_termStream": {
+      "kind": "command._termStream",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -9852,6 +9912,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_xtermHardwareGl": {
+      "kind": "command._xtermHardwareGl",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_xtermWebgl": {
+      "kind": "command._xtermWebgl",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_zipBeacon": {
       "kind": "command._zipBeacon",
       "feedback_required": true,
@@ -10316,6 +10388,12 @@
     },
     "fetchSessions": {
       "kind": "command.fetchSessions",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "flush": {
+      "kind": "command.flush",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

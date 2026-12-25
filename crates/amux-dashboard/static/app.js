@@ -43438,6 +43438,12 @@ const _LAZY_LIBS = {
     ready: () => typeof L !== 'undefined' },
   fullcalendar: { js: ['https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js'], ready: () => !!window.FullCalendar },
   jszip: { js: ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'], ready: () => !!window.JSZip },
+  // The terminal's GPU renderer, Unicode 11 widths and find-in-scrollback
+  // (_xtermAddons, _xtermWebgl). Each is optional; the terminal works without.
+  xtermExtras: { js: ['https://cdn.jsdelivr.net/npm/@xterm/addon-webgl@0.18.0/lib/addon-webgl.min.js',
+      'https://cdn.jsdelivr.net/npm/@xterm/addon-unicode11@0.8.0/lib/addon-unicode11.min.js',
+      'https://cdn.jsdelivr.net/npm/@xterm/addon-search@0.15.0/lib/addon-search.min.js'],
+    ready: () => !!(window.WebglAddon && window.Unicode11Addon && window.SearchAddon) },
   // Word and PowerPoint viewers (owner, 2026-10-27: "native sota viewer ...
   // see inline comments and everything"). JSZip also reads the comments,
   // tracked changes and speaker notes these renderers do not list.
@@ -71653,15 +71659,9 @@ function wsAddTermPane(x, y, w, h, pid) {
 function _wsTermSetupHandlers(pid) {
   const p = _wsTerm[pid];
   if (!p || !p.term || !p.ptyId) return;
-  p.term.onData(d => {
-    if (!p.ptyId) return;
-    fetch(API + '/api/terminal/' + p.ptyId + '/input', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: btoa(unescape(encodeURIComponent(d))) }),
-      // Dropped keystrokes into a live-looking pane are the worst silent
-      // failure; the toast self-replaces so repeats can't storm.
-    }).catch(() => showToast('Terminal input failed'));
-  });
+  // Ordered, coalesced keystrokes (_termInputSender, shared with the Terminal view).
+  const send = _termInputSender(() => p.ptyId);
+  p.term.onData(d => { if (p.ptyId) send(d); });
   p.term.onResize(({ cols, rows }) => {
     if (!p.ptyId) return;
     clearTimeout(p._resizeTimer);
@@ -71681,6 +71681,7 @@ async function _initWsTermPane(pid) {
   const container = document.getElementById(sid + '-body');
   if (!container) return;
 
+  await _lazyLib('xtermExtras').catch(e => console.warn('[amux] terminal: renderer/search addons did not load', e));
   try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { console.warn('[amux] terminal font: IBM Plex Mono did not load; the grid is measured in the fallback face', e); }   // measure the grid in the real face
 
   const term = new Terminal({
@@ -71699,7 +71700,9 @@ async function _initWsTermPane(pid) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen));
+  _xtermAddons(term);
   term.open(container);
+  _xtermWebgl(term);
   fit.fit();
   p.term = term; p.fit = fit;
   // Second fit after paint to correct dimensions in flex layout
@@ -81906,12 +81909,125 @@ document.getElementById('video-overlay').addEventListener('keydown', e => {
 document.getElementById('torrent-magnet').addEventListener('keydown', e => { if (e.key === 'Enter') _torrentAdd(); });
 
 // ── Terminal tab ──────────────────────────────────────────────────────────────
+// The top-level Terminal view: xterm.js over /api/terminal. Measured and tuned
+// by scripts/terminal-bench.mjs (docs/perf/terminal-hillclimb-2026-12-25.md).
 let _term = null;       // xterm.js Terminal instance
 let _termFit = null;    // FitAddon
 let _termId = null;     // server PTY session id
-let _termPoll = null;   // polling interval
+let _termPoll = null;   // long-poll timer (the fallback transport)
 let _termInited = false;
 let _termResizeTimer = null;
+let _termSearch = null; // SearchAddon, when it loaded
+let _termWs = null;     // WebSocket transport, when the server offers one
+let _termSend = null;   // ordered input sender for the current shell
+let _termExited = false;   // the shell ended; Enter starts a new one
+let _termNetErr = false;   // the transport failed since the last good frame
+let _termCtrl = false;     // phone key bar: Ctrl applies to the next key
+let _termLabel = 'Local shell';   // what the status pill names while connected
+const _TERM_PTY_KEY = 'amux_term_pty';   // sessionStorage: this tab's shell, so a reload reattaches
+
+// An expected, harmless failure (storage blocked, a socket already closed):
+// kept visible in the console at debug level rather than swallowed.
+function _termQuiet(what, e) { console.debug('[amux] terminal:', what, e); }
+
+// ── Shared xterm plumbing (this view and the Workspace's terminal panes) ──
+// Renderer, widths and search are addons. Each one is optional: a CDN miss or
+// a browser without WebGL leaves the terminal on xterm's DOM renderer with
+// Unicode 6 widths, and says so in the console and to /api/client-debug.
+function _termBeacon(event, extra) {
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ kind: 'terminal', event, measured: true, n_considered: 1, ver: APP_VER }, extra || {})) }).catch(() => {});
+  } catch (e) { _termQuiet('beacon', e); }
+}
+function _xtermAddons(term) {
+  const out = { search: null };
+  try {
+    if (window.Unicode11Addon) { term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; }
+  } catch (e) { console.warn('[amux] terminal: Unicode 11 widths unavailable; emoji and CJK may misalign', e); }
+  try {
+    if (window.SearchAddon) { out.search = new SearchAddon.SearchAddon(); term.loadAddon(out.search); }
+  } catch (e) { console.warn('[amux] terminal: search unavailable', e); }
+  return out;
+}
+// The WebGL renderer draws heavy output and scrolling on the GPU; the DOM
+// renderer it replaces dropped to 3 frames a second under a 5 MB burst.
+// Call after term.open(). A lost GPU context falls back to the DOM renderer.
+// WebGL on a software rasterizer (SwiftShader, llvmpipe: no GPU, a VM, a
+// blocklisted driver) is slower than the DOM renderer: measured 1 frame a
+// second scrolling, against 25 on the DOM. Answered once per page.
+let _xtermGpuVerdict = null;
+function _xtermHardwareGl() {
+  if (_xtermGpuVerdict) return _xtermGpuVerdict.hardware;
+  let renderer = '';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+      const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+    }
+  } catch (e) { _termQuiet('webgl probe', e); }
+  const hardware = !!renderer && !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
+  _xtermGpuVerdict = { hardware, renderer };
+  if (!hardware) _termBeacon('webgl-skipped', { verdict: renderer ? 'software_gl_dom_renderer' : 'no_webgl2_dom_renderer', renderer });
+  return hardware;
+}
+// A touch screen keeps the DOM renderer: in a phone's browser the WebGL
+// canvas drew nothing at all (bench, iPhone emulation), and a phone rarely
+// streams the megabytes the GPU renderer is for.
+function _xtermWebgl(term) {
+  if (!window.WebglAddon) return null;
+  let coarse = false;
+  try { coarse = matchMedia('(pointer: coarse)').matches; } catch (e) { _termQuiet('pointer query', e); }
+  if (coarse) { _termBeacon('webgl-skipped', { verdict: 'touch_dom_renderer' }); return null; }
+  if (!_xtermHardwareGl()) return null;
+  try {
+    const gl = new WebglAddon.WebglAddon();
+    gl.onContextLoss(() => {
+      try { gl.dispose(); } catch (e) { _termQuiet('dispose', e); }
+      console.warn('[amux] terminal: WebGL context lost; using the DOM renderer');
+      _termBeacon('webgl-context-lost', { verdict: 'dom_renderer_fallback' });
+    });
+    term.loadAddon(gl);
+    return gl;
+  } catch (e) {
+    console.warn('[amux] terminal: WebGL renderer unavailable; using the DOM renderer', e);
+    _termBeacon('webgl-unavailable', { verdict: 'dom_renderer_fallback', error: String(e && e.message || e) });
+    return null;
+  }
+}
+const _termB64 = d => btoa(unescape(encodeURIComponent(d)));
+// Keystrokes reach the shell IN ORDER and in as few requests as possible:
+// one request in flight, and everything typed meanwhile rides the next one.
+// One fetch per key let 300 fast keys take 88 s and arrive out of order
+// (requests overtake each other on a busy server). `ws()` returns an open
+// WebSocket when there is one; it carries the keys with no request at all.
+function _termInputSender(getId, ws) {
+  let pending = '', inflight = false;
+  async function flush() {
+    if (inflight || !pending) return;
+    const id = getId();
+    if (!id) { pending = ''; return; }
+    const sock = ws && ws();
+    if (sock) { const d = pending; pending = ''; try { sock.send(new TextEncoder().encode(d)); return; } catch (e) { pending = d + pending; } }
+    const data = pending; pending = ''; inflight = true;
+    try {
+      const r = await fetch(API + '/api/terminal/' + id + '/input', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: _termB64(data) }),
+      });
+      // /api/terminal is outbox-skipped: a failure here means typed keys were
+      // dropped into a live-looking terminal, so it is never swallowed.
+      if (!r.ok) showToast('Terminal input failed (HTTP ' + r.status + ')');
+    } catch (e) { showToast('Terminal input failed'); }
+    finally { inflight = false; if (pending) flush(); }
+  }
+  return d => { pending += d; flush(); };
+}
+// Bytes from the PTY, base64 from the long-poll.
+const _termBytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
 // Make the terminal fill the viewport: body is normal flow (not a full-height
 // flex column), so terminal-view's flex:1 does nothing on its own — pin an
@@ -81928,7 +82044,7 @@ function _termLayout() {
   // content height; it is a flex column now (the _svViews row above).
   const top = view.getBoundingClientRect().top + window.scrollY;
   view.style.height = Math.max(240, Math.round(window.innerHeight - top - 12)) + 'px';
-  if (_term && _termFit) { try { _termFit.fit(); } catch (e) {} }
+  if (_term && _termFit) { try { _termFit.fit(); } catch (e) { _termQuiet('fit', e); } }
 }
 
 function _termStatus(state, text) {
@@ -81943,7 +82059,7 @@ function _termClear() { if (_term) { _term.clear(); _term.focus(); } }
 function _termInit() {
   if (_termInited) {
     _termLayout();
-    if (_term && _termFit) setTimeout(() => { try { _termFit.fit(); } catch (e) {} }, 60);
+    if (_term && _termFit) setTimeout(() => { try { _termFit.fit(); } catch (e) { _termQuiet('fit', e); } }, 60);
     return;
   }
   _termInited = true;
@@ -81957,21 +82073,17 @@ function _termInit() {
     new ResizeObserver(() => {
       clearTimeout(_roTimer);
       _roTimer = setTimeout(() => {
-        if (_term && _termFit && activeView === 'terminal') { try { _termFit.fit(); } catch (e) {} }
+        if (_term && _termFit && activeView === 'terminal') { try { _termFit.fit(); } catch (e) { _termQuiet('fit', e); } }
       }, 100);
     }).observe(_tc);
   }
+  if (_tc) _termPinchInit(_tc);
+  _lazyLib('xtermExtras').catch(e => console.warn('[amux] terminal: renderer/search addons did not load', e));
   // Load saved font size
   const savedSize = localStorage.getItem('amux_term_fontsize');
-  if (savedSize) document.getElementById('term-fontsize').value = savedSize;
-  // Set default host to amux connection hostname (for SSH)
-  const hostInput = document.getElementById('term-host');
-  const h = location.hostname;
-  if (h && h !== 'localhost' && h !== '127.0.0.1') {
-    hostInput.placeholder = h;
-    hostInput.value = h;
-  }
-  // Load saved hosts into dropdown
+  if (savedSize) _termFontSelect(savedSize);
+  // Load saved hosts into dropdown. The host field starts empty: Local Shell
+  // is a shell on the amux machine, and a host is an ssh run from that shell.
   const savedHosts = JSON.parse(localStorage.getItem('amux_term_hosts') || '[]');
   const sel = document.getElementById('term-profile');
   savedHosts.forEach(h => {
@@ -81979,12 +82091,92 @@ function _termInit() {
     opt.value = h; opt.textContent = h;
     sel.appendChild(opt);
   });
+  // A reload reattaches this tab's shell instead of dropping it.
+  let saved = null;
+  try { saved = sessionStorage.getItem(_TERM_PTY_KEY); } catch (e) { _termQuiet('session storage unavailable', e); }
+  let rec = null;
+  try { rec = saved && JSON.parse(saved); } catch (e) { _termQuiet('unreadable socket message', e); }
+  if (rec && rec.id) _termReattach(rec.id, rec.label);
+}
+
+// `user@host` or `host`, nothing a shell would read as an option or syntax.
+function _termHostOk(h) { return /^[A-Za-z0-9._%+-]+(@[A-Za-z0-9._:\[\]-]+)?$/.test(h) && !h.startsWith('-'); }
+
+async function _termMake() {
+  const fontSize = parseInt(document.getElementById('term-fontsize').value) || 14;
+  const container = document.getElementById('term-container');
+  document.getElementById('term-placeholder')?.remove();
+  _termTeardown();
+  // The addons attach when they arrive; the shell does not wait for them
+  // (awaiting the CDN here doubled the time to the first prompt). _termInit
+  // starts the download when the view opens, so they are usually here.
+  const extras = _lazyLib('xtermExtras');
+  try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { console.warn('[amux] terminal: IBM Plex Mono did not load; the grid is measured in the fallback face', e); }   // measure the grid in the real face
+  _term = new Terminal({
+    cursorBlink: true,
+    cursorStyle: 'block',
+    fontSize: fontSize,
+    fontFamily: "'IBM Plex Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+    theme: _xtermTheme(),
+    scrollback: 10000,
+    allowProposedApi: true,
+    macOptionIsMeta: true,
+    macOptionClickForcesSelection: true,
+    rightClickSelectsWord: true,
+    allowTransparency: false,
+    smoothScrollDuration: 0,
+    fastScrollModifier: 'shift',
+  });
+  _themeXterms.add(_term);
+  _termFit = new FitAddon.FitAddon();
+  _term.loadAddon(_termFit);
+  _term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen));
+  _term.open(container);
+  const made = _term;
+  extras.then(() => {
+    if (_term !== made) return;
+    _termSearch = _xtermAddons(made).search;
+    _xtermWebgl(made);
+  }, e => console.warn('[amux] terminal: renderer/search addons did not load', e));
+  _term.attachCustomKeyEventHandler(_termKeyHandler);
+  _termLayout();   // pin container to full viewport height BEFORE measuring cols/rows
+  _termFit.fit();
+  _termExited = false;
+  _termSend = _termInputSender(() => _termId, () => (_termWs && _termWs.readyState === 1 ? _termWs : null));
+  _term.onData(data => {
+    if (_termExited) { if (data === '\r') _termConnect(); return; }
+    if (_termCtrl && data.length === 1) data = _termCtrlKey(data);
+    if (_termId) _termSend(data);
+  });
+  // Handle resize, debounced so a drag or animation does not flood the server
+  _term.onResize(({ cols, rows }) => {
+    if (!_termId) return;
+    clearTimeout(_termResizeTimer);
+    _termResizeTimer = setTimeout(() => _termSendResize(cols, rows), 150);
+  });
+}
+
+function _termSendResize(cols, rows) {
+  if (!_termId) return;
+  if (_termWs && _termWs.readyState === 1) { try { _termWs.send(JSON.stringify({ t: 'resize', cols, rows })); return; } catch (e) { _termQuiet('socket send', e); } }
+  fetch(API + '/api/terminal/' + _termId + '/resize', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cols, rows }),
+  }).catch(() => {});
+}
+
+function _termTeardown() {
+  if (_termWs) { const w = _termWs; _termWs = null; try { w.close(); } catch (e) { _termQuiet('socket close', e); } }
+  if (_termPoll) { clearTimeout(_termPoll); _termPoll = null; }
+  if (_term) { _term.dispose(); _term = null; }
+  _termSearch = null;
+  _termQ = []; _termQN = 0;
 }
 
 async function _termConnect() {
   const hostInput = document.getElementById('term-host').value.trim();
   const profileSel = document.getElementById('term-profile');
   const host = hostInput || (profileSel.value === 'local' ? '' : profileSel.value);
+  if (host && !_termHostOk(host)) { showToast('Enter a host as user@host or host'); return; }
 
   // Save to recent hosts
   if (host) {
@@ -82002,61 +82194,21 @@ async function _termConnect() {
     }
   }
 
-  // Create PTY on server
-  const fontSize = parseInt(document.getElementById('term-fontsize').value) || 14;
-  const container = document.getElementById('term-container');
-
-  // Remove placeholder
-  const ph = document.getElementById('term-placeholder');
-  if (ph) ph.remove();
-
-  // Destroy old terminal if exists
-  if (_term) {
-    _term.dispose();
-    _term = null;
-  }
-  if (_termPoll) { clearTimeout(_termPoll); _termPoll = null; }
-  if (_termId) {
-    fetch(API + '/api/terminal/' + _termId, { method: 'DELETE' }).catch(() => {});
-    _termId = null;
-  }
-
-  try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { console.warn('[amux] terminal font: IBM Plex Mono did not load; the grid is measured in the fallback face', e); }   // measure the grid in the real face
-  // Create xterm.js instance
-  _term = new Terminal({
-    cursorBlink: true,
-    cursorStyle: 'block',
-    fontSize: fontSize,
-    fontFamily: "'IBM Plex Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
-    theme: _xtermTheme(),
-    scrollback: 10000,
-    allowProposedApi: true,
-    macOptionIsMeta: true,
-    macOptionClickForcesSelection: true,
-    rightClickSelectsWord: true,
-    allowTransparency: false,
-  });
-  _themeXterms.add(_term);
-
-  _termFit = new FitAddon.FitAddon();
-  _term.loadAddon(_termFit);
-  _term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen));
-
-  _term.open(container);
-  _termLayout();   // pin container to full viewport height BEFORE measuring cols/rows
-  _termFit.fit();
-
+  const old = _termId;
+  _termId = null;
+  try { sessionStorage.removeItem(_TERM_PTY_KEY); } catch (e) { _termQuiet('session storage unavailable', e); }
+  if (old) fetch(API + '/api/terminal/' + old, { method: 'DELETE' }).catch(() => {});
+  await _termMake();
   const dims = _termFit.proposeDimensions();
   const cols = dims ? dims.cols : 120;
   const rows = dims ? dims.rows : 40;
 
-  _termStatus('', host ? 'Connecting to ' + host + '…' : 'Starting local shell…');
-
+  _termStatus('', host ? 'Starting ssh ' + host + '…' : 'Starting local shell…');
   try {
     const r = await fetch(API + '/api/terminal/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ host, cols, rows }),
+      body: JSON.stringify({ cols, rows }),
     });
     const data = await r.json();
     if (data.error) {
@@ -82070,74 +82222,156 @@ async function _termConnect() {
     _termStatus('error', 'Error');
     return;
   }
+  const label = host ? 'ssh ' + host : 'Local shell';
+  try { sessionStorage.setItem(_TERM_PTY_KEY, JSON.stringify({ id: _termId, label })); } catch (e) { _termQuiet('session storage unavailable', e); }
+  // The server opens a shell on the amux machine. A host is reached by
+  // running ssh in that shell, so what the status names is what ran: before,
+  // the host was sent, ignored, and the status claimed it anyway.
+  if (host) _termSend('exec ssh -- ' + host + '\r');
+  _termConnected(label);
+  _termStream(_termId, false);
+  _term.focus();
+}
 
-  _termStatus('connected', host ? host : 'Local shell');
+function _termConnected(label) {
+  _termLabel = label;
+  _termStatus('connected', label);
   document.getElementById('term-connect-btn').style.display = 'none';
   document.getElementById('term-disconnect-btn').style.display = '';
+}
 
-  // Send keyboard input to server
-  _term.onData(data => {
-    if (!_termId) return;
-    fetch(API + '/api/terminal/' + _termId + '/input', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: btoa(unescape(encodeURIComponent(data))) }),
-      // /api/terminal is outbox-skipped: a failure here means typed keys were
-      // dropped into a live-looking terminal — never swallow that.
-    }).catch(() => showToast('Terminal input failed'));
-  });
+// Reattach this tab's shell after a reload: the PTY outlives the page.
+async function _termReattach(id, label) {
+  let d = null;
+  try { d = await (await fetch(API + '/api/terminal/' + id + '/output')).json(); } catch (e) { _termQuiet('reattach probe failed', e); }
+  if (!d || !d.alive) { try { sessionStorage.removeItem(_TERM_PTY_KEY); } catch (e) { _termQuiet('session storage unavailable', e); } return; }
+  await _termMake();
+  _termId = id;
+  if (d.data) _term.write(_termBytes(d.data));
+  _termConnected(label || 'Local shell');
+  _termStream(id, true);
+  // A resize makes the shell (and any full-screen program) redraw its screen.
+  const dims = _termFit.proposeDimensions();
+  if (dims) { _termSendResize(dims.cols, Math.max(1, dims.rows - 1)); setTimeout(() => _termSendResize(dims.cols, dims.rows), 120); }
+  _termBeacon('reattached', { verdict: 'shell_kept_across_reload' });
+  _term.focus();
+}
 
-  // Handle resize — debounce to avoid flooding the server during drag/animation
-  _term.onResize(({ cols, rows }) => {
-    if (!_termId) return;
-    clearTimeout(_termResizeTimer);
-    _termResizeTimer = setTimeout(() => {
-      fetch(API + '/api/terminal/' + _termId + '/resize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cols, rows }),
-      }).catch(() => {});
-    }, 150);
-  });
+// Output: a WebSocket when the server has one (no request per chunk, keys go
+// up the same socket), else the long-poll. A socket that never opens falls
+// back to the poll for this shell.
+function _termStream(id, replay) {
+  if (typeof WebSocket === 'undefined') return _termPollStart(id);
+  // localStorage amux_term_transport=poll keeps the long-poll (a proxy that
+  // breaks sockets, or a side-by-side measurement).
+  try { if (localStorage.getItem('amux_term_transport') === 'poll') return _termPollStart(id); } catch (e) { _termQuiet('local storage unavailable', e); }
+  const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
+    + _authUrl(API + '/api/terminal/' + encodeURIComponent(id) + '/ws' + (replay ? '?replay=1' : ''));
+  let ws, opened = false;
+  // The replay is the shell's recent output, a superset of what the reattach
+  // probe already drew: the first frame replaces the screen instead of adding.
+  let replayPending = !!replay;
+  try { ws = new WebSocket(url); } catch (e) { return _termPollStart(id); }
+  ws.binaryType = 'arraybuffer';
+  _termWs = ws;
+  ws.onopen = () => {
+    opened = true; _termNetErr = false;
+    if (_term) _termSendResize(_term.cols, _term.rows);
+  };
+  ws.onmessage = e => {
+    if (_termWs !== ws || !_term) return;
+    if (typeof e.data === 'string') {
+      let m = null; try { m = JSON.parse(e.data); } catch (e) { _termQuiet('unreadable socket message', e); }
+      if (m && m.t === 'exit') _termOnExit(m.reason === 'gone');
+      return;
+    }
+    if (replayPending) { replayPending = false; _term.reset(); }
+    _termIn(new Uint8Array(e.data));
+  };
+  ws.onclose = () => {
+    if (_termWs !== ws) return;
+    _termWs = null;
+    if (_termExited || _termId !== id) return;
+    if (!opened) { _termBeacon('ws-unavailable', { verdict: 'long_poll_fallback' }); return _termPollStart(id); }
+    // The socket dropped (server restart, network). Ask whether the shell is
+    // still there; the poll answers "not alive" once the server is back and
+    // the shell is gone, and carries output meanwhile.
+    _termNetErr = true;
+    _termStatus('', 'Reconnecting…');
+    _termPollStart(id);
+  };
+}
 
+// Socket frames into xterm. A key's echo is written at once; a stream is
+// gathered and written every 16 ms, because xterm parses and paints one large
+// write far faster than hundreds of 8 KB ones (5 MB: 0.4 s in 256 KB writes,
+// 2 to 3.7 s in 8 KB writes, measured in Chromium).
+let _termQ = [], _termQN = 0, _termQT = 0, _termQLast = 0;
+function _termIn(u8) {
+  const now = performance.now();
+  if (!_termQ.length && u8.length < 4096 && now - _termQLast > 32) { _termQLast = now; _term.write(u8); return; }
+  _termQ.push(u8); _termQN += u8.length;
+  if (!_termQT) _termQT = setTimeout(_termQFlush, 16);
+}
+function _termQFlush() {
+  _termQT = 0;
+  if (!_termQ.length) return;
+  const all = new Uint8Array(_termQN);
+  let o = 0;
+  for (const c of _termQ) { all.set(c, o); o += c.length; }
+  _termQ = []; _termQN = 0; _termQLast = performance.now();
+  if (_term) _term.write(all);
+}
+
+function _termPollStart(id) {
+  if (_termPoll) clearTimeout(_termPoll);
   // Stream output via long-poll: each request blocks server-side until output
   // is available (up to 25s), then we re-request immediately — near-real-time
   // with no fixed polling lag. Only back off on transient errors.
-  async function _termTick() {
-    if (!_termPoll || !_termId) return;
+  async function tick() {
+    if (!_termPoll || _termId !== id) return;
     try {
-      const r = await fetch(API + '/api/terminal/' + _termId + '/output?wait=25');
+      const r = await fetch(API + '/api/terminal/' + id + '/output?wait=25');
       const d = await r.json();
-      if (d.data) {
-        const bytes = Uint8Array.from(atob(d.data), c => c.charCodeAt(0));
-        _term.write(bytes);
-      }
-      if (!d.alive) {
-        _term.writeln('\r\n\x1b[33m[Process exited]\x1b[0m');
-        _termStatus('', 'Disconnected');
-        _termPoll = null;
-        document.getElementById('term-connect-btn').style.display = '';
-        document.getElementById('term-disconnect-btn').style.display = 'none';
-        return;
-      }
+      if (_termId !== id) return;
+      if (d.data) _term.write(_termBytes(d.data));
+      if (!d.alive) { _termOnExit(_termNetErr); return; }
+      if (_termNetErr) { _termNetErr = false; _termStatus('connected', _termLabel); }
     } catch (e) {
-      if (_termPoll) _termPoll = setTimeout(_termTick, 500);  // transient — back off
+      _termNetErr = true;
+      _termStatus('', 'Reconnecting…');
+      if (_termPoll) _termPoll = setTimeout(tick, 1000);  // transient: back off
       return;
     }
-    if (_termPoll) _termPoll = setTimeout(_termTick, 0);  // re-poll immediately
+    if (_termPoll) _termPoll = setTimeout(tick, 0);  // re-poll immediately
   }
-  _termPoll = setTimeout(_termTick, 0);
+  _termPoll = setTimeout(tick, 0);
+}
 
-  _term.focus();
+function _termOnExit(serverGone) {
+  if (_termExited) return;
+  _termExited = true;
+  if (_termPoll) { clearTimeout(_termPoll); _termPoll = null; }
+  if (_termWs) { const w = _termWs; _termWs = null; try { w.close(); } catch (e) { _termQuiet('socket close', e); } }
+  _termId = null;
+  try { sessionStorage.removeItem(_TERM_PTY_KEY); } catch (e) { _termQuiet('session storage unavailable', e); }
+  if (_term) _term.writeln('\r\n\x1b[33m[' + (serverGone ? 'The amux server restarted, so this shell ended.' : 'Process exited.')
+    + ' Press Enter to start a new shell.]\x1b[0m');
+  _termStatus('', serverGone ? 'Shell ended (server restarted)' : 'Disconnected');
+  document.getElementById('term-connect-btn').style.display = '';
+  document.getElementById('term-disconnect-btn').style.display = 'none';
+  if (serverGone) _termBeacon('shell-lost-to-restart', { verdict: 'press_enter_to_restart' });
 }
 
 function _termDisconnect() {
   if (_termPoll) { clearTimeout(_termPoll); _termPoll = null; }
+  if (_termWs) { const w = _termWs; _termWs = null; try { w.close(); } catch (e) { _termQuiet('socket close', e); } }
   if (_termId) {
     fetch(API + '/api/terminal/' + _termId, { method: 'DELETE' })
       .catch(() => showToast('Disconnected locally, but the server shell may still be running'));
     _termId = null;
   }
+  try { sessionStorage.removeItem(_TERM_PTY_KEY); } catch (e) { _termQuiet('session storage unavailable', e); }
   if (_term) {
     _term.writeln('\r\n\x1b[33m[Disconnected]\x1b[0m');
   }
@@ -82146,12 +82380,142 @@ function _termDisconnect() {
   document.getElementById('term-disconnect-btn').style.display = 'none';
 }
 
-function _termSetFontSize(size) {
-  localStorage.setItem('amux_term_fontsize', size);
-  if (_term) {
-    _term.options.fontSize = parseInt(size);
-    if (_termFit) _termFit.fit();
+const _TERM_FONT_MIN = 9, _TERM_FONT_MAX = 28;
+function _termFontSelect(size) {
+  const sel = document.getElementById('term-fontsize');
+  if (!sel) return;
+  const v = String(size);
+  if (!Array.from(sel.options).some(o => o.value === v)) {
+    const opt = document.createElement('option'); opt.value = v; opt.textContent = v; sel.appendChild(opt);
   }
+  sel.value = v;
+}
+function _termSetFontSize(size) {
+  size = Math.max(_TERM_FONT_MIN, Math.min(_TERM_FONT_MAX, parseInt(size) || 14));
+  localStorage.setItem('amux_term_fontsize', size);
+  _termFontSelect(size);
+  if (_term) {
+    _term.options.fontSize = size;
+    if (_termFit) { try { _termFit.fit(); } catch (e) { _termQuiet('fit', e); } }
+  }
+}
+
+// Pinch on a phone sets the font size, the way a native terminal app does.
+function _termPinchInit(el) {
+  let d0 = 0, s0 = 14;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { d0 = dist(e.touches); s0 = (_term && _term.options.fontSize) || 14; }
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !d0) return;
+    e.preventDefault();
+    const next = Math.round(s0 * dist(e.touches) / d0);
+    if (_term && next !== _term.options.fontSize) _termSetFontSize(next);
+  }, { passive: false });
+  el.addEventListener('touchend', () => { d0 = 0; }, { passive: true });
+}
+
+// Shortcuts while the terminal has focus. Return false = xterm ignores the key.
+//   Cmd+F (Ctrl+Shift+F off a Mac)  find in scrollback
+//   Cmd+K                           clear the screen and scrollback
+//   Cmd+= / Cmd+- / Cmd+0           font size bigger, smaller, default
+//   Ctrl+Shift+C / Ctrl+Shift+V     copy / paste off a Mac (Cmd+C/V on a Mac)
+function _termKeyHandler(e) {
+  if (e.type !== 'keydown') return true;
+  const mac = typeof _HK_IS_MAC !== 'undefined' && _HK_IS_MAC;
+  const cmd = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
+  const k = (e.key || '').toLowerCase();
+  if (cmd && k === 'f') { e.preventDefault(); _termSearchOpen(); return false; }
+  if (mac && e.metaKey && k === 'k') { e.preventDefault(); _termClear(); return false; }
+  if ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && (k === '=' || k === '+' || k === '-' || k === '0')) {
+    e.preventDefault();
+    const cur = (_term && _term.options.fontSize) || 14;
+    _termSetFontSize(k === '0' ? 14 : cur + (k === '-' ? -1 : 1));
+    return false;
+  }
+  if (!mac && e.ctrlKey && e.shiftKey && k === 'c') {
+    e.preventDefault();
+    const s = _term && _term.getSelection();
+    if (s) navigator.clipboard?.writeText(s).catch(() => showToast('Copy failed'));
+    return false;
+  }
+  if (!mac && e.ctrlKey && e.shiftKey && k === 'v') {
+    e.preventDefault();
+    navigator.clipboard?.readText().then(t => { if (t && _term) _term.paste(t); }).catch(() => showToast('Paste failed'));
+    return false;
+  }
+  return true;
+}
+
+// ── Find in scrollback ──
+function _termSearchOpts() {
+  const c = themeColor;
+  return { caseSensitive: false, decorations: {
+    matchBackground: c('--term-yellow') + '66', matchBorder: c('--term-yellow'), matchOverviewRuler: c('--term-yellow'),
+    activeMatchBackground: c('--term-accent') + 'aa', activeMatchBorder: c('--term-accent'), activeMatchColorOverviewRuler: c('--term-accent'),
+  } };
+}
+function _termSearchOpen() {
+  const box = document.getElementById('term-search');
+  if (!box) return;
+  if (!_termSearch) { showToast('Find is unavailable: the search addon did not load'); return; }
+  box.hidden = false;
+  const inp = document.getElementById('term-search-q');
+  const sel = _term && _term.getSelection();
+  if (sel && !sel.includes('\n')) inp.value = sel;
+  if (!_termSearch._amuxWired) {
+    _termSearch._amuxWired = true;
+    _termSearch.onDidChangeResults(r => {
+      const n = document.getElementById('term-search-n');
+      if (n) n.textContent = !inp.value ? '' : r && r.resultCount ? ((r.resultIndex + 1) || '?') + ' of ' + r.resultCount : 'No results';
+    });
+  }
+  inp.focus(); inp.select();
+  if (inp.value) _termSearchStep(-1, true);
+}
+function _termSearchStep(dir, incremental) {
+  const q = document.getElementById('term-search-q')?.value || '';
+  if (!_termSearch) return false;
+  if (!q) { _termSearch.clearDecorations(); const n = document.getElementById('term-search-n'); if (n) n.textContent = ''; return false; }
+  const o = Object.assign(_termSearchOpts(), { incremental: !!incremental });
+  return dir < 0 ? _termSearch.findPrevious(q, o) : _termSearch.findNext(q, o);
+}
+function _termSearchKey(e) {
+  if (e.key === 'Enter') { e.preventDefault(); _termSearchStep(e.shiftKey ? 1 : -1); }
+  else if (e.key === 'Escape') { e.preventDefault(); _termSearchClose(); }
+}
+function _termSearchClose() {
+  const box = document.getElementById('term-search');
+  if (box) box.hidden = true;
+  if (_termSearch) _termSearch.clearDecorations();
+  if (_term) _term.focus();
+}
+
+// ── Phone key bar: the keys a phone keyboard does not have ──
+function _termCtrlKey(ch) {
+  _termCtrl = false;
+  document.getElementById('term-key-ctrl')?.classList.remove('active');
+  const c = ch.toLowerCase();
+  if (c >= 'a' && c <= 'z') return String.fromCharCode(c.charCodeAt(0) - 96);
+  const map = { '[': '\x1b', '\\': '\x1c', ']': '\x1d', ' ': '\x00', '@': '\x00', '?': '\x7f' };
+  return map[c] || ch;
+}
+function _termKey(name) {
+  if (!_term) return;
+  if (name === 'ctrl') {
+    _termCtrl = !_termCtrl;
+    document.getElementById('term-key-ctrl')?.classList.toggle('active', _termCtrl);
+    _term.focus();
+    return;
+  }
+  const app = !!(_term.modes && _term.modes.applicationCursorKeysMode);
+  const arrows = { up: 'A', down: 'B', right: 'C', left: 'D' };
+  const seq = arrows[name] ? (app ? '\x1bO' : '\x1b[') + arrows[name]
+    : { esc: '\x1b', tab: '\t', 'ctrl-c': '\x03' }[name] || name;
+  if (_termExited) { if (seq === '\r') _termConnect(); return; }
+  if (_termId && _termSend) _termSend(_termCtrl && seq.length === 1 ? _termCtrlKey(seq) : seq);
+  _term.focus();
 }
 
 // Recompute the terminal's viewport-fill height (and refit xterm) on resize.

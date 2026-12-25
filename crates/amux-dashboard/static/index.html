@@ -2821,14 +2821,37 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     #terminal-view .term-status-pill.error { color:var(--red); border-color:color-mix(in srgb, var(--red) 40%, transparent); }
     #terminal-view .term-status-pill.error .term-dot { background:var(--red); }
     #terminal-view .term-container { flex:1; min-height:0; background:var(--bg); border:1px solid var(--border);
-      border-radius:var(--radius-lg); overflow:hidden; position:relative; padding:var(--space-2) var(--space-1-5) var(--space-2) var(--space-2-5); box-sizing:border-box; }
-    #terminal-view .term-container .xterm { height:100%; }
+      border-radius:var(--radius-lg); overflow:hidden; position:relative; box-sizing:border-box; touch-action:pan-y; }
+    body.light #terminal-view .term-container { background:var(--term-bg); }
+    /* The padding sits on .xterm, not the container: FitAddon reads the
+       container's border-box height and subtracts only .xterm's padding, so
+       container padding gave one row more than fits and hid the prompt line. */
+    #terminal-view .term-container .xterm { height:100%; box-sizing:border-box; padding:var(--space-2) var(--space-1-5) var(--space-2) var(--space-2-5); }
+    #terminal-view .term-search { position:absolute; top:var(--space-2); right:var(--space-4); z-index:5; display:flex; align-items:center; gap:var(--space-1);
+      padding:var(--space-1); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-md); }
+    #terminal-view .term-search[hidden] { display:none; }
+    #terminal-view .term-search .input { width:200px; max-width:46vw; height:30px; }
+    #terminal-view .term-search-n { font-size:var(--fs-xs); color:var(--dim); min-width:64px; text-align:center; white-space:nowrap; }
+    #terminal-view .term-search .btn { height:30px; min-width:30px; padding:0 var(--space-1-5); }
+    #terminal-view .term-keys { display:none; gap:var(--space-1); margin-top:var(--space-1-5); flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
+      padding-bottom:env(safe-area-inset-bottom); }
+    #terminal-view .term-keys::-webkit-scrollbar { display:none; }
+    #terminal-view .term-keys .btn { min-width:44px; min-height:44px; padding:0 var(--space-2-5); flex-shrink:0; font-family:var(--font-mono); font-size:var(--fs-md); }
+    #terminal-view .term-keys .btn.active { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+    /* The keys a phone keyboard lacks, on a touch screen or a phone-width window. */
+    @media (hover:none) and (pointer:coarse), (max-width:600px) { #terminal-view .term-keys { display:flex; } }
     #terminal-view .term-container .xterm-viewport::-webkit-scrollbar { width:9px; }
     #terminal-view .term-container .xterm-viewport::-webkit-scrollbar-thumb { background:var(--border); border-radius:var(--radius-md); }
     #terminal-view .term-placeholder { display:flex; flex-direction:column; align-items:center; justify-content:center;
       gap:var(--space-2); height:100%; color:var(--dim); font-size:var(--fs-xl); text-align:center; padding:var(--space-5); }
+    #terminal-view .term-toolbar .btn { white-space:nowrap; flex-shrink:0; }
     @media (max-width:600px) {
-      #terminal-view .term-input { width:150px; }
+      /* One row of controls above the terminal on a phone: it scrolls sideways. */
+      #terminal-view .term-toolbar { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+      #terminal-view .term-toolbar::-webkit-scrollbar { display:none; }
+      #terminal-view .term-toolbar > div[style*="flex:1"] { display:none; }
+      #terminal-view .term-conn, #terminal-view .term-tools { flex-shrink:0; }
+      #terminal-view .term-input { width:130px; }
       #terminal-view .term-status-pill { display:none; }
     }
   </style>
@@ -2845,7 +2868,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div style="flex:1;"></div>
     <div class="term-tools">
       <span id="term-status" class="term-status-pill"><span class="term-dot"></span><span id="term-status-text">Not connected</span></span>
-      <button class="btn" onclick="_termClear()" title="Clear screen">Clear</button>
+      <button class="btn" onclick="_termSearchOpen()" title="Find in scrollback (⌘F, or Ctrl+Shift+F)" aria-label="Find in scrollback">Find</button>
+      <button class="btn" onclick="_termClear()" title="Clear screen (⌘K)">Clear</button>
       <select id="term-fontsize" class="term-select" onchange="_termSetFontSize(this.value)" title="Font size">
         <option value="12">12</option>
         <option value="13">13</option>
@@ -2861,6 +2885,28 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div style="font-size:var(--fs-5xl);" aria-hidden="true">&#x2318;</div>
       <div>Pick <b>Local Shell</b> or enter <b>user@host</b>, then <b>Connect</b>.</div>
     </div>
+    <div id="term-search" class="term-search" role="search" hidden>
+      <input id="term-search-q" class="input" type="search" placeholder="Find" aria-label="Find in terminal" autocomplete="off" spellcheck="false"
+        oninput="_termSearchStep(-1, true)" onkeydown="_termSearchKey(event)">
+      <span id="term-search-n" class="term-search-n" aria-live="polite"></span>
+      <button class="btn" onclick="_termSearchStep(-1)" title="Previous match (Enter)" aria-label="Previous match"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button>
+      <button class="btn" onclick="_termSearchStep(1)" title="Next match (Shift+Enter)" aria-label="Next match"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="btn" onclick="_termSearchClose()" title="Close (Esc)" aria-label="Close find"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    </div>
+  </div>
+  <div id="term-keys" class="term-keys" role="toolbar" aria-label="Terminal keys" onpointerdown="if(event.target.closest('button'))event.preventDefault()">
+    <button class="btn" onclick="_termKey('esc')" aria-label="Escape">esc</button>
+    <button class="btn" id="term-key-ctrl" onclick="_termKey('ctrl')" aria-label="Control, applies to the next key">ctrl</button>
+    <button class="btn" onclick="_termKey('tab')" aria-label="Tab">tab</button>
+    <button class="btn" onclick="_termKey('ctrl-c')" aria-label="Control C, interrupt">^C</button>
+    <button class="btn" onclick="_termKey('up')" aria-label="Up arrow">&uarr;</button>
+    <button class="btn" onclick="_termKey('down')" aria-label="Down arrow">&darr;</button>
+    <button class="btn" onclick="_termKey('left')" aria-label="Left arrow">&larr;</button>
+    <button class="btn" onclick="_termKey('right')" aria-label="Right arrow">&rarr;</button>
+    <button class="btn" onclick="_termKey('|')" aria-label="Pipe">|</button>
+    <button class="btn" onclick="_termKey('~')" aria-label="Tilde">~</button>
+    <button class="btn" onclick="_termKey('/')" aria-label="Slash">/</button>
+    <button class="btn" onclick="_termKey('-')" aria-label="Dash">-</button>
   </div>
 </div>
 
