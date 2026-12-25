@@ -129,6 +129,7 @@ pub mod ids {
     pub const TERMINAL_RECOVERY: &str = "terminal-recovery";
     pub const WORKTREE_HYGIENE: &str = "worktree-hygiene";
     pub const GROUP_EXPIRY: &str = "group-expiry";
+    pub const REVIEWS_IMPORT: &str = "reviews-import";
     pub const STORAGE: &str = "storage";
     pub const HEARTBEAT: &str = "heartbeat";
     pub const TAILNET_WATCH: &str = "tailnet-watch";
@@ -208,6 +209,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::TERMINAL_RECOVERY,
     ids::WORKTREE_HYGIENE,
     ids::GROUP_EXPIRY,
+    ids::REVIEWS_IMPORT,
     ids::STORAGE,
     ids::HEARTBEAT,
     ids::TAILNET_WATCH,
@@ -468,6 +470,14 @@ pub const CATALOG: &[Doc] = &[
         env: NO_ENV,
         pref: None,
         detail: Some("/api/debug/logs"),
+    },
+    Doc {
+        id: ids::REVIEWS_IMPORT,
+        name: "Automatic reviews",
+        purpose: "Reads the land gate's receipts and the vision review's verdicts into the review record, so an automatic review shows beside a worker's or a person's. It approves nothing and opens no gate.",
+        env: NO_ENV,
+        pref: None,
+        detail: None,
     },
     Doc {
         id: ids::GROUP_EXPIRY,
