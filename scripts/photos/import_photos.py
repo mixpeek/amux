@@ -434,6 +434,19 @@ class Status:
         self.d["failures"] = (self.d["failures"] + [{"file": name, "error": str(why)[:300]}])[-100:]
 
 
+def quote(api, st, batch):
+    """Mixpeek's own price for a batch, shown on the page, and refused here when the library's budget cannot cover it:
+    said before anything is indexed, not found out half way."""
+    try:
+        usd = float(api.call("POST", f"/buckets/photos/batches/{batch}/estimate-cost", {})["estimated_usd"])
+        left = (api.call("GET", "/namespaces/" + api.ns).get("budget") or {}).get("headroom_monthly_usd")
+    except (Refused, KeyError, TypeError, ValueError):
+        return  # no estimate is no reason to stop: Mixpeek holds its own limits
+    if isinstance(left, (int, float)) and usd > left:
+        raise ValueError(f"Mixpeek wants ${usd:.2f} for this and the library has ${left:.2f} of its monthly budget left. Raise the budget in Mixpeek Studio, or add fewer photos.")
+    st.write(True, cost_usd=round((st.d.get("cost_usd") or 0) + usd, 2))
+
+
 UNPACKED = "Unpacked by amux"
 
 
@@ -617,6 +630,8 @@ def main():
         st.write(True, phase="indexing", batch_percent=None, eta_s=None)
         # Named, or the batch would run every collection on this bucket: faces cost extra and are asked for on their own.
         b = api.call("POST", "/buckets/photos/batches", {"object_ids": [o for o, _ in objects], "collection_ids": [photos_in]})
+        if bulk:
+            quote(api, st, b["batch_id"])
         api.call("POST", f"/buckets/photos/batches/{b['batch_id']}/submit", {})
         pause = 0.3
         while True:
