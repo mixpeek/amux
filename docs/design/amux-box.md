@@ -358,10 +358,10 @@ runs or as whom; `places` names any that are missing or do not belong.
 
 ```json
 {
-  "ours":       {"provider": "gcp",   "title": "Our project",       "settings": {"AMUX_BOX_PROJECT": "my-project", "AMUX_BOX_IMPERSONATE": "boxes@my-project.iam.gserviceaccount.com"}},
+  "ours":       {"provider": "gcp",   "title": "Our project", "ours": true, "settings": {"AMUX_BOX_PROJECT": "my-project", "AMUX_BOX_IMPERSONATE": "boxes@my-project.iam.gserviceaccount.com"}},
   "acme-gcp":   {"provider": "gcp",   "title": "Acme (their GCP)",  "settings": {"AMUX_BOX_PROJECT": "acme-prod", "AMUX_BOX_IMPERSONATE": "amux-boxes@acme-prod.iam.gserviceaccount.com", "AMUX_BOX_SUBNET": "boxes"}},
-  "acme-aws":   {"provider": "aws",   "title": "Acme (their AWS)",  "settings": {"...": "written by --aws-stack, below"}},
-  "modal":      {"provider": "modal", "title": "Modal",             "settings": {"AMUX_BOX_MODAL_PROFILE": "team", "AMUX_BOX_MODAL_ENVIRONMENT": "main"}}
+  "acme-aws":   {"provider": "aws",   "title": "Acme (their AWS)",  "keys": {"ANTHROPIC_API_KEY": "ACME_ANTHROPIC_KEY"}, "settings": {"...": "written by --aws-stack, below"}},
+  "modal":      {"provider": "modal", "title": "Modal", "ours": true, "settings": {"AMUX_BOX_MODAL_PROFILE": "team", "AMUX_BOX_MODAL_ENVIRONMENT": "main"}}
 }
 ```
 
@@ -373,6 +373,11 @@ runs or as whom; `places` names any that are missing or do not belong.
 
 This is a guard against a mistake. A worker that holds cloud credentials of its own can use them without
 `amux box`; what a worker may do in a cloud is that cloud's to say.
+
+**What a box gets of ours.** In a place marked `"ours": true`, what every box gets: this server's settings,
+instructions, sign-ins and model keys ("What moves", above). In any other place, none of it
+(`verdict=box_guest`). `keys` gives such a box its own model key: the name on the box, and the name it has in
+this server's `server.env`. Without one, its goal worker has nothing to sign in with, and says so.
 
 **Nothing is borrowed.** Inside a place, every setting that says where or as whom comes from the place.
 One it leaves out is an error, never our own value: with `AMUX_BOX_PROJECT` set for everyone, a customer's
@@ -391,10 +396,13 @@ boxes and nothing else, a network nothing can connect into, and a sweeper that e
 
 ```bash
 aws cloudformation deploy --stack-name amux-boxes --template-file cloud/aws/boxes.yaml --capabilities CAPABILITY_NAMED_IAM \
-  --parameter-overrides TrustedPrincipal=arn:aws:iam::<your account>:role/<your role> ExternalId=<a shared word>
-amux box places acme --aws-stack amux-boxes --aws-region us-east-2 --aws-profile <profile> --aws-external-id <word> --title "Acme (their AWS)" --check
+  --parameter-overrides TrustedPrincipal=arn:aws:iam::<your account>:role/<your role> ExternalId=<openssl rand -hex 24>
+amux box places acme --aws-stack amux-boxes --aws-region us-east-2 --aws-profile <profile> --aws-external-id-file <file> --title "Acme (their AWS)" --check
 ```
 
+- **The shared word** (`ExternalId`) is required. The side that starts boxes makes it, one per account, and gives it
+  to whoever runs the template. `places.json` keeps it, readable by you alone.
+- **Longest time.** `MaxHours` is 24 unless the template is told otherwise, and never over 72.
 - **Network.** `Subnet` and `Vpc` use a private subnet the account already has, and then it costs nothing while
   no box runs. Without them the template makes a small network whose NAT gateway costs about 33 USD a month.
 - **An account made by `bootstrap.yaml`** needs no administrator for this: its deploy role creates the stack with

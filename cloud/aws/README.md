@@ -213,7 +213,7 @@ aws ssm send-command --region us-east-2 --document-name acme-team-update --insta
 
 ## Restore
 
-A new server replaces the old one. It comes from the newest daily copy, and the database is then brought up to the last minute that reached S3. The account's quota has room for one server, so the old one stops first and amux is down meanwhile.
+A new server replaces the old one. It comes from the newest full copy, and the database is then brought up to the last minute that reached S3. Workers, published apps and an app's own files are files: they come back as they were at that copy, at most 4 hours before. The account's quota has room for one server, so the old one stops first and amux is down meanwhile.
 
 ```bash
 aws backup list-recovery-points-by-backup-vault --region us-east-2 --backup-vault-name <backup_vault> \

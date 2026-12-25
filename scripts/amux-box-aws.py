@@ -152,6 +152,9 @@ def up(a, B):
         B.say(f"WARN verdict=box_refused_no_sweeper place={B._PLACE['name']}")
         raise SystemExit(f"amux box: the rule that ends boxes in this account ({B.env('AMUX_BOX_AWS_END_RULE')}) is missing or off; nothing was made")
     ttl, now = B.parse_ttl(a.ttl), int(time.time())
+    longest = float(B.env("AMUX_BOX_AWS_MAX_HOURS", "24"))
+    if ttl > longest * 3600:   # the account would end it then, whatever the box's own time says
+        raise SystemExit(f"amux box: place {B._PLACE['name']} ends every box after {longest:g} h; use --ttl {longest:g}h or less")
     machine, spot = SIZES.get(a.size, a.size), not a.standard
     disk_gb = int(B.env("AMUX_BOX_DISK_GB", "50"))
     q = quote(B, machine, spot, disk_gb)
@@ -319,17 +322,18 @@ def from_stack(B, a):
     """`amux box places NAME --aws-stack STACK`: the place cloud/aws/boxes.yaml made, written to places.json."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", a.name or ""):
         raise SystemExit("amux box: name the place: lowercase letters, digits and hyphens")
-    env = {**os.environ, "AWS_REGION": a.aws_region, "AWS_DEFAULT_REGION": a.aws_region, "AWS_PAGER": "", **({"AWS_PROFILE": a.aws_profile} if a.aws_profile else {})}
+    # Read as whoever runs this now; --aws-profile is who will use the role it made.
+    env = {**os.environ, "AWS_REGION": a.aws_region, "AWS_DEFAULT_REGION": a.aws_region, "AWS_PAGER": ""}
     r = subprocess.run(["aws", "cloudformation", "describe-stacks", "--stack-name", a.aws_stack, "--output", "json"], capture_output=True, text=True, env=env)
     if r.returncode != 0:
         raise SystemExit(f"amux box: the stack could not be read: {r.stderr.strip()[-300:]}")
     out = {o["OutputKey"]: o["OutputValue"] for o in json.loads(r.stdout)["Stacks"][0].get("Outputs", [])}
     s = {"AMUX_BOX_AWS_" + k: out[v] for k, v in {"ACCOUNT": "Account", "REGION": "Region", "SUBNET": "Subnet", "SECURITY_GROUP": "SecurityGroup",
-                                                 "ENDPOINT": "Endpoint", "END_RULE": "EndRule", "ROLE": "LaunchRole"}.items()}
-    s.update({k: v for k, v in {"AMUX_BOX_AWS_PROFILE": a.aws_profile, "AMUX_BOX_AWS_EXTERNAL_ID": a.aws_external_id,
+                                                 "ENDPOINT": "Endpoint", "END_RULE": "EndRule", "MAX_HOURS": "MaxHours", "ROLE": "LaunchRole"}.items() if v in out}
+    s.update({k: v for k, v in {"AMUX_BOX_AWS_PROFILE": a.aws_profile, "AMUX_BOX_AWS_EXTERNAL_ID": Path(a.aws_external_id_file).expanduser().read_text().strip() if a.aws_external_id_file else "",
                                 "AMUX_BOX_AWS_CONFIG_FILE": os.environ.get("AWS_CONFIG_FILE", "")}.items() if v})
     have = B.places()
-    have[a.name] = {"provider": "aws", "title": a.title or a.name, "settings": s}
+    have[a.name] = {"provider": "aws", "title": a.title or a.name, "ours": bool(a.ours), "settings": s}
     tmp = B.places_file().with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:

@@ -186,9 +186,11 @@ resource "aws_backup_plan" "daily" {
   rule {
     rule_name                = "daily-kept-7-days"
     target_vault_name        = aws_backup_vault.daily.name
-    schedule                 = "cron(0 8 * * ? *)" # 08:00 UTC, the middle of the night in the United States
+    # Every 4 hours. The database is copied by the second, but workers, published apps and an app's own files are
+    # files, and a restore brings those back only from here (measured 2026-12-25). Each copy stores what changed.
+    schedule                 = "cron(0 0/4 * * ? *)"
     start_window             = 60
-    completion_window        = 360
+    completion_window        = 180
     enable_continuous_backup = false
     lifecycle { delete_after = 7 }
   }

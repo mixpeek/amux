@@ -569,6 +569,10 @@ pub(crate) struct CreateBody {
     /// `amux publish --origin`: a public app on a host of its own.
     #[serde(default)]
     origin: bool,
+    /// Leave it waiting for a click in the Apps tab even when a person's credential adds it: an installer
+    /// holds the owner's proof, and installing an app is not the owner approving it.
+    #[serde(default)]
+    waiting: bool,
     /// `amux publish --endpoint <worker>`: the worker an endpoint is bound to.
     #[serde(default)]
     worker: Option<String>,
@@ -738,11 +742,12 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
             &format!("publish:standing:{kind}"), &body.title).await,
         _ => None,
     };
-    let approved_by = person.clone()
-        .or_else(|| remembered.map(|sa| format!("policy:standing_approval:SA-{sa}")))
+    let granting = person.clone().filter(|_| !body.waiting);
+    let approved_by = granting.clone()
+        .or_else(|| remembered.filter(|_| !body.waiting).map(|sa| format!("policy:standing_approval:SA-{sa}")))
         .unwrap_or_default();
     // A person publishing grants what they asked for; a worker only asks.
-    let api_allow = if person.is_some() { api_requested.clone() } else { Vec::new() };
+    let api_allow = if granting.is_some() { api_requested.clone() } else { Vec::new() };
     let link = Link {
         id, kind: kind.clone(), port, path, title, created_by: created_by.clone(), created_at: crate::config::now_f64() as i64, approved_by,
         aliases: Vec::new(), worker: endpoint.as_ref().map(|(w, _)| w.clone()).unwrap_or_default(),

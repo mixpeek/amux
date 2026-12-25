@@ -12,9 +12,12 @@ Parameters:
     AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$"
   ExternalId:
     Type: String
-    Default: ""
     NoEcho: true
-    Description: A shared word that caller must also give. Use one when the caller is in another company's account.
+    MinLength: 16
+    AllowedPattern: "^[A-Za-z0-9+=,.@:_/-]+$"
+    Description: >-
+      A long random word that caller must also give, made by them for this account alone (openssl rand -hex 24).
+      Without it, anyone who could make that caller act for them could point it at this account.
   Subnet:
     Type: String
     Default: ""
@@ -39,9 +42,9 @@ Parameters:
     Description: A policy's ARN both roles carry. In an account made by bootstrap.yaml, its BoundaryArn output.
   MaxHours:
     Type: Number
-    Default: 168
+    Default: 24
     MinValue: 1
-    MaxValue: 720
+    MaxValue: 72
     Description: No box lives longer than this, whatever its tag says.
 
 Rules:
@@ -53,7 +56,6 @@ Rules:
 Conditions:
   OwnNetwork: !Equals [!Ref Subnet, ""]
   HasBoundary: !Not [!Equals [!Ref PermissionsBoundary, ""]]
-  HasExternalId: !Not [!Equals [!Ref ExternalId, ""]]
 
 Resources:
   Network:
@@ -228,7 +230,7 @@ Resources:
           - Effect: Allow
             Principal: {AWS: !Ref TrustedPrincipal}
             Action: sts:AssumeRole
-            Condition: !If [HasExternalId, {StringEquals: {"sts:ExternalId": !Ref ExternalId}}, !Ref AWS::NoValue]
+            Condition: {StringEquals: {"sts:ExternalId": !Ref ExternalId}}
       Policies:
         - PolicyName: boxes
           PolicyDocument:
@@ -246,12 +248,12 @@ Resources:
                 Effect: Allow
                 Action: ec2:RunInstances
                 Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"
-                Condition: {StringLike: {"aws:RequestTag/amux-box": "box-*"}, Bool: {"ec2:Encrypted": "true"}}
+                Condition: {StringLike: {"aws:RequestTag/amux-box": "box-*"}, Bool: {"ec2:Encrypted": "true"}, "Null": {"ec2:Encrypted": "false"}}
               - Sid: ItsConnection
                 Effect: Allow
                 Action: ec2:RunInstances
                 Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
-                Condition: {StringLike: {"aws:RequestTag/amux-box": "box-*"}, Bool: {"ec2:AssociatePublicIpAddress": "false"}}
+                Condition: {StringLike: {"aws:RequestTag/amux-box": "box-*"}, Bool: {"ec2:AssociatePublicIpAddress": "false"}, "Null": {"ec2:AssociatePublicIpAddress": "false"}}
               - Sid: ItsPlaceInTheNetwork
                 Effect: Allow
                 Action: ec2:RunInstances
@@ -262,7 +264,8 @@ Resources:
                 Effect: Allow
                 Action: ec2:RunInstances
                 Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}::image/*"
-                Condition: {StringEquals: {"ec2:Owner": ["099720109477", !Ref AWS::AccountId]}}
+                # By account number: ec2:Owner reads "amazon" for Canonical's images, and for all of Amazon's.
+                Condition: {StringEquals: {"aws:ResourceAccount": ["099720109477", !Ref AWS::AccountId]}}
               - Sid: TagsAsItStarts
                 Effect: Allow
                 Action: ec2:CreateTags
@@ -303,4 +306,5 @@ Outputs:
   SecurityGroup: {Value: !Ref BoxGroup}
   Endpoint: {Value: !Ref Endpoint}
   EndRule: {Value: !Ref Every5Minutes}
+  MaxHours: {Value: !Ref MaxHours}
   LaunchRole: {Value: !GetAtt LaunchRole.Arn}

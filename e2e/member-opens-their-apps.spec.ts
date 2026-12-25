@@ -39,6 +39,10 @@ test('a group member sees and opens their group\'s approved app, and the app kno
       return l.id as string;
     };
     const ours = await add(`Turnover ${tag}`, mine);
+    // An installer adds an app with the owner's credential and leaves the approval to a click.
+    const left = await must(await api.post('/api/page-links', { data: { kind: 'app', port: 65001, title: `Waiting ${tag}`, waiting: true, api: ['GET /api/health'] } }), 201);
+    links.push(left.id);
+    expect(left.pending, 'waits for the owner').toBe(true);
     // One port has one entry, so the outsider's app is a second listener.
     const second = http.createServer((_q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('finance'); });
     await new Promise<void>(r => second.listen(0, '127.0.0.1', () => r()));
