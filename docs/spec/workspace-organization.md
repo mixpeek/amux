@@ -40,7 +40,7 @@ it owns in one line, because routing (`api/intent.rs`) judges by description.
 **WS-4. A Home Work item fits one-off, bounded work.** `amux work "<task>"` (or
 `POST /api/work {text}`, MCP tool `work`) starts an isolated terminal in a scratch folder with no
 schedules, groups, board or description (`api/work.rs`). It shows under Home > Work and is
-archived after `AMUX_WORK_IDLE_MINUTES` idle when that is set (opt-in; by default it stays up), keeping its conversation. A one-off
+archived after `AMUX_WORK_IDLE_MINUTES` idle when that is set (30 when a worker started it; opt-in for the owner's, which stay up by default), keeping its conversation. A one-off
 migration, a single report, a single investigation is Work. If it turns out to recur, promote it
 (`POST /api/work/<name>/promote`). A Work item never carries a schedule or a group: those need a
 permanent worker.

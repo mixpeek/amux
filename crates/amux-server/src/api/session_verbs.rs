@@ -39555,7 +39555,7 @@ pub(crate) fn work_to_worker(name: &str) -> Result<(), String> {
     let f = env_path(name);
     let mut cfg = parse_env(name);
     let title = cfg.get(super::work::TITLE_KEY).unwrap_or("").to_string();
-    for k in [super::work::WORK_KEY, super::work::TITLE_KEY, super::work::FOR_KEY, crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY] {
+    for k in [super::work::WORK_KEY, super::work::TITLE_KEY, super::work::FOR_KEY, super::work::IDLE_MINUTES_KEY, crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY] {
         cfg.remove(k);
     }
     if !title.is_empty() && cfg.get("CC_DESC").unwrap_or("").is_empty() {

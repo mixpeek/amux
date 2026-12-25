@@ -15017,9 +15017,20 @@ EOF
 
 # amux work: a throwaway Claude Code terminal for one task (/api/work).
 cmd_work() {
-  local AMUX_API="${AMUX_API:-$(cmd_url)}" method=GET path=/api/work name="" text=""
+  local AMUX_API="${AMUX_API:-$(cmd_url)}" method=GET path=/api/work name="" text="" expire=""
+  # --expire 10m|2h|never: idle time before it shuts down. Unset: 30m from a worker, never from a person.
+  if [[ "${1:-}" = --expire ]]; then
+    case "${2:-}" in
+      never|0) expire=0 ;;
+      *[!0-9mh]*|""|[mh]*|*[mh]?*) die "amux work --expire: give 10m, 2h or never" ;;
+      *h) expire=$(( 10#${2%h} * 60 )) ;;
+      *) expire=$(( 10#${2%m} )) ;;
+    esac
+    shift 2
+    case "${1:-}" in ""|ls|list|read|send) die "amux work --expire goes with a new task: amux work --expire 10m \"<task>\"" ;; esac
+  fi
   case "${1:-}" in
-    ""|help|-h|--help) echo "usage: amux work \"<task>\" | - (task on stdin) | ls | read <name> | send <name> \"<text>\""; return 0 ;;
+    ""|help|-h|--help) echo "usage: amux work [--expire 10m|2h|never] \"<task>\" | - (task on stdin) | ls | read <name> | send <name> \"<text>\""; return 0 ;;
     ls|list) ;;
     read) name="${2:-}"; [[ -n "$name" ]] || die "amux work read: which one? (amux work ls)"; path="/api/work/$name" ;;
     send) name="${2:-}"; text="${*:3}"; [[ -n "$name" && -n "$text" ]] || die "usage: amux work send <name> \"<text>\""; method=POST; path="/api/work/$name/send" ;;
@@ -15030,7 +15041,9 @@ cmd_work() {
   local out code args=(-sk -m 60 -X "$method")
   [[ -z "${AMUX_SESSION:-}" ]] || args+=(-H "X-Amux-Session: $AMUX_SESSION")
   if [[ "$method" = POST ]]; then
-    args+=(-H 'Content-Type: application/json' -d "$(python3 -c 'import json,sys; print(json.dumps({"text":sys.argv[1],"yolo":True}))' "$text")")
+    args+=(-H 'Content-Type: application/json' -d "$(python3 -c 'import json,sys; b={"text":sys.argv[1],"yolo":True}
+if sys.argv[2]: b["expire_minutes"]=int(sys.argv[2])
+print(json.dumps(b))' "$text" "$expire")")
   fi
   out="$(mktemp "${TMPDIR:-/tmp}/amux-work.XXXXXX")" || die "amux work: mktemp failed"
   code=$(_curl "${args[@]}" -o "$out" -w '%{http_code}' "$AMUX_API$path" 2>/dev/null || echo 000)
@@ -15044,7 +15057,9 @@ if "work" in d:
     for w in d["work"]: print("%-9s %-28s %s" % (w["status"], w["name"], w["title"]))
     if not d["work"]: print("no Work terminals")
 elif "conversation" in d: print("%s: %s (%s)\n\n%s" % (d["name"], d["title"], d["status"], d["conversation"]))
-elif d.get("title"): print("started %s: %s" % (d["name"], d["title"]))
+elif d.get("title"):
+    m = d.get("expire_minutes")
+    print("started %s: %s%s" % (d["name"], d["title"], "" if m is None else " (shuts down after %g min idle)" % m if m else " (stays up until stopped)"))
 else: print("sent")
 PY
   local rc=$?; rm -f "$out"; return $rc

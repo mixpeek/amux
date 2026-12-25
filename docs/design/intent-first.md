@@ -53,7 +53,9 @@ description, left out of the Workers list. It and its folder are
 named from the first message, with nothing for the owner to type: the title is the
 helper model's three to five words, and the id and folder are the message's first three
 telling words and a short code, fixed at the start. It is archived after
-`AMUX_WORK_IDLE_MINUTES` idle (opt-in: unset or 0, the default, keeps it up), which ends its
+`AMUX_WORK_IDLE_MINUTES` idle, set when it starts (`expire_minutes`, `amux work --expire 10m`).
+One a worker starts gets 30 unless it names another; one the owner starts stays up
+unless they set a limit (opt-in, 2026-12-24). Expiring ends its
 processes and keeps its conversation; the owner's next send wakes it. It is opened
 with its task (`claude -- "<task>"`), and a start is retried under one request id, so
 a stalled server neither loses it nor makes two. A terminal with any job of its own

@@ -7206,6 +7206,9 @@ pub async fn create_session_legacy(
         if !work_for.is_empty() {
             pairs.push((crate::api::work::FOR_KEY, work_for));
         }
+        if let Some(m) = body.get("work_idle_minutes").and_then(serde_json::Value::as_f64) {
+            pairs.push((crate::api::work::IDLE_MINUTES_KEY, m.to_string()));
+        }
     }
     if let Err(e) = write_env_file(&path, &pairs) {
         return (

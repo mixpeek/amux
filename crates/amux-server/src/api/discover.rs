@@ -581,13 +581,14 @@ pub(crate) fn tool_defs() -> Value {
               "via": { "type": "string", "enum": ["send", "steer"], "description": "send (default) delivers now or queues behind a busy worker; steer always queues for the next turn boundary" } }, "required": ["worker", "text"] },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
         { "name": "work", "title": "Start a Work terminal, or check on one",
-          "description": "Home > Work: a fresh Claude Code terminal for one task, with nothing tied to it (no board, groups or schedules). It shuts down when idle and wakes on the next send. action=start with text opens one already working on text and returns its name; list shows every one with its status (starting, working, waiting, ready, finished); read returns a name's status and recent conversation; send says more to it.",
+          "description": "Home > Work: a fresh Claude Code terminal for one task, with nothing tied to it (no board, groups or schedules). It shuts down after expire_minutes idle (30 when a worker started it, never when a person did, unless set) and wakes on the next send. action=start with text opens one already working on text and returns its name; list shows every one with its status (starting, working, waiting, ready, finished); read returns a name's status and recent conversation; send says more to it.",
           "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["start", "list", "read", "send"] },
               "text": { "type": "string", "description": "start: the task; send: the message" },
               "name": { "type": "string", "description": "read, send: the name start returned" },
               "model": { "type": "string", "description": "start: a model id; empty is the default" },
-              "provider": { "type": "string", "description": "start: claude, codex, gemini, ...; needed when the model is not Claude's" } }, "required": ["action"] },
+              "provider": { "type": "string", "description": "start: claude, codex, gemini, ...; needed when the model is not Claude's" },
+              "expire_minutes": { "type": "number", "description": "start: idle minutes before it shuts down, 1 to 10080; 0 is never" } }, "required": ["action"] },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
         { "name": "events", "title": "Events you can subscribe to",
           "description": "Every event type amux emits: count, meaning and fields. Pass type for one type with an example. Subscribe with POST /api/subscriptions instead of polling.",
@@ -785,6 +786,7 @@ pub(crate) async fn call_tool_as(ident: &[(String, String)], name: &str, args: &
                 if let Some(b) = body.as_mut().filter(|_| s("action") == "start") {
                     b["provider"] = json!(s("provider"));
                     b["model"] = json!(s("model"));
+                    b["expire_minutes"] = args["expire_minutes"].clone();
                 }
                 let (code, v) = local(ident, method, &path, body).await;
                 tracing::info!(target: "amux::discover", action = %s("action"), status = code, measured = true, n_considered = 1, verdict = "mcp_work", "an MCP client used Work");

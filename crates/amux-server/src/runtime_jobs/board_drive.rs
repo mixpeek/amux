@@ -3667,10 +3667,7 @@ pub(crate) fn explain_has_background_work(ex: &serde_json::Value) -> bool {
 const INTERRUPTED_CLOSE_SECS: u64 = 180;
 
 fn work_idle_hours(name: &str) -> f64 {
-    crate::environment::resolve(crate::environment::Scope::Lane(name), crate::api::work::IDLE_MINUTES_KEY)
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .unwrap_or(crate::api::work::IDLE_MINUTES_DEFAULT) / 60.0
+    crate::api::work::idle_minutes(name) / 60.0
 }
 
 pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F) -> EphemeralReaperReport {

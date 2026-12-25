@@ -11,13 +11,16 @@
 //! (`board_drive::retire_intent_workers`), which ends its processes and keeps
 //! its conversation. The owner's next send wakes it (`session_verbs::send_post`).
 //!
-//! - `POST /api/work {text?, yolo?, dir?, worker?, checkout?}`: start one, already working on `text`,
+//! - `POST /api/work {text?, yolo?, dir?, worker?, checkout?, expire_minutes?}`: start one, already working on `text`,
 //!   in `dir`, its own copy of `worker`'s repo (`checkout: copy`) or a scratch folder of its own. A
 //!   person, an MCP client or a worker may; a worker's is the owner's to read.
 //!   `worker` tracks it as that worker's job: a link on the job's own env, and nothing
 //!   else. The worker is sent no message and the job is given none of its
 //!   conversation, inbox or orders. `checkout: "copy"` runs it in its own
 //!   worktree of the worker's repo, so no two sessions write in one checkout.
+//!   `expire_minutes` is how long it may sit idle before it shuts down (0: never). One a
+//!   worker starts gets `WORKER_STARTED_IDLE_MINUTES` unless it says otherwise; one the
+//!   owner starts stays up unless they, or a scope, set a limit.
 //! - `GET  /api/work`: every one, newest first.
 //! - `GET  /api/work/{name}`: its state, its last answer and `tail` of the conversation.
 //! - `PATCH /api/work/{name} {title}`: rename it (the owner's); its folder stays.
@@ -47,6 +50,22 @@ const JOB_COMMITS_MAX: &str = "20";
 /// keeps it up: idle shutdown is opt-in (owner, 2026-12-24).
 pub(crate) const IDLE_MINUTES_KEY: &str = "AMUX_WORK_IDLE_MINUTES";
 pub(crate) const IDLE_MINUTES_DEFAULT: f64 = 0.0;
+/// The limit a terminal gets when a WORKER started it and named none. Nobody is
+/// watching a worker's scratch terminal: "Say pineapple and stop" sat idle for 20
+/// hours on 2026-12-25 because every limit was opt-in and its creator set none.
+const WORKER_STARTED_IDLE_MINUTES: f64 = 30.0;
+/// A week; a longer limit is a typo or means "never", which is 0.
+const IDLE_MINUTES_MAX: f64 = 10_080.0;
+
+/// The idle limit to write on a new terminal. `None` writes nothing, which leaves
+/// it to the group and global scopes (and to "never" when they are silent too).
+fn idle_limit(asked: &Value, by_worker: bool, scoped: bool) -> Result<Option<f64>, String> {
+    if asked.is_null() {
+        return Ok((by_worker && !scoped).then_some(WORKER_STARTED_IDLE_MINUTES));
+    }
+    asked.as_f64().filter(|m| *m == 0.0 || (1.0..=IDLE_MINUTES_MAX).contains(m)).map(Some)
+        .ok_or_else(|| format!("expire_minutes is 0 (never) or 1 to {IDLE_MINUTES_MAX} minutes idle, not {asked}"))
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -254,6 +273,14 @@ pub(crate) async fn git(dir: &str, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Minutes this terminal may sit idle before it shuts down; 0 is never.
+pub(crate) fn idle_minutes(name: &str) -> f64 {
+    crate::environment::resolve(crate::environment::Scope::Lane(name), IDLE_MINUTES_KEY)
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(IDLE_MINUTES_DEFAULT)
+}
+
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     crate::config::amux_home().join("work").join(name)
 }
@@ -267,6 +294,12 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     }
     let picked = match picked_dir(&body) {
         Ok(d) => d,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
+    };
+    // The creator's own group is not the terminal's, so only the global scope can already set one.
+    let scoped = crate::environment::resolve(crate::environment::Scope::Global, IDLE_MINUTES_KEY).is_some();
+    let expire = match idle_limit(&body["expire_minutes"], headers.contains_key("x-amux-session"), scoped) {
+        Ok(m) => m,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
     };
     let worker = body["worker"].as_str().unwrap_or("").trim().to_string();
@@ -291,7 +324,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
         other => return refuse(StatusCode::BAD_REQUEST, format!("checkout is \"scratch\" or \"copy\", not \"{other}\"")),
     };
     let yolo = body["yolo"].as_bool().unwrap_or(false);
-    launch(state, headers, Launch { text, title: None, request, worker, picked, repo, yolo, engine: Engine::from_body(&body) }).await
+    launch(state, headers, Launch { text, title: None, request, worker, picked, repo, yolo, engine: Engine::from_body(&body), expire }).await
 }
 
 /// The answer to a start whose first answer was lost.
@@ -314,10 +347,12 @@ pub(crate) struct Launch {
     pub repo: Option<String>,
     pub yolo: bool,
     pub engine: Engine,
+    /// Its own idle limit in minutes; None leaves it to the scopes.
+    pub expire: Option<f64>,
 }
 
 pub(crate) async fn launch(state: AppState, headers: HeaderMap, l: Launch) -> Response {
-    let Launch { text, title: named, request, worker, picked, repo, yolo, engine } = l;
+    let Launch { text, title: named, request, worker, picked, repo, yolo, engine, expire } = l;
     static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one_at_a_time = STARTING.lock().await;
     if let Some(r) = repeated(&request) {
@@ -343,6 +378,9 @@ pub(crate) async fn launch(state: AppState, headers: HeaderMap, l: Launch) -> Re
     let dir = picked.unwrap_or_else(|| scratch_dir(&name).to_string_lossy().into_owned());
     let mut create = create_body(&name, &title, &text, yolo, &dir, &engine);
     create["work_for"] = json!(worker);
+    if let Some(m) = expire {
+        create["work_idle_minutes"] = json!(m);
+    }
     if let Some(repo) = repo {
         create["dir"] = json!(repo);
         create["worktree"] = json!(true);
@@ -358,8 +396,8 @@ pub(crate) async fn launch(state: AppState, headers: HeaderMap, l: Launch) -> Re
     if !request.is_empty() {
         sv::set_env_key(&name, REQUEST_KEY, &request);
     }
-    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, in_picked_dir = in_picked, tracked_under = %worker, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
-    (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title, "worker": worker}))).into_response()
+    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, in_picked_dir = in_picked, tracked_under = %worker, expire_minutes = ?expire, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
+    (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title, "worker": worker, "expire_minutes": idle_minutes(&name)}))).into_response()
 }
 
 async fn track(headers: HeaderMap, Path(name): Path<String>, Json(body): Json<Value>) -> Response {
@@ -589,7 +627,7 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
     let landing = landing_count(&crate::config::amux_home(), name);
     let status = with_landing(status, landing);
     json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep, "landing": landing,
-        "landing_step": (landing > 0).then(|| landing_step(&crate::config::amux_home(), name)),
+        "expire_minutes": idle_minutes(name), "landing_step": (landing > 0).then(|| landing_step(&crate::config::amux_home(), name)),
         "started_by": env.get("CC_SPAWNED_BY"),
         "created_by": super::attribution::made_by(sv::load_meta(name).get("created_by").unwrap_or(&Value::Null),
             env.get("CC_CREATOR").unwrap_or(""), env.get("CC_SPAWNED_BY").unwrap_or("")), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
@@ -757,6 +795,45 @@ mod tests {
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let n = std::fs::read_dir(home.path().join("sessions")).unwrap().count();
         assert_eq!(n, 0, "no terminal was made");
+    }
+
+    #[test]
+    fn an_idle_limit_is_asked_for_or_comes_from_who_started_it() {
+        let none = Value::Null;
+        assert_eq!(idle_limit(&none, true, false), Ok(Some(WORKER_STARTED_IDLE_MINUTES)), "a worker's scratch terminal always ends");
+        assert_eq!(idle_limit(&none, true, true), Ok(None), "a limit set for everyone already covers it");
+        assert_eq!(idle_limit(&none, false, false), Ok(None), "the owner's stays up (2026-12-24)");
+        assert_eq!(idle_limit(&json!(10), false, false), Ok(Some(10.0)));
+        assert_eq!(idle_limit(&json!(0), true, false), Ok(Some(0.0)), "a worker may ask for one that stays");
+        for bad in [json!(-1), json!(0.2), json!(99_999), json!("soon")] {
+            assert!(idle_limit(&bad, true, false).is_err(), "{bad}");
+        }
+    }
+
+    /// The 2026-12-25 case end to end: started by a worker with no limit named,
+    /// it carries one in its own env, and promoting it drops that limit.
+    #[tokio::test]
+    async fn a_terminal_a_worker_starts_carries_an_expiry_and_the_owners_does_not() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/maker.env"), "CC_DIR=\"/tmp\"\n").unwrap();
+        let st = super::super::standing_approvals::tests::test_state();
+        let mut lane = HeaderMap::new();
+        lane.insert("x-amux-session", "maker".parse().unwrap());
+        let go = |h: HeaderMap, b: Value| start(State(st.clone()), h, Json(b));
+
+        let v = body_of(go(lane.clone(), json!({"text": "say pineapple"})).await).await;
+        let name = v["name"].as_str().unwrap().to_string();
+        assert_eq!(v["expire_minutes"], WORKER_STARTED_IDLE_MINUTES, "{v}");
+        assert_eq!(sv::parse_env(&name).get(IDLE_MINUTES_KEY), Some("30"));
+        let v = body_of(go(HeaderMap::new(), json!({"text": "say pineapple"})).await).await;
+        assert_eq!(v["expire_minutes"], 0.0);
+        assert_eq!(sv::parse_env(v["name"].as_str().unwrap()).get(IDLE_MINUTES_KEY), None);
+        assert_eq!(go(lane, json!({"text": "x", "expire_minutes": -5})).await.status(), StatusCode::BAD_REQUEST);
+
+        assert_eq!(promote(State(st.clone()), HeaderMap::new(), Path(name.clone())).await.status(), StatusCode::OK);
+        assert_eq!(sv::parse_env(&name).get(IDLE_MINUTES_KEY), None, "a worker does not keep a terminal's limit");
     }
 
     #[test]

@@ -254,7 +254,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_WORKSPACE_ISOLATION", SO, "own git worktree and TMPDIR for this worker"),
     k("AMUX_WORKTREE_CLEAN", PO, "what the worktree clean-up may do: off, dry_run (the default) or apply"),
     k("AMUX_WORKTREE_IDLE_DAYS", SF, "days a landed, clean worktree of this worker sits unused before it is removed"),
-    k("AMUX_WORK_IDLE_MINUTES", SF, "minutes a Home Work terminal sits idle before it shuts down (unset or 0, the default: never; opt-in)"),
+    k("AMUX_WORK_IDLE_MINUTES", SF, "minutes a Home Work terminal sits idle before it shuts down (unset or 0: never; one a worker starts carries 30 unless it asked for another)"),
     k("CC_AUTO_CONTINUE", SO, "legacy board continue switch"),
     k("CC_AUTO_PICKUP", SO, "pick up todo cards"),
     k("CC_BOARD_CONTINUE", SO, "continue to the next board card"),
