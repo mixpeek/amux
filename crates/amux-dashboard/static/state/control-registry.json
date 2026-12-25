@@ -4032,6 +4032,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_gmWorkerReply": {
+      "kind": "command._gmWorkerReply",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_gmWrite": {
       "kind": "command._gmWrite",
       "feedback_required": true,

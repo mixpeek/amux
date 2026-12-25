@@ -49308,6 +49308,7 @@ function _gmRenderThread(t) {
     + '<button class="btn" onclick="_gmReply(-1,\'reply\')">' + _icon('reply') + ' Reply</button>'
     + '<button class="btn" onclick="_gmReply(-1,\'all\')">' + _icon('reply-all') + ' Reply all</button>'
     + '<button class="btn" onclick="_gmReply(-1,\'forward\')">' + _icon('forward') + ' Forward</button>'
+    + '<button class="btn" onclick="_gmWorkerReply(this)">' + _icon('bot') + ' Worker Reply</button>'
     + '</div><div id="gm-inline-reply"></div>';
   th.innerHTML = html;
   _gmFitFrames();
@@ -49416,6 +49417,50 @@ function _gmReply(i, mode) {
     body: '\n\n' + quoteHead + '\n' + quoted, thread_id: m.thread_id || _gm.open,
     reply_to: m.message_id_header || '', references: refs, mode,
   });
+}
+
+async function _gmWorkerReply(btn) {
+  const msgs = _gm.openMsgs;
+  if (!msgs.length) return;
+  if (btn) btn.disabled = true;
+  const m = msgs[msgs.length - 1];
+  const subj = msgs[0]?.subject || '(no subject)';
+  const thread = msgs.map(x => {
+    return 'From: ' + (x.from || '') + '\nTo: ' + (x.to || '')
+      + (x.cc ? '\nCc: ' + x.cc : '') + '\nDate: ' + (x.date || '')
+      + '\nSubject: ' + (x.subject || '') + '\n\n' + _gmPlain(x);
+  }).join('\n\n---\n\n');
+  const msgId = (m.message_id_header || '').replace(/[\x00-\x1f]/g, '');
+  const prompt = 'Reply to this email thread on behalf of ' + _emailAccount + '.'
+    + ' Draft a reply to the most recent message and send it using the amux email API.'
+    + ' The reply goes through outbound approval, so the owner will review it before it is sent.'
+    + '\n\nMessage-ID to reply to: ' + msgId
+    + '\nFrom account: ' + _emailAccount
+    + '\n\nUse POST $AMUX_URL/api/email/reply with your X-Amux-Session header,'
+    + ' passing message_id, body, from, and reply_all (false for reply, true for reply-all).'
+    + '\n\nThread (newest last):\n\n' + thread.slice(0, 12000);
+  const taken = new Set((sessions || []).map(s => s.name));
+  const name = _outcomeName('reply ' + _emailSender(m.from).name, taken);
+  const body = {
+    name, dir: '', creator: 'email-worker-reply',
+    desc: 'Reply to ' + _emailSender(m.from).name + ': ' + subj,
+    prompt: prompt.slice(0, 16000),
+    isolated: true, retire_when_done: true,
+  };
+  try {
+    const r = await fetch(API + '/api/sessions', { method: 'POST',
+      headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify(body) });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      showToast('Could not start worker: ' + (d.error || 'error ' + r.status));
+      if (btn) btn.disabled = false;
+      return;
+    }
+    showToast('Worker "' + name + '" drafting reply. It will appear in Outbound for approval.');
+  } catch (e) {
+    showToast('Could not start worker: ' + e);
+    if (btn) btn.disabled = false;
+  }
 }
 
 // ---- compose (the floating window, or inline under a conversation) ----
