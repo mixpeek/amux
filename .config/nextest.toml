@@ -1,0 +1,17 @@
+# The longest tests start first, so none of them is what the run waits for at
+# the end. They wait on real processes and real deadlines, so they take this
+# long alone too. Measured on a GitHub-hosted runner, 2026-12-25.
+#
+# Name tests with test(=...) only: nextest refuses a filter that names a binary
+# the build does not have, and the land gate builds only some of them.
+[[profile.default.overrides]]
+filter = '''
+test(=a_chat_worker_gets_a_terminal_tab_on_its_own_conversation)
+| test(=interrupted_harness_work_recovers_a_review_that_outlived_the_server)
+| test(=api::browser::tests::cross_session_start_refuses_without_takeover_naming_the_owner)
+| test(=a_chat_delegate_reads_the_live_worker_without_ever_touching_it)
+| test(=fanout_workspace::tests::candidate_verification_source_and_merged_use_distinct_per_command_timeouts)
+| test(=route_table_matches_the_real_router_both_directions)
+| test(=integrations::browser_keeper::tests::an_idle_tab_is_let_go_and_one_with_a_popup_is_not)
+'''
+priority = 100

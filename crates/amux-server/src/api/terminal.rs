@@ -675,20 +675,26 @@ mod tests {
         assert!(sh.paused.load(Ordering::Relaxed) >= 1, "the reader paused");
         let mut got = 0usize;
         let mut tail = Vec::new();
+        let mut done = false;
         let deadline = Instant::now() + std::time::Duration::from_secs(60);
         while Instant::now() < deadline {
             let chunk = std::mem::take(&mut *sh.buf.lock().unwrap());
             sh.cv.notify_all();
             got += chunk.iter().filter(|&&c| c == b'Q').count();
             tail.extend_from_slice(&chunk);
-            if tail.len() > 64 {
-                tail.drain(..tail.len() - 64);
+            // Room for the shell's next prompt, which can arrive in the same
+            // chunk. With 64 bytes a long prompt pushed the marker out, and the
+            // test sat out its 60 s deadline.
+            if tail.len() > 4096 {
+                tail.drain(..tail.len() - 4096);
             }
-            if String::from_utf8_lossy(&tail).contains("FLOW_DONE") {
+            done = String::from_utf8_lossy(&tail).contains("FLOW_DONE");
+            if done {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert!(done, "the program never finished: {got} of {total} bytes, then {:?}", String::from_utf8_lossy(&tail));
         assert_eq!(got, total, "every byte the program wrote arrived");
         if let Some(mut s) = store().lock().unwrap().remove(&id) {
             s.child.kill().ok();
