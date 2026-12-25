@@ -7602,6 +7602,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recorderReopen": {
+      "kind": "command._recorderReopen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recorderRetranscribe": {
       "kind": "command._recorderRetranscribe",
       "feedback_required": true,
