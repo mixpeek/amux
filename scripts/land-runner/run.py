@@ -223,6 +223,17 @@ def prepare(work, base, head, state):
     return src
 
 
+def print_gate_log(path="~/.amux/logs/land-gate.log"):
+    """The gate's own verdict lines: where its time went and how much of the build was reused. The
+    file is on the pod, which is gone a minute later."""
+    try:
+        with open(os.path.expanduser(path)) as f:
+            lines = [l.rstrip()[:600] for l in f if " land_gate " in l][-80:]
+    except OSError as e:
+        lines = ["verdict=land_runner_gate_log_unread why=%s" % e]
+    print("\n".join(["gate log:"] + lines), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     for k in ("id", "base", "head", "out"):
@@ -254,6 +265,15 @@ def main():
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
                    AMUX_REQUIRE_TMUX="1", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
         env.pop("GITHUB_TOKEN", None)
+        # safe-cargo.sh turns incremental builds off to spare a shared Mac's disk, so a one-line change
+        # compiled all 31 MB of amux-server from nothing, each time. This slot is one check's alone.
+        env["CARGO_INCREMENTAL"] = "1"
+        # A test program was 440 MB, 194 MB of it symbol names, and a full run linked over a hundred of
+        # them at the volume's 250 MB/s with the processors idle (GKE run 51811058345).
+        env.update(CARGO_PROFILE_DEV_STRIP="symbols", CARGO_PROFILE_TEST_STRIP="symbols")
+        # Linking raises the load average by waiting on the disk, and safe-cargo.sh then gives the next
+        # build one job. That rule protects a host shared by many workers; a check here has its own.
+        env.setdefault("AMUX_CARGO_CRITICAL_LOAD_PER_CORE", "1000")
         # One check has the machine to itself, so a build may use most of it. safe-cargo.sh's own
         # cap is sized for a host shared by many workers, and stopped a full test build here.
         env.setdefault("AMUX_CARGO_MAX_RSS_MB", str(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * 85 // 100 // 2**20))
@@ -261,6 +281,7 @@ def main():
                             "--no-review", "the caller reviewed it before the hand-off"],
                            cwd=src, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(p.stdout, flush=True)
+        print_gate_log()
         m = re.search(r"^receipt: (.+)$", p.stdout, re.M)
         if not m:
             raise RuntimeError("the gate wrote no receipt (exit %d): %s" % (p.returncode, p.stdout.strip()[-600:]))
