@@ -138,8 +138,14 @@ pub(crate) fn parse_citing(log: &str, id: i64) -> Vec<CitingCommit> {
         if f.len() < 8 {
             continue;
         }
-        let body = f[6];
-        if !msg_re.captures_iter(body).any(|c| c[1].parse::<i64>().ok() == Some(id)) {
+        // Only the Amux-Request trailer is a citation. A body that names a
+        // message in prose ("MSG-165934's feature read as backlog") is
+        // describing it, and was listed as landing it.
+        let cites = f[6].lines().filter_map(|l| {
+            let t = l.trim();
+            t.get(..13).filter(|h| h.eq_ignore_ascii_case("amux-request:")).map(|_| &t[13..])
+        }).any(|v| msg_re.captures_iter(v).any(|c| c[1].parse::<i64>().ok() == Some(id)));
+        if !cites {
             continue;
         }
         let first = |s: &str| s.split(',').next().unwrap_or("").trim().to_string();
@@ -262,12 +268,18 @@ type GitRead = (Vec<CitingCommit>, Vec<Option<bool>>, String, Option<String>);
 async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
     let row = state.store.read_async(move |c| {
         Ok(c.query_row(&format!(
-            "SELECT COALESCE(session,''), COALESCE(ts,0), COALESCE(text,''), {}, COALESCE(submit_verdict, delivery), delivered_at, card_id, trace_id FROM cmd_history WHERE id=?1",
+            "SELECT COALESCE(session,''), COALESCE(ts,0), COALESCE(text,''), {}, COALESCE(submit_verdict, delivery), delivered_at, card_id FROM cmd_history WHERE id=?1",
             super::history::sender_sql()
         ), [id], |r| Ok(Row {
             session: r.get(0)?, ts: r.get(1)?, text: r.get(2)?, sender: r.get(3)?,
-            delivered: r.get(4)?, delivered_at: r.get(5)?, card_id: r.get(6)?, trace_id: r.get(7)?,
-        })).optional()?)
+            delivered: r.get(4)?, delivered_at: r.get(5)?, card_id: r.get(6)?, trace_id: None,
+        })).optional()?
+        // trace_id exists only where tracing added it (api/trace.rs probes the
+        // same way), so a database without it still answers.
+        .map(|mut row| {
+            row.trace_id = c.query_row("SELECT trace_id FROM cmd_history WHERE id=?1", [id], |r| r.get(0)).ok().flatten();
+            row
+        }))
     }).await?;
     let Some(row) = row else { return Ok(None) };
     let session = row.session.clone();
@@ -758,9 +770,10 @@ mod tests {
         let rec = |sha: &str, body: &str, files: &str| format!("\x1e{sha}\x1f1700000000\x1fsubj {sha}\x1ftr1\x1fconv1\x1fw1\x1f{body}\x1f\n{files}\n");
         let log = rec("aaa", "feat: x\n\nAmux-Request: MSG-165934\n", "src/a.rs\nsrc/b.rs")
             + &rec("bbb", "fix: y\n\nAmux-Request: MSG-1659341\n", "src/c.rs")
-            + &rec("ccc", "fix: z\n\nAmux-Request: MSG-1, MSG-165934\n", "");
+            + &rec("ccc", "fix: z\n\nAmux-Request: MSG-1, MSG-165934\n", "")
+            + &rec("ddd", "fix: w\n\nMSG-165934's feature read as a backlog card.\n\nAmux-Request: MSG-2\n", "");
         let got = parse_citing(&log, 165934);
-        assert_eq!(got.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(), vec!["aaa", "ccc"]);
+        assert_eq!(got.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(), vec!["aaa", "ccc"], "a prose mention is not a citation");
         assert_eq!(got[0].files, vec!["src/a.rs", "src/b.rs"]);
         assert_eq!(got[0].trace, "tr1");
         assert_eq!(got[0].conversation, "conv1");
@@ -818,6 +831,34 @@ mod tests {
         assert!(lines.iter().all(|l| l["measured_at"] == 1_700_000_000), "every line says when it was measured");
         let many: Vec<RollupItem> = (0..9).map(|i| item(i, "on-main", None, true)).collect();
         assert_eq!(rollup_summary("w", &many, 0)["lines"].as_array().unwrap().len(), 5, "done lines are capped");
+    }
+
+    /// The live read once named a column cmd_history does not have
+    /// (`delivered`), so every request read answered 503. Run the real query
+    /// path against a real database.
+    #[tokio::test]
+    async fn the_request_read_runs_against_the_real_schema() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(crate::db::Store::open(&temp.path().join("req.db")).unwrap());
+        db.write_async(|c| {
+            c.execute("INSERT INTO cmd_history(id,session,text,type,ts,card_id,delivery,delivered_at) VALUES (7,'w','fix the thing','user',1000,'W-1','direct',2000)", [])?;
+            c.execute("INSERT INTO issues(id,title,status,session,created,updated,log) VALUES ('W-1','fix the thing','doing','w',1,1,'`2026-12-24`\n`10:00` w: todo -> doing\n')", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let state = AppState {
+            store: db,
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let v = build(&state, 7).await.unwrap().expect("the message exists");
+        assert_eq!(v["state"], "working", "{v}");
+        assert_eq!(v["card"]["id"], "W-1");
+        assert_eq!(v["message"]["delivered"], "direct");
+        assert_eq!(v["progress"][0]["text"], "w: todo -> doing");
+        assert_eq!(v["commits_measured"], false, "no checkout, so commits say they were not read");
+        assert!(build(&state, 8).await.unwrap().is_none());
     }
 
     #[test]
