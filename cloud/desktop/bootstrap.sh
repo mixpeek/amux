@@ -238,13 +238,22 @@ apt_install() {
 apt-get update -qq
 DESKTOP_PKGS="xfce4 xfce4-terminal xfce4-goodies dbus-x11 xrdp xorgxrdp"
 if [[ "$NO_DESKTOP" == 1 ]]; then DESKTOP_PKGS=""; log "no desktop (AMUX_NO_DESKTOP=1): XFCE and RDP are left out"; fi
-if [[ "$EDGE" == aws-alb ]]; then DESKTOP_PKGS+=" squid iptables"; fi   # egress.sh
+# ffmpeg and pip are left out of a customer's own server: amux runs without them there (a video or HEIC preview says no
+# converter is installed), and Ubuntu fixes ffmpeg's weaknesses for its paying subscribers only.
+MEDIA_PKGS="python3-pip ffmpeg"
+if [[ "$EDGE" == aws-alb ]]; then DESKTOP_PKGS+=" squid iptables"; MEDIA_PKGS=""; fi   # squid: egress.sh
 # shellcheck disable=SC2086  # a list of package names
-apt_install $DESKTOP_PKGS dbus-user-session python3-cryptography \
-  tmux git curl wget jq unzip python3 python3-pip python3-yaml ripgrep ffmpeg procps \
+apt_install $DESKTOP_PKGS $MEDIA_PKGS dbus-user-session python3-cryptography \
+  tmux git curl wget jq unzip python3 python3-yaml ripgrep procps \
   openssh-client gettext-base build-essential ca-certificates gnupg ufw docker.io bubblewrap socat \
   debian-keyring debian-archive-keyring apt-transport-https \
   fonts-noto fonts-noto-color-emoji
+
+if [[ "$EDGE" == aws-alb ]] && dpkg -s ffmpeg python3-pip 2>/dev/null | grep -q '^Status: install ok'; then
+  # A server built before they were left out. What they alone brought goes with them.
+  { apt-get purge -y -qq ffmpeg python3-pip && apt-get autoremove -y -qq --purge; } >/dev/null \
+    && log "verdict=unused_packages_removed: ffmpeg, python3-pip" || log "WARN: verdict=unused_packages_kept: apt could not remove ffmpeg and python3-pip"
+fi
 
 if ! command -v caddy &>/dev/null; then
   curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg

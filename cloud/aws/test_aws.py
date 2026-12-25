@@ -138,6 +138,15 @@ class Verify(unittest.TestCase):
         self.bad("S10", "too wide: ['*.com.']", **{"route53resolver__list_firewall_domains#ok": {"Domains": ["*.com."]}})
         self.bad("S10", "everything else blocked NO", **{"route53resolver__list_firewall_domains#all": {"Domains": ["bad.example."]}})
         self.assertEqual(rows(**{"iam__get_role#acct-audit": {"error": "NoSuchEntity"}})["A17"]["result"], "does not apply")
+        # The server may turn support access off and on, by one policy on those roles, and that alone is no finding.
+        def may(policy="AWSDenyAll", role="acct-svc-team-support-look", more=()):
+            stmt = {"Effect": "Allow", "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy", *more], "Resource": ["arn:aws:iam::%s:role/%s" % (ID, role)], "Condition": {"ArnEquals": {"iam:PolicyARN": "arn:aws:iam::aws:policy/" + policy}}}
+            def add(x):
+                d = json.loads(x["PolicyDocument"]); d["Statement"].append(stmt); x["PolicyDocument"] = json.dumps(d)
+            return edit("iam.get_role_policy", add)
+        self.assertEqual(rows(**may())["S14"]["result"], "pass")
+        for wrong in (may(policy="AdministratorAccess"), may(role="acct-svc-team-server"), may(role="*-support-*"), may(more=["iam:PutRolePolicy"])):
+            self.bad("S14", "iam:AttachRolePolicy", **wrong)
 
     def test_what_aws_did_not_answer_is_never_a_pass(self):
         with open(GOOD) as f:

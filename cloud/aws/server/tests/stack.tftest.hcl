@@ -235,7 +235,7 @@ run "the_person_at_amux" {
     values = { arn = "arn:aws:iam::111122223333:role/support" }
   }
   variables {
-    amux_support = { email = "Eve@vendor.example", principal = "arn:aws:iam::999988887777:user/eve", session_name = "eve" }
+    amux_support = { email = "Eve@vendor.example", principal = "arn:aws:iam::999999999999:user/eve", session_name = "eve" }
   }
   assert {
     condition     = alltrue([for r in aws_iam_role.support : r.max_session_duration == 3600 && r.permissions_boundary != null && strcontains(r.assume_role_policy, "\"aws:MultiFactorAuthPresent\":\"true\"") && strcontains(r.assume_role_policy, "user/eve")])
@@ -261,7 +261,7 @@ run "nobody_at_amux_by_default" {
 
 run "a_whole_account_as_the_person_at_amux" {
   command = plan
-  variables { amux_support = { email = "eve@vendor.example", principal = "arn:aws:iam::999988887777:root", session_name = "eve" } }
+  variables { amux_support = { email = "eve@vendor.example", principal = "arn:aws:iam::999999999999:root", session_name = "eve" } }
   expect_failures = [var.amux_support]
 }
 
@@ -269,7 +269,7 @@ run "the_person_at_amux_as_an_owner" {
   command = plan
   variables {
     owner_emails = ["eve@vendor.example"]
-    amux_support = { email = "eve@vendor.example", principal = "arn:aws:iam::999988887777:user/eve", session_name = "eve" }
+    amux_support = { email = "eve@vendor.example", principal = "arn:aws:iam::999999999999:user/eve", session_name = "eve" }
   }
   expect_failures = [var.amux_support]
 }

@@ -538,16 +538,18 @@ def least(a):
     held = a.one([a.instance().get("IamInstanceProfile")], "role on the server")["Arn"].rsplit("/", 1)[1]
     role = a.one(a.ask("iam", "get_instance_profile", InstanceProfileName=held)["InstanceProfile"]["Roles"], "role in the server's profile")["RoleName"]
     more = a.ask("iam", "list_attached_role_policies", RoleName=role)["AttachedPolicies"]
-    acts = set()
+    acts, off = set(), set()
     for n in a.ask("iam", "list_role_policies", RoleName=role)["PolicyNames"]:
         d = a.ask("iam", "get_role_policy", RoleName=role, PolicyName=n)["PolicyDocument"]
         d = json.loads(urllib.parse.unquote(d)) if isinstance(d, str) else d
         for s in listed(d["Statement"]):
             if s["Effect"] == "Allow":
-                acts |= set(listed(s.get("Action", "*")))
+                # The one change to IAM it may make: AWS's "deny everything", put on or taken off the support roles (support.tf).
+                only_off = s.get("Condition") == {"ArnEquals": {"iam:PolicyARN": "arn:aws:iam::aws:policy/AWSDenyAll"}} and all("-support-" in r.rsplit("/", 1)[-1] and "*" not in r for r in listed(s["Resource"]))
+                (off if only_off and set(listed(s["Action"])) == {"iam:AttachRolePolicy", "iam:DetachRolePolicy"} else acts).update(listed(s.get("Action", "*")))
     # ec2messages:DeleteMessage is Session Manager taking a finished message off its own queue.
     odd = sorted(x for x in acts if "*" in x or (":Delete" in x and x != "ec2messages:DeleteMessage") or x.split(":")[0] in ("iam", "sts"))
-    return bool(acts) and not odd and not more, "%d actions, too strong: %s, added policies: %s" % (len(acts), odd or "none", [p["PolicyName"] for p in more] or "none")
+    return bool(acts) and not odd and not more, "%d actions, too strong: %s, added policies: %s, can turn support access off: %s" % (len(acts), odd or "none", [p["PolicyName"] for p in more] or "none", "yes" if off else "no such access")
 
 
 @control("S15", "server", "The server's secrets are in place and encrypted with its own key", "SOC 2 CC6.1")
