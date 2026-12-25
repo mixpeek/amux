@@ -98,6 +98,14 @@ with tempfile.TemporaryDirectory() as d:
     os.makedirs(obj); end(s); os.unlink(s + "/used.json")
     s, said = claim(); assert "cold_because=no_record" in said and not os.path.exists(obj), said
     end(s)
+e = run.memory_env({"AMUX_CARGO_MAX_RSS_MB": "40000", "CARGO_BUILD_JOBS": "14"}, 27648)
+assert (e["AMUX_CARGO_MAX_RSS_MB"], e["CARGO_BUILD_JOBS"]) == ("23552", "8"), e
+e = run.memory_env({"AMUX_CARGO_MAX_RSS_MB": "40000", "CARGO_BUILD_JOBS": "14"}, 49152)
+assert (e["AMUX_CARGO_MAX_RSS_MB"], e["CARGO_BUILD_JOBS"]) == ("40000", "14"), e
+with tempfile.NamedTemporaryFile("w+") as f:
+    f.write("max\n"); f.flush(); whole = run.memory_limit_mb(f.name)
+    f.seek(0); f.truncate(); f.write("%d\n" % (64 << 20)); f.flush()
+    assert run.memory_limit_mb(f.name) == 64 < whole
 assert v(["rust"], rust={"verdict": "rust_unmeasured", "errors": ["error: a", "error: b"], "detail": "x" * 9000})[1] == [
     "rust: rust_unmeasured error: a", "rust: rust_unmeasured error: b"], "a verdict names the compiler's errors"
 print("ok: verdict mapping, request checks and slots")
