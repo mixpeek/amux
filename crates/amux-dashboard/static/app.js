@@ -56740,7 +56740,6 @@ function _navSideSync() {
   const b = document.body.classList, side = innerWidth >= _NAV_SIDE_MIN && _navPref() !== 'top'
     && !['embed', 'peek-embed', 'link-viewer', 'view-solo', 'intent-simple'].some(c => b.contains(c));
   const pref = _navPref(), rail = side && (pref === 'rail' || (!pref && (b.contains('tabs-icons') || (innerWidth < 1600 && ['draw', 'map'].includes(activeView)))));
-  _navTopAlign();
   if (b.contains('nav-side') === side && b.contains('nav-rail') === rail && document.getElementById('nav-rail-btn')?.innerHTML) return;
   b.toggle('nav-side', side); b.toggle('nav-rail', rail);
   const btn = document.getElementById('nav-rail-btn'), say = rail ? 'Show tab names' : 'Show icons only';
@@ -56748,27 +56747,6 @@ function _navSideSync() {
   document.querySelectorAll('.tab-bar > button').forEach(t => { if (rail) t.setAttribute('aria-label', t.textContent.trim()); else t.removeAttribute('aria-label'); });
   // Views that measured themselves under the old frame measure again.
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
-}
-// The nav's toggle and Home's list toggle are one icon on one row (owner,
-// 2026-12-24 "Make these 2 the same icon on the same level"). The nav's stands
-// at its top, lowered to the row of the first control under the page's top bar:
-// on Home it is measured from the list's toggle, elsewhere it keeps that offset
-// from the top bar, so it does not jump between pages. A banner that opens above
-// the page moves both, so this runs on every resize of the body too.
-let _navTopRaf = 0, _navTopOff = 27;
-function _navTopAlign() {
-  if (_navTopRaf) return;
-  _navTopRaf = requestAnimationFrame(() => {
-    _navTopRaf = 0;
-    const btn = document.getElementById('nav-rail-btn'), outer = btn?.closest('.tab-bar-outer');
-    if (!outer || !document.body.classList.contains('nav-side')) return;
-    const head = document.querySelector('.header-row'), hr = head && head.offsetParent ? head.getBoundingClientRect() : null;
-    const ref = document.getElementById('home-side-toggle'), rr = activeView === 'home' && ref?.offsetParent ? ref.getBoundingClientRect() : null;
-    let mid = 0;
-    if (rr && rr.height) { mid = rr.top + rr.height / 2; if (hr) _navTopOff = mid - hr.bottom; } else if (hr) mid = hr.bottom + _navTopOff;
-    const gap = mid ? Math.max(8, Math.round(mid - btn.offsetHeight / 2 - outer.getBoundingClientRect().top)) + 'px' : '';
-    if (document.body.style.getPropertyValue('--nav-top-gap') !== gap) document.body.style.setProperty('--nav-top-gap', gap);
-  });
 }
 function _navRailToggle() {
   try { localStorage.setItem('amux_nav', document.body.classList.contains('nav-rail') ? 'full' : 'rail'); } catch (e) { console.warn('[nav] choice not kept', e); }
@@ -56779,7 +56757,7 @@ function _pageTitleSync(view) {
   if (el) el.textContent = tab ? tab.textContent.trim() : '';
 }
 (function navSideWatch() {
-  const go = () => { _pageTitleSync(activeView); _navSideSync(); addEventListener('resize', _navSideSync); new MutationObserver(_navSideSync).observe(document.body, { attributes: true, attributeFilter: ['class'] }); if (window.ResizeObserver) new ResizeObserver(_navTopAlign).observe(document.body); };
+  const go = () => { _pageTitleSync(activeView); _navSideSync(); addEventListener('resize', _navSideSync); new MutationObserver(_navSideSync).observe(document.body, { attributes: true, attributeFilter: ['class'] }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
 

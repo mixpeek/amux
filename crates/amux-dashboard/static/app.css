@@ -14241,12 +14241,12 @@ body.nav-side .tab-customize-wrap > .tab-customize-btn { flex: 1; text-align: le
 body.nav-side .tab-customizer-menu { position: fixed; left: calc(var(--nav-w) + var(--space-2)); right: auto; top: auto; bottom: var(--space-2); max-height: calc(100dvh - var(--chrome-tab-h, 0px) - 24px); }
 .tab-customize-lbl { display: none; }
 body.nav-side .tab-customize-lbl { display: inline; margin-left: var(--space-2-5); }
-/* The side nav's own toggle stands at the top of the nav, on the row of the
-   first control under the page's top bar (on Home, the list's own toggle), set
-   by _navTopAlign through --nav-top-gap. Folded to icons it centres over them.
-   The nav is a row on top below 1100px, where it does not show. */
+/* The side nav's own toggle: the top right of the nav, as in Notes and Linear,
+   with the first tab right under it (owner, 2026-12-25 "All this empty space and
+   the sidebar thing shuld be on the right too"). Folded to icons it centres over
+   them. The nav is a row on top below 1100px, where it does not show. */
 .nav-top { display: none; }
-body.nav-side .nav-top { display: flex; flex: none; align-items: center; padding: var(--nav-top-gap, var(--space-2)) var(--space-2-5) 0; }
+body.nav-side .nav-top { display: flex; flex: none; align-items: center; justify-content: flex-end; padding: var(--space-2) var(--space-2) 0; }
 body.nav-side.nav-rail .nav-top { justify-content: center; padding-left: 0; padding-right: 0; }
 body.nav-side.nav-rail .tab-lbl, body.nav-side.nav-rail .tab-customize-lbl { display: none !important; }
 body.nav-side.nav-rail .tab-bar button { justify-content: center; padding: 0; min-width: 0; min-height: 36px; }
