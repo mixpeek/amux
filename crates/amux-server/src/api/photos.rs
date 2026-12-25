@@ -212,7 +212,8 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
             if k == "when" { o.remove("from"); o.remove("to"); }
         }
     }
-    let docs = match client.search(ctx.http.as_ref(), text).await { Ok(d) => d, Err(e) => return failed(p, e) };
+    let found = if super::photos_query::only_picks(text, &read) { picked(&ctx, &client, &read).await } else { client.search(ctx.http.as_ref(), text).await };
+    let docs = match found { Ok(d) => d, Err(e) => return failed(p, e) };
     // A video can answer with several of its moments: keep its best.
     let mut seen = std::collections::HashSet::new();
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r)))
@@ -221,6 +222,24 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
     let items = placed(&ctx, with_originals(&ctx, p, &client.namespace, items));
     tracing::info!(provider = p, n_considered = docs.len(), kept = items.len(), measured = true, verdict = "photos_searched", "photo search");
     Json(json!({"provider": p, "items": items, "read_as": read, "considered": docs.len()})).into_response()
+}
+
+/// The most items one answer carries when a phrase only picks.
+const PICKED: usize = 2000;
+
+/// The library's documents a phrase without a subject picks, newest first.
+async fn picked(ctx: &PhotosCtx, client: &MixpeekClient, read: &Value) -> Result<Vec<Value>, String> {
+    let (mut out, mut offset) = (vec![], 0u64);
+    while out.len() < PICKED {
+        let docs = client.page(ctx.http.as_ref(), offset, PAGE).await?;
+        if docs.is_empty() { break; }
+        offset += docs.len() as u64;
+        // Newest first, so once a page ends before the start there is no more.
+        let past = matches!((docs.last().and_then(|d| d["taken_at"].as_f64()), read["from"].as_f64()), (Some(t), Some(f)) if t < f);
+        out.extend(docs.into_iter().filter(|d| mixpeek::item(d, &|r| r.to_string()).is_some_and(|i| super::photos_query::passes(&i, read))));
+        if past { break; }
+    }
+    Ok(out)
 }
 
 async fn similar(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -663,6 +682,30 @@ mod tests {
         }
         async fn post_form(&self, _: &str, _: &[(String, String)]) -> Result<(u16, Value), String> { Err("unused".into()) }
         async fn post_json_ns(&self, _: &str, _: Option<&str>, _: &str, _: &Value) -> Result<(u16, Value), String> { Ok((404, json!({}))) }
+    }
+
+    #[tokio::test]
+    async fn a_phrase_with_only_a_date_lists_that_date_and_asks_no_search() {
+        struct Lib;
+        #[async_trait::async_trait]
+        impl HttpTransport for Lib {
+            async fn get(&self, _: &str, _: Option<&str>) -> Result<(u16, Value), String> { Ok((200, json!({"namespace_name": "photos"}))) }
+            async fn post_json(&self, _: &str, _: Option<&str>, _: &Value) -> Result<(u16, Value), String> { Err("unused".into()) }
+            async fn post_form(&self, _: &str, _: &[(String, String)]) -> Result<(u16, Value), String> { Err("unused".into()) }
+            async fn post_json_ns(&self, url: &str, _: Option<&str>, _: &str, b: &Value) -> Result<(u16, Value), String> {
+                assert!(url.ends_with("/documents/list"), "no search is asked: {url}");
+                let ms = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp_millis();
+                let doc = |i: &str, t: i64| json!({"document_id": i, "photo_id": i, "image_url": "https://x/y.jpg", "media_type": "photo", "taken_at": t});
+                assert_eq!(b["offset"], json!(0), "a page that ends before 2019 is the last one read");
+                Ok((200, json!({"results": [doc("new", ms("2021-05-01T12:00:00Z")), doc("in", ms("2019-12-24T12:00:00Z")), doc("old", ms("2018-01-01T12:00:00Z"))]})))
+            }
+        }
+        let home = tempfile::tempdir().unwrap();
+        let a = app_on(home.path(), Arc::new(Lib));
+        at(&a, "POST", "/api/photos/mixpeek", Some(json!({"endpoint": "https://api.mixpeek.com", "namespace": "n"}))).await;
+        let (st, v) = at(&a, "GET", "/api/photos/search?q=photos%20from%202019", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap()).collect::<Vec<_>>(), ["in"]);
     }
 
     fn app_on(home: &std::path::Path, http: Arc<dyn HttpTransport>) -> Router {

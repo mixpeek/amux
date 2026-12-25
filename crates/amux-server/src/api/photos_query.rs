@@ -162,6 +162,22 @@ pub fn passes(item: &Value, want: &Value) -> bool {
         && want["to"].as_f64().is_none_or(|e| t.is_some_and(|t| t < e))
 }
 
+/// Words that only pick by medium, kind or date. "photos from last year" has no
+/// subject: it asks for all of them, not for pictures that look like the phrase.
+const PICKS: &str = " a an all any the my our me i of from in on at during taken took shot show find see get \
+ photo photos picture pictures pic pics image images video videos clip clips movie movies screenshot screenshots selfie selfies document documents \
+ last this today yesterday week month year spring summer fall autumn winter \
+ january february march april may june july august september october november december ";
+
+/// Does the phrase name nothing to look for beyond what was read from it?
+pub fn only_picks(q: &str, read: &Value) -> bool {
+    let w = words(q);
+    let picked = ["media", "kind", "from"].iter().any(|k| !read[*k].is_null());
+    // A word outside ascii is dropped by `words`, and it is a subject.
+    picked && q.is_ascii() && !w.is_empty()
+        && w.iter().all(|x| PICKS.contains(&format!(" {x} ")) || (x.len() == 4 && x.bytes().all(|b| b.is_ascii_digit())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +195,14 @@ mod tests {
         assert_eq!(ask("")["media"], Value::Null);
         assert_eq!(ask("été à la plage 🏖"), json!({}), "words outside ascii do not break the hashing");
         assert!(load("{}").is_none() && load(r#"{"buckets":2,"heads":{"m":{"labels":["a"],"scale":1,"bias":[0],"weights":"AA=="}}}"#).is_none());
+    }
+
+    #[test]
+    fn a_phrase_with_no_subject_is_told_from_one_that_has_one() {
+        let p = |q: &str| only_picks(q, &ask(q));
+        assert!(p("photos from last year") && p("videos") && p("December 2019") && p("my videos from last summer"));
+        assert!(!p("photos of dogs last year") && !p("beach 2021") && !p("sunset") && !p("") && !p("photos de l'\u{e9}t\u{e9} 2021"));
+        assert!(!only_picks("photos from last year", &json!({})), "with its chips taken off it is a search again");
     }
 
     #[test]
