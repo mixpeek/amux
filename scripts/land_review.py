@@ -26,12 +26,13 @@ repo with no pull requests:
 
     scripts/land_review.py --repo DIR --base SHA --head SHA [--tier quick|standard|deep]
                            [--key KEY] [--model M] [--resolve ID REASON] [--json]
+    scripts/land_review.py --ahead        # start it now, in the background, for the land to reuse
 
 State: ~/.amux/land-gate/reviews/<key hash>.json. Log: ~/.amux/logs/land-gate.log.
 The verdict line is computed from the run: `review_pass`, `review_blocking`,
 `review_capped` or `review_unmeasured` (a hunter or the verifier did not run).
 """
-import argparse, concurrent.futures, contextlib, fcntl, fnmatch, hashlib, json, os, re, signal, subprocess, sys, time
+import argparse, concurrent.futures, contextlib, fcntl, fnmatch, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 
 MAX_ROUNDS = 3
 HUNTERS = {"quick": 1, "standard": 2, "deep": 3}
@@ -438,8 +439,9 @@ def _run(repo, base, head, tier, key, model, rubric_ref, t0):
     prev = done[-1].get("head") if done else None
     if prev and git(repo, "cat-file", "-t", prev, check=False).strip() == "commit":
         moved, prev_base = moved_since(repo, base, head, prev, reviewable)
-        # A round read at a lighter tier is not this tier's answer.
-        if not moved and TIERS.index(done[-1].get("tier", tier)) >= TIERS.index(tier):
+        # A round read at a lighter tier is not this tier's answer, and one kept
+        # before rounds named their tier may have been the lightest.
+        if not moved and TIERS.index(done[-1].get("tier", TIERS[0])) >= TIERS.index(tier):
             out.update(mode="reused", round=len(done), reused_from=prev, was=done[-1].get("mode"))
             return finish(st, out, head, t0)
         if moved and rnd <= MAX_ROUNDS:
@@ -600,6 +602,45 @@ def render(out):
     return "\n".join(lines)
 
 
+def change_tier(repo, base, head):
+    """The tier land_gate.py gives this change."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import land_gate
+    files = [f for f in git(repo, "diff", "--name-only", base, head).splitlines() if f]
+    lines = sum(int(x) for l in git(repo, "diff", "--numstat", base, head).splitlines()
+                for x in l.split()[:2] if x.isdigit())
+    return land_gate.tier_for(land_gate.load_tiers(repo)[0], files, lines)
+
+
+def start_ahead(repo, base, head, rubric_ref, tier, key, model):
+    """Review `head` in a process of its own, which outlives the caller, so the
+    land gate finds the answer or waits for it. It reads its own clean checkout:
+    the caller's may hold other work, and changes while the review runs. The
+    scripts are copied beside it, since the caller may delete its copy."""
+    d = tempfile.mkdtemp(prefix="amux-land-review-")
+    shutil.copy(os.path.abspath(__file__), os.path.join(d, "land_review.py"))
+    subprocess.Popen([sys.executable, os.path.join(d, "land_review.py"), "--ahead-in", d, "--repo", os.path.abspath(repo),
+                      "--base", base, "--head", head, "--rubric-ref", rubric_ref, "--tier", tier, "--key", key,
+                      "--model", model], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    log("verdict=review_started_ahead key=%s head=%s tier=%s" % (key, head[:12], tier))
+
+
+def run_ahead(d, a, base, head, key):
+    """The process start_ahead() started. It removes only what that made."""
+    tree = os.path.join(d, "tree")
+    try:
+        # The lock first, so a gate that arrives during the checkout waits for this review.
+        with key_lock(key):
+            git(a.repo, "worktree", "add", "-q", "--detach", tree, head)
+            _run(tree, base, head, a.tier, key, a.model, a.rubric_ref, time.time())
+    except Exception as e:  # the gate reviews the change itself
+        log("verdict=review_ahead_failed key=%s head=%s error=%s" % (key, head[:12], json.dumps(str(e)[:200])))
+    finally:
+        git(a.repo, "worktree", "remove", "--force", tree, check=False)
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", default=".")
@@ -607,6 +648,9 @@ def main():
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--rubric-ref", default="origin/main")
     ap.add_argument("--tier", choices=list(HUNTERS), default="standard")
+    ap.add_argument("--ahead", action="store_true",
+                    help="review in the background at the change's own tier; the land waits for it and reuses it")
+    ap.add_argument("--ahead-in", help=argparse.SUPPRESS)
     ap.add_argument("--key")
     ap.add_argument("--model", default=os.environ.get("AMUX_LAND_REVIEW_MODEL", ""))
     ap.add_argument("--resolve", nargs=2, metavar=("ID", "REASON"))
@@ -617,6 +661,14 @@ def main():
     key = a.key or change_key(a.repo, base, head)
     if a.resolve:
         resolve(key, *a.resolve)
+        return 0
+    if a.ahead_in:
+        run_ahead(a.ahead_in, a, base, head, key)
+        return 0
+    if a.ahead:
+        tier = change_tier(a.repo, base, head)
+        start_ahead(a.repo, base, head, a.rubric_ref, tier, key, a.model)
+        print("review started for %s (%s tier); the land reuses its answer" % (head[:12], tier))
         return 0
     out = run(a.repo, base, head, a.tier, key, a.model, a.rubric_ref)
     print(json.dumps(out, indent=1) if a.json else render(out))

@@ -990,6 +990,8 @@ jobs:
       # longer hides the ones after it.
       - name: "land: test-land-fix-forward"
         run: bash scripts/test-land-fix-forward.sh
+      - name: "land: test-land-review-ahead"
+        run: bash scripts/test-land-review-ahead.sh
       - name: "land: test-land-priority-before-gate"
         run: bash scripts/test-land-priority-before-gate.sh
       - name: "land: test-land-net-retry"
