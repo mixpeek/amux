@@ -1,7 +1,7 @@
 {
   "Version": "2012-10-17",
   "Statement": [
-    {"Sid": "OtherRegions", "Effect": "Deny", "NotAction": ["iam:*", "sts:*", "organizations:*", "account:*", "budgets:*", "ce:*", "health:*", "support:*", "pricing:*", "s3:ListAllMyBuckets", "ec2:DescribeRegions"], "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": "us-east-2"}}},
+    {"Sid": "OtherRegions", "Effect": "Deny", "NotAction": ["iam:*", "sts:*", "route53:*", "organizations:*", "account:*", "budgets:*", "ce:*", "health:*", "support:*", "pricing:*", "s3:ListAllMyBuckets", "ec2:DescribeRegions"], "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": "us-east-2"}}},
     {"Sid": "StaysInTheOrganization", "Effect": "Deny", "Action": ["organizations:LeaveOrganization", "account:CloseAccount"], "Resource": "*"},
     {"Sid": "LongLivedKeys", "Effect": "Deny", "Action": ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"], "Resource": "*"},
     {"Sid": "AccountDefaults", "Effect": "Deny", "Action": ["ec2:DisableEbsEncryptionByDefault", "ec2:DisableSnapshotBlockPublicAccess", "ec2:EnableSnapshotBlockPublicAccess", "ec2:DisableImageBlockPublicAccess", "ec2:ModifyInstanceMetadataDefaults", "ec2:EnableSerialConsoleAccess", "s3:PutAccountPublicAccessBlock", "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy"], "Resource": "*"}

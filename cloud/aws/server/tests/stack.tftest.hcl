@@ -5,7 +5,7 @@ mock_provider "aws" {
     defaults = { outputs = { ClientId = "client123" } }
   }
   mock_resource "aws_lb" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:111122223333:loadbalancer/app/team/1", dns_name = "team-1.us-east-2.elb.amazonaws.com" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:111122223333:loadbalancer/app/team/1", dns_name = "team-1.us-east-2.elb.amazonaws.com", zone_id = "Z3AADJGX6KTTL2" }
   }
   mock_resource "aws_cognito_user_pool" {
     defaults = { id = "us-east-2_abc", arn = "arn:aws:cognito-idp:us-east-2:111122223333:userpool/us-east-2_abc" }
@@ -23,7 +23,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:111122223333:targetgroup/t/1" }
   }
   mock_resource "aws_acm_certificate" {
-    defaults = { arn = "arn:aws:acm:us-east-2:111122223333:certificate/1" }
+    defaults = {
+      arn                       = "arn:aws:acm:us-east-2:111122223333:certificate/1"
+      domain_validation_options = [{ domain_name = "team.example.com", resource_record_name = "_a.team.example.com.", resource_record_type = "CNAME", resource_record_value = "_b.acm-validations.aws." }]
+    }
   }
   mock_resource "aws_acm_certificate_validation" {
     defaults = { certificate_arn = "arn:aws:acm:us-east-2:111122223333:certificate/1" }
@@ -82,6 +85,10 @@ variables {
 
 run "rehearsal" {
   assert {
+    condition     = aws_route53_zone.site.name == "team.example.com" && aws_route53_zone.site.force_destroy && contains(aws_route53_record.issuers.records, "0 issue \"amazon.com\"") && one(aws_route53_record.site.alias).name == aws_lb.door.dns_name && aws_route53_record.certificate.name == "_a.team.example.com."
+    error_message = "The domain's own zone names Amazon as its only issuer, proves the certificate and holds the address."
+  }
+  assert {
     condition     = !aws_instance.server.disable_api_termination && aws_instance.server.root_block_device[0].delete_on_termination && !aws_lb.door.enable_deletion_protection && aws_s3_bucket.backups.force_destroy && aws_backup_vault.daily.force_destroy && aws_cognito_user_pool.people.deletion_protection == "INACTIVE"
     error_message = "One destroy has to remove a rehearsal."
   }
@@ -126,7 +133,7 @@ run "rehearsal" {
 run "live" {
   variables { environment = "live" }
   assert {
-    condition     = aws_instance.server.disable_api_termination && !aws_instance.server.root_block_device[0].delete_on_termination && aws_lb.door.enable_deletion_protection && !aws_s3_bucket.backups.force_destroy && !aws_backup_vault.daily.force_destroy && aws_backup_vault_lock_configuration.daily.min_retention_days == 7 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].days == 30 && one(aws_s3_bucket_object_lock_configuration.ledger.rule).default_retention[0].days == 400 && aws_cognito_user_pool.people.deletion_protection == "ACTIVE"
+    condition     = !aws_route53_zone.site.force_destroy && aws_instance.server.disable_api_termination && !aws_instance.server.root_block_device[0].delete_on_termination && aws_lb.door.enable_deletion_protection && !aws_s3_bucket.backups.force_destroy && !aws_backup_vault.daily.force_destroy && aws_backup_vault_lock_configuration.daily.min_retention_days == 7 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].days == 30 && one(aws_s3_bucket_object_lock_configuration.ledger.rule).default_retention[0].days == 400 && aws_cognito_user_pool.people.deletion_protection == "ACTIVE"
     error_message = "A live server keeps every protection."
   }
 }

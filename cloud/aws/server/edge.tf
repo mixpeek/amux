@@ -1,5 +1,48 @@
+# ── the address ────────────────────────────────────────────────────────────
+# The domain has a DNS zone of its own, in this account. The parent domain hands it over with one NS record, made by hand,
+# and everything under it is made here: who may issue its certificates, the proof AWS renews them by, and the address.
+# A CNAME at the parent can't do this. It allows no CAA record beside it, so AWS would follow the parent's own list of
+# issuers, and refuse when Amazon is not on it.
+
+resource "aws_route53_zone" "site" {
+  name          = var.domain
+  comment       = "amux ${var.name}"
+  force_destroy = !local.live
+}
+
+resource "aws_route53_record" "issuers" {
+  zone_id = aws_route53_zone.site.zone_id
+  name    = var.domain
+  type    = "CAA"
+  ttl     = 300
+  records = ["0 issue \"amazon.com\"", "0 issuewild \";\""]
+}
+
+locals {
+  proof = one(aws_acm_certificate.site.domain_validation_options) # one name, one record
+}
+
+resource "aws_route53_record" "certificate" {
+  zone_id         = aws_route53_zone.site.zone_id
+  name            = local.proof.resource_record_name
+  type            = local.proof.resource_record_type
+  ttl             = 300
+  records         = [local.proof.resource_record_value]
+  allow_overwrite = true
+}
+
+resource "aws_route53_record" "site" {
+  zone_id = aws_route53_zone.site.zone_id
+  name    = var.domain
+  type    = "A"
+  alias {
+    name                   = aws_lb.door.dns_name
+    zone_id                = aws_lb.door.zone_id
+    evaluate_target_health = false
+  }
+}
+
 # ── the certificate ────────────────────────────────────────────────────────
-# Proved by a DNS record that is made outside this stack (the certificate_records output).
 
 resource "aws_acm_certificate" "site" {
   domain_name       = var.domain
@@ -8,7 +51,9 @@ resource "aws_acm_certificate" "site" {
 }
 
 resource "aws_acm_certificate_validation" "site" {
-  certificate_arn = aws_acm_certificate.site.arn
+  certificate_arn         = aws_acm_certificate.site.arn
+  validation_record_fqdns = [aws_route53_record.certificate.fqdn]
+  depends_on              = [aws_route53_record.issuers]
   timeouts { create = "30m" }
 }
 

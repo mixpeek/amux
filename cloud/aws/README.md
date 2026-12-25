@@ -82,7 +82,7 @@ V=~/acme-values; A="--profile acme-admin"; M="--mfa-serial arn:aws:iam::11112222
 cloud/aws/stack.py quota     $V $A
 cloud/aws/stack.py bootstrap $V $A
 cloud/aws/stack.py account   $V $A $M
-cloud/aws/stack.py server    $V $A $M      # stops for the DNS records
+cloud/aws/stack.py server    $V $A $M      # stops for the domain
 cloud/aws/stack.py server    $V $A $M      # the rest
 ```
 
@@ -93,9 +93,7 @@ Every command may be run again and goes on from where things stand. `account` an
 | After | Do | Why it isn't automatic |
 |---|---|---|
 | `account` | Confirm AWS's email at each alert address | AWS wants the reader's consent |
-| first `server` | Make the certificate's DNS record, and leave it | The domain's DNS is outside this account |
-| first `server` | Add `CAA 0 issue "amazon.com"` on the parent domain, if it has CAA records that don't name Amazon | Without it AWS refuses the certificate, now and at each renewal |
-| second `server` | Point the domain at the load balancer, **not proxied** | Same |
+| first `server` | Hand the domain over: one NS record in the parent domain's DNS, with the four names it prints. Remove any other record of that name first | The parent domain is outside this account |
 | second `server` | Put in the two secrets. The server waits an hour for them | So no secret passes through Terraform |
 | second `server` | Create each person in Cognito. The email must match `owner_emails` or `members` | People are added on purpose, one at a time |
 
@@ -209,7 +207,7 @@ cloud/aws/stack.py leftovers $V        $A
 
 The ledger's bucket is locked for one day in a rehearsal, and nothing shortens that either. `delete server` leaves it, `leftovers` lists it as pending, and `--finish` removes it the next day. It does not stop a new build.
 
-The last two deletes run as the administrator, because the deploy role is not allowed to turn a detector off or erase the record. Then remove the DNS records.
+The last two deletes run as the administrator, because the deploy role is not allowed to turn a detector off or erase the record. Then remove the NS record at the parent domain.
 
 `leftovers` reads every enabled region and lists what is still there, what is waiting out a time AWS sets, and every service it could not read. Exit status 0 means nothing is left, 1 means something is left or pending, and 2 means it could not look everywhere.
 
@@ -218,6 +216,7 @@ The last two deletes run as the administrator, because the deploy role is not al
 | Held by AWS | What the files do |
 |---|---|
 | KMS keys, destroyed after 7 days at the earliest | The alias goes at once, and the next build makes a new key |
+| The domain's name servers | Every build gets four new ones, so the NS record at the parent changes each time |
 | Names of buckets, secrets, log groups, the sign-in address and the backup vault | Each build puts a new random ending on them |
 | Backups in the vault, and old versions in the buckets | A rehearsal deletes them first, inside the three days |
 | The locked ledger bucket | Left for `--finish`, under a name the next build does not use |
@@ -231,7 +230,7 @@ The account defaults stay on after a delete: no public buckets, encrypted disks,
 
 1. Export the data, as above.
 2. Take a final copy and keep it 30 days: the `start-backup-job` command above with `DeleteAfterDays=30`. Tag it with the date it goes.
-3. Remove the DNS record. Remove everyone from `members`.
+3. Remove the domain's NS record at the parent. Remove everyone from `members`.
 4. After 30 days, with the customer's agreement in writing: stop new copies by deleting the backup plan's selection, and wait until the vault is empty. Then turn off termination protection on the bootstrap stack, set `environment` to `rehearsal`, run `stack.py server` so the protections come off, and delete as above.
 5. The ledger's bucket stays until its last lock ends, 400 days after the last checkpoint. It holds signatures and hashes, no customer content. The account can't be fully emptied before then.
 

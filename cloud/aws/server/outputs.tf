@@ -1,16 +1,6 @@
-output "certificate_records" {
-  description = "Make these in the domain's DNS and leave them there: AWS renews the certificate by them."
-  value       = [for o in aws_acm_certificate.site.domain_validation_options : { name = o.resource_record_name, type = o.resource_record_type, value = o.resource_record_value }]
-}
-
-output "certificate_authority_record" {
-  description = "Needed at the parent domain when it has CAA records that do not name Amazon: without it AWS refuses the certificate."
-  value       = "CAA 0 issue \"amazon.com\""
-}
-
-output "site_record" {
-  description = "Point the domain here, unproxied, so page content never passes through the DNS provider."
-  value       = { name = var.domain, type = "CNAME", value = aws_lb.door.dns_name }
+output "name_servers" {
+  description = "The parent domain's one record: NS for the domain, with these four names, unproxied. Nothing else about the domain is set there."
+  value       = aws_route53_zone.site.name_servers
 }
 
 output "secret_arns" {

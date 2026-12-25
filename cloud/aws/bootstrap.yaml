@@ -212,7 +212,7 @@ Resources:
           - {Sid: Everything, Effect: Allow, Action: "*", Resource: "*"}
           - Sid: OtherRegions # these few services have no region, and AWS answers for them from us-east-1
             Effect: Deny
-            NotAction: ["iam:*", "sts:*", "budgets:*", "ce:*", "health:*", "support:*", "pricing:*", "s3:ListAllMyBuckets", "ec2:DescribeRegions"]
+            NotAction: ["iam:*", "sts:*", "route53:*", "budgets:*", "ce:*", "health:*", "support:*", "pricing:*", "s3:ListAllMyBuckets", "ec2:DescribeRegions"]
             Resource: "*"
             Condition: {StringNotEquals: {"aws:RequestedRegion": !Ref AWS::Region}}
           - {Sid: TheTrail, Effect: Deny, Action: ["cloudtrail:Delete*", "cloudtrail:Put*", "cloudtrail:Stop*", "cloudtrail:Update*"], Resource: "*"}

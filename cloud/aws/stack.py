@@ -296,8 +296,8 @@ class Terraform:
                 "region": self.values["region"], "encrypt": "true", "key": "%s/%s.tfstate" % (self.stage, name)}
         self("init", "-input=false", "-reconfigure", "-lockfile=readonly", *["-backend-config=%s=%s" % kv for kv in back.items()])
 
-    def apply_only(self, address):
-        self("apply", "-auto-approve", "-input=false", "-target=" + address, *self.vars)
+    def apply_only(self, *addresses):
+        self("apply", "-auto-approve", "-input=false", *["-target=" + a for a in addresses], *self.vars)
 
     def apply(self, yes):
         """Show a plan, apply exactly that plan, and write down what it made for verify.py to hold AWS to."""
@@ -444,33 +444,30 @@ def server(admin, values, args):
         if any(d["Name"] == "SSM-SessionManagerRunShell" for d in docs):
             adopt(tf, {"aws_ssm_document.session": "SSM-SessionManagerRunShell"})
 
-    # The certificate first. Everything else waits for it, and it waits for two DNS records.
+    # The certificate first. Everything else waits for it, and it waits for the parent domain to hand this one over.
     domain = tfvar(values["folder"], "server", "domain")
     if not certificate_ready(read, domain):
-        tf.apply_only("aws_acm_certificate.site")
+        tf.apply_only("aws_route53_record.issuers", "aws_route53_record.certificate")
         for _ in range(4):
             if certificate_ready(read, domain):
                 break
             time.sleep(15)
         else:
-            say("\nBy hand: make these records in the domain's DNS, unproxied, and leave them there. AWS renews the certificate by them.")
-            for r in tf.output("certificate_records") or []:
-                say("  %-6s %s  ->  %s" % (r["type"], r["name"], r["value"]))
-            say("  CAA    on the parent domain, only when it has CAA records already:  0 issue \"amazon.com\"")
-            say("Then run the same command again.")
+            say("\nBy hand: hand %s over to this account. In the parent domain's DNS, remove every record named %s, then add" % (domain, domain))
+            for n in tf.output("name_servers") or []:
+                say("  NS  %s  ->  %s" % (domain, n))
+            say("Nothing else is set there, now or later. AWS checks every few minutes. Then run the same command again.")
             return 3
     tf.apply(args.yes)
     say("\nBy hand, once:")
-    r = tf.output("site_record") or {}
-    say("  1. DNS: %s %s -> %s, unproxied" % (r.get("type"), r.get("name"), r.get("value")))
     arns = tf.output("secret_arns") or {}
-    say("  2. The secrets. The server waits an hour for them. Each command reads the value from a prompt, so it stays out of your history:")
+    say("  1. The secrets. The server waits an hour for them. Each command reads the value from a prompt, so it stays out of your history:")
     for k in sorted(arns):
         say("       read -rs V && printf '%%s' \"$V\" | aws secretsmanager put-secret-value --region %s --secret-id %s --secret-string file:///dev/stdin; unset V   # %s"
             % (values["region"], arns[k], "openssl rand -hex 32 is a good value" if k == "door-secret" else k))
     for who, arn in sorted((tf.output("staff_role_arns") or {}).items()):
         say("  Staff: %s opens a session with the role %s" % (who, arn))
-    say("  3. People: aws cognito-idp admin-create-user --region %s --user-pool-id %s --username <email> --user-attributes Name=email,Value=<email> Name=email_verified,Value=true"
+    say("  2. People: aws cognito-idp admin-create-user --region %s --user-pool-id %s --username <email> --user-attributes Name=email,Value=<email> Name=email_verified,Value=true"
         % (values["region"], tf.output("user_pool_id")))
     return 0
 
@@ -486,7 +483,7 @@ def certificate_ready(read, domain):
         if d["Status"] == "FAILED":
             why = d.get("FailureReason", "no reason given")
             raise Stop("AWS refused the certificate for %s: %s.%s\nDelete it (aws acm delete-certificate --certificate-arn %s) and run this again." % (
-                domain, why, " Add the record CAA 0 issue \"amazon.com\" to the parent domain." if why == "CAA_ERROR" else "", c["CertificateArn"]))
+                domain, why, " Something other than this account answers for the domain: check its NS record at the parent." if why == "CAA_ERROR" else "", c["CertificateArn"]))
     return False
 
 
