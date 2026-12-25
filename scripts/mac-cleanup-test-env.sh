@@ -6,7 +6,7 @@
 
 # Never the live worktrees: each full run spent up to 120 s on them and could remove one.
 export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
-# Never a detached pass over temp folders: it would outlive the suite that started it.
-export AMUX_CLEANUP_TEMP_PASS_S="${AMUX_CLEANUP_TEMP_PASS_S:-0}"
+# Never a detached pass: it would outlive the suite that started it.
+export AMUX_CLEANUP_TEMP_PASS_S="${AMUX_CLEANUP_TEMP_PASS_S:-0}" AMUX_CLEANUP_BUILD_PASS_S="${AMUX_CLEANUP_BUILD_PASS_S:-0}"
 # Under a full disk each run hunted real large files for 2 minutes.
 export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"

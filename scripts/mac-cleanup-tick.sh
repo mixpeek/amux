@@ -1156,6 +1156,112 @@ CARGO_TAG_SIG=8a477f597d28d172789f06886806bc55
 # list cannot tell a finished scan from one cut off by the budget (ethos rule 4).
 # Pruned names never contain a target root and are where the file count lives:
 # node_modules, .git, virtualenvs, and cargo's own build internals.
+# target_elsewhere <dir> <colon-roots>: 0 = the path goes through a symlink below its
+# root, or lands on /Volumes. Tiering moves an idle folder to the Bulk drive and leaves
+# a link (~/.amux/tmp/mixpeek-research/fold), so a remembered path can turn into one:
+# deleting there frees nothing on this disk and destroys the cold copy. `find` follows
+# no link, so only a remembered path, or one swapped since the scan, can be caught here.
+target_elsewhere() {
+  local p=$1 r real
+  local -a rs
+  real=$(cd "$1" 2>/dev/null && pwd -P) || return 0   # cannot be resolved: not ours to judge
+  case "$real" in /Volumes/*) return 0 ;; esac
+  IFS=':' read -r -a rs <<< "$2"
+  for r in ${rs[@]+"${rs[@]}"}; do
+    r=${r%@*}; r=${r%/}; [ -n "$r" ] || continue
+    case "$1" in "$r"/*) ;; *) continue ;; esac
+    p=$1
+    while [ "$p" != "$r" ] && [ -n "$p" ]; do [ ! -L "$p" ] || return 0; p=${p%/*}; done
+  done
+  return 1
+}
+
+# target_walk <colon-roots> <maxdepth> <budget_s> <frontier file>: the build pass's scan,
+# printing the same marker files `find` does below. All roots at once, level by level.
+# `find` goes to the bottom of one checkout before it looks at the next: on 2026-12-25 it
+# was still inside ~/.amux/tmp after 7 minutes, while 70 s of this named idle targets
+# there and under ~/Dev, because a target sits near the top of a checkout. A target is not
+# entered. Cut short, it saves what was left, and the next pass takes that up at the same
+# level, ahead of what it has seen. Exit 4 = cut short. Links are never followed.
+# <checkout>/target of every checkout git has on record under a root is looked at before
+# the walk, one stat each: at load 100 the walk reads about 70 folders a second and may not
+# get to a checkout three levels down in one pass. (Walking the checkouts first was tried:
+# their folders filled the pass and it found less.)
+target_walk() {
+  local repo k; local -a repos co=()
+  IFS=':' read -r -a repos <<< "$WORKTREE_REPOS"
+  # Unquoted: the default is a glob. A main checkout has a .git directory; its worktrees
+  # have a file, and are in its list already.
+  for repo in ${repos[@]+${repos[@]}}; do
+    [ -d "$repo/.git" ] || continue
+    while IFS= read -r k; do case "$k" in worktree\ *) co+=("${k#worktree }") ;; esac; done < <(git -C "$repo" worktree list --porcelain 2>/dev/null </dev/null)
+  done
+  python3 -I - "$@" ${co[@]+"${co[@]}"} <<'PY'
+import os, sys, time
+roots, depth, budget, save = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+end = time.time() + budget
+PRUNE = {"node_modules", ".git", ".venv", "venv", "deps", "incremental", "build", ".fingerprint"}
+levels, seen = {}, {}
+def add(lvl, path, rem):
+    if rem > 0 and seen.get(path, 0) < rem:
+        seen[path] = rem
+        levels.setdefault(lvl, []).append((path, rem))
+try:
+    for line in open(save):
+        lvl, rem, path = line.rstrip("\n").split("\t", 2)
+        add(int(lvl), path, int(rem))
+except (OSError, ValueError):
+    pass
+for r in roots.split(":"):
+    path, _, d = r.partition("@")
+    path = path.rstrip("/")
+    if path and not os.path.islink(path):
+        d = int(d) if d.isdigit() else depth
+        add(0, path, d)
+        for c in sys.argv[5:]:
+            if c.startswith(path + "/") and os.path.realpath(c + "/target") == os.path.realpath(path) + c[len(path):] + "/target":
+                for n in ("CACHEDIR.TAG", ".rustc_info.json"):
+                    if os.path.isfile(c + "/target/" + n): print(c + "/target/" + n)
+left, lvl = [], 0
+while levels:
+    lvl = min(levels)
+    for path, rem in levels.pop(lvl):
+        if left or time.time() >= end:
+            left.append((lvl, rem, path)); continue
+        if seen[path] > rem:
+            continue
+        try:
+            with os.scandir(path) as it:
+                es = list(it)
+        except OSError:
+            continue
+        names = {e.name for e in es}
+        if ".rustc_info.json" in names:
+            for n in ("CACHEDIR.TAG", ".rustc_info.json"):
+                if n in names: print(path + "/" + n)
+            continue
+        for e in es:
+            # Named like one: looked at now, not a level later behind thousands of others.
+            if "target" in e.name and rem > 1 and e.is_dir(follow_symlinks=False):
+                hit = [n for n in ("CACHEDIR.TAG", ".rustc_info.json") if os.path.isfile(path + "/" + e.name + "/" + n)]
+                if ".rustc_info.json" in hit:
+                    for n in hit: print(path + "/" + e.name + "/" + n)
+                    continue
+            if e.name not in PRUNE and "\n" not in e.name and "\t" not in e.name and e.is_dir(follow_symlinks=False):
+                add(lvl + 1, path + "/" + e.name, rem - 1)
+try:
+    if left:
+        with open(save + ".new", "w", errors="surrogateescape") as f:
+            f.writelines("%d\t%d\t%s\n" % x for x in left)
+        os.replace(save + ".new", save)
+    elif os.path.exists(save):
+        os.remove(save)
+except OSError:
+    pass
+sys.exit(4 if left else 0)
+PY
+}
+
 find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   local roots=$1 depth=$2 budget=$3 deadline left rc tag d r tmp rdepth slice todo=0
   local -a rootarr
@@ -1177,6 +1283,7 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   # turns by the hour at going next. What a tick finds is remembered, so the roots a
   # short tick does not reach are reached by the ones after it.
   for r in ${rootarr[@]+"${rootarr[@]}"}; do r=${r%@*}; if [ -n "$r" ] && [ -d "$r" ]; then todo=$((todo+1)); fi; done
+  local todo_all=$todo
   # Remembered roots first, so a scan the budget cuts short still reaches them.
   # Only those under one of this call's roots, and only while they still carry
   # the tag and .rustc_info.json; the caller dedupes against the scan.
@@ -1189,6 +1296,11 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
       # Tagged, or untagged with cargo's output beside it: the same rule as the scan below.
       if ! { [ -f "$d/CACHEDIR.TAG" ] && grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null; }; then
         [ -d "$d/debug/deps" ] || [ -d "$d/release/deps" ] || continue
+      fi
+      # Now behind a link: not listed, and dropped from the record. Said on stderr,
+      # because stdout is the list and a caller may read it through a pipe.
+      if target_elsewhere "$d" "$roots"; then
+        echo "mac-cleanup:   cargo targets: $d is behind a link now, on another drive: left alone, off the record (verdict=target_behind_link_dropped)" >&2; continue
       fi
       # One outside this call's roots is kept in the file, not printed.
       printf '%s\n' "$d" >> "$seen"
@@ -1204,10 +1316,14 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   for ((i = 0; i < n - 1; i++)); do
     order+=("${rootarr[$(( 1 + (i + ${TARGET_SCAN_TURN:-$(( $(date +%s) / 3600 ))}) % (n - 1) ))]}")
   done
+  case "${TARGET_LEVEL_SCAN:-0}" in
+    1) order=("*") ;;                                    # the build pass: every root in one walk
+    2) order=(); TARGET_SCAN_COMPLETE=remembered ;;      # its other steps: what is on record is enough
+  esac
   for r in ${order[@]+"${order[@]}"}; do
     rdepth=$depth
     case "$r" in *@[0-9]*) rdepth=${r##*@}; r=${r%@*} ;; esac
-    [ -n "$r" ] && [ -d "$r" ] || continue
+    [ "$r" = "*" ] || { [ -n "$r" ] && [ -d "$r" ]; } || continue
     left=$(( deadline - $(date +%s) ))
     slice=$(( left / todo ))
     if [ "$first" = 1 ] && [ "$todo" -gt 1 ] && [ $(( left * 2 / 3 )) -gt "$slice" ]; then slice=$(( left * 2 / 3 )); fi
@@ -1223,10 +1339,13 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
     # The braces are for the shell's own "Alarm clock: 14" job message, which it prints
     # to ITS stderr when the alarm kills find and would otherwise land in the tick output.
     rc=0
-    { perl -e 'alarm shift; exec @ARGV' "$left" find "$r" -maxdepth "$rdepth" \
+    if [ "$r" = "*" ]; then
+      TARGET_ROOTS_SCANNED=$todo_all
+      target_walk "$roots" "$depth" "$budget" "${STATE_DIR:-/nonexistent}/build-scan.left" > "$tmp" 2>/dev/null || TARGET_SCAN_COMPLETE=no
+    else { perl -e 'alarm shift; exec @ARGV' "$left" find "$r" -maxdepth "$rdepth" \
       \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name deps \
          -o -name incremental -o -name build -o -name .fingerprint \) -prune \
-      -o \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -type f -print > "$tmp" 2>/dev/null; } 2>/dev/null || rc=$?
+      -o \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -type f -print > "$tmp" 2>/dev/null; } 2>/dev/null || rc=$?; fi
     # 128+SIGALRM: what was found before the alarm is still in the file
     if [ "$rc" = 142 ]; then TARGET_SCAN_COMPLETE=no; fi
     while IFS= read -r tag; do
@@ -1246,7 +1365,14 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
     rm -f -- "${tmp:?}"
   done
   if [ -n "$known" ]; then
-    mkdir -p "$(dirname "$known")" 2>/dev/null && sort -u "$seen" > "$known.new" 2>/dev/null && mv -f "$known.new" "$known"
+    # The build pass and the tick's own arms can scan at once, so what the other one
+    # recorded since this scan read the file is kept, not written over.
+    if [ -f "$known" ]; then
+      while IFS= read -r d; do
+        [ -f "$d/.rustc_info.json" ] && ! grep -qxF -- "$d" "$seen" && ! target_elsewhere "$d" "$roots" && printf '%s\n' "$d" >> "$seen"
+      done < "$known"
+    fi
+    mkdir -p "$(dirname "$known")" 2>/dev/null && sort -u "$seen" > "$known.new.$$" 2>/dev/null && mv -f "$known.new.$$" "$known"
   fi
   rm -f -- "${seen:?}"
 }
@@ -2377,7 +2503,15 @@ is_kept_target() { # <dir> <colon-list>
   return 1
 }
 
-# Reap idle cargo targets. Sets TARGETS_FOUND / _ELIGIBLE / _REAPED / _REAPED_KB.
+# Free KB on the volume holding <path>. FREE_KB_CMD is a seam for the tests.
+free_kb() { ${FREE_KB_CMD:-df -k} "$1" 2>/dev/null | awk 'NR==2 { print $4+0 }'; }
+signed_gb() { awk -v k="$1" 'BEGIN{ printf "%+.1fG", k/1048576 }'; }
+
+# Reap idle cargo targets. Sets TARGETS_FOUND / _ELIGIBLE / _REAPED / _REAPED_KB,
+# TARGETS_OVER (left unjudged), and TARGETS_FREED_KB: what free space changed by across
+# the deletes themselves. du counts a copy-on-write clone in full and its delete frees
+# only the blocks no other copy holds, so the two are printed side by side. Other
+# writers move free space too, so it is a reading of the disk, not of the delete.
 # WHY EVERY GUARD FAILS CLOSED: this deletes tens of GB in other lanes' trees, so
 # "could not tell" has to mean "kept". lsof unavailable, a walk cut off by its
 # budget, or a scan cut off by its budget each keep the directory and say so in the
@@ -2385,8 +2519,9 @@ is_kept_target() { # <dir> <colon-list>
 # look" would be the defect this file already has a rule against.
 reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
-  local cands eligible lsofsnap t0 d kb rc n_active=0 n_open=0 n_unk=0 n_shared=0 n_over=0 n_fail=0 n_elig_kb=0 handles=measured
-  TARGETS_FOUND=0; TARGETS_ELIGIBLE=0; TARGETS_REAPED=0; TARGETS_REAPED_KB=0
+  local cands eligible lsofsnap t0 d kb rc n_active=0 n_open=0 n_unk=0 n_shared=0 n_over=0 n_fail=0 n_elig_kb=0 n_else=0 fb fa freed handles=measured
+  TARGETS_FOUND=0; TARGETS_ELIGIBLE=0; TARGETS_REAPED=0; TARGETS_REAPED_KB=0; TARGETS_FREED_KB=0
+  TARGETS_OVER=1   # until the arm ends and says how many it left
   t0=$SECONDS
   cands=$(mktemp "${TMPDIR:-/tmp}/cargo-cands.XXXXXX"); eligible=$(mktemp "${TMPDIR:-/tmp}/cargo-elig.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/cargo-lsof.XXXXXX")
   find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" > "$cands"
@@ -2404,6 +2539,7 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
   while IFS= read -r d; do
     [ -d "$d" ] || continue     # gone since the scan (a lane removed it, or an overlapping root already did)
     if is_kept_target "$d" "$TARGET_KEEP"; then n_shared=$((n_shared+1)); continue; fi
+    if target_elsewhere "$d" "$roots"; then n_else=$((n_else+1)); continue; fi
     # The walk phase needs its own guard: a hundred candidates at the per-walk budget each
     # would outlast the tick's schedule even though every single walk is bounded.
     if [ $(( SECONDS - t0 )) -ge "$TARGET_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
@@ -2427,15 +2563,21 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
     # selection snapshot, and it will hold the directory open.
     $LSOF_CMD > "$lsofsnap" 2>/dev/null || true
     if [ ! -s "$lsofsnap" ] || has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
+    if target_elsewhere "$d" "$roots"; then n_else=$((n_else+1)); continue; fi
+    fb=$(free_kb "${d%/*}")
     rm -rf -- "${d:?}"
+    fa=$(free_kb "${d%/*}"); freed=0
+    [ -z "$fb" ] || [ -z "$fa" ] || freed=$((fa-fb))
+    TARGETS_FREED_KB=$((TARGETS_FREED_KB+freed))
     if [ -e "$d" ]; then
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove $(fmt_kb "$kb") $d (still present after rm)"
     else
       TARGETS_REAPED=$((TARGETS_REAPED+1)); TARGETS_REAPED_KB=$((TARGETS_REAPED_KB+kb))
-      echo "mac-cleanup:   reaped $(fmt_kb "$kb") $d (idle >= ${idle_h}h)"
+      echo "mac-cleanup:   reaped $(fmt_kb "$kb") $d (idle >= ${idle_h}h; free space $(signed_gb "$freed"))"
     fi
   done < "$eligible"
-  echo "mac-cleanup: cargo targets: found ${TARGETS_FOUND} (${TARGETS_UNTAGGED} untagged) under ${TARGET_ROOTS_SCANNED} root(s), scan complete=${TARGET_SCAN_COMPLETE}, eligible ${TARGETS_ELIGIBLE} ($(fmt_kb "$n_elig_kb") idle >= ${idle_h}h), reaped ${TARGETS_REAPED} ($(fmt_kb "$TARGETS_REAPED_KB")), kept: active ${n_active}, open ${n_open}, unmeasured ${n_unk}, shared ${n_shared}, over budget ${n_over}, failed ${n_fail}"
+  TARGETS_OVER=$((n_over+n_unk))
+  echo "mac-cleanup: cargo targets: found ${TARGETS_FOUND} (${TARGETS_UNTAGGED} untagged) under ${TARGET_ROOTS_SCANNED} root(s), scan complete=${TARGET_SCAN_COMPLETE}, eligible ${TARGETS_ELIGIBLE} ($(fmt_kb "$n_elig_kb") idle >= ${idle_h}h), reaped ${TARGETS_REAPED} ($(fmt_kb "$TARGETS_REAPED_KB"))$([ "$TARGETS_REAPED" = 0 ] || echo " by du, free space $(signed_gb "$TARGETS_FREED_KB") by df across the deletes: clones free less than du says (verdict=targets_freed_measured)"), kept: active ${n_active}, open ${n_open}, unmeasured ${n_unk}, shared ${n_shared}, over budget ${n_over}, failed ${n_fail}$([ "$n_else" = 0 ] || echo "; left ${n_else} that a link leads to on another drive (verdict=target_behind_link_kept)")"
   rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}"
 }
 
@@ -3223,7 +3365,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
     [ -d "$sess" ] || continue
     n_sess=$((n_sess+1))
     uuid=${sess##*/}; proj=${sess%/*}; proj=${proj##*/}
-    if [ $(( SECONDS - t0 )) -ge "$sess_budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$sess; printf '%s\n' "$sess" >> "$live"; continue; fi
+    if [ $(( SECONDS - t0 )) -ge "$sess_budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$sess; printf '%s\n' "$sess" >> "$live"; printf '%s\n' "$sess" >> "$live.left"; continue; fi
     if [ "$idle_h" -le 0 ]; then printf '%s\n' "$sess" >> "$live"; n_live=$((n_live+1)); continue; fi
     rc=0; any_recent "$idle_h" "$CLAUDE_TMP_WALK_S" "$CLAUDE_PROJECTS/$proj/$uuid.jsonl" "$CLAUDE_PROJECTS/$proj/$uuid" "$sess" || rc=$?
     if [ "$rc" = 0 ]; then printf '%s\n' "$sess" >> "$live"; n_live=$((n_live+1)); continue; fi
@@ -3253,7 +3395,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
     n_all=$(wc -l < "$live" | tr -d ' ')
     while IFS= read -r sess; do
       [ -d "$sess" ] || continue
-      if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then n_unsized=$((n_unsized+1)); continue; fi
+      if [ $(( SECONDS - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then n_unsized=$((n_unsized+1)); printf '%s\n' "$sess" >> "$live.left"; continue; fi
       # A session too big to sum inside the walk budget is measured by its entries
       # instead: skipping it would exempt exactly the sessions the quota is for
       # (gs12-cicd's 45.8G did not finish a 15s walk on 2026-10-02).
@@ -3332,8 +3474,9 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
     rm -f -- "${order:?}" "${sized:?}"
   fi
   echo "mac-cleanup: claude tmp: ${n_sess} session dir(s) under $root, removed ${CLAUDE_TMP_REAPED} ($(fmt_kb "$CLAUDE_TMP_REAPED_KB")), idle >= ${idle_h}h, quota ${CLAUDE_TMP_QUOTA_GB}G; kept: live ${n_live}, open ${n_open}, dirty worktree ${n_dirty}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; over quota ${n_quota} (entries kept ${n_qkept})"
-  CLAUDE_TMP_FOUND=$n_sess; CLAUDE_TMP_OVER=$(( n_over + n_unsized ))
-  rm -f -- "${lsofsnap:?}" "${live:?}"
+  # A session neither rule reached is one session (2026-12-25: 15,015 said, 7,508 there).
+  CLAUDE_TMP_FOUND=$n_sess; CLAUDE_TMP_OVER=$(sort -u "$live.left" 2>/dev/null | grep -c . || true)
+  rm -f -- "${lsofsnap:?}" "${live:?}" "${live:?}.left"
 }
 
 # ── assessment (DESKT-57) ────────────────────────────────────────────────────
@@ -4349,6 +4492,42 @@ reap_user_tmp() { # <dry:0|1>
   echo "mac-cleanup:   user tmp: $all entries; not covered by any rule, never deleted: ${unknown:-none} (verdict=user_tmp_unknown_kinds)"
 }
 
+# ── the build pass: cargo targets and superseded artifacts ───────────────────
+# The first arm's scan walks eleven roots and had 21 s on 2026-12-25 12:13: it reached two,
+# found only the shared targets, and never saw three idle ones under ~/Dev while free
+# space fell from 57 to 37 GB. The second took 75 s of a 37 s share an hour later. No tick
+# has the time either needs, so every tick starts one detached pass of the two at once
+# (bg_pass_start), same rules, and runs them itself only in a dry run or with the pass off.
+# It is a pass of its OWN, not more arms of the temp pass: that one's session backlog uses
+# every second it is given and this scan needs minutes, so either would starve the other.
+BUILD_PASS_S=${AMUX_CLEANUP_BUILD_PASS_S:-1500}   # 0 turns the pass off
+superseded_arm() { # <dry:0|1>; reads tgt_free
+  superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" "$tgt_free" "$DISK_FLOOR_GB" \
+    && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$1" "$TARGET_BUDGET_S" \
+    && prune_idle_test_binaries "$TARGET_KEEP" "$1" "$tgt_free" "$DISK_FLOOR_GB" \
+    && prune_kept_incremental "$TARGET_KEEP" "$1"
+}
+build_pass_bg() { # <idle hours> <dry:0|1>: 0 = started
+  [ "$2" != 1 ] && [ "$BUILD_PASS_S" -gt 0 ] || return 1
+  bg_pass_start build "$BUILD_PASS_S" AMUX_CLEANUP_BUILD_PASS=1 AMUX_CLEANUP_BUILD_PASS_S="$BUILD_PASS_S" AMUX_CLEANUP_TARGET_ROOTS="$TARGET_ROOTS" AMUX_CLEANUP_TARGET_KEEP="$TARGET_KEEP" \
+    AMUX_CLEANUP_TARGET_IDLE_H="$1" AMUX_CLEANUP_TARGET_KNOWN_FILE="$TARGET_KNOWN_FILE" AMUX_CLEANUP_TARGET_WALK_S=180 tgt_free="$tgt_free" || return 1
+  echo "mac-cleanup: build pass: cargo targets and superseded artifacts handed over at ${SECONDS}s, one background pass of up to ${BUILD_PASS_S}s started (pid $BG_PASS_PID, log $STATE_DIR/build-pass.log) (verdict=build_pass_started)"
+}
+build_pass_run() { # <dry:0|1>: the pass itself
+  local stamp="$STATE_DIR/build-scan.done" scan
+  tgt_free=${tgt_free:--1}
+  # The shared targets first: they are on record, they are the biggest, and it is quick.
+  TARGET_LEVEL_SCAN=2; TARGET_BUDGET_S=$(( BUILD_PASS_S / 5 )); superseded_arm "$1"
+  # The scan may use three fifths of the pass; judging has what is left. A walk that
+  # finished within half the idle window need not be made again: a target made since
+  # is not idle yet, and the older ones are on record.
+  TARGET_LEVEL_SCAN=1; TARGET_SCAN_S=$(( BUILD_PASS_S * 3 / 5 )); TARGET_BUDGET_S=$(( BUILD_PASS_S * 4 / 5 ))
+  if [ -n "$(find "$stamp" -mmin "-$(( TARGET_IDLE_H * 30 ))" 2>/dev/null)" ]; then TARGET_LEVEL_SCAN=2; fi
+  reap_idle_cargo_targets "$TARGET_ROOTS" "$TARGET_IDLE_H" "$1"
+  scan=$TARGET_SCAN_COMPLETE; [ "$scan" != yes ] || : > "$stamp"
+  bg_pass_done build "mac-cleanup: build pass: done in ${SECONDS}s, removed ${TARGETS_REAPED} of ${TARGETS_FOUND}, $(fmt_kb "$TARGETS_REAPED_KB") by du, free space $(signed_gb "$TARGETS_FREED_KB") by df, ${TARGETS_OVER} not judged, scan complete=${scan}; superseded files pruned ${SUPERSEDED_PRUNED:-0} ($(fmt_kb "${SUPERSEDED_PRUNED_KB:-0}")) (verdict=build_pass_done)"
+}
+
 # ── the temp arms, in the tick and in a pass of their own ───────────────────
 # The three arms over temp folders had about 60 s an hour between them: in 30 runs to
 # 2026-12-25 user tmp and lane tmp were skipped 13 times, claude tmp 4 times, and one
@@ -4356,6 +4535,22 @@ reap_user_tmp() { # <dry:0|1>
 # one detached pass (bg_pass_start), with the same arms and the same rules.
 TEMP_PASS_S=${AMUX_CLEANUP_TEMP_PASS_S:-1500}   # 0 turns the pass off
 TEMP_PASS_PLAN=${AMUX_CLEANUP_TEMP_PASS_PLAN:-"claude_tmp:500 user_tmp:600 lane_tmp:400"}
+# What an arm left, kept for the next tick: <arm>.backlog in STATE_DIR, gone when it left
+# nothing. A tick that finds one hands the temp arms over before it runs any arm: on
+# 2026-12-25 13:13 it spent 74 s judging 0 of 7,508 sessions and only then started the pass.
+arm_backlog() { # <arm> <left> <dry:0|1>
+  [ "$3" != 1 ] || return 0
+  if [ "$2" -gt 0 ]; then mkdir -p "$STATE_DIR" && echo "$2" > "$STATE_DIR/$1.backlog"; else rm -f -- "${STATE_DIR:?}/$1.backlog"; fi
+}
+temp_handover() { # <claude idle hours> <dry:0|1>: 0 = the pass has the arms now
+  local a n
+  CLAUDE_TMP_OVER=0; USER_TMP_OVER=0; LANE_TMP_OVER=0; TEMP_SKIPPED=""
+  for a in claude user lane; do
+    n=$(cat "$STATE_DIR/${a}_tmp.backlog" 2>/dev/null || echo 0); case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    case "$a" in claude) CLAUDE_TMP_OVER=$n ;; user) USER_TMP_OVER=$n ;; lane) LANE_TMP_OVER=$n ;; esac
+  done
+  TEMP_STARTED=0; temp_pass_bg "$1" "$2"; [ "$TEMP_STARTED" = 1 ]
+}
 temp_arms() { # <claude idle hours> <dry:0|1>: sets TEMP_SKIPPED, the arms there was no time for
   TEMP_SKIPPED=""
   if tick_arm "claude tmp"; then
@@ -4364,13 +4559,13 @@ temp_arms() { # <claude idle hours> <dry:0|1>: sets TEMP_SKIPPED, the arms there
     if [ "$CLAUDE_TMP_BUDGET_S" -gt "$ct_left" ]; then
       CLAUDE_TMP_QUOTA_BUDGET_S=$(( CLAUDE_TMP_QUOTA_BUDGET_S * ct_left / CLAUDE_TMP_BUDGET_S )); CLAUDE_TMP_BUDGET_S=$ct_left
     fi
-    reap_claude_tmp "$CLAUDE_TMP_ROOT" "$1" "$2"
+    reap_claude_tmp "$CLAUDE_TMP_ROOT" "$1" "$2"; arm_backlog claude_tmp "$CLAUDE_TMP_OVER" "$2"
   else TEMP_SKIPPED="claude tmp"; fi
   if [ "${AMUX_CLEANUP_USER_TMP:-1}" = 1 ]; then
-    if tick_arm "user tmp" USER_TMP_BUDGET_S; then reap_user_tmp "$2"; else TEMP_SKIPPED="${TEMP_SKIPPED:+$TEMP_SKIPPED, }user tmp"; fi
+    if tick_arm "user tmp" USER_TMP_BUDGET_S; then reap_user_tmp "$2"; arm_backlog user_tmp "$USER_TMP_OVER" "$2"; else TEMP_SKIPPED="${TEMP_SKIPPED:+$TEMP_SKIPPED, }user tmp"; fi
   fi
   if [ "${AMUX_CLEANUP_LANE_TMP:-1}" = 1 ]; then
-    if tick_arm "lane tmp" LANE_TMP_BUDGET_S; then reap_lane_tmp "$2"; else TEMP_SKIPPED="${TEMP_SKIPPED:+$TEMP_SKIPPED, }lane tmp"; fi
+    if tick_arm "lane tmp" LANE_TMP_BUDGET_S; then reap_lane_tmp "$2"; arm_backlog lane_tmp "$LANE_TMP_OVER" "$2"; else TEMP_SKIPPED="${TEMP_SKIPPED:+$TEMP_SKIPPED, }lane tmp"; fi
   fi
 }
 temp_pass_bg() { # <claude idle hours> <dry:0|1>: after temp_arms
@@ -4382,6 +4577,7 @@ temp_pass_bg() { # <claude idle hours> <dry:0|1>: after temp_arms
     AMUX_CLEANUP_CLAUDE_TMP_UNSIZABLE_WAIT_S="$CLAUDE_TMP_UNSIZABLE_WAIT_S" AMUX_CLEANUP_CLAUDE_TMP_QUOTA_GB="$CLAUDE_TMP_QUOTA_GB" \
     AMUX_CLEANUP_USER_TMP_ROOT="$USER_TMP_ROOT" AMUX_CLEANUP_USER_TMP_IDLE_MIN="$USER_TMP_IDLE_MIN" \
     AMUX_CLEANUP_LANE_TMP_ROOT="$LANE_TMP_ROOT" AMUX_CLEANUP_LANE_TMP_IDLE_MIN="$LANE_TMP_IDLE_MIN" AMUX_CLEANUP_LANE_TMP_NOTICE_CMD="$LANE_TMP_NOTICE_CMD" || return 0
+  TEMP_STARTED=1
   echo "mac-cleanup: temp pass: skipped this tick: ${TEMP_SKIPPED:-none}; not judged: claude tmp ${CLAUDE_TMP_OVER:-0}, user tmp ${USER_TMP_OVER:-0}, lane tmp ${LANE_TMP_OVER:-0}; one background pass of up to ${TEMP_PASS_S}s started (pid $BG_PASS_PID, log $STATE_DIR/temp-pass.log) (verdict=temp_pass_started)"
 }
 temp_pass_run() { # <dry:0|1>: the pass itself
@@ -4662,11 +4858,12 @@ if [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 1 ]; then   # worktree_pass_bg: this a
   bg_pass_done worktree "mac-cleanup: worktree pass: done in ${SECONDS}s, removed ${WORKTREES_REAPED} of ${WORKTREES_FOUND}, ${WORKTREES_OVER:-0} not judged (verdict=worktree_pass_done)"
   exit 0
 fi
+if [ "${AMUX_CLEANUP_BUILD_PASS:-0}" = 1 ]; then build_pass_run "$DRY"; exit 0; fi   # build_pass_bg: the cargo targets arm, then done
 if [ "${AMUX_CLEANUP_TEMP_PASS:-0}" = 1 ]; then temp_pass_run "$DRY"; exit 0; fi   # temp_pass_bg: the temp arms, then done
 
 # Counters the cleanup arms set. Zero here, because tick_arm can skip any arm and
 # the report and done line below read them under set -u.
-TARGETS_REAPED=0; TARGETS_REAPED_KB=0; WORKTREES_REAPED=0; CLAUDE_TMP_REAPED=0; CLAUDE_TMP_REAPED_KB=0
+TARGETS_REAPED=0; TARGETS_REAPED_KB=0; TARGETS_FREED_KB=0; WORKTREES_REAPED=0; CLAUDE_TMP_REAPED=0; CLAUDE_TMP_REAPED_KB=0
 VMS_PRUNED=0; VMS_TRIMMED=0; VMS_STOPPED=0; DD_STOPPED=0
 
 # ── measure ──────────────────────────────────────────────────────────────────
@@ -4895,9 +5092,17 @@ if [ "$tgt_idle" != "$TARGET_IDLE_H" ]; then
 fi
 WORKTREES_RAN=0
 # A temp pass still running has these three arms, so their shares go to the others.
+# So has one started here, because the last run left them a backlog.
+ctmp_idle=$CLAUDE_TMP_IDLE_H
+if [ "$tgt_idle" != "$TARGET_IDLE_H" ] && [ "$ctmp_idle" -gt 0 ] && [ "$CLAUDE_TMP_TIGHT_IDLE_H" -lt "$ctmp_idle" ]; then ctmp_idle=$CLAUDE_TMP_TIGHT_IDLE_H; fi
+[ "$tgt_idle" = "$TARGET_IDLE_H" ] || CLAUDE_TMP_UNSIZABLE_WAIT_S=0   # short of disk: the session too big to size is tried every tick
 TEMP_LEFT=0
-if bg_pass_live temp; then
+if bg_pass_live temp || temp_handover "$ctmp_idle" "$DRY"; then
   TEMP_LEFT=1; TICK_ARM_PLAN=$(printf '%s\n' $TICK_ARM_PLAN | grep -vE '^(claude|user|lane)_tmp:' | tr '\n' ' ')
+fi
+BUILD_LEFT=0
+if bg_pass_live build || build_pass_bg "$tgt_idle" "$DRY"; then
+  BUILD_LEFT=1; TICK_ARM_PLAN=$(printf '%s\n' $TICK_ARM_PLAN | grep -vE '^(cargo_targets|superseded_artifacts):' | tr '\n' ' ')
 fi
 plan_now=$(arm_plan_for_disk "$tgt_free" "$DISK_FLOOR_GB" "$TICK_ARM_PLAN")
 if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
@@ -4906,11 +5111,12 @@ if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
   tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S && reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"
   WORKTREES_RAN=1
 fi
-tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
-tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" "$tgt_free" "$DISK_FLOOR_GB" \
-  && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$DRY" "$TARGET_BUDGET_S" \
-  && prune_idle_test_binaries "$TARGET_KEEP" "$DRY" "$tgt_free" "$DISK_FLOOR_GB" \
-  && prune_kept_incremental "$TARGET_KEEP" "$DRY"
+if [ "$BUILD_LEFT" = 1 ]; then
+  echo "mac-cleanup: cargo targets and superseded artifacts: left to the background pass (pid $(bg_pass_pid build)); it last said: $(tail -1 "$STATE_DIR/build-pass.log" 2>/dev/null | cut -c1-200) (verdict=build_pass_running)"
+else
+  tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
+  tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_arm "$DRY"
+fi
 VMS_PRUNED=0
 # Images BEFORE the trim (Mac disk RCA 20261010-162636): the trim is what hands
 # freed VM blocks back to the host, and with images swept after it, the 2-4
@@ -4924,9 +5130,6 @@ fi
 # last, after lane tmp, which spends its whole 90s budget every run and resumes
 # from a cursor next time. Under load the tick reached claude tmp with nothing
 # left 4 of 9 runs, so the arm over the largest tree (101G) was the one skipped.
-ctmp_idle=$CLAUDE_TMP_IDLE_H
-if [ "$tgt_idle" != "$TARGET_IDLE_H" ] && [ "$ctmp_idle" -gt 0 ] && [ "$CLAUDE_TMP_TIGHT_IDLE_H" -lt "$ctmp_idle" ]; then ctmp_idle=$CLAUDE_TMP_TIGHT_IDLE_H; fi
-[ "$tgt_idle" = "$TARGET_IDLE_H" ] || CLAUDE_TMP_UNSIZABLE_WAIT_S=0   # short of disk: the session too big to size is tried every tick
 if [ "$TEMP_LEFT" = 1 ]; then
   echo "mac-cleanup: claude tmp, user tmp and lane tmp: left to the background pass (pid $(bg_pass_pid temp)); it last said: $(tail -1 "$STATE_DIR/temp-pass.log" 2>/dev/null | cut -c1-200) (verdict=temp_pass_running)"
 else
@@ -5255,7 +5458,8 @@ else
     echo "# Mac resource RCA bundle $stamp"
     echo; echo "## Still constrained after the tick's symptom fixes"; printf '%s\n' "$verdicts" | sed 's/^/- /'
     echo; echo "## What the tick already did"
-    echo "- purge: $purged"; echo "- cargo targets reaped: ${TARGETS_REAPED:-0} ($(fmt_kb "${TARGETS_REAPED_KB:-0}"))"
+    echo "- $(bg_pass_report build)"
+    echo "- purge: $purged"; echo "- cargo targets reaped: ${TARGETS_REAPED:-0} ($(fmt_kb "${TARGETS_REAPED_KB:-0}") by du, free space $(signed_gb "${TARGETS_FREED_KB:-0}"))"
     echo "- stale shells killed: $stale_killed; agents restarted: $agents_restarted"
     echo; echo "## Top memory (with owner)"
     top -l 1 -o mem -n 10 -stats pid,mem,command 2>/dev/null | awk 'f{print} /^PID/{f=1}' | sed 's/\*//' | while read -r pid mem cmd; do
@@ -5359,5 +5563,6 @@ fi
 tick_mark end
 bg_pass_report worktree
 bg_pass_report temp
-echo "mac-cleanup: done elapsed=${SECONDS}s slowest=${TICK_SLOWEST:-none} purge=${purged%% *} agents_restarted=${agents_restarted}/${agents_checked} stale_shells=${stale_killed} sqlite_orphans=${sqlite_stopped} targets_reaped=${TARGETS_REAPED} claude_tmp_reaped=${CLAUDE_TMP_REAPED:-0} cpu_restarted=${CPU_RESTARTED:-0} test_orphans=${TEST_ORPHANS_STOPPED:-0} crash_pruned=${CRASH_PRUNED:-0} util_reniced=${UTIL_RENICED:-0} daemons_demoted=${DEMOTED:-0} reclaim_started=${reclaim_started:-0} skipped=${TICK_SKIPPED:-none} overran=${TICK_OVERRAN:-none} closing_cut=${CLOSING_CUT:-none} sections=${TICK_SECTIONS:-none} constraints=$(printf '%s' "$verdicts" | grep -c . || true) escalated=${escalated} reported=${reported}"
+bg_pass_report build
+echo "mac-cleanup: done elapsed=${SECONDS}s slowest=${TICK_SLOWEST:-none} purge=${purged%% *} agents_restarted=${agents_restarted}/${agents_checked} stale_shells=${stale_killed} sqlite_orphans=${sqlite_stopped} targets_reaped=${TARGETS_REAPED} targets_du=$(fmt_kb "${TARGETS_REAPED_KB}") targets_free=$(signed_gb "${TARGETS_FREED_KB}") claude_tmp_reaped=${CLAUDE_TMP_REAPED:-0} cpu_restarted=${CPU_RESTARTED:-0} test_orphans=${TEST_ORPHANS_STOPPED:-0} crash_pruned=${CRASH_PRUNED:-0} util_reniced=${UTIL_RENICED:-0} daemons_demoted=${DEMOTED:-0} reclaim_started=${reclaim_started:-0} skipped=${TICK_SKIPPED:-none} overran=${TICK_OVERRAN:-none} closing_cut=${CLOSING_CUT:-none} sections=${TICK_SECTIONS:-none} constraints=$(printf '%s' "$verdicts" | grep -c . || true) escalated=${escalated} reported=${reported}"
 exit 0

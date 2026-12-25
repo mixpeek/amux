@@ -37,6 +37,7 @@ yn() { if "$@"; then echo yes; else echo no; fi; }
 AMUX_CLEANUP_LIB_ONLY=1 . "$TICK"
 export AMUX_CLEANUP_STATE_DIR="$FIX/assess-state" AMUX_CLEANUP_RECLAIM_TRIGGER_CMD="${RECLAIM_TRIGGER_STUB:-echo 204}" AMUX_CLEANUP_DEMOTE_PS_CMD=true AMUX_CLEANUP_ESCALATE_CMD="true" AMUX_CLEANUP_HISTORY_CMD="true" AMUX_CLEANUP_CARD_CMD="true"
 
+STATE_DIR="$FIX/assess-state"   # not this Mac's: with its worktree pass running, every cell read "left to the pass" and found 0
 WORKTREE_DEPTH=2; WORKTREE_SCAN_S=30; WORKTREE_WALK_S=30; WORKTREE_BUDGET_S=60; WORKTREE_REPOS=""
 # Never the real ~/.amux/tmp/.trash: reaped fixtures go to the test's own trash.
 WORKTREE_TRASH="$FIX/trash"

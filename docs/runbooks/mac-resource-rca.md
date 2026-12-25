@@ -34,18 +34,21 @@ a `self ...` constraint, which escalates like any other class:
 
 ### What runs outside the tick
 
-Two background passes take what the hour's tick cannot reach. Each is one detached
+Three background passes take what the hour's tick cannot reach. Each is one detached
 process at nice 10 with a budget of its own (25 minutes), one at a time, under the
 arms' own rules. While one runs, the tick leaves its arms to it.
 
 | Pass | Starts when | Turn off |
 |---|---|---|
 | `worktree` | over 25 checkouts were left unjudged | `AMUX_CLEANUP_WORKTREE_PASS_S=0` |
-| `temp` (claude tmp, user tmp, lane tmp) | one of the three was skipped, or left entries unjudged | `AMUX_CLEANUP_TEMP_PASS_S=0` |
+| `temp` (claude tmp, user tmp, lane tmp) | one of the three was skipped, or left entries unjudged; at once when the last run left a backlog (`<arm>.backlog`) | `AMUX_CLEANUP_TEMP_PASS_S=0` |
+| `build` (cargo targets, superseded artifacts) | every tick, before its first arm | `AMUX_CLEANUP_BUILD_PASS_S=0` |
 
 In `~/.amux/logs/mac-cleanup/`: `<name>-pass.log` is the current or newest pass,
 `<name>-pass.last` the result of the last one that finished. The tick's last lines
-repeat both. `verdict=<name>_pass_died` means one ended without a result; it is
+repeat both. `build` prints what it removed twice, by `du` and as the change in free
+space across the deletes (`df`): many targets are clones, and only the second is what
+the disk got back. `verdict=<name>_pass_died` means one ended without a result; it is
 stopped 10 minutes past its budget.
 
 After its arms the tick has until `AMUX_CLEANUP_TICK_CLOSE_S` (510s). Past that no

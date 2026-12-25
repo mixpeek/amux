@@ -735,6 +735,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-mac-cleanup-temp-pass.sh
+      - name: the cleanup tick hands an unfinished build-output scan to a pass of its own, and never deletes behind a link
+        run: |
+          set -uo pipefail
+          ./scripts/test-mac-cleanup-build-pass.sh
       - name: the cleanup tick checks its own run history and escalates when it is failing
         run: |
           set -uo pipefail

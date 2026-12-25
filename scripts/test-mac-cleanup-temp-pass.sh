@@ -123,6 +123,19 @@ temp_pass_bg 48 0 > "$FIX/over.txt"
 check "and that starts a pass"                             yes "$(yn said "$FIX/over.txt" 'user tmp [0-9]+, lane tmp 0;.*verdict=temp_pass_started')"
 check "which removes them"                                 "yes no no" "$(ended) $(yn [ -e "$U/tmp.leftover1" ]) $(yn [ -e "$U/tmp.leftover2" ])"
 
+echo "3b. a backlog on record hands the arms over before any runs"
+rm -f -- "${FIX:?}/state/claude_tmp.backlog" "${FIX:?}/state/user_tmp.backlog" "${FIX:?}/state/lane_tmp.backlog"
+temp_handover 48 0 > "$FIX/ho0.txt"; rc=$?
+check "no record, no handover"                             "1 no" "$rc $(yn said "$FIX/ho0.txt" temp_pass_started)"
+for i in 1 2 3 4 5; do mkdir -p "$C/many/s$i/scratchpad"; done
+CLAUDE_TMP_BUDGET_S=0 CLAUDE_TMP_QUOTA_BUDGET_S=0 reap_claude_tmp "$C" 48 0 > "$FIX/cl0.txt"
+check "a session neither rule reached counts once"         yes "$([ "$CLAUDE_TMP_OVER" -ge 1 ] && [ "$CLAUDE_TMP_OVER" -le "$CLAUDE_TMP_FOUND" ] && echo yes || echo "no: $CLAUDE_TMP_OVER of $CLAUDE_TMP_FOUND")"
+arm_backlog claude_tmp "$CLAUDE_TMP_OVER" 0
+temp_handover 48 1 > /dev/null; check "a dry run hands nothing over"  1 "$?"
+temp_handover 48 0 > "$FIX/ho1.txt"; rc=$?
+check "with a record the pass starts at once, naming it"   "0 yes" "$rc $(yn said "$FIX/ho1.txt" "not judged: claude tmp $CLAUDE_TMP_OVER, user tmp 0, lane tmp 0;.*verdict=temp_pass_started")"
+check "and clears the record when it leaves nothing"       "yes no" "$(ended) $(yn [ -e "$FIX/state/claude_tmp.backlog" ])"
+
 echo "4. one at a time, and one that died is said"
 ( exec -a "bash $FIX/state/temp-pass.sh" sleep 300 ) & live=$!; echo "$live" > "$FIX/state/temp-pass.pid"; sleep 0.3
 check "a running pass is seen"                             yes "$(yn bg_pass_live temp)"
