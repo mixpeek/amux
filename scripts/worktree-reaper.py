@@ -445,9 +445,57 @@ def landed_ids(top, up):
     return _landed_ids[key]
 
 
+def patch_ids(path, *log_args):
+    """{commit: patch-id} for a git log range, or None when it did not finish."""
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    log = ["git", "-C", str(path), "log", "-p", "--no-merges", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+           "--full-diff", "--format=commit %H", *log_args]
+    try:
+        a = subprocess.Popen(log, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env)
+        b = subprocess.Popen(["git", "patch-id", "--stable"], stdin=a.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        a.stdout.close()
+    except OSError:
+        return None
+    try:
+        out = b.communicate(timeout=READ_TIMEOUT)[0].decode(errors="replace")
+        if a.wait(timeout=5) != 0 or b.returncode != 0:
+            return None
+    except subprocess.TimeoutExpired:
+        a.kill()
+        b.kill()
+        a.wait()
+        b.wait()
+        return None
+    return {sha: pid for pid, sha in (l.split() for l in out.splitlines() if len(l.split()) == 2)}
+
+
 def cherry(path, up, head, limit=""):
     """The commits of head whose patch-id is not on up, or None when git failed.
-    With limit, only what up gained since limit is compared."""
+    With limit, only what up gained since limit is compared.
+
+    `git cherry` diffs every commit of up that head lacks: ten mixpeek checkouts,
+    1300 to 26800 commits behind with 1 to 7 of their own, never finished in
+    120 s. A commit with the same patch touches the same files, so only the
+    commits of up that touch those files are read.
+    """
+    rc, own = git(path, "rev-list", "--no-merges", f"{up}..{head}")
+    own = own.split()
+    if rc != 0:
+        return None
+    if not own:
+        return []
+    rc, stat = git(path, "log", "--no-merges", "--no-renames", "--format=", "--numstat", "-z", f"{up}..{head}", timeout=READ_TIMEOUT)
+    if rc != 0:
+        return None
+    rows = [x.strip("\n").split("\t", 2) for x in stat.split("\0") if x.count("\t") >= 2]
+    files = sorted({r[2] for r in rows})
+    # patch-id says nothing about a binary file's bytes; git cherry does.
+    if files and len(files) <= 500 and not any(r[0] == "-" for r in rows):
+        mine = patch_ids(path, f"{up}..{head}")
+        theirs = mine and patch_ids(path, up, "^" + head, *(["^" + limit] if limit else []), "--", *[":(literal,top)" + f for f in files])
+        if theirs is not None and mine:
+            on_up = set(theirs.values())
+            return [c for c in own if mine.get(c) not in on_up]
     rc, out = git(path, "cherry", up, head, *([limit] if limit else []), timeout=2 * READ_TIMEOUT)
     return [l[2:] for l in out.splitlines() if l.startswith("+ ")] if rc == 0 else None
 

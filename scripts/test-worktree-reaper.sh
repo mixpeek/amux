@@ -291,6 +291,12 @@ g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain; run
 check "landed after a rebase, seen on the next run" would_remove "$(v later)"
 check "by patch-id" patch_equivalent "$(v later landed)"
 
+echo "[16b] a binary file is compared by its bytes, never by its name"
+mk bin; printf 'a\0one' > "$W/bin/b.dat"; g "$W/bin" add b.dat; g "$W/bin" commit -m "bin one"; age "$W/bin"
+g "$R" checkout -q -B tmpmain origin/main; printf 'a\0two' > "$R/b.dat"; g "$R" add b.dat; g "$R" commit -m "bin two"
+g "$R" push -q origin HEAD:main; g "$R" fetch -q origin; g "$R" checkout -q --detach origin/main; g "$R" branch -D tmpmain; run
+check "other bytes on main -> not landed" handoff_unlanded "$(v bin)"
+
 echo "[17] saved commits: written, listed, restored"
 HEAD_LATER=$(git -C "$W/later" rev-parse HEAD)
 mk away; echo a1 > "$W/away/a1"; g "$W/away" add a1; g "$W/away" commit -m "left behind"; AWAY=$(git -C "$W/away" rev-parse HEAD)
