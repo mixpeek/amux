@@ -29792,40 +29792,142 @@ function _peekFocusBarExpand() {
   if (ov && ov.classList.contains('peek-focus')) { togglePeekFocus(); return; }
   _peekHeadSet(0);
 }
-(function _peekHeadGripInit() {
-  const init = () => {
-    const g = document.getElementById('peek-head-grip');
-    if (!g || g._wired) return;
-    g._wired = true;
-    let startY = 0, startLevel = 0, dragging = false;
-    g.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      dragging = true; startY = e.clientY; startLevel = _peekHeadLevel();
-      g.classList.add('drag');
-      try { g.setPointerCapture(e.pointerId); } catch (_) {}
-      e.preventDefault();
-    });
-    g.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      // Up is smaller: every step of travel folds one stage, live.
-      const lvl = startLevel + Math.trunc((startY - e.clientY) / _PEEK_HEAD_STEP_PX);
-      if (lvl !== _peekHeadLevel()) _peekHeadSet(lvl, false);
-    });
-    const end = (e) => {
-      if (!dragging) return;
-      dragging = false; g.classList.remove('drag');
-      try { g.releasePointerCapture(e.pointerId); } catch (_) {}
-      if (_peekHeadLevel() !== startLevel) _peekHeadSet(_peekHeadLevel());
-    };
-    g.addEventListener('pointerup', end);
-    g.addEventListener('pointercancel', end);
-    g.addEventListener('dblclick', () => _peekHeadSet(_peekHeadLevel() ? 0 : _peekHeadLastFolded));
-    g.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowUp') { e.preventDefault(); _peekHeadSet(_peekHeadLevel() + 1); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); _peekHeadSet(_peekHeadLevel() - 1); }
-    });
+// The drag itself, for the worker header above and every detail view below: up
+// folds, down unfolds, a stage per step of travel, live. `tap` makes a press
+// that never moved toggle (a phone has no double-click); `skip` leaves the
+// buttons inside a bar alone.
+function _headGripWire(g, o) {
+  if (!g || g._wired) return;
+  g._wired = true;
+  let startY = 0, startLevel = 0, dragging = false, moved = false;
+  g.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || (o.skip && e.target.closest(o.skip))) return;
+    dragging = true; moved = false; startY = e.clientY; startLevel = o.level();
+    g.classList.add('drag');
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    e.preventDefault();
+  });
+  g.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    if (Math.abs(startY - e.clientY) > 6) moved = true;
+    const lvl = startLevel + Math.trunc((startY - e.clientY) / _PEEK_HEAD_STEP_PX);
+    if (lvl !== o.level()) o.set(lvl, false);
+  });
+  const end = (e) => {
+    if (!dragging) return;
+    dragging = false; g.classList.remove('drag');
+    try { g.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (moved) {
+      // The click after a drag lands on what the grip and the release point
+      // share: a drawer's backdrop, which closed the drawer being resized.
+      const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', eat, true), 50);
+    }
+    if (o.level() !== startLevel) o.set(o.level());
+    else if (o.tap && !moved && e.type === 'pointerup') o.toggle();
   };
+  g.addEventListener('pointerup', end);
+  g.addEventListener('pointercancel', end);
+  if (!o.tap && !o.skip) g.addEventListener('dblclick', o.toggle);
+  g.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') { e.preventDefault(); o.set(o.level() + 1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); o.set(o.level() - 1); }
+  });
+}
+(function _peekHeadGripInit() {
+  const init = () => _headGripWire(document.getElementById('peek-head-grip'), {
+    level: _peekHeadLevel, set: _peekHeadSet,
+    toggle: () => _peekHeadSet(_peekHeadLevel() ? 0 : _peekHeadLastFolded),
+  });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
+})();
+
+// THE SAME HEADER ON EVERY DETAIL VIEW, ON A PHONE (owner, 2026-12-25: "opening
+// an email and any other ... detail view in mobile should have the same worker
+// details peek view where I have focus view and dragging the top to the top so
+// I can full height"). Each view keeps its own header; under it goes the
+// worker's grip, and dragging that up (or tapping it) folds the header to the
+// worker's slim bar: the name, Expand, close. What folds is CSS (app.css,
+// DETAIL HEADERS), so a view that repaints stays folded. Remembered per kind of
+// view. Not rendered above 600px.
+//   root    what carries .dh-folded; `watch` when its insides are repainted
+//   after   the last header element: the grip goes under it
+const _DETAIL_HEADS = {
+  email: { root: '#email-view', after: '#email-toolbar', close: () => _gmBack(),
+    title: () => _gmOpenSubject() },
+  card: { root: '#board-detail-overlay', after: '.overlay-header', close: () => closeBoardDetail(),
+    title: () => (boardDetailId ? _navCardLabel(boardDetailId) : '') },
+  file: { root: '#file-overlay', after: '.file-overlay-header', close: () => dismissFilePreview(),
+    title: r => r.querySelector('#file-title').textContent },
+  mdai: { root: '#mdai-overlay', after: '.mdai-tabs', close: () => closeMdaiNode(),
+    title: r => r.querySelector('#mdai-title').textContent },
+  schedule: { root: '#sched-detail .sx-detail', after: '.sx-tabs', close: () => closeSchedDetail(),
+    title: r => r.querySelector('#sched-detail-title').textContent },
+  recording: { root: '#record-view', after: '.rec-tabs', close: () => _recBack(),
+    title: r => r.querySelector('#rec-detail-title').value || 'Untitled recording' },
+  outbound: { root: '#outbound-view', before: '.ob-panes', watch: true, close: () => _obBack('main'),
+    title: r => ((r.querySelector('.ob-detail-title') || {}).textContent || '').trim() },
+  // CRM records, calls and connectors: the drawer is made on open (_detailHeadDrawer).
+  drawer: { after: '.cx-dhead', watch: true, close: r => { const x = r.querySelector('.cx-dhead .cx-x'); if (x) x.click(); },
+    title: r => (r.querySelector('[role="dialog"]') || r).getAttribute('aria-label') || '' },
+};
+function _detailHeadFolded(kind) {
+  try { return localStorage.getItem('amux_detail_head_' + kind) === '1'; } catch (e) { return false; }
+}
+function _detailHeadTitle(root) {
+  const t = root.querySelector('.dh-bar h3'), d = _DETAIL_HEADS[root.dataset.dh];
+  if (t && d) { try { t.textContent = d.title(root) || ''; } catch (e) { t.textContent = ''; } }
+}
+// Called when the place on screen changes (_navSoon): another card or file in a folded view.
+function _detailHeadTitles() { document.querySelectorAll('.dh-folded[data-dh]').forEach(_detailHeadTitle); }
+function _detailHeadSet(root, level, remember = true) {
+  const on = level >= 1;
+  root.classList.toggle('dh-folded', on);
+  const g = root.querySelector('.dh-grip');
+  if (g) g.setAttribute('aria-valuenow', on ? '0' : '1');
+  if (on) _detailHeadTitle(root);
+  if (remember) { try { localStorage.setItem('amux_detail_head_' + root.dataset.dh, on ? '1' : '0'); } catch (e) { console.warn('[detail-head] fold not remembered (verdict=detail_head_not_saved)', e); } }
+}
+function _detailHeadMount(root, kind) {
+  const d = _DETAIL_HEADS[kind];
+  const put = () => {
+    if (root.querySelector('.dh-grip')) return;
+    const at = root.querySelector(d.after || d.before);
+    if (!at) return;
+    const bar = document.createElement('div');
+    bar.className = 'peek-focus-bar dh-bar';
+    bar.innerHTML = '<h3></h3><button type="button" class="btn dh-expand" title="Show controls" aria-label="Show controls">' + _icon('chevron-down') + '</button>'
+      + '<button type="button" class="btn dh-close" title="Close" aria-label="Close">' + _icon('x') + '</button>';
+    const grip = document.createElement('div');
+    grip.className = 'peek-head-grip dh-grip';
+    grip.tabIndex = 0;
+    for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'horizontal', 'aria-valuemin': '0', 'aria-valuemax': '1',
+      'aria-label': 'Focus view: tap, or drag up to give the content the full height' })) grip.setAttribute(k, v);
+    grip.innerHTML = '<span></span>';
+    if (d.after) at.after(bar, grip); else at.before(bar, grip);
+    const o = { level: () => (root.classList.contains('dh-folded') ? 1 : 0), set: (l, r) => _detailHeadSet(root, l, r) };
+    o.toggle = () => o.set(o.level() ? 0 : 1);
+    _headGripWire(grip, { ...o, tap: true });
+    _headGripWire(bar, { ...o, skip: 'button' });
+    bar.querySelector('.dh-expand').onclick = () => o.set(0);
+    bar.querySelector('.dh-close').onclick = () => d.close(root);
+    _detailHeadSet(root, _detailHeadFolded(kind) ? 1 : 0, false);
+  };
+  root.dataset.dh = kind;
+  put();
+  if (d.watch && !root._dhWatch) { root._dhWatch = new MutationObserver(put); root._dhWatch.observe(root, { childList: true }); }
+}
+function _detailHeadDrawer(el) { _detailHeadMount(el, 'drawer'); }
+(function _detailHeadsInit() {
+  const init = () => {
+    for (const [kind, d] of Object.entries(_DETAIL_HEADS)) {
+      const root = d.root && document.querySelector(d.root);
+      if (root) _detailHeadMount(root, kind);
+      else if (d.root) console.warn('[detail-head] no ' + d.root + ' to put the grip in (verdict=detail_head_missing kind=' + kind + ')');
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else setTimeout(init, 0);
 })();
 
 function togglePeekMenu() {
@@ -48831,13 +48933,34 @@ async function _connDelete(id) {
 // amux's own folders stay in the rail below Gmail's: Priority (the inbox
 // ranked by learned themes), Approved, Rejected and Scheduled sends.
 
-let _emailAccount = null;
+// The mailbox picked last opens next time, on every device (owner, 2026-12-25:
+// "when I select an email that stays as the default"). It used to live only in
+// this variable, so each load went back to the first connected account. The
+// server's copy (/api/prefs) is the account's; this device's covers a failed read.
+const _EMAIL_ACCOUNT_KEY = 'email_default_account';
+let _emailAccount = null, _emailAccountRead = false;
+function _emailAccountLocal() { try { return localStorage.getItem('amux_' + _EMAIL_ACCOUNT_KEY); } catch (e) { return null; } }
+async function _emailAccountDefault() {
+  try {
+    const r = await fetch(API + '/api/prefs?key=' + _EMAIL_ACCOUNT_KEY, { headers: _authHeaders() });
+    const v = r.ok ? (await r.json()).value : null;
+    if (v) return v;
+  } catch (e) { console.warn('[email] default mailbox not read from the server, using this device\'s (verdict=email_default_local)', e); }
+  return _emailAccountLocal();
+}
+function _emailAccountRemember(a) {
+  try { localStorage.setItem('amux_' + _EMAIL_ACCOUNT_KEY, a); } catch (e) { console.warn('[email] default mailbox kept on the server only (verdict=email_default_not_local)', e); }
+  fetch(API + '/api/prefs', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), keepalive: true,
+    body: JSON.stringify({ key: _EMAIL_ACCOUNT_KEY, value: a }) })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); })
+    .catch(e => console.warn('[email] default mailbox saved on this device only (verdict=email_default_not_saved)', e));
+}
 let _emailFolder = 'g:INBOX';
 const _gm = {
   accounts: [], health: {}, labels: [], counts: {}, countsFor: '',
   q: '', tokens: [''], page: 0, next: '', est: 0, threads: [], failed: 0,
   sel: new Set(), cursor: -1, open: null, openMsgs: [], loadSeq: 0,
-  compose: null, gPending: false,
+  compose: null, gPending: false, want: '',
 };
 
 // [key, label, icon, Gmail label id ('' = All Mail), search used instead]
@@ -48884,6 +49007,7 @@ async function _emailLoad() {
   if (!host) return;
   // Accounts come from the SAME place the Connectors tab reads, so a mailbox
   // cannot appear here and be missing there.
+  const saved = _emailAccountRead ? null : _emailAccountDefault();
   try {
     const r = await fetch(API + '/api/gmail/accounts', { headers: _authHeaders() });
     const d = await r.json();
@@ -48895,7 +49019,14 @@ async function _emailLoad() {
     host.innerHTML = '<div class="conn-empty">No connected email accounts. <button class="btn" data-test="email-connector" onclick="_connGoto(\'google-gmail\')">Connect one in Connectors</button></div>';
     return;
   }
+  if (saved) {
+    const a = await saved;
+    // A mailbox picked while this was loading wins.
+    if (!_emailAccountRead) { _emailAccountRead = true; if (_gm.accounts.includes(a)) _emailAccount = a; }
+  }
   if (!_emailAccount || _gm.accounts.indexOf(_emailAccount) < 0) _emailAccount = _gm.accounts[0];
+  const want = _gm.want; _gm.want = '';
+  if (want) _gmOpenAt(want);
   _emailRenderSubtabs();
   _emailRenderFolders();
   if (_gm.countsFor !== _emailAccount) _gmLoadCounts();
@@ -48927,6 +49058,7 @@ function _emailRenderSubtabs() {
 }
 
 function _emailPick(a) {
+  _emailAccountRead = true; _emailAccountRemember(a);
   _emailAccount = a; _gm.countsFor = ''; _gm.labels = []; _gm.counts = {};
   _gmResetPaging(); _emailLoad();
 }
@@ -49001,6 +49133,7 @@ function _gmShowList() {
   const th = document.getElementById('email-thread');
   if (list) list.hidden = false;
   if (th) { th.hidden = true; th.innerHTML = ''; }
+  document.getElementById('email-view').classList.remove('gm-reading');
   _gm.open = null;
 }
 
@@ -49307,7 +49440,33 @@ async function _gmOpen(i) {
   const t = _gm.threads[i];
   if (!t) return;
   _gm.cursor = i;
-  _gm.open = t.id;
+  return _gmOpenThread(t);
+}
+// The open conversation as an address (_navSubs.email): its mailbox and thread.
+function _gmOpenPlace() { return _gm.open ? _emailAccount + '\n' + _gm.open : ''; }
+function _gmOpenAt(place) {
+  const [acct, id] = String(place || '').split('\n');
+  if (!id) { if (_gm.open) _gmBack(); return; }
+  if (!_gm.accounts.length) { _gm.want = place; return; }   // _emailLoad opens it once the mailboxes are known
+  if (_gm.open === id && acct === _emailAccount) return;
+  if ((acct !== _emailAccount && _gm.accounts.includes(acct)) || !_gmIsGmail()) {
+    _emailAccount = acct; _emailFolder = 'g:INBOX'; _gm.countsFor = ''; _gm.labels = []; _gm.counts = {}; _gm.threads = [];
+    _gmResetPaging(); _gm.want = place; _emailLoad(); return;
+  }
+  const i = _gm.threads.findIndex(t => t.id === id);
+  if (i >= 0) _gmOpen(i); else _gmOpenThread({ id, labels: [] });
+}
+function _gmOpenSubject() {
+  const t = _gm.threads.find(x => x.id === _gm.open);
+  return ((_gm.openMsgs[0] && _gm.openMsgs[0].subject) || (t && t.subject) || '').trim() || '(no subject)';
+}
+async function _gmOpenThread(t) {
+  // The list goes into history before the conversation does. Places are noted
+  // 350ms after the last move, so an email tapped sooner than that replaced the
+  // list there, and Back skipped it, or left amux when it was the only entry.
+  if (!_gm.open) _navNote();
+  _gm.open = t.id; _gm.openMsgs = [];
+  document.getElementById('email-view').classList.add('gm-reading');
   const list = document.getElementById('email-list');
   const th = document.getElementById('email-thread');
   if (!th) return;
@@ -49388,6 +49547,7 @@ function _gmRenderThread(t) {
     + '</div><div id="gm-inline-reply"></div>';
   th.innerHTML = html;
   _gmFitFrames();
+  _detailHeadTitles();
 }
 
 // An HTML body renders in a sandboxed frame with no scripts, links opening in
@@ -49627,7 +49787,8 @@ async function _gmSend(form) {
 
 function _gmKeydown(e) {
   const v = document.getElementById('email-view');
-  if (!v || v.style.display === 'none' || !v.offsetParent) return;
+  // Boxes, not offsetParent: that is null while an open email is fixed over the page on a phone.
+  if (!v || v.style.display === 'none' || !v.getClientRects().length) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = (e.target && e.target.tagName) || '';
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable)) return;
@@ -50410,7 +50571,7 @@ function _connDrawerRender() {
   if (!el) {
     el = document.createElement('div');
     el.id = 'cx-drawer';
-    el.className = 'cx-drawer-wrap';
+    el.className = 'cx-drawer-wrap'; _detailHeadDrawer(el);
     el.onclick = (e) => { if (e.target === el) _connClose(); };
     el.onkeydown = (e) => { if (e.key === 'Escape') _connClose(); };
     el.tabIndex = -1;
@@ -57913,7 +58074,7 @@ async function _callsDrawerRender() {
   if (!el) {
     el = document.createElement('div');
     el.id = 'calls-drawer';
-    el.className = 'cx-drawer-wrap';
+    el.className = 'cx-drawer-wrap'; _detailHeadDrawer(el);
     el.onclick = (e) => { if (e.target === el) _callsClose(); };
     el.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); _callsClose(); } };
     el.tabIndex = -1;
@@ -58747,7 +58908,7 @@ function _crmDrawerEl() {
       pane.innerHTML = '';
       pane.appendChild(el);
     } else {
-      el.className = 'cx-drawer-wrap';
+      el.className = 'cx-drawer-wrap'; _detailHeadDrawer(el);
       el.onclick = (e) => { if (e.target === el) _crmClose(); };
       document.body.appendChild(el);
       el.focus();
@@ -77812,6 +77973,12 @@ const _navSubs = {
     },
     noTrail: s => /^work(:|$)/.test(String(s || '')),
   },
+  // Email: the open conversation, <mailbox>\n<thread id>.
+  email: {
+    get: () => _gmOpenPlace(),
+    set: s => _gmOpenAt(s),
+    crumbs: s => [{ label: _gmOpenPlace() === s ? _gmOpenSubject() : 'Conversation', sub: s }],
+  },
   // Apps: the app being managed and its tab, app=<name>&tab=<tab> (apps-manage.js).
   pages: {
     get: () => (window.AmuxApps ? window.AmuxApps.address(document.getElementById('apps-detail')) : ''),
@@ -78037,6 +78204,7 @@ function _navRender() {
 
 // Record the current place once the action that changed it has settled.
 function _navSoon() {
+  _detailHeadTitles();
   if (!_navEnabled()) return;
   clearTimeout(_nav.timer);
   _nav.timer = setTimeout(_navNote, 350);
@@ -78307,7 +78475,7 @@ function _navBindOne(b) {
 // The layers below a tab (_navSubs) are wrapped the same way, as are Settings and its panes.
 for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail',
   'setPeekTab', 'loadFiles', '_craftGo', '_craftNew', '_craftLeaveEditor', '_craftSet', '_sqSectionSet',
-  '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
+  '_gmOpenThread', '_gmBack', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
   const orig = window[fn];
   if (typeof orig !== 'function') { _navBeacon('nav_hook_missing', { fn }); continue; }
   window[fn] = function () {

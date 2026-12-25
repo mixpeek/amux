@@ -172,6 +172,14 @@ Their surrounding buttons, labels, menus and dialogs follow this contract. Termi
 ANSI content can retain its dark surface in the light theme; that is a content requirement,
 not a second general-purpose theme.
 
+### A full-screen detail view on a phone
+
+A view that fills a phone's screen (an email, a card, a file, a schedule, a record drawer) folds its
+header the way the worker page does: a grip under the header, dragged up or tapped, swaps it for a slim
+bar with the name, Show controls and Close. Add one entry to `_DETAIL_HEADS` in `app.js` (its root, the
+last header element, its title, its close) and name what folds in `app.css`, DETAIL HEADERS. A drawer
+built as `.cx-drawer-wrap` calls `_detailHeadDrawer(el)`. `e2e/detail-focus-mobile.spec.ts` holds it.
+
 ## Verification and diagnostics
 
 Run the guide and existing modal/header regressions on phone and desktop widths,

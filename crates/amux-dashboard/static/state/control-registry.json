@@ -3252,6 +3252,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_emailAccountRemember": {
+      "kind": "command._emailAccountRemember",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_emailAnnotate": {
       "kind": "command._emailAnnotate",
       "feedback_required": true,
@@ -4014,6 +4020,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_gmOpen": {
+      "kind": "command._gmOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmOpenAt": {
+      "kind": "command._gmOpenAt",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmOpenThread": {
+      "kind": "command._gmOpenThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_gmSearch": {
       "kind": "command._gmSearch",
       "feedback_required": true,
@@ -4028,6 +4052,12 @@
     },
     "_gmStar": {
       "kind": "command._gmStar",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmStep": {
+      "kind": "command._gmStep",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

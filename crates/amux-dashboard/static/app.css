@@ -14234,6 +14234,50 @@ body .leaflet-container .leaflet-control-attribution a { color: var(--accent); }
 }
 
 
+/* ═══════ DETAIL HEADERS ════════════════════════════════════════════════════
+   A phone's detail views fold their header like the worker page (app.js
+   _DETAIL_HEADS): .peek-head-grip under it, .peek-focus-bar in its place. An
+   open email, outbound message or recording covers the page, as a worker does,
+   so the tab bar and the list's own controls do not sit above it. */
+.dh-grip, .dh-bar { display: none; }
+@media (max-width: 600px) {
+  .dh-grip { display: flex; height: 20px; margin: 0; }
+  #email-view:not(.gm-reading) .dh-grip, #outbound-view:not(.ob-detail-open) .dh-grip, #record-view:not(.rec-open) .dh-grip { display: none; }
+  /* Slimmer than the one-row headers it stands in for, or folding gives nothing
+     back. The buttons draw at 32px and take taps over 44px. */
+  .dh-folded .dh-bar { display: flex; align-items: center; gap: var(--space-3); height: 32px; padding: 0 var(--space-3); flex-shrink: 0; touch-action: none; }
+  .dh-folded .dh-bar h3 { font-size: var(--fs-md); }
+  .dh-folded .dh-grip { height: 12px; border-bottom: 1px solid var(--border); }
+  .dh-bar .btn { position: relative; width: 32px; height: 32px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; color: var(--dim); flex: none; display: inline-flex; align-items: center; justify-content: center; }
+  .dh-bar .btn::after { content: ''; position: absolute; inset: 0 -6px -12px; }
+  #email-view:not(.gm-reading) .dh-bar, #outbound-view:not(.ob-detail-open) .dh-bar, #record-view:not(.rec-open) .dh-bar { display: none; }
+  /* What folds away. */
+  #email-view.gm-reading.dh-folded .gm-toolbar, #email-view.gm-reading.dh-folded .gm-th-head,
+  #board-detail-overlay.dh-folded > .overlay-header,
+  #file-overlay.dh-folded > .file-overlay-header,
+  #mdai-overlay.dh-folded > .mdai-dhead, #mdai-overlay.dh-folded > .mdai-tabs,
+  .sx-detail.dh-folded > .sx-detail-head, .sx-detail.dh-folded > .sx-detail-title, .sx-detail.dh-folded > .sx-tabs,
+  .cx-drawer-wrap.dh-folded .cx-dhead, .cx-drawer-wrap.dh-folded .cx-tabs, .cx-drawer-wrap.dh-folded .crm-stabs,
+  #outbound-view.dh-folded .ob-detail-head,
+  #record-view.rec-open.dh-folded .rec-detail-head, #record-view.rec-open.dh-folded .rec-tabs { display: none !important; }
+  /* In-page details, over the page. */
+  #email-view.gm.gm-reading, #outbound-view.ob-detail-open, #record-view.rec-open {
+    position: fixed; top: max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left: 0; right: 0; bottom: var(--audio-bar-h, 0px);
+    height: auto; max-height: var(--dialog-viewport-height, 100dvh); z-index: 100; background: var(--bg); margin: 0; }
+  #email-view.gm-reading .gm-top, #outbound-view.ob-detail-open > .ob-bar, #outbound-view.ob-detail-open > .ob-note,
+  #record-view.rec-open .rec-head { display: none; }
+  #email-view.gm-reading .gm-rail { display: none; }
+  #email-view.gm-reading .gm-main { overflow: hidden; }
+  #email-view.gm-reading .gm-toolbar { flex: none; }
+  #email-view.gm-reading .gm-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: calc(var(--space-8) + env(safe-area-inset-bottom)); }
+  .gm-snack { z-index: 110; }
+  /* An open recording: the recorder shows only while it is recording, for its Stop. */
+  #record-view.rec-open .rec-body, #record-view.rec-open .rec-detail-pane, #record-view.rec-open .rec-side-pane { flex: none; }
+  #record-view.rec-open #rec-screen:not(:has(#rec-now:not([hidden]))) { display: none; }
+  #record-view.rec-open .dh-bar { position: sticky; top: 0; z-index: 2; background: var(--card); }
+}
+
+
 /* ═══════ THE PAGE SYSTEM ═══════════════════════════════════════════════════
    One frame and one page pattern for every tab (owner, 2026-12-22, from
    Amux-UI-References: "create a cohesive consistent" look "across every tab,
