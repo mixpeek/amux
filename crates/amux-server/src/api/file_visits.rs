@@ -39,9 +39,9 @@ type Counts = std::collections::HashMap<String, (i64, f64)>;
 /// on a read connection).
 pub(crate) fn seed_counts(conn: &Connection) -> rusqlite::Result<Counts> {
     let mut counts = Counts::new();
-    let has_log = conn
-        .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='_amux_request_log'", [], |_| Ok(()))
-        .is_ok();
+    // `sqlite_master` lists the main file only, and the request log may live
+    // in the attached history file (owner's split, 2026-12-25).
+    let has_log = conn.prepare("SELECT 1 FROM _amux_request_log LIMIT 0").is_ok();
     if !has_log {
         return Ok(counts);
     }

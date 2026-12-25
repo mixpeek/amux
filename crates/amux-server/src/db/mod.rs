@@ -900,6 +900,9 @@ impl Store {
         )
         .and_then(|conn| {
             conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            // The sessions projection reads `_amux_request_log`, which the
+            // owner's 2026-12-25 split moved into the history file.
+            attach_history_readonly(&conn, &self.db_path);
             conn.pragma_update(None, "query_only", "ON")?;
             conn.pragma_update(None, "foreign_keys", "ON")?;
             conn.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0))?;
@@ -1058,8 +1061,10 @@ fn configure_connection(c: &Connection) -> rusqlite::Result<()> {
 }
 
 /// The append-only tables `scripts/split-history-db.py` moves out of the main
-/// database (owner, 2026-12-25).
-const HISTORY_TABLES: [&str; 3] = ["token_ledger", "session_events", "_amux_state_events"];
+/// database (owner, 2026-12-25). Phase 2 moved `_amux_request_log` too; the
+/// rest of its list carries triggers and foreign keys that cannot reach into
+/// another file, so they stay in the main one.
+const HISTORY_TABLES: [&str; 4] = ["token_ledger", "session_events", "_amux_state_events", "_amux_request_log"];
 
 /// The history database, beside the main one.
 pub fn history_db_path(main_db: &Path) -> std::path::PathBuf {
@@ -2780,6 +2785,12 @@ mod background_checkpoint_tests {
         assert_eq!(one::<String>(&store, "SELECT group_concat(data) FROM (SELECT data FROM session_events ORDER BY id)"), "before,after");
         assert_eq!(one::<i64>(&store, "SELECT COUNT(*) FROM _amux_state_events WHERE entity_id IN ('before','after')"), 2);
         assert_eq!(in_main(&store), 0, "no empty table hides the history");
+        let projection = store.dedicated_read().unwrap();
+        assert!(matches!(projection, ProjectionRead::Dedicated(_)));
+        assert_eq!(projection.query_row("SELECT COUNT(*) FROM session_events", [], |r| r.get::<_, i64>(0)).unwrap(), 2,
+            "the sessions projection's own connection reads the history too");
+        projection.query_row("SELECT COUNT(*) FROM _amux_request_log", [], |r| r.get::<_, i64>(0)).unwrap();
+        drop(projection);
         drop(store);
 
         // A server without this code ran after the split and made one again.
