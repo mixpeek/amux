@@ -29,6 +29,30 @@ R="$HERE/amux-remote"; bad=0
 want() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3', got '$2'"; bad=1; fi; }
 gone() { if [[ "$2" == *"$3"* ]]; then echo "FAIL $1"; bad=1; else echo "ok   $1"; fi; }
 
+# Who may act as whom: refused unless the owner granted it, and nothing reaches the box.
+unset AMUX_WORKER; export AMUX_SESSION=w1
+mkdir -p "$HOME/.amux/sessions" "$HOME/.amux/env"
+W="$HOME/.amux/sessions/w1.env" G="$HOME/.amux/env/g1.env" A="$HOME/.amux/amux.env" J="$HOME/.amux/logs/remote-person.log"
+grants() { echo "AMUX_REMOTE_PERSON_GRANTS=\"$1\""; }
+try() { "$R" -r box --person ann whoami 2>&1; }
+no="may not act as ann on box.test (verdict=remote_person_refused)"
+echo 'CC_TAGS="g1"' > "$W"; : > "$LOG"
+want "no grant: refused" "$(try)" "$no"
+want "a grant in the caller's own environment does not count" "$(AMUX_REMOTE_PERSON_GRANTS=ann@box.test "$R" -r box --person ann whoami 2>&1)" "$no"
+grants ann@other.test > "$A"; want "a grant for another box does not count" "$(try)" "$no"
+grants bob@box.test > "$A"; want "a grant for another person does not count" "$(try)" "$no"
+want "a refused dm says why" "$("$R" -r box --person ann dm bob hi 2>&1)" "$no"
+gone "a refusal never reaches the box" "$(cat "$LOG")" "args:"
+want "a refusal is logged with who asked" "$(cat "$J")" "verdict=remote_person_refused ask=ann@box.test caller=w1"
+grants ann@box.test > "$A"; want "a global grant allows it" "$(try)" "ann@x.io"
+grants "" > "$G"; want "an empty group grant takes it away" "$(try)" "$no"
+grants "bob@box.test, ann@box.test" > "$G"; want "a group grant allows it" "$(try)" "ann@x.io"
+grants "" >> "$W"; want "an empty worker grant takes it away" "$(try)" "$no"
+rm "$G" "$A"; { echo 'CC_TAGS="g1"'; grants "ann@box.test eve@box.test"; } > "$W"
+want "a worker grant allows it" "$(try)" "ann@x.io"
+want "it is that worker's alone" "$(AMUX_SESSION=w2 "$R" -r box --person ann whoami 2>&1)" "$no"
+want "a use is logged" "$(cat "$J")" "verdict=remote_person_allowed ask=ann@box.test caller=w1 source=worker:w1"
+
 want "a person is that person" "$("$R" -r box --person ann whoami 2>&1)" "ann@x.io"
 want "without --person it is the owner" "$("$R" -r box whoami 2>&1)" "owner"
 want "an unknown person is refused, naming the members" "$("$R" -r box --person eve whoami 2>&1)" "no member eve on this box; its members: ann bob"

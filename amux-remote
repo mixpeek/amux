@@ -31,7 +31,8 @@
 #   amux-remote use <name>             switch to a named remote
 #   amux-remote -r <name> <command>    run one command against a named remote
 #   amux-remote -r <name> --person <who> <command>
-#                                      the same, as that person instead of the box's owner
+#                                      the same, as that person instead of the box's owner; needs
+#                                      the owner's grant (AMUX_REMOTE_PERSON_GRANTS, may_act_as)
 #   amux-remote ls                     list sessions
 #   amux-remote attach <name> [--cc|--plain]   SSH in and attach (native iTerm2 tabs in -CC mode)
 #   amux-remote peek <name> [lines]    print a session's recent output (default 80)
@@ -52,6 +53,8 @@ die() { echo "${RED}error:${RESET} $*" >&2; exit 1; }
 
 REMOTE_ENV="${HOME}/.amux/remote.env"
 REMOTES_DIR="${HOME}/.amux/remotes"
+# Who is asking, taken before a remote's own file is sourced below.
+CALLER="${AMUX_WORKER:-${AMUX_SESSION:-}}"
 
 # A named remote: `-r NAME` first, else AMUX_REMOTE_NAME, else the one `use`
 # picked. With none, the single ~/.amux/remote.env as before.
@@ -121,6 +124,49 @@ _remote_cmd() {
   fi
 }
 
+# may_act_as <person>: the one place that decides who may use --person. Allowed only when the owner
+# has granted this caller `<person>@<the box's host name>` in the scoped setting
+# AMUX_REMOTE_PERSON_GRANTS (worker, then its groups, then global; the nearest one set decides).
+# It is read from the scope files, never from the caller's environment, and amux refuses a worker
+# that tries to set it (scope.rs, WORKER_ENV_KEYS). The host name is the one ssh checks the host
+# key against, so a grant does not follow a remote's nickname to another box. Every answer is logged.
+GRANT_CHECK='import os, re, time
+home = os.path.join(os.environ["HOME"], ".amux")
+caller, ask = os.environ["CALLER"], os.environ["ASK"]
+KEY = "AMUX_REMOTE_PERSON_GRANTS"
+def read(path, key):
+    val = None
+    if os.path.exists(path):
+        for line in open(path):
+            m = re.match(r"\s*(?:export\s+)?%s=(.*)" % key, line)
+            if m: val = m.group(1).strip().strip("\"\047")
+    return val
+def words(v): return [w for w in re.split(r"[,\s]+", v or "") if w]
+found, source = None, "none"
+if re.fullmatch(r"[A-Za-z0-9._-]+", caller):
+    mine = os.path.join(home, "sessions", caller + ".env")
+    found, source = read(mine, KEY), "worker:" + caller
+    if found is None:
+        tags = [t for t in words(read(mine, "CC_TAGS")) if re.fullmatch(r"[A-Za-z0-9._-]+", t)]
+        vals = {t: read(os.path.join(home, "env", t + ".env"), KEY) for t in tags}
+        vals = {t: v for t, v in vals.items() if v is not None}
+        if vals: found, source = " ".join(vals.values()), "group:" + ",".join(vals)
+if found is None:
+    found, source = read(os.path.join(home, "amux.env"), KEY), "global"
+verdict = "remote_person_allowed" if ask in words(found) else "remote_person_refused"
+os.makedirs(os.path.join(home, "logs"), exist_ok=True)
+with open(os.path.join(home, "logs", "remote-person.log"), "a") as f:
+    f.write("%s verdict=%s ask=%s caller=%s source=%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), verdict, ask,
+        caller or "-", "none" if found is None else source))
+print(verdict)'
+may_act_as() {
+  local ask="$1@${AMUX_SSH_HOST:-}" verdict
+  verdict=$(CALLER="$CALLER" ASK="$ask" python3 -I -c "$GRANT_CHECK") || verdict=remote_person_unreadable
+  [[ "$verdict" == remote_person_allowed ]] && return 0
+  echo "${RED}error:${RESET} ${CALLER:-this caller} may not act as $1 on ${AMUX_SSH_HOST:-this box} (verdict=${verdict}). The owner grants it in the Scope tab: AMUX_REMOTE_PERSON_GRANTS=${ask}" >&2
+  return 1
+}
+
 # Runs on the box, as the SSH user: curl with one person's own member token, the one the sign-in
 # door gives amux for them. The token is read there, reaches curl on a file descriptor, and never
 # leaves the box or shows in a process list. A person removed in Team settings stops working here too.
@@ -138,6 +184,7 @@ api() {
   local method="$1" path="$2"; shift 2
   if [[ -n "$AMUX_REMOTE_PERSON" ]]; then
     [[ "${AMUX_VIA_SSH:-0}" == 1 ]] || die "--person needs a named remote reached over SSH (amux-remote connect)"
+    may_act_as "$AMUX_REMOTE_PERSON" || return 5
     local phost line prc=0; phost=$(_ssh_host); _ssh_opts
     line=$(AMUX_SSH_AS="" _remote_cmd bash -c "$PERSON_CURL" person "$AMUX_REMOTE_PERSON" \
       -sk -m 30 -X "$method" "$@" "https://127.0.0.1:${AMUX_REMOTE_PORT:-8824}${path}")
