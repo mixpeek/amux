@@ -113,11 +113,12 @@ test('a tab shows no ‹, a layer below it does, and with no history ‹ goes up
   // A deep link with nothing behind it: ‹ goes up one layer, in place of the entry, and beacons.
   // A new page load, so nothing is behind it (a same-page hash change keeps the history).
   await page.goto('about:blank');
-  await page.goto('/#view=home&at=work');
+  // Home's Work side keeps its layers out of the trail, so a Social section is the sample layer.
+  await page.goto('/#view=social&at=history');
   await page.waitForFunction(() => typeof _nav === 'object' && _nav.pos >= 0);
   await settled(page);
   const deep = await labels(page);
-  expect(deep.slice(-1)).toEqual(['Work']);
+  expect(deep.slice(-1)).toEqual(['History']);
   await trailIs(page, deep, deep[deep.length - 2]);
   expect(await page.evaluate(() => _nav.pos)).toBe(0);
   const beacons: any[] = [];
@@ -414,10 +415,12 @@ test('Home: a conversation and the Work side are layers, and Back returns to the
   await expect.poll(() => page.evaluate(() => (window as any).eval('activeView'))).toBe('board');
   await page.goForward();
   await settled(page);
-  // Work: the embedded worker page is the deepest layer of Home.
+  // Work: the Chats/Work switch and the highlighted worker row already say
+  // where you are, so the trail stays "Home"; Back still steps through it.
   await page.locator('#home-mode-work').click();
   await settled(page);
-  await trailIs(page, ['Home', 'Work'], 'Home');
+  await trailIs(page, ['Home']);
+  expect(await page.evaluate(() => location.hash)).toBe('#view=home&at=work');
   await page.locator('#home-list .home-row', { hasText: 'Rename the photos' }).click();
   await settled(page);
   if (page.viewportSize()!.width <= 760) {
@@ -425,12 +428,18 @@ test('Home: a conversation and the Work side are layers, and Back returns to the
     expect((await labels(page)).slice(-1)).toEqual(['zz-photos']);
     await pressBack(page);
   } else {
-    await trailIs(page, ['Home', 'Work', 'Rename the photos'], 'Work');
+    await trailIs(page, ['Home']);
+    await expect(page.locator('.nav-back-btn:visible'), 'no ‹ on the Home header').toHaveCount(0);
     expect(await page.evaluate(() => location.hash)).toBe('#view=home&at=' + encodeURIComponent('work:zz-photos'));
-    await reloadKeeps(page, ['Home', 'Work', 'Rename the photos']);
-    await pressBack(page);
+    await browserBack(page);
+    expect(await page.evaluate(() => location.hash), 'Back steps from the worker to the Work list').toBe('#view=home&at=work');
+    await page.goForward();
+    await settled(page);
+    expect(await page.evaluate(() => location.hash), 'Forward reopens the worker').toBe('#view=home&at=' + encodeURIComponent('work:zz-photos'));
+    await reloadKeeps(page, ['Home']);
+    expect(await page.evaluate(() => location.hash), 'the reload kept the worker').toBe('#view=home&at=' + encodeURIComponent('work:zz-photos'));
   }
-  expect(await labels(page)).toEqual(['Home', 'Work']);
+  expect(await labels(page)).toEqual(['Home']);
 });
 
 test('a dialog closes on Back and goes nowhere else; a dialog closed by its button leaves no entry', async ({ page }) => {

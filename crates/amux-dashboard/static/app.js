@@ -16144,7 +16144,17 @@ function _workOpen(name) {
 function _homeTerm(name) {
   const f = document.getElementById('home-term');
   if (name) _home.starting = '';
-  if ((_home.term || '') !== name) { _home.term = name; f.src = name ? '/?peekEmbed=' + encodeURIComponent(name) + '&peekWork=' + encodeURIComponent((_workRows().find(s => s.name === name) || {}).work_title || name) : 'about:blank'; }
+  if ((_home.term || '') !== name) {
+    _home.term = name;
+    const url = name ? '/?peekEmbed=' + encodeURIComponent(name) + '&peekWork=' + encodeURIComponent((_workRows().find(s => s.name === name) || {}).work_title || name) : 'about:blank';
+    // Setting src on a loaded frame adds an entry to the page's own history,
+    // so Back and Forward walked the frame instead of Home (Forward from the
+    // Work list never reopened the worker). replace() swaps the frame's page
+    // without one; the first load (no document yet) still uses src.
+    let swapped = false;
+    try { if (f.contentWindow && f.getAttribute('src')) { f.contentWindow.location.replace(url); swapped = true; } } catch (e) { console.warn('[home] the worker frame was not swapped in place', e); }
+    if (!swapped) f.src = url;
+  }
   _homePaint();
 }
 function _workMenu(e, name) {
@@ -77109,6 +77119,12 @@ function _navEnabled() { return !(window._peekSplitChild || window._peekEmbed ||
 //                steps through them and names them) and out of the trail,
 //                which names pages of amux, never directories (owner,
 //                2026-12-24). The folder path bar shows where you are.
+//   noTrail(sub) true for a layer that stays in history and out of the trail
+//                because the view already shows it: Home's Work side is the
+//                Chats/Work switch plus a worker list with the open one
+//                highlighted, so "Home › Work › <worker>" said it a third
+//                time (owner, 2026-12-25: "This breadcrumb is useless on the
+//                home -> work section").
 // The model and its audit: docs/ux/navigation-audit.md.
 const _NAV_SUB_MAX = 3;   // crumbs kept below a view's own; the rest fold into "…"
 function _navPathCrumbs(path, root) {
@@ -77187,6 +77203,7 @@ const _navSubs = {
       if (kind === 'o') return [{ label: 'Conversation', sub: v }];
       return [];
     },
+    noTrail: s => /^work(:|$)/.test(String(s || '')),
   },
 };
 function _navSubKey(p) { return p.k === 'peek' ? 'peek:' + (p.tab || 'terminal') : p.id; }
@@ -77274,7 +77291,7 @@ function _navTrail() {
   const push = (label, place, part) => t.push({ label: String(label || ''), place, part: part || 'view' });
   const subCrumbs = (key, sub, mk) => {
     const s = _navSubs[key];
-    if (!s || !sub || s.folders) return;
+    if (!s || !sub || s.folders || (s.noTrail && s.noTrail(sub))) return;
     let list = [];
     try { list = s.crumbs(sub) || []; } catch (e) { list = []; }
     const skip = Math.max(0, list.length - _NAV_SUB_MAX);
