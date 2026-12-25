@@ -3433,12 +3433,59 @@ async function _ownerDevicesLoad() {
     if (!r.ok) throw new Error(d.why_unmeasured || d.error || r.status);
     const via = { bearer: 'owner token', tailnet: 'Tailscale', cloudflare_access: 'Cloudflare Access', desktop_handoff: 'browser sign-in', upgrade: 'moved from the old sign-in' };
     const list = d.sessions || [];
-    el.innerHTML = list.map(s => '<div class="owner-device" data-id="' + esc(s.id) + '"><div>' + esc(_ownerDeviceName(s)) + (s.current ? ' (this device)' : '')
-      + '<small>' + (s.shared ? 'Each moves to its own entry when it next opens amux. Signing this out ends all of them.'
-        : 'Signed in with ' + esc(via[s.via] || s.via) + ' · used ' + esc(timeAgo(s.last_seen))) + '</small></div>'
-      + '<button type="button" class="btn" onclick="_ownerDeviceEnd(this.closest(\'.owner-device\').dataset.id,' + !!s.current + ')">Sign out</button></div>').join('')
-      + (list.length ? '<button type="button" class="btn danger" onclick="_ownerDeviceEnd(null,true)">Sign out everywhere</button>' : '<p class="connection-help">No device is signed in.</p>');
+    if (!list.length) { el.innerHTML = '<p class="connection-help">No device is signed in.</p>'; return; }
+    el.innerHTML = '<div class="owner-devices-toolbar">'
+      + '<label><input type="checkbox" id="owner-devices-select-all" onchange="_ownerDeviceToggleAll(this.checked)">Select all</label>'
+      + '<span id="owner-devices-count" class="count"></span></div>'
+      + list.map(s => '<div class="owner-device" data-id="' + esc(s.id) + '" data-current="' + !!s.current + '">'
+        + '<input type="checkbox" class="owner-device-cb" onchange="_ownerDeviceSelectionChanged()" aria-label="Select ' + esc(_ownerDeviceName(s)) + '">'
+        + '<div>' + esc(_ownerDeviceName(s)) + (s.current ? ' <small class="owner-device-current">(this device)</small>' : '')
+        + '<small>' + (s.shared ? 'Each moves to its own entry when it next opens amux. Signing this out ends all of them.'
+          : 'Signed in with ' + esc(via[s.via] || s.via) + ' · used ' + esc(timeAgo(s.last_seen))) + '</small></div>'
+        + '<button type="button" class="btn" onclick="_ownerDeviceEnd(this.closest(\'.owner-device\').dataset.id,'
+        + 'this.closest(\'.owner-device\').dataset.current===\'true\')">Sign out</button></div>').join('')
+      + '<div class="owner-devices-bulk hidden" id="owner-devices-bulk">'
+      + '<button type="button" class="btn danger" id="owner-devices-bulk-btn" onclick="_ownerDeviceEndSelected()">Sign out selected</button></div>'
+      + '<button type="button" class="btn danger owner-devices-signout-all" onclick="_ownerDeviceEnd(null,true)">Sign out everywhere</button>';
   } catch (e) { el.textContent = 'Signed-in devices could not be read: ' + (e.message || e); }
+}
+function _ownerDeviceToggleAll(checked) {
+  document.querySelectorAll('.owner-device-cb').forEach(cb => { cb.checked = checked; });
+  _ownerDeviceSelectionChanged();
+}
+function _ownerDeviceSelectionChanged() {
+  const all = document.querySelectorAll('.owner-device-cb');
+  const checked = document.querySelectorAll('.owner-device-cb:checked');
+  const selectAll = document.getElementById('owner-devices-select-all');
+  const countEl = document.getElementById('owner-devices-count');
+  const bulkEl = document.getElementById('owner-devices-bulk');
+  if (selectAll) {
+    selectAll.checked = all.length > 0 && checked.length === all.length;
+    selectAll.indeterminate = checked.length > 0 && checked.length < all.length;
+  }
+  if (countEl) countEl.textContent = checked.length ? checked.length + ' of ' + all.length + ' selected' : '';
+  if (bulkEl) bulkEl.classList.toggle('hidden', !checked.length);
+}
+async function _ownerDeviceEndSelected() {
+  const checked = document.querySelectorAll('.owner-device-cb:checked');
+  if (!checked.length) return;
+  const rows = Array.from(checked).map(cb => cb.closest('.owner-device'));
+  const ids = rows.map(r => r.dataset.id);
+  const includesThis = rows.some(r => r.dataset.current === 'true');
+  const noun = ids.length === 1 ? 'this device' : ids.length + ' devices';
+  if (!await showConfirm('Sign out ' + noun + '? ' + (ids.length === 1 ? 'It needs' : 'Each needs') + ' to sign in again.', 'Sign out', true)) return;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      const r = await fetch(location.origin + '/api/connection/sessions/' + encodeURIComponent(id),
+        { method: 'DELETE', headers: _authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok && r.status !== 404) failed++;
+    } catch (_) { failed++; }
+  }
+  if (failed) showToast((ids.length - failed) + ' signed out, ' + failed + ' failed.');
+  else showToast(ids.length === 1 ? 'Signed out.' : ids.length + ' devices signed out.');
+  if (includesThis) { location.assign('/api/_clear_sw'); return; }
+  _ownerDevicesLoad();
 }
 async function _ownerDeviceEnd(id, here) {
   if (!await showConfirm(id ? 'Sign this device out? It needs to sign in again to open amux.'

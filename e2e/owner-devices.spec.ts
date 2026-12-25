@@ -36,9 +36,33 @@ test('the device list names each device and signs out only the chosen one', asyn
   await expect(rows.nth(2)).toContainText('Devices signed in before this update');
   expect((await rows.nth(1).getByRole('button').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.getElementById('owner-devices')!.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // Each row has a checkbox for selection.
+  const cbs = page.locator('.owner-device-cb');
+  await expect(cbs).toHaveCount(3);
+  const selectAll = page.locator('#owner-devices-select-all');
+  await expect(selectAll).toBeVisible();
+
+  // Select all checks every box and shows the bulk bar.
+  await selectAll.check();
+  for (let i = 0; i < 3; i++) await expect(cbs.nth(i)).toBeChecked();
+  await expect(page.locator('#owner-devices-bulk')).toBeVisible();
+  await expect(page.locator('#owner-devices-count')).toContainText('3 of 3 selected');
+
+  // Uncheck one: select-all becomes indeterminate, count updates.
+  await cbs.nth(0).uncheck();
+  await expect(page.locator('#owner-devices-count')).toContainText('2 of 3 selected');
+  expect(await selectAll.evaluate((el: HTMLInputElement) => el.indeterminate)).toBe(true);
+
+  // Uncheck all: bulk bar hides.
+  await selectAll.uncheck();
+  await expect(page.locator('#owner-devices-bulk')).not.toBeVisible();
+
   await page.screenshot({ path: info.outputPath('devices.png') });
   await page.evaluate(() => { (window as any).showConfirm = async () => true; });
-  await rows.nth(1).getByRole('button').click();
+
+  // Per-row sign out still works.
+  await rows.nth(1).getByRole('button', { name: 'Sign out' }).click();
   await expect(rows).toHaveCount(2);
   expect(ended).toEqual(['phone']);
 });
