@@ -172,7 +172,7 @@ if [ "$(uname)" = Darwin ]; then
 
   echo "3e. a census the tick had no time for is reported as unmeasured (RCA fseventsd 20261026-130357)"
   rm -rf -- "${FIX:?}/tick"; rm -f "$FIX/sent.log" "$FIX/sent.msg"
-  out=$(AMUX_CLEANUP_TICK_BUDGET_S=1 AMUX_CLEANUP_TICK_RESERVE_S=0 AMUX_CLEANUP_CHURN_SAMPLE_CMD="$SAMP" tick "echo 0.02 133")
+  out=$(AMUX_CLEANUP_TICK_BUDGET_S=1 AMUX_CLEANUP_TICK_RESERVE_S=1 AMUX_CLEANUP_CHURN_SAMPLE_CMD="$SAMP" tick "echo 0.02 133")
   check "the feed says it was not measured, with a verdict" "yes" "$(has "$out" 'verdict=fseventsd_feed_unmeasured')"
   check "and claims no quiet feed"                       "no"  "$(has "$out" 'fseventsd feed: no directory over')"
   check "the escalation does not claim a quiet feed"     "no"  "$(grep -q 'no directory over' "$FIX/sent.msg" 2>/dev/null && echo yes || echo no)"

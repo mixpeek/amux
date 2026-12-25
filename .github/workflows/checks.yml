@@ -729,6 +729,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-mac-cleanup-deadline.sh
+      - name: the cleanup tick hands the temp folders it cannot reach to one background pass, and its closing part ends in time
+        run: |
+          set -uo pipefail
+          ./scripts/test-mac-cleanup-temp-pass.sh
       - name: the cleanup tick checks its own run history and escalates when it is failing
         run: |
           set -uo pipefail

@@ -32,6 +32,36 @@ a `self ...` constraint, which escalates like any other class:
 | times the launchd fallback had to run it | 3 | `AMUX_CLEANUP_SELF_FALLBACK_24H` |
 | SCHED-465 disabled or missing | always | none |
 
+### What runs outside the tick
+
+Two background passes take what the hour's tick cannot reach. Each is one detached
+process at nice 10 with a budget of its own (25 minutes), one at a time, under the
+arms' own rules. While one runs, the tick leaves its arms to it.
+
+| Pass | Starts when | Turn off |
+|---|---|---|
+| `worktree` | over 25 checkouts were left unjudged | `AMUX_CLEANUP_WORKTREE_PASS_S=0` |
+| `temp` (claude tmp, user tmp, lane tmp) | one of the three was skipped, or left entries unjudged | `AMUX_CLEANUP_TEMP_PASS_S=0` |
+
+In `~/.amux/logs/mac-cleanup/`: `<name>-pass.log` is the current or newest pass,
+`<name>-pass.last` the result of the last one that finished. The tick's last lines
+repeat both. `verdict=<name>_pass_died` means one ended without a result; it is
+stopped 10 minutes past its budget.
+
+After its arms the tick has until `AMUX_CLEANUP_TICK_CLOSE_S` (510s). Past that no
+slow step starts, a running one is stopped (`verdict=tick_closing_step_cut`), and an
+escalation waits for the next tick. The done line names them in `closing_cut=`.
+
+### What the user temp folder holds
+
+Counted 2026-12-25 (36,093 entries, 1,204 kinds). `du` read 139 GB, but 109 GB of
+that is `amux-tool-runner`, an APFS clone of the server binary in every test home,
+which frees almost nothing when it goes. Read a clone's own size with
+`ATTR_CMNEXT_PRIVATESIZE`, not `du`. The user tmp arm removes the kinds its `kinds`
+list names, a day idle; it prints the rest as `verdict=user_tmp_unknown_kinds` and
+never deletes them. A new kind joins the list by its exact prefix, read from the tool
+that makes it.
+
 An unreadable history prints `verdict=self_unmeasured` and judges nothing.
 
 When arms are skipped for lack of time, look for `verdict=tick_arm_overran` in

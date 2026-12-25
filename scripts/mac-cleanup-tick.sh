@@ -618,7 +618,11 @@ TICK_SKIPPED=""
 # not run and its share goes back to whatever runs after.
 # user tmp joined the list after it took 76-91s on two loaded ticks with no
 # share of its own (Mac self RCA 20261208-014626); it takes 8-10s on most ticks.
-TICK_ARM_PLAN=${AMUX_CLEANUP_TICK_ARM_PLAN:-"cargo_targets:75 superseded_artifacts:75 claude_tmp:100 user_tmp:30 lane_tmp:30 worktrees:50 fseventsd_churn_census:20"}
+# The census runs FIRST since 2026-12-25: it is a 15 to 20 s sample, and behind the
+# slow arms it was still skipped by 6 of 30 runs. 30, so its share holds the 20 s.
+# "closing" is no arm: it holds the census's old 20 at the end, for the steps after the
+# arms, so the last arm is still split into phases instead of given all that is left twice.
+TICK_ARM_PLAN=${AMUX_CLEANUP_TICK_ARM_PLAN:-"fseventsd_churn_census:30 cargo_targets:75 superseded_artifacts:75 claude_tmp:100 user_tmp:30 lane_tmp:30 worktrees:50 closing:20"}
 TICK_ARM_SHARE=0     # the running arm's cap, for an arm that sizes its own phases
 
 # Claude Code session temp dirs (DESKT-77). Claude Code gives every session
@@ -699,6 +703,13 @@ if [ "$TICK_BUDGET_S" -ge "$TICK_WARN_S" ]; then
   echo "mac-cleanup: tick budget ${TICK_BUDGET_S}s is not under the ${TICK_WARN_S}s warning; using $(( TICK_WARN_S - 30 ))s (verdict=tick_budget_clamped)"
   TICK_BUDGET_S=$(( TICK_WARN_S - 30 ))
 fi
+# What runs after the arms (idle VMs, snapshots, the verdicts, the bundle, the sends)
+# had no limit of its own: on 2026-12-24 one run took 1,074 s, 526 of them in the
+# verdicts. Past TICK_CLOSE_S nothing slow starts (closing_step), and a step that is
+# running is stopped there. 510 leaves the unbounded small reads and the done line
+# 30 s before TICK_WARN_S.
+TICK_CLOSE_S=${AMUX_CLEANUP_TICK_CLOSE_S:-510}
+CLOSING_CUT=""
 WRITERS_BUDGET_S=${AMUX_CLEANUP_WRITERS_BUDGET_S:-150}
 LOCK_STALE_MIN=${AMUX_CLEANUP_LOCK_STALE_MIN:-30}
 # Seams: the tests point these at a recorder so an action can be observed
@@ -1349,6 +1360,33 @@ reap_orphan_sqlite_backups() { # <dry:0|1>
 # ── system health: CPU, leftover processes, limits, crashes, launchd, net ─────
 # Every function prints its own "mac-cleanup: ..." line and appends any
 # constraint to HEALTH_VERDICTS (one per line, first word = escalation class).
+
+# closing_step <label> <max_s> <keep_s> <command> [args]: run one step of the closing
+# part, for at most <max_s> and never past TICK_CLOSE_S less <keep_s>. It runs in a
+# subshell with its own process group, so a step out of time is stopped with every
+# program it started, and what it sets is lost. 0 = ran to its end; 1 = skipped or cut.
+closing_step() {
+  local label=$1 max=$2 left=$(( TICK_CLOSE_S - SECONDS - $3 )) p rc=0; shift 3
+  if [ "$left" -lt 3 ]; then
+    echo "mac-cleanup: $label skipped: ${SECONDS}s used and the closing part ends at ${TICK_CLOSE_S}s (verdict=tick_closing_out_of_time)"
+    CLOSING_CUT="${CLOSING_CUT:+$CLOSING_CUT,}${label// /_}"; return 1
+  fi
+  [ "$max" -le "$left" ] || max=$left
+  set -m
+  "$@" </dev/null & p=$!
+  # The watcher leaves by itself once the step is gone. Killed here instead, one
+  # caught between its fork and its exec is still this shell, and ran this shell's
+  # EXIT trap, which gives the tick's lock away (measured: 1 of 3 quick steps).
+  perl -e 'my ($s,$p)=@ARGV; my $end=time+$s; while (time<$end) { exit unless kill 0,$p; select undef,undef,undef,0.3 }
+    kill "TERM", -$p; sleep 2; kill "KILL", -$p' "$max" "$p" </dev/null >/dev/null 2>&1 &
+  set +m
+  wait "$p" 2>/dev/null || rc=$?
+  case "$rc" in
+    143|137) echo "mac-cleanup: $label stopped after ${max}s: the closing part ends at ${TICK_CLOSE_S}s (verdict=tick_closing_step_cut)"
+             CLOSING_CUT="${CLOSING_CUT:+$CLOSING_CUT,}${label// /_}"; return 1 ;;
+  esac
+  return 0
+}
 
 # May this arm still run? Shrinks each named budget variable to what the tick has
 # left before its verdict reserve, or skips the arm, says so, and records it.
@@ -2859,6 +2897,43 @@ wt_list_once() {
   cat "$f"
 }
 
+# ── background passes ───────────────────────────────────────────────────────
+# A pass runs some of the tick's arms detached, at nice 10, with a budget of its own.
+# One of each name at a time. In STATE_DIR: <name>-pass.sh (the copy it runs), .pid
+# (removed when it ends by itself), .log (this pass), .last (the result of the last
+# one that finished).
+bg_pass_pid() { cat "$STATE_DIR/$1-pass.pid" 2>/dev/null || true; }
+bg_pass_live() { # <name>: 0 = a pass is running
+  local pid; pid=$(bg_pass_pid "$1")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -qF "$1-pass.sh"
+}
+bg_pass_start() { # <name> <budget_s> VAR=value...: sets BG_PASS_PID; 1 = not started
+  local name=$1 limit=$(( $2 + 600 )) me="$STATE_DIR/$1-pass.sh"; shift 2
+  if [ -n "$(bg_pass_pid "$name")" ]; then
+    echo "mac-cleanup: $name pass: the one before (pid $(bg_pass_pid "$name")) ended without a result; its log said: $(tail -1 "$STATE_DIR/$name-pass.log" 2>/dev/null | cut -c1-200) (verdict=${name}_pass_died)"
+  fi
+  # A copy: the schedule runs the tick from a temp file it deletes.
+  mkdir -p "$STATE_DIR" && cp "${BASH_SOURCE[0]}" "$me.new.$$" 2>/dev/null && mv -f "$me.new.$$" "$me" || {
+    echo "mac-cleanup: $name pass: not started, its script could not be copied to $me (verdict=${name}_pass_failed)"; return 1; }
+  # The alarm survives exec: a pass stuck on one step ends 10 min past its budget
+  # instead of holding its arms away from every later tick.
+  env AMUX_CLEANUP_LIB_ONLY=0 AMUX_CLEANUP_STATE_DIR="$STATE_DIR" AMUX_CLEANUP_LSOF_CMD="$LSOF_CMD" "$@" \
+    perl -e 'use POSIX (); POSIX::setsid(); alarm shift; exec @ARGV' "$limit" nice -n 10 /bin/bash "$me" </dev/null >"$STATE_DIR/$name-pass.log" 2>&1 &
+  BG_PASS_PID=$!; echo "$BG_PASS_PID" > "$STATE_DIR/$name-pass.pid"
+}
+bg_pass_done() { # <name> <result line>: what the pass itself says last
+  echo "$2"
+  printf '%s %s\n' "$(date '+%F %T')" "${2#mac-cleanup: }" > "$STATE_DIR/$1-pass.last"
+  rm -f -- "${STATE_DIR:?}/$1-pass.pid"
+}
+bg_pass_report() { # <name>: one line for the end of the tick
+  local pid state; pid=$(bg_pass_pid "$1")
+  if bg_pass_live "$1"; then state="running now (pid $pid, for $(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')) (verdict=${1}_pass_running)"
+  elif [ -n "$pid" ]; then state="the newest ended without a result (verdict=${1}_pass_died)"
+  else state="none running"; fi
+  echo "mac-cleanup: $1 pass: $state; last result: $(cat "$STATE_DIR/$1-pass.last" 2>/dev/null || echo 'none yet')"
+}
+
 # THE BACKLOG IS WORKED OFF OUTSIDE THE TICK. The arm has two minutes an hour. At load
 # 100 on 2026-12-24 a removal took 15 to 25 s, so a tick judged 7 of 272 checkouts and
 # removed 4 while workers made more than that an hour, at 4.5 GB each for mixpeek: free
@@ -2867,23 +2942,14 @@ wt_list_once() {
 # same rules, for up to WORKTREE_PASS_S. The tick leaves the arm to it while it runs.
 WORKTREE_BACKLOG_MIN=${AMUX_CLEANUP_WORKTREE_BACKLOG_MIN:-25}
 WORKTREE_PASS_S=${AMUX_CLEANUP_WORKTREE_PASS_S:-1500}
-worktree_pass_live() { # 0 = a pass is running
-  local pid; pid=$(cat "$STATE_DIR/worktree-pass.pid" 2>/dev/null || true)
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -qF worktree-pass.sh
-}
+worktree_pass_live() { bg_pass_live worktree; } # 0 = a pass is running
 worktree_pass_bg() { # <checkouts left unjudged>
-  local over=${1:-0} me="$STATE_DIR/worktree-pass.sh"
+  local over=${1:-0}
   [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 0 ] && [ "$WORKTREE_PASS_S" -gt 0 ] && [ "$over" -ge "$WORKTREE_BACKLOG_MIN" ] || return 0
-  # A copy: the schedule runs the tick from a temp file it deletes.
-  mkdir -p "$STATE_DIR" && cp "${BASH_SOURCE[0]}" "$me.new.$$" 2>/dev/null && mv -f "$me.new.$$" "$me" || {
-    echo "mac-cleanup: worktree pass: not started, its script could not be copied to $me (verdict=worktree_pass_failed)"; return 0; }
-  AMUX_CLEANUP_LIB_ONLY=0 AMUX_CLEANUP_WORKTREE_PASS=1 AMUX_CLEANUP_WORKTREE_BUDGET_S="$WORKTREE_PASS_S" \
-    AMUX_CLEANUP_STATE_DIR="$STATE_DIR" AMUX_CLEANUP_WORKTREE_ROOTS="$WORKTREE_ROOTS" AMUX_CLEANUP_WORKTREE_REPOS="$WORKTREE_REPOS" \
-    AMUX_CLEANUP_WORKTREE_TASK_GLOB="$WORKTREE_TASK_GLOB" AMUX_CLEANUP_WORKTREE_TRASH="$WORKTREE_TRASH" AMUX_CLEANUP_WORKTREE_IDLE_H="$WORKTREE_IDLE_H" \
-    AMUX_CLEANUP_LSOF_CMD="$LSOF_CMD" \
-    perl -e 'use POSIX (); POSIX::setsid(); exec @ARGV' nice -n 10 /bin/bash "$me" </dev/null >"$STATE_DIR/worktree-pass.log" 2>&1 &
-  echo "$!" > "$STATE_DIR/worktree-pass.pid"
-  echo "mac-cleanup: worktree pass: $over checkouts not judged, one background pass of up to ${WORKTREE_PASS_S}s started (pid $!, log $STATE_DIR/worktree-pass.log) (verdict=worktree_pass_started)"
+  bg_pass_start worktree "$WORKTREE_PASS_S" AMUX_CLEANUP_WORKTREE_PASS=1 AMUX_CLEANUP_WORKTREE_BUDGET_S="$WORKTREE_PASS_S" \
+    AMUX_CLEANUP_WORKTREE_ROOTS="$WORKTREE_ROOTS" AMUX_CLEANUP_WORKTREE_REPOS="$WORKTREE_REPOS" \
+    AMUX_CLEANUP_WORKTREE_TASK_GLOB="$WORKTREE_TASK_GLOB" AMUX_CLEANUP_WORKTREE_TRASH="$WORKTREE_TRASH" AMUX_CLEANUP_WORKTREE_IDLE_H="$WORKTREE_IDLE_H" || return 0
+  echo "mac-cleanup: worktree pass: $over checkouts not judged, one background pass of up to ${WORKTREE_PASS_S}s started (pid $BG_PASS_PID, log $STATE_DIR/worktree-pass.log) (verdict=worktree_pass_started)"
 }
 
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
@@ -3126,12 +3192,13 @@ claude_tmp_quota_order() { # <sessions file> <quota kb> <now>
 # no lsof snapshot means nothing is removed, and a walk that runs out of time keeps.
 reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
   local root=$1 idle_h=$2 dry=${3:-0}
-  local t0 lsofsnap live sess proj uuid rc kb q n_sess=0 n_live=0 n_open=0 n_dirty=0 n_unk=0 n_over=0 n_fail=0 n_quota=0 n_qkept=0 handles=measured
+  local t0 lsofsnap live sess proj uuid rc kb q n_sess=0 n_live=0 n_open=0 n_dirty=0 n_unk=0 n_over=0 n_unsized=0 n_fail=0 n_quota=0 n_qkept=0 handles=measured
   local sess_budget=$(( CLAUDE_TMP_BUDGET_S - CLAUDE_TMP_QUOTA_BUDGET_S )) qt0
   [ "$sess_budget" -gt 0 ] || sess_budget=1
   local quota_kb=${CLAUDE_TMP_QUOTA_KB:-$(( CLAUDE_TMP_QUOTA_GB * 1048576 ))}   # KB override: the suite's fixtures are megabytes
-  CLAUDE_TMP_REAPED=0; CLAUDE_TMP_REAPED_KB=0
-  if [ ! -d "$root" ]; then echo "mac-cleanup: claude tmp: no root at $root (not present)"; return 0; fi
+  CLAUDE_TMP_REAPED=0; CLAUDE_TMP_REAPED_KB=0; CLAUDE_TMP_FOUND=0
+  CLAUDE_TMP_OVER=1   # until the arm ends and says how many it left
+  if [ ! -d "$root" ]; then CLAUDE_TMP_OVER=0; echo "mac-cleanup: claude tmp: no root at $root (not present)"; return 0; fi
   t0=$SECONDS
   lsofsnap=$(mktemp "${TMPDIR:-/tmp}/ctmp-lsof.XXXXXX"); live=$(mktemp "${TMPDIR:-/tmp}/ctmp-live.XXXXXX")
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
@@ -3179,7 +3246,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
   # Rule 2: the quota on live sessions, biggest idle entries first.
   if [ "$quota_kb" -gt 0 ]; then
     qt0=$SECONDS
-    local order sized n_all n_sized=0 n_unsized=0 top_kb=0 top_sess="" skb
+    local order sized n_all n_sized=0 top_kb=0 top_sess="" skb
     mkdir -p "$STATE_DIR" 2>/dev/null
     order=$(mktemp "${TMPDIR:-/tmp}/ctmp-order.XXXXXX"); sized=$(mktemp "${TMPDIR:-/tmp}/ctmp-sized.XXXXXX")
     claude_tmp_quota_order "$live" "$quota_kb" "$(date +%s)" > "$order"
@@ -3265,6 +3332,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
     rm -f -- "${order:?}" "${sized:?}"
   fi
   echo "mac-cleanup: claude tmp: ${n_sess} session dir(s) under $root, removed ${CLAUDE_TMP_REAPED} ($(fmt_kb "$CLAUDE_TMP_REAPED_KB")), idle >= ${idle_h}h, quota ${CLAUDE_TMP_QUOTA_GB}G; kept: live ${n_live}, open ${n_open}, dirty worktree ${n_dirty}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; over quota ${n_quota} (entries kept ${n_qkept})"
+  CLAUDE_TMP_FOUND=$n_sess; CLAUDE_TMP_OVER=$(( n_over + n_unsized ))
   rm -f -- "${lsofsnap:?}" "${live:?}"
 }
 
@@ -3825,7 +3893,9 @@ reap_lane_tmp() { # <dry:0|1>
   # rule, every file under 1 MB, reaped both). Build trees and extracts, what
   # this reaper is for, have far more files or far more bytes.
   local keep_dir_files=${LANE_TMP_KEEP_DIR_FILES:-64} keep_dir_kb=${LANE_TMP_KEEP_DIR_KB:-65536} n_small_dir=0 nf
-  [ -d "$root" ] || { echo "mac-cleanup: lane tmp: no $root"; return 0; }
+  LANE_TMP_FOUND=0; LANE_TMP_REAPED=0; LANE_TMP_REAPED_KB=0
+  LANE_TMP_OVER=1   # until the arm ends and says how many it left
+  [ -d "$root" ] || { LANE_TMP_OVER=0; echo "mac-cleanup: lane tmp: no $root"; return 0; }
   local hold_h=${LANE_TMP_HOLD_H:-48} held_root="$root/.held" held_dir="" n_held=0 n_purged=0 h hs dest rel
   case "$hold_h" in ''|*[!0-9]*) hold_h=0 ;; esac
   # A held entry past its hold goes now. Its age is the epoch in its name: a
@@ -3860,6 +3930,7 @@ reap_lane_tmp() { # <dry:0|1>
   if ! named=$(sqlite3 -readonly -cmd '.timeout 5000' "$db" \
       "SELECT command || ' ' || COALESCE(when_check,'') FROM schedules WHERE enabled=1 AND deleted IS NULL" 2>/dev/null); then
     echo "mac-cleanup: lane tmp: WARN schedules unreadable ($db), reaped nothing this tick (verdict=lane_tmp_schedules_unmeasured)"
+    [ -z "$notice_dir" ] || rm -rf -- "${notice_dir:?}"
     return 0
   fi
   named=$(printf '%s\n' "$named" | grep -oE '(~|\$HOME|\$\{HOME\}|'"$HOME"')/\.amux/tmp/[^/[:space:]"'"'"';,`)|&<>]+/[^/[:space:]"'"'"';,`)|&<>]+' \
@@ -3936,6 +4007,7 @@ reap_lane_tmp() { # <dry:0|1>
   # Fail closed: an empty answer means lsof did not run, never that nothing is in use.
   if [ -z "$inuse" ]; then
     echo "mac-cleanup: lane tmp: WARN in-use directories UNMEASURED ($lsof_bin gave nothing), reaped nothing this tick (verdict=lane_tmp_cwd_unmeasured)"
+    [ -z "$notice_dir" ] || rm -rf -- "${notice_dir:?}"
     return 0
   fi
   # Reading changes no mtime and APFS does not update atime on a read, so a
@@ -3948,6 +4020,7 @@ reap_lane_tmp() { # <dry:0|1>
   lsall=$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" "$lsof_bin" -nP -Fn 2>/dev/null) || rrc=$?
   if [ "$rrc" = 142 ] || [ -z "$lsall" ]; then
     echo "mac-cleanup: lane tmp: WARN open files UNMEASURED ($lsof_bin rc=$rrc), reaped nothing this tick (verdict=lane_tmp_open_files_unmeasured)"
+    [ -z "$notice_dir" ] || rm -rf -- "${notice_dir:?}"
     return 0
   fi
   refs=$( { printf '%s\n' "$lsall" | sed -n 's/^n//p'; ps -axww -o args= 2>/dev/null | tr -s " \t=:,;'\"" '\n\n\n\n\n\n\n\n'; } \
@@ -4137,59 +4210,195 @@ reap_lane_tmp() { # <dry:0|1>
   if [ "$dry" != 1 ] && [ -n "$cursor_file" ]; then
     if [ -n "$stopped" ]; then mkdir -p "$STATE_DIR" && printf '%s\n' "$stopped" > "$cursor_file"; else rm -f "$cursor_file"; fi
   fi
+  LANE_TMP_FOUND=$total; LANE_TMP_REAPED=$n; LANE_TMP_REAPED_KB=$kb; LANE_TMP_OVER=$(( n_over + n_wait + capped + n_purge_left ))
   [ -z "$look_failed" ] || echo "mac-cleanup: lane tmp: WARN the one-program look at all entries failed ($look_failed), so they are asked one by one with programs of their own (verdict=lane_tmp_batch_lookup_failed)"
   echo "mac-cleanup: lane tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n entr$([ "$n" = 1 ] && echo y || echo ies) idle over ${LANE_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}') ($root); kept $n_named named by an enabled schedule, $n_small small file(s) under ${small_kb}K, $n_small_dir small dir(s) (<= ${keep_dir_files} files, under ${keep_dir_kb}K in all), $n_marked marked .amux-keep, $n_cold moved to the cold drive (verdict=lane_tmp_cold_link_kept), $n_unsaved git checkout(s) with unsaved work, $n_open open or named by a running process (verdict=lane_tmp_in_use_kept)$([ "$n_held" -gt 0 ] && echo "; $n_held of them held in $held_root for ${hold_h} h")$([ "$n_purged" -gt 0 ] && echo "; deleted $n_purged held past ${hold_h} h")$([ "$n_purge_left" -gt 0 ] && echo "; $n_purge_left held past ${hold_h} h left for the next tick, the ${budget}s budget spent (verdict=lane_tmp_held_purge_deferred)")$([ "$n_notice" -gt 0 ] && echo "; gave notice for $n_notice large entr(ies)")$([ "$n_notice_wait" -gt 0 ] && echo "; $n_notice_wait large entr(ies) inside their ${notice_min} min notice")$([ "$capped" = 1 ] && echo "; capped at $LANE_TMP_MAX this tick, the rest next tick")$([ "$n_unk" -gt 0 ] && echo "; kept $n_unk whose idle walk ran past ${walk}s (idleness unknown)")$([ "$n_unsized" -gt 0 ] && echo "; kept $n_unsized idle whose size could not be read (verdict=lane_tmp_size_unmeasured)")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget")$([ -n "$stopped" ] && [ "$dry" != 1 ] && echo ", the next tick starts at ${stopped#"$root"/}"); $total entries, $nall need a full look and $n_asked got one, $n_wait not judged yet, $n_reused kept on an earlier verdict; setup (held purge, schedules, open files) ${t_setup}s of the ${budget}s budget"
 }
 
+# reap_user_tmp <dry>: idle temp dirs in the per-user temp dir, of two sorts.
+#  - tmp.* and .tmp* dirs (mktemp -d, the Rust tempfile crate): idle by their own mtime.
+#  - What our own tools make by name and leave when they are killed (kinds, below):
+#    idle by the newest thing INSIDE, because an amux home's database is written
+#    without touching the home's mtime. One with a git worktree of a repository
+#    outside it that holds unsaved work, or that git cannot judge, is kept.
+# Neither goes while a process has anything in it open, stands in it or names it on
+# its command line, nor while a holder-lock in it names a live pid.
+# Every other name is only counted, on one line. Kinds counted on 2026-12-25: 36,093
+# entries, 1,204 kinds; docs/runbooks/mac-resource-rca.md has the table.
 reap_user_tmp() { # <dry:0|1>
-  local dry=$1 root="${USER_TMP_ROOT%/}" d b n=0 kb=0 k inuse nr=0 krs=0 nlive=0 capped=0 pid lk max=${USER_TMP_MAX:-3000}
-  local t0=$SECONDS budget=${USER_TMP_BUDGET_S:-60} step=${USER_TMP_STEP_S:-5} n_over=0
-  [ -d "$root" ] || { echo "mac-cleanup: user tmp: no $root"; return 0; }
+  local dry=$1 root="${USER_TMP_ROOT%/}" d b c p n=0 kb=0 k inuse nr=0 krs=0 nk=0 kk=0 nlive=0 n_fresh=0 n_unsaved=0 n_unk=0 capped=0 pid lk max=${USER_TMP_MAX:-3000}
+  local t0=$SECONDS budget=${USER_TMP_BUDGET_S:-60} step=${USER_TMP_STEP_S:-5} n_over=0 nl=$'\n'
+  # Exact prefixes, each read from the tool that makes it. One ending in a dot is a
+  # mktemp name and must be followed by its random part alone, so the kept caches
+  # (lane-check-kept, land-precheck-kept, land-renders-kept) match none; any name
+  # with "kept" or "cache" in it is left out as well.
+  local kinds=${USER_TMP_KINDS:-"amux-e2e- amux-chaos- amux-bw-live- amux-linkmenu-e2e- amux-recorder-e2e- amux-dictation-e2e- amux-dictbar- amux-newworker-e2e- amux-trim-e2e- amux-intent-desktop- amux-intent-mobile- amux-script-tests- amux-spa-gate- amux-land-gate. amux-precheck. amux-prebuild-sh. amux-rt- amux-office- amux-nav- amux-navb- amux-versions-test- amux-dictation-audio-test- land-gate-test- lt-notice. wt-lists. lt. lgs. lsg. lpr. lsr. lgf. lrg. lpg. lch. lsa. lsh. luw. ltf. ut. utf. gates. at-base- land-precheck. land-precheck-gates. land-precheck-lines. land-renders. ci-profile-render- ci-tests-gcloud- mvs-control-tls- playwright-artifacts- playwright_chromiumdev_profile-"}
+  USER_TMP_FOUND=0; USER_TMP_REAPED=0; USER_TMP_REAPED_KB=0
+  USER_TMP_OVER=1   # until the arm ends and says how many it left
+  [ -d "$root" ] || { USER_TMP_OVER=0; echo "mac-cleanup: user tmp: no $root"; return 0; }
   # Resolved here, not only at the top: the suites run this function on its own.
-  local raw lsof_bin=${LSOF_BIN:-${AMUX_CLEANUP_LSOF_BIN:-$(command -v lsof 2>/dev/null || echo /usr/sbin/lsof)}}
+  local root_c rc=0 lsof_bin=${LSOF_BIN:-${AMUX_CLEANUP_LSOF_BIN:-$(command -v lsof 2>/dev/null || echo /usr/sbin/lsof)}}
+  root_c=$( (cd "$root" && pwd -P) || printf '%s' "$root"); root_c=${root_c#/private}
   # Setup waits what the budget leaves, at least one step, at most
   # USER_TMP_LSOF_S (Mac self RCA 20261208-014626: the arm spent its 28s share
   # before its first dir).
   _ut_left() { local x=$(( budget - (SECONDS - t0) )); [ "$x" -ge "$step" ] || x=$step; [ "$x" -le "${USER_TMP_LSOF_S:-30}" ] || x=${USER_TMP_LSOF_S:-30}; echo "$x"; }
-  raw=$(perl -e 'alarm shift; exec @ARGV' "$(_ut_left)" "$lsof_bin" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sed 's|^/private||')
-  # Fail closed: an empty answer means lsof did not run, never that nothing is in use.
-  if [ -z "$raw" ]; then
-    echo "mac-cleanup: user tmp: WARN in-use directories UNMEASURED ($lsof_bin gave nothing), reaped nothing this tick (verdict=user_tmp_cwd_unmeasured)"
+  # The names under the root that something has open (every fd, the cwd included),
+  # and a "=" line when lsof answered at all.
+  inuse=$(perl -e 'alarm shift; exec @ARGV' "$(_ut_left)" "$lsof_bin" -nP -Fn 2>/dev/null | awk -v r="$root_c/" '
+    /^n/ { any=1; p=substr($0,2); sub(/^\/private/,"",p); if (index(p,r)==1) { p=substr(p,length(r)+1); sub(/\/.*/,"",p); if (!(p in s)) { s[p]=1; print p } } }
+    END { if (any) print "=" }'; exit "${PIPESTATUS[0]}") || rc=$?
+  # Fail closed: an empty answer means lsof did not run, never that nothing is in
+  # use, and one cut short has not named everything that is.
+  case "$rc$nl$nl$inuse$nl" in
+    142*) inuse="" ;;
+    *"$nl=$nl"*) ;;
+    *) inuse="" ;;
+  esac
+  if [ -z "$inuse" ]; then
+    echo "mac-cleanup: user tmp: WARN in-use directories UNMEASURED ($lsof_bin gave nothing, rc=$rc), reaped nothing this tick (verdict=user_tmp_cwd_unmeasured)"
     return 0
   fi
-  inuse=$(printf '%s\n' "$raw" | grep -oE '/\.?tmp[.A-Za-z0-9]+' | sort -u)
+  inuse="$nl$inuse$nl$(ps -axww -o args= 2>/dev/null | tr -s " \t=:,;'\"" '\n\n\n\n\n\n\n\n' | sed 's|^/private||' | awk -v r="$root_c/" 'index($0,r)==1 { p=substr($0,length(r)+1); sub(/\/.*/,"",p); print p }' | sort -u)$nl"
+  # One program lists the folder. `find` took 35 to 48 s over 36,000 entries and was
+  # stopped by its alarm with its output unwritten, so a cut listing read as "removed
+  # 0" (2026-12-24 21:13). This one stops itself, prints what it has and counts the rest.
+  local look all=0 unlisted=0 unknown="" bykind="" lrc=0
+  look=$(KINDS="$kinds" perl -e 'alarm($ARGV[2]+5); my ($root,$min,$limit)=@ARGV; my ($t0,$cut)=(time,time-$min*60);
+    my @k=split " ",$ENV{KINDS}; my (@m,%u,@o); my ($all,$left,$nu)=(0,0,0);
+    opendir(my $h,$root) or exit 3;
+    while (defined(my $x=readdir $h)) { next if $x eq "." or $x eq ".." or $x=~/[\n\t]/; $all++;
+      my $p="";
+      if ($x=~/^(\.tmp|tmp\.)/) { $p=$1 }
+      elsif ($x!~/kept|cache/i) { for my $q (@k) { next if index($x,$q); my $r=substr $x,length $q;
+        if ($q=~/\.$/ ? $r=~/^[A-Za-z0-9]{6,12}$/ : length $r) { $p=$q; last } } }
+      if (length $p) { push @m,[$p,$x] } else { other($x) } }
+    for (@m) { my ($p,$x)=@$_; if (time-$t0>=$limit) { $left++; next }
+      my @s=lstat "$root/$x" or next; my $c=($p eq "tmp." || $p eq ".tmp") ? "c" : "k";
+      if ($c eq "c" && !-d _) { other($x); next }
+      push @o,[$c,$s[9],$p,$x] if $s[9]<$cut }
+    print "$_->[0]\t$_->[2]\t$_->[3]\n" for sort { $b->[0] cmp $a->[0] or $a->[1]<=>$b->[1] } @o;
+    my @top=(sort { $u{$b}<=>$u{$a} or $a cmp $b } keys %u); my $nt=@top; splice @top,12 if @top>12;
+    print "=\t$all\t$left\t$nu of $nt kinds: ",join(", ",map { "$_ $u{$_}" } @top),"\n";
+    sub other { my $y=shift; $nu++;
+      if ($y=~/^tmp\.[^.]+(\..*)?$/) { $y="tmp.*".($1||"")." files" } elsif ($y=~/^tmp[a-z0-9_]{8}$/) { $y="tmp????????" }
+      else { $y=~s/\d+/#/g; $y=~s/^(.*?[._-])[A-Za-z0-9_#]{8}$/$1*/ or $y=~s/([._-])[A-Za-z0-9#]{5,12}$/$1*/ } $u{$y}++ }
+    ' "$root" "$USER_TMP_IDLE_MIN" "$(_ut_left)" 2>/dev/null) || lrc=$?
+  if [ "$lrc" != 0 ]; then
+    echo "mac-cleanup: user tmp: WARN $root could not be listed (rc=$lrc), reaped nothing this tick (verdict=user_tmp_list_failed)"
+    return 0
+  fi
   local t_setup=$(( SECONDS - t0 ))
-  while IFS= read -r d; do
-    [ -n "$d" ] || continue
-    b=${d##*/}
+  while IFS=$'\t' read -r c p b k; do
+    case "$c" in '') continue ;; =) all=$p; unlisted=$b; unknown=$k; continue ;; esac
+    d="$root/$b"; USER_TMP_FOUND=$((USER_TMP_FOUND+1))
     # Spent: the rest are counted and wait for the next tick. Checked first,
-    # so a spent budget spawns no grep per dir.
+    # so a spent budget starts no program per dir.
     if [ "$n_over" -gt 0 ] || [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_over=$((n_over+1)); continue; fi
-    case $'\n'"$inuse"$'\n' in *$'\n'"/$b"$'\n'*) continue ;; esac
-    if [ "$((n + nr))" -ge "$max" ]; then capped=1; break; fi
-    case $b in
-      .tmp*)
-        # A test still running holds its store: keep the dir while that pid lives.
+    case "$inuse" in *"$nl$b$nl"*) continue ;; esac
+    if [ "$((n + nr + nk))" -ge "$max" ]; then capped=1; continue; fi
+    if [ "$p" != tmp. ]; then
+      # A test still running holds its store: keep the dir while that pid lives.
+      pid=
+      for lk in "$d"/*.holder-lock; do
+        [ -f "$lk" ] || continue
+        pid=$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$lk" 2>/dev/null | head -1)
+        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && break
         pid=
-        for lk in "$d"/*.holder-lock; do
-          [ -f "$lk" ] || continue
-          pid=$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$lk" 2>/dev/null | head -1)
-          [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && break
-          pid=
-        done
-        if [ -n "$pid" ]; then nlive=$((nlive+1)); continue; fi
-        k=$(perl -e 'alarm shift; exec @ARGV' "$step" du -sk "$d" 2>/dev/null | cut -f1)
-        if [ "$dry" = 1 ]; then nr=$((nr+1)); krs=$((krs+${k:-0})); continue; fi
-        rm -rf -- "${root:?}/${b:?}" 2>/dev/null && { nr=$((nr+1)); krs=$((krs+${k:-0})); }
-        continue ;;
+      done
+      if [ -n "$pid" ]; then nlive=$((nlive+1)); continue; fi
+    fi
+    if [ "$c" = c ]; then
+      k=$(perl -e 'alarm shift; exec @ARGV' "$step" du -sk "$d" 2>/dev/null | cut -f1)
+    else
+      # One walk answers all three: anything written inside the idle window
+      # ("fresh"), the size, and the .git files of linked worktrees.
+      k=$(perl -e 'alarm shift; my ($d,$min)=@ARGV; my $cut=time-$min*60; my ($b,@g,@q)=(0); my @s=lstat $d or exit;
+        if ($s[9]>=$cut) { print "fresh\n"; exit } $b=$s[12]; @q=($d) if -d _;
+        while (defined(my $p=pop @q)) { opendir(my $h,$p) or exit; for my $x (readdir $h) { next if $x eq "." or $x eq "..";
+          my @i=lstat "$p/$x" or next; if ($i[9]>=$cut) { print "fresh\n"; exit } $b+=$i[12];
+          if (-d _) { push @q,"$p/$x" } elsif ($x eq ".git") { push @g,$p } } }
+        print int($b/2),"\n",map { "$_\n" } @g;' "$step" "$d" "$USER_TMP_IDLE_MIN" 2>/dev/null)
+      case "$k" in
+        fresh) n_fresh=$((n_fresh+1)); continue ;;
+        '') n_unk=$((n_unk+1)); continue ;;   # the walk ran out of time: idleness unknown
+        *"$nl"*)
+          local g gd x unsaved=0
+          while IFS= read -r g; do
+            gd=$(sed -n 's/^gitdir: //p' "$g/.git" 2>/dev/null)
+            case "$gd" in *"/$b/"*) continue ;; esac   # a fixture of a repository inside this dir
+            x=$(perl -e 'alarm shift; exec @ARGV' "$step" git -C "$g" status --porcelain 2>/dev/null </dev/null) && [ -z "$x" ] \
+              && x=$(perl -e 'alarm shift; exec @ARGV' "$step" git -C "$g" rev-list -n 1 HEAD --not --remotes 2>/dev/null </dev/null) && [ -z "$x" ] || unsaved=1
+            [ "$unsaved" = 0 ] || break
+          done <<< "${k#*"$nl"}"
+          if [ "$unsaved" = 1 ]; then n_unsaved=$((n_unsaved+1)); continue; fi
+          k=${k%%"$nl"*} ;;
+      esac
+    fi
+    [ "$dry" = 1 ] || rm -rf -- "${root:?}/${b:?}" 2>/dev/null || continue
+    case "$p" in
+      tmp.) n=$((n+1)); kb=$((kb+${k:-0})) ;;
+      .tmp) nr=$((nr+1)); krs=$((krs+${k:-0})) ;;
+      *) nk=$((nk+1)); kk=$((kk+${k:-0})); bykind="$bykind$p ${k:-0}$nl" ;;
     esac
-    k=$(perl -e 'alarm shift; exec @ARGV' "$step" du -sk "$d" 2>/dev/null | cut -f1)
-    if [ "$dry" = 1 ]; then n=$((n+1)); kb=$((kb+${k:-0})); continue; fi
-    rm -rf -- "${root:?}/${b:?}" 2>/dev/null && { n=$((n+1)); kb=$((kb+${k:-0})); }
-  done <<EOF
-$(perl -e 'alarm shift; exec @ARGV' "$(_ut_left)" find "$root" -maxdepth 1 \( -name 'tmp.*' -o -name '.tmp*' \) -type d -mmin +"$USER_TMP_IDLE_MIN" 2>/dev/null)
-EOF
-  echo "mac-cleanup: user tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n tmp.* dir(s) idle over ${USER_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}'), and $nr .tmp* test dir(s), $(awk -v k="$krs" 'BEGIN{printf "%.1fG", k/1048576}') ($root)$([ "$nlive" -gt 0 ] && echo "; kept $nlive whose holder-lock pid is alive")$([ "$capped" = 1 ] && echo "; capped at $max this tick, the rest next tick")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget, the rest next tick (verdict=user_tmp_budget_spent)"); setup (open dirs) ${t_setup}s of the ${budget}s budget (verdict=user_tmp_reaped)"
+  done <<< "$look"
+  n_over=$((n_over + unlisted))
+  USER_TMP_REAPED=$((n + nr + nk)); USER_TMP_REAPED_KB=$((kb + krs + kk)); USER_TMP_OVER=$((n_over + capped))
+  echo "mac-cleanup: user tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n tmp.* dir(s) idle over ${USER_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}'), and $nr .tmp* test dir(s), $(awk -v k="$krs" 'BEGIN{printf "%.1fG", k/1048576}'), and $nk left by our own tools, $(awk -v k="$kk" 'BEGIN{printf "%.1fG", k/1048576}') by du, less on the disk where files are clones ($root)$([ "$nlive" -gt 0 ] && echo "; kept $nlive whose holder-lock pid is alive")$([ "$n_fresh" -gt 0 ] && echo "; kept $n_fresh written inside the window")$([ "$n_unsaved" -gt 0 ] && echo "; kept $n_unsaved holding a checkout with unsaved work (verdict=user_tmp_unsaved_work_kept)")$([ "$n_unk" -gt 0 ] && echo "; kept $n_unk whose walk ran past ${step}s")$([ "$capped" = 1 ] && echo "; capped at $max this tick, the rest next tick")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget, the rest next tick (verdict=user_tmp_budget_spent)"); setup (open files, listing) ${t_setup}s of the ${budget}s budget (verdict=user_tmp_reaped)"
+  [ -z "$bykind" ] || echo "mac-cleanup:   user tmp by kind: $(printf '%s' "$bykind" | awk '{ n[$1]++; k[$1]+=$2 } END { for (x in n) printf "%d %s %d %.1fG\n", k[x], x, n[x], k[x]/1048576 }' | sort -rn | head -10 | awk '{ printf "%s%s* %s (%s)", s, $2, $3, $4; s=", " }')"
+  echo "mac-cleanup:   user tmp: $all entries; not covered by any rule, never deleted: ${unknown:-none} (verdict=user_tmp_unknown_kinds)"
+}
+
+# ── the temp arms, in the tick and in a pass of their own ───────────────────
+# The three arms over temp folders had about 60 s an hour between them: in 30 runs to
+# 2026-12-25 user tmp and lane tmp were skipped 13 times, claude tmp 4 times, and one
+# that did run left 2,775 dirs and 7,287 sessions unreached. What the tick cannot reach goes to
+# one detached pass (bg_pass_start), with the same arms and the same rules.
+TEMP_PASS_S=${AMUX_CLEANUP_TEMP_PASS_S:-1500}   # 0 turns the pass off
+TEMP_PASS_PLAN=${AMUX_CLEANUP_TEMP_PASS_PLAN:-"claude_tmp:500 user_tmp:600 lane_tmp:400"}
+temp_arms() { # <claude idle hours> <dry:0|1>: sets TEMP_SKIPPED, the arms there was no time for
+  TEMP_SKIPPED=""
+  if tick_arm "claude tmp"; then
+    # The quota pass is a share of the arm's budget, so shrink both in proportion.
+    local ct_left=$TICK_ARM_SHARE
+    if [ "$CLAUDE_TMP_BUDGET_S" -gt "$ct_left" ]; then
+      CLAUDE_TMP_QUOTA_BUDGET_S=$(( CLAUDE_TMP_QUOTA_BUDGET_S * ct_left / CLAUDE_TMP_BUDGET_S )); CLAUDE_TMP_BUDGET_S=$ct_left
+    fi
+    reap_claude_tmp "$CLAUDE_TMP_ROOT" "$1" "$2"
+  else TEMP_SKIPPED="claude tmp"; fi
+  if [ "${AMUX_CLEANUP_USER_TMP:-1}" = 1 ]; then
+    if tick_arm "user tmp" USER_TMP_BUDGET_S; then reap_user_tmp "$2"; else TEMP_SKIPPED="${TEMP_SKIPPED:+$TEMP_SKIPPED, }user tmp"; fi
+  fi
+  if [ "${AMUX_CLEANUP_LANE_TMP:-1}" = 1 ]; then
+    if tick_arm "lane tmp" LANE_TMP_BUDGET_S; then reap_lane_tmp "$2"; else TEMP_SKIPPED="${TEMP_SKIPPED:+$TEMP_SKIPPED, }lane tmp"; fi
+  fi
+}
+temp_pass_bg() { # <claude idle hours> <dry:0|1>: after temp_arms
+  local left=$(( ${CLAUDE_TMP_OVER:-0} + ${USER_TMP_OVER:-0} + ${LANE_TMP_OVER:-0} ))
+  [ "$2" != 1 ] && [ "$TEMP_PASS_S" -gt 0 ] || return 0
+  [ -n "$TEMP_SKIPPED" ] || [ "$left" -gt 0 ] || return 0
+  bg_pass_start temp "$TEMP_PASS_S" AMUX_CLEANUP_TEMP_PASS=1 AMUX_CLEANUP_TEMP_PASS_S="$TEMP_PASS_S" AMUX_CLEANUP_TEMP_PASS_PLAN="$TEMP_PASS_PLAN" \
+    AMUX_CLEANUP_CLAUDE_TMP_ROOT="$CLAUDE_TMP_ROOT" AMUX_CLEANUP_CLAUDE_PROJECTS="$CLAUDE_PROJECTS" AMUX_CLEANUP_CLAUDE_TMP_IDLE_H="$1" \
+    AMUX_CLEANUP_CLAUDE_TMP_UNSIZABLE_WAIT_S="$CLAUDE_TMP_UNSIZABLE_WAIT_S" AMUX_CLEANUP_CLAUDE_TMP_QUOTA_GB="$CLAUDE_TMP_QUOTA_GB" \
+    AMUX_CLEANUP_USER_TMP_ROOT="$USER_TMP_ROOT" AMUX_CLEANUP_USER_TMP_IDLE_MIN="$USER_TMP_IDLE_MIN" \
+    AMUX_CLEANUP_LANE_TMP_ROOT="$LANE_TMP_ROOT" AMUX_CLEANUP_LANE_TMP_IDLE_MIN="$LANE_TMP_IDLE_MIN" AMUX_CLEANUP_LANE_TMP_NOTICE_CMD="$LANE_TMP_NOTICE_CMD" || return 0
+  echo "mac-cleanup: temp pass: skipped this tick: ${TEMP_SKIPPED:-none}; not judged: claude tmp ${CLAUDE_TMP_OVER:-0}, user tmp ${USER_TMP_OVER:-0}, lane tmp ${LANE_TMP_OVER:-0}; one background pass of up to ${TEMP_PASS_S}s started (pid $BG_PASS_PID, log $STATE_DIR/temp-pass.log) (verdict=temp_pass_started)"
+}
+temp_pass_run() { # <dry:0|1>: the pass itself
+  # tick_arm shares the pass's budget out as it does the tick's; what one arm does
+  # not use goes to the next. Setup and single steps may wait longer than in a tick.
+  TICK_BUDGET_S=$TEMP_PASS_S; TICK_RESERVE_S=0; TICK_ARM_PLAN=$TEMP_PASS_PLAN
+  CLAUDE_TMP_BUDGET_S=$TEMP_PASS_S; CLAUDE_TMP_QUOTA_BUDGET_S=$(( TEMP_PASS_S * 2 / 5 ))   # more for whole sessions: 7,408 waited on 2026-12-25, about 5 judged a second
+  USER_TMP_BUDGET_S=$TEMP_PASS_S; USER_TMP_LSOF_S=120; USER_TMP_STEP_S=30
+  LANE_TMP_BUDGET_S=$TEMP_PASS_S; LANE_TMP_REFS_S=120; LANE_TMP_WALK_S=60
+  # Twice the tick's cap: 6,300 dirs were waiting on 2026-12-25, a few files each,
+  # and the pass spreads them over minutes. The cap is there for fseventsd, which a
+  # burst of 11,781 deletions took from 9 to 57 GB. The lane cap is not raised.
+  USER_TMP_MAX=$(( USER_TMP_MAX * 2 ))
+  temp_arms "$CLAUDE_TMP_IDLE_H" "$1"
+  tick_mark end
+  local kb=$(( ${CLAUDE_TMP_REAPED_KB:-0} + ${USER_TMP_REAPED_KB:-0} + ${LANE_TMP_REAPED_KB:-0} ))
+  bg_pass_done temp "mac-cleanup: temp pass: done in ${SECONDS}s, removed $(( ${CLAUDE_TMP_REAPED:-0} + ${USER_TMP_REAPED:-0} + ${LANE_TMP_REAPED:-0} )) of $(( ${CLAUDE_TMP_FOUND:-0} + ${USER_TMP_FOUND:-0} + ${LANE_TMP_FOUND:-0} )), $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}') by du, $(( ${CLAUDE_TMP_OVER:-0} + ${USER_TMP_OVER:-0} + ${LANE_TMP_OVER:-0} )) not judged (removed/not judged: claude tmp ${CLAUDE_TMP_REAPED:-0}/${CLAUDE_TMP_OVER:-0}, user tmp ${USER_TMP_REAPED:-0}/${USER_TMP_OVER:-0}, lane tmp ${LANE_TMP_REAPED:-0}/${LANE_TMP_OVER:-0}; skipped ${TEMP_SKIPPED:-none}) (verdict=temp_pass_done)"
 }
 
 # Over <cap> of build cache in docker context <ctx>, prune cache unused for
@@ -4450,10 +4659,10 @@ arm_plan_for_disk() {
 [ "${AMUX_CLEANUP_LIB_ONLY:-0}" = "1" ] && return 0 2>/dev/null
 if [ "${AMUX_CLEANUP_WORKTREE_PASS:-0}" = 1 ]; then   # worktree_pass_bg: this arm alone, then done
   reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"
-  echo "mac-cleanup: worktree pass: done in ${SECONDS}s, removed ${WORKTREES_REAPED} of ${WORKTREES_FOUND}, ${WORKTREES_OVER:-0} not judged (verdict=worktree_pass_done)"
-  rm -f -- "${STATE_DIR:?}/worktree-pass.pid"
+  bg_pass_done worktree "mac-cleanup: worktree pass: done in ${SECONDS}s, removed ${WORKTREES_REAPED} of ${WORKTREES_FOUND}, ${WORKTREES_OVER:-0} not judged (verdict=worktree_pass_done)"
   exit 0
 fi
+if [ "${AMUX_CLEANUP_TEMP_PASS:-0}" = 1 ]; then temp_pass_run "$DRY"; exit 0; fi   # temp_pass_bg: the temp arms, then done
 
 # Counters the cleanup arms set. Zero here, because tick_arm can skip any arm and
 # the report and done line below read them under set -u.
@@ -4524,6 +4733,34 @@ fseventsd_reading() {
 # escalated the tick's own aftermath as a root cause (RCA 20261012-161555: 83% CPU
 # right after 2 targets / 7.8G were reaped, 5-15% a few minutes later).
 fse_pre=$($FSEVENTSD_CMD 2>/dev/null)
+# Who feeds fseventsd, asked before the slow arms (2026-12-25): it is a 15 to 20 s
+# sample, and after them 6 of 30 runs had no time left for it. It also sees the
+# machine's own churn this way, not what this tick deletes. Sets churn_measured
+# (1 sampled, 0 no time; empty until it is asked), churn and the units of its counts.
+churn_measured=""; churn=""
+fse_census() {
+  # In this shell, not $(...): churn_census sets CHURN_COMPLETE, which a subshell would lose.
+  local churn_f; churn_f=$(mktemp "${TMPDIR:-/tmp}/churn-out.XXXXXX")
+  churn_unit="files modified in ${CHURN_MIN}m"; churn_top_unit="files in ${CHURN_MIN}m"; churn_floor=$CHURN_FILES
+  churn_measured=1
+  if ! tick_arm "fseventsd churn census" CHURN_BUDGET_S; then CHURN_COMPLETE=no; churn_measured=0; : > "$churn_f"
+  elif [ -n "$CHURN_SAMPLE_CMD" ]; then
+    churn_s=$CHURN_SAMPLE_S; [ "$churn_s" -le "$CHURN_BUDGET_S" ] 2>/dev/null || churn_s=$CHURN_BUDGET_S
+    # The census floor is per CHURN_MIN minutes; scale it to the sample window.
+    churn_floor=$(( (CHURN_FILES * churn_s + CHURN_MIN * 60 - 1) / (CHURN_MIN * 60) )); [ "$churn_floor" -ge 1 ] || churn_floor=1
+    churn_unit="FSEvents in ${churn_s}s"; churn_top_unit=$churn_unit
+    churn_sample "$churn_s" "$churn_floor" > "$churn_f"
+    echo "mac-cleanup:   fseventsd feed: sampled FSEvents for ${churn_s}s under $CHURN_SAMPLE_ROOTS, deletions included (verdict=fseventsd_churn_sampled)"
+  else
+    churn_census "$CHURN_ROOTS" "$CHURN_MIN" "$CHURN_BUDGET_S" "$CHURN_FILES" > "$churn_f"
+  fi
+  churn=$(cat "$churn_f"); rm -f -- "${churn_f:?}"
+  tick_mark "agents and shells"
+}
+if [ -n "$fse_pre" ]; then
+  fse_c=${fse_pre#* }; fse_c=${fse_c%%.*}
+  if needs_reboot "${fse_pre%% *}" "$FSEVENTSD_REBOOT_GB" || [ "${fse_c:-0}" -ge "$FSEVENTSD_CPU_PCT" ] 2>/dev/null; then fse_census; fi
+fi
 
 # ── act: purge ───────────────────────────────────────────────────────────────
 purged=no
@@ -4657,6 +4894,11 @@ if [ "$tgt_idle" != "$TARGET_IDLE_H" ]; then
   echo "mac-cleanup: disk tight (${tgt_free}G free, under ${TARGET_TIGHT_FREE_GB}G): build output idle ${tgt_idle}h is reclaimable this tick, not ${TARGET_IDLE_H}h"
 fi
 WORKTREES_RAN=0
+# A temp pass still running has these three arms, so their shares go to the others.
+TEMP_LEFT=0
+if bg_pass_live temp; then
+  TEMP_LEFT=1; TICK_ARM_PLAN=$(printf '%s\n' $TICK_ARM_PLAN | grep -vE '^(claude|user|lane)_tmp:' | tr '\n' ' ')
+fi
 plan_now=$(arm_plan_for_disk "$tgt_free" "$DISK_FLOOR_GB" "$TICK_ARM_PLAN")
 if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
   TICK_ARM_PLAN=$plan_now
@@ -4685,28 +4927,28 @@ fi
 ctmp_idle=$CLAUDE_TMP_IDLE_H
 if [ "$tgt_idle" != "$TARGET_IDLE_H" ] && [ "$ctmp_idle" -gt 0 ] && [ "$CLAUDE_TMP_TIGHT_IDLE_H" -lt "$ctmp_idle" ]; then ctmp_idle=$CLAUDE_TMP_TIGHT_IDLE_H; fi
 [ "$tgt_idle" = "$TARGET_IDLE_H" ] || CLAUDE_TMP_UNSIZABLE_WAIT_S=0   # short of disk: the session too big to size is tried every tick
-if tick_arm "claude tmp"; then
-  # The quota pass is a share of the arm's budget, so shrink both in proportion.
-  ct_left=$TICK_ARM_SHARE
-  if [ "$CLAUDE_TMP_BUDGET_S" -gt "$ct_left" ]; then
-    CLAUDE_TMP_QUOTA_BUDGET_S=$(( CLAUDE_TMP_QUOTA_BUDGET_S * ct_left / CLAUDE_TMP_BUDGET_S )); CLAUDE_TMP_BUDGET_S=$ct_left
-  fi
-  reap_claude_tmp "$CLAUDE_TMP_ROOT" "$ctmp_idle" "$DRY"
+if [ "$TEMP_LEFT" = 1 ]; then
+  echo "mac-cleanup: claude tmp, user tmp and lane tmp: left to the background pass (pid $(bg_pass_pid temp)); it last said: $(tail -1 "$STATE_DIR/temp-pass.log" 2>/dev/null | cut -c1-200) (verdict=temp_pass_running)"
+else
+  temp_arms "$ctmp_idle" "$DRY"
+  temp_pass_bg "$ctmp_idle" "$DRY"
 fi
-[ "${AMUX_CLEANUP_USER_TMP:-1}" = 1 ] && tick_arm "user tmp" USER_TMP_BUDGET_S && reap_user_tmp "$DRY"
-[ "${AMUX_CLEANUP_LANE_TMP:-1}" = 1 ] && tick_arm "lane tmp" LANE_TMP_BUDGET_S && reap_lane_tmp "$DRY"
 # Its own section, so its time is not billed to lane tmp (Mac self RCA 20261208-014626).
 tick_mark "idle vms"
-VMS_STOPPED=0
-vm_level=$($PRESSURE_CMD 2>/dev/null); case "$vm_level" in ''|*[!0-9]*) vm_level=-1 ;; esac
-vm_level=$(vm_arm_pressure "${level:-}" "$vm_level")
-if [ "$vm_level" -ge 2 ]; then stop_idle_vms "$DRY" "memory pressure $vm_level"; stop_idle_docker_desktop "$DRY" "memory pressure $vm_level"
-elif [ "$tgt_idle" != "$TARGET_IDLE_H" ]; then stop_idle_vms "$DRY" "disk under ${TARGET_TIGHT_FREE_GB}G"; fi
+idle_vms_step() {
+  local vm_level; vm_level=$($PRESSURE_CMD 2>/dev/null); case "$vm_level" in ''|*[!0-9]*) vm_level=-1 ;; esac
+  vm_level=$(vm_arm_pressure "${level:-}" "$vm_level")
+  if [ "$vm_level" -ge 2 ]; then stop_idle_vms "$DRY" "memory pressure $vm_level"; stop_idle_docker_desktop "$DRY" "memory pressure $vm_level"
+  elif [ "$tgt_idle" != "$TARGET_IDLE_H" ]; then stop_idle_vms "$DRY" "disk under ${TARGET_TIGHT_FREE_GB}G"; fi
+}
+closing_step "idle vms" 200 60 idle_vms_step || true
 # The scan is capped with the budget (Mac self RCA 20261127-095953): only the
 # budget was, so a 60s scan ran on a 23-28s share and skipped the census after it.
 [ "$WORKTREES_RAN" = 1 ] || { tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S && reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"; }
 
 # ── act: thin APFS local snapshots when the disk is tight ────────────────────
+tick_mark "snapshots"
+thin_snapshots_step() {
 disk_free_gb=$(df -k /System/Volumes/Data 2>/dev/null | awk 'NR==2{ printf "%.1f", $4/1048576 }')
 case "$disk_free_gb" in ''|*[!0-9.]*) disk_free_gb=-1 ;; esac
 snaps_before=$($SNAP_LIST_CMD 2>/dev/null | tail -n +2 | grep -c . )
@@ -4731,6 +4973,9 @@ elif should_thin "$disk_free_gb" "$SNAPSHOT_FLOOR_GB"; then
 else
   echo "mac-cleanup: snapshots ${snaps_before}, free ${disk_free_gb}G at or above the ${SNAPSHOT_FLOOR_GB}G floor — not thinned"
 fi
+}
+closing_step "snapshots" 90 45 thin_snapshots_step || true
+tick_mark "family and fseventsd"
 
 # ── report: the largest process FAMILY, which per-process ranking cannot see ──
 phys_kb=$(awk -v b="$(sysctl -n hw.memsize 2>/dev/null || echo 0)" 'BEGIN{ printf "%d", b/1024 }')
@@ -4795,22 +5040,8 @@ if [ -n "$fse_reading" ]; then
   fi
   if [ "$fse_hot" = 1 ]; then
     echo "mac-cleanup: fseventsd holds ${fse_gb}G at ${fse_cpu:-?}% CPU and is SIP-protected; the feed and the owner's remedy follow"
-    # In this shell, not $(...): churn_census sets CHURN_COMPLETE, which a subshell would lose.
-    churn_f=$(mktemp "${TMPDIR:-/tmp}/churn-out.XXXXXX")
-    churn_unit="files modified in ${CHURN_MIN}m"; churn_top_unit="files in ${CHURN_MIN}m"; churn_floor=$CHURN_FILES
-    churn_measured=1
-    if ! tick_arm "fseventsd churn census" CHURN_BUDGET_S; then CHURN_COMPLETE=no; churn_measured=0; : > "$churn_f"
-    elif [ -n "$CHURN_SAMPLE_CMD" ]; then
-      churn_s=$CHURN_SAMPLE_S; [ "$churn_s" -le "$CHURN_BUDGET_S" ] 2>/dev/null || churn_s=$CHURN_BUDGET_S
-      # The census floor is per CHURN_MIN minutes; scale it to the sample window.
-      churn_floor=$(( (CHURN_FILES * churn_s + CHURN_MIN * 60 - 1) / (CHURN_MIN * 60) )); [ "$churn_floor" -ge 1 ] || churn_floor=1
-      churn_unit="FSEvents in ${churn_s}s"; churn_top_unit=$churn_unit
-      churn_sample "$churn_s" "$churn_floor" > "$churn_f"
-      echo "mac-cleanup:   fseventsd feed: sampled FSEvents for ${churn_s}s under $CHURN_SAMPLE_ROOTS, deletions included (verdict=fseventsd_churn_sampled)"
-    else
-      churn_census "$CHURN_ROOTS" "$CHURN_MIN" "$CHURN_BUDGET_S" "$CHURN_FILES" > "$churn_f"
-    fi
-    churn=$(cat "$churn_f"); rm -f -- "${churn_f:?}"
+    # Usually sampled before the arms (fse_census there); here when it only got hot since.
+    [ -n "$churn_measured" ] || fse_census
     if [ "${CHURN_DELIVERED:-unknown}" = no ]; then
       # The sample cannot see the feed: fseventsd delivered none of the control
       # files, so whatever it did report is a fraction of the churn and an empty
@@ -5019,8 +5250,8 @@ else
   stamp=$(date +%Y%m%d-%H%M%S)
   bundle="$STATE_DIR/rca/$stamp.md"
   mkdir -p "$STATE_DIR/rca"
-  pmap=$(pane_map)
-  {
+  write_bundle() {
+    pmap=$(pane_map)
     echo "# Mac resource RCA bundle $stamp"
     echo; echo "## Still constrained after the tick's symptom fixes"; printf '%s\n' "$verdicts" | sed 's/^/- /'
     echo; echo "## What the tick already did"
@@ -5063,7 +5294,11 @@ else
       echo "(allocated is what the disk actually holds; a sparse VM disk's apparent size is its ceiling, not its use)"
     fi
     echo; echo "## Full tick output"; echo "~/.amux/logs/mac-cleanup-tick.last"
-  } > "$bundle"
+  }
+  # Its notes go to the tick's output, not into the bundle: a cut one says so in both.
+  bundle_step() { write_bundle > "$bundle"; }
+  closing_step "rca bundle" 180 35 bundle_step || {
+    { echo; echo "(cut short: the tick's closing part ran out of time, so what should follow was not measured)"; printf '%s\n' "$verdicts" | sed 's/^/- /'; } >> "$bundle"; }
   grep -a 'verdict=vm_container_writer\|verdict=open_file_writer' "$bundle" | sed 's/^- /mac-cleanup: disk writer /'
   [ "$DRY" = "1" ] || note_cleared_classes "$STATE" "$verdicts" "$now"
   while IFS= read -r v; do
@@ -5077,6 +5312,12 @@ else
     if ! escalation_due "$STATE" "$cls" "$now" "$ESCALATE_COOLDOWN_H"; then
       echo "mac-cleanup: constraint $v — escalation suppressed (last $cls escalation under ${ESCALATE_COOLDOWN_H}h ago)"; continue
     fi
+    send_s=$(( TICK_CLOSE_S - SECONDS ))
+    if [ "$send_s" -lt 3 ]; then
+      echo "mac-cleanup: constraint $v, escalation left to the next tick: ${SECONDS}s used and the closing part ends at ${TICK_CLOSE_S}s (verdict=tick_closing_out_of_time)"
+      CLOSING_CUT="${CLOSING_CUT:+$CLOSING_CUT,}escalation_$cls"; continue
+    fi
+    [ "$send_s" -le "${ESCALATE_SEND_S:=30}" ] || send_s=$ESCALATE_SEND_S
     msg="$STATE_DIR/rca/$stamp.$cls.msg"; cardf="$STATE_DIR/rca/$stamp.$cls.card"
     nowsnap="disk=${disk_now}G burn=${burn_txt} load15=${load15}/${ncpu} pressure=${level_now} swap_free=${swap_free_now}MB"
     plast=$(state_get "$STATE" "esc_$cls"); pstamp=$(state_get "$STATE" "esc_${cls}_stamp"); psnap=$(state_get "$STATE" "esc_${cls}_snap")
@@ -5091,7 +5332,7 @@ else
     fi
     escalation_message "$cls" "$v" "$bundle" "$cardf" "$nowsnap" "$page" "$pcard" "$psnap" > "$msg"
     cmd=${ESCALATE_CMD//TARGET/$ESCALATE_TO}; cmd=${cmd//FILE/$msg}
-    if sendout=$($cmd 2>&1); then
+    if sendout=$(perl -e 'alarm shift; exec @ARGV; exit 127' "$send_s" $cmd 2>&1); then
       state_put "$STATE" "esc_$cls=$now" "esc_${cls}_stamp=$stamp" "esc_${cls}_snap=$nowsnap" "sendfail_$cls=0"; escalated=$((escalated+1))
       [ "$cls" = fseventsd ] && [ -n "${fse_pid:-}" ] && state_put "$STATE" "esc_fseventsd_pid=$fse_pid"
       [ "$cls" = crashes ] && [ -n "${RESPAWN_ESC_KEY:-}" ] && state_put "$STATE" "esc_respawn_key=$RESPAWN_ESC_KEY"
@@ -5116,5 +5357,7 @@ if [ "$SECONDS" -ge "$TICK_WARN_S" ]; then
   echo "mac-cleanup: WARN tick took ${SECONDS}s, over ${TICK_WARN_S}s: the scheduler kills it at 600s, so a slower run is lost; tighten the budgets"
 fi
 tick_mark end
-echo "mac-cleanup: done elapsed=${SECONDS}s slowest=${TICK_SLOWEST:-none} purge=${purged%% *} agents_restarted=${agents_restarted}/${agents_checked} stale_shells=${stale_killed} sqlite_orphans=${sqlite_stopped} targets_reaped=${TARGETS_REAPED} claude_tmp_reaped=${CLAUDE_TMP_REAPED:-0} cpu_restarted=${CPU_RESTARTED:-0} test_orphans=${TEST_ORPHANS_STOPPED:-0} crash_pruned=${CRASH_PRUNED:-0} util_reniced=${UTIL_RENICED:-0} daemons_demoted=${DEMOTED:-0} reclaim_started=${reclaim_started:-0} skipped=${TICK_SKIPPED:-none} overran=${TICK_OVERRAN:-none} sections=${TICK_SECTIONS:-none} constraints=$(printf '%s' "$verdicts" | grep -c . || true) escalated=${escalated} reported=${reported}"
+bg_pass_report worktree
+bg_pass_report temp
+echo "mac-cleanup: done elapsed=${SECONDS}s slowest=${TICK_SLOWEST:-none} purge=${purged%% *} agents_restarted=${agents_restarted}/${agents_checked} stale_shells=${stale_killed} sqlite_orphans=${sqlite_stopped} targets_reaped=${TARGETS_REAPED} claude_tmp_reaped=${CLAUDE_TMP_REAPED:-0} cpu_restarted=${CPU_RESTARTED:-0} test_orphans=${TEST_ORPHANS_STOPPED:-0} crash_pruned=${CRASH_PRUNED:-0} util_reniced=${UTIL_RENICED:-0} daemons_demoted=${DEMOTED:-0} reclaim_started=${reclaim_started:-0} skipped=${TICK_SKIPPED:-none} overran=${TICK_OVERRAN:-none} closing_cut=${CLOSING_CUT:-none} sections=${TICK_SECTIONS:-none} constraints=$(printf '%s' "$verdicts" | grep -c . || true) escalated=${escalated} reported=${reported}"
 exit 0
