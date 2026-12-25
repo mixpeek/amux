@@ -49,7 +49,7 @@ Positions are points from the top-left corner of the page as it is shown.
 
 | Needs | How |
 | --- | --- |
-| A web address signers can open | `AMUX_SIGN_URL`, else the address the owner opens amux at. Only `/pub/` has to be open to them. The settings and the Send step say when the address only works on your own network. |
+| A web address signers can open | `AMUX_SIGN_URL`, else the address the owner opens amux at. Only `/pub/sign` has to be open to them; amux Cloud's front door already lets it through (`cloud/desktop/caddy-public-links.caddy`). The settings and the Send step say when the address only works on your own network. |
 | Email | A connected Gmail account, or any SMTP server (`AMUX_SMTP_*`). With neither, copy each link and give a passcode. |
 | A key for the seal | Made on first use in `~/.amux/signatures/` (0600). Your own certificate: `AMUX_SIGN_SEAL_KEY` and `AMUX_SIGN_SEAL_CERT` (PEM, P-256 or RSA). |
 | A trusted time | An RFC 3161 service (`AMUX_SIGN_TIMESTAMP_URL`, `off` to stop). It gets a checksum, never the document. If it does not answer, the document is sealed without it and says so. |

@@ -4,10 +4,13 @@
 # cookies before anything reaches the app. Imported inside the site block by bootstrap.sh
 # and update.sh.
 #
-# Only /pub/ followed by a link id (32 lowercase hex) skips the door. path_regexp is
+# /pub/sign is where people sign documents (crates/amux-server/src/api/signatures/): the page
+# shows nothing about a document without its link, and nothing inside it without a code.
+#
+# Only /pub/ followed by a link id (32 lowercase hex), or /pub/sign, skips the door. path_regexp is
 # case-sensitive, unlike the `path` matcher: with `handle /pub/*`, /PUB/ and /Pub/x also
 # skipped the door and fell through to amux's dashboard shell (red-team, 2026-10-25).
-@pub_link path_regexp pub_link ^/pub/[0-9a-f]{32}(/|$)
+@pub_link path_regexp pub_link ^/pub/([0-9a-f]{32}|sign)(/|$)
 handle @pub_link {
   request_header -X-Amux-Member
   request_header -X-Amux-Session

@@ -41179,7 +41179,8 @@ async function _craftEnter() {
   const link = window._viewParams || location.hash, open = /[#&]open=([a-z0-9-]{2,40})(?:&|$)/.exec(link), item = /[#&]item=([a-z0-9]{10,40})(?:&|$)/.exec(link);
   if (open) { window._viewParams = null; _craft.kind = open[1]; _craft.tab = 'make'; _craft.item = item ? item[1] : ''; }
   if (!_toolsCache && _craft.kind !== 'signatures') body.innerHTML = '<div class="craft-note">Loading…</div>';
-  if (_craft.kind === 'signatures') _toolsList(true).catch(e => console.warn('[craft] apps not listed', e)); else await _toolsList(true);
+  if (_craft.kind === 'signatures') _toolsList(true).catch(e => console.warn('[craft] apps not listed', e));
+  else await Promise.all([_toolsList(true), _drawLoadSettings()]);   // Draw's own folder, before it is listed
   _craftGo(_craft.kind, _craft.path);
 }
 // Signatures runs in this tab from its own file (signatures.js), loaded the first

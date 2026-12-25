@@ -619,6 +619,8 @@ jobs:
         run: ./scripts/test-amux-cloud.sh
       - name: The Cloud sign-in door queues a page load's burst instead of dropping it
         run: python3 cloud/desktop/test_door_backlog.py
+      - name: only public links and the signing page skip the cloud sign-in door
+        run: python3 cloud/desktop/test_public_links_path.py
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home

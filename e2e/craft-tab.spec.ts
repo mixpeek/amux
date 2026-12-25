@@ -191,6 +191,16 @@ test('Draw is a kind here: its folder lists drawings, and New starts one in the 
   await expect(page.locator('#craft-body h1')).toContainText('Draw');
 });
 
+test('Draw lists the folder the owner keeps drawings in, before Draw was ever opened', async ({ page }, info) => {
+  const dir = path.join(String(info.project.metadata?.home || ''), 'my-drawings');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'plan.excalidraw'), '{"type":"excalidraw","version":2,"elements":[]}');
+  await page.route(/\/api\/prefs\?key=draw_dir$/, r => r.fulfill({ json: { key: 'draw_dir', value: dir } }));
+  await openCraft(page, info);
+  await kind(page, 'Draw').click();
+  await expect(card(page, 'plan.excalidraw')).toHaveCount(1);
+});
+
 test('home finds a kind by what it is for, and offers what is not installed', async ({ page }, info) => {
   await openCraft(page, info);
   await page.locator('#craft-bar .craft-q').fill('signed');
