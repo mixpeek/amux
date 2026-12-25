@@ -115,11 +115,12 @@ resource "aws_cloudformation_stack" "sign_in" {
         Company = {
           Type = "AWS::Cognito::UserPoolIdentityProvider"
           Properties = {
-            UserPoolId       = aws_cognito_user_pool.people.id
-            ProviderName     = var.company_sign_in.name
-            ProviderType     = var.company_sign_in.type
-            IdpIdentifiers   = var.company_sign_in.email_domains
-            AttributeMapping = { email = var.company_sign_in.email_claim }
+            UserPoolId     = aws_cognito_user_pool.people.id
+            ProviderName   = var.company_sign_in.name
+            ProviderType   = var.company_sign_in.type
+            IdpIdentifiers = var.company_sign_in.email_domains
+            # The door admits a verified address only, and Cognito calls a mapped one unverified unless the provider says so.
+            AttributeMapping = { email = var.company_sign_in.email_claim, email_verified = var.company_sign_in.email_verified_claim }
             ProviderDetails = var.company_sign_in.type == "SAML" ? {
               MetadataURL = var.company_sign_in.metadata_url
               IDPSignout  = "true"

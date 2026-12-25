@@ -420,6 +420,10 @@ def account(admin, values, args):
     wanted = set(wanted_standards(values))
     adopt(tf, {a: i for a, i in found.items() if "standards_subscription" not in a or any(w in a for w in wanted)})
     tf.apply(args.yes)
+    # Security Hub calls any port open to the world a failure but 80 and 443. Apps run on 8443, behind the same sign-in.
+    admin_hub = deploy_session(admin, values, args).client("securityhub")
+    admin_hub.update_security_control(SecurityControlId="EC2.18", LastUpdateReason="amux serves its apps on 8443 behind the same sign-in",
+                                      Parameters={"authorizedTcpPorts": {"ValueType": "CUSTOM", "Value": {"IntegerList": [80, 443, 8443]}}})
     say("\nBy hand: each address in alert_emails has an email from AWS to confirm. Until then it gets no alarm.")
 
 
@@ -548,6 +552,8 @@ def delete(admin, values, args):
         if not args.yes and input("This deletes the server, its data and every backup. Type the server's name to go on: ").strip() != tfvar(values["folder"], "server", "name"):
             raise Stop("Nothing was done.")
         let_go_of_ledger(tf, deploy.client("s3"))
+        tf("destroy", "-auto-approve", "-input=false", "-target=aws_instance.server", *tf.vars)
+        guardduty_leaves(deploy.client("ec2"), tf.output("vpc_id"))
         tf("destroy", "-auto-approve", "-input=false", *tf.vars)
         sweep_logs(admin.client("logs"), groups)
     elif args.stage == "account":
@@ -574,6 +580,26 @@ def delete(admin, values, args):
         cfn.get_waiter("stack_delete_complete").wait(StackName=stack_name(values))
         say("Deleted. Its key is destroyed in 7 days, the shortest AWS allows. The account defaults stay as they are.")
     say("Check with: stack.py leftovers")
+
+
+def guardduty_leaves(ec2, vpc, tries=40, wait=15, sleep=time.sleep):
+    """GuardDuty puts an endpoint and a security group of its own in the network for its agent. AWS leaves both behind, and the
+    network can't be deleted around them."""
+    if not vpc:
+        return
+    mine = [{"Name": "vpc-id", "Values": [vpc]}, {"Name": "tag:GuardDutyManaged", "Values": ["true"]}]
+    for i in range(tries):
+        ends = [e for e in ec2.describe_vpc_endpoints(Filters=mine)["VpcEndpoints"] if e["State"].lower() != "deleted"]
+        ready = [e["VpcEndpointId"] for e in ends if e["State"].lower() != "deleting"]
+        if ready:
+            ec2.delete_vpc_endpoints(VpcEndpointIds=ready)
+        if not ends:
+            break
+        sleep(wait)
+    else:
+        raise Stop("GuardDuty's endpoint in %s is still being deleted. Run the same command again in a few minutes." % vpc)
+    for g in ec2.describe_security_groups(Filters=mine)["SecurityGroups"]:
+        ec2.delete_security_group(GroupId=g["GroupId"])
 
 
 LEDGER_PARTS = ("aws_s3_bucket.ledger", "aws_s3_bucket_object_lock_configuration.ledger", "aws_s3_bucket_server_side_encryption_configuration.ledger",
@@ -730,7 +756,7 @@ GLOBAL = [
     ("iam", "list_policies", {"Scope": "Local"}, "Policies", "PolicyName", None),
     ("iam", "list_users", {}, "Users", "UserName", None),
     ("iam", "list_instance_profiles", {}, "InstanceProfiles", "InstanceProfileName", None),
-    ("route53", "list_hosted_zones", {}, "HostedZones", "Name", None),
+    ("route53", "list_hosted_zones", {}, lambda r: [dict(z, Id=z["Id"].split("/")[-1]) for z in r.get("HostedZones") or []], "Id", None),
     ("cloudfront", "list_distributions", {}, lambda r: r.get("DistributionList", {}).get("Items", []), "Id", None),
 ]
 

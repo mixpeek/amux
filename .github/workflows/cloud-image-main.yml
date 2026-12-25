@@ -27,6 +27,9 @@ on:
       - '.dockerignore'
       - 'skills/**'
       - 'scripts/**'
+      # A pinned server behind an AWS load balancer runs these from the commit its image was built from.
+      - 'cloud/desktop/**'
+      - 'cloud/aws/server/**'
   workflow_dispatch:
 
 # A build that started finishes; of those waiting behind it, only the newest is

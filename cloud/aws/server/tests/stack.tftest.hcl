@@ -96,8 +96,8 @@ run "rehearsal" {
     error_message = "The deploy role may only touch roles under this name, so every role has to have it."
   }
   assert {
-    condition     = one(aws_s3_bucket_object_lock_configuration.door_logs.rule).default_retention[0].mode == "GOVERNANCE" && strcontains(aws_s3_bucket_policy.door_logs.policy, "loadbalancer/app/team/*")
-    error_message = "The front door's logs are locked, and come from this load balancer alone."
+    condition     = strcontains(aws_s3_bucket_policy.door_logs.policy, "OnlyDeployMayForget") && strcontains(aws_s3_bucket_policy.door_logs.policy, "elasticloadbalancing:us-east-2:111122223333:loadbalancer/*")
+    error_message = "Only the deploy role deletes the front door's logs, and only this account's load balancer adds to them."
   }
   assert {
     condition     = aws_route53_zone.site.name == "team.example.com" && aws_route53_zone.site.force_destroy && contains(aws_route53_record.issuers.records, "0 issue \"amazon.com\"") && one(aws_route53_record.site.alias).name == aws_lb.door.dns_name && aws_route53_record.certificate.name == "_a.team.example.com."
@@ -148,7 +148,7 @@ run "rehearsal" {
 run "live" {
   variables { environment = "live" }
   assert {
-    condition     = !aws_route53_zone.site.force_destroy && aws_instance.server.disable_api_termination && !aws_instance.server.root_block_device[0].delete_on_termination && aws_lb.door.enable_deletion_protection && !aws_s3_bucket.backups.force_destroy && !aws_backup_vault.daily.force_destroy && aws_backup_vault_lock_configuration.daily.min_retention_days == 7 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].days == 30 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.door_logs.rule).default_retention[0].mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.ledger.rule).default_retention[0].days == 400 && aws_cognito_user_pool.people.deletion_protection == "ACTIVE"
+    condition     = !aws_route53_zone.site.force_destroy && aws_instance.server.disable_api_termination && !aws_instance.server.root_block_device[0].delete_on_termination && aws_lb.door.enable_deletion_protection && !aws_s3_bucket.backups.force_destroy && !aws_backup_vault.daily.force_destroy && aws_backup_vault_lock_configuration.daily.min_retention_days == 7 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].days == 30 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.ledger.rule).default_retention[0].days == 400 && aws_cognito_user_pool.people.deletion_protection == "ACTIVE"
     error_message = "A live server keeps every protection."
   }
 }
@@ -186,6 +186,14 @@ run "company_sign_in" {
     condition     = strcontains(aws_cloudformation_stack.sign_in.template_body, "{{resolve:secretsmanager:") && jsondecode(aws_cloudformation_stack.sign_in.template_body).Resources.Client.Properties.SupportedIdentityProviders == ["COGNITO", "Company"]
     error_message = "The provider's secret is a reference, and people may sign in either way."
   }
+}
+
+run "company_sign_in_for_any_address" {
+  command = plan
+  variables {
+    company_sign_in = { type = "SAML", name = "Company", second_factor_confirmed = true, metadata_url = "https://login.example.com/metadata" }
+  }
+  expect_failures = [var.company_sign_in]
 }
 
 run "company_sign_in_without_a_second_factor" {

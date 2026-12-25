@@ -37,7 +37,11 @@ while [ $# -gt 0 ]; do case "$1" in -K) cfg=$(cat) ;; -d) body=$2 ;; esac; shift
 case "$all $cfg" in
   *api/identity*) t=$(sed -n 's/.*amux_member=\([A-Za-z0-9]*\).*/\1/p' <<< "$cfg"); s=$(cat "/srv/scopes/$t" 2>/dev/null) || { echo '{}'; exit 0; }
     printf '{"is_local_member":true,"access_scope":{"level":"%s","name":"%s"}}\n' "${s%%:*}" "${s#*:}" ;;
-  *api/org/invites*) t=tok$RANDOM$RANDOM; jq -r 'if .scope_level=="global" then "global" else .scope_level+":"+.scope_name end' <<< "$body" > "/srv/scopes/$t"; echo "{\"token\":\"$t\"}" ;;
+  *api/groups/*/config*) g=$(sed -n 's|.*api/groups/\([^/]*\)/config.*|\1|p' <<< "$all")
+    case "$all" in *PATCH*) [[ "$cfg" == *X-Amux-Front-Door-Owner* ]] || exit 22; mkdir -p /srv/groups; jq -r .department <<< "$body" > "/srv/groups/$g" ;; *) printf '{"department":"%s","goal":""}\n' "$(cat "/srv/groups/$g" 2>/dev/null)" ;; esac ;;
+  # amux itself: nobody joins a group it has never heard of.
+  *api/org/invites*) g=$(jq -r 'select(.scope_level=="group").scope_name' <<< "$body"); [[ -z "$g" || -s "/srv/groups/$g" ]] || { echo '{"error":"scope target does not exist"}'; exit 0; }
+    t=tok$RANDOM$RANDOM; jq -r 'if .scope_level=="global" then "global" else .scope_level+":"+.scope_name end' <<< "$body" > "/srv/scopes/$t"; echo "{\"token\":\"$t\"}" ;;
   *127.0.0.1:8890/_door/health*) printf 200 ;;
   *127.0.0.1:8890/_door/check*) printf 401 ;;
   *box.example.com*) cat /srv/from-here ;;
@@ -111,6 +115,10 @@ done
 run AMUX_STAFF_USERS=lee; ok "someone who left can still open a session" '[[ $rc == 0 && "$(getent passwd dana | cut -d: -f7)" == */nologin && "$(chage -l dana | sed -n "s/^Account expires.*: //p")" != never && "$(getent passwd lee | cut -d: -f7)" == /bin/bash ]]'
 echo 1 > /srv/egress-rc; run; ok "a server whose way out is open was called finished" '[[ $rc == 1 ]] && grep -q verdict=edge_not_locked /tmp/out.log'; echo 0 > /srv/egress-rc
 printf 401 > /srv/from-here; run; ok "a Caddy that answers this machine was called finished" '[[ $rc == 1 ]] && grep -q verdict=alb_edge_wrong /tmp/out.log'; printf 403 > /srv/from-here
+echo Kept > /srv/groups/ops; run; ok "a group's own settings were written over" '[[ "$(cat /srv/groups/ops)" == Kept ]]'
+run "AMUX_ALB_COMPANY=Company:example.com,example.org"; ok "the customer's own sign-in did not reach the door with its domains" '[[ $rc == 0 && "$(jq -c .company /etc/amux-door/alb.json)" == "{\"name\":\"Company\",\"domains\":[\"example.com\",\"example.org\"]}" ]]'
+run "AMUX_ALB_COMPANY=Company:"; ok "a customer's sign-in for any address was accepted" '[[ $rc != 0 ]]'
+run; ok "a door with no company sign-in names one" '[[ "$(jq -c .company /etc/amux-door/alb.json)" == null ]]'
 run "AMUX_MEMBERS=lee@example.com:group:ops"; ok "a person taken off the list is still in" '[[ $rc == 0 && "$(cut -d" " -f1 /etc/amux-door/members)" == lee@example.com ]]'
 
 # 3. No way back by accident.

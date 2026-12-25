@@ -22,6 +22,13 @@ export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
 INSTANCE=$(cat /sys/devices/virtual/dmi/id/board_asset_tag)   # the instance's own id, from the hardware
 [[ "$INSTANCE" =~ ^i-[0-9a-f]+$ ]] || { say "FATAL: verdict=not_an_ec2_instance"; exit 1; }
 
+# ── root work, recorded (root_command.py) ──
+# First, so a setup that stops later can still be looked into the recorded way.
+install -m 755 "$HERE/root_command.py" "$LIB/root_command.py"
+printf '%s\n' "$(conf .audit)" > "$STATE/audit-log"; printf '%s\n' "$REGION" > "$STATE/region"
+# This machine's own name, which nothing on this network resolves. sudo looks it up every time.
+grep -qE "[[:space:]]$(hostname)([[:space:]]|$)" /etc/hosts || echo "127.0.1.1 $(hostname)" >> /etc/hosts
+
 # ── secrets ──
 # They are put in by hand after the server exists (README.md), so a first boot waits for them, for up to an hour.
 secret() {  # arn -> value on stdout, or status 3 while it has none
@@ -77,7 +84,13 @@ if [[ -n "$FROM" && "$FROM" != "$INSTANCE" && ! -e "$STATE/restored-$INSTANCE" ]
   id amux &>/dev/null || bootstrap     # a new image has no amux yet, and the database needs somewhere to go
   amux_unit stop amux-server.service || true
   rm -f "$STATE"/restore.db*
-  litestream restore -o "$STATE/restore.db" ${AT:+-timestamp "$AT"} "s3://$BUCKET/db/$FROM"
+  # A settings file, because an s3:// address alone makes Litestream ask us-east-1 which region the bucket is in. This network
+  # does not resolve that name, and this server's role may not ask it.
+  printf 'dbs:\n  - path: %s\n    replicas:\n      - {type: s3, bucket: %s, path: db/%s, region: %s}\n' "$STATE/restore.db" "$BUCKET" "$FROM" "$REGION" > "$STATE/restore.yml"
+  if ! litestream restore -config "$STATE/restore.yml" -o "$STATE/restore.db" ${AT:+-timestamp "$AT"} "$STATE/restore.db"; then
+    amux_unit start amux-server.service || true   # on the database it has, so there is a server to look at
+    say "FATAL: verdict=restore_failed from=$FROM at=${AT:-newest}: amux runs on the database it had before"; exit 1
+  fi
   python3 - "$STATE/restore.db" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
@@ -94,6 +107,10 @@ PY
 fi
 bootstrap
 unset ANTHROPIC_API_KEY
+# The image names the commit it was built from, and bootstrap.sh leaves the checkout there. Another commit in the settings
+# means the rest of this file would come from one version and what it installs from another.
+IS=$(git -C "$HERE" rev-parse HEAD)
+[[ "$IS" == "$(conf .commit)" ]] || { say "FATAL: verdict=commit_is_not_the_images commit=$(conf .commit) image_commit=$IS: set amux_commit to the commit the image was built from"; exit 1; }
 
 # ── the continuous copy ──
 # Each server writes under its own id. A server made from a backup would otherwise copy yesterday's database over the
@@ -162,17 +179,16 @@ OnUnitActiveSec=1h
 WantedBy=timers.target
 EOF
 
-# ── root work, recorded (root_command.py). The staff users themselves are cloud/desktop/bootstrap.sh's (AMUX_STAFF_USERS) ──
-install -m 755 "$HERE/root_command.py" "$LIB/root_command.py"
-printf '%s\n' "$(conf .audit)" > "$STATE/audit-log"; printf '%s\n' "$REGION" > "$STATE/region"
-
 # ── the clock ──
 # The door believes a sign-in for two minutes by this clock, so a wrong one refuses everybody. chrony follows AWS's.
 cat > "$LIB/clock.py" <<'EOF'
 import subprocess, sys, boto3
 region, name, instance = sys.argv[1:]
 # chronyc -c tracking: comma separated; field 5 is how far the system clock is from the true time, in seconds.
-off = abs(float(subprocess.run(["chronyc", "-c", "tracking"], capture_output=True, text=True, check=True).stdout.split(",")[4]))
+f = subprocess.run(["chronyc", "-c", "tracking"], capture_output=True, text=True, check=True).stdout.strip().split(",")
+# How wrong this clock can be: its distance from chrony's estimate, and how unsure that estimate is, which grows for as long as
+# no time source answers. With no source at all it reports an hour.
+off = 3600.0 if f[-1] == "Not synchronised" or f[0] in ("", "00000000", "7F7F0101") else abs(float(f[4])) + float(f[11]) + float(f[10]) / 2
 boto3.client("cloudwatch", region_name=region).put_metric_data(Namespace=name + "/server", MetricData=[{"MetricName": "ClockOffset", "Unit": "Seconds", "Value": off, "Dimensions": [{"Name": "InstanceId", "Value": instance}]}])
 print("verdict=clock_reported offset_seconds=%.6f" % off)
 EOF

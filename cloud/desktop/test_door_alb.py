@@ -303,6 +303,42 @@ class Refused(Base):
         self.refused(statement(self.key, head={"kid": KID2}), reason="key fetch failed")
 
 
+class Company(Base):
+    """The customer's own identity provider, passed on by Cognito, may speak for its own domains and no other."""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.d.stop()
+        cls.cfg = {"alb_arn": ARN, "client_id": CLIENT, "issuer": ISSUER, "region": "us-east-2", "logout_url": LOGOUT, "alb_cidrs": CIDRS, "owners": ["owner@provider.example"],
+                   "company": {"name": "Company", "domains": ["Example.com"]}}
+        cls.d = Door(cls.keys.url, cls.amux.url, cls.cfg)
+
+    def test_its_own_people_come_in(self):
+        self.assertEqual(self.d.get(token=statement(self.key, {"email": MEMBER, "username": "company_9f3"}))[0], 200)
+
+    def test_it_cannot_sign_in_as_somebody_elses(self):
+        for user in ("Company_x", "company_x", "COMPANY_owner@provider.example"):
+            for mail in ("owner@provider.example", "x@example.com.evil.test", "x@sub.example.com", "x@notexample.com"):
+                self.refused(statement(self.key, {"email": mail, "username": user}), reason="outside its own domains")
+        # The same owner with an account of our own still comes in.
+        self.assertEqual(self.d.get(token=statement(self.key, {"email": "owner@provider.example", "username": "3f1c0b7e-aaaa"}))[0], 200)
+
+    def test_a_statement_that_does_not_say_who_signed_them_in(self):
+        self.refused(statement(self.key, {"email": MEMBER}, drop=("username",)), reason="no username")
+        self.refused(statement(self.key, {"email": MEMBER, "username": ["x"]}), reason="no username")
+
+    def test_an_unverified_company_address(self):
+        self.refused(statement(self.key, {"email": MEMBER, "username": "Company_x", "email_verified": "false"}), reason="not verified")
+
+    def test_a_company_with_no_domains_closes_the_door(self):
+        for co in ({"name": "Company"}, {"name": "Company", "domains": []}, {"name": "Company", "domains": ["*"]}, {"name": "", "domains": ["example.com"]}, "Company", {"name": "Company", "domains": "example.com"}):
+            d = Door(self.keys.url, self.amux.url, dict(self.cfg, company=co))
+            try:
+                self.assertEqual(d.get(token=statement(self.key, {"email": MEMBER}))[0], 503, co)
+            finally:
+                d.stop()
+
+
 class Closed(Base):
     def with_door(self, *a, **k):
         d = Door(*a, **k); self.addCleanup(d.stop); return d

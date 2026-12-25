@@ -161,7 +161,7 @@ variable "egress_domains" {
     # the AWS services this server uses. S3 is open by name; the network's S3 endpoint is what refuses other accounts' buckets
     "ssm.us-east-2.amazonaws.com", "ssmmessages.us-east-2.amazonaws.com", "ec2messages.us-east-2.amazonaws.com", "secretsmanager.us-east-2.amazonaws.com", "kms.us-east-2.amazonaws.com",
     "logs.us-east-2.amazonaws.com", "monitoring.us-east-2.amazonaws.com", "s3.us-east-2.amazonaws.com", "*.s3.us-east-2.amazonaws.com", "amazoncloudwatch-agent.s3.amazonaws.com",
-    "public-keys.auth.elb.us-east-2.amazonaws.com", "*.us-east-2.compute.internal",
+    "guardduty-data.us-east-2.amazonaws.com", "public-keys.auth.elb.us-east-2.amazonaws.com", "*.us-east-2.compute.internal",
   ]
 }
 
@@ -223,6 +223,9 @@ variable "company_sign_in" {
     second_factor_confirmed states that their identity provider requires one, and nothing is made without it.
     type OIDC needs issuer and client_id, and the client secret in the secret this stack makes for it.
     type SAML needs metadata_url.
+    email_domains are the only addresses their provider may sign in. email_verified_claim is the claim in which it says the
+    address is verified, and it has to be true. Microsoft Entra sends none by itself: with SAML, add a claim named
+    email_verified with the constant value true.
   EOT
   type = object({
     type                    = string
@@ -230,6 +233,7 @@ variable "company_sign_in" {
     second_factor_confirmed = bool
     email_domains           = optional(list(string), [])
     email_claim             = optional(string, "email")
+    email_verified_claim    = optional(string, "email_verified")
     issuer                  = optional(string)
     client_id               = optional(string)
     metadata_url            = optional(string)
@@ -238,6 +242,10 @@ variable "company_sign_in" {
   validation {
     condition     = var.company_sign_in == null ? true : contains(["OIDC", "SAML"], var.company_sign_in.type) && var.company_sign_in.second_factor_confirmed && can(regex("^[A-Za-z0-9]{3,32}$", var.company_sign_in.name))
     error_message = "type is OIDC or SAML, name is 3 to 32 letters and digits, and second_factor_confirmed must be true: the customer has to confirm their provider requires a second factor."
+  }
+  validation {
+    condition     = var.company_sign_in == null ? true : length(var.company_sign_in.email_domains) > 0 && alltrue([for d in var.company_sign_in.email_domains : can(regex("^([a-z0-9-]+\\.)+[a-z]{2,}$", d))])
+    error_message = "email_domains lists the domains, in lowercase, that their provider may sign people in for."
   }
   validation {
     condition     = var.company_sign_in == null ? true : (var.company_sign_in.type == "OIDC" ? var.company_sign_in.issuer != null && var.company_sign_in.client_id != null : var.company_sign_in.metadata_url != null)

@@ -1305,6 +1305,15 @@ def alb_config():
     if not isinstance(owners, list) or not owners or not all(isinstance(o, str) and ALB_EMAIL.fullmatch(o) for o in owners):
         raise ValueError("owners must list at least one email")
     cfg["owners"] = {o.lower() for o in owners}
+    # The customer's own identity provider, when Cognito passes people on to it: its name there, and the email domains it may
+    # speak for. Without the list, whoever runs that provider could sign in as anyone, our own staff included.
+    co = raw.get("company")
+    if co is not None:
+        if not isinstance(co, dict) or not isinstance(co.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9]{3,32}", co["name"]) \
+                or not isinstance(co.get("domains"), list) or not co["domains"] \
+                or not all(isinstance(d, str) and re.fullmatch(r"([a-z0-9-]+\.)+[a-z]{2,}", d.lower()) for d in co["domains"]):
+            raise ValueError("company must have a name and the email domains it signs in")
+        cfg["company"] = (co["name"], {d.lower() for d in co["domains"]})
     nets = raw.get("alb_cidrs")
     if not isinstance(nets, list) or not nets or not all(isinstance(n, str) for n in nets):
         raise ValueError("alb_cidrs must list the load balancer's subnets")
@@ -1418,6 +1427,14 @@ def verify_alb(token, cfg, now=None):
         raise Refused("no email")
     if c.get("email_verified") is not True and c.get("email_verified") != "true":
         raise Refused("email is not verified")
+    if cfg.get("company"):
+        # Cognito names a person who came through a provider "<Provider>_<their id there>", and its own people by a random id.
+        name, domains = cfg["company"]
+        user = c.get("username")
+        if not isinstance(user, str) or not user:
+            raise Refused("no username, so not known who signed this person in")
+        if user.lower().startswith(name.lower() + "_") and email.lower().rsplit("@", 1)[1] not in domains:
+            raise Refused("the company's sign-in named an address outside its own domains")
     return email.lower()
 
 

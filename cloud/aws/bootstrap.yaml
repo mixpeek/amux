@@ -237,6 +237,7 @@ Resources:
             Effect: Deny
             Action: "ssm:StartSession"
             NotResource: [!Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/*", !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/SSM-SessionManagerRunShell"]
+          - {Sid: OnlyNamedCommands, Effect: Deny, Action: "ssm:SendCommand", Resource: ["arn:aws:ssm:*::document/*", "arn:aws:ssm:*:*:document/AWS-*"]} # root work goes through the server's own recorded document
           - {Sid: LongLivedKeys, Effect: Deny, Action: ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"], Resource: "*"}
           - {Sid: TheAccount, Effect: Deny, Action: ["organizations:*", "account:*"], Resource: "*"}
           - {Sid: RolesCarryIt, Effect: Deny, Action: "iam:CreateRole", Resource: "*", Condition: {StringNotEquals: {"iam:PermissionsBoundary": !Sub "arn:aws:iam::${AWS::AccountId}:policy/${Name}-boundary"}}}

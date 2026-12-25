@@ -738,12 +738,12 @@ member_token() {  # user email scope -> token (reuse when the scope matches, els
     | curl -sk -m 10 -K - -X POST -H 'Content-Type: application/json' -d "$body" \
     https://127.0.0.1:8824/api/org/invites \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("token") or d.get("url","").rsplit("/",1)[-1])')
-  [[ -n "$tok" ]] || { log "FATAL: invite for $u ($email) was refused"; exit 1; }
+  [[ -n "$tok" ]] || { log "FATAL: invite for $u ($email) was refused" >&2; exit 1; }
   # What answers on 8824 runs as the user, so a worker can be the one answering.
-  [[ "$tok" =~ ^[A-Za-z0-9_-]+$ ]] || { log "FATAL: verdict=invite_token_refused: the invite for $u is not a token"; exit 1; }
+  [[ "$tok" =~ ^[A-Za-z0-9_-]+$ ]] || { log "FATAL: verdict=invite_token_refused: the invite for $u is not a token" >&2; exit 1; }
   curl_line url "https://127.0.0.1:8824/invite/$tok" \
     | curl -sk -m 10 -K - -o /dev/null -X POST --data-urlencode "email=$email" --data-urlencode "name=$u"
-  member_ok "$tok" "$scope" || { log "FATAL: accepted invite for $u did not yield a member with scope $scope"; exit 1; }
+  member_ok "$tok" "$scope" || { log "FATAL: accepted invite for $u did not yield a member with scope $scope" >&2; exit 1; }
   awk -v u="$u" '$1!=u' "$MEMBERS" > "$MEMBERS.tmp" || true   # a name, never a pattern: "a.b" is not "a_b"
   echo "$u $tok" >> "$MEMBERS.tmp"; mv "$MEMBERS.tmp" "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
   echo "$tok"
@@ -769,11 +769,12 @@ if [[ -n "${AMUX_ENTRY_SECRET:-}" && -n "$DOMAIN" ]]; then
 fi
 if [[ "$EDGE" == aws-alb ]]; then
   AMUX_ALB_ARN="$AMUX_ALB_ARN" AMUX_ALB_CLIENT_ID="$AMUX_ALB_CLIENT_ID" AMUX_ALB_ISSUER="$AMUX_ALB_ISSUER" \
-  AMUX_ALB_REGION="$AMUX_ALB_REGION" AMUX_ALB_LOGOUT_URL="$AMUX_ALB_LOGOUT_URL" AMUX_OWNER_EMAILS="$AMUX_OWNER_EMAILS" AMUX_ALB_CIDRS="$ALB_CIDRS" \
+  AMUX_ALB_COMPANY="${AMUX_ALB_COMPANY:-}" AMUX_ALB_REGION="$AMUX_ALB_REGION" AMUX_ALB_LOGOUT_URL="$AMUX_ALB_LOGOUT_URL" AMUX_OWNER_EMAILS="$AMUX_OWNER_EMAILS" AMUX_ALB_CIDRS="$ALB_CIDRS" \
   python3 - /etc/amux-door/alb.json.new <<'PY'
 import json, os, sys
 e = os.environ
-json.dump({"alb_arn": e["AMUX_ALB_ARN"], "client_id": e["AMUX_ALB_CLIENT_ID"], "issuer": e["AMUX_ALB_ISSUER"],
+company, _, domains = e["AMUX_ALB_COMPANY"].partition(":")
+json.dump({**({"company": {"name": company, "domains": [d for d in domains.split(",") if d]}} if company else {}), "alb_arn": e["AMUX_ALB_ARN"], "client_id": e["AMUX_ALB_CLIENT_ID"], "issuer": e["AMUX_ALB_ISSUER"],
            "region": e["AMUX_ALB_REGION"], "logout_url": e["AMUX_ALB_LOGOUT_URL"], "alb_cidrs": e["AMUX_ALB_CIDRS"].split(),
            "owners": [x.strip() for x in e["AMUX_OWNER_EMAILS"].split(",") if x.strip()]}, open(sys.argv[1], "w"), indent=1)
 PY
@@ -846,6 +847,14 @@ if [[ "$EDGE" == aws-alb ]]; then
   want=" "; for m in ${AMUX_MEMBERS:-}; do want+="$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}") "; done
   awk -v want="$want" 'index(want, " " $1 " ")' "$MEMBERS" > "$MEMBERS.tmp" || true
   mv "$MEMBERS.tmp" "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
+  # amux adds nobody to a group it has never heard of, and a new server has no workers to make one known.
+  for g in $(grep -oE ':group[:=][^ ]+' <<< " ${AMUX_MEMBERS:-}" | sed -E 's/^:group[:=]//' | sort -u); do
+    [[ "$g" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || { log "FATAL: verdict=bad_group_name: $g"; exit 1; }
+    known=$(curl_line header "X-Amux-Front-Door-Owner: $(cat /etc/amux-door/front-door-owner)" | curl -sk -m 10 -K - "https://127.0.0.1:8824/api/groups/$g/config" | jq -r '.department + .goal' 2>/dev/null || true)
+    [[ -n "$known" ]] || curl_line header "X-Amux-Front-Door-Owner: $(cat /etc/amux-door/front-door-owner)" \
+      | curl -fsSk -m 10 -K - -o /dev/null -X PATCH -H 'Content-Type: application/json' -d "{\"department\":\"$g\"}" "https://127.0.0.1:8824/api/groups/$g/config" \
+      || { log "FATAL: verdict=group_not_made: $g"; exit 1; }
+  done
   for m in ${AMUX_MEMBERS:-}; do
     email=$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}"); scope="${m#*:}"
     member_token "$email" "$email" "${scope/=/:}" >/dev/null

@@ -71,6 +71,21 @@ resource "aws_guardduty_detector_feature" "account" {
   status      = "ENABLED"
 }
 
+# GuardDuty's own agent on the server, which sees what runs there: AWS installs it and keeps it current.
+resource "aws_guardduty_detector_feature" "runtime" {
+  detector_id = aws_guardduty_detector.account.id
+  name        = "RUNTIME_MONITORING"
+  status      = "ENABLED"
+  dynamic "additional_configuration" {
+    for_each = toset(["EC2_AGENT_MANAGEMENT", "ECS_FARGATE_AGENT_MANAGEMENT", "EKS_ADDON_MANAGEMENT"])
+    content {
+      name   = additional_configuration.value
+      status = "ENABLED"
+    }
+  }
+  lifecycle { ignore_changes = [additional_configuration] } # AWS answers with these in an order of its own
+}
+
 resource "aws_accessanalyzer_analyzer" "account" {
   analyzer_name = var.name
   type          = "ACCOUNT"
@@ -78,7 +93,7 @@ resource "aws_accessanalyzer_analyzer" "account" {
 
 resource "aws_inspector2_enabler" "account" {
   account_ids    = [var.account_id]
-  resource_types = ["EC2"]
+  resource_types = ["EC2", "ECR", "LAMBDA", "LAMBDA_CODE"]
 }
 
 resource "aws_iam_service_linked_role" "config" {

@@ -25,6 +25,7 @@ sys.path.insert(0, HERE)
 from awsread import Reader, Unread  # noqa: E402
 
 PUBLIC_PATHS = "^/pub/([0-9a-f]{32}|sign)(/.*)?$"   # server/edge.tf, and cloud/desktop/caddy-public-links.caddy on the server
+COUNTED_ON_PURPOSE = {"SizeRestrictions_BODY", "SizeRestrictions_Cookie_HEADER", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "EC2MetaDataSSRF_BODY"}
 # How each service says "there is none", which is an answer.
 NONE = {"NoSuchPublicAccessBlockConfiguration", "ServerSideEncryptionConfigurationNotFoundError", "NoSuchLifecycleConfiguration",
         "NoSuchBucketPolicy", "ResourceNotFoundException", "NoSuchEntity", "WAFNonexistentItemException", "LoadBalancerNotFound",
@@ -78,6 +79,13 @@ class Account:
         if not rows:
             raise Absent("there is no " + what)
         return rows[0]
+
+    def everything(self):
+        """stack.py's list of all there is in the account, read once."""
+        if "everything" not in self._kept:
+            import stack
+            self._kept["everything"] = stack.leftovers(self.read, self.id)
+        return self._kept["everything"]
 
     # ── the pieces ──
     def domain(self):
@@ -250,7 +258,7 @@ def guardduty(a):
 @control("A11", "account", "AWS Config records how everything is set", "SOC 2 CC7.1")
 def config(a):
     s = a.one(a.ask("config", "describe_configuration_recorder_status")["ConfigurationRecordersStatus"], "recorder")
-    return s["recording"] is True and s.get("lastStatus") != "FAILURE", "recording %s, last delivery %s" % (s["recording"], s.get("lastStatus"))
+    return s["recording"] is True and str(s.get("lastStatus")).lower() == "success", "recording %s, last delivery %s" % (s["recording"], s.get("lastStatus"))
 
 
 @control("A12", "account", "Security Hub finds nothing critical or high", "SOC 2 CC7.1")
@@ -261,8 +269,10 @@ def hub(a):
     names = [s["StandardsArn"].split("/", 1)[-1].split("/")[0] + " " + s["StandardsStatus"] for s in subs]
     eq = lambda v: [{"Value": x, "Comparison": "EQUALS"} for x in v]
     rows = a.ask("securityhub", "get_findings", Filters={"RecordState": eq(["ACTIVE"]), "WorkflowStatus": eq(["NEW", "NOTIFIED"]), "ComplianceStatus": eq(["FAILED"]), "SeverityLabel": eq(["CRITICAL", "HIGH"])})["Findings"]
+    rows = [r for r in rows if r.get("Compliance", {}).get("Status") != "PASSED"]
     waiting = [n for n in names if not n.endswith("READY")]
-    return not rows and not waiting, "%s; critical or high failures: %d %s" % (", ".join(names), len(rows), sorted({r.get("Compliance", {}).get("SecurityControlId") or r["Title"] for r in rows}))
+    done = sum(r.get("Compliance", {}).get("Status") == "PASSED" for r in a.ask("securityhub", "get_findings", Filters={"RecordState": eq(["ACTIVE"]), "ComplianceStatus": eq(["PASSED"])})["Findings"])
+    return not rows and not waiting and done > 0, "%s; checks passed: %s; critical or high failures: %d %s" % (", ".join(names), done or "none yet", len(rows), sorted({r.get("Compliance", {}).get("SecurityControlId") or r["Title"] for r in rows}))
 
 
 @control("A13", "account", "Inspector finds no critical or high weakness in the server's software", "SOC 2 CC7.1")
@@ -436,11 +446,14 @@ def waf(a):
     rules = {r["Name"]: r for r in w["Rules"]}
     forged = "Block" in rules.get("forged-identity", {}).get("Action", {})
     counted = [n for n, r in rules.items() if "Count" in r.get("OverrideAction", {}) or "Count" in r.get("Action", {})]
+    # Rules inside AWS's sets that record and do not block. Six are ours on purpose (waf_count_only in server/variables.tf).
+    quiet = {o["Name"] for r in rules.values() for o in r.get("Statement", {}).get("ManagedRuleGroupStatement", {}).get("RuleActionOverrides", []) if "Block" not in o.get("ActionToUse", {})}
+    counted += sorted(quiet - COUNTED_ON_PURPOSE)
     log = a.ask("wafv2", "get_logging_configuration", ResourceArn=w["ARN"])
     rates = {n: r["Statement"]["RateBasedStatement"]["Limit"] for n, r in rules.items() if "RateBasedStatement" in r.get("Statement", {}) and "Block" in r.get("Action", {})}
     sets = [n for n in rules if n.startswith("AWSManagedRules")]
     ok = forged and bool(log) and len(sets) >= 4 and not counted and {"rate-all", "rate-public", "rate-sign"} <= set(rates)
-    return ok, "%d rule sets from AWS, forged identity %s, limits in five minutes %s, only counting: %s, logged %s" % (len(sets), "blocked" if forged else "NOT blocked", rates, counted or "none", "yes" if log else "NO")
+    return ok, "%d rule sets from AWS, forged identity %s, limits in five minutes %s, only counting, on purpose: %s, and not on purpose: %s, logged %s" % (len(sets), "blocked" if forged else "NOT blocked", rates, sorted(quiet & COUNTED_ON_PURPOSE) or "none", counted or "none", "yes" if log else "NO")
 
 
 @control("S9", "server", "Everyone signs in with a password and an authenticator app, and only we can make an account", "SOC 2 CC6.1")
@@ -522,7 +535,8 @@ def copies_fresh(a):
 
 @control("S14", "server", "The server's own AWS role can't delete anything or reach anything else", "SOC 2 CC6.3")
 def least(a):
-    role = a.one([a.instance().get("IamInstanceProfile")], "role on the server")["Arn"].rsplit("/", 1)[1]
+    held = a.one([a.instance().get("IamInstanceProfile")], "role on the server")["Arn"].rsplit("/", 1)[1]
+    role = a.one(a.ask("iam", "get_instance_profile", InstanceProfileName=held)["InstanceProfile"]["Roles"], "role in the server's profile")["RoleName"]
     more = a.ask("iam", "list_attached_role_policies", RoleName=role)["AttachedPolicies"]
     acts = set()
     for n in a.ask("iam", "list_role_policies", RoleName=role)["PolicyNames"]:
@@ -621,10 +635,15 @@ def as_planned(a):
         p = arn.split(":", 5)
         rest = re.split(r"[:/]", p[5], maxsplit=1)
         return p[2] + (":" + rest[0] if len(rest) > 1 else "")
-    kinds = {kind(x) for x in seen}
-    gone = sorted(x for x in want - seen if kind(x) in kinds)
-    silent = sorted({kind(x) for x in want - seen if kind(x) not in kinds})   # AWS's list of tagged things has none of these at all
-    return not odd and not gone, "%d planned, planned and made differ on: %s, gone: %s, kinds AWS's list leaves out: %s" % (sum(len(b["planned"]) for b in a.built.values()), odd or "nothing", gone or "none", silent or "none")
+    # AWS's list of tagged things leaves some kinds out, roles for one. What it does not show is looked for in the services' own
+    # lists; what neither shows is gone. A service with no list here is named, never counted as there.
+    import stack
+    lists = {x[0] for x in stack.REGIONAL + stack.GLOBAL}
+    there = {re.split(r"[:/]", str(x["id"]))[-1] for x in a.everything()["found"]}
+    lost = {x for x in want - seen if re.split(r"[:/]", x)[-1] not in there}
+    gone = sorted(x for x in lost if x.split(":")[2] in lists)
+    silent = sorted({kind(x) for x in lost} - {kind(x) for x in gone})
+    return not odd and not gone, "%d planned, planned and made differ on: %s, gone: %s, and no list to look in for: %s" % (sum(len(b["planned"]) for b in a.built.values()), odd or "nothing", gone or "none", silent or "none")
 
 
 @control("I2", "inventory", "Nothing is in the account that we did not plan, in any region", "SOC 2 CC8.1")
@@ -632,7 +651,7 @@ def nothing_else(a):
     import stack
     if not a.built:
         raise Absent("no record of what was built. stack.py writes it")
-    r = stack.leftovers(a.read, a.id)
+    r = a.everything()
     if r["unread"]:
         u = r["unread"][0]
         raise Unread(u["service"], "%d lists" % len(r["unread"]), u["region"], u["code"])

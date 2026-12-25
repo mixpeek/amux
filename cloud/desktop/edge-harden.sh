@@ -47,6 +47,7 @@ want_sshd=$'# amux cloud/desktop/edge-harden.sh\nPermitRootLogin prohibit-passwo
 if [[ "$(cat "$SSHD" 2>/dev/null)"$'\n' != "$want_sshd" ]]; then
   install -d /etc/ssh/sshd_config.d
   printf '%s' "$want_sshd" > "$SSHD.new"
+  install -d -m 755 /run/sshd   # sshd -t wants it, and a server that never started sshd has none
   if mv "$SSHD.new" "$SSHD" && sshd -t 2>/dev/null; then
     systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true; notes+=("sshd hardened")
   else

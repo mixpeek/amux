@@ -73,21 +73,11 @@ resource "aws_secretsmanager_secret" "company_sign_in" {
 # ── the load balancer's logs ───────────────────────────────────────────────
 # The one place the server's own key can't be used: a load balancer delivers only to a bucket encrypted with S3's key.
 
+# It can't be locked either: with a retention rule on the bucket AWS refuses to turn the logs on (measured 2026-12-25). So the
+# policy below refuses a delete to everyone but the deploy role instead.
 resource "aws_s3_bucket" "door_logs" {
-  bucket              = "${local.build}-door-logs"
-  force_destroy       = !local.live
-  object_lock_enabled = true
-}
-
-resource "aws_s3_bucket_object_lock_configuration" "door_logs" {
-  bucket = aws_s3_bucket.door_logs.id
-  rule {
-    default_retention {
-      mode = local.lock_mode
-      days = local.live ? 90 : 1
-    }
-  }
-  depends_on = [aws_s3_bucket_versioning.all]
+  bucket        = "${local.build}-door-logs"
+  force_destroy = !local.live
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "door_logs" {
@@ -114,9 +104,10 @@ resource "aws_s3_bucket_policy" "door_logs" {
   bucket = aws_s3_bucket.door_logs.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Sid = "TlsOnly", Effect = "Deny", Principal = "*", Action = "s3:*", Resource = [aws_s3_bucket.door_logs.arn, "${aws_s3_bucket.door_logs.arn}/*"], Condition = { Bool = { "aws:SecureTransport" = "false" } } },
-    { Sid = "LoadBalancer", Effect = "Allow", Principal = { Service = "logdelivery.elasticloadbalancing.amazonaws.com" }, Action = "s3:PutObject", Resource = [for p in ["requests", "connections"] : "${aws_s3_bucket.door_logs.arn}/${p}/AWSLogs/${var.account_id}/*"], Condition = { ArnLike = { "aws:SourceArn" = "arn:aws:elasticloadbalancing:${var.region}:${var.account_id}:loadbalancer/app/${var.name}/*" } } },
+    { Sid = "LoadBalancer", Effect = "Allow", Principal = { Service = "logdelivery.elasticloadbalancing.amazonaws.com" }, Action = "s3:PutObject", Resource = [for p in ["requests", "connections"] : "${aws_s3_bucket.door_logs.arn}/${p}/AWSLogs/${var.account_id}/*"], Condition = { ArnLike = { "aws:SourceArn" = "arn:aws:elasticloadbalancing:${var.region}:${var.account_id}:loadbalancer/*" } } }, # AWS refuses a pattern that names the load balancer (measured 2026-12-25). This account has one
+    { Sid = "OnlyDeployMayForget", Effect = "Deny", Principal = "*", Action = local.forgetting, Resource = [aws_s3_bucket.door_logs.arn, "${aws_s3_bucket.door_logs.arn}/*"], Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.deploy_role_arn } } },
   ] })
-  depends_on = [aws_s3_bucket_public_access_block.all]
+  depends_on = [aws_s3_bucket_public_access_block.all, aws_s3_bucket_versioning.all, aws_s3_bucket_lifecycle_configuration.door_logs]
 }
 
 # ── what every bucket here has ─────────────────────────────────────────────

@@ -24,13 +24,15 @@ printf 'header = "X-Amux-Front-Door-Owner: %s"\n' "$(cat /etc/amux-door/front-do
 jq -e '.tables | type == "object" and length > 0' "$BUNDLE" >/dev/null || { echo "verdict=export_failed: amux's export has no tables"; exit 1; }
 upload amux.json < "$BUNDLE"
 
-# Read as the amux user, so a link to a file that user can't read stays unread.
-as_amux tar -C /home/amux --warning=no-file-changed -czf - \
+# Read as the amux user, so a link to a file that user can't read stays unread. tar answers 1 when a file changed while it was
+# being read, which on a working server is always. Anything worse is a failure.
+files() { as_amux tar -C /home/amux --warning=no-file-changed -czf - \
   --exclude=./.ssh --exclude=./.aws --exclude=./.gnupg --exclude=./.claude --exclude=./.claude.json --exclude=./.codex --exclude=./.gemini \
   --exclude=./.config --exclude=./.cache --exclude=./.npm --exclude=./.cargo --exclude=./.rustup --exclude=./.local --exclude=./Dev/amux \
   --exclude='./.amux/*.env*' --exclude='./.amux/amux.db*' --exclude='./.amux/.amux.db-litestream' --exclude='./.amux/logs' --exclude='./.amux/tmp' \
   --exclude='./.amux/*token*' --exclude='./.amux/*key*' --exclude='./.amux/*secret*' --exclude='./.amux/vault*' --exclude='./.amux/front-door-owner' \
-  . | upload files.tar.gz
+  . || [[ $? == 1 ]]; }
+files | upload files.tar.gz
 
 echo "verdict=export_done"
 echo "s3://$BUCKET/$TO/amux.json"

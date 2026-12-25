@@ -12,7 +12,7 @@ trap 'echo "verdict=aws_first_boot_failed line=$LINENO"' ERR
 sed -i 's|http://|https://|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 update -qq
-apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 install -y -qq --no-install-recommends git jq python3-boto3 gnupg curl ca-certificates >/dev/null
+apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 install -y -qq --no-install-recommends git jq python3-boto3 gnupg curl ca-certificates chrony >/dev/null
 
 install -d -m 755 /etc/amux /opt/amux
 printf 'REGION=%s\nSETTINGS=%s\n' '${region}' '${settings}' > /etc/amux/aws-where

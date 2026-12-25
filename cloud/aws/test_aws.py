@@ -114,7 +114,7 @@ class Verify(unittest.TestCase):
         self.bad("S4", "out any-any", ec2__describe_security_groups=sg)
         waf = good("wafv2.get_web_acl_for_resource")
         next(x for x in waf["WebACL"]["Rules"] if x["Name"] == "AWSManagedRulesCommonRuleSet")["OverrideAction"] = {"Count": {}}
-        self.bad("S8", "only counting: ['AWSManagedRulesCommonRuleSet']", wafv2__get_web_acl_for_resource=waf)
+        self.bad("S8", "not on purpose: ['AWSManagedRulesCommonRuleSet']", wafv2__get_web_acl_for_resource=waf)
 
     def test_more_ways_to_lose_a_record_or_a_way_in_for_staff(self):
         def edit(key, change):
@@ -193,11 +193,42 @@ class Verify(unittest.TestCase):
         self.assertIn("OrganizationAccountAccessRole by arn", r["measured"])   # said, never hidden
         self.bad("A14", "role/acct-audit2", accessanalyzer__list_findings_v2={"findings": [{"resource": "arn:aws:iam::%s:role/acct-audit2" % ID}]})
 
+    def test_a_control_does_not_pass_on_an_answer_that_proves_nothing(self):
+        for st in ("Failure", "Pending", "NotApplicable", None):   # AWS's own words, in its own letters
+            x = good("config.describe_configuration_recorder_status"); x["ConfigurationRecordersStatus"][0]["lastStatus"] = st
+            self.bad("A11", "last delivery %s" % st, config__describe_configuration_recorder_status=x)
+        self.bad("A12", "checks passed: none yet", securityhub__get_findings={"Findings": []})
+        x = good("wafv2.get_web_acl_for_resource")
+        rule = next(r for r in x["WebACL"]["Rules"] if r["Name"] == "AWSManagedRulesCommonRuleSet")
+        rule["Statement"] = {"ManagedRuleGroupStatement": {"Name": "AWSManagedRulesCommonRuleSet", "RuleActionOverrides": [{"Name": "SizeRestrictions_BODY", "ActionToUse": {"Count": {}}}]}}
+        self.assertEqual(rows(wafv2__get_web_acl_for_resource=x)["S8"]["result"], "pass")
+        rule["Statement"]["ManagedRuleGroupStatement"]["RuleActionOverrides"].append({"Name": "GenericLFI_URIPATH", "ActionToUse": {"Count": {}}})
+        self.bad("S8", "not on purpose: ['GenericLFI_URIPATH']", wafv2__get_web_acl_for_resource=x)
+
     def test_an_unsigned_domain_is_reported_open(self):
         r = rows(live=False, route53__get_dnssec={"Status": {"ServeSignature": "NOT_SIGNING"}})["S23"]
         self.assertEqual(r["result"], "open", r)
         self.assertEqual(verify.status([r]), 2)   # never a pass
         self.assertIn("1 open", verify.summary([r]))
+
+
+class GuardDutyLeaves(unittest.TestCase):
+    def test_its_endpoint_and_group_go_before_the_network(self):
+        did = []
+        class Ec2:
+            state = ["available", "deleting", "deleting", None]
+            def describe_vpc_endpoints(self, Filters):
+                assert Filters[0]["Values"] == ["vpc-1"]
+                s = self.state.pop(0); return {"VpcEndpoints": [{"VpcEndpointId": "vpce-1", "State": s}] if s else []}
+            def delete_vpc_endpoints(self, VpcEndpointIds): did.append(VpcEndpointIds)
+            def describe_security_groups(self, Filters): return {"SecurityGroups": [{"GroupId": "sg-g"}]}
+            def delete_security_group(self, GroupId): did.append(GroupId)
+        stack.guardduty_leaves(Ec2(), "vpc-1", sleep=lambda s: None)
+        self.assertEqual(did, [["vpce-1"], "sg-g"])   # asked for once, waited for, then the group
+        stack.guardduty_leaves(None, None)
+        class Stuck(Ec2):
+            def describe_vpc_endpoints(self, Filters): return {"VpcEndpoints": [{"VpcEndpointId": "vpce-1", "State": "deleting"}]}
+        with self.assertRaises(stack.Stop): stack.guardduty_leaves(Stuck(), "vpc-1", tries=3, sleep=lambda s: None)
 
 
 class Sessions(unittest.TestCase):
@@ -259,12 +290,20 @@ class Inventory(unittest.TestCase):
                       ec2__describe_network_interfaces={"NetworkInterfaces": [{"NetworkInterfaceId": "eni-1", "RequesterManaged": True}]},
                       ec2__describe_images={"Images": [{"ImageId": "ami-1", "Tags": [{"Key": "aws:backup:source-resource", "Value": "x"}]}]})["I2"]
         self.assertEqual(r["result"], "pass", r)
+        zone = json.loads(json.dumps(BUILT)); zone["server"]["ids"].append("Z1")
+        self.assertEqual(self.look(zone, route53__list_hosted_zones={"HostedZones": [{"Id": "/hostedzone/Z1", "Name": "team.example.com."}]})["I2"]["result"], "pass")
 
     def test_a_plan_that_was_not_carried_out_and_a_thing_that_is_gone(self):
         half = json.loads(json.dumps(BUILT))
         half["server"]["planned"].append("aws_wafv2_web_acl.door")
         self.assertIn("aws_wafv2_web_acl.door", self.look(half)["I1"]["measured"])
         self.assertEqual(self.look(half)["I1"]["result"], "FAIL")
+        # A kind AWS's tag list never shows, and the only one of its kind: the services' own lists decide.
+        one = json.loads(json.dumps(BUILT))
+        one["server"]["tagged"] += ["arn:aws:ec2:us-east-2:%s:natgateway/nat-1" % ID, "arn:aws:budgets::%s:budget/acct" % ID]
+        self.assertIn("gone: ['arn:aws:ec2:us-east-2:%s:natgateway/nat-1'], and no list to look in for: ['budgets:budget']" % ID, self.look(one)["I1"]["measured"])
+        self.assertEqual(self.look(one, ec2__describe_nat_gateways={"NatGateways": [{"NatGatewayId": "nat-1", "State": "available"}]})["I1"]["result"], "pass")
+        self.assertEqual(self.look(one)["I1"]["result"], "FAIL")
         gone = json.loads(json.dumps(BUILT))
         gone["account"]["tagged"].append("arn:aws:sns:us-east-2:%s:lost" % ID)
         self.assertIn("gone: ['arn:aws:sns:us-east-2:%s:lost']" % ID, self.look(gone)["I1"]["measured"])
@@ -789,6 +828,12 @@ class Boundary(unittest.TestCase):
             self.assertIsNone(refused(self.p, action, own, **dict(self.here, **bound)), action)
         self.assertIsNone(refused(self.p, "iam:PassRole", "arn:aws:iam::%s:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig" % ID, **self.here))
 
+    def test_no_command_by_a_document_that_does_not_record_it(self):
+        for doc in ("arn:aws:ssm:us-east-2::document/AWS-RunShellScript", "arn:aws:ssm:us-east-2::document/AWS-RunRemoteScript", "arn:aws:ssm:us-east-2:%s:document/AWS-RunShellScript" % ID):
+            self.assertEqual(refused(self.p, "ssm:SendCommand", doc, **self.here), "OnlyNamedCommands", doc)
+        for r in ("arn:aws:ssm:us-east-2:%s:document/team-root" % ID, "arn:aws:ec2:us-east-2:%s:instance/i-1" % ID):
+            self.assertIsNone(refused(self.p, "ssm:SendCommand", r, **self.here), r)
+
     def test_no_sign_in_provider_from_outside(self):
         for action in ("iam:CreateOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider", "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider"):
             self.assertEqual(refused(self.p, action, **self.here), "OutsideSignIns", action)
@@ -817,7 +862,7 @@ class Boundary(unittest.TestCase):
             both["Statement"] += json.loads(text)["Statement"]
         admin = {"aws:RequestedRegion": "us-east-2", "aws:PrincipalArn": "arn:aws:iam::%s:user/admin" % ID}
         # Everything the boundary refuses to every role, less what is about this one account's own names.
-        own = ("RolesCarryIt", "AndKeepIt", "OnlyBoundRoles", "OnlyItsOwnRoles", "ThisFile", "TheRecord", "TheRecordsLog", "TheStatesHistory", "TheRecordsKey", "TheAccount", "OtherRegions")
+        own = ("OnlyNamedCommands", "RolesCarryIt", "AndKeepIt", "OnlyBoundRoles", "OnlyItsOwnRoles", "ThisFile", "TheRecord", "TheRecordsLog", "TheStatesHistory", "TheRecordsKey", "TheAccount", "OtherRegions")
         n = 0
         for s in self.p["Statement"]:
             if s["Effect"] != "Deny" or s["Sid"] in own:

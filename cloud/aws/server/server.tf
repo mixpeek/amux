@@ -27,6 +27,11 @@ data "aws_iam_policy_document" "server" {
     resources = [aws_ssm_parameter.settings.arn]
   }
   statement {
+    sid       = "LetInspectorScan" # AWS's own list of folders to look in. Refused it, the scan stops and says nothing
+    actions   = ["ssm:GetParameter", "ssm:GetParameters"]
+    resources = ["arn:aws:ssm:${var.region}:${var.account_id}:parameter/inspector-aws/*"]
+  }
+  statement {
     sid       = "UseItsKey"
     actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
     resources = [aws_kms_key.main.arn]
@@ -112,6 +117,7 @@ resource "aws_ssm_parameter" "settings" {
       AMUX_ALB_CIDRS      = join(",", aws_subnet.public[*].cidr_block)
       AMUX_EGRESS_DOMAINS = join(",", var.worker_domains)
       AMUX_OWNER_EMAILS   = join(",", var.owner_emails)
+      AMUX_ALB_COMPANY    = var.company_sign_in == null ? "" : "${var.company_sign_in.name}:${join(",", var.company_sign_in.email_domains)}"
       AMUX_MEMBERS        = var.members
       AMUX_STAFF_USERS    = join(",", keys(var.staff))
       AMUX_IMAGE          = var.amux_image

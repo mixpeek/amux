@@ -45,3 +45,5 @@ output "staff_role_arns" { value = { for k, r in aws_iam_role.staff : k => r.arn
 output "ledger_bucket" { value = aws_s3_bucket.ledger.id }
 
 output "documents" { value = { apply = aws_ssm_document.apply.name, update = aws_ssm_document.update.name, export = aws_ssm_document.export.name, root = aws_ssm_document.root.name } }
+
+output "vpc_id" { value = aws_vpc.main.id }
