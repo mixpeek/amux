@@ -14531,7 +14531,9 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 #board-columns-activity strong { flex: 0 0 auto; font-weight: 500; }
 #board-columns-activity .board-activity-copy > span { overflow: hidden; text-overflow: ellipsis; }
 #board-columns-activity .board-activity-copy > span { flex: 0 1 auto; min-width: 0; font-weight: 400; }
-#board-columns-activity .board-activity-task { flex: 1 1 0; min-width: 40px; padding: 0; -webkit-line-clamp: 1; white-space: normal; }
+/* One line with an ellipsis. A line clamp does not hold inside this flex row, so a long title
+   wrapped a word per line and stretched the pill into a tall oval (owner, 2026-12-25). */
+#board-columns-activity .board-activity-task { display: block; flex: 1 1 0; min-width: 40px; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #board-columns-activity .board-activity-note { display: none; }
 #board-columns-activity .btn { border: 0; background: none; color: var(--dim); font-size: var(--fs-xs); }
 
