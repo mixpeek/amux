@@ -47,7 +47,7 @@ The server reads the setting in `tool_host::priority_setting`. The scripts read 
 
 The CPU half works only when the worker's commands run in its own tool host. A worker
 that started before 2026-12-24 runs them directly, beside everyone else's.
-`tubescience-decomp-app` was set to High that way on 12-25 and got 2.1 of the 18.2 cores it
+One worker was set to High that way on 12-25 and got 2.1 of the 18.2 cores it
 wanted.
 
 `GET /api/metrics/workers/live` and `/workers/priority?worker=` answer
