@@ -32,10 +32,13 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if s.lag:  # a new namespace is not known everywhere at once
             s.lag -= 1; return self.answer({"error": {"message": "no namespace"}}, 403)
         if p == "/v1/buckets" and self.command == "GET": return self.answer({"results": []})
-        if p == "/v1/collections" and not any(x["feature_extractor_name"] == body["feature_extractor"]["feature_extractor_name"] for x in s.extractors):
+        if p == "/v1/collections" and body["feature_extractor"]["feature_extractor_name"] == "amux_photos" and not s.has_ours:
+            return self.answer({"error": {"message": "not available here"}}, 422)
+        if p == "/v1/collections" and body["collection_name"] == "photos": s.chosen = body["feature_extractor"]
+        if p == "/v1/collections" and body["feature_extractor"]["feature_extractor_name"] != "amux_photos" and not any(x["feature_extractor_name"] == body["feature_extractor"]["feature_extractor_name"] for x in s.extractors):
             return self.answer({"error": {"message": "not available in namespace"}}, 422)
         if self.command == "GET" and p.split("/v1/")[1] in ("buckets/photos", "collections/photos", "retrievers/photo_search", "retrievers/photo_similar"):
-            return self.answer({"bucket_id": "bkt", "collection_id": "col"}) if p in s.made else self.answer({}, 404)
+            return self.answer({"bucket_id": "bkt", "collection_id": "col", "feature_extractor": s.chosen}) if p in s.made else self.answer({}, 404)
         if p == "/v1/collections" and body["collection_name"] == "faces":
             s.made.add("/v1/collections/faces"); return self.answer({})
         if p == "/v1/collections/faces": return self.answer({"collection_id": "col_faces"}) if p in s.made else self.answer({}, 404)
@@ -78,7 +81,7 @@ class Import(unittest.TestCase):
         self.t = tempfile.TemporaryDirectory(); self.dir = os.path.join(self.t.name, "in"); self.home = os.path.join(self.t.name, "home"); os.mkdir(self.dir)
         self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         self.s.made, self.s.up, self.s.batches, self.s.puts, self.s.refuse = set(), {}, [], [], set()
-        self.s.lose, self.s.into = set(), []
+        self.s.lose, self.s.into = set(), []; self.s.chosen, self.s.has_ours = {}, False
         self.s.lag = self.s.limit = self.s.bulk = 0
         self.s.extractors = [{"feature_extractor_name": "universal_extractor", "version": "v1"}]
         threading.Thread(target=self.s.serve_forever, daemon=True).start()
@@ -147,6 +150,15 @@ class Import(unittest.TestCase):
         d = read()
         self.assertEqual([p["photo_ids"] for p in d["people"]], [["p0", "p1", "p2", "p9"]], "joined by hand stays joined")
         self.assertIn(d["people"][0]["id"], first.values())
+
+    def test_a_minipeek_with_our_extractor_uses_it_and_a_library_keeps_the_one_it_has(self):
+        def search():
+            st = self.s.asks["photo_search"]["stages"]
+            return st[0]["config"]["parameters"]["searches"][0]["feature_uri"], st[1]["config"]["parameters"]["min_score"]
+        self.put("a.png", png(1)); self.go(); self.assertEqual(search(), ("mixpeek://image_extractor@v1/google_siglip_base_v1", 0.03))
+        self.s.has_ours = True; self.put("b.png", png(2)); self.go(); self.assertEqual(self.s.chosen["feature_extractor_name"], "image_extractor")
+        self.s.made, self.home = set(), self.home + "2"; os.makedirs(self.home); self.go()
+        self.assertEqual(search(), ("mixpeek://amux_photos@v1/photo_vec", 0.129))
 
     def similar_asks(self):
         return self.s.asks["photo_similar"]["stages"][0]["config"]["parameters"]["searches"][0]["query"]

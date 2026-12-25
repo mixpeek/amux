@@ -59,4 +59,22 @@ Files live in `~/.amux/photos/import/<provider>-<namespace>/`: `status.json` (pr
 
 Batch sizes differ because the two charge differently. minipeek is free and reports nothing while a batch runs, so small batches are its progress. Mixpeek bills each batch at least $0.05 and limits a new account to few requests a minute, so 100 pictures share one upload call and one confirm call, and a rate limit is waited out as long as it asks.
 
-Both use `image_extractor` (SigLIP base, 768 numbers), so the same photo and search give the same vectors on either.
+Mixpeek uses `image_extractor` (SigLIP base). minipeek uses `amux_photos` when it has it, else the same `image_extractor`. A library keeps the extractor it was made with, since vectors of two models do not compare.
+
+## The amux_photos extractor
+
+`scripts/photos/amux_photos.py` is a minipeek plugin for photos and videos: a search vector, labels for Things, and `kind`. It runs SigLIP2 base (Apache 2.0) as two 8-bit files, 106 MB for photos and 286 MB for text, with no torch.
+
+To use it: build the files with `scripts/photos/build_amux_photos.py`, copy `amux_photos.py` into minipeek's plugin folder, and start minipeek with `AMUX_PHOTOS_MODEL` naming the folder. It needs `tokenizers` below 1.0. On Apple silicon use an arm64 Python: an Intel one under translation took 2 to 3 times as long on the same model.
+
+Measured 2026-12-24 on the Flickr 1k test, 1,670 captions of 334 photos kept out of choosing the cutoff, by minipeek's scorer:
+
+| Model | F1 | F2 | Right photo first |
+|---|---|---|---|
+| SigLIP2 base, full | 0.667 | 0.734 | 78.7% |
+| `amux_photos`, the same in 8 bits | 0.661 | 0.728 | 78.1% |
+| MobileCLIP2 S2 (licence allows research only) | 0.635 | 0.710 | 74.4% |
+| SigLIP base | 0.638 | 0.700 | 74.6% |
+| LAION CLIP B/32 | 0.541 | 0.625 | 65.6% |
+
+Labels: F1 0.615 over 50 words on 500 unseen photos, counting a word as true when 2 of a photo's 5 captions use it. Not measured yet: `kind`, and how a video is split into moments.

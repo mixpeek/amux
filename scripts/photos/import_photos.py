@@ -30,10 +30,12 @@ FIELDS = {"photo_id": "string", "media_type": "string", "taken_at": "number", "p
           "duration_s": "number", "latitude": "number", "longitude": "number", "file_name": "string", "camera": "string",
           "description": "string", "kind": "string", "frame_at": "number"}
 EXTRACTOR = "image_extractor"  # SigLIP base, the same model on both
-URI = f"mixpeek://{EXTRACTOR}@v1/google_siglip_base_v1"
 # Below this a photo does not show what was asked for. Measured 2026-12-24 on 24 captions over 12 photos: it kept every
 # right photo and dropped 97% of the wrong ones. A small sample; measure again on a real library.
 MIN_SCORE = 0.03
+OURS = "amux_photos"  # scripts/photos/amux_photos.py, on a minipeek that has it: better search, and labels for Things
+# extractor: (its vector, the score below which a photo does not show what was asked for)
+VECTORS = {EXTRACTOR: ("google_siglip_base_v1", MIN_SCORE), OURS: ("photo_vec", 0.129)}
 DONE = {"COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELED", "CANCELLED"}
 
 
@@ -141,20 +143,32 @@ class Api:
             self.call("POST", "/buckets", {"bucket_name": "photos", "description": "Photos and video frames, one picture each.",
                                            "bucket_schema": {"properties": {"image": {"type": "image", "required": True}, **props}}})
         if not self.has("/collections/photos"):
-            self.call("POST", "/collections", {
-                "collection_name": "photos", "description": "One document per photo or video frame.",
-                "source": {"type": "bucket", "bucket_ids": [self.call("GET", "/buckets/photos")["bucket_id"]]},
-                "feature_extractor": {"feature_extractor_name": EXTRACTOR, "version": "v1", "input_mappings": {"image": "image"},
-                                      "field_passthrough": [{"source_path": k} for k in FIELDS]}})
+            bucket = self.call("GET", "/buckets/photos")["bucket_id"]
+            for name in ([OURS] if self.provider == "minipeek" else []) + [EXTRACTOR]:
+                try:
+                    self.call("POST", "/collections", {
+                        "collection_name": "photos", "description": "One document per photo or video frame.",
+                        "source": {"type": "bucket", "bucket_ids": [bucket]},
+                        "feature_extractor": {"feature_extractor_name": name, "version": "v1", "input_mappings": {"image": "image"},
+                                              "field_passthrough": [{"source_path": k} for k in FIELDS]}})
+                    break
+                except Refused as e:
+                    if name != OURS or e.code not in (400, 422):
+                        raise
+        # A library keeps the extractor it was made with: vectors of two models do not compare.
+        made = self.call("GET", "/collections/photos").get("feature_extractor") or {}
+        name = made.get("feature_extractor_name") or EXTRACTOR
+        vector, least = VECTORS.get(name, VECTORS[EXTRACTOR])
+        uri = f"mixpeek://{name}@v1/{vector}"
         if not self.has("/retrievers/photo_search"):
             self.call("POST", "/retrievers", {
                 "retriever_name": "photo_search", "description": "Photos and videos for a plain-language query.",
                 "collection_identifiers": ["photos"], "input_schema": {"query": {"type": "text", "required": True}},
                 "stages": [{"stage_name": "find", "stage_id": "feature_search", "stage_type": "filter", "config": {
                     "stage_id": "feature_search", "parameters": {"final_top_k": 200, "searches": [
-                        {"feature_uri": URI, "top_k": 200, "query": {"input_mode": "text", "value": "{{INPUT.query}}"}}]}}},
+                        {"feature_uri": uri, "top_k": 200, "query": {"input_mode": "text", "value": "{{INPUT.query}}"}}]}}},
                     {"stage_name": "good_enough", "stage_id": "score_threshold", "stage_type": "filter", "config": {
-                        "stage_id": "score_threshold", "parameters": {"min_score": MIN_SCORE}}}]})
+                        "stage_id": "score_threshold", "parameters": {"min_score": least}}}]})
         if not self.has("/retrievers/photo_similar"):
             # A stored photo's own vector is the query. Mixpeek takes a document_ref; minipeek 0.3 ignores that, finds
             # nothing and says so to nobody, and reads the id from value.
@@ -166,7 +180,7 @@ class Api:
                 "collection_identifiers": ["photos"], "input_schema": {"document_id": {"type": "text", "required": True}},
                 "stages": [{"stage_name": "find", "stage_id": "feature_search", "stage_type": "filter", "config": {
                     "stage_id": "feature_search", "parameters": {"final_top_k": 40, "searches": [
-                        {"feature_uri": URI, "top_k": 40, "query": ask}]}}}]})
+                        {"feature_uri": uri, "top_k": 40, "query": ask}]}}}]})
 
     def all(self, path, size=200, **body):
         """Every row of a list call, page by page."""
