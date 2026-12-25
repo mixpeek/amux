@@ -11,9 +11,11 @@ use std::path::Path;
 /// Farther than this from any listed city, a photo has no place name.
 const REACH_KM: f64 = 40.0;
 
+/// Cities (`lat, lon, name`) by the whole degree they are in.
+type Cells = HashMap<(i32, i32), Vec<(f64, f64, String)>>;
+
 pub struct Places {
-    /// Cities by the whole degree they are in.
-    cells: HashMap<(i32, i32), Vec<(f64, f64, String)>>,
+    cells: Cells,
 }
 
 fn km(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -26,7 +28,7 @@ fn km(a: (f64, f64), b: (f64, f64)) -> f64 {
 impl Places {
     pub fn read(path: &Path) -> Option<Places> {
         let raw = std::fs::read_to_string(path).ok()?;
-        let mut cells: HashMap<(i32, i32), Vec<(f64, f64, String)>> = HashMap::new();
+        let mut cells = Cells::new();
         for line in raw.lines() {
             let mut p = line.splitn(3, '\t');
             let (Some(lat), Some(lon), Some(name)) = (p.next().and_then(|x| x.parse::<f64>().ok()), p.next().and_then(|x| x.parse::<f64>().ok()), p.next()) else { continue };
