@@ -39,6 +39,9 @@ const vendorGlobals = {
   Terminal: 'readonly',      // @xterm/xterm
   FitAddon: 'readonly',      // @xterm/addon-fit
   WebLinksAddon: 'readonly', // @xterm/addon-web-links
+  SearchAddon: 'readonly',   // @xterm/addon-search
+  WebglAddon: 'readonly',    // @xterm/addon-webgl
+  Unicode11Addon: 'readonly', // @xterm/addon-unicode11
   hljs: 'readonly',          // highlight.js
   XLSX: 'readonly',          // sheetjs (xlsx) — Excel/ODS viewer, loaded on demand
   L: 'readonly',             // leaflet (+ markercluster)
