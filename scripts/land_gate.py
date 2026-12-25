@@ -1337,6 +1337,15 @@ def build_once(cargo, tree, env, scope, timeout):
     """Compile all of `scope` in one graph, and hand the server it links to the e2e leg. Returns the
     compiler's errors when it refused the tree, else []: the run that follows finds everything built."""
     t0 = time.time()
+    # Where memory is short (AMUX_LAND_GATE_MEM_MB, the check's own limit), a heavy build compiles the
+    # library, the server and the integration tests first and the unit tests after them, so the two
+    # compiles never overlap. The browser tests still start as soon as the server is linked.
+    tight = 0 < int(os.environ.get("AMUX_LAND_GATE_MEM_MB") or 0) < 40000
+    rest = [f for f in scope if f != "--lib"]
+    apart = "--lib" in scope and "--test" in scope
+    heavy = heavy_build(tree, env["CARGO_TARGET_DIR"])
+    steps = [rest, scope] if apart and tight and heavy else [scope]
+    log("verdict=rust_build_plan steps=%d mem_mb=%s heavy=%s" % (len(steps), os.environ.get("AMUX_LAND_GATE_MEM_MB", "-"), heavy))
     with tempfile.TemporaryDirectory(prefix="land-gate-build.") as d:
         said, over = os.path.join(d, "artifacts"), threading.Event()
         open(said, "w").close()
@@ -1344,8 +1353,19 @@ def build_once(cargo, tree, env, scope, timeout):
         if tree not in _base_trees:
             watch.start()
         try:
-            r = sh(["bash", "-c", 'out=$1; shift; exec "$@" > "$out"', "-", said, *cargo, "test", "--no-run", "--timings",
-                    "--message-format=json-render-diagnostics", *scope], cwd=tree, env=env, timeout=timeout)
+            while steps:
+                t_step = time.time()
+                r = sh(["bash", "-c", 'out=$1; shift; exec "$@" >> "$out"', "-", said, *cargo, "test", "--no-run", "--timings",
+                        "--message-format=json-render-diagnostics", *steps.pop(0)], cwd=tree, env=env,
+                       timeout=max(60, timeout - (time.time() - t0)))
+                log_build(env["CARGO_TARGET_DIR"], time.time() - t_step, r.returncode, t_step - 1)
+                log_stop(r.stdout + r.stderr)
+                if r.returncode and memory_stopped(r.stdout + r.stderr) and not steps and apart and tight:
+                    # Whatever finished is kept, so this goes on from there, one compile at a time.
+                    log("verdict=rust_build_memory_stop next=apart secs=%d" % (time.time() - t_step))
+                    steps, apart = [rest, scope], False
+                elif r.returncode:
+                    break
         except subprocess.TimeoutExpired:
             log("verdict=rust_one_build_timeout secs=%d" % (time.time() - t0))
             return []
@@ -1353,8 +1373,8 @@ def build_once(cargo, tree, env, scope, timeout):
             over.set()
             if watch.is_alive():
                 watch.join()
-    log_build(env["CARGO_TARGET_DIR"], time.time() - t0, r.returncode, t0 - 1)
-    log_stop(r.stdout + r.stderr)
+    if r.returncode == 0 and "--lib" in scope and "--test" in scope:
+        note_built(tree, env["CARGO_TARGET_DIR"])
     return compile_errors(r.stdout + r.stderr) if r.returncode else []
 
 
@@ -1368,6 +1388,43 @@ def log_stop(text):
                 log("verdict=rust_build_stopped reason=%s peak_mb=%s" % (e.get("reason"), (e.get("peak_rss_bytes") or 0) >> 20))
             except ValueError:
                 log("verdict=rust_build_stopped reason=unread")
+
+
+def memory_stopped(text):
+    return '"cargo_budget_stopped"' in text and '"reason": "memory"' in text
+
+
+BUILT = ".amux-built-manifests"
+
+
+def manifest_key(tree):
+    """One name for everything that decides our crates' identity to cargo: manifests, lock, toolchain."""
+    h = hashlib.sha256()
+    for f in ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml", *sorted(glob.glob(os.path.join(tree, "crates", "*", "Cargo.toml")))]:
+        try:
+            with open(os.path.join(tree, f), "rb") as fh:
+                h.update(os.path.relpath(os.path.join(tree, f), tree).encode() + b"\0" + fh.read() + b"\0")
+        except OSError:
+            continue
+    return h.hexdigest()[:20]
+
+
+def heavy_build(tree, target):
+    """Will the library and its unit tests compile from nothing? Reusing incremental data the pair needs
+    about 20 GB; from nothing it needed 29.2 GB in a real check (12-25). Cargo files that data under the
+    crate's identity, so it is there only when this target has built these same manifests before. A warm
+    slot is not enough: that check followed one with another Cargo.lock."""
+    try:
+        with open(os.path.join(target, BUILT)) as f:
+            return manifest_key(tree) not in f.read().split()
+    except OSError:
+        return True
+
+
+def note_built(tree, target):
+    if heavy_build(tree, target):
+        with contextlib.suppress(OSError), open(os.path.join(target, BUILT), "a") as f:
+            f.write(manifest_key(tree) + "\n")
 
 
 def server_artifact(line):
@@ -3180,9 +3237,33 @@ def quarantine_update(legs, extra=(), card=quarantine_card, now=time.time):
     return added, released
 
 
+def oom_kills(path="/sys/fs/cgroup/memory.events"):
+    """Processes the kernel has killed here for memory, or None where that cannot be read."""
+    try:
+        with open(path) as f:
+            return int(dict(l.split() for l in f)["oom_kill"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def out_of_memory(legs, before, after):
+    """A process killed for memory looks like a compile error, a failed test or a dead browser. When the
+    kernel killed any during this check, a leg that failed measured the machine and not the change."""
+    if before is None or after is None or after <= before:
+        return False
+    for leg in legs.values():
+        v = str(leg.get("verdict") or "")
+        if v.endswith("_fail") and leg.get("secs") is not None:
+            leg.update(verdict=v[:-5] + "_unmeasured", was=v, measured=False,
+                       why_unmeasured="out_of_memory: the kernel killed %d process(es) of this check for memory" % (after - before))
+    log("verdict=land_gate_out_of_memory kills=%d" % (after - before))
+    return True
+
+
 def gate(a):
     global METER
     METER = start_meter()
+    oom_before = oom_kills()
     repo = git(".", "rev-parse", "--show-toplevel").strip()
     sh(["git", "-C", repo, "fetch", "-q", "origin", "main"], timeout=300)
     main = git(repo, "rev-parse", "origin/main").strip()
@@ -3323,11 +3404,12 @@ def gate(a):
         (review_out.get("r") or {}).get("secs", "-")))
     legs["review"] = review_out.get("r") or {"verdict": "review_unmeasured"}
     record_usage(legs)
+    oom = out_of_memory(legs, oom_before, oom_kills())
     blocking = BLOCKING
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
     rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values())), "head": head, "base": base,
            "main": main, "composed": composed, "files": files, "tier": tier, "lane": lane(),
-           "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad}
+           "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad, "out_of_memory": oom}
     path = write_receipt(rec)
     try:
         pool_named = [dict(e, why=why) for why in ("flaky", "inherited")
