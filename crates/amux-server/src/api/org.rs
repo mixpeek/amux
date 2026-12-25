@@ -1518,6 +1518,7 @@ enum AcceptOutcome {
     Used,
     Expired,
     EmailMismatch,
+    AlreadyMember,
 }
 
 async fn accept_invite(
@@ -1576,6 +1577,18 @@ async fn accept_invite(
         ).optional()?;
         let (member_id, created) = match existing {
             Some(id) => {
+                // SECURITY (uc.surf report, 2026-12-24): an UNBOUND (open) invite
+                // must never attach to an existing member row chosen by the
+                // caller's own email. Only an invite the owner bound to this exact
+                // email (verified above) may update an existing identity. Without
+                // this guard, an open link plus a known member's email updates that
+                // row in place and returns an amux_member cookie for it with `role`
+                // preserved, so an open global invite plus an admin's email mints an
+                // admin session. Refuse and consume nothing.
+                if bound_email.is_none() {
+                    *outcome_w.lock().expect("accept outcome") = Some(AcceptOutcome::AlreadyMember);
+                    return Ok(WriteOutcome { applied: false, events: vec![] });
+                }
                 conn.execute(
                     "UPDATE org_members SET name=CASE WHEN ?1='' THEN name ELSE ?1 END, \
                      scope_level=?2, scope_name=?3, team_id=?4 WHERE id=?5",
@@ -1647,6 +1660,14 @@ async fn accept_invite(
                 StatusCode::FORBIDDEN,
                 "Different email required",
                 "This invitation is tied to another email address.",
+            )
+        }
+        Some(AcceptOutcome::AlreadyMember) => {
+            tracing::warn!(target: "amux::local_invite", verdict = "rejected", reason = "already_member", measured = true, n_considered = 1, invite = %invite_fingerprint(&token), "open invite refused: the email is already a member (would otherwise claim that identity)");
+            invite_error(
+                StatusCode::CONFLICT,
+                "Already a member",
+                "This email already belongs to the workspace. Sign in instead of using an invite link.",
             )
         }
         None => internal("invite acceptance completed without a verdict"),
@@ -3541,6 +3562,67 @@ mod tests {
         assert_eq!(wrong, StatusCode::FORBIDDEN);
         let (still_live, _, _) = raw_send(&app, "GET", &format!("/invite/{token}"), "", &[]).await;
         assert_eq!(still_live, StatusCode::OK);
+    }
+
+    /// An UNBOUND (open) invite must not let a caller claim an existing member's
+    /// identity by submitting that member's email (uc.surf report, 2026-12-24).
+    /// Before the fix, an open global invite + an admin's email returned an
+    /// `amux_member` cookie bound to the admin row with `role` preserved.
+    #[tokio::test]
+    async fn unbound_invite_cannot_claim_an_existing_member_identity() {
+        let (app, dir) = full_app();
+        let db = dir.path().join("org-full-test.db");
+        let owner = &[
+            ("authorization", "Bearer owner-token"),
+            ("content-type", "application/json"),
+        ];
+        // Seed an existing admin member via a bound invite, then promote them.
+        let (_, _, b) = raw_send(
+            &app, "POST", "/api/org/invites",
+            r#"{"email":"admin@example.com","scope_level":"global","grant_host_access":true}"#,
+            owner,
+        ).await;
+        let bound = serde_json::from_str::<Value>(&b).unwrap()["token"].as_str().unwrap().to_string();
+        let (st, _, _) = raw_send(
+            &app, "POST", &format!("/invite/{bound}"),
+            "email=admin%40example.com&name=Admin",
+            &[("content-type", "application/x-www-form-urlencoded")],
+        ).await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        let admin_id: String = rusqlite::Connection::open(&db).unwrap()
+            .query_row("SELECT id FROM org_members WHERE email=?1", ["admin@example.com"], |r| r.get(0)).unwrap();
+        let (st, _, _) = raw_send(
+            &app, "PATCH", &format!("/api/org/members/{admin_id}"),
+            r#"{"role":"admin"}"#, owner,
+        ).await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Create an UNBOUND (no email) global invite.
+        let (_, _, b) = raw_send(
+            &app, "POST", "/api/org/invites",
+            r#"{"scope_level":"global","grant_host_access":true}"#, owner,
+        ).await;
+        let open = serde_json::from_str::<Value>(&b).unwrap()["token"].as_str().unwrap().to_string();
+
+        // Attacker submits the admin's email to the open invite.
+        let (st, headers, _) = raw_send(
+            &app, "POST", &format!("/invite/{open}"),
+            "email=admin%40example.com&name=attacker",
+            &[("content-type", "application/x-www-form-urlencoded")],
+        ).await;
+
+        // No session may be handed back for the existing member.
+        assert_ne!(st, StatusCode::SEE_OTHER, "open invite minted a session for an existing member");
+        assert!(!headers.contains_key(header::SET_COOKIE), "open invite set an amux_member cookie for an existing member");
+
+        // The open invite is not consumed, and the admin row is untouched.
+        let (still_live, _, _) = raw_send(&app, "GET", &format!("/invite/{open}"), "", &[]).await;
+        assert_eq!(still_live, StatusCode::OK, "the open invite was consumed by the refused attempt");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let role: String = conn.query_row("SELECT role FROM org_members WHERE email=?1", ["admin@example.com"], |r| r.get(0)).unwrap();
+        assert_eq!(role, "admin", "the admin row changed");
+        let members: i64 = conn.query_row("SELECT COUNT(*) FROM org_members", [], |r| r.get(0)).unwrap();
+        assert_eq!(members, 1, "a stray member row was created");
     }
 }
 
