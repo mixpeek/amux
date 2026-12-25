@@ -9,7 +9,8 @@
 #     list, and only where that name is a public address. Every request and refusal is a line in
 #     /var/log/squid/access.log. The name is checked before it is looked up.
 #   - Everyone else is denied by default too. What gets out: root and apt (80 and 443: updates, Session
-#     Manager, CloudWatch, the database copy, images), the sign-in door (443, for AWS's keys), DNS to this
+#     Manager, CloudWatch, the database copy, images), the sign-in door (443, for AWS's keys), the Microsoft
+#     365 connector where there is one (443, cloud/connectors), DNS to this
 #     network's resolver, AWS's clock, DHCP.
 #
 # One summary line: verdict=egress_locked ... (journalctl -t amux-edge). Anything that stops short says
@@ -102,9 +103,9 @@ mapfile -t NS < <(awk '$1=="nameserver" && $2 ~ /^[0-9.]+$/ && $2 !~ /^127\./ {p
 # ── The firewall, in ufw's own files so it holds from boot ──
 uid() { id -u "$1" 2>/dev/null; }
 WORKERS=$(uid "$USER_NAME") || die "no user $USER_NAME"
-changed=$(python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "${NS[@]}" <<'PY'
+changed=$(python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "$(uid amux-m365)" "${NS[@]}" <<'PY'
 import os, re, sys
-workers, proxy, door, apt, ns = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+workers, proxy, door, apt, m365, ns = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
 PRIVATE4 = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"]
 PRIVATE6 = ["::1/128", "64:ff9b::/96", "fc00::/7", "fe80::/10", "ff00::/8"]
 def rules(chain, private, v4):
@@ -115,7 +116,7 @@ def rules(chain, private, v4):
     out.append(a + "-p tcp --dport 8890 -m owner --uid-owner %s -j REJECT" % workers)
     out += [a + '! -o lo -m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX EGRESS] " --log-uid' % workers,
             a + "! -o lo -m owner --uid-owner %s -j REJECT" % workers]
-    for who in filter(None, (proxy, door)):
+    for who in filter(None, (proxy, door, m365)):
         # This machine's own addresses included: neither has business with a port 443 here.
         out += [a + "-d %s -p tcp --dport 443 -m owner --uid-owner %s -j REJECT" % (net, who) for net in private]
         out.append(a + "-p tcp --dport 443 -m owner --uid-owner %s -j ACCEPT" % who)

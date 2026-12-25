@@ -216,11 +216,16 @@ resource "aws_route53_resolver_firewall_rule" "block" {
   priority                = 100 + index(sort(keys(var.dns_block_lists)), each.key)
 }
 
+locals {
+  # The Microsoft 365 connector's three names: signing in, Graph, and the customer's own SharePoint.
+  microsoft = var.sharepoint_host == "" ? [] : ["login.microsoftonline.com", "graph.microsoft.com", var.sharepoint_host]
+}
+
 # A name that is not on the list does not resolve. This stops lookups, not a connection to a bare address: the proxy on the
 # server (cloud/desktop) holds the same list and is what stops that.
 resource "aws_route53_resolver_firewall_domain_list" "allowed" {
-  name    = "${var.name}-allowed"
-  domains = distinct(concat(var.egress_domains, var.worker_domains))
+  name = "${var.name}-allowed"
+  domains = distinct(concat(var.egress_domains, var.worker_domains, local.microsoft))
 }
 
 resource "aws_route53_resolver_firewall_domain_list" "everything" {

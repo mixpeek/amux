@@ -132,7 +132,7 @@ run "rehearsal" {
     error_message = "A rehearsal has every lock, at the shortest time AWS allows."
   }
   assert {
-    condition     = jsondecode(aws_ssm_parameter.settings.value).env.AMUX_ALB_CIDRS == "10.40.0.0/24,10.40.1.0/24" && jsondecode(aws_ssm_parameter.settings.value).env.AMUX_EGRESS_DOMAINS == "api.anthropic.com" && contains(aws_route53_resolver_firewall_domain_list.allowed.domains, "ghcr.io")
+    condition     = jsondecode(aws_ssm_parameter.settings.value).env.AMUX_ALB_CIDRS == "10.40.0.0/24,10.40.1.0/24" && jsondecode(aws_ssm_parameter.settings.value).env.AMUX_EGRESS_DOMAINS == "api.anthropic.com" && contains(aws_route53_resolver_firewall_domain_list.allowed.domains, "ghcr.io") && !contains(aws_route53_resolver_firewall_domain_list.allowed.domains, "graph.microsoft.com")
     error_message = "bootstrap.sh takes the load balancer's two networks and the workers' short outbound list. Only root's names include the package hosts."
   }
   assert {

@@ -171,6 +171,16 @@ variable "worker_domains" {
   default     = ["api.anthropic.com"]
 }
 
+variable "sharepoint_host" {
+  description = "The customer's SharePoint, such as acme.sharepoint.com, when the Microsoft 365 connector is used (cloud/connectors). Empty without it."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.sharepoint_host == "" || can(regex("^[a-z0-9-]+\\.sharepoint\\.com$", var.sharepoint_host))
+    error_message = "One SharePoint host in lowercase: acme.sharepoint.com."
+  }
+}
+
 variable "sign_rate_limit" {
   description = "Requests from one address in five minutes on /pub/sign. Signing one document takes about 30."
   type        = number
