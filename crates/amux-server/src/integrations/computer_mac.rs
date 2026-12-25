@@ -347,6 +347,12 @@ pub struct App {
 }
 
 impl App {
+    /// A pid the system names no app for: it quit or restarted, or macOS did
+    /// not answer. Nobody can approve it, since a grant needs an app's name.
+    pub fn unidentified(&self) -> bool {
+        self.pid.is_some() && self.bundle_id.is_empty() && self.name.is_empty()
+    }
+
     pub fn label(&self) -> String {
         match (self.name.is_empty(), self.bundle_id.is_empty()) {
             (false, false) => format!("{} ({})", self.name, self.bundle_id),
@@ -699,6 +705,15 @@ pub fn decide(tool: &str, args: &Value, apps: &[App], policy: &Policy) -> Result
         });
     }
     for app in apps {
+        // Before the list, `*` included: an app with no name cannot be checked
+        // against BLOCKED either.
+        if app.unidentified() {
+            return Err(Refusal {
+                code: "app_unidentified",
+                error: format!("no running app answers to {}: it has quit or restarted since you read that pid. Nothing was sent.", app.label()),
+                next: "call list_windows (or list_apps) for the app's current pid and retry with it; launch_app opens an app that is not running. This is not a permission, so the owner was not asked".into(),
+            });
+        }
         if !policy.any_app {
             if let Some(why) = blocked(app) {
                 return Err(Refusal {
@@ -738,7 +753,21 @@ pub fn decide(tool: &str, args: &Value, apps: &[App], policy: &Policy) -> Result
 }
 
 /// Bundle id and name of a running process, from LaunchServices.
+/// A live process macOS did not name is asked about again: a busy Mac answers
+/// late, and an unnamed app is refused.
 pub async fn app_for_pid(pid: i64) -> App {
+    let mut app = look_up_pid(pid).await;
+    for _ in 0..2 {
+        if !app.unidentified() || !i32::try_from(pid).is_ok_and(|p| p > 0 && alive(p)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        app = look_up_pid(pid).await;
+    }
+    app
+}
+
+async fn look_up_pid(pid: i64) -> App {
     let field = |key: &'static str| async move {
         let out = tokio::process::Command::new("/usr/bin/lsappinfo")
             .args(["info", "-only", key, &pid.to_string()])
@@ -1408,6 +1437,21 @@ mod tests {
             "names match too, any case"
         );
         assert!(decide("click", &json!({"pid": 1}), &[s], &pol(&["*"])).is_ok());
+    }
+
+    /// Athena restarted, its old pid named no app, and the owner got a card
+    /// to approve "pid 25895" for a worker that already had Athena
+    /// (owner, 2026-12-25: "this is an amux bug").
+    #[test]
+    fn a_pid_that_names_no_app_is_not_a_permission_question() {
+        let gone = App { pid: Some(25895), ..Default::default() };
+        let mut any = pol(&["*"]);
+        any.any_app = true;
+        for p in [pol(&[]), pol(&["com.example.app"]), pol(&["*"]), any] {
+            let r = decide("click", &json!({"pid": 25895}), std::slice::from_ref(&gone), &p).unwrap_err();
+            assert_eq!(r.code, "app_unidentified");
+            assert!(r.next.contains("list_windows") && !r.next.contains(APPS_KEY), "{}", r.next);
+        }
     }
 
     #[test]

@@ -278,6 +278,7 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
             "next": "the owner opens the amux Mac app on this Mac with Computer use on (an app from before 2026-11-23 needs Check for Updates)" }),
         );
     }
+    super::capabilities::withdraw_nameless_app_ask(&home, &w);
     let mut policy = mac::Policy::for_worker(&home, &w);
     let (pids, mut apps) = mac::targets(&tool, &args);
     for p in pids {

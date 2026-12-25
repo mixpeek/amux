@@ -462,6 +462,29 @@ pub fn clear_ask(home: &Path, lane: &str, capability: &str) -> Option<Value> {
     Some(was)
 }
 
+/// Take back an open ask no answer can settle: one filed for a pid that named
+/// no app. It also stood in the way of a real ask, since a worker has one open
+/// ask per capability. Its card closes with the reason.
+pub fn withdraw_nameless_app_ask(home: &Path, lane: &str) -> bool {
+    let nameless = open_ask(home, lane, "mac_apps")
+        .and_then(|a| a.get("resource").and_then(Value::as_str).map(str::to_string))
+        .is_some_and(|r| r.strip_prefix("pid ").is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())));
+    if !nameless || clear_ask(home, lane, "mac_apps").is_none() {
+        return false;
+    }
+    counters::bump("mac_apps.nameless_ask_withdrawn");
+    tracing::warn!(worker = lane, measured = true, n_considered = 1, verdict = "capability_nameless_ask_withdrawn",
+        "took back a request for a process that named no app");
+    let item = format!("{lane}:mac_apps");
+    if let Ok(h) = tokio::runtime::Handle::try_current() {
+        h.spawn(super::trace::carry(async move {
+            super::approval_cards::resolved("capability", &item, "cancelled", "amux",
+                Some("withdrawn by amux: it named a process that had quit, so there was no app to approve".into())).await;
+        }));
+    }
+    true
+}
+
 /// What a worker is told when the owner grants a capability it was refused.
 /// Without it the worker ends its turn on "approve and I will retry" and sits
 /// there until the owner also types "try again" (mxp-presales, 2026-11-25).
@@ -1085,6 +1108,18 @@ mod tests {
         let all: Map<String, Value> =
             serde_json::from_str(&std::fs::read_to_string(asks_file(home.path())).unwrap()).unwrap();
         assert!(all.is_empty());
+    }
+
+    #[test]
+    fn only_an_ask_for_a_nameless_process_is_taken_back() {
+        let home = tempfile::tempdir().unwrap();
+        for (resource, taken) in [("pid 25895", true), ("Slack (com.tinyspeck.slackmacgap)", false), ("pid tool", false)] {
+            std::fs::write(asks_file(home.path()),
+                json!({ ask_key("w", "mac_apps"): { "worker": "w", "resource": resource } }).to_string()).unwrap();
+            assert_eq!(withdraw_nameless_app_ask(home.path(), "w"), taken, "{resource}");
+            assert_eq!(open_ask(home.path(), "w", "mac_apps").is_none(), taken, "{resource}");
+        }
+        assert!(!withdraw_nameless_app_ask(home.path(), "nobody"));
     }
 
     #[test]
