@@ -91318,10 +91318,12 @@ function _recorderReady(m, force) {
   // goes now. A server refusal keeps its own backoff and retry budget.
   if (force === 'reconnect' && m.state === 'local') return true;
   if (m.state === 'failed' && (m.attempts || 0) >= _RECORDER_MAX_AUTO) return false;
-  const wait = m.state === 'failed'
+  return Date.now() - (m.last_attempt || 0) > _recorderWaitMs(m);
+}
+function _recorderWaitMs(m) {
+  return m.state === 'failed'
     ? Math.min(600000, 5000 * Math.pow(2, m.attempts || 0))
     : Math.min(60000, 2000 * Math.pow(2, m.net_failures || 0));
-  return Date.now() - (m.last_attempt || 0) > wait;
 }
 
 let _recorderSyncAgain = false;
@@ -91353,8 +91355,22 @@ async function _recorderSync(force) {
   if (_recorderSyncAgain) { const again = _recorderSyncAgain; _recorderSyncAgain = false; _recorderSync(again); }
 }
 
+let _recorderDueTimer = 0;
 async function _recorderScheduleSync() {
   let pending = 0;
+  // The backoff above says two seconds after one lost request, but the only thing that looked again
+  // was the minute's tick, so one dropped connection held a note back for up to a minute.
+  clearTimeout(_recorderDueTimer); _recorderDueTimer = 0;
+  try {
+    const live = _recorderLive && _recorderLive.id;
+    const due = (await _recorderList())
+      .filter(m => m.id !== live && (m.state === 'local' || (m.state === 'failed' && (m.attempts || 0) < _RECORDER_MAX_AUTO)))
+      .map(m => (m.last_attempt || 0) + _recorderWaitMs(m) - Date.now());
+    if (due.length && navigator.onLine !== false) {
+      clearTimeout(_recorderDueTimer);
+      _recorderDueTimer = setTimeout(() => _recorderSync(), Math.max(500, Math.min(...due) + 50));
+    }
+  } catch (e) {}
   // `recording` counts: another window's recording is adopted here once its lease lapses.
   const liveId = _recorderLive && _recorderLive.id;
   try { pending = (await _recorderList()).filter(m => ['local', 'failed', 'syncing'].includes(m.state) || (m.state === 'recording' && m.id !== liveId)).length; } catch (e) {}
@@ -91389,8 +91405,18 @@ async function _recorderOpenSession(m) {
   await _recorderPatch(m.id, {session_open: true});
   return true;
 }
+// amux has no session by this id any more: its folder was changed or cleared, or amux restarted.
+// This device still holds every second, so open it again and send them all.
+async function _recorderReopen(m) {
+  _recorderBeacon('session_reopened', { id: m.id });
+  m.session_open = false;
+  await _recorderPatch(m.id, {session_open: false});
+  const held = await _recorderChunks(m.id);
+  await _recorderTx(['chunks'], tx => { for (const c of held) if (c.sent) { const {blob, ...row} = c;
+    tx.objectStore('chunks').put(Object.assign(row.bytes ? row : c, {sent: false})); } });
+}
 // Sends every chunk the server has not acknowledged. Returns the count sent.
-async function _recorderShipChunks(m, only) {
+async function _recorderShipChunks(m, only, reopened) {
   if (!(await _recorderOpenSession(m))) return -1;
   let sent = 0;
   for (const c of await _recorderChunks(m.id)) {
@@ -91399,6 +91425,7 @@ async function _recorderShipChunks(m, only) {
     const q = new URLSearchParams({sha256: sha, start_ms: String((c.at || m.started_at) - 1000), dur_ms: '1000'});
     const r = await fetch(API + '/api/recordings/sessions/' + encodeURIComponent(m.id) + '/chunks/mic/' + c.seq + '?' + q,
       {method: 'PUT', headers: _authHeaders({'Content-Type': 'application/octet-stream'}), body: c.blob});
+    if (r.status === 404 && !reopened) { await _recorderReopen(m); return _recorderShipChunks(m, null, true); }
     if (!r.ok && r.status !== 409) throw new Error('sending second ' + c.seq + ': HTTP ' + r.status);
     if (r.status === 409) {
       const d = await r.json().catch(() => ({}));
@@ -91431,9 +91458,10 @@ async function _recorderUploadSession(m, chunks, sha) {
                 lost: {mic: lost}, gaps: _recorderGaps(m, chunks), recovered: !!m.recovered};
   const url = API + '/api/recordings/sessions/' + encodeURIComponent(m.id) + '/finish';
   let r, d = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     r = await fetch(url, {method: 'POST', headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify(body)});
     d = await r.json().catch(() => null);
+    if (r.status === 404 && attempt === 0) { await _recorderReopen(m); await _recorderShipChunks(m, null, true); continue; }
     if (r.status !== 409 || !d || !d.missing) break;
     // The server is missing seconds this device holds: resend exactly those.
     await _recorderShipChunks(m, (d.missing.mic || []).filter(s => have.has(s)));
@@ -91478,7 +91506,7 @@ async function _recorderUpload(m) {
       ({r, d, incomplete} = viaSession);
       if (d && d.state === 'finishing') {
         // Filed on the next pass: amux is assembling it, or will retry the assembly.
-        await _recorderPatch(m.id, {state: 'local', error: 'amux is assembling it' + (d.error ? ' (' + d.error + ')' : ''), last_attempt: Date.now()});
+        await _recorderPatch(m.id, {state: 'local', error: 'amux is assembling it' + (d.error ? ' (' + d.error + ')' : ''), net_failures: (m.net_failures || 0) + 1, last_attempt: Date.now()});
         return false;
       }
       if (d && d.state === 'finished' && d.recording) d = Object.assign({ok: true}, d.recording);
