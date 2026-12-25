@@ -262,7 +262,7 @@ type GitRead = (Vec<CitingCommit>, Vec<Option<bool>>, String, Option<String>);
 async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
     let row = state.store.read_async(move |c| {
         Ok(c.query_row(&format!(
-            "SELECT COALESCE(session,''), COALESCE(ts,0), COALESCE(text,''), {}, delivered, delivered_at, card_id, trace_id FROM cmd_history WHERE id=?1",
+            "SELECT COALESCE(session,''), COALESCE(ts,0), COALESCE(text,''), {}, COALESCE(submit_verdict, delivery), delivered_at, card_id, trace_id FROM cmd_history WHERE id=?1",
             super::history::sender_sql()
         ), [id], |r| Ok(Row {
             session: r.get(0)?, ts: r.get(1)?, text: r.get(2)?, sender: r.get(3)?,
