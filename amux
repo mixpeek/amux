@@ -15078,7 +15078,10 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     # The ci line too: a gate waiting on the runner pool marks its slot the same way.
     if [ "${kind% }" = light ] || [ "${kind% }" = ci ]; then
       for s in "$dir"/slot-*; do [ -d "$s" ] && compgen -G "$s/ci-wait-*" >/dev/null && cw=$((cw + 1)); done
-      [ "$cw" -le "${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}" ] || cw=${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-4}
+      # 4 until 2026-12-25: with 11 gates waiting on runners, the 12th to 17th stood in line for a
+      # slot nobody used, and could not start their review. The slots that work stay at $slots;
+      # the runners' own claims (land_gate.py pool_claim) bound the checks.
+      [ "$cw" -le "${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-24}" ] || cw=${AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX:-24}
     fi
     # Every slot directory counts, an extra one included, except up to cw light gates
     # waiting on CI: the same cw that widens the range, so past the cap a CI-waiting

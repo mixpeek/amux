@@ -1026,6 +1026,51 @@ def pool_decides_the_ci_line(tmp):
         check("pool: outside the CI line the pool is not used", lg.pool_reason(repo, tiers, ["a"]), "")
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
 
+        # One check per land: a free runner takes the oldest waiting land, and nobody waits on another's red.
+        od = os.path.join(lg.pool_queue_dir(), "one")
+        os.makedirs(od, exist_ok=True)
+
+        def one_req(n, **kw):
+            json.dump(dict({"pid": os.getpid(), "lane": n, "at": 0}, **kw), open(os.path.join(od, n), "w"))
+        for n in ("1-a", "2-b", "3-c"):
+            one_req(n)
+        check("one: with two runners the third land waits, and says why", [lg.pool_claim(n, 2)[0] for n in ("3-c", "2-b", "1-a")], [False, True, True])
+        check("one: a full pool names its place and its load", lg.pool_claim("3-c", 2), (False, 1, "2 of 2 runners in use"))
+        one_req("0-dead", pid=999999, claimed=1)
+        os.remove(os.path.join(od, "1-a"))
+        check("one: a runner claimed by a gate that died goes to the next land", (lg.pool_claim("3-c", 2)[0], os.path.exists(os.path.join(od, "0-dead"))), (True, False))
+        for n in os.listdir(od):
+            os.remove(os.path.join(od, n)) if not n.startswith(".") else None
+        # Eight gates in eight processes race for three runners: never more than three at once, each runs once.
+        code = ("import sys,time,os;sys.path.insert(0,%r);import land_gate as lg\n"
+                "def ck(r,b,c,**k):\n open(os.environ['EV'],'a').write('+\\n');time.sleep(0.4);open(os.environ['EV'],'a').write('-\\n');return {'verdict':'pool_fail' if c.startswith('0') else 'pool_pass'}\n"
+                "lg.POOL_RUNNERS=3;lg.CI_RUST_POLL_S=0.05\n"
+                "print(lg.pool_one('.','b',sys.argv[1]*12,check=ck)['verdict'])") % os.path.dirname(os.path.abspath(lg.__file__))
+        ev = os.path.join(od, ".events")
+        ps = [subprocess.Popen([sys.executable, "-c", code, str(i)], stdout=subprocess.PIPE, text=True, env=dict(os.environ, EV=ev)) for i in range(8)]
+        outs = [p.communicate(timeout=60)[0].strip().split("\n")[-1] for p in ps]   # a waiting land says its place first
+        now = peak = 0
+        for l in open(ev).read().split():
+            now += 1 if l == "+" else -1
+            peak = max(peak, now)
+        check("one: eight lands race for three runners, all answered, one red blocks nobody", (outs.count("pool_fail"), outs.count("pool_pass"), peak <= 3, peak >= 2), (1, 7, True, True))
+        check("one: nothing is left claimed", [n for n in os.listdir(od) if not n.startswith(".")], [])
+        reset([{"verdict": "land_pass"}])
+        v = lg.pool_leg(repo, base, heads["a"], sleep=sleep, clock=clock)
+        check("one: a land runs its own check by default", (v["verdict"], v["batch"], len(dispatches())), ("pool_pass", 1, 1))
+        # A gate that is gone leaves no run behind it.
+        gone = []
+        real_gh = lg.ci_gh
+        lg.ci_gh = lambda args: (gone.append(args), (0, "", ""))[1]
+        pd = lg.ci_poll_dir()
+        json.dump({"run": {"id": 77, "status": "in_progress"}}, open(os.path.join(pd, "state", "land-ci_gone.json"), "w"))
+        lg.pool_cancel({"ref": "land-ci/gone", "slug": "o/r", "name": "land gone"}, "gate_gone")
+        json.dump({"run": {"id": 78, "status": "completed"}}, open(os.path.join(pd, "state", "land-ci_gone.json"), "w"))
+        lg.pool_cancel({"ref": "land-ci/gone", "slug": "o/r", "name": "land gone"}, "gate_gone")
+        lg.ci_gh = real_gh
+        os.remove(os.path.join(pd, "state", "land-ci_gone.json"))
+        check("one: a dead gate's running check is cancelled, a finished one is left", gone, [["run", "cancel", "77", "--repo", "o/r"]])
+        lg.POOL_ONE = False   # the batch round, still there behind AMUX_LAND_GATE_POOL_ONE=0
         # Batching: one check for every waiting land, bisect on red.
         lg.POOL_PARALLEL = 1   # the serial search first; two runners at once below
         probes, told = [], []   # told: whose result was out when each probe began
