@@ -49,7 +49,10 @@ def git(*args):
 
 def in_scope(path):
     if path.endswith(".rs"):
-        return path.startswith(RS_ROOT) and "/src/" in path and "/tests/" not in path
+        # A module's tests in a file of their own (`#[cfg(test)] #[path = "x_tests.rs"] mod tests;`,
+        # or `tests.rs`) are the same code this skips after #[cfg(test)] inside a file.
+        return (path.startswith(RS_ROOT) and "/src/" in path and "/tests/" not in path
+                and not path.endswith(("/tests.rs", "_tests.rs")))
     if path.endswith((".js", ".mjs")):
         return path.startswith(JS_PREFIX) and not path.endswith(".min.js")
     return False
