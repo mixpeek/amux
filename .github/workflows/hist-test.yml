@@ -1,0 +1,13 @@
+name: hist-test
+on: { push: { branches: ['land-ci/hist-*'] } }
+permissions: { contents: read }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg >/dev/null || true
+      - run: cargo test -p amux-server --lib -- db:: ensure_fleet 2>&1 | tail -60
+        shell: bash -eo pipefail {0}
