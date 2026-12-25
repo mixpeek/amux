@@ -41496,6 +41496,8 @@ const _CRAFT_KINDS = [
   { id: 'materialcraft', group: '3D and technical', name: '3D materials', one: 'material', about: 'Metal, wood, fabric and other surfaces', icon: 'layers', tone: 'orange' },
   { id: 'texturecraft', group: '3D and technical', name: '3D textures', one: 'texture', about: 'Paint the surface of a 3D model', icon: 'brush', tone: 'red' },
   { id: 'blender', group: '3D and technical', name: '3D scenes', one: 'scene', about: 'Model, animate and render in 3D', icon: 'box', tone: 'orange' },
+  { id: 'scheduling', builtin: true, group: 'Business', name: 'Scheduling', one: 'event type', about: 'Pages where people book time with you', icon: 'calendar', tone: 'accent' },
+  { id: 'analytics', builtin: true, group: 'Business', name: 'Analytics', one: 'project', about: 'What people do on your site, and feature flags', icon: 'chart-column', tone: 'purple' },
   { id: 'craft-anything', group: 'For workers', name: 'Study any app', one: 'study', about: 'How a program, site or file works', icon: 'search', tone: 'dim' },
 ];
 const _CRAFT_RECENT = 24, _CRAFT_WALK_MAX = 80, _CRAFT_WALK_DEPTH = 3;
@@ -41541,8 +41543,9 @@ async function _craftEnter() {
   // A link to one kind (#view=craft&open=signatures), and to one document in it.
   const link = window._viewParams || location.hash, open = /[#&]open=([a-z0-9-]{2,40})(?:&|$)/.exec(link), item = /[#&]item=([a-z0-9]{10,40})(?:&|$)/.exec(link);
   if (open) { window._viewParams = null; _craft.kind = open[1]; _craft.tab = 'make'; _craft.item = item ? item[1] : ''; }
-  if (!_toolsCache && _craft.kind !== 'signatures') body.innerHTML = '<div class="craft-note">Loading…</div>';
-  if (_craft.kind === 'signatures') _toolsList(true).catch(e => console.warn('[craft] apps not listed', e));
+  const own = _craft.kind === 'signatures' || _CRAFT_BUILTIN[_craft.kind];
+  if (!_toolsCache && !own) body.innerHTML = '<div class="craft-note">Loading…</div>';
+  if (own) _toolsList(true).catch(e => console.warn('[craft] apps not listed', e));
   else await Promise.all([_toolsList(true), _drawLoadSettings()]);   // Draw's own folder, before it is listed
   _craftGo(_craft.kind, _craft.path);
 }
@@ -41570,11 +41573,46 @@ async function _craftSignatures() {
   const item = _craft.item; _craft.item = '';
   window.AmuxSignatures.mount(body, bar, { open: item, back: () => _craftGo('') });
 }
+// Scheduling and Analytics run in this tab from their own file,
+// loaded the first time one is opened. _craft.path is the section they are on.
+const _CRAFT_BUILTIN = { scheduling: 'AmuxScheduling', analytics: 'AmuxAnalytics' };
+const _craftFiles = {};
+function _craftFile(name) {
+  if (!_craftFiles[name]) _craftFiles[name] = new Promise((resolve, reject) => {
+    const css = name.endsWith('.css'), el = document.createElement(css ? 'link' : 'script');
+    if (css) { el.rel = 'stylesheet'; el.href = '/' + name + '?v=' + APP_VER; } else el.src = '/' + name + '?v=' + APP_VER;
+    el.onload = resolve; el.onerror = () => { delete _craftFiles[name]; el.remove(); reject(new Error(name + ' did not load')); };
+    document.head.appendChild(el);
+  });
+  return _craftFiles[name];
+}
+function _craftBuiltinLeave() { for (const g of Object.values(_CRAFT_BUILTIN)) if (window[g]) window[g].leave(); }
+async function _craftBuiltin(id) {
+  const body = document.getElementById('craft-body'), bar = document.getElementById('craft-bar'), k = _CRAFT_KINDS.find(x => x.id === id), gen = ++_craft.gen;
+  _craft.barKey = '';
+  bar.innerHTML = '<button type="button" class="btn craft-icon-btn" aria-label="Back" title="Back" onclick="_craftGo(\'\')">' + _icon('arrow-left') + '</button>' + _craftIco(k.icon, k.tone, 'craft-ico-sm') + '<span class="craft-title">' + esc(k.name) + '</span>';
+  body.innerHTML = '<div class="craft-note">Loading…</div>';
+  try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile(id + '.js'); }
+  catch (e) {
+    console.warn('[craft] verdict=builtin_not_loaded', id, e);
+    if (gen === _craft.gen) body.innerHTML = '<div class="craft-note">' + esc(k.name) + ' could not load. <button type="button" class="btn" onclick="_craftBuiltin(\'' + id + '\')">Try again</button></div>';
+    return;
+  }
+  if (gen !== _craft.gen || _craft.kind !== id) return;   // left while it loaded
+  const root = document.createElement('div');
+  // Chart colors follow the page's real background, whatever theme made it.
+  const rgb = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+  root.className = 'ck' + (rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 < 128 ? ' ck-dark' : '');
+  body.replaceChildren(root);
+  window[_CRAFT_BUILTIN[id]].mount(root, _craft.path, path => { _craft.path = path; if (typeof _navSoon === 'function') _navSoon(); });
+}
 // The one way to move: '' is home, a kind id its folder, a path a folder inside it.
 function _craftGo(kind, path) {
   if (_craft.kind === 'signatures' && kind !== 'signatures' && window.AmuxSignatures) window.AmuxSignatures.leave();
+  _craftBuiltinLeave();
   _craft.kind = kind || '';
   if (_craft.kind === 'signatures') { _craft.gen++; document.scrollingElement.scrollTop = 0; return _craftSignatures(); }
+  if (_CRAFT_BUILTIN[_craft.kind]) { _craft.path = path || ''; _craft.q = ''; document.scrollingElement.scrollTop = 0; return _craftBuiltin(_craft.kind); }
   const cur = _craftCur();
   if (!cur) { _craft.kind = ''; _craft.path = ''; }
   else _craft.path = path && _craftInside(path, cur.app.folder) ? path : cur.app.folder;
@@ -41657,7 +41695,7 @@ function _craftBar() {
 }
 function _craftRender() {
   const body = document.getElementById('craft-body');
-  if (!body || _craft.edit || _craft.kind === 'signatures') return;
+  if (!body || _craft.edit || _craft.kind === 'signatures' || _CRAFT_BUILTIN[_craft.kind]) return;
   const kinds = _craftKinds(), cur = _craftCur();
   _craftBar();
   if (!cur && _craft.tab === 'apps') { _craftAppsRender(body); return; }
@@ -77392,7 +77430,7 @@ const _navSubs = {
       const [kind, path, edit] = String(s || '').split('\n');
       if (_craft.edit && edit !== 'new') { await _craftLeaveEditor(); if (_craft.edit) return; }
       if (s === 'apps' || (!s && _craft.tab === 'apps')) { if (_craft.kind) _craftGo(''); _craftSet('tab', s === 'apps' ? 'apps' : 'make'); return; }
-      if (!_toolsCache) { _craft.kind = kind || ''; _craft.path = path || ''; return; }
+      if (!_toolsCache && !_CRAFT_BUILTIN[kind]) { _craft.kind = kind || ''; _craft.path = path || ''; return; }
       _craftGo(kind || '', path || '');
     },
     crumbs: s => {
@@ -77401,6 +77439,8 @@ const _navSubs = {
       const k = typeof _craftKinds === 'function' ? _craftKinds().find(x => x.id === kind) : null;
       if (!kind) return [];
       const out = [{ label: (k && k.name) || kind, sub: kind + '\n' + ((k && k.app.folder) || '') }];
+      const part = _CRAFT_BUILTIN[kind] && path && window[_CRAFT_BUILTIN[kind]] ? window[_CRAFT_BUILTIN[kind]].crumb(path) : '';
+      if (part) out.push({ label: part, sub: s });
       // A folder inside the kind is not a page of amux: no crumb for it.
       if (edit === 'new') out.push({ label: 'New ' + ((k && k.one) || 'file'), sub: s });
       return out;

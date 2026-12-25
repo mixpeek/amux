@@ -20,7 +20,7 @@ async function openCraft(page: any, info: any, files: Record<string, string> = {
   }
   await page.goto('/');
   await page.evaluate(() => (window as any).switchView('craft'));
-  await expect(page.locator('#craft-body .craft-kind')).toHaveCount(6);   // four seeded, and Signatures and Draw, which are part of amux
+  await expect(page.locator('#craft-body .craft-kind')).toHaveCount(8);   // four seeded, and Signatures, Draw, Scheduling and Analytics, which are part of amux
   return craft('figcraft');
 }
 // An app's own format opens in its app. On a phone the built-in viewer comes
@@ -40,7 +40,7 @@ const card = (page: any, name: string) => page.locator('#craft-files .craft-card
 test('home offers kinds of asset with an icon and a description, never an app', async ({ page }, info) => {
   await openCraft(page, info, { 'home-landing.figcraft': 'a', 'home-deep/inside.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>' });
   const tiles = page.locator('#craft-body .craft-kind');
-  await expect(tiles.locator('b')).toHaveText(['Slides', 'Signatures', 'Draw', 'Apps and websites', 'Logos and illustrations', 'Music']);
+  await expect(tiles.locator('b')).toHaveText(['Slides', 'Signatures', 'Draw', 'Apps and websites', 'Logos and illustrations', 'Music', 'Scheduling', 'Analytics']);
   for (const t of await tiles.all()) {
     await expect(t.locator('.craft-ico svg')).toHaveCount(1);
     await expect(t.locator('.craft-kind-text .craft-dim')).not.toHaveText('');

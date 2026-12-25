@@ -1,0 +1,193 @@
+// Craft > Analytics: what people do on your sites and apps (api/analytics,
+// docs/design/analytics.md). Mounted by app.js (_craftBuiltin).
+(function () {
+  'use strict';
+  const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy } = window.AmuxKit;
+  const A = '/api/analytics';
+  const SECTIONS = [['', 'Web'], ['insights', 'Insights'], ['dashboards', 'Dashboards'], ['activity', 'Activity'], ['people', 'People'], ['flags', 'Flags'], ['sql', 'SQL'], ['setup', 'Setup']];
+  const KINDS = [['trends', 'Trends'], ['funnel', 'Funnel'], ['retention', 'Retention'], ['paths', 'Paths'], ['stickiness', 'Stickiness'], ['lifecycle', 'Lifecycle']];
+  const RANGES = [[1, 'Today'], [7, 'Last 7 days'], [14, 'Last 14 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [180, 'Last 180 days'], [365, 'Last year']];
+  const OPS = [['is', 'is'], ['is_not', 'is not'], ['contains', 'contains'], ['not_contains', 'does not contain'], ['gt', 'is more than'], ['lt', 'is less than'], ['set', 'is set'], ['not_set', 'is not set']];
+  const MATH = [['total', 'Total count'], ['people', 'Unique people'], ['sessions', 'Unique visits'], ['sum', 'Sum of'], ['average', 'Average of']];
+  const NAMES = { $pageview: 'Page view', $pageleave: 'Page leave', $autocapture: 'Click', $identify: 'Signed in' };
+  let el = null, nav = null, at = '', rec = '', all = null, p = null, meta = { events: [], props: [] }, days = 7, webFilters = [], gen = 0, q = null, open = null;
+  const api = (path, m, b) => call(A + '/' + p.id + path, m, b), label = e => NAMES[e] || e || 'Any event';
+  const stamp = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const mark = (t, by) => new Date(t).toLocaleString(undefined, Object.assign({ timeZone: p.tz }, by === 'hour' ? { month: 'short', day: 'numeric', hour: 'numeric' } : by === 'month' ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' }));
+  const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '0%';
+  const go = (s, r) => { at = s; rec = r || ''; nav(s + (rec ? '/' + encodeURIComponent(rec) : '')); draw(); };
+
+  async function load() {
+    const my = ++gen;
+    try {
+      const r = await call(A); if (my !== gen || !el) return;
+      all = r;
+      let last = ''; try { last = localStorage.getItem('amux_analytics_project') || ''; } catch (e) { console.warn('[analytics] last project not read', e); }
+      p = r.projects.find(x => x.id === (p ? p.id : last)) || r.projects[0] || null;
+      if (p) meta = await api('/meta');
+      if (my === gen && el) draw();
+    } catch (e) { if (my === gen && el) el.replaceChildren(empty('Analytics could not load', e.message, btn('Try again', load))); }
+  }
+  function draw() {
+    if (!el || !all) return;
+    if (!p) { el.replaceChildren(h('h1', {}, 'Analytics'), empty('See what people do on your site', 'Add one line to your website, or point a PostHog library at amux. The data stays on this machine.', btn('New project', newProject, { cls: 'primary', icon: 'plus' }))); return; }
+    const pickP = select(p.id, [...all.projects.map(x => [x.id, x.name]), ['+', 'New project…']], { 'aria-label': 'Project', onchange: e => { if (e.target.value === '+') { e.target.value = p.id; newProject(); return; } p = all.projects.find(x => x.id === e.target.value); try { localStorage.setItem('amux_analytics_project', p.id); } catch (x) { console.warn('[analytics] project not remembered', x); } q = open = null; webFilters = []; rec = ''; nav(at); load(); } });
+    const box = h('div', { class: 'ck-list' }), view = { '': web, insights, dashboards, activity, people, flags, sql, setup }[at] || web;
+    el.replaceChildren(h('div', { class: 'ck-row' }, h('h1', {}, 'Analytics'), h('span', { class: 'craft-gap' }), h('div', {}, pickP)), tabs(SECTIONS, at, s => go(s), 'Analytics section'), box);
+    if (!p.last && !['setup', 'flags'].includes(at)) { box.append(empty('No events yet', 'Put the snippet on your site and open a page. Events show up here within seconds.', btn('Set it up', () => go('setup'), { cls: 'primary' }))); return; }
+    view(box);
+  }
+  // Fill a box from the server: say it is loading, draw, or say why not. An answer that
+  // comes after a newer question is dropped.
+  const fill = async (box, ask, paint) => {
+    const my = box._n = (box._n || 0) + 1; box.setAttribute('aria-busy', 'true'); if (!box.children.length) box.append(h('p', { class: 'craft-note' }, 'Working it out…'));
+    try { const r = await ask(); if (my === box._n) box.replaceChildren(...[paint(r)].flat().filter(Boolean)); }
+    catch (e) { if (my === box._n) box.replaceChildren(empty('That did not load', e.message, btn('Try again', () => fill(box, ask, paint)))); }
+    if (my === box._n) box.removeAttribute('aria-busy');
+  };
+  const range = on => select(days, RANGES, { 'aria-label': 'Dates', name: 'days', onchange: e => { days = Number(e.target.value); on(); } });
+  const partial = r => r.partial && h('p', { class: 'ck-err' }, 'This covers the first 500,000 matching events. Pick fewer days for a full answer.');
+
+  function web(box) {
+    const out = h('div', { class: 'ck-list' });
+    const ask = () => { chips.replaceChildren(...webFilters.map(f => btn(f.key.replace('$', '') + ' is ' + f.value, () => { webFilters = webFilters.filter(x => x !== f); ask(); }, { icon: 'x', name: 'Remove filter' }))); return fill(out, () => api('/web', 'POST', { days, filters: webFilters, interval: days <= 2 ? 'hour' : days > 120 ? 'week' : 'day' }), paint); };
+    const chips = h('div', { class: 'ck-row' }), stat = (t, v, now, was, down) => { const c = was ? Math.round(100 * (now - was) / was) : null; return h('div', { class: 'ck-card ck-stat' }, h('span', { class: 'craft-dim' }, t), h('b', {}, v), h('span', { class: 'craft-dim' }, c == null ? 'Nothing before to compare' : (c > 0 ? '▲ ' : c < 0 ? '▼ ' : '') + Math.abs(c) + '% ' + (c === 0 ? 'change' : (c > 0) !== !!down ? 'better' : 'worse'))); };
+    const paint = r => {
+      const n = r.now, b = r.before, L = r.chart.at.map(t => mark(t, r.chart.interval)), secs = Math.round(n.seconds);
+      const list = (title, k, key) => (r.lists[k] || []).length ? h('div', { class: 'ck-card' }, h('h2', {}, title), table(k === 'pages' ? ['', 'People', 'Views', 'Bounce'] : ['', 'People', 'Views'], r.lists[k].slice(0, 10).map(x => [h('div', { class: 'ck-meter' }, h('i', { style: 'width:' + 100 * x.people / r.lists[k][0].people + '%' }), h('button', { type: 'button', class: 'ck-link', title: 'Show only this', onclick: () => { webFilters.push({ key, op: 'is', value: x.name === 'Direct' ? '$direct' : x.name }); ask(); } }, x.name)), num(x.people), num(x.views), ...(k === 'pages' ? [x.bounce == null ? '' : pct(x.bounce, 1)] : [])]), { num: [1, 2, 3] })) : null;
+      return [partial(r), h('div', { class: 'ck-stats' }, stat('Visitors', num(n.people), n.people, b.people), stat('Page views', num(n.views), n.views, b.views), stat('Visits', num(n.visits), n.visits, b.visits), stat('Visit length', Math.floor(secs / 60) + 'm ' + secs % 60 + 's', n.seconds, b.seconds), stat('Bounce rate', pct(n.bounce, 1), n.bounce, b.bounce, true)),
+        h('div', { class: 'ck-card' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, 'Visitors'), h('span', { class: 'craft-dim' }, r.online + ' here now')), chart([Object.assign({}, r.chart.series[0], { slot: 0 }), Object.assign({}, r.chart_before[0], { faint: true, slot: 0, name: 'The ' + (days === 1 ? 'day' : days + ' days') + ' before', data: L.map((_, i) => r.chart_before[0].data[i] || 0) })], L, { label: 'Visitors', open: true })),
+        h('div', { class: 'ck-grid' }, list('Pages', 'pages', '$pathname'), list('Sources', 'sources', '$referring_domain'), list('Devices', 'devices', '$device_type'), list('Browsers', 'browsers', '$browser'), list('Campaigns', 'campaigns', 'utm_campaign'), list('Countries', 'countries', '$geoip_country_code'))];
+    };
+    box.append(h('div', { class: 'ck-row' }, h('div', {}, range(ask)), chips), out); ask();
+  }
+
+  // ── Insights ────────────────────────────────────────────────────────────
+  const fresh = kind => ({ kind, days: 7, interval: 'day', steps: kind === 'funnel' ? [{ event: '$pageview' }, { event: '' }] : [{ event: '$pageview', math: 'total' }], filters: [], breakdown: '', compare: false, window: 14 });
+  const word = k => (KINDS.find(x => x[0] === k) || KINDS[0])[1];
+  // What a question answers, drawn. The table under each chart holds the exact numbers.
+  function picture(k, r, small) {
+    if (k.kind === 'funnel') {
+      const top = (r.steps[0] || {}).people || 0, wait = m => m == null ? '' : m < 6e4 ? Math.round(m / 1e3) + ' s' : m < 36e5 ? Math.round(m / 6e4) + ' min' : m < 864e5 ? (m / 36e5).toFixed(1) + ' hr' : (m / 864e5).toFixed(1) + ' days';
+      return h('div', { class: 'ck-list' }, r.steps.map((s, i) => h('div', {}, h('div', { class: 'ck-row' }, h('b', { class: 'ck-grow' }, (i + 1) + '. ' + label(s.name)), h('span', {}, num(s.people) + ' people · ' + pct(s.people, top))), h('div', { class: 'ck-bar' }, h('i', { style: 'width:' + (top ? 100 * s.people / top : 0) + '%' })), i ? h('div', { class: 'craft-dim' }, num(r.steps[i - 1].people - s.people) + ' dropped off · ' + pct(s.people, r.steps[i - 1].people) + ' of the step before' + (s.median_ms != null ? ' · usually ' + wait(s.median_ms) : '')) : null)));
+    }
+    if (k.kind === 'retention') {
+      const unit = { week: 'Week', month: 'Month' }[r.interval] || 'Day', some = r.cohorts.filter(c => c.size).length;
+      if (!some) return empty('Nobody did this', 'Pick another event or more days.');
+      const cell = (n, size) => { const f = size ? n / size : 0; return h('td', { style: 'background:color-mix(in srgb, var(--s1) ' + Math.round(f * 70) + '%, var(--card))', title: n + ' of ' + size + ' people' }, size ? (100 * f).toFixed(0) + '%' : ''); };
+      return h('div', { class: 'ck-scroll' }, h('table', { class: 'ck-table ck-heat' }, h('thead', {}, h('tr', {}, h('th', {}, 'Started'), h('th', {}, 'People'), r.cohorts.map((_, i) => h('th', {}, unit + ' ' + i)))), h('tbody', {}, r.cohorts.map(c => h('tr', {}, h('th', {}, mark(c.at, r.interval)), h('td', {}, num(c.size)), c.back.map(n => cell(n, c.size)))))));
+    }
+    if (k.kind === 'paths') return r.links.length ? table(['From', 'Then', 'Visits'], r.links.map(l => [label(l.from), h('div', { class: 'ck-meter' }, h('i', { style: 'width:' + 100 * l.n / r.links[0].n + '%' }), h('span', {}, label(l.to))), num(l.n)]), { num: [2] }) : empty('No paths yet', 'Paths need visits with two or more pages.');
+    const L = k.kind === 'stickiness' ? r.series[0].data.map((_, i) => i + 1 + ' ' + r.interval + (i ? 's' : '')) : r.at.map(t => mark(t, r.interval));
+    const ser = r.series.map(s => Object.assign({}, s, { name: label(s.name) })), was = (r.before || []).map((s, i) => Object.assign({}, s, { name: label(s.name) + ', before', faint: true, slot: i, data: L.map((_, j) => s.data[j] || 0) }));
+    const type = k.kind === 'lifecycle' ? { stack: true } : k.kind === 'stickiness' || k.show === 'bars' ? { bars: true } : { open: true };
+    if (k.show === 'number' && k.kind === 'trends') return h('div', { class: 'ck-stats' }, ser.map(s => h('div', { class: 'ck-stat' }, h('span', { class: 'craft-dim' }, s.name), h('b', {}, num(s.total)))));
+    return [chart(ser.slice(0, was.length ? 4 : 8).concat(was.slice(0, 4)), L, Object.assign({ label: word(k.kind), small }, type)), h('details', {}, h('summary', {}, 'Numbers'), table(['', k.kind === 'stickiness' ? 'People' : 'Total', ...L], ser.map(s => [s.name, num(s.total), ...s.data.map(num)]), { num: L.map((_, i) => i + 2).concat(1) }))];
+  }
+  const csv = (k, r) => { const rows = r.steps ? [['step', 'people'], ...r.steps.map(s => [s.name, s.people])] : r.cohorts ? [['started', 'people'], ...r.cohorts.map(c => [new Date(c.at).toISOString(), ...c.back])] : r.links ? [['from', 'to', 'visits'], ...r.links.map(l => [l.from, l.to, l.n])] : [['series', ...(r.at || r.series[0].data.map((_, i) => i + 1)).map(t => r.at ? new Date(t).toISOString() : t)], ...r.series.map(s => [s.name, ...s.data])];
+    // A leading = + - or @ would run as a formula in a spreadsheet.
+    save(rows.map(x => x.map(c => { const t = String(c == null ? '' : c); return '"' + (/^[=+@\-\t]/.test(t) && isNaN(t) ? "'" : '') + t.replace(/"/g, '""') + '"'; }).join(',')).join('\n'), 'analytics.csv'); };
+  const save = (text, name) => { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+
+  function filters(list, on) {
+    const box = h('div', { class: 'ck-list' });
+    const paint = () => box.replaceChildren(...list.map((f, i) => h('div', { class: 'ck-list' }, h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, input(f.key, { list: 'ck-props', placeholder: 'Property', 'aria-label': 'Property', onchange: e => { f.key = e.target.value.trim(); on(); } })), btn('', () => { list.splice(i, 1); paint(); on(); }, { icon: 'x', name: 'Remove filter' })), h('div', { class: 'ck-two' }, select(f.op || 'is', OPS, { 'aria-label': 'Test', onchange: e => { f.op = e.target.value; paint(); on(); } }), ['set', 'not_set'].includes(f.op) ? h('span') : input(f.value, { placeholder: 'Value', 'aria-label': 'Value', onchange: e => { f.value = e.target.value; on(); } })))),
+      btn('Filter', () => { list.push({ key: '', op: 'is', value: '' }); paint(); }, { icon: 'plus', cls: 'btn-sm' }));
+    paint(); return box;
+  }
+  function insights(box) {
+    if (rec && (!open || open.id !== rec) && rec !== 'new') { fill(box, () => api('/saved?kind=insight'), r => { const s = r.saved.find(x => x.id === rec); if (!s) return empty('That insight was deleted', '', btn('All insights', () => go('insights'))); open = s; q = JSON.parse(JSON.stringify(s.body)); setTimeout(draw); return h('p', { class: 'craft-note' }, 'Loading…'); }); return; }
+    if (!rec) {
+      const out = h('div', { class: 'ck-list' });
+      box.append(h('div', { class: 'ck-row' }, KINDS.map(([k, t]) => btn('New ' + t.toLowerCase(), () => { open = null; q = fresh(k); go('insights', 'new'); }, { icon: 'plus' }))), out);
+      fill(out, () => api('/saved?kind=insight'), r => r.saved.length ? r.saved.map(s => h('div', { class: 'ck-card ck-item' }, h('div', { class: 'ck-grow' }, h('button', { type: 'button', class: 'ck-link', onclick: () => { open = null; go('insights', s.id); } }, h('b', {}, s.body.name)), h('div', {}, word(s.body.kind) + ' · ' + stamp(s.updated))), btn('', async () => { if (await window.showConfirm('Delete “' + s.body.name + '”?', 'Delete', true)) press(async () => { await api('/saved/' + s.id, 'DELETE'); draw(); })(); }, { icon: 'trash-2', name: 'Delete ' + s.body.name }))) : empty('No saved insights', 'Start one above. Save it to keep it or put it on a dashboard.'));
+      return;
+    }
+    q = q || fresh('trends');
+    const out = h('div', { class: 'ck-card ck-list', 'data-answer': '1' }); let answer = null;
+    const ready = () => q.kind !== 'funnel' || q.steps.filter(s => s.event).length > 1;
+    const ask = () => ready() ? fill(out, () => api('/query', 'POST', q), r => { answer = r; return [partial(r), picture(q, r)].flat(); }) : (out._n = (out._n || 0) + 1, out.removeAttribute('aria-busy'), out.replaceChildren(empty('Add another step', 'A funnel needs at least two steps.')));
+    const steps = h('div', { class: 'ck-list' }), many = ['trends', 'funnel', 'stickiness'].includes(q.kind);
+    const paint = () => steps.replaceChildren(...q.steps.map((s, i) => h('div', { class: 'ck-list' }, h('div', { class: 'ck-row' }, h('b', {}, q.kind === 'funnel' ? i + 1 : q.kind === 'retention' ? ['Did', 'Came back for'][i] : String.fromCharCode(65 + i)), h('div', { class: 'ck-grow' }, input(s.event, { list: 'ck-events', placeholder: q.kind === 'funnel' ? 'Pick an event' : 'Any event', 'aria-label': 'Event ' + (i + 1), onchange: e => { s.event = e.target.value.trim(); ask(); } })), q.steps.length > 1 && btn('', () => { q.steps.splice(i, 1); paint(); ask(); }, { icon: 'x', name: 'Remove' })),
+      q.kind === 'trends' && h('div', { class: 'ck-two' }, select(s.math || 'total', MATH, { 'aria-label': 'Count', onchange: e => { s.math = e.target.value; paint(); ask(); } }), ['sum', 'average'].includes(s.math) ? input(s.prop, { list: 'ck-props', placeholder: 'Property', 'aria-label': 'Property to add up', onchange: e => { s.prop = e.target.value.trim(); ask(); } }) : null), filters(s.filters = s.filters || [], ask))),
+    ...(many && q.steps.length < 8 || q.kind === 'retention' && q.steps.length < 2 ? [btn(q.kind === 'funnel' ? 'Add step' : q.kind === 'retention' ? 'Come back for something else' : 'Add series', () => { q.steps.push({ event: '', math: 'total', filters: [] }); paint(); }, { icon: 'plus' })] : []));
+    paint();
+    const set = (k, n) => e => { q[k] = n ? Number(e.target.value) : e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim(); ask(); };
+    const name = input((open && open.body.name) || '', { placeholder: 'Untitled ' + word(q.kind).toLowerCase(), 'aria-label': 'Name' });
+    const side = h('div', { class: 'ck-side' }, h('div', { class: 'ck-card' }, steps), h('div', { class: 'ck-card ck-list' }, h('b', {}, 'Only events where'), filters(q.filters, ask), q.kind === 'trends' && field('Split by', input(q.breakdown, { list: 'ck-props', placeholder: 'Property', onchange: set('breakdown') })), q.kind === 'funnel' && field('Days to finish', input(q.window, { type: 'number', min: 1, max: 365, onchange: set('window', 1) }))));
+    box.append(h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, name), btn('Export CSV', () => answer && csv(q, answer), { icon: 'download' }), btn('Save', press(async () => { q.name = name.value.trim() || 'Untitled ' + word(q.kind).toLowerCase(); const r = await api('/saved' + (open ? '/' + open.id : ''), open ? 'PUT' : 'POST', { kind: 'insight', body: q }); open = { id: r.id, body: q }; window.showToast('Saved'); go('insights', r.id); }), { cls: 'primary' })),
+      tabs(KINDS, q.kind, k => { q = Object.assign(fresh(k), { days: q.days, filters: q.filters }); draw(); }, 'Kind of insight'),
+      h('div', { class: 'ck-split' }, side, h('div', { class: 'ck-list' }, h('div', { class: 'ck-row' }, h('div', {}, select(q.days, RANGES, { 'aria-label': 'Dates', name: 'days', onchange: set('days', 1) })), !['funnel', 'paths'].includes(q.kind) && h('div', {}, select(q.interval, [...(q.kind === 'trends' ? [['hour', 'By hour']] : []), ['day', 'By day'], ['week', 'By week'], ['month', 'By month']], { 'aria-label': 'Group by', onchange: set('interval') })), q.kind === 'trends' && h('div', {}, select(q.show || 'line', [['line', 'Lines'], ['bars', 'Bars'], ['number', 'Number']], { 'aria-label': 'Show as', onchange: set('show') })), q.kind === 'trends' && check('Compare with before', q.compare, set('compare'))), out)), ...lists());
+    ask();
+  }
+  const lists = () => [h('datalist', { id: 'ck-events' }, meta.events.map(e => h('option', { value: e.name }, label(e.name) + ' (' + num(e.n) + ')'))), h('datalist', { id: 'ck-props' }, meta.props.map(x => h('option', { value: x })))];
+
+  function dashboards(box) {
+    fill(box, async () => { const [a, b] = await Promise.all([api('/saved?kind=dashboard'), api('/saved?kind=insight')]); return { boards: a.saved, ins: b.saved }; }, r => {
+      const cur = r.boards.find(x => x.id === rec), put = body => api('/saved/' + cur.id, 'PUT', { body });
+      if (!cur) return [h('div', {}, btn('New dashboard', press(async () => { const n = await window.showPrompt('Name this dashboard', 'Product overview'); if (!n) return; const s = await api('/saved', 'POST', { kind: 'dashboard', body: { name: n, tiles: [] } }); go('dashboards', s.id); }), { icon: 'plus', cls: 'primary' })), ...(r.boards.length ? r.boards.map(b => h('div', { class: 'ck-card ck-item' }, h('div', { class: 'ck-grow' }, h('button', { type: 'button', class: 'ck-link', onclick: () => go('dashboards', b.id) }, h('b', {}, b.body.name)), h('div', {}, b.body.tiles.length + (b.body.tiles.length === 1 ? ' chart' : ' charts'))), btn('', async () => { if (await window.showConfirm('Delete “' + b.body.name + '”? Its insights stay.', 'Delete', true)) press(async () => { await api('/saved/' + b.id, 'DELETE'); draw(); })(); }, { icon: 'trash-2', name: 'Delete ' + b.body.name }))) : [empty('No dashboards yet', 'A dashboard keeps the insights you check together.')])];
+      const left = r.ins.filter(i => !cur.body.tiles.includes(i.id)), tiles = cur.body.tiles.map(id => r.ins.find(i => i.id === id)).filter(Boolean);
+      const add = left.length ? h('div', {}, select('', [['', 'Add an insight…'], ...left.map(i => [i.id, i.body.name])], { 'aria-label': 'Add an insight', onchange: press(async e => { if (!e.target.value) return; await put({ name: cur.body.name, tiles: cur.body.tiles.concat(e.target.value) }); draw(); }) })) : !r.ins.length && btn('Make an insight', () => go('insights'));
+      const over = h('div', {}, select(cur.days || '', [['', "Each chart's dates"], ...RANGES], { 'aria-label': 'Dates', onchange: e => tilesBox.replaceChildren(...tiles.map(t => tile(t, Number(e.target.value)))) }));
+      const tile = (i, n) => { const out = h('div', { class: 'ck-list' }), k = n ? Object.assign({}, i.body, { days: n }) : i.body; fill(out, () => api('/query', 'POST', k), x => picture(k, x, true)); return h('div', { class: 'ck-card ck-list', 'data-tile': i.id }, h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, h('button', { type: 'button', class: 'ck-link', onclick: () => { open = null; go('insights', i.id); } }, h('b', {}, i.body.name))), btn('', press(async () => { await put({ name: cur.body.name, tiles: cur.body.tiles.filter(x => x !== i.id) }); draw(); }), { icon: 'x', name: 'Take off this dashboard' })), out); };
+      const tilesBox = h('div', { class: 'ck-grid' }, tiles.map(t => tile(t, 0)));
+      return [h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, cur.body.name), over, add), tiles.length ? tilesBox : empty('Nothing here yet', 'Add a saved insight to this dashboard.')];
+    });
+  }
+
+  const propsView = o => table(['Property', 'Value'], Object.entries(o || {}).sort().map(([k, v]) => [k, h('span', { style: 'overflow-wrap:anywhere' }, typeof v === 'object' ? JSON.stringify(v) : String(v))]));
+  const eventRows = list => table(['Event', 'Person', 'Page', 'When'], list.map(e => [h('button', { type: 'button', class: 'ck-link', onclick: () => dialog(label(e.event), propsView(e.props), { wide: true }) }, label(e.event) + (e.props.$el_text ? ': ' + e.props.$el_text : '')), h('button', { type: 'button', class: 'ck-link', onclick: () => go('people', e.person) }, e.person.slice(0, 32)), e.props.$pathname || '', stamp(e.ts)]));
+  function activity(box) {
+    let ev = '', list = []; const out = h('div', { class: 'ck-card' });
+    const ask = before => fill(out, () => api('/events?event=' + encodeURIComponent(ev) + (before ? '&before=' + before : '')), r => { list = before ? list.concat(r.events) : r.events; return list.length ? [eventRows(list), r.events.length === 100 && btn('Load older', () => ask(list[list.length - 1].ts))] : empty('No events match', 'Pick another event.'); });
+    box.append(h('div', { class: 'ck-row' }, h('div', {}, select('', [['', 'All events'], ...meta.events.map(e => [e.name, label(e.name)])], { 'aria-label': 'Event', onchange: e => { ev = e.target.value; ask(); } })), btn('Refresh', () => ask(), { icon: 'refresh-cw' })), out); ask();
+  }
+  function people(box) {
+    if (rec) { fill(box, () => api('/people/' + encodeURIComponent(rec)), r => [h('h2', {}, (r.person.props.email || r.person.props.name || r.person.id)), h('div', { class: 'ck-grid' }, h('div', { class: 'ck-card' }, h('b', {}, 'About'), propsView(Object.assign({ id: r.person.id, 'first seen': stamp(r.person.first), 'last seen': stamp(r.person.last) }, r.person.props))), Object.keys(r.flags).length ? h('div', { class: 'ck-card' }, h('b', {}, 'Flags'), propsView(r.flags)) : null), h('div', { class: 'ck-card' }, h('b', {}, 'What they did'), eventRows(r.events))]); return; }
+    let find = '', wait = 0; const out = h('div', { class: 'ck-card' });
+    const ask = () => fill(out, () => api('/people?q=' + encodeURIComponent(find)), r => r.people.length ? [h('p', { class: 'craft-dim' }, num(r.total) + ' people in all'), table(['Person', 'First seen', 'Last seen'], r.people.map(x => [h('button', { type: 'button', class: 'ck-link', onclick: () => go('people', x.id) }, x.props.email || x.props.name || x.id), stamp(x.first), stamp(x.last)]))] : empty('Nobody matches', 'Search by id, name or email.'));
+    box.append(input('', { type: 'search', placeholder: 'Find by id, name or email', 'aria-label': 'Find a person', oninput: e => { find = e.target.value; clearTimeout(wait); wait = setTimeout(ask, 250); } }), out); ask();
+  }
+
+  function flags(box) {
+    const sum = f => !f.on ? 'Off' : f.groups.length ? f.groups.map(g => g.percent + '% of ' + (g.filters.length ? 'people who match' : 'everyone')).join(', or ') : 'Nobody';
+    fill(box, () => api('/saved?kind=flag'), r => [h('div', {}, btn('New flag', () => editFlag(null), { icon: 'plus', cls: 'primary' })), ...(r.saved.length ? r.saved.map(s => h('div', { class: 'ck-card ck-item' + (s.body.on ? '' : ' ck-off'), 'data-flag': s.body.key }, h('div', { class: 'ck-grow' }, h('b', {}, s.body.key), s.body.about && h('div', {}, s.body.about), h('div', {}, sum(s.body) + (s.body.variants.length ? ' · ' + s.body.variants.map(v => v.key + ' ' + v.percent + '%').join(', ') : ''))),
+      h('div', { class: 'ck-row' }, h('button', { type: 'button', class: 'btn', role: 'switch', 'aria-checked': String(s.body.on), 'aria-label': s.body.key, onclick: press(async () => { await api('/saved/' + s.id, 'PUT', { body: Object.assign({}, s.body, { on: !s.body.on }) }); draw(); }) }, s.body.on ? 'On' : 'Off'), btn('Edit', () => editFlag(s), { icon: 'pencil' })))) : [empty('Change your site without a release', 'A flag turns something on for some people: a tenth of visitors, or everyone on a plan.')])]);
+  }
+  function editFlag(s) {
+    const f = JSON.parse(JSON.stringify(s ? s.body : { key: '', about: '', on: false, groups: [{ filters: [], percent: 100 }], variants: [], payload: null }));
+    const key = input(f.key, { required: true, name: 'key', placeholder: 'new-pricing-page' }), about = input(f.about), on = check('On', f.on), payload = h('textarea', { class: 'input', rows: 2, value: f.payload == null ? '' : JSON.stringify(f.payload) }), gs = h('div', { class: 'ck-list' }), vs = h('div', { class: 'ck-list' });
+    const paintG = () => gs.replaceChildren(...f.groups.map((g, i) => h('div', { class: 'ck-card ck-list' }, h('div', { class: 'ck-row' }, h('b', { class: 'ck-grow' }, i ? 'Or people who match' : 'People who match'), f.groups.length > 1 && btn('', () => { f.groups.splice(i, 1); paintG(); }, { icon: 'x', name: 'Remove this group' })), filters(g.filters, () => {}), field('Percent of them', input(g.percent, { type: 'number', min: 0, max: 100, step: 'any', name: 'percent', oninput: e => { g.percent = Number(e.target.value); } })))), btn('Add a group', () => { f.groups.push({ filters: [], percent: 100 }); paintG(); }, { icon: 'plus' }));
+    const paintV = () => vs.replaceChildren(...f.variants.map((v, i) => h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, input(v.key, { placeholder: 'control', 'aria-label': 'Version key', oninput: e => { v.key = e.target.value.trim(); } })), h('div', {}, input(v.percent, { type: 'number', min: 0, max: 100, step: 'any', 'aria-label': 'Version percent', oninput: e => { v.percent = Number(e.target.value); } })), btn('', () => { f.variants.splice(i, 1); paintV(); }, { icon: 'x', name: 'Remove version' }))), btn(f.variants.length ? 'Add a version' : 'Split into versions', () => { if (f.variants.length) f.variants.push({ key: '', percent: 0 }); else f.variants.push({ key: 'control', percent: 50 }, { key: 'test', percent: 50 }); paintV(); }, { icon: 'plus' }));
+    paintG(); paintV();
+    const box = dialog(s ? 'Edit flag' : 'New flag', [field('Key', key), field('What it does', about), on, h('h3', {}, 'Who gets it'), gs, h('h3', {}, 'Versions'), vs, h('details', {}, h('summary', {}, 'Payload'), field('JSON sent with the flag', payload)), h('code', { class: 'ck-code' }, "amux.flag('" + (f.key || 'key') + "').then(on => { … })"), lists()],
+      { wide: true, extra: s && btn('Delete', async () => { if (await window.showConfirm('Delete “' + f.key + '”? Sites asking for it get nothing back.', 'Delete', true)) press(async () => { await api('/saved/' + s.id, 'DELETE'); box.close(); draw(); })(); }, { icon: 'trash-2', cls: 'danger' }), save: async close => {
+        let load_ = null; if (payload.value.trim()) { try { load_ = JSON.parse(payload.value); } catch (e) { throw new Error('The payload is not JSON: ' + e.message); } }
+        Object.assign(f, { key: key.value.trim(), about: about.value.trim(), on: on.querySelector('input').checked, payload: load_ });
+        await api('/saved' + (s ? '/' + s.id : ''), s ? 'PUT' : 'POST', { kind: 'flag', body: f }); close(); draw();
+      } });
+  }
+
+  function sql(box) {
+    const text = h('textarea', { class: 'input', rows: 6, spellcheck: false, 'aria-label': 'SQL', value: "SELECT event, COUNT(*) AS n, COUNT(DISTINCT person) AS people\nFROM events\nWHERE project = '" + p.id + "'\nGROUP BY event\nORDER BY n DESC" }), out = h('div', { class: 'ck-card' });
+    text.style.fontFamily = 'var(--font-mono)';
+    const run = () => fill(out, () => api('/sql', 'POST', { sql: text.value }), r => [table(r.columns, r.rows.map(x => x.map(c => c == null ? '' : String(c)))), h('p', { class: 'craft-dim' }, (r.more ? 'First 1,000 rows' : r.rows.length + (r.rows.length === 1 ? ' row' : ' rows')))]);
+    text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
+    box.append(text, h('div', { class: 'ck-row' }, btn('Run', run, { cls: 'primary' }), h('span', { class: 'craft-dim' }, 'Read only. Tables: events, people, aliases. A property: json_extract(props, \'$.plan\').')), out); run();
+  }
+
+  function setup(box) {
+    const host = (all.base || location.origin) + '/pub/t', tag = '<script async src="' + host + '/a.js" data-key="' + p.key + '"></' + 'script>';
+    const code = (title, text, about) => h('div', { class: 'ck-card ck-list' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, title), btn('Copy', () => copy(text), { icon: 'copy' })), about && h('p', { class: 'craft-dim' }, about), h('code', { class: 'ck-code' }, text));
+    const name = input(p.name), tz = select(p.tz, (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).concat(p.tz).filter((x, i, a) => a.indexOf(x) === i).map(x => [x, x.replace(/_/g, ' ')])), keep = input(p.keep_days, { type: 'number', min: 1, max: 3650 });
+    box.append(!all.base && h('p', { class: 'ck-err' }, 'This amux has no public address yet, so sites outside this network cannot send events to it.') || '', code('On a website', tag, 'Put it in the page head. It records page views, clicks and visits, without cookies.'), code('Your own events', "amux.capture('signed_up', { plan: 'pro' });\namux.identify('user_123', { email: 'ada@example.com' });"), code('With a PostHog library', "posthog.init('" + p.key + "', { api_host: '" + host + "' });", 'Events and feature flags work. Session replay and surveys do not.'),
+      h('div', { class: 'ck-card ck-list' }, h('h2', {}, 'Project'), field('Name', name), field('Time zone', tz, 'Decides where one day ends'), field('Keep events for (days)', keep), h('div', { class: 'ck-row' }, btn('Save', press(async () => { await call(A + '/' + p.id, 'PATCH', { name: name.value, tz: tz.value, keep_days: Number(keep.value) }); window.showToast('Saved'); await load(); }), { cls: 'primary' }), btn('Delete project', async () => { if (await window.showConfirm('Delete “' + p.name + '” and every event in it? This cannot be undone.', 'Delete', true)) press(async () => { await call(A + '/' + p.id, 'DELETE'); p = null; await load(); })(); }, { cls: 'danger', icon: 'trash-2' }))));
+  }
+  function newProject() {
+    const name = input('', { required: true, name: 'name', placeholder: 'My website' });
+    dialog('New project', [field('Name', name, 'One project per website or app')], { label: 'Create', save: async close => { const r = await call(A, 'POST', { name: name.value, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); close(); p = r.project; try { localStorage.setItem('amux_analytics_project', p.id); } catch (e) { console.warn('[analytics] project not remembered', e); } at = 'setup'; nav('setup'); await load(); } });
+  }
+
+  const read = path => { const [s, r] = String(path || '').split('/'); at = SECTIONS.some(x => x[0] === s) ? s : ''; try { rec = r ? decodeURIComponent(r) : ''; } catch (e) { console.warn('[analytics] address not read', e); rec = ''; } };
+  window.AmuxAnalytics = { mount(root, path, go_) { el = root; nav = go_; read(path); if (all) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; }, crumb: x => (SECTIONS.find(s => s[0] && s[0] === String(x).split('/')[0]) || [])[1] };
+})();

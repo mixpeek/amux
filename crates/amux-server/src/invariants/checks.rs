@@ -1289,6 +1289,14 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // off the migrations. 44 numeric timestamp columns; 5 are milliseconds and
     // they are the whole trap.
     ("_amux_invariant_incident", "resolved_at", false),
+    // 20261224193000: Scheduling (api/bookings/), epoch seconds.
+    ("bk_types", "updated_at", false),
+    ("bk_schedules", "updated_at", false),
+    ("bk_bookings", "starts", false),
+    ("bk_bookings", "ends", false),
+    ("bk_bookings", "updated_at", false),
+    ("bk_links", "created_at", false),
+    ("bk_polls", "updated_at", false),
     // 20261224180000: signatures (api/signatures/store.rs now()), epoch seconds.
     ("sig_docs", "updated_at", false),
     ("sig_codes", "at", false),

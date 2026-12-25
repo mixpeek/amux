@@ -1806,6 +1806,184 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/pub/book",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/{slug}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/m/{key}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/poll/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/a/{file}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/home",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/type/{slug}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/times/{slug}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/book/{slug}",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/m/{key}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/m/{key}/cancel",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/m/{key}/move",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/pub/book/api/poll/{id}",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/pub/t/a.js",
+        methods: &["GET"],
+    },
+    // These answer a browser's OPTIONS preflight themselves, so the walk cannot read a
+    // method list off them (tests/route_table.rs): POST and OPTIONS.
+    RouteEntry {
+        path: "/pub/t/e/",
+        methods: &["*"],
+    },
+    RouteEntry {
+        path: "/pub/t/i/v0/e/",
+        methods: &["*"],
+    },
+    RouteEntry {
+        path: "/pub/t/capture/",
+        methods: &["*"],
+    },
+    RouteEntry {
+        path: "/pub/t/batch/",
+        methods: &["*"],
+    },
+    RouteEntry {
+        path: "/pub/t/flags/",
+        methods: &["*"],
+    },
+    RouteEntry {
+        path: "/pub/t/decide/",
+        methods: &["*"],
+    },
+    RouteEntry {
+        path: "/api/bookings",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bookings/settings",
+        methods: &["PUT"],
+    },
+    RouteEntry {
+        path: "/api/bookings/types",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/bookings/types/{id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/bookings/types/{id}/link",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/bookings/schedules",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/bookings/schedules/{id}",
+        methods: &["PUT", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/bookings/meetings",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bookings/meetings/{id}/cancel",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/bookings/meetings/{id}/calendar",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/bookings/polls",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/bookings/polls/{id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/analytics",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/meta",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/query",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/web",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/events",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/people",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/people/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/saved",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/saved/{id}",
+        methods: &["PUT", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/sql",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/pub/{id}",
         methods: &["*"],
     },

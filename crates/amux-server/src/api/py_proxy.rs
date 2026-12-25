@@ -207,6 +207,8 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/inference", "models: a registry of models (add, where each may run, install) and one run call across Ollama on this server, OpenAI-compatible endpoints and on-device runners (api/models.rs)"),
     ("/api/bluetooth", "live relay for any Bluetooth LE device: raw GATT values in, out as lines in ~/.amux/bluetooth/live.jsonl (follow with tail -F; GET /api/bluetooth/file) and as SSE at /api/bluetooth/live (api/bluetooth.rs)"),
     ("/api/signatures", "documents sent to be signed: drafts, fields, sending, reminders, templates, the audit record (api/signatures/; the signer's side is /pub/sign)"),
+    ("/api/bookings", "pages where people book time: event types, hours, meetings, one-time links, polls (api/bookings/; the guest's side is /pub/book)"),
+    ("/api/analytics", "website and app analytics: projects, questions, people, dashboards, feature flags (api/analytics/; events arrive at /pub/t)"),
     ("/api/tools", "the Craft apps: install state and their files"),
     ("/api/healthkit", "Apple Health samples from the iPhone app"),
     ("/api/share", "token-addressed reads with no session: a device's push notification (push/mod.rs) and read-only shared map lists (api/map.rs)"),
