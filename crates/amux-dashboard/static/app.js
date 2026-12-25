@@ -103287,7 +103287,8 @@ function _boxMachine(b) {
   const mode = b.spot ? 'spot' : 'on-demand';
   // Modal records repeat the provider in machine, zone and transport.
   if (b.transport === 'modal') return ['Modal', (b.machine || '').replace(/^modal\s*/i, ''), mode].filter(Boolean).join(' · ');
-  return [b.machine, mode, b.zone, b.transport === 'tailscale' ? 'Tailscale' : 'IAP'].filter(Boolean).join(' · ');
+  const way = { tailscale: 'Tailscale', 'instance-connect': 'EC2 Instance Connect', modal: '' }[b.transport];
+  return [b.machine, mode, b.place && b.place.title, b.zone === 'modal' ? '' : b.zone, way === undefined ? 'IAP' : way].filter(Boolean).join(' · ');
 }
 
 // Measure the rendered goal so short goals need no disclosure, even when the tab changes width.
@@ -103416,7 +103417,7 @@ function _boxRender() {
     _boxSpend(d, spend);
     return;
   }
-  if (!d.project_set) html += '<div class="pol-why">' + _icon('circle-help') + ' To start a Google Cloud box, set <code>AMUX_BOX_PROJECT</code> in Scope'
+  if (!d.project_set && !(d.places || []).length) html += '<div class="pol-why">' + _icon('circle-help') + ' Say where boxes run: name a cloud account (<code>amux box places</code>), or set <code>AMUX_BOX_PROJECT</code> in Scope for Google Cloud'
     + (_box.worker ? ' for ' + esc(_box.worker) : '') + '.</div>';
   const section = (title, list, cls) => {
     const byGroup = Object.create(null);
@@ -103762,7 +103763,7 @@ function _boxFormVals() {
   let size = pick('box-f-size');
   if (size === 'custom') size = val('box-f-custom');
   return { owner: val('box-f-owner'), goal: val('box-f-goal'), check: val('box-f-check'), ttl: val('box-f-ttl'), size,
-    standard: pick('box-f-cap') === 'standard' };
+    standard: pick('box-f-cap') === 'standard', place: val('box-f-place') };
 }
 function _boxFormChanged() {
   const custom = document.getElementById('box-f-custom');
@@ -103780,7 +103781,7 @@ async function _boxQuote() {
   let text;
   try {
     const r = await fetch(API + '/api/boxes/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ owner: v.owner, size: v.size, ttl: v.ttl, standard: v.standard }) });
+      body: JSON.stringify({ owner: v.owner, size: v.size, ttl: v.ttl, standard: v.standard, place: v.place }) });
     const d = await r.json();
     const q = d.result;
     if (!r.ok || !q) throw new Error(d.error || (d.stderr || '').trim().split('\n').pop() || ('HTTP ' + r.status));
@@ -103794,6 +103795,18 @@ async function _boxQuote() {
   if (seq === _boxForm.quoteSeq && el.isConnected) el.textContent = text;
 }
 
+// Where it runs: the places in ~/.amux/boxes/places.json. Left alone, the worker's own setting decides
+// (AMUX_BOX_PLACE), and a customer's group is held to its place whatever is chosen here.
+const _BOX_CLOUDS = { gcp: 'Google Cloud', aws: 'AWS', modal: 'Modal', gke: 'GKE' };
+function _boxPlaceField() {
+  const places = (_box.data && _box.data.places) || [];
+  if (!places.length) return '';
+  return '<label class="pol-field"><span>Runs in</span><select class="input" id="box-f-place" onchange="_boxFormChanged()">'
+    + '<option value="">As set for the owner</option>'
+    + places.map(p => '<option value="' + esc(p.name) + '">' + esc(p.title) + (p.title.includes(_BOX_CLOUDS[p.provider]) ? '' : ' · ' + esc(_BOX_CLOUDS[p.provider] || p.provider)) + '</option>').join('')
+    + '</select></label>';
+}
+
 async function _boxNew(worker) {
   const owner = worker || _box.worker;
   const workers = (sessions || []).map(s => s.name).sort();
@@ -103804,7 +103817,7 @@ async function _boxNew(worker) {
     + _polField('box-f-check', 'Done when (exits 0; optional)', '', 'e.g. test -f ~/out/labels.parquet')
     + '<div class="pol-field"><span>Size</span><div class="box-opts" role="radiogroup" aria-label="Size">'
     + _BOX_SIZES.map(([v, l, h]) => _boxOpt('box-f-size', v, l, h, v === 'm', v === 'gpu')).join('') + '</div>'
-    + '<input class="input" id="box-f-custom" placeholder="GCP machine type, e.g. n2-highmem-16" hidden oninput="_boxFormChanged()"></div>'
+    + '<input class="input" id="box-f-custom" placeholder="That cloud\'s machine type, e.g. n2-highmem-16 or r7i.4xlarge" hidden oninput="_boxFormChanged()"></div>'
     + '<div class="pol-field"><span>Capacity</span><div class="box-opts" role="radiogroup" aria-label="Capacity">'
     + _boxOpt('box-f-cap', 'spot', 'Spot', 'Cheapest; the cloud may reclaim it', true) + _boxOpt('box-f-cap', 'standard', 'On-demand', 'Not reclaimed', false) + '</div></div>'
     + '<label class="pol-field"><span>Ends after (and when "done when" passes)</span><input class="input" id="box-f-ttl" value="4h" oninput="_boxFormChanged()"></label>'
@@ -103815,6 +103828,7 @@ async function _boxNew(worker) {
     + '<button type="button" class="btn pol-mini" onclick="_boxBringAdd(\'github\')">+ GitHub access</button></div>'
     + (local ? '' : '<div class="pol-why" id="box-f-nofolder">Folders come from the disk of the machine running amux, so + Folder is offered only when you use amux on that machine.</div>')
     + '<div id="box-f-bring"></div></div>'
+    + _boxPlaceField()
     + '<label class="pol-field"><span>Owner</span><select class="input" id="box-f-owner" onchange="_boxFormChanged()">'
     + workers.map(w => '<option' + (w === owner ? ' selected' : '') + '>' + esc(w) + '</option>').join('') + '</select></label>'
     + '<div class="box-price" id="box-f-price" role="status">Pricing…</div>'
@@ -103825,7 +103839,7 @@ async function _boxNew(worker) {
   if (!(await shown)) return;
   const v = _boxFormVals();
   const bring = _boxForm.bring.map(r => ({ kind: r.kind, value: r.value.trim() })).filter(r => r.value);
-  const body = { owner: v.owner, goal: v.goal, check: v.check, ttl: v.ttl, size: v.size, standard: v.standard,
+  const body = { owner: v.owner, goal: v.goal, check: v.check, ttl: v.ttl, size: v.size, standard: v.standard, place: v.place,
     dirs: bring.filter(r => r.kind === 'folder').map(r => r.value),
     repos: bring.filter(r => r.kind === 'repo').map(r => r.value),
     grants: bring.filter(r => r.kind === 'secret').map(r => 'secret:' + r.value)

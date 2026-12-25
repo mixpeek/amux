@@ -35,6 +35,9 @@ use super::AppState;
 
 /// The settings `amux box` reads, resolved per worker for a box started from the tab.
 pub(crate) const BOX_KEYS: &[&str] = &[
+    "AMUX_BOX_PLACE",
+    "AMUX_BOX_PROVIDER",
+    "AMUX_BOX_IMPERSONATE",
     "AMUX_BOX_PROJECT",
     "AMUX_BOX_ZONE",
     "AMUX_BOX_ACCOUNT",
@@ -230,8 +233,30 @@ async fn list(Query(q): Query<HashMap<String, String>>) -> Response {
         "idle_min": idle_min,
         "configured": configured,
         "project_set": configured.contains(&"AMUX_BOX_PROJECT"),
+        "places": places(&dir),
+        "place": crate::integrations::computer::scoped(&home, worker.unwrap_or(""), "AMUX_BOX_PLACE").unwrap_or_default(),
     }))
     .into_response()
+}
+
+/// The clouds a box can run in, by name (amux-box.py, Places): name, title and provider. Never a setting.
+fn places(dir: &Path) -> Vec<Value> {
+    let Some(Value::Object(m)) = std::fs::read_to_string(dir.join("places.json")).ok().and_then(|t| serde_json::from_str(&t).ok()) else { return vec![] };
+    m.iter().map(|(k, v)| json!({"name": k, "title": v["title"].as_str().unwrap_or(k), "provider": v["provider"]})).collect()
+}
+
+/// The chosen place as `--place NAME`, and whether anything says where a box runs. `Err` is a name that is not one.
+fn place_args(home: &Path, envs: &[(String, String)], body: &Value) -> Result<Vec<String>, &'static str> {
+    let asked = body["place"].as_str().unwrap_or("").trim();
+    if !asked.is_empty() {
+        let known = places(&box_dir(home)).iter().any(|p| p["name"] == asked);
+        return if known { Ok(vec!["--place".into(), asked.into()]) } else { Err("no place has that name") };
+    }
+    let set = |k: &str| envs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    if set("AMUX_BOX_PLACE").is_none() && set("AMUX_BOX_PROJECT").is_none() && set("AMUX_BOX_PROVIDER") != Some("modal") {
+        return Err("nothing says where this worker's boxes run: choose a place, or set AMUX_BOX_PLACE (Scope tab)");
+    }
+    Ok(vec![])
 }
 
 fn refuse(code: StatusCode, error: &str) -> Response {
@@ -360,8 +385,9 @@ async fn quote(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json
         args.push("--standard".into());
     }
     let envs = box_env(&home, &owner);
-    if !envs.iter().any(|(k, _)| k == "AMUX_BOX_PROJECT") {
-        return refuse(StatusCode::CONFLICT, "AMUX_BOX_PROJECT is not set for this worker, its groups or globally (Scope tab)");
+    match place_args(&home, &envs, &body) {
+        Ok(p) => args.extend(p),
+        Err(why) => return refuse(StatusCode::CONFLICT, why),
     }
     run_box("quote", &owner, args, envs, None, 60).await
 }
@@ -403,8 +429,9 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json
     }
     let cwd = super::session_verbs::EnvFile::load(&env_path).get("CC_DIR").map(|d| PathBuf::from(d.trim()));
     let envs = box_env(&home, &owner);
-    if !envs.iter().any(|(k, _)| k == "AMUX_BOX_PROJECT") {
-        return refuse(StatusCode::CONFLICT, "AMUX_BOX_PROJECT is not set for this worker, its groups or globally (Scope tab)");
+    match place_args(&home, &envs, &body) {
+        Ok(p) => args.extend(p),
+        Err(why) => return refuse(StatusCode::CONFLICT, why),
     }
     run_box("up", &owner, args, envs, cwd, 300).await
 }
@@ -430,6 +457,23 @@ fn configured_keys(home: &std::path::Path, worker: Option<&str>) -> Vec<&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_goes_to_the_place_that_was_chosen_and_never_to_one_that_does_not_exist() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let e = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert!(place_args(h, &[], &json!({})).is_err(), "nothing says where");
+        assert_eq!(place_args(h, &e("AMUX_BOX_PROJECT", "p"), &json!({})), Ok(vec![]), "as before places existed");
+        assert_eq!(place_args(h, &e("AMUX_BOX_PLACE", "acme"), &json!({})), Ok(vec![]), "the command reads the setting itself");
+        assert!(place_args(h, &e("AMUX_BOX_PROJECT", "p"), &json!({"place": "acme"})).is_err());
+        std::fs::create_dir_all(h.join("boxes")).unwrap();
+        std::fs::write(h.join("boxes/places.json"), r#"{"acme":{"provider":"aws","title":"Acme (their AWS)","settings":{"AMUX_BOX_AWS_EXTERNAL_ID":"word"}}}"#).unwrap();
+        assert_eq!(place_args(h, &[], &json!({"place": "acme"})), Ok(vec!["--place".to_string(), "acme".to_string()]));
+        let p = places(&h.join("boxes"));
+        assert_eq!(p[0]["title"], "Acme (their AWS)");
+        assert!(!p[0].to_string().contains("word"), "a place's settings are not sent to the page");
+    }
 
     #[test]
     fn settings_set_for_everyone_count_when_no_worker_is_chosen() {

@@ -123,6 +123,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_BOX_IMAGE", PF, "boot image for a box"),
     k("AMUX_BOX_LABELS", PF, "extra labels on every box, k=v,k=v"),
     k("AMUX_BOX_NETWORK", PF, "VPC network boxes join"),
+    k("AMUX_BOX_PLACE", PF, "where boxes run, by name (amux box places). On a worker or a group it is a rule; for everyone it is the default"),
     k("AMUX_BOX_PROJECT", PF, "GCP project amux box creates machines in"),
     k("AMUX_BOX_REAP_EVERY", PF, "how often a box's reaper runs"),
     k("AMUX_BOX_SNAPSHOT", PF, "disk snapshot a box boots from"),
