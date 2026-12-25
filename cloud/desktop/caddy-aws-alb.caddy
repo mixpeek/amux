@@ -1,0 +1,95 @@
+# The whole Caddyfile of a server behind an AWS load balancer that signs people in
+# (bootstrap.sh AMUX_EDGE=aws-alb fills in @DOMAIN@ and @VPC@; docs/ops/identity-sso-mfa-scim.md).
+# Nothing here is public: the network admits only the load balancer, and the door admits only a
+# request carrying the load balancer's signed statement of who signed in.
+{
+  # The load balancer opens TLS with no server name, so name the certificate it gets. Caddy signs it
+  # itself: the load balancer encrypts to its targets and does not check their certificate.
+  default_sni @DOMAIN@
+  auto_https disable_redirects
+  servers {
+    # The visitor's address is the one the load balancer appended. Read from the right, and only from
+    # inside the network, so an address a client writes itself is never believed.
+    trusted_proxies static @VPC@
+    trusted_proxies_strict
+    client_ip_headers X-Forwarded-For
+  }
+}
+@DOMAIN@ {
+  tls internal
+  log {
+    output file /var/log/caddy/amux-access.log {
+      roll_size 50MiB
+      roll_keep 20
+    }
+    # A statement is a sign-in good for two minutes, so it is never written to disk.
+    format filter {
+      wrap json
+      fields {
+        request>headers>X-Amzn-Oidc-Data delete
+        request>headers>X-Amzn-Oidc-Accesstoken delete
+        request>headers>X-Amzn-Oidc-Identity delete
+      }
+    }
+  }
+  # The load balancer passes a client's own copy of these through. amux builds links from the first.
+  request_header -X-Forwarded-Host
+  request_header -Forwarded
+  handle /_door/* {
+    reverse_proxy 127.0.0.1:8890 {
+      header_up X-Real-IP {client_ip}
+    }
+  }
+  import /etc/caddy/amux-public-links.caddy
+  handle {
+   # route keeps the order written: strip what the client sent, ask the door, then strip the
+   # statement and the access token so no worker, app or log inside amux ever sees one.
+   route {
+    request_header -X-Amux-Member
+    request_header -X-Amux-Front-Door-Owner
+    request_header -X-Amux-Viewer
+    request_header -X-Door-User
+    request_header -X-Door-Person
+    forward_auth 127.0.0.1:8890 {
+      header_up X-Real-IP {client_ip}
+      uri /_door/check
+      copy_headers X-Door-User X-Amux-Member X-Amux-Front-Door-Owner
+    }
+    request_header -X-Amzn-Oidc-*
+    log_append door_user {http.request.header.X-Door-User}
+    @lane header X-Amux-Session *
+    request_header @lane X-Amux-Session "{http.request.header.X-Door-User}/{http.request.header.X-Amux-Session}"
+    request_header -X-Amux-Worker
+    request_header -X-Amux-Worker-Token
+    reverse_proxy https://127.0.0.1:8824 {
+      transport http {
+        tls_insecure_skip_verify
+      }
+      header_up Host {host}
+      # The only cookie amux sees; the load balancer's session cookies stay here.
+      header_up Cookie "amux_member={http.request.header.X-Amux-Member}"
+      header_up -X-Amux-Member
+      header_up -Authorization
+      header_up -X-Door-User
+      flush_interval -1
+    }
+   }
+  }
+  import /etc/caddy/amux-errors.caddy
+}
+@DOMAIN@:8443 {
+  tls internal
+  request_header -X-Forwarded-Host
+  request_header -Forwarded
+  import /etc/caddy/amux-apps-origin.caddy
+}
+# Any other host name: the load balancer's health check, which asks by address, and nothing else.
+:443, :8443 {
+  tls internal
+  handle /_door/health {
+    reverse_proxy 127.0.0.1:8890
+  }
+  handle {
+    respond "Not found" 404
+  }
+}

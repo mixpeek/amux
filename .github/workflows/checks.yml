@@ -621,6 +621,20 @@ jobs:
         run: python3 cloud/desktop/test_door_backlog.py
       - name: only public links and the signing page skip the cloud sign-in door
         run: python3 cloud/desktop/test_public_links_path.py
+      - name: Behind an AWS load balancer, only its signed statement opens the cloud sign-in door
+        run: |
+          set -euo pipefail
+          python3 -c 'import cryptography' 2>/dev/null || pip install --quiet --break-system-packages 'cryptography==46.0.5'
+          python3 -m unittest cloud/desktop/test_door_alb.py
+          curl -fsSL -o "$RUNNER_TEMP/caddy.tgz" https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz
+          echo "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  $RUNNER_TEMP/caddy.tgz" | sha512sum -c -
+          tar xzf "$RUNNER_TEMP/caddy.tgz" -C "$RUNNER_TEMP" caddy
+          CADDY_BIN="$RUNNER_TEMP/caddy" python3 cloud/desktop/test_caddy_aws_alb.py
+          CADDY_BIN="$RUNNER_TEMP/caddy" bash cloud/desktop/test_caddy_member_header.sh
+      - name: A Cloud server set up behind an AWS load balancer has no password, no SSH and no way back to main
+        run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_bootstrap_alb.sh
+      - name: A pinned Cloud server installs only a signed image it was told to, and goes back whole when it is wrong
+        run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_pinned.sh
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home

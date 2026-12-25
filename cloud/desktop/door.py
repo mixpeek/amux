@@ -43,8 +43,12 @@ counts only (sign-ins, connected model providers as booleans, workers, cards, sc
 groups, disk), never content, so cloud.amux.io can tell a customer who is stuck in setup from one
 who is working. Sign-in counts live in ACTIVITY_FILE, written by this process.
 
+Behind an AWS load balancer (/etc/amux-door/alb.json, written by bootstrap.sh AMUX_EDGE=aws-alb) none
+of the above signs anyone in: only the load balancer's signed statement does (verify_alb below).
+
   door.py serve                 listen on 127.0.0.1:8890
   door.py hash <user>           read a password on stdin, print a users line
+  door.py alb-check             is the load balancer config complete, and can this host check a signature
 """
 import base64
 import hashlib
@@ -1244,6 +1248,170 @@ then needs a listed address or your Allow again.</p><div>%(forget)s</div>
 </main></body></html>"""
 
 
+# ── AWS load balancer mode (docs/ops/identity-sso-mfa-scim.md, "Behind an AWS load balancer") ──
+# The load balancer signs people in with Cognito before a request reaches this host, and adds
+# x-amzn-oidc-data: its own signed statement of who that was. In this mode that statement is the ONLY
+# way in: the password form, Basic, the join page, entry links and this door's cookies are all off.
+# The mode is on when the config file exists, or when the unit says DOOR_MODE=alb: a config that is
+# then missing, unreadable or malformed refuses everyone. It never falls back to the password door.
+ALB_FILE = os.environ.get("DOOR_ALB", "/etc/amux-door/alb.json")
+ALB_REQUIRED = (os.environ.get("DOOR_MODE") or "").strip().lower() == "alb"
+# Where AWS publishes the keys. Overridden only by the tests: root writes this unit's environment.
+ALB_KEYS_URL = os.environ.get("DOOR_ALB_KEYS_URL", "https://public-keys.auth.elb.%(region)s.amazonaws.com/%(kid)s")
+ALB_HEADER = "x-amzn-oidc-data"
+ALB_MAX_TOKEN = 16384
+ALB_KID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ALB_EMAIL = re.compile(r"[^\s@<>\"'\x00-\x1f\x7f]{1,64}@[^\s@<>\"'\x00-\x1f\x7f]{1,190}")
+ALB_KEY_TTL, ALB_KEYS_MAX = 86400, 16
+ALB_FETCH_TIMEOUT_S, ALB_FETCHES_PER_MIN, ALB_FAIL_TTL_S = 3, 20, 5
+_alb_cfg_cache = {"stamp": None, "cfg": None}
+_alb_keys, _alb_bad, _alb_fetches, _alb_lock = {}, {}, [], threading.Lock()
+
+
+class Refused(Exception):
+    """A statement that does not prove who is asking. The message goes to the log only."""
+
+
+def alb_on():
+    return ALB_REQUIRED or os.path.lexists(ALB_FILE)
+
+
+def alb_config():
+    """The checked settings, or ValueError. Every field is required and shaped, so a half-written
+    file closes the door instead of loosening a check."""
+    st = os.stat(ALB_FILE)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    if _alb_cfg_cache["stamp"] == stamp:
+        return _alb_cfg_cache["cfg"]
+    with open(ALB_FILE) as f:
+        raw = json.load(f)
+    if not isinstance(raw, dict):
+        raise ValueError("not an object")
+    need = {"region": r"[a-z]{2}(-[a-z]+)+-\d",
+            "alb_arn": r"arn:aws:elasticloadbalancing:[a-z0-9-]+:\d{12}:loadbalancer/app/[A-Za-z0-9-]+/[0-9a-f]+",
+            "client_id": r"[A-Za-z0-9_-]{8,128}", "issuer": r"https://[A-Za-z0-9./_-]+", "logout_url": r"https://[^\s\"'<>]+"}
+    cfg = {}
+    for k, shape in need.items():
+        v = raw.get(k)
+        if not isinstance(v, str) or not re.fullmatch(shape, v):
+            raise ValueError("%s is missing or malformed" % k)
+        cfg[k] = v
+    if cfg["alb_arn"].split(":")[3] != cfg["region"]:
+        raise ValueError("alb_arn is in another region")
+    owners = raw.get("owners")
+    if not isinstance(owners, list) or not owners or not all(isinstance(o, str) and ALB_EMAIL.fullmatch(o) for o in owners):
+        raise ValueError("owners must list at least one email")
+    cfg["owners"] = {o.lower() for o in owners}
+    _alb_cfg_cache.update(stamp=stamp, cfg=cfg)
+    return cfg
+
+
+def _alb_b64(part):
+    """base64url with the padding the load balancer adds, or without it."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", part):
+        raise Refused("not base64url")
+    bare = part.rstrip("=")
+    try:
+        return base64.urlsafe_b64decode(bare + "=" * (-len(bare) % 4))
+    except ValueError:
+        raise Refused("not base64url")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def _alb_key(kid, region):
+    """AWS's public key for `kid`. Kept for a day. One fetch at a time (a page load asks a hundred
+    times at once), at most ALB_FETCHES_PER_MIN, and a failure is remembered for a few seconds."""
+    if not isinstance(kid, str) or not ALB_KID.fullmatch(kid):
+        raise Refused("key id is not one AWS issues")
+    with _alb_lock:
+        now = time.time()
+        hit = _alb_keys.get(kid)
+        if hit and now - hit[1] < ALB_KEY_TTL:
+            return hit[0]
+        if now - _alb_bad.get(kid, 0) < ALB_FAIL_TTL_S:
+            raise Refused("key fetch failed moments ago")
+        _alb_fetches[:] = [t for t in _alb_fetches if now - t < 60]
+        if len(_alb_fetches) >= ALB_FETCHES_PER_MIN:
+            raise Refused("too many key fetches")
+        _alb_fetches.append(now)
+        try:
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.hazmat.primitives.serialization import load_pem_public_key
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+            with opener.open(ALB_KEYS_URL % {"region": region, "kid": kid}, timeout=ALB_FETCH_TIMEOUT_S) as r:
+                key = load_pem_public_key(r.read(4096))
+            if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
+                raise ValueError("not a P-256 key")
+        except Exception as e:
+            if len(_alb_bad) >= 256:
+                _alb_bad.clear()
+            _alb_bad[kid] = now
+            raise Refused("key fetch failed: %s" % str(e)[:80])
+        if len(_alb_keys) >= ALB_KEYS_MAX:
+            _alb_keys.pop(min(_alb_keys, key=lambda k: _alb_keys[k][1]))
+        _alb_keys[kid] = (key, now)
+        return key
+
+
+def verify_alb(token, cfg, now=None):
+    """The email in a load balancer's statement, or Refused. The header's claims are checked before
+    the key is fetched, so a stranger's token costs nothing; nothing is believed until the
+    signature holds."""
+    now = now or time.time()
+    if not token or len(token) > ALB_MAX_TOKEN or token.count(".") != 2:
+        raise Refused("no statement" if not token else "malformed statement")
+    head, body, sig = token.split(".")
+    try:
+        h = json.loads(_alb_b64(head))
+    except ValueError:
+        raise Refused("header is not JSON")
+    if not isinstance(h, dict):
+        raise Refused("header is not an object")
+    if h.get("alg") != "ES256":
+        raise Refused("alg is not ES256")
+    if h.get("signer") != cfg["alb_arn"]:
+        raise Refused("another load balancer signed it")
+    if h.get("client") != cfg["client_id"]:
+        raise Refused("another client")
+    if h.get("iss") != cfg["issuer"]:
+        raise Refused("another issuer")
+    exp = h.get("exp")
+    if type(exp) is not int or exp <= now:   # an int alone: NaN compares false with everything
+        raise Refused("expired")
+    key = _alb_key(h.get("kid"), cfg["region"])
+    raw = _alb_b64(sig)
+    if len(raw) != 64:   # ES256 in a JWT is r || s, 32 bytes each
+        raise Refused("signature is not 64 bytes")
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    der = encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+    try:
+        # Over the bytes as sent, padding included: that is what the load balancer signed.
+        key.verify(der, ("%s.%s" % (head, body)).encode(), ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        raise Refused("bad signature")
+    try:
+        c = json.loads(_alb_b64(body))
+    except ValueError:
+        raise Refused("claims are not JSON")
+    if not isinstance(c, dict):
+        raise Refused("claims are not an object")
+    if c.get("iss", cfg["issuer"]) != cfg["issuer"]:
+        raise Refused("another issuer in the claims")
+    email = c.get("email")
+    if not isinstance(email, str) or not ALB_EMAIL.fullmatch(email):
+        raise Refused("no email")
+    if c.get("email_verified") is not True and c.get("email_verified") != "true":
+        raise Refused("email is not verified")
+    return email.lower()
+
+
 class Door(BaseHTTPRequestHandler):
     server_version = "amux-door"
 
@@ -1304,20 +1472,115 @@ class Door(BaseHTTPRequestHandler):
         self.send(400 if err else 200, body.encode(), [("Content-Type", "text/html; charset=utf-8"),
                                                        ("Cache-Control", "no-store")])
 
+    # ── behind an AWS load balancer: every route this door has in that mode ──
+    def alb_refuse(self, code, title, text, as_page):
+        """No WWW-Authenticate, so a browser never offers its own password box."""
+        if not as_page:
+            return self.send(code, json.dumps({"error": text}).encode(),
+                             [("Content-Type", "application/json"), ("Cache-Control", "no-store")])
+        body = ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                "<meta name=color-scheme content='dark light'><title>%s</title>"
+                "<body style='font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:18vh auto 0;padding:0 16px'>"
+                "<h1 style='font-size:1.3em'>%s</h1><p>%s</p><p><a href='/_door/logout' target='_top'>Sign out</a></p></html>"
+                % (html.escape(title), html.escape(title), html.escape(text))).encode()
+        return self.send(code, body, [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")])
+
+    def alb_person(self, as_page):
+        """(email, is_owner, member token) for the signed statement on this request, else None after
+        answering. Fails closed on anything it cannot check."""
+        ip = client_ip(self.headers, self.client_address[0])
+        try:
+            cfg = alb_config()
+        except Exception as e:
+            log(event="check", ip=ip, reason=str(e)[:120], verdict="door_alb_config_invalid")
+            self.alb_refuse(503, "Sign-in is not set up", "This server's sign-in settings are incomplete, so nobody can come in. "
+                                                         "Tell the person who runs it.", as_page)
+            return None
+        try:
+            given = self.headers.get_all(ALB_HEADER) or []
+            if len(given) > 1:
+                raise Refused("more than one statement")
+            email = verify_alb(given[0].strip() if given else "", cfg)
+        except Exception as e:
+            log(event="check", ip=ip, reason=str(e)[:120], verdict="door_alb_statement_refused")
+            self.alb_refuse(401, "Sign in again", "Your sign-in could not be confirmed.", as_page)
+            return None
+        if not ip_allowed(ip):
+            note_blocked(ip, self.headers.get("X-Forwarded-Uri", "/"))
+            self.alb_refuse(403, "Address not allowed", "This address is not on the server's allowlist.", as_page)
+            return None
+        if email in cfg["owners"]:
+            if owner_proof():
+                return email, True, ""
+            log(event="check", user=email, ip=ip, verdict="door_alb_owner_proof_missing")
+            self.alb_refuse(503, "Starting", "The server is still starting. Try again in a minute.", as_page)
+            return None
+        tok = members().get(email)
+        if tok and member_valid(tok):
+            return email, False, tok
+        log(event="check", user=email, ip=ip, verdict="door_alb_not_a_member" if not tok else "door_member_revoked")
+        self.alb_refuse(403, "No access to this server", "You are signed in as %s, which has no access here. "
+                                                         "Ask the owner to add you." % email, as_page)
+        return None
+
+    def alb_get(self, path):
+        if path == "/_door/health":
+            # The load balancer's own check: amux answers behind this door, and the settings are whole.
+            try:
+                alb_config()
+                ok = bool(json.loads(_amux("GET", "/health", timeout=3)[1]).get("commit"))
+            except Exception:
+                ok = False
+            return self.send(200 if ok else 503, b"ok\n" if ok else b"not ready\n", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")])
+        if path == "/_door/logout":
+            # Ending the load balancer's session is the target's job: expire its cookies, then end
+            # Cognito's session too, or the next visit signs straight back in.
+            gone = [("Set-Cookie", "AWSELBAuthSessionCookie-%d=; Path=/; Max-Age=0; HttpOnly; Secure" % i) for i in range(4)]
+            try:
+                to = alb_config()["logout_url"]
+            except Exception:
+                return self.send(200, b"Signed out.\n", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")] + gone)
+            return self.send(302, headers=[("Location", to), ("Cache-Control", "no-store")] + gone)
+        if path not in ("/_door/check", "/_door/ipcheck"):
+            return self.send(404)
+        uri = self.headers.get("X-Forwarded-Uri", "/")
+        method = self.headers.get("X-Forwarded-Method", "GET")
+        as_page = method == "GET" and "text/html" in self.headers.get("Accept", "")
+        if path == "/_door/check" and self.cross_site(uri, method):
+            return self.send(403, b'{"error":"cross-site request refused"}', [("Content-Type", "application/json")])
+        who = self.alb_person(as_page)
+        if not who:
+            return
+        email, is_owner, tok = who
+        # Every name amux or an app could take an identity from is answered here, empty or not, so
+        # Caddy always overwrites what the client sent under it.
+        out = [("X-Door-User", email), ("X-Door-Person", "owner" if is_owner else email)]
+        if path == "/_door/check":
+            note_seen()
+            out += [("X-Amux-Member", tok), ("X-Amux-Front-Door-Owner", owner_proof() if is_owner else "")]
+        return self.send(200, headers=out)
+
+    def cross_site(self, uri, method):
+        """Another site (every amux Cloud server is under amux.io, so a customer's neighbour is the
+        "same site") may not change anything with this person's session. amux refuses the same
+        (api/cross_site.rs); this stops it at the door."""
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        ws = (self.headers.get("Upgrade") or "").lower() == "websocket"
+        if site in ("cross-site", "same-site") and (method not in ("GET", "HEAD", "OPTIONS") or ws) \
+                and not uri.startswith("/pub/"):
+            log(event="check", verdict="door_cross_site_refused", method=method, site=site)
+            return True
+        return False
+
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path)
+        if alb_on():
+            return self.alb_get(path.path)
         if path.path == "/_door/check":
             # forward_auth: the original request's method/URI arrive as headers.
             uri = self.headers.get("X-Forwarded-Uri", "/")
             method = self.headers.get("X-Forwarded-Method", "GET")
-            # Another site (every amux Cloud server is under amux.io, so a customer's
-            # neighbour is the "same site") may not change anything with this cookie.
-            # amux refuses the same (api/cross_site.rs); this stops it at the door.
-            site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
-            ws = (self.headers.get("Upgrade") or "").lower() == "websocket"
-            if site in ("cross-site", "same-site") and (method not in ("GET", "HEAD", "OPTIONS") or ws) \
-                    and not uri.startswith("/pub/"):
-                log(event="check", verdict="door_cross_site_refused", method=method, site=site)
+            if self.cross_site(uri, method):
                 return self.send(403, b'{"error":"cross-site request refused"}', [("Content-Type", "application/json")])
             cookies = self.headers.get("Cookie")
             ip = client_ip(self.headers, self.client_address[0])
@@ -1411,7 +1674,8 @@ class Door(BaseHTTPRequestHandler):
             # forward_auth for the apps origin (:8443), which has no sign-in of its own.
             ip = client_ip(self.headers, self.client_address[0])
             if reachable(ip, self.headers.get("Cookie")):
-                return self.send(200)
+                # Nobody is named here: empty, so amux does not compare the app's session with it.
+                return self.send(200, headers=[("X-Door-Person", "")])
             note_blocked(ip, self.headers.get("X-Forwarded-Uri", "/"))
             return self.send(403, b"This address is not on the server's allowlist.\n", [("Content-Type", "text/plain")])
         if path.path == "/_door/allowlist":
@@ -1487,6 +1751,8 @@ class Door(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urllib.parse.urlsplit(self.path).path
+        if alb_on():
+            return self.send(404)   # no form of ours signs anyone in behind the load balancer
         if route not in ("/_door/login", "/_door/join", "/_door/allowlist"):
             return self.send(404)
         n = int(self.headers.get("Content-Length") or 0)
@@ -1785,10 +2051,17 @@ def main():
         # Prints the otpauth link once; add it to an authenticator app.
         print(totp_enroll(sys.argv[2]))
         return
+    if len(sys.argv) >= 2 and sys.argv[1] == "alb-check":
+        # bootstrap.sh and update.sh run this before a door goes live: a build without this mode, a
+        # bad config or a missing crypto library stops there, not at the first visitor.
+        import cryptography
+        cfg = alb_config()
+        print("alb-check ok: region=%s owners=%d cryptography=%s" % (cfg["region"], len(cfg["owners"]), cryptography.__version__))
+        return
     if len(sys.argv) >= 2 and sys.argv[1] == "allowlist":
         return allowlist_cli(sys.argv[2:])
     if len(sys.argv) >= 2 and sys.argv[1] == "serve":
-        log(event="start", port=PORT, users=len(users()), backlog=DoorServer.request_queue_size,
+        log(event="start", port=PORT, users=len(users()), mode="alb" if alb_on() else "password", backlog=DoorServer.request_queue_size,
             verdict="door_started")
         DoorServer(("127.0.0.1", PORT), Door).serve_forever()
         return

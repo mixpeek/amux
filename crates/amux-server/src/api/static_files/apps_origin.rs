@@ -15,6 +15,11 @@
 //! (`amux_app_<id>`, HttpOnly, Path=/app/<id>/), held in memory here. Only a
 //! cookie value this server issued for that id counts, so a cookie planted by
 //! another app (cookies are shared across ports) opens nothing.
+//!
+//! The session remembers WHO opened the app, and every request relayed to it says so in
+//! `X-Amux-Viewer` (a member's email, or `owner`), so an app can put a person's name on an
+//! approval. Where the sign-in door names the person on each request (`X-Door-Person`, behind an
+//! AWS load balancer), a session someone else opened in the same browser does not count.
 use super::app_relay;
 use super::public_links::{self, Link};
 use super::AppState;
@@ -32,8 +37,12 @@ use std::time::{Duration, Instant};
 const TOKEN_TTL: Duration = Duration::from_secs(60);
 const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 
-static TOKENS: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
-static SESSIONS: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
+/// Who may open what: the app's id, and the person (`owner`, or a member's email) it was given to.
+/// None for a session that carries no person (a box's own amux, box_ui.rs).
+type Grant = (String, Option<String>);
+
+static TOKENS: Mutex<Option<HashMap<String, (Grant, Instant)>>> = Mutex::new(None);
+static SESSIONS: Mutex<Option<HashMap<String, (Grant, Instant)>>> = Mutex::new(None);
 /// Site views: a folder of HTML the owner opened in the Files tab, served as a
 /// small website on the apps origin under an id that is its own key (view id
 /// -> the folder). Held in memory; the viewer asks for a new one when it lapses.
@@ -85,7 +94,7 @@ pub(crate) fn apps_url(headers: &HeaderMap, uri: &Uri) -> Result<String, &'stati
     Ok(format!("https://{host}:{port}"))
 }
 
-fn with<T>(m: &Mutex<Option<HashMap<String, (String, Instant)>>>, f: impl FnOnce(&mut HashMap<String, (String, Instant)>) -> T) -> T {
+fn with<V, T>(m: &Mutex<Option<HashMap<String, (V, Instant)>>>, f: impl FnOnce(&mut HashMap<String, (V, Instant)>) -> T) -> T {
     let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
     let map = g.get_or_insert_with(HashMap::new);
     let now = Instant::now();
@@ -93,49 +102,89 @@ fn with<T>(m: &Mutex<Option<HashMap<String, (String, Instant)>>>, f: impl FnOnce
     f(map)
 }
 
-/// A one-time handoff token for app `id`.
+/// A one-time handoff token for app `id`, with no person attached.
 pub(crate) fn issue_token(id: &str) -> Option<String> {
+    issue_token_to(id, None)
+}
+
+/// A one-time handoff token for app `id`, for `viewer`.
+fn issue_token_to(id: &str, viewer: Option<String>) -> Option<String> {
     let t = public_links::new_id()?;
-    with(&TOKENS, |m| m.insert(t.clone(), (id.to_string(), Instant::now() + TOKEN_TTL)));
+    with(&TOKENS, |m| m.insert(t.clone(), ((id.to_string(), viewer), Instant::now() + TOKEN_TTL)));
     Some(t)
 }
 
 /// Spend a handoff token: true once, for the id it was issued for.
 pub(crate) fn take_token(token: &str, id: &str) -> bool {
-    with(&TOKENS, |m| m.remove(token)).is_some_and(|(for_id, _)| for_id == id)
+    take_grant(token, id).is_some()
+}
+
+/// Spend a handoff token: whose it was, once, for the id it was issued for.
+fn take_grant(token: &str, id: &str) -> Option<Option<String>> {
+    with(&TOKENS, |m| m.remove(token)).filter(|((for_id, _), _)| for_id == id).map(|((_, viewer), _)| viewer)
 }
 
 pub(crate) fn new_session(id: &str) -> Option<String> {
+    new_session_for(id, None)
+}
+
+fn new_session_for(id: &str, viewer: Option<String>) -> Option<String> {
     let s = public_links::new_id()?;
-    with(&SESSIONS, |m| m.insert(s.clone(), (id.to_string(), Instant::now() + SESSION_TTL)));
+    with(&SESSIONS, |m| m.insert(s.clone(), ((id.to_string(), viewer), Instant::now() + SESSION_TTL)));
     Some(s)
 }
 
 /// Whether any `amux_app_<id>` cookie on the request is a session this server
 /// issued for `id`. Planted cookies of the same name are ignored, not trusted.
 pub(crate) fn has_session(id: &str, headers: &HeaderMap) -> bool {
+    session_viewer(id, headers).is_some()
+}
+
+/// Who opened app `id` in this browser: None without a session this server issued for it,
+/// `Some(None)` for a session that carries no person. When the door named the person asking
+/// (`X-Door-Person`), only their own session counts: two people who share a browser never act
+/// under each other's name. That header can only refuse, so a client that forges it gains nothing.
+pub(crate) fn session_viewer(id: &str, headers: &HeaderMap) -> Option<Option<String>> {
     let name = format!("amux_app_{id}");
-    let values: Vec<String> = headers
+    let values: Vec<&str> = headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|all| all.split(';'))
         .filter_map(|c| c.trim().split_once('='))
         .filter(|(k, _)| *k == name)
-        .map(|(_, v)| v.trim().to_string())
+        .map(|(_, v)| v.trim())
         .collect();
-    !values.is_empty() && with(&SESSIONS, |m| values.iter().any(|v| m.get(v).is_some_and(|(for_id, _)| for_id == id)))
+    let door = headers.get(app_relay::DOOR_PERSON_HEADER).and_then(|v| v.to_str().ok()).map(str::trim).filter(|p| !p.is_empty());
+    let (found, other) = with(&SESSIONS, |m| {
+        let mine = values.iter().filter_map(|v| m.get(*v)).filter(|((for_id, _), _)| for_id == id).map(|((_, viewer), _)| viewer.clone());
+        let all: Vec<Option<String>> = mine.collect();
+        let n = all.len();
+        let ok = all.into_iter().find(|viewer| door.is_none() || viewer.as_deref() == door);
+        let other = ok.is_none() && n > 0;
+        (ok, other)
+    });
+    if other {
+        tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "app_origin_session_of_another_person",
+            "an app session opened by someone else in this browser was not used; the app opens again for the person signed in now");
+    }
+    found
+}
+
+/// The name an app gets for the person `person_of` returned: a member's email, or `owner`.
+fn viewer_name(person: &str) -> String {
+    person.strip_prefix("member:").unwrap_or(person).to_ascii_lowercase()
 }
 
 /// `POST /api/page-links/<id>/open` on the dashboard origin: a signed-in
 /// person gets a one-time link that opens app `id` on the apps origin.
 pub(crate) async fn open(State(state): State<AppState>, headers: HeaderMap, uri: Uri, AxPath(id): AxPath<String>) -> Response {
     let bad = |st: StatusCode, msg: &str| (st, Json(json!({ "error": msg }))).into_response();
-    if public_links::person_of(&state, &headers).is_none() {
+    let Some(person) = public_links::person_of(&state, &headers) else {
         tracing::warn!(id = %id, measured = true, n_considered = 1, verdict = "app_origin_open_refused",
             "an app handoff was asked for by something other than a signed-in person");
         return bad(StatusCode::FORBIDDEN, "only the owner, signed in to the dashboard, can open an app");
-    }
+    };
     let Some(link) = public_links::approved_internal(&id) else {
         return bad(StatusCode::NOT_FOUND, "no approved app inside amux with that id");
     };
@@ -147,7 +196,7 @@ pub(crate) async fn open(State(state): State<AppState>, headers: HeaderMap, uri:
             return bad(StatusCode::SERVICE_UNAVAILABLE, &format!("the apps origin is not configured on this server: {why}"));
         }
     };
-    let Some(token) = issue_token(&link.id) else {
+    let Some(token) = issue_token_to(&link.id, Some(viewer_name(&person))) else {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, "no secure randomness available");
     };
     // An app that listens on a port gets an origin of its own, at `/`
@@ -249,11 +298,11 @@ async fn serve(method: Method, headers: HeaderMap, uri: Uri, body: Body) -> Resp
         return refuse(StatusCode::FORBIDDEN, "amux does not open this port", open_from_pages, "refused_port", &id);
     }
     if let Some(t) = token {
-        if !take_token(&t, &id) {
+        let Some(viewer) = take_grant(&t, &id) else {
             return refuse(StatusCode::FORBIDDEN, "This link was used already",
                 "<p>An app link from the Apps tab works once, for a minute. Open the app from the Apps tab again.</p>", "token_spent", &id);
-        }
-        let Some(session) = new_session(&id) else {
+        };
+        let Some(session) = new_session_for(&id, viewer) else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
         tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "app_origin_session_started",
@@ -266,7 +315,7 @@ async fn serve(method: Method, headers: HeaderMap, uri: Uri, body: Body) -> Resp
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return r;
     }
-    if !has_session(&id, &headers) {
+    let Some(viewer) = session_viewer(&id, &headers) else {
         // The session is gone (it lapsed, the server restarted, or the page
         // was opened in a tab of its own). A page inside the viewer asks the
         // viewer to open it again; a page opened in a tab goes to the Apps
@@ -285,7 +334,7 @@ async fn serve(method: Method, headers: HeaderMap, uri: Uri, body: Body) -> Resp
             _ => {}
         }
         return refuse(StatusCode::FORBIDDEN, "Open this app from the Apps tab", open_from_pages, "no_session", &id);
-    }
+    };
     if is_file {
         if uri.path() == format!("/app/{id}") {
             return axum::response::Redirect::permanent(&format!("/app/{id}/")).into_response();
@@ -299,7 +348,7 @@ async fn serve(method: Method, headers: HeaderMap, uri: Uri, body: Body) -> Resp
             &format!("<p>Nothing is listening on port {} on this machine. Ask the worker that runs it to start it again.</p>", link.port),
             "not_running", &id);
     };
-    let r = app_relay::relay(local, link.port, &format!("/app/{id}"), &tail, method.clone(), &headers, body).await;
+    let r = app_relay::relay_app(local, link.port, &format!("/app/{id}"), &tail, method.clone(), &headers, body, viewer.as_deref()).await;
     let r = with_viewer(r, &id, &prefixed_viewer(&id), &method).await;
     frameable_by_dashboard(r, &headers, &uri, &id)
 }
@@ -330,11 +379,11 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
         return refuse(StatusCode::FORBIDDEN, "amux does not open this port", open_from_pages, "refused_port", id);
     }
     if let Some(t) = token {
-        if !take_token(&t, id) {
+        let Some(viewer) = take_grant(&t, id) else {
             return refuse(StatusCode::FORBIDDEN, "This link was used already",
                 "<p>An app link from the Apps tab works once, for a minute. Open the app from the Apps tab again.</p>", "token_spent", id);
-        }
-        let Some(session) = new_session(id) else {
+        };
+        let Some(session) = new_session_for(id, viewer) else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
         tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "app_origin_session_started",
@@ -349,7 +398,7 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return r;
     }
-    if !has_session(id, &headers) {
+    let Some(viewer) = session_viewer(id, &headers) else {
         match (fetch_dest(&headers), &method) {
             ("iframe", _) => return reopen_in_viewer(id, &tail, "no_session"),
             ("document", &Method::GET) => {
@@ -362,7 +411,7 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
             _ => {}
         }
         return refuse(StatusCode::FORBIDDEN, "Open this app from the Apps tab", open_from_pages, "no_session", id);
-    }
+    };
     let Some(local) = app_relay::local_listener(link.port).await else {
         return refuse(StatusCode::BAD_GATEWAY, "This app is not running",
             &format!("<p>Nothing is listening on port {} on this machine. Ask the worker that runs it to start it again.</p>", link.port),
@@ -372,7 +421,7 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
         return super::app_ports::relay_ws(local, link.port, &tail, req).await;
     }
     let body = req.into_body();
-    let r = app_relay::relay(local, link.port, "", &tail, method.clone(), &headers, body).await;
+    let r = app_relay::relay_app(local, link.port, "", &tail, method.clone(), &headers, body, viewer.as_deref()).await;
     let r = with_viewer(r, id, VIEWER_PATH, &method).await;
     frameable_by_dashboard(r, &headers, &uri, id)
 }
@@ -699,6 +748,32 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, format!("amux_app_{b}={s}").parse().unwrap());
         assert!(!has_session(&b, &h), "a session for one app opened another");
+    }
+
+    #[test]
+    fn the_person_who_opened_an_app_stays_with_its_session() {
+        let a = "e".repeat(32);
+        assert_eq!(viewer_name("member:Dana@Example.com"), "dana@example.com");
+        assert_eq!(viewer_name("owner"), "owner");
+        let t = issue_token_to(&a, Some("dana@example.com".into())).unwrap();
+        let viewer = take_grant(&t, &a).expect("the token is good once");
+        assert!(take_grant(&t, &a).is_none(), "a token worked twice");
+        let s = new_session_for(&a, viewer).unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, format!("amux_app_{a}={s}").parse().unwrap());
+        assert_eq!(session_viewer(&a, &h), Some(Some("dana@example.com".into())));
+        // A name the client sent changes nothing here; the relay drops it (app_relay.rs).
+        h.insert(app_relay::VIEWER_HEADER, HeaderValue::from_static("owner"));
+        assert_eq!(session_viewer(&a, &h), Some(Some("dana@example.com".into())));
+        // Another person signs in to the same browser: dana's session is not theirs.
+        h.insert(app_relay::DOOR_PERSON_HEADER, HeaderValue::from_static("lee@example.com"));
+        assert_eq!(session_viewer(&a, &h), None);
+        let lee = new_session_for(&a, Some("lee@example.com".into())).unwrap();
+        h.insert(header::COOKIE, format!("amux_app_{a}={s}; amux_app_{a}={lee}").parse().unwrap());
+        assert_eq!(session_viewer(&a, &h), Some(Some("lee@example.com".into())));
+        // A door that names nobody (every host without the load balancer) compares nothing.
+        h.insert(app_relay::DOOR_PERSON_HEADER, HeaderValue::from_static(""));
+        assert!(has_session(&a, &h));
     }
 
     #[test]

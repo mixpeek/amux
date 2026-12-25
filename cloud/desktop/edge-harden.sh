@@ -28,6 +28,20 @@ LIST=/etc/amux/cloudflare-ips
 notes=()
 
 # ── SSH ──
+# "off" in /etc/amux/ssh (bootstrap.sh AMUX_NO_SSH=1): sshd stopped and masked, port 22 closed. People
+# come in another way (AWS Session Manager). Repeated every run, so a package update cannot undo it.
+SSH_OFF=0; [[ "$(cat /etc/amux/ssh 2>/dev/null)" == off ]] && SSH_OFF=1
+if [[ $SSH_OFF == 1 ]]; then
+  for u in ssh.socket ssh.service sshd.service; do
+    systemctl disable --now "$u" >/dev/null 2>&1 || true
+    systemctl mask "$u" >/dev/null 2>&1 || true
+  done
+  if command -v ufw >/dev/null; then
+    for rule in 22/tcp 22 OpenSSH; do ufw --force delete allow "$rule" >/dev/null 2>&1 || true; done
+  fi
+  left=$(ss -tln 2>/dev/null | grep -cE '[:.]22[[:space:]]' || true)
+  if [[ "$left" == 0 ]]; then notes+=("ssh off"); else say "WARN verdict=edge_ssh_still_listening listeners=$left"; fi
+fi
 SSHD=/etc/ssh/sshd_config.d/01-amux-harden.conf
 want_sshd=$'# amux cloud/desktop/edge-harden.sh\nPermitRootLogin prohibit-password\nMaxAuthTries 3\nLoginGraceTime 30\nX11Forwarding no\n'
 if [[ "$(cat "$SSHD" 2>/dev/null)"$'\n' != "$want_sshd" ]]; then
@@ -42,13 +56,13 @@ fi
 
 # ── fail2ban + unattended upgrades ──
 pkgs=()
-command -v fail2ban-client >/dev/null || pkgs+=(fail2ban)
+[[ $SSH_OFF == 1 ]] || command -v fail2ban-client >/dev/null || pkgs+=(fail2ban)   # it only guards sshd
 dpkg -s unattended-upgrades >/dev/null 2>&1 || pkgs+=(unattended-upgrades)
 if [[ ${#pkgs[@]} -gt 0 ]]; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" >/dev/null 2>&1 \
     && notes+=("installed ${pkgs[*]}") || say "WARN verdict=edge_install_failed packages=${pkgs[*]}"
 fi
-if command -v fail2ban-client >/dev/null; then
+if [[ $SSH_OFF == 0 ]] && command -v fail2ban-client >/dev/null; then
   J=/etc/fail2ban/jail.d/amux-sshd.local
   want_jail=$'[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nbantime.increment = true\nignoreip = 127.0.0.1/8 ::1 100.64.0.0/10\n'
   if [[ "$(cat "$J" 2>/dev/null)"$'\n' != "$want_jail" ]]; then
@@ -68,15 +82,17 @@ if [[ -f /etc/ufw/before.rules ]]; then
   meta=$(python3 - <<'EOF3'
 import os, re, sys
 out = "unchanged"
-for path, chain, addr in (("/etc/ufw/before.rules", "ufw-before-output", "169.254.169.254"),
-                          ("/etc/ufw/before6.rules", "ufw6-before-output", "fe80::a9fe:a9fe")):
+# fd00:ec2::254 is AWS's over IPv6.
+for path, chain, addrs in (("/etc/ufw/before.rules", "ufw-before-output", ["169.254.169.254"]),
+                           ("/etc/ufw/before6.rules", "ufw6-before-output", ["fe80::a9fe:a9fe", "fd00:ec2::254"])):
     try:
         old = open(path).read()
     except FileNotFoundError:
         continue
     s = re.sub(r"# amux-metadata begin\n.*?# amux-metadata end\n", "", old, flags=re.S)
-    rule = (f"# amux-metadata begin\n-A {chain} -d {addr} -p tcp -m multiport --dports 80,443 "
-            f"-m owner ! --uid-owner 0 -j REJECT\n# amux-metadata end\n")
+    rule = "# amux-metadata begin\n" + "".join(
+        f"-A {chain} -d {addr} -p tcp -m multiport --dports 80,443 -m owner ! --uid-owner 0 -j REJECT\n"
+        for addr in addrs) + "# amux-metadata end\n"
     first = re.search(rf"^-A {chain} ", s, re.M)
     if not first:
         sys.exit(print("failed"))
@@ -96,6 +112,25 @@ EOF3
 fi
 iptables -C ufw-before-output -d 169.254.169.254 -p tcp -m multiport --dports 80,443 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null \
   && meta=root_only || say "WARN verdict=edge_metadata_open rules=$meta any process can read this server's first-boot data"
+
+# ── Behind an AWS load balancer (bootstrap.sh AMUX_EDGE=aws-alb) ──
+# The web ports admit only the network the load balancer is in, and nothing opens port 80. Caddy's
+# file is written whole for this edge (caddy-aws-alb.caddy) and needs none of the edits below.
+if [[ "$(cat /etc/amux/edge 2>/dev/null)" == aws-alb ]]; then
+  VPC=$(sed -n 's/^VPC=//p' /etc/amux/alb-edge 2>/dev/null)
+  if [[ "$VPC" =~ ^[0-9.]+/[0-9]+$ ]] && command -v ufw >/dev/null; then
+    ufw status 2>/dev/null | grep -qE "^443,8443/tcp +ALLOW +$VPC( |$)" \
+      || ufw allow proto tcp from "$VPC" to any port 443,8443 comment amux-alb >/dev/null
+    for p in 80/tcp 443/tcp 8443/tcp; do
+      while ufw status 2>/dev/null | grep -qE "^$p( \(v6\))? +ALLOW +Anywhere"; do ufw --force delete allow "$p" >/dev/null || break; done
+    done
+  else
+    say "WARN verdict=edge_alb_network_unknown: /etc/amux/alb-edge names no VPC range; web rules left as they are"
+  fi
+  web_open=$(ufw status 2>/dev/null | grep -cE '^(80|443|8443)/tcp( \(v6\))? +ALLOW +Anywhere' || true)
+  say "verdict=edge_hardened edge=aws-alb vpc=${VPC:-unknown} web_rules_open_to_anyone=$web_open ssh=$([[ $SSH_OFF == 1 ]] && echo off || echo on) metadata=$meta changes=\"${notes[*]:-none}\""
+  exit 0
+fi
 
 # ── Cloudflare ranges (always fetched: the detection below needs them) ──
 ranges=()

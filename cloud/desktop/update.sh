@@ -13,6 +13,8 @@
 #      within 120 s. Otherwise put the previous binaries back and restart again.
 #   4. Make sure the server and Caddy are running even when nothing changed (crash recovery).
 #
+# A server set up with AMUX_UPDATES=pinned does none of this: see "Pinned" below.
+#
 # The outcome is written to /var/lib/amux-update/status.json, which amux-door serves at
 # /_door/status, so cloud.amux.io's monitor sees a failed or stuck update without logging in.
 # Every run logs one line with verdict=... to the journal (journalctl -t amux-update).
@@ -25,7 +27,8 @@ IMAGE_REPO="${AMUX_IMAGE_REPO:-mixpeek/amux}"
 STATE=/var/lib/amux-update
 STATUS="$STATE/status.json"
 install -d -m 755 "$STATE"
-exec 9>"$STATE/lock"; flock -n 9 || { echo "another update is running"; exit 0; }
+exec 9>"$STATE/lock"
+flock -n 9 || { echo "another update is running"; [[ "${1:-}" == --to ]] && exit 1; exit 0; }   # a person who named an image is told it did not happen
 
 UID_N=$(id -u "$USER_NAME")
 as_user() { runuser -u "$USER_NAME" -- env HOME="$HOME_DIR" "$@"; }
@@ -75,6 +78,93 @@ tmp = path + ".tmp"; json.dump(s, open(tmp, "w")); os.chmod(tmp, 0o644); os.repl
 PY
   say "verdict=$1 commit=$(commit_of) $2"
 }
+
+install_worker_hooks() {   # from the user's checkout, as the user
+# Claude status hooks, as install.sh registers them on a local install. Without them no Claude
+# worker reports its state and its lane reads "unknown" (codex e2e round 3: the first worker never
+# got its start prompt). Idempotent: the installer replaces only amux's own entries. Codex hooks are
+# left out on purpose: Codex holds new hooks behind a "Hooks need review" screen until a person
+# trusts them, which would stop every new Codex worker; its lanes are read from the screen instead.
+HOOKS="$SRC/scripts/hooks/install-native-status-hooks.py"
+# The worker boundaries (boundaries.toml), as install.sh installs them on a local install: the
+# guard and its registry beside it, wired as a PreToolUse hook. Cloud servers never ran install.sh,
+# so until 2026-11-06 no boundary was enforced on them (`amux boundaries`: installed=False
+# wired=False on the sandbox), and workers used Claude's own scheduler instead of `amux wake`.
+GUARD_ARGS=()
+if [[ -f "$SRC/scripts/hooks/boundary-guard.py" && -f "$SRC/boundaries.toml" ]]; then
+  as_user mkdir -p "$HOME_DIR/.amux/hooks"
+  as_user install -m 755 "$SRC/scripts/hooks/boundary-guard.py" "$HOME_DIR/.amux/hooks/boundary-guard.py.new" \
+    && as_user mv "$HOME_DIR/.amux/hooks/boundary-guard.py.new" "$HOME_DIR/.amux/hooks/boundary-guard.py"
+  as_user install -m 644 "$SRC/boundaries.toml" "$HOME_DIR/.amux/hooks/boundaries.toml.new" \
+    && as_user mv "$HOME_DIR/.amux/hooks/boundaries.toml.new" "$HOME_DIR/.amux/hooks/boundaries.toml"
+  GUARD_ARGS=(--boundary-guard "$HOME_DIR/.amux/hooks/boundary-guard.py")
+  # The read-only gate the tenant-workload-gate refusal tells a worker to run, by this path.
+  # install.sh copied it and this script did not, so mixpeek-dev booted with the guard
+  # refusing toward a gate that was not there (2026-11-24 01:07Z).
+  GATE="$HOME_DIR/.amux/hooks/tenant-gate.sh"
+  if [[ -f "$SRC/scripts/tenant-gate.sh" ]] \
+      && as_user install -m 755 "$SRC/scripts/tenant-gate.sh" "$GATE.new" && as_user mv "$GATE.new" "$GATE"; then
+    say "verdict=tenant_gate_installed path=$GATE"
+  else
+    say "verdict=tenant_gate_missing path=$GATE source=$SRC/scripts/tenant-gate.sh: the guard names a gate that is not there"
+  fi
+fi
+# The other hooks scripts/install-hooks.sh installs, refreshed where a copy is already installed
+# (this never wires a new hook). mixpeek-dev's git-shared-guard.py was the Nov 1 copy on 11-29
+# while its checkout was at main, so the merge-queue push refusal (1a5f07905) never reached its
+# lanes, and mixpeek's own graft-push refusal binds only the worktrees that carry it.
+for pair in "scripts/git-hooks/git-shared-guard.py:git-shared-guard.py" \
+            "scripts/hooks/large-read-guard.py:large-read-guard.py" \
+            "scripts/git-hooks/post-push-verify.py:post-push-verify.py"; do
+  src="$SRC/${pair%%:*}"; dest="$HOME_DIR/.amux/hooks/${pair##*:}"
+  [[ -f "$dest" && -f "$src" ]] || continue
+  if cmp -s "$src" "$dest"; then
+    continue
+  elif as_user install -m 755 "$src" "$dest.new" && as_user mv "$dest.new" "$dest"; then
+    say "verdict=installed_hook_refreshed path=$dest source=${pair%%:*}"
+  else
+    say "verdict=installed_hook_refresh_failed path=$dest source=${pair%%:*}: it stays on its old copy"
+  fi
+done
+if [[ -f "$HOOKS" ]]; then
+  if as_user python3 "$HOOKS" --provider claude --settings "$HOME_DIR/.claude/settings.json" \
+      --script "$HOME_DIR/.amux/native-status.py" "${GUARD_ARGS[@]}" >/dev/null; then
+    say "verdict=status_hooks_installed provider=claude boundary_guard=${GUARD_ARGS[1]:+wired}"
+  else
+    say "verdict=status_hooks_install_failed provider=claude workers will not report state"
+  fi
+fi
+}
+install_owner_proof() {    # the secret amux minted, to the door
+PROOF_SRC="$HOME_DIR/.amux/front-door-owner"
+proof=$(as_user head -c 4096 "$PROOF_SRC" 2>/dev/null)
+if [[ -n "$proof" && "$proof" != "$(cat /etc/amux-door/front-door-owner 2>/dev/null)" ]]; then
+  printf '%s' "$proof" | install -m 600 -o amux-door -g amux-door /dev/stdin /etc/amux-door/front-door-owner \
+    && say "verdict=front_door_owner_proof_installed"
+fi
+unset proof
+}
+
+# ── Pinned (bootstrap.sh AMUX_UPDATES=pinned) ──
+# This server runs one signed image and changes only when a person names another:
+#   sudo bash /opt/amux/src/cloud/desktop/update.sh --to sha256:<digest>
+# Nothing below this block runs on a pinned server: no fetch of main, no pull of the checkout, no
+# "newest" of anything. The mode is root's file, so no worker can lift it, and an unreadable or
+# unexpected value counts as pinned.
+PINNED_FILE=/etc/amux/updates
+if [[ -e "$PINNED_FILE" || "${1:-}" == --to ]]; then
+  if [[ "${1:-}" != --to ]]; then
+    say "verdict=pinned_no_auto_update: this server changes only with update.sh --to sha256:<digest>"
+    exit 0
+  fi
+  if [[ ! -e "$PINNED_FILE" ]]; then
+    say "verdict=pinned_only: --to is for a server set up with AMUX_UPDATES=pinned"; exit 2
+  fi
+  PIN_SH="$(dirname "$(readlink -f "$0")")/update-pinned.sh"
+  # shellcheck source=/dev/null
+  . "$PIN_SH"
+  pinned_update "${2:-}"; exit $?
+fi
 
 # 0. ROOT RUNS ONLY ROOT-OWNED CODE (security review 2026-12-14 #4). Everything this script runs
 # or installs as root (itself, the door, the Caddy files and their migration, edge hardening) comes
@@ -158,60 +248,7 @@ if [[ -f "$REFRESH" ]]; then
   say "$(as_user bash "$REFRESH" "$SRC/scripts/claude-rotate.py" "$HOME_DIR/.amux/claude-rotate/claude-rotate.py" 2>&1 | tail -1)"
 fi
 
-# Claude status hooks, as install.sh registers them on a local install. Without them no Claude
-# worker reports its state and its lane reads "unknown" (codex e2e round 3: the first worker never
-# got its start prompt). Idempotent: the installer replaces only amux's own entries. Codex hooks are
-# left out on purpose: Codex holds new hooks behind a "Hooks need review" screen until a person
-# trusts them, which would stop every new Codex worker; its lanes are read from the screen instead.
-HOOKS="$SRC/scripts/hooks/install-native-status-hooks.py"
-# The worker boundaries (boundaries.toml), as install.sh installs them on a local install: the
-# guard and its registry beside it, wired as a PreToolUse hook. Cloud servers never ran install.sh,
-# so until 2026-11-06 no boundary was enforced on them (`amux boundaries`: installed=False
-# wired=False on the sandbox), and workers used Claude's own scheduler instead of `amux wake`.
-GUARD_ARGS=()
-if [[ -f "$SRC/scripts/hooks/boundary-guard.py" && -f "$SRC/boundaries.toml" ]]; then
-  as_user mkdir -p "$HOME_DIR/.amux/hooks"
-  as_user install -m 755 "$SRC/scripts/hooks/boundary-guard.py" "$HOME_DIR/.amux/hooks/boundary-guard.py.new" \
-    && as_user mv "$HOME_DIR/.amux/hooks/boundary-guard.py.new" "$HOME_DIR/.amux/hooks/boundary-guard.py"
-  as_user install -m 644 "$SRC/boundaries.toml" "$HOME_DIR/.amux/hooks/boundaries.toml.new" \
-    && as_user mv "$HOME_DIR/.amux/hooks/boundaries.toml.new" "$HOME_DIR/.amux/hooks/boundaries.toml"
-  GUARD_ARGS=(--boundary-guard "$HOME_DIR/.amux/hooks/boundary-guard.py")
-  # The read-only gate the tenant-workload-gate refusal tells a worker to run, by this path.
-  # install.sh copied it and this script did not, so mixpeek-dev booted with the guard
-  # refusing toward a gate that was not there (2026-11-24 01:07Z).
-  GATE="$HOME_DIR/.amux/hooks/tenant-gate.sh"
-  if [[ -f "$SRC/scripts/tenant-gate.sh" ]] \
-      && as_user install -m 755 "$SRC/scripts/tenant-gate.sh" "$GATE.new" && as_user mv "$GATE.new" "$GATE"; then
-    say "verdict=tenant_gate_installed path=$GATE"
-  else
-    say "verdict=tenant_gate_missing path=$GATE source=$SRC/scripts/tenant-gate.sh: the guard names a gate that is not there"
-  fi
-fi
-# The other hooks scripts/install-hooks.sh installs, refreshed where a copy is already installed
-# (this never wires a new hook). mixpeek-dev's git-shared-guard.py was the Nov 1 copy on 11-29
-# while its checkout was at main, so the merge-queue push refusal (1a5f07905) never reached its
-# lanes, and mixpeek's own graft-push refusal binds only the worktrees that carry it.
-for pair in "scripts/git-hooks/git-shared-guard.py:git-shared-guard.py" \
-            "scripts/hooks/large-read-guard.py:large-read-guard.py" \
-            "scripts/git-hooks/post-push-verify.py:post-push-verify.py"; do
-  src="$SRC/${pair%%:*}"; dest="$HOME_DIR/.amux/hooks/${pair##*:}"
-  [[ -f "$dest" && -f "$src" ]] || continue
-  if cmp -s "$src" "$dest"; then
-    continue
-  elif as_user install -m 755 "$src" "$dest.new" && as_user mv "$dest.new" "$dest"; then
-    say "verdict=installed_hook_refreshed path=$dest source=${pair%%:*}"
-  else
-    say "verdict=installed_hook_refresh_failed path=$dest source=${pair%%:*}: it stays on its old copy"
-  fi
-done
-if [[ -f "$HOOKS" ]]; then
-  if as_user python3 "$HOOKS" --provider claude --settings "$HOME_DIR/.claude/settings.json" \
-      --script "$HOME_DIR/.amux/native-status.py" "${GUARD_ARGS[@]}" >/dev/null; then
-    say "verdict=status_hooks_installed provider=claude boundary_guard=${GUARD_ARGS[1]:+wired}"
-  else
-    say "verdict=status_hooks_install_failed provider=claude workers will not report state"
-  fi
-fi
+install_worker_hooks
 
 # Follow main within minutes: servers set up before 2026-10-27 checked hourly. Rewrite the timer
 # once (bootstrap.sh writes the same unit); the new cadence applies from its next run.
@@ -288,13 +325,7 @@ fi
 # ~/.amux/front-door-owner; the door returns it to Caddy for the owner and Caddy forwards it, so
 # amux can tell the owner from a local process. Copied to the door (0600, amux-door) when it
 # changes; an older Caddyfile gains the strip and copy lines once, validated, reverted if refused.
-PROOF_SRC="$HOME_DIR/.amux/front-door-owner"
-proof=$(as_user head -c 4096 "$PROOF_SRC" 2>/dev/null)
-if [[ -n "$proof" && "$proof" != "$(cat /etc/amux-door/front-door-owner 2>/dev/null)" ]]; then
-  printf '%s' "$proof" | install -m 600 -o amux-door -g amux-door /dev/stdin /etc/amux-door/front-door-owner \
-    && say "verdict=front_door_owner_proof_installed"
-fi
-unset proof
+install_owner_proof
 if [[ -f $CF ]] && grep -q 'copy_headers X-Door-User X-Amux-Member$' $CF; then
   cp -p $CF $CF.prev
   sed -i -e 's|^\( *\)request_header -X-Amux-Member$|\1request_header -X-Amux-Member\n\1request_header -X-Amux-Front-Door-Owner|' \

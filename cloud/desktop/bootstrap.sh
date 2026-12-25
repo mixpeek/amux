@@ -53,6 +53,17 @@
 # server: the door, the owner login, self-updates. The difference is the edge: AMUX_DOMAIN defaults
 # to localhost, Caddy signs with its internal CA (no Let's Encrypt without a public name) and binds
 # 127.0.0.1, amux and RDP bind loopback, and ufw opens no web port.
+# AMUX_EDGE=aws-alb is a server in a private network behind an AWS load balancer that signs people in
+# with Cognito (docs/ops/identity-sso-mfa-scim.md). It needs AMUX_ALB_ARN, AMUX_ALB_CLIENT_ID,
+# AMUX_ALB_ISSUER, AMUX_ALB_REGION, AMUX_ALB_LOGOUT_URL, AMUX_VPC_CIDR and AMUX_OWNER_EMAILS (comma
+# list); AMUX_MEMBERS adds people ("dana@x.com:global lee@x.com:group:ops"). There are no passwords on
+# the server: the load balancer's signed statement is the only sign-in, so AMUX_WEB_USERS,
+# AMUX_IP_ALLOWLIST and AMUX_ENTRY_SECRET are refused with it. People come from AMUX_MEMBERS alone:
+# re-run with a name removed and that person is out.
+# AMUX_UPDATES=pinned installs exactly the signed image AMUX_IMAGE names by digest and never changes it:
+# no timer, no builder. A person moves it with `update.sh --to sha256:...`, which checks CI's signature.
+# AMUX_NO_DESKTOP=1 leaves out XFCE and RDP (Chrome stays, headless). AMUX_NO_SSH=1 turns sshd off and
+# closes port 22; have another way in first (AWS Session Manager, a console).
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -82,6 +93,10 @@ fi
 LOG=/var/log/amux-desktop-setup.log
 PRIVATE="${AMUX_PRIVATE:-0}"
 if [[ "$PRIVATE" == 1 && -z "$DOMAIN" ]]; then DOMAIN=localhost; fi
+
+EDGE="${AMUX_EDGE:-}"
+NO_DESKTOP="${AMUX_NO_DESKTOP:-0}"
+NO_SSH="${AMUX_NO_SSH:-0}"
 
 log() { echo "[amux-desktop] $(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
@@ -136,7 +151,39 @@ curl_line() {
 }
 IMAGE_BUILD="${AMUX_IMAGE_BUILD:-0}"
 [[ -n "$DOMAIN" || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_DOMAIN is required (the name Caddy gets a cert for)" >&2; exit 1; }
-[[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com morgan:pw:morgan@y.com'" >&2; exit 1; }
+[[ -z "$EDGE" || "$EDGE" == aws-alb ]] || { echo "AMUX_EDGE must be aws-alb or unset" >&2; exit 1; }
+case "$UPDATES" in image|source|pinned) ;; *) echo "AMUX_UPDATES must be image, source or pinned" >&2; exit 1 ;; esac
+# Checked before the first change, so a typo never leaves half a server, and a re-run that forgot a
+# setting never turns a locked server back into an ordinary one.
+if [[ "$EDGE" != aws-alb && -e /etc/amux-door/alb.json ]]; then
+  echo "verdict=alb_mode_downgrade_refused: people sign in to this server through its load balancer; re-run with AMUX_EDGE=aws-alb" >&2; exit 1
+fi
+if [[ "$UPDATES" != pinned && -s /etc/amux/updates ]]; then
+  echo "verdict=pinned_downgrade_refused: this server is pinned (/etc/amux/updates); re-run with AMUX_UPDATES=pinned" >&2; exit 1
+fi
+if [[ "$EDGE" == aws-alb ]]; then
+  [[ "$FLEET" == 0 && "$PRIVATE" == 0 && "$IMAGE_BUILD" == 0 ]] || { echo "AMUX_EDGE=aws-alb is a standalone server of its own" >&2; exit 1; }
+  for v in AMUX_ALB_ARN AMUX_ALB_CLIENT_ID AMUX_ALB_ISSUER AMUX_ALB_REGION AMUX_ALB_LOGOUT_URL AMUX_VPC_CIDR AMUX_OWNER_EMAILS; do
+    [[ -n "${!v:-}" ]] || { echo "AMUX_EDGE=aws-alb needs $v" >&2; exit 1; }
+  done
+  for v in AMUX_WEB_USERS AMUX_IP_ALLOWLIST AMUX_ENTRY_SECRET; do
+    [[ -z "${!v:-}" ]] || { echo "$v has no effect behind the load balancer; leave it out" >&2; exit 1; }
+  done
+  [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || { echo "AMUX_DOMAIN is not a plain host name" >&2; exit 1; }
+  python3 -c 'import ipaddress,sys; n=ipaddress.ip_network(sys.argv[1]); sys.exit(0 if n.version==4 and n.is_private and n.prefixlen>=16 else 1)' "$AMUX_VPC_CIDR" 2>/dev/null \
+    || { echo "AMUX_VPC_CIDR must be a private IPv4 range, /16 or smaller" >&2; exit 1; }
+  for m in ${AMUX_MEMBERS:-}; do
+    [[ "$m" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+:(global|group[:=][A-Za-z0-9_-]+)$ ]] \
+      || { echo "AMUX_MEMBERS: '$m' is not email:global or email:group:<name>" >&2; exit 1; }
+  done
+  AMUX_SKIP_GROK="${AMUX_SKIP_GROK:-1}"   # its installer is a script piped from the web, at whatever version it is that day
+fi
+if [[ "$UPDATES" == pinned ]]; then
+  [[ "$IMAGE" =~ ^ghcr\.io/mixpeek/amux@sha256:[0-9a-f]{64}$ ]] \
+    || { echo "AMUX_UPDATES=pinned needs AMUX_IMAGE=ghcr.io/mixpeek/amux@sha256:<digest>, never a tag" >&2; exit 1; }
+  [[ -z "${AMUX_SERVER_BINARY:-}" && "${AMUX_SKIP_PACKAGES:-0}" != 1 ]] || { echo "AMUX_UPDATES=pinned installs the signed image only" >&2; exit 1; }
+fi
+[[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 || "$EDGE" == aws-alb ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com morgan:pw:morgan@y.com'" >&2; exit 1; }
 [[ "$FLEET" == 0 || -n "${AMUX_OWNER_EMAIL:-}" ]] || { echo "fleet.env has no AMUX_OWNER_EMAIL" >&2; exit 1; }
 
 # ── Swap ──
@@ -171,8 +218,10 @@ apt_install() {
   apt-get install -y -qq --no-install-recommends "$@"
 }
 apt-get update -qq
-apt_install \
-  xfce4 xfce4-terminal xfce4-goodies dbus-x11 dbus-user-session xrdp xorgxrdp \
+DESKTOP_PKGS="xfce4 xfce4-terminal xfce4-goodies dbus-x11 xrdp xorgxrdp"
+if [[ "$NO_DESKTOP" == 1 ]]; then DESKTOP_PKGS=""; log "no desktop (AMUX_NO_DESKTOP=1): XFCE and RDP are left out"; fi
+# shellcheck disable=SC2086  # a list of package names
+apt_install $DESKTOP_PKGS dbus-user-session python3-cryptography \
   tmux git curl wget jq unzip python3 python3-pip python3-yaml ripgrep ffmpeg procps \
   openssh-client gettext-base build-essential ca-certificates gnupg ufw docker.io \
   debian-keyring debian-archive-keyring apt-transport-https \
@@ -224,6 +273,10 @@ fi
 # ── User ──
 if ! id "$USER_NAME" &>/dev/null; then
   log "creating user $USER_NAME"
+  if [[ "$NO_DESKTOP" == 1 ]]; then
+    # Nobody signs in as this user, and it is every AI worker: no password, no sudo.
+    useradd -m -s /bin/bash "$USER_NAME"
+  else
   useradd -m -s /bin/bash -G sudo "$USER_NAME"
   PW="${AMUX_PASSWORD:-$(openssl rand -base64 18)}"
   echo "$USER_NAME:$PW" | chpasswd
@@ -231,6 +284,7 @@ if ! id "$USER_NAME" &>/dev/null; then
   if [[ -z "${AMUX_PASSWORD:-}" ]]; then
     install -m 600 /dev/null /root/amux-rdp-password && printf '%s\n' "$PW" > /root/amux-rdp-password
     log "RDP password for $USER_NAME written to /root/amux-rdp-password (root only)"
+  fi
   fi
 fi
 HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
@@ -272,6 +326,7 @@ if [[ "${AMUX_SKIP_GROK:-0}" != 1 ]]; then
 fi
 
 # ── xrdp → XFCE ──
+if [[ "$NO_DESKTOP" != 1 ]]; then
 echo "startxfce4" | user_put "$HOME_DIR/.xsession"
 # xrdp reads the TLS key through the ssl-cert group.
 adduser xrdp ssl-cert >/dev/null 2>&1 || true
@@ -293,6 +348,7 @@ Name=Chrome (CDP 9222)
 Exec=google-chrome --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=$HOME_DIR/.config/chrome-amux --no-first-run https://localhost:8824
 X-GNOME-Autostart-enabled=true
 EOF
+fi
 
 # ── Tailscale (optional) ──
 if [[ -n "${TS_AUTHKEY:-}" ]]; then
@@ -308,8 +364,11 @@ fi
 # Caddy reaches amux on loopback, and RDP goes through an SSH tunnel. ──
 ufw default deny incoming >/dev/null
 ufw default allow outgoing >/dev/null
-ufw allow 22/tcp >/dev/null
-if [[ "$PRIVATE" != 1 ]]; then   # private: no web port at all, SSH is the only way in
+if [[ "$NO_SSH" != 1 ]]; then ufw allow 22/tcp >/dev/null; fi   # edge-harden.sh closes it otherwise
+if [[ "$EDGE" == aws-alb ]]; then
+  # Only the network the load balancer is in. The security group says the same; this holds without it.
+  ufw allow proto tcp from "$AMUX_VPC_CIDR" to any port 443,8443 comment amux-alb >/dev/null
+elif [[ "$PRIVATE" != 1 ]]; then   # private: no web port at all, SSH is the only way in
 ufw allow 80/tcp >/dev/null    # ACME http-01 challenge + redirect to 443
 ufw allow 443/tcp >/dev/null
 ufw allow 8443/tcp >/dev/null   # apps inside amux, on their own origin (caddy-apps-origin.caddy)
@@ -329,6 +388,14 @@ if [[ "${AMUX_SKIP_PACKAGES:-0}" == 1 && -x "$BIN_DIR/amux-server-rs" ]]; then
   log "binaries: baked into the image"
   IMAGE_ID=baked
 else
+if [[ "$UPDATES" == pinned ]]; then
+  # Checked before anything from it runs, and there is no way to skip it.
+  VERIFY_SH="$(beside image-verify.sh)"
+  # shellcheck source=/dev/null
+  . "$VERIFY_SH"
+  amux_image_signed "${IMAGE#*@}" || { log "FATAL: verdict=image_signature_refused: ${IMAGE#*@} is not an image amux's CI built and signed"; exit 1; }
+  log "verdict=image_signature_verified digest=${IMAGE#*sha256:}"
+fi
 log "pulling $IMAGE for its binaries"
 docker pull -q "$IMAGE" >/dev/null
 CID=$(docker create "$IMAGE")
@@ -482,6 +549,8 @@ set_env AMUX_RS_BIND 127.0.0.1
 # Apps inside amux run on their own origin (static_files/apps_origin.rs): Caddy serves the
 # apps listener (amux's port + 1) at https://<domain>:8443.
 [[ -n "$DOMAIN" && "$PRIVATE" != 1 ]] && set_env AMUX_APPS_URL "https://$DOMAIN:8443"
+# A pinned server changes only through update.sh --to, never from the dashboard's Pull button.
+if [[ "$UPDATES" == pinned ]]; then env_without AMUX_REPO_DIR </dev/null; env_without AMUX_ACTIVATION_ROLLBACK </dev/null; fi
 # Source mode: the Pull button and the served-commit check find the checkout.
 [[ "$UPDATES" == source ]] && set_env AMUX_REPO_DIR "$SRC"
 # One owner, one checkout: Pull from remote sends local amux changes upstream as a pull
@@ -673,6 +742,30 @@ if [[ -n "${AMUX_ENTRY_SECRET:-}" && -n "$DOMAIN" ]]; then
   chown root:amux-door /etc/amux-door/entry.new; chmod 640 /etc/amux-door/entry.new
   mv /etc/amux-door/entry.new /etc/amux-door/entry
 fi
+if [[ "$EDGE" == aws-alb ]]; then
+  AMUX_ALB_ARN="$AMUX_ALB_ARN" AMUX_ALB_CLIENT_ID="$AMUX_ALB_CLIENT_ID" AMUX_ALB_ISSUER="$AMUX_ALB_ISSUER" \
+  AMUX_ALB_REGION="$AMUX_ALB_REGION" AMUX_ALB_LOGOUT_URL="$AMUX_ALB_LOGOUT_URL" AMUX_OWNER_EMAILS="$AMUX_OWNER_EMAILS" \
+  python3 - /etc/amux-door/alb.json.new <<'PY'
+import json, os, sys
+e = os.environ
+json.dump({"alb_arn": e["AMUX_ALB_ARN"], "client_id": e["AMUX_ALB_CLIENT_ID"], "issuer": e["AMUX_ALB_ISSUER"],
+           "region": e["AMUX_ALB_REGION"], "logout_url": e["AMUX_ALB_LOGOUT_URL"],
+           "owners": [x.strip() for x in e["AMUX_OWNER_EMAILS"].split(",") if x.strip()]}, open(sys.argv[1], "w"), indent=1)
+PY
+  chown root:amux-door /etc/amux-door/alb.json.new; chmod 640 /etc/amux-door/alb.json.new
+  # As the door's own user, so a file it could not read fails here and not at the first visitor.
+  sudo -u amux-door env DOOR_ALB=/etc/amux-door/alb.json.new python3 /opt/amux-door/door.py alb-check \
+    || { log "FATAL: verdict=door_alb_config_refused: the load balancer settings do not pass door.py alb-check"; exit 1; }
+  mv /etc/amux-door/alb.json.new /etc/amux-door/alb.json
+  # The owner proof amux minted. Without it the door refuses the owner rather than guess.
+  proof=""
+  for _ in $(seq 1 30); do
+    proof=$(as_user head -c 4096 "$HOME_DIR/.amux/front-door-owner" 2>/dev/null | tr -d '[:space:]' || true)
+    [[ -n "$proof" ]] && break; sleep 1
+  done
+  [[ -n "$proof" ]] || { log "FATAL: verdict=owner_proof_missing: $HOME_DIR/.amux/front-door-owner is empty or absent"; exit 1; }
+  printf '%s' "$proof" | install -m 600 -o amux-door -g amux-door /dev/stdin /etc/amux-door/front-door-owner; unset proof
+fi
 cat > /etc/systemd/system/amux-door.service <<'UNIT'
 [Unit]
 Description=amux-door sign-in for the dedicated amux host
@@ -685,6 +778,9 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 UNIT
+# The unit names the mode as well as the file: a config that goes missing then closes the door, it
+# does not bring back a password form.
+if [[ "$EDGE" == aws-alb ]]; then sed -i 's|^User=amux-door$|User=amux-door\nEnvironment=DOOR_MODE=alb|' /etc/systemd/system/amux-door.service; fi
 
 # ── Caddy: TLS + door sign-in + member identity + access log ──
 CREDS_OUT=""
@@ -720,6 +816,17 @@ for entry in $WEB_USERS; do
     member_token "$u" "$email" "$scope" >/dev/null
   fi
 done
+if [[ "$EDGE" == aws-alb ]]; then
+  # The people are exactly AMUX_MEMBERS: anyone else in the door's list goes.
+  want=" "; for m in ${AMUX_MEMBERS:-}; do want+="$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}") "; done
+  awk -v want="$want" 'index(want, " " $1 " ")' "$MEMBERS" > "$MEMBERS.tmp" || true
+  mv "$MEMBERS.tmp" "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
+  for m in ${AMUX_MEMBERS:-}; do
+    email=$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}"); scope="${m#*:}"
+    member_token "$email" "$email" "${scope/=/:}" >/dev/null
+  done
+  log "people: $(tr ',' '\n' <<< "$AMUX_OWNER_EMAILS" | grep -c @) owner(s), $(wc -l < "$MEMBERS" | tr -d ' ') member(s)"
+fi
 if [[ "$FLEET" == 1 ]]; then
   member_token "$AMUX_OWNER_EMAIL" "$AMUX_OWNER_EMAIL" global >/dev/null   # the paying customer, by email
 fi
@@ -766,6 +873,10 @@ if [[ -f "$PUB_PAGE" ]]; then install -m 644 "$PUB_PAGE" /etc/caddy/amux-public-
 # Apps inside amux on their own origin, :8443 (update.sh keeps it current).
 APPS_PAGE="$(beside caddy-apps-origin.caddy)"   # beside this script, else the root-owned checkout's copy
 if [[ -f "$APPS_PAGE" ]]; then install -m 644 "$APPS_PAGE" /etc/caddy/amux-apps-origin.caddy; else echo 'respond "Not found" 404' > /etc/caddy/amux-apps-origin.caddy; fi
+if [[ "$EDGE" == aws-alb ]]; then
+  # A file of its own, whole: update.sh --to renders the same one.
+  sed -e "s|@DOMAIN@|$DOMAIN|g" -e "s|@VPC@|$AMUX_VPC_CIDR|g" "$(beside caddy-aws-alb.caddy)" > /etc/caddy/Caddyfile
+else
 cat > /etc/caddy/Caddyfile <<EOF
 # Generated by amux cloud/desktop/bootstrap.sh. Re-run the script to change users.
 # Member tokens live in /etc/amux-door/members, not here.
@@ -836,6 +947,7 @@ $BIND_LINE
   import /etc/caddy/amux-apps-origin.caddy
 }
 EOF
+fi
 # Validate AS the caddy user: validate opens the log writer, and run as root it
 # leaves a root-owned access log the service then cannot open (first real run).
 chown root:caddy /etc/caddy/Caddyfile; chmod 640 /etc/caddy/Caddyfile   # holds member tokens
@@ -851,6 +963,12 @@ install -d /etc/amux
 if [[ "${AMUX_BEHIND_CLOUDFLARE:-0}" == 1 ]]; then echo cloudflare > /etc/amux/edge; fi
 # update.sh reads this too: a private server never gets a web port opened.
 if [[ "$PRIVATE" == 1 ]]; then echo private > /etc/amux/edge; fi
+if [[ "$EDGE" == aws-alb ]]; then
+  echo aws-alb > /etc/amux/edge
+  printf 'DOMAIN=%s\nVPC=%s\n' "$DOMAIN" "$AMUX_VPC_CIDR" > /etc/amux/alb-edge   # read by edge-harden.sh and update.sh --to
+fi
+# Read on every hardening run too, so nothing brings sshd back.
+if [[ "$NO_SSH" == 1 ]]; then echo off > /etc/amux/ssh; else rm -f /etc/amux/ssh; fi
 EDGE_SH="$(beside edge-harden.sh)"   # beside this script, else the root-owned checkout's copy
 if [[ -f "$EDGE_SH" ]]; then bash "$EDGE_SH" | while read -r l; do log "$l"; done; else log "WARN: edge-harden.sh not found; host not hardened"; fi
 
@@ -860,7 +978,22 @@ if [[ -f "$EDGE_SH" ]]; then bash "$EDGE_SH" | while read -r l; do log "$l"; don
 # and restarts a dead server (cloud/desktop/update.sh). AMUX_AUTO_UPDATE=0 turns it off.
 # Source mode too: its server is built by the builder, but the door, Caddy snippets and CLIs come
 # from this script, so a source-mode host left without it never got their fixes.
-if [[ "$FLEET" == 0 && "${AMUX_AUTO_UPDATE:-1}" == 1 ]]; then
+if [[ "$UPDATES" == pinned ]]; then
+  # Root's own record of the mode. update.sh reads it first and refuses every run without --to, so a
+  # timer or a cron job left behind by anything cannot move this server to main.
+  echo pinned > /etc/amux/updates
+  systemctl disable --now amux-update.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/amux-update.timer /etc/systemd/system/amux-update.service
+  ucl disable --now amux-builder.timer amux-follow-main.timer >/dev/null 2>&1 || true
+  as_user rm -f "$UNIT_DIR"/amux-builder.{service,timer} "$UNIT_DIR"/amux-follow-main.{service,timer}
+  systemctl daemon-reload; ucl daemon-reload
+  root_src
+  # Bring everything root runs (the door, the Caddy files, the hardening) to the commit the image was
+  # built from, as an update would, and record the result.
+  bash "$(beside update.sh)" --to "${IMAGE#*@}" \
+    || { log "FATAL: verdict=pinned_install_failed: see /var/lib/amux-update/history.jsonl"; exit 1; }
+  log "updates: pinned to ${IMAGE#*@}, update timers left: $(systemctl list-timers --all --no-legend 2>/dev/null | grep -c amux-update || true)"
+elif [[ "$FLEET" == 0 && "${AMUX_AUTO_UPDATE:-1}" == 1 ]]; then
   # Root runs the updater from a clone only root can write (security review 2026-12-14 #4), never
   # from the amux user's checkout, which any worker can edit. update.sh keeps it current.
   root_src
@@ -906,7 +1039,9 @@ if [[ -n "${AMUX_SSH_KEYS:-}" ]]; then
   done <<< "$AMUX_SSH_KEYS"
   as_user chmod 600 "$HOME_DIR/.ssh/authorized_keys"
 fi
-if [[ "${AMUX_SSH_PASSWORD_AUTH:-0}" != 1 && "$FLEET" == 0 ]]; then
+if [[ "$NO_SSH" == 1 ]]; then
+  log "ssh: off (service $(systemctl is-active ssh.service 2>/dev/null || true), socket $(systemctl is-active ssh.socket 2>/dev/null || true), listeners on 22: $(ss -tln | grep -cE ':22 ' || true))"
+elif [[ "${AMUX_SSH_PASSWORD_AUTH:-0}" != 1 && "$FLEET" == 0 ]]; then
   printf '# amux bootstrap: keys only. Revert: delete this file, systemctl reload ssh.\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' \
     > /etc/ssh/sshd_config.d/00-amux-no-password.conf
   sshd -t && systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
@@ -966,6 +1101,15 @@ fi
 sleep 4
 LOCAL=$(curl -sk --max-time 5 https://127.0.0.1:8824/health | jq -r '.commit // empty' 2>/dev/null || true)
 ANON=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/sessions" || true)
+if [[ "$EDGE" == aws-alb ]]; then
+  # The load balancer does not check this certificate (Caddy's own), so neither do these.
+  ANON=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/sessions" || true)
+  APPS_ANON=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$DOMAIN:8443:127.0.0.1" "https://$DOMAIN:8443/app/00000000000000000000000000000000/" || true)
+  HEALTH=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 https://127.0.0.1/_door/health || true)
+  log "load balancer health check: HTTP $HEALTH (200 expected); an app with no signed statement: HTTP $APPS_ANON (401 expected)"
+  [[ "$ANON" == 401 && "$APPS_ANON" == 401 && "$HEALTH" == 200 ]] \
+    || { log "FATAL: verdict=alb_edge_wrong: dashboard=$ANON apps=$APPS_ANON health=$HEALTH"; exit 1; }
+fi
 KEY_SET=$(as_user grep -c '^ANTHROPIC_API_KEY=.' "$ENV_FILE" || true)
 log "image: $IMAGE ($IMAGE_ID)"
 log "amux /health on loopback, commit: ${LOCAL:-UNREACHABLE}"

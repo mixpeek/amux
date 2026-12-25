@@ -7,17 +7,26 @@
 # serves nothing else.
 @app_link path_regexp app_link ^/app/[0-9a-f]{32}(/|$)
 handle @app_link {
-  # The door's address allowlist (door.py, /_door/ipcheck): when the owner turned it on, an address
-  # not on the list is refused here too. Off, it answers 200 for everyone.
-  forward_auth 127.0.0.1:8890 {
-    uri /_door/ipcheck
-    header_up X-Real-IP {client_ip}
-  }
+ # route keeps the order written. Without it Caddy runs request_header before forward_auth.
+ route {
   request_header -X-Amux-Member
   request_header -X-Amux-Session
   request_header -X-Amux-Worker
   request_header -X-Amux-Worker-Token
+  request_header -X-Amux-Front-Door-Owner
+  request_header -X-Amux-Viewer
   request_header -X-Door-User
+  request_header -X-Door-Person
+  # The door's address allowlist (door.py, /_door/ipcheck): when the owner turned it on, an address
+  # not on the list is refused here too. Off, it answers 200 for everyone. Behind an AWS load
+  # balancer it asks for the signed statement instead and answers with the person in X-Door-Person,
+  # which amux compares with whoever opened the app (apps_origin.rs); empty on every other host.
+  forward_auth 127.0.0.1:8890 {
+    uri /_door/ipcheck
+    header_up X-Real-IP {client_ip}
+    copy_headers X-Door-Person
+  }
+  request_header -X-Amzn-Oidc-*
   reverse_proxy https://127.0.0.1:8825 {
     transport http {
       tls_insecure_skip_verify
@@ -26,6 +35,7 @@ handle @app_link {
     header_up -Authorization
     flush_interval -1
   }
+ }
 }
 handle {
   respond "Not found" 404

@@ -70,6 +70,57 @@ carry it after the password (`user:password:123456`). `DOOR_MFA`: `off`, `option
 `required` (an account with no factor cannot sign in). Secrets live in `/etc/amux-door/totp`
 (0600).
 
+## Behind an AWS load balancer
+
+A server in a private AWS network can let AWS sign people in. An Application Load Balancer sends
+anyone without a session to a Cognito user pool, where a second factor is required, or on to the
+company's own sign-in (Microsoft Entra, Okta) through Cognito. The server then checks for itself:
+
+1. The load balancer adds `x-amzn-oidc-data`, its signed statement of who signed in.
+2. `door.py` accepts a request only with that statement: ES256 against the key AWS publishes, signed by
+   this exact load balancer (its ARN), for this client and issuer, not expired (it lasts about two
+   minutes), with a verified email.
+3. An address in `AMUX_OWNER_EMAILS` is the owner. An address in `AMUX_MEMBERS` is that amux member.
+   Anyone else is refused, however they signed in.
+
+The password form, Basic credentials, the join page, `/_door/enter` links, trusted devices and the
+door's own cookie are all off. A missing or malformed `/etc/amux-door/alb.json` refuses everyone.
+
+`bootstrap.sh` sets it up:
+
+| setting | meaning |
+|---|---|
+| `AMUX_EDGE=aws-alb` | this mode; the rest below is required with it |
+| `AMUX_ALB_ARN`, `AMUX_ALB_REGION` | the load balancer whose statements count |
+| `AMUX_ALB_CLIENT_ID`, `AMUX_ALB_ISSUER` | the Cognito app client, and `https://cognito-idp.<region>.amazonaws.com/<pool>` |
+| `AMUX_ALB_LOGOUT_URL` | Cognito's `/logout?client_id=...&logout_uri=...`, where Sign out goes |
+| `AMUX_VPC_CIDR` | the private network (/16 or smaller); the web ports admit nothing else |
+| `AMUX_OWNER_EMAILS` | comma list |
+| `AMUX_MEMBERS` | `email:global` or `email:group:<name>`, separated by spaces. The whole list: re-run without a name and that person is out |
+| `AMUX_UPDATES=pinned`, `AMUX_IMAGE=ghcr.io/mixpeek/amux@sha256:...` | run exactly this signed image until a person names another |
+| `AMUX_NO_DESKTOP=1`, `AMUX_NO_SSH=1` | no XFCE or RDP; no sshd, port 22 closed (use Session Manager) |
+
+The load balancer needs: HTTPS to the server on 443 (the dashboard) and 8443 (apps), sign-in on both,
+health check `GET /_door/health` over HTTPS expecting 200, and rules on 443 that skip sign-in for `/pub/*`
+and `/.well-known/apple-app-site-association` and nothing else.
+The server decides again which `/pub/` paths are public.
+
+**The second factor of someone who signs in through their company is the company's.** Cognito does not
+ask for one again, and the statement does not say whether one was used. Their identity provider has to
+require it (Conditional Access in Entra).
+
+**Updating a pinned server:**
+`sudo bash /opt/amux/src/cloud/desktop/update.sh --to sha256:<digest>`. It checks that amux's CI built and
+signed that image on main, runs `/etc/amux/pre-update` if root put one there (a backup), installs, checks
+`/health` and the sign-in from outside, and puts everything back if either is wrong. The door, the Caddy
+files and the agent CLIs come from the same image and commit. Each attempt is a line in
+`/var/lib/amux-update/history.jsonl`. A database migration is not undone: restore the backup for that.
+
+**Apps inside amux** get `X-Amux-Viewer`, the signed-in person (a member's email, or `owner`), on every
+request, on every kind of server. A copy the browser sends is removed, on public links too. The app
+listens on this machine, so a worker here can call it directly and claim any viewer: an app that acts
+on the name should run where workers are sandboxed (`cli_sandbox.rs`), or check with amux.
+
 ## SCIM 2.0
 
 The owner issues a token (`amux identity scim-token okta`, shown once; only its hash is kept) and
@@ -101,6 +152,9 @@ change is an `identity` ledger row: sign-ins as `member:<email>` with authority 
 
 ## Not done
 
+- Behind an AWS load balancer: an invite link from Team settings does not add anyone (people come from
+  `AMUX_MEMBERS`), the amux CLI and the phone app cannot sign in (only a browser can follow the sign-in),
+  and an app's WebSocket carries no `X-Amux-Viewer`.
 - SSO behind the sign-in door: the door does not yet pass `/sso/` and `/scim/` through, so on a
   door host the provider's redirect and SCIM calls stop at the door.
 - A tailnet sign-in has no cookie, so its session cannot be marked as having proved a factor;

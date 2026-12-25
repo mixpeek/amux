@@ -10,7 +10,12 @@
 # Only /pub/ followed by a link id (32 lowercase hex), or /pub/sign, skips the door. path_regexp is
 # case-sensitive, unlike the `path` matcher: with `handle /pub/*`, /PUB/ and /Pub/x also
 # skipped the door and fell through to amux's dashboard shell (red-team, 2026-10-25).
-@pub_link path_regexp pub_link ^/pub/([0-9a-f]{32}|sign)(/|$)
+# Caddy matches the DECODED path and amux gets the path as sent, so /%70ub/sign did the same
+# (2026-12-25): the address as sent has to begin with /pub/ too.
+@pub_link {
+  path_regexp pub_link ^/pub/([0-9a-f]{32}|sign)(/|$)
+  expression {http.request.uri}.startsWith("/pub/")
+}
 handle @pub_link {
   request_header -X-Amux-Member
   request_header -X-Amux-Session
@@ -18,6 +23,10 @@ handle @pub_link {
   request_header -X-Amux-Worker-Token
   request_header -X-Amux-Front-Door-Owner
   request_header -X-Door-User
+  request_header -X-Door-Person
+  request_header -X-Amux-Viewer
+  # Behind an AWS load balancer this path has no sign-in, so a statement here is the client's own.
+  request_header -X-Amzn-Oidc-*
   # Nothing of the visitor's or the owner's session travels either way.
   request_header -Cookie
   header -Set-Cookie
@@ -37,6 +46,7 @@ handle @pub_link {
 handle /.well-known/apple-app-site-association {
   request_header -Cookie
   request_header -Authorization
+  request_header -X-Amzn-Oidc-*
   header -Set-Cookie
   reverse_proxy https://127.0.0.1:8824 {
     transport http {
