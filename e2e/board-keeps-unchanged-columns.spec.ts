@@ -94,3 +94,29 @@ test('both spellings of Needs you are one column, and Migrate all counts them al
   }, items);
   expect(r).toEqual({cols: ['needsyou'], cards: ['N-1', 'N-2'], count: 2});
 });
+
+// A4 (vision review of 3735e98e7): the next stray spelling announces itself. A
+// status that is no column, no built-in and no alias is reported once per page
+// load as verdict=board_status_unrecognised; an alias such as needs_you is not.
+test('a status the board does not know is reported once, and an alias is not', async ({page}) => {
+  const items = [card('W-1', 'weird_state'), card('W-2', 'weird_state'), card('N-1', 'needs_you'), card('T-1', 'todo')];
+  await page.route(/\/api\/board\?archived=0/, r => r.fulfill({json: items}));
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  const said: any[] = [];
+  page.on('request', r => { if (r.url().includes('/api/client-debug') && (r.postData() || '').includes('board_status_unrecognised')) said.push(r.postDataJSON()); });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).renderBoard === 'function');
+  await page.locator('#tab-board').click();
+  await page.evaluate(its => {
+    const ev = (0, eval);
+    ev('boardViewMode = "status"; boardOwnerFilter = "all"; boardSearchQuery = ""');
+    ev('boardItems = ' + JSON.stringify(its));
+    ev('renderBoard()');
+    ev('renderBoard()');
+  }, items);
+  await expect(page.locator('#board-columns .board-col[data-col="weird_state"]')).toHaveCount(1);
+  await expect.poll(() => said.map(b => b.status)).toEqual(['weird_state']);
+  await page.waitForTimeout(300);
+  expect(said.map(b => b.status), 'once per load, and needs_you is an alias').toEqual(['weird_state']);
+  expect(said[0]).toMatchObject({kind: 'board-status', measured: true});
+});

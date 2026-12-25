@@ -66578,8 +66578,27 @@ function _boardListHTML(items, key, query, opts) {
 const _BOARD_BUILTIN_STATUS_LABELS = { needsyou: 'Needs you', blocked: 'Blocked', armed: 'Armed', quarantined: 'Quarantined' };
 function _boardStatusLabel(id) {
   const k = String(id || 'todo');
-  const col = (typeof boardStatuses !== 'undefined' && Array.isArray(boardStatuses)) ? boardStatuses.find(s => s.id === k) : null;
+  const cols = (typeof boardStatuses !== 'undefined' && Array.isArray(boardStatuses)) ? boardStatuses : null;
+  const col = cols ? cols.find(s => s.id === k) : null;
+  if (cols && cols.length && !col && !_BOARD_BUILTIN_STATUS_LABELS[k]) _boardStrayStatusBeacon(k, cols.length);
   return (col && col.label) || _BOARD_BUILTIN_STATUS_LABELS[k] || k;
+}
+// A4: a status that is no configured column, no built-in status and no alias
+// (it already went through _statusCanon) draws a column of its own, which is
+// how needs_you split Needs you in two (3735e98e7). Each such spelling is
+// reported once per page load, so the next one shows in server-rs.log as
+// verdict=board_status_unrecognised instead of only on screen.
+const _BOARD_KNOWN_STATUSES = new Set(['todo', 'doing', 'review', 'backlog', 'done', 'verified', 'discarded']);
+const _boardStraySeen = new Set();
+function _boardStrayStatusBeacon(k, nCols) {
+  if (_statusCanon(k) !== k || _BOARD_KNOWN_STATUSES.has(k) || _CLOSED_STATUSES.has(k) || _boardStraySeen.has(k)) return;
+  _boardStraySeen.add(k);
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true,
+      headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ kind: 'board-status', verdict: 'board_status_unrecognised', status: k,
+        measured: true, n_considered: nCols, ver: (typeof APP_VER !== 'undefined' ? APP_VER : '?') }) }).catch(() => {});
+  } catch (e) { console.warn('[board] an unrecognised status was not reported', e); }
 }
 function _issueRowHTML(item, opts) {
   opts = opts || {};
