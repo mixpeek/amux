@@ -26,6 +26,19 @@ data "aws_iam_policy_document" "server" {
     actions   = ["cognito-idp:ListUsers", "cognito-idp:AdminCreateUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminSetUserMFAPreference", "cognito-idp:AdminUserGlobalSignOut"]
     resources = [aws_cognito_user_pool.people.arn]
   }
+  dynamic "statement" { # it can put AWS's "deny everything" on the two support roles and take it off again. Nothing else, on nothing else
+    for_each = var.amux_support == null ? [] : [1]
+    content {
+      sid       = "EndTheSupportRoles"
+      actions   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+      resources = [for r in aws_iam_role.support : r.arn]
+      condition {
+        test     = "ArnEquals"
+        variable = "iam:PolicyARN"
+        values   = ["arn:aws:iam::aws:policy/AWSDenyAll"]
+      }
+    }
+  }
   statement {
     sid       = "ReadItsSettings"
     actions   = ["ssm:GetParameter"]
@@ -123,7 +136,8 @@ resource "aws_ssm_parameter" "settings" {
       AMUX_EGRESS_DOMAINS = join(",", var.worker_domains)
       AMUX_OWNER_EMAILS   = join(",", var.owner_emails)
       AMUX_ALB_COMPANY    = local.company == null ? "" : "${local.company.name}:${join(",", local.company.email_domains)}"
-      AMUX_MEMBERS        = var.members
+      AMUX_MEMBERS        = join(" ", compact(concat([var.members], local.support_members)))
+      AMUX_SUPPORT        = join(" ", concat([for m in local.support_members : trimsuffix(m, ":global")], [for r in aws_iam_role.support : r.name]))
       AMUX_STAFF_USERS    = join(",", keys(var.staff))
       AMUX_IMAGE          = var.amux_image
       AMUX_UPDATES        = "pinned"

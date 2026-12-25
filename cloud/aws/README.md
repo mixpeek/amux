@@ -198,6 +198,26 @@ cloud/aws/stack.py server $V $A $M
 
 Then tell the server, as for any setting: `<name>-apply`, above.
 
+## Let one person at amux in
+
+Off unless you set it, and only after the customer has agreed to it in writing: who, what for, and that they can end it.
+
+```hcl
+amux_support = { email = "sam@vendor.example", principal = "arn:aws:iam::<their account>:user/sam", session_name = "sam" }
+```
+
+They become two things, both visible to the customer:
+
+- **A person in amux**, marked "amux support" under Settings > Workspace access. Cognito emails them a one-time password, and they set up an authenticator like everybody else. They are a member, never an owner.
+- **Two roles in this account**, taken from their own AWS identity with a second factor, for an hour at most. `<name>-svc-support-look` reads how things are set up and is refused the data, the logs' contents, secrets and sessions. `<name>-svc-support-emergency` can change what the deploy role can, and AWS refuses it without a reason.
+
+```bash
+aws sts assume-role --region us-east-2 --role-arn <role> --role-session-name sam --serial-number <their MFA device> --token-code <code> \
+  --tags Key=reason,Value="Database disk full, ticket 212"        # the tag is for the emergency role alone
+```
+
+The alert address gets a message at each sign-in and each time a role is taken, and CloudTrail keeps the reason. **Turn off** in Workspace access ends all of it at once: the sign-in, what is open in amux, and both roles, sessions already open included. **Turn on** gives it back. Take the setting out when the agreement ends, and look at whether it is still needed every three months.
+
 ## Update amux
 
 Nothing updates by itself. Copy the server, record the new version, then install it.

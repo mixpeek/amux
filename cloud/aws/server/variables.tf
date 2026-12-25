@@ -161,7 +161,7 @@ variable "egress_domains" {
     # the AWS services this server uses. S3 is open by name; the network's S3 endpoint is what refuses other accounts' buckets
     "ssm.us-east-2.amazonaws.com", "ssmmessages.us-east-2.amazonaws.com", "ec2messages.us-east-2.amazonaws.com", "secretsmanager.us-east-2.amazonaws.com", "kms.us-east-2.amazonaws.com",
     "logs.us-east-2.amazonaws.com", "monitoring.us-east-2.amazonaws.com", "s3.us-east-2.amazonaws.com", "*.s3.us-east-2.amazonaws.com", "amazoncloudwatch-agent.s3.amazonaws.com",
-    "cognito-idp.us-east-2.amazonaws.com", "guardduty-data.us-east-2.amazonaws.com", "public-keys.auth.elb.us-east-2.amazonaws.com", "*.us-east-2.compute.internal",
+    "cognito-idp.us-east-2.amazonaws.com", "iam.amazonaws.com", "guardduty-data.us-east-2.amazonaws.com", "public-keys.auth.elb.us-east-2.amazonaws.com", "*.us-east-2.compute.internal",
   ]
 }
 
@@ -277,6 +277,28 @@ variable "staff" {
   validation {
     condition     = alltrue([for u in keys(var.staff) : can(regex("^[a-z][a-z0-9-]{1,30}$", u)) && !contains(["amux", "amux-door", "root", "ubuntu", "caddy", "ssm-user", "proxy", "nobody"], u)])
     error_message = "A staff name is a Linux user of its own: 2 to 31 lowercase letters, digits and dashes, and not one the server already has."
+  }
+}
+
+variable "amux_support" {
+  description = <<-EOT
+    The one person at amux who may reach this deployment, once the customer has agreed to it in writing. Null is nobody.
+    They sign in to amux as a member the customer sees and can turn off, and may take one of two roles in this account from
+    their own AWS identity (principal), with a second factor, under this session name. See support.tf.
+  EOT
+  type        = object({ email = string, principal = string, session_name = string })
+  default     = null
+  validation {
+    condition     = var.amux_support == null ? true : can(regex("^[A-Za-z0-9._%+-]+@([a-z0-9-]+\\.)+[a-z]{2,24}$", var.amux_support.email)) && can(regex("^[A-Za-z0-9._-]{3,40}$", var.amux_support.session_name))
+    error_message = "email is their address, and session_name is 3 to 40 letters, digits, dots and dashes."
+  }
+  validation { # one named user or role. Never an account's root, which is everybody in that account
+    condition     = var.amux_support == null ? true : can(regex("^arn:aws:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$", var.amux_support.principal))
+    error_message = "principal is the ARN of one IAM user or role."
+  }
+  validation {
+    condition     = var.amux_support == null ? true : !contains([for e in var.owner_emails : lower(e)], lower(var.amux_support.email))
+    error_message = "They are never an owner here: the customer could not turn an owner off."
   }
 }
 

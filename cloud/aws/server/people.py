@@ -16,6 +16,8 @@ where /run is not there (customer_isolation.rs).
 - An address at the company's own domain gets no password: they sign in with their company's account.
 - `off` ends what they have open as well as stopping new sign-ins. `reset` is for a lost phone: a new one-time
   password and a new authenticator.
+- One of them may be the person at amux the customer agreed to let in (support.tf). They are marked as that, and turning
+  them off also denies everything to the two AWS roles they have here, which stops a session they have open.
 - An owner is never changed here, and there is a limit on how many people one hour may bring.
 
 people.json is what was done here. bootstrap.sh reads it beside AMUX_MEMBERS, so the next setup keeps it.
@@ -36,6 +38,7 @@ AMUX = os.environ.get("PEOPLE_AMUX", "https://127.0.0.1:8824")
 EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+-]{0,63}@([a-z0-9-]+\.)+[a-z]{2,24}")
 SCOPE = re.compile(r"global|group:[a-z0-9][a-z0-9_-]{0,63}")
 AN_HOUR = 20
+NOTHING = "arn:aws:iam::aws:policy/AWSDenyAll"
 
 
 class No(Exception):
@@ -75,7 +78,9 @@ def one_time():
 
 
 class People:
-    def __init__(self, pool, cognito, call):
+    def __init__(self, pool, cognito, call, iam=None, support=""):
+        self.support, *self.roles = support.split() or [""]
+        self.iam = iam
         self.pool, self.c, self.call = pool, cognito, call   # call(method, path, body, headers) -> (status, dict)
 
     # ── what is known ──
@@ -125,7 +130,7 @@ class People:
             us, b = users.get(e, []), book.get(e, {})
             own = [u for u in us if u["UserStatus"] != "EXTERNAL_PROVIDER"]
             rows.append({"email": e, "owner": e in owners, "scope": scopes.get(e, b.get("scope", "")), "added_by": b.get("by", ""), "added_at": b.get("at", 0),
-                         "how": "company" if e.split("@")[1] in domains and not own else "password",
+                         "support": bool(e) and e == self.support, "how": "company" if e.split("@")[1] in domains and not own else "password",
                          "state": "off" if b.get("off") or (us and not any(u["Enabled"] for u in us)) else
                          "invited" if own and own[0]["UserStatus"] == "FORCE_CHANGE_PASSWORD" or not us else "active"})
         return {"people": rows, "company_domains": sorted(domains)}
@@ -233,6 +238,9 @@ class People:
         # The door first: it is asked about every request, so this is the moment they are out.
         self.door({k: v for k, v in self.tokens().items() if k != e})
         self.save(e, off=True, scope=scope, off_by=by, off_at=int(time.time()))
+        if e == self.support:
+            for r in self.roles:
+                self.iam.attach_role_policy(RoleName=r, PolicyArn=NOTHING)
         for u in self.users().get(e, []):
             self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=u["Username"])
             self.c.admin_disable_user(UserPoolId=self.pool, Username=u["Username"])
@@ -249,6 +257,9 @@ class People:
         for u in self.users().get(e, []):
             self.c.admin_enable_user(UserPoolId=self.pool, Username=u["Username"])
         self.member(e, p["scope"])
+        if e == self.support:
+            for r in self.roles:
+                self.iam.detach_role_policy(RoleName=r, PolicyArn=NOTHING)
         self.save(e, off=False, by=by, at=int(time.time()))
         say("person_on", email=e, by=by)
         return {"email": e, "state": "on"}
@@ -342,7 +353,7 @@ def main():
     os.chown(path, 0, pwd.getpwnam(os.environ.get("AMUX_USER", "amux")).pw_gid)
     os.chmod(path, 0o660)
     s.listen(8)
-    people = People(pool, boto3.client("cognito-idp", region_name=region), http)
+    people = People(pool, boto3.client("cognito-idp", region_name=region), http, boto3.client("iam"), os.environ.get("PEOPLE_SUPPORT", ""))
     try:
         people.reconcile()
     except Exception as e:   # noqa: BLE001 - said, and the service still answers

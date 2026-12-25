@@ -80,6 +80,17 @@ class Tests(unittest.TestCase):
         self.p.answer({"op": "access", "email": "old@other.example", "scope": "group:turnover", "by": "boss"})
         self.assertEqual(next(x["scope"] for x in self.p.answer({"op": "list"})["people"] if x["email"] == "old@other.example"), "group:turnover"); self.assertIn("old@other.example", self.door())
 
+    def test_turning_off_the_person_at_amux_ends_their_aws_roles_too(self):
+        got = []
+        class Iam:
+            def attach_role_policy(self, **k): got.append(("on", k["RoleName"], k["PolicyArn"].split("/")[-1]))
+            def detach_role_policy(self, **k): got.append(("off", k["RoleName"], k["PolicyArn"].split("/")[-1]))
+        self.p = P.People("pool", self.c, self.amux, Iam(), "old@other.example r-look r-emergency")
+        self.assertEqual([x["email"] for x in self.p.answer({"op": "list"})["people"] if x["support"]], ["old@other.example"])
+        self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "global", "by": "boss"}); self.p.answer({"op": "off", "email": "sam@broker.example", "by": "boss"}); self.assertEqual(got, [])
+        self.p.answer({"op": "off", "email": "old@other.example", "by": "boss"}); self.assertEqual(got, [("on", "r-look", "AWSDenyAll"), ("on", "r-emergency", "AWSDenyAll")])
+        self.p.answer({"op": "on", "email": "old@other.example", "by": "boss"}); self.assertEqual(got[2:], [("off", "r-look", "AWSDenyAll"), ("off", "r-emergency", "AWSDenyAll")])
+
     def test_after_a_restore_whoever_cognito_has_off_is_off(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); self.c.add("old", "old@other.example", "CONFIRMED", enabled=False)
         self.p.reconcile(); self.assertEqual(list(self.door()), ["sam@broker.example"]); self.assertEqual(self.state("old@other.example"), "off")

@@ -229,3 +229,47 @@ run "someone_other_than_the_deploy_role" {
   }
   expect_failures = [aws_s3_bucket_policy.backups]
 }
+run "the_person_at_amux" {
+  override_resource {
+    target = aws_iam_role.support
+    values = { arn = "arn:aws:iam::111122223333:role/support" }
+  }
+  variables {
+    amux_support = { email = "Eve@vendor.example", principal = "arn:aws:iam::999988887777:user/eve", session_name = "eve" }
+  }
+  assert {
+    condition     = alltrue([for r in aws_iam_role.support : r.max_session_duration == 3600 && r.permissions_boundary != null && strcontains(r.assume_role_policy, "\"aws:MultiFactorAuthPresent\":\"true\"") && strcontains(r.assume_role_policy, "user/eve")])
+    error_message = "Both roles: one named person, a second factor, an hour, and the boundary."
+  }
+  assert {
+    condition     = strcontains(aws_iam_role.support["emergency"].assume_role_policy, "aws:RequestTag/reason") && !strcontains(aws_iam_role.support["look"].assume_role_policy, "TagSession")
+    error_message = "The emergency role asks why."
+  }
+  assert {
+    condition     = strcontains(jsondecode(aws_ssm_parameter.settings.value).env.AMUX_MEMBERS, "eve@vendor.example:global") && startswith(jsondecode(aws_ssm_parameter.settings.value).env.AMUX_SUPPORT, "eve@vendor.example ") && !strcontains(jsondecode(aws_ssm_parameter.settings.value).env.AMUX_OWNER_EMAILS, "vendor.example")
+    error_message = "The customer sees them as a member, and they are no owner."
+  }
+}
+
+run "nobody_at_amux_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_iam_role.support) == 0 && length(aws_cognito_user.support) == 0 && length(aws_cloudwatch_event_rule.support) == 0
+    error_message = "Without the customer's agreement there is no such access."
+  }
+}
+
+run "a_whole_account_as_the_person_at_amux" {
+  command = plan
+  variables { amux_support = { email = "eve@vendor.example", principal = "arn:aws:iam::999988887777:root", session_name = "eve" } }
+  expect_failures = [var.amux_support]
+}
+
+run "the_person_at_amux_as_an_owner" {
+  command = plan
+  variables {
+    owner_emails = ["eve@vendor.example"]
+    amux_support = { email = "eve@vendor.example", principal = "arn:aws:iam::999988887777:user/eve", session_name = "eve" }
+  }
+  expect_failures = [var.amux_support]
+}

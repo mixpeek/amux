@@ -242,7 +242,7 @@ cat > /etc/systemd/system/amux-people.service <<EOF
 Description=amux: the people who may sign in
 After=network-online.target
 [Service]
-Environment=AWS_DEFAULT_REGION=$REGION
+Environment=AWS_DEFAULT_REGION=$REGION "PEOPLE_SUPPORT=$(conf .env.AMUX_SUPPORT)"
 RuntimeDirectory=amux-people
 RuntimeDirectoryMode=0755
 ExecStart=/usr/bin/python3 -I $LIB/people.py /run/amux-people/sock
