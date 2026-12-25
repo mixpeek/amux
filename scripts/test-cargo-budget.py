@@ -147,6 +147,22 @@ class CargoBudgetTests(unittest.TestCase):
                 os.utime(path, (time.time() - copy, time.time() - copy))
         return deps
 
+    @unittest.skipUnless(Path('/proc/self/status').exists(), 'Linux only')
+    def test_counting_anonymous_memory_leaves_out_mapped_files_and_still_stops_a_runaway(self):
+        with tempfile.NamedTemporaryFile() as f:
+            f.truncate(200 << 20)
+            code = ("import mmap,sys,time; f=open(%r,'rb'); m=mmap.mmap(f.fileno(),0,prot=mmap.PROT_READ)\n"
+                    "x=sum(m[i] for i in range(0,len(m),4096)); y=bytearray(%%d<<20); y[::4096]=b'x'*len(y[::4096]); print('up',flush=True); time.sleep(20)" % f.name)
+            for mb, low, high in ((1, 0, 120), (300, 300, 420)):
+                p = subprocess.Popen([sys.executable, '-c', code % mb], stdout=subprocess.PIPE, start_new_session=True)
+                try:
+                    p.stdout.readline()
+                    with patch.dict(os.environ, {'AMUX_CARGO_COUNT_ANON': '1'}):
+                        got = budget.group_rss(p.pid)[0] >> 20
+                finally:
+                    p.kill(); p.wait(); p.stdout.close()
+                self.assertTrue(low <= got <= high, '%d MB of its own beside a 200 MB file read as %d' % (mb, got))
+
     def test_a_cap_below_the_sweep_floor_rises_to_it_instead_of_refusing_forever(self):
         # 6 stems x 3 kept copies x 64K: nothing for the sweep to take, ~1.1M on disk.
         self.make_test_binaries(6, 3, 64)
