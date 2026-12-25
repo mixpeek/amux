@@ -471,6 +471,24 @@ prune_dashboard_snapshots() {
   done
 }
 DASH_SNAPSHOTS="${AMUX_RS_DASHBOARD_SNAPSHOTS:-$HOME/.amux/dashboard-snapshots}"
+# Every file outside crates/ that the compile reads, one per line; fails when it
+# cannot be read. scripts/ci-rust-key.mjs parses all of the Rust source for this,
+# 13.2 s at load 113 (2026-12-25), on every deploy including a docs one. The list
+# depends only on the .rs files and that script, so it is kept until one changes.
+# The launcher reads the same file (rust-auto-build-authority.sh compile_inputs_differ).
+compile_includes() { # <sha>
+  local cache="${STAMP}.includes" key list
+  key=$( { git -C "$REPO" ls-tree -r "$1" -- crates | grep '\.rs$'
+           git -C "$REPO" ls-tree "$1" -- scripts/ci-rust-key.mjs; } 2>/dev/null | git -C "$REPO" hash-object --stdin) || return 1
+  if [ "$(head -1 "$cache" 2>/dev/null)" = "$key" ]; then sed 1d "$cache"; return 0; fi
+  list=$(cd "$REPO" && node scripts/ci-rust-key.mjs --json --rustc none 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+if d.get("unresolved"): raise SystemExit(1)
+print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].startswith("crates/")})))') || return 1
+  printf '%s\n%s\n' "$key" "$list" > "$cache.new.$$" 2>/dev/null && mv -f "$cache.new.$$" "$cache" || rm -f "$cache.new.$$"
+  printf '%s\n' "$list"
+}
 restamp_without_compile() {
   local sha="$1" stamped body compiled dash_cap extra changed others dash_tree="" dash_dir="" tmp_snap
   local paths=()
@@ -499,11 +517,7 @@ print(c, 'dash' if 'dashboard_source' in h else 'nodash')
 PYRESTAMP
 ) || { echo "== RESTAMP NOT APPLICABLE sha=$sha: $compiled verdict=restamp_not_applicable"; return 1; }
   dash_cap=${compiled#* }; compiled=${compiled%% *}
-  extra=$(cd "$REPO" && node scripts/ci-rust-key.mjs --json --rustc none 2>/dev/null | python3 -c '
-import json,sys
-d=json.load(sys.stdin)
-if d.get("unresolved"): raise SystemExit(1)
-print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].startswith("crates/")})))') || {
+  extra=$(compile_includes "$sha") || {
     echo "== RESTAMP NOT APPLICABLE sha=$sha: the include list is unreadable (scripts/ci-rust-key.mjs) verdict=restamp_includes_unmeasured"; return 1; }
   while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done <<EOF
 $extra
@@ -1055,16 +1069,25 @@ fi
   # cycle, which the disk tick escalated three times as an 18-20G/h burn
   # (RCAs 20261114-032649, -122821). 44 keeps the warm build and stays under
   # the 64G AMUX_CARGO_MAX_TARGET_GB with deploy/ and release/ beside it.
-  DEBUG_DIR="$HOME/.amux/rust-build-target/debug"
-  if [ -d "$DEBUG_DIR" ]; then
-    DEBUG_GB=$(du -sk "$DEBUG_DIR" 2>/dev/null | awk '{print int($1/1048576)}')
-    if [ "${DEBUG_GB:-0}" -gt "${AMUX_BUILD_DEBUG_CLEAR_ABOVE_GB:-44}" ]; then
-      echo "== DEBUG ARTIFACTS: ${DEBUG_GB:-?}GB in $DEBUG_DIR. Clearing eligible artifacts only after the Cargo safety guard permits it."
-      reclaim_debug_with_retries "$HOME/.amux/rust-build-target" "$DEBUG_DIR"
+  # After the activation, not before the build (2026-12-25): sizing debug/ is a
+  # 4 s walk at load 113 and a refused clear retries for 45 s, all of it in front
+  # of a deploy it does nothing for. On low disk it still goes first: clearing it
+  # is what can spare the shared target below.
+  reclaim_oversized_debug() {
+    local dir="$HOME/.amux/rust-build-target/debug" gb
+    [ -d "$dir" ] || return 0
+    gb=$(du -sk "$dir" 2>/dev/null | awk '{print int($1/1048576)}')
+    if [ "${gb:-0}" -gt "${AMUX_BUILD_DEBUG_CLEAR_ABOVE_GB:-44}" ]; then
+      echo "== DEBUG ARTIFACTS: ${gb:-?}GB in $dir. Clearing eligible artifacts only after the Cargo safety guard permits it."
+      reclaim_debug_with_retries "$HOME/.amux/rust-build-target" "$dir"
     fi
-  fi
-
+  }
+  DEBUG_RECLAIM_DONE=0
   FREE_GB=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
+  if [ "${AMUX_RS_DISK_CLEAR_ONLY:-}" = 1 ] || [ "${FREE_GB:-999}" -lt "${AMUX_BUILD_MIN_FREE_GB:-25}" ]; then
+    reclaim_oversized_debug; DEBUG_RECLAIM_DONE=1
+    FREE_GB=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
+  fi
   if [ "${FREE_GB:-999}" -lt "${AMUX_BUILD_MIN_FREE_GB:-25}" ]; then
     for cand in "$HOME/.amux/rust-build-target-e2e-head" "$HOME/.amux/rust-build-target"; do
       [ -d "$cand" ] || continue
@@ -1211,6 +1234,7 @@ fi
   fi
   # END strained-yield
   DEPLOY_T0=$(date +%s)
+  DEPLOY_PREPARE_S=$(( DEPLOY_T0 - retry_now ))
   echo "== deploy build settings incremental=1 jobs=$DEPLOY_JOBS nice=$DEPLOY_NICE load=$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg 2>/dev/null)"
   # A HEARTBEAT WHILE CARGO RUNS (AMUX-6530). The build writes to $BUILD_OUT,
   # so a long one left this log silent: on 2026-10-28 a 21-minute build under
@@ -1433,6 +1457,8 @@ PYIDENTITY
     # file means "what is installed" rather than "what was attempted". On the
     # failure branch below it is left alone, so it keeps naming the last good
     # build — which is exactly what that branch says is still running.
+    # Where the seconds of this deploy went, for the next person asking why it was slow.
+    echo "== deploy stages sha=$built_sha prepare_s=$DEPLOY_PREPARE_S build_s=$DEPLOY_ELAPSED install_s=$(( $(date +%s) - DEPLOY_T0 - DEPLOY_ELAPSED )) kind=${DEPLOY_KIND:-compiled} verdict=deploy_stages"
     echo "== installation action=$install_action; running server will verify identity before adoption"
     if [ "${AMUX_ACTIVATION_ROLLBACK:-1}" = 1 ] && [ "$install_action" = replaced ] && [ -f "${INSTALL}.rollback" ]; then
       limit="${AMUX_ACTIVATION_HEALTH_S:-300}"; waited=0; healthy=0
@@ -1477,4 +1503,5 @@ PYIDENTITY
     # takes the fleet down (the AC-309 class: a bad save must not crash-loop
     # the server).
   fi
+  [ "$DEBUG_RECLAIM_DONE" = 1 ] || reclaim_oversized_debug
 } >> "$LOG" 2>&1

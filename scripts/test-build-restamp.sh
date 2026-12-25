@@ -209,6 +209,29 @@ expect test "$(tail -1 "$TRACE")" = "build $RF"
 expect test -z "$(receipt dashboard_dir)"
 printf 'adopt\n' > "$MODE"; expect wait_live "$RF"
 
+# 11. The list of compiled-in files is parsed once per state of the Rust source,
+# and again when an .rs file changes, so a new include is never missed.
+NODE=$(PATH="/usr/local/bin:/opt/homebrew/bin:$PATH" command -v node)
+mkdir -p "$FAKE_HOME/.cargo/bin"
+printf '#!/bin/sh\necho run >> "%s"\nexec "%s" "$@"\n' "$TMP/node.calls" "$NODE" > "$FAKE_HOME/.cargo/bin/node"
+chmod +x "$FAKE_HOME/.cargo/bin/node"; : > "$TMP/node.calls"
+KEPT=$(printf 'kept\n' >> "$REPO/docs/notes.md"; commit kept-list)
+run_builder
+expect test "$(receipt sha)" = "$KEPT"
+expect test "$(wc -l < "$TMP/node.calls" | tr -d ' ')" = 0
+expect test "$(builds)" = 9
+expect wait_live "$KEPT"
+printf 'const NOTES: &str = include_str!("../../../docs/notes.md");\n' >> "$REPO/crates/srv/src/lib.rs"
+INCL=$(commit new-include)
+run_builder
+expect test "$(builds)" = 10
+expect wait_live "$INCL"
+NOTE=$(printf 'now compiled in\n' >> "$REPO/docs/notes.md"; commit notes-compiled-in)
+run_builder
+expect grep -q "sha=$NOTE: compile inputs changed since $INCL (docs/notes.md) verdict=restamp_inputs_changed" "$LOG"
+expect test "$(builds)" = 11
+expect test "$(wc -l < "$TMP/node.calls" | tr -d ' ')" -ge 1
+
 echo "test-build-restamp: $PASS passed, $FAIL failed"
 # A red run on a CI runner is unreadable without the builder's own verdicts.
 if [ "$FAIL" != 0 ]; then
