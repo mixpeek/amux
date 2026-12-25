@@ -86,7 +86,7 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     await expect(card.locator('.box-goal-toggle')).toBeHidden();
     await expect(card).toContainText(/1 h (2[89]|30) min left/);
     await expect(card).toContainText('$0.50/h · $1.00 so far');
-    await expect(card).toContainText('n2-standard-8 · spot · us-east1-b · IAP');
+    await expect(card).toContainText('n2-standard-8 · spot · Acme (their AWS) · us-east1-b · IAP');
     await expect(card.locator('.box-bar')).toBeVisible();
     await expect(card.locator('.box-idle')).toHaveAttribute('title', /no login session and load under 0\.3/);
     // Health chips from the last verify; the red one says what failed.
