@@ -1,6 +1,7 @@
 import {test,expect} from './fixtures';
 
 test('loaded fleet header controls stay visible and operable at phone widths',async({page},info)=>{
+  test.setTimeout(90_000);   // six widths, with a menu opened at each: 25 s on a calm Mac (2026-12-25)
   await page.addInitScript(()=>localStorage.setItem('amux_walkthrough_done','1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/,r=>r.fulfill({json:Array.from({length:52},(_,i)=>({
     name:'header-fixture-'+i,running:true,status:'working',dir:'/workspace',provider:'codex',
