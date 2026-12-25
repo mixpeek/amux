@@ -168,4 +168,56 @@ final class OfflineDashboardUITests: XCTestCase {
         shot(app, "15-reconnected")
         XCTAssertEqual(count, 1, "the queued send reached the server after reconnect")
     }
+
+    /// Owner, 2026-12-25: "use amux entirely offline, write notes ... and then when
+    /// I go online it just reliably syncs". A note written after a cold launch with no
+    /// server is listed at once, and is one file on the server when it is back.
+    func testANoteWrittenOfflineAfterAColdLaunchReachesTheServer() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let r = env["OFFLINE_RIG"], let server = env["OFFLINE_SERVER"] else {
+            throw XCTSkip("set TEST_RUNNER_OFFLINE_RIG and TEST_RUNNER_OFFLINE_SERVER to run")
+        }
+        rig = r
+        XCTAssertTrue(["up", "already"].contains(ctl("/start")["result"] as? String ?? ""), "the throwaway server runs")
+        XCTAssertEqual(ctl("/notes")["own_folder"] as? Bool, true, "notes go to the rig's folder, not this Mac's")
+        let app = XCUIApplication()
+        let badge = app.descendants(matching: .any)["offline-badge"]
+        launch(app, server: server)
+        XCTAssertTrue(app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label ENDSWITH 'Workers'"))
+            .firstMatch.waitForExistence(timeout: 60), "online dashboard loads")
+        closeWorker(app)
+        openTab(app, "Scratchpad")
+        sleep(3)
+
+        ctl("/stop")
+        app.terminate()
+        launch(app, server: server)
+        XCTAssertTrue(badge.waitForExistence(timeout: 40), "the offline strip shows")
+        closeWorker(app)
+        openTab(app, "Scratchpad")
+        shot(app, "20-offline-scratchpad")
+        let web = app.webViews.firstMatch
+        let box = web.textViews.matching(NSPredicate(format: "label == 'Paste or type a note'")).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 15), "the note box opens offline")
+        let token = "planenote\(Int(Date().timeIntervalSince1970) % 100000)"
+        box.tap()
+        if !(box.value(forKey: "hasKeyboardFocus") as? Bool ?? false) { sleep(2); box.tap() }
+        box.typeText(token + " seat 12")
+        let save = web.buttons.matching(NSPredicate(format: "label == 'Save'")).allElementsBoundByIndex.first(where: { $0.isHittable })
+        XCTAssertNotNil(save, "a visible Save button")
+        save?.tap()
+        XCTAssertTrue(text(app, containing: token + "-").waitForExistence(timeout: 10), "the note is listed while offline")
+        shot(app, "21-offline-note-listed")
+
+        XCTAssertEqual(ctl("/start")["result"] as? String ?? "", "up")
+        var count = 0
+        for _ in 0..<45 {
+            count = ctl("/notes?token=" + token)["count"] as? Int ?? 0
+            if count > 0 { break }
+            sleep(2)
+        }
+        sleep(4)
+        shot(app, "22-note-synced")
+        XCTAssertEqual(ctl("/notes?token=" + token)["count"] as? Int, 1, "the note is one file on the server")
+    }
 }

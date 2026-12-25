@@ -288,7 +288,10 @@ pub async fn middleware(
     // Persist only acknowledgement fields, never request payloads or returned
     // configuration/credential values.
     let mut ack = json!({"status":status});
+    // `id`: a create retried after its answer was lost is answered from here, and
+    // what was changed next on that device is waiting to learn what it is called.
     for key in [
+        "id",
         "applied",
         "rev",
         "global_rev",

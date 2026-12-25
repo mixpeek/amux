@@ -407,6 +407,14 @@
   "class": "stream",
   "why": "a listener"
  },
+ "api/static_files/domains.rs attach_requested": {
+  "class": "own-record",
+  "why": "the app lists the domain as asked for until it is added"
+ },
+ "api/static_files/domains.rs release": {
+  "class": "housekeeping",
+  "why": "gives back a removed app's hostnames; a failure is logged"
+ },
  "api/static_files/endpoint_links.rs schedule_delivery": {
   "class": "own-record",
   "why": "undelivered asks stay in the page's folder until one goes"

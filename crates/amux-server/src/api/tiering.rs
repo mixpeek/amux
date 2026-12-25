@@ -1896,7 +1896,8 @@ async fn run_and_record(path: &str, op: Op, rep: &mut TickReport) {
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r);
-    if let Some(state) = STATE.get() {
+    // A move by policy is amux tidying up; only one a person asked for is theirs to follow.
+    if let Some(state) = STATE.get().filter(|_| op.manual) {
         let again = res.as_ref().err().map(|e| format!("Will be tried again. {e}")).unwrap_or_default();
         let now = match &res {
             Ok(_) => super::ops::Now::Done(""),
