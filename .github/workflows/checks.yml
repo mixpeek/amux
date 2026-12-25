@@ -986,7 +986,7 @@ jobs:
       - name: "land: test-land-work-niced HOSTCFG=1"
         run: HOSTCFG=1 bash scripts/test-land-work-niced.sh
       - name: "land: test-land-gate-slots"
-        run: bash scripts/test-land-gate-slots.sh && bash scripts/test-own-cpu-group.sh
+        run: bash scripts/test-land-gate-slots.sh && bash scripts/test-own-cpu-group.sh && bash scripts/test-land-reader-gone.sh
       - name: "land: test-land-gate-fold"
         run: bash scripts/test-land-gate-fold.sh
       - name: "land: test-land-app-credential"

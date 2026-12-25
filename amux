@@ -15252,6 +15252,36 @@ land_gate_fold_run() {
   done
   return "$rc"
 }
+# A LAND OUTLIVES WHOEVER READS IT (2026-12-25, amux-cicd). A worker runs `amux land |
+# tail`, its shell is ended hours later, and the land goes on alone. Its first write to
+# the closed pipe then failed: a passing gate prints its result, python exits 120 on the
+# broken pipe, and the land took that for a red gate and died on its own next line. On
+# 12-25 three lands passed at 11:39, 11:52 and 11:53 after 3 to 4.5 h and were never
+# pushed, and nobody was told. When its output is a pipe, a land now writes to a relay
+# that copies each line to a log and to the reader, and keeps reading once the reader is
+# gone. Output that is a file or a terminal is left alone. Log: verdict=land_reader_gone.
+land_relay() { # <log>: stdin to the log and to stdout, for as long as stdin is open
+  local l gone=0
+  trap '' PIPE HUP
+  while IFS= read -r l || [ -n "$l" ]; do
+    printf '%s\n' "$l" >> "$1" 2>/dev/null || true
+    [ "$gone" = 1 ] || printf '%s\n' "$l" 2>/dev/null || {
+      gone=1
+      printf '%s land_gate verdict=land_reader_gone log=%s lane=%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1" \
+        "${AMUX_WORKER:-${AMUX_SESSION:-human}}" >> "$HOME/.amux/logs/land-gate.log" 2>/dev/null || true
+    }
+  done
+}
+land_out_guard() { # run once, before a land's first long wait
+  [ -z "${AMUX_LAND_RELAYED:-}" ] || return 0
+  local log="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-${AMUX_WORKER:-${AMUX_SESSION:-human}}-$$-output.log"
+  { [ -p /dev/stdout ] || [ -p /dev/stderr ]; } || return 0
+  mkdir -p "${log%/*}" 2>/dev/null && : > "$log" 2>/dev/null || return 0
+  [ ! -p /dev/stdout ] || exec > >(land_relay "$log")
+  [ ! -p /dev/stderr ] || exec 2> >(land_relay "$log" >&2)
+  export AMUX_LAND_RELAYED=1
+}
+
 land_gate_run() {
   local jobs=${AMUX_LAND_BUILD_JOBS:-12} threads=${AMUX_LAND_TEST_THREADS:-8} slots=${AMUX_LAND_GATE_SLOTS:-2}
   local dir="$HOME/.amux/locks/land-gate" kind=""
@@ -16704,6 +16734,7 @@ cmd_land() {
   if [ "${AMUX_LAND_GUARDED:-0}" != 1 ] && [ "$land_gate" = 1 ] && [ "$_lg_at_head" = 1 ] \
      && git cat-file -e "$remote/$branch:scripts/land_gate.py" 2>/dev/null; then
     local _lg_dir _lg_rc=0
+    land_out_guard
     _lg_dir="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-gate.XXXXXX")"
     # The whole of origin/main's scripts/, not land_gate.py alone: the gate
     # finds safe-cargo.sh beside itself (and safe-cargo its own guard, budget
