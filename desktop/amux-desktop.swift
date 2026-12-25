@@ -244,7 +244,18 @@ func normalized(_ url: String) -> String {
 
 
 // ── Connect page HTML ──
-func connectPageHTML(_ config: Config) -> String {
+/// The one-line installer the site shows (site/install.sh).
+let installCommand = "curl -fsSL https://amux.io/install.sh | bash"
+
+/// `waitingFor`: the server a window could not open. The page then says so and how to get
+/// one; the window opens it by itself once it answers (`waitForServer`).
+func connectPageHTML(_ config: Config, waitingFor: URL? = nil) -> String {
+    let local = waitingFor?.host.map(isLocalHost) ?? true
+    let status = waitingFor == nil ? "" : """
+      <div class="status" id="status"><span class="dot"></span>
+        <span>\(local ? "No amux server is running on this Mac yet." : "\(waitingFor?.host ?? "The server") is not answering.")
+        This window opens it as soon as it answers.</span></div>
+    """
     let connsJson = (try? JSONEncoder().encode(config.connections))
         .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     return """
@@ -260,16 +271,27 @@ func connectPageHTML(_ config: Config) -> String {
         display: flex; align-items: center; justify-content: center;
         min-height: 100vh;
       }
-      .container { width: 380px; }
+      .container { width: 420px; max-width: calc(100vw - 32px); }
       h1 { font-size: 1.6rem; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.02em; }
       .subtitle { color: #a9acb2; font-size: 0.85rem; margin-bottom: 28px; }
       .input-row { display: flex; gap: 8px; margin-bottom: 20px; }
-      input[type="text"] {
+      input[type="url"] {
         flex: 1; padding: 10px 14px; border-radius: 8px;
         border: 1px solid #43464c; background: #2f3237; color: #dfe3ec;
         font-size: 0.9rem; outline: none;
       }
-      input[type="text"]:focus { border-color: #436ee5; }
+      input[type="url"]:focus { border-color: #436ee5; }
+      .status { display: flex; gap: 10px; align-items: baseline; font-size: 0.85rem; line-height: 1.45;
+        background: #2f3237; border: 1px solid #43464c; border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; }
+      .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f5a524; }
+      .get { font-size: 0.85rem; line-height: 1.5; color: #a9acb2; margin-bottom: 20px; }
+      .get b { color: #dfe3ec; font-weight: 600; }
+      .get a { color: #8fb0ff; }
+      .cmd { display: flex; gap: 8px; align-items: center; margin: 8px 0; padding: 6px 6px 6px 12px;
+        background: #1f2226; border: 1px solid #43464c; border-radius: 8px; }
+      .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: #dfe3ec;
+        font: 0.75rem ui-monospace, Menlo, monospace; user-select: all; -webkit-user-select: all; }
+      .cmd .btn { padding: 6px 12px; font-size: 0.8rem; }
       .btn {
         padding: 10px 20px; border-radius: 8px; border: none;
         background: #436ee5; color: #ffffff; font-size: 0.9rem; font-weight: 600; cursor: pointer;
@@ -295,12 +317,18 @@ func connectPageHTML(_ config: Config) -> String {
     <div class="container">
       <h1>amux</h1>
       <div class="subtitle">Connect to an amux server</div>
+      \(status)
       <div class="input-row">
         <input type="url" id="url" placeholder="https://localhost:8824"
           autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"
           value="\(config.lastUrl)" autofocus
           onkeydown="if(event.key==='Enter')doConnect()">
         <button class="btn" onclick="doConnect()">Connect</button>
+      </div>
+      <div class="get">
+        <b>No server yet?</b> Paste this in Terminal to run amux on this Mac:
+        <div class="cmd"><code>\(installCommand)</code><button class="btn" onclick="copyInstall(this)">Copy</button></div>
+        Or let <a href="https://amux.io/start/">amux Cloud</a> run it for you, then enter its address above.
       </div>
       <div class="divider"></div>
       <div class="label">Recent connections</div>
@@ -329,6 +357,11 @@ func connectPageHTML(_ config: Config) -> String {
         go(url);
       }
       function go(url) { window.location = 'amux-connect://' + btoa(url); }
+      // This page has no web origin, so the app does the copying.
+      function copyInstall(b) {
+        window.location = 'amux-copy-install://1';
+        b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+      }
       function rm(i) {
         conns.splice(i, 1);
         window.location = 'amux-remove://' + i;
@@ -885,13 +918,53 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                       width: width, height: height)
     }
 
+    /// What this window was asked to show, kept while its server is not answering yet.
+    private(set) var wantedURL: URL?
+    /// The connect page is up only because that server does not answer.
+    private(set) var waitingForServer = false
+    /// A page from a server has been up here, so a failed load has something to leave in place.
+    private(set) var shownPage = false
+
     func load(_ url: URL) {
+        wantedURL = url
+        waitingForServer = false
         webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
     }
 
     func showConnectPage() {
+        waitingForServer = false
         webView.loadHTMLString(connectPageHTML(loadConfig()), baseURL: nil)
     }
+
+    /// Nothing has loaded in this window and its server is not there: say so now, and open
+    /// the page the moment the server answers. A new person has no server at all, and used to
+    /// look at an empty window for the full minute of `loadFailed`'s retries.
+    func waitForServer(_ target: URL) {
+        let wanted = wantedURL ?? target
+        webView.loadHTMLString(connectPageHTML(loadConfig(), waitingFor: target), baseURL: nil)
+        waitingForServer = true
+        dlog("verdict=server_awaited host=\(target.host ?? "-")")
+        probe(target, wanted)
+    }
+
+    private func probe(_ target: URL, _ wanted: URL) {
+        guard waitingForServer, let url = URL(string: normalized(target.absoluteString) + "/health") else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        req.httpMethod = "GET"
+        Self.probeSession.dataTask(with: req) { [weak self] _, response, _ in
+            let up = (response as? HTTPURLResponse).map { $0.statusCode < 500 } ?? false
+            DispatchQueue.main.asyncAfter(deadline: .now() + (up ? 0 : 2)) {
+                guard let self = self, self.waitingForServer else { return }
+                if up {
+                    dlog("verdict=server_arrived host=\(target.host ?? "-")")
+                    self.load(wanted)
+                } else {
+                    self.probe(target, wanted)
+                }
+            }
+        }.resume()
+    }
+    private static let probeSession = URLSession(configuration: .ephemeral, delegate: ServerTrustDelegate(), delegateQueue: nil)
 
     // ── NSWindowDelegate ──
     /// ⌘W in a window split into panes closes the focused pane's tab
@@ -945,7 +1018,10 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // fall back to the default server (owner, 2026-10-26).
         // A sign-in proxy's login, or the provider it hands to, is not an amux
         // server: remembering it made the window save and reopen the login page.
-        if let u = webView.url, u.scheme == "https" || u.scheme == "http", !inSignin { lastServerURL = u }
+        if let u = webView.url, u.scheme == "https" || u.scheme == "http" {
+            shownPage = true
+            if !inSignin { lastServerURL = u }
+        }
         app?.loadNextDeferred(after: self)
         applyFreeze()
         // The first dashboard page carries the token the server's copy of the
@@ -1017,6 +1093,13 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                let serverUrl = String(data: data, encoding: .utf8) {
                 app?.connect(to: serverUrl, in: self)
             }
+            decisionHandler(.cancel)
+            return
+        }
+        if url.scheme == "amux-copy-install" {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(installCommand, forType: .string)
+            dlog("verdict=install_command_copied")
             decisionHandler(.cancel)
             return
         }
@@ -1619,6 +1702,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             retries[key] = 0
             NSLog("amux-desktop: verdict=server_unreachable error=%@", error.localizedDescription)
             c.showConnectPage()
+            return
+        }
+        // A page that is already up stays while its server restarts. An empty window does not
+        // wait out the retries: the second refusal, two seconds in, shows the connect page.
+        if n >= 1, !c.shownPage {
+            retries[key] = 0
+            NSLog("amux-desktop: verdict=server_unreachable first_load=1 error=%@", error.localizedDescription)
+            c.waitForServer(target)
             return
         }
         retries[key] = n + 1
