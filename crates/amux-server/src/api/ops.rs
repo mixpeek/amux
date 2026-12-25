@@ -563,7 +563,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query
 
 async fn find(state: &AppState, headers: &HeaderMap, id: &str) -> Result<Value, Box<Response>> {
     let oid = id.to_string();
-    let op = state.store.read_async(move |c| Ok(read(&c, &oid)?)).await
+    let op = state.store.read_async(move |c| Ok(read(c, &oid)?)).await
         .map_err(|e| Box::new(refuse(StatusCode::SERVICE_UNAVAILABLE, &e.to_string())))?;
     op.filter(|op| sees_all(headers) || op["actor"] == who().as_str())
         .ok_or_else(|| Box::new(refuse(StatusCode::NOT_FOUND, "no such operation")))

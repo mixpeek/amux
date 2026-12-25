@@ -6348,6 +6348,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outboxFindId": {
+      "kind": "command._outboxFindId",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_outboxGivenId": {
+      "kind": "command._outboxGivenId",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_outboxLock": {
       "kind": "command._outboxLock",
       "feedback_required": true,

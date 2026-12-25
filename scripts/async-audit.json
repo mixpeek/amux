@@ -407,6 +407,14 @@
   "class": "stream",
   "why": "a listener"
  },
+ "api/static_files/domains.rs attach_requested": {
+  "class": "own-record",
+  "why": "the app lists the domain as asked for until it is added"
+ },
+ "api/static_files/domains.rs release": {
+  "class": "housekeeping",
+  "why": "gives back a removed app's hostnames; a failure is logged"
+ },
  "api/static_files/endpoint_links.rs schedule_delivery": {
   "class": "own-record",
   "why": "undelivered asks stay in the page's folder until one goes"
@@ -466,5 +474,45 @@
  "integrations/browser_keeper.rs keep_for": {
   "class": "stream",
   "why": "holds one connection to a page while a worker drives it"
+ },
+ "api/analytics/mod.rs sql": {
+  "class": "awaited",
+  "why": "stops a query after 20 s; the page waits for the answer"
+ },
+ "api/app_cicd.rs start_land": {
+  "class": "own-record",
+  "why": "app_lands: the App's page shows each step and the failure"
+ },
+ "api/app_release.rs begin": {
+  "class": "own-record",
+  "why": "app_releases: the App's page shows each step and the failure"
+ },
+ "api/app_sandbox.rs serve": {
+  "class": "housekeeping",
+  "why": "collects the exit of an App's process"
+ },
+ "api/photos_import.rs launch": {
+  "class": "own-record",
+  "why": "the import's status file, read by the Photos page"
+ },
+ "api/pipelines_data.rs history": {
+  "class": "housekeeping",
+  "why": "reads the landed history again behind a reader"
+ },
+ "api/pipelines_data.rs github": {
+  "class": "housekeeping",
+  "why": "reads GitHub's checks again behind a reader"
+ },
+ "api/replay_store.rs git": {
+  "class": "awaited",
+  "why": "reads git's two outputs while the caller waits"
+ },
+ "api/turn_capture.rs on_event": {
+  "class": "housekeeping",
+  "why": "saves the start and end of a turn"
+ },
+ "api/opportunities.rs refresh": {
+  "class": "own-record",
+  "why": "the opportunities state file, read by the Pipelines page"
  }
 }

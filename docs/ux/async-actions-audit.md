@@ -48,6 +48,8 @@ The request, or the work above it, waits for this and carries its result.
 | `api/session_verbs.rs send_text_inner_bound_body` | a check the send waits for |
 | `api/sessions_legacy.rs build_array` | joined by its caller |
 | `api/sessions_legacy.rs capture_panes` | joined by its caller |
+| `api/analytics/mod.rs sql` | stops a query after 20 s; the page waits for the answer |
+| `api/replay_store.rs git` | reads git's two outputs while the caller waits |
 
 ## own-record
 
@@ -83,7 +85,12 @@ Has a durable record and a surface of its own, and something that picks it up ag
 | `api/sidecars.rs spawn_in_background` | the helper has its own record, with its error, in the call screen |
 | `api/signals.rs dispatch_one` | each fire is recorded on its subscription |
 | `api/signatures/mod.rs nudge` | the signatures job does the same every minute |
+| `api/static_files/domains.rs attach_requested` | the app lists the domain as asked for until it is added |
 | `api/static_files/endpoint_links.rs schedule_delivery` | undelivered asks stay in the page's folder until one goes |
+| `api/app_cicd.rs start_land` | app_lands: the App's page shows each step and the failure |
+| `api/app_release.rs begin` | app_releases: the App's page shows each step and the failure |
+| `api/photos_import.rs launch` | the import's status file, read by the Photos page |
+| `api/opportunities.rs refresh` | the opportunities state file, read by the Pipelines page |
 
 ## stream
 
@@ -146,6 +153,7 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/sessions_legacy.rs subagent_activity_for_request` | refreshes a cached answer |
 | `api/skill_examples.rs prewarm` | warms a cache |
 | `api/skill_examples.rs spawn_warmer` | warms a cache |
+| `api/static_files/domains.rs release` | gives back a removed app's hostnames; a failure is logged |
 | `api/tiering.rs cold_read_blocked` | raises an alert |
 | `api/tiering.rs spawn` | the first pass of a registered runtime job |
 | `api/tiering.rs tick` | raises an alert |
@@ -154,3 +162,7 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/usage.rs get_usage` | writes usage history |
 | `api/work.rs name_later` | names a task; without one the text is shown |
 | `integrations/browser.rs start` | hides the browser window |
+| `api/app_sandbox.rs serve` | collects the exit of an App's process |
+| `api/pipelines_data.rs history` | reads the landed history again behind a reader |
+| `api/pipelines_data.rs github` | reads GitHub's checks again behind a reader |
+| `api/turn_capture.rs on_event` | saves the start and end of a turn |

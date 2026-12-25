@@ -47,7 +47,7 @@ fn write_chosen(ids: &BTreeSet<String>) -> std::io::Result<()> {
 
 /// The newest install of each app: running, failed or done (api/ops.rs).
 async fn installs(state: &AppState) -> std::collections::HashMap<String, Value> {
-    match state.store.read_async(|c| Ok(super::ops::latest(&c, "tool.install")?)).await {
+    match state.store.read_async(|c| Ok(super::ops::latest(c, "tool.install")?)).await {
         Ok(m) => m,
         Err(e) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "tool_installs_unread", "which apps are installing could not be read");

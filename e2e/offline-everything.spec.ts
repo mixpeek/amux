@@ -12,7 +12,7 @@ const boot = async (page: Page) => {
 const get = async (page: Page, path: string): Promise<any> => page.evaluate(async p => (await fetch(p)).json(), path);
 
 test('notes, journal and calendar made and edited offline show at once and all reach the server', async ({ page, context }, info) => {
-  const tag = info.project.name + '-' + Date.now().toString(36);
+  const tag = info.project.name + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   await boot(page);
   for (const v of ['scratchpad', 'journal', 'calendar']) { await ev(page, `switchView('${v}')`); await page.waitForTimeout(600); }
   await context.setOffline(true);
@@ -50,8 +50,30 @@ test('notes, journal and calendar made and edited offline show at once and all r
   expect((await get(page, '/api/file?path=' + encodeURIComponent(`${dir}/trip-${tag}.md`))).content).toBe('edited twice');
 });
 
+test('an answer lost on the way back makes one entry, and its later edit still arrives', async ({ page, context }, info) => {
+  const tag = info.project.name + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  await boot(page);
+  await ev(page, `switchView('journal')`);
+  await page.waitForTimeout(500);
+  await context.setOffline(true);
+  await ev(page, `_jrnlNew(); document.getElementById('jrnl-ed-text').value = 'Lost ${tag}'; _jrnlSave()`);
+  await ev(page, `document.getElementById('jrnl-ed-text').value = 'Lost ${tag} edited'; _jrnlSave()`);
+  let lost = 0;
+  await page.route('**/api/journal', async r => {
+    if (r.request().method() !== 'POST' || lost) return r.fallback();
+    lost++;
+    await r.fetch();       // amux has it
+    await r.abort();       // and the device never hears
+  });
+  await context.setOffline(false);
+  await expect.poll(async () => { await ev(page, `runSyncBanner(true)`); return ev(page, `offlineQueue.length`); }, { timeout: 25000 }).toBe(0);
+  expect(lost).toBe(1);
+  const entries = (await get(page, '/api/journal')).filter((e: any) => String(e.text).includes(tag));
+  expect(entries.map((e: any) => e.text)).toEqual([`Lost ${tag} edited`]);
+});
+
 test('a file somebody changed meanwhile keeps both versions', async ({ page, context, request }, info) => {
-  const tag = info.project.name + '-' + Date.now().toString(36);
+  const tag = info.project.name + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   await boot(page);
   await ev(page, `switchView('scratchpad')`);
   await page.waitForTimeout(500);
@@ -86,4 +108,46 @@ test('amux being out of reach never uses up the tries of a change', async ({ pag
   expect(await ev(page, `offlineQueue.map(q => q.state).join()`)).toBe('pending');
   down = false;
   await expect.poll(async () => { await ev(page, `runSyncBanner(true)`); return ev(page, `offlineQueue.length`); }, { timeout: 30000 }).toBe(0);
+});
+
+test('a file and a message wait on the device, are listed, and arrive once', async ({ page, context }, info) => {
+  const tag = info.project.name + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  await boot(page);
+  await ev(page, `switchView('scratchpad')`);
+  await page.waitForTimeout(500);
+  const conv = await page.evaluate(async () => ((await (await fetch('/api/conversations')).json()).conversations || [])[0]?.key || 'g:general');
+  // amux stops answering. Not setOffline: under it Playwright's WebKit cannot read a
+  // File's own bytes (NotReadableError), which Safari with no network can.
+  const gone = (r: any) => r.abort();
+  await context.route(/\/api\//, gone);
+  await ev(page, `setOnline(false)`);
+  await page.evaluate(t => { void (0, eval)('_spUploadFiles')([new File(['bytes of ' + t], 'photo-' + t + '.txt', { type: 'text/plain' })]); }, tag);
+  await page.evaluate(([c, t]) => { void fetch('/api/conversations/' + encodeURIComponent(c) + '/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'hello ' + t }) }); }, [conv, tag]);
+  await page.getByRole('button', { name: 'Notifications', exact: true }).click();
+  const panel = page.locator('#ops-panel');
+  await expect(panel).toContainText('amux cannot be reached', { timeout: 10000 });
+  const more = panel.locator('.op-more');
+  if (await more.isVisible()) await more.click();
+  await expect(panel).toContainText('Upload photo-' + tag);
+  await expect(panel).toContainText('New message');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('queues.png') });
+  await context.unroute(/\/api\//, gone);
+  const there = async () => (await get(page, '/api/ls?path=' + encodeURIComponent(await ev(page, '_spPath')) + '&hidden=0')).entries.filter((e: any) => e.name.includes(tag)).length;
+  await expect.poll(there, { timeout: 25000 }).toBe(1);
+  await expect.poll(async () => (await get(page, '/api/conversations/' + encodeURIComponent(conv) + '/posts')).posts.filter((p: any) => String(p.body).includes(tag)).length, { timeout: 15000 }).toBe(1);
+  await expect(panel).not.toContainText('photo-' + tag, { timeout: 15000 });
+});
+
+test('a waiting upload and a waiting new worker are listed while online too', async ({ page }) => {
+  await boot(page);
+  const rows = await page.evaluate(async () => {
+    const old = Date.now() - 60000, g = (0, eval);
+    g('drafts').push({ name: 'e2e-draft', created_at: old, prompt: '', tags: [] });
+    await g('_idb').putUpload({ id: 'e2e-up', surface: 'directory', name: 'stuck.bin', dir: '/', kind: 'file', size: 1, mime: '', ts: old, file: new Blob(['x']), totalChunks: 1 });
+    const out = (await g('_hereRows')()).map((r: any) => r.title);
+    g('drafts').length = 0; await g('_idb').deleteUpload('e2e-up');
+    return out;
+  });
+  expect(rows).toEqual(expect.arrayContaining(['Create and start e2e-draft', 'Upload stuck.bin']));
 });
