@@ -14273,7 +14273,9 @@ body.nav-side .tab-customize-lbl { display: inline; margin-left: var(--space-2-5
 .nav-top { display: none; }
 body.nav-side .nav-top { display: flex; flex: none; align-items: center; justify-content: flex-end; padding: var(--space-2) var(--space-2) 0; }
 body.nav-side.nav-rail .nav-top { justify-content: center; padding-left: 0; padding-right: 0; }
-body.nav-side.nav-rail .tab-lbl, body.nav-side.nav-rail .tab-customize-lbl { display: none !important; }
+/* The nav's own names only: a worker's tabs share .tab-lbl, and with tabs set to
+   text they were left showing bare counts (owner, 2026-12-25). */
+body.nav-side.nav-rail .tab-bar .tab-lbl, body.nav-side.nav-rail .tab-customize-lbl { display: none !important; }
 body.nav-side.nav-rail .tab-bar button { justify-content: center; padding: 0; min-width: 0; min-height: 36px; }
 body.nav-side.nav-rail .tab-customize-wrap { flex-direction: column; }
 body.nav-side.nav-rail .tab-customize-wrap > .tab-customize-btn { text-align: center; padding: 0; }

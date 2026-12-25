@@ -61,6 +61,21 @@ test('the tabs stand at the side on a wide window, in the saved order, without t
   expect(await page.evaluate(() => { const o = JSON.parse(localStorage.getItem('amux_tab_order')!); return o.indexOf('files') < o.indexOf('sessions') && o.indexOf('sessions') < o.indexOf('board'); })).toBe(true);
 });
 
+// Owner, 2026-12-25: with the nav folded and tabs set to text (the default), a
+// worker's tabs showed only their counts. Folding hides the nav's names alone.
+test('folding the side nav to icons leaves a worker\'s tab names', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_nav', 'rail'));
+  await boot(page, 1440);
+  const shown = await page.evaluate(() => {
+    document.body.classList.remove('tabs-icons'); document.body.classList.add('tabs-text');
+    const o = document.getElementById('peek-overlay')!; o.classList.add('open'); o.style.display = 'flex';
+    const see = (s: string) => [...document.querySelectorAll<HTMLElement>(s)].filter(e => getComputedStyle(e).display !== 'none').length;
+    return { rail: document.body.classList.contains('nav-rail'), worker: see('.peek-tabs .tab-lbl'), of: document.querySelectorAll('.peek-tabs .tab-lbl').length, nav: see('.tab-bar .tab-lbl') };
+  });
+  expect(shown).toEqual({ rail: true, worker: shown.of, of: shown.of, nav: 0 });
+  expect(shown.of).toBeGreaterThan(5);
+});
+
 test('on a phone a dialog and a menu rise from the bottom edge at full width', async ({ page }) => {
   await boot(page, 390);
   await page.evaluate(() => (window as any).openCreate());
