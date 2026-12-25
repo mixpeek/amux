@@ -515,7 +515,7 @@ light gates (their changes compile nothing) whose tests went to CI, so each wait
 
 - While a gate waits on CI it leaves `ci-wait-<ref>` in its slot (`slot_ci_wait`, logged
   `verdict=land_gate_slot_ci_wait`). The light line doesn't count that slot as busy and opens one
-  more beside it (at most `AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX`, 4), so local work stays one light gate
+  more beside it (at most `AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX`, 4 then, 24 since 12-25), so local work stays one light gate
   at a time and a CI wait never blocks the line. `test-land-gate-slots.sh` checks both sides.
 - A CI run that completed without the awaited job ends the wait at once
   (`run_ended_without_job`). Of the last 36 offloads, 20 read `no_conclusion` after 3635 to 5889 s.
@@ -589,3 +589,24 @@ run. The change was refused three times, each by a different slow test cut under
 again on the same commit; each refusal cost a 15 min gate. Fix: a script test that fails on
 the pushed commit is run once more before it blocks, and one that passes then is named
 (`verdict=script_tests_flaky`) and does not block, as the gate already does for Rust and e2e.
+
+## 2026-12-25, the owner's P0: one check per land, on the next free runner
+
+BEFORE (measured 16:00Z, 12-25): 22 lands in 34 shells (each detached land has a wrapper and a
+child, so a process count reads about double, 57 `amux land` shells and 17 gates), 11 of 11 ci slots
+held, 6 waiting, 15 pool requests of which 5 belonged to dead gates, and one runner working. Every
+held slot had a live owner: nothing was orphaned. The eleven were all waiting on one batch round.
+
+- **The batch round was the queue.** One lock covered a whole round, and a red round bisects at about
+  25 min a probe: 45 checks decided 39 lands in 24 h. Over 36 h, 14 of 50 lands were red (0.28). At
+  that rate the expected checks per land are 1.0 alone, 0.88 for a batch of 2, 1.23 for a batch of 10;
+  batching ten only pays under about 0.1. So each land now has its own check. It starts when one of
+  AMUX_LAND_GATE_POOL_RUNNERS (4) is free, oldest first; the lock covers the choice alone; a claim
+  names a pid, so a dead gate's runner is reclaimed at the next choice and its cloud run cancelled.
+- **The runner quota.** The ci-runners namespace admitted 16 CPU and each runner asks 8, so of two GKE
+  sets one could run, from the Hetzner removal (15:00Z) to 16:19Z. Raised to 46 CPU (Mixpeek
+  2e03cd84086), and a check now fails when a set is added that the quota cannot admit.
+- **Waiting gates and slots.** A gate that waits on a runner opens a slot beside itself, up to 24.
+
+Signals: `land_pool_one id= result= waited_s= secs=`, `land_pool_claim_reclaimed`,
+`land_pool_run_cancelled`.

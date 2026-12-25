@@ -1427,6 +1427,7 @@ def ci_poll_all(clock=time.time):
         # A gate that died never unregistered: on 12-24 the poller was still reading 14 refs,
         # one for a run cancelled 15 h before. A ref names its gate's pid since then.
         if x.get("pid") and not _pid_alive(x["pid"]):
+            pool_cancel(x, "gate_gone")
             for sub in ("out", "state"):
                 try:
                     os.remove(os.path.join(d, sub, n))
@@ -1590,6 +1591,8 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
                     break
                 sleep(CI_RUST_POLL_S)
         finally:
+            if sys.exc_info()[0] is not None:
+                pool_cancel({"ref": ref, "slug": slug, "name": "land " + lid}, "gate_ended")
             ci_unregister(ref)
             ci_push(repo, ":refs/heads/%s" % ref)
         if v is None:
@@ -1635,6 +1638,99 @@ def pool_wave(repo, base, chain, idxs, check):
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(idxs)) as ex:
         futs = {i: ex.submit(check, repo, base, chain[i][1]) for i in idxs}
         return {i: f.result() for i, f in futs.items()}
+
+
+def pool_cancel(x, why):
+    """Cancel the pool run a registered ref names, unless it has ended. Nobody
+    reads its answer once its gate is gone, and it holds a runner about 25 min."""
+    if not x.get("name"):
+        return   # a rust.yml run: its branch's own concurrency group ends it
+    run = (_ci_read(os.path.join(ci_poll_dir(), "state", _ci_key(x["ref"]) + ".json")) or {}).get("run") or {}
+    if not run.get("id") or run.get("status") == "completed":
+        return
+    rc, _, _ = ci_gh(["run", "cancel", str(run["id"]), "--repo", x["slug"]])
+    log("verdict=land_pool_run_cancelled run=%s rc=%d why=%s" % (run["id"], rc, why))
+
+
+# ONE CHECK PER LAND, ON THE NEXT FREE RUNNER (owner, 2026-12-25: "Ensure one slow or
+# failed land cannot unnecessarily block unrelated lands"). The batch round above holds
+# one queue lock while it bisects, so every waiting land waited for every other's red:
+# 45 checks decided 39 lands in 24 h, and one round ran from 05:09 to past 11:00. Over
+# those 36 h 14 of 50 lands were red. At that rate a batch of 10 costs 1.23 checks a
+# land and a batch of one costs 1, so a land now has a check of its own, and starts it
+# when a runner is free: at most AMUX_LAND_GATE_POOL_RUNNERS out at once, oldest first.
+# The lock covers only that choice. A claim names its gate's pid, so a gate that dies
+# gives its runner back at the next choice. AMUX_LAND_GATE_POOL_ONE=0 is the batch round.
+POOL_ONE = os.environ.get("AMUX_LAND_GATE_POOL_ONE", "1").strip().lower() not in ("0", "false", "no", "off")
+POOL_RUNNERS = max(1, int(os.environ.get("AMUX_LAND_GATE_POOL_RUNNERS", "4")))
+
+
+def pool_claim(rid, runners=None):
+    """Try to take a runner for waiting request `rid`. (claimed, place, why)."""
+    d = os.path.join(pool_queue_dir(), "one")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, ".lock"), "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        waiting, out = [], 0
+        for n in sorted(x for x in os.listdir(d) if not x.startswith(".")):
+            r = _ci_read(os.path.join(d, n))
+            if not r or not shell_pid_alive(r.get("pid")):
+                try:
+                    os.remove(os.path.join(d, n))
+                except OSError:
+                    pass
+                log("verdict=land_pool_claim_reclaimed id=%s claimed=%s why=gate_gone" % (n, bool((r or {}).get("claimed"))))
+                continue
+            if r.get("claimed"):
+                out += 1
+            else:
+                waiting.append(n)
+        place = waiting.index(rid) + 1 if rid in waiting else 0
+        if not place or place > (runners or POOL_RUNNERS) - out:
+            return False, place, "%d of %d runners in use" % (out, runners or POOL_RUNNERS)
+        r = _ci_read(os.path.join(d, rid))
+        _write_json(os.path.join(d, rid), dict(r, claimed=time.time()))
+        return True, place, ""
+
+
+def _write_json(path, x):
+    tmp = os.path.join(os.path.dirname(path), ".%s.%d" % (os.path.basename(path), os.getpid()))
+    with open(tmp, "w") as f:
+        json.dump(x, f)
+    os.replace(tmp, path)
+
+
+def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
+    """This land's own check: wait for a free runner, run it, return its verdict."""
+    d = os.path.join(pool_queue_dir(), "one")
+    os.makedirs(d, exist_ok=True)
+    rid = "%d-%d-%s" % (int(clock() * 1000), os.getpid(), composed[:12])
+    path, t0, said = os.path.join(d, rid), clock(), 0
+    _write_json(path, {"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": t0})
+    slot_ci_wait("pool-" + rid, True)
+    try:
+        while True:
+            ok, place, why = pool_claim(rid)
+            if ok:
+                break
+            if clock() - t0 >= CI_QUEUE_MAX_S:
+                log("verdict=land_pool_one id=%s result=no_runner waited_s=%d lane=%s" % (rid, clock() - t0, lane() or "human"))
+                return {"verdict": "pool_fallback", "why": "no free runner in %ds" % (clock() - t0)}
+            if clock() - said >= 300:
+                said = clock()
+                print("land gate: waiting for a land runner at place %d (%s), %ds so far" % (place, why, clock() - t0), flush=True)
+            sleep(min(5, CI_RUST_POLL_S))
+        waited = round(clock() - t0)
+        res = dict((check or pool_check)(repo, base, composed), batch=1, queue_s=waited)
+        log("verdict=land_pool_one id=%s result=%s waited_s=%d secs=%s lane=%s" % (
+            rid, res["verdict"], waited, res.get("secs", "-"), lane() or "human"))
+        return res
+    finally:
+        slot_ci_wait("pool-" + rid, False)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def pool_queue_dir():
@@ -1824,6 +1920,8 @@ def pool_side(pool):
 def pool_leg(repo, base, composed, sleep=time.sleep, clock=time.time, check=None):
     """File this gate's request and wait for its verdict, leading a round
     whenever no other gate holds the queue."""
+    if POOL_ONE:
+        return pool_one(repo, base, composed, sleep, clock, check)
     d = pool_queue_dir()
     rid = "%d-%d-%s" % (int(clock() * 1000), os.getpid(), composed[:12])
     with open(os.path.join(d, "req", ".tmp-" + rid), "w") as f:
