@@ -77282,13 +77282,13 @@ function _personAdded(modal, d) {
        <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
     : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
   modal.firstElementChild.innerHTML = `<h3 class="ws-dialog-title">${d.one_time_password ? 'One-time password' : 'Person added'}</h3>${body}
-    <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done">Done</button></div>`;
+    <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;
   modal.querySelector('#person-copy')?.addEventListener('click', async e => {
     const i = modal.querySelector('#person-once'); i.select();
     e.target.textContent = await navigator.clipboard.writeText(i.value).then(() => 'Copied', () => 'Select and copy');
   });
-  modal.querySelector('#person-done').addEventListener('click', () => { modal.remove(); toggleSettings(); loadTeamSection(); });
 }
+function _personDone(btn) { btn.closest('.amux-workspace-dialog').remove(); toggleSettings(); loadTeamSection(); }
 async function personDo(btn) {
   const email = btn.dataset.person, op = btn.dataset.op;
   if (op === 'access') { openAddPerson(email); return; }

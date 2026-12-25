@@ -5590,6 +5590,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["DELETE"],
     },
     RouteEntry {
+        path: "/api/org/people",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/org/people/{email}/access",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/org/people/{email}/{op}",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/gmail/accounts",
         methods: &["GET"],
     },

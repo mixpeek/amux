@@ -7032,14 +7032,14 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_personAdded": {
-      "kind": "command._personAdded",
+    "_personAsk": {
+      "kind": "command._personAsk",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_personAsk": {
-      "kind": "command._personAsk",
+    "_personDone": {
+      "kind": "command._personDone",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

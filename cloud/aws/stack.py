@@ -318,7 +318,7 @@ class Terraform:
         said = getattr(r, "stderr", None) or ""
         sys.stderr.write(said)
         if r.returncode and (last or "Provider produced inconsistent final plan" not in said):
-            raise Stop("terraform apply failed in %s (above). Fix it and run the same command again." % self.stage)
+            raise Stop("Terraform failed in %s (above). Fix it and run the same command again." % self.stage)
         return not r.returncode
 
     def apply_only(self, *addresses):
