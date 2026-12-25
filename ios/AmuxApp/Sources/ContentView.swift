@@ -412,7 +412,7 @@ struct AddServerView: View {
             Form {
                 Section("Server Details") {
                     TextField("Name (e.g. Home Mac)", text: $name)
-                    TextField("URL (e.g. https://amux.tail-xxxx.ts.net:8824)", text: $url)
+                    TextField("Address (e.g. my-mac.tail1234.ts.net:8824)", text: $url)
                         .keyboardType(.URL)
                         .submitLabel(.go)
                         .onSubmit { if !url.isEmpty { showError = !onAdd(name.isEmpty ? url : name, url) } }
@@ -421,7 +421,7 @@ struct AddServerView: View {
                 }
                 if showError {
                     Section {
-                        Text("Invalid URL. Must start with http:// or https://")
+                        Text("That is not an address the app can open. Try something like my-mac.local:8824")
                             .foregroundColor(.red)
                             .font(.caption)
                     }

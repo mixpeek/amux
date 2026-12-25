@@ -5,6 +5,8 @@ import AuthenticationServices
 /// site and the Cloudflare redirect all have to agree on it.
 enum AmuxCloud {
     static let onboardingURL = URL(string: "https://amux.io/cloud/")!
+    /// How to run your own server, for someone who installed the app first.
+    static let selfHostURL = URL(string: "https://amux.io/guides/getting-started/")!
     /// Sign in with Apple: cloud.amux.io checks Apple's token and answers with the account's
     /// servers, each with a two-minute sign-in link (cloud/start/worker.mjs, /api/apple/servers).
     static let appleServersURL = URL(string: "https://cloud.amux.io/api/apple/servers")!
@@ -28,6 +30,7 @@ enum AmuxCloud {
 
 struct ServerPickerView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var serverManager: ServerManager
     @State private var customURL = ""
     @State private var customName = ""
@@ -37,6 +40,9 @@ struct ServerPickerView: View {
 
     var body: some View {
         NavigationStack {
+            // Scrolls, so the address field and Connect stay reachable with the keyboard up
+            // or with larger text on a small phone.
+            ScrollView {
             VStack(spacing: 0) {
                 // Header
                 VStack(spacing: 12) {
@@ -70,7 +76,10 @@ struct ServerPickerView: View {
                     // (once linked, a private relay address works too).
                     SignInWithAppleButton(.continue, onRequest: { $0.requestedScopes = [.email] },
                                           onCompletion: signedInWithApple)
-                        .signInWithAppleButtonStyle(.black)
+                        // Black on this screen's black background had no edge at all in dark mode.
+                        // The style is read once, so a new id redraws it when the mode changes.
+                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                        .id(colorScheme)
                         .frame(height: 50)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .disabled(appleBusy)
@@ -94,7 +103,8 @@ struct ServerPickerView: View {
                         .frame(maxWidth: .infinity)
                         .padding(14)
                         .background(Color.accentColor)
-                        .foregroundColor(.white)
+                        // The accent is a bright cyan in dark mode, where white text cannot be read.
+                        .foregroundColor(colorScheme == .dark ? .black : .white)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
 
@@ -129,7 +139,7 @@ struct ServerPickerView: View {
 
                         // Go on the keyboard connects: the keyboard covers the Connect button
                         // on a phone, so a person had to dismiss it first.
-                        TextField("https://amux.tail-xxxx.ts.net:8824", text: $customURL)
+                        TextField("my-mac.tail1234.ts.net:8824", text: $customURL)
                             .keyboardType(.URL)
                             .submitLabel(.go)
                             .onSubmit { if !customURL.isEmpty { connect() } }
@@ -139,14 +149,14 @@ struct ServerPickerView: View {
                             .background(Color(uiColor: .secondarySystemGroupedBackground))
                             .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                        Text("Find your Tailscale hostname in the Tailscale app. Port is 8824 by default.")
+                        Text("Your computer\u{2019}s Tailscale name, or on the same Wi-Fi its own name, like my-mac.local, then :8824.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                     }
 
                     if urlError {
-                        Text("Please enter a valid URL starting with http:// or https://")
+                        Text("That is not an address the app can open. Try something like my-mac.local:8824")
                             .foregroundColor(.red)
                             .font(.caption)
                     }
@@ -164,8 +174,20 @@ struct ServerPickerView: View {
                 }
                 .padding(.horizontal, 20)
 
-                Spacer()
+                // The app is only the remote control. Someone who found it in the App Store
+                // first had no way to learn that a server comes first, or where to get one.
+                Button(action: { openURL(AmuxCloud.selfHostURL) }) {
+                    Text("No server yet? Set one up on your Mac or Linux computer")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                }
+                .accessibilityIdentifier("self-host-guide")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 20)
             }
+            .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground))
         }
@@ -174,8 +196,9 @@ struct ServerPickerView: View {
     private func connect() {
         urlError = false
         let name = customName.isEmpty ? customURL : customName
-        if serverManager.addServer(name: name, urlString: customURL) {
-            serverManager.selectServer(customURL)
+        if let address = ServerAddress.normalize(customURL),
+           serverManager.addServer(name: name, urlString: address) {
+            serverManager.selectServer(address)
         } else {
             urlError = true
         }

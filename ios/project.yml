@@ -203,6 +203,8 @@ targets:
       # so a test cannot `@testable import AmuxApp`: list the file here.
       - path: AmuxApp/Sources/PageAppearance.swift
       - path: AmuxApp/Sources/PullRefresh.swift
+      # What a person types as a server address (ServerAddressTests).
+      - path: AmuxApp/Sources/ServerAddress.swift
 
   # UI tests that drive the SYSTEM SHARE SHEET from another app (AMUX-4990).
   #

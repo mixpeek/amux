@@ -31,7 +31,7 @@ final class DownloadUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launch()
-        let picker = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://amux.tail-xxxx.ts.net:8824")).firstMatch
+        let picker = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "my-mac.tail1234.ts.net:8824")).firstMatch
         if picker.waitForExistence(timeout: 20) {
             picker.tap(); picker.typeText(url)
             let connect = app.buttons["Connect"]

@@ -90,7 +90,7 @@ final class ServerSwitchUITests: XCTestCase {
         let byPlaceholder = { (p: String) in app.textFields.matching(NSPredicate(format: "placeholderValue == %@", p)).firstMatch }
 
         // 1. The first server, from the picker.
-        let pickerURL = byPlaceholder("https://amux.tail-xxxx.ts.net:8824")
+        let pickerURL = byPlaceholder("my-mac.tail1234.ts.net:8824")
         XCTAssertTrue(pickerURL.waitForExistence(timeout: 10), "a fresh install opens on the picker")
         let name = byPlaceholder("Name (optional)")
         name.tap(); name.typeText("Mac")
@@ -105,7 +105,7 @@ final class ServerSwitchUITests: XCTestCase {
         let addName = app.textFields["Name (e.g. Home Mac)"]
         XCTAssertTrue(addName.waitForExistence(timeout: 5))
         addName.tap(); addName.typeText("Sandbox")
-        let addURL = app.textFields["URL (e.g. https://amux.tail-xxxx.ts.net:8824)"]
+        let addURL = app.textFields["Address (e.g. my-mac.tail1234.ts.net:8824)"]
         addURL.tap(); addURL.typeText(second + "\n")  // Go adds and opens it
         XCTAssertFalse(app.buttons["Add Server"].waitForExistence(timeout: 2) && app.buttons["Add Server"].isHittable,
                        "adding a server closes the switcher")

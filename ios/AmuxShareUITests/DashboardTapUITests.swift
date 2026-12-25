@@ -29,7 +29,7 @@ final class DashboardTapUITests: XCTestCase {
 
         // Fresh install: the server picker. A saved server: Settings -> Add Server.
         let byPlaceholder = { (p: String) in app.textFields.matching(NSPredicate(format: "placeholderValue == %@", p)).firstMatch }
-        let pickerURL = byPlaceholder("https://amux.tail-xxxx.ts.net:8824")
+        let pickerURL = byPlaceholder("my-mac.tail1234.ts.net:8824")
         if pickerURL.waitForExistence(timeout: 20) {
             pickerURL.tap(); pickerURL.typeText(url)
             app.buttons["Connect"].tap()
@@ -40,7 +40,7 @@ final class DashboardTapUITests: XCTestCase {
             let add = app.buttons["Add Server"]
             XCTAssertTrue(add.waitForExistence(timeout: 10), "a two-finger tap opens Settings")
             add.tap()
-            let u = byPlaceholder("URL (e.g. https://amux.tail-xxxx.ts.net:8824)")
+            let u = byPlaceholder("Address (e.g. my-mac.tail1234.ts.net:8824)")
             XCTAssertTrue(u.waitForExistence(timeout: 10))
             u.tap(); u.typeText(url)
             app.buttons["Add"].tap()

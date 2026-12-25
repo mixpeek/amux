@@ -128,8 +128,10 @@ class ServerManager: ObservableObject {
     }
 
     func addServer(name: String, urlString: String) -> Bool {
-        guard let _ = URL(string: urlString), urlString.hasPrefix("http") else { return false }
-        let normalized = urlString.hasSuffix("/") ? String(urlString.dropLast()) : urlString
+        guard let normalized = ServerAddress.normalize(urlString) else {
+            logger.info("server_add verdict=address_refused length=\(urlString.count)")
+            return false
+        }
         if !savedServers.contains(where: { $0.url == normalized }) {
             savedServers.append(SavedServer(name: name, url: normalized))
             logger.info("Added server: \(name) at \(normalized)")

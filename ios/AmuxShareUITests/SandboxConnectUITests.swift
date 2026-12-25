@@ -57,7 +57,7 @@ final class SandboxConnectUITests: XCTestCase {
         // new row is tapped to switch to it. The test takes whichever the app
         // shows and says which.
         let byPlaceholder = { (p: String) in app.textFields.matching(NSPredicate(format: "placeholderValue == %@", p)).firstMatch }
-        let pickerURL = byPlaceholder("https://amux.tail-xxxx.ts.net:8824")
+        let pickerURL = byPlaceholder("my-mac.tail1234.ts.net:8824")
         let switchServer = app.buttons["Switch Server"]
         let addServer = app.buttons["Add Server"]
         let deadline = Date().addingTimeInterval(40)
@@ -84,7 +84,7 @@ final class SandboxConnectUITests: XCTestCase {
             let name = byPlaceholder("Name (e.g. Home Mac)")
             XCTAssertTrue(name.waitForExistence(timeout: 10), "the Add Server form opens")
             name.tap(); name.typeText("Sandbox")
-            let url = byPlaceholder("URL (e.g. https://amux.tail-xxxx.ts.net:8824)")
+            let url = byPlaceholder("Address (e.g. my-mac.tail1234.ts.net:8824)")
             url.tap(); url.typeText(sandbox)
             shot(app, "1b-add-server-filled")
             app.buttons["Add"].tap()
