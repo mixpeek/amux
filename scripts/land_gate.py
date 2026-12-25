@@ -2377,17 +2377,17 @@ PREBUILT_SERVER = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_PREBUILT_SER
 
 def e2e_server(tree, base):
     """(env additions, how) for the e2e server of the composed tree."""
-    changed = [f for f in git(tree, "diff", "--name-only", base, "HEAD").splitlines() if f]
+    changed = [f for f in git(tree, "diff", "--name-only", base, "HEAD").splitlines() if f] if base else []
     compiled = [f for f in changed if SERVER_INPUT.match(f) and not f.endswith(".md")]
-    if not compiled and os.access(PREBUILT_SERVER, os.X_OK):
+    if base and not compiled and os.access(PREBUILT_SERVER, os.X_OK):
         return ({"AMUX_E2E_SERVER_BIN": PREBUILT_SERVER,
                  "AMUX_DASHBOARD_DIR": os.path.join(tree, "crates", "amux-dashboard", "static")}, "prebuilt")
     # Built once, in the composed tree with the Rust leg's target dir, so the
     # library the Rust leg compiles is reused (same paths, same fingerprints).
-    target = target_dir()
+    target = target_dir(tree)
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     t0 = time.time()
-    if one_build():
+    if one_build() and base:
         _server["ready"].wait(E2E_TIMEOUT_S)
         if _server["tree"] == tree and _server["path"]:
             log("verdict=e2e_server_shared waited_s=%d" % (time.time() - t0))
@@ -2643,6 +2643,10 @@ def e2e_leg(repo, tree, base, base_tree_fn):
     if server_how == "prebuilt":
         # main's own dashboard, served by main's server.
         base_env = dict(server_env, AMUX_DASHBOARD_DIR=os.path.join(btree, "crates", "amux-dashboard", "static"))
+    elif one_build():
+        # Main's server from main's own warm target. serve-head.sh built it from nothing in the pod's
+        # home, beside the Rust leg (seen on GKE, 12-25). With no server it still does.
+        base_env = e2e_server(btree, None)[0]
     was, _, _ = playwright(btree, files, server_env=base_env)
     inherited = [n for n in res["unexpected"] if was is not None and n in was["unexpected"]]
     mine = [n for n in res["unexpected"] if n not in inherited]

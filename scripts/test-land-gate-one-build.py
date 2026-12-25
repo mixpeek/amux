@@ -108,6 +108,10 @@ fresh()
 g.nextest(base, g.by_test_expr(["amux-server::route_table a"]))
 check({c[1] for c in ran} == {target + "-base"}, "main's checkout builds in its own target")
 check(g._server["path"] is None, "and never hands its server to the change's e2e")
+fresh()
+env, how = g.e2e_server(base, None)
+check(ran == [(["build", "-p", "amux-server"], target + "-base")] and how == "built" and env["AMUX_E2E_SERVER_BIN"].startswith(target + "-base/"),
+      "main's server, when a browser failure is judged, comes from main's target")
 os.environ.pop("AMUX_LAND_GATE_BASE_TARGET")
 check(g.target_dir(base) == target, "with no target named for it, main's checkout uses the shared one as before")
 
