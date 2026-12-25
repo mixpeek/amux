@@ -314,18 +314,26 @@ local_gate() { # <sha>: prints green when gate.yml's steps pass here
   mark="$CI_CACHE/$sha.local"
   if [ -f "$mark" ]; then cat "$mark"; return 0; fi
   parent=$(git -C "$REPO" rev-parse -q --verify "$sha^1" 2>/dev/null) || return 0
-  d=$(mktemp -d "${TMPDIR:-/tmp}/amux-local-gate.XXXXXX") || return 0
+  # ONE KEPT WORKTREE, moved to each commit (2026-12-25). A new one per gate cost
+  # 19.9 s to create and 14.5 s to delete at load 113, for a gate whose own checks
+  # took seconds. Reset and cleaned first, so nothing of the last commit remains.
+  d="${AMUX_LOCAL_GATE_WORKTREE:-${WORK}.gate}"
   t0=$(date +%s)
-  if git -C "$REPO" worktree add --detach -q "$d/w" "$sha" 2>/dev/null \
-     && [ -x "$d/w/scripts/ci-fast-gate.sh" ] && [ -x "$d/w/scripts/ci-secret-scan.sh" ]; then
+  if ! { [ -e "$d/.git" ] && git -C "$d" reset -q --hard && git -C "$d" clean -qffdx \
+         && git -C "$d" checkout -q --detach "$sha"; } 2>/dev/null; then
+    rm -rf -- "${d:?}"; git -C "$REPO" worktree prune 2>/dev/null || true
+    git -C "$REPO" worktree add --detach -q "$d" "$sha" 2>/dev/null || true
+  fi
+  if [ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$sha" ] \
+     && [ -x "$d/scripts/ci-fast-gate.sh" ] && [ -x "$d/scripts/ci-secret-scan.sh" ]; then
     # launchd gives this job /usr/bin:/bin:/usr/sbin:/sbin; the gate's script
     # tests expect the tools a CI runner has (node, Homebrew's coreutils).
     # A test over AMUX_FAST_GATE_S is named and does not fail the gate (checks.yml runs
     # it in full); here the budget is shorter, since this gate only decides the deploy.
-    if (cd "$d/w" && PATH="${AMUX_LOCAL_GATE_PATH-/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin}:$PATH" \
+    if (cd "$d" && PATH="${AMUX_LOCAL_GATE_PATH-/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin}:$PATH" \
           AMUX_FAST_GATE_S="${AMUX_LOCAL_GATE_BUDGET_S:-30}" \
           bounded "${AMUX_LOCAL_GATE_TIMEOUT_S:-150}" bash -c \
-          'scripts/ci-secret-scan.sh && scripts/ci-fast-gate.sh "$1" "$2"' _ "$parent" "$sha") > "$d/log" 2>&1; then
+          'scripts/ci-secret-scan.sh && scripts/ci-fast-gate.sh "$1" "$2"' _ "$parent" "$sha") > "$d.log" 2>&1; then
       rc=green
     else
       rc=failed
@@ -336,12 +344,10 @@ local_gate() { # <sha>: prints green when gate.yml's steps pass here
     # without a token (60 requests an hour); asking about a passed tip on every pass
     # would spend that and read "unmeasured", which refuses every deploy.
     [ "$rc" = green ] && echo green > "$CI_CACHE/$sha"
-    say "LOCAL GATE $sha $rc in $(( $(date +%s) - t0 ))s ($(tail -1 "$d/log" | cut -c1-160)) verdict=local_gate_$rc"
+    say "LOCAL GATE $sha $rc in $(( $(date +%s) - t0 ))s ($(tail -1 "$d.log" | cut -c1-160)) verdict=local_gate_$rc"
   else
     say "LOCAL GATE $sha could not check out the commit; waiting for GitHub verdict=local_gate_unmeasured"
   fi
-  git -C "$REPO" worktree remove --force "$d/w" >/dev/null 2>&1 || true
-  rm -rf -- "${d:?}"
   [ "${rc:-}" = green ] && echo green
   return 0
 }
