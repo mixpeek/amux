@@ -78,6 +78,7 @@ test('a group member sees and opens their group\'s approved app, and the app kno
 
     const opened = await as('POST', `/api/page-links/${ours}/open`);
     expect(opened.status).toBe(200);
+    await owner.goto('about:blank'); seen.length = 0;   // the owner's own previews name the owner, rightly
     const inApp = await guestContext.newPage();
     await inApp.goto(opened.body.url);
     await expect(inApp.locator('#who')).toHaveText(`pat-${tag}@example.com`);

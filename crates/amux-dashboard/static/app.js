@@ -85056,6 +85056,7 @@ async function _pagesList() {
   el.innerHTML = '<div class="ui-help">Loading…</div>';
   let d;
   try { d = await _pagesFetch(''); } catch (e) {
+    if (_memberLimited()) { el.innerHTML = ''; return; }   // asked before this page knew who they are
     el.innerHTML = '<div class="ui-error">Apps could not be loaded: ' + esc(e.message) + '</div>';
     return;
   }
