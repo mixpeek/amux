@@ -1311,20 +1311,63 @@ def build_once(cargo, tree, env, scope, timeout):
     """Compile all of `scope` in one graph, and hand the server it links to the e2e leg. Returns the
     compiler's errors when it refused the tree, else []: the run that follows finds everything built."""
     t0 = time.time()
-    try:
-        r = sh([*cargo, "test", "--no-run", "--timings", *scope], cwd=tree, env=env, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        log("verdict=rust_one_build_timeout secs=%d" % (time.time() - t0))
-        return []
+    with tempfile.TemporaryDirectory(prefix="land-gate-build.") as d:
+        said, over = os.path.join(d, "artifacts"), threading.Event()
+        open(said, "w").close()
+        watch = threading.Thread(target=hand_over_server, args=(tree, said, over, t0), daemon=True)
+        if tree not in _base_trees:
+            watch.start()
+        try:
+            r = sh(["bash", "-c", 'out=$1; shift; exec "$@" > "$out"', "-", said, *cargo, "test", "--no-run", "--timings",
+                    "--message-format=json-render-diagnostics", *scope], cwd=tree, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log("verdict=rust_one_build_timeout secs=%d" % (time.time() - t0))
+            return []
+        finally:
+            over.set()
+            if watch.is_alive():
+                watch.join()
     log_build(env["CARGO_TARGET_DIR"], time.time() - t0, r.returncode, t0 - 1)
-    # Cargo links a package's programs whenever it builds one of its integration tests.
-    dirs = {v: k for k, v in crate_pkgs(tree).items()}
-    tests = {scope[i + 1] for i, f in enumerate(scope[:-1]) if f == "--test"}
-    served = "--workspace" in scope or bool(tests & test_targets(tree, dirs.get("amux-server", "-")))
-    binp = os.path.join(env["CARGO_TARGET_DIR"], "debug", "amux-server")
-    if r.returncode == 0 and served and tree not in _base_trees and os.access(binp, os.X_OK):
-        _server.update(tree=tree, path=binp)
     return compile_errors(r.stdout + r.stderr) if r.returncode else []
+
+
+def server_artifact(line):
+    """The program cargo says it has linked for amux-server, or None."""
+    if '"compiler-artifact"' not in line or '"amux-server"' not in line:
+        return None
+    try:
+        a = json.loads(line)
+    except ValueError:
+        return None
+    t = a.get("target") or {}
+    if a.get("reason") == "compiler-artifact" and t.get("name") == "amux-server" and "bin" in (t.get("kind") or []) \
+            and not (a.get("profile") or {}).get("test"):
+        return a.get("executable")
+    return None
+
+
+def hand_over_server(tree, said, over, t0):
+    """Give the e2e leg the server the moment cargo reports it linked. The unit-test harness of the
+    same crate takes 25 to 50 s longer, and the browser tests need nothing from it. Cargo reports a
+    program only once it is whole, and links it only when the package has an integration test to
+    build. What this build never links, the e2e leg builds for itself."""
+    with open(said, errors="replace") as f:
+        part = ""
+        while True:
+            last = over.is_set()  # read once more after the build ends, for its final lines
+            chunk = f.read()
+            if chunk:
+                *lines, part = (part + chunk).split("\n")
+                for l in lines:
+                    exe = server_artifact(l)
+                    if exe and os.access(exe, os.X_OK):
+                        _server.update(tree=tree, path=exe)
+                        log("verdict=e2e_server_linked secs=%d" % (time.time() - t0))
+                        _server["ready"].set()
+                        return
+            if last:
+                return
+            over.wait(0.5)
 
 
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
