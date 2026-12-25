@@ -1252,7 +1252,132 @@ def check_disk(b: dict, command: str, session: str) -> tuple[int, str]:
     return 0, ""
 
 
-def check_resources(b: dict, command: str, session: str) -> tuple[int, str]:
+# ---- the slow lane (owner, 2026-12-25) -------------------------------------------
+#
+# "I dont want other workers to stop, I want them to just be slower ... slower not
+# refused". At critical the guard used to refuse a heavy command, so the worker
+# stopped until the load fell or overrode the rule by hand. With
+# `critical_action = "slow"` it rewrites the command instead, putting one line in
+# front of it: this file with --slow-lane, which waits for a turn, moves the
+# command's own shell to the slow cores (everything it starts follows), and returns.
+#
+# - The wait for a turn is SLOW_WAIT_S at most; then it runs anyway, slowly.
+# - A starred worker (high priority) has a turn of its own and keeps the fast cores.
+# - MEMORY is the exception. A slower build needs as much memory as a fast one, and
+#   a Mac that runs out stops everyone. While memory itself is critical a command
+#   waits up to MEMORY_WAIT_S, one at a time, and then ends with exit 75, not run.
+# - Only where Claude already runs commands without asking (bypassPermissions):
+#   a rewritten command has to be allowed by the hook, and this must never answer a
+#   permission prompt for anyone. Elsewhere it is refused as before.
+
+SLOW_WAIT_S = 60
+MEMORY_WAIT_S = 480
+SLOW_TIMEOUT_MS = 600_000   # the most a Claude command may take; a slow one needs it
+REWRITTEN: dict | None = None
+
+
+def memory_critical(sample: dict, cfg: dict) -> list[str]:
+    """The critical reasons that are about memory, empty when only load is high."""
+    level, reasons = classify({k: v for k, v in sample.items() if k not in ("load5", "load_per_core")}, cfg)
+    return reasons if level == "critical" else []
+
+
+def is_starred(session: str) -> bool:
+    """High priority, by the reader every line shares. Unreadable is not starred."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("worker_priority", os.path.join(amux_home(), "bin", "worker_priority.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.priority(session, amux_home()) == "high"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def slow_input(ti: dict, session: str) -> dict:
+    """The same tool call with the lane in front of its command."""
+    import shlex
+    lane = f"python3 {shlex.quote(os.path.abspath(__file__))} --slow-lane $$ {shlex.quote(session)} || exit 75\n"
+    out = {**ti, "command": lane + str(ti.get("command") or "")}
+    if not ti.get("run_in_background"):
+        out["timeout"] = SLOW_TIMEOUT_MS
+    return out
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
+def take_turn(path: str, pid: int) -> bool:
+    """Hold `path` for `pid`. It frees itself when that process is gone."""
+    try:
+        with open(path) as fh:
+            holder = int(fh.read().strip() or 0)
+        if holder and holder != pid and _alive(holder):
+            return False
+        os.unlink(path)
+    except (OSError, ValueError):
+        pass
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        return False
+    os.write(fd, str(pid).encode())
+    os.close(fd)
+    return True
+
+
+def slow_down(pid: int) -> bool:
+    """Run `pid`, and what it starts from now on, on the slow cores (macOS), or at
+    the lowest priority elsewhere."""
+    try:
+        if sys.platform == "darwin":
+            import ctypes
+            # setpriority(PRIO_DARWIN_PROCESS, pid, PRIO_DARWIN_BG): what `taskpolicy -b -p` does
+            return ctypes.CDLL(None).setpriority(4, pid, 0x1000) == 0
+        os.setpriority(os.PRIO_PROCESS, pid, 19)
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
+def slow_lane(pid: int, session: str, sleep=time.sleep, clock=time.monotonic) -> int:
+    """Wait for a turn, slow the shell `pid`, and say what happened. 0 to run."""
+    try:
+        cfg = next((b.get("resources") or {} for b in load_registry()[0] if b.get("kind") == "resources"), {})
+    except Exception:  # noqa: BLE001 - the command must not be lost to this file
+        cfg = {}
+    star = is_starred(session)
+    lane = os.path.join(amux_home(), "locks", "slow-lane")
+    os.makedirs(lane, exist_ok=True)
+    slot, began, got = os.path.join(lane, "starred" if star else "others"), clock(), False
+    while True:
+        short = memory_critical(host_sample(), cfg)
+        got = got or take_turn(slot, pid)
+        waited = clock() - began
+        if not short and (got or waited >= SLOW_WAIT_S):
+            break
+        if waited >= MEMORY_WAIT_S:
+            log({"verdict": "resources_memory_not_run", "boundary": "resources", "reasons": short, "waited_s": round(waited),
+                 "starred": star, "measured": True, "n_considered": 1})
+            sys.stderr.write(f"amux: not run. This Mac has been out of memory for {round(waited / 60)} min ({'; '.join(short)}). Try again later.\n")
+            return 75
+        sleep(2)
+    slowed = False if star else slow_down(pid)
+    log({"verdict": "resources_slowed", "boundary": "resources", "starred": star, "slowed": slowed, "turn": got,
+         "waited_s": round(waited), "measured": True, "n_considered": 1})
+    where = "first, because this worker is starred" if star else "on the slow cores" if slowed else "at its usual speed"
+    sys.stderr.write(f"amux: this Mac is overloaded, so this ran {where}" + (f" after waiting {round(waited)} s" if waited >= 2 else "") + ".\n")
+    return 0
+
+
+def check_resources(b: dict, command: str, session: str, payload: dict | None = None) -> tuple[int, str]:
     cfg = b.get("resources") or {}
     if not any(search(p, command) for p in cfg.get("heavy") or []):
         return 0, ""
@@ -1265,6 +1390,13 @@ def check_resources(b: dict, command: str, session: str) -> tuple[int, str]:
         why = next(g for g in ack.groups()[1:] if g is not None)
         log({**base, "verdict": "resources_acknowledged", "ack": redact(why)})
         return _disk_after(b, command, session)
+    if level == "critical" and cfg.get("critical_action") == "slow" and (payload or {}).get("permission_mode") == "bypassPermissions":
+        code, msg = _disk_after(b, command, session)
+        if not code:
+            global REWRITTEN
+            REWRITTEN = slow_input(payload.get("tool_input") or {}, session)
+            log({**base, "verdict": "resources_slow_lane"})
+        return code, msg
     if level == "critical":
         log({**base, "verdict": "resources_refused"})
         usage = my_usage(session)
@@ -1746,6 +1878,15 @@ def check_redirect(b: dict, tool: str) -> tuple[int, str]:
 
 
 def main() -> None:
+    global WORKER, WORKER_ISOLATED
+    if len(sys.argv) == 4 and sys.argv[1] == "--slow-lane":
+        WORKER = sys.argv[3]
+        try:
+            code = slow_lane(int(sys.argv[2]), sys.argv[3])
+        except Exception as e:  # noqa: BLE001 - a broken lane must not lose the command
+            log({"level": "WARN", "verdict": "resources_slow_lane_failed", "error": str(e)[:300], "measured": False, "n_considered": 0})
+            code = 0
+        sys.exit(code)
     if len(sys.argv) == 3 and sys.argv[1] == "--measure-disk":
         # The detached measurement disk_usage() starts. Bounded so a wedged
         # filesystem cannot leave it running; the lock is removed either way.
@@ -1768,7 +1909,6 @@ def main() -> None:
     session = os.environ.get("AMUX_SESSION", "")
     isolated_env = os.environ.get("AMUX_ISOLATED_WORKER", "") if not session else ""
     session = session or isolated_env
-    global WORKER, WORKER_ISOLATED
     WORKER, WORKER_ISOLATED = session, bool(isolated_env)
     if not session and os.environ.get("AMUX_BOUNDARIES_FORCE") != "1":
         sys.exit(0)  # not an amux worker
@@ -1828,7 +1968,7 @@ def main() -> None:
                 )
                 sys.exit(2)
         if b.get("kind") == "resources" and tool == "Bash" and command:
-            code, msg = check_resources(b, command, session)
+            code, msg = check_resources(b, command, session, payload)
             if code:
                 sys.stderr.write(msg)
                 sys.exit(code)
@@ -1870,6 +2010,10 @@ def main() -> None:
             if code:
                 sys.stderr.write(msg)
                 sys.exit(code)
+    # Last, so a command any boundary refuses is refused, never rewritten.
+    if REWRITTEN is not None:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+            "permissionDecisionReason": "amux: the machine is overloaded, so this runs in the slow lane", "updatedInput": REWRITTEN}}))
     sys.exit(0)
 
 

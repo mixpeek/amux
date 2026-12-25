@@ -245,9 +245,12 @@ saturate first. Cap big transfers (`curl --limit-rate`, `rclone --bwlimit`,
 `gsutil -o GSUtil:parallel_thread_count=1`), avoid parallel pulls and pushes of
 large images, models, datasets and videos, and move bulk data on cloud hardware
 instead of through this Mac. When the
-machine is critical, heavy commands are refused until it recovers; if the work
-truly cannot wait, rerun with AMUX_RESOURCES_ACK="<why>" in front of the
-command, and that reason is recorded. Disk is budgeted per worker: your scratch
+machine is critical, heavy commands still run, but slower: each waits up to a
+minute for a turn and then runs on the slow cores, and a starred worker's go
+first on the fast ones. Expect it to take longer; do not start it again. Only
+when memory itself runs out does one wait up to 8 minutes and then end with exit
+75, not run. AMUX_RESOURCES_ACK="<why>" in front of a command skips the slow
+lane, and that reason is recorded. Disk is budgeted per worker: your scratch
 (~/.amux/tmp/<you>, plus AMUX_WORKER_DISK_PATHS) is measured against
 AMUX_WORKER_DISK_GB (default below). Past 80% heavy commands warn; past the
 budget they are refused until you delete what you no longer need (finished
@@ -255,7 +258,7 @@ build targets first; give your subagents one shared CARGO_TARGET_DIR). An
 override is AMUX_DISK_ACK="<why>" in front of the command, recorded the same way.
 """
 enforced_by = [
-  "hook: boundary-guard (heavy commands refused at critical pressure)",
+  "hook: boundary-guard (heavy commands run in the slow lane at critical pressure; refused where Claude asks before each command)",
   "hook: boundary-guard (heavy commands refused past the worker's disk budget, AMUX_WORKER_DISK_GB)",
   "server: host_guard holds automated dispatch at critical (runtime_jobs/host_guard.rs)",
   "server: worker admission refuses new starts under memory pressure (api/health.rs)",
@@ -281,6 +284,8 @@ heavy_allow_examples = ["cargo fmt", "git status", "AMUX_RESOURCES_ACK='prod fix
 # Host thresholds. Load is the 5-minute average per logical core; swap is the
 # used fraction; memory level is macOS kern.memorystatus_vm_pressure_level
 # (1 normal, 2 warn, 4 critical).
+# At critical: "slow" runs a heavy command in the slow lane, "refuse" stops it.
+critical_action = "slow"
 load_per_core_strained = 1.5
 load_per_core_critical = 2.5
 swap_used_strained = 0.85

@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,11 +68,12 @@ USAGE_OK = json.dumps({"measured": True, "available": True, "limits": [
     {"kind": "session", "percent": 40, "resets_at": "2026-10-19T01:40:00+00:00", "scope": None},
     {"kind": "weekly_all", "percent": 60, "resets_at": "2026-10-25T01:00:00+00:00", "scope": None}]})
 last_stderr = ""
+last_stdout = ""
 
 
 def run_payload(pl: dict, home: str, env_extra: dict | None = None, registry: str = REGISTRY) -> tuple[int, list[dict]]:
     """env_extra values of None remove that variable."""
-    global last_stderr
+    global last_stderr, last_stdout
     env = {k: v for k, v in os.environ.items() if not k.startswith("AMUX_")}
     env.update({"AMUX_HOME": home, "AMUX_SESSION": "boundary-test", "AMUX_BOUNDARIES_FILE": registry,
                 "AMUX_BOUNDARIES_HOST_SAMPLE": OK, "AMUX_USAGE_SAMPLE": USAGE_OK})
@@ -82,13 +84,89 @@ def run_payload(pl: dict, home: str, env_extra: dict | None = None, registry: st
         os.remove(log)
     p = subprocess.run([sys.executable, GUARD], input=json.dumps(pl), text=True,
                        capture_output=True, env=env, timeout=20)
-    last_stderr = p.stderr
+    last_stderr, last_stdout = p.stderr, p.stdout
     events = [json.loads(l) for l in open(log)] if os.path.exists(log) else []
     return p.returncode, events
 
 
 def run(example: str, home: str, env_extra: dict | None = None, registry: str = REGISTRY) -> tuple[int, list[dict]]:
     return run_payload(payload(example), home, env_extra, registry)
+
+
+def slow_lane_cases(b: dict, home: str) -> None:
+    """The owner's "slower not refused" (2026-12-25): the shipped rewrite, run."""
+    low = {"AMUX_BOUNDARIES_HOST_SAMPLE": CRITICAL}
+    ask = {"tool_name": "Bash", "permission_mode": "bypassPermissions", "tool_input": {"command": "true cargo build; echo ran $((40+2)); ps -o pri= -p $$", "description": "d", "timeout": 5000}}
+
+    def hook(pl: dict, extra: dict) -> tuple[int, dict, list[dict]]:
+        code, ev = run_payload(pl, home, extra)
+        return code, (json.loads(last_stdout).get("hookSpecificOutput") or {} if last_stdout.strip() else {}), ev
+
+    code, out, ev = hook(ask, low)
+    new = out.get("updatedInput") or {}
+    expect("critical load rewrites, not refuses", code == 0 and out.get("permissionDecision") == "allow" and any(e.get("verdict") == "resources_slow_lane" for e in ev), f"exit {code} {out}")
+    expect("the command itself is kept, with time to finish", new.get("command", "").endswith("\n" + ask["tool_input"]["command"]) and new.get("timeout") == 600000 and new.get("description") == "d", str(new))
+    code, out, _ = hook({**ask, "tool_input": {**ask["tool_input"], "run_in_background": True}}, low)
+    expect("a background command keeps its own timeout", (out.get("updatedInput") or {}).get("timeout") == 5000, str(out))
+    code, out, _ = hook({**ask, "permission_mode": "default"}, low)
+    expect("where Claude asks first, nothing is approved for the user", code == 2 and not out, f"exit {code} {out}")
+    code, out, _ = hook(ask, {})
+    expect("an ok machine changes nothing", code == 0 and not out, f"exit {code} {out}")
+    deny = next(ex for x in tomllib.load(open(REGISTRY, "rb"))["boundary"] for r in x.get("deny") or [] if not r.get("requires_receipt") for ex in r.get("block_examples") or [] if not ex.startswith(("read:", "write:", "{")))
+    code, out, _ = hook({**ask, "tool_input": {"command": "cargo build; " + deny}}, low)
+    expect("a command another boundary refuses is still refused", code == 2 and not out, f"exit {code} {deny}")
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AMUX_")}
+    env.update({"AMUX_HOME": home, "AMUX_SESSION": "boundary-test", "AMUX_BOUNDARIES_FILE": REGISTRY, **low})
+    for shell in ("bash", "zsh"):
+        if not shutil.which(shell):
+            continue
+        p = subprocess.run([shell, "-c", new["command"]], capture_output=True, text=True, env=env, timeout=30)
+        pri = p.stdout.split()[-1] if p.stdout.split() else ""
+        expect(f"{shell}: it runs, on the slow cores", p.returncode == 0 and "ran 42" in p.stdout and (sys.platform != "darwin" or pri == "4") and "overloaded" in p.stderr, f"{p.returncode} {p.stdout!r} {p.stderr!r}")
+
+    os.makedirs(os.path.join(home, "bin"), exist_ok=True)
+    reader = os.path.join(home, "bin", "worker_priority.py")
+    with open(reader, "w") as fh:
+        fh.write("def priority(w, home):\n    return 'high'\n")
+    p = subprocess.run(["bash", "-c", new["command"]], capture_output=True, text=True, env=env, timeout=30)
+    os.unlink(reader)
+    expect("a starred worker's runs on the fast cores", "ran 42" in p.stdout and p.stdout.split()[-1] != "4" and "starred" in p.stderr, f"{p.stdout!r} {p.stderr!r}")
+
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bg", GUARD)
+    bg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bg)
+    old = dict(os.environ)
+    os.environ.update({"AMUX_HOME": home, "AMUX_BOUNDARIES_FILE": REGISTRY})
+    try:
+        t = [0.0]
+        def tick(s):
+            t[0] += s
+        me = subprocess.Popen(["sleep", "60"])
+        other = subprocess.Popen(["sleep", "60"])
+        slot = os.path.join(home, "locks", "slow-lane", "others")
+        with open(slot, "w") as fh:
+            fh.write(str(other.pid))
+        os.environ["AMUX_BOUNDARIES_HOST_SAMPLE"] = CRITICAL
+        code = bg.slow_lane(me.pid, "w", tick, lambda: t[0])
+        expect("a taken turn delays a command and never stops it", code == 0 and bg.SLOW_WAIT_S <= t[0] <= bg.SLOW_WAIT_S + 4, f"{code} after {t[0]}")
+        other.kill(); other.wait()
+        t[0] = 0.0
+        expect("a finished holder's turn is free at once", bg.slow_lane(me.pid, "w", tick, lambda: t[0]) == 0 and t[0] == 0, f"after {t[0]}")
+        t[0] = 0.0
+        os.environ["AMUX_BOUNDARIES_HOST_SAMPLE"] = json.dumps({"ncpu": 10, "load5": 1, "mem_level": 4})
+        expect("memory running out waits, then does not run", bg.slow_lane(me.pid, "w", tick, lambda: t[0]) == 75 and t[0] >= bg.MEMORY_WAIT_S, f"after {t[0]}")
+        t[0] = 0.0
+        def recover(s):
+            tick(s)
+            if t[0] >= 100:
+                os.environ["AMUX_BOUNDARIES_HOST_SAMPLE"] = CRITICAL
+        expect("and runs once memory recovers", bg.slow_lane(me.pid, "w", recover, lambda: t[0]) == 0 and t[0] < 110, f"after {t[0]}")
+        me.kill(); me.wait()
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
 
 
 def conversation(home: str, name: str, running: int, finished: int = 0, stale: int = 0, no_meta_cold: int = 0,
@@ -897,6 +975,8 @@ def main() -> int:
                     expect(f"{b['id']} allows at critical: {ex[:60]}", code == 0, f"exit {code}")
                 code, ev = run("AMUX_RESOURCES_ACK=\"hotfix\" cargo build", home, {"AMUX_BOUNDARIES_HOST_SAMPLE": CRITICAL})
                 expect(f"{b['id']} records an acknowledged heavy command", code == 0 and any(e.get("verdict") == "resources_acknowledged" and e.get("ack") == "hotfix" for e in ev), f"exit {code} {ev}")
+                if res.get("critical_action") == "slow":
+                    slow_lane_cases(b, home)
                 # Disk budget (mxp-gs12 review, 2026-10-18), each verdict with its twin.
                 GB = 1024 ** 3
                 def sample(used, measured=True):
