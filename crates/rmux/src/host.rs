@@ -80,7 +80,12 @@ struct State {
     closing: bool,
 }
 
-struct Viewer { id: u64, out: SyncSender<Vec<u8>> }
+struct Viewer {
+    id: u64,
+    out: SyncSender<Vec<u8>>,
+    /// Gets what the program prints, as it prints it. Otherwise [`Host::fit`] draws for it.
+    raw: bool,
+}
 
 pub struct Host { spec: Spec, master: AtomicI32, state: Mutex<State>, typing: Mutex<()>, waiting: Condvar, changed: Condvar }
 
@@ -189,7 +194,7 @@ impl Host {
             if st.log.as_ref().is_some_and(Log::waiting) { self.waiting.notify_one(); }
             if st.pipe.as_ref().is_some_and(|(p, _)| matches!(p.try_send(got.to_vec()), Err(TrySendError::Disconnected(_)))) { st.pipe = None; }
             // A viewer that cannot keep up is let go; it never slows the program.
-            if !st.viewers.is_empty() { st.viewers.retain(|v| v.out.try_send(got.to_vec()).is_ok()); }
+            if !st.viewers.is_empty() { st.viewers.retain(|v| !v.raw || v.out.try_send(got.to_vec()).is_ok()); }
             drop(st);
             if !reply.is_empty() { self.put(m, &reply); }
         }
@@ -566,6 +571,11 @@ impl Host {
         let (tx, rx) = sync_channel::<Vec<u8>>(1024);
         static ID: AtomicU64 = AtomicU64::new(1);
         let id = ID.fetch_add(1, Ordering::Relaxed);
+        // A worker's size is its own: what it prints at the width of whoever looks in stays
+        // that wide for everyone after (owner, 2026-12-25). Any other terminal takes its
+        // viewer's size, as tmux does.
+        let fits = self.spec.fleet;
+        let was = self.lock().size;
         // The history first, so the viewer's own terminal can scroll back through it.
         let first = {
             let mut st = self.lock();
@@ -575,10 +585,15 @@ impl Host {
                 for k in sc.history().iter().skip(sc.history().len().saturating_sub(VIEW_HISTORY)) { b.extend(&k.bytes[..]); b.extend(b"\x1b[m\r\n"); }
                 b.extend(b"\r\n".repeat(st.size.0 as usize));
             }
-            b.extend(st.parser.screen().state_formatted());
-            st.viewers.push(Viewer { id, out: tx });
+            if !fits { b.extend(st.parser.screen().state_formatted()); }
+            st.viewers.push(Viewer { id, out: tx, raw: !fits });
             b
         };
+        let want = Arc::new(Mutex::new((0u16, 0u16)));
+        if fits {
+            let (h, want) = (self.clone(), want.clone());
+            std::thread::spawn(move || h.fit(id, &want));
+        }
         let Ok(mut w) = s.try_clone() else { return };
         std::thread::spawn(move || {
             if w.write_all(&first).is_err() { return }
@@ -587,13 +602,63 @@ impl Host {
         });
         while let Ok((kind, b)) = wire::recv(&mut s) {
             match (kind, b.as_slice()) {
+                (1, [a, b, c, d]) if fits => {
+                    *want.lock().unwrap_or_else(|e| e.into_inner()) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
+                    self.changed.notify_all();
+                }
                 (1, [a, b, c, d]) if !self.lock().manual => self.resize(u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d])),
                 (0, keys) => { self.write_keys(keys); }
                 _ => {}
             }
         }
-        self.lock().viewers.retain(|v| v.id != id);
+        let last = { let mut st = self.lock(); st.viewers.retain(|v| v.id != id); st.viewers.is_empty() };
+        self.changed.notify_all();
+        // A full-screen program was given this viewer's size (`fit`).
+        if fits && last { self.resize(was.0, was.1); }
         crate::hang_up(&s);
+    }
+
+    /// Draw a worker's terminal for one viewer, in the viewer's own size, until it leaves.
+    /// At the same size it is passed what the program prints. A full-screen program lays
+    /// itself out by its size, so it is given the viewer's, and its own again after.
+    fn fit(self: Arc<Self>, id: u64, want: &Mutex<(u16, u16)>) {
+        let size = || *want.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut seen, mut drawn, mut shown): (u64, (u16, u16), Option<vt100::Screen>) = (0, (0, 0), None);
+        // Asked once for each size: two viewers of a full-screen program would else take turns.
+        let mut asked = (0, 0);
+        loop {
+            let (mut st, _) = self.changed.wait_timeout_while(self.lock(), Duration::from_secs(5), |s| {
+                s.version == seen && size() == drawn && s.viewers.iter().any(|v| v.id == id)
+            }).unwrap_or_else(|e| e.into_inner());
+            let now = size();
+            if !st.viewers.iter().any(|v| v.id == id) { return }
+            if now.0 == 0 || now.1 == 0 || (st.version == seen && now == drawn) { continue }
+            let full = st.parser.screen().alternate_screen();
+            if !full { asked = (0, 0); }
+            if full && now != st.size && asked != now && !st.manual {
+                asked = now;
+                drop(st);
+                self.resize(now.0, now.1);
+                continue;
+            }
+            let raw = now == st.size;
+            let was_raw = st.viewers.iter().any(|v| v.id == id && v.raw);
+            let mut b = vec![];
+            if raw && (!was_raw || drawn != now) {
+                b = b"\x1b[H\x1b[2J".to_vec();
+                b.extend(st.parser.screen().state_formatted());
+                shown = None;
+            } else if !raw {
+                let next = fitted(st.parser.screen(), now.0, now.1);
+                b = match &shown { Some(p) if drawn == now => next.state_diff(p), _ => [b"\x1b[H\x1b[2J".to_vec(), next.state_formatted()].concat() };
+                shown = Some(next);
+            }
+            (seen, drawn) = (st.version, now);
+            // Under the lock, so nothing the program prints comes between.
+            st.viewers.retain_mut(|v| { if v.id != id { return true } v.raw = raw; b.is_empty() || v.out.try_send(std::mem::take(&mut b)).is_ok() });
+            drop(st);
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 
     fn serve(self: &Arc<Self>, mut s: UnixStream) {
@@ -650,6 +715,24 @@ pub fn rewrap(p: &mut vt100::Parser<Asks>, rows: u16, cols: u16, keep: usize) {
     new.process(&modes);
     if hidden { new.process(b"\x1b[?25l"); }
     *p = new;
+}
+
+/// A screen laid out in another size: long lines wrap, the last rows are the ones kept,
+/// and a rule drawn across the whole width is as wide as the new one.
+fn fitted(sc: &vt100::Screen, rows: u16, cols: u16) -> vt100::Screen {
+    let (r, c) = sc.size();
+    let mut t = vt100::Parser::new_with_callbacks(r, c, 0, Asks::default());
+    t.process(&sc.state_formatted());
+    for i in (0..r).filter(|_| cols < c) {
+        let mut text = Vec::new();
+        plain(&sc.line(i).0, &mut text, true);
+        let text = String::from_utf8_lossy(&text);
+        if text.chars().filter(|x| *x == '\u{2500}').count() * 2 > c as usize { t.process(format!("\x1b[{};{}H\x1b[K", i + 1, cols + 1).as_bytes()); }
+    }
+    let (y, x) = sc.cursor_position();
+    t.process(format!("\x1b[{};{}H", y + 1, x + 1).as_bytes());
+    rewrap(&mut t, rows, cols, 0);
+    t.screen().clone()
 }
 
 /// Everything on a screen, history first, and how much of it is history.
@@ -889,5 +972,19 @@ mod tests {
         assert!(works_in(&d, 10), "and one running a line");
         assert!(works_in(&d, 99), "what cannot be read is not called idle");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_wide_screen_fits_a_narrow_viewer_with_every_word() {
+        let mut p = vt100::Parser::new_with_callbacks(12, 60, 100, Asks::default());
+        p.process(format!("one two three four five six seven eight nine ten eleven\r\nshort\r\n{}\r\n\u{276f} hi", "\u{2500}".repeat(60)).as_bytes());
+        let f = fitted(p.screen(), 10, 20);
+        let text = f.contents();
+        assert_eq!(text.replace('\n', ""), format!("one two three four five six seven eight nine ten elevenshort{}\u{276f} hi", "\u{2500}".repeat(20)), "{text}");
+        assert_eq!(f.cursor_position(), (5, 4), "after what is being typed");
+        // Fewer rows: the newest are the ones seen.
+        assert!(fitted(p.screen(), 3, 20).contents().ends_with("\u{276f} hi"));
+        // A wider viewer sees the same lines.
+        assert_eq!(fitted(p.screen(), 20, 100).contents().lines().count(), 4);
     }
 }
