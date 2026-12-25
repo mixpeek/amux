@@ -10640,6 +10640,9 @@ function _workerActionDefinitions(s) {
     provider === 'claude' ? { key: 'effort', icon: (_icon('brain')),
       label: 'Effort' + (effort ? ': ' + effort : ' (default)'),
       run: "editField('" + name + "','effort','" + escJs(effort || '') + "','" + escJs(provider) + "')" } : null,
+    { key: 'priority', icon: (_icon('arrow-up-down')), label: 'Priority',
+      title: 'Go ahead of other workers for the CPU, builds and landing, or give way to them',
+      run: "closeAllMenus();_workerPriorityPick('" + name + "')" },
     { key: 'yolo', icon: s.yolo ? (_icon('square-check')) : (_icon('square')), label: 'YOLO mode',
       run: "toggleYolo('" + name + "')" },
     { key: 'isolated', icon: s.isolated ? (_icon('square-check')) : (_icon('square')),
@@ -19314,11 +19317,41 @@ function _workerPrimaryConfigurationsHTML(name) {
 // value is what a worker follows until it is given its own here.
 const _workerResources = {};   // name -> the worker block of /api/resources
 const _WORKER_PRIORITIES = [
-  { id: 'high', label: 'High', note: 'Goes ahead of other workers.' },
+  { id: 'high', label: 'High', note: 'Goes ahead of other workers for the CPU, builds and landing.' },
   { id: 'normal', label: 'Normal', note: 'Shares the CPU equally with other workers.' },
   { id: 'low', label: 'Low', note: 'Gives way when other workers are busy.' },
   { id: 'background', label: 'Background', note: 'Only the slower cores, and slower disk use.' },
 ];
+function _workerPriorityText(id, until) {
+  const x = _WORKER_PRIORITIES.find(p => p.id === id) || _WORKER_PRIORITIES[1];
+  return x.label + (until ? ' until ' + _fmtResetTime(until) : '');
+}
+// The server's words for a priority that is set and does not reach the worker's commands.
+function _workerPriorityUnreached(w) {
+  return w && w.priority_in_force === false && w.priority !== 'normal' ? w.priority_in_force_why || '' : '';
+}
+// One dialog for Metrics, the worker's menu and Configurations.
+async function _workerPriorityPick(name) {
+  const r = await fetch(API + '/api/metrics/workers/priority?worker=' + encodeURIComponent(name), { headers: _authHeaders(), signal: AbortSignal.timeout(20000) }).catch(() => null);
+  const w = r && r.ok ? await r.json() : null;
+  if (!w) { showToast('Priority not read; try again', 'error'); return; }
+  const own = w.priority_from === 'worker';
+  const eight = new Date(); eight.setHours(8, 0, 0, 0);
+  if (eight <= new Date()) eight.setDate(eight.getDate() + 1);
+  const ends = [['', 'Until I change it'], [Math.floor(Date.now() / 1000) + 7200, '2 hours'], [Math.floor(eight / 1000), 'Until ' + _fmtResetTime(eight / 1000)]];
+  if (own && w.priority_until) ends.unshift([w.priority_until, 'Until ' + _fmtResetTime(w.priority_until) + ' (now)']);
+  const opt = (v, label, on) => '<option value="' + esc(String(v)) + '"' + (on ? ' selected' : '') + '>' + esc(label) + '</option>';
+  const shown = showFormModal('Priority of ' + name,
+    '<label class="ui-field">Priority<select id="wprio-level" class="input">'
+    + _WORKER_PRIORITIES.map(x => opt(x.id, x.label + ': ' + x.note, x.id === w.priority)).join('')
+    + (own ? opt('', 'Same as its group or the global setting', false) : '') + '</select></label>'
+    + '<label class="ui-field" style="margin-top:var(--space-3);">For how long<select id="wprio-until" class="input">'
+    + ends.map((e, i) => opt(e[0], e[1], i === 0)).join('') + '</select></label>'
+    + (_workerPriorityUnreached(w) ? '<div class="ui-help" style="margin-top:var(--space-3);">' + esc(_workerPriorityUnreached(w)) + '</div>' : ''));
+  if (!await shown) return;
+  const level = document.getElementById('wprio-level').value;
+  await _workerResourceSet(name, 'AMUX_WORKER_PRIORITY', level || null, document.getElementById('wprio-until').value);
+}
 function _workerResourcesHTML(name) {
   const d = _workerResources[name];
   if (!d) return '<div class="worker-config-row"><div class="worker-config-copy"><div class="worker-config-note">Loading\u2026</div></div></div>';
@@ -19327,6 +19360,7 @@ function _workerResourcesHTML(name) {
   const src = k => from[k] === 'worker' ? 'Set for this worker.' : from[k] ? 'From ' + from[k] + '.' : '';
   const reset = (k, key) => from[k] === 'worker' ? ' <button class="btn worker-config-btn" onclick="event.stopPropagation();_workerResourceSet(\'' + q + '\',\'' + key + '\',null)">Reset</button>' : '';
   const prio = _WORKER_PRIORITIES.find(x => x.id === p.priority) || _WORKER_PRIORITIES[1];
+  const until = d.priority || {};
   const prioButtons = _WORKER_PRIORITIES.map(x => '<button class="btn worker-config-btn' + (x.id === prio.id ? ' primary' : '') + '" title="' + esc(x.note) + '" aria-pressed="' + (x.id === prio.id) + '"'
     + ' onclick="event.stopPropagation();_workerResourceSet(\'' + q + '\',\'AMUX_WORKER_PRIORITY\',\'' + x.id + '\')">' + esc(x.label) + '</button>').join(' ');
   const gb = mb => (mb / 1000).toFixed(1) + ' GB';
@@ -19334,7 +19368,8 @@ function _workerResourcesHTML(name) {
     : d.measured ? 'Using ' + (d.cpu_percent / 100).toFixed(1) + ' cores, ' + (d.rss_mb / 1000).toFixed(1) + ' GB of memory' : 'Not running';
   const rows = [
     _workerConfigurationRow('resource_now', 'Right now', now, w && w.wanted_cores >= 0.2 ? 'Waiting for a CPU ' + Math.round(w.waiting_percent) + '% of the time.' : '', ''),
-    _workerConfigurationRow('resource_priority', 'CPU priority', prio.label, [prio.note, src('priority')].filter(Boolean).join(' '), prioButtons + reset('priority', 'AMUX_WORKER_PRIORITY')),
+    _workerConfigurationRow('resource_priority', 'Priority', _workerPriorityText(p.priority, until.priority_until), [prio.note, src('priority'), _workerPriorityUnreached(until)].filter(Boolean).join(' '),
+      prioButtons + ' <button class="btn worker-config-btn" onclick="event.stopPropagation();_workerPriorityPick(\'' + q + '\')">End time</button>' + reset('priority', 'AMUX_WORKER_PRIORITY')),
     _workerConfigurationRow('resource_cpus', 'Cores per command', p.cpus_in_force ? String(p.cpus_in_force) : 'No limit',
       ['How many cores a build or test run is told to use.', src('cpus')].filter(Boolean).join(' '),
       '<button class="btn worker-config-btn" onclick="event.stopPropagation();_workerResourceEdit(\'' + q + '\',\'cpus\')">Edit</button>' + reset('cpus', 'AMUX_WORKER_CPUS')),
@@ -19352,22 +19387,34 @@ function _workerResourcesDraw(name) {
 }
 async function _workerResourcesLoad(name) {
   try {
-    const r = await fetch(API + '/api/resources?worker=' + encodeURIComponent(name), { headers: _authHeaders(), signal: AbortSignal.timeout(20000) });
+    const get = u => fetch(API + u + encodeURIComponent(name), { headers: _authHeaders(), signal: AbortSignal.timeout(20000) });
+    const [r, pr] = await Promise.all([get('/api/resources?worker='), get('/api/metrics/workers/priority?worker=').catch(() => null)]);
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    _workerResources[name] = (await r.json()).worker || { error: 'the server sent no reading' };
+    const d = (await r.json()).worker || { error: 'the server sent no reading' };
+    // Where the priority comes from once its end time has passed, and when that is.
+    const prio = pr && pr.ok ? await pr.json().catch(() => null) : null;
+    if (prio && d.profile) {
+      d.priority = prio;
+      d.profile = { ...d.profile, priority: prio.priority, from: { ...(d.profile.from || {}), priority: prio.priority_from } };
+    }
+    _workerResources[name] = d;
   } catch (e) {
     _workerResources[name] = { error: _isTimeoutError(e) ? 'amux did not answer in 20s' : String(e.message || e) };
   }
   _workerResourcesDraw(name);
 }
-async function _workerResourceSet(name, key, value) {
+async function _workerResourceSet(name, key, value, until) {
+  const env = { [key]: value };
+  // Always written with the priority, so an old end time never ends a new choice.
+  if (key === 'AMUX_WORKER_PRIORITY') env.AMUX_WORKER_PRIORITY_UNTIL = value && until ? String(until) : null;
   try {
     const r = await fetch(API + '/api/scope', { method: 'PUT', headers: _authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ level: 'worker', name, capability: 'env', value: { [key]: value } }), _skipOutbox: true, signal: AbortSignal.timeout(20000) });
+      body: JSON.stringify({ level: 'worker', name, capability: 'env', value: env }), _skipOutbox: true, signal: AbortSignal.timeout(20000) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast('Not saved: ' + (d.error || ('HTTP ' + r.status)), 'error'); return; }
     showToast(value === null ? 'Reset; ' + name + ' follows its group or the global setting' : 'Saved; applies to the next command ' + name + ' runs');
   } catch (e) { showToast('Not saved: ' + (_isTimeoutError(e) ? 'amux did not answer in 20s' : 'amux is unreachable'), 'error'); return; }
+  if (_metricsMode === 'resources') _resourcesLiveLoad();
   await _workerResourcesLoad(name);
 }
 async function _workerResourceEdit(name, what) {
@@ -80172,10 +80219,13 @@ function _resourcesLoad() {
   clearInterval(_resourcesPoll);
   _resourcesPoll = setInterval(() => {
     if (_metricsMode !== 'resources') { clearInterval(_resourcesPoll); _resourcesPoll = null; return; }
-    fetch(API + '/api/metrics/workers/live').then(r => r.ok ? r.json() : null).then(d => {
-      if (d) { _resourcesLive = d; _resourcesRender(); }
-    }).catch(() => {});
+    _resourcesLiveLoad();
   }, 30000);
+}
+function _resourcesLiveLoad() {
+  return fetch(API + '/api/metrics/workers/live').then(r => r.ok ? r.json() : null).then(d => {
+    if (d) { _resourcesLive = d; _resourcesRender(); }
+  }).catch(() => {});
 }
 
 function _resourcesRender() {
@@ -80183,7 +80233,8 @@ function _resourcesRender() {
   if (!el) return;
   const live = _resourcesLive || {};
   const hist = _resourcesData || {};
-  const workers = (live.workers || []).slice().sort((a, b) => b.rss_kb - a.rss_kb);
+  const raised = w => w.priority === 'high' ? 1 : 0;   // above Normal first, then by memory
+  const workers = (live.workers || []).slice().sort((a, b) => raised(b) - raised(a) || b.rss_kb - a.rss_kb);
   const config = {
     max_concurrent_active: hist.max_concurrent_active || live.max_concurrent_active || null,
     max_rss_mb: hist.max_rss_mb || null,
@@ -80220,6 +80271,7 @@ function _resourcesRender() {
     h += '<table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">';
     h += '<thead><tr style="text-align:left;border-bottom:1px solid var(--border);">';
     h += '<th style="padding:var(--space-1-5) var(--space-2);">Worker</th>';
+    h += '<th style="padding:var(--space-1-5) var(--space-2);">Priority</th>';
     h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">RSS (MB)</th>';
     h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">CPU %</th>';
     h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">Processes</th>';
@@ -80232,13 +80284,17 @@ function _resourcesRender() {
       const pct = (w.rss_kb / maxRss) * 100;
       const over = rssLimit && w.rss_kb > rssLimit;
       const barColor = over ? 'var(--red)' : rssMb > 512 ? 'var(--yellow)' : 'var(--green)';
-      h += '<tr style="border-bottom:1px solid var(--border);">';
-      h += '<td style="padding:var(--space-1) var(--space-2);font-weight:500;white-space:nowrap;">' + esc(w.session) + '</td>';
+      const unreached = _workerPriorityUnreached(w);
+      h += '<tr data-resource-worker="' + esc(w.session) + '"' + (unreached ? '' : ' style="border-bottom:1px solid var(--border);"') + '>';
+      h += '<td class="res-worker" title="' + esc(w.session) + '">' + esc(w.session) + '</td>';
+      h += '<td class="res-priority"><button class="btn" aria-label="Priority of ' + esc(w.session) + ': ' + esc(_workerPriorityText(w.priority, w.priority_until)) + '" onclick="_workerPriorityPick(\'' + escJs(w.session) + '\')">' + esc(_workerPriorityText(w.priority, w.priority_until)) + '</button>'
+        + '<div class="res-from">' + esc(w.priority_from ? 'From ' + w.priority_from : 'Default') + '</div></td>';
       h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;' + (over ? 'color:var(--red);font-weight:600;' : '') + '">' + rssMb.toFixed(0) + '</td>';
       h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + w.cpu_pct.toFixed(1) + '</td>';
       h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + w.n_procs + '</td>';
       h += '<td style="padding:var(--space-1) var(--space-2);"><div style="height:10px;background:var(--border);border-radius:var(--radius-sm);overflow:hidden;"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:' + barColor + ';border-radius:var(--radius-sm);"></div></div></td>';
       h += '</tr>';
+      if (unreached) h += '<tr data-priority-unreached="' + esc(w.session) + '" style="border-bottom:1px solid var(--border);"><td colspan="6"><div class="res-note">' + esc(unreached) + '</div></td></tr>';
     });
     h += '</tbody></table></div>';
   } else {

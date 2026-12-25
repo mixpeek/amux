@@ -9972,6 +9972,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workerPriorityPick": {
+      "kind": "command._workerPriorityPick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workerResourceEdit": {
       "kind": "command._workerResourceEdit",
       "feedback_required": true,

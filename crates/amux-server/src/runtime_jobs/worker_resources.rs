@@ -103,6 +103,108 @@ fn runner_pids(ps_text: &str) -> Vec<u32> {
     }).collect()
 }
 
+/// Whether a worker's own commands run in its tool host, which is where its
+/// priority is applied (2026-12-25: a worker set to high had started before the
+/// host existed, its commands ran beside everyone's, and nothing said so).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Reach {
+    /// The pane's child: a restart changes it, and then nothing is known yet.
+    agent: u32,
+    /// None until one of its commands has been seen running.
+    in_host: Option<bool>,
+}
+
+fn reach_map() -> &'static std::sync::Mutex<HashMap<String, Reach>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Reach>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Whether `worker`'s commands run in its tool host, from the last sample that
+/// saw one. None when none has been seen since it started.
+pub fn commands_in_host(worker: &str) -> Option<bool> {
+    reach_map().lock().unwrap_or_else(|e| e.into_inner()).get(worker).and_then(|r| r.in_host)
+}
+
+/// Read each worker's [`Reach`] from `ps -axww -o pid=,ppid=,command=`.
+///
+/// Claude's commands begin by sourcing its shell snapshot. In a worker's pane,
+/// that text on a shell is a command running outside the host, and on
+/// `amux-tool-runner tool-run` it is one the host runs. A `tool-run --exec` is
+/// safe-cargo.sh, `amux land` or the pre-push hook moving itself there, which
+/// says nothing about the worker's other commands. The environment is not read:
+/// `ps e` does not show it reliably. With no command running, the last answer
+/// stands while the agent is the same process.
+fn reach_of(ps_text: &str, panes: &HashMap<u32, String>, before: &HashMap<String, Reach>) -> HashMap<String, Reach> {
+    let rows: Vec<(u32, u32, &str)> = ps_text.lines().filter_map(|l| {
+        let (pid, rest) = l.trim_start().split_once(char::is_whitespace)?;
+        let (ppid, command) = rest.trim_start().split_once(char::is_whitespace)?;
+        Some((pid.parse().ok()?, ppid.parse().ok()?, command.trim_start()))
+    }).collect();
+    let parents: HashMap<u32, u32> = rows.iter().map(|&(pid, ppid, _)| (pid, ppid)).collect();
+    let mut out: HashMap<String, Reach> = HashMap::new();
+    for &(pid, ppid, _) in &rows {
+        if let Some(w) = panes.get(&ppid) {
+            let r = out.entry(w.clone()).or_insert(Reach { agent: pid, in_host: None });
+            r.agent = r.agent.min(pid);
+        }
+    }
+    for &(_, ppid, command) in rows.iter().filter(|r| r.2.contains("shell-snapshots/snapshot-")) {
+        let Some(r) = find_owner(ppid, panes, &parents).and_then(|w| out.get_mut(w)) else { continue };
+        // On its way there: the wrapper lives for milliseconds, then runs `tool-run`.
+        if command.split("shell-snapshots/").next().is_some_and(|before| before.contains("amux-tool-shell")) {
+            continue;
+        }
+        let hosted = command.split_once(" tool-run ").is_some_and(|(exe, _)| crate::tool_host::is_runner(exe) && !exe.contains("shell-snapshots/"));
+        // One command outside it is enough: the priority does not reach that one.
+        r.in_host = Some(hosted && r.in_host != Some(false));
+    }
+    for (w, r) in out.iter_mut().filter(|(_, r)| r.in_host.is_none()) {
+        r.in_host = before.get(w).filter(|b| b.agent == r.agent).and_then(|b| b.in_host);
+    }
+    out
+}
+
+fn sample_reach(panes: &HashMap<u32, String>) {
+    if !cfg!(target_os = "macos") {
+        return; // the host exists on macOS only
+    }
+    let Some(ps) = std::process::Command::new("ps").args(["-axww", "-o", "pid=,ppid=,command="]).output().ok()
+        .filter(|o| o.status.success()) else { return };
+    let mut m = reach_map().lock().unwrap_or_else(|e| e.into_inner());
+    *m = reach_of(&String::from_utf8_lossy(&ps.stdout), panes, &m);
+}
+
+/// Of `(worker, is it high, is it reached)`, the high workers whose priority does
+/// not reach their commands and that `told` has not named. One is named again
+/// only after it was reached or lowered.
+fn newly_unreached(now: &[(String, bool, Option<bool>)], told: &mut std::collections::HashSet<String>) -> Vec<String> {
+    let mut new = Vec::new();
+    for (w, high, reached) in now {
+        match (*high, *reached) {
+            (true, Some(false)) => if told.insert(w.clone()) { new.push(w.clone()) },
+            (true, None) => {}
+            _ => { told.remove(w); }
+        }
+    }
+    new
+}
+
+/// Say it once when a high worker's commands do not get its priority. Blocking.
+fn note_unreached(snapshots: &[WorkerSnapshot]) {
+    static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    let home = crate::config::amux_home();
+    let now: Vec<_> = snapshots.iter()
+        .map(|s| (s.session.clone(), crate::tool_host::priority_of(&home, &s.session) == crate::tool_host::Priority::High, commands_in_host(&s.session)))
+        .collect();
+    let mut told = TOLD.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    for w in newly_unreached(&now, &mut told) {
+        tracing::warn!(target: "amux::worker_resources", verdict = "worker_priority_not_in_force", worker = %w,
+            measured = true, n_considered = now.len(),
+            why = crate::tool_host::unreached_reason(&home, &w),
+            "{w} is set to high priority and its commands do not get it");
+    }
+}
+
 /// Sample every worker's resource usage from ps + tmux pane mapping.
 pub fn sample_workers() -> Vec<WorkerSnapshot> {
     let ps_out = std::process::Command::new("ps")
@@ -127,6 +229,7 @@ pub fn sample_workers() -> Vec<WorkerSnapshot> {
     if panes.is_empty() {
         return Vec::new();
     }
+    sample_reach(&panes); // the panes alone, before the hosts join them below
     // A worker's commands run under its tool host, not its pane.
     let runners = runner_pids(&ps_text);
     let is_host = |pid: u32| runners.contains(&pid);
@@ -261,9 +364,13 @@ fn insert_samples(
 }
 
 async fn tick(state: AppState) {
-    let snapshots = tokio::task::spawn_blocking(sample_workers)
-        .await
-        .unwrap_or_default();
+    let snapshots = tokio::task::spawn_blocking(|| {
+        let snapshots = sample_workers();
+        note_unreached(&snapshots);
+        snapshots
+    })
+    .await
+    .unwrap_or_default();
 
     if snapshots.is_empty() {
         return;
@@ -327,6 +434,43 @@ mod tests {
         let ps = "  300     1  1024   0:01.00     01:00  0 amux-tool-runner\n  301   300  1024   0:01.00     01:00  5 /usr/bin/rustc\n\
                     302     1  1024   0:01.00     01:00  0 /Users/a b/.amux/bin/amux-tool-runner\n  303     1  1   0:01.00     01:00  0 /x/amux-server-rs\n";
         assert_eq!(runner_pids(ps), vec![300, 302]);
+    }
+
+    /// The three shapes seen on a real host on 2026-12-25.
+    #[test]
+    fn a_priority_reaches_a_worker_only_when_its_commands_run_in_its_host() {
+        let panes: HashMap<u32, String> = [(10, "old"), (20, "new"), (30, "idle"), (40, "wrapped")].map(|(p, w)| (p, w.to_string())).into();
+        let snap = "source /Users/a/.claude/shell-snapshots/snapshot-bash-x.sh 2>/dev/null || true && eval 'sleep 9'";
+        let runner = "/Users/a/.amux/bin/amux-tool-runner";
+        let ps = format!("   11    10 claude --resume x\n   12    11 /bin/bash -c {snap}\n   13    12 sleep 9\n\
+                          21    20 claude\n   22    21 {runner} tool-run {snap}\n\
+                          31    30 claude\n   32    31 caffeinate -i\n\
+                          41    40 claude\n   42    41 /bin/bash -c {snap}\n   43    42 {runner} tool-run --exec /bin/bash x.sh\n\
+                          50     1 {runner} tool-host new /Users/a/.amux\n   51    50 /bin/bash -c {snap}\n");
+        let first = reach_of(&ps, &panes, &HashMap::new());
+        let of = |m: &HashMap<String, Reach>, w: &str| m[w].in_host;
+        assert_eq!(of(&first, "old"), Some(false), "a command run directly");
+        assert_eq!(of(&first, "new"), Some(true));
+        assert_eq!(of(&first, "idle"), None, "no command seen is not an answer");
+        assert_eq!(of(&first, "wrapped"), Some(false), "one build moved into the host does not cover the rest");
+        let named = reach_of(&format!("11 10 claude\n12 11 /bin/bash -c {snap}; {runner} tool-run x\n"), &panes, &first);
+        assert_eq!(of(&named, "old"), Some(false), "a shell that only names the runner is still a shell");
+        let starting = reach_of(&format!("11 10 claude\n12 11 /bin/sh /Users/a/.amux/bin/amux-tool-shell {snap}\n"), &panes, &HashMap::new());
+        assert_eq!(of(&starting, "old"), None, "the wrapper about to enter the host is not a direct command");
+        // Between commands the answer stands; a restarted agent starts over.
+        let quiet = reach_of("11 10 claude\n 99 20 claude\n", &panes, &first);
+        assert_eq!((of(&quiet, "old"), of(&quiet, "new")), (Some(false), None));
+        assert!(!quiet.contains_key("idle"), "a worker that is gone is forgotten");
+    }
+
+    #[test]
+    fn a_high_worker_not_reached_is_named_once_until_that_changes() {
+        let mut told = std::collections::HashSet::new();
+        let mut say = |high, reached| newly_unreached(&[("w".to_string(), high, reached)], &mut told).len();
+        assert_eq!([say(true, Some(false)), say(true, Some(false)), say(true, None), say(true, Some(false))], [1, 0, 0, 0]);
+        assert_eq!([say(true, Some(true)), say(true, Some(false))], [0, 1], "reached, then not again");
+        assert_eq!([say(false, Some(false)), say(true, Some(false))], [0, 1], "lowered, then raised again");
+        assert_eq!(say(false, Some(false)), 0, "a normal worker is not named");
     }
 
     #[test]

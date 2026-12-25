@@ -60,4 +60,32 @@ sh -c 'exit 0' & dead=$!; wait "$dead"
 build rust-build-target "$H/dead.out"
 ended "$last" && [ ! -e "$T/gate-waiting-$dead" ] && ok "a killed gate's marker is removed" || bad "a dead marker held a build: $(cat "$H/dead.out")"
 
+# A WORKER'S PRIORITY (owner, 2026-12-25): a high worker's waiting build goes next, ahead
+# of a normal one and of a land gate; a background one yields, for a bounded time.
+unset AMUX_HOME CC_HOME AMUX_WORKER AMUX_ISOLATED_WORKER AMUX_TOOL_OWNER AMUX_CARGO_PRIORITY AMUX_CARGO_PRIORITY_YIELD_MAX_S
+mkdir -p "$H/.amux/sessions"
+echo 'AMUX_WORKER_PRIORITY="high"' > "$H/.amux/sessions/p-high.env"
+echo 'AMUX_WORKER_PRIORITY="background"' > "$H/.amux/sessions/p-bg.env"
+rm -f "$T"/prio-waiting-* "$T"/gate-waiting-*
+hold
+build rust-build-target "$H/hi.out" AMUX_SESSION=p-high; hi=$last
+wait_for 'waiting for a slot' "$H/hi.out" || bad "the high build did not wait: $(cat "$H/hi.out")"
+[ "$(cat "$T/prio-waiting-1-$hi" 2>/dev/null)" = p-high ] && ok "a waiting high build leaves its marker, with its worker" || bad "no marker: $(ls "$T")"
+build rust-build-target "$H/bg.out" AMUX_SESSION=p-bg; bg=$last
+build land-gate-target "$H/pgate.out" AMUX_SESSION=p-normal; pg=$last
+wait_for 'verdict=cargo_yields_to_priority worker=p-bg priority=background to=p-high to_priority=high' "$H/bg.out" && ok "a background build says whom it yields to and why" || bad "no yield: $(cat "$H/bg.out")"
+wait_for 'verdict=cargo_yields_to_priority worker=p-normal priority=normal to=p-high' "$H/pgate.out" && ok "a normal land gate yields to it too" || bad "the gate did not yield: $(cat "$H/pgate.out")"
+# Freeze the high build and free the turn: nobody else may take it.
+kill -STOP "$hi"; drop; sleep 5
+{ kill -0 "$bg" 2>/dev/null && kill -0 "$pg" 2>/dev/null && [ ! -d "$T/slot-1" ]; } && ok "the free turn is left to the high worker" || bad "someone took the high worker's turn: $(ls "$T")"
+build rust-build-target "$H/bound.out" AMUX_SESSION=p-bg2 AMUX_CARGO_PRIORITY_YIELD_MAX_S=3 AMUX_CARGO_GATE_YIELD_MAX_S=1
+wait_for 'verdict=cargo_priority_yield_over worker=p-bg2' "$H/bound.out" && wait_for 'verdict=cargo_priority_turn worker=p-bg2' "$H/bound.out" && ok "a build past its limit goes, so nobody starves" || bad "it yields forever: $(cat "$H/bound.out")"
+ended "$last" || ended "$last" || true   # it holds the one turn the next build needs
+build rust-build-target "$H/poff.out" AMUX_SESSION=p-bg AMUX_CARGO_PRIORITY=0 AMUX_CARGO_GATE_FIRST=0
+ended "$last" && ok "AMUX_CARGO_PRIORITY=0 does not yield" || bad "the off switch still yields: $(cat "$H/poff.out")"
+kill -CONT "$hi"
+ended "$hi" && grep -q 'verdict=cargo_priority_turn worker=p-high priority=high ahead_of=' "$H/hi.out" && ok "the high build goes, and says ahead of whom" || bad "no turn line: $(cat "$H/hi.out")"
+ended "$pg" && ended "$bg" && ok "then the gate and the background build run" || bad "never ran: $(cat "$H/pgate.out" "$H/bg.out")"
+ls "$T" | grep -q prio-waiting && bad "a priority marker was left: $(ls "$T")" || ok "no priority marker is left"
+
 [ "$fail" = 0 ] && echo "test-safe-cargo-gate-first: all checks passed" || { echo "test-safe-cargo-gate-first: FAILED"; exit 1; }

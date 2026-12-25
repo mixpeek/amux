@@ -2436,6 +2436,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/metrics/workers/priority",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/metrics/telemetry",
         methods: &["GET"],
     },

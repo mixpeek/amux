@@ -99,6 +99,36 @@ mkdir -p "$H/.amux/locks/land-gate"; printf '%s\nnot its start\n' "$$" > "$H/.am
 rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true' "$H/fns.sh" 2> "$H/t.err" || rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'verdict=land_gate_slot_wait' "$H/t.err" && [ ! -e "$H/.amux/locks/land-gate/wait-000000000001-$$" ]; } && ok "a stale ticket is dropped and blocks nobody" || bad "stale ticket rc=$rc: $(cat "$H/t.err")"
 
+# 5p. A WORKER'S PRIORITY ORDERS THE LINE (owner, 2026-12-25). Three gates join a held
+# line as background, normal, high, and run as high, normal, background. The reader is the
+# shipped one, over a scope of this test's own.
+: > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1" "$H/.amux/sessions"
+printf 'AMUX_WORKER_PRIORITY="high"\n' > "$H/.amux/sessions/p-high.env"
+printf 'AMUX_WORKER_PRIORITY="background"\n' > "$H/.amux/sessions/p-bg.env"
+PRIO_PY="$(cd "$(dirname "$0")" && pwd)/worker_priority.py"
+sleep 600 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+pgate() { # <worker> [VAR=value...]
+  local n="$1"; shift
+  env -u AMUX_HOME -u CC_HOME -u AMUX_WORKER AMUX_SESSION="$n" AMUX_LAND_GATE_PRIO_PY="$PRIO_PY" AMUX_LAND_GATE_SLOTS=1 "$@" \
+    bash -c 'source "$1"; land_gate_run bash -c "gate $2"' _ "$H/fns.sh" "$n" 2> "$H/$n.err" &
+  local i=0; while ! grep -q 'verdict=land_gate_slot_wait' "$H/$n.err" 2>/dev/null && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done
+}
+pgate p-bg; bg=$!; pgate p-normal; nm=$!; pgate p-high; hi=$!
+grep -q 'worker=p-high priority=high passed=' "$H/p-high.err" && grep -q 'place 1 of 3 in line' "$H/p-high.err" && ok "a high worker's gate says it goes ahead, and of whom" || bad "no reorder line: $(cat "$H/p-high.err")"
+grep -q 'verdict=land_gate_priority_yields worker=p-bg priority=background bound_s=7200' "$H/p-bg.err" && ok "a background gate says who may pass it, and for how long" || bad "no yield line: $(cat "$H/p-bg.err")"
+kill "$holder"; wait "$holder" 2>/dev/null || true
+wait "$bg" "$nm" "$hi" 2>/dev/null || true
+[ "$(awk '$1=="start"{printf "%s ", $2}' "$H/runs")" = "p-high p-normal p-bg " ] && ok "they run high, normal, background" || bad "priority order: $(cat "$H/runs")"
+# The bound: a normal gate six hours older than a high one keeps its place.
+rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
+sleep 600 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+sleep 600 & old=$!
+printf '%s\n%s\n' "$old" "$(ps -o lstart= -p "$old")" > "$H/.amux/locks/land-gate/wait-$(printf '%012d' $(( $(date +%s) - 21700 )))-$old"
+pgate p-high; hi=$!
+grep -q 'place 2 of 2 in line' "$H/p-high.err" && ! grep -q 'verdict=land_gate_priority_ahead' "$H/p-high.err" && ok "past the bound a high gate does not pass an old one" || bad "it starved the old gate: $(cat "$H/p-high.err")"
+kill "$holder" "$old" "$hi" 2>/dev/null || true; wait "$holder" "$old" "$hi" 2>/dev/null || true
+pkill -P "$hi" 2>/dev/null || true; rm -rf "$H/.amux/locks"
+
 # 5a. A ticket that appears while a poll reads the line is kept: the poll asked
 # ps about the tickets it had seen, and dropped the newcomer's as gone (12-22).
 rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1" "$H/late"

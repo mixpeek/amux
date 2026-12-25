@@ -5485,6 +5485,18 @@
   .worker-config-actions { display:flex; align-items:center; gap:var(--space-1); flex:0 0 auto; }
   .worker-config-grid-board { margin-top:0; }
   .worker-config-btn { font-size:var(--fs-2xs); min-height:32px; padding:var(--space-1) var(--space-2); }
+  /* Metrics > Resources: the worker and its priority stay in view on a phone; the rest scrolls. */
+  .res-worker { padding:var(--space-1) var(--space-2); font-weight:500; white-space:nowrap; }
+  .res-priority { padding:var(--space-1) var(--space-2); }
+  .res-priority .btn { white-space:nowrap; }
+  .res-from { color:var(--dim); font-size:var(--fs-xs); margin-top:var(--space-0-5); white-space:nowrap; }
+  .res-note { color:var(--dim); font-size:var(--fs-sm); padding:0 var(--space-2) var(--space-2); max-width:calc(100vw - var(--space-12)); }
+  @media (max-width: 600px) {
+    .res-worker { max-width:36vw; overflow:hidden; text-overflow:ellipsis; }
+    .res-priority { max-width:46vw; }
+    .res-priority .btn { min-height:44px; max-width:100%; white-space:normal; }
+    .res-from { overflow:hidden; text-overflow:ellipsis; }
+  }
   @media (min-width: 980px) {
     #peek-scope-panel .worker-config-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     #peek-scope-panel .worker-config-grid-board { grid-template-columns:minmax(0,1fr); }

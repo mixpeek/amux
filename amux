@@ -15016,8 +15016,16 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # holder claiming the waiter and the waiter taking a slot itself; its `by` names
 # the holder and its slot; its `result` is "pass <sha>" or "fail <sha>". A
 # claimed waiter keeps its ticket and starts nothing while it waits.
+#
+# PRIORITY (owner, 2026-12-25). A ticket is named by its arrival LESS the worker's head
+# start (scripts/worker_priority.py: high 6 h, normal 0, low -1 h, background -2 h), so
+# the one comparison of names above puts a high worker's gate ahead of everyone who came
+# in the last six hours, lets those who come within an hour or two pass a low or
+# background one, and starves nobody. AMUX_LAND_GATE_PRIORITY=0 on a land keeps plain
+# arrival order for it. With no helper beside the gate, everyone is normal.
 land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken, or "folded"
   local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp memf busy narrowed=0
+  local prio=normal head=0 prio_who="" passed=""
   local pids alive start now_start nl=$'\n' claim="" ident="${fold_ident:-}" solo=0 hpid hslot opid gone res sha told=0 unnamed=0
   mkdir -p "$dir"
   while :; do
@@ -15189,10 +15197,22 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       fi
     done
     if [ -z "$ticket" ]; then
-      ticket="$dir/wait-$(printf '%012d' "$(date +%s)")-$me"
+      if [ -n "${AMUX_LAND_GATE_PRIO_PY:-}" ] && [ "${AMUX_LAND_GATE_PRIORITY:-1}" != 0 ]; then
+        read -r prio head prio_who <<< "$(python3 "$AMUX_LAND_GATE_PRIO_PY" 2>/dev/null || true)" || true
+        case "${head#-}" in ''|*[!0-9]*) prio=normal head=0 ;; esac
+      fi
+      ticket="$dir/wait-$(printf '%012d' "$(( $(date +%s) - head ))")-$me"
       claim="$dir/fold-${ticket##*/wait-}"
       printf '%s\n%s\n%s' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" "${ident:+$ident$nl}" > "$ticket"
-      place=$((live_w + 1)); live_w=$place
+      place=1; live_w=1
+      for w in "$dir"/wait-*; do
+        [ -f "$w" ] && [ "$w" != "$ticket" ] && [ ! -f "$dir/fold-${w##*/wait-}/by" ] || continue
+        live_w=$((live_w + 1))
+        if [ "$w" \< "$ticket" ]; then place=$((place + 1)); else passed="$passed${passed:+,}${w##*-}"; fi
+      done
+      # Everyone in line came first, so a ticket behind this one was passed.
+      [ -z "$passed" ] || echo "amux land: ${prio_who:--} has $prio priority, so this gate takes place $place of $live_w in line, ahead of the gates of pid ${passed}, which came earlier (verdict=land_gate_priority_ahead worker=${prio_who:--} priority=$prio passed=$passed)" >&2
+      [ "$head" -ge 0 ] || echo "amux land: ${prio_who:--} has $prio priority, so gates that join this line in the next $(( -head / 60 )) min go ahead of this one (verdict=land_gate_priority_yields worker=${prio_who:--} priority=$prio bound_s=${head#-})" >&2
     fi
     if [ "$said" = 0 ] || [ $(( waited % 300 )) -lt "${AMUX_LAND_GATE_SLOT_POLL_S:-10}" ]; then
       echo "amux land: $free of $slots ${kind}land gate slots on this machine are free and this gate is at place $place of $live_w in line; held by $(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}'); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2
@@ -16776,7 +16796,9 @@ cmd_land() {
       local _lg_fold="$_lg_dir/scripts/land_gate_fold.py"
       { [ "$remote/$branch" = origin/main ] && [ "$batch" = 1 ] && [ -f "$_lg_fold" ]; } || _lg_fold=""
       if [ "$_lg_w" = refused ]; then _lg_rc=5
-      else AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?; fi
+      else
+        local _lg_prio="$_lg_dir/scripts/worker_priority.py"; [ -f "$_lg_prio" ] || _lg_prio=""
+        AMUX_LAND_GATE_PRIO_PY="$_lg_prio" AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?; fi
       AMUX_LAND_GATE_S=$(( $(date +%s) - _lg_t0 )); export AMUX_LAND_GATE_S
     else
       _lg_rc=5

@@ -240,7 +240,8 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_WORKER_MEM_GB", SO, "memory this worker may use"),
     k("AMUX_WORKER_MEM_LIMIT_GB", SO, "stop this worker's largest command when its commands hold more memory than this (macOS)"),
     k("AMUX_WORKER_OWN_GROUP", SO, "this worker's commands get a CPU group of their own (macOS; 0 turns it off)"),
-    k("AMUX_WORKER_PRIORITY", SO, "CPU priority of this worker's commands (high, normal, low, background)"),
+    k("AMUX_WORKER_PRIORITY", SO, "this worker's share of the CPU and its place in the build and land lines (high, normal, low, background)"),
+    k("AMUX_WORKER_PRIORITY_UNTIL", SO, "epoch second after which the AMUX_WORKER_PRIORITY beside it stops applying"),
     k("AMUX_WORKSPACE_ISOLATION", SO, "own git worktree and TMPDIR for this worker"),
     k("AMUX_WORK_IDLE_MINUTES", SF, "minutes a Home Work terminal sits idle before it shuts down (unset or 0, the default: never; opt-in)"),
     k("CC_AUTO_CONTINUE", SO, "legacy board continue switch"),
@@ -384,6 +385,21 @@ fn lane_layers(home: &Path, lane: &str, key: &str) -> Option<Resolved> {
         }
     }
     None
+}
+
+/// The files a lane's scope is read from, first to win first: worker, its
+/// groups, global. For a setting whose value depends on another key in the SAME
+/// layer; a single key goes through [`resolve_in`].
+pub(crate) fn lane_files_in(home: &Path, lane: &str) -> Vec<(Layer, EnvFile)> {
+    let worker = EnvFile::load(&home.join("sessions").join(format!("{lane}.env")));
+    let groups = lane_groups(&worker);
+    let mut out = vec![(Layer::Worker, worker)];
+    out.extend(groups.into_iter().map(|g| {
+        let file = EnvFile::load(&home.join("env").join(format!("{g}.env")));
+        (Layer::Group(g), file)
+    }));
+    out.push((Layer::Global, EnvFile::load(&home.join("amux.env"))));
+    out
 }
 
 /// Worker > group > global (`amux.env`) scope files. The body of the old

@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/replay", axum::routing::get(replay))
         .route("/workers", axum::routing::get(worker_resources))
         .route("/workers/live", axum::routing::get(worker_resources_live))
+        .route("/workers/priority", axum::routing::get(worker_priority))
 }
 
 /// The full host-analysis script, embedded at compile time so the running
@@ -1065,14 +1066,35 @@ async fn worker_resources(
 /// sampled on demand from ps. No history, just what each worker is using
 /// right now.
 async fn worker_resources_live() -> Response {
-    let snapshots = tokio::task::spawn_blocking(crate::runtime_jobs::worker_resources::latest)
-        .await
-        .unwrap_or_default();
+    let (snapshots, mut priorities) = tokio::task::spawn_blocking(|| {
+        let snapshots = crate::runtime_jobs::worker_resources::latest();
+        let (home, at) = (crate::config::amux_home(), chrono::Utc::now().timestamp());
+        let priorities: std::collections::HashMap<String, serde_json::Value> = snapshots
+            .iter()
+            .map(|s| {
+                let in_force = crate::runtime_jobs::worker_resources::commands_in_host(&s.session);
+                (s.session.clone(), priority_fields(&home, &s.session, at, in_force))
+            })
+            .collect();
+        (snapshots, priorities)
+    })
+    .await
+    .unwrap_or_default();
     let total_rss_kb: u64 = snapshots.iter().map(|s| s.rss_kb).sum();
     let total_cpu: f64 = snapshots.iter().map(|s| s.cpu_pct).sum();
     let n = snapshots.len();
     let mut sorted = snapshots;
     sorted.sort_by_key(|s| std::cmp::Reverse(s.rss_kb));
+    let workers: Vec<serde_json::Value> = sorted
+        .iter()
+        .map(|s| {
+            let mut row = json!(s);
+            if let (Some(row), Some(serde_json::Value::Object(p))) = (row.as_object_mut(), priorities.remove(&s.session)) {
+                row.extend(p);
+            }
+            row
+        })
+        .collect();
     let max_conc = crate::runtime_jobs::worker_resources::max_concurrent();
     let max_conc_val = if max_conc > 0 { json!(max_conc) } else { json!(null) };
     Json(json!({
@@ -1082,9 +1104,45 @@ async fn worker_resources_live() -> Response {
         "total_cpu_pct": (total_cpu * 10.0).round() / 10.0,
         "worker_count": n,
         "max_concurrent_active": max_conc_val,
-        "workers": sorted,
+        "workers": workers,
     }))
     .into_response()
+}
+
+/// A worker's priority, the scope layer it comes from (`worker`, `group <name>`,
+/// `global`, or null), the epoch second it ends, and whether it reaches the
+/// worker's commands: null when no command of its own has been seen.
+fn priority_fields(home: &std::path::Path, worker: &str, at: i64, in_force: Option<bool>) -> serde_json::Value {
+    let s = crate::tool_host::priority_setting(home, worker, at);
+    let why = match in_force {
+        Some(true) => None,
+        Some(false) => Some(crate::tool_host::unreached_reason(home, worker)),
+        None if cfg!(target_os = "macos") => Some("Not measured: no command of this worker has been seen running since it started."),
+        None => Some("Not measured: only macOS gives a worker its own share."),
+    };
+    json!({ "priority": s.priority, "priority_from": s.from, "priority_until": s.until,
+            "priority_in_force": in_force, "priority_in_force_why": why })
+}
+
+#[derive(serde::Deserialize)]
+struct PriorityQuery {
+    #[serde(default)]
+    worker: String,
+}
+
+/// GET /api/metrics/workers/priority?worker=NAME: the priority fields of one
+/// worker, running or not. The live view lists only workers that are running.
+async fn worker_priority(axum::extract::Query(q): axum::extract::Query<PriorityQuery>) -> Response {
+    if !crate::api::session_verbs::valid_session_name(&q.worker) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(crate::api::measured::unmeasured(json!({ "error": "worker must name a worker" }), "no worker was named")),
+        )
+            .into_response();
+    }
+    let in_force = crate::runtime_jobs::worker_resources::commands_in_host(&q.worker);
+    let fields = priority_fields(&crate::config::amux_home(), &q.worker, chrono::Utc::now().timestamp(), in_force);
+    Json(crate::api::measured::measured(fields, 1)).into_response()
 }
 
 #[cfg(test)]
@@ -1249,6 +1307,34 @@ mod tests {
                 })
             })
             .unwrap();
+    }
+
+    #[test]
+    fn a_workers_priority_says_which_layer_set_it_and_when_it_ends() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sessions")).unwrap();
+        std::fs::write(d.path().join("amux.env"), "AMUX_WORKER_PRIORITY=low\n").unwrap();
+        std::fs::write(d.path().join("sessions/w.env"), "AMUX_WORKER_PRIORITY=high\nAMUX_WORKER_PRIORITY_UNTIL=2000\n").unwrap();
+        let at = |t| {
+            let v = super::priority_fields(d.path(), "w", t, None);
+            assert_eq!(v["priority_in_force"], serde_json::Value::Null, "nothing seen is null, never true");
+            serde_json::json!([v["priority"], v["priority_from"], v["priority_until"]])
+        };
+        assert_eq!(at(1999), serde_json::json!(["high", "worker", 2000]));
+        assert_eq!(at(2000), serde_json::json!(["low", "global", null]));
+        let v = super::priority_fields(d.path(), "w", 1999, Some(false));
+        assert_eq!(v["priority_in_force"], false);
+        assert!(v["priority_in_force_why"].as_str().unwrap().contains("restart it when it has a break"), "{v}");
+        assert_eq!(super::priority_fields(d.path(), "w", 1999, Some(true))["priority_in_force_why"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn the_priority_route_answers_for_a_worker_and_refuses_a_path() {
+        let (app, _store, _dir) = app();
+        for (q, code) in [("no-such-worker", 200), ("..%2Fx", 400), ("", 400)] {
+            let req = Request::builder().uri(format!("/api/metrics/workers/priority?worker={q}")).body(Body::empty()).unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status().as_u16(), code, "worker={q}");
+        }
     }
 
     /// RC-13: per-route request counters appear on the metrics endpoint.

@@ -414,9 +414,53 @@ rm -f "$_nap_fifo" 2>/dev/null || true
 _nap() {
   if [ "$_nap_fd" = 1 ]; then read -r -t "$1" -u 9 _ 2>/dev/null || true; else sleep "$1"; fi
 }
+# A WORKER'S PRIORITY ORDERS THE LINE (owner, 2026-12-25: "anything that worker does
+# (code, cicd, permissions, etc.) is elevated"). AMUX_WORKER_PRIORITY is read once, here,
+# by scripts/worker_priority.py. A waiting build leaves prio-waiting-<class>-<pid>
+# holding its worker's name, and a build takes no turn while one of a better class is
+# alive: 1 high, 2 normal, 3 low, 4 background. Each build yields for at most
+# AMUX_CARGO_PRIORITY_YIELD_MAX_S (1800) in all, so nobody starves. A high build goes
+# ahead of land gates too. A land gate is never below normal: it holds one of the
+# machine's few gate slots, and its worker's place was decided in that line.
+# AMUX_CARGO_PRIORITY=0 on a build ignores all this and leaves no marker.
+_prio=normal; _prio_who=""; _prio_class=2; _prio_marker=""
+_prio_from=""; _prio_over=0; _bw_who=""; _bw_class=""
+_prio_on="${AMUX_CARGO_PRIORITY:-1}"; [ "$_is_deploy" = 0 ] || _prio_on=0
+_prio_max="${AMUX_CARGO_PRIORITY_YIELD_MAX_S:-1800}"
+case "$_prio_max" in ''|*[!0-9]*) _prio_max=1800 ;; esac
+if [ "$_prio_on" != 0 ]; then
+  read -r _prio _ _prio_who <<< "$(python3 "$(dirname "$0")/worker_priority.py" 2>/dev/null || true)" || true
+fi
+case "$_prio" in high) _prio_class=1 ;; low) _prio_class=3 ;; background) _prio_class=4 ;; *) _prio=normal ;; esac
+if [ "$_is_gate" = 1 ] && [ "$_prio_class" -gt 2 ]; then _prio_class=2; fi
+_prio_name() { case "$1" in 1) echo high ;; 2) echo normal ;; 3) echo low ;; *) echo background ;; esac; }
+_prio_mark() {
+  [ "$_prio_on" != 0 ] && [ -z "$_prio_marker" ] || return 0
+  _prio_marker="$_throttle_dir/prio-waiting-$_prio_class-$$"
+  printf '%s\n' "${_prio_who:--}" > "$_prio_marker" 2>/dev/null || true
+}
+_prio_unmark() { [ -z "$_prio_marker" ] || rm -f "$_prio_marker" 2>/dev/null || true; _prio_marker=""; }
+# A live waiter of a better class than this build's: sets _bw_who and _bw_class.
+_better_waiting() {
+  local c=1 m p
+  while [ "$c" -lt "$_prio_class" ]; do
+    for m in "$_throttle_dir/prio-waiting-$c-"*; do
+      [ -e "$m" ] || continue
+      p="${m##*-}"
+      if kill -0 "$p" 2>/dev/null; then
+        _bw_class=$c; _bw_who=""; read -r _bw_who < "$m" 2>/dev/null || true
+        return 0
+      fi
+      rm -f "$m" 2>/dev/null || true   # its build was killed
+    done
+    c=$(( c + 1 ))
+  done
+  return 1
+}
+trap 'rm -f "${_gate_marker:-}" "${_prio_marker:-}"' EXIT
+_prio_mark
 if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 1 ]; then
   _gate_marker="$_throttle_dir/gate-waiting-$$"
-  trap 'rm -f "$_gate_marker"' EXIT
   : > "$_gate_marker" 2>/dev/null || true
 fi
 _gate_is_waiting() {
@@ -461,7 +505,17 @@ _unowned_at=-30
 while [ -z "$_throttle_slot" ]; do
   _polls=$(( _polls + 1 ))
   _judge_load
-  if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 0 ] && [ "$_is_deploy" = 0 ] && _gate_is_waiting; then
+  if [ "$_prio_on" != 0 ] && [ "$_prio_over" = 0 ] && _better_waiting; then
+    if [ -z "$_prio_from" ]; then
+      _prio_from=$SECONDS
+      _bw_class="$(_prio_name "$_bw_class")"
+      echo "safe-cargo.sh: ${_bw_who} is waiting to build at ${_bw_class} priority and goes first; this ${_prio} priority build of ${_prio_who:--} yields for at most ${_prio_max}s (verdict=cargo_yields_to_priority worker=${_prio_who:--} priority=${_prio} to=${_bw_who} to_priority=${_bw_class})" >&2
+    fi
+    if [ $(( SECONDS - _prio_from )) -lt "$_prio_max" ]; then _nap 2; continue; fi
+    _prio_over=1
+    echo "safe-cargo.sh: yielded to higher priority builds for ${_prio_max}s, the most a build gives; ${_prio_who:--} takes turns with everyone now (verdict=cargo_priority_yield_over worker=${_prio_who:--} priority=${_prio})" >&2
+  fi
+  if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 0 ] && [ "$_is_deploy" = 0 ] && [ "$_prio_class" -gt 1 ] && _gate_is_waiting; then
     if [ -z "$_yielded_from" ]; then
       _yielded_from=$SECONDS
       echo "safe-cargo.sh: a land gate is waiting to build and goes first; this build yields for at most ${_gate_yield_max}s (verdict=cargo_yields_to_gate)" >&2
@@ -525,6 +579,8 @@ while [ -z "$_throttle_slot" ]; do
     done
   fi
   if [ -z "$_throttle_slot" ]; then
+    # A build that cannot start (its folder is locked) holds nobody behind it.
+    if [ "$_lock_busy" = 1 ]; then _prio_unmark; else _prio_mark; fi
     if [ "$_throttle_announced" -eq 0 ] && [ "$_lock_busy" = 0 ]; then
       echo "safe-cargo.sh: $_throttle_max concurrent local cargo build(s) already running" \
            "through this wrapper -- waiting for a slot (AMUX-4288: unthrottled concurrent" \
@@ -545,6 +601,20 @@ echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
 if [ "$_is_deploy" = 0 ]; then if [ "$_is_gate" = 1 ]; then echo gate; else echo lane; fi > "$_throttle_dir/last-turn" 2>/dev/null || true; fi
 [ "$_is_deploy" = 0 ] || echo "safe-cargo.sh: the deploy build runs in its own turn, ahead of every waiting build (verdict=cargo_deploy_turn waited_s=$(( SECONDS - _wait_from )))" >&2
 [ -z "$_gate_marker" ] || rm -f "$_gate_marker" 2>/dev/null || true
+_prio_unmark
+# Who this turn went ahead of: every live waiter of a lower class.
+if [ "$_prio_on" != 0 ]; then
+  _passed=""; _c=$(( _prio_class + 1 ))
+  while [ "$_c" -le 4 ]; do
+    for _m in "$_throttle_dir/prio-waiting-$_c-"*; do
+      [ -e "$_m" ] && kill -0 "${_m##*-}" 2>/dev/null || continue
+      _w=""; read -r _w < "$_m" 2>/dev/null || true
+      _passed="$_passed${_passed:+,}${_w:--}"
+    done
+    _c=$(( _c + 1 ))
+  done
+  [ -z "$_passed" ] || echo "safe-cargo.sh: ${_prio_who:--} builds now at ${_prio} priority, ahead of ${_passed}, still waiting at a lower one (verdict=cargo_priority_turn worker=${_prio_who:--} priority=${_prio} ahead_of=${_passed})" >&2
+fi
 # A caller with a time limit on the build itself counts from here
 # (land_gate.py sh_from_turn). Not passed on: what the build starts has no turn.
 if [ -n "${AMUX_CARGO_TURN_FILE:-}" ]; then : > "$AMUX_CARGO_TURN_FILE" 2>/dev/null || true; unset AMUX_CARGO_TURN_FILE; fi

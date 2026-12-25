@@ -1,0 +1,16 @@
+{
+  "now": 1000,
+  "cases": [
+    {"name": "nothing set", "files": {}, "want": ["normal", null, null]},
+    {"name": "global", "files": {"amux.env": "AMUX_WORKER_PRIORITY=low\n"}, "want": ["low", "global", null]},
+    {"name": "group over global", "files": {"amux.env": "AMUX_WORKER_PRIORITY=low\n", "env/alpha.env": "AMUX_WORKER_PRIORITY=\"background\"\n", "sessions/w.env": "CC_TAGS=\"Beta, Alpha\"\n"}, "want": ["background", "group alpha", null]},
+    {"name": "worker over group", "files": {"env/alpha.env": "AMUX_WORKER_PRIORITY=low\n", "sessions/w.env": "CC_TAGS=\"alpha\"\nAMUX_WORKER_PRIORITY=\"HIGH\"\n"}, "want": ["high", "worker", null]},
+    {"name": "still inside its end time", "files": {"sessions/w.env": "AMUX_WORKER_PRIORITY=\"high\"\nAMUX_WORKER_PRIORITY_UNTIL=\"1001\"\n"}, "want": ["high", "worker", 1001]},
+    {"name": "at its end time", "files": {"sessions/w.env": "AMUX_WORKER_PRIORITY=high\nAMUX_WORKER_PRIORITY_UNTIL=1000\n"}, "want": ["normal", null, null]},
+    {"name": "past its end it follows the group", "files": {"env/alpha.env": "AMUX_WORKER_PRIORITY=low\n", "sessions/w.env": "CC_TAGS=alpha\nAMUX_WORKER_PRIORITY=high\nAMUX_WORKER_PRIORITY_UNTIL=999\n"}, "want": ["low", "group alpha", null]},
+    {"name": "an end time ends only its own layer", "files": {"amux.env": "AMUX_WORKER_PRIORITY=low\nAMUX_WORKER_PRIORITY_UNTIL=999\n", "sessions/w.env": "AMUX_WORKER_PRIORITY=high\n"}, "want": ["high", "worker", null]},
+    {"name": "an end that is not a number has passed", "files": {"sessions/w.env": "AMUX_WORKER_PRIORITY=high\nAMUX_WORKER_PRIORITY_UNTIL=tomorrow\n"}, "want": ["normal", null, null]},
+    {"name": "an unknown value is normal", "files": {"amux.env": "AMUX_WORKER_PRIORITY=low\n", "sessions/w.env": "AMUX_WORKER_PRIORITY=warp\n"}, "want": ["normal", "worker", null]},
+    {"name": "an empty value is unset", "files": {"amux.env": "AMUX_WORKER_PRIORITY=low\n", "sessions/w.env": "AMUX_WORKER_PRIORITY=\"\"\n"}, "want": ["low", "global", null]}
+  ]
+}

@@ -32,7 +32,9 @@
 //!
 //! Settings, in the Scope tab (worker, group or global), read at every command:
 //! `AMUX_WORKER_OWN_GROUP=0` turns it off; `AMUX_WORKER_PRIORITY` is `high`,
-//! `normal` (default), `low` or `background`.
+//! `normal` (default), `low` or `background`, and `AMUX_WORKER_PRIORITY_UNTIL`
+//! ends it at an epoch second. The build and land lines read the same setting
+//! through `scripts/worker_priority.py` (docs/design/worker-priority.md).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -50,6 +52,8 @@ use std::time::{Duration, Instant};
 
 pub const OWN_GROUP_KEY: &str = "AMUX_WORKER_OWN_GROUP";
 pub const PRIORITY_KEY: &str = "AMUX_WORKER_PRIORITY";
+/// Epoch second the priority in the same scope file ends.
+pub const PRIORITY_UNTIL_KEY: &str = "AMUX_WORKER_PRIORITY_UNTIL";
 /// The worker whose group a command joins. Its own name, not `AMUX_SESSION`:
 /// an isolated worker has that one removed.
 const OWNER_ENV: &str = "AMUX_TOOL_OWNER";
@@ -117,10 +121,58 @@ impl Priority {
     }
 }
 
+/// A worker's priority, the scope layer it comes from and when it ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrioritySetting {
+    pub priority: Priority,
+    /// `worker`, `group <name>`, `global`, or None when nothing sets it.
+    pub from: Option<String>,
+    /// Epoch second its layer stops applying, when it has one.
+    pub until: Option<i64>,
+}
+
+/// `worker`'s priority at epoch second `at`. A layer whose
+/// [`PRIORITY_UNTIL_KEY`] has passed reads as if it set nothing, and one that is
+/// not a number has passed: a typo never leaves a worker raised for good. An
+/// unknown priority is `normal`. scripts/worker_priority.py answers the same
+/// cases (scripts/worker-priority-cases.json).
+pub fn priority_setting(home: &Path, worker: &str, at: i64) -> PrioritySetting {
+    use crate::environment::Layer;
+    let unset = PrioritySetting { priority: Priority::Normal, from: None, until: None };
+    if worker.is_empty() {
+        return unset;
+    }
+    for (layer, file) in crate::environment::lane_files_in(home, worker) {
+        let get = |k: &str| file.get(k).map(str::trim).filter(|v| !v.is_empty());
+        let Some(value) = get(PRIORITY_KEY) else { continue };
+        let until = get(PRIORITY_UNTIL_KEY).map(|v| v.parse::<i64>().unwrap_or(0));
+        if until.is_some_and(|end| end <= at) {
+            continue;
+        }
+        let from = match layer {
+            Layer::Worker => "worker".to_string(),
+            Layer::Group(g) => format!("group {g}"),
+            _ => "global".to_string(),
+        };
+        return PrioritySetting { priority: Priority::parse(value).unwrap_or(Priority::Normal), from: Some(from), until };
+    }
+    unset
+}
+
 /// `worker`'s priority now, from its scope files. An unknown value is `normal`.
 pub fn priority_of(home: &Path, worker: &str) -> Priority {
-    use crate::environment::{resolve_in, Scope};
-    resolve_in(home, Scope::Lane(worker), PRIORITY_KEY, None).and_then(|r| Priority::parse(&r.value)).unwrap_or(Priority::Normal)
+    priority_setting(home, worker, now()).priority
+}
+
+/// Why a worker's commands run outside its group, for the owner to read.
+pub fn unreached_reason(home: &Path, worker: &str) -> &'static str {
+    if !own_group_enabled(home, worker) {
+        "Not reaching this worker: its own share of the CPU is turned off."
+    } else if recently(&tools_dir(home).join(format!("{}.down", base(worker)))) {
+        "Not reaching this worker yet. Its own share could not be started; amux tries again within 5 minutes."
+    } else {
+        "Not reaching this worker yet. It started before amux could give it its own share; restart it when it has a break."
+    }
 }
 
 /// On unless a scope says 0, off, false or no.
@@ -995,6 +1047,25 @@ mod tests {
         std::fs::write(h.join("amux.env"), "AMUX_WORKER_PRIORITY=warp\n").unwrap();
         assert_eq!(priority_of(h, "other"), Priority::Normal);
         assert_eq!([Priority::High, Priority::Normal, Priority::Low, Priority::Background].map(|p| p.nice(5)), [0, 5, 10, 15]);
+    }
+
+    /// The cases scripts/worker_priority.py answers too, at a fixed clock.
+    #[test]
+    fn a_priority_ends_when_its_time_passes_and_every_reader_agrees() {
+        let t: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/worker-priority-cases.json")).unwrap();
+        let at = t["now"].as_i64().unwrap();
+        let cases = t["cases"].as_array().unwrap();
+        assert!(cases.len() > 5, "the case table was not read");
+        for c in cases {
+            let d = tempfile::tempdir().unwrap();
+            for (rel, text) in c["files"].as_object().unwrap() {
+                let p = d.path().join(rel);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text.as_str().unwrap()).unwrap();
+            }
+            let got = priority_setting(d.path(), "w", at);
+            assert_eq!(serde_json::json!([got.priority, got.from, got.until]), c["want"], "{}", c["name"]);
+        }
     }
 
     #[test]
