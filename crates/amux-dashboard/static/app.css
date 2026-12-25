@@ -14930,3 +14930,19 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 .ws-rules { font-size: var(--fs-xs); color: var(--dim); }
 .ws-plan code { font-family: var(--font-mono); font-size: var(--fs-xs); }
 @media (max-width: 600px) { .outcome-alt .btn, #ws-full-form { min-height: 44px; } }
+
+/* Workspace access on a server whose sign-in is its cloud's: one row per person. */
+.person-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1-5); padding: var(--space-1-5) 0; border-bottom: 1px solid var(--border); }
+.person-who { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; flex: 1 1 220px; }
+.person-who > div { min-width: 0; }
+.person-name { color: var(--text); overflow-wrap: anywhere; }
+.person-row.is-off .person-name { color: var(--dim); text-decoration: line-through; }
+.person-sub { color: var(--dim); font-size: var(--fs-xs); }
+.person-acts { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.person-once { flex: 1; min-width: 0; font-family: var(--font-mono); }
+.person-foot { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+.person-error { color: var(--red); font-size: var(--fs-sm); margin-top: var(--space-2); }
+.person-spend { display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-0-5) 0; font-size: var(--fs-sm); color: var(--dim); }
+.person-spend-title { margin-top: var(--space-2); }
+.ws-dialog-title { margin: 0 0 var(--space-2); font-size: var(--fs-2xl); }
+#settings-team-section .btn[hidden] { display: none; }

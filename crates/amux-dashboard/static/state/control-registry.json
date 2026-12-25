@@ -7032,6 +7032,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_personAdded": {
+      "kind": "command._personAdded",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_personAsk": {
+      "kind": "command._personAsk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pickCmdHistory": {
       "kind": "command._pickCmdHistory",
       "feedback_required": true,
@@ -10794,6 +10806,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "openAddPerson": {
+      "kind": "command.openAddPerson",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "openBillingPortal": {
       "kind": "command.openBillingPortal",
       "feedback_required": true,
@@ -10964,6 +10982,12 @@
     },
     "peekSearchPrev": {
       "kind": "command.peekSearchPrev",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "personDo": {
+      "kind": "command.personDo",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

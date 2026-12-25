@@ -22,6 +22,11 @@ data "aws_iam_policy_document" "server" {
     resources = [for s in aws_secretsmanager_secret.server : s.arn]
   }
   statement {
+    sid       = "LookAfterItsPeople" # for people.py: add, turn off, reset. It can't change the pool, or make a sign-in for anyone
+    actions   = ["cognito-idp:ListUsers", "cognito-idp:AdminCreateUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminSetUserMFAPreference", "cognito-idp:AdminUserGlobalSignOut"]
+    resources = [aws_cognito_user_pool.people.arn]
+  }
+  statement {
     sid       = "ReadItsSettings"
     actions   = ["ssm:GetParameter"]
     resources = [aws_ssm_parameter.settings.arn]

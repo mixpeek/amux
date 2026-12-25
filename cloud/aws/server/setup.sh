@@ -235,8 +235,32 @@ jq '{agent: {metrics_collection_interval: 60, run_as_user: "root"},
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/etc/amux/cloudwatch-agent.json >/dev/null
 
 systemctl daemon-reload
-systemctl enable amux-database-copy.service amux-ledger-copy.timer amux-clock.timer >/dev/null 2>&1
-systemctl restart amux-database-copy.service amux-ledger-copy.timer amux-clock.timer
+# Team settings adds and turns off people through this. Only root may use the server's AWS role, and only amux may ask.
+install -m 755 "$HERE/people.py" "$LIB/people.py"
+cat > /etc/systemd/system/amux-people.service <<EOF
+[Unit]
+Description=amux: the people who may sign in
+After=network-online.target
+[Service]
+Environment=AWS_DEFAULT_REGION=$REGION
+RuntimeDirectory=amux-people
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 -I $LIB/people.py /run/amux-people/sock
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/amux /etc/amux-door
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl enable amux-people.service amux-database-copy.service amux-ledger-copy.timer amux-clock.timer >/dev/null 2>&1
+systemctl restart amux-people.service amux-database-copy.service amux-ledger-copy.timer amux-clock.timer
 sleep 5
 say "verdict=aws_setup_done instance=$INSTANCE commit=$(conf .commit) image=${AMUX_IMAGE#*@} database_copy=$(systemctl is-active amux-database-copy.service || true) cloudwatch_agent=$(systemctl is-active amazon-cloudwatch-agent.service || true)"
 [[ "$(systemctl is-active amux-database-copy.service || true)" == active ]] || { say "FATAL: verdict=database_copy_not_running"; exit 1; }

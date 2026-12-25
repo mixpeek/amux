@@ -76608,6 +76608,7 @@ async function loadSpendAttribution() {
       + '</div>'
       + rows
       + (top ? '<div style="font-size:var(--fs-xs);color:var(--dim);margin:var(--space-2) 0 var(--space-0-5);">Biggest background sources</div>' + top : '')
+      + _spendByPerson(d.by_person, usd)
       + '</details>';
   } catch (e) {
     // Silent by design: this is a supplementary panel and the meter above is
@@ -77117,12 +77118,14 @@ async function loadTeamSection() {
       const invites = invitesRes.ok ? await invitesRes.json() : [];
       const nameEl = document.getElementById('settings-org-name');
       if (nameEl && nameEl !== document.activeElement) nameEl.value = org.name || '';
+      const peopleHere = _peopleSection(list);
       teamsList.innerHTML = _workspaceTeams.length ? _workspaceTeams.map(team => `
         <div style="display:flex;justify-content:space-between;gap:var(--space-2);align-items:center;padding:var(--space-1) var(--space-1-5);border:1px solid var(--border);border-radius:var(--radius-lg);">
           <div style="min-width:0;"><div style="color:var(--text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(team.name)}</div>
             <div style="font-size:var(--fs-2xs);color:var(--dim);">${esc(_workspaceTeamScope(team))} · ${Number(team.member_count || 0)} member${Number(team.member_count || 0) === 1 ? '' : 's'}</div></div>
           ${team.id === 'team_global' ? '' : `<button class="btn btn-sm" data-team-edit="${esc(team.id)}" onclick="openTeamEditor(this.dataset.teamEdit)">Edit</button>`}
         </div>`).join('') : '<span>No teams configured.</span>';
+      if (await peopleHere) return;
       let html = '';
       if (members.length) {
         html += members.map(m => `
@@ -77198,6 +77201,107 @@ async function _ssoEdit() {
   const d = r ? await r.json().catch(() => ({})) : {};
   showToast(r && r.ok ? (body.issuer ? 'Single sign-on is on' : 'Single sign-on is off') : 'Not saved: ' + (d.error || 'the server did not answer'));
   _loadSignIn();
+}
+
+// One person needs no breakdown. "On their workers" is what ran without them on workers they made.
+function _spendByPerson(rows, usd) {
+  if (!Array.isArray(rows) || rows.length < 2) return '';
+  return '<div class="person-sub person-spend-title">By person</div>' + rows.filter(x => x.cost_usd > 0).map(x =>
+    `<div class="person-spend"><span>${esc(x.name)}</span><span>${usd(x.cost_usd)}${x.person && x.background_usd > 0 ? ' · ' + usd(x.background_usd) + ' on their workers' : ''}</span></div>`).join('');
+}
+
+// ── People, on a server whose sign-in is its cloud's (api/org_people.rs) ──
+// An invitation link lets nobody in there, so a person is added with a password that works once, or with their
+// company's account. The second factor is the sign-in's own and can't be skipped.
+let _people = null;
+function _personScope(s) {
+  return s === 'global' ? 'Everyone and everything' : s ? 'Group: ' + s.replace(/^group:/, '') : 'Access not known';
+}
+function _peopleHtml(people, spend) {
+  const cost = new Map((spend || []).map(x => [x.person, x.cost_usd]));
+  return people.map(p => {
+    const usd = p.owner ? cost.get('owner') : cost.get('member:' + p.email);
+    const sub = [p.owner ? 'Owner' : _personScope(p.scope), p.how === 'company' ? 'company account' : 'password and authenticator',
+      p.state === 'off' ? 'turned off' : p.state === 'invited' ? 'has not signed in yet' : '', p.added_by ? 'added by ' + p.added_by : '',
+      usd > 0 ? '$' + usd.toFixed(2) + ' in 30 days' : ''].filter(Boolean).join(' · ');
+    const b = (op, label, cls) => `<button class="btn btn-sm${cls || ''}" data-person="${esc(p.email)}" data-op="${op}" onclick="personDo(this)">${label}</button>`;
+    return `<div class="person-row${p.state === 'off' ? ' is-off' : ''}"><div class="person-who">${_cvAvatar(p.email, false, p.email)}<div><div class="person-name">${esc(p.email)}</div><div class="person-sub">${esc(sub)}</div></div></div>`
+      + `<div class="person-acts">${p.owner ? '' : p.state === 'off' ? b('on', 'Turn on') : b('access', 'Change access') + (p.how === 'password' ? b('reset', 'New password') : '') + b('off', 'Turn off', ' danger')}</div></div>`;
+  }).join('');
+}
+// True when this server has such a sign-in, and then the list is drawn here.
+async function _peopleSection(list) {
+  const r = await fetch(API + '/api/org/people').catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  const here = !!r && r.status !== 404 && r.status !== 403 && d.available !== false;
+  const add = document.getElementById('settings-team-person'), inv = document.getElementById('settings-team-invite');
+  if (add) add.hidden = !here;
+  if (inv) inv.hidden = here;
+  _people = here ? d : null;
+  if (!here) return false;
+  if (!r.ok) { list.innerHTML = `<span class="person-sub">${esc(d.error || 'The list of people could not be read.')}</span>`; return true; }
+  list.innerHTML = _peopleHtml(d.people, null);
+  fetch(API + '/api/usage/attribution?hours=720').then(x => x.json()).then(u => { if (_people === d) list.innerHTML = _peopleHtml(d.people, u.by_person); }).catch(() => {});
+  return true;
+}
+async function _personAsk(path, body) {
+  const r = await fetch(API + '/api/org/people' + path, {method: 'POST', headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify(body || {})}).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  return r && r.ok ? d : {error: d.error || (r ? 'HTTP ' + r.status : 'Network error')};
+}
+function _personTeams() { return _workspaceTeams.filter(t => t.scope_level === 'global' || t.scope_level === 'group'); }
+function openAddPerson(email) {
+  closeSettings();
+  const teams = _personTeams(), domains = (_people && _people.company_domains) || [];
+  const modal = _workspaceAccessModal(`<h3 class="ws-dialog-title">${email ? 'Change access' : 'Add a person'}</h3>
+    <p class="person-sub">${email ? esc(email) : 'They sign in with a password you give them once, choose their own, and set up an authenticator app.' + (domains.length ? ' People at ' + esc(domains.join(', ')) + ' use their company account.' : '')}</p>
+    ${email ? '' : '<label class="person-sub" for="person-email">Email</label><input class="input" id="person-email" type="email" autocomplete="off" placeholder="person@example.com">'}
+    <label class="person-sub" for="person-team">Access</label>
+    <select class="input" id="person-team"><option value="" disabled selected>Choose a team</option>${teams.map(t => `<option value="${esc(t.id)}">${esc(t.name)}: ${esc(_workspaceTeamScope(t))}</option>`).join('')}</select>
+    ${_hostAccessBoxHtml()}
+    <div id="team-scope-error" class="person-error" role="alert"></div>
+    <div class="person-foot"><button class="btn" data-modal-cancel>Cancel</button><button class="btn primary" id="person-save">${email ? 'Save' : 'Add'}</button></div>`);
+  const team = modal.querySelector('#person-team'), save = modal.querySelector('#person-save');
+  const ack = _wireHostAccess(modal, () => _teamIsGlobal(team.value), team);
+  modal.querySelector('#person-email')?.focus();
+  save.addEventListener('click', async () => {
+    const who = email || modal.querySelector('#person-email').value.trim();
+    if (!who) { _teamScopeError(modal, 'Type their email address'); return; }
+    if (!team.value) { _teamScopeError(modal, 'Choose a team'); return; }
+    if (_hostAccessUnconfirmed(modal)) return;
+    save.disabled = true; save.textContent = email ? 'Saving…' : 'Adding…';
+    const d = await _personAsk(email ? '/' + encodeURIComponent(email) + '/access' : '', {email: who, team_id: team.value, grant_host_access: ack()});
+    if (d.error) { _teamScopeError(modal, d.error); save.disabled = false; save.textContent = email ? 'Save' : 'Add'; return; }
+    if (email) { modal.remove(); showToast('Access changed'); toggleSettings(); loadTeamSection(); } else _personAdded(modal, d);
+  });
+}
+// The password is in this answer and nowhere else.
+function _personAdded(modal, d) {
+  const body = d.one_time_password
+    ? `<p class="person-sub">Give this password to ${esc(d.email)} yourself, by phone or in person if you can. It is shown once, works for ${Number(d.days) || 7} days and only for one sign-in.</p>
+       <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
+    : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
+  modal.firstElementChild.innerHTML = `<h3 class="ws-dialog-title">${d.one_time_password ? 'One-time password' : 'Person added'}</h3>${body}
+    <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done">Done</button></div>`;
+  modal.querySelector('#person-copy')?.addEventListener('click', async e => {
+    const i = modal.querySelector('#person-once'); i.select();
+    e.target.textContent = await navigator.clipboard.writeText(i.value).then(() => 'Copied', () => 'Select and copy');
+  });
+  modal.querySelector('#person-done').addEventListener('click', () => { modal.remove(); toggleSettings(); loadTeamSection(); });
+}
+async function personDo(btn) {
+  const email = btn.dataset.person, op = btn.dataset.op;
+  if (op === 'access') { openAddPerson(email); return; }
+  const ask = {off: [`Turn off ${email}? They are signed out everywhere now and can't sign in.`, 'Turn off'],
+    reset: [`Give ${email} a new one-time password? They are signed out, and set up their authenticator app again.`, 'New password']}[op];
+  if (ask && !await showConfirm(ask[0], ask[1], op === 'off')) return;
+  btn.disabled = true;
+  const d = await _personAsk('/' + encodeURIComponent(email) + '/' + op);
+  btn.disabled = false;
+  if (d.error) { showToast(d.error); return; }
+  if (op === 'reset') { closeSettings(); _personAdded(_workspaceAccessModal('<div></div>'), d); return; }
+  showToast(op === 'off' ? email + ' is turned off' : email + ' is turned on');
+  loadTeamSection();
 }
 
 // A picture as a centred square, 256px PNG, so any photo fits the server's

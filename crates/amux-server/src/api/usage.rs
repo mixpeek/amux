@@ -1491,6 +1491,10 @@ pub(crate) fn attribution(conn: &rusqlite::Connection, hours: i64) -> anyhow::Re
         // "A schedule fired" is actionable only when it names WHICH schedule,
         // and "a peer messaged" only when it names the lane. One schedule
         // accounted for 134 turns in 24h here and was invisible without this.
+        // null, never an empty list, where it could not be worked out: the rest of the page does not depend on it.
+        let people = by_person(conn, cutoff, &super::attribution::recorded_human)
+            .map_err(|e| tracing::warn!(error = %e, measured = false, verdict = "spend_by_person_failed", "spend by person was not worked out"))
+            .ok();
         let mut top = stmt_top(conn, cutoff)?;
         top.truncate(10);
 
@@ -1502,6 +1506,7 @@ pub(crate) fn attribution(conn: &rusqlite::Connection, hours: i64) -> anyhow::Re
                 (bg_usd / total_usd * 1000.0).round() / 10.0
             } else { 0.0 },
             "by_source": sources,
+            "by_person": people,
             "top_origins": top,
             // Proof the window filtered. Equal counts mean the cutoff matched
             // everything and the numbers below are the whole table, not a window.
@@ -1924,6 +1929,37 @@ fn trigger_label(t: &str) -> &'static str {
 }
 
 /// The named offenders inside the background bucket.
+/// Spend by person: the turns they started themselves, and beside them what ran without them on the workers they
+/// created (a schedule, a peer, a nudge). A turn is counted once, and one that leads to nobody is counted as nobody's,
+/// so the rows add up to the total.
+fn by_person(conn: &rusqlite::Connection, cutoff: i64, human_of: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Vec<Value>> {
+    let mut stmt = conn.prepare(&format!(
+        "WITH lg AS (SELECT ts, session, cost_usd FROM token_ledger WHERE ts > ?1), {PROMPT_SOURCE_SRC} \
+         SELECT CASE WHEN {PROMPT_SOURCE_TRIG} LIKE 'steer:%' THEN '' \
+                     WHEN h.source_kind = 'owner' THEN 'owner' \
+                     WHEN h.source_kind = 'member' THEN 'member:' || lower(replace(COALESCE(h.source_ref,''),'member:','')) ELSE '' END, \
+                src.session, SUM(src.cost_usd), COUNT(*) \
+         FROM src LEFT JOIN cmd_history h ON h.id = src.c_id GROUP BY 1,2"
+    ))?;
+    let rows = stmt.query_map([cutoff], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?, r.get::<_, i64>(3)?)))?;
+    let mut humans: std::collections::HashMap<String, String> = Default::default();
+    let mut out: std::collections::BTreeMap<String, (f64, i64, f64, i64)> = Default::default();
+    for row in rows {
+        let (who, session, usd, turns) = row?;
+        let own = !who.is_empty();
+        let who = if own { who } else { humans.entry(session.clone()).or_insert_with(|| human_of(&session).unwrap_or_default()).clone() };
+        let e = out.entry(who).or_default();
+        if own { e.0 += usd; e.1 += turns } else { e.2 += usd; e.3 += turns }
+    }
+    let cents = |x: f64| (x * 100.0).round() / 100.0;
+    let mut v: Vec<Value> = out.into_iter().map(|(who, (a, at, b, bt))| json!({
+        "person": who, "name": if who.is_empty() { "Nobody recorded".into() } else { super::attribution::label(&who) },
+        "own_usd": cents(a), "own_turns": at, "background_usd": cents(b), "background_turns": bt, "cost_usd": cents(a + b),
+    })).collect();
+    v.sort_by(|x, y| y["cost_usd"].as_f64().partial_cmp(&x["cost_usd"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(v)
+}
+
 fn stmt_top(conn: &rusqlite::Connection, cutoff: i64) -> anyhow::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
         &format!(
@@ -2133,6 +2169,32 @@ mod tests {
                 "exec codex app-server --stdio --disable remote_control"
             ]
         );
+    }
+
+    #[test]
+    fn spend_is_counted_once_for_the_person_it_leads_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("p.db")).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        store.write(move |c| {
+            for col in ["source_kind", "source_ref"] {
+                let _ = c.execute(&format!("ALTER TABLE cmd_history ADD COLUMN {col} TEXT"), []);
+            }
+            for (lane, t, kind, who, ago, usd) in [
+                ("a", "user", "owner", "owner", 300, 1.0), ("a", "user", "member", "Dana@x.example", 200, 2.0), ("a", "schedule", "schedule", "SCHED-1", 100, 4.0),
+                ("b", "chat", "member", "dana@x.example", 300, 8.0), ("b", "session", "worker", "a", 100, 16.0),
+            ] {
+                c.execute("INSERT INTO cmd_history (text,type,session,ts,origin,source_kind,source_ref) VALUES ('p',?1,?2,?3,'',?4,?5)", rusqlite::params![t, lane, (now - ago) * 1000, kind, who])?;
+                c.execute("INSERT INTO token_ledger (ts,session,conversation,model,input,cache_read,cache_write,output,cost_usd,task) VALUES (?1,?2,'c','m',1,0,0,1,?3,'')", rusqlite::params![now - ago + 10, lane, usd])?;
+            }
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let v = by_person(&store.read().unwrap(), now - 3600, &|w| (w == "a").then(|| "owner".to_string())).unwrap();
+        let row = |p: &str| v.iter().find(|r| r["person"] == p).unwrap_or_else(|| panic!("{p}: {v:?}")).clone();
+        assert_eq!((row("member:dana@x.example")["own_usd"].clone(), row("member:dana@x.example")["background_usd"].clone()), (json!(10.0), json!(0.0)));
+        assert_eq!((row("owner")["own_usd"].clone(), row("owner")["background_usd"].clone()), (json!(1.0), json!(4.0)), "a schedule on the owner's worker");
+        assert_eq!((row("")["background_usd"].clone(), row("")["name"].clone()), (json!(16.0), json!("Nobody recorded")), "never a guess");
+        assert_eq!(v.iter().map(|r| r["cost_usd"].as_f64().unwrap()).sum::<f64>(), 31.0, "the rows are the total");
     }
 
     /// AMUX-3544. Spend is attributed to WHY the turn happened, and the window

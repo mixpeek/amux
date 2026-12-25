@@ -161,7 +161,7 @@ variable "egress_domains" {
     # the AWS services this server uses. S3 is open by name; the network's S3 endpoint is what refuses other accounts' buckets
     "ssm.us-east-2.amazonaws.com", "ssmmessages.us-east-2.amazonaws.com", "ec2messages.us-east-2.amazonaws.com", "secretsmanager.us-east-2.amazonaws.com", "kms.us-east-2.amazonaws.com",
     "logs.us-east-2.amazonaws.com", "monitoring.us-east-2.amazonaws.com", "s3.us-east-2.amazonaws.com", "*.s3.us-east-2.amazonaws.com", "amazoncloudwatch-agent.s3.amazonaws.com",
-    "guardduty-data.us-east-2.amazonaws.com", "public-keys.auth.elb.us-east-2.amazonaws.com", "*.us-east-2.compute.internal",
+    "cognito-idp.us-east-2.amazonaws.com", "guardduty-data.us-east-2.amazonaws.com", "public-keys.auth.elb.us-east-2.amazonaws.com", "*.us-east-2.compute.internal",
   ]
 }
 

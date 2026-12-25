@@ -677,6 +677,7 @@ jobs:
           python3 -c 'import yaml, botocore, cryptography' 2>/dev/null || pip install --quiet pyyaml botocore cryptography
           python3 -m unittest cloud/aws/test_aws.py
           python3 cloud/connectors/test_microsoft365.py
+          python3 cloud/aws/test_people.py
       - name: Python reading a shared site-packages defaults grpc to fork-safe (Mac crashes RCA 20261018-105230)
         run: |
           set -uo pipefail

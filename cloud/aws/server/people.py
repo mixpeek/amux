@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""The people of one customer's amux server, kept where they sign in (Cognito) and where they are let in (amux and
+its door), as one list. Team settings in amux asks this for everything it does to a person.
+
+It runs as root, because only root on this server may use the server's AWS role. It answers one question per
+connection on /run/amux-people/sock, from amux's own user alone, and an AI worker cannot reach it: a worker runs
+where /run is not there (customer_isolation.rs).
+
+    {"op": "list"}
+    {"op": "add", "email": ..., "scope": "group:<name>" | "global", "by": <who asked>}
+    {"op": "access", "email": ..., "scope": ..., "by": ...}
+    {"op": "off" | "on" | "reset", "email": ..., "by": ...}
+
+- A person is added with a password that works once, shown to whoever added them. Their first sign-in makes them
+  choose their own and set up an authenticator app. Nobody signs in without that second factor.
+- An address at the company's own domain gets no password: they sign in with their company's account.
+- `off` ends what they have open as well as stopping new sign-ins. `reset` is for a lost phone: a new one-time
+  password and a new authenticator.
+- An owner is never changed here, and there is a limit on how many people one hour may bring.
+
+people.json is what was done here. bootstrap.sh reads it beside AMUX_MEMBERS, so the next setup keeps it.
+"""
+import json
+import os
+import re
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+FILE = os.environ.get("PEOPLE_FILE", "/etc/amux/people.json")
+DOOR = os.environ.get("PEOPLE_DOOR", "/etc/amux-door")
+AMUX = os.environ.get("PEOPLE_AMUX", "https://127.0.0.1:8824")
+EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+-]{0,63}@([a-z0-9-]+\.)+[a-z]{2,24}")
+SCOPE = re.compile(r"global|group:[a-z0-9][a-z0-9_-]{0,63}")
+AN_HOUR = 20
+
+
+class No(Exception):
+    pass
+
+
+def say(verdict, **kw):
+    print("verdict=" + verdict + " " + " ".join("%s=%s" % (k, json.dumps(str(v))) for k, v in kw.items()), flush=True)
+
+
+def read(path, empty):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return empty
+
+
+def write(path, text, mode, like=None):
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    if like:
+        st = os.stat(like)
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.chmod(tmp, st.st_mode & 0o777)
+    os.replace(tmp, path)
+
+
+def one_time():
+    """Twenty characters from four kinds, which Cognito's rules ask for. No look-alikes: people read it out."""
+    kinds = ["abcdefghjkmnpqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "-+=:"]
+    out = [secrets.choice(k) for k in kinds] + [secrets.choice("".join(kinds)) for _ in range(16)]
+    secrets.SystemRandom().shuffle(out)
+    return "".join(out)
+
+
+class People:
+    def __init__(self, pool, cognito, call):
+        self.pool, self.c, self.call = pool, cognito, call   # call(method, path, body, headers) -> (status, dict)
+
+    # ── what is known ──
+    def config(self):
+        with open(os.path.join(DOOR, "alb.json")) as f:
+            d = json.load(f)
+        return {o.lower() for o in d["owners"]}, {x.lower() for x in (d.get("company") or {}).get("domains", [])}
+
+    def tokens(self):
+        try:
+            with open(os.path.join(DOOR, "members")) as f:
+                return dict(x.split()[:2] for x in f if len(x.split()) > 1)
+        except FileNotFoundError:
+            return {}
+
+    def book(self):
+        return read(FILE, {"people": {}})
+
+    def users(self):
+        """Everyone in the pool by address. Somebody who came through the company has a record of their own there."""
+        out, tok = {}, None
+        while True:
+            r = self.c.list_users(UserPoolId=self.pool, Limit=60, **({"PaginationToken": tok} if tok else {}))
+            for u in r["Users"]:
+                a = {x["Name"]: x["Value"] for x in u.get("Attributes", [])}
+                out.setdefault(a.get("email", "").lower(), []).append(u)
+            tok = r.get("PaginationToken")
+            if not tok:
+                return out
+
+    def proof(self):
+        with open(os.path.join(DOOR, "front-door-owner")) as f:
+            return {"X-Amux-Front-Door-Owner": f.read().strip()}
+
+    def scopes(self):
+        """What amux itself gives each person: the truth, also for those the setup added."""
+        st, rows = self.call("GET", "/api/org/members", None, self.proof())
+        if st != 200 or not isinstance(rows, list):
+            raise No("amux did not say who its people are")
+        return {str(m.get("email", "")).lower(): "global" if m.get("scope_level") == "global" else "%s:%s" % (m.get("scope_level"), m.get("scope_name")) for m in rows}
+
+    def list(self):
+        owners, domains = self.config()
+        book, users, inside, scopes = self.book()["people"], self.users(), self.tokens(), self.scopes()
+        rows = []
+        for e in sorted(set(inside) | set(book) | owners):
+            us, b = users.get(e, []), book.get(e, {})
+            own = [u for u in us if u["UserStatus"] != "EXTERNAL_PROVIDER"]
+            rows.append({"email": e, "owner": e in owners, "scope": scopes.get(e, b.get("scope", "")), "added_by": b.get("by", ""), "added_at": b.get("at", 0),
+                         "how": "company" if e.split("@")[1] in domains and not own else "password",
+                         "state": "off" if b.get("off") or (us and not any(u["Enabled"] for u in us)) else
+                         "invited" if own and own[0]["UserStatus"] == "FORCE_CHANGE_PASSWORD" or not us else "active"})
+        return {"people": rows, "company_domains": sorted(domains)}
+
+    def reconcile(self):
+        """After a restore this disk is some hours old, and Cognito is not. Whoever is off there is off here too."""
+        users = self.users()
+        for e in list(self.tokens()):
+            if users.get(e) and not any(u["Enabled"] for u in users[e]):
+                self.off({"email": e, "by": "the restore: Cognito had them turned off"})
+
+    # ── changes ──
+    def check(self, d, new=False):
+        e, by = str(d.get("email") or "").strip().lower(), str(d.get("by") or "").strip()[:200]
+        if len(e) > 128 or not EMAIL.fullmatch(e):
+            raise No("that is not an email address")
+        if not by:
+            raise No("who is asking was not said")
+        if e in self.config()[0]:
+            raise No("an owner is changed in the server's own settings, not here")
+        if not new and e not in self.tokens() and e not in self.book()["people"]:
+            raise No("nobody here has that address")
+        return e, by
+
+    def member(self, e, scope):
+        """In amux, as an accepted invitation, and in the door's list. The same two steps as bootstrap.sh."""
+        proof = self.proof()
+        body = {"email": e, "scope_level": "global", "grant_host_access": True} if scope == "global" else {"email": e, "scope_level": "group", "scope_name": scope[6:]}
+        if scope != "global":
+            st, g = self.call("GET", "/api/groups/%s/config" % scope[6:], None, proof)
+            if st != 200 or not (g.get("department") or g.get("goal")):
+                raise No("amux has no group named %s" % scope[6:])
+        st, r = self.call("POST", "/api/org/invites", body, proof)
+        tok = str(r.get("token") or "")
+        if st != 201 or not re.fullmatch(r"[A-Za-z0-9_-]{16,}", tok):
+            raise No("amux did not accept that person: %s" % (r.get("error") or st))
+        self.call("POST", "/invite/" + tok, {"email": e, "name": ""}, {"form": "1"})
+        st, me = self.call("GET", "/api/identity", None, {"Cookie": "amux_member=" + tok})
+        s = me.get("access_scope") or {}
+        if not me.get("is_local_member") or (s.get("level") if s.get("level") == "global" else "%s:%s" % (s.get("level"), s.get("name"))) != scope:
+            raise No("amux did not give that person the access asked for")
+        self.door({**self.tokens(), e: tok})
+
+    def door(self, rows):
+        path = os.path.join(DOOR, "members")
+        write(path, "".join("%s %s\n" % kv for kv in rows.items()), 0o600, like=path)
+
+    def save(self, e, **kw):
+        b = self.book()
+        b["people"][e] = {**b["people"].get(e, {}), **kw}
+        write(FILE, json.dumps(b, indent=1), 0o600)
+
+    def own(self, e):
+        return [u for u in self.users().get(e, []) if u["UserStatus"] != "EXTERNAL_PROVIDER"]
+
+    def scope(self, d):
+        s = str(d.get("scope") or "")
+        if not SCOPE.fullmatch(s):
+            raise No("access is global, or group:<name>")
+        return s
+
+    def access(self, d):
+        e, by = self.check(d)
+        scope = self.scope(d)
+        if e not in self.tokens():
+            raise No("turn them on first")
+        self.member(e, scope)
+        self.save(e, scope=scope, by=by, at=self.book()["people"].get(e, {}).get("at", 0))
+        say("person_access", email=e, scope=scope, by=by)
+        return {"email": e, "scope": scope}
+
+    def add(self, d):
+        e, by = self.check(d, new=True)
+        scope = self.scope(d)
+        book = self.book()["people"]
+        if e in self.tokens() and not book.get(e, {}).get("off"):
+            raise No("%s is here already" % e)
+        if sum(1 for p in book.values() if p.get("at", 0) > time.time() - 3600) >= AN_HOUR:
+            raise No("%d people were added in the last hour, which is the limit" % AN_HOUR)
+        self.member(e, scope)
+        pw = None
+        if e.split("@")[1] not in self.config()[1]:
+            pw = one_time()
+            if self.own(e):
+                self.fresh(e, pw)
+            else:
+                self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, MessageAction="SUPPRESS",
+                                         UserAttributes=[{"Name": "email", "Value": e}, {"Name": "email_verified", "Value": "true"}])
+        self.save(e, scope=scope, by=by, at=int(time.time()), off=False)
+        say("person_added", email=e, scope=scope, by=by, how="password" if pw else "company")
+        return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": 7} if pw else {})}
+
+    def fresh(self, e, pw):
+        """A one-time password and no authenticator: the next sign-in asks for both to be set again."""
+        for u in self.own(e):
+            n = u["Username"]
+            self.c.admin_enable_user(UserPoolId=self.pool, Username=n)
+            self.c.admin_set_user_mfa_preference(UserPoolId=self.pool, Username=n, SoftwareTokenMfaSettings={"Enabled": False, "PreferredMfa": False})
+            self.c.admin_set_user_password(UserPoolId=self.pool, Username=n, Password=pw, Permanent=False)
+            self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=n)
+
+    def off(self, d):
+        e, by = self.check(d)
+        scope = self.book()["people"].get(e, {}).get("scope") or self.scopes().get(e, "")
+        # The door first: it is asked about every request, so this is the moment they are out.
+        self.door({k: v for k, v in self.tokens().items() if k != e})
+        self.save(e, off=True, scope=scope, off_by=by, off_at=int(time.time()))
+        for u in self.users().get(e, []):
+            self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=u["Username"])
+            self.c.admin_disable_user(UserPoolId=self.pool, Username=u["Username"])
+        say("person_off", email=e, by=by)
+        return {"email": e, "state": "off"}
+
+    def on(self, d):
+        e, by = self.check(d)
+        p = self.book()["people"].get(e, {})
+        if not p.get("off"):
+            raise No("%s is not turned off" % e)
+        if not p.get("scope"):
+            raise No("their access is not known here: add them again")
+        for u in self.users().get(e, []):
+            self.c.admin_enable_user(UserPoolId=self.pool, Username=u["Username"])
+        self.member(e, p["scope"])
+        self.save(e, off=False, by=by, at=int(time.time()))
+        say("person_on", email=e, by=by)
+        return {"email": e, "state": "on"}
+
+    def reset(self, d):
+        e, by = self.check(d)
+        if not self.own(e):
+            raise No("%s signs in with the company's account: their company resets it" % e)
+        if self.book()["people"].get(e, {}).get("off"):
+            raise No("turn them on first")
+        pw = one_time()
+        self.fresh(e, pw)
+        say("person_reset", email=e, by=by)
+        return {"email": e, "how": "password", "one_time_password": pw, "days": 7}
+
+    def answer(self, d):
+        op = d.get("op") if isinstance(d, dict) else None
+        if op == "list":
+            return {"ok": True, **self.list()}
+        if op not in ("add", "access", "off", "on", "reset"):
+            raise No("unknown request")
+        return {"ok": True, **getattr(self, op)(d)}
+
+
+def http(method, path, body, headers):
+    """amux on this machine. Secrets go in on curl's stdin, never in its arguments."""
+    form = headers.pop("form", None) if headers else None
+    conf = ["url = \"%s%s\"" % (AMUX, path), "request = " + method] + ['header = "%s: %s"' % kv for kv in (headers or {}).items()]
+    if body is not None and form:
+        conf += ['data-urlencode = "%s=%s"' % kv for kv in body.items()]
+    elif body is not None:
+        conf += ['header = "Content-Type: application/json"', "data = " + json.dumps(json.dumps(body))]
+    r = subprocess.run(["curl", "-sk", "-m", "15", "-w", "\n%{http_code}", "-K", "-"], input="\n".join(conf), capture_output=True, text=True)
+    text, _, code = r.stdout.rpartition("\n")
+    try:
+        d = json.loads(text)
+    except ValueError:
+        d = {}
+    return int(code or 0), d if isinstance(d, (dict, list)) else {}
+
+
+def serve(people, sock, uid):
+    import threading
+    lock = threading.Lock()
+
+    def one(c):
+        with c:
+            c.settimeout(20)
+            who = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+            if who != uid:
+                say("people_wrong_caller", uid=who)
+                return
+            data = b""
+            try:
+                while not data.endswith(b"\n") and len(data) < 8192:
+                    got = c.recv(4096)
+                    if not got:
+                        break
+                    data += got
+                with lock:
+                    out = people.answer(json.loads(data))
+            except No as e:
+                out = {"ok": False, "error": str(e)}
+            except (OSError, ValueError, KeyError) as e:
+                say("people_failed", why=type(e).__name__)
+                out = {"ok": False, "error": "that could not be done (%s)" % type(e).__name__}
+            except Exception as e:   # noqa: BLE001 - AWS's own errors: named, never with what was sent
+                code = getattr(e, "response", {}).get("Error", {}).get("Code", type(e).__name__)
+                say("people_failed", why=code)
+                out = {"ok": False, "error": "Cognito refused it (%s)" % code}
+            c.sendall(json.dumps(out).encode() + b"\n")
+    while True:
+        c, _ = sock.accept()
+        threading.Thread(target=one, args=(c,), daemon=True).start()
+
+
+def main():
+    import boto3
+    import pwd
+    with open(os.path.join(DOOR, "alb.json")) as f:
+        issuer = json.load(f)["issuer"]
+    pool, region = issuer.rsplit("/", 1)[1], issuer.split(".")[1]
+    uid = pwd.getpwnam(os.environ.get("AMUX_USER", "amux")).pw_uid
+    path = sys.argv[1]
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(path)
+    os.chown(path, 0, pwd.getpwnam(os.environ.get("AMUX_USER", "amux")).pw_gid)
+    os.chmod(path, 0o660)
+    s.listen(8)
+    people = People(pool, boto3.client("cognito-idp", region_name=region), http)
+    try:
+        people.reconcile()
+    except Exception as e:   # noqa: BLE001 - said, and the service still answers
+        say("people_not_reconciled", why=type(e).__name__)
+    say("people_ready", pool=pool)
+    serve(people, s, uid)
+
+
+if __name__ == "__main__":
+    main()

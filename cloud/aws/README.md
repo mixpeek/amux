@@ -135,13 +135,15 @@ aws ssm get-command-invocation --region us-east-2 --command-id <id> --instance-i
 
 ## Change people, the address or a setting
 
-Edit `server.tfvars`, run `stack.py server`, then tell the server to read it:
+An owner adds people in amux: Settings > Workspace access > + Person. The person gets a password that works once, chooses their own at the first sign-in and sets up an authenticator app. Someone at the company's domain gets no password. The same list changes what a person may reach, gives a new password when a phone is lost, and turns a person off, which signs them out everywhere at once. The server may do only that in Cognito (`LookAfterItsPeople` in `server.tf`), through a helper that runs as root and that no AI worker can reach. After a restore, add again whoever was added since the copy was made.
+
+Owners, the address and the rest are in `server.tfvars`. `members` there names the people a new server starts with. Edit it, run `stack.py server`, then tell the server to read it:
 
 ```bash
 aws ssm send-command --region us-east-2 --document-name acme-team-apply --instance-ids <instance id>
 ```
 
-A name taken out of `members` is out after that command. Delete the person in Cognito too: `aws cognito-idp admin-delete-user`.
+A name taken out of `members` is out after that command, unless they were added or changed in amux since: turn those off there.
 
 `ami_id` is different. Changing it **replaces the server**, so only change it to restore one.
 
@@ -300,6 +302,7 @@ Only the deploy role can delete a backup, take off a lock, change how long somet
 ## Tests
 
 ```bash
+python3 cloud/aws/test_people.py                                  # who may sign in, in CI
 python3 -m unittest cloud/aws/test_aws.py                          # no credentials, in CI
 cd cloud/aws/server && terraform init -backend=false && terraform test   # Terraform 1.7+, builds against a pretend AWS
 ```

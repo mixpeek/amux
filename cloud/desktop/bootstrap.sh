@@ -854,19 +854,38 @@ for entry in $WEB_USERS; do
   fi
 done
 if [[ "$EDGE" == aws-alb ]]; then
-  # The people are exactly AMUX_MEMBERS: anyone else in the door's list goes.
-  want=" "; for m in ${AMUX_MEMBERS:-}; do want+="$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}") "; done
+  # The people are exactly AMUX_MEMBERS and those Team settings added or turned off since (cloud/aws/server/people.py,
+  # whose word is the later one). Anyone else in the door's list goes.
+  PEOPLE=$(python3 -I - "${AMUX_MEMBERS:-}" /etc/amux/people.json <<'PY'
+import json, re, sys
+want = {}
+for m in sys.argv[1].split():
+    e, _, scope = m.partition(":")
+    want[e.lower()] = scope.replace("=", ":", 1)
+try:
+    said = json.load(open(sys.argv[2]))["people"]
+except FileNotFoundError:
+    said = {}
+for e, p in said.items():
+    if p.get("off"):
+        want.pop(e, None)
+    elif re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", e) and re.fullmatch(r"global|group:[a-z0-9][a-z0-9_-]{0,63}", p.get("scope") or ""):
+        want[e] = p["scope"]
+print(" ".join("%s:%s" % x for x in want.items()))
+PY
+  ) || { log "FATAL: verdict=people_unreadable: /etc/amux/people.json"; exit 1; }
+  want=" "; for m in $PEOPLE; do want+="$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}") "; done
   awk -v want="$want" 'index(want, " " $1 " ")' "$MEMBERS" > "$MEMBERS.tmp" || true
   mv "$MEMBERS.tmp" "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
   # amux adds nobody to a group it has never heard of, and a new server has no workers to make one known.
-  for g in $(grep -oE ':group[:=][^ ]+' <<< " ${AMUX_MEMBERS:-}" | sed -E 's/^:group[:=]//' | sort -u); do
+  for g in $(grep -oE ':group[:=][^ ]+' <<< " $PEOPLE" | sed -E 's/^:group[:=]//' | sort -u); do
     [[ "$g" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || { log "FATAL: verdict=bad_group_name: $g"; exit 1; }
     known=$(curl_line header "X-Amux-Front-Door-Owner: $(cat /etc/amux-door/front-door-owner)" | curl -sk -m 10 -K - "https://127.0.0.1:8824/api/groups/$g/config" | jq -r '.department + .goal' 2>/dev/null || true)
     [[ -n "$known" ]] || curl_line header "X-Amux-Front-Door-Owner: $(cat /etc/amux-door/front-door-owner)" \
       | curl -fsSk -m 10 -K - -o /dev/null -X PATCH -H 'Content-Type: application/json' -d "{\"department\":\"$g\"}" "https://127.0.0.1:8824/api/groups/$g/config" \
       || { log "FATAL: verdict=group_not_made: $g"; exit 1; }
   done
-  for m in ${AMUX_MEMBERS:-}; do
+  for m in $PEOPLE; do
     email=$(tr '[:upper:]' '[:lower:]' <<< "${m%%:*}"); scope="${m#*:}"
     member_token "$email" "$email" "${scope/=/:}" >/dev/null
   done

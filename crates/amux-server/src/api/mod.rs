@@ -216,6 +216,7 @@ pub mod orchestrate;
 pub mod orchestrations;
 pub mod org;
 mod org_sessions;
+pub mod org_people;
 pub(crate) mod pane_prompts;
 pub mod pages;
 mod page_admin;

@@ -388,7 +388,7 @@ pub fn origin() -> Value {
 
 /// The person a worker was created by. None for a worker made before creators
 /// were recorded: indexing its meta panicked and dropped the whole request.
-fn recorded_human(worker: &str) -> Option<String> {
+pub(super) fn recorded_human(worker: &str) -> Option<String> {
     crate::api::session_verbs::load_meta(worker).get("created_by")?["human"].as_str().map(str::to_string)
 }
 

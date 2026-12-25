@@ -83,6 +83,7 @@ pub fn routes() -> Router<AppState> {
         .route("/invites", get(list_invites).post(create_invite))
         .route("/invites/{token}", axum::routing::delete(delete_invite))
         .merge(super::org_sessions::routes())
+        .nest("/people", super::org_people::routes())
         .route_layer(axum::middleware::from_fn(owner_administers))
 }
 
@@ -1263,6 +1264,11 @@ fn team_by_id(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<
         },
     )
     .optional()
+}
+
+/// The access a request asks for, as (level, name), with the same checks an invitation gets.
+pub(super) fn scope_from_body(conn: &rusqlite::Connection, body: &Value) -> Result<(String, String), Value> {
+    assignment_from_body(conn, body).map(|t| (t.scope.level().to_string(), t.scope.name().to_string()))
 }
 
 fn assignment_from_body(
