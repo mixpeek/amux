@@ -84,6 +84,24 @@ check "a compiled-in file outside crates/ does start one" wait_for "prebuild-end
 check "every gate used one kept worktree" test "$(git -C "$R" worktree list | grep -c "src.gate")" = 1
 check "which held nothing of the commit before" test "$(grep -c "verdict=local_gate_green" "$LOG")" = 5
 
+# The kept worktree is only ever gated at the commit asked for, whatever state it was left in.
+G="$TMP/src.gate"; rm -f "$TMP/stamp.includes"
+green() { grep -c "LOCAL GATE $1 green" "$LOG"; }
+echo dirty >> "$G/docs/n.md"; : > "$G/left-over"; git -C "$G" checkout -q --detach "$BASE" 2>/dev/null
+echo dirty >> "$G/docs/n.md"
+D1=$(commit docs/n.md after-dirty); run
+check "a dirty worktree left on another commit is cleaned and moved" test "$(green "$D1") $(git -C "$G" rev-parse HEAD) $(git -C "$G" diff --name-only | wc -l | tr -d ' ')" = "1 $D1 0"
+rm -f "$G/.git"
+D2=$(commit docs/n.md after-broken); run
+check "a broken one is replaced" test "$(green "$D2") $(git -C "$G" rev-parse HEAD)" = "1 $D2"
+: > "$G/marker"; git -C "$G" update-index --assume-unchanged docs/n.md 2>/dev/null
+D3=$(commit docs/n.md after-switch); run AMUX_LOCAL_GATE_KEEP=0
+check "AMUX_LOCAL_GATE_KEEP=0 makes a new one" test "$(green "$D3") $(git -C "$G" rev-parse HEAD) $([ -e "$G/marker" ] && echo kept || echo new)" = "1 $D3 new"
+printf 'key\ndocs/n.md\n' > "$TMP/stamp.includes"
+list() { ( cd "$1" && AMUX_FAST_GATE_LIST=1 bash "$ROOT/scripts/ci-fast-gate.sh" "$BASE" HEAD 2>&1 >/dev/null ); }
+check "an empty test list says it could not read the tests" grep -q "measured=false n_considered=[1-9]" <(list "$R")
+INC=$D3
+
 check "with no run on GitHub yet there is no push time" test ! -s "$TMP/pushed/$INC"
 echo "$INC" >> "$TMP/runs"
 run; run

@@ -375,9 +375,10 @@ local_gate() { # <sha>: prints green when gate.yml's steps pass here
   # ONE KEPT WORKTREE, moved to each commit (2026-12-25). A new one per gate cost
   # 19.9 s to create and 14.5 s to delete at load 113, for a gate whose own checks
   # took seconds. Reset and cleaned first, so nothing of the last commit remains.
+  # AMUX_LOCAL_GATE_KEEP=0 goes back to a new worktree for each commit.
   d="${AMUX_LOCAL_GATE_WORKTREE:-${WORK}.gate}"
   t0=$(date +%s)
-  if ! { [ -e "$d/.git" ] && git -C "$d" reset -q --hard && git -C "$d" clean -qffdx \
+  if ! { [ "${AMUX_LOCAL_GATE_KEEP:-1}" = 1 ] && [ -e "$d/.git" ] && git -C "$d" reset -q --hard && git -C "$d" clean -qffdx \
          && git -C "$d" checkout -q --detach "$sha"; } 2>/dev/null; then
     rm -rf -- "${d:?}"; git -C "$REPO" worktree prune 2>/dev/null || true
     git -C "$REPO" worktree add --detach -q "$d" "$sha" 2>/dev/null || true

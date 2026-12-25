@@ -37,7 +37,14 @@ if [ -n "$scripts" ]; then
     [ -n "$t" ] && [ -f "$t" ] && tests+="$t"$'\n'
   done <<< "$(comm -12 <(printf '%s\n' "$named") <(printf '%s\n' "$wired"))"
 fi
-[ "${AMUX_FAST_GATE_LIST:-}" != 1 ] || { printf '%s' "$tests"; exit 0; }
+# The list alone goes to stdout. An empty one says on stderr what was looked at, so
+# "nothing to run" reads differently from "the list of tests was unreadable" (VISION A5).
+if [ "${AMUX_FAST_GATE_LIST:-}" = 1 ]; then
+  wired_n=$(grep -oE 'scripts/test-[A-Za-z0-9_.-]+\.sh' .github/workflows/checks.yml 2>/dev/null | sort -u | grep -c .)
+  [ "$wired_n" -gt 0 ] && measured=true || measured=false
+  echo "fast gate list: measured=$measured n_considered=$n scripts_changed=$(printf '%s' "$scripts" | grep -c .) wired_tests=$wired_n selected=$(printf '%s' "$tests" | grep -c .)" >&2
+  printf '%s' "$tests"; exit 0
+fi
 ran=0 timed=0
 out=$(mktemp -d)
 if [ -n "$tests" ]; then
