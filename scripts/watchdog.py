@@ -277,12 +277,30 @@ def probe() -> tuple[str, object]:
     return classify_health(data), data
 
 
+def _server_pids_from_ps(ps_out: str) -> list[int]:
+    """pids whose EXECUTABLE is the server, from `ps -Ao pid=,comm=`.
+
+    `pgrep -f amux-server-rs` matched any command line that merely mentions
+    the binary: on 2026-12-25 a peer's shell loop waiting on
+    `grep ... ~/.local/bin/amux-server-rs` read as a server "booting" for its
+    whole 900 s grace, every 30 s, while no server ran. comm is the executable
+    path (or its basename), so only the server itself matches."""
+    pids = []
+    for line in ps_out.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        if os.path.basename(parts[1].strip()) == SERVER_BIN_NAME and int(parts[0]) != os.getpid():
+            pids.append(int(parts[0]))
+    return pids
+
+
 def _find_server_pid() -> int | None:
     try:
         out = subprocess.check_output(
-            ["pgrep", "-f", SERVER_BIN_NAME], timeout=5, stderr=subprocess.DEVNULL
-        ).decode().strip()
-        pids = [int(p) for p in out.splitlines() if p.strip() and int(p) != os.getpid()]
+            ["ps", "-Ao", "pid=,comm="], timeout=5, stderr=subprocess.DEVNULL
+        ).decode()
+        pids = _server_pids_from_ps(out)
         return pids[0] if pids else None
     except Exception:
         return None

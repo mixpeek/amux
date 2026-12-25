@@ -169,6 +169,16 @@ class WatchdogRecoveryTests(unittest.TestCase):
         with mock.patch.object(self.w, "_find_server_pid", return_value=None):
             self.assertIsNone(self.w.booting_server())
 
+    def test_a_command_line_that_mentions_the_server_is_not_the_server(self):
+        # 2026-12-25: a peer's shell loop grepping the server binary read as a
+        # server booting, so the watchdog never restarted the missing one.
+        ps = ("  101 /Users/ethan/.local/bin/amux-server-rs\n"
+              "  202 /bin/bash\n"
+              "  303 /Users/ethan/.amux/bin/amux-tool-runner\n"
+              "  404 amux-server-rs\n")
+        self.assertEqual(self.w._server_pids_from_ps(ps), [101, 404])
+        self.assertEqual(self.w._server_pids_from_ps("  202 /bin/bash\n  303 grep\n"), [])
+
     def test_kickstarted_server_still_booting_is_not_booted_out(self):
         calls = []
 
