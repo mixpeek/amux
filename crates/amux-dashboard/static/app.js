@@ -16261,11 +16261,13 @@ function _homeDirPaint(place) {
   // Work's "Track under" sits beside the folder at the top of the window, not
   // under the composer (owner, 2026-12-24: "In home workers this should be at
   // the top of the window").
-  // On a phone the folder sits in the list's search row, which has no room, so
-  // the picker stays under the composer there.
+  // On a phone the folder sits in the list's search row, which has no room,
+  // and the row it took under the composer was removed (owner, 2026-12-25:
+  // "remove this section this row"). A job there is tracked from its row's
+  // menu (Track under a worker) once it has started.
   const track = document.getElementById('home-track');
-  if (track && place.id === 'home-top') { if (track.nextElementSibling !== b) place.insertBefore(track, b); }
-  else if (track && track.parentElement?.id !== 'home-composer') document.getElementById('home-composer')?.insertBefore(track, document.getElementById('home-trust'));
+  if (track && place.id === 'home-top') { if (track.nextElementSibling !== b) place.insertBefore(track, b); track.classList.remove('home-track-off'); }
+  else if (track) track.classList.add('home-track-off');
   // An open chat stays in the folder it started in: its conversation belongs to it.
   const dir = open ? (_chatxCur() || {}).dir || '' : _homeDir();
   b.hidden = _home.mode === 'chats' && !!_home.open || !!open && !dir;
@@ -16395,7 +16397,8 @@ function _workStartsSave(list) { try { localStorage.setItem(_WORK_STARTS, JSON.s
 function _workStart(text) {
   const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine: _homeEngineParts(), ..._homeDirParts() };
   // Its own copy of the worker's repo is a folder already; the picked one is for the rest.
-  const worker = document.getElementById('work-for').value;
+  // A pick made at the top of a wide window does not follow onto a phone, where the picker is not shown.
+  const worker = document.getElementById('home-track').classList.contains('home-track-off') ? '' : document.getElementById('work-for').value;
   if (worker) Object.assign(st, { worker, checkout: document.getElementById('work-in').value });
   if (st.checkout === 'copy') delete st.dir;
   _workStartsSave(_workStarts().concat([st]));

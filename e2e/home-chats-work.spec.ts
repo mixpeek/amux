@@ -280,17 +280,24 @@ test('Work is tracked under a worker, in its own copy of the repo, and the worke
   await page.route(/\/api\/work\/zz-photos\?tail=0$/, r => { opened++; return r.fulfill({ json: { name: 'zz-photos', status: 'working' } }); });
   await expect(page.locator('#work-for option'), 'workers only, no other terminal').toHaveText(['no worker', 'zz-crm']);
   await expect(page.locator('#work-in-wrap')).toBeHidden();
+  if (narrow(page)) {
+    // Owner, 2026-12-25: "remove this section this row". A phone shows no Track
+    // under row under the composer; a job is tracked from its row's menu.
+    await expect(page.locator('#home-track')).toBeHidden();
+    await page.locator('#home-composer #peek-cmd-input').fill('fix the export');
+    await page.locator('#home-composer #peek-cmd-input').press('ControlOrMeta+Enter');
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0].text).toBe('fix the export');
+    expect(sent[0].worker, 'no hidden pick rides along').toBeUndefined();
+    await page.screenshot({ path: info.outputPath('work-no-track-row.png') });
+    return;
+  }
   // Owner, 2026-12-24: "In home workers this should be at the top of the window",
   // beside Default folder, not under the composer.
-  // On a phone the folder sits in the list's search row, so the picker stays under the composer.
-  if (!narrow(page)) {
-    await expect(page.locator('#home-top #home-track + #home-dir'), 'Track under sits just before the folder button').toHaveCount(1);
-    await expect(page.locator('#home-composer #home-track')).toHaveCount(0);
-    const tb = (await page.locator('#work-for').boundingBox())!, cb = (await page.locator('#home-composer #peek-cmd-input').boundingBox())!;
-    expect(tb.y + tb.height, 'the picker is above the composer').toBeLessThan(cb.y);
-  } else {
-    await expect(page.locator('#home-composer #home-track')).toHaveCount(1);
-  }
+  await expect(page.locator('#home-top #home-track + #home-dir'), 'Track under sits just before the folder button').toHaveCount(1);
+  await expect(page.locator('#home-composer #home-track')).toHaveCount(0);
+  const tb = (await page.locator('#work-for').boundingBox())!, cb = (await page.locator('#home-composer #peek-cmd-input').boundingBox())!;
+  expect(tb.y + tb.height, 'the picker is above the composer').toBeLessThan(cb.y);
   await page.locator('#work-for').selectOption('zz-crm');
   await expect(page.locator('#work-in')).toHaveValue('copy');
   await expect(page.locator('#home-trust')).toHaveText('');
@@ -305,6 +312,7 @@ test('Work is tracked under a worker, in its own copy of the repo, and the worke
 });
 
 test('Work opened before the workers load offers them once they arrive, and keeps what is picked', async ({ page }) => {
+  test.skip(narrow(page), 'a phone shows no Track under picker');
   // MSG-163049: with nothing cached the list stayed at "no worker" until Chats and back.
   let release = () => {}, rows = SESSIONS;
   const held = new Promise<void>(done => { release = done; });
@@ -342,7 +350,7 @@ test('Work opened before the workers load offers them once they arrive, and keep
 });
 
 test('at every desktop width the pickers at the top are apart and each arrow opens its own', async ({ page }) => {
-  test.skip(narrow(page), 'a phone keeps them under the composer');
+  test.skip(narrow(page), 'a phone shows no Track under picker');
   await boot(page, 'work');
   const long = 'zz-a-worker-with-quite-a-long-name-for-a-picker';
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ ...base, name: long, running: true, status: 'idle' }, ...SESSIONS] }));
@@ -362,6 +370,7 @@ test('at every desktop width the pickers at the top are apart and each arrow ope
 });
 
 test('a tracked job uses the chosen folder only when it is not a copy of the repo', async ({ page }) => {
+  test.skip(narrow(page), 'a phone shows no Track under picker');
   await page.addInitScript(() => localStorage.setItem('amux_work_dir', '/tmp/zz-picked'));
   await boot(page, 'work');
   const sent: any[] = [];
