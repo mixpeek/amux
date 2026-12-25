@@ -163,7 +163,8 @@ def main():
         was_busy = False
         while True:
             # Wake periodically so the frame changes when a busy turn ends.
-            if not select.select([fd], [], [], 0.2)[0]:
+            # Short: a message pasted 200 ms after an Escape is not part of that key.
+            if not select.select([fd], [], [], 0.05)[0]:
                 # Escape with nothing right behind it is the key, as in the real
                 # CLIs (they wait some milliseconds). Held open, it took the
                 # "[a" of a message pasted three seconds later for an arrow key.

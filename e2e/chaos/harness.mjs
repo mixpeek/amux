@@ -71,7 +71,11 @@ export async function startAmux({ binary, env: extra = {}, root } = {}) {
     // fresh private socket dir, and the agent is the fake on PATH. So the
     // spawn is genuinely intended, which is what the override is for.
     AMUX_ALLOW_TMUX_SPAWN_FROM_TEST_HOME: '1',
-    PATH: path.join(CHAOS_DIR, 'bin') + path.delimiter + process.env.PATH,
+    // Workers run in amux's own terminals. The server puts their `tmux` here as it
+    // starts, and a scenario must ask that one: the machine's tmux knows none of them.
+    PATH: [path.join(home, 'shims', 'rmux'), path.join(CHAOS_DIR, 'bin'), process.env.PATH].join(path.delimiter),
+    // Lets `stop` end this private fleet; without it a fleet's kill-server is refused.
+    RMUX_CLOSE_FLEET: '1',
     FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_RAW_LOG: path.join(root, 'fake-claude.raw'),
     GIT_AUTHOR_NAME: 'chaos', GIT_AUTHOR_EMAIL: 'chaos@example.invalid',
     GIT_COMMITTER_NAME: 'chaos', GIT_COMMITTER_EMAIL: 'chaos@example.invalid',
