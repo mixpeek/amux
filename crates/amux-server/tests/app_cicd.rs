@@ -472,6 +472,99 @@ async fn a_land_cut_off_in_its_push_is_answered_by_the_branch() {
     assert_eq!(states, ["landed", "interrupted", "interrupted"]);
 }
 
+// ── Packages ──
+
+/// npm's tarball for a package `name` whose main file exports `word`.
+fn tarball(name: &str, word: &str) -> Vec<u8> {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("package");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(p.join("package.json"), json!({"name": name, "version": "1.2.3", "main": "index.js"}).to_string()).unwrap();
+    std::fs::write(p.join("index.js"), format!("module.exports = '{word}';\n")).unwrap();
+    let o = std::process::Command::new("tar").current_dir(d.path()).args(["-czf", "-", "package"]).output().unwrap();
+    assert!(o.status.success());
+    o.stdout
+}
+
+/// Whether npm is here, with its folder readable in the sandbox.
+fn has_npm() -> bool {
+    let o = std::process::Command::new("node").args(["-p", "require('fs').realpathSync(process.execPath)"]).output();
+    let Ok(o) = o else {
+        assert!(std::env::var("AMUX_REQUIRE_APP_SANDBOX").is_err(), "this run must have node");
+        eprintln!("SKIPPED, not passed: no node on this host");
+        return false;
+    };
+    let node = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    if !node.starts_with("/usr") {
+        std::env::set_var("AMUX_APPS_TOOLCHAIN_DIRS", node.parent().unwrap().parent().unwrap());
+    }
+    true
+}
+
+#[tokio::test]
+async fn checks_get_the_lockfiles_packages_and_no_network() {
+    use base64::Engine as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    if !sandboxed() || !has_npm() {
+        return;
+    }
+    let good = tarball("left", "from the registry");
+    let sha = |b: &[u8]| { use sha2::Digest; format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(b))) };
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (h, body) = (hits.clone(), good.clone());
+    let registry = axum::Router::new()
+        .route("/left/-/left-1.2.3.tgz", axum::routing::get(move || { h.fetch_add(1, Ordering::SeqCst); let b = body.clone(); async move { b } }))
+        .route("/moved/-/moved-1.2.3.tgz", axum::routing::get(|| async { axum::response::Redirect::temporary("http://127.0.0.1:9/x") }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, registry).await.unwrap() });
+    std::env::set_var("AMUX_APPS_REGISTRIES", &origin);
+
+    let repo = app("packed", NEW);
+    let write = |name: &str, integrity: String| {
+        std::fs::write(repo.join("package.json"), json!({"name": "x", "version": "1.0.0", "dependencies": {name: "^1.0.0"}}).to_string()).unwrap();
+        std::fs::write(repo.join("package-lock.json"), json!({"name": "x", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {
+            "": {"name": "x", "version": "1.0.0", "dependencies": {name: "^1.0.0"}},
+            (format!("node_modules/{name}")): {"version": "1.2.3", "resolved": format!("{origin}/{name}/-/{name}-1.2.3.tgz"), "integrity": integrity}}}).to_string()).unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "packages"]);
+    };
+    write("left", sha(&good));
+    // The lockfile the checks read is the one committed.
+    let checks = "node -e \"if (require('left') !== 'from the registry') process.exit(5)\" && grep -q /left/-/left-1.2.3.tgz package-lock.json";
+    link("packed", &repo, json!({"checks": checks})).await;
+    let r = release("packed", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), hits.load(Ordering::SeqCst)), (Some("failed"), 0), "off unless the link asks: {r}");
+    link("packed", &repo, json!({"checks": checks, "install": "npm"})).await;
+    let r = release("packed", As::Owner, Value::Null).await;
+    assert_eq!((r["state"].as_str(), r["install"].as_str()), (Some("live"), Some("npm")), "{r}");
+    // Checks and build each installed it; it was fetched once, and is kept for the next release.
+    assert_eq!(release("packed", As::Owner, Value::Null).await["state"], "live");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let kept = std::fs::read_dir(env().home.join("app-packages")).unwrap().flatten().next().unwrap().path();
+    std::fs::write(&kept, "tampered").unwrap();
+    assert_eq!(release("packed", As::Owner, Value::Null).await["state"], "live", "a changed copy is fetched again");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    std::fs::remove_file(kept).unwrap();
+    write("left", sha(b"something else"));
+    let r = release("packed", As::Owner, Value::Null).await;
+    assert!(r["state"] == "failed" && r["error"].as_str().unwrap().contains("its sha512 differs"), "{r}");
+    write("moved", sha(&good));
+    let r = release("packed", As::Owner, Value::Null).await;
+    assert!(r["error"].as_str().unwrap().contains("answered HTTP 307"), "a registry cannot send amux elsewhere: {r}");
+    // A lockfile that is a link elsewhere is not read.
+    let private = env().home.join("private-lock.txt");
+    std::fs::write(&private, "hunter2").unwrap();
+    std::fs::remove_file(repo.join("package-lock.json")).unwrap();
+    std::os::unix::fs::symlink(&private, repo.join("package-lock.json")).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "a link"]);
+    let r = release("packed", As::Owner, Value::Null).await;
+    assert!(r["error"].as_str().unwrap().contains("not a plain file") && !r.to_string().contains("hunter2"), "{r}");
+    assert_eq!(std::fs::read_to_string(&private).unwrap(), "hunter2");
+}
+
 // ── Apps on a port ──
 
 /// The Apps tab's links are one file, so one test uses it at a time.
@@ -676,7 +769,7 @@ async fn crash_child() {
     let job = app_release::Job {
         id: "01R".into(), app: "crashy".into(), repo: home.join("repo").to_string_lossy().into_owned(), branch: "main".into(), sha: String::new(),
         checks: std::env::var("CRASH_CHECKS").unwrap(), build: String::new(), artifact: "index.html".into(),
-        health: std::env::var("CRASH_HEALTH").unwrap(), linked_by: "owner".into(), kind: "page".into(), start: String::new(),
+        health: std::env::var("CRASH_HEALTH").unwrap(), linked_by: "owner".into(), kind: "page".into(), start: String::new(), install: String::new(),
     };
     let j = job.clone();
     store.write(move |c| {

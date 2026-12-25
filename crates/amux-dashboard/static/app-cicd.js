@@ -62,6 +62,7 @@
           + field('health', 'Health path', l.health, 'Must answer before and after the switch. If it fails, the last version goes back.', '/')
         : field('artifact', 'Page to serve', l.artifact, '', 'index.html')
           + field('health', 'Health check (optional)', l.health, 'Runs after the switch. If it fails, the last version goes back.'))
+      + '<label><input type="checkbox" data-cicd="install"' + (l.install ? ' checked' : '') + '> Install npm packages from package-lock.json</label>'
       + field('workers', 'Workers that may land and release', workers, 'Names, separated by commas. They can push checked commits to the branch and release them. Only you can change this.')
       + '<label><input type="checkbox" data-cicd="release_on_land"' + (l.release_on_land ? ' checked' : '') + '> Release every land</label>'
       + (d.public ? '<div class="ui-help">This App has a public link: each release changes what people outside see.</div>' : '')
@@ -74,6 +75,7 @@
     if (!await shown) return;
     const v = {};
     box.querySelectorAll('[data-cicd]').forEach((i) => { v[i.dataset.cicd] = i.type === 'checkbox' ? i.checked : i.value.trim(); });
+    v.install = v.install ? 'npm' : '';
     try {
       await change(at(name), 'PUT', v);
       const want = v.workers.split(',').map((w) => w.trim()).filter(Boolean);

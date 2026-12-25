@@ -9629,6 +9629,7 @@ ${BOLD}amux app${RESET}: an App released from a git repository, on this server
   amux app link APP REPO --checks CMD [--branch main] [--build CMD]
            [--artifact index.html] [--health CMD] [--release-on-land]
            [--start CMD] [--health /PATH]      for an App on a port
+           [--install npm]                     packages, from package-lock.json
                                  REPO is https://github.com/owner/name or another https:// address
   amux app land APP [--request MSG-N] [--base REF] [--no-wait]
                                  Run in your checkout: send the commits since REF (origin/BRANCH
@@ -9660,7 +9661,7 @@ EOF
   local method=GET path="/api/app-cicd${app:+/$app}" body="" sha="" request="" wait=1 base="" kind=releases
   case "$verb" in
     link)
-      local repo="${1:-}" checks="" branch="" build="" artifact="" health="" on_land="" start=""
+      local repo="${1:-}" checks="" branch="" build="" artifact="" health="" on_land="" start="" install=""
       [[ -n "$repo" && "$repo" != --* ]] || die "usage: amux app link APP REPO --checks CMD"
       shift
       while [[ $# -gt 0 ]]; do
@@ -9672,14 +9673,15 @@ EOF
           --build) build="$2" ;;
           --artifact) artifact="$2" ;;
           --start) start="$2" ;;
+          --install) install="$2" ;;
           --health) health="$2" ;;
           *) die "unknown option: $1" ;;
         esac
         shift 2
       done
       method=PUT
-      body=$(python3 -c 'import json,sys;v=dict(zip(["repo","checks","branch","build","artifact","health","release_on_land","start"],sys.argv[1:]));v["release_on_land"]=bool(v["release_on_land"]);print(json.dumps(v))' \
-        "$repo" "$checks" "$branch" "$build" "$artifact" "$health" "$on_land" "$start") ;;
+      body=$(python3 -c 'import json,sys;v=dict(zip(["repo","checks","branch","build","artifact","health","release_on_land","start","install"],sys.argv[1:]));v["release_on_land"]=bool(v["release_on_land"]);print(json.dumps(v))' \
+        "$repo" "$checks" "$branch" "$build" "$artifact" "$health" "$on_land" "$start" "$install") ;;
     unlink) method=DELETE ;;
     rollback) method=POST; path="$path/rollback" ;;
     log)
@@ -9746,7 +9748,7 @@ def app(a):
     l = a["link"]
     print(a["app"] + ("  " + l["repo"] + "  " + l["branch"] if l else "  not linked to a repository"))
     if l:
-        for k in ("checks", "build", "start" if l["kind"] == "port" else "artifact", "health", "linked_by"):
+        for k in ("checks", "build", "start" if l["kind"] == "port" else "artifact", "health", "install", "linked_by"):
             if l[k]: print("  %-9s %s" % (k.replace("_", " "), l[k]))
     if l and l["release_on_land"]: print("  every land is released")
     print("  %-9s %s" % ("workers", ", ".join(a["workers"]) or "none allowed; the owner releases it"))
