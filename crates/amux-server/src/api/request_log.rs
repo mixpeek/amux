@@ -4625,6 +4625,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry { path: "/api/app-cicd/{app}", methods: &["GET", "PUT", "DELETE"] },
     RouteEntry { path: "/api/app-cicd/{app}/release", methods: &["POST"] },
     RouteEntry { path: "/api/app-cicd/{app}/releases/{id}", methods: &["GET"] },
+    RouteEntry { path: "/api/app-cicd/{app}/land", methods: &["POST"] },
+    RouteEntry { path: "/api/app-cicd/{app}/lands/{id}", methods: &["GET"] },
     RouteEntry { path: "/api/app-cicd/{app}/workers/{worker}", methods: &["PUT", "DELETE"] },
     RouteEntry { path: "/pages/{name}/api/{*api_path}", methods: &["*"] },
     RouteEntry {

@@ -718,14 +718,17 @@ async fn async_main() {
             crate::api::session_verbs::refresh_changed_worker_contexts(&state).await;
         });
     }
-    // App releases this exec() cut off: put the last version back where one had
-    // already switched (api/app_release.rs).
+    // App releases and lands this exec() cut off: put the last version back where
+    // one had already switched (api/app_release.rs), and settle a push.
     {
         let store = state.store.clone();
         tokio::spawn(async move {
-            let ended = crate::api::app_release::recover(&store, &crate::config::amux_home()).await;
-            tracing::info!(ended, measured = true, n_considered = ended, verdict = "app_release_recovery_pass",
-                "App releases a restart cut off were looked for once");
+            let home = crate::config::amux_home();
+            let releases = crate::api::app_release::recover(&store, &home).await;
+            // Last: a land cut off in its push asks the remote what arrived.
+            let lands = crate::api::app_land::recover(&store, &home).await;
+            tracing::info!(releases, lands, measured = true, n_considered = releases + lands, verdict = "app_release_recovery_pass",
+                "App releases and lands a restart cut off were looked for once");
         });
     }
     // Chat workers have no tmux to outlive this exec(): report turns it cut

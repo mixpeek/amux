@@ -8,9 +8,8 @@ and releases that commit to the App. amux fetches it, runs the repository's chec
 sandbox on this server, switches the App, checks its health, and puts the last version back if the
 check fails. No outside CI service or host takes part. Vision: A1, A3, A6, A13, A14, A16, A17.
 
-**Built now:** HTML apps (`/api/pages`, one `index.html` and a `page.db`). **Not built:** apps on a
-port, folder links, an amux landing step for the App's repository, releasing on push, and network
-access for checks. See "Left".
+**Built now:** landing and releasing HTML apps (`/api/pages`, one `index.html` and a `page.db`).
+**Not built:** apps on a port, folder links, and network access for checks. See "Left".
 
 ## The record
 
@@ -24,6 +23,7 @@ access for checks. See "Left".
 | `build` | optional command that makes the artifact |
 | `artifact` | the file to serve, `index.html` unless named |
 | `health` | optional command run after the switch, with `AMUX_APP_HTML` naming the served file |
+| `release_on_land` | release the App after every land. Off unless asked for |
 | `linked_by` | `owner` or `worker:<name>`; decides whether amux's GitHub credential is used |
 
 `app_release_workers` holds which workers the owner allowed for the App. `app_releases` holds one
@@ -32,8 +32,8 @@ its start, seconds and place, the artifact's hash, the log's tail and the outcom
 
 ## From a change to a live App
 
-1. **Land.** The worker lands on the linked branch the way it lands anywhere: `amux land`, or a
-   push the remote accepts. Who may push is the remote's rule in this slice.
+1. **Land.** `amux app land NAME` in the worker's own checkout ("Landing"), or any push the
+   remote accepts.
 2. **Release.** `amux app release NAME [SHA]`. The commit must be on the linked branch as fetched
    at that moment. One release per App runs at a time; one sandbox runs at a time on the server.
 3. **Stages:** `queued`, `fetch`, `checks`, `build`, `switch`, `health`. Checks, build and the
@@ -54,6 +54,40 @@ no point where the App changed and the record does not say so.
 since) and `releases` with `stages` in the shape the Pipelines rows use (`name`, `state`, `at`,
 `secs`, `where`). It keeps no second copy (A10).
 
+## Landing
+
+`amux app land NAME [--request MSG-N]` sends the commits since `origin/<branch>` as a git bundle.
+amux then runs these stages, one land or release at a time on the server:
+
+1. `fetch`: the branch as it is now, then the bundle's objects, checked by git's own fsck.
+2. `compose`: a change already on top of the branch is landed as it is. Otherwise each commit is
+   replayed on top with its author and message kept, without a working tree. A conflict names its
+   files and ends the land.
+3. `checks`: the link's checks, in the sandbox, on the exact commit that will be pushed.
+4. `push`: that commit to that branch, with no force. If the branch moved, the land starts again at
+   `fetch`, five times at most, so what lands was always checked on what it lands on.
+
+`app_lands` holds one row per land: who asked, the messages it serves (named, and from its commits'
+`Amux-Request` trailers), the commit it was put on, the commit pushed, the attempts, the stages and
+the release it started. `GET /api/app-cicd` returns them as `lands`, beside `releases`.
+
+**A crash.** The commit is recorded before it is pushed. At startup a land cut off during its push is
+settled by asking the branch: `landed` if the commit is there, `interrupted` if not, `unknown` if the
+remote cannot be read. Any earlier stage is `interrupted`, with nothing pushed.
+
+**Then the release.** With `release_on_land`, the branch's newest commit is released. A land waits
+for a release already running, so two lands cannot go live in the wrong order.
+
+| Decision | Reason |
+|---|---|
+| The worker sends its commits | amux never reads a path a worker names, so it cannot be used to read another worker's checkout |
+| The same permission covers landing and releasing | either one decides what the App serves; the dialog says both |
+| The write token is made after the checks pass, for the push alone | nothing else needs it, and it lasts at most an hour |
+| Only a link the owner made can push to GitHub | the credential is the owner's to lend |
+| A merge commit is refused | a line of commits can be replayed and read; the worker rebases |
+| A change to `.github/workflows` is refused by GitHub | the token has no `workflows` permission, and needs none |
+| Ten lands of one App may wait | a stuck App should answer, not fill the disk |
+
 ## Decisions
 
 | Decision | Reason |
@@ -67,14 +101,15 @@ since) and `releases` with `stages` in the shape the Pipelines rows use (`name`,
 | A release to an already public App needs no new approval | the approval covers the link; a worker can already edit that page's HTML |
 | Releases are asked for, never triggered by a webhook | nothing outside amux can start code here |
 | No network in the sandbox | loopback reaches amux's own API and outside reaches anywhere |
-| No sandbox on the host means no release | running unconfined would be a silent downgrade |
+| No sandbox on the host means no land and no release | running unconfined would be a silent downgrade |
 | The first slice serves HTML apps | it has one file to switch and no process to run; an app on a port needs something to own its process first |
 
 ## Threat model
 
 **Whose credentials reach which code.** None reach the repository's code. For a GitHub repository
 the owner linked, amux signs a GitHub App request and gets a token limited to that one repository
-and `contents: read`. It lives in memory and in the environment of the `git fetch` process, which
+and its contents: read to fetch, write to push a land. It lives in memory and in the environment of
+that one `git fetch` or `git push` process, which
 runs none of the repository's code (no hooks, submodules or filters). It is not written to a log,
 the mirror's config, a release row or a worker's environment. A URL with a login in it is refused.
 
@@ -109,15 +144,14 @@ behind an existing link and creates none.
 ## What the owner must do
 
 - Private GitHub repositories: set `AMUX_GITHUB_APP_ID` and `AMUX_GITHUB_APP_KEY` (the path of the
-  key file) in `server.env`, and install that GitHub App on the repository. Public ones need nothing.
+  key file) in `server.env`, and install that GitHub App on the repository with Contents set to read
+  and write. Releasing a public repository needs nothing; landing on GitHub always needs this.
 - Linux servers need `bwrap` installed and able to start a namespace.
 - For each App: Apps, the App's menu, Repository and releases. Link it and name the worker allowed.
 
 ## Left
 
-1. `amux app land`: compose on the branch, run the same sandboxed checks, push with a token that
-   also has `contents: write`, then release.
-2. Apps on a port: amux starts the new version on a second port, checks it over HTTP, then moves
+1. Apps on a port: amux starts the new version on a second port, checks it over HTTP, then moves
    the link. Folder links: a release folder behind the link.
-3. Installing packages: a fetch step through an allowlisted proxy, before a step with no network.
-4. Private remotes other than GitHub: a read-only deploy key per link.
+2. Installing packages: a fetch step through an allowlisted proxy, before a step with no network.
+3. Remotes other than GitHub that need a login: a deploy key per link, to fetch and to land.

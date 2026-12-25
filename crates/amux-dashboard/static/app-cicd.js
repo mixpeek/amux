@@ -15,7 +15,7 @@
   const change = (path, method, body) => _pubAsPerson('app-repository', () => call(path, method, body));
   const at = (name) => '/' + encodeURIComponent(name);
   const short = (repo) => repo.replace(/^https:\/\/(github\.com\/)?/, '');
-  const SAYS = { live: 'Live', failed: 'Not released', rolled_back: 'Rolled back', interrupted: 'Interrupted', edited: 'Page edited meanwhile', active: 'Releasing' };
+  const SAYS = { landed: 'Landed', unknown: 'Not known', live: 'Live', failed: 'Not released', rolled_back: 'Rolled back', interrupted: 'Interrupted', edited: 'Page edited meanwhile', active: 'Releasing' };
 
   function line(r) {
     const sha = (r.sha || '').slice(0, 7);
@@ -59,16 +59,18 @@
       + field('build', 'Build (optional)', l.build)
       + field('artifact', 'Page to serve', l.artifact, '', 'index.html')
       + field('health', 'Health check (optional)', l.health, 'Runs after the switch. If it fails, the last version goes back.')
-      + field('workers', 'Workers that may release it', workers, 'Names, separated by commas. Only you can change this.')
+      + field('workers', 'Workers that may land and release', workers, 'Names, separated by commas. They can push checked commits to the branch and release them. Only you can change this.')
+      + '<label><input type="checkbox" data-cicd="release_on_land"' + (l.release_on_land ? ' checked' : '') + '> Release every land</label>'
       + (d.public ? '<div class="ui-help">This App has a public link: each release changes what people outside see.</div>' : '')
       + (d.link ? '<div><button type="button" class="btn" data-cicd-act="release">Release the newest commit</button> <button type="button" class="btn" data-cicd-act="unlink">Unlink</button></div>' : '')
-      + '<div data-cicd-releases>' + d.releases.slice(0, 5).map((r) => '<div>' + line(r) + '</div>').join('') + '</div>';
+      + '<div data-cicd-releases>' + d.releases.slice(0, 5).map((r) => '<div>' + line(r) + '</div>').join('') + '</div>'
+      + (d.lands.length ? '<b>Lands</b>' + d.lands.slice(0, 5).map((r) => '<div>' + line(r) + '</div>').join('') : '');
     const shown = showFormModal('Repository and releases: ' + name, html, d.link ? 'Save' : 'Link');
     const box = document.getElementById('modal-msg');
     box.querySelectorAll('[data-cicd-act]').forEach((b) => { b.onclick = () => act(name, b); });
     if (!await shown) return;
     const v = {};
-    box.querySelectorAll('[data-cicd]').forEach((i) => { v[i.dataset.cicd] = i.value.trim(); });
+    box.querySelectorAll('[data-cicd]').forEach((i) => { v[i.dataset.cicd] = i.type === 'checkbox' ? i.checked : i.value.trim(); });
     try {
       await change(at(name), 'PUT', v);
       const want = v.workers.split(',').map((w) => w.trim()).filter(Boolean);

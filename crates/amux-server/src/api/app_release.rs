@@ -22,9 +22,11 @@ use std::time::Duration;
 const MAX_ARTIFACT: u64 = 10 * 1024 * 1024;
 const LOG_TAIL: usize = 16 * 1024;
 const KEEP_RELEASES: usize = 20;
-const FETCH_LIMIT: Duration = Duration::from_secs(300);
-const RUN_LIMIT: Duration = Duration::from_secs(600);
+pub(crate) const FETCH_LIMIT: Duration = Duration::from_secs(300);
+pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(600);
 const HEALTH_LIMIT: Duration = Duration::from_secs(90);
+/// One land or release works at a time: they share the mirrors and this machine.
+pub(crate) static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Remote {
@@ -100,6 +102,13 @@ impl std::fmt::Debug for Token {
     }
 }
 
+/// What a token may do with the repository's contents.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Access {
+    Read,
+    Write,
+}
+
 struct GithubApp {
     id: String,
     pem: String,
@@ -115,9 +124,9 @@ impl GithubApp {
         Ok(Some(GithubApp { id, pem, api: "https://api.github.com".into() }))
     }
 
-    /// A token for `owner/name` alone that can read its contents and nothing
-    /// else. `Ok(None)`: the App is not installed on that repository.
-    async fn token(&self, owner: &str, name: &str) -> Result<Option<Token>, String> {
+    /// A token for `owner/name` alone, for its contents and nothing else.
+    /// `Ok(None)`: the App is not installed on that repository.
+    async fn token(&self, owner: &str, name: &str, access: Access) -> Result<Option<Token>, String> {
         let key = jsonwebtoken::EncodingKey::from_rsa_pem(self.pem.as_bytes()).map_err(|_| "AMUX_GITHUB_APP_KEY is not an RSA key".to_string())?;
         let now = crate::config::now_f64() as i64;
         let jwt = jsonwebtoken::encode(
@@ -136,7 +145,7 @@ impl GithubApp {
         }
         let install = found.json::<Value>().await.ok().and_then(|v| v["id"].as_i64()).ok_or("GitHub named no installation")?;
         let made = ask(http.post(format!("{}/app/installations/{install}/access_tokens", self.api))
-            .json(&json!({"repositories": [name], "permissions": {"contents": "read"}}))).await
+            .json(&json!({"repositories": [name], "permissions": {"contents": if access == Access::Write { "write" } else { "read" }}}))).await
             .map_err(|e| format!("GitHub did not answer: {}", e.without_url()))?;
         if !made.status().is_success() {
             return Err(format!("GitHub made no token for that repository (HTTP {})", made.status().as_u16()));
@@ -159,7 +168,7 @@ fn clear(dir: &Path) -> Result<(), String> {
 
 /// Remove what a finished release no longer needs. What stays costs disk and
 /// nothing else, so it is reported and the release goes on.
-fn discard(path: &Path) {
+pub(crate) fn discard(path: &Path) {
     let gone = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
     match gone {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!(target: "amux::apps", path = %path.display(), error = %e,
@@ -170,7 +179,7 @@ fn discard(path: &Path) {
 
 // ── git, which runs none of the repository's code ───────────────────────────
 
-fn git(mirror: &Path) -> tokio::process::Command {
+pub(crate) fn git(mirror: &Path) -> tokio::process::Command {
     let mut c = tokio::process::Command::new("git");
     c.env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into()))
@@ -185,7 +194,7 @@ fn git(mirror: &Path) -> tokio::process::Command {
     c
 }
 
-async fn said(mut c: tokio::process::Command, limit: Duration) -> Result<String, String> {
+pub(crate) async fn said(mut c: tokio::process::Command, limit: Duration) -> Result<String, String> {
     let run = c.kill_on_drop(true).output();
     let out = tokio::time::timeout(limit, run).await.map_err(|_| format!("git took over {} s", limit.as_secs()))?.map_err(|e| format!("git could not start: {e}"))?;
     if out.status.success() {
@@ -194,31 +203,17 @@ async fn said(mut c: tokio::process::Command, limit: Duration) -> Result<String,
     Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(600).collect())
 }
 
-/// Fetch the linked branch, and only it, and answer the commit to release: the
-/// one asked for when it is on that branch, else the branch's newest.
-async fn fetch(home: &Path, job: &Job) -> Result<(PathBuf, String, String), String> {
-    let remote = Remote::parse(&job.repo)?;
-    let mirror = home.join("app-repos").join(format!("{}.git", job.app));
-    // Another repository linked since the last release starts over.
-    let marker = mirror.join("amux-remote");
-    if std::fs::read_to_string(&marker).ok().as_deref() != Some(job.repo.as_str()) {
-        clear(&mirror)?;
-        std::fs::create_dir_all(&mirror).map_err(|e| e.to_string())?;
-        let mut c = git(&mirror);
-        c.args(["init", "-q", "--bare"]);
-        said(c, FETCH_LIMIT).await?;
-        std::fs::write(&marker, &job.repo).map_err(|e| e.to_string())?;
-    }
-    let mut c = git(&mirror);
-    let mut hint = "";
-    match &remote {
+/// Let one git command reach `remote`, with a token for that repository when the
+/// owner linked it. Answers what to add to an error, naming what is missing.
+pub(crate) async fn credential(c: &mut tokio::process::Command, remote: &Remote, linked_by: &str, access: Access) -> Result<&'static str, String> {
+    match remote {
         Remote::Local(_) => {
             c.args(["-c", "protocol.file.allow=always"]);
         }
-        Remote::Github { owner, name } if job.linked_by == "owner" => match GithubApp::from_env()? {
-            None => hint = ". If it is private, the owner sets AMUX_GITHUB_APP_ID and AMUX_GITHUB_APP_KEY in server.env",
-            Some(app) => match app.token(owner, name).await? {
-                None => hint = ". If it is private, the owner installs the GitHub App on it",
+        Remote::Github { owner, name } if linked_by == "owner" => match GithubApp::from_env()? {
+            None => return Ok(". If it is private, the owner sets AMUX_GITHUB_APP_ID and AMUX_GITHUB_APP_KEY in server.env"),
+            Some(app) => match app.token(owner, name, access).await? {
+                None => return Ok(". If it is private, the owner installs the GitHub App on it"),
                 Some(t) => {
                     use base64::Engine as _;
                     let basic = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{}", t.0));
@@ -229,12 +224,39 @@ async fn fetch(home: &Path, job: &Job) -> Result<(PathBuf, String, String), Stri
                 }
             },
         },
-        Remote::Github { .. } => hint = ". A worker linked it, so amux used no credential; if it is private, the owner links it",
+        Remote::Github { .. } => return Ok(". A worker linked it, so amux used no credential; if it is private, the owner links it"),
         Remote::Https(_) => {}
     }
-    let tip = format!("refs/heads/{}", job.branch);
+    Ok("")
+}
+
+/// The App's mirror, with the linked branch, and only it, fetched now.
+pub(crate) async fn sync(home: &Path, app: &str, repo: &str, branch: &str, linked_by: &str) -> Result<PathBuf, String> {
+    let remote = Remote::parse(repo)?;
+    let mirror = home.join("app-repos").join(format!("{app}.git"));
+    // Another repository linked since the last release starts over.
+    let marker = mirror.join("amux-remote");
+    if std::fs::read_to_string(&marker).ok().as_deref() != Some(repo) {
+        clear(&mirror)?;
+        std::fs::create_dir_all(&mirror).map_err(|e| e.to_string())?;
+        let mut c = git(&mirror);
+        c.args(["init", "-q", "--bare"]);
+        said(c, FETCH_LIMIT).await?;
+        std::fs::write(&marker, repo).map_err(|e| e.to_string())?;
+    }
+    let mut c = git(&mirror);
+    let hint = credential(&mut c, &remote, linked_by, Access::Read).await?;
+    let tip = format!("refs/heads/{branch}");
     c.args(["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", &remote.url(), &format!("+{tip}:{tip}")]);
-    said(c, FETCH_LIMIT).await.map_err(|e| format!("could not fetch {} from {}: {e}{hint}", job.branch, remote.url()))?;
+    said(c, FETCH_LIMIT).await.map_err(|e| format!("could not fetch {branch} from {}: {e}{hint}", remote.url()))?;
+    Ok(mirror)
+}
+
+/// The commit to release: the one asked for when it is on the linked branch,
+/// else the branch's newest.
+async fn fetch(home: &Path, job: &Job) -> Result<(PathBuf, String, String), String> {
+    let mirror = sync(home, &job.app, &job.repo, &job.branch, &job.linked_by).await?;
+    let tip = format!("refs/heads/{}", job.branch);
     let want = if job.sha.is_empty() { tip.clone() } else { job.sha.clone() };
     let mut c = git(&mirror);
     c.args(["rev-parse", "--verify", "-q", &format!("{want}^{{commit}}")]);
@@ -249,7 +271,7 @@ async fn fetch(home: &Path, job: &Job) -> Result<(PathBuf, String, String), Stri
 }
 
 /// A fresh room holding exactly `sha`'s files.
-async fn checkout(mirror: &Path, sha: &str, at: &Path) -> Result<Room, String> {
+pub(crate) async fn checkout(mirror: &Path, sha: &str, at: &Path) -> Result<Room, String> {
     clear(at)?;
     let room = Room::new(at).map_err(|e| format!("could not make a checkout: {e}"))?;
     let mut c = git(mirror);
@@ -345,15 +367,15 @@ pub struct Job {
     pub linked_by: String,
 }
 
-struct Stop {
-    state: &'static str,
-    why: String,
+pub(crate) struct Stop {
+    pub state: &'static str,
+    pub why: String,
 }
-fn failed(why: impl Into<String>) -> Stop {
+pub(crate) fn failed(why: impl Into<String>) -> Stop {
     Stop { state: "failed", why: why.into() }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     crate::config::now_f64() as i64
 }
 
@@ -362,10 +384,14 @@ fn running() -> &'static Mutex<HashSet<String>> {
     R.get_or_init(Default::default)
 }
 
-/// This process is working on the release; [`recover`] leaves it alone.
-struct Running(String);
+pub(crate) fn is_running(id: &str) -> bool {
+    running().lock().unwrap_or_else(|e| e.into_inner()).contains(id)
+}
+
+/// This process is working on the release or land; `recover` leaves it alone.
+pub(crate) struct Running(String);
 impl Running {
-    fn new(id: &str) -> Running {
+    pub(crate) fn new(id: &str) -> Running {
         running().lock().unwrap_or_else(|e| e.into_inner()).insert(id.into());
         Running(id.into())
     }
@@ -383,6 +409,36 @@ where
     store.write_async(move |c| f(c).map(|n| WriteOutcome { applied: n > 0, events: vec![] })).await.map(|_| ()).map_err(|e| format!("{e:#}"))
 }
 
+/// A stage beginning now, as Pipelines reads it.
+pub(crate) fn opened(name: &str) -> Value {
+    json!({"name": name, "state": "active", "at": now(), "secs": null, "where": "local"})
+}
+
+/// End the stage that is running, if one is.
+pub(crate) fn close(stages: &mut [Value], state: &str) {
+    if let Some(s) = stages.last_mut().filter(|s| s["state"] == "active") {
+        s["secs"] = json!((now() - s["at"].as_i64().unwrap_or_else(now)).max(0));
+        s["state"] = json!(state);
+    }
+}
+
+/// One of the repository's commands, in the sandbox: how it ended, and what it
+/// printed, for the record.
+pub(crate) async fn command(room: &Room, what: &str, script: &str, env: &[(&str, String)], limit: Duration) -> (Result<(), String>, String) {
+    let out = room.root.with_extension("log");
+    let ended = match sandbox::run(room, &["/bin/sh", "-c", script], env, &out, limit).await {
+        Ok(e) => e,
+        Err(e) => return (Err(e), String::new()),
+    };
+    let log = format!("$ {what}: {script}\n{}\n", tail(&out));
+    let r = match ended {
+        Ended::Exit(0) => Ok(()),
+        Ended::Exit(n) => Err(format!("{what} exited {n}")),
+        Ended::TimedOut => Err(format!("{what} took over {} s", limit.as_secs())),
+    };
+    (r, log)
+}
+
 struct Run {
     store: SharedStore,
     home: PathBuf,
@@ -392,36 +448,21 @@ struct Run {
 }
 
 impl Run {
-    fn close(&mut self, state: &str) {
-        if let Some(s) = self.stages.last_mut().filter(|s| s["state"] == "active") {
-            s["secs"] = json!((now() - s["at"].as_i64().unwrap_or_else(now)).max(0));
-            s["state"] = json!(state);
-        }
-    }
-
     async fn stage(&mut self, name: &'static str) -> Result<(), Stop> {
-        self.close("done");
-        self.stages.push(json!({"name": name, "state": "active", "at": now(), "secs": null, "where": "local"}));
+        close(&mut self.stages, "done");
+        self.stages.push(opened(name));
         let (id, stages) = (self.job.id.clone(), Value::Array(self.stages.clone()).to_string());
         write(&self.store, move |c| c.execute("UPDATE app_releases SET stage = ?2, stages = ?3 WHERE id = ?1", params![id, name, stages]))
             .await.map_err(|e| failed(format!("the release could not be recorded: {e}")))
     }
 
-    /// One of the repository's commands, in the sandbox, its output kept.
     async fn command(&mut self, room: &Room, what: &str, script: &str, env: &[(&str, String)], limit: Duration) -> Result<(), String> {
-        let out = room.root.with_extension("log");
-        let ended = sandbox::run(room, &["/bin/sh", "-c", script], env, &out, limit).await?;
-        let text = tail(&out);
-        self.log.push_str(&format!("$ {what}: {script}\n{text}\n"));
-        match ended {
-            Ended::Exit(0) => Ok(()),
-            Ended::Exit(n) => Err(format!("{what} exited {n}")),
-            Ended::TimedOut => Err(format!("{what} took over {} s", limit.as_secs())),
-        }
+        let (r, log) = command(room, what, script, env, limit).await;
+        self.log.push_str(&log);
+        r
     }
 
     async fn steps(&mut self) -> Result<(), Stop> {
-        static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
         let _turn = ONE.acquire().await.map_err(|e| failed(e.to_string()))?;
         let job = self.job.clone();
         let dir = release_dir(&self.home, &job.app, &job.id);
@@ -536,6 +577,47 @@ fn tail(p: &Path) -> String {
     read().map_or_else(|e| format!("(what it printed could not be read: {e})"), |b| String::from_utf8_lossy(&b).into_owned())
 }
 
+pub enum Begin {
+    Started(String),
+    /// Another release of this App is running.
+    Busy,
+    NoLink,
+}
+
+/// Record a release of the App as it is linked now, and start it.
+pub async fn begin(store: &SharedStore, home: &Path, app: &str, sha: &str, by: &str, request: &str) -> Result<Begin, String> {
+    let id = ulid::Ulid::new().to_string();
+    let (i, a, s, who, req) = (id.clone(), app.to_string(), sha.to_string(), by.to_string(), request.to_string());
+    write(store, move |c| {
+        c.execute("INSERT INTO app_releases (id, app, repo, branch, sha, checks, build, artifact, health, linked_by, requested_by, request, created_at) \
+            SELECT ?1, app, repo, branch, ?3, checks, build, artifact, health, linked_by, ?4, ?5, ?6 FROM app_repos \
+            WHERE app = ?2 AND NOT EXISTS (SELECT 1 FROM app_releases WHERE app = ?2 AND finished_at IS NULL)",
+            params![i, a, s, who, req, now()])
+    }).await?;
+    // Read back: the insert adds nothing with no link, or while another release runs.
+    let (i, a) = (id.clone(), app.to_string());
+    let (job, linked) = store.read_async(move |c| {
+        let job = c.query_row("SELECT id, app, repo, branch, sha, checks, build, artifact, health, linked_by FROM app_releases WHERE id = ?1", [i], |r| {
+            Ok(Job { id: r.get(0)?, app: r.get(1)?, repo: r.get(2)?, branch: r.get(3)?, sha: r.get(4)?, checks: r.get(5)?,
+                build: r.get(6)?, artifact: r.get(7)?, health: r.get(8)?, linked_by: r.get(9)? })
+        }).optional()?;
+        let linked = c.query_row("SELECT 1 FROM app_repos WHERE app = ?1", [a], |_| Ok(())).optional()?.is_some();
+        Ok((job, linked))
+    }).await.map_err(|e| format!("{e:#}"))?;
+    let Some(job) = job else { return Ok(if linked { Begin::Busy } else { Begin::NoLink }) };
+    super::attribution::note(store, "app_release", &id, "requested", by, (!request.is_empty()).then(|| request.to_string())).await;
+    let (store, home) = (store.clone(), home.to_path_buf());
+    crate::db::interactions::spawn(async move {
+        // A panic inside the run leaves its row open; ending it here puts the last version back.
+        let ran = tokio::spawn(super::attribution::carry(run(store.clone(), home.clone(), job))).await;
+        if let Err(e) = ran {
+            tracing::error!(target: "amux::apps", error = %e, measured = true, n_considered = 1, verdict = "app_release_panicked", "an App release stopped unexpectedly");
+            recover(&store, &home).await;
+        }
+    });
+    Ok(Begin::Started(id))
+}
+
 /// Run one release to its end. The row must exist and be active.
 pub async fn run(store: SharedStore, home: PathBuf, job: Job) {
     let _mark = Running::new(&job.id);
@@ -545,7 +627,7 @@ pub async fn run(store: SharedStore, home: PathBuf, job: Job) {
         Ok(()) => ("live", String::new()),
         Err(s) => (s.state, s.why),
     };
-    r.close(if state == "live" { "done" } else { "failed" });
+    close(&mut r.stages, if state == "live" { "done" } else { "failed" });
     let stage = r.stages.last().and_then(|s| s["name"].as_str()).unwrap_or("queued").to_string();
     let (id, w, stages, log) = (job.id.clone(), why.clone(), Value::Array(r.stages).to_string(), r.log);
     let kept = write(&store, move |c| {
@@ -591,7 +673,7 @@ pub async fn recover(store: &SharedStore, home: &Path) -> usize {
     };
     let mut ended = 0;
     for (id, app, artifact, previous, stages) in rows {
-        if running().lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+        if is_running(&id) {
             continue;
         }
         let (state, why) = if artifact.is_empty() {
@@ -675,10 +757,11 @@ mod tests {
         let made = tokio::process::Command::new("openssl").args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"]).output().await.unwrap();
         assert!(made.status.success());
         let gh = GithubApp { id: "1".into(), pem: String::from_utf8(made.stdout).unwrap(), api };
-        let t = gh.token("acme", "site").await.unwrap().unwrap();
+        let t = gh.token("acme", "site", Access::Read).await.unwrap().unwrap();
         assert_eq!(t.0, "tok-value");
         assert!(!format!("{t:?}").contains("tok-value"));
-        assert_eq!(*seen.lock().unwrap(), vec![json!({"repositories": ["site"], "permissions": {"contents": "read"}})]);
-        assert!(gh.token("acme", "other").await.unwrap().is_none(), "a repository without the App gets no token");
+        gh.token("acme", "site", Access::Write).await.unwrap().unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["read", "write"].map(|p| json!({"repositories": ["site"], "permissions": {"contents": p}})));
+        assert!(gh.token("acme", "other", Access::Write).await.unwrap().is_none(), "a repository without the App gets no token");
     }
 }

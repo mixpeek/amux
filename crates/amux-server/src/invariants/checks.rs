@@ -1293,6 +1293,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("app_repos", "linked_at", false),
     ("app_release_workers", "allowed_at", false),
     ("app_releases", "created_at", false),
+    ("app_lands", "created_at", false),
+    ("app_lands", "finished_at", false),
     ("app_releases", "finished_at", false),
     // 20261224180000: signatures (api/signatures/store.rs now()), epoch seconds.
     ("sig_docs", "updated_at", false),

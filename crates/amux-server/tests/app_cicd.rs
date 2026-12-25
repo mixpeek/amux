@@ -53,6 +53,10 @@ enum As {
 }
 
 async fn call(who: As, method: &str, path: &str, body: Value) -> (u16, Value) {
+    send(who, method, path, if body.is_null() { Vec::new() } else { body.to_string().into_bytes() }).await
+}
+
+async fn send(who: As, method: &str, path: &str, body: Vec<u8>) -> (u16, Value) {
     use sha2::Digest;
     let mut r = Request::builder().method(method).uri(path).header("content-type", "application/json").header("authorization", format!("Bearer {OWNER}"));
     r = match who {
@@ -68,8 +72,7 @@ async fn call(who: As, method: &str, path: &str, body: Value) -> (u16, Value) {
         auth_token: Some(OWNER.into()),
         reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
     });
-    let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
-    let res = app.oneshot(r.body(body).unwrap()).await.unwrap();
+    let res = app.oneshot(r.body(Body::from(body)).unwrap()).await.unwrap();
     let code = res.status().as_u16();
     let b = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
     (code, serde_json::from_slice(&b).unwrap_or(Value::Null))
@@ -306,6 +309,165 @@ async fn a_build_cannot_redirect_what_amux_writes() {
     assert_eq!(r["state"], "live", "{r}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
     assert!(!env().home.join("served.html").exists());
+}
+
+// ── Landing ──
+
+/// A bare remote on `main` for the App `name`, and a worker's clone of it.
+fn landing(name: &str) -> (PathBuf, PathBuf) {
+    let first = app(name, "<html>one\n\n\ntwo</html>");
+    let dir = env().home.join("landing").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["clone", "-q", "--bare", &first.to_string_lossy(), "remote.git"]);
+    git(&dir, &["clone", "-q", "remote.git", "clone"]);
+    (dir.join("remote.git"), dir.join("clone"))
+}
+
+fn commit(clone: &Path, file: &str, text: &str, message: &str) {
+    std::fs::write(clone.join(file), text).unwrap();
+    git(clone, &["add", "-A"]);
+    git(clone, &["commit", "-q", "-m", message]);
+}
+
+fn bundle(clone: &Path) -> Vec<u8> {
+    let f = clone.join("../change.bundle");
+    git(clone, &["bundle", "create", "-q", &f.to_string_lossy(), "origin/main..HEAD"]);
+    std::fs::read(f).unwrap()
+}
+
+async fn ended(name: &str, kind: &str, id: &str) -> Value {
+    for _ in 0..600 {
+        let (_, v) = call(As::Owner, "GET", &format!("/api/app-cicd/{name}/{kind}/{id}"), Value::Null).await;
+        if !v["finished_at"].is_null() {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the {kind} did not end in 60 s");
+}
+
+async fn land(name: &str, who: As, b: Vec<u8>) -> Value {
+    let (code, v) = send(who, "POST", &format!("/api/app-cicd/{name}/land?request=MSG-7"), b).await;
+    assert_eq!(code, 202, "{v}");
+    ended(name, "lands", v["id"].as_str().unwrap()).await
+}
+
+#[tokio::test]
+async fn an_allowed_worker_lands_a_change_and_it_is_released() {
+    if !sandboxed() {
+        return;
+    }
+    let (remote, clone) = landing("landed");
+    link("landed", &remote, json!({"release_on_land": true})).await;
+    commit(&clone, "index.html", "<html>from a worker</html>", "feat: a page\n\nAmux-Request: MSG-8");
+    let b = bundle(&clone);
+    let path = "/api/app-cicd/landed/land";
+    for who in [As::Worker, As::Claim, As::Bearer] {
+        assert_eq!(send(who, "POST", path, b.clone()).await.0, 403);
+    }
+    assert_eq!(call(As::Owner, "PUT", &format!("/api/app-cicd/landed/workers/{LANE}"), Value::Null).await.0, 200);
+    assert_eq!(send(As::Worker, "POST", path, b"not a bundle".to_vec()).await.0, 400);
+    let l = land("landed", As::Worker, b).await;
+    // Already on top of the branch, so the worker's own commit is what landed.
+    let head = git(&clone, &["rev-parse", "HEAD"]);
+    assert_eq!((l["state"].as_str(), l["sha"].as_str(), l["attempts"].as_i64()), (Some("landed"), Some(head.as_str()), Some(1)), "{l}");
+    assert_eq!((l["requested_by"].as_str(), l["request"].as_str()), (Some("worker:app-lane"), Some("MSG-7, MSG-8")));
+    let names: Vec<_> = l["stages"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["fetch", "compose", "checks", "push"]);
+    assert_eq!(git(&remote, &["rev-parse", "main"]), head);
+    let mut rel = String::new();
+    for _ in 0..100 {
+        let (_, v) = call(As::Owner, "GET", &format!("/api/app-cicd/landed/lands/{}", l["id"].as_str().unwrap()), Value::Null).await;
+        rel = v["release"].as_str().unwrap().to_string();
+        if !rel.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let r = ended("landed", "releases", &rel).await;
+    assert_eq!((r["state"].as_str(), r["sha"].as_str(), r["requested_by"].as_str()), (Some("live"), Some(head.as_str()), Some("worker:app-lane")), "{r}");
+    assert_eq!(served("landed"), "<html>from a worker</html>");
+}
+
+#[tokio::test]
+async fn a_change_that_fails_its_checks_is_not_pushed() {
+    if !sandboxed() {
+        return;
+    }
+    let (remote, clone) = landing("redland");
+    link("redland", &remote, json!({"checks": "! grep -q broken index.html"})).await;
+    let before = git(&remote, &["rev-parse", "main"]);
+    commit(&clone, "index.html", "<html>broken</html>", "break it");
+    let l = land("redland", As::Owner, bundle(&clone)).await;
+    assert_eq!((l["state"].as_str(), l["stage"].as_str(), l["error"].as_str()), (Some("failed"), Some("checks"), Some("checks exited 1")), "{l}");
+    assert_eq!(git(&remote, &["rev-parse", "main"]), before);
+}
+
+#[tokio::test]
+async fn a_lost_race_is_put_on_top_and_checked_again() {
+    if !sandboxed() {
+        return;
+    }
+    let (remote, clone) = landing("race");
+    let other = remote.with_file_name("other");
+    git(remote.parent().unwrap(), &["clone", "-q", "remote.git", "other"]);
+    commit(&other, "theirs.txt", "theirs", "someone else's change");
+    commit(&clone, "mine.txt", "mine", "a worker's change");
+    // The remote takes one push only after the other has arrived: this hook lands it at the worst moment.
+    let theirs = git(&other, &["rev-parse", "HEAD"]);
+    git(&other, &["push", "-q", "origin", "HEAD:refs/heads/waiting"]);
+    let hook = remote.join("hooks/pre-receive");
+    std::fs::write(&hook, format!("#!/bin/sh\nunset GIT_QUARANTINE_PATH\n[ -f raced ] && exit 0\ntouch raced\ngit update-ref refs/heads/main {theirs}\n")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The check passes only if it runs, on the second try, with both changes there.
+    link("race", &remote, json!({"checks": "test -f mine.txt; ls"})).await;
+    let l = land("race", As::Owner, bundle(&clone)).await;
+    assert_eq!((l["state"].as_str(), l["attempts"].as_i64(), l["base"].as_str()), (Some("landed"), Some(2), Some(theirs.as_str())), "{l}");
+    let runs: Vec<bool> = l["log"].as_str().unwrap().split("$ checks:").skip(1).map(|r| r.contains("theirs.txt")).collect();
+    assert_eq!(runs, [false, true], "the second check saw the change that won");
+    assert_eq!(git(&remote, &["log", "--format=%s", "main"]), "a worker's change\nsomeone else's change\nthe new page", "nothing was forced over");
+    assert_eq!(git(&remote, &["log", "-1", "--format=%an <%ae>", "main"]), "t <t@example.com>");
+}
+
+#[tokio::test]
+async fn a_conflict_names_its_file_and_lands_nothing() {
+    if !sandboxed() {
+        return;
+    }
+    let (remote, clone) = landing("clash");
+    let other = remote.with_file_name("other");
+    git(remote.parent().unwrap(), &["clone", "-q", "remote.git", "other"]);
+    commit(&other, "index.html", "<html>theirs</html>", "theirs");
+    git(&other, &["push", "-q", "origin", "HEAD:main"]);
+    commit(&clone, "index.html", "<html>mine</html>", "mine");
+    link("clash", &remote, json!({})).await;
+    let l = land("clash", As::Owner, bundle(&clone)).await;
+    assert_eq!((l["state"].as_str(), l["stage"].as_str()), (Some("failed"), Some("compose")), "{l}");
+    assert!(l["error"].as_str().unwrap().contains("conflicts with the branch in index.html"), "{l}");
+    assert_eq!(git(&remote, &["log", "-1", "--format=%s", "main"]), "theirs");
+}
+
+#[tokio::test]
+async fn a_land_cut_off_in_its_push_is_answered_by_the_branch() {
+    let (remote, clone) = landing("cutoff");
+    let there = git(&remote, &["rev-parse", "main"]);
+    commit(&clone, "a.txt", "a", "never arrived");
+    let absent = git(&clone, &["rev-parse", "HEAD"]);
+    let d = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&d.path().join("t.db")).unwrap());
+    for (id, stage, sha) in [("L1", "push", there.as_str()), ("L2", "push", absent.as_str()), ("L3", "checks", "")] {
+        let (id, stage, sha, repo) = (id.to_string(), stage.to_string(), sha.to_string(), remote.to_string_lossy().into_owned());
+        store.write(move |c| {
+            c.execute("INSERT INTO app_lands (id, app, repo, branch, checks, linked_by, requested_by, stage, sha, created_at) \
+                VALUES (?1, 'cutoff', ?2, 'main', 'true', 'owner', 'owner', ?3, ?4, 1)", rusqlite::params![id, repo, stage, sha])?;
+            Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+    }
+    assert_eq!(amux_server::api::app_land::recover(&store, d.path()).await, 3);
+    let c = store.read().unwrap();
+    let states: Vec<String> = c.prepare("SELECT state FROM app_lands ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(states, ["landed", "interrupted", "interrupted"]);
 }
 
 // ── A crash ──

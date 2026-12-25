@@ -8866,7 +8866,7 @@ ${BOLD}Browser:${RESET}
 ${BOLD}Apps links (apps and files, managed in the Apps tab):${RESET}
   amux publish [--internal|--origin] PORT [TITLE]   An app: public (--origin: on its own host), or inside amux only
   amux publish [--internal] --file PATH    A file or folder: public, or inside amux only; --list, --revoke ID
-  amux app link|release|status|unlink APP  An App from a git repository: check, build, switch, roll back (amux app help)
+  amux app link|land|release|status APP    An App from a git repository: check, land, switch, roll back (amux app help)
 
 ${BOLD}Boundaries and resources:${RESET}
   amux boundaries [--json]       The worker boundaries (boundaries.toml), their guard, 24h firings
@@ -9627,33 +9627,40 @@ cmd_app() {
 ${BOLD}amux app${RESET}: an HTML App released from a git repository, on this server
 
   amux app link APP REPO --checks CMD [--branch main] [--build CMD]
-           [--artifact index.html] [--health CMD]
+           [--artifact index.html] [--health CMD] [--release-on-land]
                                  REPO is https://github.com/owner/name or another https:// address
+  amux app land APP [--request MSG-N] [--base REF] [--no-wait]
+                                 Run in your checkout: send the commits since REF (origin/BRANCH
+                                 unless named), check them on top of the branch in the sandbox, and
+                                 push them. If someone pushed first it is put on top and checked
+                                 again. Never a force push. The App is then released if its link
+                                 says so.
   amux app release APP [SHA] [--request MSG-N] [--no-wait]
                                  Fetch the commit (the branch's newest unless named), run its
                                  checks and build in a sandbox, switch the App, check its health.
                                  A failure leaves or puts back the version that was serving.
   amux app status [APP]          The link, what is live, and recent releases
-  amux app log APP RELEASE       What the checks, build and health check printed
+  amux app log APP ID            What a release's or land's commands printed
   amux app unlink APP            Stop releasing it from the repository; the App keeps serving
 
-The commit must already be on the linked branch: land it first. Checks and builds have no
+A released commit must already be on the linked branch: land it first. Checks and builds have no
 network and none of amux's files. The health command finds the served page in \$AMUX_APP_HTML.
 The owner allows a worker for an App in Apps: the App's menu, Repository and releases.
 EOF
       return 0 ;;
-    link|release|log|unlink) [[ -n "$app" ]] || die "usage: amux app $verb APP   (amux app help)" ;;
+    link|land|release|log|unlink) [[ -n "$app" ]] || die "usage: amux app $verb APP   (amux app help)" ;;
     status) ;;
-    *) die "unknown: amux app $verb   (link, release, status, log, unlink)" ;;
+    *) die "unknown: amux app $verb   (link, land, release, status, log, unlink)" ;;
   esac
   [[ -z "$app" || "$app" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "an App's name is lowercase letters, digits and dashes"
-  local method=GET path="/api/app-cicd${app:+/$app}" body="" sha="" request="" wait=1
+  local method=GET path="/api/app-cicd${app:+/$app}" body="" sha="" request="" wait=1 base="" kind=releases
   case "$verb" in
     link)
-      local repo="${1:-}" checks="" branch="" build="" artifact="" health=""
+      local repo="${1:-}" checks="" branch="" build="" artifact="" health="" on_land=""
       [[ -n "$repo" && "$repo" != --* ]] || die "usage: amux app link APP REPO --checks CMD"
       shift
       while [[ $# -gt 0 ]]; do
+        if [[ "$1" == --release-on-land ]]; then on_land=1; shift; continue; fi
         [[ $# -ge 2 ]] || die "$1 needs a value"
         case "$1" in
           --checks) checks="$2" ;;
@@ -9666,12 +9673,34 @@ EOF
         shift 2
       done
       method=PUT
-      body=$(python3 -c 'import json,sys;print(json.dumps(dict(zip(["repo","checks","branch","build","artifact","health"],sys.argv[1:]))))' \
-        "$repo" "$checks" "$branch" "$build" "$artifact" "$health") ;;
+      body=$(python3 -c 'import json,sys;v=dict(zip(["repo","checks","branch","build","artifact","health","release_on_land"],sys.argv[1:]));v["release_on_land"]=bool(v["release_on_land"]);print(json.dumps(v))' \
+        "$repo" "$checks" "$branch" "$build" "$artifact" "$health" "$on_land") ;;
     unlink) method=DELETE ;;
     log)
-      [[ "${1:-}" =~ ^[0-9A-Z]+$ ]] || die "usage: amux app log APP RELEASE   (ids: amux app status $app)"
-      path="$path/releases/$1" ;;
+      [[ "${1:-}" =~ ^[0-9A-Z]+$ ]] || die "usage: amux app log APP ID   (ids: amux app status $app)"
+      # One id space: a release or a land.
+      if _app_call GET "$path/releases/$1" "" >/dev/null 2>&1; then path="$path/releases/$1"; else path="$path/lands/$1"; fi ;;
+    land)
+      kind=lands
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --no-wait) wait=0; shift ;;
+          --request|--base) [[ -n "${2:-}" ]] || die "$1 needs a value"; if [[ "$1" == --base ]]; then base="$2"; else request="$2"; fi; shift 2 ;;
+          *) die "unknown option: $1" ;;
+        esac
+      done
+      git rev-parse --git-dir >/dev/null 2>&1 || die "run this in your checkout of $app's repository"
+      local info lb
+      info=$(_app_call GET "$path" "") || return 1
+      lb=$(printf '%s' "$info" | python3 -c 'import json,sys;print((json.load(sys.stdin)["link"] or {}).get("branch",""))')
+      [[ -n "$lb" ]] || die "$app is not linked to a repository"
+      [[ -n "$base" ]] || base="refs/remotes/origin/$lb"
+      git rev-parse --verify -q "$base^{commit}" >/dev/null || die "no $base here; fetch it, or name the branch's commit with --base"
+      [[ -n "$(git rev-list -n 1 "$base..HEAD")" ]] || die "nothing to land: HEAD has no commit that $base lacks"
+      [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo "note: uncommitted changes here are not part of the land" >&2
+      local bundle; bundle=$(mktemp -t amux-land.XXXXXX) || die "no temp file"
+      git bundle create -q "$bundle" "$base..HEAD" || { rm -f "$bundle"; die "git could not bundle the commits"; }
+      method=POST; path="$path/land?request=$request"; body="@$bundle" ;;
     release)
       while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -9685,14 +9714,15 @@ EOF
       body=$(python3 -c 'import json,sys;print(json.dumps({"sha":sys.argv[1],"request":sys.argv[2]}))' "$sha" "$request") ;;
   esac
   local out
-  out=$(_app_call "$method" "$path" "$body") || return 1
-  if [[ "$verb" == release ]]; then
-    local id; id=$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])') || die "the server named no release"
-    if [[ "$wait" == 0 ]]; then echo "release $id of $app started; follow it with: amux app status $app"; return 0; fi
+  out=$(_app_call "$method" "$path" "$body") || { [[ -z "${bundle:-}" ]] || rm -f "$bundle"; return 1; }
+  [[ -z "${bundle:-}" ]] || rm -f "$bundle"
+  if [[ "$verb" == release || "$verb" == land ]]; then
+    local id; id=$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])') || die "the server named no $verb"
+    if [[ "$wait" == 0 ]]; then echo "$verb $id of $app started; follow it with: amux app status $app"; return 0; fi
     # The longest release (fetch 5 min, checks 10, build 10, health 1.5) behind one other.
     local n=0
     while (( n < 1080 )); do
-      out=$(_app_call GET "/api/app-cicd/$app/releases/$id" "") || return 1
+      out=$(_app_call GET "/api/app-cicd/$app/$kind/$id" "") || return 1
       printf '%s' "$out" | python3 -c 'import json,sys;sys.exit(json.load(sys.stdin)["finished_at"] is None)' && break
       sleep 3; n=$((n + 1))
     done
@@ -9712,6 +9742,7 @@ def app(a):
     if l:
         for k in ("checks", "build", "artifact", "health", "linked_by"):
             if l[k]: print("  %-9s %s" % (k.replace("_", " "), l[k]))
+    if l and l["release_on_land"]: print("  every land is released")
     print("  %-9s %s" % ("workers", ", ".join(a["workers"]) or "none allowed; the owner releases it"))
     if a["live"]:
         print("  %-9s %s %s%s" % ("live", a["live"]["sha"][:9], a["live"]["subject"], "  (the page was edited since)" if a["edited_since"] else ""))
@@ -9720,11 +9751,14 @@ if verb == "unlink":
 elif verb == "log":
     print(line(d))
     print(d["log"] or "(nothing ran)")
-elif verb == "release":
+elif verb in ("release", "land"):
     print(line(d))
     if d["finished_at"] is None:
         sys.exit("still running; follow it with: amux app status " + d["app"])
-    if d["state"] != "live":
+    if verb == "land" and d["state"] == "landed":
+        if d["attempts"] > 1: print("  someone pushed first; it was put on top and checked %d times" % d["attempts"])
+        if d["release"]: print("  release %s of %s started; follow it with: amux app status %s" % (d["release"], d["app"], d["app"]))
+    elif d["state"] != "live":
         print(d.get("log", "")[-3000:], file=sys.stderr)
         sys.exit(1)
 elif "apps" in d:
@@ -9733,15 +9767,20 @@ elif "apps" in d:
     if not d["sandbox"]["kind"]: print("releases are refused on this server: " + d["sandbox"]["why"])
 else:
     app(d)
-    for r in d["releases"]: print(line(r))
+    for what in ("releases", "lands"):
+        if d[what]: print("  " + what)
+        for r in d[what]: print(line(r))
 ' "$verb"
 }
 
 # One call: the answer on stdout, or the server's reason on stderr and a failure.
+# A body beginning with @ is a file, sent as it is.
 _app_call() {
   local answer code
-  answer=$(_curl -sk -m 30 -w '\n%{http_code}' -X "$1" -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
-    ${3:+-d "$3"} "$AMUX_API$2" 2>/dev/null) || true
+  local type=application/json
+  [[ "${3:-}" != @* ]] || type=application/x-git-bundle
+  answer=$(_curl -sk -m 60 -w '\n%{http_code}' -X "$1" -H "Content-Type: $type" -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+    ${3:+--data-binary "$3"} "$AMUX_API$2" 2>/dev/null) || true
   code="${answer##*$'\n'}"
   if [[ "$code" == 2?? ]]; then printf '%s' "${answer%$'\n'*}"; return 0; fi
   printf '%s' "${answer%$'\n'*}" | python3 -c '
