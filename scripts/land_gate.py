@@ -2803,18 +2803,23 @@ spec = importlib.util.spec_from_loader("amux_pre_push", loader)
 m = importlib.util.module_from_spec(spec)
 loader.exec_module(m)
 refs = [(composed, main, files)]
-out, errs = {}, {}
-for n in names:
+out, errs = dict.fromkeys(names), {}
+def one(n):
     f = getattr(m, n, None)
     if f is None:
         out[n] = "missing"
-        continue
+        return
     try:
         out[n] = "fail" if f(refs) else "pass"
     except BaseException as e:  # SystemExit too: one check must not swallow the others' results
         import traceback
         out[n] = "error"
         errs[n] = (type(e).__name__ + ": " + str(e))[:300] + " | " + traceback.format_exc()[-900:]
+import os
+from concurrent.futures import ThreadPoolExecutor
+# Each gate works on its own copy of the tree, so on a machine of its own they run at once.
+with ThreadPoolExecutor(len(names) or 1 if os.environ.get("AMUX_LAND_GATE_ONE_BUILD") == "1" else 1) as pool:
+    list(pool.map(one, names))
 print("PUSH_HOOKS " + json.dumps(out))
 if errs:
     print("PUSH_HOOKS_ERRORS " + json.dumps(errs))
@@ -3117,20 +3122,37 @@ def gate(a):
     # its receipt, and the gate's wall time is logged as legs_wall_s.
     side = {}
 
+    def do_e2e():
+        with metered("e2e"):
+            side["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
+
+    def do_scripts():
+        added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
+        with metered("checks"):
+            side["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
+        with metered("push_hooks"):
+            side["push_hooks"] = ({"verdict": "push_hooks_skipped", "why": skip} if skip
+                                  else push_hooks_leg(repo, tree, composed, main, files))
+
     def do_side():
+        # On a machine of its own, the script legs run while the build does. They need no server, a
+        # build keeps two cores of sixteen busy, and behind the e2e leg they were the last 155 s of
+        # every dashboard change on GKE (receipts of 12-25). On a shared Mac they still take turns.
+        beside = threading.Thread(target=guarded, args=(do_scripts, ("checks", "push_hooks"))) if one_build() else None
+        if beside:
+            beside.start()
+        guarded(do_e2e, ("e2e",))
+        if beside:
+            beside.join()
+        else:
+            guarded(do_scripts, ("checks", "push_hooks"))
+
+    def guarded(run, names):
         try:
-            with metered("e2e"):
-                side["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
-            added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
-            with metered("checks"):
-                side["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
-            with metered("push_hooks"):
-                side["push_hooks"] = ({"verdict": "push_hooks_skipped", "why": skip} if skip
-                                      else push_hooks_leg(repo, tree, composed, main, files))
+            run()
         except Exception as e:  # a leg is never the gate's crash
-            side.setdefault("e2e", {"verdict": "e2e_unmeasured", "detail": str(e)})
-            side.setdefault("checks", {"verdict": "checks_unmeasured", "detail": str(e)})
-            side.setdefault("push_hooks", {"verdict": "push_hooks_unmeasured", "detail": str(e)})
+            for n in names:
+                side.setdefault(n, {"verdict": n + "_unmeasured", "detail": str(e)})
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
     if not skip and not a.no_rust and pool_reason(repo, tiers, files):
