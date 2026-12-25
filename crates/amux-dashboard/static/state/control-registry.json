@@ -7056,6 +7056,138 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pipeBudgetSave": {
+      "kind": "command._pipeBudgetSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeBy": {
+      "kind": "command._pipeBy",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeChanged": {
+      "kind": "command._pipeChanged",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeClear": {
+      "kind": "command._pipeClear",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeDayClick": {
+      "kind": "command._pipeDayClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeDrill": {
+      "kind": "command._pipeDrill",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeEnter": {
+      "kind": "command._pipeEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeFrame": {
+      "kind": "command._pipeFrame",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeGo": {
+      "kind": "command._pipeGo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeLoad": {
+      "kind": "command._pipeLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeMore": {
+      "kind": "command._pipeMore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeMoveOn": {
+      "kind": "command._pipeMoveOn",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeNavSet": {
+      "kind": "command._pipeNavSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeNote": {
+      "kind": "command._pipeNote",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeOpen": {
+      "kind": "command._pipeOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipePageLoad": {
+      "kind": "command._pipePageLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipePart": {
+      "kind": "command._pipePart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeRender": {
+      "kind": "command._pipeRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeSend": {
+      "kind": "command._pipeSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeSet": {
+      "kind": "command._pipeSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeSort": {
+      "kind": "command._pipeSort",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeTab": {
+      "kind": "command._pipeTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_placeFixedAt": {
       "kind": "command._placeFixedAt",
       "feedback_required": true,
