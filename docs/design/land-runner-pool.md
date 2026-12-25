@@ -104,8 +104,8 @@ the cluster's runners and agreed on 12-24 with five conditions, kept below.
 
 mixpeek-cicd's conditions: no PVC in us-east1-c; none of Mixpeek's cache labels on amux pods
 (`mixpeek.com/ci-cache`, `app.kubernetes.io/part-of=ci-runner`), or their runners follow ours to a
-node without their volume; the raise also moves TubeScience's plane, so it lands outside 06:00-16:00Z
-with an estate line naming MSG-165468 and a word to tubescience-tenant; pods sized to fit beside the
+node without their volume; the raise also moves a customer's plane, so it lands outside 06:00-16:00Z
+with an estate line naming MSG-165468 and a word to that customer's lane; pods sized to fit beside the
 cold cargo pod (6 CPU, 40Gi) on a node that allocates about 15.8 CPU and 57Gi; tell mixpeek-cicd when
 it lands, so ci-gke-cargo can go to two runners on the second node.
 
