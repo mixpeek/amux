@@ -3,6 +3,7 @@
 // AWS rehearsal of a customer's server, 2026-12-25). The app learns who they are from amux.
 import { test, expect } from './fixtures';
 import { request as playwrightRequest } from '@playwright/test';
+import { cleanup } from './teardown';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 
@@ -92,8 +93,10 @@ test('a group member sees and opens their group\'s approved app, and the app kno
     expect(seen).not.toContain('owner');
     second.close();
   } finally {
-    for (const id of links) await api.delete(`/api/page-links/${id}`);
-    for (const w of [mine, other]) await api.delete(`/api/sessions/${w}`);
-    await guestContext.close(); await api.dispose(); app.close();
+    await cleanup('the links, workers and app this test made', async () => {
+      for (const id of links) await api.delete(`/api/page-links/${id}`);
+      for (const w of [mine, other]) await api.delete(`/api/sessions/${w}`);
+    }, testInfo);
+    await cleanup('the guest, the API client and the app server', async () => { await guestContext.close(); await api.dispose(); app.close(); }, testInfo);
   }
 });

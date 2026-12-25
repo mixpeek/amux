@@ -4,6 +4,7 @@
 // and a key pasted or a grant forgotten round-trips through the real
 // isolated server. Every project, the 375px phone included.
 import { test, expect } from './fixtures';
+import { cleanup } from './teardown';
 import type { Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -164,7 +165,6 @@ test('connect and disconnect round-trip through the isolated server', async ({ p
     await page.locator('#modal-btns').getByRole('button', { name: 'Confirm' }).click();
     await expect.poll(async () => (await catalog()).find(c => c.id === id)?.accounts || ['unread'], { timeout: 30_000 }).toEqual([]);
   } finally {
-    provider.close();
-    await request.delete(`/api/connectors/${id}`, { headers: auth }).catch(() => {});
+    await cleanup('the stand-in provider and its connector', async () => { provider.close(); await request.delete(`/api/connectors/${id}`, { headers: auth }); }, info);
   }
 });
