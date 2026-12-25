@@ -67,6 +67,13 @@ unsent text or a wake-up stays until that is over (`verdict=rmux_move_held` says
 A worker stopped to move and not yet started is started before any other moves, also
 after a server restart (`verdict=rmux_move_finished`).
 
+## Going back
+
+There is no switch: with one, half of amux would look in tmux and half in rmux, and a
+worker would be started a second time beside itself. To go back, end rmux's terminals first
+(`RMUX_CLOSE_FLEET=1 ~/.amux/shims/rmux/tmux kill-server`; conversations are on disk), then
+revert the commit. Workers start in tmux again and resume.
+
 ## Proof
 
 - `crates/rmux/tests/`: the program end to end, the log byte for byte against the

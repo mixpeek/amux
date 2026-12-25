@@ -180,7 +180,7 @@ _amux_heal_url
 # amux's own `tmux` (crates/rmux) answers for every worker's terminal. The
 # server installs it; a shell opened outside a worker does not have it on PATH.
 _rmux_dir="${AMUX_HOME:-$HOME/.amux}/shims/rmux"
-if [[ -x "$_rmux_dir/tmux" && "${RMUX_OFF:-}" != 1 ]]; then
+if [[ -x "$_rmux_dir/tmux" ]]; then
   case ":$PATH:" in *":$_rmux_dir:"*) ;; *) export PATH="$_rmux_dir:$PATH" ;; esac
 fi
 
@@ -1744,7 +1744,7 @@ cmd_start() {
   # AMUX-4203: ECONNREFUSED can mean a live, overloaded server. tmux's
   # implicit start unlinks that server's socket and strands its entire fleet.
   local tmux_start_flag=""
-  if [[ "${RMUX_OFF:-}" != 1 && "$(command tmux -V 2>/dev/null)" == *rmux* ]]; then
+  if [[ "$(command tmux -V 2>/dev/null)" == *rmux* ]]; then
     :  # each terminal is a process of its own; there is no server to replace
   elif tmux -N display-message -p '#{pid}' >/dev/null 2>&1; then
     tmux_start_flag=-N

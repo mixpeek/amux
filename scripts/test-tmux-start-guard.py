@@ -65,7 +65,12 @@ AMUX_TMUX_PROBE_TIMEOUT_S=1 cmd_start_all
 class TmuxStartGuard(unittest.TestCase):
     def run_case(self, mode):
         with tempfile.TemporaryDirectory(prefix="amux-tmux-guard-") as tmp:
-            env = dict(os.environ, CC_HOME=tmp, GUARD_FIXTURE=tmp, GUARD_CASE=mode, RMUX_OFF="1",
+            # The guard is for a real tmux server: neither this machine's rmux nor its tmux answers.
+            Path(tmp, "bin").mkdir()
+            Path(tmp, "bin/tmux").write_text("#!/bin/sh\necho tmux 3.6a\n")
+            Path(tmp, "bin/tmux").chmod(0o755)
+            env = dict(os.environ, CC_HOME=tmp, AMUX_HOME=tmp, GUARD_FIXTURE=tmp, GUARD_CASE=mode,
+                       PATH=f"{tmp}/bin:{os.environ['PATH']}",
                        AMUX_SESSION="guard-fixture", AMUX_API="https://localhost:8824",
                        TMUX=f"{tmp}/default,123,0")
             result = subprocess.run(["bash", "-c", DRIVER, "guard-test", str(REPO)],
