@@ -32,7 +32,7 @@ ran, says = [], {}
 
 
 def fake_sh(cmd, cwd=None, env=None, timeout=0, check=False):
-    kind = "build" if cmd[0] == "bash" or cmd[1] == "test" else cmd[1]
+    kind = "build" if cmd[0] == "bash" else cmd[1]
     ran.append((kind, cwd))
     rc, text = says.get(kind, (0, ""))
     return types.SimpleNamespace(returncode=rc, stdout="", stderr=text)
