@@ -37962,6 +37962,7 @@ function _dictRenderSettings() {
     + '<div class="dict-set-row"><b>What dictation knows</b><span></span></div>'
     + '<label class="dict-set-row"><span><input type="checkbox" id="dict-src-workers"' + (ds.workers !== false ? ' checked' : '') + ' onchange="_dictSettingsSave({workers:this.checked})"> Worker names' + count(src.workers, 'worker', 'workers') + '</span></label>'
     + '<label class="dict-set-row"><span><input type="checkbox" id="dict-src-contacts"' + (ds.contacts ? ' checked' : '') + ' onchange="_dictSettingsSave({contacts:this.checked})"> CRM contact names' + count(src.contacts, 'contact', 'contacts') + '</span></label>'
+    + '<label class="dict-set-row"><span><input type="checkbox" id="dict-src-repos"' + (ds.repos !== false ? ' checked' : '') + ' onchange="_dictSettingsSave({repos:this.checked})"> Repository names' + count(src.repos, 'repository', 'repositories') + '</span></label>'
     + '<div class="dict-set-row"><span><input type="checkbox" checked disabled> Dictionary' + count(src.dictionary, 'word', 'words') + '</span>'
     + '<button type="button" class="btn" onclick="_dictOpenSettings(\'settings-dictionary-section\')">Edit</button></div>'
     + '<div class="dict-sethint">About you and what you talk about: names, products, jargon. Dictation uses it to settle unclear words.</div>'
@@ -37996,6 +37997,9 @@ const _DICT_LANGS = [['en', 'English'], ['auto', 'Detect automatically'], ['es',
   ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['sv', 'Swedish'], ['da', 'Danish'], ['no', 'Norwegian'], ['fi', 'Finnish'],
   ['pl', 'Polish'], ['cs', 'Czech'], ['tr', 'Turkish'], ['el', 'Greek'], ['ru', 'Russian'], ['uk', 'Ukrainian'], ['ar', 'Arabic'],
   ['he', 'Hebrew'], ['hi', 'Hindi'], ['id', 'Indonesian'], ['vi', 'Vietnamese'], ['th', 'Thai'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']];
+// Styles (dictation_clean.rs `Styles`): one per kind of app, chosen from the app a take lands in.
+const _DICT_STYLE_KINDS = [['personal', 'Personal messages'], ['work', 'Work chat'], ['email', 'Email'], ['code', 'Code and terminals'], ['other', 'Everything else']];
+const _DICT_STYLES = [['formal', 'Formal'], ['casual', 'Casual'], ['very_casual', 'Very casual']];
 function _dictSetNested(group, key, val) {
   const cur = Object.assign({}, ((_dictSettingsWant || _dictSettings || {})[group]) || {});
   cur[key] = val;
@@ -38009,6 +38013,7 @@ function _dictCleanupRows(ds) {
   const box = (group, key, on, label) => '<label class="dict-set-row"><span><input type="checkbox" id="dict-' + group + '-' + key + '"'
     + (on ? ' checked' : '') + ' onchange="_dictSetNested(\'' + group + '\',\'' + key + '\',this.checked)"> ' + label + '</span></label>';
   const fp = ds.final_pass || 'off';
+  const st = Object.assign({ personal: 'casual', work: 'casual', email: 'formal', code: 'formal', other: 'formal' }, ds.styles || {});
   return '<div class="dict-set-row"><b>Language</b><select id="dict-lang" class="input" onchange="_dictSettingsSave({language:this.value})">'
     + langs.map(l => '<option value="' + esc(l[0]) + '"' + (l[0] === lang ? ' selected' : '') + '>' + esc(l[1]) + '</option>').join('') + '</select></div>'
     + '<div class="dict-sethint">What you speak. Every engine hears in it; Detect automatically suits more than one language.</div>'
@@ -38017,6 +38022,10 @@ function _dictCleanupRows(ds) {
     + box('formatting', 'spoken_punctuation', f.spoken_punctuation, 'Spoken punctuation ("comma", "period", "new line")')
     + box('formatting', 'numerals', f.numerals, 'Numbers as digits ("twenty three" is 23)')
     + box('formatting', 'profanity', f.profanity, 'Mask swear words')
+    + '<div class="dict-set-row"><b>Styles</b><span></span></div>'
+    + '<div class="dict-sethint">How cleanup writes for each kind of app the words land in, picked from the app you dictate into. A style changes capitals and punctuation, never your words. Code apps also turn spoken names like "get user by id" into getUserById.</div>'
+    + _DICT_STYLE_KINDS.map(([kind, label]) => '<div class="dict-set-row"><span>' + label + '</span><select id="dict-style-' + kind + '" class="input" aria-label="' + esc(label) + ' style" onchange="_dictSetNested(\'styles\',\'' + kind + '\',this.value)">'
+      + _DICT_STYLES.map(([v, t]) => '<option value="' + v + '"' + (v === (st[kind] || 'formal') ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>').join('')
     + '<div class="dict-set-row"><b>Context for cleanup</b><span></span></div>'
     + '<div class="dict-sethint">What a take may send about where its words go, so cleanup can fit them in. A kind switched off is never read or sent; the server logs only lengths.</div>'
     + box('context_kinds', 'app', k.app, 'App name')

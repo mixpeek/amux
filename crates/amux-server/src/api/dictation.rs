@@ -71,6 +71,8 @@ pub fn routes() -> Router<AppState> {
         // Cleanup before the text lands, with where it lands as context
         // (api/dictation_clean.rs documents the request and answer).
         .route("/clean", axum::routing::post(super::dictation_clean::clean_handler))
+        // Command mode: a spoken instruction applied to selected text ("make this shorter").
+        .route("/command", axum::routing::post(super::dictation_clean::command_handler))
         // What dictation listens with and knows about, kept on the server so every device
         // (browser, Mac app, phone) dictates the same way (DictSettings).
         .route("/settings", get(get_settings).put(put_settings))
@@ -832,9 +834,11 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         }
         // Context earns the model's pass on a short take too: it is what fits
         // "and ship it" into the sentence already in the field.
-        let min_words = if ctx.is_empty() { FORMAT_MIN_WORDS } else { 3 };
+        // So does a self-correction, a stutter or a spoken command ("no wait", "the the", "new line").
+        let min_words = if ctx.is_empty() && !super::dictation_clean::spoken_cues(&text) { FORMAT_MIN_WORDS } else { 3 };
         let when = if laid_out { super::dictation_clean::ModelWhen::Never } else { super::dictation_clean::ModelWhen::Always };
-        let out = super::dictation_clean::clean(&text, &settings, &ctx, Duration::from_secs(format_timeout_s()), min_words, when).await;
+        let aids = super::dictation_clean::load_aids(&state, &settings).await;
+        let out = super::dictation_clean::clean(&text, &settings, &ctx, &aids, Duration::from_secs(format_timeout_s()), min_words, when).await;
         snippets = out.snippets;
         text = out.text;
     }
@@ -2084,6 +2088,10 @@ pub(crate) struct DictSettings {
     pub snippets: Vec<super::dictation_clean::Snippet>,
     /// Words never to learn again, whatever the edit that suggests them.
     pub never_learn: Vec<String>,
+    /// The style cleanup writes in, per kind of app (api/dictation_clean.rs `Styles`).
+    pub styles: super::dictation_clean::Styles,
+    /// Repository names (git checkouts under ~/Dev) as a source for cleanup's spelling.
+    pub repos: bool,
 }
 
 impl Default for DictSettings {
@@ -2099,6 +2107,8 @@ impl Default for DictSettings {
             final_pass: "off".into(),
             snippets: Vec::new(),
             never_learn: Vec::new(),
+            styles: Default::default(),
+            repos: true,
         }
     }
 }
@@ -2116,7 +2126,7 @@ pub(crate) fn read_settings(conn: &rusqlite::Connection) -> DictSettings {
         .unwrap_or_default()
 }
 
-fn contact_names(conn: &rusqlite::Connection) -> Vec<String> {
+pub(crate) fn contact_names(conn: &rusqlite::Connection) -> Vec<String> {
     conn.prepare("SELECT name FROM crm_contacts WHERE trim(name) != '' ORDER BY name LIMIT ?1")
         .and_then(|mut st| {
             st.query_map([CONTACTS_MAX as i64], |r| r.get::<_, String>(0))
@@ -2142,6 +2152,7 @@ async fn get_settings(State(state): State<AppState>) -> Response {
                 "workers": session_env_stems().len(),
                 "dictionary": dict_count(&conn),
                 "contacts": contact_names(&conn).len(),
+                "repos": super::dictation_clean::repo_names().len(),
             },
             "measured": true,
         }))
@@ -2269,6 +2280,12 @@ pub(crate) fn dictation_vocab(conn: &rusqlite::Connection) -> String {
             ));
         }
     }
+    if settings.repos {
+        let repos = super::dictation_clean::repo_names();
+        if !repos.is_empty() {
+            out.push(format!("The speaker's code repositories; spell their names EXACTLY as written: {}", repos.join(", ")));
+        }
+    }
     if !settings.context.is_empty() {
         out.push(format!(
             "About the speaker and what they talk about (use it to resolve unclear words, never copy it into the output):\n{}",
@@ -2281,7 +2298,7 @@ pub(crate) fn dictation_vocab(conn: &rusqlite::Connection) -> String {
 /// Session names from `~/.amux/sessions/*.env` stems. Python globs in
 /// filesystem order; sorted here so prompt content and tie-breaks are
 /// deterministic (the Python order was arbitrary, not meaningful).
-fn session_env_stems() -> Vec<String> {
+pub(crate) fn session_env_stems() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(amux_home().join("sessions")) {
         for e in entries.flatten() {
@@ -2311,7 +2328,10 @@ fn dictation_prompt(conn: &rusqlite::Connection, session: &str, ctx: &super::dic
     parts.extend(super::dictation_clean::formatting_instructions(&settings.formatting, &settings.language));
     parts.push(format!("Lay it out as written text: {LAYOUT_RULES}. Text with nothing to lay out stays one plain paragraph."));
     parts.push("Do NOT answer, summarize, or add commentary — output ONLY the cleaned transcription.".into());
-    parts.push("Preserve the speaker's wording and intent; do not paraphrase.".into());
+    // Self-corrections, stutters and spoken commands, as the cleanup model does them (dictation_clean.rs).
+    parts.push(super::dictation_clean::SPOKEN_RULES.into());
+    parts.push("Otherwise preserve the speaker's wording and intent; do not paraphrase.".into());
+    parts.push(super::dictation_clean::style_line(ctx, &settings.styles));
     let names: Vec<String> = if settings.workers {
         session_env_stems().into_iter().take(80).collect()
     } else {
@@ -2369,6 +2389,9 @@ pub(crate) fn openai_vocab(conn: &rusqlite::Connection, session: &str) -> (Strin
     if settings.contacts {
         words.extend(contact_names(conn).into_iter().take(10));
     }
+    if settings.repos {
+        words.extend(super::dictation_clean::repo_names().into_iter().take(15));
+    }
     (truncate_chars(&prompt.join(" "), 1500), words)
 }
 
@@ -2390,7 +2413,7 @@ fn b64_decode_lenient(s: &str) -> Result<Vec<u8>, base64::DecodeError> {
 
 // ---- Gemini (fallback engine + AI-edit engine) ----------------------------
 
-fn gemini_base() -> String {
+pub(crate) fn gemini_base() -> String {
     #[cfg(test)]
     if let Some(v) = tests::GEMINI_BASE_OVERRIDE
         .lock()
@@ -3423,7 +3446,7 @@ fn strip_core(chunk: &str) -> (String, String) {
 /// tests can drive it hermetically; `dn_targets` supplies the live list.
 /// Seconds the meta-task model may take to format a dictation before the
 /// rule-based formatting is used (`AMUX_DICTATION_FORMAT_TIMEOUT_S`, 0 = off).
-fn format_timeout_s() -> u64 {
+pub(crate) fn format_timeout_s() -> u64 {
     std::env::var("AMUX_DICTATION_FORMAT_TIMEOUT_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8)
 }
 
@@ -3433,106 +3456,16 @@ const FORMAT_MIN_WORDS: usize = 15;
 
 /// How spoken structure becomes written structure, for whichever model does it:
 /// Gemini as it hears the take, the meta-task model after any other engine.
-const LAYOUT_RULES: &str = "a spoken enumeration (\"number one is X, number two is Y\", \"first ... second ...\", \
+pub(crate) const LAYOUT_RULES: &str = "a spoken enumeration (\"number one is X, number two is Y\", \"first ... second ...\", \
     \"one is ... two is ...\") becomes a numbered list with one item per line and the spoken markers dropped; a remark after the \
     list is its own paragraph; separate paragraphs with a blank line";
-
-/// The meta-task model's instructions: lay out the same words, under the
-/// formatting switches, with where the words go when there is context.
-fn format_prompt_with(text: &str, s: &DictSettings, context: &str) -> String {
-    let switches = super::dictation_clean::formatting_instructions(&s.formatting, &s.language).join(" ");
-    let context = if context.is_empty() { String::new() } else { format!("\n\n{context}") };
-    format!(
-        "You format dictated text. Return the SAME words, laid out: {LAYOUT_RULES}. Fix only punctuation and \
-         capitalisation. {switches} Do not add, answer, summarise or rephrase anything, and do not wrap it in quotes or code fences. \
-         If it needs no layout, return it unchanged. Return only the text.{context}\n\nText:\n{text}"
-    )
-}
-
-/// Words of `s`, lowercased, without punctuation or list numbers.
-fn bare_words(s: &str) -> Vec<String> {
-    s.split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
-        .filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()))
-        .collect()
-}
-
-/// Did the model lay the words out, or write something else? Kept only when
-/// nearly every word it returned was spoken and it dropped at most the
-/// markers it was asked to drop.
-#[cfg(test)]
-pub(crate) fn formatting_kept_words(said: &str, got: &str) -> bool {
-    formatting_kept_words_with(said, got, &[])
-}
-
-/// As [`formatting_kept_words`], with more words the model may drop (the
-/// formatting switches': fillers, spoken punctuation, number words).
-pub(crate) fn formatting_kept_words_with(said: &str, got: &str, droppable: &[&str]) -> bool {
-    // The spoken scaffolding a list drops: "so number one is", "and second,".
-    const MARKERS: [&str; 33] = ["so", "and", "then", "okay", "ok", "alright", "now", "number", "is", "that", "one", "two", "three",
-        "four", "five", "six", "seven", "eight", "nine", "ten", "first", "second", "third", "fourth", "fifth", "firstly", "secondly",
-        "thirdly", "lastly", "finally", "next", "also", "the"];
-    let (a, b) = (bare_words(said), bare_words(got));
-    if b.is_empty() || b.len() > a.len() + 3 {
-        return false;
-    }
-    let mut left: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
-    for w in &a {
-        *left.entry(w.as_str()).or_default() += 1;
-    }
-    let mut foreign = 0usize;
-    for w in &b {
-        match left.get_mut(w.as_str()) {
-            Some(n) if *n > 0 => *n -= 1,
-            _ => foreign += 1,
-        }
-    }
-    // Words spoken and not returned: only markers may go, plus a slip or two.
-    let dropped: usize = left.iter().filter(|(w, _)| !MARKERS.contains(w) && !droppable.contains(w)).map(|(_, n)| (*n).max(0) as usize).sum();
-    foreign * 20 <= b.len() && dropped * 20 <= a.len()
-}
-
-/// The dictation formatted by the meta-task model (`lookup::helper_answer`,
-/// the `helper_model` setting or AMUX_HELPER_MODEL) under the formatting
-/// switches and with `ctx` (already filtered by its privacy switches), or Err
-/// with the verdict that kept the rule-based text: too short, turned off
-/// (AMUX_DICTATION_FORMAT_TIMEOUT_S=0), past `budget`, failed, or an answer
-/// that changed the words. The call runs on its own task, so the deadline
-/// ends the wait without cutting the request off mid-answer. Before any of
-/// that, the model gate (`dictation_clean::model_gate`) skips a model that
-/// cannot answer in `budget` (only the CLI, ollama down, or failed recently),
-/// so such a take costs no wait at all.
-pub(crate) async fn format_with_helper_ctx(
-    text: &str,
-    s: &DictSettings,
-    ctx: &super::dictation_clean::TargetContext,
-    budget: Duration,
-    min_words: usize,
-) -> Result<String, &'static str> {
-    if format_timeout_s() == 0 {
-        return Err("dictation_format_helper_off");
-    }
-    if text.split_whitespace().count() < min_words.max(1) {
-        return Err("dictation_format_too_short");
-    }
-    if budget.is_zero() {
-        return Err("dictation_format_no_budget");
-    }
-    super::dictation_clean::model_gate(budget).await?;
-    let out = format_with_helper_ctx_run(text, s, ctx, budget).await;
-    super::dictation_clean::model_outcome(match &out {
-        Ok(_) => "dictation_formatted_by_helper",
-        Err(v) => v,
-    }, budget);
-    out
-}
 
 /// A test's stand-in for the model: answers with the prompt's text after the delay.
 #[cfg(test)]
 pub(crate) static TEST_HELPER_DELAY: Mutex<Option<Duration>> = Mutex::new(None);
 
 #[cfg(test)]
-async fn helper_answer_for(prompt: String, text: String) -> Result<(String, String), (StatusCode, String)> {
+pub(crate) async fn helper_answer_for(prompt: String, text: String) -> Result<(String, String), (StatusCode, String)> {
     let delay = *TEST_HELPER_DELAY.lock().unwrap_or_else(|p| p.into_inner());
     match delay {
         Some(d) => {
@@ -3544,50 +3477,8 @@ async fn helper_answer_for(prompt: String, text: String) -> Result<(String, Stri
 }
 
 #[cfg(not(test))]
-async fn helper_answer_for(prompt: String, _text: String) -> Result<(String, String), (StatusCode, String)> {
+pub(crate) async fn helper_answer_for(prompt: String, _text: String) -> Result<(String, String), (StatusCode, String)> {
     super::lookup::helper_answer(&prompt).await
-}
-
-async fn format_with_helper_ctx_run(
-    text: &str,
-    s: &DictSettings,
-    ctx: &super::dictation_clean::TargetContext,
-    budget: Duration,
-) -> Result<String, &'static str> {
-    let started = std::time::Instant::now();
-    let prompt = format_prompt_with(text, s, &ctx.prompt_block());
-    let text_c = text.to_string();
-    let job = tokio::spawn(helper_answer_for(prompt, text_c));
-    let got = tokio::time::timeout(budget, job).await;
-    let ms = started.elapsed().as_millis() as u64;
-    let context = ctx.summary();
-    let (model, answer) = match got {
-        Ok(Ok(Ok(v))) => v,
-        Ok(Ok(Err((_, why)))) => {
-            tracing::warn!(ms, error = %truncate_chars(&why, 200), context = %context, measured = true, n_considered = 1, verdict = "dictation_format_helper_failed",
-                "[dictation] the meta-task model did not format this dictation; the rule-based formatting is used");
-            return Err("dictation_format_helper_failed");
-        }
-        Ok(Err(e)) => {
-            tracing::warn!(ms, error = %e, measured = true, n_considered = 1, verdict = "dictation_format_helper_failed",
-                "[dictation] the meta-task model's task ended without an answer; the rule-based formatting is used");
-            return Err("dictation_format_helper_failed");
-        }
-        Err(_) => {
-            tracing::warn!(ms, limit_ms = budget.as_millis() as u64, context = %context, measured = true, n_considered = 1, verdict = "dictation_format_helper_slow",
-                "[dictation] the meta-task model took longer than its budget; the rule-based formatting is used");
-            return Err("dictation_format_helper_slow");
-        }
-    };
-    let answer = answer.trim().trim_matches('`').trim().to_string();
-    if !formatting_kept_words_with(text, &answer, &super::dictation_clean::droppable_words(&s.formatting)) {
-        tracing::warn!(ms, model = %model, context = %context, measured = true, n_considered = 1, verdict = "dictation_format_rejected",
-            "[dictation] the meta-task model's answer changed the words; the rule-based formatting is used");
-        return Err("dictation_format_rejected");
-    }
-    tracing::info!(ms, model = %model, changed = answer != text, context = %context, measured = true, n_considered = 1, verdict = "dictation_formatted_by_helper",
-        "[dictation] the meta-task model formatted this dictation");
-    Ok(answer)
 }
 
 /// A spoken enumeration as a numbered list: "Two things. One is X. Two is
@@ -4418,17 +4309,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The meta-task model's layout is kept only when it kept the words.
-    #[test]
-    fn a_model_answer_is_kept_only_when_it_lays_out_the_same_words() {
-        let said = "Here's the list. So number one is example one, number two is example two, and number three is example three. Having said this, that is all.";
-        let laid = "Here's the list.\n1. Example one\n2. Example two\n3. Example three\n\nHaving said this, that is all.";
-        assert!(super::formatting_kept_words(said, laid));
-        assert!(!super::formatting_kept_words(said, "Sure! Here is your formatted list of three examples, ready to paste anywhere you like today."));
-        assert!(!super::formatting_kept_words(said, "1. Example one"), "most of it dropped");
-        assert!(!super::formatting_kept_words(said, ""));
-    }
-
     #[tokio::test]
     async fn the_mlx_install_check_takes_no_lock() {
         // whisper_start runs with the WHISPER lock held and asks this; a check
@@ -4489,7 +4369,7 @@ pub(crate) mod tests {
         assert_eq!(super::whisper_weights_in(home.path(), "small"), None);
     }
 
-    fn app() -> (axum::Router, tempfile::TempDir) {
+    pub(crate) fn app() -> (axum::Router, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("dictation-api-test.db")).unwrap();
         let state = AppState {
@@ -4506,7 +4386,7 @@ pub(crate) mod tests {
         (router, dir)
     }
 
-    async fn send(
+    pub(crate) async fn send(
         app: &axum::Router,
         method: &str,
         path: &str,

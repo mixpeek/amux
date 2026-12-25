@@ -1,0 +1,203 @@
+{
+ "about": "Spoken-style takes as a recognizer hands them over, with the text a careful typist would have written. scripts/dictation-eval.py posts each to POST /api/dictation/clean and scores the answer; dictation_clean.rs's tests check that the cleanup contract accepts every expected answer. Dictionary terms used here (mixpeek, TubeScience, DoubleVerify) are in the owner's dictionary. `dropped` is what a correct model declares under the cleanup contract (dictation_clean.rs `contract_holds`). `dictionary` rows are the owner's entries a take needs, applied before the contract check as the server does.",
+ "takes": [
+  {
+   "id": "backtrack-no-wait",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "send it tuesday no wait wednesday",
+   "expected": "Send it Wednesday.",
+   "dropped": [
+    "tuesday no wait"
+   ]
+  },
+  {
+   "id": "backtrack-actually",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "let's meet at 5 actually 6pm",
+   "expected": "Let's meet at 6pm.",
+   "dropped": [
+    "5 actually"
+   ]
+  },
+  {
+   "id": "backtrack-sorry-i-mean",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "the meeting is on friday sorry I mean thursday",
+   "expected": "The meeting is on Thursday.",
+   "dropped": [
+    "friday sorry I mean"
+   ]
+  },
+  {
+   "id": "backtrack-make-that",
+   "app": "Slack",
+   "bundle_id": "com.tinyspeck.slackmacgap",
+   "raw": "ask Yossi to review the DoubleVerify PR by friday actually make that monday",
+   "expected": "Ask Yossi to review the DoubleVerify PR by Monday.",
+   "dropped": [
+    "friday actually make that"
+   ]
+  },
+  {
+   "id": "fillers",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "um so I think we should uh push the launch to next week",
+   "expected": "So I think we should push the launch to next week.",
+   "dropped": [
+    "um",
+    "uh"
+   ]
+  },
+  {
+   "id": "fillers-like-you-know",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "so basically like the you know the dashboard is loading slowly",
+   "expected": "The dashboard is loading slowly.",
+   "dropped": [
+    "so basically like the you know"
+   ]
+  },
+  {
+   "id": "stutter",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "the the problem is is that the build is slow",
+   "expected": "The problem is that the build is slow.",
+   "dropped": [
+    "the",
+    "is"
+   ]
+  },
+  {
+   "id": "restart",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "I was going to I was going to say we should ship it",
+   "expected": "I was going to say we should ship it.",
+   "dropped": [
+    "I was going to"
+   ]
+  },
+  {
+   "id": "numbered-list",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "I need three things from you number one the logo number two the pricing page and number three the demo video",
+   "expected": "I need three things from you:\n1. The logo\n2. The pricing page\n3. The demo video",
+   "dropped": [
+    "number one",
+    "number two",
+    "and number three"
+   ]
+  },
+  {
+   "id": "new-paragraph",
+   "app": "Mail",
+   "bundle_id": "com.apple.mail",
+   "raw": "hi Sam new paragraph the deploy finished at noon new paragraph thanks",
+   "expected": "Hi Sam,\n\nThe deploy finished at noon.\n\nThanks",
+   "dropped": [
+    "new paragraph",
+    "new paragraph"
+   ]
+  },
+  {
+   "id": "new-line-bullets",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "groceries new line milk new line eggs new line bread",
+   "expected": "Groceries\nMilk\nEggs\nBread",
+   "dropped": [
+    "new line",
+    "new line",
+    "new line"
+   ]
+  },
+  {
+   "id": "question-mark",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "is the build green question mark",
+   "expected": "Is the build green?",
+   "dropped": [
+    "question mark"
+   ]
+  },
+  {
+   "id": "words-not-commands",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "the period of the trial is two weeks",
+   "expected": "The period of the trial is two weeks.",
+   "dropped": []
+  },
+  {
+   "id": "email-address",
+   "app": "Mail",
+   "bundle_id": "com.apple.mail",
+   "raw": "email me at john dot smith at gmail dot com",
+   "expected": "Email me at john.smith@gmail.com.",
+   "dropped": [
+    "dot",
+    "at",
+    "dot"
+   ]
+  },
+  {
+   "id": "url",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "the docs are at amux dot io slash docs",
+   "expected": "The docs are at amux.io/docs.",
+   "dropped": [
+    "dot",
+    "slash"
+   ]
+  },
+  {
+   "id": "code-identifier",
+   "app": "Cursor",
+   "bundle_id": "com.todesktop.230313mzl4w4u92",
+   "raw": "rename the function get user by id to fetch user",
+   "expected": "Rename the function getUserById to fetchUser.",
+   "dropped": []
+  },
+  {
+   "id": "dictionary-names",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "we're talking to mix peak and TubeScience about the pilot",
+   "expected": "We're talking to mixpeek and TubeScience about the pilot.",
+   "dropped": [],
+   "dictionary": [
+    [
+     "mix peak",
+     "mixpeek"
+    ]
+   ]
+  },
+  {
+   "id": "no-answering",
+   "app": "Notes",
+   "bundle_id": "com.apple.Notes",
+   "raw": "what time is the standup tomorrow",
+   "expected": "What time is the standup tomorrow?",
+   "dropped": []
+  },
+  {
+   "id": "emoji",
+   "app": "Messages",
+   "bundle_id": "com.apple.MobileSMS",
+   "raw": "see you tonight heart emoji",
+   "expected": "See you tonight ❤️",
+   "dropped": [
+    "heart emoji"
+   ]
+  }
+ ]
+}

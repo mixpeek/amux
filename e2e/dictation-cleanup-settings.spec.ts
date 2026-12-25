@@ -85,6 +85,32 @@ test('language, formatting, context, final pass and never-learn save to the serv
   await expect(page.locator('#dict-never')).toHaveValue('gonna\nwanna');
 });
 
+test('styles per kind of app and the repository-name source save to the server', async ({ page }, info) => {
+  const seen = await settle(page, { styles: { personal: 'casual', work: 'casual', email: 'formal', code: 'formal', other: 'formal' }, repos: true } as any);
+  await openSettings(page);
+  for (const [kind, want] of [['personal', 'casual'], ['work', 'casual'], ['email', 'formal'], ['code', 'formal'], ['other', 'formal']])
+    await expect(page.locator('#dict-style-' + kind)).toHaveValue(want);
+  await expect(page.locator('#dict-src-repos')).toBeChecked();
+  await page.locator('#dict-style-personal').selectOption('very_casual');
+  // A style goes with its siblings, so none of them is reset.
+  await expect.poll(() => seen.puts.find(p => p.styles && p.styles.personal === 'very_casual')?.styles)
+    .toEqual({ personal: 'very_casual', work: 'casual', email: 'formal', code: 'formal', other: 'formal' });
+  await page.locator('#dict-src-repos').uncheck();
+  await expect.poll(() => seen.puts.some(p => p.repos === false)).toBe(true);
+  // A repaint shows what the server answered, once that answer is in.
+  await expect.poll(async () => {
+    await page.evaluate(() => (window as any)._dictRenderSettings());
+    return page.locator('#dict-src-repos').isChecked();
+  }).toBe(false);
+  await expect(page.locator('#dict-style-personal')).toHaveValue('very_casual');
+  if (info.project.name !== 'desktop') {
+    // On a phone each style picker is a full-height control inside the screen.
+    const box = await page.locator('#dict-style-email').boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
+  }
+});
+
 test('snippets are added, kept through a re-render while unsaved, and saved', async ({ page }) => {
   const seen = await settle(page, { snippets: [{ trigger: 'my sig', text: 'Ethan' }] });
   await openSettings(page);
