@@ -91370,7 +91370,7 @@ async function _recorderScheduleSync() {
       clearTimeout(_recorderDueTimer);
       _recorderDueTimer = setTimeout(() => _recorderSync(), Math.max(500, Math.min(...due) + 50));
     }
-  } catch (e) {}
+  } catch (e) { console.warn('[recorder] the next retry could not be timed; the minute tick looks again', e); }
   // `recording` counts: another window's recording is adopted here once its lease lapses.
   const liveId = _recorderLive && _recorderLive.id;
   try { pending = (await _recorderList()).filter(m => ['local', 'failed', 'syncing'].includes(m.state) || (m.state === 'recording' && m.id !== liveId)).length; } catch (e) {}
