@@ -33138,6 +33138,14 @@ pub(crate) fn canonical_lane(lane: &str) -> String {
     })
 }
 
+/// Every old name a renamed worker had, to its name today: one read of the rename journal for
+/// a caller that has hundreds of names to place ([`canonical_lane`] opens the store per name).
+pub(crate) fn renamed_lanes() -> std::collections::BTreeMap<String, String> {
+    rusqlite::Connection::open_with_flags(store_db_path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map(|conn| rename_successors(&conn, &|n: &str| env_path(n).exists()))
+        .unwrap_or_default()
+}
+
 /// [`canonical_lane`] for a name with no env file, given the alias lookup.
 fn canonical_lane_with(lane: &str, resolve: impl FnOnce() -> Option<String>) -> String {
     match resolve() {
