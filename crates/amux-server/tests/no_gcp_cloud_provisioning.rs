@@ -68,7 +68,12 @@ fn nothing_in_the_deploy_surface_creates_a_gcp_instance() {
         for (line, what) in hits(&text) {
             bad.push(format!("{rel}:{line}: `{what}`"));
         }
-        assert!(!rel.ends_with(".tf"), "{rel}: Terraform config is back under the deploy surface");
+        // Terraform for another cloud is allowed (cloud/aws, 2cba196ff); Terraform
+        // that names the Google provider is the deleted VM's path coming back.
+        assert!(
+            !(rel.ends_with(".tf") && (text.contains("provider \"google") || text.contains("registry.terraform.io/hashicorp/google"))),
+            "{rel}: Google Terraform is back under the deploy surface"
+        );
     }
     assert!(scanned > 20, "the guard scanned only {scanned} files; it is not looking where it should");
     assert!(

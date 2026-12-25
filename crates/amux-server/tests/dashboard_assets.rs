@@ -547,7 +547,7 @@ fn message_card_links_survive_the_capped_board_working_set() {
         );
     }
     assert!(
-        app.contains("function _msgOpenCard(cardId)")
+        app.contains("function _msgOpenCard(cardId")
             && app.contains("_bdAudit('message-card-nav'")
             && body.contains("_msgOpenCard("),
         "message-card controls must use the shared navigation helper and emit a durable client-debug verdict"

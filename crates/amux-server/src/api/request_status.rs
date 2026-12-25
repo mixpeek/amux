@@ -646,7 +646,7 @@ pub(crate) async fn rollup_worker(state: &AppState, session: &str) -> Option<Val
 /// a reader never sees half of it.
 pub(crate) async fn rollup_pass(state: &AppState, every_s: i64) -> (usize, usize) {
     let home = super::session_verbs::home();
-    let drain = std::env::var(crate::runtime_jobs::board_drive::DISPATCH_BACKLOG_KEY).ok();
+    let drain = crate::environment::process(crate::runtime_jobs::board_drive::DISPATCH_BACKLOG_KEY);
     let mut all = rollups_read();
     let now = chrono::Utc::now().timestamp();
     let mut considered = 0;
