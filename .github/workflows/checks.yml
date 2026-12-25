@@ -330,6 +330,8 @@ jobs:
       # look, and every finding must reach the lane's message.
       - name: the advisory watch fails closed
         run: python3 scripts/test-advisory-watch.py
+      - name: the CI/CD audit reads unmeasured, never 0, when a source is gone
+        run: python3 scripts/test-cicd-audit.py
       - name: attachment metadata cannot manufacture cross-repo instructions (AF-888)
         run: python3 scripts/test-friction-attachments.py
       - name: peer collaboration cannot inflate board-drive nudge pressure (AF-890)
