@@ -503,7 +503,10 @@ EOF
 
 cmd="${1:-}"; shift || true
 if [[ -n "$AMUX_REMOTE_PERSON" ]]; then
-  case "$cmd" in connect|remotes|use|url|""|help|-h|--help) ;; *)
+  case "$cmd" in
+  connect|remotes|use) die "--person goes with a command on a saved remote, not with $cmd" ;;
+  url|""|help|-h|--help) ;;
+  *)
     [[ "${AMUX_VIA_SSH:-0}" == 1 ]] || die "--person needs a named remote reached over SSH (amux-remote connect)"
     may_act_as "$AMUX_REMOTE_PERSON" || exit 5
   ;; esac

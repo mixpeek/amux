@@ -46,6 +46,7 @@ out=$("$R" -r box --person ann stop w 2>&1); rc=$?
 want "a refused stop says why" "$out" "$no"; gone "a refused stop shows no green check" "$out" "✓"
 want "a refusal exits 5" "$rc" "5"
 gone "a refused ls does not blame SSH" "$("$R" -r box --person ann ls 2>&1)" "SSH"
+want "connect takes no --person" "$("$R" --person ann connect box2 root@box.test 2>&1)" "not with connect"
 gone "a refusal never reaches the box" "$(cat "$LOG")" "args:"
 want "a refusal is logged with who asked" "$(cat "$J")" "verdict=remote_person_refused ask=ann@box.test caller=w1"
 grants ann@box.test > "$A"; want "a global grant allows it" "$(try)" "ann@x.io"
