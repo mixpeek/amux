@@ -119,12 +119,15 @@ g.METER = m
 with g.metered("rust"):
     with g.metered("rust.build"):
         now[0] = 50
-    now[0] = 80
+    now[0] = 70
+    with g.metered("rust.build"):
+        now[0] = 80
 with g.metered("e2e"):
     now[0] = 90
 legs = {"rust": {"verdict": "rust_pass"}, "e2e": {"verdict": "e2e_skipped"}, "owner": {"verdict": "owner_ok"}}
 g.record_usage(legs)
 check(legs["rust"]["usage"]["end_s"] == 80 and legs["rust"]["steps"]["build"]["end_s"] == 50 and "samples" not in legs["rust"]["steps"]["build"], "the Rust leg's build is apart from its tests")
+check(legs["rust"]["steps"]["build_again"]["start_s"] == 70, "a rerun's build does not replace the first one's numbers")
 check("usage" not in legs["e2e"] and legs["owner"] == {"verdict": "owner_ok"}, "a leg that did not run carries none")
 g.METER = None
 with g.metered("rust"):

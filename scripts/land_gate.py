@@ -77,7 +77,8 @@ def metered(name):
     if METER is None:
         yield
         return
-    with METER.leg(name):
+    # A rerun of a few failures must not replace the numbers of the real run.
+    with METER.leg(name + "_again" if name in METER.legs else name):
         yield
 
 
@@ -1313,10 +1314,8 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         expr = pruned
     cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
     t_run = time.time()
-    # First pass only: a rerun of a few failures would overwrite the numbers of the real run.
-    step = "rust.tests" if METER is not None and "rust.tests" not in METER.legs else "rust.tests_again"
     try:
-        with metered(step):
+        with metered("rust.tests"):
             r = sh(cmd, cwd=tree, env=env, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return None, ran_out(e, timeout), time.time() - t0
