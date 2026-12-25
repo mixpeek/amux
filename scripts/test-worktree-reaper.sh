@@ -199,7 +199,7 @@ new proc; new argv; new ticket; new served; new ownerland
 sh -c "cd '$W/proc' && exec sleep 300" & P1=$!
 python3 -c 'import time; time.sleep(300)' "$W/argv/f" & P2=$!
 new argv-longer
-trap 'kill $P1 $P2 2>/dev/null; rm -rf "$T"' EXIT
+trap 'kill $P1 $P2 2>/dev/null || true; rm -rf "$T"' EXIT
 sleep 1
 live() { python3 "$REAPER" --repo "$R" --sessions-json "$T/sessions.json" --settings-json "$T/settings.json" --lands-json "$T/lands.json" \
   --state "$T/state.json" --grace-h 1 --json "$T/out.json" "$@" > "$T/log.txt" 2>&1; }

@@ -578,7 +578,7 @@ def hidden_edits(path):
 def judge(e, ctx):
     path, now = e["path"], ctx["now"]
     rp = real(path)
-    r = {"path": path, "repo": e["repo"], "head": e["head"][:10], "branch": e["branch"]}
+    r = {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"]}
     if e["main"] or rp in ctx["never"]:
         return {**r, "verdict": "skip_shared_checkout"}
     if Path(rp).name in PROTECTED_NAMES and Path(rp).parent == Path(real(AMUX_HOME)):
@@ -1129,10 +1129,10 @@ def main(argv=None):
     def removed_row(r, refs):
         history.append({"path": r["path"], "repo": r["repo"], "at": int(time.time()), "head": r.get("head"), "owner": r.get("owner"),
                         "landed": r.get("landed"), "size_kb": sizes.get(r["path"], {}).get("size_kb"), "saved": refs,
-                        "commit": r.get("head_full")})
+                        "commit": r.get("commit")})
 
     for d in finish_interrupted(apply, lambda m: print("worktree-reaper: " + m)):
-        removed_row({**d, "head": d["head"][:10], "head_full": d["head"]}, d.get("refs", []))
+        removed_row({**d, "head": d["head"][:10], "commit": d["head"]}, d.get("refs", []))
         known.pop(d["path"], None)
 
     entries, upstream, common, unreadable = [], {}, {}, []
@@ -1200,7 +1200,6 @@ def main(argv=None):
             elif git(r["repo"], "merge-base", "--is-ancestor", e["head"], up)[0] == 0 or save_commit(r["repo"], e["head"], safe_name(path), path, saved):
                 git(r["repo"], "worktree", "remove", "--force", path)
         if v == "remove":
-            r["head_full"] = by_path[path]["head"]
             if not apply:
                 r["verdict"] = "would_remove"
             elif only and not (real(path) + "/").startswith(only.rstrip("/") + "/"):
