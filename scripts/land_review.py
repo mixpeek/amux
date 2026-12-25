@@ -12,6 +12,11 @@ repo with no pull requests:
 - A verifier votes on every candidate. Only findings it confirms survive, and
   style is dropped. Severity is important, nit or pre-existing; only an
   important finding introduced by this change blocks.
+- One answer per patch. The same patch on a newer main is not reviewed again,
+  and a later round reads only the files whose own patch moved.
+- Silence is no answer. A hunter or verifier that does not answer is asked once
+  more; then the review is `review_unmeasured`, which says the change is not at
+  fault, and the next run asks only the hunters that did not answer.
 - Convergence. Their CLI repo saw one PR cycle more than fifty times overnight
   between an agent author and an agent reviewer, and ~59% of repeat flags were
   code from the first pass. So, per change: a finding is never reported twice,
@@ -26,11 +31,17 @@ State: ~/.amux/land-gate/reviews/<key hash>.json. Log: ~/.amux/logs/land-gate.lo
 The verdict line is computed from the run: `review_pass`, `review_blocking`,
 `review_capped` or `review_unmeasured` (a hunter or the verifier did not run).
 """
-import argparse, concurrent.futures, fnmatch, hashlib, json, os, re, subprocess, sys, time
+import argparse, concurrent.futures, contextlib, fcntl, fnmatch, hashlib, json, os, re, signal, subprocess, sys, time
 
 MAX_ROUNDS = 3
 HUNTERS = {"quick": 1, "standard": 2, "deep": 3}
 VOTERS = {"quick": 1, "standard": 1, "deep": 2}
+TIERS = list(HUNTERS)
+# (model, effort) per tier, always passed and written to the receipt. Until
+# 2026-12-25 neither was passed, so a review ran whatever the checkout's project
+# settings named. These are the values it was running then.
+HUNT = {t: ("claude-opus-4-6", "high") for t in TIERS}
+VOTE = {t: ("claude-opus-4-6", "high") for t in TIERS}
 CALL_TIMEOUT_S = int(os.environ.get("AMUX_LAND_REVIEW_TIMEOUT_S", "900"))
 MAX_DIFF_CHARS = 180_000
 STATE_DIR = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_HOME", "~/.amux/land-gate"))
@@ -170,10 +181,10 @@ def review_md(repo, ref, files):
     return "\n\n".join(out)
 
 
-def claude(repo, prompt, schema, model):
+def claude(repo, prompt, schema, model, effort="", info=None):
     """One fresh-context, read-only Claude Code run. Returns (parsed or None,
-    cost, error). The child gets no amux session identity, so its hooks do not
-    report as the lane that called it."""
+    cost, error); `info`, a dict, receives what it took. The child gets no amux
+    session identity, so its hooks do not report as the lane that called it."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("AMUX_SESSION", "AMUX_WORKER", "TMUX", "TMUX_PANE", "CLAUDECODE")}
     cmd = [os.environ.get("AMUX_LAND_REVIEW_CLAUDE", "claude"), "-p", prompt,
@@ -184,18 +195,51 @@ def claude(repo, prompt, schema, model):
            "--output-format", "json", "--json-schema", json.dumps(schema)]
     if model:
         cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
+    t0, info = time.time(), info if info is not None else {}
+    info.update(model=model, effort=effort)
     try:
-        r = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=CALL_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        # Its own process group: a timeout must end the CLI's children too.
+        p = subprocess.Popen(cmd, cwd=repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except OSError as e:
         return None, 0.0, "claude did not run: %s" % e
     try:
-        d = json.loads(r.stdout)
+        so, se = p.communicate(timeout=CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        info["secs"] = round(time.time() - t0, 1)
+        return None, 0.0, "claude ran out of time after %d s" % CALL_TIMEOUT_S
+    info["secs"] = round(time.time() - t0, 1)
+    try:
+        d = json.loads(so)
     except ValueError:
-        return None, 0.0, "claude printed no JSON (exit %d): %s" % (r.returncode, (r.stderr or r.stdout)[-400:])
+        return None, 0.0, "claude printed no JSON (exit %d): %s" % (p.returncode, (se or so)[-400:])
     cost = float(d.get("total_cost_usd") or 0)
+    info.update(turns=d.get("num_turns"), out_tokens=(d.get("usage") or {}).get("output_tokens"),
+                cost_usd=round(cost, 4))
     if d.get("is_error") or not isinstance(d.get("structured_output"), dict):
-        return None, cost, "claude returned no structured result: %s" % str(d.get("result"))[:400]
+        return None, cost, "claude returned no structured result: %s" % str(d.get("result") or d.get("subtype"))[:400]
     return d["structured_output"], cost, None
+
+
+def ask(repo, prompt, schema, pin, label):
+    """claude(), and once more when it did not answer. Returns (parsed or None,
+    cost, error, [what each try took])."""
+    calls, total, err = [], 0.0, None
+    for n in (1, 2):
+        info = {"part": label, "try": n}
+        parsed, cost, err = claude(repo, prompt, schema, pin[0], pin[1], info)
+        total += cost
+        info["ok"] = err is None
+        calls.append(info)
+        if err is None:
+            return parsed, total, None, calls
+        log("verdict=review_part_retry part=%s try=%d error=%s" % (label, n, json.dumps(err[:200])))
+    return None, total, "%s: %s" % (label, err), calls
 
 
 # Lines a blocking finding may sit from a changed hunk and still count as the
@@ -281,15 +325,52 @@ def vote_prompt(cands, prior, ctx):
     return "\n".join(lines) + "\n\n" + ctx
 
 
-def context(repo, base, head, files, since, rubric_ref):
+def patches(repo, base, head, paths):
+    """{path: its diff text}."""
+    if not paths:
+        return {}
+    text = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", base, head, "--", *paths)
+    out = {}
+    for piece in re.split(r"(?m)^(?=diff --git )", text):
+        m = re.match(r"diff --git a/(.*) b/\1\n", piece)
+        if m:
+            out[m.group(1)] = piece
+    return out
+
+
+def patch_key(text):
+    """A file's change with no line numbers or blob ids, so a rebase keeps it."""
+    body = re.sub(r"(?m)^index .*\n", "", text)
+    return hashlib.sha1(re.sub(r"(?m)^@@ .*$", "@@", body).encode()).hexdigest()
+
+
+def moved_since(repo, base, head, prev, paths):
+    """The files whose own change differs from the one reviewed at `prev`. Each
+    round's head is composed on that day's main, so `git diff prev head` is
+    mostly other people's commits: a 5-file change's round 2 read those too
+    (12.66 USD and 503 s on 2026-12-25). Compares the two patches instead."""
+    prev_base = git(repo, "merge-base", base, prev).strip()
+    was = patches(repo, prev_base, prev, [f for f in git(repo, "diff", "--name-only", "--no-renames", prev_base, prev).splitlines() if f])
+    now = patches(repo, base, head, paths)
+    # A file the change no longer touches moved too: taking it out can be the fix.
+    gone = [f for f in was if f not in now and not ignored(f)]
+    return [f for f in paths if patch_key(now.get(f, "")) != patch_key(was.get(f, ""))] + gone, prev_base
+
+
+def context(repo, base, head, files, since, rubric_ref, moved=(), prev_base=""):
     log_text = git(repo, "log", "--format=commit %h%n%B", "%s..%s" % (base, head))
     paths = [f for f in files if not ignored(f)]
     diff = git(repo, "diff", "--stat", "-p", base, head, "--", *paths) if paths else ""
     parts = ["# Commit messages (the author's stated intent)\n" + log_text.strip()]
     if since:
-        inc = git(repo, "diff", since, head, "--", *paths, check=False) if paths else ""
+        # Only where main did not touch the file is since..head this change's own.
+        own = [f for f in moved if not git(repo, "diff", "--name-only", prev_base, base, "--", f, check=False).strip()]
+        inc = git(repo, "diff", since, head, "--", *own, check=False) if own else ""
+        both = [f for f in moved if f not in own]
+        if both:
+            inc += "\n(main also changed these since, so read their part of the whole change: %s)" % ", ".join(both)
         parts.append("# This is review round 2 or 3. Review ONLY what changed since the last "
-                     "round (below). The whole change is given after it for reference; do not "
+                     "round (below), in: " + ", ".join(moved) + ". The whole change is given after it for reference; do not "
                      "re-review unchanged code.\n```diff\n" + inc[:MAX_DIFF_CHARS // 2] + "\n```")
     if len(diff) > MAX_DIFF_CHARS:
         diff = diff[:MAX_DIFF_CHARS] + "\n... (diff truncated at %d characters; read the files)" % MAX_DIFF_CHARS
@@ -315,41 +396,81 @@ def counted(rounds):
     return out
 
 
+def pin_for(table, tier, model):
+    m, e = table[tier]
+    return model or m, e
+
+
+@contextlib.contextmanager
+def key_lock(key):
+    """One review of a change at a time. A second caller waits, then reuses the
+    first one's answer, so a review started at commit time is not paid twice."""
+    p = state_path(key) + ".lock"
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def run(repo, base, head, tier, key, model, rubric_ref):
     t0 = time.time()
-    files = [f for f in git(repo, "diff", "--name-only", base, head).splitlines() if f]
+    with key_lock(key):
+        return _run(repo, base, head, tier, key, model, rubric_ref, t0)
+
+
+def _run(repo, base, head, tier, key, model, rubric_ref, t0):
+    files = [f for f in git(repo, "diff", "--name-only", "--no-renames", base, head).splitlines() if f]
     st = load_state(key)
     done = counted(st["rounds"])
     if len(done) != len(st["rounds"]):
         log("verdict=review_round_not_counted key=%s rounds=%d counted=%d" % (key, len(st["rounds"]), len(done)))
     rnd = len(done) + 1
     prior_open = [f for f in st["findings"].values() if f["status"] == "open"]
+    hunt, vote = pin_for(HUNT, tier, model), pin_for(VOTE, tier, model)
     out = {"key": key, "round": rnd, "tier": tier, "files": len(files), "cost_usd": 0.0,
-           "measured": True, "errors": [], "new": [], "closed": []}
+           "waited_s": round(time.time() - t0, 1), "hunter": "%s/%s" % hunt, "verifier": "%s/%s" % vote,
+           "calls": [], "measured": True, "errors": [], "new": [], "closed": []}
     reviewable = [f for f in files if not ignored(f)]
     if not reviewable:
         out.update(mode="nothing_to_review")
         return finish(st, out, head, t0)
-    since = None
-    if 1 < rnd <= MAX_ROUNDS:
-        prev = done[-1].get("head")
-        if prev and git(repo, "cat-file", "-t", prev, check=False).strip() == "commit":
+    since, moved, prev_base = None, [], ""
+    prev = done[-1].get("head") if done else None
+    if prev and git(repo, "cat-file", "-t", prev, check=False).strip() == "commit":
+        moved, prev_base = moved_since(repo, base, head, prev, reviewable)
+        # A round read at a lighter tier is not this tier's answer.
+        if not moved and TIERS.index(done[-1].get("tier", tier)) >= TIERS.index(tier):
+            out.update(mode="reused", round=len(done), reused_from=prev, was=done[-1].get("mode"))
+            return finish(st, out, head, t0)
+        if moved and rnd <= MAX_ROUNDS:
             since = prev
-    ctx = context(repo, base, head, files, since, rubric_ref)
-    cands = []
+    ctx = context(repo, base, head, files, since, rubric_ref, moved, prev_base)
+    cands, missing = [], 0
     if rnd > MAX_ROUNDS:
         out["mode"] = "capped"
     else:
         out["mode"] = "incremental" if since else "full"
         n = HUNTERS[tier]
         focuses = [FOCUS[0] + "\n\n" + FOCUS[1]] if n == 1 else FOCUS[:n]
+        now = patches(repo, base, head, reviewable)
+        cache = st.setdefault("parts", {})
+
+        def hunt_one(k):
+            pk = hashlib.sha1("|".join([focuses[k], "%s/%s" % hunt, since or ""] + sorted(
+                f + patch_key(now.get(f, "")) for f in reviewable)).encode()).hexdigest()
+            if pk in cache:  # answered in a round whose other hunters did not
+                return pk, cache[pk], 0.0, None, []
+            return (pk,) + ask(repo, hunt_prompt(focuses[k], ctx), FINDINGS_SCHEMA, hunt, "hunt %d" % (k + 1))
         with concurrent.futures.ThreadPoolExecutor(len(focuses)) as ex:
-            results = list(ex.map(lambda fo: claude(repo, hunt_prompt(fo, ctx), FINDINGS_SCHEMA, model), focuses))
-        for parsed, cost, err in results:
+            results = list(ex.map(hunt_one, range(len(focuses))))
+        for pk, parsed, cost, err, calls in results:
             out["cost_usd"] += cost
+            out["calls"] += calls
             if err:
+                missing += 1
                 out["errors"].append(err)
                 continue
+            cache[pk] = parsed
             out.setdefault("summaries", []).append(str(parsed.get("summary", ""))[:600])
             for f in parsed.get("findings", []):
                 if ignored(f.get("file", "")):
@@ -357,35 +478,41 @@ def run(repo, base, head, tier, key, model, rubric_ref):
                 known = [p for p in st["findings"].values() if same_finding(f, p)]
                 dup = [c for c in cands if same_finding(f, c)]
                 if not known and not dup:
-                    cands.append(f)
-    if out["errors"] and len(out["errors"]) == HUNTERS[tier]:
+                    cands.append(dict(f))
+    if missing:
+        # Silence is no answer. The hunters that did answer are kept in the
+        # state, so the next run asks only the rest.
         out["measured"] = False
+        out["missing_parts"] = missing
         return finish(st, out, head, t0)
     out["outside_diff"] = demote_outside_diff(changed_ranges(repo, base, head), cands)
     base_id = len(st["findings"])
     for i, c in enumerate(cands):
         c["id"] = "F%d" % (base_id + i + 1)
-    votes = {}
+    votes, need = {}, 0
     if cands or prior_open:
         prompt = vote_prompt(cands, prior_open, ctx)
-        n = VOTERS[tier]
-        with concurrent.futures.ThreadPoolExecutor(n) as ex:
-            results = list(ex.map(lambda _: claude(repo, prompt, VOTE_SCHEMA, model), range(n)))
-        ran = 0
-        for parsed, cost, err in results:
+        need = VOTERS[tier]
+        with concurrent.futures.ThreadPoolExecutor(need) as ex:
+            results = list(ex.map(lambda v: ask(repo, prompt, VOTE_SCHEMA, vote, "verify %d" % (v + 1)), range(need)))
+        for parsed, cost, err, calls in results:
             out["cost_usd"] += cost
+            out["calls"] += calls
             if err:
+                missing += 1
                 out["errors"].append(err)
                 continue
-            ran += 1
             for v in parsed.get("votes", []):
                 votes.setdefault(v["id"], []).append(v)
-        if not ran:
+        if missing:
             out["measured"] = False
+            out["missing_parts"] = missing
             return finish(st, out, head, t0)
-        need = ran
+    st.pop("parts", None)
     for c in cands:
         vs = votes.get(c["id"], [])
+        # A verifier that answered and skipped this id has not refuted it.
+        vs = vs + [{"id": c["id"], "verdict": "real", "why": "no vote; the hunter's report stands"}] * (need - len(vs))
         real = sum(1 for v in vs if v["verdict"] == "real")
         c["votes"] = ["%s: %s" % (v["verdict"], v["why"][:200]) for v in vs]
         if real >= need:
@@ -406,8 +533,8 @@ def run(repo, base, head, tier, key, model, rubric_ref):
 def finish(st, out, head, t0):
     out["secs"] = round(time.time() - t0, 1)
     out["cost_usd"] = round(out["cost_usd"], 4)
-    if out.get("mode") != "nothing_to_review":
-        st["rounds"].append({"head": head, "at": time.time(), "mode": out.get("mode"),
+    if out.get("mode") not in ("nothing_to_review", "reused"):
+        st["rounds"].append({"head": head, "at": time.time(), "mode": out.get("mode"), "tier": out["tier"],
                              "new": len(out["new"]), "measured": out["measured"]})
     save_state(st)
     open_ = [f for f in st["findings"].values() if f["status"] == "open"]
@@ -417,14 +544,16 @@ def finish(st, out, head, t0):
         out["verdict"] = "review_unmeasured"
     elif out["blocking"]:
         out["verdict"] = "review_blocking"
-    elif out.get("mode") == "capped":
+    elif "capped" in (out.get("mode"), out.get("was")):
         out["verdict"] = "review_capped"
     else:
         out["verdict"] = "review_pass"
-    log("verdict=%s key=%s round=%d mode=%s new=%d open=%d blocking=%d closed=%d outside_diff=%d cost_usd=%.2f secs=%.0f measured=%s"
+    log("verdict=%s key=%s round=%d mode=%s new=%d open=%d blocking=%d closed=%d outside_diff=%d cost_usd=%.2f secs=%.0f measured=%s "
+        "hunter=%s verifier=%s calls=%d retries=%d waited_s=%s"
         % (out["verdict"], st["key"], out["round"], out.get("mode"), len(out["new"]), len(open_),
            len(out["blocking"]), len(out["closed"]), out.get("outside_diff", 0), out["cost_usd"], out["secs"],
-           str(out["measured"]).lower()))
+           str(out["measured"]).lower(), out.get("hunter"), out.get("verifier"),
+           len(out.get("calls", [])), sum(1 for c in out.get("calls", []) if not c.get("ok")), out.get("waited_s", 0)))
     return out
 
 
@@ -445,6 +574,9 @@ def render(out):
     if mode == "capped":
         lines.append("review: round %d. Three rounds are done, so it no longer hunts. Re-evaluate the "
                      "approach rather than patching finding by finding." % out["round"])
+    elif mode == "reused":
+        lines.append("review: this change is the same as in round %d (%s), so that answer stands" % (
+            out["round"], out["reused_from"][:12]))
     elif mode == "nothing_to_review":
         lines.append("review: nothing reviewable changed (only ignored paths)")
     else:
@@ -453,6 +585,9 @@ def render(out):
                         out["cost_usd"], out["secs"]))
     for e in out["errors"]:
         lines.append("  UNMEASURED  %s" % e)
+    if not out["measured"]:
+        lines.append("  The review did not finish; the change is not at fault. Land again: only the hunters "
+                     "with no answer are asked again.")
     for f in out["open"]:
         lines.append("  %s %-12s %s:%s %s\n      %s" % (f["id"], f["severity"], f["file"], f["line"],
                                                        f["title"], f["failure_scenario"]))
