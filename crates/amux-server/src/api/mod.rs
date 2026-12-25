@@ -154,6 +154,7 @@ pub mod interactions;
 pub mod ledger;
 pub mod ledger_checkpoint;
 pub mod trace;
+pub mod request_status;
 pub mod instruction_provenance;
 pub mod mcp_lineage;
 pub mod agent_commit;
@@ -691,6 +692,7 @@ pub fn router_with_connector_transport(
         .merge(interactions::routes())
         .merge(ledger::routes())
         .merge(trace::routes())
+        .merge(request_status::routes())
         .merge(cli_telemetry::routes())
         .nest("/api/settings", settings::routes())
         .nest("/api/push", crate::push::routes())

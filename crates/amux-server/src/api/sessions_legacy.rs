@@ -212,7 +212,7 @@ fn probe_budget() -> std::time::Duration {
 /// deadlocks as soon as either pipe fills, then misreports amux's unread pipe
 /// as a stalled tmux server (AMUX-4203). The deadline also covers pipe EOF:
 /// a descendant can keep a pipe open after the direct child has exited.
-fn run_bounded_output(
+pub(crate) fn run_bounded_output(
     mut cmd: std::process::Command,
     budget: std::time::Duration,
     lane: &str,
@@ -1113,7 +1113,7 @@ fn web_repo_url(remote: &str) -> Option<String> {
 }
 
 /// How long a Tasks git read may run before it reports unmeasured.
-const TASK_GIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const TASK_GIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// (sha, unix s, subject, MSG ids cited)
 type TaskCommit = (String, i64, String, Vec<String>);
@@ -1149,7 +1149,7 @@ fn commits_during(repo: &std::path::Path, session: &str, since: f64, until: f64)
 }
 
 /// The worker's repository: its worktree or dir, at the repo's top level.
-fn worker_repo(session: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn worker_repo(session: &str) -> Option<std::path::PathBuf> {
     let env = crate::api::session_verbs::parse_env(session);
     let dir = ["CC_WORKTREE_PATH", "CC_DIR"].iter().filter_map(|k| env.get(k)).map(|v| v.trim_matches('\'').trim_matches('"').to_string())
         .find(|d| !d.is_empty() && std::path::Path::new(d).is_dir())?;
@@ -1476,7 +1476,7 @@ pub(crate) fn own_turn_stop(events: &[(f64, String, String)], asked_at: f64, nex
 }
 
 /// Find a Claude Code transcript by its session id under ~/.claude/projects.
-fn transcript_for(session_id: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn transcript_for(session_id: &str) -> Option<std::path::PathBuf> {
     if session_id.is_empty() || session_id.contains('/') {
         return None;
     }

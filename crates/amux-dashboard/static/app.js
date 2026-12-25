@@ -23443,6 +23443,19 @@ function _chatPendingBubble(p) {
   return _chatBubble('user', text, meta, 'chat-pending' + (p.decision === 'refused' ? ' is-refused' : ''), ' data-pending-id="' + esc(p.id) + '"');
 }
 
+// A chat message the owner sent is a message row too: the same card chip opens
+// its card on the Request section. The chat reads the transcript, which has no
+// message id, so the row is found by worker and text in the loaded history.
+function _chatCardChip(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t || !_chat.name || !Array.isArray(_cmdHistory)) return '';
+  const norm = x => String(x || '').replace(/^\[[^\]]*\]\s/, '').replace(/\s+/g, ' ').trim();
+  for (let i = _cmdHistory.length - 1; i >= 0; i--) {
+    const e = _cmdHistory[i];
+    if (e && e.session === _chat.name && e.card_id && norm(e.text) === t) return ' ' + _msgCardChips(e);
+  }
+  return '';
+}
 function _chatBubble(role, html, meta, cls, attrs) {
   return '<div class="chat-msg chat-' + role + (cls ? ' ' + cls : '') + '"' + (attrs || '') + '>'
     + '<div class="chat-bubble">' + html + '</div>'
@@ -23584,7 +23597,8 @@ function _chatMessageHtml(m) {
     // With several people in one chat, each message says whose it is.
     const people = new Set(_chat.messages.map(x => x.by && x.by.human).filter(Boolean));
     const person = who === 'you' && people.size > 1 && m.by ? _madeByText(m.by) : '';
-    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), (who === 'you' ? (person ? esc(person) + ' · ' : '') : esc(who) + ' · ') + _chatTime(m.ts),
+    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), (who === 'you' ? (person ? esc(person) + ' · ' : '') : esc(who) + ' · ') + _chatTime(m.ts)
+      + (who === 'you' ? _chatCardChip(shown) : ''),
       who === 'you' ? 'is-settled' : 'is-relayed');
   }
   const head = _chatWorkHtml(m);
@@ -34729,13 +34743,15 @@ function _linkifyUrls(safeHtml) {
     });
   } catch (e) { return safeHtml; }
 }
-function _msgOpenCard(cardId) {
+function _msgOpenCard(cardId, msgId) {
   const id = String(cardId || '').trim();
   if (!id) {
     _bdAudit('message-card-nav', { verdict: 'refused-empty', measured: true, n_considered: 0 });
     return;
   }
-  _bdAudit('message-card-nav', { verdict: 'opened', card_id: id, measured: true, n_considered: 1 });
+  // The card opens on THIS message's Request section, even when the card holds several.
+  _bdReqFocus = msgId ? { card: id, msg: String(msgId).replace(/^MSG-/i, '') } : null;
+  _bdAudit('message-card-nav', { verdict: 'opened', card_id: id, msg: msgId || '', measured: true, n_considered: 1 });
   switchView('board');
   setTimeout(() => openBoardDetail(id), 250);
 }
@@ -34776,7 +34792,8 @@ function _msgCardChip(cardId, message, linkedCard) {
     : st;
   const undec = c && ((c.log || '').indexOf('capture: worker prompt') !== -1) && st === 'todo';
   const lastCommit = c ? (((c.log || '').match(/commit ([0-9a-f]{7,12}) \u2014 [^\n]*/g) || []).pop() || '') : '';
-  return '<button type="button" class="msg-card-chip" onclick="event.stopPropagation();_msgOpenCard(\'' + escJs(cardId) + '\');" '
+  const msgId = message && typeof message === 'object' && message.id != null ? String(message.id) : '';
+  return '<button type="button" class="msg-card-chip" onclick="event.stopPropagation();_msgOpenCard(\'' + escJs(cardId) + '\',\'' + escJs(msgId) + '\');" '
     + 'aria-label="Open task ' + esc(cardId) + (displaySt ? ', ' + esc(displaySt) : '') + '" '
     + 'title="' + esc(c ? (c.title || '') : 'card no longer on the board') + (lastCommit ? '\n' + esc(lastCommit) : '') + '" '
     + 'style="border-color:' + (c ? stC(st) : 'var(--border)') + ';'
@@ -68705,6 +68722,7 @@ async function openBoardDetail(id) {
   document.getElementById('bd-save-status').textContent = '';
   _bdShowAnswer(item, false);
   _bdSimple(item);
+  _bdRenderRequest(item);
   document.getElementById('bd-comment-text').value = '';
   _bdPosition();
   document.getElementById('board-detail-overlay').classList.add('active');
@@ -68737,6 +68755,113 @@ async function _bdSimple(item) {
     + `<button class="btn bd-context-all" onclick="document.getElementById('board-detail-overlay').classList.remove('bd-simple');this.closest('.bd-context').hidden=true">Show every detail</button></div>`;
   const to = document.getElementById('bd-answer-to');
   if (to && f) to.textContent = 'Your answer goes to ' + f.name + '.';
+}
+
+// THE REQUEST ON ITS CARD (owner, 2026-12-24: "I need a way to always be
+// updating the status in a way that doesn't interfere with the model doing its
+// thing ... a board item is tied to a message"). The top of a card shows the
+// owner message it was made for: what was asked, where it stands, what it
+// produced and where its logs are. GET /api/requests/MSG-n derives all of it on
+// the server from facts amux already keeps; nothing is sent to the worker. It
+// refreshes on a light poll while the card is open and the request is not
+// finished.
+let _bdReqFocus = null;   // {card, msg}: the message a chip opened this card for
+let _bdReqTimer = null;
+const _BD_REQ_STATES = { received: 'Received', working: 'Working', waiting_on_owner: 'Waiting on you', landed: 'Landed', live: 'Live', closed: 'Closed' };
+function _bdReqWhen(sec) {
+  if (!sec) return '';
+  try { return new Date(sec * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (_) { return ''; }
+}
+async function _bdRequestPick(item) {
+  // A chip's focus is used once: the next open of the card picks again.
+  const focus = _bdReqFocus; _bdReqFocus = null;
+  if (focus && focus.card === item.id) return focus.msg;
+  const r = await apiCall(API + '/api/requests?card=' + encodeURIComponent(item.id));
+  if (!r || !r.ok) return '';
+  const d = await r.json();
+  const rows = (d && d.messages) || [];
+  const own = rows.find(m => m.sender === 'owner') || rows[0];
+  return own ? String(own.id) : '';
+}
+async function _bdRenderRequest(item, keepMsg) {
+  const id = item && item.id;
+  let box = document.getElementById('bd-request');
+  if (!box) {
+    box = document.createElement('section'); box.id = 'bd-request'; box.className = 'bd-request';
+    box.setAttribute('aria-label', 'The request this card was made for');
+    const anchor = document.getElementById('bd-context') || document.getElementById('bd-answer');
+    if (!anchor) return;
+    anchor.before(box);
+  }
+  if (_bdReqTimer) { clearTimeout(_bdReqTimer); _bdReqTimer = null; }
+  if (box.dataset.card !== id) { box.hidden = true; box.innerHTML = ''; }
+  box.dataset.card = id || '';
+  if (!id) return;
+  let msg = '';
+  try { msg = keepMsg || await _bdRequestPick(item); } catch (e) { console.warn('[board] request messages not read', e); }
+  if (boardDetailId !== id) return;
+  if (!msg) { box.hidden = true; return; }
+  let d = null;
+  try {
+    const r = await apiCall(API + '/api/requests/MSG-' + encodeURIComponent(msg));
+    if (r && r.ok) d = await r.json();
+  } catch (e) { console.warn('[board] request status not read', e); }
+  if (boardDetailId !== id || !document.getElementById('board-detail-overlay').classList.contains('active')) return;
+  if (!d || !d.measured) { box.hidden = true; return; }
+  box.hidden = false;
+  box.dataset.msg = String(d.id);
+  box.dataset.state = d.state || '';
+  box.innerHTML = _bdRequestHtml(d);
+  // Poll until the request is finished; a closed card stops it.
+  if (!['live', 'closed'].includes(d.state)) {
+    _bdReqTimer = setTimeout(() => {
+      const ov = document.getElementById('board-detail-overlay');
+      if (boardDetailId === id && ov && ov.classList.contains('active') && !document.hidden) {
+        _bdRenderRequest(boardItems.find(i => i.id === id) || item, String(d.id));
+      }
+    }, 20000);
+  }
+}
+function _bdRequestHtml(d) {
+  const m = d.message || {};
+  const st = d.state || 'received';
+  const worker = m.session || '';
+  const msgId = 'MSG-' + d.id;
+  const card = d.card || {};
+  const head = '<div class="bd-req-head"><span class="bd-req-label">Request</span>'
+    + '<span class="bd-req-pill bd-req-' + esc(st) + '" data-state="' + esc(st) + '">' + esc(_BD_REQ_STATES[st] || st) + '</span>'
+    + '<code class="msg-id-badge" title="Message id, click to copy" onclick="_copyMsgId(\'' + escJs(String(d.id)) + '\')">' + esc(msgId) + '</code>'
+    + '<span class="bd-req-meta">' + esc((m.sender || 'owner') + ' \u2192 ' + worker) + ' \u00B7 ' + esc(_bdReqWhen((m.ts || 0) / 1000)) + '</span></div>';
+  const text = '<div class="bd-req-text">' + _linkifyUrls(esc(String(m.text || '').slice(0, 2000))) + '</div>';
+  const why = '<div class="bd-req-why">' + esc(d.state_why || '') + '</div>';
+  const others = card.other_messages ? '<div class="bd-req-note">' + esc(card.id + ' also holds ' + card.other_messages + ' other message' + (card.other_messages === 1 ? '' : 's') + '; this section is about ' + msgId + '.') + '</div>' : '';
+  // Timeline: sent, picked up, commits, then the card's newest progress lines.
+  const steps = (d.timeline || []).map(t => '<li class="bd-req-step bd-req-step-' + esc(t.what || '') + '"><span class="bd-req-at">' + esc(_bdReqWhen(t.at)) + '</span><span>' + esc(t.text || t.what || '') + '</span></li>');
+  const prog = (d.progress || []).slice(-4).map(p => '<li class="bd-req-step bd-req-step-progress"><span class="bd-req-at">' + esc((p.day ? p.day.slice(5) + ' ' : '') + (p.time || '')) + '</span><span>' + _linkifyCardIds(esc(p.text || '')) + '</span></li>');
+  if (st === 'live') steps.push('<li class="bd-req-step bd-req-step-live"><span class="bd-req-at"></span><span>In the running build</span></li>');
+  const act = d.activity || {};
+  const actLine = act.on_this_card && act.measured ? '<div class="bd-req-note">' + esc(worker + ' is on this card' + (act.last_event ? ': ' + act.last_event + (act.tool ? ' ' + act.tool : '') + ' at ' + _bdReqWhen(act.at) : '')) + '</div>' : '';
+  const timeline = '<ol class="bd-req-timeline">' + steps.join('') + prog.join('') + '</ol>';
+  const commits = d.commits || [];
+  const commitsHtml = commits.length
+    ? '<ul class="bd-req-commits">' + commits.map(c => '<li class="bd-req-commit" data-sha="' + esc(c.sha) + '">'
+      + (c.url ? '<a href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer"><code>' + esc(c.short) + '</code></a>' : '<code>' + esc(c.short) + '</code>')
+      + ' <span class="bd-req-subj">' + esc(c.subject || '') + '</span>'
+      + ' <span class="bd-req-cst">' + esc(c.live === true ? 'live' : 'on main') + '</span></li>').join('') + '</ul>'
+    : '<div class="bd-req-note">' + esc(d.commits_measured === false ? 'Commits not read: ' + (d.commits_why_unmeasured || 'unknown') : 'No commit cites ' + msgId + ' yet.') + '</div>';
+  const files = d.files || [];
+  const filesHtml = files.length ? '<details class="bd-req-files"><summary>' + files.length + ' file' + (files.length === 1 ? '' : 's') + ' changed</summary><ul>'
+    + files.slice(0, 200).map(f => '<li><code>' + esc(f) + '</code></li>').join('') + '</ul></details>' : '';
+  const L = d.links || {};
+  const btn = (label, onclick, title) => '<button type="button" class="btn btn-sm" onclick="' + onclick + '" title="' + esc(title) + '">' + esc(label) + '</button>';
+  const links = [btn('Message', "_bdOpenMessage('" + escJs(String(d.id)) + "')", 'Open ' + msgId + ' in Messages, with the messages around it')];
+  if (worker) links.push(btn('Worker', "closeBoardDetail();openPeek('" + escJs(worker) + "')", 'Open ' + worker));
+  if (L.trace) links.push('<a class="btn btn-sm" href="' + esc(API + L.trace) + '" target="_blank" rel="noopener noreferrer" title="Everything done under this message\'s trace">Trace</a>');
+  if (L.transcript_path) links.push('<a class="btn btn-sm" href="#path=' + encodeURIComponent(L.transcript_path) + '" title="The conversation that wrote the commit">Conversation</a>');
+  return head + text + why + others + actLine
+    + '<div class="bd-req-sub">Timeline</div>' + timeline
+    + '<div class="bd-req-sub">Produced</div>' + commitsHtml + filesHtml
+    + '<div class="bd-req-sub">Logs</div><div class="bd-req-links">' + links.join('') + '</div>';
 }
 
 // ANSWER IN THE CARD (owner, 2026-10-01). A card waiting on the owner shows an

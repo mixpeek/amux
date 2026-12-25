@@ -1100,19 +1100,45 @@ async fn hand_intake_to_worker(
             telemetry["cache"] = json!("worker_intake_recovery");
             telemetry["recovery_model_calls"] = json!(0);
             telemetry["prior_interpretation"] = previous;
-            // ONE OPEN INTAKE CARD PER WORKER. Where interpretation keeps
-            // failing, every message used to become its own "Structure
-            // request:" card, "Updated now try" included: six in a row on the
-            // NetSuite worker's board (2026-10-26). A later message joins the
-            // worker's open intake card, as a request line on it, instead.
+            // A FOLLOW-UP JOINS THE OPEN INTAKE CARD; A NEW REQUEST GETS ITS
+            // OWN. Where interpretation keeps failing, every message used to
+            // become its own "Structure request:" card, "Updated now try"
+            // included: six in a row on the NetSuite worker's board
+            // (2026-10-26). The fix folded EVERY later message into the open
+            // intake card, however long after: amux-frustrations' AF-1969
+            // collected eight unrelated requests over a day, so a landed
+            // feature's message read as a backlog card about something else
+            // (owner, 2026-12-24). Only a message sent soon after the card's
+            // newest one joins it, and the card's log records why.
             let mut plan = plan.clone();
             let mut rows = vec![];
-            if let Some(open) = open_intake_card(conn, &session)? {
-                tracing::info!(message_id = id, session, card = %open.id, measured = true, n_considered = 1,
-                    verdict = "command_intake_folded", "a failed interpretation joined the worker's open intake card");
-                plan.tasks[0].existing_id = Some(open.id.clone());
-                plan.tasks[0].action = "append".into();
-                rows.push(open);
+            // The card a follow-up joins is the one its previous carded
+            // message is on, never merely the newest open one.
+            let this_ms: i64 = conn.query_row("SELECT COALESCE(ts,0) FROM cmd_history WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or(0);
+            let prev: Option<(i64, i64, String)> = conn.query_row(
+                "SELECT id, COALESCE(ts,0), card_id FROM cmd_history WHERE session=?1 AND id<>?2 AND COALESCE(ts,0)<=?3 \
+                 AND card_id IS NOT NULL AND card_id<>'' ORDER BY ts DESC, id DESC LIMIT 1",
+                rusqlite::params![session, id, this_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+            let open = match &prev {
+                Some((_, _, card)) => open_intake_card(conn, &session, card)?,
+                None => None,
+            };
+            if let Some(open) = open {
+                let newest = prev.as_ref().map(|(m, t, _)| (*m, *t));
+                match intake_follow_up(newest, this_ms, &open.id) {
+                    Ok(reason) => {
+                        tracing::info!(message_id = id, session, card = %open.id, measured = true, n_considered = 1,
+                            verdict = "command_intake_folded", %reason, "a failed interpretation joined the worker's open intake card");
+                        plan.reason = reason;
+                        plan.tasks[0].existing_id = Some(open.id.clone());
+                        plan.tasks[0].action = "append".into();
+                        rows.push(open);
+                    }
+                    Err(why) => {
+                        tracing::warn!(message_id = id, session, card = %open.id, measured = true, n_considered = 1,
+                            verdict = "command_intake_not_folded", %why, "a failed interpretation got its own intake card instead of joining an unrelated one");
+                    }
+                }
             }
             let out = apply(conn, id, &session, &text, &plan, &rows, &telemetry)?;
             if out.applied {
@@ -1131,14 +1157,34 @@ async fn hand_intake_to_worker(
     Ok(())
 }
 
-/// The worker's newest open intake card (a "Structure request:" not yet
-/// picked up), which a later failed interpretation joins.
-fn open_intake_card(conn: &Connection, session: &str) -> rusqlite::Result<Option<Candidate>> {
+/// How soon after the open intake card's newest message a failed message
+/// still counts as a follow-up to it. "Updated now try" arrives within a
+/// minute or two of what it follows; a new request an hour later is new work.
+pub(crate) const INTAKE_FOLLOW_UP_MS: i64 = 10 * 60 * 1000;
+
+/// Whether a failed message joins the open intake card: `Ok(reason)` when the
+/// card's newest message (id, ts ms) was sent at most [`INTAKE_FOLLOW_UP_MS`]
+/// before this one, the reason the card's log records; `Err(why)` otherwise.
+pub(crate) fn intake_follow_up(newest: Option<(i64, i64)>, this_ms: i64, card: &str) -> Result<String, String> {
+    let Some((prev, prev_ms)) = newest else {
+        return Err(format!("{card} holds no message to follow up on"));
+    };
+    let gap = this_ms - prev_ms;
+    if (0..=INTAKE_FOLLOW_UP_MS).contains(&gap) {
+        Ok(format!("Follow-up sent {}s after MSG-{prev}, which is already on {card}; automatic interpretation failed for both", gap / 1000))
+    } else {
+        Err(format!("sent {} min after MSG-{prev}, the newest message on {card}; a follow-up is at most {} min", gap / 60_000, INTAKE_FOLLOW_UP_MS / 60_000))
+    }
+}
+
+/// `card` when it is the worker's open intake card (a "Structure request:"
+/// not yet picked up), which a follow-up failed interpretation joins.
+fn open_intake_card(conn: &Connection, session: &str, card: &str) -> rusqlite::Result<Option<Candidate>> {
     conn.query_row(
         "SELECT id,COALESCE(session,''),title,substr(desc,1,700),status,COALESCE(type,'code'),rev,evidence,acceptance_criteria FROM issues \
-         WHERE deleted IS NULL AND archived=0 AND owner_type='agent' AND session=?1 \
-         AND title LIKE 'Structure request:%' AND status IN ('todo','backlog') ORDER BY updated DESC LIMIT 1",
-        [session],
+         WHERE id=?2 AND deleted IS NULL AND archived=0 AND owner_type='agent' AND session=?1 \
+         AND title LIKE 'Structure request:%' AND status IN ('todo','backlog')",
+        rusqlite::params![session, card],
         |r| {
             Ok(Candidate {
                 id: r.get(0)?,
@@ -1840,6 +1886,57 @@ mod tests {
             .collect::<Result<_, _>>().unwrap();
         assert_eq!(cards.len(), 1, "one intake card, not one per message: {cards:?}");
         assert!(cards[0].1.contains("MSG-1") && cards[0].1.contains("MSG-2"), "both requests are on it: {}", cards[0].1);
+    }
+
+    /// AF-1969, 2026-12-24: eight unrelated owner requests sent over a day
+    /// all joined one "Structure request" card, so a landed feature's message
+    /// was linked to a backlog card about a different bug. A request sent
+    /// hours after the open intake card's newest message gets its own card.
+    #[tokio::test]
+    async fn a_request_sent_hours_later_gets_its_own_intake_card() {
+        struct Never;
+        impl mdai::ModelClient for Never {
+            fn complete(&self, _: &str, _: &str) -> Result<String, String> {
+                panic!("exhausted receipt bought another interpretation")
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::db::Store::open(&temp.path().join("nofold.db")).unwrap());
+        store.write_async(|c| {
+            receipt(c, 1, "I think this is a bug where messages I send to chat vanish");
+            receipt(c, 2, "Implement and integrate the complaints feature across the repo");
+            receipt(c, 3, "Updated now try");
+            // MSG-2 comes three hours after MSG-1; MSG-3 two minutes after MSG-2.
+            for (id, ts) in [(1, 1_000_000i64), (2, 1_000_000 + 3 * 3_600_000), (3, 1_000_000 + 3 * 3_600_000 + 120_000)] {
+                c.execute("UPDATE cmd_history SET ts=?3,intake_attempts=2,intake_retry_at=0,intake_result=?1 WHERE id=?2",
+                    rusqlite::params![json!({"state":"received","error":"model unavailable"}).to_string(), id, ts])?;
+            }
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let state = AppState {
+            store,
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        for id in [1, 2, 3] {
+            capture_inner(&state, id, "fixture", Arc::new(Never)).await.unwrap();
+        }
+        let c = state.store.read().unwrap();
+        let card = |id: i64| -> String { c.query_row("SELECT card_id FROM cmd_history WHERE id=?1", [id], |r| r.get(0)).unwrap() };
+        assert_ne!(card(1), card(2), "a request three hours later is not folded into the first one's card");
+        assert_eq!(card(2), card(3), "a follow-up two minutes later joins the card it follows");
+        let log: String = c.query_row("SELECT log FROM issues WHERE id=?1", [card(3)], |r| r.get(0)).unwrap();
+        assert!(log.contains("Follow-up sent 120s after MSG-2"), "the fold records its reason: {log}");
+    }
+
+    #[test]
+    fn a_follow_up_is_measured_from_the_cards_newest_message() {
+        assert!(intake_follow_up(Some((7, 0)), INTAKE_FOLLOW_UP_MS, "X-1").is_ok());
+        assert!(intake_follow_up(Some((7, 0)), INTAKE_FOLLOW_UP_MS + 1, "X-1").is_err());
+        assert!(intake_follow_up(Some((7, 5_000)), 0, "X-1").is_err(), "an older message never follows a newer one");
+        assert!(intake_follow_up(None, 0, "X-1").is_err());
     }
 
     #[tokio::test]

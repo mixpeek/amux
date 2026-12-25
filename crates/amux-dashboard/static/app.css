@@ -13865,6 +13865,34 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 /* The task view, simple: the question and its context first. */
 .bd-simple .board-detail-status-row, .bd-simple #bd-record-summary, .bd-simple .board-detail-tabs, .bd-simple #bd-meta,
 .bd-simple #bd-status-banner, .bd-simple #bd-delete, .bd-simple #bd-key, .bd-simple .bd-card-section:not(#bd-description-card), .bd-simple #bd-log { display:none !important; }
+/* The request a card was made for (_bdRenderRequest). */
+.bd-request { display:flex; flex-direction:column; gap:var(--space-2); margin:0 0 var(--space-3); padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-control); background:var(--bg); min-width:0; }
+.bd-request[hidden] { display:none; }
+.bd-req-head { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; min-width:0; }
+.bd-req-label { font-weight:600; }
+.bd-req-meta { color:var(--dim); font-size:var(--fs-xs); }
+.bd-req-pill { display:inline-block; padding:var(--space-0-5) var(--space-2); border-radius:var(--radius-pill); border:1px solid currentColor; font-size:var(--fs-xs); font-weight:600; color:var(--accent); }
+.bd-req-working { color:var(--yellow); }
+.bd-req-waiting_on_owner { color:var(--red); }
+.bd-req-landed { color:var(--purple); }
+.bd-req-live { color:var(--green); }
+.bd-req-closed { color:var(--dim); }
+.bd-req-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:8em; overflow:auto; line-height:1.5; }
+.bd-req-why, .bd-req-note { color:var(--dim); font-size:var(--fs-sm); overflow-wrap:anywhere; }
+.bd-req-sub { font-size:var(--fs-xs); font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin-top:var(--space-1); }
+.bd-req-timeline, .bd-req-commits { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--space-1); }
+.bd-req-step, .bd-req-commit { display:flex; gap:var(--space-2); font-size:var(--fs-sm); min-width:0; overflow-wrap:anywhere; }
+.bd-req-at { color:var(--dim); flex:none; min-width:7.5em; font-size:var(--fs-xs); }
+.bd-req-subj { flex:1; min-width:0; }
+.bd-req-cst { color:var(--dim); font-size:var(--fs-xs); flex:none; }
+.bd-req-files summary { cursor:pointer; font-size:var(--fs-sm); }
+.bd-req-files ul { margin:var(--space-1) 0 0; padding-left:var(--space-4); font-size:var(--fs-xs); overflow-wrap:anywhere; }
+.bd-req-links { display:flex; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; }
+.bd-req-links .btn { flex:none; }
+@media (max-width: 600px) {
+  .bd-req-links .btn { min-height:44px; display:inline-flex; align-items:center; }
+  .bd-req-at { min-width:5.5em; }
+}
 .bd-context { display:flex; flex-direction:column; gap:var(--space-2); margin:0 0 var(--space-3); }
 .bd-context[hidden] { display:none; }
 .bd-context-from { margin:0; color:var(--dim); line-height:1.5; }

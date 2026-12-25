@@ -1665,6 +1665,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
+| app.js | … | `` | onclick |
 | app.js | … Upload | `` | onclick |
 | index.html | Add file | `` | onclick |
 | index.html | Change your picture | `` | onclick |
@@ -1771,6 +1772,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Copy path | `_copyFilePath` | onclick |
 | app.js | Copy MSG-${esc(_mid)} | `_copyMsgId` | onclick |
 | app.js | MSG-${esc(_mid)} | `_copyMsgId` | onclick |
+| app.js | … | `_copyMsgId` | onclick |
 | index.html | Copy | `_copyOwnerLink` | onclick |
 | app.js | ${id} | `_copySchedId` | onclick |
 | app.js | Copy | `_copyTextWithToast` | onclick |
