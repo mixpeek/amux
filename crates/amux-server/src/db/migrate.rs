@@ -1579,7 +1579,30 @@ pub fn apply_all(conn: &mut Connection) -> anyhow::Result<()> {
 
 /// [`apply_all`], with the amux home a migration may archive rows into before
 /// it drops them (the database's directory; None for an in-memory database).
+///
+/// A debug build copies a database these migrations already made when this one
+/// is empty (`db_template.rs`), so a test suite does not replay the chain for
+/// every test. Any other build runs [`run_migrations`].
 pub fn apply_all_with_home(conn: &mut Connection, home: Option<&std::path::Path>) -> anyhow::Result<()> {
+    #[cfg(debug_assertions)]
+    {
+        super::db_template::apply(conn, home)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        run_migrations(conn, home)
+    }
+}
+
+/// Every registered migration as (version, name, SQL), for the template's key.
+#[cfg(debug_assertions)]
+pub(super) fn registered() -> impl Iterator<Item = (i64, &'static str, &'static str)> {
+    MIGRATIONS.iter().map(|m| (m.version, m.name, m.sql))
+}
+
+/// Run every migration this database has not recorded, whatever the build. A
+/// test about the migrations themselves calls this, never [`apply_all`].
+pub fn run_migrations(conn: &mut Connection, home: Option<&std::path::Path>) -> anyhow::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS _amux_migrations (
             version    INTEGER PRIMARY KEY,
@@ -1996,6 +2019,21 @@ mod registration_guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // These tests are about the migrations, so here the usual names run them
+    // for real and never copy the template (db_template.rs).
+    fn apply_all_with_home(conn: &mut Connection, home: Option<&std::path::Path>) -> anyhow::Result<()> {
+        run_migrations(conn, home)
+    }
+    fn apply_all(conn: &mut Connection) -> anyhow::Result<()> {
+        run_migrations(conn, None)
+    }
+    fn test_memdb() -> Connection {
+        let mut conn = Connection::open_in_memory().expect("in-memory db");
+        apply_all(&mut conn).expect("migrations must apply cleanly to a fresh db");
+        conn
+    }
+
 
     fn apply_history_through(conn: &Connection, through: i64) {
         conn.execute_batch(
