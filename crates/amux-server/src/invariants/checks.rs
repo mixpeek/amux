@@ -1297,6 +1297,11 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("bk_bookings", "updated_at", false),
     ("bk_links", "created_at", false),
     ("bk_polls", "updated_at", false),
+    // 20261225170000: App repositories and releases (api/app_release.rs now()), epoch seconds.
+    ("app_repos", "linked_at", false),
+    ("app_release_workers", "allowed_at", false),
+    ("app_releases", "created_at", false),
+    ("app_releases", "finished_at", false),
     // 20261224180000: signatures (api/signatures/store.rs now()), epoch seconds.
     ("sig_docs", "updated_at", false),
     ("sig_codes", "at", false),

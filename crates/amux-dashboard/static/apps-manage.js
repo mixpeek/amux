@@ -263,6 +263,7 @@ window.AmuxApps = (() => {
       return section('Who can open it', '<div class="ax-line"><span class="ax-grow">' + audience(l) + '</span>' + vis + '</div>')
         + await domains(l)
         + section('Worker', '<div class="ax-line"><span class="ax-grow"><span class="pub-chip">' + esc(v.app.worker) + '</span> builds this app and answers its API.</span>' + act('worker', 'Open worker') + '</div>')
+        + section('Repository', '<div class="ax-line"><span class="ax-grow ui-help">Release this app from a git repository, checked on this server.</span>' + act('repo', 'Repository and releases') + '</div>')
         + section('API limits', '<div class="ax-form">' + field('rate_limit_rpm', 'Requests a minute, per key', r.rate_limit_rpm, 'Empty means no limit.')
           + field('timeout_secs', 'Seconds to wait for the worker', r.timeout_secs, 'Empty means 30. The most is 120.') + field('max_body_bytes', 'Largest request, in bytes', r.max_body_bytes, 'Empty means 1048576 (1 MB).')
           + field('cors_origins', 'Websites that may call it', (r.cors_origins || []).join(', '), 'Comma-separated origins, such as https://example.com. Empty means none.') + '</div>' + act('savecfg', 'Save', { cls: 'primary' }))
@@ -297,6 +298,7 @@ window.AmuxApps = (() => {
     close: (v, arg, el, root) => close(root),
     tab: (v, arg, el, root) => show(root, arg),
     async assign(v, arg, el, root) { await _pubAssignWorker(v.link); return redraw(root); },
+    repo: async v => (await _appCicd()).open(v.name),
     launch: v => { if (v.link) { window.open(_pubAbs(_pubAddr(_pubLinks.find(l => l.id === v.link))), '_blank', 'noopener'); return; } if (peekSession) { closePeek(); switchView('pages'); } _pagesOpen(v.name); },
     worker: v => (sessions || []).some(s => s.name === v.app.worker) ? openPeek(v.app.worker) : showToast('No worker named ' + v.app.worker),
     copy: (v, arg) => _copyTextWithToast(arg, 'Copied'),

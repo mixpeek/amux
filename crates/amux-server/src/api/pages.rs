@@ -455,12 +455,16 @@ async fn detail(UrlPath(name): UrlPath<String>) -> Response {
 /// DELETE moves the folder to `.trash/`, so a deleted page can be put back
 /// by hand. Its worker is left alone; the owner removes it like any worker.
 /// Its public link and domains go: a link left behind would make the next app
-/// given this name public at once.
-async fn remove(UrlPath(name): UrlPath<String>) -> Response {
+/// given this name public at once. So do its repository link and the workers
+/// allowed to release it, first: the next app must not inherit them.
+async fn remove(State(state): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
     let dir = match existing(&name) {
         Ok(d) => d,
         Err(r) => return *r,
     };
+    if let Err(e) = super::app_cicd::forget(&state.store, &name).await {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("not deleted: its release permissions could not be removed: {e}"));
+    }
     let trash = root().join(".trash");
     let _ = std::fs::create_dir_all(&trash);
     let dest = trash.join(format!("{name}-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S")));
@@ -997,7 +1001,7 @@ mod tests {
         std::fs::write(test_root().join("gone-app/index.html"), "<p>x</p>").unwrap();
         let link = |id: &str, kind: &str, path: &str| Link { id: id.into(), kind: kind.into(), path: path.into(), approved_by: "owner".into(), ..Default::default() };
         update(home.path(), |l| { l.extend([link("a1", "page", "gone-app"), link("b2", "page", "other-app"), link("c3", "file", "gone-app")]); Ok(()) }).unwrap();
-        assert_eq!(remove(UrlPath("gone-app".into())).await.status(), StatusCode::OK);
+        assert_eq!(remove(State(app_state(None)), UrlPath("gone-app".into())).await.status(), StatusCode::OK);
         let left: Vec<String> = load(home.path()).into_iter().map(|l| l.id).collect();
         assert_eq!(left, ["b2", "c3"]);
     }
