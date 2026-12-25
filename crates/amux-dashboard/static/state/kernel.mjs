@@ -7,7 +7,8 @@ import { installFeedback } from './feedback.mjs';
 import { projectEvent } from './agui.mjs';
 import { createEffectReconciler } from './effects.mjs';
 import { createOps, installOps, opView } from './ops.mjs';
+import { hereRow, offlineRow, worthShowing } from './here.mjs';
 import { createRetry } from './retry.mjs';
 import { CLI_LOGINS, parseLogin } from './cli-login.mjs';
 
-window.AmuxState = {cliLogin: {CLI_LOGINS, parseLogin}, createStore, createInteractions, createInteractionPoller, createEffectReconciler, commandFor, createQueries, createSync, uploadActor, installFeedback, projectEvent, createOps, installOps, opView, createRetry};
+window.AmuxState = {cliLogin: {CLI_LOGINS, parseLogin}, createStore, createInteractions, createInteractionPoller, createEffectReconciler, commandFor, createQueries, createSync, uploadActor, installFeedback, projectEvent, createOps, installOps, opView, hereRow, offlineRow, worthShowing, createRetry};
