@@ -77125,7 +77125,7 @@ async function loadTeamSection() {
             <div style="font-size:var(--fs-2xs);color:var(--dim);">${esc(_workspaceTeamScope(team))} · ${Number(team.member_count || 0)} member${Number(team.member_count || 0) === 1 ? '' : 's'}</div></div>
           ${team.id === 'team_global' ? '' : `<button class="btn btn-sm" data-team-edit="${esc(team.id)}" onclick="openTeamEditor(this.dataset.teamEdit)">Edit</button>`}
         </div>`).join('') : '<span>No teams configured.</span>';
-      if (await peopleHere) return;
+      if (await peopleHere) return;   // and no Sign-in panel: sign-in there is the cloud's, so amux's single sign-on does not apply
       let html = '';
       if (members.length) {
         html += members.map(m => `
