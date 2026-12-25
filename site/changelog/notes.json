@@ -1,5 +1,96 @@
 [
   {
+    "hash": "7454301b6199aa8d005aa671f60184429d6567db",
+    "short": "7454301b",
+    "title": "Signatures: send a PDF, collect signatures, get a sealed copy",
+    "date": "2026-12-24",
+    "type": "feat",
+    "tags": [
+      "signatures",
+      "craft",
+      "documents"
+    ],
+    "description": "Signatures is a new part of Craft for contracts, NDAs, order forms and approvals. Drop in a PDF, add the people, place their fields and send. Each signer gets a private link, confirms who they are with an emailed code or a passcode, and signs on a computer or a phone. When everyone has signed, amux adds a certificate page, seals the PDF and emails it to all of them, with templates, signing order, reminders and expiry included."
+  },
+  {
+    "hash": "7aa2d35b8dbedfa8bc13619d88c83a8bf2618c10",
+    "short": "7aa2d35b",
+    "title": "A faster terminal in the dashboard, with find and a phone key bar",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "terminal",
+      "dashboard",
+      "mobile"
+    ],
+    "description": "The dashboard terminal now streams over a WebSocket and falls back to the old connection when one cannot open. Fast typing arrives in order, a key's echo dropped from about 145 ms to 16 ms, and 5 MB of output renders in 1.5 seconds instead of 11. It adds find, reattaches after a dropped connection, and shows a key bar on phones for the keys a phone keyboard lacks."
+  },
+  {
+    "hash": "5b03ec6adbd2643b16bd0ddb6d992c6f33d4f624",
+    "short": "5b03ec6a",
+    "title": "Edit selected text by voice on the Mac",
+    "date": "2026-12-24",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "mac",
+      "voice"
+    ],
+    "description": "Select text in any app, hold Control with the dictation key, and say what to do with it, such as \"make this shorter\" or \"translate this to Spanish\". The dictation bar sends the selection and your instruction to amux and pastes the answer over the selection, only in the app you spoke to. It never reads a password field, and if the edit fails nothing is pasted."
+  },
+  {
+    "hash": "8a4ba96246acb67410cca5f42eef91a270e77837",
+    "short": "8a4ba962",
+    "title": "Dictation that writes what you meant",
+    "date": "2026-12-24",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "voice",
+      "writing"
+    ],
+    "description": "Dictation cleanup now handles self-corrections, stutters and spoken formatting. \"Send it Tuesday, no wait, Wednesday\" pastes \"Send it Wednesday.\", repeated words are dropped, and \"new paragraph\", \"question mark\", a spoken email address or a named emoji become what they say. A check keeps the cleaned text only when every word in it was actually spoken, so it never summarizes or answers for you."
+  },
+  {
+    "hash": "215fa347553702d57c2f5c98be060865b4204d5d",
+    "short": "215fa347",
+    "title": "Schedule Instagram Reels and Trial Reels",
+    "date": "2026-12-24",
+    "type": "feat",
+    "tags": [
+      "social",
+      "instagram",
+      "scheduler"
+    ],
+    "description": "New post in the Social tab now offers an Instagram Reel, or a Trial Reel that Instagram shows to non-followers first. Calendar cards say whether a post is a Reel, Trial Reel, image or carousel. A post with no video or JPEG is refused in the form before anything uploads."
+  },
+  {
+    "hash": "e7f1c67d6ea5daa5ee9ed1e4dbbd15afa71c4f46",
+    "short": "e7f1c67d",
+    "title": "Open dashboard links in a new tab, window or split on the Mac",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "mac",
+      "desktop",
+      "navigation"
+    ],
+    "description": "Right-click a link to your amux server in the Mac app to open it in a new tab, a new window or a split view beside the current page. Links to other sites still open in your default browser."
+  },
+  {
+    "hash": "051dfb5da057cbfbf104b6bb720bbb0f0a5f8102",
+    "short": "051dfb5d",
+    "title": "Workers are never retired or shut down unless you ask",
+    "date": "2026-12-24",
+    "type": "fix",
+    "tags": [
+      "workers",
+      "settings",
+      "reliability"
+    ],
+    "description": "amux no longer archives idle workers or shuts down idle Home Work terminals by default. Both are now opt-in settings, AMUX_RETIRE_IDLE_HOURS and AMUX_WORK_IDLE_MINUTES, at worker, group or global scope in the Scope tab. A worker you started stays until you stop it."
+  },
+  {
     "hash": "61d39e240b77976965b68c123dd9bfb4fed1d8ec",
     "short": "61d39e24",
     "title": "A calmer board that works like Linear",
