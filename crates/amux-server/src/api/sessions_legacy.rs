@@ -6436,7 +6436,7 @@ fn dashboard_slim(body: &str) -> String {
 /// carries a server-verified worker/session header (the `amux` CLI stamps it);
 /// the owner's dashboard is a browser and sends neither. Same owner-vs-peer
 /// split the send guard uses (empty origin = owner).
-fn caller_is_peer(headers: &axum::http::HeaderMap) -> bool {
+pub(crate) fn caller_is_peer(headers: &axum::http::HeaderMap) -> bool {
     if crate::api::org::is_verified_local_member(headers) {
         return false;
     }
