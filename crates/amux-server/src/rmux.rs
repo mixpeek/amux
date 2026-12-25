@@ -79,6 +79,11 @@ fn dir() -> PathBuf {
     front::folder(None, None, &front::environment())
 }
 
+/// Where this terminal (a tmux session name) answers.
+pub fn socket(session: &str) -> PathBuf {
+    ::rmux::socket(&dir(), session)
+}
+
 /// Whether this terminal (a tmux session name) is one of ours, now.
 pub fn hosts(session: &str) -> bool {
     active() && std::os::unix::net::UnixStream::connect(::rmux::socket(&dir(), session)).is_ok()

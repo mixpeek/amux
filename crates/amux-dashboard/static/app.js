@@ -18122,6 +18122,7 @@ function _draftSave(session, text) {
   const record = previous.t === text ? previous : {t:text, ts:Date.now(), rev:crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()};
   _draftPersist(session, record);
   _draftSyncInputs(session, text);
+  _draftRoomPush(session, text);
   if (previous.t !== text) _typingPing(session, !!text);
   return record.rev;
 }
@@ -18254,7 +18255,7 @@ function _workerRoomJoin(name) {
   if (_workerRoom) { try { _workerRoom.h.leave(); } catch (e) { console.warn('[rt] leaving the worker room failed', e); } _workerRoom = null; }
   _workerHereRender();
   if (!name || typeof rtJoin !== 'function' || !/^[A-Za-z0-9._-]{1,128}$/.test(name)) return;
-  const me = { worker: name, h: null };
+  const me = { worker: name, h: null, doc: null, join: 0, sent: [], n: 0, held: [] };
   me.h = rtJoin('worker:' + name, {
     onMembers() { if (_workerRoom === me) _workerHereRender(); },
     onPresence(m) {
@@ -18262,9 +18263,123 @@ function _workerRoomJoin(name) {
       _typingOnEvent({ session: name, who: m.data.typing, ttl_ms: m.data.ttl_ms });
     },
     onError(m) { console.warn('[rt] worker room refused', m && m.error); },
+    onScreen(m) { if (_workerRoom === me) _screenGot(me.h, m); },
+    // The draft: a new doc for each join (the server rebuilds its own from the text).
+    onJoined() { _draftRoomDrop(me); _screenReset(); },
+    onDrop() { _draftRoomDrop(me); _screenReset(); },
+    onYState(m) { _draftRoomState(me, m); },
+    onY(m) { _draftRoomTake(me, m.u); },
+    onAck(m) {
+      // What the server has now: the base a later reconnect compares with.
+      const i = me.sent.findIndex(s => s.n === m.id);
+      if (i >= 0) { _draftBaseSet(name, me.sent[i].text); me.sent.splice(0, i + 1); }
+    },
   });
+  me.h.ySync = () => { if (me.doc) _rtSend({ t: 'y_sync', room: me.h.room, sv: _yB64(window.Y.encodeStateVector(me.doc)), why: 'gap' }); };
   _workerRoom = me;
 }
+
+// ── One draft, wherever you are (docs/design/realtime-rooms.md, "Shared drafts") ──
+//
+// The message being written to a worker is a Yjs text in that worker's room, kept
+// by the server: start it on the laptop, finish it on the phone, or write it with
+// someone. This device's own copy (localStorage) stays what it was, so typing and
+// sending never wait on the room. The two meet at each join: whichever side
+// changed since they last agreed wins, and when both did, both edits are kept.
+const _DRAFT_BASE_PREFIX = 'amux_draftbase_';
+let _composing = false;
+function _draftBase(session) { try { return localStorage.getItem(_DRAFT_BASE_PREFIX + session) || ''; } catch (e) { return ''; } }
+function _draftBaseSet(session, text) {
+  try {
+    if (text) localStorage.setItem(_DRAFT_BASE_PREFIX + session, text);
+    else localStorage.removeItem(_DRAFT_BASE_PREFIX + session);
+  } catch (e) { console.warn('[draft] the shared copy was not noted on this device', e); }
+}
+// The one change that turns `a` into `b`, never cutting an emoji in half.
+function _textSplice(a, b) {
+  if (a === b) return null;
+  const high = c => c >= 0xD800 && c < 0xDC00, low = c => c >= 0xDC00 && c < 0xE000;
+  const most = Math.min(a.length, b.length);
+  let at = 0, end = 0;
+  while (at < most && a[at] === b[at]) at++;
+  if (at && high(a.charCodeAt(at - 1))) at--;
+  while (end < most - at && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  if (end && low(a.charCodeAt(a.length - end))) end--;
+  return { at, del: a.length - at - end, ins: b.slice(at, b.length - end) };
+}
+function _draftMerge(base, mine, theirs) {
+  if (mine === theirs || mine === base) return theirs;
+  if (theirs === base) return mine;
+  const m = _textSplice(base, mine), t = _textSplice(base, theirs);
+  const put = (s, c) => s.slice(0, c.at) + c.ins + s.slice(c.at + c.del);
+  if (m.at + m.del < t.at) return put(put(base, t), m);
+  if (t.at + t.del < m.at) return put(put(base, m), t);
+  if (mine.includes(theirs)) return mine;
+  if (theirs.includes(mine)) return theirs;
+  return theirs + '\n' + mine;
+}
+function _draftRoomDrop(me) {
+  if (me.doc) me.doc.destroy();
+  me.doc = null; me.join++; me.sent = []; me.held = [];
+}
+async function _draftRoomState(me, m) {
+  if (me.doc) return _draftRoomTake(me, m.u);   // the answer to a gap
+  if (!m.u) return;
+  const join = me.join;
+  let Y;
+  try { Y = await _yLib(); } catch (e) { console.warn('[draft] not shared: ' + (e && e.message || e)); return; }
+  if (_workerRoom !== me || me.join !== join) return;
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, _yUnB64(m.u), 'remote');
+  // Relayed while the library was loading.
+  for (const u of me.held.splice(0)) Y.applyUpdate(doc, _yUnB64(u), 'remote');
+  doc.on('update', (u, origin) => {
+    if (origin === 'remote') return;
+    const n = ++me.n;
+    if (_rtSend({ t: 'y', v: 2, room: me.h.room, u: _yB64(u), id: n })) me.sent.push({ n, text: doc.getText('draft').toString() });
+  });
+  me.doc = doc;
+  const theirs = doc.getText('draft').toString(), mine = _draftGet(me.worker), text = _draftMerge(_draftBase(me.worker), mine, theirs);
+  _draftBaseSet(me.worker, theirs);
+  if (text !== mine) _draftRoomShow(me, text);
+  _draftRoomPush(me.worker, text);
+}
+function _draftRoomPush(session, text) {
+  const me = _workerRoom;
+  if (!me || me.worker !== session || !me.doc) return;
+  const t = me.doc.getText('draft'), c = _textSplice(t.toString(), text);
+  if (c) me.doc.transact(() => { if (c.del) t.delete(c.at, c.del); if (c.ins) t.insert(c.at, c.ins); }, 'local');
+}
+// Someone else's change. Held while an accent or a character is being composed:
+// writing to the box then would break it.
+function _draftRoomTake(me, u) {
+  if (!u) return;
+  if (!me.doc || _composing) { me.held.push(u); return; }
+  window.Y.applyUpdate(me.doc, _yUnB64(u), 'remote');
+  const text = me.doc.getText('draft').toString();
+  if (!me.sent.length) _draftBaseSet(me.worker, text);
+  _draftRoomShow(me, text);
+}
+function _draftRoomShow(me, text) {
+  // A hidden window leaves this device's copy to the one being typed in.
+  if (!document.hidden && _draftRecord(me.worker).t !== text) {
+    _draftPersist(me.worker, { t: text, ts: Date.now(), rev: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random() });
+  }
+  for (const input of _draftInputs(me.worker)) {
+    const c = _textSplice(input.value, text);
+    if (!c) continue;
+    input.setRangeText(c.ins, c.at, c.at + c.del, 'preserve');   // the caret stays with its words
+    try { autoGrow(input); } catch (e) { console.warn('[draft] the box was not resized', e); }
+  }
+}
+document.addEventListener('compositionstart', () => { _composing = true; });
+document.addEventListener('compositionend', () => setTimeout(() => {
+  _composing = false;
+  const me = _workerRoom;
+  if (me && me.doc) for (const u of me.held.splice(0)) _draftRoomTake(me, u);
+}, 0));
+document.addEventListener('visibilitychange', () => { if (document.hidden) _screenSync(false); });
+document.addEventListener('visibilitychange', () => { const me = _workerRoom; if (!document.hidden && me && me.doc) _draftRoomShow(me, me.doc.getText('draft').toString()); });
 function _workerHereRender() {
   let el = document.getElementById('peek-here');
   // Your own other tabs and devices are not someone else.
@@ -18385,14 +18500,17 @@ function _composerAcceptLocal(session, original, revision) {
   else _draftSyncInputs(session, current.t);
   _outboxDiagnostic('composer_locally_accepted', {session, draft_cleared:_draftGet(session) === '', newer_draft_preserved:!owns});
 }
-function _draftSyncInputs(session, text) {
+function _draftInputs(session) {
   const inputs = [document.getElementById('input-' + session)];
   if (typeof peekSession !== 'undefined' && _peekComposerTarget() === session) {
     inputs.push(document.getElementById('peek-cmd-input'));
     inputs.push(document.getElementById('peek-input-fs-ta'));
   }
-  for (const input of inputs) {
-    if (!input || input.value === text) continue;
+  return inputs.filter(Boolean);
+}
+function _draftSyncInputs(session, text) {
+  for (const input of _draftInputs(session)) {
+    if (input.value === text) continue;
     input.value = text;
     try { autoGrow(input); } catch (_) {}
   }
@@ -18456,6 +18574,8 @@ document.addEventListener('input', event => {
 window.addEventListener('storage', event => {
   if (event.storageArea !== localStorage || !event.key || !event.key.startsWith(_DRAFT_PREFIX)) return;
   const session = event.key.slice(_DRAFT_PREFIX.length);
+  // A shared draft brings the other window's typing itself (_draftRoomShow).
+  if (_workerRoom && _workerRoom.worker === session && _workerRoom.doc) return;
   // Read the current value, not an older queued event payload.
   if (!_draftUnsaved.has(session)) _draftSyncInputs(session, _draftGet(session));
 });
@@ -28373,6 +28493,44 @@ function _peekMarkupWarn(reason, n) {
 }
 
 const _peekRequests = new Map();
+// THE SCREEN IS PUSHED (docs/design/realtime-rooms.md, "Live screens"). rmux tells
+// the server when a worker's terminal changed, and the server sends that screen to
+// everyone who has it open. The poll loop still runs and still paints; while screens
+// are arriving it reads the last one here instead of asking. Every 10s it asks
+// anyway: a push that went quiet is found then, and said (`screen-push-missed`).
+const _SCREEN_CHECK_MS = 10000;
+const _screen = { room: null, on: false, live: false, etag: null, frame: null, at: 0, askedAt: 0 };
+function _screenReset() { Object.assign(_screen, { room: null, on: false, live: false, etag: null, frame: null, at: 0, askedAt: 0 }); }
+// Ask for screens while this worker's terminal is what the page shows.
+function _screenSync(want) {
+  const h = typeof _workerRoom !== 'undefined' && _workerRoom && _workerRoom.h;
+  if (!h || !h.joined) return;
+  if (_screen.room !== h) { _screenReset(); _screen.room = h; }
+  if (_screen.on === want) return;
+  if (_rtSend({ t: 'screen', room: h.room, on: want })) { _screen.on = want; if (!want) _screen.live = false; }
+}
+function _screenGot(h, m) {
+  if (_screen.room !== h || !_screen.on) return;
+  _screen.live = !!m.live;
+  if (!m.live) return;
+  _screen.etag = m.etag; _screen.frame = m.frame; _screen.at = performance.now();
+  _peekPollNow();
+}
+// The pushed screen as the answer to a live poll, or null to ask the server.
+function _screenAnswer(name) {
+  if (typeof _workerRoom === 'undefined') return null;
+  const want = !document.hidden;
+  _screenSync(want);
+  if (!want || !_screen.live || !_workerRoom || _workerRoom.worker !== name || !_rt.open || _screen.room !== _workerRoom.h) return null;
+  if (performance.now() - _screen.askedAt > _SCREEN_CHECK_MS) { _screen.askedAt = performance.now(); return null; }
+  const { etag, frame } = _screen, same = etag === _peekLiveEtag;
+  return { ok: !same, status: same ? 304 : 200, headers: { get: () => etag }, json: async () => frame, pushed: true };
+}
+function _screenChecked(name, r) {
+  if (r.pushed || !_screen.live || !r.ok || r.headers.get('ETag') === _screen.etag || performance.now() - _screen.at < 2000) return;
+  _peekPollBeacon('screen-push-missed', name, { quiet_ms: Math.round(performance.now() - _screen.at), verdict: 'asked_instead', measured: true, n_considered: 1 });
+}
+
 let _peekRequestSequence = 0;
 let _peekFrameSequence = 0;
 let _peekFirstFrameAt = 0;
@@ -28432,11 +28590,13 @@ async function _refreshPeekFrame(liveOnly, request) {
     const provider = sessionProvider(sessions.find(s => s.name === name) || {});
     const lines = liveOnly && (provider === 'codex' || provider === 'ollama') ? 0 : 300;
     const _et = liveOnly ? _peekLiveEtag : _peekEtag;
-    const response = fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/peek?lines=' + lines + (liveOnly ? '&live=1&notrim=1' : '&cols=' + _peekVisibleCols()) + (_cliView ? '&view=terminal' : ''),
+    const pushed = liveOnly && !_cliView ? _screenAnswer(name) : null;
+    const response = pushed || fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/peek?lines=' + lines + (liveOnly ? '&live=1&notrim=1' : '&cols=' + _peekVisibleCols()) + (_cliView ? '&view=terminal' : ''),
       { ...(_et ? { headers: { 'If-None-Match': _et } } : {}), signal: _peekAc.signal });
     if (performance.now() - _peekPlanLast > 8000) { _peekPlanLast = performance.now(); _peekLoadPlan(); }
     const r = await response;
     if (!_peekIdentityCurrent(identity)) return;
+    if (liveOnly) _screenChecked(name, r);
     // AF-83: a peek on a session that NO LONGER EXISTS 404s, and this poller had
     // no r.ok check. It fell straight through to r.json(), parsed the error body
     // {"error":"session 'X' not found"}, found no .live/.output, and painted
@@ -99611,6 +99771,7 @@ function _rtDispatch(m) {
     case 'joined': h.last = m.seq; h.joined = true; h.you = m.you; h.canWrite = !!m.can_write; if (h.onJoined) h.onJoined(m); break;
     case 'members': h.members = m.members || []; h.saver = m.saver; if (h.onMembers) h.onMembers(m); break;
     case 'presence': if (h.onPresence) h.onPresence(m); break;
+    case 'screen': if (h.onScreen) h.onScreen(m); break;
     case 'op':
       // `prev` is the seq of the last op this tab was due in this room. A
       // mismatch means something was lost: apply anyway (ops are

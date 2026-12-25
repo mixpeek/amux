@@ -84,6 +84,8 @@ struct Item {
     /// The seq of the previous chain message THIS client was due in this room.
     prev: Option<u64>,
     body: Map<String, Value>,
+    /// Already written out, once for everyone it goes to.
+    raw: Option<Arc<str>>,
     bytes: usize,
 }
 
@@ -101,9 +103,17 @@ impl Item {
             }
         };
         let bytes = body.get("data").map(|d| d.to_string().len()).unwrap_or(0) + 128;
-        Self { room: room.map(str::to_string), ck, seq, prev: None, body, bytes }
+        Self { room: room.map(str::to_string), ck, seq, prev: None, body, raw: None, bytes }
+    }
+    /// A state message shared by all its recipients: a screen goes to every
+    /// viewer, and writing it out per viewer was the cost that grew with them.
+    fn shared(room: &str, ck: &str, text: Arc<str>) -> Self {
+        Self { room: Some(room.to_string()), ck: Some(ck.to_string()), seq: None, prev: None, body: Map::new(), bytes: text.len() + 128, raw: Some(text) }
     }
     fn render(&self) -> String {
+        if let Some(t) = &self.raw {
+            return t.to_string();
+        }
         let mut m = self.body.clone();
         if let Some(s) = self.seq {
             m.insert("seq".into(), json!(s));
@@ -350,6 +360,9 @@ pub(crate) fn room_access(ident: &Ident, room: &str) -> Result<Access, &'static 
         // Only someone who may see the worker learns who else has it open.
         return match &ident.scope {
             Some(scope) if !scope.allows_worker(worker) => Err("not one of your workers"),
+            // Write is the shared draft, a person's unsent words. A worker that
+            // could change them would speak as that person when they press Send.
+            _ if !is_person(&ident.who) => Ok(Access::Read),
             _ => Ok(Access::Write),
         };
     }
@@ -405,6 +418,11 @@ struct Room {
     members: Vec<u64>,
     saver: Option<u64>,
     ops: u64,
+    /// Who is shown the worker's screen (rt_screen.rs), and the last one sent.
+    watchers: Vec<u64>,
+    screen: Option<Arc<str>>,
+    /// The task that watches the terminal; a new one has a new number.
+    screen_task: u64,
 }
 
 #[derive(Default)]
@@ -423,6 +441,8 @@ struct Stats {
     y_saves: u64,
     y_save_failures: u64,
     y_disk_readbacks: u64,
+    screens: u64,
+    screens_sent: u64,
     op_times: VecDeque<Instant>,
     latency_p50: VecDeque<f64>,
     latency_p95: VecDeque<f64>,
@@ -450,6 +470,17 @@ pub(crate) fn hub() -> &'static Hub {
 /// Whether this caller is a worker, proven or by the name it gave.
 fn is_worker(who: &super::doc_api::Who) -> bool {
     who.claimed.as_deref().filter(|_| who.actor == "anonymous").unwrap_or(&who.actor).starts_with("worker:")
+}
+
+/// A person: proven, or on a server that has nothing to prove it with, anyone
+/// that does not call itself a worker.
+fn is_person(who: &super::doc_api::Who) -> bool {
+    match who.actor.as_str() {
+        // The owner's credential in a worker's hands is still the worker.
+        "owner" => who.claimed.is_none(),
+        "anonymous" => !super::human_proof::owner_credential_configured() && !is_worker(who) && who.claimed.is_none(),
+        a => a.starts_with("member:"),
+    }
 }
 
 /// The same person or worker keeps one colour, and two who are here together
@@ -536,6 +567,28 @@ impl Inner {
         }
     }
 
+    fn watch_screen(&mut self, cid: u64, room: &str, on: bool) {
+        let Some(worker) = room.strip_prefix("worker:") else {
+            return self.error(cid, Some(room), "no_screen", "only a worker's room has a screen");
+        };
+        self.next += 1;
+        let id = self.next;
+        let Some(r) = self.rooms.get_mut(room) else { return };
+        r.watchers.retain(|m| *m != cid);
+        if !on {
+            return;
+        }
+        r.watchers.push(cid);
+        let last = r.screen.clone();
+        if r.screen_task == 0 {
+            r.screen_task = id;
+            super::rt_screen::start(room.to_string(), worker.to_string(), id);
+        }
+        if let Some(text) = last {
+            self.send(cid, Item::shared(room, "screen", text));
+        }
+    }
+
     /// Send every member a doc update the server itself made or merged.
     fn relay_y(&mut self, room: &str, from: Value, update: &[u8]) {
         let Some(r) = self.rooms.get_mut(room) else { return };
@@ -556,6 +609,7 @@ impl Inner {
         c.out.forget_room(room);
         let Some(r) = self.rooms.get_mut(room) else { return };
         r.members.retain(|m| *m != cid);
+        r.watchers.retain(|m| *m != cid);
         if r.saver == Some(cid) {
             let clients = &self.clients;
             r.saver = r
@@ -603,6 +657,33 @@ impl Hub {
         }
         if let Some(c) = g.clients.remove(&cid) {
             c.out.close();
+        }
+    }
+
+    /// Whether anyone still wants what task `id` watches. When not, the task is
+    /// forgotten here, under the lock, so the next viewer starts another.
+    pub(crate) fn screen_wanted(&self, room: &str, id: u64) -> bool {
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(r) = g.rooms.get_mut(room).filter(|r| r.screen_task == id) else { return false };
+        if r.watchers.is_empty() {
+            (r.screen_task, r.screen) = (0, None);
+            return false;
+        }
+        true
+    }
+
+    /// Show a screen to everyone watching. One that is not newer than what a
+    /// slow viewer has queued replaces it there.
+    pub(crate) fn show_screen(&self, room: &str, id: u64, text: String) {
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(r) = g.rooms.get_mut(room).filter(|r| r.screen_task == id) else { return };
+        let text: Arc<str> = text.into();
+        r.screen = Some(text.clone());
+        let to = r.watchers.clone();
+        g.stats.screens += 1;
+        g.stats.screens_sent += to.len() as u64;
+        for m in to {
+            g.send(m, Item::shared(room, "screen", text.clone()));
         }
     }
 
@@ -688,7 +769,7 @@ impl Hub {
                     "you": you, "can_write": access == Access::Write, "peers": peers})));
                 g.broadcast_members(&room);
                 let fresh = msg.get("v").and_then(Value::as_u64).unwrap_or(0) >= Y_FRESH_JOIN;
-                if let Some(state) = y_state_on_join(&room, fresh) {
+                if let Some(state) = may_read_doc(&room, access).then(|| y_state_on_join(&room, fresh)).flatten() {
                     g.send(cid, Item::state(Some(&room), Some("y_state".into()), state));
                 }
                 if peers > 0 {
@@ -699,7 +780,7 @@ impl Hub {
                 g.leave(cid, &room, "leave");
                 g.send(cid, Item::state(Some(&room), None, json!({"type": "left", "room": room})));
             }
-            "presence" | "op" | "snapshot" | "snapshot_request" | "y" | "y_sync" => {
+            "presence" | "op" | "snapshot" | "snapshot_request" | "y" | "y_sync" | "screen" => {
                 let Some(access) = g.clients[&cid].rooms.get(&room).copied() else {
                     g.error(cid, Some(&room), "not_joined", "join the room first");
                     return;
@@ -718,6 +799,13 @@ impl Hub {
                     "snapshot_request" => {
                         g.request_snapshot(&room, cid, msg.get("why").and_then(Value::as_str).unwrap_or("gap"));
                     }
+                    "screen" => {
+                        let on = msg.get("on").and_then(Value::as_bool).unwrap_or(true);
+                        g.watch_screen(cid, &room, on);
+                    }
+                    "y_sync" if !may_read_doc(&room, access) => {
+                        g.error(cid, Some(&room), "read_only", "a draft is seen by people only");
+                    }
                     "y_sync" => {
                         // The server's copy, or what a client holding `sv` lacks.
                         let sv = msg.get("sv").and_then(Value::as_str).and_then(|s| super::rt_y::unb64(s).ok());
@@ -732,7 +820,7 @@ impl Hub {
                     _ if access != Access::Write => {
                         g.error(cid, Some(&room), "read_only", "you can watch this file but not change it");
                     }
-                    "y" if is_md_room(&room) && msg.get("v").and_then(Value::as_u64).unwrap_or(0) < Y_FRESH_JOIN => {
+                    "y" if is_rebuilt_room(&room) && msg.get("v").and_then(Value::as_u64).unwrap_or(0) < Y_FRESH_JOIN => {
                         // A page from before 2026-12-17 reconnects with the doc of a
                         // room that has since closed. Merged with the reopened file,
                         // the two histories are the whole text twice, on disk.
@@ -771,7 +859,8 @@ impl Hub {
                         r.seq += 1;
                         r.ops += 1;
                         let seq = r.seq;
-                        let peers: Vec<u64> = r.members.iter().copied().filter(|m| *m != cid).collect();
+                        let members = r.members.clone();
+                        let peers: Vec<u64> = members.into_iter().filter(|m| *m != cid && g.clients.get(m).and_then(|c| c.rooms.get(&room)).is_some_and(|a| may_read_doc(&room, *a))).collect();
                         let body = json!({"type": "y", "room": room, "from": from, "u": msg.get("u")});
                         for p in peers {
                             g.send(p, Item::new(Some(&room), None, Some(seq), body.clone()));
@@ -909,6 +998,10 @@ impl Hub {
                 "coalesced": g.stats.coalesced,
                 "dropped": g.stats.dropped,
                 "saver_handoffs": g.stats.saver_handoffs,
+                "screens_watched": g.rooms.values().filter(|r| !r.watchers.is_empty()).count(),
+                "screen_viewers": g.rooms.values().map(|r| r.watchers.len()).sum::<usize>(),
+                "screens": g.stats.screens,
+                "screens_sent": g.stats.screens_sent,
                 "coalesced_live_clients": coalesced_live,
                 "dropped_live_clients": dropped_live,
             },
@@ -1066,10 +1159,22 @@ fn is_md_room(room: &str) -> bool {
     matches!(super::rt_y::backing_for(&crate::config::amux_home(), room), Some(super::rt_y::Backing::Markdown(_)))
 }
 
+/// The server makes this room's doc anew from text each time it opens.
+fn is_rebuilt_room(room: &str) -> bool {
+    use super::rt_y::Backing;
+    matches!(super::rt_y::backing_for(&crate::config::amux_home(), room), Some(Backing::Markdown(_) | Backing::Draft(_)))
+}
+
+/// A worker's room holds a person's unsent message: only those who may write it
+/// see it. Every other room's doc is for all who joined.
+fn may_read_doc(room: &str, access: Access) -> bool {
+    access == Access::Write || !room.starts_with("worker:")
+}
+
 /// A room with a durable doc (`doc:`, markdown files, or one that already has
 /// a doc) opens it on join and sends the joiner its state.
 fn y_state_on_join(room: &str, fresh: bool) -> Option<Value> {
-    if is_md_room(room) && !fresh {
+    if is_rebuilt_room(room) && !fresh {
         return None; // the page falls back to ordinary saves
     }
     let home = crate::config::amux_home();

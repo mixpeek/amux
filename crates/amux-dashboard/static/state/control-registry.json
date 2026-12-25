@@ -2832,6 +2832,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_draftRoomShow": {
+      "kind": "command._draftRoomShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_draftRoomState": {
+      "kind": "command._draftRoomState",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_draftRoomTake": {
+      "kind": "command._draftRoomTake",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_draftSave": {
       "kind": "command._draftSave",
       "feedback_required": true,
@@ -8288,6 +8306,18 @@
     },
     "_scratchpadNewFolder": {
       "kind": "command._scratchpadNewFolder",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_screenChecked": {
+      "kind": "command._screenChecked",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_screenGot": {
+      "kind": "command._screenGot",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
