@@ -1,0 +1,207 @@
+//! `GET /api/worktrees`: every worktree and clone of the fleet's repositories,
+//! why each is kept or removable, and what the clean-up removed (owner,
+//! 2026-12-25, MSG-166849: Pipelines deals with old worktrees by itself).
+//!
+//! `scripts/worktree-reaper.py` judges and removes; it is embedded here and run
+//! by the `worktree-clean` job. This route serves the report it writes, so a
+//! page never starts a `git status` over 500 checkouts. The rules, and why a
+//! removal is a move, a second look and then a delete, are in the script.
+//!
+//! `?view=settings` is what the script reads back: the mode
+//! (`AMUX_WORKTREE_CLEAN`: off, dry_run, apply; dry_run unless someone chose
+//! otherwise) and the unused-days limit with each worker's own
+//! (`AMUX_WORKTREE_IDLE_DAYS`, scoped).
+
+use crate::api::{measured, session_verbs as sv};
+use crate::environment::{resolve, Scope};
+use axum::extract::Query;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const REAPER_PY: &str = include_str!("../../../../scripts/worktree-reaper.py");
+pub(crate) const MODE_KEY: &str = "AMUX_WORKTREE_CLEAN";
+pub(crate) const IDLE_DAYS_KEY: &str = "AMUX_WORKTREE_IDLE_DAYS";
+const DEFAULT_IDLE_DAYS: f64 = 3.0;
+/// Judging gets 300 s, removals and sizes up to 90 and 60 more, and one large
+/// removal may run past that. A run killed here is finished by the next one.
+const RUN_LIMIT: Duration = Duration::from_secs(1500);
+const STATE_FILE: &str = "worktree-reaper.json";
+
+/// Only the exact word turns removal on: a typo must not delete anything.
+fn mode(value: Option<&str>) -> &'static str {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("apply") => "apply",
+        Some("off" | "0") => "off",
+        _ => "dry_run",
+    }
+}
+
+/// A limit nobody can read is the default, never zero days.
+fn idle_days(value: Option<&str>) -> Option<f64> {
+    value.and_then(|v| v.trim().parse::<f64>().ok()).filter(|d| d.is_finite() && *d >= 0.0)
+}
+
+fn settings() -> Value {
+    let fallback = idle_days(resolve(Scope::Global, IDLE_DAYS_KEY).as_deref()).unwrap_or(DEFAULT_IDLE_DAYS);
+    let per: Map<String, Value> = sv::all_lane_names()
+        .into_iter()
+        .filter_map(|l| idle_days(resolve(Scope::Lane(&l), IDLE_DAYS_KEY).as_deref()).filter(|d| *d != fallback).map(|d| (l, json!(d))))
+        .collect();
+    json!({"mode": mode(resolve(Scope::Global, MODE_KEY).as_deref()), "idle_days": fallback, "per_worker": per})
+}
+
+fn state_path(home: &Path) -> PathBuf {
+    home.join("state").join(STATE_FILE)
+}
+
+/// The report for a page: totals, the clean-up's history and each checkout.
+/// `repo` and `worker` narrow the rows, never the totals.
+fn report(state: &Value, repo: Option<&str>, worker: Option<&str>) -> Value {
+    let sizes = &state["sizes"];
+    let mut rows: Vec<Value> = state["entries"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, r)| repo.is_none_or(|x| r["repo"] == x) && worker.is_none_or(|x| r["owner"] == x))
+        .map(|(path, r)| {
+            let mut r = r.clone();
+            let why = state["why"][r["verdict"].as_str().unwrap_or("")].clone();
+            if let Some(o) = r.as_object_mut() {
+                // null, not 0: a size nobody measured yet is not an empty folder.
+                o.insert("size_kb".into(), sizes[path]["size_kb"].clone());
+                o.insert("build_kb".into(), sizes[path]["build_kb"].clone());
+                o.insert("why".into(), why);
+            }
+            r
+        })
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r["size_kb"].as_u64().unwrap_or(0)));
+    let history: Vec<Value> = state["history"].as_array().map(|h| h.iter().rev().cloned().collect()).unwrap_or_default();
+    json!({
+        "ok": true, "last_run": state["last_run"], "mode": state["mode"],
+        "judged_last_run": state["last_judged"], "considered_last_run": state["last_considered"],
+        "repos_unreadable": state["repos_unreadable"], "totals": state["totals"],
+        "worktrees": rows, "removed": history, "saved": state["saved"],
+    })
+}
+
+pub async fn worktrees(Query(q): Query<HashMap<String, String>>) -> Response {
+    let given = |k: &str| q.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let (view, repo, worker) = (given("view"), given("repo"), given("name").or_else(|| given("worker")));
+    let out = tokio::task::spawn_blocking(move || {
+        let settings = settings();
+        if view.as_deref() == Some("settings") {
+            return json!({"ok": true, "settings": settings});
+        }
+        let read = std::fs::read(state_path(&crate::config::amux_home())).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        let mut body = match read.filter(|s| s["entries"].is_object()) {
+            Some(state) => {
+                let n = state["entries"].as_object().map_or(0, |e| e.len());
+                measured::measured(report(&state, repo.as_deref(), worker.as_deref()), n)
+            }
+            None => measured::unmeasured(json!({"ok": true, "worktrees": [], "removed": [], "saved": []}),
+                "no worktree has been judged yet; the worktree-clean job writes this report"),
+        };
+        body["settings"] = settings;
+        body
+    })
+    .await;
+    match out {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": e.to_string()}))).into_response(),
+    }
+}
+
+/// One clean-up run. `--apply` asks; the setting the script reads back decides.
+pub(crate) async fn clean_tick() {
+    let home = crate::config::amux_home();
+    let script = home.join("state").join("worktree-reaper.py");
+    let tmp = script.with_extension("py.tmp");
+    let wrote = std::fs::create_dir_all(home.join("state")).and_then(|()| std::fs::write(&tmp, REAPER_PY)).and_then(|()| std::fs::rename(&tmp, &script));
+    if let Err(e) = wrote {
+        tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "worktree_clean_not_started", "the worktree clean-up script could not be written");
+        return;
+    }
+    // This server's own address, which it publishes at start.
+    let url = std::fs::read(home.join("endpoint.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["canonical_url"].as_str().map(str::to_string)).unwrap_or_default();
+    let run = tokio::process::Command::new("nice")
+        .args(["-n", "15", "python3"])
+        .arg(&script)
+        .args(["--apply", "--clones", "--quiet", "--budget-s", "300", "--size-budget-s", "60", "--jobs", "2"])
+        .env("AMUX_HOME", &home)
+        .env("AMUX_REAPER_URL", url)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = match tokio::time::timeout(RUN_LIMIT, run).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "worktree_clean_not_started", "the worktree clean-up could not start");
+            return;
+        }
+        Err(_) => {
+            tracing::warn!(limit_s = RUN_LIMIT.as_secs(), measured = false, n_considered = 0, verdict = "worktree_clean_timeout",
+                "the worktree clean-up ran past its limit; the next run finishes what it left");
+            return;
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    for l in text.lines().filter(|l| ["verdict=removed ", "verdict=remove_failed ", "verdict=interrupted_"].iter().any(|v| l.contains(v))) {
+        tracing::info!(line = l, measured = true, n_considered = 1, verdict = "worktree_clean_item", "worktree clean-up");
+    }
+    let last = text.lines().last().unwrap_or("").to_string();
+    if out.status.success() {
+        tracing::info!(summary = %last, measured = true, n_considered = text.lines().count(), verdict = "worktree_clean_run", "worktree clean-up ran");
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        tracing::warn!(summary = %last, code = ?out.status.code(), error = %err.lines().last().unwrap_or(""), measured = true, n_considered = 1,
+            verdict = "worktree_clean_failed", "the worktree clean-up reported a failure");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_word_apply_turns_removal_on() {
+        assert_eq!(mode(None), "dry_run", "the first deploy removes nothing");
+        assert_eq!(mode(Some(" Apply ")), "apply");
+        assert_eq!(mode(Some("off")), "off");
+        for v in ["1", "true", "yes", "aply", ""] {
+            assert_eq!(mode(Some(v)), "dry_run", "{v:?} must not delete anything");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_limit_is_not_zero_days() {
+        assert_eq!(idle_days(Some("7")), Some(7.0));
+        for v in ["", "soon", "-1", "NaN", "inf"] {
+            assert_eq!(idle_days(Some(v)), None, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn the_report_keeps_whole_totals_and_marks_an_unmeasured_size() {
+        let state = json!({
+            "entries": {"/w/a": {"path": "/w/a", "repo": "/r", "owner": "x", "verdict": "would_remove"},
+                        "/w/b": {"path": "/w/b", "repo": "/r", "owner": "y", "verdict": "keep_dirty"}},
+            "sizes": {"/w/a": {"size_kb": 10, "build_kb": 4}}, "why": {"keep_dirty": "uncommitted changes"},
+            "totals": {"count": 2}, "history": [{"path": "/w/old"}, {"path": "/w/new"}],
+        });
+        let all = report(&state, None, None);
+        assert_eq!(all["worktrees"].as_array().unwrap().len(), 2);
+        assert_eq!(all["worktrees"][0]["path"], "/w/a", "largest first");
+        assert_eq!(all["removed"][0]["path"], "/w/new", "newest removal first");
+        let one = report(&state, None, Some("y"));
+        assert_eq!(one["worktrees"].as_array().unwrap().len(), 1);
+        assert!(one["worktrees"][0]["size_kb"].is_null());
+        assert_eq!(one["worktrees"][0]["why"], "uncommitted changes");
+        assert_eq!(one["totals"]["count"], 2, "a filter narrows rows, not totals");
+    }
+}
