@@ -8136,12 +8136,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_renderPeekTabCustomizer": {
-      "kind": "command._renderPeekTabCustomizer",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_renderPeekWorkerActions": {
       "kind": "command._renderPeekWorkerActions",
       "feedback_required": true,
@@ -8174,12 +8168,6 @@
     },
     "_reportWorkerActionParity": {
       "kind": "command._reportWorkerActionParity",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_rerenderLayoutPresetMenu": {
-      "kind": "command._rerenderLayoutPresetMenu",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -10410,6 +10398,84 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wtClose": {
+      "kind": "command._wtClose",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtEnded": {
+      "kind": "command._wtEnded",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtFiles": {
+      "kind": "command._wtFiles",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtKeyHandler": {
+      "kind": "command._wtKeyHandler",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtMake": {
+      "kind": "command._wtMake",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtOpen": {
+      "kind": "command._wtOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtRelease": {
+      "kind": "command._wtRelease",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtSet": {
+      "kind": "command._wtSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtSize": {
+      "kind": "command._wtSize",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtStream": {
+      "kind": "command._wtStream",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtSync": {
+      "kind": "command._wtSync",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtTick": {
+      "kind": "command._wtTick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtToggle": {
+      "kind": "command._wtToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_xlNormalizeComments": {
       "kind": "command._xlNormalizeComments",
       "feedback_required": true,
@@ -11916,12 +11982,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "togglePeekTabVisibility": {
-      "kind": "command.togglePeekTabVisibility",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "togglePin": {
       "kind": "command.togglePin",
       "feedback_required": true,
@@ -11972,12 +12032,6 @@
     },
     "toggleTabCustomizer": {
       "kind": "command.toggleTabCustomizer",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "toggleTabVisibility": {
-      "kind": "command.toggleTabVisibility",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

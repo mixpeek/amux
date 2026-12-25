@@ -50,7 +50,7 @@ async function boot(page: import('@playwright/test').Page) {
   }, { name: NAME, root: ROOT });
 }
 
-test('worker card and peek share all worker actions, plus both peek-only actions', async ({ page }) => {
+test('worker card and peek share all worker actions, plus the peek-only actions', async ({ page }) => {
   await boot(page);
   const state = await page.evaluate((sample) => {
     const w = window as any;
@@ -102,15 +102,17 @@ test('worker card and peek share all worker actions, plus both peek-only actions
   // 29 with Copy worker link (a /w/<worker> deep link, api/deep_links.rs);
   // 30 with Select, the phone's way into the bulk selection (PR #535).
   // 29 again: an idle worker has no work to pause, so Pause is hidden.
-  expect(state.card).toHaveLength(29);
+  // 30 with Priority (f0426737b).
+  expect(state.card).toHaveLength(30);
   expect(state.card).toContain('select');
   expect(state.card).toContain('copy-worker-link');
   expect(state.card).toContain('task-queue');
   expect(state.card).toContain('copy-directory-link');
   expect(state.peek).toEqual(state.card);
   // 64f864c6 made the peek item toggle the split file browser, and the
-  // Chat tab's on/off moved into this menu (AMUX-5350).
-  expect(state.peekOnly).toEqual(['Focus mode', 'File browser', 'Turn on chat']);
+  // Chat tab's on/off moved into this menu (AMUX-5350). The input switch is
+  // here because a phone's toolbar has no room for it.
+  expect(state.peekOnly).toEqual(['Focus mode', 'Type in terminal', 'File browser', 'Turn on chat']);
   expect(state.focusFirst).toBe(true);
   expect(state.overflowY).toBe('auto');
   expect(state.maxHeight).not.toBe('none');

@@ -19,6 +19,7 @@ function fixture() {
     _peekIdentity:name=>({name,generation}), _peekIdentityCurrent:id=>id.name===ctx.peekSession && id.generation===generation,
     _peekIdentityDiscard(){}, _peekHasSelection:()=>false, _peekPollBeacon:(action,name,extra)=>beacons.push({action,name,...extra}),
     _peekChatTarget:()=>null, _peekChatPaintSkips:0, _workerRenderer:()=>'terminal', _peekTab:'terminal',   // terminal workers, Chat tab closed
+    _wtShown:()=>false,   // the output is drawn; the worker's own terminal is not on screen
     _PEEK_CACHE_KEY:name=>'peek_'+name, _peekVisibleCols:()=>120,   // helpers defined outside the extracted slice
     _peekThin:false, _peekModePainted:null, _peekGeoHold:0, _peekLastFullMs:0, _peekLastFullAttemptMs:0, _peekEtag:null, _peekLiveEtag:null,
     _peekHistoryRaw:'', _peekHistoryHTML:'', _lastPeekRaw:'', _lastLiveHTML:'', lastPeekHTML:'',

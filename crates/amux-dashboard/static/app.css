@@ -1180,6 +1180,16 @@
     margin-bottom: var(--space-2); flex-shrink: 0;
   }
   .overlay-header h2 { font-size: var(--fs-3xl); }
+  /* A worker's own terminal in place of the drawn output and the message box. */
+  .peek-term { display:none; flex:1; min-height:0; min-width:0; overflow:hidden; border-radius:var(--radius-lg); background:var(--term-bg); touch-action:pan-y; }
+  .peek-term .xterm { height:100%; box-sizing:border-box; padding:var(--space-1-5) var(--space-1) var(--space-1) var(--space-2); }
+  #peek-overlay[data-input="terminal"] .peek-term { display:block; }
+  #peek-overlay[data-input="terminal"] :is(#peek-body, #peek-cmd-row, #peek-cmd-toggle, #peek-msg-nav) { display:none !important; }
+  #peek-overlay:not([data-input="terminal"]) #peek-term-keys { display:none; }
+  .peek-toolbar .peek-toolbar-btn[hidden] { display:none; }
+  .peek-toolbar .peek-toolbar-btn[aria-pressed="true"] { color:var(--accent); border-color:var(--accent); }
+  /* A phone's toolbar has no room for it: the worker menu has the same switch. */
+  @media (max-width: 600px) { #peek-input-mode-btn { display:none !important; } }
   .peek-output-wrap { position:relative; display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
   #peek-body { touch-action:pan-x pan-y pinch-zoom; min-width:0; width:100%; box-sizing:border-box; border-radius:var(--radius-lg); padding-top:var(--space-2-5); }
   .overlay-body {
@@ -4578,8 +4588,12 @@
   #peek-tab-customizer-menu { position: fixed; z-index: 300; }
   .tab-cust-search-wrap {
     padding: var(--space-1-5) var(--space-2-5) var(--space-1); position: sticky; top: 0; background: var(--card); z-index: 1;
-    display: flex; align-items: center; gap: var(--space-1);
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1);
   }
+  .tab-cust-all { flex: 1 0 100%; display: flex; align-items: center; gap: var(--space-1-5); min-height: 32px; font-size: var(--fs-md); font-weight: 600; cursor: pointer; }
+  .tab-cust-all input[type=checkbox] { accent-color: var(--accent); cursor: pointer; }
+  .tab-cust-all-n { margin-left: auto; color: var(--dim); font-size: var(--fs-sm); font-weight: 400; }
+  @media (max-width: 600px) { .tab-cust-all { min-height: 44px; } }
   .tab-cust-search-wrap .tab-cust-close { flex-shrink: 0; min-height: 44px; padding: 0; }
   .tab-customizer-item {
     display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-3-5);
@@ -4588,7 +4602,7 @@
   .tab-customizer-item:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
   .tab-customizer-item.required { opacity: 0.45; cursor: not-allowed; }
   .tab-customizer-item[data-tab-id]:not(.required), .tab-customizer-item[data-ptab-id]:not(.required) { cursor: grab; touch-action: pan-y; }
-  .tab-customizer-item .tab-drag-handle { font-size: var(--fs-lg) !important; padding: 0 var(--space-1-5) 0 0 !important; }
+  .tab-customizer-item .tab-drag-handle { color: var(--dim); cursor: inherit; font-size: var(--fs-lg) !important; padding: 0 var(--space-1-5) 0 0 !important; }
   .tab-drag-chosen { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   .tab-drag-ghost { opacity: 0.35; background: color-mix(in srgb, var(--accent) 18%, transparent); outline: 1px dashed var(--accent); }
   .tab-drag-floating { background: var(--card); box-shadow: var(--shadow-lg); border-radius: var(--radius-md); cursor: grabbing; opacity: 0.95 !important; }

@@ -5,7 +5,7 @@
 //! python retirement. Contract derived from the SPA's OWN calls — the actual
 //! contract, the way graph/speedtest were ported — not the deleted python:
 //!
-//!   POST   /api/terminal/create            {cols,rows} -> {id} | {error}
+//!   POST   /api/terminal/create            {cols,rows,worker?} -> {id} | {error,reason?}
 //!   POST   /api/terminal/{id}/input        {data: base64}      -> {ok}
 //!   POST   /api/terminal/{id}/resize       {cols,rows}         -> {ok}
 //!   GET    /api/terminal/{id}/output[?wait=N]  -> {alive, data: base64}
@@ -34,6 +34,18 @@
 //! reloaded page reattaches to a shell with its screen. The long-poll above
 //! stays as the fallback for a client whose socket cannot open. A socket from
 //! another origin is refused: a WebSocket is not covered by CORS.
+//!
+//! A WORKER'S OWN TERMINAL (2026-12-25, "type into the input via worker as if ur
+//! typing into term"). `create` with `{"worker": name}` opens no shell: it runs
+//! `tmux attach-session` on that worker, so every key reaches its CLI and the
+//! CLI's own `/` menu, pickers and shortcuts answer. Same socket, same frames.
+//!   - The worker must be running: 409 `not_running` otherwise.
+//!   - The attach program keeps a prefix key for itself; those bytes are doubled
+//!     on the way in (`for_worker`), so Ctrl+B and Ctrl+A reach the CLI.
+//!   - A viewer sets the worker's width, so it is let go the moment its socket
+//!     ends, or after GONE_AFTER of silence from a page that vanished
+//!     (`runtime_jobs::pane_size` then restores the width). The worker is never
+//!     touched by any of this: only the attach process ends.
 //!
 //! Undelivered output is held to PENDING_CAP per shell by flow control: when
 //! the page reads slower than the program writes, the PTY reader waits, the
@@ -82,6 +94,8 @@ struct Session {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     shared: Arc<Shared>,
     last_activity: Instant,
+    /// The worker this terminal is attached to; None for a shell.
+    worker: Option<String>,
 }
 
 struct Shared {
@@ -103,6 +117,11 @@ struct Shared {
 const PENDING_CAP: usize = 4 << 20;
 /// Recent output a reattaching page repaints.
 const REPLAY_CAP: usize = 256 << 10;
+
+/// How often a page watching a worker is pinged, and how long it may be silent.
+/// A phone that slept never closes its socket, and it would hold the width.
+const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+const GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Append `chunk` to the undelivered output, first waiting while it holds
 /// `cap` bytes or more and the shell is alive. Consumers notify `cv` after
@@ -181,6 +200,9 @@ struct CreateBody {
     cols: u16,
     #[serde(default = "def_rows")]
     rows: u16,
+    /// Attach to this worker's terminal instead of opening a shell.
+    #[serde(default)]
+    worker: Option<String>,
 }
 fn def_cols() -> u16 {
     100
@@ -190,10 +212,14 @@ fn def_rows() -> u16 {
 }
 
 async fn create(body: Option<Json<CreateBody>>) -> Response {
-    let CreateBody { cols, rows } = body.map(|Json(b)| b).unwrap_or(CreateBody {
+    let CreateBody { cols, rows, worker } = body.map(|Json(b)| b).unwrap_or(CreateBody {
         cols: def_cols(),
         rows: def_rows(),
+        worker: None,
     });
+    if let Some(worker) = worker {
+        return create_attached(worker, cols, rows).await;
+    }
     let res = tokio::task::spawn_blocking(move || spawn_pty(cols, rows)).await;
     match res {
         Ok(Ok(id)) => (StatusCode::OK, Json(json!({ "id": id }))).into_response(),
@@ -210,16 +236,117 @@ async fn create(body: Option<Json<CreateBody>>) -> Response {
     }
 }
 
-fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
-    let size = PtySize {
-        rows: rows.max(1),
-        cols: cols.max(1),
-        pixel_width: 0,
-        pixel_height: 0,
+/// Open a worker's own terminal for a page.
+async fn create_attached(worker: String, cols: u16, rows: u16) -> Response {
+    use super::session_verbs as sv;
+    let refuse = |code: StatusCode, reason: &str, error: String| {
+        tracing::info!(target: "amux::terminal", session = %worker, reason, verdict = "worker_terminal_refused",
+            measured = reason != "unmeasured", n_considered = 1, "a worker's terminal was not opened");
+        (code, Json(json!({ "error": error, "reason": reason }))).into_response()
     };
-    let pair = native_pty_system()
-        .openpty(size)
-        .map_err(|e| e.to_string())?;
+    // An exact match in the list of live terminals, so no name is ever a target pattern.
+    match sv::chat_terminal_alive(&worker).await {
+        Some(true) => {}
+        Some(false) => return refuse(StatusCode::CONFLICT, "not_running", format!("{worker} has no running terminal")),
+        None => return refuse(StatusCode::SERVICE_UNAVAILABLE, "unmeasured", "the terminal server did not answer; try again".into()),
+    }
+    // Sized before the attach, so the scrollback it replays is already wrapped to
+    // this page. `resize-window` pins the size, and `latest` lets the viewer lead again.
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let (ptq, c, r) = (sv::pt(&worker), cols.to_string(), rows.to_string());
+    for args in [
+        &["resize-window", "-t", &ptq, "-x", &c, "-y", &r][..],
+        &["set-option", "-w", "-t", &ptq, "window-size", "latest"][..],
+    ] {
+        if !sv::tmux(args).await.is_some_and(|o| o.status.success()) {
+            tracing::warn!(target: "amux::terminal", session = %worker, command = args[0], verdict = "worker_terminal_presize_failed",
+                measured = true, n_considered = 1, "the attach will size the terminal itself");
+        }
+    }
+    let name = worker.clone();
+    let opened = tokio::task::spawn_blocking(move || {
+        let mut cmd = CommandBuilder::new("tmux");
+        let stq = sv::st(&name);
+        cmd.args(["attach-session", "-t", &stq]);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        // tmux refuses to attach from inside itself.
+        cmd.env_remove("TMUX");
+        cmd.env_remove("TMUX_PANE");
+        open_pty(cols, rows, cmd, Some(name))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match opened {
+        Ok(id) => {
+            tracing::info!(target: "amux::terminal", session = %worker, %id, cols, rows, verdict = "worker_terminal_opened",
+                measured = true, n_considered = 1, "a page opened a worker's own terminal");
+            tokio::spawn(close_when_unwatched(id.clone()));
+            Json(json!({ "id": id, "worker": worker })).into_response()
+        }
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "attach_failed", e),
+    }
+}
+
+/// A worker's terminal nobody is watching is closed. A socket's end closes it at
+/// once (`run_ws`); this covers a page that never opened one, or that stopped polling.
+async fn close_when_unwatched(id: String) {
+    loop {
+        tokio::time::sleep(PING_EVERY).await;
+        let unwatched = match store().lock() {
+            Ok(m) => match m.get(&id) {
+                Some(s) => s.shared.viewers.load(Ordering::SeqCst) == 0 && s.last_activity.elapsed() > GONE_AFTER,
+                None => return,
+            },
+            Err(_) => return,
+        };
+        if unwatched {
+            close(id, "unwatched").await;
+            return;
+        }
+    }
+}
+
+/// End a terminal: the shell, or the attach process (its worker runs on).
+async fn close(id: String, why: &'static str) {
+    let done = tokio::task::spawn_blocking(move || {
+        let taken = store().lock().ok().and_then(|mut m| m.remove(&id));
+        if let Some(mut s) = taken {
+            let killed = s.child.kill();
+            s.shared.alive.store(false, Ordering::SeqCst);
+            s.shared.cv.notify_all();
+            s.shared.notify.notify_one();
+            if let Some(worker) = s.worker {
+                tracing::info!(target: "amux::terminal", session = %worker, %id, why, ended = killed.is_ok(),
+                    verdict = "worker_terminal_closed", measured = true, n_considered = 1, "a page let go of a worker's terminal");
+            }
+        }
+    })
+    .await;
+    if let Err(e) = done {
+        tracing::warn!(target: "amux::terminal", error = %e, verdict = "terminal_close_failed", "closing a terminal panicked");
+    }
+}
+
+/// Keys as a worker's CLI should see them. The attach program takes a prefix
+/// key for itself (rmux: Ctrl+A and Ctrl+B; tmux: Ctrl+B) and passes it on when
+/// it comes twice. In Claude Code those are "start of line" and "run in background".
+fn for_worker(bytes: &[u8], prefixes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 2);
+    for &b in bytes {
+        out.push(b);
+        if prefixes.contains(&b) {
+            out.push(b);
+        }
+    }
+    out
+}
+
+fn attach_prefixes() -> &'static [u8] {
+    if crate::rmux::active() { &[1, 2] } else { &[2] }
+}
+
+fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
     // `$SHELL` on the host, bash as the fallback the python used. Login-ish
     // interactive shell so the pane behaves like a real terminal.
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
@@ -246,6 +373,20 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
     if let Ok(home) = std::env::var("HOME") {
         cmd.cwd(home);
     }
+    open_pty(cols, rows, cmd, None)
+}
+
+/// Run `cmd` in a new PTY and keep it under an id.
+fn open_pty(cols: u16, rows: u16, cmd: CommandBuilder, worker: Option<String>) -> Result<String, String> {
+    let size = PtySize {
+        rows: rows.max(1),
+        cols: cols.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let pair = native_pty_system()
+        .openpty(size)
+        .map_err(|e| e.to_string())?;
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     // Slave handle is not needed after spawn; dropping it lets the child own
     // the tty and makes EOF arrive on the master when the shell exits.
@@ -298,6 +439,7 @@ fn spawn_pty(cols: u16, rows: u16) -> Result<String, String> {
             child,
             shared,
             last_activity: Instant::now(),
+            worker,
         },
     );
     Ok(id)
@@ -430,7 +572,8 @@ fn write_pty(id: &str, bytes: &[u8]) -> Result<bool, String> {
     let Some(s) = map.get_mut(id) else {
         return Ok(false);
     };
-    s.writer.write_all(bytes).map_err(|e| e.to_string())?;
+    let doubled = s.worker.is_some().then(|| for_worker(bytes, attach_prefixes()));
+    s.writer.write_all(doubled.as_deref().unwrap_or(bytes)).map_err(|e| e.to_string())?;
     let _ = s.writer.flush();
     s.last_activity = Instant::now();
     Ok(true)
@@ -477,14 +620,20 @@ async fn ws(
             measured = true, n_considered = 1, "terminal socket from another origin refused");
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "cross-origin terminal socket refused" }))).into_response();
     }
-    let shared = store().lock().ok().and_then(|mut m| {
+    let found = store().lock().ok().and_then(|mut m| {
         m.get_mut(&id).map(|s| {
             s.last_activity = Instant::now();
-            s.shared.clone()
+            (s.shared.clone(), s.worker.is_some())
         })
     });
     let replay = q.replay.is_some_and(|v| v != "0");
-    upgrade.on_upgrade(move |socket| run_ws(socket, id, shared, replay))
+    upgrade.on_upgrade(move |socket| async move {
+        let of_worker = found.as_ref().is_some_and(|f| f.1);
+        run_ws(socket, id.clone(), found.map(|f| f.0), replay, of_worker).await;
+        if of_worker {
+            close(id, "socket_ended").await;
+        }
+    })
 }
 
 /// Tell the page why the socket ends, then close it. A page that already left
@@ -510,7 +659,7 @@ impl Drop for ViewerGuard {
     }
 }
 
-async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, replay: bool) {
+async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, replay: bool, of_worker: bool) {
     let (mut sink, mut stream) = socket.split();
     let Some(sh) = shared else {
         send_exit(&mut sink, json!({ "t": "exit", "reason": "gone" })).await;
@@ -530,6 +679,7 @@ async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, repl
     }
     let wsh = sh.clone();
     let writer = async move {
+        let mut beat = tokio::time::interval(PING_EVERY);
         loop {
             // Take everything produced since the last frame: under heavy
             // output one frame carries many PTY reads.
@@ -548,11 +698,32 @@ async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, repl
             }
             // notify_one stores a permit, so output that lands between the
             // take above and this await is not missed.
-            wsh.notify.notified().await;
+            tokio::select! {
+                _ = wsh.notify.notified() => {}
+                _ = beat.tick(), if of_worker => {
+                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        return;
+                    }
+                }
+            }
         }
     };
     let reader = async move {
-        while let Some(Ok(msg)) = stream.next().await {
+        loop {
+            // A live page answers every ping, so a worker's viewer is never silent this long.
+            let next = if of_worker {
+                match tokio::time::timeout(GONE_AFTER, stream.next()).await {
+                    Ok(m) => m,
+                    Err(_) => {
+                        tracing::info!(target: "amux::terminal", %id, verdict = "worker_terminal_page_vanished",
+                            measured = true, n_considered = 1, "no answer to pings; letting go of the worker's width");
+                        break;
+                    }
+                }
+            } else {
+                stream.next().await
+            };
+            let Some(Ok(msg)) = next else { break };
             match msg {
                 Message::Binary(b) => {
                     let id = id.clone();
@@ -585,15 +756,7 @@ async fn run_ws(socket: WebSocket, id: String, shared: Option<Arc<Shared>>, repl
 }
 
 async fn kill(AxPath(id): AxPath<String>) -> Response {
-    let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(mut map) = store().lock() {
-            if let Some(mut s) = map.remove(&id) {
-                let _ = s.child.kill();
-                s.shared.alive.store(false, Ordering::SeqCst);
-            }
-        }
-    })
-    .await;
+    close(id, "asked").await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -699,6 +862,13 @@ mod tests {
         if let Some(mut s) = store().lock().unwrap().remove(&id) {
             s.child.kill().ok();
         }
+    }
+
+    #[test]
+    fn prefix_keys_reach_a_workers_cli() {
+        assert_eq!(for_worker(b"/model\r", &[1, 2]), b"/model\r");
+        assert_eq!(for_worker(b"\x01a\x02", &[1, 2]), b"\x01\x01a\x02\x02", "rmux keeps Ctrl+A and Ctrl+B");
+        assert_eq!(for_worker(b"\x01a\x02", &[2]), b"\x01a\x02\x02", "tmux keeps only Ctrl+B");
     }
 
     #[test]

@@ -2832,13 +2832,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     #terminal-view .term-search .input { width:200px; max-width:46vw; height:30px; }
     #terminal-view .term-search-n { font-size:var(--fs-xs); color:var(--dim); min-width:64px; text-align:center; white-space:nowrap; }
     #terminal-view .term-search .btn { height:30px; min-width:30px; padding:0 var(--space-1-5); }
-    #terminal-view .term-keys { display:none; gap:var(--space-1); margin-top:var(--space-1-5); flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
+    .term-keys { display:none; gap:var(--space-1); margin-top:var(--space-1-5); flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
       padding-bottom:env(safe-area-inset-bottom); }
-    #terminal-view .term-keys::-webkit-scrollbar { display:none; }
-    #terminal-view .term-keys .btn { min-width:44px; min-height:44px; padding:0 var(--space-2-5); flex-shrink:0; font-family:var(--font-mono); font-size:var(--fs-md); }
-    #terminal-view .term-keys .btn.active { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+    .term-keys::-webkit-scrollbar { display:none; }
+    .term-keys .btn { min-width:44px; min-height:44px; padding:0 var(--space-2-5); flex-shrink:0; font-family:var(--font-mono); font-size:var(--fs-md); }
+    .term-keys .btn.active { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
     /* The keys a phone keyboard lacks, on a touch screen or a phone-width window. */
-    @media (hover:none) and (pointer:coarse), (max-width:600px) { #terminal-view .term-keys { display:flex; } }
+    @media (hover:none) and (pointer:coarse), (max-width:600px) { .term-keys { display:flex; } }
     #terminal-view .term-container .xterm-viewport::-webkit-scrollbar { width:9px; }
     #terminal-view .term-container .xterm-viewport::-webkit-scrollbar-thumb { background:var(--border); border-radius:var(--radius-md); }
     #terminal-view .term-placeholder { display:flex; flex-direction:column; align-items:center; justify-content:center;
@@ -3901,6 +3901,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <span class="psp-btn-lbl">Split</span><span class="psp-btn-caret" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
         <svg class="psp-ico-folder" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       </button>
+      <button class="btn peek-toolbar-btn" id="peek-input-mode-btn" onclick="_wtToggle()" title="Type straight into the terminal" aria-label="Type in terminal" aria-pressed="false" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg>
+      </button>
       <button class="btn peek-toolbar-btn" id="peek-find-toggle" onclick="togglePeekFind()" title="Find in terminal" aria-label="Find in terminal" aria-expanded="false" aria-controls="peek-search-wrap">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
       </button>
@@ -3915,7 +3918,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="peek-find-wrap" id="peek-search-wrap" hidden>
       <input class="search-input" id="peek-search" type="search" placeholder="Find in terminal…" aria-label="Find in terminal" autocomplete="off" autocorrect="off"
         oninput="_peekSearchTyped(this.value)"
-        onkeydown="if(event.key==='Enter'){event.preventDefault();_peekSearchFlush();if(!_peekMatches.length&&!_peekTabMode()){_peekDeepSearch();}else{event.shiftKey?peekSearchPrev():peekSearchNext();}}else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();togglePeekFind(false);}">
+        onkeydown="if(event.key==='Enter'){event.preventDefault();_peekSearchFlush();if(!_peekMatches.length&&!_peekTabMode()&&!_wtShown()){_peekDeepSearch();}else{event.shiftKey?peekSearchPrev():peekSearchNext();}}else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();togglePeekFind(false);}">
       <span class="peek-find-count" id="peek-search-count" aria-live="polite"></span>
       <button class="search-clear" onclick="clearPeekSearch();document.getElementById('peek-search').focus()" title="Clear search" aria-label="Clear terminal search"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       <div class="peek-deep-results" id="peek-deep-results" hidden></div>
@@ -3993,9 +3996,23 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="peek-output-wrap">
       <div id="peek-body" class="overlay-body"></div>
+      <!-- The worker's own terminal, typed into directly (app.js _wtSync). -->
+      <div id="peek-term" class="peek-term"></div>
     </div>
     <div id="peek-status" class="overlay-status" onclick="_peekGeoDebug()" title="Tap for layout debug"></div>
     <div class="peek-cmd-bar">
+      <div id="peek-term-keys" class="term-keys" role="toolbar" aria-label="Terminal keys" onpointerdown="if(event.target.closest('button'))event.preventDefault()">
+        <button class="btn" onclick="_wtKey('esc')" aria-label="Escape">esc</button>
+        <button class="btn" id="peek-term-ctrl" onclick="_wtKey('ctrl')" aria-label="Control, applies to the next key">ctrl</button>
+        <button class="btn" onclick="_wtKey('tab')" aria-label="Tab">tab</button>
+        <button class="btn" onclick="_wtKey('shift-tab')" aria-label="Shift Tab">&#x21e7;tab</button>
+        <button class="btn" onclick="_wtKey('ctrl-c')" aria-label="Control C, interrupt">^C</button>
+        <button class="btn" onclick="_wtKey('up')" aria-label="Up arrow">&uarr;</button>
+        <button class="btn" onclick="_wtKey('down')" aria-label="Down arrow">&darr;</button>
+        <button class="btn" onclick="_wtKey('left')" aria-label="Left arrow">&larr;</button>
+        <button class="btn" onclick="_wtKey('right')" aria-label="Right arrow">&rarr;</button>
+        <button class="btn" onclick="_wtKey('/')" aria-label="Slash">/</button>
+      </div>
       <button class="peek-cmd-toggle" id="peek-cmd-toggle" onclick="togglePeekCmd()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg> Send command</button>
       <button class="btn btn-sm" id="peek-pending-pill" onclick="setPeekTab('messages')" style="display:none;margin:0 auto var(--space-1);" title="Messages queued locally — will send when the server is reachable. Tap to view."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg> queued</button>
       <div class="peek-cmd-row open" id="peek-cmd-row" style="flex-wrap:wrap;">

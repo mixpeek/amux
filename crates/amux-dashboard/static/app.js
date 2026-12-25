@@ -10783,6 +10783,7 @@ function _renderPeekWorkerActions(s) {
   const html = '<div class="peek-more-item" id="peek-focus-btn" role="menuitem" '
     + 'onclick="event.stopPropagation();_closePeekMore();togglePeekFocus()">'
     + '<span class="mi">' + _icon('chevron-up') + '</span>Focus mode</div>'
+    + _wtMenuItem(s)
     + '<div class="peek-more-sep"></div>'
     + _renderWorkerActionMenu(s, 'peek')
     + '<div class="peek-more-sep"></div>'
@@ -12924,14 +12925,13 @@ function _applyTabVisibility() {
 }
 
 let _tabCustomizerOpen = false;
-let _tabMenuSortable = null;
 
 function toggleTabCustomizer() {
   _tabCustomizerOpen = !_tabCustomizerOpen;
   const menu = document.getElementById('tab-customizer-menu');
   if (!menu) return;
   if (_tabCustomizerOpen) {
-    _renderTabCustomizerMenu();
+    _tabListRender('global');
     menu.style.display = '';
     _capTabCustomizerHeight(menu);
     _tabCustBeacon(menu, 'global');
@@ -12989,40 +12989,105 @@ function _capTabCustomizerHeight(menu) {
   } catch (e) { /* a cap we cannot compute must not stop the menu opening */ }
 }
 
-function _renderTabCustomizerMenu() {
-  const menu = document.getElementById('tab-customizer-menu');
+// ── ONE TAB LIST (owner, 2026-12-25: "global and worker tabs dropdown thing
+// should be the same component obviously different values"). The ⊞ of the main
+// bar and the ⊞ of a worker's tabs draw this list; what differs is here. Each
+// getter reads the live layout, which presets and server prefs replace whole.
+const _TAB_LISTS = {
+  global: {
+    menu: 'tab-customizer-menu', search: 'tab-cust-search', attr: 'data-tab-id', close: 'closeTabCustomizer()',
+    head: '<button type="button" class="btn tab-cust-view" onclick="closeTabCustomizer();_viewOpen()">Your view…</button>', pinned: '',
+    tabs: () => ALL_TABS, order: () => tabOrder, hidden: () => hiddenTabs, required: t => !!t.required,
+    marked: 'board',   // hidden only by a person's own uncheck (_honourBoardHide)
+    leave: ids => {
+      const grid = ids.includes('grid') && document.getElementById('grid-view')?.classList.contains('active');
+      if (ids.includes(activeView) || grid) switchView('sessions');
+    },
+    save: () => { _saveHiddenTabs(); _applyTabVisibility(); },
+    reorder: ids => { tabOrder = ids; _saveTabOrder(); _applyTabVisibility(); },
+  },
+  peek: {
+    menu: 'peek-tab-customizer-menu', search: 'peek-tab-cust-search', attr: 'data-ptab-id', close: 'closePeekTabCustomizer()',
+    head: '', pinned: 'Terminal (pinned)',
+    tabs: () => PEEK_TABS, order: () => peekTabOrder, hidden: () => peekHiddenTabs, required: t => PEEK_REQUIRED_TABS.has(t.id),
+    marked: 'issues',   // the same, for a worker's Board (_honourPeekBoardHide)
+    leave: ids => { if (ids.includes(_peekTab)) setPeekTab('terminal'); },
+    save: () => { _savePeekTabPrefs(); _applyPeekTabVisibility(); },
+    reorder: ids => { peekTabOrder = ids; _savePeekTabPrefs(); _applyPeekTabVisibility(); },
+  },
+};
+const _tabListSortables = {};
+function _tabListRender(which) {
+  const L = _TAB_LISTS[which], menu = document.getElementById(L.menu);
   if (!menu) return;
-  const orderedTabs = tabOrder.map(id => ALL_TABS.find(t => t.id === id)).filter(Boolean);
-  let html = '<button type="button" class="btn tab-cust-view" onclick="closeTabCustomizer();_viewOpen()">Your view…</button><div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
-    + '<input type="text" id="tab-cust-search" class="input" placeholder="Filter tabs…" '
-    + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterTabCustomizer(this.value)">'
-    + _tabCustCloseHtml('closeTabCustomizer()')
-    + '</div>';
-  html += orderedTabs.map(t => {
-    const checked = !hiddenTabs.has(t.id);
-    const req = t.required ? ' required' : '';
-    const disabled = t.required ? ' disabled' : '';
-    return `<label class="tab-customizer-item${req}" data-tab-id="${t.id}" onclick="event.stopPropagation()">
-      <span class="tab-drag-handle" title="Drag to reorder" style="cursor:grab;color:var(--dim);padding:0 var(--space-1) 0 0;font-size:var(--fs-md);">${_icon('grip-vertical')}</span>
-      <input type="checkbox" ${checked ? 'checked' : ''}${disabled} onchange="toggleTabVisibility('${t.id}',this.checked)">
-      ${t.label}
-    </label>`;
-  }).join('');
-  html += _layoutPresetSectionHtml('global');
-  menu.innerHTML = html;
-  requestAnimationFrame(() => { const s = document.getElementById('tab-cust-search'); if (s) s.focus(); });
-  _loadLayoutPresetList('global');
-  // Init Sortable on menu for drag-to-reorder (only on tab items, not preset
-  // section). Destroy any prior instance first — the menu re-renders on every
-  // toggle, and stacking a fresh Sortable each time left multiple drag handlers
-  // bound to the same node.
-  if (_tabMenuSortable) { try { _tabMenuSortable.destroy(); } catch(e) {} }
-  _tabMenuSortable = _tabMenuSortableCreate(menu, 'global', '.tab-customizer-item', () => {
-    const ids = [...menu.querySelectorAll('.tab-customizer-item[data-tab-id]')].map(el => el.dataset.tabId);
-    tabOrder = [...new Set(ids)];
-    _saveTabOrder();
-    _applyTabVisibility();
-  });
+  const rows = L.order().map(id => L.tabs().find(t => t.id === id)).filter(Boolean);
+  menu.innerHTML = L.head
+    + '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
+    + '<input type="text" id="' + L.search + '" class="input" placeholder="Filter tabs…" aria-label="Filter tabs" '
+    + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_tabListFilter(\'' + which + '\',this.value)">'
+    + _tabCustCloseHtml(L.close)
+    + '<label class="tab-cust-all"><input type="checkbox" onchange="_tabListAll(\'' + which + '\',this.checked)"><span class="tab-cust-all-lbl"></span><span class="tab-cust-all-n"></span></label>'
+    + '</div>'
+    + (L.pinned ? '<div class="tab-customizer-item required" onclick="event.stopPropagation()"><span class="tab-drag-handle">' + _icon('pin') + '</span>'
+      + '<input type="checkbox" checked disabled> ' + esc(L.pinned) + '</div>' : '')
+    + rows.map(t => '<label class="tab-customizer-item' + (L.required(t) ? ' required' : '') + '" ' + L.attr + '="' + t.id + '" onclick="event.stopPropagation()">'
+      + '<span class="tab-drag-handle" title="Drag to reorder">' + _icon('grip-vertical') + '</span>'
+      + '<input type="checkbox"' + (L.required(t) ? ' disabled' : '') + ' onchange="_tabListSet(\'' + which + '\',[\'' + t.id + '\'],this.checked)"> ' + esc(t.label) + '</label>').join('')
+    + _layoutPresetSectionHtml(which);
+  _tabListSync(which);
+  requestAnimationFrame(() => { const q = document.getElementById(L.search); if (q) q.focus(); });
+  _loadLayoutPresetList(which);
+  // The list renders on every open; a second Sortable on the same node would drag twice.
+  if (_tabListSortables[which]) { try { _tabListSortables[which].destroy(); } catch (e) { console.warn('[tabs] old drag handler not removed', e); } }
+  _tabListSortables[which] = _tabMenuSortableCreate(menu, which, '.tab-customizer-item[' + L.attr + ']', () =>
+    L.reorder([...new Set([...menu.querySelectorAll('.tab-customizer-item[' + L.attr + ']')].map(el => el.getAttribute(L.attr)))]));
+}
+// The rows a person can turn on or off, and of those, the ones the filter keeps.
+function _tabListRows(which) {
+  const L = _TAB_LISTS[which], menu = document.getElementById(L.menu);
+  return menu ? [...menu.querySelectorAll('.tab-customizer-item[' + L.attr + ']:not(.required)')].filter(el => el.style.display !== 'none') : [];
+}
+// Every checkbox, and the All one, as the layout is now. In place, so the
+// filter, the scroll and the focus stay where they are.
+function _tabListSync(which) {
+  const L = _TAB_LISTS[which], menu = document.getElementById(L.menu), all = menu && menu.querySelector('.tab-cust-all');
+  if (!all) return;
+  for (const t of L.tabs()) {
+    const box = menu.querySelector('[' + L.attr + '="' + t.id + '"] input');
+    if (box) box.checked = L.required(t) || !L.hidden().has(t.id);
+  }
+  const rows = _tabListRows(which), on = rows.filter(el => el.querySelector('input').checked).length, box = all.querySelector('input');
+  box.checked = !!rows.length && on === rows.length;
+  box.indeterminate = on > 0 && on < rows.length;
+  box.disabled = !rows.length;
+  all.querySelector('.tab-cust-all-lbl').textContent = document.getElementById(L.search).value.trim() ? 'All matching' : 'All tabs';
+  all.querySelector('.tab-cust-all-n').textContent = on + ' of ' + rows.length + ' on';
+}
+function _tabListFilter(which, q) {
+  const menu = document.getElementById(_TAB_LISTS[which].menu);
+  if (!menu) return;
+  const lc = (q || '').trim().toLowerCase();
+  menu.querySelectorAll('.tab-customizer-item').forEach(el => { el.style.display = !lc || el.textContent.toLowerCase().includes(lc) ? '' : 'none'; });
+  const preset = menu.querySelector('.tab-preset-section');
+  if (preset) preset.style.display = lc ? 'none' : '';
+  _tabListSync(which);
+}
+function _tabListAll(which, show) {
+  const L = _TAB_LISTS[which], ids = _tabListRows(which).map(el => el.getAttribute(L.attr));
+  _tabListSet(which, ids, show);
+  amuxTrack('tabs_all', { which, on: !!show, measured: true, n_considered: ids.length, ver: APP_VER });
+}
+function _tabListSet(which, ids, show) {
+  const L = _TAB_LISTS[which];
+  ids = ids.filter(id => { const t = L.tabs().find(x => x.id === id); return t && !L.required(t); });
+  if (!ids.length) return;
+  // A tab is left before it is hidden, so nobody stays on a view with no tab.
+  if (!show) L.leave(ids);
+  for (const id of ids) {
+    for (const key of id === L.marked ? [id, id + '!'] : [id]) { if (show) L.hidden().delete(key); else L.hidden().add(key); }
+  }
+  L.save();
+  _tabListSync(which);
 }
 
 // ONE LIVE SORTABLE DRAG OWNS THE PAGE. Sortable keeps the drag in progress in
@@ -13122,30 +13187,6 @@ function _tabMenuSortableCreate(menu, which, draggable, onReorder) {
       if (evt.oldIndex !== evt.newIndex) onReorder();
     }
   });
-}
-
-function _filterTabCustomizer(q) {
-  const menu = document.getElementById('tab-customizer-menu');
-  if (!menu) return;
-  const lc = (q || '').trim().toLowerCase();
-  menu.querySelectorAll('.tab-customizer-item[data-tab-id]').forEach(el => {
-    const label = (el.textContent || '').toLowerCase();
-    el.style.display = !lc || label.includes(lc) ? '' : 'none';
-  });
-  const preset = menu.querySelector('.tab-preset-section');
-  if (preset) preset.style.display = lc ? 'none' : '';
-}
-
-function _filterPeekTabCustomizer(q) {
-  const menu = document.getElementById('peek-tab-customizer-menu');
-  if (!menu) return;
-  const lc = (q || '').trim().toLowerCase();
-  menu.querySelectorAll('.tab-customizer-item').forEach(el => {
-    const label = (el.textContent || '').toLowerCase();
-    el.style.display = !lc || label.includes(lc) ? '' : 'none';
-  });
-  const preset = menu.querySelector('.tab-preset-section');
-  if (preset) preset.style.display = lc ? 'none' : '';
 }
 
 // ── Peek (session) tab customizer (AMUX-2185) ──────────────────────────────
@@ -13385,7 +13426,7 @@ function _tabCustBeacon(menu, which, extra) {
   } catch (e) {}
 }
 
-let _peekTabCustomizerOpen = false, _peekTabMenuSortable = null;
+let _peekTabCustomizerOpen = false;
 function _peekCustOutside(e) {
   const menu = document.getElementById('peek-tab-customizer-menu');
   const btn = document.getElementById('peek-tab-customize');
@@ -13419,7 +13460,7 @@ function togglePeekTabCustomizer(ev) {
   const menu = document.getElementById('peek-tab-customizer-menu');
   if (!menu) return;
   if (_peekTabCustomizerOpen) {
-    _renderPeekTabCustomizer();
+    _tabListRender('peek');
     // DISPLAY FIRST, THEN MEASURE, THEN PLACE. The old order positioned the menu
     // while it was still display:none, so it could not measure itself and clamped
     // against a HARDCODED 230px assumed width. The menu is not 230px — it measured
@@ -13521,63 +13562,6 @@ function _placePeekTabCustomizer() {
     }
   } catch (e) {}
 }
-function _renderPeekTabCustomizer() {
-  const menu = document.getElementById('peek-tab-customizer-menu');
-  if (!menu) return;
-  const ordered = peekTabOrder.map(id => PEEK_TABS.find(t => t.id === id)).filter(Boolean);
-  let html = '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
-    + '<input type="text" id="peek-tab-cust-search" class="input" placeholder="Filter tabs\u2026" '
-    + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterPeekTabCustomizer(this.value)">'
-    + _tabCustCloseHtml('closePeekTabCustomizer()')
-    + '</div>';
-  html += '<div class="tab-customizer-item required" onclick="event.stopPropagation()" style="opacity:0.7;">'
-    + ('<span style="padding:0 var(--space-1) 0 0;color:var(--dim);">' + _icon('pin') + '</span><input type="checkbox" checked disabled> Terminal (pinned)</div>');
-  html += ordered.map(t => {
-    const req = PEEK_REQUIRED_TABS.has(t.id);
-    const checked = req || !peekHiddenTabs.has(t.id);
-    return '<label class="tab-customizer-item' + (req ? ' required' : '') + '" data-ptab-id="' + t.id + '" onclick="event.stopPropagation()">'
-      + '<span class="tab-drag-handle" style="cursor:grab;color:var(--dim);padding:0 var(--space-1) 0 0;font-size:var(--fs-md);">\u2807</span>'
-      + '<input type="checkbox" ' + (checked ? 'checked' : '') + (req ? ' disabled' : '') + ' onchange="togglePeekTabVisibility(\'' + t.id + '\',this.checked)"> ' + t.label + '</label>';
-  }).join('');
-  html += _layoutPresetSectionHtml('peek');
-  menu.innerHTML = html;
-  requestAnimationFrame(() => { const s = document.getElementById('peek-tab-cust-search'); if (s) s.focus(); });
-  _loadLayoutPresetList('peek');
-  if (_peekTabMenuSortable) { try { _peekTabMenuSortable.destroy(); } catch(e) {} }
-  _peekTabMenuSortable = _tabMenuSortableCreate(menu, 'peek', '.tab-customizer-item[data-ptab-id]', () => {
-    peekTabOrder = [...new Set([...menu.querySelectorAll('.tab-customizer-item[data-ptab-id]')].map(el => el.dataset.ptabId))];
-    _savePeekTabPrefs(); _applyPeekTabVisibility();
-  });
-}
-function togglePeekTabVisibility(id, show) {
-  if (PEEK_REQUIRED_TABS.has(id)) show = true;
-  if (show) { peekHiddenTabs.delete(id); if (id === 'issues') peekHiddenTabs.delete('issues!'); }
-  else {
-    if (_peekTab === id) setPeekTab('terminal');
-    peekHiddenTabs.add(id);
-    if (id === 'issues') peekHiddenTabs.add('issues!');   // explicit owner hide (_honourPeekBoardHide)
-  }
-  _savePeekTabPrefs(); _applyPeekTabVisibility();
-}
-
-function toggleTabVisibility(id, show) {
-  const tab = ALL_TABS.find(t => t.id === id);
-  if (!tab || tab.required) return;
-  if (show) {
-    hiddenTabs.delete(id);
-    if (id === 'board') hiddenTabs.delete('board!');
-  } else {
-    // If hiding the currently active tab, switch to sessions first
-    const gridActive = id === 'grid' && document.getElementById('grid-view')?.classList.contains('active');
-    if (activeView === id || gridActive) switchView('sessions');
-    hiddenTabs.add(id);
-    if (id === 'board') hiddenTabs.add('board!');   // explicit owner hide (_honourBoardHide)
-  }
-  _saveHiddenTabs();
-  _applyTabVisibility();
-  _renderTabCustomizerMenu();
-}
-
 // ── Layout presets (save/load/share tab configuration) ──
 // Two lists share this code and the server table: `global` is the homepage tab
 // bar, `peek` the worker view's tabs (owner, 2026-10-24). Presets live server
@@ -13608,7 +13592,7 @@ function _loadLayoutPresetList(scope) {
   }).catch(() => {});
 }
 function _rerenderLayoutPresetMenu(scope) {
-  if (scope === 'peek') _renderPeekTabCustomizer(); else _renderTabCustomizerMenu();
+  _tabListRender(scope);
 }
 async function saveLayoutPreset(scope = 'global') {
   const name = ((await showPrompt('Preset name:', scope === 'peek' ? 'e.g. Review' : '')) || '').trim();
@@ -13641,7 +13625,7 @@ async function loadLayoutPreset(name, scope = 'global') {
     if (peekHiddenTabs.has(_peekTab)) setPeekTab('terminal');
     _savePeekTabPrefs();
     _applyPeekTabVisibility();
-    _renderPeekTabCustomizer();
+    _tabListRender('peek');
     return;
   }
   hiddenTabs = _honourBoardHide(new Set(p.hidden));
@@ -13655,7 +13639,7 @@ async function loadLayoutPreset(name, scope = 'global') {
   _saveHiddenTabs();
   _saveTabOrder();
   _applyTabVisibility();
-  _renderTabCustomizerMenu();
+  _tabListRender('global');
 }
 
 async function deleteLayoutPreset(name, scope = 'global') {
@@ -20417,6 +20401,7 @@ async function _peekChatSet(on) {
 // then. A new worker is not in it yet, so with Chat on by default the panel stayed
 // over the composer after the list caught up. Every fresh list settles it.
 function _peekChatStateSync() {
+  _wtSync();
   if (_peekTab !== 'chat' || !peekSession) return;
   // A list without this worker says nothing about its Chat switch (a partial
   // or failed read). Flipping to the Off panel on it unmounted the chat and
@@ -20532,6 +20517,7 @@ function setPeekTab(tab) {
     refreshPeek(false);
   }
   _peekComposerSwap();
+  _wtSync();
   // The chips and Send/Queue follow the composer's target (worker or chat).
   { const c = document.getElementById('peek-chips'); if (c) renderChips(c, '', true); }
   _syncComposerPending();
@@ -23054,6 +23040,7 @@ function _paintCachedPeek(cached) {
   // never sets lastPeekHTML, so without this the 30ms open-time cache paint
   // won the race often enough to replace a chat with its terminal snapshot.
   if (peekSession && _workerRenderer(peekSession) !== 'terminal') return false;
+  if (_wtShown()) return false;   // the terminal draws itself
   _peekHistoryRaw = cached.history || '';
   _peekModePainted = null;
   _peekHistoryHTML = cached.history ? _peekHistHtmlFor(cached.history) : (cached.histHTML || '');
@@ -23193,6 +23180,315 @@ async function _chatCacheSave(name, messages) {
 async function _chatCacheGet(name) {
   try { return await _idb.get(_CHAT_CACHE_KEY(name)); } catch (e) { return null; }
 }
+
+// ── Typing straight into a worker's terminal (owner, 2026-12-25: "make it easy
+// to type into the input via worker as if ur typing into term, so for example
+// typing / does all the model native stuff") ──
+// A choice of input for the worker view, one per device: the message box (the
+// default), or the terminal itself. In the terminal, this pane is an xterm on
+// the worker's own terminal (POST /api/terminal/create {worker}), so /, @, Tab,
+// Esc, pickers and shortcuts are the CLI's own. Every worker view is this one
+// overlay (Workspace tiles, splits and pop-outs load it by ?peekEmbed=), so the
+// choice reaches all of them; a change in one follows in the rest ('storage').
+//
+// The page holds no state worth keeping: the worker's terminal outlives it, so
+// a dropped socket opens a new view, which replays the scrollback. The server
+// lets go of the worker's width when the socket ends.
+const _WT_KEY = 'amux_worker_input';   // 'terminal', or absent for the message box
+const _wt = { name: null, term: null, fit: null, search: null, out: null, send: null, ro: null, ws: null, id: null,
+  gen: 0, state: '', ctrl: false, fails: 0, timer: 0, sizeTimer: 0, triedAt: 0 };
+
+function _wtOn() {
+  try { return localStorage.getItem(_WT_KEY) === 'terminal'; } catch (e) { _termQuiet('local storage unavailable', e); return false; }
+}
+// The worker whose terminal should be on screen as a terminal now, or null.
+function _wtTarget() {
+  if (!peekSession || !_wtOn() || (_peekTab !== 'terminal' && _peekTab !== 'cli')) return null;
+  return _peekShowsTerminal(peekSession) ? peekSession : null;
+}
+function _wtShown() { return !!_wt.name && _wt.name === _wtTarget(); }
+
+function _wtSet(on) {
+  try { if (on) localStorage.setItem(_WT_KEY, 'terminal'); else localStorage.removeItem(_WT_KEY); }
+  catch (e) { showToast('This browser does not keep settings, so the input cannot be switched'); return; }
+  amuxTrack('worker_input', { on: !!on, session: peekSession, measured: true, n_considered: 1, ver: APP_VER });
+  _wtSync();
+  const s = sessions.find(x => x.name === peekSession);
+  if (s) _renderPeekWorkerActions(s);   // the menu names the other input
+  if (!on && window.matchMedia('(hover: hover) and (pointer: fine)').matches) document.getElementById('peek-cmd-input')?.focus({ preventScroll: true });
+}
+function _wtMenuItem(s) {
+  if (!s || !_peekShowsTerminal(s.name)) return '';
+  return '<div class="peek-more-item" id="peek-input-mode-item" data-peek-action="input-mode" role="menuitem" '
+    + 'onclick="event.stopPropagation();_closePeekMore();_wtToggle()"><span class="mi">' + _icon(_wtOn() ? 'message-square' : 'terminal') + '</span>'
+    + (_wtOn() ? 'Use the message box' : 'Type in terminal') + '</div>';
+}
+function _wtToggle() { _wtSet(!_wtOn()); }
+window.addEventListener('storage', e => { if (e.key === _WT_KEY) _wtSync(); });
+
+// The one place that opens and closes the terminal: called when the worker, the
+// tab, the choice or the worker list changes.
+function _wtSync() {
+  const want = _wtTarget(), ov = document.getElementById('peek-overlay');
+  if (ov) { if (want) ov.dataset.input = 'terminal'; else delete ov.dataset.input; }
+  const btn = document.getElementById('peek-input-mode-btn');
+  if (btn) {
+    btn.hidden = !peekSession || (_peekTab !== 'terminal' && _peekTab !== 'cli') || !_peekShowsTerminal(peekSession);
+    btn.setAttribute('aria-pressed', String(!!want));
+    btn.title = want ? 'Typing goes straight to the terminal. Switch to the message box' : 'Type straight into the terminal';
+    btn.setAttribute('aria-label', 'Type in terminal');
+  }
+  if (want === _wt.name) return;
+  const had = _wt.name;
+  _wtClose();
+  if (want) { _wt.name = want; _wtOpen(); }
+  else if (had && had === peekSession) refreshPeek(false);   // the frames were not being read
+}
+
+function _wtMake(host) {
+  host.innerHTML = '';
+  let size = 14;
+  try { size = parseInt(localStorage.getItem('amux_term_fontsize')) || (window.innerWidth <= 600 ? 11 : 14); } catch (e) { _termQuiet('local storage unavailable', e); }
+  const term = new Terminal(_xtermOptions(size));
+  _wt.term = term;
+  _themeXterms.add(term);
+  _wt.fit = new FitAddon.FitAddon();
+  term.loadAddon(_wt.fit);
+  term.loadAddon(new WebLinksAddon.WebLinksAddon(_termLinkOpen));
+  term.open(host);
+  _lazyLib('xtermExtras').then(() => {
+    if (_wt.term !== term) return;
+    _wt.search = _xtermAddons(term).search;
+    if (_wt.search) _wt.search.onDidChangeResults(r => {
+      const n = document.getElementById('peek-search-count');
+      if (n && _wtShown()) n.textContent = !peekSearchQuery.trim() ? '' : r && r.resultCount ? ((r.resultIndex + 1) || '?') + '/' + r.resultCount : '0';
+    });
+    _xtermWebgl(term);
+  }).catch(e => console.warn('[amux] worker terminal: renderer/search addons did not load', e));
+  _wt.out = _termWriter(() => (_wt.term === term ? term : null));
+  _wt.send = _termInputSender(() => _wt.id, () => (_wt.ws && _wt.ws.readyState === 1 ? _wt.ws : null));
+  term.attachCustomKeyEventHandler(_wtKeyHandler);
+  term.onData(d => {
+    if (_wt.ctrl && d.length === 1) { d = _termCtrlByte(d); _wtCtrl(false); }
+    if (_wt.id) _wt.send(d);
+  });
+  term.onResize(({ cols, rows }) => { clearTimeout(_wt.sizeTimer); _wt.sizeTimer = setTimeout(() => _wtSize(cols, rows), 150); });
+  let t = 0;
+  _wt.ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(_wtFit, 80); });
+  _wt.ro.observe(host);
+  _wtFit();
+}
+// A hidden pane measures as nothing; fitting then would shrink the worker.
+function _wtFit() {
+  const host = document.getElementById('peek-term');
+  if (!_wt.fit || !host || host.clientWidth < 40 || host.clientHeight < 40) return;
+  try { _wt.fit.fit(); } catch (e) { _termQuiet('fit', e); }
+}
+function _wtSize(cols, rows) {
+  if (!_wt.id) return;
+  if (_wt.ws && _wt.ws.readyState === 1) { _wt.ws.send(JSON.stringify({ t: 'resize', cols, rows })); return; }
+  fetch(API + '/api/terminal/' + _wt.id + '/resize', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cols, rows }) }).catch(e => _termQuiet('resize', e));
+}
+function _wtStatus(text) { const st = document.getElementById('peek-status'); if (st) st.textContent = text; }
+
+async function _wtOpen() {
+  const name = _wt.name, gen = ++_wt.gen, host = document.getElementById('peek-term');
+  if (!name || !host) return;
+  clearTimeout(_wt.timer);
+  _wt.state = 'opening'; _wt.triedAt = Date.now();
+  _wtStatus(_wt.fails ? 'Reconnecting…' : 'Opening the terminal…');
+  // The grid is measured in the real face; without it the fallback's width is used.
+  try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { _termQuiet('font', e); }
+  if (gen !== _wt.gen) return;
+  if (!_wt.term) _wtMake(host);
+  let d = {};
+  try {
+    const r = await fetch(API + '/api/terminal/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
+      body: JSON.stringify({ worker: name, cols: _wt.term.cols, rows: _wt.term.rows }) });
+    d = await r.json().catch(() => ({}));
+    if (!d.id && !d.error) d.error = 'HTTP ' + r.status;
+  } catch (e) { d = { error: e.message || String(e), reason: 'network' }; }
+  if (gen !== _wt.gen) { if (d.id) _wtRelease(d.id); return; }
+  if (!d.id) {
+    if (d.reason === 'network' || d.reason === 'unmeasured') return _wtRetry();
+    return _wtEnded(d.reason || 'refused', d.error);
+  }
+  _wt.id = d.id;
+  _wtStream(d.id, gen);
+}
+function _wtRelease(id) {
+  fetch(API + '/api/terminal/' + id, { method: 'DELETE', keepalive: true, _skipOutbox: true }).catch(e => _termQuiet('release', e));
+}
+function _wtRetry() {
+  _wt.id = null; _wt.ws = null; _wt.state = 'waiting';
+  _wtStatus('Reconnecting…');
+  clearTimeout(_wt.timer);
+  _wt.timer = setTimeout(_wtOpen, Math.min(8000, 500 * 2 ** _wt.fails++));
+}
+// First bytes of a view replace what the last one drew: they are the whole scrollback.
+function _wtLive() {
+  _wt.state = 'open'; _wt.fails = 0;
+  _wt.out.clear(); _wt.term.reset();
+  _wtStatus('Terminal · keys go straight to ' + _wt.name);
+  const a = document.activeElement, fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  if (fine && (!a || a === document.body || a.closest('#peek-cmd-row, #peek-term, #peek-input-mode-btn'))) _wt.term.focus();
+}
+function _wtStream(id, gen) {
+  let ws = null, opened = false, first = true;
+  const got = u8 => { if (first) { first = false; _wtLive(); } _wt.out.push(u8); };
+  const poll = async () => {
+    while (gen === _wt.gen) {
+      try {
+        const d = await (await fetch(API + '/api/terminal/' + id + '/output?wait=25')).json();
+        if (gen !== _wt.gen) return;
+        if (d.data) got(_termBytes(d.data));
+        if (!d.alive) return _wtEnded('exited');
+      } catch (e) { if (gen === _wt.gen) _wtRetry(); return; }
+    }
+  };
+  let usePoll = typeof WebSocket === 'undefined';
+  try { usePoll = usePoll || localStorage.getItem('amux_term_transport') === 'poll'; } catch (e) { _termQuiet('local storage unavailable', e); }
+  if (usePoll) { poll(); return; }
+  try { ws = new WebSocket(_termWsUrl(id, false)); } catch (e) { _termQuiet('socket', e); poll(); return; }
+  ws.binaryType = 'arraybuffer';
+  _wt.ws = ws;
+  ws.onopen = () => { opened = true; if (gen === _wt.gen) _wtSize(_wt.term.cols, _wt.term.rows); };
+  ws.onmessage = e => {
+    if (gen !== _wt.gen) return;
+    if (typeof e.data !== 'string') { got(new Uint8Array(e.data)); return; }
+    let m = null; try { m = JSON.parse(e.data); } catch (err) { _termQuiet('unreadable socket message', err); }
+    if (m && m.t === 'exit') { if (m.reason === 'gone') _wtRetry(); else _wtEnded('exited'); }
+  };
+  ws.onclose = () => {
+    if (gen !== _wt.gen || _wt.ws !== ws) return;
+    _wt.ws = null;
+    if (!opened) { _termBeacon('ws-unavailable', { verdict: 'long_poll_fallback', surface: 'worker' }); poll(); return; }
+    _wtRetry();
+  };
+}
+// The worker's terminal is not there: say why, and offer both ways on.
+function _wtEnded(reason, error) {
+  _wt.gen++; clearTimeout(_wt.timer);
+  const ws = _wt.ws; _wt.ws = null; if (ws) ws.close();
+  _wt.id = null; _wt.state = 'ended';
+  _termBeacon('worker-terminal-ended', { verdict: 'worker_terminal_' + reason, session: _wt.name });
+  _wtDispose();
+  const s = sessions.find(x => x.name === _wt.name), running = !!(s && s.running), host = document.getElementById('peek-term');
+  const cli = _peekTab === 'cli';
+  const text = reason !== 'exited' && reason !== 'not_running' ? 'The terminal did not open: ' + (error || reason)
+    : cli ? (_peekCli.msg || 'The terminal is closed.')
+    : running ? 'This worker is running, but not in a terminal amux can open here.' : 'This worker is stopped.';
+  _wtStatus('');
+  if (host) host.innerHTML = '<div class="peek-cli-closed" role="status"><p>' + esc(text) + '</p>'
+    + (cli ? '<button class="btn primary" onclick="_peekCliOpen(true)">Open terminal</button>'
+      : running ? '<button class="btn primary" onclick="_wtOpen()">Try again</button>'
+      : '<button class="btn primary" onclick="doStart(peekSession)">Start worker</button>')
+    + '<button class="btn" onclick="_wtSet(false)">Use the message box</button></div>';
+}
+function _wtDispose() {
+  if (_wt.ro) _wt.ro.disconnect();
+  if (_wt.out) _wt.out.clear();
+  if (_wt.term) { _themeXterms.delete(_wt.term); _wt.term.dispose(); }
+  clearTimeout(_wt.sizeTimer);
+  Object.assign(_wt, { term: null, fit: null, search: null, out: null, send: null, ro: null });
+  _wtCtrl(false);
+}
+function _wtClose() {
+  if (!_wt.name) return;
+  _wt.gen++; clearTimeout(_wt.timer);
+  const ws = _wt.ws, id = _wt.id;
+  Object.assign(_wt, { ws: null, id: null, name: null, state: '', fails: 0 });
+  if (ws) ws.close();
+  if (id) _wtRelease(id);
+  _wtDispose();
+  const host = document.getElementById('peek-term'); if (host) host.innerHTML = '';
+}
+// The worker view's own poll, while the terminal is up: it reads no frames, and
+// reopens the terminal when a stopped worker is running again.
+function _wtTick() {
+  hidePeekLoading();
+  if (_wt.state !== 'ended' || Date.now() - _wt.triedAt < 3000) return;
+  if (_peekTab === 'cli') {
+    if (_peekCli.state === 'open') _wtOpen();
+    else if (_peekCli.state === 'refused' && Date.now() >= _peekCli.tryAt) _peekCliOpen(true);
+  } else if ((sessions.find(s => s.name === _wt.name) || {}).running) {
+    _wt.triedAt = Date.now();
+    if (!document.querySelector('#peek-term .peek-cli-closed [onclick="_wtOpen()"]')) _wtOpen();
+  }
+}
+
+// Shift+Enter is a new line (Ctrl+J, which Claude Code, Codex and Gemini all
+// take); a terminal sends plain Enter for it, which would submit. Cmd+F is the
+// worker view's Find. The rest is what every amux terminal does.
+function _wtKeyHandler(e) {
+  if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); if (_wt.id) _wt.send('\n'); }
+    return false;
+  }
+  return _xtermKeys(e, _wt.term, { find: () => togglePeekFind(true), font: _wtFont });
+}
+function _wtFont(size) {
+  size = Math.max(_TERM_FONT_MIN, Math.min(_TERM_FONT_MAX, size));
+  try { localStorage.setItem('amux_term_fontsize', size); } catch (e) { _termQuiet('local storage unavailable', e); }
+  if (_wt.term) { _wt.term.options.fontSize = size; _wtFit(); }
+}
+function _wtCtrl(on) {
+  _wt.ctrl = on;
+  document.getElementById('peek-term-ctrl')?.classList.toggle('active', on);
+}
+function _wtKey(name) {
+  if (!_wt.term) return;
+  if (name === 'ctrl') _wtCtrl(!_wt.ctrl);
+  else {
+    let seq = _termKeySeq(name, _wt.term);
+    if (_wt.ctrl && seq.length === 1) seq = _termCtrlByte(seq);
+    _wtCtrl(false);
+    if (_wt.id) _wt.send(seq);
+  }
+  _wt.term.focus();
+}
+// Find: 0 = the text changed, 1 = next (older), -1 = back.
+function _wtFind(dir) {
+  const q = peekSearchQuery.trim();
+  if (!_wt.search) return;
+  if (!q) { _wt.search.clearDecorations(); return; }
+  const o = Object.assign(_termSearchOpts(), { incremental: !dir });
+  if (dir < 0) _wt.search.findNext(q, o); else _wt.search.findPrevious(q, o);
+}
+// A file dropped or pasted here is uploaded, then its path is typed, as
+// dropping one on a terminal does. The CLI turns an image's path into an image.
+function _wtFiles(files) {
+  const name = _wt.name;
+  for (const file of files) {
+    let f = null;
+    const settle = () => {
+      if (!f || f.settled || f.inflight || f.queued) return;
+      if (f.path && _wt.name === name && _wt.term && _wt.id) {
+        f.settled = true;
+        _wt.term.paste(f.path.replace(/[^\w@%+=:,./-]/g, '\\$&') + ' ');
+        f.cancelled = true;   // delivered: the saved copy goes
+        _persistAttachment(f).then(() => _durableAttachments.delete(f.id)).catch(e => _uploadStorageError('remove-failed', e));
+        _wtStatus('Terminal · keys go straight to ' + name);
+      } else if (f.path || f.error) {
+        // Not deliverable here: it waits in this worker's message box.
+        f.settled = true;
+        (peekSession === name ? peekFiles : (_peekFilesBySession[name] ||= [])).push(f);
+        renderPeekFiles();
+        if (f.path) showToast(f.name + ' is attached in the message box');
+      }
+    };
+    _enqueueUpload(file, { session: name, surface: 'peek', push: p => { f = p; }, has: () => true, drop: () => {},
+      render: () => { if (f && !f.path && f.status && _wt.name === name) _wtStatus(f.name + ' · ' + f.status); settle(); } });
+  }
+}
+document.addEventListener('paste', e => {
+  if (!_wtShown() || !e.target.closest?.('#peek-term')) return;
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  _wtFiles(files);
+}, true);
 // Paint the saved conversation. `reason` becomes the note above it.
 async function _chatPaintCached(name, reason) {
   const gen = _chat.gen;
@@ -24434,6 +24730,8 @@ function openPeek(name, opts) {
   }
   _navVisit('worker', name, name);
   peekSession = name;
+  if (_wt.name && _wt.name !== name) _wtClose();   // no key reaches the worker just left
+  queueMicrotask(_wtSync);   // after this open has settled on its tab
   _applyPeekTabVisibility();
   _syncComposerPending();
   const identityOverlay = document.getElementById('peek-overlay');
@@ -24684,6 +24982,7 @@ function closePeek() {
   _peekOpenGeneration++;   // invalidate every response issued by this open
   _resetPeekRequests();
   peekSession = null;
+  _wtSync();   // the terminal lets go of the worker
   peekSearchQuery = '';
   lastPeekHTML = '';
   hidePeekLoading();   // don't leak the "Loading latest…" cue into the next open
@@ -28735,6 +29034,7 @@ async function _refreshPeekFrame(liveOnly, request) {
   // ...except on its Terminal tab, which reads its pane like any terminal.
   const _cliView = !!name && _peekTab === 'cli' && _workerRenderer(name) === 'chat';
   if (name && _workerRenderer(name) === 'chat' && !_cliView) return _chatRefresh(name);
+  if (_wtShown()) return _wtTick();   // the terminal draws itself
   const identity = _peekIdentity(name);
   if (!name) return;
   if (peekSelecting) return;
@@ -29062,6 +29362,7 @@ function applyPeekSearch(keepIndex, doScroll) {
   const body = document.getElementById('peek-body');
   const countEl = document.getElementById('peek-search-count');
   if (!body) return;
+  if (_wtShown()) { _wtFind(0); return; }
   if (_peekTabMode()) { _peekTabApply(true); return; }
   if (body.classList.contains('peek-chat')) { _peekChatPaintSkips++; return; }
   const q = peekSearchQuery.trim();
@@ -29222,10 +29523,11 @@ function togglePeekFind(open) {
   wrap.hidden = !open;
   btn.setAttribute('aria-expanded', String(open));
   if (open) document.getElementById('peek-search').focus();
-  else { clearPeekSearch(); btn.focus(); }
+  else { clearPeekSearch(); if (_wtShown() && _wt.term) _wt.term.focus(); else btn.focus(); }
 }
 function peekSearchNext() {
   _peekSearchFlush();
+  if (_wtShown()) { _wtFind(1); return; }
   if (_peekTabMode()) { _peekTabStep(1); return; }
   if (!_peekMatches.length) return;
   peekSearchIndex = (peekSearchIndex + 1) % _peekMatches.length;
@@ -29233,6 +29535,7 @@ function peekSearchNext() {
 }
 function peekSearchPrev() {
   _peekSearchFlush();
+  if (_wtShown()) { _wtFind(-1); return; }
   if (_peekTabMode()) { _peekTabStep(-1); return; }
   if (!_peekMatches.length) return;
   peekSearchIndex = (peekSearchIndex - 1 + _peekMatches.length) % _peekMatches.length;
@@ -31083,6 +31386,7 @@ function handleCardPaste(name, e) {
     overlay.classList.remove('drag-over');
     dragCount = 0;
     e.preventDefault();
+    if (_wtShown()) { _wtFiles(e.dataTransfer.files); return; }
     if (!document.getElementById('peek-cmd-row')?.classList.contains('open')) {
       togglePeekCmd(); // auto-open the send bar on drop
     }
@@ -83170,6 +83474,23 @@ function _termBeacon(event, extra) {
       body: JSON.stringify(Object.assign({ kind: 'terminal', event, measured: true, n_considered: 1, ver: APP_VER }, extra || {})) }).catch(() => {});
   } catch (e) { _termQuiet('beacon', e); }
 }
+function _xtermOptions(fontSize) {
+  return {
+    cursorBlink: true,
+    cursorStyle: 'block',
+    fontSize: fontSize,
+    fontFamily: "'IBM Plex Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+    theme: _xtermTheme(),
+    scrollback: 10000,
+    allowProposedApi: true,
+    macOptionIsMeta: true,
+    macOptionClickForcesSelection: true,
+    rightClickSelectsWord: true,
+    allowTransparency: false,
+    smoothScrollDuration: 0,
+    fastScrollModifier: 'shift',
+  };
+}
 function _xtermAddons(term) {
   const out = { search: null };
   try {
@@ -83341,21 +83662,7 @@ async function _termMake() {
   // starts the download when the view opens, so they are usually here.
   const extras = _lazyLib('xtermExtras');
   try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { console.warn('[amux] terminal: IBM Plex Mono did not load; the grid is measured in the fallback face', e); }   // measure the grid in the real face
-  _term = new Terminal({
-    cursorBlink: true,
-    cursorStyle: 'block',
-    fontSize: fontSize,
-    fontFamily: "'IBM Plex Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
-    theme: _xtermTheme(),
-    scrollback: 10000,
-    allowProposedApi: true,
-    macOptionIsMeta: true,
-    macOptionClickForcesSelection: true,
-    rightClickSelectsWord: true,
-    allowTransparency: false,
-    smoothScrollDuration: 0,
-    fastScrollModifier: 'shift',
-  });
+  _term = new Terminal(_xtermOptions(fontSize));
   _themeXterms.add(_term);
   _termFit = new FitAddon.FitAddon();
   _term.loadAddon(_termFit);
@@ -83398,7 +83705,7 @@ function _termTeardown() {
   if (_termPoll) { clearTimeout(_termPoll); _termPoll = null; }
   if (_term) { _term.dispose(); _term = null; }
   _termSearch = null;
-  _termQ = []; _termQN = 0;
+  _termOut.clear();
 }
 
 async function _termConnect() {
@@ -83486,6 +83793,10 @@ async function _termReattach(id, label) {
   _term.focus();
 }
 
+function _termWsUrl(id, replay) {
+  return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
+    + _authUrl(API + '/api/terminal/' + encodeURIComponent(id) + '/ws' + (replay ? '?replay=1' : ''));
+}
 // Output: a WebSocket when the server has one (no request per chunk, keys go
 // up the same socket), else the long-poll. A socket that never opens falls
 // back to the poll for this shell.
@@ -83494,8 +83805,7 @@ function _termStream(id, replay) {
   // localStorage amux_term_transport=poll keeps the long-poll (a proxy that
   // breaks sockets, or a side-by-side measurement).
   try { if (localStorage.getItem('amux_term_transport') === 'poll') return _termPollStart(id); } catch (e) { _termQuiet('local storage unavailable', e); }
-  const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host
-    + _authUrl(API + '/api/terminal/' + encodeURIComponent(id) + '/ws' + (replay ? '?replay=1' : ''));
+  const url = _termWsUrl(id, replay);
   let ws, opened = false;
   // The replay is the shell's recent output, a superset of what the reattach
   // probe already drew: the first frame replaces the screen instead of adding.
@@ -83515,7 +83825,7 @@ function _termStream(id, replay) {
       return;
     }
     if (replayPending) { replayPending = false; _term.reset(); }
-    _termIn(new Uint8Array(e.data));
+    _termOut.push(new Uint8Array(e.data));
   };
   ws.onclose = () => {
     if (_termWs !== ws) return;
@@ -83535,22 +83845,28 @@ function _termStream(id, replay) {
 // gathered and written every 16 ms, because xterm parses and paints one large
 // write far faster than hundreds of 8 KB ones (5 MB: 0.4 s in 256 KB writes,
 // 2 to 3.7 s in 8 KB writes, measured in Chromium).
-let _termQ = [], _termQN = 0, _termQT = 0, _termQLast = 0;
-function _termIn(u8) {
-  const now = performance.now();
-  if (!_termQ.length && u8.length < 4096 && now - _termQLast > 32) { _termQLast = now; _term.write(u8); return; }
-  _termQ.push(u8); _termQN += u8.length;
-  if (!_termQT) _termQT = setTimeout(_termQFlush, 16);
+function _termWriter(getTerm) {
+  let q = [], n = 0, t = 0, last = 0;
+  const flush = () => {
+    t = 0;
+    if (!q.length) return;
+    const all = new Uint8Array(n);
+    let o = 0;
+    for (const c of q) { all.set(c, o); o += c.length; }
+    q = []; n = 0; last = performance.now();
+    getTerm()?.write(all);
+  };
+  return {
+    push(u8) {
+      const now = performance.now();
+      if (!q.length && u8.length < 4096 && now - last > 32) { last = now; getTerm()?.write(u8); return; }
+      q.push(u8); n += u8.length;
+      if (!t) t = setTimeout(flush, 16);
+    },
+    clear() { q = []; n = 0; clearTimeout(t); t = 0; },
+  };
 }
-function _termQFlush() {
-  _termQT = 0;
-  if (!_termQ.length) return;
-  const all = new Uint8Array(_termQN);
-  let o = 0;
-  for (const c of _termQ) { all.set(c, o); o += c.length; }
-  _termQ = []; _termQN = 0; _termQLast = performance.now();
-  if (_term) _term.write(all);
-}
+const _termOut = _termWriter(() => _term);
 
 function _termPollStart(id) {
   if (_termPoll) clearTimeout(_termPoll);
@@ -83651,27 +83967,31 @@ function _termPinchInit(el) {
 //   Cmd+= / Cmd+- / Cmd+0           font size bigger, smaller, default
 //   Ctrl+Shift+C / Ctrl+Shift+V     copy / paste off a Mac (Cmd+C/V on a Mac)
 function _termKeyHandler(e) {
+  return _xtermKeys(e, _term, { find: _termSearchOpen, clear: _termClear, font: _termSetFontSize });
+}
+// `on`: find(), font(size) and, where the screen is the page's to clear, clear().
+function _xtermKeys(e, term, on) {
   if (e.type !== 'keydown') return true;
   const mac = typeof _HK_IS_MAC !== 'undefined' && _HK_IS_MAC;
   const cmd = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
   const k = (e.key || '').toLowerCase();
-  if (cmd && k === 'f') { e.preventDefault(); _termSearchOpen(); return false; }
-  if (mac && e.metaKey && k === 'k') { e.preventDefault(); _termClear(); return false; }
+  if (cmd && k === 'f') { e.preventDefault(); on.find(); return false; }
+  if (on.clear && mac && e.metaKey && k === 'k') { e.preventDefault(); on.clear(); return false; }
   if ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && (k === '=' || k === '+' || k === '-' || k === '0')) {
     e.preventDefault();
-    const cur = (_term && _term.options.fontSize) || 14;
-    _termSetFontSize(k === '0' ? 14 : cur + (k === '-' ? -1 : 1));
+    const cur = (term && term.options.fontSize) || 14;
+    on.font(k === '0' ? 14 : cur + (k === '-' ? -1 : 1));
     return false;
   }
   if (!mac && e.ctrlKey && e.shiftKey && k === 'c') {
     e.preventDefault();
-    const s = _term && _term.getSelection();
+    const s = term && term.getSelection();
     if (s) navigator.clipboard?.writeText(s).catch(() => showToast('Copy failed'));
     return false;
   }
   if (!mac && e.ctrlKey && e.shiftKey && k === 'v') {
     e.preventDefault();
-    navigator.clipboard?.readText().then(t => { if (t && _term) _term.paste(t); }).catch(() => showToast('Paste failed'));
+    navigator.clipboard?.readText().then(t => { if (t && term) term.paste(t); }).catch(() => showToast('Paste failed'));
     return false;
   }
   return true;
@@ -83725,10 +84045,19 @@ function _termSearchClose() {
 function _termCtrlKey(ch) {
   _termCtrl = false;
   document.getElementById('term-key-ctrl')?.classList.remove('active');
+  return _termCtrlByte(ch);
+}
+function _termCtrlByte(ch) {
   const c = ch.toLowerCase();
   if (c >= 'a' && c <= 'z') return String.fromCharCode(c.charCodeAt(0) - 96);
   const map = { '[': '\x1b', '\\': '\x1c', ']': '\x1d', ' ': '\x00', '@': '\x00', '?': '\x7f' };
   return map[c] || ch;
+}
+function _termKeySeq(name, term) {
+  const app = !!(term.modes && term.modes.applicationCursorKeysMode);
+  const arrows = { up: 'A', down: 'B', right: 'C', left: 'D' };
+  return arrows[name] ? (app ? '\x1bO' : '\x1b[') + arrows[name]
+    : { esc: '\x1b', tab: '\t', 'shift-tab': '\x1b[Z', 'ctrl-c': '\x03' }[name] || name;
 }
 function _termKey(name) {
   if (!_term) return;
@@ -83738,10 +84067,7 @@ function _termKey(name) {
     _term.focus();
     return;
   }
-  const app = !!(_term.modes && _term.modes.applicationCursorKeysMode);
-  const arrows = { up: 'A', down: 'B', right: 'C', left: 'D' };
-  const seq = arrows[name] ? (app ? '\x1bO' : '\x1b[') + arrows[name]
-    : { esc: '\x1b', tab: '\t', 'ctrl-c': '\x03' }[name] || name;
+  const seq = _termKeySeq(name, _term);
   if (_termExited) { if (seq === '\r') _termConnect(); return; }
   if (_termId && _termSend) _termSend(_termCtrl && seq.length === 1 ? _termCtrlKey(seq) : seq);
   _term.focus();
