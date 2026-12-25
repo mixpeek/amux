@@ -461,6 +461,10 @@ impl Store {
         // touch the DB. Health returns 503 until `open` completes.
         let mut conn = Connection::open(db_path)?;
         configure_connection(&conn)?;
+        // Before the migrations, so one that names a moved table finds it.
+        if attach_history_if_exists(&conn, db_path)? {
+            fold_shadow_tables(&conn)?;
+        }
         migrate::apply_all_guarded(&mut conn, db_path)?;
         // AMUX_LEDGER into the table the receipt trigger reads (api/ledger.rs).
         if let Err(e) = crate::api::ledger::configure(&conn) {
@@ -501,8 +505,10 @@ impl Store {
             })
             .expect("spawn writer thread");
 
-        let manager = SqliteConnectionManager::file(db_path).with_init(|c| {
+        let main_path = db_path.to_path_buf();
+        let manager = SqliteConnectionManager::file(db_path).with_init(move |c| {
             configure_connection(c)?;
+            attach_history_if_exists(c, &main_path)?;
             // Readers never write; enforce it so a bug cannot sneak a write
             // past the single-writer discipline.
             c.pragma_update(None, "query_only", "ON")?;
@@ -1051,6 +1057,76 @@ fn configure_connection(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The append-only tables `scripts/split-history-db.py` moves out of the main
+/// database (owner, 2026-12-25).
+const HISTORY_TABLES: [&str; 3] = ["token_ledger", "session_events", "_amux_state_events"];
+
+/// The history database, beside the main one.
+pub fn history_db_path(main_db: &Path) -> std::path::PathBuf {
+    main_db.with_file_name("amux-history.db")
+}
+
+/// Attach the history database when there is one, and say whether there was.
+/// SQLite looks a bare table name up in `main` first and then in attached
+/// databases, so a moved table is found with no change to any query.
+fn attach_history_if_exists(c: &Connection, main_db: &Path) -> rusqlite::Result<bool> {
+    let hist = history_db_path(main_db);
+    if !hist.exists() {
+        return Ok(false);
+    }
+    c.execute("ATTACH DATABASE ?1 AS history", [hist.to_string_lossy()])?;
+    c.pragma_update(Some("history"), "journal_mode", "WAL")?;
+    c.pragma_update(Some("history"), "synchronous", "NORMAL")?;
+    Ok(true)
+}
+
+/// The same for a read-only connection opened outside the store: a file that
+/// cannot be attached leaves the moved tables unread and the rest working.
+pub(crate) fn attach_history_readonly(c: &Connection, main_db: &Path) {
+    let hist = history_db_path(main_db);
+    if hist.exists() {
+        if let Err(e) = c.execute("ATTACH DATABASE ?1 AS history", [hist.to_string_lossy()]) {
+            tracing::warn!(error = %e, path = %hist.display(), measured = false, n_considered = 0, verdict = "history_db_unattached",
+                "a read-only connection could not attach the history database");
+        }
+    }
+}
+
+/// Whether `table` can be read by its bare name, in `main` or in the history
+/// database. `CREATE TABLE IF NOT EXISTS` looks in `main` alone, so without
+/// this check it makes an empty table that hides the moved one.
+pub(crate) fn table_resolves(c: &Connection, table: &str) -> bool {
+    c.prepare(&format!("SELECT 1 FROM \"{table}\" LIMIT 0")).is_ok()
+}
+
+/// A table that is in both databases is a shadow: a server without this code
+/// ran after the split and made it again, so new rows went to `main` and the
+/// history was hidden. Its rows go to the history, under new ids, and it goes.
+fn fold_shadow_tables(c: &Connection) -> rusqlite::Result<()> {
+    for table in HISTORY_TABLES {
+        let has = |db: &str| {
+            c.query_row(&format!("SELECT COUNT(*) FROM {db}.sqlite_master WHERE type='table' AND name=?1"), [table], |r| r.get::<_, i64>(0))
+        };
+        if has("main")? == 0 || has("history")? == 0 {
+            continue;
+        }
+        let columns = |db: &str| -> rusqlite::Result<Vec<String>> {
+            c.prepare(&format!("SELECT name FROM pragma_table_info('{table}', '{db}') WHERE pk = 0"))?
+                .query_map([], |r| r.get::<_, String>(0))?.collect()
+        };
+        let theirs = columns("history")?;
+        let cols: Vec<String> = columns("main")?.into_iter().filter(|n| theirs.contains(n)).map(|n| format!("\"{n}\"")).collect();
+        let cols = cols.join(",");
+        let tx = c.unchecked_transaction()?;
+        let rows = tx.execute(&format!("INSERT OR IGNORE INTO history.\"{table}\" ({cols}) SELECT {cols} FROM main.\"{table}\" ORDER BY rowid"), [])?;
+        tx.execute_batch(&format!("DROP TABLE main.\"{table}\""))?;
+        tx.commit()?;
+        tracing::warn!(table, rows, measured = true, n_considered = rows, verdict = "history_shadow_table_folded",
+            "a table that lives in the history database had been made again in the main one; its rows were moved back and it was dropped");
+    }
+    Ok(())
+}
+
 /// WAL CHECKPOINTS RUN ON THEIR OWN THREAD, NOT INSIDE THE WRITER'S COMMIT.
 ///
 /// SQLite's default autocheckpoint (1000 pages) runs on whichever connection
@@ -1284,6 +1360,14 @@ fn apply_maintenance(conn: &Connection, operation: Maintenance) -> rusqlite::Res
     let timeout_ms: u64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
     conn.busy_timeout(std::time::Duration::ZERO)?;
     let checkpoint = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0));
+    // Also checkpoint the history database if attached.
+    let hist_ok: bool = conn
+        .query_row("PRAGMA history.wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0))
+        .map(|b| b == 0)
+        .unwrap_or(true);
+    if !hist_ok {
+        tracing::debug!("history db checkpoint deferred by reader");
+    }
     conn.busy_timeout(std::time::Duration::from_millis(timeout_ms))?;
     let busy = checkpoint?;
     if busy != 0 {
@@ -2619,6 +2703,69 @@ mod background_checkpoint_tests {
     /// leaves in the WAL still reach the database file. Each half fails alone:
     /// dropping the writer's pragma leaves autocheckpoint at 1000, and dropping
     /// the checkpointer leaves the main file at its pre-write size.
+    /// What `scripts/split-history-db.py` does, on a store's file.
+    fn split_history(db: &std::path::Path) {
+        let c = Connection::open(db).unwrap();
+        c.execute("ATTACH DATABASE ?1 AS history", [history_db_path(db).to_string_lossy()]).unwrap();
+        for table in HISTORY_TABLES {
+            let sql = |kind: &str| -> Vec<String> {
+                c.prepare("SELECT sql FROM main.sqlite_master WHERE type=?1 AND tbl_name=?2 AND sql IS NOT NULL").unwrap()
+                    .query_map([kind, table], |r| r.get(0)).unwrap().flatten().collect()
+            };
+            let create = sql("table").remove(0);
+            c.execute_batch(&create.replacen(table, &format!("history.{table}"), 1).replace(&format!("\"history.{table}\""), &format!("history.\"{table}\""))).unwrap();
+            for i in sql("index") {
+                c.execute_batch(&i.replacen("INDEX IF NOT EXISTS ", "INDEX ", 1).replacen("INDEX ", "INDEX history.", 1)).unwrap();
+            }
+            c.execute_batch(&format!("INSERT INTO history.{table} SELECT * FROM main.{table}; DROP TABLE main.{table};")).unwrap();
+        }
+    }
+
+    fn event(store: &Store, note: &'static str) -> anyhow::Result<()> {
+        store.write(move |c| {
+            crate::api::session_verbs::ensure_fleet_tables(c)?;
+            c.execute("INSERT INTO session_events (ts, session, type, data) VALUES (1.0, 'w', 't', ?1)", [note])?;
+            Ok(WriteOutcome { applied: true, events: vec![PendingEvent {
+                entity_type: amux_core::revision::EntityType::Other("t".into()), entity_id: note.into(),
+                mutation: amux_core::revision::MutationKind::Updated, payload: None }] })
+        }).map(|_| ()).map_err(Into::into)
+    }
+
+    fn one<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> T {
+        store.read().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// The owner's split of 2026-12-25: rows recorded before it stay readable, new ones
+    /// follow them, and nothing makes the moved tables again in the main file.
+    #[test]
+    fn a_split_history_database_is_read_and_written_through_the_same_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("amux.db");
+        let store = Store::open(&db).unwrap();
+        event(&store, "before").unwrap();
+        drop(store);
+        split_history(&db);
+        let in_main = |s: &Store| one::<i64>(s, "SELECT COUNT(*) FROM main.sqlite_master WHERE type='table' AND name IN ('token_ledger','session_events','_amux_state_events')");
+
+        let store = Store::open(&db).unwrap();
+        event(&store, "after").unwrap();
+        assert_eq!(one::<String>(&store, "SELECT group_concat(data) FROM (SELECT data FROM session_events ORDER BY id)"), "before,after");
+        assert_eq!(one::<i64>(&store, "SELECT COUNT(*) FROM _amux_state_events WHERE entity_id IN ('before','after')"), 2);
+        assert_eq!(in_main(&store), 0, "no empty table hides the history");
+        drop(store);
+
+        // A server without this code ran after the split and made one again.
+        let c = Connection::open(&db).unwrap();
+        crate::api::session_verbs::ensure_fleet_tables(&c).unwrap();
+        c.execute("INSERT INTO session_events (ts, session, type, data) VALUES (2.0, 'w', 't', 'meanwhile')", []).unwrap();
+        drop(c);
+        let store = Store::open(&db).unwrap();
+        assert_eq!(one::<String>(&store, "SELECT group_concat(data) FROM (SELECT data FROM session_events ORDER BY id)"), "before,after,meanwhile");
+        assert_eq!(in_main(&store), 0);
+        event(&store, "last").unwrap();
+        assert_eq!(one::<i64>(&store, "SELECT COUNT(*) FROM history.session_events"), 4);
+    }
+
     #[test]
     fn the_wal_is_checkpointed_off_the_writer_thread() {
         let dir = tempfile::tempdir().unwrap();

@@ -8559,13 +8559,18 @@ fn get_default_model() -> String {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn ensure_fleet_tables(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    // It may live in the attached history database (db::table_resolves).
+    if !crate::db::table_resolves(conn, "session_events") {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS session_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,
+                session TEXT NOT NULL DEFAULT '', type TEXT NOT NULL,
+                data TEXT, idem TEXT, source TEXT NOT NULL DEFAULT '');
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_sev_idem ON session_events(idem) WHERE idem IS NOT NULL;",
+        )?;
+    }
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS session_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,
-            session TEXT NOT NULL DEFAULT '', type TEXT NOT NULL,
-            data TEXT, idem TEXT, source TEXT NOT NULL DEFAULT '');
-         CREATE UNIQUE INDEX IF NOT EXISTS idx_sev_idem ON session_events(idem) WHERE idem IS NOT NULL;
-         CREATE TABLE IF NOT EXISTS steering_queue (
+        "CREATE TABLE IF NOT EXISTS steering_queue (
             id TEXT PRIMARY KEY, session TEXT NOT NULL, text TEXT NOT NULL,
             queued_at REAL NOT NULL, guard TEXT);
          CREATE TABLE IF NOT EXISTS steering_history (
@@ -33240,6 +33245,7 @@ pub(crate) fn canonical_lane(lane: &str) -> String {
     }
     canonical_lane_with(lane, || {
         let conn = rusqlite::Connection::open_with_flags(store_db_path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        crate::db::attach_history_readonly(&conn, std::path::Path::new(&store_db_path()));
         rename_successors(&conn, &|n: &str| env_path(n).exists()).remove(lane)
     })
 }

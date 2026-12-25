@@ -481,6 +481,7 @@ fn run_readonly(sql: &str) -> Result<SqlRows, String> {
         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
         | rusqlite::OpenFlags::SQLITE_OPEN_URI;
     let conn = rusqlite::Connection::open_with_flags(db_path(), flags).map_err(|e| e.to_string())?;
+    crate::db::attach_history_readonly(&conn, std::path::Path::new(&db_path()));
     conn.prepare(sql)
         .and_then(|mut s| rows_to_json(&mut s, SQL_ROW_CAP))
         .map_err(|e| e.to_string())
@@ -545,6 +546,7 @@ async fn run_sql(State(state): State<AppState>, Json(body): Json<Value>) -> Resp
                     .into_response()
             }
         };
+        crate::db::attach_history_readonly(&conn, std::path::Path::new(&db_path()));
         return match conn
             .prepare(&sql)
             .and_then(|mut s| rows_to_json(&mut s, SQL_ROW_CAP))
