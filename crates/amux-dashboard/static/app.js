@@ -64960,7 +64960,7 @@ function _bqAgeMatch(vals, epochSecs) {
 // mapping that asserts something false is worse than an unrecognised status.
 const _STATUS_ALIAS = { in_review: 'review', inreview: 'review', 'in review': 'review',
                         resolved: 'done', complete: 'done', completed: 'done', closed: 'done',
-                        wip: 'doing', in_progress: 'doing', inprogress: 'doing' };
+                        wip: 'doing', in_progress: 'doing', inprogress: 'doing', needs_you: 'needsyou' };
 function _statusCanon(s) {
   const k = String(s || 'todo').trim().toLowerCase();
   return _STATUS_ALIAS[k] || k;

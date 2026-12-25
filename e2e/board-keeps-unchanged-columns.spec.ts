@@ -73,3 +73,24 @@ test('a drop that is called off puts the card back in its column', async ({page}
   }, items);
   expect(r, 'the board has its drag layer, and every card is where it was').toEqual({drag: true, needs: ['N-1', 'N-2'], todo: ['T-1']});
 });
+
+test('both spellings of Needs you are one column, and Migrate all counts them all', async ({page}) => {
+  const items = [card('N-1', 'needs_you'), card('N-2', 'needsyou'), card('T-1', 'todo')];
+  await page.route(/\/api\/board\?archived=0/, r => r.fulfill({json: items}));
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).renderBoard === 'function');
+  await page.locator('#tab-board').click();
+  const r = await page.evaluate(its => {
+    const ev = (0, eval);
+    ev('boardViewMode = "status"; boardOwnerFilter = "all"; boardSearchQuery = ""');
+    ev('boardItems = ' + JSON.stringify(its));
+    ev('renderBoard()');
+    return {
+      cols: [...document.querySelectorAll('#board-columns .board-col')].filter(c => /needs/.test((c as HTMLElement).dataset.col || '')).map(c => (c as HTMLElement).dataset.col),
+      cards: [...document.querySelectorAll('#board-columns .board-col[data-col="needsyou"] [data-id]')].map(x => (x as HTMLElement).dataset.id).sort(),
+      count: ev('_colCardCount("needsyou", "")'),
+    };
+  }, items);
+  expect(r).toEqual({cols: ['needsyou'], cards: ['N-1', 'N-2'], count: 2});
+});
