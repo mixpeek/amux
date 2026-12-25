@@ -25,6 +25,7 @@ function seed(home: string, lane: string) {
   fs.writeFileSync(path.join(dir, `${live}.json`), JSON.stringify({
     id: live, owner: lane, goal: 'run the bench', state: 'running', machine: 'n2-standard-8', spot: true, zone: 'us-east1-b',
     created: now - 7200, expires: now + 5400, ttl_s: 12600, transport: 'iap', check: 'test -f done', quote: { measured: true, usd_hour: 0.5 },
+    place: { name: 'acme', title: 'Acme (their AWS)', provider: 'aws', ours: false, keys: {}, settings: { AMUX_BOX_AWS_EXTERNAL_ID: 'not-for-the-page' } },
     last_seen: { at: now - 60, status: 'RUNNING' },
     grants: [{ kind: 'secret', secret: 'hf-token' }, { kind: 'github', repo: 'mixpeek/mixpeek', mode: 'push' }],
     last_verify: { ok: false, at: now - 300, checks: [
@@ -130,6 +131,7 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     const rec = listed.body.boxes.find((b: any) => b.id === s.live);
     expect(rec.grant_labels).toEqual(['secret:hf-token', 'github:mixpeek/mixpeek:push']);
     expect(rec.health.measured).toBe(true);
+    expect(rec.place, 'the name of its place, and none of its settings').toEqual({ name: 'acme', title: 'Acme (their AWS)', provider: 'aws' });
     expect(listed.body.totals.usd_day, 'one running box at $0.50/h').toBe(12);
     expect((await call(page, 'GET', `/api/boxes?worker=${lane}&state=running`)).body.boxes.map((b: any) => b.id)).toEqual([s.live]);
 
@@ -153,7 +155,7 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     expect((await call(page, 'POST', `/api/boxes/${s.live}/exec`, { command: '' })).status).toBe(400);
     const noProject = await call(page, 'POST', '/api/boxes', { owner: lane, goal: 'bench' });
     expect(noProject.status).toBe(409);
-    expect(noProject.body.error).toContain('AMUX_BOX_PROJECT');
+    expect(noProject.body.error).toContain('choose a place');
     expect((await call(page, 'POST', '/api/boxes', { owner: 'no-such-worker', goal: 'bench' })).status).toBe(400);
   } finally {
     for (const f of s.files) fs.rmSync(f, { force: true });

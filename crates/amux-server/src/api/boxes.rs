@@ -106,6 +106,10 @@ pub(crate) fn read_boxes(home: &Path, dir: &Path) -> Vec<Value> {
             let hours = ((ended.unwrap_or(now).min(expires) - created).max(0) as f64) / 3600.0;
             let usd_so_far = b["quote"]["usd_hour"].as_f64().map(|r| (r * hours * 100.0).round() / 100.0);
             b["usd_hour"] = json!(b["quote"]["usd_hour"].as_f64());
+            // The record keeps the place's settings, so a box can still be ended after they change. A page needs its name.
+            if b["place"].is_object() {
+                b["place"] = json!({ "name": b["place"]["name"], "title": b["place"]["title"], "provider": b["place"]["provider"] });
+            }
             b["grant_labels"] = json!(b["grants"].as_array().map(|g| g.iter().map(grant_label).collect::<Vec<_>>()).unwrap_or_default());
             b["health"] = health_chips(&b["last_verify"]);
             b["groups"] = json!(super::scope::session_tags_of(home, &owner));
