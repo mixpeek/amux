@@ -305,6 +305,7 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
             _ = tick.tick() => {
                 super::browser_takeover::owner_is_here(session);
                 chrome::touch_verb_for_session(session);
+                browser_keeper::keep(&page.ws_url).await;
                 // A worker that opened another tab, or a tab Chrome replaced.
                 match chrome::resolve_page(session, None).await {
                     Ok(p) if p.target_id == page.target_id => {}

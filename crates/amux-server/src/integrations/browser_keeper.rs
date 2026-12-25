@@ -7,7 +7,12 @@
 //! word of the cause. Chrome tells only connections that had the Page domain
 //! on BEFORE the pop-up opened, and lets only such a connection close it
 //! (measured 2026-12-23, research/athena-browser-use-2026-12-23.md). So the
-//! connection is opened with the tab's first verb and kept until the tab goes.
+//! connection is opened with the tab's first verb and kept while the tab is in
+//! use: until [`KEEP`] after the last verb, longer while a pop-up waits.
+//!
+//! It must let go. The browser reaper counts an attached connection as a driver
+//! (`page_activity`), so one held until the tab closed kept every browser a
+//! worker had ever touched open for good.
 //!
 //! `CdpClient::call_in` asks here before and during every call, which covers
 //! every verb at once.
@@ -16,7 +21,7 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -61,7 +66,13 @@ impl std::error::Error for DialogOpen {}
 
 type Answer = (Value, oneshot::Sender<Result<(), String>>);
 
+/// How long a tab is kept after its last verb, as `browser::keep_awake` holds a page.
+const KEEP: Duration = Duration::from_secs(120);
+/// How much longer while a pop-up is open: only this connection can answer it.
+const KEEP_FOR_DIALOG: Duration = Duration::from_secs(900);
+
 struct Tab {
+    until: Mutex<Instant>,
     dialog: watch::Receiver<Option<Dialog>>,
     answers: mpsc::Sender<Answer>,
 }
@@ -96,7 +107,32 @@ fn clip(s: &str) -> String {
 /// Keep a connection to this tab, once. Quick when it is already kept. A tab
 /// that does not answer is left alone: the verb that follows reports it.
 pub async fn keep(ws_url: &str) {
-    if tab(ws_url).is_some() {
+    keep_for(ws_url, KEEP).await;
+}
+
+/// Extends a kept tab's time. False when nobody keeps it.
+fn extend(ws_url: &str, lease: Duration) -> bool {
+    let tabs = TABS.lock().expect("browser tabs poisoned");
+    let Some(t) = tabs.get(ws_url) else { return false };
+    *t.until.lock().expect("browser tab lease poisoned") = Instant::now() + lease;
+    true
+}
+
+/// Lets the tab go when its time is up. Decided under the lock [`extend`] takes,
+/// so a verb never finds a connection that is about to close.
+fn let_go_if_idle(ws_url: &str, dialog_open: bool) -> bool {
+    let mut tabs = TABS.lock().expect("browser tabs poisoned");
+    let Some(t) = tabs.get(ws_url) else { return true };
+    let extra = if dialog_open { KEEP_FOR_DIALOG } else { Duration::ZERO };
+    if Instant::now() < *t.until.lock().expect("browser tab lease poisoned") + extra {
+        return false;
+    }
+    tabs.remove(ws_url);
+    true
+}
+
+async fn keep_for(ws_url: &str, lease: Duration) {
+    if extend(ws_url, lease) {
         return;
     }
     let opening = async {
@@ -125,6 +161,7 @@ pub async fn keep(ws_url: &str) {
     };
     let (dialog_tx, dialog_rx) = watch::channel(None);
     let (answers_tx, answers_rx) = mpsc::channel(4);
+    let mine = Arc::new(Tab { until: Mutex::new(Instant::now() + lease), dialog: dialog_rx, answers: answers_tx });
     {
         let mut tabs = TABS.lock().expect("browser tabs poisoned");
         // Two first verbs at once: one connection is enough, and dropping
@@ -132,24 +169,40 @@ pub async fn keep(ws_url: &str) {
         if tabs.contains_key(ws_url) {
             return;
         }
-        tabs.insert(ws_url.to_string(), Arc::new(Tab { dialog: dialog_rx, answers: answers_tx }));
+        tabs.insert(ws_url.to_string(), mine.clone());
     }
     let url = ws_url.to_string();
     tokio::spawn(async move {
-        run(ws, dialog_tx, answers_rx).await;
-        TABS.lock().expect("browser tabs poisoned").remove(&url);
+        run(&url, ws, dialog_tx, answers_rx, (lease / 4).min(Duration::from_secs(5))).await;
+        // Only our own entry: a verb may have opened a new one since.
+        let mut tabs = TABS.lock().expect("browser tabs poisoned");
+        if tabs.get(&url).is_some_and(|t| Arc::ptr_eq(t, &mine)) {
+            tabs.remove(&url);
+        }
     });
 }
 
 async fn run(
+    url: &str,
     mut ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     dialog: watch::Sender<Option<Dialog>>,
     mut answers: mpsc::Receiver<Answer>,
+    look: Duration,
 ) {
+    let mut look = tokio::time::interval(look);
     let mut next_id = 1u64;
     let mut waiting: HashMap<u64, oneshot::Sender<Result<(), String>>> = HashMap::new();
     loop {
         tokio::select! {
+            _ = look.tick() => {
+                let open = dialog.borrow().is_some();
+                if let_go_if_idle(url, open) {
+                    tracing::info!(target: "amux::browser", verdict = "browser_tab_let_go", dialog_open = open, measured = true, n_considered = 1,
+                        "[browser] no verb for a while; the tab's standing connection closed, so an idle browser can");
+                    let _ = ws.close(None).await;
+                    return;
+                }
+            }
             asked = answers.recv() => {
                 let Some((params, reply)) = asked else { return };
                 next_id += 1;
@@ -291,5 +344,27 @@ mod tests {
 
         assert_eq!(answer(&url, false, None).await.unwrap().message, "Delete it?");
         assert!(other.call("Runtime.evaluate", json!({}), wait).await.is_ok(), "the page works again");
+    }
+
+    /// The reaper reads an attached connection as a driver, so a tab nobody
+    /// drives must be let go, and one in use or showing a pop-up must not.
+    #[tokio::test]
+    async fn an_idle_tab_is_let_go_and_one_with_a_popup_is_not() {
+        let (url, lease, wait) = (page_with_a_popup().await, Duration::from_millis(800), Duration::from_secs(20));
+        for _ in 0..4 {
+            keep_for(&url, lease).await;
+            tokio::time::sleep(lease / 2).await;
+            assert!(tab(&url).is_some(), "each verb extends it");
+        }
+        tokio::time::sleep(lease * 3).await;
+        assert!(tab(&url).is_none(), "idle: let go");
+
+        keep_for(&url, lease).await;
+        let mut c = CdpClient::connect(&url).await.unwrap();
+        assert!(c.call("Input.dispatchMouseEvent", json!({}), wait).await.is_err(), "the pop-up opened");
+        tokio::time::sleep(lease * 3).await;
+        assert_eq!(answer(&url, true, None).await.unwrap().message, "Delete it?", "still answerable past the lease");
+        tokio::time::sleep(lease * 3).await;
+        assert!(tab(&url).is_none(), "answered and idle: let go");
     }
 }
