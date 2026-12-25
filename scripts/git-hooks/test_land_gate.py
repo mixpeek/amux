@@ -1027,12 +1027,13 @@ def pool_decides_the_ci_line(tmp):
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
 
         # Batching: one check for every waiting land, bisect on red.
-        probes = []
+        probes, told = [], []   # told: whose result was out when each probe began
 
         def fake_check(repo_, base_, head, **kw):
             files = g("ls-tree", "--name-only", head).split()
             probes.append(sorted(f for f in files if f in "abcd"))
             red = "c" in files and st.get("c_red")
+            told.append([n for n in "abcd" if os.path.exists(os.path.join(qd, "res", n))])
             return {"verdict": "pool_fail" if red else "pool_pass", "run_url": "u/%d" % len(probes)}
         qd = lg.pool_queue_dir()
 
@@ -1049,12 +1050,13 @@ def pool_decides_the_ci_line(tmp):
         check("batch: a green stack passes every member", [res(n) for n in "abcd"], ["pool_pass"] * 4)
         for n in "abcd":
             os.remove(os.path.join(qd, "res", n))
-        probes.clear()
+        probes.clear(); told.clear()
         st["c_red"] = True
         for n in ("a", "b", "c", "d"):
             file_req(n)
         lg.pool_round(repo, fake_check)
         check("batch: a red stack is bisected over its prefixes", probes, [["a", "b", "c", "d"], ["a", "b"], ["a", "b", "c"]])
+        check("batch: a green prefix hears at once, not after the search for the red", told, [[], [], ["a", "b"]])
         check("batch: members before the red one pass, the red one fails, the rest wait",
               [res(n) for n in "abcd"], ["pool_pass", "pool_pass", "pool_fail", None])
         check("batch: the waiting member is still queued", os.path.exists(os.path.join(qd, "req", "d")), True)

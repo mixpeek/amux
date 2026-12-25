@@ -1735,21 +1735,23 @@ def pool_round(repo, check=None):
         decided = len(chain)
     else:
         # Bisect for the first red prefix: chain[hi] is red.
-        green_res = None
         while lo < hi:
             mid = (lo + hi) // 2
             r = check(repo, base, chain[mid][1])
             probes += 1
             if r["verdict"] == "pool_pass":
-                lo, green_res = mid + 1, r
+                # Known good now, so its gates are told now: on 12-24 five
+                # passed requests sat through a further 30-minute probe that
+                # was only looking for somebody else's red.
+                for h, _ in chain[lo:mid + 1]:
+                    decide(h, dict(r, batch=len(chain), bisected=True))
+                lo = mid + 1
             elif r["verdict"] == "pool_fail":
                 hi, res = mid, r
             else:
                 hi = mid   # unmeasured probe: decide nothing past it this round
                 res = r
                 break
-        for h, _ in chain[:lo]:
-            decide(h, dict(green_res or {"verdict": "pool_pass"}, batch=len(chain), bisected=True))
         if res["verdict"] == "pool_fail":
             decide(chain[hi][0], dict(res, batch=len(chain), bisected=len(chain) > 1))
             decided = hi + 1
