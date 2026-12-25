@@ -63,7 +63,7 @@ Spreadsheets: formulas and charts, opened from and saved as Excel and CSV too.
 PDF reading and editing: annotations, comments, forms and signatures.
 
 - **Use it for:** Existing PDFs: read, comment, fill in, sign, redact, combine, split, recognize scanned text.
-- **Use something else for:** Making a new document: wordcraft or designcraft, then export PDF.
+- **Use something else for:** Making a new document: wordcraft or designcraft, then export PDF. Sending a document to other people to sign: Signatures, which is part of amux.
 - **Opens from Files:** `.pdfcraft`, `.pdf`
 - **Writes:** pdf, png, jpg
 - **Worker id:** `pdfcraft`, files in `~/Craft/pdfcraft`
