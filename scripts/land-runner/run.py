@@ -261,7 +261,7 @@ def main():
         print(ensure_node(src, os.path.expanduser("~")), flush=True)
         prep = time.time() - t0
         env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_BASE_TARGET=base_target,
-                   AMUX_LAND_GATE_TREES=trees, AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
+                   AMUX_LAND_GATE_TREES=trees, AMUX_LAND_GATE_ONE_BUILD="1", AMUX_CARGO_SPLIT_LIB_TESTS="0", AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
                    AMUX_REQUIRE_TMUX="1", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
         env.pop("GITHUB_TOKEN", None)
