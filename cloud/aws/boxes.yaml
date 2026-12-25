@@ -1,0 +1,306 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  A place amux boxes can run (docs/design/amux-box.md, Places). One role that starts and ends boxes and does
+  nothing else, a network nothing can connect into, and a sweeper that ends each box at its time. With Subnet
+  it costs nothing while no box runs; without it, its own NAT gateway costs about 33 USD a month. Deleting the
+  stack removes all of it.
+
+Parameters:
+  TrustedPrincipal:
+    Type: String
+    Description: The one user or role that may start boxes here (an ARN).
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$"
+  ExternalId:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: A shared word that caller must also give. Use one when the caller is in another company's account.
+  Subnet:
+    Type: String
+    Default: ""
+    Description: An existing private subnet with a way out (a NAT gateway). Empty makes a small network of its own.
+  Vpc:
+    Type: String
+    Default: ""
+    Description: The network that subnet is in. Only with Subnet.
+  InstanceTypes:
+    Type: CommaDelimitedList
+    Default: "t3.*,m7i.*,r7i.*,g6.*"
+    Description: The machine types a box may be.
+
+  RolePrefix:
+    Type: String
+    Default: amux-boxes
+    AllowedPattern: "^[a-z][a-z0-9-]{1,40}$"
+    Description: The two roles' names start with this. In an account made by bootstrap.yaml, use its <Name>-svc-boxes.
+  PermissionsBoundary:
+    Type: String
+    Default: ""
+    Description: A policy's ARN both roles carry. In an account made by bootstrap.yaml, its BoundaryArn output.
+  MaxHours:
+    Type: Number
+    Default: 168
+    MinValue: 1
+    MaxValue: 720
+    Description: No box lives longer than this, whatever its tag says.
+
+Rules:
+  BothOrNeither:
+    Assertions:
+      - Assert: !Or [!And [!Equals [!Ref Subnet, ""], !Equals [!Ref Vpc, ""]], !And [!Not [!Equals [!Ref Subnet, ""]], !Not [!Equals [!Ref Vpc, ""]]]]
+        AssertDescription: Give Subnet and Vpc together, or neither.
+
+Conditions:
+  OwnNetwork: !Equals [!Ref Subnet, ""]
+  HasBoundary: !Not [!Equals [!Ref PermissionsBoundary, ""]]
+  HasExternalId: !Not [!Equals [!Ref ExternalId, ""]]
+
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Condition: OwnNetwork
+    Properties: {CidrBlock: 10.61.0.0/24, EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [{Key: Name, Value: amux-boxes}]}
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+    Condition: OwnNetwork
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Condition: OwnNetwork
+    Properties: {VpcId: !Ref Network, InternetGatewayId: !Ref Gateway}
+  # The gateway a box reaches out through is in a subnet of its own. The boxes' subnet has no addresses.
+  WayOutSubnet:
+    Type: AWS::EC2::Subnet
+    Condition: OwnNetwork
+    Properties: {VpcId: !Ref Network, CidrBlock: 10.61.0.128/28, MapPublicIpOnLaunch: false, AvailabilityZone: !Select [0, !GetAZs ""], Tags: [{Key: Name, Value: amux-boxes-way-out}]}
+  WayOutRoutes:
+    Type: AWS::EC2::RouteTable
+    Condition: OwnNetwork
+    Properties: {VpcId: !Ref Network}
+  WayOutRoute:
+    Type: AWS::EC2::Route
+    Condition: OwnNetwork
+    DependsOn: GatewayAttachment
+    Properties: {RouteTableId: !Ref WayOutRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway}
+  WayOutSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: OwnNetwork
+    Properties: {SubnetId: !Ref WayOutSubnet, RouteTableId: !Ref WayOutRoutes}
+  NatAddress:
+    Type: AWS::EC2::EIP
+    Condition: OwnNetwork
+    DependsOn: GatewayAttachment
+    Properties: {Domain: vpc}
+  Nat:
+    Type: AWS::EC2::NatGateway
+    Condition: OwnNetwork
+    DependsOn: WayOutRoute
+    Properties: {SubnetId: !Ref WayOutSubnet, AllocationId: !GetAtt NatAddress.AllocationId}
+  OwnSubnet:
+    Type: AWS::EC2::Subnet
+    Condition: OwnNetwork
+    Properties: {VpcId: !Ref Network, CidrBlock: 10.61.0.0/25, MapPublicIpOnLaunch: false, AvailabilityZone: !Select [0, !GetAZs ""], Tags: [{Key: Name, Value: amux-boxes}]}
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Condition: OwnNetwork
+    Properties: {VpcId: !Ref Network}
+  WayOut:
+    Type: AWS::EC2::Route
+    Condition: OwnNetwork
+    Properties: {RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, NatGatewayId: !Ref Nat}
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: OwnNetwork
+    Properties: {SubnetId: !Ref OwnSubnet, RouteTableId: !Ref Routes}
+
+  # Nothing connects in but the endpoint below, on tcp:22.
+  EndpointGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The EC2 Instance Connect endpoint for amux boxes
+      VpcId: !If [OwnNetwork, !Ref Network, !Ref Vpc]
+      SecurityGroupEgress: [{IpProtocol: "-1", CidrIp: 127.0.0.1/32, Description: nothing but the rule below}]
+  BoxGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: amux boxes - in from the endpoint only, out over the web and name lookups
+      VpcId: !If [OwnNetwork, !Ref Network, !Ref Vpc]
+      SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 22, ToPort: 22, SourceSecurityGroupId: !Ref EndpointGroup, Description: EC2 Instance Connect}]
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: Ubuntu packages}
+        - {IpProtocol: udp, FromPort: 53, ToPort: 53, CidrIp: 0.0.0.0/0, Description: names}
+  EndpointOut:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref EndpointGroup, IpProtocol: tcp, FromPort: 22, ToPort: 22, DestinationSecurityGroupId: !Ref BoxGroup}
+  Endpoint:
+    Type: AWS::EC2::InstanceConnectEndpoint
+    Properties:
+      SubnetId: !If [OwnNetwork, !Ref OwnSubnet, !Ref Subnet]
+      SecurityGroupIds: [!Ref EndpointGroup]
+      PreserveClientIp: false
+
+  # Ends each box at its time, with no part of amux running. The role that starts boxes can't reach it, and
+  # can't change a box's tags once it runs, so nothing that starts a box can keep one alive.
+  EndRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${RolePrefix}-end"
+      Description: Ends amux boxes at their time, and does nothing else
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundary, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: end-a-box
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: ec2:DescribeInstances, Resource: "*"}
+              - Effect: Allow
+                Action: ec2:TerminateInstances
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+                Condition: {StringLike: {"ec2:ResourceTag/amux-box": "box-*"}}
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${EndLog.Arn}"
+  EndLog:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/${RolePrefix}/end", RetentionInDays: 90}
+  End:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Ends amux boxes whose time has come
+      Runtime: python3.13
+      Handler: index.run
+      Timeout: 60
+      Role: !GetAtt EndRole.Arn
+      LoggingConfig: {LogGroup: !Ref EndLog}
+      Environment: {Variables: {MAX_HOURS: !Ref MaxHours}}
+      Code:
+        ZipFile: |
+          import datetime as dt, os, boto3
+
+          def due(i, now):
+              tag = {t["Key"]: t["Value"] for t in i.get("Tags", [])}.get("end", "")
+              if now - i["LaunchTime"] > dt.timedelta(hours=float(os.environ["MAX_HOURS"])):
+                  return "over the longest time a box may run"
+              try:
+                  return "its time" if now >= dt.datetime.fromisoformat(tag.replace("Z", "+00:00")) else ""
+              except (ValueError, TypeError):
+                  return "no end time"
+
+          def run(event, context):
+              ec2, now, seen = boto3.client("ec2"), dt.datetime.now(dt.timezone.utc), 0
+              boxes = [{"Name": "tag:amux-box", "Values": ["box-*"]},
+                       {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped"]}]
+              for page in ec2.get_paginator("describe_instances").paginate(Filters=boxes):
+                  for i in (i for r in page["Reservations"] for i in r["Instances"]):
+                      seen += 1
+                      why = due(i, now)
+                      if why:
+                          ec2.terminate_instances(InstanceIds=[i["InstanceId"]])
+                          print("verdict=box_ended_by_aws instance=%s why=%s" % (i["InstanceId"], why))
+              print("verdict=box_sweep measured=true n_considered=%d" % seen)
+  Every5Minutes:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${RolePrefix}-end"
+      Description: Ends amux boxes whose time has come
+      ScheduleExpression: rate(5 minutes)
+      Targets: [{Id: end, Arn: !GetAtt End.Arn}]
+  MayCallIt:
+    Type: AWS::Lambda::Permission
+    Properties: {Action: "lambda:InvokeFunction", FunctionName: !Ref End, Principal: events.amazonaws.com, SourceArn: !GetAtt Every5Minutes.Arn}
+
+  LaunchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${RolePrefix}-launch"
+      Description: Starts and ends amux boxes, and does nothing else
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundary, !Ref AWS::NoValue]
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {AWS: !Ref TrustedPrincipal}
+            Action: sts:AssumeRole
+            Condition: !If [HasExternalId, {StringEquals: {"sts:ExternalId": !Ref ExternalId}}, !Ref AWS::NoValue]
+      Policies:
+        - PolicyName: boxes
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AMachineThatIsABox
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+                Condition:
+                  StringLike: {"aws:RequestTag/amux-box": "box-*", "ec2:InstanceType": !Ref InstanceTypes}
+                  StringEquals: {"ec2:MetadataHttpTokens": required}
+                  "Null": {"aws:RequestTag/end": "false", "ec2:InstanceProfile": "true"}
+              - Sid: ItsDisk
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"
+                Condition: {StringLike: {"aws:RequestTag/amux-box": "box-*"}, Bool: {"ec2:Encrypted": "true"}}
+              - Sid: ItsConnection
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+                Condition: {StringLike: {"aws:RequestTag/amux-box": "box-*"}, Bool: {"ec2:AssociatePublicIpAddress": "false"}}
+              - Sid: ItsPlaceInTheNetwork
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource:
+                  - !Sub ["arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${S}", {S: !If [OwnNetwork, !Ref OwnSubnet, !Ref Subnet]}]
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${BoxGroup}"
+              - Sid: FromUbuntuOrThisAccount
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}::image/*"
+                Condition: {StringEquals: {"ec2:Owner": ["099720109477", !Ref AWS::AccountId]}}
+              - Sid: TagsAsItStarts
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:*/*"
+                Condition: {StringEquals: {"ec2:CreateAction": RunInstances}, StringLike: {"aws:RequestTag/amux-box": "box-*"}}
+              - Sid: EndABox
+                Effect: Allow
+                Action: ec2:TerminateInstances
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+                Condition: {StringLike: {"ec2:ResourceTag/amux-box": "box-*"}}
+              - Sid: ReachABox
+                Effect: Allow
+                Action: ec2-instance-connect:OpenTunnel
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance-connect-endpoint/${Endpoint}"
+                Condition: {NumericEquals: {"ec2-instance-connect:remotePort": "22"}}
+              - {Sid: PassesNoRole, Effect: Deny, Action: "iam:PassRole", Resource: "*"}
+              - Sid: Look
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeInstanceAttribute
+                  - ec2:DescribeVolumes
+                  - ec2:DescribeSecurityGroupRules
+                  - ec2:DescribeInstanceConnectEndpoints
+                  - ec2:DescribeSpotPriceHistory
+                  - events:DescribeRule
+                  - pricing:GetProducts
+                Resource: "*"
+              - Sid: TheNewestUbuntu
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/service/canonical/ubuntu/*"
+
+Outputs:
+  Account: {Value: !Ref AWS::AccountId}
+  Region: {Value: !Ref AWS::Region}
+  Subnet: {Value: !If [OwnNetwork, !Ref OwnSubnet, !Ref Subnet]}
+  SecurityGroup: {Value: !Ref BoxGroup}
+  Endpoint: {Value: !Ref Endpoint}
+  EndRule: {Value: !Ref Every5Minutes}
+  LaunchRole: {Value: !GetAtt LaunchRole.Arn}

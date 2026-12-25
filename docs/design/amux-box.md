@@ -263,7 +263,8 @@ or `--only github` adds to a running box.
 
 | Name | Default | |
 |---|---|---|
-| `AMUX_BOX_PROJECT` | (required) | GCP project |
+| `AMUX_BOX_PLACE` | | where boxes run, by name (Places, above) |
+| `AMUX_BOX_PROJECT` | (required on Google Cloud) | GCP project |
 | `AMUX_BOX_ZONE` | `us-east1-b` | |
 | `AMUX_BOX_ACCOUNT` | the gcloud default | `gcloud --account` |
 | `AMUX_BOX_NETWORK`, `AMUX_BOX_SUBNET` | `default` | needs Cloud NAT for outbound |
@@ -340,6 +341,82 @@ AMUX_BOX_LABELS=cost-center=ci
 AMUX_BOX_SNAPSHOT=<warm checkout snapshot>
 AMUX_BOX_CAP_CHECK=<script that exits 1 when $AMUX_BOX_OWNER is at its daily cap>
 ```
+
+## Places: which cloud, and whose
+
+A place is one cloud account with a name. Boxes run on Google Cloud, GKE, Modal or AWS, in our
+account or a customer's, and the name says which:
+
+```bash
+amux box places                 # the places, and what each one is missing
+amux box places acme --check    # ask that cloud who we are there, and whether a box may start
+amux box up --place acme --goal "..."
+```
+
+`~/.amux/boxes/places.json` holds them. `settings` takes the `AMUX_BOX_*` names that say where a box
+runs or as whom; `places` names any that are missing or do not belong.
+
+```json
+{
+  "ours":       {"provider": "gcp",   "title": "Our project",       "settings": {"AMUX_BOX_PROJECT": "my-project", "AMUX_BOX_IMPERSONATE": "boxes@my-project.iam.gserviceaccount.com"}},
+  "acme-gcp":   {"provider": "gcp",   "title": "Acme (their GCP)",  "settings": {"AMUX_BOX_PROJECT": "acme-prod", "AMUX_BOX_IMPERSONATE": "amux-boxes@acme-prod.iam.gserviceaccount.com", "AMUX_BOX_SUBNET": "boxes"}},
+  "acme-aws":   {"provider": "aws",   "title": "Acme (their AWS)",  "settings": {"...": "written by --aws-stack, below"}},
+  "modal":      {"provider": "modal", "title": "Modal",             "settings": {"AMUX_BOX_MODAL_PROFILE": "team", "AMUX_BOX_MODAL_ENVIRONMENT": "main"}}
+}
+```
+
+**Who runs where.** `AMUX_BOX_PLACE` in the Scope tab, or "Runs in" on the New box form.
+
+- On a worker or a group it is a rule. A customer's group sends every box to the customer's cloud, and
+  `--place` or `--provider` for anywhere else is refused (`verdict=box_place_refused`).
+- For everyone it is the default, and `--place` wins.
+
+This is a guard against a mistake. A worker that holds cloud credentials of its own can use them without
+`amux box`; what a worker may do in a cloud is that cloud's to say.
+
+**Nothing is borrowed.** Inside a place, every setting that says where or as whom comes from the place.
+One it leaves out is an error, never our own value: with `AMUX_BOX_PROJECT` set for everyone, a customer's
+place without a project would have put their box in ours. Limits (`AMUX_BOX_CAP_CHECK`, idle minutes, disk
+size, labels) still come from the scopes. A box's record keeps its place, so it can be ended after the place
+changes.
+
+**A customer's Google project.** They make a service account with the roles in "What the account running it
+needs", let your account act as it (`roles/iam.serviceAccountTokenCreator`), and allow tcp:22 from
+`35.235.240.0/20` to the tag `amux-box`. The place names that project and account.
+
+## AWS
+
+A customer, or you, runs one template once per account and region. It makes a role that can start and end
+boxes and nothing else, a network nothing can connect into, and a sweeper that ends each box at its time.
+
+```bash
+aws cloudformation deploy --stack-name amux-boxes --template-file cloud/aws/boxes.yaml --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides TrustedPrincipal=arn:aws:iam::<your account>:role/<your role> ExternalId=<a shared word>
+amux box places acme --aws-stack amux-boxes --aws-region us-east-2 --aws-profile <profile> --aws-external-id <word> --title "Acme (their AWS)" --check
+```
+
+- **Network.** `Subnet` and `Vpc` use a private subnet the account already has, and then it costs nothing while
+  no box runs. Without them the template makes a small network whose NAT gateway costs about 33 USD a month.
+- **An account made by `bootstrap.yaml`** needs no administrator for this: its deploy role creates the stack with
+  `RolePrefix=<Name>-svc-boxes PermissionsBoundary=<BoundaryArn>`, and both roles carry that boundary.
+- **Spot** needs the account's spot role once: `aws iam create-service-linked-role --aws-service-name spot.amazonaws.com`.
+  Without it, use `--standard`.
+
+- **Which account is checked first.** A place names its AWS account. Credentials for any other stop with
+  `verdict=box_wrong_account` before anything is made.
+- **Access.** SSH through EC2 Instance Connect, the counterpart of Google's IAP: AWS signs the caller in, and
+  the security group admits tcp:22 from that endpoint alone. The key is made for one box and deleted with it.
+  AWS closes a tunnel after an hour; the Boxes tab opens another.
+- **How it ends.** A sweeper in that account ends every box at the time in its tag, checked every 5 minutes with
+  no part of amux running, and ends any box with no readable time or older than `MaxHours`. The role that starts
+  boxes can neither change a running box's tag nor reach the sweeper. The machine also shuts itself down at that
+  time or when idle, and shutting down deletes it. Where the sweeper is off, no box starts.
+- **What it may do in AWS.** Nothing: the role that starts it can pass no role to it. Bucket, registry, secret
+  and role grants are Google Cloud's and are refused; `github:` works.
+- **Sizes.** xs `t3.large`, s `t3.xlarge`, m `m7i.2xlarge`, hm `r7i.2xlarge`, l `m7i.4xlarge`, gpu
+  `g6.2xlarge`, or any type the template's `InstanceTypes` allows.
+- **First boot** takes longer than on Google Cloud: the setup goes over SSH, because EC2's boot data is small
+  and readable by anyone who can describe the machine.
 
 ## Modal
 

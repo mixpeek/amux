@@ -462,7 +462,17 @@ test('New box prices as you choose and Start sends the box\'s goal, size, capaci
     expect((await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: 'm' }, lane)).status).toBe(403);
     const real = await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: 'm', ttl: '4h' });
     expect(real.status).toBe(409);
-    expect(real.body.error).toContain('AMUX_BOX_PROJECT');
+    expect(real.body.error).toContain('choose a place');
+    // Two clouds a box can run in, by name (docs/design/amux-box.md, Places).
+    const placesFile = path.join(home, 'boxes', 'places.json');
+    if (!fs.existsSync(placesFile)) fs.writeFileSync(placesFile, JSON.stringify({
+      acme: { provider: 'aws', title: 'Acme (their AWS)', settings: { AMUX_BOX_AWS_EXTERNAL_ID: 'not-for-the-page' } },
+      ours: { provider: 'gcp', title: 'Our project', settings: {} } }));
+    s.files.push(placesFile);
+    const listed = await call(page, 'GET', '/api/boxes');
+    expect(listed.body.places.map((p: any) => p.name).sort()).toEqual(['acme', 'ours']);
+    expect(JSON.stringify(listed.body)).not.toContain('not-for-the-page');
+    expect((await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: 'm', place: 'nowhere' })).status).toBe(409);
     expect((await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: '--evil' })).status).toBe(400);
     const quotes: any[] = [];
     await page.route('**/api/boxes/quote', async (route) => {
@@ -491,6 +501,10 @@ test('New box prices as you choose and Start sends the box\'s goal, size, capaci
     await expect(modal.locator('#box-f-price')).toHaveText(/\$2\.50\/h on-demand/);
     await modal.locator('label.box-opt', { hasText: /^L$/ }).click();
     await expect.poll(() => quotes.length ? quotes[quotes.length - 1].size : '').toBe('l');
+    const where = modal.getByLabel('Runs in');
+    await expect(where.locator('option')).toHaveText(['As set for the owner', 'Acme (their AWS)', 'Our project · Google Cloud']);
+    await where.selectOption('acme');
+    await expect.poll(() => quotes[quotes.length - 1].place).toBe('acme');
     await modal.locator('#box-f-goal').fill('label 20k articles');
     await modal.locator('#box-f-check').fill('test -f ~/out/labels.parquet');
     // Bring: a folder (this server is local to the browser here), a repo, a secret, GitHub access.
@@ -507,7 +521,7 @@ test('New box prices as you choose and Start sends the box\'s goal, size, capaci
     }
     await modal.getByRole('button', { name: 'Start box' }).click();
     await expect.poll(() => started).not.toBeNull();
-    expect(started).toMatchObject({ goal: 'label 20k articles', check: 'test -f ~/out/labels.parquet', ttl: '4h', size: 'l', standard: true,
+    expect(started).toMatchObject({ goal: 'label 20k articles', check: 'test -f ~/out/labels.parquet', ttl: '4h', size: 'l', standard: true, place: 'acme',
       dirs: ['/tmp/data:data'], repos: ['mixpeek/amux'], grants: ['secret:hf-token', 'github:mixpeek/mixpeek:push'] });
   } finally {
     for (const f of s.files) fs.rmSync(f, { force: true });
