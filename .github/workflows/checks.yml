@@ -1358,6 +1358,7 @@ jobs:
           python3 scripts/check_rules_tree.py
           # The builder compiles main's tip while its CI runs (2026-10-29).
           ./scripts/test-rust-prebuild.sh
+          ./scripts/test-ci-secret-scan.sh
           python3 ./scripts/test-watchdog-recovery.py
       - name: SessionStart freshness + deployment and watchdog recovery (3/3)
         run: |
