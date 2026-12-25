@@ -3696,6 +3696,34 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/pipelines/opportunities",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/opportunities/start",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/opportunities/refresh",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/opportunities/settings",
+        methods: &["GET", "PUT"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/opportunities/{id}/start",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/opportunities/{id}/dismiss",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/pipelines/opportunities/{id}/restore",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/work",
         methods: &["GET", "POST"],
     },
