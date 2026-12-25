@@ -7,22 +7,25 @@
 //! | `GET /api/app-cicd/{app}` | one App |
 //! | `PUT`, `DELETE /api/app-cicd/{app}` | link, unlink: the owner or an allowed worker |
 //! | `POST /api/app-cicd/{app}/release` | release a commit: the same |
-//! | `GET /api/app-cicd/{app}/releases/{id}` | one release with its log |
+//! | `POST /api/app-cicd/{app}/land` | land a git bundle of commits on the branch: the same |
+//! | `GET /api/app-cicd/{app}/releases/{id}`, `/lands/{id}` | one, with its log |
 //! | `PUT`, `DELETE /api/app-cicd/{app}/workers/{worker}` | allow a worker: the owner |
 //!
 //! "The owner" is a signed-in person (`public_links::person_of`), as for
 //! approving a public link: a worker can read the owner bearer. A worker is
 //! one that presented its minted token. Refusals log `app_release_refused`.
 
-use super::app_release::{self as release, Job, Remote};
+use super::app_land::{self, Land};
+use super::app_release::{self as release, Begin, Remote};
 use super::AppState;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 const RECENT: usize = 100;
 
@@ -32,6 +35,8 @@ pub fn routes() -> Router<AppState> {
         .route("/{app}", get(detail).put(link).delete(unlink))
         .route("/{app}/release", post(start))
         .route("/{app}/releases/{id}", get(one))
+        .route("/{app}/land", post(start_land).layer(axum::extract::DefaultBodyLimit::max(app_land::MAX_BUNDLE)))
+        .route("/{app}/lands/{id}", get(one_land))
         .route("/{app}/workers/{worker}", put(allow).delete(disallow))
 }
 
@@ -133,10 +138,32 @@ fn releases(c: &Connection, app: Option<&str>, n: usize) -> rusqlite::Result<Vec
     rows
 }
 
+const LAND_COLS: &str = "id, app, repo, branch, checks, linked_by, requested_by, request, base, head, sha, subject, commits, attempts, state, stage, stages, error, release_id, created_at, finished_at";
+
+fn land_json(r: &Row) -> rusqlite::Result<Value> {
+    let s = |i: usize| r.get::<_, String>(i);
+    let (repo, sha, state) = (s(2)?, s(10)?, s(14)?);
+    let url = (state == "landed" && repo.starts_with("https://github.com/") && sha.len() == 40).then(|| format!("{repo}/commit/{sha}"));
+    let (created, finished) = (r.get::<_, i64>(19)?, r.get::<_, Option<i64>>(20)?);
+    Ok(json!({
+        "id": s(0)?, "app": s(1)?, "repo": repo, "branch": s(3)?, "checks": s(4)?, "linked_by": s(5)?, "requested_by": s(6)?, "request": s(7)?,
+        "base": s(8)?, "head": s(9)?, "sha": sha, "commit_url": url, "subject": s(11)?, "commits": r.get::<_, i64>(12)?, "attempts": r.get::<_, i64>(13)?,
+        "state": state, "stage": s(15)?, "stages": serde_json::from_str::<Value>(&s(16)?).unwrap_or_else(|_| json!([])), "error": s(17)?,
+        "release": s(18)?, "created_at": created, "finished_at": finished, "total_s": finished.map(|f| f - created), "where": "local",
+    }))
+}
+
+fn lands(c: &Connection, app: Option<&str>, n: usize) -> rusqlite::Result<Vec<Value>> {
+    let mut q = c.prepare(&format!("SELECT {LAND_COLS} FROM app_lands WHERE ?1 IS NULL OR app = ?1 ORDER BY id DESC LIMIT ?2"))?;
+    let rows = q.query_map(params![app, n as i64], land_json)?.collect();
+    rows
+}
+
 fn app_json(c: &Connection, app: &str) -> rusqlite::Result<Value> {
-    let link = c.query_row("SELECT repo, branch, checks, build, artifact, health, linked_by, linked_at FROM app_repos WHERE app = ?1", [app], |r| {
+    let link = c.query_row("SELECT repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land FROM app_repos WHERE app = ?1", [app], |r| {
         Ok(json!({"repo": r.get::<_, String>(0)?, "branch": r.get::<_, String>(1)?, "checks": r.get::<_, String>(2)?, "build": r.get::<_, String>(3)?,
-            "artifact": r.get::<_, String>(4)?, "health": r.get::<_, String>(5)?, "linked_by": r.get::<_, String>(6)?, "linked_at": r.get::<_, i64>(7)?}))
+            "artifact": r.get::<_, String>(4)?, "health": r.get::<_, String>(5)?, "linked_by": r.get::<_, String>(6)?, "linked_at": r.get::<_, i64>(7)?,
+            "release_on_land": r.get::<_, bool>(8)?}))
     }).optional()?;
     let mut q = c.prepare("SELECT session FROM app_release_workers WHERE app = ?1 ORDER BY session")?;
     let workers = q.query_map([app], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -155,7 +182,7 @@ async fn list(State(state): State<AppState>) -> Response {
         let mut q = c.prepare("SELECT app FROM app_repos UNION SELECT app FROM app_release_workers ORDER BY 1")?;
         let names = q.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let apps = names.iter().map(|n| app_json(c, n)).collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"n_considered": apps.len(), "apps": apps, "releases": releases(c, None, RECENT)?}))
+        Ok(json!({"n_considered": apps.len(), "apps": apps, "releases": releases(c, None, RECENT)?, "lands": lands(c, None, RECENT)?}))
     }).await;
     let sandbox = tokio::task::spawn_blocking(super::app_sandbox::runner).await.unwrap_or_else(|e| Err(e.to_string()));
     match out {
@@ -178,6 +205,7 @@ async fn detail(State(state): State<AppState>, UrlPath(app): UrlPath<String>) ->
     match state.store.read_async(move |c| {
         let mut v = app_json(c, &app)?;
         v["releases"] = json!(releases(c, Some(&app), 20)?);
+        v["lands"] = json!(lands(c, Some(&app), 20)?);
         Ok(v)
     }).await {
         Ok(v) => Json(v).into_response(),
@@ -196,6 +224,21 @@ async fn one(State(state): State<AppState>, UrlPath((app, id)): UrlPath<(String,
     match got {
         Ok(Some(v)) => Json(v).into_response(),
         Ok(None) => bad(StatusCode::NOT_FOUND, "no such release"),
+        Err(e) => broke(e),
+    }
+}
+
+async fn one_land(State(state): State<AppState>, UrlPath((app, id)): UrlPath<(String, String)>) -> Response {
+    let got = state.store.read_async(move |c| {
+        Ok(c.query_row(&format!("SELECT {LAND_COLS}, log FROM app_lands WHERE app = ?1 AND id = ?2"), params![app, id], |r| {
+            let mut v = land_json(r)?;
+            v["log"] = json!(r.get::<_, String>(21)?);
+            Ok(v)
+        }).optional()?)
+    }).await;
+    match got {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => bad(StatusCode::NOT_FOUND, "no such land"),
         Err(e) => broke(e),
     }
 }
@@ -255,11 +298,12 @@ async fn link(State(state): State<AppState>, UrlPath(app): UrlPath<String>, head
     if [&checks, &build, &health].iter().any(|c| c.len() > 2000) {
         return bad(StatusCode::BAD_REQUEST, "a command is at most 2000 characters; put a longer one in a script in the repository");
     }
+    let on_land = body["release_on_land"].as_bool().unwrap_or(false);
     let (a, who, url) = (app.clone(), by.text(), remote.url());
     let (w2, u2) = (who.clone(), url.clone());
     if let Err(e) = release::write(&state.store, move |c| {
-        c.execute("INSERT OR REPLACE INTO app_repos (app, repo, branch, checks, build, artifact, health, linked_by, linked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![a, u2, branch, checks, build, artifact, health, w2, crate::config::now_f64() as i64])
+        c.execute("INSERT OR REPLACE INTO app_repos (app, repo, branch, checks, build, artifact, health, linked_by, linked_at, release_on_land) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![a, u2, branch, checks, build, artifact, health, w2, crate::config::now_f64() as i64, on_land])
     }).await {
         return broke(e);
     }
@@ -307,7 +351,7 @@ async fn start(State(state): State<AppState>, UrlPath(app): UrlPath<String>, hea
         return bad(StatusCode::BAD_REQUEST, "sha is 7 to 40 hex characters; leave it out for the branch's newest commit");
     }
     let request = body["request"].as_str().unwrap_or("").trim().to_string();
-    if !request.is_empty() && !request.strip_prefix("MSG-").is_some_and(|n| !n.is_empty() && n.len() < 16 && n.bytes().all(|b| b.is_ascii_digit())) {
+    if !request.is_empty() && !app_land::valid_request(&request) {
         return bad(StatusCode::BAD_REQUEST, "request is the message it serves, MSG-<id>");
     }
     match linked_by(&state, &app) {
@@ -320,38 +364,73 @@ async fn start(State(state): State<AppState>, UrlPath(app): UrlPath<String>, hea
         Ok(Err(why)) => return bad(StatusCode::SERVICE_UNAVAILABLE, format!("nothing was released: this server has no sandbox to run the checks in ({why})")),
         Err(e) => return broke(e),
     }
-    let id = ulid::Ulid::new().to_string();
-    let (a, i, who, asked, req) = (app.clone(), id.clone(), by.text(), sha.clone(), request.clone());
-    let made = release::write(&state.store, move |c| {
-        c.execute("INSERT INTO app_releases (id, app, repo, branch, sha, checks, build, artifact, health, linked_by, requested_by, request, created_at) \
-            SELECT ?1, app, repo, branch, ?3, checks, build, artifact, health, linked_by, ?4, ?5, ?6 FROM app_repos \
-            WHERE app = ?2 AND NOT EXISTS (SELECT 1 FROM app_releases WHERE app = ?2 AND finished_at IS NULL)",
-            params![i, a, asked, who, req, crate::config::now_f64() as i64])
+    match release::begin(&state.store, &crate::config::amux_home(), &app, &sha, &by.text(), &request).await {
+        Ok(Begin::Started(id)) => (StatusCode::ACCEPTED, Json(json!({"ok": true, "id": id, "app": app, "state": "active"}))).into_response(),
+        Ok(Begin::Busy) => bad(StatusCode::CONFLICT, format!("a release of {app} is already running")),
+        Ok(Begin::NoLink) => bad(StatusCode::CONFLICT, format!("{app} is not linked to a repository")),
+        Err(e) => broke(e),
+    }
+}
+
+/// `POST /{app}/land?request=MSG-1`: the body is a git bundle of the worker's commits.
+async fn start_land(State(state): State<AppState>, UrlPath(app): UrlPath<String>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>, body: axum::body::Bytes) -> Response {
+    let by = match known(&app).and_then(|_| authorize(&state, &headers, &app, "land")) {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let request = q.get("request").map(|r| r.trim().to_string()).unwrap_or_default();
+    if !request.is_empty() && !app_land::valid_request(&request) {
+        return bad(StatusCode::BAD_REQUEST, "request is the message it serves, MSG-<id>");
+    }
+    if !(body.starts_with(b"# v2 git bundle\n") || body.starts_with(b"# v3 git bundle\n")) {
+        return bad(StatusCode::BAD_REQUEST, "send a git bundle of the commits to land; amux app land makes one");
+    }
+    let a = app.clone();
+    let link = state.store.read_async(move |c| {
+        let link = c.query_row("SELECT repo, branch, checks, linked_by, release_on_land FROM app_repos WHERE app = ?1", [&a], |r| {
+            Ok(([r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?], r.get::<_, bool>(4)?))
+        }).optional()?;
+        let waiting: i64 = c.query_row("SELECT COUNT(*) FROM app_lands WHERE app = ?1 AND finished_at IS NULL", [&a], |r| r.get(0))?;
+        Ok((link, waiting))
     }).await;
-    if let Err(e) = made {
+    let ([repo, branch, checks, linked_by], release_on_land) = match link {
+        Err(e) => return broke(e),
+        Ok((None, _)) => return bad(StatusCode::CONFLICT, format!("{app} is not linked to a repository")),
+        Ok((_, n)) if n >= app_land::QUEUE => return bad(StatusCode::TOO_MANY_REQUESTS, format!("{n} lands of {app} are already waiting")),
+        Ok((Some(l), _)) => l,
+    };
+    // Pushing takes a credential, and amux lends its own only to a link the owner made.
+    match Remote::parse(&repo) {
+        Ok(Remote::Github { .. }) if linked_by == "owner" => {}
+        Ok(Remote::Local(_)) => {}
+        Ok(Remote::Github { .. }) => return bad(StatusCode::CONFLICT, "a worker linked this App, so amux pushes nothing there with its own credential; the owner links it"),
+        _ => return bad(StatusCode::CONFLICT, "amux can land on GitHub repositories and on repositories on this server so far; push to this one yourself and release it"),
+    }
+    match tokio::task::spawn_blocking(super::app_sandbox::runner).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(why)) => return bad(StatusCode::SERVICE_UNAVAILABLE, format!("nothing was landed: this server has no sandbox to run the checks in ({why})")),
+        Err(e) => return broke(e),
+    }
+    let home = crate::config::amux_home();
+    let land = Land { id: ulid::Ulid::new().to_string(), app: app.clone(), repo, branch, checks, linked_by, requested_by: by.text(), request: request.clone(), release: release_on_land };
+    let dir = app_land::land_dir(&home, &land.id);
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("change.bundle"), &body)) {
         return broke(e);
     }
-    // Read back: the insert adds nothing while another release of this App runs.
-    let i = id.clone();
-    let job = state.store.read_async(move |c| {
-        Ok(c.query_row("SELECT id, app, repo, branch, sha, checks, build, artifact, health, linked_by FROM app_releases WHERE id = ?1", [i], |r| {
-            Ok(Job { id: r.get(0)?, app: r.get(1)?, repo: r.get(2)?, branch: r.get(3)?, sha: r.get(4)?, checks: r.get(5)?,
-                build: r.get(6)?, artifact: r.get(7)?, health: r.get(8)?, linked_by: r.get(9)? })
-        }).optional()?)
-    }).await;
-    let job = match job {
-        Ok(Some(j)) => j,
-        Ok(None) => return bad(StatusCode::CONFLICT, format!("a release of {app} is already running")),
-        Err(e) => return broke(e),
-    };
-    super::attribution::note(&state.store, "app_release", &id, "requested", &by.text(), (!request.is_empty()).then_some(request)).await;
-    let (store, home) = (state.store.clone(), crate::config::amux_home());
+    let l = land.clone();
+    if let Err(e) = release::write(&state.store, move |c| {
+        c.execute("INSERT INTO app_lands (id, app, repo, branch, checks, linked_by, requested_by, request, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![l.id, l.app, l.repo, l.branch, l.checks, l.linked_by, l.requested_by, l.request, crate::config::now_f64() as i64])
+    }).await {
+        return broke(e);
+    }
+    super::attribution::note(&state.store, "app_land", &land.id, "requested", &land.requested_by, (!request.is_empty()).then_some(request)).await;
+    let (id, store) = (land.id.clone(), state.store.clone());
     crate::db::interactions::spawn(async move {
-        // A panic inside the run leaves its row open; ending it here puts the last version back.
-        let ran = tokio::spawn(super::attribution::carry(release::run(store.clone(), home.clone(), job))).await;
+        let ran = tokio::spawn(super::attribution::carry(app_land::run(store.clone(), home.clone(), land))).await;
         if let Err(e) = ran {
-            tracing::error!(target: "amux::apps", error = %e, measured = true, n_considered = 1, verdict = "app_release_panicked", "an App release stopped unexpectedly");
-            release::recover(&store, &home).await;
+            tracing::error!(target: "amux::apps", error = %e, measured = true, n_considered = 1, verdict = "app_land_panicked", "an App land stopped unexpectedly");
+            app_land::recover(&store, &home).await;
         }
     });
     (StatusCode::ACCEPTED, Json(json!({"ok": true, "id": id, "app": app, "state": "active"}))).into_response()

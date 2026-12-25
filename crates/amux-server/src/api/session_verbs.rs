@@ -4640,6 +4640,7 @@ pub const SESSION_SCOPED_FIELDS: &[(&str, RenameDisposition)] = &[
     ("directives", RenameDisposition::Migrate),
     // The owner's permission to release an App (app_cicd.rs) stays with the worker.
     ("app_release_workers", RenameDisposition::Migrate),
+    ("app_lands.requested_by", RenameDisposition::KeepForAudit("who asked for a land, under the name it had then")),
     ("app_releases.requested_by", RenameDisposition::KeepForAudit("who asked for a release, under the name it had then")),
     // -- the lane's own state: must follow the rename --
     ("issues", RenameDisposition::Migrate),
