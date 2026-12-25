@@ -215,6 +215,29 @@ def without_points(v):
     return v
 
 
+def memory_limit_mb(path="/sys/fs/cgroup/memory.max"):
+    """This container's memory limit, or the machine's where there is none."""
+    whole = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2**20
+    try:
+        with open(path) as f:
+            return min(whole, int(f.read()) // 2**20)
+    except (OSError, ValueError):  # "max", or no cgroup
+        return whole
+
+
+def memory_env(env, limit_mb):
+    """How a build fits its container. Past the limit the kernel kills everything in the pod at once and
+    the check ends with no verdict, so safe-cargo.sh stops the build 4 GB below it (the browser tests run beside it), counting only
+    memory that cannot be dropped, and the gate goes on with less at a time. Under 40 GB, two checks to
+    a node, eight links run at once and not fourteen: each holds most of a gigabyte."""
+    cap = max(4096, limit_mb - 4096)
+    env["AMUX_CARGO_MAX_RSS_MB"] = str(min(cap, int(env.get("AMUX_CARGO_MAX_RSS_MB") or cap)))
+    env.update(AMUX_CARGO_COUNT_ANON="1", AMUX_LAND_GATE_MEM_MB=str(limit_mb))
+    if limit_mb < 40000:
+        env["CARGO_BUILD_JOBS"] = str(min(8, int(env.get("CARGO_BUILD_JOBS") or 8)))
+    return env
+
+
 def print_gate_log(path="~/.amux/logs/land-gate.log"):
     """The gate's own verdict lines: where its time went and how much of the build was reused. The
     file is on the pod, which is gone a minute later."""
@@ -274,11 +297,7 @@ def main():
         # Linking raises the load average by waiting on the disk, and safe-cargo.sh then gives the next
         # build one job. That rule protects a host shared by many workers; a check here has its own.
         env.setdefault("AMUX_CARGO_CRITICAL_LOAD_PER_CORE", "1000")
-        # The cap below counts what the kernel cannot drop, and not a library once per linker.
-        env["AMUX_CARGO_COUNT_ANON"] = "1"
-        # One check has the machine to itself, so a build may use most of it. safe-cargo.sh's own
-        # cap is sized for a host shared by many workers, and stopped a full test build here.
-        env.setdefault("AMUX_CARGO_MAX_RSS_MB", str(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * 85 // 100 // 2**20))
+        memory_env(env, memory_limit_mb())
         p = subprocess.run([sys.executable, "scripts/land_gate.py", "--head", a.head,
                             "--no-review", "the caller reviewed it before the hand-off"],
                            cwd=src, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -289,6 +308,8 @@ def main():
             raise RuntimeError("the gate wrote no receipt (exit %d): %s" % (p.returncode, p.stdout.strip()[-600:]))
         rec = json.load(open(m.group(1)))
         v, failing, flaky, inherited = verdict_of(rec)
+        if rec.get("out_of_memory"):
+            out["out_of_memory"] = True  # run it again with a node to itself; it says nothing about the change
         out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
                    legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs"), "summary": l.get("summary"),
                              **{x: l[x] for x in ("usage", "steps") if x in l}} for k, l in rec["legs"].items()})
