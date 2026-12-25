@@ -1370,7 +1370,9 @@ pub async fn transcribe_pending(state: AppState) {
         // Sessions first: a finished or abandoned session becomes a filed
         // recording, which this same tick can then transcribe.
         let ffmpeg = super::file_viewer::find_bin("ffmpeg");
-        let (filed, failed) = super::recording_sessions::finish_sessions_in(&dir, ffmpeg.as_deref(), now_ms());
+        let (filed, failed) = super::recording_sessions::session_folders(&dir).iter()
+            .map(|d| super::recording_sessions::finish_sessions_in(d, ffmpeg.as_deref(), now_ms()))
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         if filed + failed > 0 {
             tracing::info!(filed, failed, measured = true, n_considered = filed + failed,
                 verdict = "recording_sessions_tick", "recordings: assembled finished sessions");

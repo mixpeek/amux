@@ -405,6 +405,7 @@ pub(crate) async fn post_live(State(state): State<AppState>, AxPath(id): AxPath<
         return err(StatusCode::BAD_REQUEST, "that is not a recording id");
     }
     let dir = match super::recordings::folder(&state).await { Ok(d) => d, Err(r) => return r };
+    let dir = super::recording_sessions::opened_in(dir, &id);
     match tokio::task::spawn_blocking(move || take(&dir, &id, &b, now_ms())).await {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err((st, e))) => err(st, e),
