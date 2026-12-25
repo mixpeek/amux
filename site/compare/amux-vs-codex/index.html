@@ -157,7 +157,7 @@
         <tr><td>Parallel sessions</td><td>Unlimited (local tmux)</td><td>Async task queue</td><td>Manual (one per terminal)</td></tr>
         <tr><td>Recovery</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td><td>Cloud infra managed</td><td>None</td></tr>
         <tr><td>Phone management</td><td>iOS app + PWA (monitor, approve, steer)</td><td>Browser-only</td><td>None</td></tr>
-        <tr><td>Open source</td><td>Yes (MIT + Commons Clause)</td><td>No (proprietary)</td><td>Yes (MIT)</td></tr>
+        <tr><td>Open source</td><td>Source-available (MIT + Commons Clause)</td><td>No (proprietary)</td><td>Yes (MIT)</td></tr>
         <tr><td>Local machine access</td><td>Full (your tools, configs, secrets)</td><td>Sandboxed container</td><td>Full</td></tr>
         <tr><td>Built-in task coordination</td><td>Kanban board, CRM, email, scheduler</td><td>No</td><td>No</td></tr>
         <tr><td>Dashboard</td><td>Web dashboard + iOS app</td><td>ChatGPT / OpenAI platform</td><td>Terminal only</td></tr>
@@ -197,7 +197,7 @@ amux serve  # → dashboard at https://localhost:8824</code></pre>
       <li><strong>You want to run multiple runtimes</strong> — mix Claude Code, Codex CLI, and Gemini CLI sessions in parallel on the same project.</li>
       <li><strong>Phone monitoring is essential</strong> — amux's iOS app and PWA let you watch agents, approve PR diffs, steer sessions, and kick off new tasks from anywhere, including overnight from your bed.</li>
       <li><strong>Recovery matters</strong> — amux holds work through usage limits and resumes at the provider's reset, brings workers back after a macOS reboot, and alerts you when a session stalls. Agents run overnight without you.</li>
-      <li><strong>Open source and self-hosted is required</strong> — amux is a single Rust binary, zero external dependencies, MIT + Commons Clause. Deploy it on any Linux/macOS box.</li>
+      <li><strong>Readable source and self-hosting are required</strong> — amux is a single Rust binary, MIT + Commons Clause. Deploy it on any Linux/macOS box.</li>
       <li><strong>You want built-in ops tools</strong> — kanban board, CRM, Gmail integration, browser automation, and scheduler are included at no extra cost.</li>
       <li><strong>You need team-level review and observability</strong> — the Trends view shows what your AI engineering team accomplished grouped by theme; the Review dashboard surfaces blockers-first synthesis; the Fleet org chart visualizes all sessions by department. None of this exists in Codex cloud.</li>
       <li><strong>Auto-drain speeds up throughput:</strong> idle agents claim the next backlog card automatically (September 2026). Codex CLI sessions orchestrated by amux pick up new tasks without manual dispatch, keeping your full parallel fleet busy overnight.</li>
@@ -283,7 +283,7 @@ amux serve  # → dashboard at https://localhost:8824</code></pre>
 
     <div class="cta-box">
       <h3>Run your AI engineering team from one dashboard</h3>
-      <p>amux orchestrates Claude Code, Codex CLI, and Gemini CLI sessions in parallel with usage-limit and reboot recovery, phone management, and built-in tools. Open source. Single Rust binary.</p>
+      <p>amux orchestrates Claude Code, Codex CLI, and Gemini CLI sessions in parallel with usage-limit and reboot recovery, phone management, and built-in tools. Source-available under MIT + Commons Clause. Single Rust binary.</p>
       <pre><code>curl -fsSL https://amux.io/install.sh | bash
 amux register myproject --dir ~/Dev/myproject --yolo
 amux start myproject

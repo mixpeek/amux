@@ -711,7 +711,7 @@ amux board add "Update documentation references to UserManager"</code></pre>
     <p>Laptop (16GB RAM): 5&ndash;7. Workstation (32GB+): 10&ndash;15. Cloud VM (4+ cores): 20&ndash;50+. The bottleneck is API rate limits, not local compute. Each agent is a lightweight tmux session (~300MB RAM).</p>
 
     <h3>Do I need a special tool, or can I just use tmux?</h3>
-    <p>You can start with bare tmux + git worktrees for 2&ndash;3 agents. Beyond that, you'll want an orchestrator for recovery after usage limits and reboots, task coordination, spend tracking, and remote monitoring. amux, dmux, and NTM are the main open-source options.</p>
+    <p>You can start with bare tmux + git worktrees for 2&ndash;3 agents. Beyond that, you'll want an orchestrator for recovery after usage limits and reboots, task coordination, spend tracking, and remote monitoring. amux, dmux, and NTM are the main self-hosted options.</p>
 
     <h3>What tasks work best for parallel agents?</h3>
     <p>Atomic, independently verifiable tasks that touch different files: unit tests for specific modules, single-file migrations, bug fixes, API endpoint implementations, documentation, dependency upgrades. Avoid coupled tasks, subjective design work, or anything requiring human judgment mid-execution.</p>
