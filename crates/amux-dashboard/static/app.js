@@ -110408,6 +110408,7 @@ async function _opsLoad() {
 
 async function _opAct(id, verb) {
   const op = _ops.get(id);
+  if (op && op.local) return _hereAct(op, verb);
   try {
     const r = await fetch(API + '/api/ops/' + encodeURIComponent(id) + '/' + verb, { method: 'POST' });
     const d = await r.json().catch(() => ({}));
@@ -110440,3 +110441,85 @@ const _opsRoom = window._peekEmbed ? null : rtJoin('ops:all', {
 });
 setInterval(_amuxWakeful(() => { if (!(_opsRoom && _opsRoom.joined && _rt.open) && _ops.running()) _opsLoad(); }), 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) _opsLoad(); });
+
+// ── What waits on this device, in the same list (state/here.mjs) ──
+//
+// Owner, 2026-12-25: "this should also be inclusive of all offline/retry". The
+// outbox, uploads, dictation, recordings and drafts each keep their own store and
+// retries. This reads them into rows; a button calls the queue's own function.
+let _hereOfflineSince = 0, _hereBusy = false;
+function _hereTitle(q) {
+  const said = describeOp(q);
+  if (!/^(POST|PATCH|PUT|DELETE) /.test(said)) return said;
+  // The button's own words, when the press is still on record.
+  const id = new Headers((q.options && q.options.headers) || {}).get('X-Amux-Interaction-Id');
+  const label = id && _interactions.get(id)?.command?.label;
+  if (label) return label;
+  const card = String(q.url).match(/\/api\/board\/([^/?#]+)/);
+  if (card) return 'Change card ' + decodeURIComponent(card[1]);
+  const area = (String(q.url).match(/\/api\/([\w-]+)/) || [])[1] || 'amux';
+  if (area === 'prefs' || area === 'settings') return 'Change a setting';
+  return 'Change in ' + area.replace(/[-_]/g, ' ');
+}
+async function _hereRows() {
+  const up = online && navigator.onLine !== false, make = o => AmuxState.hereRow({ online: up, ...o });
+  const rows = offlineQueue.map(q => {
+    const checking = _outboxUncertainMessage(q);
+    return make({ kind: 'change', id: q.id, title: _hereTitle(q), at: q.timestamp, tries: q.attempts, error: q.error || '',
+      failed: (q.state === 'blocked' && !checking) || !!q.needs_decision, checking, sending: _outboxActive.has(q.id) });
+  });
+  for (const d of drafts) rows.push(make({ kind: 'draft', id: d.name, title: 'Create and start ' + d.name, at: d.timestamp, clear: false }));
+  for (const c of _dictPendingRows) {
+    const failed = !!c.error && !c.net && (c.attempts || 0) >= _DICT_MAX_AUTO || _dictNoResend(c);
+    rows.push(make({ kind: 'dictation', id: c.id, title: _dictClipLabel(c), at: c.started || c.last, tries: c.attempts, error: c.error || '', failed,
+      sending: c.state === 'sending' && !_dictSendingStale(c), retry: !_dictNoResend(c), clear: false }));
+  }
+  for (const [id, { f }] of _durableAttachments) {
+    if (f.path || f.cancelled) continue;
+    rows.push(make({ kind: 'file', id, title: 'Upload ' + (f.name || 'a file'), at: f.queued_at || (f.queued_at = Date.now()), error: f.error || '', failed: !!f.error && f.retryable === false,
+      sending: !!f.inflight, retry: f.retryable !== false, clear: false }));
+  }
+  // Device storage can stall for a minute (see _upqListBounded): a read that does
+  // not answer leaves its rows out of this pass and says so.
+  const read = (what, list) => Promise.race([list(), new Promise((_, no) => setTimeout(() => no(new Error('storage did not answer')), 2000))])
+    .catch(e => { console.warn('[ops] ' + what + ' waiting on this device could not be read', e); return []; });
+  for (const u of await read('uploads', _upqList)) rows.push(make({ kind: 'upload', id: u.id, title: 'Upload ' + (u.name || 'a file'), at: u.created_at || u.timestamp || Date.now(), error: u.error || '' }));
+  if (_recorderUsed()) for (const m of await read('recordings', _recorderList)) {
+    if (!['local', 'failed', 'syncing'].includes(m.state)) continue;
+    rows.push(make({ kind: 'recording', id: m.id, title: 'Save recording' + (m.title ? ' ' + m.title : ''), at: m.ended_at || m.started_at, tries: m.attempts, error: m.error || '',
+      failed: m.state === 'failed' && (m.attempts || 0) >= _RECORDER_MAX_AUTO, sending: m.state === 'syncing', clear: false }));
+  }
+  if (up) _hereOfflineSince = 0; else _hereOfflineSince = _hereOfflineSince || Date.now();
+  const lost = AmuxState.offlineRow({ offline: !up, device: navigator.onLine === false, waiting: rows.length, since: _hereOfflineSince });
+  return AmuxState.worthShowing([lost, ...rows]);
+}
+async function _hereRefresh() {
+  if (_hereBusy || window._peekEmbed) return;
+  _hereBusy = true;
+  try { _ops.mirror(await _hereRows()); }
+  catch (e) { console.warn('[ops] what waits on this device was not drawn', e); }
+  finally { _hereBusy = false; }
+}
+async function _hereAct(op, verb) {
+  const id = op.key;
+  if (verb === 'clear') {
+    const q = offlineQueue.find(x => x.id === id);
+    if (op.kind === 'here.upload') {
+      if (await showConfirm(op.title + ' has not reached the server.\n\nDiscard it?', 'Discard', true)) await _upqCancel(id);
+    } else if (q && _outboxIsMessage(q)) await _outboxRemoveMessage(id);
+    else if (q && await showConfirm(op.title + ' has not reached the server.\n\nDiscard it?', 'Discard', true)) {
+      await _mutateQueue(current => { const at = current.findIndex(x => x.id === id); if (at >= 0 && !_outboxActive.has(id)) current.splice(at, 1); });
+      updateConnectionStatus();
+    }
+  } else if (op.kind === 'here.change') await _outboxRetryNow(id);
+  else if (op.kind === 'here.dictation') await _dictRetry(id);
+  else if (op.kind === 'here.recording') await _recorderSync(true);
+  else if (op.kind === 'here.file') { const a = _durableAttachments.get(id); if (a) await _queueAttachment(a.f, a.sink); }
+  else if (op.kind === 'here.connection') {
+    try { await fetch(API + '/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) }); setOnline(true); }
+    catch (e) { showToast('Still no connection. amux keeps trying'); }
+  } else { runSyncBanner(true); }
+  await _hereRefresh();
+}
+setInterval(_amuxWakeful(() => { void _hereRefresh(); }), 2500);
+for (const name of ['online', 'offline']) window.addEventListener(name, () => setTimeout(_hereRefresh, 50));

@@ -20,7 +20,7 @@ export function opView(op, now = Date.now()) {
     cancelled: op.note || 'Cancelled',
     failed: ['Failed: ' + (op.error || 'no reason given'), op.caution].filter(Boolean).join(' '),
   }[op.phase] || op.phase;
-  return {percent, text:said, live:opLive(op), failed:op.phase === 'failed'};
+  return {percent, text:op.say || said, live:opLive(op), failed:op.phase === 'failed'};
 }
 
 export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
@@ -52,11 +52,21 @@ export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
       const here = new Set(list.map(op => op.id));
       for (const op of list) take(op, false);
       // Still going here and gone there: it ended and was cleared while this page slept.
-      for (const [id, op] of rows) if (opLive(op) && !here.has(id)) {
+      for (const [id, op] of rows) if (!op.local && opLive(op) && !here.has(id)) {
         rows.delete(id);
         end({...op, phase:'cancelled', note:'It ended while this page was away', finished_at:now()});
       }
       loaded = true;
+      changed();
+    },
+    /** Everything waiting on this device, all at once: what is not in it is done. */
+    mirror(list) {
+      const next = new Map(list.map(op => [op.id, op]));
+      const same = op => { const b = next.get(op.id); return b && ['phase','say','error','title','done','can_retry'].every(k => op[k] === b[k]); };
+      const had = [...rows.values()].filter(op => op.local);
+      if (had.length === next.size && had.every(same)) return;
+      for (const op of had) rows.delete(op.id);
+      for (const [id, op] of next) rows.set(id, op);
       changed();
     },
     get loaded() { return loaded; },
@@ -67,9 +77,11 @@ export function createOps({storage, now = Date.now, onEnd = () => {}} = {}) {
       return best;
     },
     list() {
-      return [...rows.values()].sort((a, b) => Number(opLive(b)) - Number(opLive(a)) || b.updated_at - a.updated_at);
+      return [...rows.values()].sort((a, b) => Number(!!b.float) - Number(!!a.float) || Number(opLive(b)) - Number(opLive(a)) || b.updated_at - a.updated_at);
     },
-    running: () => [...rows.values()].filter(opLive).length,
+    // Moving now. What waits for a connection is not: a bar that never ends says nothing.
+    running: () => [...rows.values()].filter(op => opLive(op) && !op.idle).length,
+    waiting: () => [...rows.values()].filter(op => op.idle && !op.float).length,
     failures: () => [...rows.values()].filter(op => op.phase === 'failed' && op.finished_at > seenAt).sort((a, b) => b.finished_at - a.finished_at),
     unseen() { return this.failures().length; },
     seen() {
@@ -111,11 +123,11 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
       main.append(title);
     }
     const text = make('div', 'op-text');
-    const shape = SHAPE[op.phase];
+    const shape = op.phase === 'waiting' && !op.error && op.local ? ['clock', 'ic-dim'] : SHAPE[op.phase];
     if (shape) { const i = make('span', 'op-icon'); i.innerHTML = icon(shape[0], shape[1]); text.append(i); }
     text.append(document.createTextNode(v.text));
     main.append(text);
-    if (v.live) {
+    if (v.live && !op.idle) {
       const bar = make('progress');
       bar.setAttribute('aria-label', op.title);
       if (v.percent !== null) { bar.max = 100; bar.value = v.percent; }
@@ -123,7 +135,8 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
     }
     row.append(main);
     if (op.can_cancel) row.append(button(op, 'cancel', 'Cancel'));
-    if (op.can_retry) row.append(button(op, 'retry', 'Retry'));
+    if (op.can_retry) row.append(button(op, 'retry', op.local && op.phase !== 'failed' ? 'Try now' : 'Retry'));
+    if (op.can_clear) row.append(button(op, 'clear', 'Discard'));
     return row;
   }
   // Replacing a row on every progress tick would take the focus from its button
@@ -167,12 +180,13 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
   const close = make('button', 'btn btn-sm op-close', '×');
   close.type = 'button';
   close.setAttribute('aria-label', 'Hide');
-  close.addEventListener('click', () => ops.seen());
+  let hidden = null;   // the lost connection, hidden until the next one
+  close.addEventListener('click', () => { hidden = floatRow.firstElementChild?.dataset.opId; ops.seen(); });
   float.append(floatRow, close);
   document.body.append(float);
   function floating() {
     const away = !!bell && !bell.getClientRects().length;
-    const op = away ? ops.failures()[0] : null;
+    const op = away ? ops.failures()[0] || ops.list().find(o => o.float && o.id !== hidden) : null;
     document.body.toggleAttribute('data-ops-running', away && ops.running() > 0);
     float.hidden = !op;
     if (op) put(floatRow, op, true); else floatRow.replaceChildren();
@@ -185,9 +199,9 @@ export function installOps(ops, {act, section, bell, icon = () => '', diagnostic
     panel(); inline(); floating();
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
     if (bell) {
-      const n = ops.running(), bad = ops.unseen();
+      const n = ops.running(), bad = ops.unseen(), kept = ops.waiting();
       bell.dataset.ops = bad ? 'failed' : n ? 'running' : '';
-      bell.title = 'Notifications' + (n ? ', ' + n + ' running in the background' : '') + (bad ? ', ' + bad + ' failed' : '');
+      bell.title = 'Notifications' + (n ? ', ' + n + ' running in the background' : '') + (kept ? ', ' + kept + ' waiting for a connection' : '') + (bad ? ', ' + bad + ' failed' : '');
     }
   }
   ops.subscribe(render);

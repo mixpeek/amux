@@ -100,3 +100,30 @@ test('a row in place follows its operation, and a failure stays on the bell unti
   await expect(page.locator('#notif-btn')).not.toHaveAttribute('data-ops', 'failed');
   await page.screenshot({ path: info.outputPath('ops-failed.png') });
 });
+
+test('a change made offline waits in the same list, says so, and is sent when the connection is back', async ({ page, context }, info) => {
+  await boot(page);
+  await context.setOffline(true);
+  await page.evaluate(() => { void fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'e2e_offline_row', value: '1' }) }); });
+  await openPanel(page);
+  const panel = page.locator('#ops-panel');
+  await expect(panel).toContainText('This device is offline', { timeout: 10000 });
+  await expect(panel.locator('.op-row', { hasText: 'Saved on this device' })).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('offline.png') });
+  await context.setOffline(false);
+  await expect(panel).not.toContainText('This device is offline', { timeout: 20000 });
+  await expect(panel).not.toContainText('Saved on this device', { timeout: 20000 });
+});
+
+test('a change the server refused for good says why, and can be discarded from the list', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => (0, eval)(`_mutateQueue(q => q.push({ id: 'e2e-blocked', url: '/api/board/E2E-1', options: { method: 'PATCH', body: '{}' }, state: 'blocked', error: 'the card is archived', attempts: 5, timestamp: Date.now() }))`));
+  await openPanel(page);
+  const row = page.locator('#ops-panel .op-row', { hasText: 'Change card E2E-1' });
+  await expect(row).toContainText('Failed: the card is archived', { timeout: 10000 });
+  await expect(row.getByRole('button', { name: /^Retry/ })).toBeVisible();
+  await row.getByRole('button', { name: /^Discard/ }).click();
+  await page.locator('#modal-backdrop.open').getByRole('button', { name: 'Discard' }).click();
+  await expect(row).toHaveCount(0);
+});
