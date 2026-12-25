@@ -374,6 +374,8 @@ def revert_blocks_first(legs):
     not a reason: the tests are done by the time the owner approves."""
     if (legs.get("revert") or {}).get("verdict") == "revert_missing":
         return "skipped: a missing Revert: trailer blocks this land whatever the tests say; add it and run again"
+    if (legs.get("opportunity") or {}).get("verdict") in ("opportunity_refused", "opportunity_unmeasured"):
+        return "skipped: this pipeline work changes tests in a way its rules refuse; see the opportunity lines"
     return None
 
 
@@ -389,6 +391,30 @@ def revert_leg(repo, base, head, tiers):
             continue
         missing.append({"commit": c[:12], "subject": msg.splitlines()[0] if msg else "", "files": hit[:5]})
     return {"verdict": "revert_missing" if missing else "revert_ok", "missing": missing}
+
+
+# ---------- work started from a pipeline opportunity ----------
+
+def opportunity_leg(repo, base, head):
+    """Refuse a worker that was started to cut CI/CD time and does it by removing, skipping or
+    weakening a test (MSG-166909). None for every other lane: the server's record of what it
+    started names the workers. The rule is cicd_opportunities.check_change."""
+    path = os.path.expanduser("~/.amux/cicd-audit/opportunity-state.json")
+    who = lane()
+    if not who or not os.path.exists(path):
+        return None
+    try:
+        with open(path) as f:
+            items = json.load(f).get("items") or {}
+        mine = [i for i, v in items.items() if (v.get("work") or {}).get("worker") == who]
+        if not mine:
+            return None
+        import cicd_opportunities
+        found = cicd_opportunities.check_change(git(repo, "diff", "-M", "%s...%s" % (base, head)), git(repo, "log", "--format=%B", "%s..%s" % (base, head)))
+    except Exception as e:  # this lane's rule could not be read, which is not a pass
+        return {"verdict": "opportunity_unmeasured", "why": "%s: %s" % (type(e).__name__, str(e)[:200])}
+    log("verdict=%s lane=%s opportunity=%s findings=%d" % ("opportunity_refused" if found else "opportunity_ok", who, ",".join(mine), len(found)))
+    return {"verdict": "opportunity_refused" if found else "opportunity_ok", "opportunity": mine, "findings": found}
 
 
 # ---------- the composed tree ----------
@@ -2827,7 +2853,7 @@ if errs:
 
 # Leg verdicts that stop a land. Every leg's "unmeasured" is here: a check that did not run is
 # not a pass (review F1, 2026-12-14: push_hooks_unmeasured was missing).
-BLOCKING = frozenset({"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
+BLOCKING = frozenset({"owner_pending", "owner_unmeasured", "revert_missing", "opportunity_refused", "opportunity_unmeasured", "rust_fail", "rust_unmeasured",
                       "e2e_fail", "e2e_unmeasured", "e2e_via_ci", "pool_fail", "pool_unmeasured", "checks_fail", "checks_unmeasured", "push_hooks_fail",
                       "push_hooks_unmeasured", "review_blocking", "review_unmeasured"})
 
@@ -3068,6 +3094,9 @@ def gate(a):
     legs = {}
     legs["owner"] = owner_leg(repo, base, head, tiers)
     legs["revert"] = revert_leg(repo, base, head, tiers)
+    opportunity = opportunity_leg(repo, base, head)
+    if opportunity:
+        legs["opportunity"] = opportunity
     skip = revert_blocks_first(legs)
     if skip:
         a.no_rust = a.no_e2e = a.no_review = skip
@@ -3224,6 +3253,10 @@ def render(legs):
     for m in r.get("missing", []):
         out.append("  %s %s touches %s and has no `Revert: <how to undo it>` trailer" % (
             m["commit"], m["subject"][:60], ", ".join(m["files"])))
+    op = legs.get("opportunity")
+    if op:
+        out.append("opportunity: %s %s" % (op["verdict"], op.get("why") or ""))
+        out += ["  " + f for f in op.get("findings", [])]
     ld = legs.get("load") or {}
     if ld.get("waited_s"):
         out.append("load: %s, %.2f per core, waited %ds" % (ld["verdict"], ld["per_core"], ld["waited_s"]))

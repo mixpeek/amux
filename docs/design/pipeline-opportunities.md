@@ -109,8 +109,11 @@ not held by the caps.
   skips or weakens a test with no `Coverage-Proof:` line, one that touches a protected test in that
   way at all, and one that changes what is run with no `Stops-Running:` line. The brief tells the
   worker to run it. The server runs it again on the landed commit and shows `safety`.
-- **Not enforced yet:** the land gate does not run that guard, so a worker that ignores its brief is
-  found after it lands.
+- The land gate runs the same guard for a worker the server started on an opportunity, and blocks
+  the land (`opportunity_refused`). A guard that could not run blocks it too. Other workers' lands
+  are not held to it.
+- **Not enforced:** a repository that does not land through amux's land gate. There the guard runs
+  only from the brief and after the landing.
 
 ## How the estimates are made
 
