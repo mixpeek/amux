@@ -2,7 +2,7 @@
 """A land-review round whose reviewers all timed out reviews nothing, so the next
 round still reads the whole change (2026-12-24: round 2 read only what had moved
 since a timed-out round 1, and passed a change nobody had reviewed)."""
-import os, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile, glob, json
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import land_review as lr  # noqa: E402
@@ -71,6 +71,17 @@ def main():
     # A lighter tier's answer does not stand in for a heavier one's.
     asked.clear()
     r = lr.run(repo, main2, fourth, "standard", "k", "m", main2)
+    assert r["mode"] != "reused", r
+    # Nor does an answer kept before rounds named their tier.
+    r = lr.run(repo, base, first, "quick", "old", "m", base)
+    kept = max(glob.glob(os.path.join(lr.STATE_DIR, "reviews", "*.json")), key=os.path.getmtime)
+    with open(kept) as f:
+        st = json.load(f)
+    for x in st["rounds"]:
+        assert x.pop("tier") == "quick", x
+    with open(kept, "w") as f:
+        json.dump(st, f)
+    r = lr.run(repo, base, first, "deep", "old", "m", base)
     assert r["mode"] != "reused", r
 
     # One part that never answers: asked twice, then unmeasured.

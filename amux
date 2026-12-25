@@ -16549,6 +16549,19 @@ own_cpu_group() {
   exec "$runner" tool-run --exec "$BASH" "$0" "$@"
   shopt -u execfail
 }
+# Start the review of HEAD in the background with <remote>/<branch>'s own copy
+# of scripts/, as the gate does. A failure only means the gate reviews it later.
+_land_review_ahead() {
+  local d
+  [ "$1/$2" = origin/main ] || return 0
+  git show "$1/$2:scripts/land_review.py" 2>/dev/null | grep -q -- '"--ahead"' || return 0
+  d="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-ahead.XXXXXX")" || return 0
+  if git archive "$1/$2" scripts 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
+    python3 "$d/scripts/land_review.py" --ahead </dev/null 2>/dev/null | sed 's/^/amux land: /' >&2 \
+      || echo "amux land: the review could not start early; the gate runs it (verdict=land_review_ahead_failed)" >&2
+  fi
+  rm -rf "$d"
+}
 cmd_land() {
   if [ "${1:-}" = stats ]; then shift; _land_stats "$@"; return; fi
   # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
@@ -16835,6 +16848,15 @@ cmd_land() {
   if [ "${AMUX_LAND_GUARDED:-0}" != 1 ] && [ "${AMUX_LAND_VISION_CHECKED:-}" != 1 ]; then
     _land_vision_trailers "$remote" "$branch" "${land_sha:-HEAD}" || return 3
     export AMUX_LAND_VISION_CHECKED=1
+  fi
+  # THE REVIEW STARTS NOW (owner P0, 2026-12-25): it is a wait on a model, not
+  # on this machine, and it can run while this land prechecks and waits its turn.
+  # The gate finds the answer, or waits for it, and pays once; if the patch
+  # changes meanwhile it reviews what moved. AMUX_LAND_REVIEW_AHEAD=0 turns it off.
+  if [ "${AMUX_LAND_GUARDED:-0}" != 1 ] && [ "$land_gate" = 1 ] && [ "$_lg_at_head" = 1 ] && [ "$detach" != 1 ] \
+     && [ "${AMUX_LAND_REVIEW_AHEAD:-1}" != 0 ] && [ "${AMUX_LAND_REVIEW_STARTED:-}" != 1 ]; then
+    _land_review_ahead "$remote" "$branch"
+    export AMUX_LAND_REVIEW_STARTED=1
   fi
   # PRECHECK FIRST: the repository's land precheck takes seconds and the gate
   # takes minutes, so a range the precheck refuses comes back before the gate
