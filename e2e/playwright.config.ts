@@ -231,7 +231,7 @@ function checkSeeded<P extends { name: string; use?: { storageState?: unknown } 
   return p;
 }
 
-export default defineConfig({
+const config = defineConfig({
   testDir: '.',
   globalTeardown: path.join(__dirname, 'global-teardown.ts'),
   reporter: process.env.AMUX_E2E_EVIDENCE_DIR
@@ -362,7 +362,8 @@ export default defineConfig({
     // above, seed included.
     ...(t.name === 'ios-safari' ? { timeout: 90_000 } : {}),
   })).map(checkSeeded),
-  webServer: TARGETS.map((t) => ({
+  // Only the servers this run uses: `--project=desktop` started all three.
+  webServer: TARGETS.filter((t) => !selected.length || selected.includes(t.name)).map((t) => ({
     // Builds from COMMITTED HEAD, not this shared working tree — a peer
     // mid-edit used to fail runs with a Rust error against JS-only changes,
     // and a red run caused by a stranger's half-saved file is
@@ -428,3 +429,7 @@ export default defineConfig({
     },
   })),
 });
+// For a test that starts a server of its own (e2e/own-server.ts); workers inherit it.
+const first = [config.webServer].flat()[0];
+if (first && !process.env.AMUX_E2E_SERVER_ENV) process.env.AMUX_E2E_SERVER_ENV = JSON.stringify(first.env);
+export default config;
