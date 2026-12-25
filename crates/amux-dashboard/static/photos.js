@@ -1429,7 +1429,7 @@
     return '<aside class="ph-info" aria-label="Info"><div class="ph-info-head"><b>Info</b><button class="ph-icon" data-act="v-info" aria-label="Close info">' + ICON.close + '</button></div>'
       + sec('General', rows(md.general), 'embedded')
       + sec('Camera', rows(md.camera), 'embedded')
-      + sec('Location', L && L.lat != null ? map + rows([['Place', L.place, 'mixpeek'], ['Coordinates', L.lat.toFixed(5) + ', ' + L.lon.toFixed(5), 'embedded'], ['Altitude', L.alt != null ? L.alt + ' m' : null, 'embedded']]) : rows([['Coordinates', null, 'embedded']]))
+      + sec('Location', L && L.lat != null ? map + rows([['Place', L.place, 'mixpeek'], ['Coordinates', L.lat.toFixed(5) + ', ' + L.lon.toFixed(5), 'embedded'], ['Altitude', L.alt != null ? L.alt + ' m' : null, 'embedded']]) + (isLib() && L.place ? '<p class="ph-hint">Place names from <a class="ph-link" href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a></p>' : '') : rows([['Coordinates', null, 'embedded']]))
       + (md.video ? sec('Video', rows(md.video), 'embedded') : '')
       + sec('File', rows(md.file), 'file')
       + sec(lib, rows(md.mixpeek) + (conn ? '' : '<p class="ph-hint">Shown for a sample item. Connect a library to see your own documents, features and clusters.</p>'), 'mixpeek')

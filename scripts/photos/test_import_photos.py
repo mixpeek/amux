@@ -186,6 +186,13 @@ class Import(unittest.TestCase):
         self.s.left = 0.02; self.put("b.png", png(2)); code, d = self.go("--provider", "mixpeek")
         self.assertEqual((code, d["state"], self.s.submitted), (1, "failed", 1)); self.assertIn("$0.05 for this and the library has $0.02", d["error"])
 
+    def test_a_place_is_a_city_and_not_a_part_of_one(self):
+        import build_places
+        def row(name, lat, lon, kind, country, region, people): return "\t".join(["1", name, name, "", str(lat), str(lon), "P", kind, country, "", region, "", "", "", str(people)]) + "\n"
+        got = build_places.rows([row("Lisbon", 38.717, -9.133, "PPLC", "PT", "14", 517802), row("Arroios", 38.728, -9.138, "PPLX", "PT", "14", 22990), row("Areeiro", 38.74, -9.13, "PPL", "PT", "14", 21160),
+                                 row("Cascais", 38.697, -9.4215, "PPL", "PT", "14", 36436), row("Paris", 48.853, 2.349, "PPLC", "FR", "11", 2138551), row("Paris 15 Vaugirard", 48.841, 2.3, "PPL", "FR", "11", 229713), row("New York City", 40.714, -74.006, "PPL", "US", "NY", 8804190), row("Hoboken", 40.744, -74.032, "PPL", "US", "NJ", 53635)], {"PT": "Portugal", "US": "United States", "FR": "France"})
+        self.assertEqual([n for _, _, n in got], ["New York City, United States", "Paris, France", "Lisbon, Portugal", "Hoboken, United States", "Cascais, Portugal"])
+
     def similar_asks(self):
         return self.s.asks["photo_similar"]["stages"][0]["config"]["parameters"]["searches"][0]["query"]
 
