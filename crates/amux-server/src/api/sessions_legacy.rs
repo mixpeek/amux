@@ -4750,61 +4750,59 @@ pub(crate) fn is_chrome_line(cl: &str) -> bool {
     distinct.len() <= 2
 }
 
-/// Python's preview pair (amux-server.py:20224-20316): the scalar is the
-/// last non-blank RAW line, sliced to 120 chars THEN stripped (that order is
-/// Python's); `preview_lines` is an ARRAY of up to 5 intelligible lines —
-/// the SPA calls `.map()` on it (app.js:2602), so the previous line COUNT
-/// failed its `&& s.preview_lines.length` check and previews silently never
-/// rendered on the Rust side (AMUX-2588).
+/// What is above an agent's input box. The box and what is under it (the account's
+/// status line, key hints, the list of subagents) are on every screen and say
+/// nothing of the work; they were up to three of a card's five lines.
+fn above_composer<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
+    let text = |l: &str| strip_ansi(l).trim().to_string();
+    let from = lines.len().saturating_sub(16);
+    let at = (from..lines.len()).rev().find(|&i| {
+        let l = text(lines[i]);
+        // Claude Code's box is under a rule. Codex's has none, and is near the end.
+        (l.starts_with('\u{276f}') && i > 0 && text(lines[i - 1]).starts_with("\u{2500}\u{2500}\u{2500}"))
+            || (l.starts_with('\u{203a}') && lines.len() - i <= 5)
+    });
+    &lines[..at.unwrap_or(lines.len())]
+}
+
+/// A line the CLI prints about itself: its spinner, its key hints, a bare timer.
+fn is_cli_note(cl: &str) -> bool {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(concat!(
+            r"^[^\w\s(] \p{Lu}[\p{L}-]+(\x{2026}|\.\.\.| for \d)",                    // a spinner, or "Cooked for 2m"
+            r"|^\(?ctrl\+\w.*\)?$",                                                    // "(ctrl+b twice to run in background)"
+            r"|^(\x{23bf}\s*)?(\x{2026}|\.\.\.)?\s*(\+\d+ lines\s*)?\([^()]*(ctrl\+|timeout|\d+s)[^()]*\)$", // "+109 lines (ctrl+o to expand)", "(45s)"
+            r"|^(\x{23bf}\s*)?(Shell cwd was reset to |Running\x{2026}|Waiting\x{2026}|Referenced file |Skills restored )",
+            r"|^(\x{23bf}\s*|\x{2514}\s*)?Tip: |^\x{2237} Compacted |Update installed .*restart",
+            r"|esc to interrupt",
+        )).expect("cli note regex")
+    }).is_match(cl)
+}
+
+/// A card's preview: its last line of work (`preview`, up to 120 chars), and up to 5
+/// lines of it (`preview_lines`, an ARRAY: the page calls `.map()` on it, AMUX-2588),
+/// with how many there were. A screen with only the CLI's own notes shows those.
 fn preview_of(raw: &str) -> (String, Vec<String>, usize) {
     let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
-    let preview = lines
-        .iter()
-        .rev()
-        .map(|l| strip_ansi(&chars_truncate(l, 120)))
-        .find(|cl| {
-            let lower = cl.to_lowercase();
-            let n = cl.chars().count();
-            if n <= 2 {
-                return false;
-            }
-            if cl.contains("\u{23f5}\u{23f5}")
-                || lower.contains("bypass permissions")
-                || lower.contains("plan mode")
-                || cl.starts_with('\u{276f}')
-            {
-                return false;
-            }
-            let alnum = cl
-                .chars()
-                .filter(|c| c.is_alphanumeric() || *c == ' ')
-                .count();
-            n <= 3 || (alnum as f64) / (n as f64) >= 0.3
-        })
-        .unwrap_or_default();
-    let mut intelligible: Vec<String> = Vec::new();
-    for l in &lines {
-        let cl = strip_ansi(l).trim().to_string();
-        if is_chrome_line(&cl) {
-            continue;
-        }
-        intelligible.push(strip_elapsed_suffix(&chars_truncate(&cl, 200)));
-    }
-    let total = intelligible.len();
-    let preview_lines: Vec<String> = if intelligible.is_empty() {
-        // Fallback: last few non-empty stripped lines (spinner/tool output).
-        let start = lines.len().saturating_sub(8);
-        let cleaned: Vec<String> = lines[start..]
-            .iter()
-            .map(|l| strip_elapsed_suffix(&chars_truncate(strip_ansi(l).trim(), 200)))
-            .filter(|l| !l.is_empty())
-            .collect();
-        let s = cleaned.len().saturating_sub(5);
-        cleaned[s..].to_vec()
+    let clean = |l: &&str| strip_ansi(l).trim().to_string();
+    let kept: Vec<String> = above_composer(&lines).iter().map(clean).filter(|cl| !is_chrome_line(cl)).collect();
+    let work: Vec<&String> = kept.iter().filter(|cl| !is_cli_note(cl)).collect();
+    let shown: Vec<String> = if work.is_empty() { kept.iter().collect() } else { work }
+        .into_iter()
+        .map(|l| strip_elapsed_suffix(&chars_truncate(l, 200)))
+        .collect();
+    let total = shown.len();
+    let last5 = |v: Vec<String>| v[v.len().saturating_sub(5)..].to_vec();
+    let preview_lines = if shown.is_empty() {
+        last5(lines.iter().map(|l| strip_elapsed_suffix(&chars_truncate(&clean(l), 200))).filter(|l| !l.is_empty()).collect())
     } else {
-        let s = intelligible.len().saturating_sub(5);
-        intelligible[s..].to_vec()
+        last5(shown)
     };
+    let preview = preview_lines.last().filter(|l| l.chars().any(char::is_alphanumeric) && !l.contains('\u{23f5}'));
+    // On a line of its own the terminal's bullet or branch mark means nothing.
+    let preview = preview.map(|l| chars_truncate(l.trim_start_matches(['\u{23fa}', '\u{23bf}', '\u{2514}', '\u{2022}', ' ']), 120)).unwrap_or_default();
     (preview, preview_lines, total)
 }
 
@@ -10602,6 +10600,23 @@ pub(crate) mod tests {
             lines,
             vec!["Doing the work", "Implemented the fix in board.rs"]
         );
+    }
+
+    /// Real screens of 2026-12-25: half of each card's five lines were the CLI's own.
+    #[test]
+    fn preview_lines_are_the_work_and_not_the_clis_notes() {
+        let foot = "────────────────\n\u{276f}\u{a0}whats the status\n────────────────\n  joinmixpeek · wk 8%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n  ⏺ main\n  ◯ general-purpose  Dry-running lane tmp arm\n";
+        let (preview, lines, total) = preview_of(&format!(
+            "⏺ The role now asks for a shared secret.\n⏺ Bash(cargo test -p amux-server)\n  ⎿  test result: ok. 58 passed\n     … +109 lines (ctrl+o to expand)\n  ⎿  Shell cwd was reset to /Users/me/dev\n     (45s · timeout 10m)\n     (ctrl+b twice to run in background)\n✻ Imagining… (7m 38s · ↓ 7.1k tokens)\n{foot}"));
+        assert_eq!(lines, ["⏺ The role now asks for a shared secret.", "⏺ Bash(cargo test -p amux-server)", "⎿  test result: ok. 58 passed"]);
+        assert_eq!((preview.as_str(), total), ("test result: ok. 58 passed", 3));
+        // Finished: the answer, not how long it took. A question stays whole.
+        let (_, lines, _) = preview_of(&format!("⏺ Should I raise the limit?\n  1. Yes, to 2 nodes (45s cold start)\n✻ Cooked for 2m 57s · done 9:55 AM\n{foot}"));
+        assert_eq!(lines, ["⏺ Should I raise the limit?", "1. Yes, to 2 nodes (45s cold start)"]);
+        // Only its own notes: better than nothing.
+        assert_eq!(preview_of(&format!("✻ Imagining… (3s)\n{foot}")).1.len(), 1);
+        let (_, lines, _) = preview_of("• Ran the build\n• Handling picker (32m 03s • esc to interrupt) · /ps to view\n  └ Tip: Switch models with /model.\n› Ask Codex to do anything\n  GPT-6.3 Astra max · ~/dev\n  ← for agents · ? for shortcuts\n");
+        assert_eq!(lines, ["• Ran the build"]);
     }
 
     #[test]

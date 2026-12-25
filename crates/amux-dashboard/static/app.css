@@ -636,8 +636,12 @@
     color: var(--dim); font-size: var(--fs-sm); font-family: var(--font-mono);
     white-space: pre; overflow: hidden;
     background: color-mix(in srgb, var(--bg-inset) 50%, transparent); border-radius: var(--radius-md); padding: var(--space-2) var(--space-2-5);
-    margin-bottom: var(--space-2); line-height: 1.4; max-height: 80px;
+    margin-bottom: var(--space-2); line-height: 1.4;
   }
+  /* Whole rows, the newest at the bottom: a long line wraps, and what does not fit goes
+     off the top. The hanging indent shows where each line of the terminal starts. */
+  .card-preview-rows { display: flex; flex-direction: column; justify-content: flex-end; max-height: calc(1.4em * 5); overflow: hidden; }
+  .card-preview-rows > div { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 1.5ch; text-indent: -1.5ch; }
   .badge.goal::first-letter { text-transform: uppercase; }
   .badges { display: flex; gap: var(--space-1-5); margin-top: var(--space-2); margin-left: var(--space-5); flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .badges::-webkit-scrollbar { display: none; }

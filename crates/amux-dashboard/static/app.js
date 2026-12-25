@@ -11718,7 +11718,7 @@ function _renderSessionCard(s) {
       <button class="btn primary" style="width:100%;" onclick="doStart('${s.name}')">${_icon('play')} Start</button>
     </div>` : ''}
     <div class="panel" onclick="event.stopPropagation()">
-      ${s.preview_lines && s.preview_lines.length ? `<div class="card-preview-lines" onclick="event.stopPropagation();openPeek('${s.name}')" style="cursor:pointer;">${rewriteLocalhostUrls(s.preview_lines.map(l => esc(l)).join('\n'))}</div>`
+      ${s.preview_lines && s.preview_lines.length ? `<div class="card-preview-lines" onclick="event.stopPropagation();openPeek('${s.name}')" style="cursor:pointer;"><div class="card-preview-rows">${s.preview_lines.map(l => '<div>' + rewriteLocalhostUrls(esc(l)) + '</div>').join('')}</div></div>`
         : s.running ? `<div class="card-preview-lines card-preview-pending" onclick="event.stopPropagation();openPeek('${s.name}')" title="Open ${esc(s.name)}">No output yet · open</div>` : ''}
       <div class="card-stats" id="stats-${s.name}"></div>
       ${s.running ? `
