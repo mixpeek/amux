@@ -2728,7 +2728,7 @@ mod background_checkpoint_tests {
             Ok(WriteOutcome { applied: true, events: vec![PendingEvent {
                 entity_type: amux_core::revision::EntityType::Other("t".into()), entity_id: note.into(),
                 mutation: amux_core::revision::MutationKind::Updated, payload: None }] })
-        }).map(|_| ()).map_err(Into::into)
+        }).map(|_| ())
     }
 
     fn one<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> T {
