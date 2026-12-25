@@ -109,7 +109,10 @@ viewer shows the file.
 | fla | AniCraft | download |
 | lottie | EffectCraft | download |
 
-An app's own format (`native`) always opens in that app. The registry lists the format the app's own
+Word, Excel, CSV and PowerPoint files open in amux's preview first, with "Open in <app>" in the menu
+(`_PREVIEW_FIRST_EXTS`; owner, 2026-12-24). Everything else in the table opens in its app, as amux has
+nothing of its own to show it with; a PDF does too, for its comments and signing. On a phone the preview
+always comes first. An app's own format (`native`) always opens in that app on a computer. The registry lists the format the app's own
 save writes, pinned by `test_each_app_owns_the_format_its_own_save_writes`: five were wrong until
 2026-12-24 (`.pcraft`, `.scraft`, `.loopproj`, `.mcraft`, `.ecprojx` opened in no app). AniCraft also reads
 `.lottie`, which stays with EffectCraft.

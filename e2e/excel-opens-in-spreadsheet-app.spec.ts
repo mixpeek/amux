@@ -35,7 +35,13 @@ function samples(home: string, tag: string) {
   return dir;
 }
 
-test('an Excel file opens in the spreadsheet app; Quick view and back', async ({ page }, info) => {
+// Office files open in amux's preview first (owner, 2026-12-24); this is "Open in <app>" from the menu.
+const openInApp = async (page: Page, p: string) => {
+  await page.evaluate(x => (window as any).openFilePreview(x), p);
+  await page.evaluate(x => (window as any)._toolViewSwitch(x, false), p);
+};
+
+test('an Excel file opens in the preview, and in the spreadsheet app from the menu; Quick view and back', async ({ page }, info) => {
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
@@ -45,8 +51,15 @@ test('an Excel file opens in the spreadsheet app; Quick view and back', async ({
   const frame = page.locator('#file-body iframe.file-tool-frame');
   const app = page.frameLocator('#file-body iframe.file-tool-frame');
 
+  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'budget.xlsx'));
+  await expect.poll(() => page.evaluate(() => {
+    const b = document.getElementById('file-body')!;
+    return b.classList.contains('file-xlsx-editor') || !!b.querySelector('table');
+  }), { timeout: 45_000 }).toBe(true);
+  await expect(frame, 'the preview comes first').toHaveCount(0);
+
   for (const name of ['budget.xlsx', 'old.xls']) {
-    await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, name));
+    await openInApp(page, path.join(dir, name));
     await expect(frame).toHaveAttribute('src', /\/tools\/gridcraft\/index\.html\?host=parent/);
     await expect(app.locator('#status')).toHaveText('opened ' + name);
   }
@@ -67,16 +80,14 @@ test('an Excel file opens in the spreadsheet app; Quick view and back', async ({
   await expect(page.locator('#file-body')).toHaveClass(/file-code|file-raw/);
   await expect(frame).toHaveCount(0);
 
-  // Quick view is for that one opening: after another file, the workbook opens in its app again.
-  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'old.xls'));
+  // The app was asked for that one opening: after another file, the preview comes first again.
+  await openInApp(page, path.join(dir, 'old.xls'));
   await expect(app.locator('#status')).toHaveText('opened old.xls');
-  await page.locator('#file-menu-btn').click();
-  await page.locator('#file-actions .file-tab-tool', { hasText: 'Quick view' }).click();
-  await expect(frame).toHaveCount(0);
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'notes.txt'));
   await expect(page.locator('#file-body')).toHaveClass(/file-code|file-raw/);
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'old.xls'));
-  await expect(app.locator('#status')).toHaveText('opened old.xls');
+  await expect(page.locator('#file-title')).toContainText('old.xls');
+  await expect(frame).toHaveCount(0);
 });
 
 test('an Excel file falls back to the built-in viewer when the app never answers', async ({ page }, info) => {
