@@ -22,14 +22,22 @@ while IFS= read -r f; do
     *.json) python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" || { echo "SYNTAX $f"; fail=1; } ;;
   esac
 done <<< "$touched"
+# The tests to run: each one checks.yml runs that changed, or names a changed
+# script. One grep per changed script over all the tests, not three processes per
+# test: that loop took 30 s at load 113 to select nothing (2026-12-25), on the
+# host where this gate stands in front of every deploy.
 tests=""
-for t in scripts/test-*.sh; do
-  grep -q "$t" .github/workflows/checks.yml || continue
-  for f in $touched; do
-    case "$f" in scripts/*) ;; *) continue ;; esac
-    if [ "$f" = "$t" ] || grep -q "$(basename "$f")" "$t"; then tests+="$t"$'\n'; break; fi
-  done
-done
+scripts=$(printf '%s\n' "$touched" | grep '^scripts/')
+if [ -n "$scripts" ]; then
+  named=$(while IFS= read -r f; do
+      printf '%s\n' "$f"; grep -l -e "${f##*/}" scripts/test-*.sh 2>/dev/null
+    done <<< "$scripts" | sort -u)
+  wired=$(grep -oE 'scripts/test-[A-Za-z0-9_.-]+\.sh' .github/workflows/checks.yml | sort -u)
+  while IFS= read -r t; do
+    [ -n "$t" ] && [ -f "$t" ] && tests+="$t"$'\n'
+  done <<< "$(comm -12 <(printf '%s\n' "$named") <(printf '%s\n' "$wired"))"
+fi
+[ "${AMUX_FAST_GATE_LIST:-}" != 1 ] || { printf '%s' "$tests"; exit 0; }
 ran=0 timed=0
 out=$(mktemp -d)
 if [ -n "$tests" ]; then
