@@ -3467,6 +3467,7 @@ impl FleetSignals {
             })
             .map(str::to_string)
             .collect();
+        running.extend(super::iterm2::running_workers(&amux_home(), lane));
         FleetSignals {
             hookless_workers,
             activity,
@@ -6884,7 +6885,32 @@ pub async fn create_session_legacy(
         )
             .into_response();
     }
+    // The pane id was once dropped here, so the worker had no link to the pane
+    // and its first message launched a fresh agent in tmux instead.
+    let iterm2_pane = s("iterm2_session_id");
+    let mut iterm2_dir = String::new();
+    if requested_provider == "iterm2" {
+        let refused = if iterm2_pane.is_empty() {
+            Some((StatusCode::BAD_REQUEST, "iterm2_session_id is required: pick an open iTerm2 pane"))
+        } else {
+            match super::iterm2::open_panes().await {
+                None => Some((StatusCode::SERVICE_UNAVAILABLE, "iTerm2 did not answer; check that it is running and amux has Automation access to it")),
+                Some(mut open) => match open.remove(&iterm2_pane) {
+                    Some(dir) => { iterm2_dir = dir; None }
+                    None => Some((StatusCode::CONFLICT, "that iTerm2 pane is closed; reopen the dialog and pick an open one")),
+                },
+            }
+        };
+        if let Some((status, why)) = refused {
+            tracing::warn!(worker = %name, why, measured = true, n_considered = 1,
+                verdict = "iterm2_connect_refused", "an iTerm2 pane was not connected");
+            return (status, Json(json!({"error": why}))).into_response();
+        }
+    }
     let mut dir = requested_work_dir(&s("dir"));
+    if dir.is_empty() {
+        dir = iterm2_dir;  // the pane's own folder; empty for every other provider
+    }
     if dir.is_empty()
         && descriptor.project_dir != amux_core::worker_type::Requirement::Required
     {
@@ -6942,6 +6968,9 @@ pub async fn create_session_legacy(
     }
     if provider != "claude" {
         pairs.push(("CC_PROVIDER", provider.clone()));
+    }
+    if provider == "iterm2" {
+        pairs.push((super::iterm2::ENV_KEY, iterm2_pane));
     }
     if !cc_model.is_empty() {
         pairs.push(("CC_MODEL", cc_model.clone()));

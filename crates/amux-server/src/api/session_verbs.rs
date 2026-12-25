@@ -38,7 +38,7 @@
 //!   skips the cross-session sweep notice (py:76008-76230)
 //! - env-explain / memory-explain answer 501 with a pointer (layered env
 //!   composition is not ported yet)
-//! - iTerm2-backed sessions (CC_ITERM2_SESSION_ID) answer 501 (0 in the fleet)
+//! - iTerm2-backed sessions (CC_ITERM2_SESSION_ID) go through `api::iterm2`
 
 use super::AppState;
 use crate::api::fs::{body_str, parse_body, parse_qs, qs_get};
@@ -1696,6 +1696,10 @@ pub(crate) async fn tmux_capture_live_frame(name: &str) -> String {
 async fn tmux_capture_within(name: &str, lines: i64, budget: Duration) -> Option<String> {
     if session_backend(name) == "herdr" {
         return Some(herdr_capture(name, lines.max(1)).await);
+    }
+    let pane = iterm2_id(&parse_env(name));
+    if !pane.is_empty() {
+        return Some(super::iterm2::capture(&pane).await.unwrap_or_else(str::to_string));
     }
     if (0..=PaneLook::SCROLLBACK as i64).contains(&lines) {
         if let Some(look) = pane_look(name).await {
@@ -12492,8 +12496,9 @@ async fn running_measured(name: &str) -> Option<bool> {
         return Some(r);
     }
     let cfg = parse_env(name);
-    if !iterm2_id(&cfg).is_empty() {
-        return Some(false);
+    let pane = iterm2_id(&cfg);
+    if !pane.is_empty() {
+        return Some(super::iterm2::open_panes().await?.contains_key(&pane));
     }
     if backend_of_cfg(&cfg) == "herdr" {
         return Some(herdr_agent_running(name).await);
@@ -13698,11 +13703,11 @@ pub(crate) fn send_failure_status(msg: &str) -> (StatusCode, Option<&'static str
             Some("this lane is herdr-backed but has no addressable workspace — check AMUX_HERDR_SESSION and that the worker exists"),
         );
     }
-    if m.starts_with("iTerm2-backed sessions are not supported") {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            Some("this lane is iTerm2-backed; use a tmux- or herdr-backed lane"),
-        );
+    if m == super::iterm2::PANE_GONE || m == super::iterm2::NOT_OURS_TO_STOP {
+        return (StatusCode::CONFLICT, Some("the worker is attached to a pane in iTerm2, which only you open and close"));
+    }
+    if m == super::iterm2::UNANSWERED {
+        return (StatusCode::SERVICE_UNAVAILABLE, Some("check that iTerm2 is running and amux has Automation access to it"));
     }
     // --- 409: amux declined because of the lane's CURRENT state. Every one of
     //     these names the state and a way out, and every one becomes deliverable
@@ -15872,11 +15877,12 @@ async fn send_text_inner_bound_body(
         );
     }
     let cfg = parse_env(name);
-    if !iterm2_id(&cfg).is_empty() {
-        return (
-            false,
-            "iTerm2-backed sessions are not supported by the rust origin yet".into(),
-        );
+    let pane = iterm2_id(&cfg);
+    if !pane.is_empty() {
+        let (ok, detail) = super::iterm2::send(&pane, &pane_text(text), true).await;
+        tracing::info!(session = name, ok, %detail, measured = true, n_considered = 1,
+            verdict = if ok { "iterm2_sent" } else { "iterm2_send_failed" }, "message typed into an attached iTerm2 pane");
+        return (ok, detail);
     }
     // ACW-6: every producer (owner send, peers, steering, schedules, board
     // dispatch) has converged by here, after the isolation and pause
@@ -17377,6 +17383,13 @@ async fn send_keys_op(name: &str, keys: &str) -> (bool, String) {
     if !ALLOWED_TMUX_KEYS.contains(&keys) && !ALLOWED_TMUX_CHAR_KEYS.contains(&keys) {
         return (false, format!("key '{keys}' not in allowed set"));
     }
+    let pane = iterm2_id(&parse_env(name));
+    if !pane.is_empty() {
+        return match super::iterm2::key_bytes(keys) {
+            Some(bytes) => super::iterm2::send(&pane, &bytes, false).await,
+            None => (false, format!("key '{keys}' not in allowed set")),
+        };
+    }
     let ptq = pt(name);
     match tmux(&["send-keys", "-t", &ptq, keys]).await {
         Some(o) if o.status.success() => (true, "sent".into()),
@@ -18462,9 +18475,6 @@ pub(crate) fn start_block_reason(name: &str, cfg: &EnvFile) -> Option<String> {
     if is_session_blocked(name) {
         return Some("session is blocked; remove it from blocked-sessions.txt first".into());
     }
-    if !iterm2_id(cfg).is_empty() {
-        return Some("iTerm2-backed sessions are not supported by the rust origin yet".into());
-    }
     if backend_of_cfg(cfg) == "herdr" {
         return Some("herdr-backed session start is not ported to the rust origin yet".into());
     }
@@ -18712,10 +18722,12 @@ async fn start_session_inner(
     // this launch uses.
     let isolated = env_flag_on(cfg.get("CC_ISOLATED"));
     if !iterm2_id(&cfg).is_empty() {
-        return (
-            false,
-            "iTerm2-backed sessions are not supported by the rust origin yet".into(),
-        );
+        // Attached, never launched: a start only says whether the pane is there.
+        return match running_measured(name).await {
+            Some(true) => (true, "already running".into()),
+            Some(false) => (false, super::iterm2::PANE_GONE.into()),
+            None => (false, super::iterm2::UNANSWERED.into()),
+        };
     }
     if backend_of_cfg(&cfg) == "herdr" {
         return (
@@ -21511,6 +21523,12 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
         return r;
     }
     let cfg = parse_env(name);
+    if !iterm2_id(&cfg).is_empty() {
+        if running_measured(name).await == Some(false) {
+            return (true, "not running".into());
+        }
+        return (false, super::iterm2::NOT_OURS_TO_STOP.into());
+    }
     if backend_of_cfg(&cfg) == "herdr" {
         if !herdr_agent_running(name).await {
             return (true, "not running".into());
@@ -22142,6 +22160,10 @@ async fn stop_tree_locked(state: &AppState, name: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     let cfg = parse_env(name);
+    if !iterm2_id(&cfg).is_empty() {
+        // Pausing holds amux's own sends; the owner's pane keeps running.
+        return Ok(());
+    }
     if backend_of_cfg(&cfg) == "herdr" {
         let (ok, detail) = stop_session_process(name).await;
         anyhow::ensure!(ok, "{detail}");
@@ -23536,6 +23558,7 @@ fn parse_pane_geometry(raw: &str) -> Option<(i64, i64)> {
 pub(crate) const PEEK_SERVER_STEPS: &[(&str, &str)] = &[
     ("tmux-capture", "Read the pane with `tmux capture-pane -p -e` (colours kept), the last `lines` rows"),
     ("tmux-scrollback", "Read tmux's own scrollback above the screen as history and the screen as live (normal-screen Claude, the thin pass-through)"),
+    ("iterm2-capture", "Read the visible screen of the attached iTerm2 pane"),
     ("strip-scroll-pill", "Remove Claude Code's \"Jump to bottom\" overlay, which is not output"),
     ("clean-gemini-frame", "Gemini only: drop its repainted chrome from the captured frame"),
     ("claude-transcript", "Rebuild history from the Claude conversation record, with tables laid out for the reader's width (`cols`)"),
@@ -23612,7 +23635,23 @@ async fn peek_live_response(name: &str, lines: i64, no_trim: bool) -> Option<Val
 }
 
 async fn peek_response_at(name: &str, lines: i64, table_cols: usize) -> Value {
-    let provider = provider_of(&parse_env(name));
+    let cfg = parse_env(name);
+    let pane = iterm2_id(&cfg);
+    if !pane.is_empty() {
+        // Only the screen: iTerm2 offers no scrollback to scripts, and a saved
+        // log would show an older screen as if it were this one.
+        let live = match super::iterm2::capture(&pane).await {
+            Ok(s) if s.is_empty() => "(no output)".to_string(),
+            Ok(s) => collapse_blank_runs(&s),
+            Err(why) => why.to_string(),
+        };
+        return peek_render(
+            json!({"name": name, "history": "", "live": live, "output": live, "output_is_viewport_only": true}),
+            "iterm2",
+            &["iterm2-capture", "collapse-blank-runs"],
+        );
+    }
+    let provider = provider_of(&cfg);
     let mut output = strip_scroll_pill(&tmux_capture(name, lines).await);
     if provider == "gemini" {
         output = clean_gemini_frame(&tmux_capture(name, 0).await);
@@ -32495,6 +32534,12 @@ async fn post_dispatch(
         "stop" => {
             if let Some(refusal) = worker_stop_refusal(state, headers, name, None) {
                 return refusal;
+            }
+            // Answered here: the work below runs after the reply, and pausing an
+            // attached pane stops nothing, so it would be logged as a stop.
+            if !iterm2_id(&parse_env(name)).is_empty() {
+                tracing::info!(session = name, measured = true, n_considered = 1, verdict = "iterm2_stop_refused", "stop refused: the pane is the owner's own");
+                return jresp(StatusCode::CONFLICT, json!({"ok": false, "error": super::iterm2::NOT_OURS_TO_STOP}));
             }
             let st2 = state.clone();
             let n = name.to_string();
@@ -47283,7 +47328,7 @@ mod tests {
             "auto-wake failed: session is archived; wake it first",
             "target is an isolated (raw-agent) worker",
             "herdr-backed session start is not ported",
-            "iTerm2-backed sessions are not supported",
+            super::super::iterm2::PANE_GONE,
             &bg_view_refusal(false),
             &bg_view_refusal(true),
         ] {
@@ -61961,9 +62006,8 @@ mod refusal_status_tests {
             StatusCode::BAD_REQUEST
         );
         assert_eq!(
-            send_failure_status("iTerm2-backed sessions are not supported by the rust origin yet")
-                .0,
-            StatusCode::NOT_IMPLEMENTED,
+            send_failure_status(super::super::iterm2::PANE_GONE).0,
+            StatusCode::CONFLICT,
         );
     }
 
@@ -62083,7 +62127,6 @@ mod refusal_status_tests {
         // its own list because the autofix watcher must never file these —
         // same class as /api/email/search on an unconnected account.
         let degraded: &[&str] = &[
-            "iTerm2-backed sessions are not supported by the rust origin yet",
             "herdr-backed session start is not ported to the rust origin yet \
              (gap named in api/session_verbs.rs)",
         ];

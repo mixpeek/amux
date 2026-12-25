@@ -279,6 +279,10 @@ fn measure(conn: &rusqlite::Connection, signals: &FleetSignals, name: &str) -> O
         return None;
     }
     let cfg = sv::parse_env(name);
+    // An attached iTerm2 pane is the owner's process, so there is none to stop.
+    if cfg.get(crate::api::iterm2::ENV_KEY).is_some_and(|id| !id.trim().is_empty()) {
+        return None;
+    }
     let now = signals.now as i64;
     let limit_min = idle_stop_min(name);
     let mut holds = vec![];

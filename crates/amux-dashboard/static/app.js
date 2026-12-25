@@ -52999,7 +52999,9 @@ let _iterm2SelectedPaneId = null;
 async function openConnectIterm2() {
   _iterm2SelectedPaneId = null;
   document.getElementById('iterm2-session-name').value = '';
-  document.getElementById('iterm2-connect-btn').disabled = true;
+  const connectBtn = document.getElementById('iterm2-connect-btn');
+  connectBtn.disabled = true;
+  connectBtn.textContent = 'Connect';  // a finished connect leaves it at "Connecting…"
   document.getElementById('iterm2-connect-overlay').classList.add('active');
   const list = document.getElementById('iterm2-pane-list');
   list.innerHTML = '<div style="color:var(--dim);font-size:var(--fs-lg);text-align:center;padding:var(--space-5);">Loading iTerm2 panes…</div>';
