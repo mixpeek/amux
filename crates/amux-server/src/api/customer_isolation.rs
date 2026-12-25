@@ -217,6 +217,14 @@ pub struct Mount {
     pub kind: &'static str,
     pub path: String,
     pub source: String,
+    /// What is seen at `path`, when it is not `path` itself: a worker's own copy.
+    pub from: Option<String>,
+}
+
+impl Mount {
+    fn origin(&self) -> &str {
+        self.from.as_deref().unwrap_or(&self.path)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,7 +302,7 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
     let mut push = |kind: &'static str, p: &Path, source: String| {
         let path = p.to_string_lossy().into_owned();
         if !mounts.iter().any(|m| m.kind == kind && m.path == path) {
-            mounts.push(Mount { kind, path, source });
+            mounts.push(Mount { kind, path, source, from: None });
         }
     };
     let own = super::capabilities::normalize(work_dir);
@@ -307,6 +315,11 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
     }
     push("tmp", &private_tmp(home, &boundary, lane), format!("/tmp, private to this boundary ({})", boundary.layer));
     push("hide", Path::new("/var/tmp"), "/var/tmp: empty".into());
+    // The system's sockets. Through the user manager's (`systemd-run --user`) a worker started a program outside
+    // the boundary, which read the owner's proof (measured on Ubuntu 24.04, 2026-12-25). A read-only mount does
+    // not stop a connect, so they are not there. /etc/resolv.conf points into this one folder.
+    push("hide", Path::new("/run"), "/run: the system's sockets, absent".into());
+    push("ro", Path::new("/run/systemd/resolve"), "where /etc/resolv.conf points".into());
 
     // What the CLI needs to run.
     for d in path_mounts(path_env, &[hd, &home_n]) {
@@ -318,14 +331,24 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
             push("ro", &p, format!("~/{f}: shell and git configuration"));
         }
     }
+    // The agent CLI's state is the worker's own copy. One folder shared by all let a worker plant a hook, or a
+    // command in the settings, that ran as every other worker.
     let ch = hd.join(".claude");
-    push("rw", &ch, "~/.claude: the agent CLI's own state".into());
+    push("rw", &ch, "~/.claude: this worker's own CLI state".into());
+    for f in ["settings.json", "settings.local.json", "CLAUDE.md", "keybindings.json", "skills", "commands", "agents", "plugins", "hooks"] {
+        if ch.join(f).exists() {
+            push("ro", &ch.join(f), format!("~/.claude/{f}: the owner's, for every worker"));
+        }
+    }
+    if ch.join(".credentials.json").exists() {
+        push("rw", &ch.join(".credentials.json"), "the agent CLI's sign-in, which it renews".into());
+    }
     push("hide", &ch.join("projects"), "other workers' Claude transcripts".into());
     let proj = ch.join("projects").join(super::session_verbs::project_name(&own.to_string_lossy()));
     push("rw", &proj, "this worker's own Claude transcripts".into());
     let cj = hd.join(".claude.json");
     if cj.exists() {
-        push("rw", &cj, "~/.claude.json: the agent CLI's settings and sign-in".into());
+        push("rw", &cj, "~/.claude.json: this worker's own copy".into());
     }
 
     // amux's own files the worker uses, and nothing else of amux's home.
@@ -384,6 +407,14 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
             push("rw", &expand(hd, &g), format!("{} {g} ({})", super::capabilities::FOLDERS_KEY, l.layer));
         }
     }
+    for m in mounts.iter_mut().filter(|m| m.kind == "rw") {
+        let mine = home_n.join("isolation").join("cli").join(safe_name(lane));
+        if Path::new(&m.path) == ch {
+            m.from = Some(mine.join("claude").to_string_lossy().into_owned());
+        } else if Path::new(&m.path) == cj {
+            m.from = Some(mine.join("claude.json").to_string_lossy().into_owned());
+        }
+    }
     Some(Plan { boundary, mounts, work_dir: own.to_string_lossy().into_owned() })
 }
 
@@ -411,13 +442,13 @@ pub fn bwrap_args(plan: &Plan) -> Vec<String> {
     // Binds and the nested hides, by depth, so a child lands on its parent.
     let mut rest: Vec<&Mount> = plan.mounts.iter()
         .filter(|m| m.kind == "rw" || m.kind == "ro" || (m.kind == "hide" && m.path.contains("/.claude/")))
-        .filter(|m| m.kind == "hide" || Path::new(&m.path).exists())
+        .filter(|m| m.kind == "hide" || Path::new(m.origin()).exists())
         .collect();
     rest.sort_by_key(|m| (depth(&m.path), m.kind == "hide"));
     for m in rest {
         match m.kind {
-            "rw" => a.extend(["--bind".into(), m.path.clone(), m.path.clone()]),
-            "ro" => a.extend(["--ro-bind".into(), m.path.clone(), m.path.clone()]),
+            "rw" => a.extend(["--bind".into(), m.origin().to_string(), m.path.clone()]),
+            "ro" => a.extend(["--ro-bind".into(), m.origin().to_string(), m.path.clone()]),
             _ => a.extend(["--tmpfs".into(), m.path.clone()]),
         }
     }
@@ -435,9 +466,9 @@ pub fn docker_args(plan: &Plan, image: &str) -> Vec<String> {
     {
         a.extend(["--user".into(), format!("{}:{}", nix_uid(), nix_gid())]);
     }
-    for m in plan.mounts.iter().filter(|m| (m.kind == "rw" || m.kind == "ro") && Path::new(&m.path).exists()) {
+    for m in plan.mounts.iter().filter(|m| (m.kind == "rw" || m.kind == "ro") && !m.path.starts_with("/run/") && Path::new(m.origin()).exists()) {
         let suffix = if m.kind == "ro" { ":ro" } else { "" };
-        a.extend(["-v".into(), format!("{}:{}{suffix}", m.path, m.path)]);
+        a.extend(["-v".into(), format!("{}:{}{suffix}", m.origin(), m.path)]);
     }
     for m in plan.mounts.iter().filter(|m| m.kind == "tmp") {
         a.extend(["-v".into(), format!("{}:/tmp", m.path)]);
@@ -507,6 +538,7 @@ pub fn wrap_with(
         return (Ok(None), Outcome::Reported { runner: rn.name().into() }, Some(p));
     }
     let q = super::session_verbs::sh_quote;
+    prepare(&p);
     match rn {
         Runner::Bwrap => {
             for m in p.mounts.iter().filter(|m| m.kind == "tmp" || (m.kind == "rw" && !Path::new(&m.path).exists())) {
@@ -519,7 +551,9 @@ pub fn wrap_with(
                 }
             }
             let args: Vec<String> = bwrap_args(&p).iter().map(|s| q(s)).collect();
-            let cmd = format!("bwrap {} -- /bin/sh -c {}", args.join(" "), q(inner));
+            // The names go before bwrap starts: with them only unset inside, its first process still showed them all.
+            let drop: String = secret_names(home, lane).iter().map(|k| format!("-u {} ", q(k))).collect();
+            let cmd = format!("env {drop}bwrap {} -- /bin/sh -c {}", args.join(" "), q(inner));
             (Ok(Some(cmd)), Outcome::Wrapped { runner: "bwrap".into() }, Some(p))
         }
         Runner::Docker { image } => {
@@ -576,6 +610,209 @@ pub fn wrap(home: &Path, lane: &str, work_dir: &Path, inner: &str) -> Result<Opt
     r
 }
 
+/// The worker's own copies, made before its first launch and refreshed when the owner's change.
+fn prepare(p: &Plan) {
+    for m in p.mounts.iter() {
+        let Some(from) = m.from.as_deref().map(Path::new) else { continue };
+        let (real, newer) = (Path::new(&m.path), |a: &Path, b: &Path| {
+            let t = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            t(a) > t(b)
+        });
+        let made = if real.is_file() {
+            from.parent().map(std::fs::create_dir_all).transpose()
+                .and_then(|_| if !from.exists() || newer(real, from) { std::fs::copy(real, from).map(|_| ()) } else { Ok(()) })
+        } else {
+            std::fs::create_dir_all(from)
+        };
+        if let Err(e) = made {
+            tracing::warn!(error = %e, path = %from.display(), verdict = "customer_isolation_mount_missing", "a worker's own copy could not be made");
+        }
+    }
+}
+
+/// Names in this server's environment that are not the worker's: its own keys, and the way to the system's
+/// sockets. A key the worker's own settings name stays, and so do the ones an agent CLI signs in with.
+fn secret_names(home: &Path, lane: &str) -> Vec<String> {
+    const CLI: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"];
+    let mut out: Vec<String> = ["AMUX_AUTH_TOKEN", "AMUX_TOKEN", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "INVOCATION_ID",
+        "JOURNAL_STREAM", "MANAGERPID", "SYSTEMD_EXEC_PID", "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE"].iter().map(|s| s.to_string()).collect();
+    let load = |p: &Path| super::session_verbs::EnvFile::load(p);
+    let own: Vec<_> = crate::environment::scope_env_layers(home, lane).iter().map(|p| load(p)).collect();
+    for k in load(&home.join("server.env")).keys() {
+        if super::worker_identity::credential_like(&k) && !CLI.contains(&k.as_str()) && !own.iter().any(|f| f.get(&k).is_some()) && !out.contains(&k)
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Whether `lane` runs sealed: inside a boundary that is enforced.
+pub fn sealed(home: &Path, lane: &str) -> bool {
+    mode() == Mode::Enforce && boundary_for(home, lane).is_some()
+}
+
+/// Why a program this server cannot start inside the boundary is not started for `lane` at all.
+pub fn unsealed_refusal(lane: &str, what: &str) -> Option<String> {
+    if !sealed(&crate::config::amux_home(), lane) {
+        return None;
+    }
+    counters::bump("unsealed_refused");
+    tracing::warn!(session = lane, what, measured = true, n_considered = 1, verdict = "customer_isolation_unsealed_refused",
+        "a boundary worker's program was not started, because it would run outside the boundary");
+    Some(format!("{lane} is inside a customer boundary, and {what} cannot be started inside one yet"))
+}
+
+/// Whether `lane` can see `raw` from inside its boundary. The server reads no other file for it.
+pub fn visible(home: &Path, lane: &str, raw: &str) -> bool {
+    let work = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{lane}.env"))).get("CC_DIR")
+        .map(|d| expand(&user_home(), d.trim().trim_matches('"')));
+    let Some(p) = work.and_then(|w| plan(home, lane, &w)) else { return false };
+    seen(&p, &expand(&user_home(), raw))
+}
+
+fn seen(p: &Plan, path: &Path) -> bool {
+    // Its /tmp is not this server's, so no path there means the same file to both.
+    if ["/tmp", "/private/tmp", "/proc", "/dev"].iter().any(|t| path.starts_with(t)) && !p.mounts.iter().any(|m| m.kind == "rw" && path.starts_with(&m.path)) {
+        return false;
+    }
+    p.mounts.iter().filter(|m| m.kind != "tmp" && path.starts_with(&m.path)).max_by_key(|m| Path::new(&m.path).components().count())
+        .is_none_or(|m| m.kind != "hide" && m.from.is_none())
+}
+
+// ── Git ─────────────────────────────────────────────────────────────────────
+//
+// A repository's own settings name programs git runs (`core.fsmonitor`, filters, hooks), and this server runs git
+// in workers' folders from more than a hundred places. On a server with boundaries `git` is therefore this
+// binary: in a folder a sealed worker can write, git runs inside that worker's boundary, where such a program
+// reaches nothing the worker does not reach already.
+
+const GIT_SHIM: &str = "sealed-git";
+
+/// Whether the `git` this server finds is the sealed one.
+fn git_sealed(home: &Path) -> bool {
+    let dir = home.join("isolation").join("bin");
+    dir.join("git").is_file() && std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).find(|d| d.join("git").is_file())) == Some(dir)
+}
+
+/// Put the sealed `git` first on this server's own PATH. Called once, when settings are loaded.
+pub fn install_git(home: &Path) {
+    if mode() != Mode::Enforce || !cfg!(target_os = "linux") {
+        return;
+    }
+    let dir = home.join("isolation").join("bin");
+    let made = std::env::current_exe().and_then(|exe| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(&dir)?;
+        let (tmp, f) = (dir.join(".git.new"), dir.join("git"));
+        std::fs::write(&tmp, format!("#!/bin/sh\nexec {} {GIT_SHIM} \"$@\"\n", super::session_verbs::sh_quote(&exe.to_string_lossy())))?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, &f)
+    });
+    match made {
+        Ok(()) => {
+            let path = std::env::var("PATH").unwrap_or_default();
+            if !std::env::split_paths(&path).any(|d| d == dir) {
+                std::env::set_var("PATH", format!("{}:{path}", dir.display()));
+            }
+        }
+        // Settings load before the log does, so this goes to the service's own output; `git_sealed` in
+        // /api/contract/counters says it for as long as it is so.
+        Err(e) => eprintln!("verdict=customer_isolation_git_unsealed git in a sealed worker's folder runs OUTSIDE its boundary: {e}"),
+    }
+}
+
+/// Every folder a git command works in: where it runs, what it names, and the repository each belongs to.
+fn git_places(cwd: &Path, args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let mut at: Vec<PathBuf> = vec![cwd.to_path_buf()];
+    let mut it = args.iter().peekable();
+    while let Some(a) = it.next() {
+        let v = match a.as_str() {
+            "-C" | "--git-dir" | "--work-tree" => it.peek().map(|s| s.to_string()),
+            _ => a.strip_prefix("--git-dir=").or_else(|| a.strip_prefix("--work-tree=")).map(String::from).or_else(|| a.starts_with('/').then(|| a.clone())),
+        };
+        at.extend(v.map(|v| cwd.join(v)));
+    }
+    at.extend(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"].iter().filter_map(|k| env(k)).map(|v| cwd.join(v)));
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in at {
+        let p = std::fs::canonicalize(&p).unwrap_or_else(|_| super::capabilities::normalize(&p));
+        // A worktree's `.git` is a file naming the repository, which can be in a worker's folder when the worktree is not.
+        for d in p.ancestors() {
+            if let Ok(s) = std::fs::read_to_string(d.join(".git")) {
+                if let Some(g) = s.lines().find_map(|l| l.strip_prefix("gitdir:")) {
+                    out.push(super::capabilities::normalize(&d.join(g.trim())));
+                }
+            }
+            if d.join(".git").exists() {
+                break;
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// The sealed worker that can write one of `places`, if any.
+fn sealed_writer(home: &Path, hd: &Path, places: &[PathBuf]) -> Option<String> {
+    for (lane, dir) in super::capabilities::worker_folders(home) {
+        if boundary_for(home, &lane).is_none() {
+            continue;
+        }
+        let mut writes = vec![dir];
+        for l in super::capabilities::layers(home, &lane, super::capabilities::FOLDERS_KEY) {
+            writes.extend(split_list(&l.value).iter().filter(|g| *g != "*").map(|g| expand(hd, g)));
+        }
+        if writes.iter().map(|w| std::fs::canonicalize(w).unwrap_or_else(|_| w.clone())).any(|w| places.iter().any(|p| p.starts_with(&w))) {
+            return Some(lane);
+        }
+    }
+    None
+}
+
+/// `amux-server-rs sealed-git ARGS...`, reached through the wrapper above. None for any other arguments.
+pub fn main_if_called() -> Option<i32> {
+    use std::os::unix::process::CommandExt;
+    let mut argv = std::env::args();
+    if argv.nth(1)? != GIT_SHIM {
+        return None;
+    }
+    let args: Vec<String> = argv.collect();
+    let home = crate::config::amux_home();
+    let ours = home.join("isolation").join("bin");
+    let path = std::env::var("PATH").unwrap_or_default();
+    let rest: Vec<PathBuf> = std::env::split_paths(&path).filter(|d| *d != ours).collect();
+    let Some(git) = rest.iter().map(|d| d.join("git")).find(|f| f.is_file()) else {
+        eprintln!("git is not installed");
+        return Some(127);
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let clean = std::env::join_paths(&rest).unwrap_or_default();
+    let places = git_places(&cwd, &args, &|k| std::env::var(k).ok());
+    let Some(lane) = (mode() == Mode::Enforce).then(|| sealed_writer(&home, &user_home(), &places)).flatten() else {
+        let e = std::process::Command::new(&git).args(&args).env("PATH", clean).exec();
+        eprintln!("git could not be started: {e}");
+        return Some(126);
+    };
+    let q = super::session_verbs::sh_quote;
+    let line = std::iter::once(q(&git.to_string_lossy())).chain(args.iter().map(|a| q(a))).collect::<Vec<_>>().join(" ");
+    // The probe is not repeated for every git command; a runner that is missing fails here, closed.
+    let (cmd, _, _) = wrap_with(&home, &lane, &cwd, &format!("exec {line}"), Mode::Enforce, &Runner::Bwrap, || {
+        let mut p = plan_in(&home, &lane, &cwd, &user_home(), &path)?;
+        // Where the command works, when that is not the worker's own folder (a worktree this server keeps).
+        p.mounts.extend(places.iter().filter(|x| x.is_dir() && **x != user_home() && !home.starts_with(x)).map(|x| Mount {
+            kind: "rw", path: x.to_string_lossy().into_owned(), source: "the repository this git command is about".into(), from: None }));
+        Some(p)
+    });
+    let Ok(Some(cmd)) = cmd else {
+        eprintln!("git in {lane}'s folder was not run: it is inside a customer boundary that could not be entered");
+        return Some(126);
+    };
+    let e = std::process::Command::new("/bin/sh").args(["-c", &format!("exec {cmd}")]).env("PATH", clean).exec();
+    eprintln!("git could not be started: {e}");
+    Some(126)
+}
+
 /// A command THIS SERVER runs for a worker (its shell schedule, a schedule's check, an event's shell
 /// action, a card's verify command), as it has to be run: inside the worker's boundary when it has one.
 /// Without this a boundary worker left its boundary by asking amux to run the command instead (found
@@ -593,12 +830,23 @@ pub fn server_command(lane: &str, cmd: &str, also: Option<&Path>) -> Result<Stri
 fn server_command_in(home: &Path, lane: &str, cmd: &str, also: Option<&Path>, m: Mode, rn: &Runner, hd: &Path) -> Result<String, String> {
     // Its folder. A lane that has none, or no longer exists, gets an empty one of its own: never the home.
     let dir = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{lane}.env"))).get("CC_DIR")
-        .map(|d| super::capabilities::normalize(Path::new(d.trim().trim_matches('"'))))
+        .map(|d| expand(hd, d.trim().trim_matches('"')))
         .unwrap_or_else(|| home.join("isolation").join("no-folder"));
+    if dir.starts_with(home.join("isolation")) {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("no folder to run it in: {e}"))?;
+    }
     let (r, o, p) = wrap_with(home, lane, &dir, &format!("exec /bin/bash -o pipefail -c {}", super::session_verbs::sh_quote(cmd)), m, rn, || {
         let mut p = plan_in(home, lane, &dir, hd, &std::env::var("PATH").unwrap_or_default())?;
         if let Some(a) = also {
-            p.mounts.push(Mount { kind: "rw", path: super::capabilities::normalize(a).to_string_lossy().into_owned(), source: "the checkout this command is about".into() });
+            p.mounts.push(Mount { kind: "rw", path: super::capabilities::normalize(a).to_string_lossy().into_owned(), source: "the checkout this command is about".into(), from: None });
+        }
+        // The script an owner's schedule keeps with amux: that one file, by its own name.
+        let kept = home.join("schedule-artifacts");
+        for w in cmd.split(|c: char| c.is_whitespace() || "'\"|;&()".contains(c)) {
+            let f = Path::new(w);
+            if f.parent() == Some(kept.as_path()) && f.is_file() {
+                p.mounts.push(Mount { kind: "ro", path: w.to_string(), source: "this schedule's script".into(), from: None });
+            }
         }
         Some(p)
     });
@@ -734,6 +982,11 @@ pub fn report() -> Value {
         "measured": true,
         "n_considered": c.values().sum::<u64>(),
         "counts": c,
+        // A worker that can drop its name is not held to its list of routes.
+        "git_sealed": git_sealed(&crate::config::amux_home()),
+        "holds": mode() == Mode::Enforce && super::worker_identity::mode() == super::worker_identity::Mode::Enforce
+            && super::loopback_trust::mode() == super::worker_identity::Mode::Enforce,
+        "needs": ["AMUX_CUSTOMER_ISOLATION=enforce", "AMUX_WORKER_IDENTITY=enforce", "AMUX_LOOPBACK_TRUST=enforce"],
     })
 }
 
@@ -807,7 +1060,7 @@ mod tests {
         let f = setup();
         let run = |lane: &str, m: Mode, rn: &Runner, also: Option<&Path>| server_command_in(&f.home, lane, "cat ~/x | tail -1", also, m, rn, &f.hd);
         let w = run("contoso", Mode::Enforce, &Runner::Bwrap, None).unwrap();
-        assert!(w.starts_with("bwrap ") && w.contains(&*f.hd.to_string_lossy()) && w.contains("pipefail") && w.contains("cat ~/x | tail -1"), "{w}");
+        assert!(w.starts_with("env ") && w.contains(" bwrap ") && w.contains(&*f.hd.to_string_lossy()) && w.contains("pipefail") && w.contains("cat ~/x | tail -1"), "{w}");
         assert!(!w.contains("customers/fabrikam"), "another customer's folder: {w}");
         assert_eq!(run("contoso", Mode::Report, &Runner::Bwrap, None).unwrap(), "cat ~/x | tail -1", "report changes nothing");
         assert!(run("contoso", Mode::Enforce, &Runner::Unavailable("no bwrap".into()), None).is_err(), "no runner: it does not run at all");
@@ -818,8 +1071,57 @@ mod tests {
         std::fs::write(f.home.join("amux.env"), format!("{KEY}=boundary\n")).unwrap();
         for lane in ["", "gone"] {
             let w = run(lane, Mode::Enforce, &Runner::Bwrap, None).unwrap();
-            assert!(w.starts_with("bwrap ") && !w.contains("customers/"), "{lane:?}: {w}");
+            assert!(w.contains(" bwrap ") && !w.contains("customers/"), "{lane:?}: {w}");
         }
+        assert!(f.home.join("isolation/no-folder").is_dir(), "the folder it runs in is there");
+    }
+
+    /// A hook one worker planted in the shared ~/.claude ran as every other worker.
+    #[test]
+    fn a_worker_writes_its_own_copy_of_the_clis_state_and_sees_no_file_the_server_should_not_read_for_it() {
+        let f = setup();
+        std::fs::create_dir_all(f.hd.join(".claude/projects")).unwrap();
+        std::fs::write(f.hd.join(".claude/settings.json"), "{}").unwrap();
+        std::fs::write(f.hd.join(".claude.json"), "{\"a\":1}").unwrap();
+        let wd = f.hd.join("customers/contoso");
+        let p = plan_in(&f.home, "contoso", &wd, &f.hd, "").unwrap();
+        let state = p.mounts.iter().find(|m| m.path.ends_with("/.claude")).unwrap();
+        assert!(state.kind == "rw" && state.origin().contains("isolation/cli/contoso"), "{state:?}");
+        assert!(has(&p, "ro", ".claude/settings.json"), "{p:?}");
+        prepare(&p);
+        assert_eq!(std::fs::read_to_string(f.home.join("isolation/cli/contoso/claude.json")).unwrap(), "{\"a\":1}");
+        assert!(!bwrap_args(&p).windows(3).any(|w| w[0] == "--bind" && w[1].ends_with("/.claude")), "the shared state is never writable");
+        let at = |p: &Path| super::super::capabilities::normalize(p);
+        assert!(seen(&p, &at(&wd.join("report.pdf"))));
+        for x in [f.home.join("front-door-owner"), f.home.join("sessions/contoso.env"), f.hd.join("customers/fabrikam/x"), f.hd.join(".claude/projects/other/t"),
+            PathBuf::from("/run/user/1000/bus"), PathBuf::from("/proc/self/environ")] {
+            assert!(!seen(&p, &at(&x)), "{}", x.display());
+        }
+    }
+
+    /// `git status` this server ran in a worker's folder ran the program that folder's own settings name.
+    #[test]
+    fn git_in_a_sealed_workers_folder_is_found_however_it_is_named() {
+        let f = setup();
+        let (repo, plain) = (f.hd.join("customers/contoso/repo"), f.hd.join("tools"));
+        std::fs::create_dir_all(repo.join(".git/worktrees/w")).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        let wt = f.home.join("worktrees/w");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", repo.join(".git/worktrees/w").display())).unwrap();
+        let r = repo.to_string_lossy().into_owned();
+        let none = |_: &str| None;
+        let whose = |cwd: &Path, args: &[&str], env: &dyn Fn(&str) -> Option<String>| {
+            sealed_writer(&f.home, &f.hd, &git_places(cwd, &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), env))
+        };
+        let c = Some("contoso".to_string());
+        assert_eq!(whose(&repo, &["status"], &none), c);
+        assert_eq!(whose(&plain, &["-C", &r, "status"], &none), c);
+        assert_eq!(whose(&plain, &[&format!("--git-dir={r}/.git"), "log"], &none), c);
+        assert_eq!(whose(&plain, &["clone", &r], &none), c);
+        assert_eq!(whose(&plain, &["status"], &|k| (k == "GIT_DIR").then(|| format!("{r}/.git"))), c);
+        assert_eq!(whose(&wt, &["status"], &none), c, "a worktree kept elsewhere");
+        assert_eq!(whose(&plain, &["status"], &none), None);
     }
 
     #[test]
@@ -861,7 +1163,8 @@ mod tests {
         assert_eq!((r, o), (Ok(None), Outcome::Reported { runner: "bwrap".into() }));
         let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude --x", Mode::Enforce, &Runner::Bwrap, pl);
         let cmd = r.unwrap().unwrap();
-        assert!(cmd.starts_with("bwrap ") && cmd.ends_with("/bin/sh -c 'claude --x'"), "{cmd}");
+        assert!(cmd.starts_with("env -u ") && cmd.contains(" bwrap ") && cmd.ends_with("/bin/sh -c 'claude --x'"), "{cmd}");
+        assert!(cmd.contains("-u DBUS_SESSION_BUS_ADDRESS ") && cmd.contains("--tmpfs /run"), "{cmd}");
         assert_eq!(o, Outcome::Wrapped { runner: "bwrap".into() });
         let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude", Mode::Enforce,
             &Runner::Unavailable("bwrap is not installed".into()), pl);

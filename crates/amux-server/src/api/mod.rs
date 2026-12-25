@@ -85,6 +85,7 @@ pub mod chat_context;
 pub mod chat_worker;
 pub mod chat_threads;
 pub mod sidecar_scope;
+pub mod sealed_routes;
 pub mod sidecars;
 pub mod commit_mentions;
 pub mod computer;
@@ -902,6 +903,9 @@ pub fn router_with_connector_transport(
         // Contract rule 10 (AH-387): a claimed worker identity carries that
         // worker's minted token. Inside require_bearer, so it sees only
         // admitted requests.
+        // What a worker inside a customer boundary may ask for at all (sealed_routes.rs).
+        // Inside the identity check, so the name it goes by is proven.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), sealed_routes::gate))
         .layer(axum::middleware::from_fn(worker_identity::enforce))
         // The ledger's actor (ledger.rs): resolved just inside auth, so the
         // owner proof it stamps is visible, and carried out to the interaction

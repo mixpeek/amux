@@ -2063,6 +2063,10 @@ async fn execute(
             args.extend(["--prompt-suggestions".to_string(), "true".to_string()]);
         }
     }
+    if let Some(why) = super::customer_isolation::unsealed_refusal(name, "a chat") {
+        lane.publish(json!({"type": "error", "turn_id": turn_id, "text": why}));
+        return TurnOutcome::failed(turn_id, why);
+    }
     let files = TurnFiles::new(turn_id, u32::from(force_fresh));
     // Recorded BEFORE the spawn: a restart can only find this turn's files if
     // it knows their name, and the provider's output file is created by the
@@ -3037,7 +3041,11 @@ pub(crate) async fn terminal_start(state: &AppState, name: &str) -> (StatusCode,
                 verdict = "vault_delivery_failed", "vault: the Terminal tab opens without its worker's secrets (AMUX-5375)");
             Vec::new()
         });
-    if let Err(error) = super::session_verbs::chat_terminal_spawn(name, &work_dir, &prelude, &secrets, &launch).await {
+    let opened = match super::customer_isolation::unsealed_refusal(name, "a chat's terminal") {
+        Some(why) => Err(why),
+        None => super::session_verbs::chat_terminal_spawn(name, &work_dir, &prelude, &secrets, &launch).await,
+    };
+    if let Err(error) = opened {
         // Another open won the race to create the pane: that pane is the
         // terminal, so the claim stands.
         if super::session_verbs::chat_terminal_alive(name).await == Some(true) {

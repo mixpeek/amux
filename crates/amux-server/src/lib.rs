@@ -346,6 +346,8 @@ async fn async_main() {
 
     // Config first: the log-file path below needs amux_home.
     let cfg = config::ServerConfig::from_process_env();
+    // Before any job that runs git exists.
+    api::customer_isolation::install_git(&config::amux_home());
 
     // Tracing tees to stdout AND ~/.amux/logs/server-rs.log (AMUX-2605):
     // the file is what GET /api/logs/raw tails — python parity, where the

@@ -579,7 +579,10 @@ if [[ "$EDGE" == aws-alb ]]; then
     set_env "AMUX_$v" enforce
   done
   # Each worker runs where the rest of the home, and all of amux's own files, are not there: the owner's proof above all.
-  # Folders two workers share are granted by name (AMUX_CAP_FOLDERS).
+  # Folders two workers share are granted by name (AMUX_CAP_FOLDERS), routes of amux's API beyond the short list by
+  # AMUX_CAP_ROUTES. No program may type into a terminal it was started from.
+  echo 'dev.tty.legacy_tiocsti = 0' > /etc/sysctl.d/61-amux-terminal.conf
+  sysctl -q -p /etc/sysctl.d/61-amux-terminal.conf || echo "WARN: this kernel does not have the terminal input setting"
   as_user bash -c 'set -e; f=~/.amux/amux.env; umask 077; touch "$f"; grep -q "^AMUX_CAP_ISOLATION=" "$f" || echo AMUX_CAP_ISOLATION=boundary >> "$f"'
 fi
 # A pinned server changes only through update.sh --to, never from the dashboard's Pull button.

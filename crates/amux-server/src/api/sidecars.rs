@@ -256,8 +256,9 @@ fn admit(worker: &str, headers: &HeaderMap) -> Result<(), Box<Response>> {
     if !sv::valid_session_name(worker) || !sv::env_path(worker).is_file() {
         return Err(Box::new(err(StatusCode::NOT_FOUND, "sidecar_refused", "no such worker")));
     }
-    let caller = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("").trim();
-    if !caller.is_empty() && caller != worker && super::chat_worker::lane_owner(caller) != worker {
+    // Either header names a caller: read by one alone, a worker using the other counted as the owner.
+    let caller = ["x-amux-session", "x-amux-worker"].iter().filter_map(|h| headers.get(*h)?.to_str().ok()).map(str::trim).find(|c| !c.is_empty() && *c != worker).unwrap_or("");
+    if !caller.is_empty() && super::chat_worker::lane_owner(caller) != worker {
         tracing::warn!(worker, caller, measured = true, n_considered = 1, verdict = "sidecar_refused",
             "another worker tried to drive this worker's sidecars");
         return Err(Box::new(err(StatusCode::FORBIDDEN, "sidecar_refused", "only the owner or this worker can use its sidecars")));
@@ -286,6 +287,9 @@ async fn pane_state(k: &str) -> Option<bool> {
 
 /// Start the pane: the worker's CLI as its Chat tab terminal launches it, on a new conversation.
 async fn spawn(worker: &str, id: &str) -> Result<(), String> {
+    if let Some(why) = super::customer_isolation::unsealed_refusal(worker, "a side conversation") {
+        return Err(why);
+    }
     let k = key(worker, id);
     let provider = super::chat_worker::provider_of(worker);
     let cfg = crate::config::parse_env_file(&sv::env_path(worker));

@@ -1087,6 +1087,8 @@ fn prepare_script(body: &mut ScheduleBody, home: &std::path::Path) -> Result<(),
     }
     let source = std::path::Path::new(source);
     if !source.is_file() { return Err("script_path must name an existing regular file".into()); }
+    // The copy this keeps is readable where the file itself is not.
+    if !super::fs::is_path_allowed(source) { return Err("script_path names a file amux does not hand out".into()); }
     use std::io::{Read, Write};
     let mut bytes = Vec::new();
     std::fs::File::open(source).map_err(|e| e.to_string())?.take(1_048_577).read_to_end(&mut bytes).map_err(|e| e.to_string())?;

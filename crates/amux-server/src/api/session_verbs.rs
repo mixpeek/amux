@@ -14827,6 +14827,9 @@ struct OneStep<'a> {
     /// Run when the saved conversation cannot be resumed (the CLI exits at once).
     fresh: Option<&'a str>,
     shell: &'a str,
+    /// The CLI runs inside a customer boundary: its terminal closes with it. The shell that stays open for
+    /// everyone else is outside the boundary, and a message typed into it would be a command there.
+    sealed: bool,
 }
 
 /// A random (version 4) UUID, the form `claude --session-id` takes.
@@ -14859,7 +14862,7 @@ fn one_step_script(p: &OneStep<'_>) -> String {
             let _ = writeln!(out, "{}", p.launch);
         }
     }
-    let _ = writeln!(out, "exec {}", sh_quote(p.shell));
+    let _ = if p.sealed { writeln!(out, "exit") } else { writeln!(out, "exec {}", sh_quote(p.shell)) };
     out
 }
 
@@ -17760,7 +17763,7 @@ async fn launch_in_one_step(
     let dir = tempfile::Builder::new().prefix("amux-start-").tempdir().map_err(|e| e.to_string())?;
     let (script, receipt) = (dir.path().join("start"), dir.path().join("reached"));
     let shell = user_shell();
-    let body = one_step_script(&OneStep { script: &script, receipt: &receipt, secrets_before, setup, secrets_after, drop_api_key, launch, fresh, shell: &shell });
+    let body = one_step_script(&OneStep { script: &script, receipt: &receipt, secrets_before, setup, secrets_after, drop_api_key, launch, fresh, shell: &shell, sealed: super::customer_isolation::sealed(&home(), name) });
     std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&script)
         .and_then(|mut f| f.write_all(body.as_bytes())).map_err(|e| format!("could not write the start script: {e}"))?;
     if let Err(error) = std::fs::create_dir_all(logs_dir()) {
@@ -20219,6 +20222,9 @@ async fn start_session_inner(
         }
     };
     let cmd = provider_command_in_workspace(&work_dir, &inner, isolated.then_some(name));
+    // Typed into a shell, a sealed worker's CLI closes that shell when it ends (see OneStep::sealed).
+    let closes = if one_step || !super::customer_isolation::sealed(&home(), name) { "" } else { "; exit" };
+    let cmd = cmd + closes;
     tracing::info!(session = name, cwd = %work_dir, verdict = "provider_launch_workspace_pinned",
         "launching provider in resolved worker workspace");
     // Snapshot muse's session directory BEFORE the process exists, so the set
@@ -20391,7 +20397,7 @@ async fn start_session_inner(
                 Ok(None) => inner_fresh,
                 Err(why) => return (false, why),
             };
-            let cmd_fresh = provider_command_in_workspace(&work_dir, &inner_fresh, isolated.then_some(name));
+            let cmd_fresh = provider_command_in_workspace(&work_dir, &inner_fresh, isolated.then_some(name)) + closes;
             shell_step!(&cmd_fresh, true);
             for _ in 0..10 {
                 sleep_ms(500).await;
@@ -65557,7 +65563,7 @@ mod fast_start_and_send_tests {
         one_step_script(&OneStep {
             script: &dir.join("start.sh"), receipt: &dir.join("receipt"),
             secrets_before: &[("A_KEY".into(), "it's $(touch pwned)".into())], setup: "true", secrets_after: &[],
-            drop_api_key: false, launch, fresh, shell: "/usr/bin/true",
+            drop_api_key: false, launch, fresh, shell: "/usr/bin/true", sealed: false,
         })
     }
     fn run(dir: &std::path::Path, body: &str) -> String {
