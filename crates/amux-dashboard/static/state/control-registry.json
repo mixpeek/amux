@@ -1050,6 +1050,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bwStreamBind": {
+      "kind": "command._bwStreamBind",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bwStreamOpen": {
       "kind": "command._bwStreamOpen",
       "feedback_required": true,

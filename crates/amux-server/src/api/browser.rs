@@ -3677,6 +3677,12 @@ async fn profile_combine(
     .into_response()
 }
 
+/// Whether a new profile's sign-in page opens in the Browser tab's live view
+/// instead of a window: yes for a worker's request, no for the owner's own.
+fn opens_in_live_view(worker: Option<&str>) -> bool {
+    worker.is_some()
+}
+
 async fn profile_create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3729,6 +3735,10 @@ async fn profile_create(
     // that as a defect: one such request was reported at 10.5s under 1.09x host
     // load, which is the work, not a fault.
     let mut launch_ms: u128 = 0;
+    // A window on the owner's screen is for the owner, who asks from the
+    // dashboard and names no worker. A worker's page opens without one, and
+    // the owner signs in through the Browser tab's live view.
+    let in_live_view = opens_in_live_view(explicit_session(body.session.as_deref(), &headers).as_deref());
     if !body.url.trim().is_empty() {
         let session = resolve_session(body.session.as_deref(), &headers);
         let attrib = explicit_session(body.session.as_deref(), &headers);
@@ -3739,9 +3749,7 @@ async fn profile_create(
             body.url.trim(),
             &session,
             attrib.as_deref().unwrap_or(""),
-            // create-profile launches headfully by definition: its purpose is a
-            // human logging in (AMUX-3508's headless is for REUSING the result).
-            false,
+            in_live_view,
         )
         .await
         {
@@ -3757,7 +3765,7 @@ async fn profile_create(
     let ok = !wants_launch || launched;
     // On a display-less host chrome::start launched it headless; the human
     // signs in through the dashboard Browser tab's live view instead.
-    let headless_fallback = if wants_launch && launched {
+    let headless_fallback = if wants_launch && launched && !in_live_view {
         chrome::headed_unavailable_reason().map(|why| {
             json!({
                 "why": why,
@@ -3767,7 +3775,9 @@ async fn profile_create(
     } else {
         None
     };
-    let note = if headless_fallback.is_some() {
+    let note = if in_live_view {
+        "no window opened on the owner's screen: the owner signs in from the dashboard Browser tab (Take over on this worker's page), then POST /api/browser/stop to flush the profile"
+    } else if headless_fallback.is_some() {
         "no display on this host: open the dashboard Browser tab, sign in through the live view, then POST /api/browser/stop to flush the profile"
     } else {
         "sign in through the opened window, then POST /api/browser/stop to flush the profile"
@@ -3780,6 +3790,7 @@ async fn profile_create(
         "launch_ms": launch_ms,
         "launch_error": launch_error,
         "headless_fallback": headless_fallback,
+        "live_view": wants_launch && launched && in_live_view,
         "note": note,
     });
     let binding_session = resolve_session(body.session.as_deref(), &headers);

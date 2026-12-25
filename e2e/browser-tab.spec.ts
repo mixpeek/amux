@@ -65,7 +65,16 @@ test('an open page is live at once, every open page is a tab, and only your own 
   await go(page);
   await expect.poll(() => state.sockets, 'no click and no screenshot first').toBe(1);
   await draw(page, state);
-  await expect(page.locator('#bw-url')).toHaveValue('https://shop.test/orders');
+  const address = page.locator('#bw-url');
+  if (phone) {
+    // Room for the site's name; the whole address while it is being edited.
+    await expect(address).toHaveValue('shop.test');
+    expect(await page.evaluate(() => (0, eval)('_bwAddressText()')), 'the bar still stands for the page').toBe('https://shop.test/orders');
+    await address.focus();
+    await expect(address).toHaveValue('https://shop.test/orders');
+    await address.blur();
+    await expect(address).toHaveValue('shop.test');
+  } else await expect(address).toHaveValue('https://shop.test/orders');
   if (phone) await expect(page.locator('#bw-watch option')).toHaveCount(2);
   else {
     await expect(page.locator('#bw-tabs [role="tab"]')).toHaveText(['Orders', /seller\s*Listing editor/]);

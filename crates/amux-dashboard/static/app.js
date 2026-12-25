@@ -87420,7 +87420,19 @@ function _bwAddress(force) {
   const el = document.getElementById('bw-url');
   if (!force && document.activeElement === el) return;   // not under the owner's typing
   el.value = _bwCurrentUrl === 'about:blank' ? '' : _bwCurrentUrl;
+  delete el.dataset.site;
+  // A phone has room for the site's name; the whole address is back on focus.
+  if (_bwPhone() && document.activeElement !== el && /^https?:/.test(el.value)) {
+    try { el.value = el.dataset.site = new URL(el.value).host.replace(/^www\./, ''); } catch (e) { /* shown whole */ }
+  }
 }
+// What the bar stands for: the open page while it shows only the site's name.
+function _bwAddressText() {
+  const el = document.getElementById('bw-url');
+  return el.dataset.site && el.value === el.dataset.site ? _bwCurrentUrl : el.value;
+}
+function _bwAddressFocus(el) { el.value = _bwAddressText(); delete el.dataset.site; el.select(); }
+function _bwAddressBlur(el) { if (el.value === _bwCurrentUrl) _bwAddress(); }
 function _bwNav(action) { _bwAction({ action }, action === 'reload' ? 'Reloading…' : 'Going forward…'); }
 function _bwOpenOut() {
   if (!/^https?:/.test(_bwCurrentUrl)) { showToast('No page is open here yet'); return; }
@@ -87959,7 +87971,7 @@ function _bwShowProfile(profile, auto) {
 }
 
 async function _bwGo() {
-  const url = _bwAddressUrl(document.getElementById('bw-url').value) || _bwCurrentUrl;
+  const url = _bwAddressUrl(_bwAddressText()) || _bwCurrentUrl;
   if (!url) return;
   const profile = document.getElementById('bw-profile').value;
   _bwStatus('Loading…');
@@ -88573,7 +88585,7 @@ async function _bwIdentify() {
 }
 
 async function _bwNewProfile() {
-  const url = (document.getElementById('bw-url').value || '').trim();
+  const url = _bwAddressText().trim();
   const suggested = (() => {
     try { return new URL(url).hostname.replace(/^www\./,'').split('.')[0]; } catch(e) { return ''; }
   })();

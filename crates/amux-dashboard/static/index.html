@@ -2926,7 +2926,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <select id="bw-profile" aria-label="Profile: whose sign-ins this page opens with" onchange="_bwRoutingProfileChanged()" title="Profile: whose sign-ins this page opens with">
         <option value="">Auto profile</option>
       </select>
-      <input id="bw-url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or enter an address" aria-label="Address" onfocus="this.select()" onkeydown="if(event.key==='Escape'){_bwAddress(true);this.blur()}">
+      <input id="bw-url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or enter an address" aria-label="Address" onfocus="_bwAddressFocus(this)" onblur="_bwAddressBlur(this)" onkeydown="if(event.key==='Escape'){_bwAddress(true);this.blur()}">
     </div>
     <div id="bw-control" role="status" hidden>
       <span class="bw-dot" aria-hidden="true"></span>
