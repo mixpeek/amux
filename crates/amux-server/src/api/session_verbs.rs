@@ -4237,6 +4237,28 @@ fn own_latest_conversation(name: &str, projects: &Path, work_dir: &str) -> Optio
     })
 }
 
+/// The other worker a launch would resume by taking `name`'s saved id.
+///
+/// The transcript's name settles it when it has one. An untitled one is another
+/// worker's when that worker saved it too, and `name` is a Work terminal (its
+/// launch chose its id, so a shared one is wrong) or has a conversation of its
+/// own to go back to. With neither, the id stands: refusing it would lose the
+/// only conversation the worker has.
+///
+/// 2026-12-24 (MSG-163049): a start checked titles only, so a job whose id had
+/// been moved resumed an untitled peer when nothing had read the job first.
+fn saved_conversation_is_anothers(name: &str, projects: &Path, conv_id: &str, renamed_to_us: &dyn Fn(&str) -> bool) -> Option<String> {
+    let transcript = find_conversation_jsonl(projects, conv_id)?;
+    if let Some(owner) = conversation_of_another_worker(name, &transcript, renamed_to_us) {
+        return Some(owner);
+    }
+    if transcript_display_name(&transcript).as_deref() == Some(name) {
+        return None;
+    }
+    let owner = Some(conversation_owned_by_other(conv_id, name)).filter(|o| !o.is_empty())?;
+    (super::work::is_work(name) || own_conversation(name).is_some()).then_some(owner)
+}
+
 /// This worker's own newest conversation, from the folder its Claude runs in.
 /// Every launch passes `--name <worker>`, so its transcripts carry its name.
 /// The newest file in a folder is never proof: other workers run there too.
@@ -4389,6 +4411,34 @@ mod resume_ownership_tests {
                 assert_eq!(keep_live_conversation("job").await.as_deref(), Some(OURS), "healed: {cwd} {peer:?}");
             }
         }
+    }
+
+    /// The direct start, with no read before it to put the saved id right.
+    #[test]
+    fn a_start_never_resumes_an_untitled_conversation_another_worker_saved() {
+        let (_d, _g, projects) = home();
+        let anothers = |name: &str, id: &str| saved_conversation_is_anothers(name, &projects, id, &|_| false);
+        let copy = "/r/repo/.worktrees/job";
+        transcript(&projects, copy, OURS, &["job"]);
+        transcript(&projects, "/r/repo", PEER, &[]);
+        update_meta("cloud", &[("cc_conversation_id", json!(PEER))]);
+        job("job", "CC_WORKTREE=\"1\"\n", copy, PEER);
+        assert_eq!(anothers("job", PEER).as_deref(), Some("cloud"));
+        assert_eq!(own_conversation("job").as_deref(), Some(OURS), "what it resumes instead");
+        // Promoted, it is an ordinary worker with a conversation to go back to.
+        std::fs::write(env_path("job"), "CC_DIR=\"/r/repo\"\nCC_WORKTREE=\"1\"\n").unwrap();
+        assert_eq!(anothers("job", PEER).as_deref(), Some("cloud"), "after promotion");
+        // The other way round: its own named one stays its own, whoever saved it.
+        update_meta("cloud", &[("cc_conversation_id", json!(OURS))]);
+        assert_eq!(anothers("job", OURS), None, "a wrong claim takes nothing");
+        // An ordinary worker with nothing else keeps the untitled one it saved.
+        update_meta("cloud", &[("cc_conversation_id", json!(PEER))]);
+        assert_eq!(anothers("frustrations", PEER), None, "never its only conversation");
+        // A Work terminal does not, even with none of its own yet. "job" gives the
+        // peer's id up first: with two claimants the folder's order picks the name.
+        update_meta("job", &[("cc_conversation_id", json!(OURS))]);
+        job("fresh", "", "/r/fresh", PEER);
+        assert_eq!(anothers("fresh", PEER).as_deref(), Some("cloud"));
     }
 
     /// Before its transcript is written the launch's id stands; a peer's is dropped.
@@ -19269,13 +19319,11 @@ async fn start_session_inner(
         let mut conv_id = meta_str(&meta, "cc_conversation_id");
         let mut resumable = false;
         let projects = super::claude_config::for_session(name).join("projects");
-        let theirs = find_conversation_jsonl(&projects, &conv_id).and_then(|t| {
-            conversation_of_another_worker(name, &t, &|title| {
-                state.store.read().is_ok_and(|conn| origin_renamed_to(&conn, title, name))
-            })
+        let theirs = saved_conversation_is_anothers(name, &projects, &conv_id, &|title| {
+            state.store.read().is_ok_and(|conn| origin_renamed_to(&conn, title, name))
         });
         if let Some(owner) = &theirs {
-            let own = own_latest_conversation(name, &projects, &work_dir).unwrap_or_default();
+            let own = own_latest_conversation(name, &projects, &work_dir).or_else(|| own_conversation(name)).unwrap_or_default();
             tracing::warn!(session = name, refused = %conv_id, %owner, resumed = %own, measured = true, n_considered = 1,
                 verdict = "resume_refused_other_worker",
                 "the saved conversation belongs to another worker; it is left alone, and this worker resumes its own or starts a new one");
