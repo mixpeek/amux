@@ -16742,12 +16742,17 @@ cmd_land() {
   # builds anything. On 2026-11-12 PR #448 passed a full gate and was then
   # refused at push in 2 s by the slop ratchet. The queue path below skips it
   # once it has run here (AMUX_LAND_PRECHECKED); --detach runs it in the
-  # detached process, as before.
+  # detached process, as before, and that process starts AFTER the gate. Workers
+  # land with --detach, so on 2026-12-25 three lands waited 2.5 to 5 h for a
+  # passing gate and were then refused in 10 s by the slop ratchet. Where the
+  # precheck is light (landPrecheckLight), --detach runs it here too; the detached
+  # process runs it again, because main has moved by then.
   if [ "${AMUX_LAND_GUARDED:-0}" != 1 ] && [ "$land_gate" = 1 ] && [ "$_lg_at_head" = 1 ] \
-     && [ "$detach" != 1 ] && [ "${AMUX_LAND_PRECHECKED:-}" != 1 ]; then
+     && [ "${AMUX_LAND_PRECHECKED:-}" != 1 ] \
+     && { [ "$detach" != 1 ] || [ "$(_land_cfg --bool --get amux.landPrecheckLight 2>/dev/null || true)" = true ]; }; then
     mkdir -p "$HOME/.amux/logs"
     _land_precheck "$remote" "$branch" HEAD "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$HOME/.amux/logs/land.log" || return 3
-    export AMUX_LAND_PRECHECKED=1
+    [ "$detach" = 1 ] || export AMUX_LAND_PRECHECKED=1
   fi
   # --priority is decided BEFORE the gate (2026-11-16): the check used to run
   # after it, so a --priority with no --reason, or one that names no grant,
