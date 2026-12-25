@@ -86,7 +86,10 @@ fn taken_at(home: &Path, session: &str, now: i64) -> Option<Taken> {
     }
     tracing::warn!(session, idle_s = now - seen, measured = true, n_considered = 1, verdict = "browser_takeover_lapsed",
         "the owner has not used this browser for {} minutes, so it is the worker's again", (now - seen) / 60);
-    let _ = set(home, session, false);
+    if let Err(e) = set(home, session, false) {
+        tracing::warn!(session, error = %e, measured = true, n_considered = 1, verdict = "browser_takeover_lapse_not_saved",
+            "the lapsed takeover could not be removed from disk; it is ignored now and removed at the next look");
+    }
     None
 }
 

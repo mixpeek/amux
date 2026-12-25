@@ -176,6 +176,15 @@ impl Hand {
     }
 }
 
+/// A last message on a connection that is ending. The other end is often gone
+/// first, which changes nothing here, so it is recorded and not acted on.
+fn unsaid<T, E: std::fmt::Display>(session: &str, what: &str, sent: Result<T, E>) {
+    if let Err(e) = sent {
+        tracing::info!(session, what, error = %e, measured = true, n_considered = 1, verdict = "browser_live_unsaid",
+            "[browser] the live view ended before this could be sent");
+    }
+}
+
 async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String) {
     let started = Instant::now();
     let (mut to_viewer, mut from_viewer) = socket.split();
@@ -183,8 +192,9 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
     macro_rules! give_up {
         ($why:expr) => {{
             let why: String = $why;
-            let _ = to_viewer.send(text(json!({ "t": "error", "error": why }))).await;
-            let _ = to_viewer.close().await;
+            let told = to_viewer.send(text(json!({ "t": "error", "error": why }))).await;
+            unsaid(session, "the reason it could not open", told);
+            unsaid(session, "the close", to_viewer.close().await);
             return (0, why);
         }};
     }
@@ -251,7 +261,9 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
                         for (method, params) in calls { gone |= chrome_call!(method, params).is_err(); }
                         if gone { break "tab closed".into(); }
                     }
-                    Err(note) => { let _ = to_viewer.send(text(json!({ "t": "note", "note": note }))).await; }
+                    Err(note) => {
+                        if to_viewer.send(text(json!({ "t": "note", "note": note }))).await.is_err() { break "viewer closed".into(); }
+                    }
                 }
             }
             m = from_chrome.next() => {
@@ -313,7 +325,10 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
                 // A worker that opened another tab, or a tab Chrome replaced.
                 match chrome::resolve_page(session, None).await {
                     Ok(p) if p.target_id == page.target_id => {}
-                    Ok(_) => { let _ = to_viewer.send(text(json!({ "t": "moved" }))).await; break "the worker is on another tab".into(); }
+                    Ok(_) => {
+                        unsaid(session, "that the worker moved", to_viewer.send(text(json!({ "t": "moved" }))).await);
+                        break "the worker is on another tab".into();
+                    }
                     Err(_) => break "browser closed".into(),
                 }
                 if to_viewer.send(text(json!({ "t": "control", "control": super::browser_takeover::view(session) }))).await.is_err() {
@@ -323,10 +338,10 @@ async fn run(socket: WebSocket, session: &str, hand: &mut Hand) -> (u64, String)
         }
     };
     for (method, params) in hand.let_go() {
-        let _ = chrome_call!(method, params);
+        unsaid(session, "the release of a held button", chrome_call!(method, params));
     }
-    let _ = to_chrome.close().await;
-    let _ = to_viewer.close().await;
+    unsaid(session, "the close to Chrome", to_chrome.close().await);
+    unsaid(session, "the close", to_viewer.close().await);
     (frames, why)
 }
 

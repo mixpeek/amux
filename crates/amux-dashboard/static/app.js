@@ -87595,7 +87595,14 @@ function _bwCommentsShow() {
 }
 function _bwPins(moved) {
   if (moved) _bwComments.forEach(c => { c.gone = true; });   // the page scrolled or changed under them
-  document.getElementById('bw-pins').innerHTML = _bwComments.filter(c => !c.gone).map(c => '<span class="bw-pin" style="left:' + c.x + '%;top:' + c.y + '%">' + c.n + '</span>').join('');
+  document.getElementById('bw-pins').replaceChildren(..._bwComments.filter(c => !c.gone).map(c => {
+    const pin = document.createElement('span');
+    pin.className = 'bw-pin';
+    pin.textContent = c.n;
+    pin.style.left = c.x + '%';
+    pin.style.top = c.y + '%';
+    return pin;
+  }));
 }
 function _bwCommentsClear(n) { _bwComments = n === undefined ? [] : _bwComments.filter(c => c.n !== n); _bwCommentsShow(); }
 
@@ -88178,7 +88185,7 @@ function _bwStreamClose() {
   const s = _bwStream;
   _bwStream = null;
   document.getElementById('bw-viewport')?.removeAttribute('data-live');
-  if (s) { try { s.ws.close(); } catch (e) {} }
+  if (s) s.ws.close();
 }
 function _bwStreamSend(m) {
   const s = _bwStream;
@@ -88276,7 +88283,7 @@ function _bwStreamBind() {
   img.addEventListener('mousedown', e => {
     if (!live()) return;
     e.preventDefault();             // no picture drag, no selection
-    try { view.focus({ preventScroll: true }); } catch (err) {}
+    view.focus({ preventScroll: true });
     flush();
     _bwStream.held |= 1 << e.button; _bwStream.pressed = Date.now();
     _bwStreamSend({ t: 'down', ..._bwPoint(e), b: e.button, n: Math.max(1, e.detail) });

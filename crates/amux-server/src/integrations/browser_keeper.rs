@@ -79,8 +79,26 @@ struct Tab {
 
 static TABS: LazyLock<Mutex<HashMap<String, Arc<Tab>>>> = LazyLock::new(Default::default);
 
+/// Both locks guard plain values that are whole after every line, so a panic
+/// elsewhere while one was held is no reason to lose the browser too.
+fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn tabs() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Tab>>> {
+    held(&TABS)
+}
+
+/// Tells the verb that answered a pop-up how it went.
+fn tell(url: &str, reply: oneshot::Sender<Result<(), String>>, how: Result<(), String>) {
+    if let Err(how) = reply.send(how) {
+        tracing::warn!(target: "amux::browser", verdict = "browser_dialog_answer_unheard", url, ?how, measured = true, n_considered = 1,
+            "[browser] the verb that answered this pop-up had stopped waiting");
+    }
+}
+
 fn tab(ws_url: &str) -> Option<Arc<Tab>> {
-    TABS.lock().expect("browser tabs poisoned").get(ws_url).cloned()
+    tabs().get(ws_url).cloned()
 }
 
 /// The pop-up this tab is showing, if one is known.
@@ -112,19 +130,19 @@ pub async fn keep(ws_url: &str) {
 
 /// Extends a kept tab's time. False when nobody keeps it.
 fn extend(ws_url: &str, lease: Duration) -> bool {
-    let tabs = TABS.lock().expect("browser tabs poisoned");
+    let tabs = tabs();
     let Some(t) = tabs.get(ws_url) else { return false };
-    *t.until.lock().expect("browser tab lease poisoned") = Instant::now() + lease;
+    *held(&t.until) = Instant::now() + lease;
     true
 }
 
 /// Lets the tab go when its time is up. Decided under the lock [`extend`] takes,
 /// so a verb never finds a connection that is about to close.
 fn let_go_if_idle(ws_url: &str, dialog_open: bool) -> bool {
-    let mut tabs = TABS.lock().expect("browser tabs poisoned");
+    let mut tabs = tabs();
     let Some(t) = tabs.get(ws_url) else { return true };
     let extra = if dialog_open { KEEP_FOR_DIALOG } else { Duration::ZERO };
-    if Instant::now() < *t.until.lock().expect("browser tab lease poisoned") + extra {
+    if Instant::now() < *held(&t.until) + extra {
         return false;
     }
     tabs.remove(ws_url);
@@ -163,7 +181,7 @@ async fn keep_for(ws_url: &str, lease: Duration) {
     let (answers_tx, answers_rx) = mpsc::channel(4);
     let mine = Arc::new(Tab { until: Mutex::new(Instant::now() + lease), dialog: dialog_rx, answers: answers_tx });
     {
-        let mut tabs = TABS.lock().expect("browser tabs poisoned");
+        let mut tabs = tabs();
         // Two first verbs at once: one connection is enough, and dropping
         // ours closes it.
         if tabs.contains_key(ws_url) {
@@ -175,7 +193,7 @@ async fn keep_for(ws_url: &str, lease: Duration) {
     tokio::spawn(async move {
         run(&url, ws, dialog_tx, answers_rx, (lease / 4).min(Duration::from_secs(5))).await;
         // Only our own entry: a verb may have opened a new one since.
-        let mut tabs = TABS.lock().expect("browser tabs poisoned");
+        let mut tabs = tabs();
         if tabs.get(&url).is_some_and(|t| Arc::ptr_eq(t, &mine)) {
             tabs.remove(&url);
         }
@@ -199,7 +217,10 @@ async fn run(
                 if let_go_if_idle(url, open) {
                     tracing::info!(target: "amux::browser", verdict = "browser_tab_let_go", dialog_open = open, measured = true, n_considered = 1,
                         "[browser] no verb for a while; the tab's standing connection closed, so an idle browser can");
-                    let _ = ws.close(None).await;
+                    if let Err(e) = ws.close(None).await {
+                        tracing::info!(target: "amux::browser", verdict = "browser_tab_already_closed", error = %e, measured = true, n_considered = 1,
+                            "[browser] the tab had closed first");
+                    }
                     return;
                 }
             }
@@ -208,7 +229,7 @@ async fn run(
                 next_id += 1;
                 let msg = json!({ "id": next_id, "method": "Page.handleJavaScriptDialog", "params": params });
                 if let Err(e) = ws.send(Message::Text(msg.to_string())).await {
-                    let _ = reply.send(Err(e.to_string()));
+                    tell(url, reply, Err(e.to_string()));
                     return;
                 }
                 waiting.insert(next_id, reply);
@@ -221,7 +242,7 @@ async fn run(
                 };
                 let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
                 if let Some(reply) = v["id"].as_u64().and_then(|id| waiting.remove(&id)) {
-                    let _ = reply.send(match v["error"]["message"].as_str() {
+                    tell(url, reply, match v["error"]["message"].as_str() {
                         Some(e) => Err(e.to_string()),
                         None => {
                             // Not only on javascriptDialogClosed, which can come
