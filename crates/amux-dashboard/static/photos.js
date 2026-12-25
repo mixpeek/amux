@@ -254,6 +254,11 @@
           && (!f.place || it.place === f.place) && (!f.theme || it.tags.includes(f.theme)) && (!f.kind || it.kind === f.kind) && (!f.ids || f.ids.has(it.id)));
       },
       item: (id) => byId.get(id),
+      // Who is in the library: null until read. Grouped and named by amux.
+      people: null,
+      async loadPeople() {
+        try { self.people = await get('people', {}); } catch (e) { self.people = { available: false, people: [] }; console.warn('photos: people not read', e); }
+      },
       // The library compares the pictures themselves. Until it has answered, or
       // when it cannot: shared labels, then the same place, nearest in time.
       async look(id) {
@@ -474,6 +479,7 @@
     if (S.query) lib.search(S.query, S.without).then(() => { if (S.src === lib) render(); });
     render();
     S.job = null; S.jobSeen = 0; watchImport();
+    if (!lib.people) lib.loadPeople().then(() => { if (S.src === lib && S.view === 'explore') render(); });
     if (!check) return;
     try {
       const d = await (await fetch(API + '/api/photos/' + p + '?check=1', { headers: headers() })).json();
@@ -547,10 +553,11 @@
     paintJob();
     const grew = (d.indexed || 0) > (S.jobSeen || 0) && was.state;
     if (grew && !lib.loading) { S.jobSeen = d.indexed; lib.refresh(() => { if (S.src === lib && !S.viewer && !lib.loading) render(); }); }
+    if (d.job === 'people' && d.state === 'done' && was.state === 'running') lib.loadPeople().then(() => { if (S.src === lib && !S.viewer) render(); });
     if (d.state === 'running') S.jobTimer = setTimeout(watchImport, 1000);
     else S.jobSeen = 0;
   }
-  const PHASE = { copying: 'Copying to amux', starting: 'Starting', scanning: 'Looking for photos', preparing: 'Setting up the library', reading: 'Reading and uploading', indexing: 'Indexing' };
+  const PHASE = { copying: 'Copying to amux', starting: 'Starting', scanning: 'Looking for photos', preparing: 'Setting up the library', reading: 'Reading and uploading', indexing: 'Indexing', faces: 'Looking for faces', grouping: 'Working out who is who' };
   function jobCard() {
     const j = S.job;
     if (!j || (j.state !== 'running' && store.get('job_seen', 0) === (j.finished || j.updated))) return '';
@@ -558,7 +565,7 @@
     const run = j.state === 'running';
     const pct = j.found ? Math.min(100, Math.round((j.done || 0) / j.found * 100)) : 0;
     const eta = !run || j.eta_s == null ? '' : j.eta_s < 60 ? 'under a minute left' : j.eta_s < 5400 ? 'about ' + Math.round(j.eta_s / 60) + ' min left' : 'about ' + Math.round(j.eta_s / 3600) + ' h left';
-    const head = run ? (j.waiting ? 'Waiting ' + j.waiting + ' s, at Mixpeek’s rate limit' : (PHASE[j.phase] || 'Working') + (j.phase === 'indexing' && j.batch_percent != null ? ' ' + j.batch_percent + '%' : '')) : j.state === 'done' ? 'Your photos are in' : j.state === 'stopped' ? 'Import stopped' : j.state === 'interrupted' ? 'Import interrupted' : 'The import could not finish';
+    const head = run ? (j.waiting ? 'Waiting ' + j.waiting + ' s, at Mixpeek’s rate limit' : (PHASE[j.phase] || 'Working') + (['indexing', 'faces'].includes(j.phase) && j.batch_percent != null ? ' ' + j.batch_percent + '%' : '')) : j.state === 'done' ? (j.job === 'people' ? 'People is ready, in Explore' : 'Your photos are in') : j.state === 'stopped' ? 'Stopped' : j.state === 'interrupted' ? 'Interrupted' : j.job === 'people' ? 'People could not finish' : 'The import could not finish';
     const facts = [j.found ? n(j.done) + ' of ' + n(j.found) : '', j.indexed ? n(j.indexed) + ' searchable' : '', j.skipped ? n(j.skipped) + ' already here' : '', j.failed ? n(j.failed) + ' failed' : '', eta].filter(Boolean).join(' · ');
     return '<b>' + head + '</b><span class="ph-job-facts">' + facts + '</span><span class="ph-grow"></span>'
       + (run ? (j.phase === 'copying' ? '' : '<button class="ph-link" data-act="job-stop">Stop</button>') : (['stopped', 'interrupted'].includes(j.state) && j.dir ? '<button class="ph-link" data-act="job-resume">Resume</button>' : '') + '<button class="ph-link" data-act="job-close">Dismiss</button>')
@@ -806,7 +813,7 @@
     const hit = S.view === 'search' && S.query && isLib() ? S.src.result(S.query, S.without) : null;
     const main = S.view === 'photos' && !S.collection;
     const showFilters = S.view === 'search' || S.collection;
-    body.innerHTML = banner + (title ? '<div class="ph-title"><button class="ph-icon" data-act="back" aria-label="Back">' + ICON.left + '</button><h2>' + esc(title) + '</h2><span class="ph-count">' + S.list.length.toLocaleString() + '</span></div>' : '')
+    body.innerHTML = banner + (title ? '<div class="ph-title"><button class="ph-icon" data-act="back" aria-label="Back">' + ICON.left + '</button><h2>' + esc(title) + '</h2><span class="ph-count">' + S.list.length.toLocaleString() + '</span>' + (S.collection && S.collection.person ? '<button class="ph-btn" data-act="edit-person">Name or merge</button>' : '') + '</div>' : '')
       + (showFilters ? filterBar() : '')
       + (S.view === 'search' && S.query ? '<div class="ph-results">' + (hit && hit.pending ? 'Searching for <b>' : S.list.length.toLocaleString() + (S.list.length === 1 ? ' result' : ' results') + ' for <b>') + esc(S.query) + '</b>' + readAs(hit) + '</div>' : '')
       + (main ? memories() : '')
@@ -878,12 +885,77 @@
     if (!list.length) return '';
     return '<h3>' + label + '</h3><div class="ph-rail">' + list.map((c) => '<button class="ph-card" data-col="' + key + '|' + esc(c.key) + '|' + esc(c.label) + '"><img alt="" src="' + esc(pic(c.cover[0])) + '"><span>' + esc(c.label) + '</span></button>').join('') + '</div>';
   }
+  // A face cut out of its photo: the box is fractions of the picture, so the
+  // grid's own thumbnail serves.
+  function face(cover, size) {
+    const it = cover && S.src.item(cover.photo_id);
+    if (!it) return ICON.explore;
+    const b = cover.box || [0, 0, 1, 1];
+    const shape = it.aw / it.ah;
+    let h = Math.max(size, size / Math.max(0.05, (b[3] - b[1]) * 1.7));
+    if (h * shape < size) h = size / shape;
+    const w = h * shape;
+    const at = (mid, full) => Math.min(0, Math.max(size - full, size / 2 - mid * full));
+    return '<img alt="" src="' + esc(pic(it)) + '" style="width:' + w.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;left:' + at((b[0] + b[2]) / 2, w).toFixed(1) + 'px;top:' + at((b[1] + b[3]) / 2, h).toFixed(1) + 'px">';
+  }
+  const nameOf = (p) => p.name || 'Add a name';
+  function people() {
+    const d = isLib() && S.src.people;
+    if (!d || !d.available) return '';
+    const busy = S.job && S.job.state === 'running';
+    const list = d.people.filter((p) => p.photo_ids.some((id) => S.src.item(id)));
+    return '<div class="ph-title-row"><h3>People</h3>' + (busy ? '' : '<button class="ph-btn" data-act="find-people">' + (d.looked_at ? 'Look again' : 'Find people') + '</button>') + '</div>'
+      + (list.length ? '<div class="ph-people">' + list.map((p) => '<button class="ph-person" data-person="' + esc(p.id) + '"><span class="ph-face">' + face(p.cover, 96) + '</span><b' + (p.name ? '' : ' class="none"') + '>' + esc(nameOf(p)) + '</b><span>' + p.photo_ids.length.toLocaleString() + '</span></button>').join('') + '</div>'
+        : '<p class="ph-hint">' + (d.looked_at ? 'Nobody is in two or more photos yet.' : 'Group your photos by who is in them. You choose when, because it costs extra.') + '</p>');
+  }
+  function openPerson(id) {
+    const p = S.src.people.people.find((x) => x.id === id);
+    if (!p) return;
+    saveScroll(); S.view = 'explore';
+    S.collection = { label: nameOf(p), person: id, filter: { ids: new Set(p.photo_ids) } };
+    render();
+  }
+  async function peopleCall(body) {
+    const r = await fetch(API + '/api/photos/people', { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(Object.assign({ provider: S.src.kind }, body)) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.message || ('HTTP ' + r.status));
+  }
+  function peopleSheet(head, inner, submit, onSubmit) {
+    const layer = S.el.querySelector('.ph-layer');
+    layer.innerHTML = '<div class="ph-sheet-back" data-act="sheet-close"></div><form class="ph-sheet" autocomplete="off"><div class="ph-sheet-head"><b>' + head + '</b><button type="button" class="ph-icon" data-act="sheet-close" aria-label="Close">' + ICON.close + '</button></div>'
+      + inner + '<div class="ph-form-msg" role="alert"></div><div class="ph-sheet-actions"><span class="ph-grow"></span><button class="ph-btn ph-btn-primary" type="submit">' + submit + '</button></div></form>';
+    const form = layer.querySelector('form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('[type=submit]'); btn.disabled = true;
+      try { await onSubmit(form); closeSheet(); } catch (err) { form.querySelector('.ph-form-msg').textContent = err.message; btn.disabled = false; }
+    });
+  }
+  function openFindPeople() {
+    const videos = S.src.list({}).filter((it) => it.type === 'video').length;
+    const pictures = S.src.count - videos;
+    peopleSheet('Find people', '<p>Mixpeek looks for faces in ' + pictures.toLocaleString() + ' photos' + (videos ? ' and up to 6 frames from each of ' + videos.toLocaleString() + (videos === 1 ? ' video' : ' videos') : '') + '.</p>'
+      + '<p><b>Price:</b> Mixpeek lists $0.005 for each picture and $0.005 for each face in it. With two faces in every photo, that is about $' + Math.max(0.05, (pictures * 3 + videos * 6 * 3) * 0.005).toFixed(2) + ' for the whole library. A picture is sent once, so looking again covers only what is new.</p>'
+      + '<p class="ph-hint">Mixpeek stores a set of numbers for each face. The names you give stay on this computer.</p>', 'Find people', async () => { await peopleCall({ find: true }); watchImport(); });
+  }
+  function openEditPerson(id) {
+    const p = S.src.people.people.find((x) => x.id === id);
+    const others = S.src.people.people.filter((x) => x.id !== id);
+    peopleSheet('Who is this?', '<div class="ph-face big">' + face(p.cover, 120) + '</div><label class="ph-field"><span>Name</span><input name="name" class="input" maxlength="80" value="' + esc(p.name) + '"></label>'
+      + (others.length ? '<label class="ph-field"><span>The same person as</span><select name="join" class="ph-select"><option value="">Nobody else here</option>' + others.map((o, i) => '<option value="' + esc(o.id) + '">' + esc(o.name || 'Unnamed person ' + (i + 1)) + ', ' + o.photo_ids.length + ' photos</option>').join('') + '</select></label>' : ''),
+    'Save', async (form) => {
+      await peopleCall({ id, name: form.elements.name.value });
+      if (form.elements.join && form.elements.join.value) await peopleCall({ id, join: form.elements.join.value });
+      await S.src.loadPeople(); openPerson(id);
+    });
+  }
+
   function explore() {
     const c = S.src.collections();
     const mosaic = (label, list, key) => !list.length ? '' : '<h3>' + label + '</h3><div class="ph-mosaics">' + list.map((col) => '<button class="ph-mosaic" data-col="' + key + '|' + esc(col.key) + '|' + esc(col.label) + '">'
       + '<div class="ph-mosaic-imgs">' + col.cover.slice(0, 3).map((it) => '<img alt="" src="' + esc(pic(it)) + '">').join('') + '</div>'
       + '<div class="ph-mosaic-cap"><b>' + esc(col.label) + '</b><span>' + col.count.toLocaleString() + '</span></div></button>').join('') + '</div>';
-    const all = mosaic('Places', c.places, 'place') + mosaic('Landscapes', c.landscapes, 'theme') + mosaic('Things', c.things, 'theme');
+    const all = people() + mosaic('Places', c.places, 'place') + mosaic('Landscapes', c.landscapes, 'theme') + mosaic('Things', c.things, 'theme');
     return '<div class="ph-page">' + (all || '<div class="ph-state"><b>Nothing to group yet</b><p>Places and things appear here once your library records them.</p></div>') + '</div>';
   }
   function albums() {
@@ -1331,6 +1403,7 @@
       S.collection = { label, filter: key === 'place' ? { place: val } : { theme: val } };
       render(); return;
     }
+    const who = t.closest('[data-person]'); if (who) { openPerson(who.dataset.person); return; }
     const alb = t.closest('[data-album]'); if (alb) { saveScroll(); S.albumId = alb.dataset.album; render(); return; }
     const open = t.closest('[data-open]'); if (open) { const v = S.viewer; const i = v.list.findIndex((x) => x.id === open.dataset.open); if (i >= 0) { v.i = i; paintViewer(); } else { v.list = [S.src.item(open.dataset.open), ...S.src.similar(open.dataset.open, 30)]; v.i = 0; paintViewer(); } return; }
     const day = t.closest('[data-day]');
@@ -1345,6 +1418,8 @@
     const a = act.dataset.act;
     if (a === 'connect' || a === 'settings') openSheet(act.dataset.provider);
     else if (a === 'add') openAdd();
+    else if (a === 'find-people') openFindPeople();
+    else if (a === 'edit-person') openEditPerson(S.collection.person);
     else if (a === 'job-stop') importCall('DELETE').then(() => toast('Stopping after this file')).catch((err) => toast(err.message));
     else if (a === 'job-resume') startImport({ dir: S.job.dir });
     else if (a === 'job-close') { store.set('job_seen', S.job.finished || S.job.updated); S.job = null; paintJob(); }

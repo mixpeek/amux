@@ -4421,6 +4421,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["PUT"],
     },
     RouteEntry {
+        path: "/api/photos/people",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
         path: "/api/photos/original/{photo_id}",
         methods: &["GET"],
     },

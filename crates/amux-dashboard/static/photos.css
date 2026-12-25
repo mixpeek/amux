@@ -111,6 +111,14 @@
 .ph-card img { width: 100%; height: 100%; object-fit: cover; transition: transform .2s; }
 .ph-card:hover img { transform: scale(1.04); }
 .ph-card span { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-4) var(--space-2) var(--space-2); color: #fff; font-weight: 600; text-align: left; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+.ph-people { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.ph-person { width: 104px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.ph-person b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ph-person b.none, .ph-person > span:last-child { color: var(--dim); font-weight: 400; }
+.ph-face { position: relative; overflow: hidden; width: 96px; height: 96px; border-radius: 50%; background: var(--card); }
+.ph-face.big { width: 120px; height: 120px; margin: 0 auto; }
+.ph-face img { position: absolute; max-width: none; }
+.ph-person:focus-visible .ph-face { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ph-mosaics { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-4); }
 .ph-mosaic { border: 0; padding: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .ph-mosaic-imgs { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: 3px; aspect-ratio: 4 / 3; border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--text) 6%, var(--bg)); }

@@ -9,6 +9,9 @@
 //! - `POST   /api/photos/import`               `{provider?, dir}` or `{provider?, drop}`: start
 //! - `GET    /api/photos/import?provider=`     progress
 //! - `DELETE /api/photos/import?provider=`     stop after the current file; a new import resumes
+//! - `GET    /api/photos/people?provider=`    who is in the library, as last found, with the names given here
+//! - `POST   /api/photos/people`              `{provider?, find: true}` looks for faces (progress as an import's);
+//!   `{provider?, id, name}` names a person; `{provider?, id, join}` says two are one
 //! - `GET    /api/photos/original/{photo_id}?provider=`  the file itself, by range
 use super::photos::{bounded, reading, PhotosCtx};
 use axum::body::Body;
@@ -25,6 +28,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const SCRIPT: &str = include_str!("../../../../scripts/photos/import_photos.py");
+const PEOPLE: &str = include_str!("../../../../scripts/photos/people.py");
 /// A running import rewrites its status at least every few seconds; the one
 /// long silence is a video whose frames take minutes (the script gives up on
 /// a tool at 300 s).
@@ -34,6 +38,7 @@ pub fn routes() -> Router<crate::api::AppState> {
     Router::new()
         .route("/api/photos/import", get(progress).post(start).delete(stop))
         .route("/api/photos/drop/{batch}", put(drop_file).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/api/photos/people", get(people).post(people_change))
         .route("/api/photos/original/{photo_id}", get(original))
 }
 
@@ -148,13 +153,18 @@ async fn start(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Value
     if let Err(e) = std::fs::read_dir(&dir) {
         return say(StatusCode::BAD_REQUEST, format!("{} could not be opened: {e}", dir.display()));
     }
-    let home = home_of(&ctx, provider, &client.namespace);
+    launch(&ctx, provider, &client, Some(&dir))
+}
+
+/// Start the script on this library: over a folder, or with none to find people.
+fn launch(ctx: &PhotosCtx, provider: &'static str, client: &crate::integrations::mixpeek::MixpeekClient, dir: Option<&Path>) -> Response {
+    let home = home_of(ctx, provider, &client.namespace);
     if status(&home)["state"] == json!("running") {
-        return say(StatusCode::CONFLICT, "An import into this library is already running.");
+        return say(StatusCode::CONFLICT, "This library is already being worked on. Try again when that finishes.");
     }
-    match spawn(&home, &dir, provider, &client) {
+    match spawn(&home, dir, provider, client) {
         Ok(mut child) => {
-            tracing::info!(provider, namespace = %client.namespace, dir = %dir.display(), pid = child.id(), verdict = "photos_import_started", "photo import started");
+            tracing::info!(provider, namespace = %client.namespace, dir = ?dir, pid = child.id(), verdict = "photos_import_started", "photo import started");
             // Waited on so it does not linger as a zombie that still looks alive.
             tokio::spawn(async move {
                 let end = child.wait().await;
@@ -170,21 +180,26 @@ fn dirs_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-fn spawn(home: &Path, dir: &Path, provider: &str, client: &crate::integrations::mixpeek::MixpeekClient) -> std::io::Result<tokio::process::Child> {
+fn spawn(home: &Path, dir: Option<&Path>, provider: &str, client: &crate::integrations::mixpeek::MixpeekClient) -> std::io::Result<tokio::process::Child> {
     std::fs::create_dir_all(home)?;
     let script = home.join("import_photos.py");
     std::fs::write(&script, SCRIPT)?;
+    std::fs::write(home.join("people.py"), PEOPLE)?;
     // Said before the process says it, so the first read is not the last run's.
     std::fs::write(home.join("status.json"), json!({"state": "running", "phase": "starting", "found": 0, "done": 0, "indexed": 0, "skipped": 0,
-        "failed": 0, "failures": [], "dir": dir, "pid": std::process::id(), "updated": crate::config::now_f64()}).to_string())?;
+        "failed": 0, "failures": [], "dir": dir, "job": if dir.is_some() { "import" } else { "people" }, "pid": std::process::id(), "updated": crate::config::now_f64()}).to_string())?;
     let log = std::fs::File::create(home.join("import.log"))?;
     let path = format!("/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()));
     let mut cmd = tokio::process::Command::new("nice");
     // -I: the folder being read is not on Python's import path.
     cmd.args(["-n", "15", "python3", "-I"]).arg(&script)
-        .arg("--endpoint").arg(&client.endpoint).arg("--namespace").arg(&client.namespace).arg("--dir").arg(dir).arg("--home").arg(home)
+        .arg("--endpoint").arg(&client.endpoint).arg("--namespace").arg(&client.namespace).arg("--home").arg(home)
         .arg("--provider").arg(provider)
         .env("PATH", path).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log).process_group(0);
+    match dir {
+        Some(d) => cmd.arg("--dir").arg(d),
+        None => cmd.arg("--people"),
+    };
     // By environment: an argument is visible to every process on the machine.
     if let Some(k) = client.api_key.as_deref().filter(|k| !k.is_empty()) {
         cmd.env("PHOTOS_API_KEY", k);
@@ -194,6 +209,88 @@ fn spawn(home: &Path, dir: &Path, provider: &str, client: &crate::integrations::
         std::fs::write(home.join("status.json"), json!({"state": "failed", "error": e.to_string()}).to_string())?;
     }
     started
+}
+
+fn stored(path: &Path) -> Value {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+fn store(path: &Path, v: &Value) -> std::io::Result<()> {
+    let part = path.with_extension("tmp");
+    std::fs::write(&part, v.to_string())?;
+    std::fs::rename(part, path)
+}
+
+async fn people(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let (provider, client) = match reading(&ctx, &q) { Ok(x) => x, Err(r) => return r };
+    let home = home_of(&ctx, provider, &client.namespace);
+    let (found, edits) = (stored(&home.join("people.json")), stored(&home.join("people-edits.json")));
+    let list: Vec<Value> = found["people"].as_array().into_iter().flatten().map(|p| json!({
+        "id": p["id"], "photo_ids": p["photo_ids"], "cover": p["cover"],
+        "name": p["id"].as_str().and_then(|i| edits["names"][i].as_str()).unwrap_or(""),
+    })).collect();
+    // Only Mixpeek has a face model to ask; minipeek's needs a package this does not install.
+    Json(json!({"provider": provider, "available": provider == "mixpeek", "looked_at": found["at"], "faces": found["faces"], "people": list})).into_response()
+}
+
+async fn people_change(Extension(ctx): Extension<Arc<PhotosCtx>>, Json(body): Json<Value>) -> Response {
+    let q: HashMap<String, String> = body["provider"].as_str().map(|p| ("provider".to_string(), p.to_string())).into_iter().collect();
+    let (provider, client) = match reading(&ctx, &q) { Ok(x) => x, Err(r) => return r };
+    if body["find"] == json!(true) {
+        if provider != "mixpeek" {
+            return say(StatusCode::BAD_REQUEST, "People works on a Mixpeek library.");
+        }
+        return launch(&ctx, provider, &client, None);
+    }
+    let home = home_of(&ctx, provider, &client.namespace);
+    if status(&home)["state"] == json!("running") {
+        return say(StatusCode::CONFLICT, "This library is being worked on. Try again when that finishes.");
+    }
+    let (mut found, mut edits) = (stored(&home.join("people.json")), stored(&home.join("people-edits.json")));
+    if !edits.is_object() { edits = json!({}); }
+    let id = body["id"].as_str().unwrap_or("").to_string();
+    if !found["groups"][&id].is_array() {
+        return say(StatusCode::NOT_FOUND, "That person is not in this library.");
+    }
+    if let Some(name) = body["name"].as_str() {
+        let name: String = name.trim().chars().take(80).collect();
+        edits["names"][&id] = json!(name);
+    } else if let Some(other) = body["join"].as_str().filter(|o| *o != id && found["groups"][*o].is_array()) {
+        join(&mut found, &mut edits, &id, other);
+    } else {
+        return say(StatusCode::BAD_REQUEST, "Give a name, or the person this one is the same as.");
+    }
+    let saved = store(&home.join("people-edits.json"), &edits).and_then(|_| store(&home.join("people.json"), &found));
+    match saved {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => say(StatusCode::INTERNAL_SERVER_ERROR, format!("That could not be saved: {e}")),
+    }
+}
+
+/// `other` becomes part of `id`, here and, by a pair of their faces, in every later run.
+fn join(found: &mut Value, edits: &mut Value, id: &str, other: &str) {
+    let gone = found["groups"].as_object_mut().and_then(|g| g.remove(other)).unwrap_or(Value::Null);
+    let pair = json!([found["groups"][id][0], gone[0]]);
+    if let (Some(to), Some(from)) = (found["groups"][id].as_array_mut(), gone.as_array()) {
+        to.extend(from.iter().cloned());
+    }
+    match edits["joined"].as_array_mut() {
+        Some(j) => j.push(pair),
+        None => edits["joined"] = json!([pair]),
+    }
+    let from = edits["names"][other].as_str().unwrap_or("").to_string();
+    if edits["names"][id].as_str().unwrap_or("").is_empty() && !from.is_empty() {
+        edits["names"][id] = json!(from);
+    }
+    let Some(list) = found["people"].as_array_mut() else { return };
+    let photos = |v: &Value| v["photo_ids"].as_array().cloned().unwrap_or_default();
+    let theirs = list.iter().position(|p| p["id"] == json!(other)).map(|i| photos(&list.remove(i))).unwrap_or_default();
+    if let Some(p) = list.iter_mut().find(|p| p["id"] == json!(id)) {
+        let mut all = photos(p);
+        for t in theirs { if !all.contains(&t) { all.push(t); } }
+        p["photo_ids"] = json!(all);
+    }
+    list.sort_by_key(|p| std::cmp::Reverse(p["photo_ids"].as_array().map_or(0, Vec::len)));
 }
 
 async fn progress(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -276,6 +373,17 @@ mod tests {
         assert_eq!(status(d.path())["state"], json!("interrupted"));
         put(json!({"state": "done", "pid": i32::MAX, "updated": 0}));
         assert_eq!(status(d.path())["state"], json!("done"));
+    }
+
+    #[test]
+    fn two_people_joined_are_one_here_and_in_the_next_run() {
+        let mut found = json!({"groups": {"a": ["f1"], "b": ["f2", "f3"], "c": ["f4"]}, "people": [
+            {"id": "b", "photo_ids": ["p2", "p3"]}, {"id": "c", "photo_ids": ["p4", "p5"]}, {"id": "a", "photo_ids": ["p1", "p2"]}]});
+        let mut edits = json!({"names": {"b": "Sam"}});
+        join(&mut found, &mut edits, "a", "b");
+        assert_eq!(found["groups"], json!({"a": ["f1", "f2", "f3"], "c": ["f4"]}));
+        assert_eq!(found["people"][0], json!({"id": "a", "photo_ids": ["p1", "p2", "p3"]}), "most photos first, each photo once");
+        assert_eq!((&edits["names"]["a"], &edits["joined"]), (&json!("Sam"), &json!([["f1", "f2"]])));
     }
 
     #[test]
