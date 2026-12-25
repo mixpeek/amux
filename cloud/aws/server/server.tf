@@ -67,7 +67,7 @@ data "aws_iam_policy_document" "server" {
 
 resource "aws_iam_role" "server" {
   permissions_boundary = local.bounds
-  name                 = "${var.name}-server"
+  name                 = "${local.svc}-server"
   assume_role_policy   = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }] })
 }
 
@@ -251,7 +251,7 @@ resource "aws_ssm_document" "root" {
 resource "aws_iam_role" "staff" {
   for_each             = var.staff
   permissions_boundary = local.bounds
-  name                 = "${var.name}-staff-${each.key}"
+  name                 = "${local.svc}-staff-${each.key}"
   description          = "Opens a recorded session on this server as ${each.key}"
   max_session_duration = 14400
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{

@@ -166,6 +166,34 @@ EOF
 install -m 755 "$HERE/root_command.py" "$LIB/root_command.py"
 printf '%s\n' "$(conf .audit)" > "$STATE/audit-log"; printf '%s\n' "$REGION" > "$STATE/region"
 
+# ── the clock ──
+# The door believes a sign-in for two minutes by this clock, so a wrong one refuses everybody. chrony follows AWS's.
+cat > "$LIB/clock.py" <<'EOF'
+import subprocess, sys, boto3
+region, name, instance = sys.argv[1:]
+# chronyc -c tracking: comma separated; field 5 is how far the system clock is from the true time, in seconds.
+off = abs(float(subprocess.run(["chronyc", "-c", "tracking"], capture_output=True, text=True, check=True).stdout.split(",")[4]))
+boto3.client("cloudwatch", region_name=region).put_metric_data(Namespace=name + "/server", MetricData=[{"MetricName": "ClockOffset", "Unit": "Seconds", "Value": off, "Dimensions": [{"Name": "InstanceId", "Value": instance}]}])
+print("verdict=clock_reported offset_seconds=%.6f" % off)
+EOF
+cat > /etc/systemd/system/amux-clock.service <<EOF
+[Unit]
+Description=amux: how far this clock is from AWS's
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I $LIB/clock.py $REGION $(conf .name) $INSTANCE
+EOF
+cat > /etc/systemd/system/amux-clock.timer <<'EOF'
+[Unit]
+Description=amux: report the clock every minute
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+EOF
+
 # ── CloudWatch: disk, memory and the server's own logs ──
 if [[ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]]; then
   TMP=$(mktemp -d); CW=https://amazoncloudwatch-agent.s3.amazonaws.com
@@ -191,8 +219,8 @@ jq '{agent: {metrics_collection_interval: 60, run_as_user: "root"},
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/etc/amux/cloudwatch-agent.json >/dev/null
 
 systemctl daemon-reload
-systemctl enable amux-database-copy.service amux-ledger-copy.timer >/dev/null 2>&1
-systemctl restart amux-database-copy.service amux-ledger-copy.timer
+systemctl enable amux-database-copy.service amux-ledger-copy.timer amux-clock.timer >/dev/null 2>&1
+systemctl restart amux-database-copy.service amux-ledger-copy.timer amux-clock.timer
 sleep 5
 say "verdict=aws_setup_done instance=$INSTANCE commit=$(conf .commit) image=${AMUX_IMAGE#*@} database_copy=$(systemctl is-active amux-database-copy.service || true) cloudwatch_agent=$(systemctl is-active amazon-cloudwatch-agent.service || true)"
 [[ "$(systemctl is-active amux-database-copy.service || true)" == active ]] || { say "FATAL: verdict=database_copy_not_running"; exit 1; }

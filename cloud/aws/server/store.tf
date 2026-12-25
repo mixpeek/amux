@@ -23,12 +23,13 @@ resource "aws_kms_alias" "main" {
 
 resource "aws_cloudwatch_log_group" "logs" {
   for_each = {
-    flow     = "/${local.build}/network"
-    dns      = "/${local.build}/dns"
-    server   = "/${local.build}/server"
-    sign-in  = "/${local.build}/sign-in"
-    sessions = "/${local.build}/staff-sessions"
-    waf      = "aws-waf-logs-${local.build}" # AWS takes no other prefix
+    flow          = "/${local.build}/network"
+    dns           = "/${local.build}/dns"
+    server        = "/${local.build}/server"
+    sign-in       = "/${local.build}/sign-in"
+    sessions      = "/${local.build}/staff-sessions"
+    session-check = "/${local.build}/session-check"
+    waf           = "aws-waf-logs-${local.build}" # AWS takes no other prefix
   }
   name              = each.value
   retention_in_days = contains(["sessions", "sign-in"], each.key) ? 400 : var.log_days # who came in is kept a year and a bit
@@ -73,8 +74,20 @@ resource "aws_secretsmanager_secret" "company_sign_in" {
 # The one place the server's own key can't be used: a load balancer delivers only to a bucket encrypted with S3's key.
 
 resource "aws_s3_bucket" "door_logs" {
-  bucket        = "${local.build}-door-logs"
-  force_destroy = !local.live
+  bucket              = "${local.build}-door-logs"
+  force_destroy       = !local.live
+  object_lock_enabled = true
+}
+
+resource "aws_s3_bucket_object_lock_configuration" "door_logs" {
+  bucket = aws_s3_bucket.door_logs.id
+  rule {
+    default_retention {
+      mode = local.lock_mode
+      days = local.live ? 90 : 1
+    }
+  }
+  depends_on = [aws_s3_bucket_versioning.all]
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "door_logs" {
@@ -101,7 +114,7 @@ resource "aws_s3_bucket_policy" "door_logs" {
   bucket = aws_s3_bucket.door_logs.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Sid = "TlsOnly", Effect = "Deny", Principal = "*", Action = "s3:*", Resource = [aws_s3_bucket.door_logs.arn, "${aws_s3_bucket.door_logs.arn}/*"], Condition = { Bool = { "aws:SecureTransport" = "false" } } },
-    { Sid = "LoadBalancer", Effect = "Allow", Principal = { Service = "logdelivery.elasticloadbalancing.amazonaws.com" }, Action = "s3:PutObject", Resource = [for p in ["requests", "connections"] : "${aws_s3_bucket.door_logs.arn}/${p}/AWSLogs/${var.account_id}/*"], Condition = { ArnLike = { "aws:SourceArn" = "arn:aws:elasticloadbalancing:${var.region}:${var.account_id}:loadbalancer/*" } } },
+    { Sid = "LoadBalancer", Effect = "Allow", Principal = { Service = "logdelivery.elasticloadbalancing.amazonaws.com" }, Action = "s3:PutObject", Resource = [for p in ["requests", "connections"] : "${aws_s3_bucket.door_logs.arn}/${p}/AWSLogs/${var.account_id}/*"], Condition = { ArnLike = { "aws:SourceArn" = "arn:aws:elasticloadbalancing:${var.region}:${var.account_id}:loadbalancer/app/${var.name}/*" } } },
   ] })
   depends_on = [aws_s3_bucket_public_access_block.all]
 }

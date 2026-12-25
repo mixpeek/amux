@@ -34,6 +34,12 @@ mock_provider "aws" {
   mock_resource "aws_wafv2_web_acl" {
     defaults = { arn = "arn:aws:wafv2:us-east-2:111122223333:regional/webacl/team/1" }
   }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-2:111122223333:function:f" }
+  }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-2:111122223333:rule/r" }
+  }
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::111122223333:role/r" }
   }
@@ -62,6 +68,7 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:sts::111122223333:assumed-role/acct-deploy/dana" }
   }
 }
+mock_provider "archive" {}
 mock_provider "random" {
   mock_resource "random_id" {
     defaults = { hex = "a1b2c3" }
@@ -84,6 +91,14 @@ variables {
 }
 
 run "rehearsal" {
+  assert {
+    condition     = alltrue([for r in [aws_iam_role.server, aws_iam_role.backup, aws_iam_role.flow, aws_iam_role.session_check] : startswith(r.name, "acct-svc-team-") && r.permissions_boundary == var.boundary_arn])
+    error_message = "The deploy role may only touch roles under this name, so every role has to have it."
+  }
+  assert {
+    condition     = one(aws_s3_bucket_object_lock_configuration.door_logs.rule).default_retention[0].mode == "GOVERNANCE" && strcontains(aws_s3_bucket_policy.door_logs.policy, "loadbalancer/app/team/*")
+    error_message = "The front door's logs are locked, and come from this load balancer alone."
+  }
   assert {
     condition     = aws_route53_zone.site.name == "team.example.com" && aws_route53_zone.site.force_destroy && contains(aws_route53_record.issuers.records, "0 issue \"amazon.com\"") && one(aws_route53_record.site.alias).name == aws_lb.door.dns_name && aws_route53_record.certificate.name == "_a.team.example.com."
     error_message = "The domain's own zone names Amazon as its only issuer, proves the certificate and holds the address."
@@ -133,7 +148,7 @@ run "rehearsal" {
 run "live" {
   variables { environment = "live" }
   assert {
-    condition     = !aws_route53_zone.site.force_destroy && aws_instance.server.disable_api_termination && !aws_instance.server.root_block_device[0].delete_on_termination && aws_lb.door.enable_deletion_protection && !aws_s3_bucket.backups.force_destroy && !aws_backup_vault.daily.force_destroy && aws_backup_vault_lock_configuration.daily.min_retention_days == 7 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].days == 30 && one(aws_s3_bucket_object_lock_configuration.ledger.rule).default_retention[0].days == 400 && aws_cognito_user_pool.people.deletion_protection == "ACTIVE"
+    condition     = !aws_route53_zone.site.force_destroy && aws_instance.server.disable_api_termination && !aws_instance.server.root_block_device[0].delete_on_termination && aws_lb.door.enable_deletion_protection && !aws_s3_bucket.backups.force_destroy && !aws_backup_vault.daily.force_destroy && aws_backup_vault_lock_configuration.daily.min_retention_days == 7 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].days == 30 && one(aws_s3_bucket_object_lock_configuration.backups.rule).default_retention[0].mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.door_logs.rule).default_retention[0].mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.ledger.rule).default_retention[0].days == 400 && aws_cognito_user_pool.people.deletion_protection == "ACTIVE"
     error_message = "A live server keeps every protection."
   }
 }

@@ -111,6 +111,8 @@ def rules(chain, private, v4):
     a = "-A %s " % chain
     # Port 53 on this machine too: whatever answers there would look the name up for them.
     out = [a + "-m owner --uid-owner %s -p %s --dport 53 -j REJECT" % (workers, p) for p in ("udp", "tcp")]
+    # The door believes what Caddy says about where a request came from, so nothing a worker runs may talk to it.
+    out.append(a + "-p tcp --dport 8890 -m owner --uid-owner %s -j REJECT" % workers)
     out += [a + '! -o lo -m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX EGRESS] " --log-uid' % workers,
             a + "! -o lo -m owner --uid-owner %s -j REJECT" % workers]
     for who in filter(None, (proxy, door)):

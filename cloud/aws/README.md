@@ -9,7 +9,7 @@ These files build a private amux server in an AWS account that starts empty, che
 | `server/` | Terraform: network, front door, sign-in, the machine, backups, alarms on the server |
 | `server/setup.sh` | Runs on the server, before and after `cloud/desktop/bootstrap.sh` |
 | `stack.py` | The commands below |
-| `verify.py` | Measures the account against 41 controls, and compares what is there with what was planned. Reads only |
+| `verify.py` | Measures the account against 43 controls, and compares what is there with what was planned. Reads only |
 | `scp/` | The same refusals as policies for an AWS organization. Nothing here applies them |
 
 What a visitor passes on the way in: the web firewall, then the load balancer, which sends anyone without a session to Amazon Cognito (password and authenticator app). It adds a signed statement of who they are, and `amux-door` on the server checks that signature again. The server has no public address, and only the load balancer's two networks can reach it.
@@ -42,6 +42,8 @@ What gets out: amux and its AI workers reach only the hosts in `worker_domains`,
 }
 ```
 
+In an organization, add `"organization_account": "<the management account's id>"`. `verify.py` then names the organization's own admin role in its report. Without it, that role is a fail: somebody outside the account can take it.
+
 `account.tfvars`:
 
 ```hcl
@@ -63,6 +65,8 @@ staff = {                                                # who may open a sessio
   dana = { principal = "arn:aws:iam::111122223333:user/dana", root = true }
 }
 ```
+
+Someone whose session is already the deploy role can run `account` and `server` with it, and no administrator is needed. `bootstrap` and the last two deletes always need one.
 
 Everything else has a default, listed in `account/variables.tf` and `server/variables.tf`. Find the Ubuntu 24.04 image with:
 
@@ -236,7 +240,7 @@ The account defaults stay on after a delete: no public buckets, encrypted disks,
 
 ## What the deploy role can never do
 
-`bootstrap.yaml` puts a boundary on it, and on every role it makes: stop or change the trail, erase the record or its key, work outside the one region, turn off encryption by default or the public access block, turn off a detector, create a user or an access key, open any session but the recorded one, or make a role without the same boundary.
+`bootstrap.yaml` puts a boundary on it, and on every role it makes: stop or change the trail, erase the record or its key, work outside the one region, turn off encryption by default or the public access block, turn off a detector, create a user, an access key or a sign-in provider, change, use or delete a role it did not make (its own are named `<name>-svc-...`), open any session but the recorded one, or make a role without the same boundary.
 
 Only the deploy role can delete a backup, take off a lock, change how long something is kept, or end the server's key. The buckets, the vault and the key say so themselves, so that holds for an administrator too: they would have to take the deploy role, by name. An administrator can still stop the trail in an account on its own, because AWS has no other place to refuse it. That rings an alarm.
 

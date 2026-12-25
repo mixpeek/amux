@@ -173,7 +173,7 @@ resource "aws_vpc_security_group_egress_rule" "server" {
 
 resource "aws_iam_role" "flow" {
   permissions_boundary = local.bounds
-  name                 = "${var.name}-flow-logs"
+  name                 = "${local.svc}-flow-logs"
   assume_role_policy   = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "vpc-flow-logs.amazonaws.com" }, Action = "sts:AssumeRole", Condition = local.in_acct }] })
 }
 

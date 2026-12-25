@@ -65,7 +65,8 @@ class Verify(unittest.TestCase):
             "A6": ("access keys 1", edit("iam.get_account_summary", lambda x: x["SummaryMap"].update(AccountAccessKeysPresent=1))),
             "A7": ("without a second factor: ['admin']", {"iam__list_mfa_devices": {"MFADevices": []}}),
             "A8": ("not set", {"iam__get_account_password_policy": {"error": "NoSuchEntity"}}),
-            "A9": ("without the boundary: ['team-server']", {"iam__get_role#team-server": {"Role": {"RoleName": "team-server"}}}),
+            "A9": ("without the boundary: ['acct-svc-team-server']", {"iam__get_role#acct-svc-team-server": {"Role": {"RoleName": "acct-svc-team-server"}}}),
+            "A18": ("GitHub: Federated arn:aws:iam::111122223333:oidc-provider/x", edit("iam.list_roles", lambda x: x["Roles"].append({"RoleName": "GitHub", "Path": "/", "AssumeRolePolicyDocument": {"Statement": [{"Effect": "Allow", "Principal": {"Federated": "arn:aws:iam::111122223333:oidc-provider/x"}, "Action": "sts:AssumeRoleWithWebIdentity"}]}}))),
             "A17": ("111122223333:root", edit("iam.get_role#acct-audit", lambda x: x["Role"].update(AssumeRolePolicyDocument=x["Role"]["AssumeRolePolicyDocument"].replace("user/lee", "root")))),
             "A10": ("no detector", {"guardduty__list_detectors": {"DetectorIds": []}}),
             "A11": ("recording False", edit("config.describe_configuration_recorder_status", lambda x: x["ConfigurationRecordersStatus"][0].update(recording=False))),
@@ -86,9 +87,10 @@ class Verify(unittest.TestCase):
             "S10": ("everything else blocked NO", edit("route53resolver.list_firewall_rules", lambda x: x["FirewallRules"].pop())),
             "S11": ("newest never", {"backup__list_backup_jobs": {"BackupJobs": []}}),
             "S12": ("only the deploy role may delete NO", {"s3__get_bucket_policy#team-a1b2c3-backups": good("s3.get_bucket_policy#acct-bootstrap-record-abc")}),
-            "S20": ("locked GOVERNANCE", {"s3__get_object_lock_configuration#team-a1b2c3-ledger": good("s3.get_object_lock_configuration#team-a1b2c3-backups")}),
+            "S20": ("locked GOVERNANCE", {"s3__get_object_lock_configuration#team-a1b2c3-ledger": {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 400}}}}}),
             "S21": ("final no", edit("backup.describe_backup_vault", lambda x: x.pop("LockDate"))),
-            "S22": ("no Linux user of its own", edit("iam.get_role#team-staff-dana", lambda x: x["Role"].pop("Tags"))),
+            "S23": ("not signed", {"route53__get_dnssec": {"Status": {"ServeSignature": "NOT_SIGNING"}}}),
+            "S22": ("no Linux user of its own", edit("iam.get_role#acct-svc-team-staff-dana", lambda x: x["Role"].pop("Tags"))),
             "S13": ("newest never", {"s3__list_objects_v2": {}}),
             "S14": ("s3:DeleteObject", edit("iam.get_role_policy", lambda x: x.update(PolicyDocument=x["PolicyDocument"].replace("s3:PutObject", "s3:DeleteObject")))),
             "S15": ("no value yet: ['team-a1b2c3/ai-key']", edit("secretsmanager.list_secrets", lambda x: x["SecretList"][0].pop("SecretVersionsToStages"))),
@@ -122,7 +124,7 @@ class Verify(unittest.TestCase):
         # one action dropped from a refusal is enough
         self.bad("S12", "only the deploy role may delete NO", **edit("s3.get_bucket_policy#team-a1b2c3-backups", lambda x: x.update(Policy=x["Policy"].replace('"s3:BypassGovernanceRetention",', ""))))
         self.bad("S12", "locked NO 0 days", **{"s3__get_object_lock_configuration#team-a1b2c3-backups": {"error": "ObjectLockConfigurationNotFoundError"}})
-        self.bad("S12", "locked GOVERNANCE 1 days", **edit("s3.get_object_lock_configuration#team-a1b2c3-backups", lambda x: x["ObjectLockConfiguration"]["Rule"]["DefaultRetention"].update(Days=1)))
+        self.bad("S12", "locked COMPLIANCE 1 days", **edit("s3.get_object_lock_configuration#team-a1b2c3-backups", lambda x: x["ObjectLockConfiguration"]["Rule"]["DefaultRetention"].update(Days=1)))
         self.bad("S21", "until then NO", backup__get_backup_vault_access_policy={"error": "ResourceNotFoundException"})
         self.bad("S3", "only the deploy role may end it False", **edit("kms.get_key_policy", lambda x: x.update(Policy=x["Policy"].replace('"kms:DisableKey"', '"kms:Decrypt"'))))
         self.bad("A9", "no longer refuses: ['cloudtrail:StopLogging']", **edit("iam.get_policy_version", lambda x: x["PolicyVersion"].update(Document=x["PolicyVersion"]["Document"].replace("cloudtrail:Stop*", "x:y"))))
@@ -130,8 +132,8 @@ class Verify(unittest.TestCase):
         for old, new in (('"runAsEnabled": true', '"runAsEnabled": false'), ('"runAsDefaultUser": ""', '"runAsDefaultUser": "ubuntu"')):
             self.bad("S16", "own Linux user NO", **edit("ssm.get_document", lambda x: x.update(Content=x["Content"].replace(old, new))))
         self.bad("S16", "and nowhere", **edit("ssm.get_document", lambda x: x.update(Content=x["Content"].replace("team-a1b2c3-backups", ""))))
-        self.bad("S22", "may open a tunnel", **edit("iam.get_role_policy#team-staff-dana", lambda x: x.update(PolicyDocument=x["PolicyDocument"].replace("NotResource", "Resource"))))
-        self.bad("S22", "second factor", **edit("iam.get_role#team-staff-dana", lambda x: x["Role"].update(AssumeRolePolicyDocument=x["Role"]["AssumeRolePolicyDocument"].replace('"true"', '"false"'))))
+        self.bad("S22", "may open a tunnel", **edit("iam.get_role_policy#acct-svc-team-staff-dana", lambda x: x.update(PolicyDocument=x["PolicyDocument"].replace("NotResource", "Resource"))))
+        self.bad("S22", "second factor", **edit("iam.get_role#acct-svc-team-staff-dana", lambda x: x["Role"].update(AssumeRolePolicyDocument=x["Role"]["AssumeRolePolicyDocument"].replace('"true"', '"false"'))))
         self.bad("S8", "'rate-all': 10000", **edit("wafv2.get_web_acl_for_resource", lambda x: x["WebACL"].update(Rules=[y for y in x["WebACL"]["Rules"] if y["Name"] != "rate-sign"])))
         self.bad("S10", "too wide: ['*.com.']", **{"route53resolver__list_firewall_domains#ok": {"Domains": ["*.com."]}})
         self.bad("S10", "everything else blocked NO", **{"route53resolver__list_firewall_domains#all": {"Domains": ["bad.example."]}})
@@ -161,6 +163,53 @@ class Verify(unittest.TestCase):
     def test_a_rehearsal_is_not_failed_for_being_deletable(self):
         self.assertEqual(rows(live=False)["S19"]["result"], "does not apply")
 
+    def test_a_live_server_with_a_rehearsals_locks_fails(self):
+        def lock(bucket, mode, days):
+            return {"s3__get_object_lock_configuration#team-a1b2c3-" + bucket: {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": mode, "Days": days}}}}}
+        self.bad("S12", "locked GOVERNANCE 1 days", **lock("backups", "GOVERNANCE", 1))
+        self.bad("S12", "locked GOVERNANCE 30 days", **lock("backups", "GOVERNANCE", 30))
+        self.bad("S20", "locked COMPLIANCE 1 days", **lock("ledger", "COMPLIANCE", 1))
+        self.bad("S20", "locked COMPLIANCE 399 days", **lock("ledger", "COMPLIANCE", 399))
+        x = good("backup.describe_backup_vault"); x["MinRetentionDays"] = 1
+        self.bad("S21", "at least 1 days", backup__describe_backup_vault=x)
+        got = rows(live=False, **dict(lock("backups", "GOVERNANCE", 1), **lock("ledger", "COMPLIANCE", 1)))   # and the same is right for a rehearsal
+        self.assertEqual((got["S12"]["result"], got["S20"]["result"]), ("pass", "pass"))
+
+    def test_who_may_take_a_role(self):
+        def add(name, principal, effect="Allow"):
+            x = good("iam.list_roles"); x["Roles"].append({"RoleName": name, "Path": "/", "AssumeRolePolicyDocument": {"Statement": [{"Effect": effect, "Principal": principal, "Action": "sts:AssumeRole"}]}})
+            return {"iam__list_roles": x}
+        self.bad("A18", "x: AWS arn:aws:iam::999999999999:root", **add("x", {"AWS": "arn:aws:iam::999999999999:root"}))
+        self.bad("A18", "x: AWS *", **add("x", {"AWS": "*"}))
+        self.bad("A18", "x: ? *", **add("x", "*"))
+        self.bad("A18", "x: Service evil.example.com", **add("x", {"Service": ["ec2.amazonaws.com", "evil.example.com"]}))
+        self.bad("A18", "outside sign-in providers: ['arn:p']", iam__list_saml_providers={"SAMLProviderList": [{"Arn": "arn:p"}]})
+        org = add("OrganizationAccountAccessRole", {"AWS": "arn:aws:iam::999999999999:root"})
+        self.bad("A18", "OrganizationAccountAccessRole", **org)
+        read = awsread.Recorded.load(GOOD, **org)
+        a = verify.Account(read, ID, "acct", "team", True, NOW, built=BUILT, people=["arn:aws:iam::%s:user/admin" % ID], organization="9" * 12)
+        r = {x["id"]: x for x in verify.measure(a, ("account",))}["A18"]
+        self.assertEqual(r["result"], "pass", r)
+        self.assertIn("OrganizationAccountAccessRole by arn", r["measured"])   # said, never hidden
+        self.bad("A14", "role/acct-audit2", accessanalyzer__list_findings_v2={"findings": [{"resource": "arn:aws:iam::%s:role/acct-audit2" % ID}]})
+
+    def test_an_unsigned_domain_is_reported_open(self):
+        r = rows(live=False, route53__get_dnssec={"Status": {"ServeSignature": "NOT_SIGNING"}})["S23"]
+        self.assertEqual(r["result"], "open", r)
+        self.assertEqual(verify.status([r]), 2)   # never a pass
+        self.assertIn("1 open", verify.summary([r]))
+
+
+class Sessions(unittest.TestCase):
+    def test_a_session_with_no_record(self):
+        sys.path.insert(0, os.path.join(HERE, "server"))
+        import datetime as dt, session_check
+        now = dt.datetime(2027, 1, 1, 12, tzinfo=dt.timezone.utc)
+        ago = lambda **k: now - dt.timedelta(**k)
+        rows = [{"SessionId": "kept", "Target": "i-1", "EndDate": ago(minutes=20)}, {"SessionId": "lost", "Target": "i-1", "EndDate": ago(minutes=20)}, {"SessionId": "just-ended", "Target": "i-1", "EndDate": ago(minutes=9)},
+                {"SessionId": "still-on", "Target": "i-1"}, {"SessionId": "other-server", "Target": "i-2", "EndDate": ago(minutes=20)}, {"SessionId": "old", "Target": "i-1", "EndDate": ago(days=2)}]
+        self.assertEqual(session_check.missing(rows, lambda i: i == "kept", "i-1", now), ["lost"])
+
     def test_the_report_carries_every_answer(self):
         r = list(rows(guardduty__list_detectors={"error": "AccessDenied"}).values())
         text = verify.markdown(r, {"title": "T", "account": ID, "region": "us-east-2", "at": "now"})
@@ -188,7 +237,7 @@ class Inventory(unittest.TestCase):
             g = json.load(f)
         a.update({k: g[k] for k in ("resourcegroupstaggingapi.get_resources", "cloudformation.list_stack_resources", "iam.list_roles", "ec2.describe_instances", "guardduty.list_detectors", "s3.list_buckets")})
         a["s3.list_buckets"] = {"Buckets": [b for b in g["s3.list_buckets"]["Buckets"] if not b["Name"].endswith("-ledger")]}
-        a["iam.list_roles"] = {"Roles": [r for r in g["iam.list_roles"]["Roles"] if not r["RoleName"].startswith("team-")]}
+        a["iam.list_roles"] = {"Roles": [r for r in g["iam.list_roles"]["Roles"] if not r["RoleName"].startswith("acct-svc-")]}
         a["iam.list_users"] = {"Users": [{"UserName": "admin"}]}
         a["ec2.describe_regions"] = {"Regions": [{"RegionName": "us-east-2"}]}
         a.update({k.replace("__", ".", 1): v for k, v in changes.items()})
@@ -717,14 +766,35 @@ class Boundary(unittest.TestCase):
             ("Detectors", "guardduty:DeleteDetector", "*", {}), ("Detectors", "securityhub:DisableSecurityHub", "*", {}), ("Detectors", "config:StopConfigurationRecorder", "*", {}),
             ("LongLivedKeys", "iam:CreateUser", "*", {}), ("LongLivedKeys", "iam:CreateAccessKey", "*", {}), ("TheAccount", "account:CloseAccount", "*", {}),
             ("RolesCarryIt", "iam:CreateRole", "arn:aws:iam::%s:role/stronger" % ID, {}), ("RolesCarryIt", "iam:CreateRole", "*", {"iam:PermissionsBoundary": "arn:aws:iam::aws:policy/AdministratorAccess"}),
-            ("AndKeepIt", "iam:DeleteRolePermissionsBoundary", "arn:aws:iam::%s:role/team-server" % ID, {}),
-            ("ThisFile", "iam:CreatePolicyVersion", own, {}), ("ThisFile", "iam:SetDefaultPolicyVersion", own, {}), ("ThisFile", "iam:UpdateAssumeRolePolicy", "arn:aws:iam::%s:role/acct-deploy" % ID, {}),
-            ("ThisFile", "iam:PutRolePolicy", "arn:aws:iam::%s:role/acct-audit" % ID, {}),
+            ("AndKeepIt", "iam:DeleteRolePermissionsBoundary", "arn:aws:iam::%s:role/acct-svc-team-server" % ID, {}),
+            ("ThisFile", "iam:CreatePolicyVersion", own, {}), ("ThisFile", "iam:SetDefaultPolicyVersion", own, {}), ("OnlyItsOwnRoles", "iam:UpdateAssumeRolePolicy", "arn:aws:iam::%s:role/acct-deploy" % ID, {}),
+            ("ThisFile", "iam:PutRolePolicy", "arn:aws:iam::%s:role/acct-audit" % ID, {"iam:PermissionsBoundary": "arn:aws:iam::%s:policy/acct-boundary" % ID}),
         ):
             self.assertEqual(refused(self.p, action, resource, **dict(self.here, **more)), want, (action, resource, more))
 
+    def test_it_cannot_take_over_a_role_that_was_there_before(self):
+        """An organization's own admin role has every right and no boundary. Neither it nor any other such role may be given
+        rights, opened to somebody, handed to a server, taken or deleted."""
+        bound = {"iam:PermissionsBoundary": "arn:aws:iam::%s:policy/acct-boundary" % ID}
+        for role in ("OrganizationAccountAccessRole", "Admin", "team-server", "acct-svc", "x/acct-svc-team-server", "acct-audit", "acct-deploy"):
+            arn = "arn:aws:iam::%s:role/%s" % (ID, role)
+            for action in ("iam:UpdateAssumeRolePolicy", "iam:PassRole", "iam:DeleteRole", "iam:UpdateRole", "sts:AssumeRole"):
+                self.assertEqual(refused(self.p, action, arn, **self.here), "OnlyItsOwnRoles", (action, role))
+            for action in ("iam:AttachRolePolicy", "iam:PutRolePolicy", "iam:DetachRolePolicy", "iam:DeleteRolePolicy"):   # these roles carry no boundary, or another
+                for other in ({}, {"iam:PermissionsBoundary": "arn:aws:iam::aws:policy/AdministratorAccess"}):
+                    self.assertEqual(refused(self.p, action, arn, **dict(self.here, **other)), "OnlyBoundRoles", (action, role))
+            self.assertEqual(refused(self.p, "iam:PutRolePermissionsBoundary", arn, **dict(self.here, **bound)), "AndKeepIt", role)
+        own = "arn:aws:iam::%s:role/acct-svc-team-server" % ID
+        for action in ("iam:UpdateAssumeRolePolicy", "iam:PassRole", "iam:DeleteRole", "iam:AttachRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy"):
+            self.assertIsNone(refused(self.p, action, own, **dict(self.here, **bound)), action)
+        self.assertIsNone(refused(self.p, "iam:PassRole", "arn:aws:iam::%s:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig" % ID, **self.here))
+
+    def test_no_sign_in_provider_from_outside(self):
+        for action in ("iam:CreateOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider", "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider"):
+            self.assertEqual(refused(self.p, action, **self.here), "OutsideSignIns", action)
+
     def test_what_only_the_deploy_role_may_do(self):
-        server = dict(self.here, **{"aws:PrincipalArn": "arn:aws:iam::%s:role/team-server" % ID})
+        server = dict(self.here, **{"aws:PrincipalArn": "arn:aws:iam::%s:role/acct-svc-team-server" % ID})
         for action in ("kms:ScheduleKeyDeletion", "kms:DisableKey", "backup:DeleteRecoveryPoint", "backup:UpdateRecoveryPointLifecycle", "backup:DeleteBackupVaultLockConfiguration", "backup:PutBackupVaultLockConfiguration",
                        "s3:PutBucketObjectLockConfiguration", "s3:PutObjectRetention", "s3:BypassGovernanceRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutLifecycleConfiguration"):
             self.assertEqual(refused(self.p, action, "arn:aws:x:::y", **server), "OnlyDeployEndsKeysAndBackups", action)
@@ -747,7 +817,7 @@ class Boundary(unittest.TestCase):
             both["Statement"] += json.loads(text)["Statement"]
         admin = {"aws:RequestedRegion": "us-east-2", "aws:PrincipalArn": "arn:aws:iam::%s:user/admin" % ID}
         # Everything the boundary refuses to every role, less what is about this one account's own names.
-        own = ("RolesCarryIt", "AndKeepIt", "ThisFile", "TheRecord", "TheRecordsLog", "TheStatesHistory", "TheRecordsKey", "TheAccount", "OtherRegions")
+        own = ("RolesCarryIt", "AndKeepIt", "OnlyBoundRoles", "OnlyItsOwnRoles", "ThisFile", "TheRecord", "TheRecordsLog", "TheStatesHistory", "TheRecordsKey", "TheAccount", "OtherRegions")
         n = 0
         for s in self.p["Statement"]:
             if s["Effect"] != "Deny" or s["Sid"] in own:
@@ -771,7 +841,7 @@ class Boundary(unittest.TestCase):
             ("ec2:RunInstances", "*", {}), ("s3:CreateBucket", "arn:aws:s3:::team-backups", {}), ("s3:PutBucketPolicy", "arn:aws:s3:::team-backups", {}), ("s3:DeleteObjectVersion", "arn:aws:s3:::team-backups/x", {}),
             ("s3:PutObject", "arn:aws:s3:::state/server/team.tfstate", {}), ("s3:GetObject", "arn:aws:s3:::state/server/team.tfstate", {}), ("logs:PutMetricFilter", NAMES["TrailLog.Arn"], {}),
             ("logs:DeleteLogGroup", "arn:aws:logs:us-east-2:%s:log-group:/team/network" % ID, {}), ("kms:ScheduleKeyDeletion", "arn:aws:kms:us-east-2:%s:key/server" % ID, {}), ("kms:Decrypt", NAMES["Key.Arn"], {}),
-            ("iam:CreateRole", "*", {"iam:PermissionsBoundary": "arn:aws:iam::%s:policy/acct-boundary" % ID, "aws:RequestedRegion": "us-east-1"}), ("iam:DeleteRole", "arn:aws:iam::%s:role/team-server" % ID, {"aws:RequestedRegion": "us-east-1"}),
+            ("iam:CreateRole", "*", {"iam:PermissionsBoundary": "arn:aws:iam::%s:policy/acct-boundary" % ID, "aws:RequestedRegion": "us-east-1"}), ("iam:DeleteRole", "arn:aws:iam::%s:role/acct-svc-team-server" % ID, {"aws:RequestedRegion": "us-east-1"}),
             ("iam:CreateServiceLinkedRole", "*", {"aws:RequestedRegion": "us-east-1"}), ("budgets:ModifyBudget", "*", {"aws:RequestedRegion": "us-east-1"}), ("sts:GetCallerIdentity", "*", {"aws:RequestedRegion": "us-east-1"}),
             ("guardduty:CreateDetector", "*", {}), ("guardduty:UpdateDetector", "*", {}), ("securityhub:EnableSecurityHub", "*", {}), ("config:PutConfigurationRecorder", "*", {}), ("config:StartConfigurationRecorder", "*", {}),
         ):

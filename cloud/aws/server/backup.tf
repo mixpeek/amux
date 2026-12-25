@@ -3,6 +3,7 @@
 data "aws_caller_identity" "me" {}
 
 locals {
+  lock_mode     = local.live ? "COMPLIANCE" : "GOVERNANCE"
   copies_locked = coalesce(var.copies_locked_days, local.live ? 30 : 1)
   ledger_locked = coalesce(var.ledger_locked_days, local.live ? 400 : 1)
   # Refused to everyone but the deploy role, whatever their own rights: an administrator has to take that role, by name.
@@ -15,13 +16,14 @@ resource "aws_s3_bucket" "backups" {
   object_lock_enabled = true
 }
 
-# Governance mode: a copy can't be deleted or overwritten in place until its days are up, except by the deploy role on purpose.
+# A copy can't be deleted or overwritten in place until its days are up. On a live server that holds for everyone (compliance
+# mode). In a rehearsal the deploy role can still lift it, or the bucket could not be deleted the same day (governance mode).
 # After that the lifecycle below removes it.
 resource "aws_s3_bucket_object_lock_configuration" "backups" {
   bucket = aws_s3_bucket.backups.id
   rule {
     default_retention {
-      mode = "GOVERNANCE"
+      mode = local.lock_mode
       days = local.copies_locked
     }
   }
@@ -170,7 +172,7 @@ resource "aws_backup_vault_policy" "daily" {
 
 resource "aws_iam_role" "backup" {
   permissions_boundary = local.bounds
-  name                 = "${var.name}-backup"
+  name                 = "${local.svc}-backup"
   assume_role_policy   = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "backup.amazonaws.com" }, Action = "sts:AssumeRole", Condition = local.in_acct }] })
 }
 
@@ -204,7 +206,7 @@ resource "aws_backup_selection" "daily" {
 resource "aws_iam_role" "customer_copy" {
   count                = var.customer_copy == null ? 0 : 1
   permissions_boundary = local.bounds
-  name                 = "${var.name}-customer-copy"
+  name                 = "${local.svc}-customer-copy"
   assume_role_policy   = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "s3.amazonaws.com" }, Action = "sts:AssumeRole", Condition = local.in_acct }] })
 }
 

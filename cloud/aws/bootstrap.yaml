@@ -240,6 +240,11 @@ Resources:
           - {Sid: LongLivedKeys, Effect: Deny, Action: ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"], Resource: "*"}
           - {Sid: TheAccount, Effect: Deny, Action: ["organizations:*", "account:*"], Resource: "*"}
           - {Sid: RolesCarryIt, Effect: Deny, Action: "iam:CreateRole", Resource: "*", Condition: {StringNotEquals: {"iam:PermissionsBoundary": !Sub "arn:aws:iam::${AWS::AccountId}:policy/${Name}-boundary"}}}
+          # A role already in the account may have no boundary and every right: an organization's own admin role is one. So a
+          # role made here changes the policies of bounded roles alone, and never touches who may use any role but its own.
+          - {Sid: OnlyBoundRoles, Effect: Deny, Action: ["iam:AttachRolePolicy", "iam:PutRolePolicy", "iam:DetachRolePolicy", "iam:DeleteRolePolicy"], Resource: "*", Condition: {StringNotEquals: {"iam:PermissionsBoundary": !Sub "arn:aws:iam::${AWS::AccountId}:policy/${Name}-boundary"}}}
+          - {Sid: OnlyItsOwnRoles, Effect: Deny, Action: ["iam:UpdateAssumeRolePolicy", "iam:PassRole", "iam:DeleteRole", "iam:UpdateRole", "sts:AssumeRole"], NotResource: [!Sub "arn:aws:iam::${AWS::AccountId}:role/${Name}-svc-*", !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-service-role/*"]}
+          - {Sid: OutsideSignIns, Effect: Deny, Action: ["iam:CreateOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider", "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider"], Resource: "*"}
           - {Sid: AndKeepIt, Effect: Deny, Action: ["iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary"], Resource: "*"}
           - Sid: ThisFile
             Effect: Deny

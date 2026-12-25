@@ -8,7 +8,7 @@ controls hold the account to them.
 
 Each control prints the value AWS gave and one of three answers: pass, FAIL, or not measured. Not measured means AWS did not
 answer (its error code is printed), and it is never counted as a pass. Exit status 0 when every control passed, 1 when one
-failed, 2 when none failed and one could not be measured.
+failed, 2 when none failed and one could not be measured or is still open.
 
 The audit role made by bootstrap.yaml has exactly the rights this needs.
 """
@@ -31,11 +31,16 @@ NONE = {"NoSuchPublicAccessBlockConfiguration", "ServerSideEncryptionConfigurati
         "InvalidDocument", "TrailNotFoundException", "NotFoundException", "ObjectLockConfigurationNotFoundError"}
 CONTROLS = []
 MUST_REFUSE = ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail", "kms:ScheduleKeyDeletion", "kms:DisableKey", "s3:PutAccountPublicAccessBlock",
-               "ec2:DisableEbsEncryptionByDefault", "guardduty:DeleteDetector", "backup:DeleteRecoveryPoint", "s3:PutBucketObjectLockConfiguration", "ssm:StartSession", "iam:CreateUser", "iam:CreateRole"]
+               "ec2:DisableEbsEncryptionByDefault", "guardduty:DeleteDetector", "backup:DeleteRecoveryPoint", "s3:PutBucketObjectLockConfiguration", "ssm:StartSession", "iam:CreateUser", "iam:CreateRole",
+               "iam:AttachRolePolicy", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:PassRole", "iam:DeleteRole", "iam:CreateSAMLProvider", "iam:CreateOpenIDConnectProvider"]
 
 
 class Absent(Exception):
     """The thing a control measures is not there: a fail, with these words."""
+
+
+class Open(Exception):
+    """Known, not done, and allowed in a rehearsal. Never counted as a pass."""
 
 
 def control(ident, part, title, term):
@@ -48,10 +53,12 @@ def control(ident, part, title, term):
 class Account:
     """What the controls ask, each answer fetched once."""
 
-    def __init__(self, read, account_id, name, server, live, now=None, built=None, people=()):
+    def __init__(self, read, account_id, name, server, live, now=None, built=None, people=(), organization=""):
         self.read, self.id, self.name, self.server, self.live = read, account_id, name, server, live
         self.built, self.people = built or {}, set(people)
         self.deploy = "arn:aws:iam::%s:role/%s-deploy" % (account_id, name)
+        self.svc = "%s-svc-%s-" % (name, server)   # every role the server's files make
+        self.organization = organization   # the account that manages this one, when the values name it
         self.now = now or dt.datetime.now(dt.timezone.utc)
         self._kept = {}
 
@@ -73,6 +80,11 @@ class Account:
         return rows[0]
 
     # ── the pieces ──
+    def domain(self):
+        """The name the certificate on the front door is for."""
+        arn = self.one([c["CertificateArn"] for x in self.listeners() if x["Port"] == 443 for c in x.get("Certificates", [])], "certificate")
+        return self.ask("acm", "describe_certificate", CertificateArn=arn)["Certificate"].get("DomainName", "")
+
     def trail(self):
         return self.one([t for t in self.ask("cloudtrail", "describe_trails", includeShadowTrails=False)["trailList"] if t["Name"] == self.name], "trail named " + self.name)
 
@@ -198,7 +210,7 @@ def passwords(a):
 @control("A9", "account", "The roles that build and run this can't touch the record or weaken the account", "SOC 2 CC6.3")
 def boundary(a):
     want = "arn:aws:iam::%s:policy/%s-boundary" % (a.id, a.name)
-    roles = [r["RoleName"] for r in a.ask("iam", "list_roles")["Roles"] if r["RoleName"] == a.name + "-deploy" or a.server and r["RoleName"].startswith(a.server + "-") and "-bootstrap-" not in r["RoleName"] and r["RoleName"] != a.name + "-audit"]
+    roles = [r["RoleName"] for r in a.ask("iam", "list_roles")["Roles"] if r["RoleName"] == a.name + "-deploy" or a.server and r["RoleName"].startswith(a.svc)]
     if a.name + "-deploy" not in roles:
         raise Absent("there is no %s-deploy role" % a.name)
     free = [r for r in roles if a.ask("iam", "get_role", RoleName=r)["Role"].get("PermissionsBoundary", {}).get("PermissionsBoundaryArn") != want]
@@ -270,10 +282,39 @@ def inspector(a):
 def analyzer(a):
     z = a.one([x for x in a.ask("accessanalyzer", "list_analyzers")["analyzers"] if x["status"] == "ACTIVE"], "active analyzer")
     rows = a.ask("accessanalyzer", "list_findings_v2", analyzerArn=z["arn"], filter={"status": {"eq": ["ACTIVE"]}})["findings"]
-    # The deploy and audit roles are for people signed in elsewhere when their principals say so. Named, not hidden.
-    ours = {"arn:aws:iam::%s:role/%s-%s" % (a.id, a.name, r) for r in ("deploy", "audit")}
+    # A role for a person who signs in elsewhere is one of these too. A18 holds each of them to the people the values name.
+    ours = {r.get("resource") for r in rows if r.get("resource", "").split(":role/")[-1] in outside(a)[0]}
     odd = sorted({r.get("resource", "?") for r in rows} - ours)
-    return not odd, "shared: %s; roles for our own people: %d" % (odd or "nothing", len({r.get("resource") for r in rows} & ours))
+    return not odd, "shared: %s; roles for people the values name: %d" % (odd or "nothing", len(ours))
+
+
+def outside(a):
+    """(roles somebody outside this account may take, and the values name them; the ones they do not name)."""
+    named, odd = {}, []
+    for r in a.ask("iam", "list_roles")["Roles"]:
+        if r.get("Path", "/").startswith("/aws-service-role/"):
+            continue
+        d = r.get("AssumeRolePolicyDocument") or a.ask("iam", "get_role", RoleName=r["RoleName"])["Role"]["AssumeRolePolicyDocument"]
+        d = json.loads(urllib.parse.unquote(d)) if isinstance(d, str) else d
+        for s in d["Statement"]:
+            p = s.get("Principal", "?")
+            for kind, who in (p.items() if isinstance(p, dict) else [("?", p)]):
+                for w in listed(who):
+                    if s["Effect"] == "Deny" or kind == "Service" and str(w).endswith(".amazonaws.com") or kind == "AWS" and re.match(r"arn:aws:(iam|sts)::%s:" % a.id, w):
+                        continue
+                    if kind == "AWS" and (w in a.people or a.organization and r["RoleName"] == "OrganizationAccountAccessRole" and w == "arn:aws:iam::%s:root" % a.organization):
+                        named[r["RoleName"]] = w
+                    else:
+                        odd.append("%s: %s %s" % (r["RoleName"], kind, w))
+    return named, odd
+
+
+@control("A18", "account", "Only people and services we name can take a role here", "SOC 2 CC6.3")
+def trust(a):
+    named, odd = outside(a)
+    providers = [x["Arn"] for x in a.ask("iam", "list_open_id_connect_providers")["OpenIDConnectProviderList"] + a.ask("iam", "list_saml_providers")["SAMLProviderList"]]
+    return not odd and not providers, "from outside this account, named in the values: %s; not named: %s; outside sign-in providers: %s" % (
+        ["%s by %s" % x for x in sorted(named.items())] or "nobody", odd or "nobody", providers or "none")
 
 
 @control("A15", "account", "Somebody receives the alarms", "SOC 2 CC7.3")
@@ -375,6 +416,18 @@ def certificate(a):
     return c["Status"] == "ISSUED" and left is not None and left >= 30, "%s, %s days left" % (c["Status"], left)
 
 
+@control("S23", "server", "The domain's DNS answers are signed (DNSSEC)", "SOC 2 CC6.6")
+def dnssec(a):
+    z = [z for z in a.ask("route53", "list_hosted_zones")["HostedZones"] if z["Name"].rstrip(".") == a.domain()]
+    st = a.ask("route53", "get_dnssec", HostedZoneId=a.one(z, "DNS zone for the domain")["Id"].split("/")[-1])["Status"]["ServeSignature"]
+    if st == "SIGNING":
+        return True, "signed"
+    say = "not signed. It needs a DS record at the parent domain, which is the owner's step before going live"
+    if a.live:
+        return False, say
+    raise Open(say)
+
+
 @control("S8", "server", "The web firewall is in front, blocks a forged identity, and is logged", "SOC 2 CC6.6")
 def waf(a):
     w = (a.ask("wafv2", "get_web_acl_for_resource", ResourceArn=a.balancer()["LoadBalancerArn"]) or {}).get("WebACL")
@@ -438,7 +491,7 @@ def copies_kept(a):
     ok, facts = bucket_kept(a, b, ("db/", 31))
     hold = only_deploy(a, a.policy(b), KEEPING)
     mode, days = lock_on(a, b)
-    return ok and hold and mode in ("GOVERNANCE", "COMPLIANCE") and days >= (30 if a.live else 1), facts + ", locked %s %d days, only the deploy role may delete %s" % (mode or "NO", days, "yes" if hold else "NO")
+    return ok and hold and mode in (("COMPLIANCE",) if a.live else ("GOVERNANCE", "COMPLIANCE")) and days >= (30 if a.live else 1), facts + ", locked %s %d days, only the deploy role may delete %s" % (mode or "NO", days, "yes" if hold else "NO")
 
 
 @control("S20", "server", "Nobody at all can delete a ledger checkpoint before its time", "SOC 2 CC7.2")
@@ -507,13 +560,13 @@ def sessions(a):
 
 @control("S22", "server", "Each member of staff has a role of their own, with a second factor, for this server's recorded sessions only", "Order Form, staff access")
 def staff(a):
-    roles = [r["RoleName"] for r in a.ask("iam", "list_roles")["Roles"] if r["RoleName"].startswith(a.server + "-staff-")]
+    roles = [r["RoleName"] for r in a.ask("iam", "list_roles")["Roles"] if r["RoleName"].startswith(a.svc + "staff-")]
     odd = []
     for n in roles:
         r = a.ask("iam", "get_role", RoleName=n)["Role"]
         d = r["AssumeRolePolicyDocument"]
         d = json.loads(urllib.parse.unquote(d)) if isinstance(d, str) else d
-        if {t["Key"]: t["Value"] for t in r.get("Tags", [])}.get("SSMSessionRunAs") != n[len(a.server + "-staff-"):]:
+        if {t["Key"]: t["Value"] for t in r.get("Tags", [])}.get("SSMSessionRunAs") != n[len(a.svc + "staff-"):]:
             odd.append(n + ": no Linux user of its own")
         if any(s.get("Condition", {}).get("Bool", {}).get("aws:MultiFactorAuthPresent") != "true" or len(listed(s["Principal"].get("AWS", []))) != 1 for s in d["Statement"]):
             odd.append(n + ": not one person with a second factor")
@@ -609,6 +662,8 @@ def measure(a, parts=("account", "server", "inventory")):
             row.update(result="does not apply" if ok is None else "pass" if ok else "FAIL", measured=str(facts))
         except Absent as e:
             row.update(result="FAIL", measured=str(e))
+        except Open as e:
+            row.update(result="open", measured=str(e))
         except Unread as e:
             row.update(result="not measured", measured="AWS did not answer %s.%s: %s" % (e.service, e.op, e.code))
         except Exception as e:   # an answer this does not understand proves nothing either way
@@ -618,8 +673,8 @@ def measure(a, parts=("account", "server", "inventory")):
 
 
 def summary(rows):
-    n = {k: sum(r["result"] == k for r in rows) for k in ("pass", "FAIL", "not measured", "does not apply")}
-    return "%d controls: %d passed, %d failed, %d not measured, %d do not apply" % (len(rows), n["pass"], n["FAIL"], n["not measured"], n["does not apply"])
+    n = {k: sum(r["result"] == k for r in rows) for k in ("pass", "FAIL", "open", "not measured", "does not apply")}
+    return "%d controls: %d passed, %d failed, %d open, %d not measured, %d do not apply" % (len(rows), n["pass"], n["FAIL"], n["open"], n["not measured"], n["does not apply"])
 
 
 def markdown(rows, head):
@@ -633,7 +688,7 @@ def markdown(rows, head):
 def status(rows):
     if any(r["result"] == "FAIL" for r in rows):
         return 1
-    return 2 if not rows or any(r["result"] == "not measured" for r in rows) else 0
+    return 2 if not rows or any(r["result"] in ("not measured", "open") for r in rows) else 0
 
 
 def main(argv=None):
@@ -661,8 +716,8 @@ def main(argv=None):
                 built[s] = json.load(f)
         except FileNotFoundError:
             pass
-    people = [x for x in values["deploy_principals"] + [values["audit_principal"]] if x]
-    a = Account(Reader(session, values["region"]), values["account_id"], values["name"], name or "", values["environment"] == "live", built=built, people=people)
+    people = [x for x in values["deploy_principals"] + [values["audit_principal"]] + stack.staff_principals(values["folder"]) if x]
+    a = Account(Reader(session, values["region"]), values["account_id"], values["name"], name or "", values["environment"] == "live", built=built, people=people, organization=values["organization_account"])
     rows = measure(a, ("account",) if args.account_only else ("account", "server", "inventory"))
     head = {"title": "Controls measured in AWS", "account": values["account_id"], "region": values["region"], "at": a.now.strftime("%Y-%m-%d %H:%M UTC")}
     if args.json:

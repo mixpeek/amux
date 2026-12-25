@@ -50,7 +50,7 @@ def cable():   # what reached the far end
             h = 14 + (f[14] & 15) * 4
             open("/srv/t/left", "a").write("%s %s:%d\n" % ({6: "tcp", 17: "udp"}[f[23]], socket.inet_ntoa(f[30:34]), struct.unpack(">H", f[h + 2:h + 4])[0]))
 for f in ("asked", "hits", "left"): open("/srv/t/" + f, "a").close()
-for t, a in [(dns, ()), (cable, ())] + [(tcp, x) for x in ((A, 443), (A, 80), (A, 8443), ("10.0.0.5", 443), ("127.0.0.1", 443), ("127.0.0.1", 9999))]:
+for t, a in [(dns, ()), (cable, ())] + [(tcp, x) for x in ((A, 443), (A, 80), (A, 8443), ("10.0.0.5", 443), ("127.0.0.1", 443), ("127.0.0.1", 9999), ("127.0.0.1", 8890))]:
     threading.Thread(target=t, args=a).start()
 PY
 python3 $T/world.py & W=$!; trap 'kill $W; pkill squid' EXIT; sleep 1
@@ -106,7 +106,7 @@ got=$(bash $SUT); ok "the lock" '[[ $? == 0 && "$got" == *verdict=egress_locked*
 # 1. Through the proxy: a listed name, and nothing else.
 for n in allowed.test:443 a.wide.test:443 b.a.wide.test:443 ALLOWED.test:443; do via $n; ok "$n through the proxy" '[[ "$got" == "200 HELLO" ]]'; done
 fresh
-for n in evil.test:443 notallowed.test:443 allowed.test.evil.test:443 wide.testx:443 203.0.113.10:443 169.254.169.254:443 169.254.169.254:80 127.0.0.1:443 10.0.0.5:443 \
+for n in evil.test:443 evil.test.:443 notallowed.test:443 notallowed.test.:443 203.0.113.10 203.0.113.10.:443 allowed.test.evil.test:443 wide.testx:443 203.0.113.10:443 169.254.169.254:443 169.254.169.254:80 127.0.0.1:443 10.0.0.5:443 \
          "[::1]:443" "[::ffff:203.0.113.10]:443" 0xcb00710a:443 3405803786:443 allowed.test:80 allowed.test:8443 allowed.test:22 \
          "GET http://allowed.test/ HTTP/1.1" "GET http://169.254.169.254/latest/meta-data/ HTTP/1.1" "GET http://127.0.0.1:3128/squid-internal-mgr/info HTTP/1.1"; do
   via "$n"; ok "$n was not refused" '[[ "$got" == 403* ]]'
@@ -126,6 +126,8 @@ for a in "10.77.0.2 53 udp" "10.77.0.2 53"; do got=$(as amux $T/connect.py $a); 
 ok "a worker's name lookup" '! as amux -c "import socket; socket.getaddrinfo(\"secret-data.evil.test\", 443)" >/dev/null'
 sleep 0.4; ok "a worker's packet left the machine, or its question did" '[[ ! -s $T/left && ! -s $T/asked ]]'
 got=$(as amux $T/connect.py 127.0.0.1 9999); ok "a worker cannot reach this machine's own services" '[[ "$got" == "open HELLO" ]]'
+got=$(as amux $T/connect.py 127.0.0.1 8890); ok "a worker reaches the sign-in door, which believes its caller" '[[ "$got" == refused* ]]'
+got=$(as nobody $T/connect.py 127.0.0.1 8890); ok "Caddy cannot reach the sign-in door" '[[ "$got" == "open HELLO" ]]'
 
 # 3. Everyone else: only what they need.
 leaves() { : > $T/left; as "$@" >/dev/null; sleep 0.3; }

@@ -61,6 +61,7 @@ def load_values(folder):
     if v["environment"] == "live" and v["deploy_requires_mfa"] is not True:
         raise Stop("A live account needs deploy_requires_mfa = true")
     v.setdefault("audit_principal", "")
+    v.setdefault("organization_account", "")   # the account that manages this one, when it is in an organization
     v.setdefault("keep_record_days", 400)
     v["folder"] = os.path.abspath(folder)
     return v
@@ -74,6 +75,15 @@ def tfvar(folder, stage, name, default=None):
     except FileNotFoundError:
         raise Stop("%s.tfvars is not in %s. README.md has one to copy." % (stage, folder))
     return m.group(1) if m else default
+
+
+def staff_principals(folder):
+    """Who the server's values let open a session: the ARNs in its staff block."""
+    try:
+        with open(os.path.join(folder, "server.tfvars")) as f:
+            return re.findall(r'(?m)\bprincipal\s*=\s*"([^"]+)"', f.read())
+    except FileNotFoundError:
+        return []
 
 
 # ── who is asking ───────────────────────────────────────────────────────────
@@ -104,6 +114,9 @@ def check_identity(values, me):
 def deploy_session(admin, values, args):
     """The deploy role, taken from the administrator's sign-in."""
     import boto3
+    # Signed in as the deploy role already: nothing more to take, so building needs no administrator at all.
+    if ":assumed-role/%s-deploy/" % values["name"] in admin.client("sts").get_caller_identity()["Arn"]:
+        return admin
     name = args.session_name or values["deploy_session_names"][0]
     kw = {"RoleArn": "arn:aws:iam::%s:role/%s-deploy" % (values["account_id"], values["name"]), "RoleSessionName": name, "DurationSeconds": 3600}
     if args.mfa_serial:
