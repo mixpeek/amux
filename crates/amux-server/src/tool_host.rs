@@ -203,6 +203,10 @@ fn install_runner(exe: &Path, runner: &Path) -> std::io::Result<()> {
     let dir = runner.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let tmp = tempfile::Builder::new().prefix(".amux-tool-runner").tempfile_in(dir)?.into_temp_path();
+    // Onto a name nothing holds: macOS shares the file's blocks (an APFS clone) only
+    // then. Over the empty file tempfile made, each boot of a test server in a home of
+    // its own wrote the whole binary, 498 MB for a debug build (2026-12-24).
+    std::fs::remove_file(&tmp)?;
     std::fs::copy(exe, &tmp)?;
     std::fs::File::options().write(true).open(&tmp)?.set_modified(want.1)?;
     tmp.persist(runner).map_err(|e| e.error)
@@ -855,6 +859,36 @@ mod tests {
         f.rewind().unwrap();
         f.read_to_end(&mut b).unwrap();
         b
+    }
+
+    /// Where a file's first block is on the disk: equal for two files that share it.
+    #[cfg(target_os = "macos")]
+    fn first_block(p: &Path) -> i64 {
+        use std::os::fd::AsRawFd;
+        let f = std::fs::File::open(p).unwrap();
+        let mut at = libc::log2phys { l2p_flags: 0, l2p_contigbytes: 4096, l2p_devoffset: 0 };
+        // SAFETY: the descriptor is open for the call, and `at` is the struct this command fills.
+        let rc = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_LOG2PHYS_EXT, &mut at) };
+        assert_eq!(rc, 0, "{}: {}", p.display(), std::io::Error::last_os_error());
+        at.l2p_devoffset
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_program_shares_the_servers_disk_blocks_instead_of_writing_them_again() {
+        let d = tempfile::tempdir().unwrap();
+        let (exe, plain, runner) = (d.path().join("server"), d.path().join("plain"), d.path().join("bin").join(RUNNER));
+        for p in [&exe, &plain] {
+            let mut f = std::fs::File::create(p).unwrap();
+            f.write_all(&vec![7u8; 1 << 20]).unwrap();
+            f.sync_all().unwrap();
+        }
+        assert_ne!(first_block(&exe), first_block(&plain), "two files written apart share nothing");
+        install_runner(&exe, &runner).unwrap();
+        assert_eq!(std::fs::read(&runner).unwrap(), std::fs::read(&exe).unwrap());
+        assert_eq!(first_block(&runner), first_block(&exe), "the program was written out in full");
+        let names: Vec<_> = std::fs::read_dir(d.path().join("bin")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [RUNNER], "nothing is left beside it");
     }
 
     #[test]
