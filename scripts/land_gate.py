@@ -1258,15 +1258,64 @@ def log_build(target, secs, rc, since):
         log("verdict=rust_one_build measured=false rc=%d secs=%d why=%s" % (rc, secs, str(e)[:120]))
 
 
+def compile_errors(text):
+    """The compiler's first errors in cargo's output, each with its place, or []. Only for a build that
+    stopped on them: a test run prints lines that begin with "error" too."""
+    if "could not compile" not in text:
+        return []
+    blocks = re.findall(r"^error(?:\[E\d+\])?: .*(?:\n(?!error|warning|\s*$).*){0,6}", text, re.M)
+    return [b.strip()[:700] for b in blocks if "could not compile" not in b.split("\n")[0]
+            and not b.startswith("error: aborting")][:5]
+
+
+class DoesNotCompile(str):
+    """nextest's detail for a tree the compiler refused; `errors` holds its first errors."""
+    def __new__(cls, errors):
+        self = super().__new__(cls, "does not compile:\n" + "\n".join(errors))
+        self.errors = errors
+        return self
+
+
+def main_compiles(btree):
+    """(True, "") when main's own tests compile, (False, its first error), (None, why) when unknown."""
+    cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
+    cmd = [*cargo, "check", *[x for p in workspace_pkgs(btree) for x in ("-p", p)], "--tests"]
+    try:
+        r = sh(cmd, cwd=btree, env=dict(os.environ, CARGO_TARGET_DIR=target_dir(btree)), timeout=1800)
+    except subprocess.TimeoutExpired:
+        return None, "checking main ran out of time"
+    if r.returncode == 0:
+        return True, ""
+    errs = compile_errors(r.stdout + r.stderr)
+    return (False, errs[0]) if errs else (None, (r.stderr or r.stdout).strip()[-300:])
+
+
+def judge_compile(out, detail, base_tree_fn):
+    """The leg of a change whose tree does not compile. Every such run used to read "exited with code
+    101" and a list of --test flags. It is the change's failure when main compiles; where that is not
+    asked (a Mac many workers share) or not known, it stays unmeasured, and names the errors."""
+    out["errors"] = list(detail.errors)
+    if one_build():
+        ok, why = main_compiles(base_tree_fn())
+        if ok:
+            log("verdict=rust_does_not_compile whose=change errors=%d" % len(detail.errors))
+            return dict(out, verdict="rust_fail", failing=["does not compile: " + e for e in detail.errors])
+        if ok is False:
+            out["errors"] = ["main does not compile, so no change on it can be measured: " + why]
+        out["base_unmeasured"] = why
+        log("verdict=rust_does_not_compile whose=%s errors=%d" % ("main" if ok is False else "unknown", len(detail.errors)))
+    return dict(out, verdict="rust_unmeasured", why_unmeasured=("does not compile: " + out["errors"][0])[:900], detail=str(detail))
+
+
 def build_once(cargo, tree, env, scope, timeout):
-    """Compile all of `scope` in one graph, and hand the server it links to the e2e leg. The run that
-    follows finds everything built and reports any compile error."""
+    """Compile all of `scope` in one graph, and hand the server it links to the e2e leg. Returns the
+    compiler's errors when it refused the tree, else []: the run that follows finds everything built."""
     t0 = time.time()
     try:
         r = sh([*cargo, "test", "--no-run", "--timings", *scope], cwd=tree, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         log("verdict=rust_one_build_timeout secs=%d" % (time.time() - t0))
-        return False
+        return []
     log_build(env["CARGO_TARGET_DIR"], time.time() - t0, r.returncode, t0 - 1)
     # Cargo links a package's programs whenever it builds one of its integration tests.
     dirs = {v: k for k, v in crate_pkgs(tree).items()}
@@ -1275,7 +1324,7 @@ def build_once(cargo, tree, env, scope, timeout):
     binp = os.path.join(env["CARGO_TARGET_DIR"], "debug", "amux-server")
     if r.returncode == 0 and served and tree not in _base_trees and os.access(binp, os.X_OK):
         _server.update(tree=tree, path=binp)
-    return r.returncode == 0
+    return compile_errors(r.stdout + r.stderr) if r.returncode else []
 
 
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
@@ -1296,9 +1345,11 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     if one_build():
         try:
             with metered("rust.build" if tree not in _base_trees else "rust.build_main"):
-                build_once(cargo, tree, env, scope, timeout)
+                errs = build_once(cargo, tree, env, scope, timeout)
         finally:
             _server["ready"].set()
+        if errs:
+            return None, DoesNotCompile(errs), time.time() - t0
     else:
         prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
     prebuild_s = time.time() - t0
@@ -1344,7 +1395,8 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         return None, "rust_filter_invalid: nextest refused the test filter (%d chars): %s" % (len(expr), why), \
             time.time() - t0
     if r.returncode != 0 and not fails:
-        return None, text[-2500:], time.time() - t0
+        errs = compile_errors(text)
+        return None, DoesNotCompile(errs) if errs else text[-2500:], time.time() - t0
     if r.returncode == 0 and not summary:
         return None, "nextest printed no Summary line:\n" + text[-1500:], time.time() - t0
     return fails, (summary[-1].strip() if summary else ""), time.time() - t0
@@ -1393,6 +1445,8 @@ def rust_leg_run(tree, expr, skipped, base_tree_fn):
     if skipped:
         out["note"] = "not run here, CI runs them: " + ", ".join(skipped)
     if fails is None:
+        if isinstance(detail, DoesNotCompile):
+            return judge_compile(out, detail, base_tree_fn)
         if str(detail).startswith("rust_filter_invalid"):
             out["why_unmeasured"] = "rust_filter_invalid"
         return dict(out, verdict="rust_unmeasured", detail=detail)

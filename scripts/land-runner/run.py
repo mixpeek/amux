@@ -33,42 +33,13 @@ def verdict_of(rec):
             failed = True
             failing += ["%s: %s" % (name, x if isinstance(x, str) else json.dumps(x))
                         for x in (leg.get("failing") or leg.get("missing") or [v])]
+        elif leg.get("errors"):
+            failing += ["%s: %s %s" % (name, v, e) for e in leg["errors"]]
         else:
             failing.append("%s: %s %s" % (name, v, str(leg.get("why_unmeasured") or leg.get("detail") or "")[-600:]))
     if rec.get("pass") is True and not rec.get("blocked_by"):
         return "land_pass", [], flaky, inherited
     return ("land_fail" if failed else "land_unmeasured"), failing, flaky, inherited
-
-
-def compile_errors(text):
-    """The compiler's first errors in `text`, each with its place, or []. The gate reports a tree
-    that does not compile as unmeasured with only an exit code (2026-12-23: main's tests had not
-    compiled for two hours and every Rust land read rust_unmeasured)."""
-    blocks = re.findall(r"^error(?:\[E\d+\])?: .*(?:\n(?!error|warning|\s*$).*){0,6}", text, re.M)
-    return [b.strip()[:700] for b in blocks if "could not compile" not in b.split("\n")[0]
-            and not b.startswith("error: aborting")][:5]
-
-
-def check_tree(tree, sha, env):
-    """compile_errors of every amux-server test target at `sha`; None when the check gave no answer."""
-    git(tree, "checkout", "-q", "--force", "--detach", sha)
-    r = subprocess.run(["bash", "scripts/safe-cargo.sh", "check", "-p", "amux-server", "--tests"], cwd=tree,
-                       env=dict(env, CARGO_TARGET_DIR=env["AMUX_LAND_GATE_TARGET"]), capture_output=True, text=True, timeout=1800)
-    errs = compile_errors(r.stdout + r.stderr)
-    return errs if errs or r.returncode == 0 else None
-
-
-def explain_unmeasured(tree, base, head, env, check=check_tree):
-    """(verdict, reasons) for a Rust leg that did not measure: whose compile error is it?"""
-    errs = check(tree, head, env)
-    if not errs:
-        return "land_unmeasured", []
-    theirs = check(tree, base, env)
-    if theirs:
-        return "land_unmeasured", ["base: %s does not compile, so no change on it can be measured: %s" % (base[:12], theirs[0])]
-    if theirs is None:
-        return "land_unmeasured", ["rust: does not compile, and base could not be checked: " + e for e in errs]
-    return "land_fail", ["rust: does not compile: " + e for e in errs]
 
 
 def git(cwd, *a, check=True):
@@ -345,9 +316,6 @@ def main():
             raise RuntimeError("the gate wrote no receipt (exit %d): %s" % (p.returncode, p.stdout.strip()[-600:]))
         rec = json.load(open(m.group(1)))
         v, failing, flaky, inherited = verdict_of(rec)
-        if v == "land_unmeasured" and "rust" in (rec.get("blocked_by") or []):
-            v, why = explain_unmeasured(os.path.join(trees, "land"), a.base, a.head, env)
-            failing = why + failing
         out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
                    legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs"), "summary": l.get("summary"),
                              **{x: l[x] for x in ("usage", "steps") if x in l}} for k, l in rec["legs"].items()})
