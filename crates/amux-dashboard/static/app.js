@@ -2655,6 +2655,8 @@ async function _initIdentity() {
     _localMemberTeam = d.is_local_member ? (d.team || null) : null;
     // A member limited to a group or a worker: what only the owner can do is not drawn for them.
     document.body.classList.toggle('member-limited', _memberLimited());
+    // Opened straight at the Apps tab, the list was asked for before this was known.
+    if (_memberLimited() && activeView === 'pages') { _pubList(); _pagesList(); }
     _hdrSave({}, []);   // what this person cleared
     // has_any_model: any provider (Anthropic, OpenAI/Codex, Gemini key or sign-in). An
     // OpenAI-only server was told "No Anthropic API key" (amux Cloud e2e, 2026-10-18).

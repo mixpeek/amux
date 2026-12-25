@@ -51,7 +51,7 @@ test('a group member sees and opens their group\'s approved app, and the app kno
     await guest.goto(`/invite/${invite.token || String(invite.url).split('/').pop()}`);
     await guest.locator('#name').fill('Pat Kim');
     await Promise.all([guest.waitForURL(u => u.pathname === '/'), guest.getByRole('button', { name: 'Join workspace' }).click()]);
-    await guest.goto('/#view=apps');
+    await guest.goto('/?direct=1#view=apps');   // a whole load, as from a link somebody sent them
     await guest.locator('#wt-tooltip .wt-skip').click({ timeout: 8000 }).catch(() => {});
     const card = guest.locator(`[data-pub="${ours}"]`);
     await expect(card).toContainText(`Turnover ${tag}`);
