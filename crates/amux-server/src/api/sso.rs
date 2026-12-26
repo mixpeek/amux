@@ -382,9 +382,13 @@ pub fn sign_in(conn: &Connection, cfg: &Config, who: &Identity, at: i64) -> rusq
         }
     };
     let token = random_token(32).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+    let person = super::people::resolve(conn, &super::people::Proof {
+        issuer: &cfg.issuer, subject: &who.subject, email: &who.email, name: &who.name,
+        email_proven: !cfg.allow_unverified_email,
+    }, at)?;
     conn.execute(
-        "INSERT INTO org_invites (token,email,created_at,expires_at,used_at,used_by,via,mfa_at) VALUES (?1,?2,?3,?4,?3,?5,'sso',?6)",
-        rusqlite::params![token, who.email, at, at + cfg.session_hours * 3600, member_id, who.mfa.then_some(at)],
+        "INSERT INTO org_invites (token,email,created_at,expires_at,used_at,used_by,via,mfa_at,person_id) VALUES (?1,?2,?3,?4,?3,?5,'sso',?6,?7)",
+        rusqlite::params![token, who.email, at, at + cfg.session_hours * 3600, member_id, who.mfa.then_some(at), person],
     )?;
     Ok(SignIn::Session { member_id, token, provisioned })
 }

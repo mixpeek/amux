@@ -200,3 +200,20 @@ change is an `identity` ledger row: sign-ins as `member:<email>` with authority 
 - A dashboard screen for the SSO and SCIM settings (they are `server.env` keys and the CLI).
 - Single logout (the provider's session ending does not end amux's before its 12 hours).
 - WebAuthn / passkeys.
+
+## One person across apps
+
+Everyone who signs in is one row in `people` (`api/people.rs`), found by the issuer and subject of
+their verified sign-in. "Sign in with amux" gives an app that person:
+
+- Someone new to an app has the person's id as their user id, so it is the same in every app. A
+  user from before keeps the id the app's data already names, and is tied to the person.
+- `GET auth/me` and the app's users list answer `person_id`; a SQL route can bind `:person_id`. It is
+  empty for an account made inside one app, which proves nothing about its address.
+- The role and the block stay the app's own.
+- A new email address is the same person. The same address with a new subject at the same issuer is
+  a new person, who gets nothing of the last one's.
+- A workspace that uses amux Cloud accounts for single sign-on sees the same issuer and subject as
+  every other workspace that does.
+
+Logged as `verdict=person_identity_added`, with `how=new` or `how=linked`.

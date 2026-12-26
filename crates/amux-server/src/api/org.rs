@@ -652,10 +652,11 @@ pub(crate) fn local_member_session_token(headers: &HeaderMap) -> Option<String> 
 /// route outside [`local_member_identity`] (an app's "Sign in with amux").
 /// `Err` is the step that session still owes (sso, a second factor).
 ///
-/// The answer is the member's email and their session's public id, and only
+/// The answer is the member's email, their session's public id and the person
+/// they are (people.rs), and only
 /// when the address is proven: single sign-on said so, or the owner made the
 /// invite for it. An open invite takes any address the person types.
-pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path: &str) -> Result<Option<(String, String)>, Box<Response>> {
+pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path: &str) -> Result<Option<(String, String, String)>, Box<Response>> {
     let Some(token) = member_cookie(headers).map(str::to_string) else { return Ok(None) };
     let Ok(Ok(Some(m))) = lookup_member(state, &token).await else { return Ok(None) };
     if let Some(owed) = super::mfa::member_gate(&Method::GET, path, m.session) {
@@ -671,7 +672,12 @@ pub(crate) async fn signed_in_member(state: &AppState, headers: &HeaderMap, path
         return Err(Box::new(err(StatusCode::FORBIDDEN, json!({"code": "email_unproven",
             "error": "you joined with an open invite, so your address is not confirmed; use single sign-on or an invite made for your address"}))));
     }
-    Ok(Some((m.email, super::org_sessions::public_id(&token))))
+    let (t, member) = (token.clone(), m.id.clone());
+    let person = super::mfa::write_value(state, move |c| {
+        super::people::of_session(c, &t, &member, chrono::Utc::now().timestamp()).map(|p| json!({"ok": true, "person": p}))
+    }).await.map_err(|e| Box::new(err(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": format!("your account could not be read: {e}")}))))?;
+    let person = person["person"].as_str().unwrap_or_default().to_string();
+    Ok(Some((m.email, super::org_sessions::public_id(&token), person)))
 }
 
 /// The cookie that signs a member in, for a session minted elsewhere (sso.rs).

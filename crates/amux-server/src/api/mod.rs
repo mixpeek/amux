@@ -238,6 +238,7 @@ pub mod org_people;
 pub(crate) mod pane_prompts;
 pub mod pages;
 mod page_admin;
+pub(crate) mod people;
 pub mod page_api;
 mod page_files;
 mod page_parts;

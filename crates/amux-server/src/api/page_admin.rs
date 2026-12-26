@@ -88,6 +88,8 @@ pub(super) fn ensure_user_columns(conn: &Connection) -> rusqlite::Result<()> {
         ("blocked_at", "blocked_at TEXT"),
         ("last_sign_in_at", "last_sign_in_at TEXT"),
         ("token_version", "token_version INTEGER NOT NULL DEFAULT 0"),
+        // Who they are across apps (people.rs); none for an account made in this app.
+        ("person_id", "person_id TEXT"),
     ] {
         if cols.iter().any(|c| c == name) {
             continue;
@@ -204,7 +206,7 @@ async fn list_users(UrlPath(name): UrlPath<String>) -> Response {
         let total: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
         let users = conn
             .prepare(
-                "SELECT id, email, name, role, created_at, last_sign_in_at, blocked_at
+                "SELECT id, email, name, role, created_at, last_sign_in_at, blocked_at, person_id
                  FROM users ORDER BY created_at DESC LIMIT ?1",
             )?
             .query_map([MAX_USERS as i64], |r| {
@@ -214,6 +216,7 @@ async fn list_users(UrlPath(name): UrlPath<String>) -> Response {
                     "created_at": r.get::<_, String>(4)?,
                     "last_sign_in_at": r.get::<_, Option<String>>(5)?,
                     "blocked_at": r.get::<_, Option<String>>(6)?,
+                    "person_id": r.get::<_, Option<String>>(7)?,
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

@@ -364,6 +364,9 @@ struct JwtClaims {
     /// Signed in with amux: the member session it came from. The token ends with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     amux_session: Option<String>,
+    /// Signed in with amux: the person (people.rs), the same in every app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person: Option<String>,
 }
 
 fn jwt_secret(dir: &Path) -> anyhow::Result<String> {
@@ -524,6 +527,7 @@ fn handle_auth_request(
                 exp,
                 ver: 0,
                 amux_session: None,
+                person: None,
             };
             match sign_jwt(&secret, &claims) {
                 Ok(token) => Json(json!({
@@ -584,6 +588,7 @@ fn handle_auth_request(
                         exp,
                         ver,
                         amux_session: None,
+                        person: None,
                     };
                     match sign_jwt(&secret, &claims) {
                         Ok(token) => Json(json!({
@@ -619,6 +624,7 @@ fn handle_auth_request(
                         Some((name, role, created_at)) => Json(json!({
                             "user": {
                                 "id": claims.sub,
+                                "person_id": claims.person,
                                 "email": claims.email,
                                 "name": name,
                                 "role": role,
@@ -692,7 +698,7 @@ pub(crate) async fn app_sign_in(
 async fn sign_in_with_amux(state: &AppState, dir: &Path, page_name: &str, query: &str, headers: &HeaderMap, base: &str, here: &str) -> Response {
     let q: HashMap<String, String> = super::fs::parse_qs(query).into_iter().collect();
     let st = sign_in_state(query);
-    let (email, session) = match super::org::signed_in_member(state, headers, here).await {
+    let (email, session, person) = match super::org::signed_in_member(state, headers, here).await {
         Ok(Some(m)) => m,
         Ok(None) => return see_other(&format!("/sso/login?next={}", crate::integrations::email::urlencode(here))),
         Err(owed) => return *owed,
@@ -719,9 +725,9 @@ async fn sign_in_with_amux(state: &AppState, dir: &Path, page_name: &str, query:
     let token = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
         ensure_api_tables(&d)?;
         let conn = open_page_db(&d)?;
-        let Some((sub, role, ver)) = amux_user(&conn, &email)? else { return Ok(None) };
+        let Some((sub, role, ver)) = amux_user(&conn, &person, &email)? else { return Ok(None) };
         let exp = usize::try_from(chrono::Utc::now().timestamp())? + 86400 * 7;
-        sign_jwt(&jwt_secret(&d)?, &JwtClaims { sub, email, page, role, exp, ver, amux_session: Some(session) }).map(Some).map_err(|e| anyhow::anyhow!(e))
+        sign_jwt(&jwt_secret(&d)?, &JwtClaims { sub, email, page, role, exp, ver, amux_session: Some(session), person: Some(person) }).map(Some).map_err(|e| anyhow::anyhow!(e))
     })
     .await;
     match token {
@@ -743,32 +749,42 @@ fn see_other(to: &str) -> Response {
 /// Not a hash, so no password matches it.
 const NO_PASSWORD: &str = "amux";
 
-/// The app's user for a member's verified email: (id, role, token version), or
-/// `None` when blocked. Sign-up never checked who owns an address, so a row
-/// someone else made with this one loses its password and its sessions here.
-fn amux_user(conn: &rusqlite::Connection, email: &str) -> rusqlite::Result<Option<(String, String, i64)>> {
-    conn.execute(
-        "INSERT INTO users (id, email, password_hash) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?2))",
-        rusqlite::params![ulid::Ulid::new().to_string().to_lowercase(), email, NO_PASSWORD],
-    )?;
-    conn.execute(
-        "UPDATE users SET token_version = token_version + (password_hash <> ?2), password_hash = ?2,
+/// The app's user for a person (people.rs) with this verified email: (id, role,
+/// token version), or `None` when blocked. A new one takes the person's own id,
+/// so the same person has the same id in every app. A row from before keeps its
+/// id, which the app's data already names. Sign-up never checked who owns an
+/// address, so a row someone else made with this one loses its password and its
+/// sessions here. A row of ANOTHER person with this address is left to them,
+/// under a name that frees the address.
+fn amux_user(conn: &rusqlite::Connection, person: &str, email: &str) -> rusqlite::Result<Option<(String, String, i64)>> {
+    let tx = conn.unchecked_transaction()?;
+    let mine: Option<String> = tx.query_row("SELECT id FROM users WHERE person_id = ?1", [person], |r| r.get(0)).optional()?;
+    let id = match mine {
+        Some(id) => id,
+        None => {
+            let same_address: Option<String> = tx.query_row(
+                "SELECT id FROM users WHERE lower(email) = lower(?1) AND person_id IS NULL ORDER BY created_at LIMIT 1", [email], |r| r.get(0)).optional()?;
+            same_address.unwrap_or_else(|| person.to_string())
+        }
+    };
+    tx.execute("UPDATE users SET email = 'former-' || id || ':' || email WHERE lower(email) = lower(?1) AND id <> ?2", [email, &id])?;
+    tx.execute("INSERT OR IGNORE INTO users (id, email, password_hash, person_id) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![id, email, NO_PASSWORD, person])?;
+    tx.execute(
+        "UPDATE users SET token_version = token_version + (password_hash <> ?2), password_hash = ?2, person_id = ?3, email = ?4,
             last_sign_in_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE lower(email) = lower(?1) AND blocked_at IS NULL",
-        rusqlite::params![email, NO_PASSWORD],
+         WHERE id = ?1 AND blocked_at IS NULL",
+        rusqlite::params![id, NO_PASSWORD, person, email],
     )?;
-    conn.query_row(
-        "SELECT id, role, token_version FROM users WHERE lower(email) = lower(?1) AND blocked_at IS NULL ORDER BY created_at LIMIT 1",
-        [email],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )
-    .optional()
+    let user = tx.query_row("SELECT id, role, token_version FROM users WHERE id = ?1 AND blocked_at IS NULL", [&id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    tx.commit()?;
+    Ok(user)
 }
 
 // ── SQL direct handler ──
 
 /// Params a request may never set: they come from the user's JWT or not at all.
-pub(super) const IDENTITY_PARAMS: [&str; 3] = ["user_id", "user_email", "user_role"];
+pub(super) const IDENTITY_PARAMS: [&str; 4] = ["user_id", "user_email", "user_role", "person_id"];
 
 /// The named params a SQL route binds, lowest precedence first: query string,
 /// then body, then path params, then the JWT claims. The identity params
@@ -816,6 +832,8 @@ fn sql_params(
         params.insert("user_id".into(), json!(claims.sub));
         params.insert("user_email".into(), json!(claims.email));
         params.insert("user_role".into(), json!(claims.role));
+        // Empty for an account made in this app: it proves no address, so it is nobody elsewhere.
+        params.insert("person_id".into(), json!(claims.person.clone().unwrap_or_default()));
     }
     (params, refused)
 }
@@ -2381,7 +2399,7 @@ mod sql_param_tests {
     use super::*;
 
     fn claims() -> JwtClaims {
-        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None }
+        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None, person: None }
     }
 
     #[test]
@@ -2512,7 +2530,7 @@ mod tests {
     #[tokio::test]
     async fn what_a_caller_sends_never_replaces_who_they_signed_in_as() {
         let d = page("CREATE TABLE t (user_id TEXT, title TEXT); INSERT INTO t VALUES ('me','mine'), ('victim','theirs');");
-        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None };
+        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0, ver: 0, amux_session: None, person: None };
         let route = sql_route("SELECT title FROM t WHERE user_id = :user_id");
         let path = HashMap::from([("user_id".to_string(), "victim".to_string())]);
         for (body, query, path) in [(r#"{"user_id":"victim"}"#, "", HashMap::new()), ("", "user_id=victim", HashMap::new()), ("", "", path)] {
@@ -2555,12 +2573,30 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
         assert_eq!(extract_user_jwt(d.path(), &h, "p").unwrap().sub, "squat", "one user per address");
+        let person = extract_user_jwt(d.path(), &h, "p").unwrap().person.unwrap();
+        assert!(person.starts_with("per_"), "{person}");
+        assert_eq!(sql_params(&json!({"person_id": "per_other"}), "", &HashMap::new(), extract_user_jwt(d.path(), &h, "p").as_ref(), &Default::default(), false).0["person_id"], person);
         assert_eq!(super::super::page_admin::live_role(d.path(), "squat", 0), None, "whoever signed up with it before is signed out");
         assert!(!verify_password("x", NO_PASSWORD));
         let me = || handle_api_request(&state, "p", d.path(), &Method::GET, "auth/me", "", &h, b"", "anonymous", "");
         assert_eq!(me().await.status(), StatusCode::OK);
         state.store.write_async(|c| { c.execute("DELETE FROM org_invites WHERE token='tok'", [])?; Ok(crate::db::WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
         assert_eq!(me().await.status(), StatusCode::UNAUTHORIZED, "the app token ends with the amux sign-in");
+    }
+
+    #[test]
+    fn one_person_is_the_same_user_in_every_app() {
+        let (one, two) = (page(""), page("INSERT INTO users (id, email, password_hash) VALUES ('old','a@x.io','pbkdf2$00$00');"));
+        let (one, two) = (open_page_db(one.path()).unwrap(), open_page_db(two.path()).unwrap());
+        assert_eq!(amux_user(&one, "per_a", "a@x.io").unwrap().unwrap().0, "per_a");
+        assert_eq!(amux_user(&two, "per_a", "a@x.io").unwrap().unwrap().0, "old", "the app's data already names this id");
+        assert_eq!(amux_user(&two, "per_a", "new@x.io").unwrap().unwrap().0, "old", "a new address is the same user");
+        // The address is given to someone else: they get none of what was there.
+        assert_eq!(amux_user(&one, "per_b", "A@x.io").unwrap().unwrap().0, "per_b");
+        assert_eq!(amux_user(&one, "per_a", "a2@x.io").unwrap().unwrap().0, "per_a");
+        one.execute("UPDATE users SET blocked_at = 'now' WHERE id = 'per_a'", []).unwrap();
+        assert_eq!(amux_user(&one, "per_a", "a3@x.io").unwrap(), None, "blocked here, under any address");
+        assert!(amux_user(&two, "per_a", "a3@x.io").unwrap().is_some(), "and only here");
     }
 
     #[test]
