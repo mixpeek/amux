@@ -17,12 +17,18 @@
 //! The list of every worker's adds what was made in Craft: files in each app's
 //! folder, and the records of the built-in apps (artifact_address.rs).
 //!
+//! Scanning everybody's folders takes far longer than a page may wait, so the
+//! list of every worker's is kept (`Kept`) and answered at once, and a full scan
+//! runs behind it, one at a time. `refreshing` in the reply says one is running.
+//!
 //! The walk is bounded by depth, an entry cap and a time budget; a walk cut
 //! short says so (`complete: false`, `incomplete_because`) rather than
 //! returning a short list as if it were the whole one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path as AxPath, Query, State};
@@ -30,7 +36,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rusqlite::OptionalExtension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::AppState;
@@ -42,10 +48,18 @@ const SKIP_DIRS: &[&str] = &[
 const MAX_DEPTH: usize = 6;
 /// Directory entries one request may look at, across every folder it walks.
 const ENTRY_CAP: usize = 200_000;
-const FOLDER_BUDGET: Duration = Duration::from_secs(3);
-const CRAFT_BUDGET: Duration = Duration::from_secs(2);
-/// Transcript indexing budget shared by every worker in the all-workers reply.
-const WRITTEN_BUDGET_ALL: Duration = Duration::from_secs(4);
+/// How long each part of a scan may take.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// Indexing transcripts, shared by every worker asked for.
+    written: Duration,
+    folder: Duration,
+    craft: Duration,
+}
+/// While somebody waits for it.
+const WAITED_FOR: Limits = Limits { written: Duration::from_secs(4), folder: Duration::from_secs(3), craft: Duration::from_secs(2) };
+/// Behind a list already on screen.
+const BEHIND: Limits = Limits { written: Duration::from_secs(60), folder: Duration::from_secs(120), craft: Duration::from_secs(30) };
 const MAX_ROWS: usize = 2000;
 const DEFAULT_DAYS: u64 = 90;
 
@@ -223,12 +237,24 @@ fn collect_folders(folders: &[(String, PathBuf)], roots: &[PathBuf], since: u64,
     (entries, depth_cut, nested)
 }
 
+/// What was made in the Craft apps' folders, and what cut the walk short. The
+/// clock starts here: until 2026-12-26 it started before the workers' folders
+/// were walked, had run out by Craft's turn, and the list never showed one.
+fn collect_craft(dirs: Vec<PathBuf>, taken: &BTreeSet<PathBuf>, since: u64, limit: Duration) -> (Vec<Found>, Option<&'static str>) {
+    let mut budget = Budget::new(limit, ENTRY_CAP);
+    let mut found = Vec::new();
+    for dir in dirs {
+        walk(&dir.canonicalize().unwrap_or(dir), taken, since, &mut budget, &mut found);
+    }
+    (found, budget.why)
+}
+
 fn collect(
     home: &Path,
     targets: &[String],
     convs: &BTreeMap<String, BTreeSet<String>>,
     days: u64,
-    written_budget: Duration,
+    limits: Limits,
     craft: bool,
 ) -> Collected {
     let folders = worker_folders();
@@ -242,7 +268,7 @@ fn collect(
     let started = Instant::now();
     let mut written_complete = true;
     for w in targets {
-        let left = written_budget.saturating_sub(started.elapsed());
+        let left = limits.written.saturating_sub(started.elapsed());
         let res = super::worker_files::scan_within(home, w, convs.get(w).cloned().unwrap_or_default(), left);
         written_complete &= res.complete;
         for path in res.files.keys() {
@@ -256,10 +282,7 @@ fn collect(
 
     // b. what sits in the target workers' folders.
     let roots: Vec<PathBuf> = folders.iter().filter(|(w, _)| targets.contains(w)).map(|(_, d)| d.clone()).collect();
-    let mut budget = Budget::new(FOLDER_BUDGET, ENTRY_CAP);
-    // Its own budget: hundreds of worker folders spent the shared one first, and on a busy
-    // Mac the list never showed a Craft file (2026-12-26).
-    let mut craft_budget = Budget::new(CRAFT_BUDGET, ENTRY_CAP);
+    let mut budget = Budget::new(limits.folder, ENTRY_CAP);
     let mut folder_rows = BTreeMap::new();
     let (entries, depth_cut, nested) = collect_folders(&folders, &roots, since, &mut budget, &mut folder_rows);
     for (path, fr) in folder_rows {
@@ -274,13 +297,12 @@ fn collect(
     }
     // c. what people and workers made in the Craft apps, whose folders are nobody's
     // workdir. Only for every worker's list: a file there names no worker.
+    let mut craft_why = None;
     if craft {
-        let mut found = Vec::new();
         let taken: BTreeSet<PathBuf> = folders.iter().map(|(_, d)| d.clone()).collect();
-        for id in super::tools::shipped_ids() {
-            let dir = super::tools::craft_dir(&id);
-            walk(&dir.canonicalize().unwrap_or(dir), &taken, since, &mut craft_budget, &mut found);
-        }
+        let dirs = super::tools::shipped_ids().iter().map(|id| super::tools::craft_dir(id)).collect();
+        let (found, why) = collect_craft(dirs, &taken, since, limits.craft);
+        craft_why = why;
         for f in found {
             rows.entry(f.path.to_string_lossy().into_owned()).or_default().folder = true;
         }
@@ -289,8 +311,8 @@ fn collect(
     Collected {
         rows,
         folder_entries: entries,
-        folder_complete: budget.why.is_none() && craft_budget.why.is_none(),
-        folder_why: budget.why.or(craft_budget.why),
+        folder_complete: budget.why.is_none() && craft_why.is_none(),
+        folder_why: budget.why.or(craft_why),
         depth_cut,
         nested_repos: nested,
         roots: roots.len(),
@@ -416,29 +438,115 @@ fn conversations(c: &rusqlite::Connection, wanted: &[String], everyone: bool) ->
     Ok(out)
 }
 
-async fn run(state: AppState, targets: Vec<String>, scope: String, days: u64, written_budget: Duration, everyone: bool) -> Response {
+async fn scan(state: &AppState, targets: Vec<String>, scope: &str, days: u64, limits: Limits, everyone: bool) -> Result<Value, String> {
     let wanted = targets.clone();
-    let convs = state.store.read_async(move |c| Ok(conversations(c, &wanted, everyone)?)).await;
-    let convs = match convs {
-        Ok(c) => c,
-        Err(e) => {
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"scope": scope, "measured": false,
-                "n_considered": 0, "why_unmeasured": e.to_string()}))).into_response()
-        }
-    };
+    let convs = state.store.read_async(move |c| Ok(conversations(c, &wanted, everyone)?)).await.map_err(|e| e.to_string())?;
     let home = super::settings::amux_home();
-    let (records, unread) = if everyone { super::artifact_address::records(&state).await } else { Default::default() };
-    let Ok(c) = tokio::task::spawn_blocking(move || collect(&home, &targets, &convs, days, written_budget, everyone)).await else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"scope": scope, "measured": false,
-            "n_considered": 0, "why_unmeasured": "scan task failed"}))).into_response();
-    };
-    Json(reply(&scope, days, c, records, unread)).into_response()
+    let (records, unread) = if everyone { super::artifact_address::records(state).await } else { Default::default() };
+    let scope = scope.to_string();
+    tokio::task::spawn_blocking(move || reply(&scope, days, collect(&home, &targets, &convs, days, limits, everyone), records, unread)).await
+        .map_err(|e| format!("the scan did not finish: {e}"))
+}
+
+fn unmeasured(scope: &str, why: String) -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"scope": scope, "measured": false, "n_considered": 0, "why_unmeasured": why}))).into_response()
+}
+
+/// The last list of every worker's, and what it was made from.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// Epoch ms when it was finished, and how long the scan took.
+    at_ms: u64,
+    took_ms: u64,
+    days: u64,
+    workers: Vec<String>,
+    body: Value,
+}
+
+impl Kept {
+    /// Due for another scan. A slow scan rests five times as long as it took, so an
+    /// open tab costs a busy machine at most a sixth of one thread.
+    fn due(&self, now_ms: u64, workers: &[String]) -> bool {
+        self.workers != workers || now_ms.saturating_sub(self.at_ms) > (self.took_ms * 5).max(2_000)
+    }
+}
+
+static KEPT: Mutex<Option<Arc<Kept>>> = Mutex::new(None);
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|d| u64::try_from(d.as_millis()).ok()).unwrap_or(0)
+}
+
+fn kept_path() -> PathBuf {
+    super::settings::amux_home().join("artifacts-list.json")
+}
+
+/// The kept list, from disk after a restart: the server restarts on every deploy.
+fn kept() -> Option<Arc<Kept>> {
+    let mut k = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if k.is_none() {
+        *k = std::fs::read(kept_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(Arc::new);
+    }
+    k.clone()
+}
+
+/// Scan and keep the list. The error is why it could not be read.
+async fn scan_all(state: &AppState, workers: Vec<String>, days: u64, limits: Limits) -> Result<Arc<Kept>, String> {
+    let started = Instant::now();
+    let body = scan(state, workers.clone(), "all", days, limits, true).await?;
+    let took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let k = Arc::new(Kept { at_ms: now_ms(), took_ms, days, workers, body });
+    *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(k.clone());
+    Ok(k)
+}
+
+/// One full scan behind whoever asked. Does nothing while another runs.
+fn scan_behind(state: AppState, workers: Vec<String>, days: u64) {
+    /// Cleared however the scan ends, so a panic cannot stop every later one.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            SCANNING.store(false, Ordering::Release);
+        }
+    }
+    if SCANNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tokio::spawn(async move {
+        let _done = Done;
+        match scan_all(&state, workers, days, BEHIND).await {
+            Ok(k) => {
+                tracing::info!(took_ms = k.took_ms, complete = k.body["complete"].as_bool(), measured = true, n_considered = k.body["n_considered"].as_u64(),
+                    verdict = "artifacts_scanned", "every worker's artifacts were scanned");
+                let saved = tokio::task::spawn_blocking(move || super::recording_live::write_atomic(&kept_path(), &serde_json::to_vec(&*k)?)).await;
+                if !matches!(saved, Ok(Ok(()))) {
+                    tracing::warn!(?saved, measured = true, n_considered = 1, verdict = "artifacts_list_not_saved", "the first Artifacts list after a restart will be slow");
+                }
+            }
+            Err(why) => tracing::warn!(why, measured = false, n_considered = 0, verdict = "artifacts_scan_failed", "the Artifacts list was not refreshed"),
+        }
+    });
 }
 
 pub async fn all_artifacts(State(state): State<AppState>, Query(q): Query<ArtifactsQuery>) -> Response {
-    let targets: Vec<String> = super::session_verbs::all_session_workdirs().into_keys().collect();
+    let workers: Vec<String> = super::session_verbs::all_session_workdirs().into_keys().collect();
     let days = q.days.unwrap_or(DEFAULT_DAYS).clamp(1, 3650);
-    run(state, targets, "all".into(), days, WRITTEN_BUDGET_ALL, true).await
+    let (k, first) = match kept().filter(|k| k.days == days) {
+        Some(k) => (k, false),
+        None => match scan_all(&state, workers.clone(), days, WAITED_FOR).await {
+            Ok(k) => (k, true),
+            Err(why) => return unmeasured("all", why),
+        },
+    };
+    // A first list was made in a hurry, unless it had time to finish.
+    if (first && k.body["complete"] != true) || k.due(now_ms(), &workers) {
+        scan_behind(state, workers, days);
+    }
+    let mut body = k.body.clone();
+    body["refreshing"] = json!(SCANNING.load(Ordering::Acquire));
+    body["scanned_at"] = json!(k.at_ms / 1000);
+    Json(body).into_response()
 }
 
 pub async fn worker_artifacts(State(state): State<AppState>, AxPath(name): AxPath<String>, Query(q): Query<ArtifactsQuery>) -> Response {
@@ -446,12 +554,40 @@ pub async fn worker_artifacts(State(state): State<AppState>, AxPath(name): AxPat
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad worker name"}))).into_response();
     }
     let days = q.days.unwrap_or(DEFAULT_DAYS).clamp(1, 3650);
-    run(state, vec![name.clone()], name, days, Duration::from_secs(4), false).await
+    match scan(&state, vec![name.clone()], &name, days, WAITED_FOR, false).await {
+        Ok(body) => Json(body).into_response(),
+        Err(why) => unmeasured(&name, why),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Craft's clock ran while the workers' folders were walked, so its files were never looked for.
+    #[test]
+    fn craft_files_are_looked_for_however_long_the_folders_took() {
+        let t = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(t.path()).unwrap();
+        touch(&root.join("deckcraft/story.pptx"));
+        touch(&root.join("filmcraft/cuts/launch.filmcraft"));
+        let dirs = || vec![root.join("deckcraft"), root.join("filmcraft"), root.join("nothing-here")];
+        let (found, why) = collect_craft(dirs(), &BTreeSet::new(), 0, Duration::from_secs(10));
+        assert_eq!((found.len(), why), (2, None));
+        let (found, why) = collect_craft(dirs(), &BTreeSet::new(), 0, Duration::ZERO);
+        assert_eq!((found.len(), why), (0, Some("time_budget")), "and a walk cut short says so");
+    }
+
+    #[test]
+    fn a_kept_list_is_scanned_again_when_old_for_its_cost_or_when_the_workers_change() {
+        let w = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let k = |took_ms| Kept { at_ms: 100_000, took_ms, days: 90, workers: w(&["a", "b"]), body: json!({}) };
+        assert!(!k(10).due(101_000, &w(&["a", "b"])));
+        assert!(k(10).due(103_000, &w(&["a", "b"])));
+        assert!(!k(60_000).due(300_000, &w(&["a", "b"])), "a minute's scan rests five");
+        assert!(k(60_000).due(401_000, &w(&["a", "b"])));
+        assert!(k(60_000).due(100_001, &w(&["a", "b", "new"])), "a new worker's files are looked for now");
+    }
 
     #[test]
     fn one_workers_newest_files_do_not_push_out_everybody_elses() {

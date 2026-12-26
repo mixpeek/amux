@@ -88199,13 +88199,15 @@ async function _artLoad(where) {
     ? 'Your access covers some workers, not all: open one of your workers and use its Artifacts tab.'
     : 'This worker is outside your access.';
   else if (!r.ok || !data.measured) st.err = 'Artifacts could not be listed: ' + (data.why_unmeasured || data.error || ('HTTP ' + r.status)) + '.';
-  else { st.err = ''; st.resp = data; if (!(data.complete === false && (st.rows || []).length > (data.artifacts || []).length)) st.rows = data.artifacts || []; }
+  else { st.err = ''; st.resp = data; if (data.refreshing !== undefined || !(data.complete === false && (st.rows || []).length > (data.artifacts || []).length)) st.rows = data.artifacts || []; }
   _artRender(where);
   // A reply cut short by its budget is continued, like the Files tab's worker filter.
-  if (data.complete === false && st.retries < 5) {
+  // Every worker's list is kept: `refreshing` says a newer one is on its way.
+  const more = data.refreshing || (data.complete === false && data.refreshing === undefined);
+  if (more && st.retries < (data.refreshing ? 60 : 5)) {
     st.retries++;
-    setTimeout(() => { if (_artShown(where) && (where === 'main' || peekSession === sess)) _artLoad(where); }, 1500);
-  } else if (data.complete !== false) st.retries = 0;
+    setTimeout(() => { if (_artShown(where) && (where === 'main' || peekSession === sess)) _artLoad(where); }, data.refreshing && st.retries > 4 ? 4000 : 1500);
+  } else if (!more) st.retries = 0;
 }
 // ── Apps tab, internal id 'pages' (api/pages.rs, pages-host.js, docs/research/pages.md) ──
 // An HTML app whose backend is a worker and its own SQLite file. The page
