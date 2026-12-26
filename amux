@@ -1885,6 +1885,252 @@ sys.exit(0 if any(line.startswith("n/") and os.path.realpath(line[1:].strip().sp
   tmux attach-session -t "=$tname"
 }
 
+# ---------------------------------------------------------------------------
+# One task, one worktree, one worker, in any repository (owner, 2026-12-26: a
+# team's own script should work unchanged, and one line should do the same).
+#
+#   amux new fix-cart     a worktree and branch from the repo's own base branch,
+#                         the repo's setup, and a worker in it
+#   amux tasks            every task's branch, state and worker
+#   amux refresh fix-cart its branch onto the base as it is now, and setup again
+#   amux done fix-cart    teardown and removal, once nothing would be lost
+#
+# What a repo wants done is in a committed `.amux/repo.conf` (git-config syntax):
+#   [repo]
+#     base = staging                  ; default: what origin calls its default branch
+#     worktree = ../{repo}--{task}    ; default
+#     setup = scripts/dev-setup.sh    ; run in the new worktree
+#     refresh = pnpm install --frozen-lockfile   ; default: setup
+#     teardown = scripts/dev-down.sh
+#     agent = --permission-mode auto  ; the worker's flags when none are given
+# A person's own values go in git config: amux.branchPrefix, amux.base, amux.agent.
+# Nothing is written into the worktree; its base is noted in its git folder.
+# ---------------------------------------------------------------------------
+_task_main() { # the repository's main checkout, from any of its worktrees
+  local common
+  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || die "not in a git repository"
+  dirname "$common"
+}
+_task_conf() { # <checkout> <key>: the person's git config, then the repo's file
+  local v
+  v="$(git -C "$1" config --get "amux.$2" 2>/dev/null)" && [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+  [ -f "$1/.amux/repo.conf" ] || return 1
+  v="$(git config -f "$1/.amux/repo.conf" --get "repo.$2" 2>/dev/null)" && [ -n "$v" ] && printf '%s' "$v"
+}
+# git-config drops what follows an unquoted ; or #, so `setup = a; b` would run only a.
+_task_check() { # <checkout>
+  local cut
+  [ -f "$1/.amux/repo.conf" ] || return 0
+  cut="$(grep -nE '^[[:space:]]*(setup|refresh|teardown|agent)[[:space:]]*=[[:space:]]*[^";#[:space:]][^"]*[;#]' "$1/.amux/repo.conf" || true)"
+  [ -z "$cut" ] || die "$1/.amux/repo.conf: a ; or # starts a comment there, so part of this line would not run. Put the value in double quotes:"$'\n'"$cut"
+  git config -f "$1/.amux/repo.conf" --list >/dev/null || die "$1/.amux/repo.conf cannot be read"
+}
+_task_base() { # <checkout>: never assumes a name
+  local b
+  b="$(_task_conf "$1" base)" || true
+  [ -n "$b" ] || b="$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
+  [ -n "$b" ] || b="$(git -C "$1" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')"
+  [ -n "$b" ] || die "origin does not say which branch is its default; set one: git config amux.base <branch>"
+  printf '%s' "$b"
+}
+_task_fetch() { # <checkout> <branch>: GitHub drops a valid key now and then, so a blip is retried
+  local i err=""
+  for i in 1 2 3 4 5; do
+    err="$(git -C "$1" fetch -q origin "$2" 2>&1)" && return 0
+    case "$err" in *"couldn't find remote ref"*) break ;; esac
+    [ "$i" = 5 ] || { echo "  fetch failed ($i of 5), trying again: $(printf '%s' "$err" | head -1)" >&2; sleep "$((i * 2))"; }
+  done
+  die "could not fetch $2 from origin: $err"
+}
+_task_dir() { # <main checkout> <task>: its worktree, by worker, folder or branch
+  local d want
+  if [ -f "$CC_SESSIONS/$2.env" ]; then
+    d="$(sed -n 's/^CC_DIR="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CC_SESSIONS/$2.env" | tail -1)"
+    # Only a worktree of this repository: a worker elsewhere can have the task's name.
+    if [ -n "$d" ] && [ -f "$d/.git" ] && [ "$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" -ef "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)" ]; then printf '%s' "$d"; return 0; fi
+  fi
+  while IFS= read -r want; do
+    case "$want" in
+      "worktree "*) d="${want#worktree }"; case "$(basename "$d")" in "$2"|*"--$2") printf '%s' "$d"; return 0 ;; esac ;;
+      "branch refs/heads/$2"|"branch refs/heads/"*"/$2") printf '%s' "$d"; return 0 ;;
+    esac
+  done < <(git -C "$1" worktree list --porcelain)
+  return 1
+}
+# The workers whose folder is this worktree. Asked of the folder and never of the
+# task's name: a task can be named by its folder or branch, and a worker elsewhere
+# can share its name.
+_task_workers() { # <worktree>
+  local line f d
+  while IFS= read -r line; do
+    f="${line%%:*}"; d="${line#*:CC_DIR=}"; d="${d#\"}"; d="${d%\"}"
+    [ -n "$d" ] && [ "$d" -ef "$1" ] && basename "$f" .env
+  done < <(grep -H '^CC_DIR=' "$CC_SESSIONS"/*.env 2>/dev/null)
+  return 0
+}
+_task_note() { git -C "$1" rev-parse --path-format=absolute --git-path amux-task 2>/dev/null; }
+_task_base_of() { # <worktree>: the base it was made from, else the repo's
+  local f; f="$(_task_note "$1")"
+  if [ -f "$f" ]; then sed -n 's/^base=//p' "$f"; else _task_base "$1"; fi
+}
+_task_hook() { # <worktree> <setup|refresh|teardown> <task> <main>
+  local cmd
+  cmd="$(_task_conf "$1" "$2")" || true
+  [ -n "$cmd" ] || { [ "$2" = refresh ] && cmd="$(_task_conf "$1" setup)"; } || true
+  [ -n "$cmd" ] || return 0
+  _task_check "$1"
+  echo "  $2: $cmd"
+  (cd "$1" && AMUX_TASK="$3" AMUX_TASK_MAIN="$4" AMUX_TASK_BASE="$(_task_base_of "$1")" bash -c "$cmd")
+}
+# landed | open | unmeasured. A squash merge leaves none of the branch's commits on
+# the base, so what is asked is whether merging it would still change anything.
+_task_landed() { # <worktree> <base>
+  local tree
+  git -C "$1" merge-base --is-ancestor HEAD "origin/$2" 2>/dev/null && { echo landed; return; }
+  tree="$(git -C "$1" merge-tree --write-tree "origin/$2" HEAD 2>/dev/null)" || {
+    # Later work on the same lines conflicts. GitHub's own record settles that.
+    [ "$(cd "$1" && gh pr view --json state,headRefOid --jq '.state+" "+.headRefOid' 2>/dev/null)" = "MERGED $(git -C "$1" rev-parse HEAD)" ] && echo landed || echo open
+    return; }
+  [ "$(printf '%s' "$tree" | head -1)" = "$(git -C "$1" rev-parse "origin/$2^{tree}")" ] && echo landed || echo open
+}
+
+cmd_new() {
+  local task="" base="" worker=1 main repo wt branch prefix worker_name agent=() me="${BASH_SOURCE[0]}" rc=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help) echo "usage: amux new [task] [--base <branch>] [--no-worker] [agent flags...]"; return 0 ;;
+      --base) base="${2:?--base needs a branch}"; shift 2 ;;
+      --no-worker) worker=0; shift ;;
+      -*) agent=("$@"); break ;;
+      *) if [ -n "$task" ]; then agent=("$@"); break; fi; task="$1"; shift ;;
+    esac
+  done
+  main="$(_task_main)" || exit 1
+  _task_check "$main"
+  repo="$(basename "$main")"
+  if [ -z "$task" ]; then
+    local a=(red blue green amber coral golden silver jade ruby bronze) noun=(house river forest castle garden bridge tower meadow harbor island)
+    task="${a[$((RANDOM % 10))]}-${noun[$((RANDOM % 10))]}-$(printf '%05d' "$RANDOM")"
+  fi
+  # Lowercase: two branches that differ only in case are one file on macOS.
+  task="$(printf '%s' "$task" | tr '[:upper:]' '[:lower:]')"
+  prefix="$(git -C "$main" config --get amux.branchPrefix 2>/dev/null)" || true
+  branch="${prefix:+${prefix%/}/}$task"
+  git check-ref-format "refs/heads/$branch" || die "'$task' cannot be a branch name"
+  worker_name="$(printf '%s' "$task" | sed 's/[^a-z0-9_-]/-/g')"
+  wt="$(_task_conf "$main" worktree)" || wt='../{repo}--{task}'
+  wt="${wt//\{repo\}/$repo}"; wt="${wt//\{task\}/$worker_name}"
+  case "$wt" in \~/*) wt="$HOME/${wt#\~/}" ;; /*) ;; *) wt="$main/$wt" ;; esac
+  # Everything that could clash is asked first, so a refusal leaves nothing behind.
+  [ ! -e "$wt" ] || die "$wt already exists"
+  [ "$worker" = 0 ] || [ ! -f "$CC_SESSIONS/$worker_name.env" ] || die "a worker named '$worker_name' already exists"
+  git -C "$main" show-ref --verify --quiet "refs/heads/$branch" && die "branch '$branch' already exists"
+  [ -n "$base" ] || base="$(_task_base "$main")" || exit 1
+  _task_fetch "$main" "$base"
+  mkdir -p "$(dirname "$wt")"
+  # --no-track: a first push must not aim at the shared branch.
+  git -C "$main" worktree add -q --no-track -b "$branch" "$wt" "origin/$base" || die "git could not make the worktree"
+  wt="$(cd "$wt" && pwd -P)"
+  printf 'base=%s\ntask=%s\n' "$base" "$task" > "$(_task_note "$wt")"
+  echo "$task: $wt"
+  echo "  branch $branch from origin/$base"
+  if ! _task_hook "$wt" setup "$task" "$main"; then
+    echo "${RED}setup failed${RESET}; the worktree is kept and no worker was started." >&2
+    echo "  Fix it, then: amux refresh $worker_name   or remove it: amux done $worker_name" >&2
+    return 1
+  fi
+  [ "$worker" = 1 ] || return 0
+  if [ ${#agent[@]} -eq 0 ]; then
+    local own; own="$(_task_conf "$main" agent)" || true
+    # shellcheck disable=SC2206  # flags, split as a shell would
+    [ -z "$own" ] || agent=($own)
+  fi
+  "$me" register "$worker_name" --dir "$wt" ${agent[@]+"${agent[@]}"} >/dev/null && "$me" start "$worker_name" --detach || rc=$?
+  [ "$rc" = 0 ] && echo "  worker $worker_name (amux attach $worker_name)" || echo "  the worktree is ready; its worker did not start" >&2
+  return "$rc"
+}
+
+cmd_tasks() {
+  local main d="" line head branch base state dirty worker json=0 out="" f
+  [ "${1:-}" != --json ] || json=1
+  main="$(_task_main)" || exit 1
+  git -C "$main" fetch -q origin 2>/dev/null || echo "  (origin could not be reached; states are as of the last fetch)" >&2
+  while IFS= read -r line; do
+    case "$line" in "worktree "*) d="${line#worktree }" ;; *) continue ;; esac
+    [ "$d" != "$main" ] && [ -d "$d" ] || continue
+    branch="$(git -C "$d" branch --show-current)"; base="$(_task_base_of "$d")"
+    state="$(_task_landed "$d" "$base")"
+    head="$(git -C "$d" rev-list --count "origin/$base..HEAD" 2>/dev/null || echo '?')"
+    [ "$state" != landed ] || [ "$(git -C "$d" rev-parse HEAD)" != "$(git -C "$d" merge-base HEAD "origin/$base")" ] || [ "$head" != 0 ] || state="no commits"
+    dirty="$(git -C "$d" status --porcelain 2>/dev/null | grep -c . || true)"
+    worker="$(_task_workers "$d" | paste -sd, -)"
+    out+="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(basename "$d")" "${branch:-detached}" "$base" "$state" "$head" "$dirty" "${worker:--}")"$'\n'
+  done < <(git -C "$main" worktree list --porcelain)
+  if [ "$json" = 1 ]; then
+    printf '%s' "$out" | python3 -c 'import json,sys
+k=("folder","branch","base","state","commits","uncommitted","worker")
+print(json.dumps([dict(zip(k,l.rstrip("\n").split("\t"))) for l in sys.stdin]))'
+  elif [ -z "$out" ]; then echo "No tasks. Start one: amux new <task>"
+  else printf 'FOLDER\tBRANCH\tBASE\tSTATE\tCOMMITS\tUNCOMMITTED\tWORKER\n%s' "$out" | column -t -s "$(printf '\t')"; fi
+}
+
+cmd_refresh() {
+  local main wt base
+  [ -n "${1:-}" ] || die "usage: amux refresh <task>"
+  main="$(_task_main)" || exit 1
+  wt="$(_task_dir "$main" "$1")" || die "no worktree for '$1' (amux tasks)"
+  [ -z "$(git -C "$wt" status --porcelain)" ] || die "$1 has uncommitted work; commit it first"
+  base="$(_task_base_of "$wt")"
+  _task_fetch "$wt" "$base"
+  if ! git -C "$wt" rebase -q "origin/$base" 2>/dev/null; then
+    git -C "$wt" rebase --abort 2>/dev/null
+    die "$1 conflicts with origin/$base; nothing was changed. Rebase it by hand in $wt"
+  fi
+  echo "$1: on origin/$base as of $(git -C "$wt" log -1 --format='%h' "origin/$base")"
+  _task_hook "$wt" refresh "$1" "$main" || die "refresh failed in $wt"
+}
+
+cmd_done() {
+  local task="" park=0 main wt base state branch left pids workers me="${BASH_SOURCE[0]}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help) echo "usage: amux done <task> [--park]   (--park: remove the worktree, keep the unmerged branch)"; return 0 ;;
+      --park) park=1; shift ;;
+      *) task="$1"; shift ;;
+    esac
+  done
+  [ -n "$task" ] || die "usage: amux done <task> [--park]"
+  main="$(_task_main)" || exit 1
+  wt="$(_task_dir "$main" "$task")" || die "no worktree for '$task' (amux tasks)"
+  [ "$wt" != "$main" ] || die "that is the main checkout"
+  left="$(git -C "$wt" status --porcelain --ignore-submodules=none)"
+  [ -z "$left" ] || die "$task has uncommitted work, so nothing was removed:"$'\n'"$left"
+  base="$(_task_base_of "$wt")"; branch="$(git -C "$wt" branch --show-current)"
+  git -C "$main" fetch -q origin "$base" 2>/dev/null || true
+  state="$(_task_landed "$wt" "$base")"
+  if [ "$state" != landed ] && [ "$park" = 0 ]; then
+    die "$task has $(git -C "$wt" rev-list --count "origin/$base..HEAD") commit(s) that are not on origin/$base, so nothing was removed. Merge them, or keep the branch and drop the worktree: amux done $task --park"
+  fi
+  workers="$(_task_workers "$wt")"
+  [ "$(printf '%s' "$workers" | grep -c '')" -le 1 ] || die "more than one worker is in $wt, so nothing was removed. Remove the ones you are finished with (amux rm <worker>), then run this again:"$'\n'"$workers"
+  _task_hook "$wt" teardown "$task" "$main" || die "teardown failed, so nothing was removed"
+  if [ -n "$workers" ]; then
+    printf 'y\n' | "$me" rm "$workers" >/dev/null || die "the worker '$workers' could not be removed, so its worktree was kept"
+  fi
+  # A dev server left running in a folder that is about to go.
+  pids="$(lsof -a -d cwd -Fpn 2>/dev/null | awk -v d="$wt" '/^p/{p=substr($0,2)} /^n/{n=substr($0,2); if (n==d || index(n,d"/")==1) print p}' | grep -vx "$$" || true)"
+  # shellcheck disable=SC2086  # a list of pids
+  [ -z "$pids" ] || { echo "  stopping $(printf '%s\n' $pids | grep -c .) process(es) still running there"; kill $pids 2>/dev/null || true; }
+  warn_if_worktree_dirty "$wt" # the teardown step may have left something
+  # --force only gets past submodules and ignored files; uncommitted work was refused above.
+  git -C "$main" worktree remove --force "$wt" || die "git could not remove $wt"
+  if [ "$state" = landed ] && [ -n "$branch" ]; then
+    git -C "$main" branch -q -D "$branch" && echo "$task: merged and removed"
+  else
+    echo "$task: worktree removed; branch $branch is kept"
+  fi
+}
+
 cmd_exec() {
   # Register + start in one step
   local name="${1:-}"
@@ -8830,6 +9076,10 @@ ${BOLD}Worker management:${RESET}
   amux start <name> [--detach]   Start a registered worker in tmux (-d = don't attach)
                                 (--dry-run: print the command without spawning)
   amux exec <name> [flags]       Register + start in one step
+  amux new [task] [agent flags]  A worktree and branch from the repo's own base branch, its setup, and
+                                 a worker in it. The repo's steps are in .amux/repo.conf
+  amux tasks | refresh <task>    Every task's branch and state; one task onto the base as it is now
+  amux done <task> [--park]      Teardown and removal, once nothing would be lost
   amux stop <name>               Stop a running worker
   amux rm <name>                 Remove a worker (stops if running)
   amux fresh <name> [-y]         Restart the worker on a NEW conversation
@@ -21349,6 +21599,10 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     register|reg)     shift; cmd_register "$@" ;;
     worktree|wt)      shift; cmd_worktree "$@" ;;
     worktrees)        shift; cmd_worktrees "$@" ;;
+    new)              shift; cmd_new "$@" ;;
+    tasks)            shift; cmd_tasks "$@" ;;
+    refresh)          shift; cmd_refresh "$@" ;;
+    done)             shift; cmd_done "$@" ;;
     start)            shift; cmd_start "$@" ;;
     exec|run)         shift; cmd_exec "$@" ;;
     attach|a)         shift; cmd_attach "$@" ;;

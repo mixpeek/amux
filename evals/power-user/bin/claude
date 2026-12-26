@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Stands in for Claude Code: writes down exactly how it was started, then waits."""
+import json
+import os
+import sys
+import time
+
+if '--version' in sys.argv:
+    print('2.1.358 (Claude Code)')
+    sys.exit(0)
+rec = {'argv': sys.argv[1:], 'cwd': os.getcwd(), 'env': dict(os.environ), 'files': {}}
+for i, a in enumerate(sys.argv[:-1]):
+    if a in ('--settings', '--append-system-prompt-file', '--mcp-config'):
+        v = sys.argv[i + 1]
+        rec['files'][a] = open(v).read() if os.path.isfile(v) else v
+out = os.path.join(os.environ['EVAL_LOG'], 'claude-%d.json' % time.time_ns())
+with open(out + '.tmp', 'w') as f:
+    json.dump(rec, f)
+os.rename(out + '.tmp', out)
+print('Claude Code v2.1.358\n\n\u276f \n\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)', flush=True)
+while True:
+    if not sys.stdin.readline():
+        time.sleep(1)

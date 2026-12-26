@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Stands in for GitHub: one JSON file of pull requests, in the shapes `gh --json` prints."""
+import json
+import os
+import subprocess
+import sys
+
+db = os.environ['EVAL_LOG'] + '/prs.json'
+prs = json.load(open(db)) if os.path.exists(db) else []
+a = sys.argv[1:]
+with open(os.environ['EVAL_LOG'] + '/gh-calls.log', 'a') as f:
+    f.write(json.dumps(a) + '\n')
+
+
+def opt(*names):
+    return next((a[i + 1] for i, x in enumerate(a[:-1]) if x in names), None)
+
+
+branch = subprocess.run(['git', 'branch', '--show-current'], capture_output=True, text=True).stdout.strip()
+if a[:2] == ['pr', 'create']:
+    n = 100 + len(prs)
+    prs.append({'number': n, 'headRefName': opt('--head', '-H') or branch, 'baseRefName': opt('--base', '-B') or 'staging', 'state': 'OPEN',
+                'title': opt('--title', '-t') or 'untitled', 'url': 'https://github.example/pr/%d' % n, 'isDraft': False, 'reviewDecision': '',
+                'mergeStateStatus': 'BLOCKED', 'mergeable': 'MERGEABLE', 'statusCheckRollup': [], 'mergedAt': None, 'mergeCommit': None,
+                'comments': [], 'reviews': []})
+    json.dump(prs, open(db, 'w'))
+    print(prs[-1]['url'])
+elif a[:2] == ['pr', 'list']:
+    head, state = opt('--head', '-H'), (opt('--state', '-s') or 'open').upper()
+    print(json.dumps([p for p in prs if (not head or p['headRefName'] == head) and state in ('ALL', p['state'])]))
+elif a[:2] == ['pr', 'view']:
+    ref = a[2] if len(a) > 2 and not a[2].startswith('-') else branch
+    hit = [p for p in prs if ref in (str(p['number']), p['headRefName'], p['url'])]
+    if not hit:
+        sys.exit('no pull requests found for branch "%s"' % ref)
+    print(json.dumps(hit[-1]))
+elif a[:2] == ['auth', 'status']:
+    print('Logged in to github.example')
+else:
+    sys.exit('gh stand-in: %r is not covered' % a)
