@@ -136,6 +136,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_CAPTURE_RECONCILE", SF, "reconcile captured prompts against the board"),
     k("AMUX_CHAT_MODEL", SO, "model a chat worker runs"),
     k("AMUX_CLAUDE_CMD", PO, "custom Claude Code launch command"),
+    k("AMUX_CLAUDE_REDUCED_MOTION", SF, "start Claude workers with its animations (seasonal snow, spinner frames) held still; 0 leaves them on"),
     k("AMUX_COMMAND_LIFECYCLE", SF, "file owner prompts as board cards"),
     k("AMUX_COMMIT_GUARD", PO, "commit guard mode"),
     k("AMUX_COMPUTER", PF, "computer-use backend for this worker"),

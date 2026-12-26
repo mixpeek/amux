@@ -3607,12 +3607,13 @@ pub(crate) fn has_current_api_error(raw_output: &str) -> bool {
 /// evidence is THIS detector) could never fire. Recognise the frame by its
 /// SHAPE, not its glyph: a verb ending in … plus the elapsed-time
 /// parenthetical only the spinner line carries. A prose bullet quoting an
-/// ellipsis has no `(21m 48s` suffix.
+/// ellipsis has no `(21m 48s` suffix. With reduced motion (amux's launch
+/// default, `cli_sandbox::with_reduced_motion`) the row holds a still `●`.
 fn is_plain_spinner_line(s: &str) -> bool {
     let Some(first) = s.chars().next() else {
         return false;
     };
-    (first == '\u{b7}' || first == '*')
+    matches!(first, '\u{b7}' | '*' | '\u{25cf}')
         && s.contains('\u{2026}')
         && cached_re!(r"\((\d+h )?(\d+m )?\d+s\b").is_match(s)
 }
@@ -19324,6 +19325,8 @@ async fn start_session_inner(
     // get it too (A9); empty unless AMUX_CLI_SANDBOX=enforce on a Claude lane.
     let sandbox_opts = super::cli_sandbox::launch_opts(
         &home(), name, &provider, std::path::Path::new(&work_dir));
+    let sandbox_opts = super::cli_sandbox::with_reduced_motion(
+        &home(), name, &provider, sandbox_opts, &[&default_flags, &flags, extra_flags]);
     // The model an opencode worker was created with, lifted OUT of the flags
     // before they become argv: the TUI rejects `--model` (usage + exit 1,
     // measured 2026-10-27) and would never start. It is re-attached to the
@@ -61504,6 +61507,16 @@ mod plain_spinner_tests {
     fn the_asterisk_phase_with_a_short_timer_reads_active() {
         let f = "  * Reticulating\u{2026} (3s \u{b7} esc to interrupt)\n\u{276f}\u{a0}\n";
         assert_eq!(detect_claude_status(f), "active");
+    }
+
+    #[test]
+    fn the_still_reduced_motion_spinner_reads_active() {
+        // Captured from Claude Code 2.1.358 with prefersReducedMotion. No
+        // interrupt hint on the bar here, so the row is the only signal.
+        let f = "\u{25cf} Effecting\u{2026} (14s \u{b7} \u{2193} 161 tokens)\n\u{2500}\u{2500}\n\u{276f}\u{a0}\n\u{2500}\u{2500}\n  \u{23f5}\u{23f5} auto mode on (shift+tab to cycle)\n";
+        assert_eq!(detect_claude_status(f), "active");
+        let prose = "\u{25cf} first point\u{2026} continued below\n\u{2500}\u{2500}\n\u{276f}\u{a0}\n";
+        assert_eq!(detect_claude_status(prose), "idle");
     }
 
     #[test]
