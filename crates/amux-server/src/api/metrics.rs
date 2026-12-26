@@ -21,6 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/host/series", axum::routing::get(super::host_series::series))
         .route("/host/moment", axum::routing::get(super::host_series::moment))
         .route("/host/pressure", axum::routing::get(host_pressure))
+        .route("/host/action", axum::routing::post(host_action))
         .route("/fleet", axum::routing::get(fleet))
         .route("/telemetry", axum::routing::get(telemetry))
         .route("/replay", axum::routing::get(replay))
@@ -144,6 +145,37 @@ async fn host_pressure() -> Response {
             "level": null,
         }))
         .into_response(),
+    }
+}
+
+/// POST /api/metrics/host/action — owner actions on processes surfaced by
+/// the host pressure modal: `renice` (lower priority) for unattributed
+/// processes amux does not own.
+///
+/// Body: `{"action":"renice","pid":1234}`.
+/// Workers are managed through their own lifecycle endpoints; this is for
+/// everything else the modal shows (apps, detached processes).
+async fn host_action(Json(body): Json<serde_json::Value>) -> Response {
+    let action = body["action"].as_str().unwrap_or("");
+    let pid = body["pid"].as_u64().unwrap_or(0) as u32;
+    if pid == 0 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"pid is required"}))).into_response();
+    }
+    let server_pid = std::process::id();
+    if pid == server_pid || pid == 1 {
+        return (StatusCode::FORBIDDEN, Json(json!({"error":"cannot act on this process"}))).into_response();
+    }
+    match action {
+        "renice" => {
+            match crate::runtime_jobs::host_guard::renice(pid) {
+                Ok(()) => {
+                    tracing::info!(target: "amux::host_action", verdict = "host_action_renice", pid, "owner reniced process via dashboard");
+                    Json(json!({"ok":true,"action":"renice","pid":pid})).into_response()
+                }
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":e,"action":"renice","pid":pid}))).into_response(),
+            }
+        }
+        _ => (StatusCode::BAD_REQUEST, Json(json!({"error":"unknown action","known":["renice"]}))).into_response(),
     }
 }
 

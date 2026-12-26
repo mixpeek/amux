@@ -11475,12 +11475,13 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
   #file-overlay .file-subpath.clickable { min-height: 0; padding: var(--space-0-5) 0 var(--space-1); }
 }
 
-/* Host pressure dialog: each suggested fix with its command and actions. */
-.host-fix-list li p { margin: 0 0 var(--space-1-5); }
+/* Host pressure dialog: each suggested fix with its action buttons. */
+.host-fix-list li p { margin: var(--space-1) 0 0; }
+.host-fix-actions { display: flex; flex-wrap: wrap; gap: var(--space-1-5); margin-top: var(--space-2); }
 .host-fix-row { display: flex; flex-wrap: wrap; gap: var(--space-1-5); align-items: center; }
 .host-fix-cmd { flex: 1 1 220px; min-width: 0; overflow-x: auto; white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-sm);
   background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--space-1-5) var(--space-2); }
-@media (max-width: 600px) { .host-fix-row .btn { min-height: 44px; } }
+@media (max-width: 600px) { .host-fix-actions .btn, .host-fix-row .btn { min-height: 44px; } }
 
 /* Composer resize grip (top-left corner of the peek's message box): drag it
    up or down to set the box's height. A hand-set height IS the height, in

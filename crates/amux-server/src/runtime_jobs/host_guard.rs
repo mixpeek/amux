@@ -1101,7 +1101,7 @@ fn memory_holders_tick(procs: &[Proc], panes: &HashMap<u32, String>, self_pid: u
     Some(snap)
 }
 
-fn renice(pid: u32) -> Result<(), String> {
+pub fn renice(pid: u32) -> Result<(), String> {
     let out = std::process::Command::new("renice")
         .args(["-n", &RENICE_TO.to_string(), "-p", &pid.to_string()])
         .output()

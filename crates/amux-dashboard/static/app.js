@@ -14641,42 +14641,52 @@ function _hostPressurePill() {
   pill.setAttribute('aria-label', 'Host ' + level + ': ' + (p.reasons || []).join(', '));
 }
 // What to do about it (owner, 2026-10-17, MSG-90406: "this should give me a
-// suggested action to run to fix it"). Built from the same sample the dialog
-// shows: the biggest consumers first, each with the one step that addresses
-// it. Workers get a Pause button; anything outside amux gets a command to
-// copy, because amux does not stop processes it does not own.
+// suggested action to run to fix it"; owner, 2026-12-26: "make them all
+// actionable via buttons"). Each suggestion carries an `actions` array of
+// {label, type, ...} so the modal renders a button per action. Types:
+//   pause  — pause a worker (existing lifecycle API)
+//   renice — lower a process's priority (POST /api/metrics/host/action)
+//   copy   — fallback: copy a command to clipboard (VMs, already-low)
 function _hostPressureSuggestions(p) {
   const u = p.utilization || {};
   const cores = x => (x / 100).toFixed(1) + ' cores';
   const out = [];
   (u.workers || []).filter(w => w.cpu_percent >= 150).sort((a, b) => b.cpu_percent - a.cpu_percent).slice(0, 2).forEach(w => out.push({
-    cpu: w.cpu_percent, text: 'Worker ' + w.name + ' is using ' + cores(w.cpu_percent) + '. Pause it if it can wait.',
-    cmd: 'amux pause ' + w.name, pause: w.name }));
+    cpu: w.cpu_percent, name: w.name, text: 'Using ' + cores(w.cpu_percent) + '. Pause it if it can wait.',
+    actions: [{ label: 'Pause worker', type: 'pause', session: w.name }] }));
   (u.top_unattributed || []).filter(o => o.cpu_percent >= 100).slice(0, 3).forEach(o => {
     const prog = (o.command || '').split('/').pop().slice(0, 60) || 'pid ' + o.root_pid;
-    if (o.kind === 'vm') out.push({ cpu: o.cpu_percent, text: 'A virtual machine (Docker or another VM) is using ' + cores(o.cpu_percent)
-      + '. Stop the containers you are not using.', cmd: 'docker ps --format "{{.Names}}  {{.Status}}"   # then: docker stop <name>' });
-    else if (o.kind === 'detached' || o.kind === 'apps') {
-      // Name the busiest process in the tree, not its root: the root is often
-      // a shell or a service that uses nothing itself (2026-10-27: a deploy
-      // build's rustc at 181% was shown as "systemd" with a renice of the
-      // service manager, which would not have slowed the build at all).
+    if (o.kind === 'vm') {
+      out.push({ cpu: o.cpu_percent, name: 'Docker / VM', text: 'Using ' + cores(o.cpu_percent) + '. Stop the containers you do not need.',
+        actions: [{ label: 'Copy command', type: 'copy', cmd: 'docker ps --format "{{.Names}}  {{.Status}}"   # then: docker stop <name>' }] });
+    } else if (o.kind === 'detached' || o.kind === 'apps') {
       const pid = o.top_pid || o.root_pid;
       const hot = (o.top_command || '').split('/').pop().slice(0, 60) || prog;
-      const what = hot === prog ? prog : hot + ' (pid ' + pid + ', under ' + prog + ')';
-      const intro = (o.kind === 'apps' ? 'The app ' : 'A process no worker owns, ') + what + ', is using ' + cores(o.cpu_percent) + '. ';
-      if ((o.top_nice || 0) >= 10) out.push({ cpu: o.cpu_percent, text: intro + 'It already runs at low priority (nice ' + o.top_nice
-        + '), so it yields to workers; it still adds to the load. Stop it if you do not need it now.', cmd: 'ps -o pid,ni,etime,args -p ' + pid });
-      else out.push({ cpu: o.cpu_percent, text: intro + 'Lower its priority, or quit it if you do not need it.', cmd: 'renice -n 10 -p ' + pid });
+      const what = hot === prog ? prog : hot;
+      if ((o.top_nice || 0) >= 10) {
+        out.push({ cpu: o.cpu_percent, name: what, text: 'Using ' + cores(o.cpu_percent) + ', already at low priority (nice ' + o.top_nice + '). It yields to workers but still adds load.',
+          actions: [{ label: 'Copy pid info', type: 'copy', cmd: 'ps -o pid,ni,etime,args -p ' + pid }] });
+      } else {
+        out.push({ cpu: o.cpu_percent, name: what, text: 'Using ' + cores(o.cpu_percent) + '. Lower its priority so workers run first.',
+          actions: [
+            { label: 'Lower priority', type: 'renice', pid },
+            { label: 'Copy command', type: 'copy', cmd: 'renice -n 10 -p ' + pid },
+          ] });
+      }
     }
   });
   out.sort((a, b) => b.cpu - a.cpu);
-  if (!out.length && p.level && p.level !== 'ok') out.push({ text: 'Nothing single stands out: the load is spread across many small processes. See the full split.', cmd: 'amux resources' });
   return out;
 }
 
-// Each suggested step with its command (`cmd`), the worker it opens (`open`) or
-// pauses (`pause`), or the Metrics tab that deals with it (`tab`, `label`).
+function _hostFixActionHtml(a) {
+  if (a.type === 'pause') return '<button class="btn btn-sm primary" data-host-fix-pause="' + esc(a.session) + '">' + esc(a.label) + '</button>';
+  if (a.type === 'renice') return '<button class="btn btn-sm primary" data-host-fix-renice="' + a.pid + '">' + esc(a.label) + '</button>';
+  if (a.type === 'copy') return '<button class="btn btn-sm" data-host-fix-copy="' + esc(a.cmd) + '">' + esc(a.label) + '</button>';
+  return '';
+}
+
+// Metrics tab todo items use the old {text, cmd, pause, open, tab} shape.
 function _hostFixListHtml(fixes) {
   return '<ul class="chip-detail-list host-fix-list">' + fixes.map(f =>
     '<li><p>' + esc(f.text) + '</p><div class="host-fix-row">'
@@ -14692,18 +14702,22 @@ function showHostPressure() {
   const r = p.readings || {};
   const squeezed = (p.profile || {}).squeezed;
   let html = (squeezed ? '<p>' + esc(squeezed) + '. The computer is not full: macOS is holding these back.</p>' : '')
-    + '<ul class="chip-detail-list">' + ((p.reasons || []).map(x => '<li>' + esc(x) + '</li>').join('') || '<li>No pressure.</li>') + '</ul>';
-  const fixes = _hostPressureSuggestions(p);
-  if (fixes.length) html += '<h4>Suggested fix</h4>' + _hostFixListHtml(fixes);
-  html += '<p class="ui-help">Load ' + (r.load5 != null ? r.load5.toFixed(1) : '?') + ' on ' + (r.ncpu || '?') + ' cores · memory level '
+    + '<p class="ui-help">Load ' + (r.load5 != null ? r.load5.toFixed(1) : '?') + ' on ' + (r.ncpu || '?') + ' cores · memory level '
     + (r.mem_level ?? '?') + ' · ' + (r.disk_free_gb != null ? Math.round(r.disk_free_gb) + ' GiB free' : 'disk ?') + '</p>';
-  if (p.level === 'critical') html += '<p>Automated dispatch, schedules and worker starts are paused until this eases. Your own actions are not affected.</p>';
-  // Who is using the CPU: workers, and where the rest is, so the remainder is
-  // never read as zero (host_guard::utilization).
+  if (p.level === 'critical') html += '<p class="ui-help ic-err">Automated dispatch, schedules and worker starts are paused until this eases.</p>';
+  const fixes = _hostPressureSuggestions(p);
+  if (fixes.length) {
+    html += '<h4>Actions</h4><ul class="chip-detail-list host-fix-list">' + fixes.map(f =>
+      '<li><div class="chip-detail-row"><strong>' + esc(f.name || '') + '</strong><span class="ui-help">'
+      + esc(Math.round(f.cpu / 100 * 10) / 10 + ' cores') + '</span></div>'
+      + '<p class="ui-help">' + esc(f.text) + '</p>'
+      + '<div class="host-fix-actions">' + f.actions.map(_hostFixActionHtml).join('') + '</div>'
+      + '</li>').join('') + '</ul>';
+  }
   const u = p.utilization;
   if (u) {
     const pct = x => Math.round(x) + '%';
-    html += '<h4>Who is using the CPU</h4><p class="ui-help">' + esc(pct(u.cpu_percent_total) + ' of ' + pct(u.capacity_percent) + ' busy · workers '
+    html += '<h4>CPU breakdown</h4><p class="ui-help">' + esc(pct(u.cpu_percent_total) + ' of ' + pct(u.capacity_percent) + ' busy · workers '
       + pct(u.workers_cpu_percent) + ' · everything else ' + pct(u.unattributed_cpu_percent)) + '</p><ul class="chip-detail-list">'
       + (u.workers || []).filter(w => w.cpu_percent >= 10).slice(0, 8).map(w => '<li><div class="chip-detail-row"><strong>' + esc(w.name)
         + '</strong><span class="ui-help">' + esc(pct(w.cpu_percent) + ' · ' + (w.rss_mb / 1024).toFixed(1) + ' GB · ' + w.n_processes + ' procs') + '</span></div></li>').join('')
@@ -14725,11 +14739,29 @@ document.addEventListener('click', e => {
     e.stopPropagation();
     const cmd = copy.dataset.hostFixCopy;
     (navigator.clipboard ? navigator.clipboard.writeText(cmd) : Promise.reject())
-      .then(() => showToast('Copied: ' + cmd), () => showToast('Copy failed; select the command and copy it'));
+      .then(() => showToast('Copied'), () => showToast('Copy failed; select the command and copy it'));
     return;
   }
   const pause = e.target.closest?.('[data-host-fix-pause]');
-  if (pause) { e.stopPropagation(); pause.disabled = true; pauseWorker(pause.dataset.hostFixPause); }
+  if (pause) {
+    e.stopPropagation(); pause.disabled = true; pause.textContent = 'Pausing\u2026';
+    pauseWorker(pause.dataset.hostFixPause);
+    return;
+  }
+  const renice = e.target.closest?.('[data-host-fix-renice]');
+  if (renice) {
+    e.stopPropagation(); renice.disabled = true; renice.textContent = 'Lowering\u2026';
+    const pid = Number(renice.dataset.hostFixRenice);
+    apiCall(API + '/api/metrics/host/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'renice', pid })
+    }).then(async r => {
+      if (r && r.ok) { renice.textContent = 'Done'; showToast('Lowered priority of pid ' + pid); }
+      else if (r) { renice.disabled = false; renice.textContent = 'Lower priority'; }
+      else { renice.disabled = false; renice.textContent = 'Lower priority'; }
+    }).catch(() => { renice.disabled = false; renice.textContent = 'Lower priority'; });
+    return;
+  }
 });
 // FLEET-WIDE POLLS RUN IN ONE SHOWN PAGE, NOT IN EVERY COPY (2026-12-09). One
 // Mac app ran ~29 dashboards (tabs, Workspace tiles, split panes), and every
