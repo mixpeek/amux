@@ -60,6 +60,7 @@ order="$(grep ' enqueue' "$T/runs" | sed '1,4d; s/[0-9].*//' | tr '\n' ' ')"
 ok "the quick ones, which came later, were judged first ($order)" '[ "$order" = "quick quick quick slow slow slow " ]'
 ok "the slow ones ride at once, not after AMUX_LAND_UNJUDGED_MAX_S, and none is called a pass" \
   'till "[ \$(lines verdict=land_unjudged_rides) = 3 ]" && ! grep -q "slow.*result=pass" "$log"'
+ok "the second timeout itself ends it, with no wait for another recheck" '! grep -q "slow.*verdict=land_unjudged_rechecked result=unjudged" "$log"'
 sleep 10
 ok "nothing is tried a third time" '[ "$(tries)" = 6 ]'
 rm -f "$T/gate"
