@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { sites, problems, leftovers, inventory } from '../scripts/async-audit.mjs';
+import { sites, problems, leftovers, inherited, inventory } from '../scripts/async-audit.mjs';
 
 const code = `pub async fn install() {
     tokio::spawn(async move { go().await });
@@ -29,6 +29,13 @@ test('an unlisted one and one with no reason are refused; one that is gone is on
   const gone = { ...listed, 'x.rs gone': listed['x.rs after'] };
   assert.deepEqual([problems(found, gone), leftovers(found, gone)], [[], ['x.rs gone']]);
   assert.match(problems(found, { ...listed, 'x.rs after': { class: 'stream', why: '' } })[0], /needs one of/);
+});
+test('only the change that adds one is refused', () => {
+  const found = sites(code, 'x.rs'), old = code.replace('fn after() {', 'fn after() {}\nfn other() {');
+  assert.deepEqual(inherited(found, {}, () => code).map(s => s.fn), ['install', 'after'], 'already on main');
+  assert.deepEqual(inherited(found, {}, () => old).map(s => s.fn), ['install'], 'after is new here');
+  assert.deepEqual(inherited(found, {}, () => ''), [], 'a new file');
+  assert.equal(inherited(found, {}, () => null).length, 2, 'main cannot be read');
 });
 test('every one in this tree is listed and the page is current', () => {
   assert.ok(inventory().length > 50, 'the scan read the server');

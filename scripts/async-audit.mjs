@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Every place the server's API starts work that outlives the request that asked
 // for it, and what a person sees of it (docs/design/background-operations.md).
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +63,22 @@ export function problems(found, register) {
   ];
 }
 
+/** The unlisted ones this change did not add. Main moves while a change waits to land, so
+ *  a job somebody else landed is said, and only the change that adds one is refused.
+ *  `before(file)`: that file on main, '' when it is new there, null when it cannot be read. */
+export function inherited(found, register, before) {
+  const had = new Map();
+  const old = f => { if (!had.has(f)) { const t = before(f); had.set(f, t === null ? null : new Set(sites(t, f).map(s => s.fn))); } return had.get(f); };
+  return found.filter(s => !register[s.file + ' ' + s.fn]).filter(s => { const o = old(s.file); return o === null || o.has(s.fn); });
+}
+function onMain() {
+  const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 });
+  let base;
+  try { base = git('merge-base', 'HEAD', 'origin/main').trim(); } catch { return () => null; }   // a shallow clone: nothing to compare with
+  const files = new Set(git('ls-tree', '-r', '--name-only', base, 'crates/amux-server/src').split('\n'));
+  return f => { const p = 'crates/amux-server/src/' + f; return files.has(p) ? git('show', base + ':' + p) : ''; };
+}
+
 /** Entries whose function is gone or renamed: said, never a failure. The renamed one is
  *  refused above under its new name, and a leftover line harms nobody's push. */
 export function leftovers(found, register) {
@@ -85,12 +102,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const found = inventory();
   const register = JSON.parse(readFileSync(join(ROOT, 'scripts/async-audit.json'), 'utf8'));
   const doc = join(ROOT, 'docs/ux/async-actions-audit.md'), text = document(register);
-  const bad = problems(found, register);
+  const theirs = new Set(problems(found, register).length ? inherited(found, register, onMain()) : []);
+  const bad = problems(found.filter(s => !theirs.has(s)), register);
   if (!process.argv.includes('--check')) writeFileSync(doc, text);
   else if (!existsSync(doc) || readFileSync(doc, 'utf8') !== text) bad.push('docs/ux/async-actions-audit.md is stale: run node scripts/async-audit.mjs');
   for (const b of bad) console.error(b);
+  for (const s of theirs) console.error(`note: ${s.file} ${s.fn} is not in scripts/async-audit.json; this change did not add it.`);
   const old = leftovers(found, register);
   for (const k of old) console.error(`note: scripts/async-audit.json lists "${k}", which starts nothing now. Remove it when convenient.`);
-  console.log('async audit: ' + JSON.stringify({ measured: true, n_considered: found.length, registered: Object.keys(register).length, problems: bad.length, leftovers: old.length }));
+  console.log('async audit: ' + JSON.stringify({ measured: true, n_considered: found.length, registered: Object.keys(register).length, problems: bad.length, inherited: theirs.size, leftovers: old.length }));
   process.exitCode = bad.length ? 1 : 0;
 }
