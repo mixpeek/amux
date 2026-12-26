@@ -54,6 +54,7 @@ accepted). To forget an accepted name, delete baseline.json and rebaseline.
 from __future__ import annotations
 
 import ipaddress
+import math
 import json
 import os
 import re
@@ -568,11 +569,14 @@ def main() -> int:
         print(f"network watch could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     first = base is None or "--rebaseline" in sys.argv
+    snap["no_baseline"] = base is None
     if first:
         base = rebaselined(base, snap)
     global GITHUB_NETS
     GITHUB_NETS = _nets(base.get("github_nets") or STATIC_GITHUB_NETS)
     rows = evaluate(snap, base, reqs)
+    if not dry and snap.get("tailnet_error"):
+        gap_started()  # before delivery, so a failed send cannot delay the clock
     fresh = [r for r in rows if r["key"] not in seen]
     if do_fix and not dry:
         fix(fresh)
@@ -619,7 +623,31 @@ def main() -> int:
 
 
 # A short tailscale outage is logged (exit 4); one this long alerts (exit 2).
-TAILNET_GAP_ALERT_H = float(os.environ.get("NETWORK_WATCH_TAILNET_GAP_ALERT_H", "6"))
+def _gap_hours(raw: str | None) -> float:
+    try:
+        v = float(raw or "6")
+    except ValueError:
+        return 6.0
+    return v if math.isfinite(v) and v >= 0 else 6.0
+
+
+TAILNET_GAP_ALERT_H = _gap_hours(os.environ.get("NETWORK_WATCH_TAILNET_GAP_ALERT_H"))
+
+
+def gap_since() -> float | None:
+    """When the current tailnet gap began, or None. A corrupt record reads as
+    no gap rather than failing every run."""
+    try:
+        v = load("tailnet_gap.json", {})
+        since = float(v.get("since")) if isinstance(v, dict) and v.get("since") is not None else None
+    except (ValueError, TypeError, OSError):
+        return None
+    return since if since is not None and math.isfinite(since) else None
+
+
+def gap_started() -> None:
+    if gap_since() is None:
+        save("tailnet_gap.json", {"since": time.time()})
 
 
 def tailnet_gap_code(snap: dict, record: bool) -> int:
@@ -629,18 +657,22 @@ def tailnet_gap_code(snap: dict, record: bool) -> int:
     normally. Exit 2 on every run woke the owning worker with nothing it could
     act on; a gap that lasts still alerts, because new peers, sharing and serve
     or funnel go unseen while it does."""
-    gap = load("tailnet_gap.json", {})
     if not snap.get("tailnet_error"):
-        if record and gap:
+        if record and (STATE / "tailnet_gap.json").exists():
             save("tailnet_gap.json", {})
         return 0
     now = time.time()
-    since = float(gap.get("since") or now)
-    if record and not gap.get("since"):
+    since = gap_since() or now
+    if record and gap_since() is None:
         save("tailnet_gap.json", {"since": now})
     hours = (now - since) / 3600
     print(f"network watch ran without the tailnet probe for {hours:.1f}h: {snap['tailnet_error']}",
           file=sys.stderr)
+    # With no baseline the run compared the snapshot with itself, so it saw
+    # nothing and must not read as a clean, logged run.
+    if snap.get("no_baseline"):
+        print("network watch has no baseline yet and will not take one without the tailnet", file=sys.stderr)
+        return 2
     return 2 if hours >= TAILNET_GAP_ALERT_H else 4
 
 

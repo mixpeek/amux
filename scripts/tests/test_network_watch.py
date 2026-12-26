@@ -158,7 +158,7 @@ class TailnetProbeFails(unittest.TestCase):
             import io, contextlib
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(nw.main(), 4, "a fresh gap is logged, not alerted")
+                self.assertEqual(nw.main(), 2, "with no baseline nothing was compared, so it alerts")
             self.assertIn("baseline deferred", out.getvalue())
             self.assertTrue((state / "tailnet_gap.json").exists(), "the gap start is recorded")
             # Hours later the same gap alerts.
@@ -168,10 +168,30 @@ class TailnetProbeFails(unittest.TestCase):
             self.assertFalse((state / "baseline.json").exists(), "no first baseline without the tailnet")
             self.assertFalse((state / "cursor.json").exists(), "the cursor is held")
             self.assertTrue((state / "seen.json").exists())
+            nw.save("baseline.json", {"peers": ["n1"], "listeners": [], "egress": []})
+            (state / "tailnet_gap.json").unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(nw.main(), 4, "with a baseline, a fresh gap is logged, not alerted")
         finally:
             nw.STATE, nw.requests_since, nw.github_nets_from_meta, nw.AMUX = real
             sys.argv = saved_argv
             shutil.rmtree(state, ignore_errors=True)
+
+    def test_a_corrupt_gap_record_or_setting_does_not_break_runs(self):
+        state = Path(tempfile.mkdtemp())
+        real = nw.STATE
+        nw.STATE = state
+        try:
+            for junk in ("{not json", "[1, 2]", '{"since": "abc"}', '{"since": null}'):
+                (state / "tailnet_gap.json").write_text(junk)
+                self.assertIsNone(nw.gap_since(), junk)
+                self.assertEqual(nw.tailnet_gap_code({"tailnet_error": ""}, record=True), 0, junk)
+                (state / "tailnet_gap.json").write_text(junk)
+                self.assertEqual(nw.tailnet_gap_code({"tailnet_error": "x"}, record=True), 4, junk)
+        finally:
+            nw.STATE = real
+        for raw, want in (("nan", 6.0), ("inf", 6.0), ("-1", 6.0), ("abc", 6.0), (None, 6.0), ("2", 2.0)):
+            self.assertEqual(nw._gap_hours(raw), want, raw)
 
     def test_a_measured_run_clears_the_gap(self):
         state = Path(tempfile.mkdtemp())
