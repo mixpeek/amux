@@ -38,7 +38,7 @@ function context() {
     amuxTrack: (kind, data) => tracked.push({ kind, ...data }),
     document: { getElementById: id => { if (!elements.has(id)) elements.set(id, { innerHTML: '', textContent: '' }); return elements.get(id); } },
   });
-  for (const n of ['_OUTBOX_NOW', '_OUTBOX_SKIP', '_OUTBOX_METHODS', '_OUTBOX_ANSWER_NOW', '_mdl']) vm.runInContext(decl(n), ctx);
+  for (const n of ['_OUTBOX_ANSWER_NOW_ROUTES', '_OUTBOX_NOW', '_OUTBOX_SKIP', '_OUTBOX_METHODS', '_OUTBOX_ANSWER_NOW', '_mdl']) vm.runInContext(decl(n), ctx);
   for (const n of ['_outboxQueueable', '_outboxAccepted', '_mdlResultView', '_mdlRenderResults']) vm.runInContext(fn(n), ctx);
   // `const` declarations live in the context's script scope, not on its global.
   return { ctx, elements, tracked };

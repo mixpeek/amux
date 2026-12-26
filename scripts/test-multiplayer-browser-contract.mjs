@@ -19,7 +19,9 @@ const cacheVersion = serviceWorker.match(/const CACHE = 'amux-v([^']+)'/)?.[1];
 assert.equal(appVersion, cacheVersion, 'app and service-worker cache versions must move together');
 const skipLine = app.split('\n').find(line => line.startsWith('const _OUTBOX_SKIP = '));
 assert.ok(skipLine, 'dashboard must define the offline-outbox exclusion list');
-const skip = Function(`return ${skipLine.slice(skipLine.indexOf('=') + 1, skipLine.lastIndexOf(';'))}`)();
+// _OUTBOX_SKIP is built from the routes it shares with _OUTBOX_ANSWER_NOW (a3885fdc5).
+const routesLine = app.split('\n').find(line => line.startsWith('const _OUTBOX_ANSWER_NOW_ROUTES = ')) || '';
+const skip = Function(`${routesLine}\nreturn ${skipLine.slice(skipLine.indexOf('=') + 1, skipLine.lastIndexOf(';'))}`)();
 assert.ok(skip.test('/api/gateway/switch-org'),
   'workspace switches must never be replayed later from the offline outbox');
 

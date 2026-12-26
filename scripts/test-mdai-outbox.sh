@@ -57,6 +57,7 @@ function grabFn(name) {
 globalThis.location = { origin: "https://localhost:8824" };
 const geval = eval;
 geval(grabConst("_OUTBOX_NOW").replace(/^const /, "var "));
+geval(grabConst("_OUTBOX_ANSWER_NOW_ROUTES").replace(/^const /, "var "));
 geval(grabConst("_OUTBOX_SKIP").replace(/^const /, "var "));
 geval(grabConst("_OUTBOX_METHODS").replace(/^const /, "var "));
 geval(grabFn("_outboxQueueable"));

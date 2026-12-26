@@ -99,7 +99,9 @@ test('a taken name steps, a changed file is kept beside, and what waited behind 
 });
 test('no secret, keystroke or payment can enter the queue, and what a person writes can', () => {
   const src = readFileSync('crates/amux-dashboard/static/app.js', 'utf8');
-  const re = n => (0, eval)(new RegExp('const ' + n + ' = (/.*/);').exec(src)[1]);
+  // A list is a literal or is built from the routes the outbox lists share (a3885fdc5).
+  const routes = (0, eval)(/^const _OUTBOX_ANSWER_NOW_ROUTES = (.*);$/m.exec(src)[1]);
+  const re = n => Function('_OUTBOX_ANSWER_NOW_ROUTES', 'return ' + new RegExp('^const ' + n + ' = (.*);$', 'm').exec(src)[1])(routes);
   const now = re('_OUTBOX_NOW'), skip = re('_OUTBOX_SKIP'), direct = u => now.test(u) || skip.test(u);
   for (const u of ['/api/vault', '/api/vault/secrets/x/reveal', '/api/settings/env', '/api/connectors', '/api/connectors/slack/credentials', '/api/dictation/config', '/api/gmail/connect', '/api/sessions/w/keys', '/api/sessions/w/git-push', '/api/stripe/checkout', '/api/boxes', '/api/reclaim/quarantine', '/api/pull', '/api/calls/1/dial'])
     assert.ok(direct(u), u);
