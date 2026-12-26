@@ -324,6 +324,9 @@ Each is built once and used by reference, never copied, so work on one part pays
 - A worker's skill travels. Its rights and what it saw do not: each use has the rights of that
   person, worker and app together, and nothing learned from one customer reaches another.
 - What can be computed is computed. A worker is for judgment (A2).
+- **Meta calls are the exception** (owner, 2026-12-26), such as Lookup on highlighted text: one quick
+  question and answer that helps a person use amux, with no tools, no memory and no action taken.
+  They share one helper call and one model setting, so they improve together too.
 
 ## How a change keeps this
 
@@ -342,7 +345,7 @@ write (A14).
 | A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
 | A13 | the server's origin stamp on sends; commit trailers written by the hooks |
 | A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
-| A24 | none yet; the plan has CI count model calls made outside a worker, and the count may only fall |
+| A24 | none yet; the plan has CI count model calls that are neither a worker's nor a listed meta call, and the count may only fall |
 | A23 | none yet; the plan's scorecards are to count old paths still present |
 | A18, A19, A20, A21, A22 | none yet; the five journeys are the acceptance tests to write first. Page apps refuse `ATTACH` (`api/pages.rs`) and keep refusing it: tables are shared through the decision function A19 names |
 

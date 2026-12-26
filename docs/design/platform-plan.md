@@ -119,7 +119,9 @@ Counted on origin/main, 2026-12-26, in `crates/amux-server/src` unless named (te
 
 **Features stop having their own AI.** In `amux-server/src`, 22 files match a direct model call or the
 helper-model setting (a text match, so an upper bound). Each is sorted: judgment goes to a worker, what can
-be computed is computed, and what is left is named with its reason.
+be computed is computed, and a meta call (Lookup on highlighted text, for one) stays a direct call through
+the one shared helper. Meta calls are listed by name; one that gains a tool, a memory or an action becomes
+a worker's job.
 
 **Built-in features become apps.** The board, CRM, files and Craft use the same tables, grants and API a
 user's app gets. If the CRM needs a private door, the platform is missing something. The CRM goes first.
@@ -163,7 +165,7 @@ be built on workers, a worker splits in two:
 - **Where it lands.** The definition as an artifact: step 2. Runs inside the app runner: step 5. Release by
   channel: step 6. Runs on any machine: step 7. Improvement from use: step 9.
 
-**Score:** the share of model calls that go through a worker, the time and cost of one run, memory held by
+**Score:** the share of model calls that go through a worker (listed meta calls left out), the time and cost of one run, memory held by
 idle definitions (target: none), and the lift one better definition gives across all its users. **Test:**
 improve one worker used by three apps. All three get better on their own tests with no change to their
 code. Then ship a worse version: it stops at the small share, and none of the three stays worse.
