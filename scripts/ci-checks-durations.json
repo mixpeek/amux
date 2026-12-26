@@ -1,8 +1,12 @@
 {
  "seconds": {
+  "A Cloud server set up behind an AWS load balancer has no password, no SSH, no sudo and no way back to main": 50.0,
   "A Cloud server's setup sends no invite token that could add a curl option": 4.2,
   "A Cloud server's update, run as root, follows no link a worker planted in its home": 22.8,
+  "A pinned Cloud server installs only a signed image it was told to, and goes back whole when it is wrong": 50.0,
   "A refused test run certifies nothing": 28.7,
+  "A worker on that server reaches the names on its list through the proxy, and nothing else at all": 50.0,
+  "Behind an AWS load balancer, only its signed statement opens the cloud sign-in door": 50.0,
   "Board linked source messages": 0.2,
   "Branch hygiene report and merged-only prune": 0.6,
   "Browser driver executable entrypoint": 0.3,

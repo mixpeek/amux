@@ -3,6 +3,7 @@
 
 Cells:
   1. every plan of the REAL catalogue, 1 to 30 shards, owns each check exactly once
+  1b. no check uses an image or a scratch file another check made
   2. a shard keeps running after a failing check, records it, and exits 1
   3. verify passes a complete, green set of results
   4. verify refuses a missing shard, a duplicate, a failure, a foreign name and a wrong total
@@ -14,6 +15,7 @@ Exit 0 = all pass.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -64,6 +66,29 @@ for n in range(1, 31):
         break
 else:
     check(f"plans of 1..30 shards each own all {len(names)} catalogue checks exactly once", True, True)
+
+# 1b. no check leans on another: shards run steps on different machines. Four Cloud server
+# checks ran an image a fifth step built, and were red (exit 125) wherever it was not (12-25).
+def leaning(steps):
+    """[(what, the step that makes it, a step that only uses it)]: an image one step builds with
+    `docker build -t`, or a $RUNNER_TEMP path one step writes, named in another."""
+    makes, found = {}, []
+    for s in steps:
+        for m in re.findall(r"docker build\b[^\n]*?(?:-t|--tag)[ =]([\w./:-]+)", s["run"]):
+            makes.setdefault(m, s["name"])
+        for m in re.findall(r"(?:-o|>|mkdir(?: -p)?) ?\"?\$\{?RUNNER_TEMP\}?/([\w.-]+)", s["run"]):
+            makes.setdefault(m, s["name"])
+    for what, maker in makes.items():
+        found += [(what, maker, s["name"]) for s in steps
+                  if s["name"] != maker and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(what), s["run"])]
+    return found
+
+
+import yaml
+with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "checks.yml")) as f:
+    check("no catalogue check uses what another one made", leaning(yaml.safe_load(f)["jobs"]["catalogue"]["steps"]), [])
+check("and one that did is named", leaning([{"name": "build", "run": "docker build -q -t my-test ."},
+                                            {"name": "use", "run": "docker run --rm my-test bash x.sh"}]), [("my-test", "build", "use")])
 
 # 2. a shard runs on past a failure
 steps = [{"name": "a passes", "run": "true"},

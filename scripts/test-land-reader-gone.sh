@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A land whose reader has gone still finishes, and says so (amux land_out_guard, land_relay).
 # On 2026-12-25 three lands passed their gate and died on a closed pipe before the push.
-set -uo pipefail
+set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-reader.XXXXXX"); trap 'rm -rf "$T"' EXIT
 export HOME="$T"; mkdir -p "$T/.amux/logs/land"

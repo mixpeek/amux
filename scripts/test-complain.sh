@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # amux complain (MSG-165934): a complaint is one file in the inbox, needs what
 # happened, how to reproduce it and what it cost, and a task gets two.
-set -uo pipefail
+set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 H=$(mktemp -d -t complain-test.XXXXXX)
 trap 'rm -rf "${H:?}"' EXIT

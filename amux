@@ -5172,7 +5172,7 @@ if "ask_type" in ign or "ask_actor" in ign:
       _rc=$?
       # A task just finished: ask for its complaints here, in the output the
       # worker already reads, rather than with a turn of its own (MSG-165934).
-      if [[ "$_rc" -eq 0 && "$status" == done && -n "${AMUX_SESSION:-}" && "${AMUX_COMPLAIN_PROMPT:-1}" != 0 ]]; then
+      if [[ "$_rc" -eq 0 && "$status" == "done" && -n "${AMUX_SESSION:-}" && "${AMUX_COMPLAIN_PROMPT:-1}" != 0 ]]; then
         echo "amux: $id is done. What slowed it down (a flaky test, a broken script, a stale doc)? File the worst one or two, and do not fix them now: amux complain --card $id --what \"...\" --repro \"...\" --cost \"...\"" >&2
       fi
       return "$_rc"
@@ -15534,7 +15534,7 @@ land_gate_fold_ident() {
 # again). Alone always, even when the failure looks like this change's own: the
 # review keeps its findings per change, and `--resolve` needs them under this one.
 land_gate_fold_run() {
-  local slot=$1 dir=$2 me=$3 kind=$4 w id pid top who common c ids="" nl=$'\n' n=0 out="" verb rest stack="" specs="" e2e_s="" took="" rc=0 res=pass
+  local slot=$1 dir=$2 me=$3 kind=$4 w id pid top who common c fold_ids="" nl=$'\n' n=0 out="" verb rest stack="" specs="" e2e_s="" took="" rc=0 res=pass
   local args=(); shift 4
   for w in "$dir"/wait-*; do
     [ -f "$w" ] && [ "$n" -lt "${AMUX_LAND_FOLD_MAX:-4}" ] || continue
@@ -15548,7 +15548,7 @@ land_gate_fold_run() {
     # It took a slot, or ended, between the read and the claim.
     [ -f "$w" ] || { rm -rf -- "$c"; continue; }
     printf '%s\n%s\n' "$me" "$slot" > "$c/by"
-    ids="$ids $id"; args+=("$id" "$top"); n=$((n + 1))
+    fold_ids="$fold_ids $id"; args+=("$id" "$top"); n=$((n + 1))
   done
   [ "$n" -gt 0 ] || return 1
   out="$(python3 "$AMUX_LAND_GATE_FOLD_PY" plan --out "$slot/fold.json" ${kind:+--light} "${args[@]}")" || {
@@ -15562,7 +15562,7 @@ land_gate_fold_run() {
       stack) stack=$id; read -r specs e2e_s <<< "$rest" ;;
     esac
   done <<< "$out"
-  for id in $ids; do
+  for id in $fold_ids; do
     case "$took " in *" $id:"*) [ -z "$stack" ] || continue ;; esac
     rm -rf -- "$dir/fold-$id"
   done
@@ -15608,7 +15608,8 @@ land_relay() { # <log>: stdin to the log and to stdout, for as long as stdin is 
 }
 land_out_guard() { # run once, before a land's first long wait
   [ -z "${AMUX_LAND_RELAYED:-}" ] || return 0
-  local log="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-${AMUX_WORKER:-${AMUX_SESSION:-human}}-$$-output.log"
+  local log
+  log="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-${AMUX_WORKER:-${AMUX_SESSION:-human}}-$$-output.log"
   { [ -p /dev/stdout ] || [ -p /dev/stderr ]; } || return 0
   mkdir -p "${log%/*}" 2>/dev/null && : > "$log" 2>/dev/null || return 0
   [ ! -p /dev/stdout ] || exec > >(land_relay "$log")

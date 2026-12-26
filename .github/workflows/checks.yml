@@ -633,27 +633,25 @@ jobs:
         run: python3 cloud/desktop/test_door_backlog.py
       - name: only public links and the signing page skip the cloud sign-in door
         run: python3 cloud/desktop/test_public_links_path.py
-      # Everything these need goes into one image first; then each runs with no network at all.
-      - name: A container for the AWS load balancer server's tests
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/alb"
-          curl -fsSL -o "$RUNNER_TEMP/alb/caddy.tgz" https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz
-          echo "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  $RUNNER_TEMP/alb/caddy.tgz" | sha512sum -c -
-          printf '%s\n' 'FROM ubuntu:24.04' \
-            'RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends jq git python3 python3-cryptography sudo gettext-base openssl ufw iptables iproute2 squid procps >/dev/null' \
-            'ADD caddy.tgz /opt/caddy/' > "$RUNNER_TEMP/alb/Dockerfile"
-          docker build -q -t amux-alb-test "$RUNNER_TEMP/alb"
+      # Each builds the image it runs in if this machine has none: a shard runs these steps
+      # anywhere, so no step may rely on an earlier one. Then it runs with no network at all.
       - name: Behind an AWS load balancer, only its signed statement opens the cloud sign-in door
-        run: >-
-          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e CADDY_BIN=/opt/caddy/caddy -v "$PWD":/w:ro -w /w amux-alb-test bash -c
-          'set -e; python3 -m unittest cloud/desktop/test_door_alb.py; python3 cloud/desktop/test_caddy_aws_alb.py; bash cloud/desktop/test_caddy_member_header.sh'
+        run: |
+          IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
+          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e CADDY_BIN=/opt/caddy/caddy -v "$PWD":/w:ro -w /w "$IMAGE" bash -c \
+            'set -e; python3 -m unittest cloud/desktop/test_door_alb.py; python3 cloud/desktop/test_caddy_aws_alb.py; bash cloud/desktop/test_caddy_member_header.sh'
       - name: A Cloud server set up behind an AWS load balancer has no password, no SSH, no sudo and no way back to main
-        run: docker run --rm --network none -v "$PWD":/w:ro amux-alb-test bash /w/cloud/desktop/test_bootstrap_alb.sh
+        run: |
+          IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
+          docker run --rm --network none -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_bootstrap_alb.sh
       - name: A pinned Cloud server installs only a signed image it was told to, and goes back whole when it is wrong
-        run: docker run --rm --network none -v "$PWD":/w:ro amux-alb-test bash /w/cloud/desktop/test_update_pinned.sh
+        run: |
+          IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
+          docker run --rm --network none -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_update_pinned.sh
       - name: A worker on that server reaches the names on its list through the proxy, and nothing else at all
-        run: docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/w:ro amux-alb-test bash /w/cloud/desktop/test_egress.sh
+        run: |
+          IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
+          docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_egress.sh
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home

@@ -354,7 +354,9 @@ echo '{"items": []}' > "$T/none.json"
 ok "verify on a finished Job reports the pool back at zero, from the cluster and from gcloud" '[[ $(cat "$T/rc") == 0 ]] && grep -q "PASS  the Job ended well" "$T/out" && grep -q "PASS  node pool research-a-gpu is back to zero nodes  \[the cluster lists 0 node(s); its instance groups are set to 0 node(s)\]" "$T/out" && grep -q "gcloud container node-pools describe research-a-gpu --cluster=my-cluster --location=us-east1 --project=my-project" "$T/log" && [[ ! -e "$T/boxes/box-smoke-1.json" ]]'
 : > "$T/log"; FAKE_NODES="$T/nodes-a.json" FAKE_GROUP_SIZE=1 PATH="$T/gbin:$PATH" gke verify smoke-1 "${RT[@]}" --pool
 ok "verify --pool fails while a node is still up, and says to read it again" '[[ $(cat "$T/rc") == 1 ]] && grep -q "FAIL  node pool research-a-gpu is back to zero nodes  \[the cluster lists 1 node(s); its instance groups are set to 1 node(s). A pool takes some minutes" "$T/out" && [[ $(calls "get job ") == 0 ]]'
-: > "$T/log"; FAKE_NODES="$T/none.json" PATH="$T/bin:/usr/bin:/bin" gke verify smoke-1 "${RT[@]}" --pool
+# Everything in /usr/bin and /bin but gcloud, which GitHub's Ubuntu image keeps there.
+mkdir -p "$T/nogcloud"; ln -sf /usr/bin/* /bin/* "$T/nogcloud/"; rm -f "$T/nogcloud/gcloud"
+: > "$T/log"; FAKE_NODES="$T/none.json" PATH="$T/bin:$T/nogcloud" gke verify smoke-1 "${RT[@]}" --pool
 ok "with no gcloud the pool is read from the cluster alone, and the gap is said" '[[ $(cat "$T/rc") == 0 ]] && grep -q "the cluster lists 0 node(s); gcloud is not on PATH, so the node pool.s own size was not read" "$T/out"'
 
 # 17. down by a caller the target does not name is refused too; the starter's down acts as the identity.

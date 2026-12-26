@@ -4,7 +4,7 @@
 #
 # 2026-12-25: user tmp and lane tmp were skipped by 13 of 30 ticks with 59 GB of disk
 # free, and one run took 1,074 s, 526 of them after its last arm. Fixtures only.
-set -uo pipefail
+set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 TICK="$HERE/mac-cleanup-tick.sh"
 . "$HERE/mac-cleanup-test-env.sh"
@@ -29,6 +29,9 @@ sqlite3 "$FIX/s.db" "CREATE TABLE schedules(command TEXT, enabled INT, deleted T
 mkdir -p "$U" "$L" "$C" "$FIX/projects"
 AMUX_CLEANUP_LIB_ONLY=1 . "$TICK" >/dev/null
 set +e
+# The cells read exit codes the tick's functions return, so -e is off from here. A command
+# that does not exist still ends the run: that is what -e is asked for (AF-561).
+trap '[ $? -ne 127 ] || { echo "  FAIL a command this test calls does not exist (line $LINENO)"; exit 127; }' ERR
 type temp_pass_bg >/dev/null 2>&1 || { echo "  FAIL the tick has no background pass for its temp arms"; exit 1; }
 live="" ; cleanup() { [ -z "$live" ] || kill "$live" 2>/dev/null; rm -rf -- "${FIX:?}"; }; trap cleanup EXIT
 big() { mkdir -p "$1"; head -c 2000000 /dev/zero > "$1/blob"; local i; for i in $(seq 1 70); do : > "$1/f$i"; done; }

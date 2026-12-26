@@ -13,6 +13,9 @@ ok() { if eval "$2"; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL
 TMP=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" AMUX_LAND_PRECHECK_POLL_S=1
 mkdir -p "$HOME"
+# From a repository that declares nothing: amux's own .amux/land.conf says its precheck is
+# light, so from this checkout no cell below waited for anything (red since 122ced2e9).
+git init -q -b main "$TMP/plain" && cd "$TMP/plain" || exit 1
 ok "with no guard installed the level reads unknown, never a wait" '[ "$(AMUX_LAND_GUARD_LEVEL_CMD= _land_guard_level)" = unknown ]'
 log="$TMP/land.log"; : > "$log"
 D="$(_land_pc_slot_dir)"

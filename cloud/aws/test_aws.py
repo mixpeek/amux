@@ -932,6 +932,10 @@ class Boundary(unittest.TestCase):
                     for block in re.findall(r'resource "aws_iam_role" "\w+" \{\n(.*?)\n\}', f.read(), re.S):
                         self.assertRegex(block, r"permissions_boundary\s*=\s*local\.bounds")
 
+    # Canonical, whose Ubuntu images a box starts from: a public number, printed in Ubuntu's own
+    # guide (documentation.ubuntu.com/aws, "Find Ubuntu images"). The only account named here.
+    CANONICAL = "099720109477"
+
     def test_the_file_names_nobody(self):
         for root, _, files in os.walk(HERE):
             if ".terraform" in root or "__pycache__" in root:
@@ -943,7 +947,7 @@ class Boundary(unittest.TestCase):
                     text = f.read()
                 if name == "boxes.yaml":   # Canonical's own account, as Ubuntu publishes it: who a box's image has to come from
                     text = text.replace("0997" + "20109477", "", 1)   # in two, because this file is read as well
-                self.assertNotRegex(text.replace(ID, "").replace("9" * 12, ""), r"(?<![\d.])\d{12}(?!\d)", name)
+                self.assertNotRegex(text.replace(ID, "").replace("9" * 12, "").replace(self.CANONICAL, ""), r"(?<![\d.])\d{12}(?!\d)", name)
                 self.assertNotRegex(text, r"\bo-[a-z0-9]{10}\b", name)
 
 

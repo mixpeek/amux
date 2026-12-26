@@ -5,7 +5,7 @@
 #
 # 2026-12-25 12:13: the arm's scan was cut at 21 s, found 4 shared targets, and never
 # reached three idle ones under ~/Dev while free space fell to 37 GB. Fixtures only.
-set -uo pipefail
+set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 TICK="$HERE/mac-cleanup-tick.sh"
 . "$HERE/mac-cleanup-test-env.sh"
@@ -26,6 +26,9 @@ export FREE_KB_CMD="$FIX/df"
 mkdir -p "$R" "$COLD" "$FIX/empty" "$FIX/bin" "$FIX/state"
 AMUX_CLEANUP_LIB_ONLY=1 . "$TICK" >/dev/null
 set +e
+# The cells read exit codes the tick's functions return, so -e is off from here. A command
+# that does not exist still ends the run: that is what -e is asked for (AF-561).
+trap '[ $? -ne 127 ] || { echo "  FAIL a command this test calls does not exist (line $LINENO)"; exit 127; }' ERR
 type build_pass_bg >/dev/null 2>&1 || { echo "  FAIL the tick has no background pass for its cargo targets arm"; exit 1; }
 live=""; cleanup() { [ -z "$live" ] || kill "$live" 2>/dev/null; rm -rf -- "${FIX:?}"; }; trap cleanup EXIT
 mk() { # <dir> [untagged]
