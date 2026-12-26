@@ -2,13 +2,15 @@
 # test-land-release-priority.sh [amux]: a priority the server sets on a change moves its live
 # ticket in the queue for main, with no restart (owner, 2026-12-25). Three ordinary waiters
 # queue behind a fake holder; markers move the last to the front, the first behind the others,
-# and back. The waiter's pid never changes, and what comes six hours later stays behind low.
+# and back. The waiter's pid never changes, and what comes after low has yielded stays behind it.
+# With AMUX_RELEASE_PRIORITY=0 a marker is ignored and a moved ticket goes back.
 set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"
 HOOK="$(dirname "$AM")/scripts/git-hooks/pre-push"
 for v in $(compgen -v | grep -E '^(AMUX_|CC_|GIT_)'); do unset "$v"; done
 H="$(mktemp -d "${TMPDIR:-/tmp}/lrp.XXXXXX")"; mkdir -p "$H/.amux/logs/land"
+YIELD="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["low_yields_s"])' "$(dirname "$AM")/scripts/release-priority-cases.json")"
 cd "$H" || exit 1
 git init -q --bare --initial-branch=main origin.git
 mk() { git clone -q origin.git "$1" 2>/dev/null; git -C "$1" config user.email t@t; git -C "$1" config user.name t; }
@@ -48,7 +50,7 @@ Amux-Session: $n" -- "$n" && git config amux.landPriorityAgingS 99999)
   for _ in $(seq 1 90); do [ -n "$(pid_of "$n")" ] && break; sleep 1; done
   sleep 1
 done
-set_to() { printf '%s\nowner\nMSG-7\n' "$2" > "$q/.place-$(pid_of "$1")"; }
+set_to() { printf '%s\nowner\nMSG-7\n%s\n' "$2" "${3-$YIELD}" > "$q/.place-$(pid_of "$1")"; }
 fail=0
 want() { # <order> <what>
   for _ in $(seq 1 90); do [ "$(order)" = "$1" ] && break; sleep 1; done
@@ -62,6 +64,8 @@ covers() { # <waiter> <what>
   then echo "ok   $2"; else echo "FAIL $2 (ticket $t)"; printf '%s\n' "$out" | tail -8; fail=1; fi
 }
 want "la lb lc " "arrival order with nothing set"
+named() { local t; for t in "$q"/*-"$(pid_of "$1")"; do t="${t##*/}"; echo $(( 10#${t%%-*} )); done; }
+came="$(named la)"
 was="$(pid_of lc)"
 set_to lc first
 for _ in $(seq 1 60); do grep -q "verdict=land_queue_priority_mismatch" "$H/.amux/logs/land.log" && break; sleep 1; done
@@ -89,9 +93,23 @@ want "lc la lb " "and it moves once the batch ends"
 set_to lb normal; want "lc lb la " "back to its arrival"
 set_to lc normal; want "lb lc la " "undoing first goes back to its arrival"
 [ "$(pid_of lc)" = "$was" ] && echo "ok   the same waiter, never restarted" || { echo "FAIL the waiter changed"; fail=1; }
-low="$(for t in "$q"/*-"$(pid_of la)"; do t="${t##*/}"; echo $(( 10#${t%%-*} )); done)"
-ahead=$(( low - $(date +%s) ))
-[ "$ahead" -le 21600 ] && [ "$ahead" -gt 20000 ] && echo "ok   low yields for six hours and no more" || { echo "FAIL low is $ahead s ahead"; fail=1; }
+late() { echo $(( $(named la) - came )); }
+[ "$(late)" = "$YIELD" ] && echo "ok   low yields for as long as the marker says ($YIELD s)" || { echo "FAIL low is named $(late) s late, not $YIELD"; fail=1; }
+set_to la normal; want "la lb lc " "and goes back"
+set_to la low 7200; want "lb lc la " "another number is taken from the marker"
+[ "$(late)" = 7200 ] && echo "ok   and it is that number" || { echo "FAIL low is named $(late) s late, not 7200"; fail=1; }
+set_to la normal; want "la lb lc " "back again"
+set_to la low 99999999999; want "lb lc la " "a number past a day is not believed"
+[ "$(late)" -le 86400 ] && echo "ok   and is held to a day" || { echo "FAIL $(late)"; fail=1; }
+# The switch, turned with everybody waiting and nobody restarted.
+echo 'AMUX_RELEASE_PRIORITY=0' > "$H/.amux/server.env"
+want "la lb lc " "turned off: a ticket already moved goes back to its place"
+says first; set_to lc first
+for _ in $(seq 1 60); do [ -e "$q/.place-$(pid_of lc)" ] || break; sleep 1; done
+[ -e "$q/.place-$(pid_of lc)" ] && { echo "FAIL the marker is still there"; fail=1; } || echo "ok   a marker is dropped"
+sleep 6; want "la lb lc " "and moves nothing"
+: > "$H/.amux/server.env"
+set_to lc first; want "lc la lb " "turned on: it counts again"
 grep -q "verdict=land_queue_priority state=first" "$H/.amux/logs/land.log" && echo "ok   each move is logged" || { echo "FAIL no log line"; fail=1; }
 kill "$holder" "$web" 2>/dev/null; pkill -f "$H" 2>/dev/null; for p in $pids; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
 [ "$fail" = 0 ] && { cd / && rm -rf -- "${H:?}"; } || echo "kept $H"

@@ -17,6 +17,10 @@ THE ORDER. A waiter's place is its arrival less its head start. "first" goes ahe
 hours go first. So a low change never starves: after six hours in line nothing new passes it.
 This changes order and nothing else. No check, review, approval or freeze reads it.
 
+AMUX_RELEASE_PRIORITY=0 in ~/.amux/server.env turns it off: no change has a setting, and the runner
+line goes by arrival. The file is read each time and this process's own environment is not, so
+everybody in a line reads the same thing.
+
 scripts/release-priority-cases.json is answered by this file and by the server alike.
 """
 import json, os, re, subprocess, sys, time
@@ -27,8 +31,15 @@ import worker_priority  # noqa: E402
 STATES = {"first": 10 * 365 * 86400, "high": 6 * 3600, "normal": 0, "low": -6 * 3600}
 
 
+def off(home=None):
+    env = worker_priority._load(os.path.join(home or worker_priority.amux_home(), "server.env"))
+    return env.get("AMUX_RELEASE_PRIORITY", "").strip().lower() in ("0", "off", "false", "no")
+
+
 def read(home=None):
     """The settings by key. Unreadable is none set, and says so: a line is never held by its order."""
+    if off(home):
+        return {}
     path = os.path.join(home or worker_priority.amux_home(), "pipelines", "priority.json")
     try:
         with open(path, encoding="utf-8") as f:

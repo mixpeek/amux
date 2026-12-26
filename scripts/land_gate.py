@@ -2314,9 +2314,10 @@ _PRIORITY_SAID = {}   # key -> when its mismatch was last logged: the line is re
 
 
 def pool_settings():
-    """The settings in force, each raise confirmed by the server. Read before the line is locked."""
+    """The settings in force, each raise confirmed by the server. Read before the line is locked.
+    (None, {}) is the order of arrival: no reader beside this file, or AMUX_RELEASE_PRIORITY=0."""
     rp = release_priority()
-    if rp is None:
+    if rp is None or rp.off():
         return None, {}
 
     def ask(keys):
@@ -2338,7 +2339,7 @@ def pool_order(waiting, settings=None):
     already waiting. It is order only: every request still gets the same check."""
     rp, every = settings or pool_settings()
     if rp is None:
-        return sorted(waiting)
+        return sorted(waiting, key=lambda n: (float(waiting[n].get("at") or 0), n))
 
     def place(n):
         r = waiting[n]
