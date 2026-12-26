@@ -105,3 +105,41 @@ test('needs input is a queue beside the item it opens, and says what the button 
   await expect(page.locator('#ni-list')).toBeHidden();   // one at a time on a phone
   await expect(page.locator('.ni-approve')).toBeInViewport();
 });
+
+// Owner, 2026-12-25: "the sidebar thing should always be there but still be
+// minimizable. For example it goes away when I open a worker details view."
+// Every page-sized view (.overlay) was fixed from the left edge above the nav.
+test('the side nav stays beside an open worker or card, and still folds', async ({ page }) => {
+  await boot(page, 1440);
+  const look = (id: string) => page.evaluate(id => {
+    const o = document.getElementById(id)!; o.hidden = false; o.removeAttribute('inert'); o.classList.add('open', 'active'); o.style.display = 'flex';
+    const nav = document.querySelector('.tab-bar-outer')!.getBoundingClientRect(), box = o.getBoundingClientRect();
+    const btn = document.getElementById('nav-rail-btn')!.getBoundingClientRect();
+    const at = (x: number, y: number) => document.querySelector('.tab-bar-outer')!.contains(document.elementFromPoint(x, y));
+    const r = { nav: Math.round(nav.width), left: Math.round(box.left), navOnTop: at(nav.width / 2, innerHeight / 2), foldReachable: at(btn.left + btn.width / 2, btn.top + btn.height / 2) };
+    o.classList.remove('open', 'active'); o.style.display = ''; o.hidden = true;
+    return r;
+  }, id);
+  for (const id of ['peek-overlay', 'board-detail-overlay', 'filters-modal']) {
+    const r = await look(id);
+    expect(r, id).toEqual({ nav: r.nav, left: r.nav, navOnTop: true, foldReachable: true });
+    expect(r.nav, id).toBeGreaterThan(150);
+  }
+  await page.locator('#nav-rail-btn').click();
+  const folded = await look('peek-overlay');
+  expect(folded.nav).toBeLessThan(64);
+  expect(folded.left).toBe(folded.nav);   // folding gives the room to the worker
+  expect(folded.navOnTop).toBe(true);
+});
+
+test('a tab picked in the side nav while a worker is open goes to that tab', async ({ page }) => {
+  await boot(page, 1440);
+  await page.evaluate(() => { const o = document.getElementById('peek-overlay')!; o.hidden = false; o.removeAttribute('inert'); o.classList.add('active'); });
+  let closed = 0;
+  await page.exposeFunction('_sawClose', () => { closed++; });
+  await page.evaluate(() => { const w = window as any, c = w.closePeek; w.closePeek = (...a: unknown[]) => { w._sawClose(); try { return c(...a); } finally { const o = document.getElementById('peek-overlay')!; o.classList.remove('active'); o.hidden = true; } }; });
+  await page.locator('#tab-board').click();
+  await expect.poll(() => closed).toBe(1);
+  await expect(page.locator('#tab-board')).toHaveClass(/active/);
+  await expect(page.locator('#peek-overlay')).toBeHidden();
+});

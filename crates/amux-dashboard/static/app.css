@@ -14514,6 +14514,11 @@ body.nav-side .tab-bar-outer {
   position: fixed; left: 0; top: var(--chrome-tab-h, 0px); bottom: 0; width: var(--nav-w); z-index: 41;
   flex-direction: column; margin: 0; background: var(--card); border-bottom: 0; border-right: 1px solid var(--border);
 }
+/* Page-sized views (a worker, a board card, the full-page dialogs) open beside
+   the side nav, never over it: .overlay is fixed from left 0 at z 100, so opening
+   a worker hid the nav (owner, 2026-12-25: "the sidebar thing should always be
+   there but still be minimizable"). Folding it to icons still gives the room back. */
+body.nav-side .overlay { left: var(--nav-w); }
 body.nav-side .tab-bar { flex-direction: column; gap: 1px; padding: var(--space-2); overflow-x: hidden; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; }
 body.nav-side .tab-bar button {
   display: flex; align-items: center; gap: var(--space-2-5); width: 100%; min-height: 32px; padding: 0 var(--space-2-5);

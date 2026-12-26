@@ -57443,6 +57443,16 @@ function _navSideSync() {
   // Views that measured themselves under the old frame measure again.
   requestAnimationFrame(() => dispatchEvent(new Event('resize')));
 }
+// The side nav stays beside an open worker or card (app.css, .overlay). A tab picked there goes to that
+// tab: it closes the worker or card first, which otherwise stayed on top of the tab it opened.
+document.addEventListener('click', e => {
+  if (!document.body.classList.contains('nav-side')) return;
+  const tab = e.target.closest?.('.tab-bar-outer .tab-bar > button[id^="tab-"]');
+  if (!tab) return;
+  const open = id => { const o = document.getElementById(id); return !!o && o.classList.contains('active') && !o.hidden; };
+  if (open('board-detail-overlay')) closeBoardDetail();
+  if (open('peek-overlay')) closePeek();
+}, true);
 function _navRailToggle() {
   try { localStorage.setItem('amux_nav', document.body.classList.contains('nav-rail') ? 'full' : 'rail'); } catch (e) { console.warn('[nav] choice not kept', e); }
   _navSideSync();
