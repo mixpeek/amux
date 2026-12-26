@@ -40,7 +40,8 @@ async fn get(path: &str) -> (u16, String) {
 async fn a_dashboard_dir_override_serves_its_own_bytes_and_version() {
     let embedded_static = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../amux-dashboard/static");
     let tmp = tempfile::tempdir().unwrap();
-    let marker = "/* dashboard_dir_override marker 7c1e */";
+    // Code, not a comment: the server leaves comments out (api/asset_slim.rs).
+    let marker = "globalThis.__dashboard_dir_override_7c1e = 1;";
     let app_js = std::fs::read_to_string(embedded_static.join("app.js")).unwrap();
     std::fs::write(tmp.path().join("app.js"), format!("{marker}\n{app_js}")).unwrap();
     std::fs::copy(embedded_static.join("sw.js"), tmp.path().join("sw.js")).unwrap();

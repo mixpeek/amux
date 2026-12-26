@@ -97,7 +97,10 @@ script message handlers (`amuxPane`, `amuxMenu`, `amuxWindowLabel`, `amuxNotify`
   which loads the server's dashboard as Settings alone (`/?settings_window=1`, app.js
   `_settingsWindowMode`) on its This Mac tab, with the server's tabs beside it (app.js
   `_macSettings*`, bridge `amuxSettings`, `settingsAction` and `macSettingsState` in
-  `amux-settings.swift`). A link out of it opens in an amux window. A new app setting goes on
+  `amux-settings.swift`). It opens on a drawn outline (`SettingsOutline`) until that page is ready,
+  never on a second Settings that is then replaced; after 8 s the app's own page shows and stays
+  until the next opening. Closed for a minute, it lets its page go (`settings_window_released`).
+  `amux://test/settings-shot?name=` photographs what it shows. A link out of it opens in an amux window. A new app setting goes on
   This Mac, never as a second switch in a menu. With no server, or one too old for the mode, the
   window shows the app's own page (`verdict=settings_window_shown source=app reason=`).
   `mac-settings-e2e.py` proves it; `amux://test/settings-action` sends one action and

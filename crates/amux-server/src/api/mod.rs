@@ -336,6 +336,7 @@ mod converse_log;
 mod converse_sideband;
 mod converse_sidecar;
 pub mod converse_tools;
+mod asset_slim;
 pub mod static_files;
 pub mod stats;
 pub mod velocity;

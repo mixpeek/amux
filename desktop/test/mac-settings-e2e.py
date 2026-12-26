@@ -107,7 +107,8 @@ json.dump({"connections": [{"name": "localhost", "url": url}], "lastUrl": url, "
            "dockBadge": True,
            "windows": [{"url": url + "/#view=board", "frame": "{{60, 60}, {1200, 820}}"}]}, open(CFG, "w"))
 try:
-    p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST),
+    p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST,
+                                         AMUX_DESKTOP_SETTINGS_KEEP_S="3", AMUX_DESKTOP_SETTINGS_PATIENCE_S="60"),
                          stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
     end = time.time() + 40
     while time.time() < end and "verdict=windows_restored" not in log():
@@ -120,13 +121,15 @@ try:
     while time.time() < end and "verdict=settings_window_shown" not in log():
         time.sleep(0.3)
     check("amux > Settings… is a menu item", "verdict=test_menu_chosen title=Settings… found=1" in log(), log()[-400:])
-    # It opens at once on the app's own page while the server's loads beneath,
-    # then the server's takes its place (owner, 2026-12-12: "slow to open and buggy").
+    # It opens at once on an outline while the server's loads beneath, then the
+    # server's takes its place (owner, 2026-12-12: "slow to open and buggy"). The
+    # app's own page never shows on the way (owner, 2026-12-26: "it loads weird").
     check("it opens at once while the server's Settings loads out of sight", "verdict=settings_window_loading_server" in log(), log()[-400:])
     sw_ms = re.findall(r"verdict=settings_window_swapped ms=(\d+)", log())
     check(f"the server's Settings took its place ({sw_ms[-1] if sw_ms else '?'} ms)", bool(sw_ms), log()[-400:])
     check("it opens the Settings window on the server's Settings", "verdict=settings_window_open server=1" in log()
           and "verdict=settings_window_shown source=server" in log(), log()[-600:])
+    check("no other Settings showed first", "verdict=settings_window_shown source=app" not in log(), log()[-600:])
     st = state()
     sw = st.get("settings_window") or {}
     check("the Settings window is its own window, titled Settings", sw.get("visible") and sw.get("title") == "Settings", sw)
@@ -181,6 +184,20 @@ try:
     send("amux://test/menu?title=" + urllib.parse.quote("Settings…"), 2)
     check("Settings… again does not reload the page", "verdict=settings_window_shown" not in log()[mark:], log()[mark:][-400:])
     check("and Settings is still open in it", page().get("open") is True)
+
+    # Closed, it lets its page go, so the next opening is a fresh one: a kept page
+    # noticed a newer server only when shown, and reloaded in front of the owner.
+    mark = len(log())
+    js("window.webkit.messageHandlers.amuxSettings.postMessage({action: 'close'}); return 'ok'")
+    end = time.time() + 15
+    while time.time() < end and "verdict=settings_window_released" not in log()[mark:]:
+        time.sleep(0.3)
+    check("a closed Settings window releases its page", "verdict=settings_window_released" in log()[mark:], log()[mark:][-400:])
+    send("amux://test/menu?title=" + urllib.parse.quote("Settings…"), 0.5)
+    end = time.time() + 30
+    while time.time() < end and "verdict=settings_window_shown source=server" not in log()[mark:]:
+        time.sleep(0.3)
+    check("and opens again on the server's Settings", "verdict=settings_window_shown source=server" in log()[mark:] and page().get("active") == "mac", log()[mark:][-400:])
 
     for gone in ("Show in Menu Bar", "Notify When amux Needs You", "Show Count on Dock Icon", "Zoom All Windows"):
         send("amux://test/menu?title=" + urllib.parse.quote(gone), 0.8)

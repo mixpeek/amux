@@ -1432,6 +1432,21 @@ extension AppDelegate {
                     try? out.data(using: .utf8)?.write(to: URL(fileURLWithPath: path + ".js"), options: .atomic)
                 }
             }
+        // What the Settings window shows, to <state file>.<name>.png: its outline or
+        // its page. The app draws both, so it needs no Screen Recording permission.
+        case "/settings-shot":
+            if let sc = settings, let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"] {
+                let name = (q.first { $0.name == "name" }?.value ?? "shot").filter { $0.isLetter || $0.isNumber || $0 == "-" }
+                func save(_ png: Data?) { try? png?.write(to: URL(fileURLWithPath: path + "." + name + ".png"), options: .atomic) }
+                if let o = sc.outline, let rep = o.bitmapImageRepForCachingDisplay(in: o.bounds) {
+                    o.cacheDisplay(in: o.bounds, to: rep)
+                    save(rep.representation(using: .png, properties: [:]))
+                } else {
+                    sc.webView.takeSnapshot(with: nil) { img, _ in
+                        save(img?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?.representation(using: .png, properties: [:]))
+                    }
+                }
+            }
         // View > Zoom In / Zoom Out / Actual Size / Zoom All Windows (?op=in|out|reset|all).
         case "/zoom":
             switch q.first(where: { $0.name == "op" })?.value {

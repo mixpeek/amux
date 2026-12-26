@@ -11,7 +11,7 @@ async function bootWith(page: any, local: string | null, account: string | null)
   }, local);
   // The account pref comes from this route only, so no other spec's theme
   // leaks in and this spec writes nothing server-wide.
-  await page.route(/\/api\/prefs$/, async (route: any) => {
+  await page.route(/\/api\/prefs(\?keys=[^&]*)?$/, async (route: any) => {
     if (route.request().method() !== 'GET') return route.fulfill({ json: { ok: true } });
     const res = await route.fetch();
     const prefs = await res.json();

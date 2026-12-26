@@ -2730,6 +2730,8 @@
   html.settings-window, html.settings-window body { overflow: hidden; }
   html.settings-window .header-row { z-index: 95; }
   html.settings-window #chrome-tabs-bar { display: none; }
+  /* The dictation handle sits on a dashboard's edge; over Settings it was a stray black bar. */
+  html.settings-window .dict-dock:not(.recording) { display: none; }
   html.settings-window .settings-menu.open { top: 0; }
   html.settings-window :is(.settings-sidebar-back, .settings-tabs-close) { display: none; }
   /* AMUX-2975: the 17-section list is grouped into 5 tabs. The strip is sticky

@@ -6370,6 +6370,13 @@ pub async fn list_sessions_legacy(
             if let Ok(v) = etag.parse() {
                 h.insert("etag", v);
             }
+            if headers.contains_key(DELTA_HEADER) {
+                let base = headers.get("if-none-match").and_then(|v| v.to_str().ok()).unwrap_or("");
+                if let Some(delta) = sessions_delta(base, &etag, &body) {
+                    h.insert(DELTA_HEADER, axum::http::HeaderValue::from_static("1"));
+                    return (StatusCode::OK, h, delta).into_response();
+                }
+            }
             (StatusCode::OK, h, String::clone(&body)).into_response()
         }
         Err(e) => discovery_failure(&e, e.to_string()),
@@ -6411,13 +6418,123 @@ fn sessions_body_etag(body: String, dashboard_view: bool) -> (std::sync::Arc<Str
     (out, etag)
 }
 
+/// Sent by a client that can patch its copy of the list; echoed on an answer
+/// that is a patch.
+const DELTA_HEADER: &str = "x-amux-delta";
+/// How many recent lists a client may be behind and still get a patch.
+const DELTA_BASES: usize = 32;
+
+/// Each worker's name and a hash of its row, in list order.
+type RowIndex = Vec<(String, u64)>;
+
+/// The changed rows between the list a client holds (`base`, its ETag) and
+/// `body` (ETag `etag`), or `None` when it must have the whole list.
+///
+/// Every shown tab re-read all 317 rows (1.4 MB) about every 2.3 s, because
+/// some worker always changes; measured 2026-12-26, 0 to 3 rows had changed.
+/// Rows come only from `body`, which is already filtered for this caller, and
+/// a base is named by the hash of its own bytes, so a caller with a narrower
+/// view cannot be handed another caller's rows.
+fn sessions_delta(base: &str, etag: &str, body: &str) -> Option<String> {
+    use serde_json::value::RawValue;
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::{Arc, LazyLock, Mutex};
+    static BASES: LazyLock<Mutex<VecDeque<(String, Arc<RowIndex>)>>> = LazyLock::new(Default::default);
+    #[derive(serde::Deserialize)]
+    struct Named {
+        name: String,
+    }
+    let find = |tag: &str| {
+        let bases = BASES.lock().unwrap_or_else(|p| p.into_inner());
+        bases.iter().find(|(t, _)| t == tag).map(|(_, i)| i.clone())
+    };
+    let base = base.trim().trim_start_matches("W/");
+    let old = find(base);
+    let known = find(etag);
+    if old.is_none() && known.is_some() {
+        return None;
+    }
+    let rows: Vec<&RawValue> = serde_json::from_str(body).ok()?;
+    let index = match known {
+        Some(i) => i,
+        None => {
+            let index = rows
+                .iter()
+                .map(|r| {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    r.get().hash(&mut h);
+                    serde_json::from_str::<Named>(r.get()).map(|n| (n.name, h.finish()))
+                })
+                .collect::<Result<RowIndex, _>>()
+                .ok()?;
+            let index = Arc::new(index);
+            let mut bases = BASES.lock().unwrap_or_else(|p| p.into_inner());
+            if !bases.iter().any(|(t, _)| t == etag) {
+                bases.push_back((etag.to_string(), index.clone()));
+                while bases.len() > DELTA_BASES {
+                    bases.pop_front();
+                }
+            }
+            index
+        }
+    };
+    let old = old?;
+    let was: HashMap<&str, u64> = old.iter().map(|(n, h)| (n.as_str(), *h)).collect();
+    // A list that names one worker twice cannot be patched by name.
+    if was.len() != old.len() || index.iter().map(|(n, _)| n).collect::<BTreeSet<_>>().len() != index.len() {
+        return None;
+    }
+    let changed: Vec<&str> = index
+        .iter()
+        .zip(&rows)
+        .filter(|((n, h), _)| was.get(n.as_str()) != Some(h))
+        .map(|(_, r)| r.get())
+        .collect();
+    // The whole list is the better answer once most of it moved.
+    if changed.iter().map(|r| r.len()).sum::<usize>() * 2 > body.len() {
+        return None;
+    }
+    let same_order = old.len() == index.len() && old.iter().zip(index.iter()).all(|(a, b)| a.0 == b.0);
+    let order = if same_order {
+        "null".to_string()
+    } else {
+        serde_json::to_string(&index.iter().map(|(n, _)| n).collect::<Vec<_>>()).ok()?
+    };
+    Some(format!(
+        "{{\"base\":{},\"order\":{order},\"rows\":[{}]}}",
+        serde_json::to_string(base).ok()?,
+        changed.join(",")
+    ))
+}
+
 /// Fields the dashboard never reads, dropped from `?view=dashboard`.
 ///
 /// Measured 2026-10-19 over 197 sessions: worktree_integration was 166KB and
 /// status_evidence 80KB of a 920KB list, and the dashboard parses and
 /// re-stringifies the whole list on every change (~8 a minute on a busy
 /// fleet). CLI and API callers keep the full shape; only the dashboard asks.
-const DASHBOARD_UNREAD_FIELDS: &[&str] = &["worktree_integration", "status_evidence"];
+const DASHBOARD_UNREAD_FIELDS: &[&str] = &[
+    "worktree_integration",
+    "status_evidence",
+    // Read by no file in static/, desktop/ or ios/ (2026-12-26): 138 KB of 1.46 MB.
+    "self_report",
+    "task_override_updated",
+    "background_jobs_total",
+    "standing_orders",
+    "standing_orders_raw",
+    "standing_orders_own",
+    "model_confirmed_at",
+    "model_source",
+    "subagent_live_ids",
+    "subagents_live",
+    "tokens_source",
+    "preview_truncated",
+    "preview_lines_total",
+    "steering_queue",
+    "idle_reason",
+    "worktree_repo",
+];
 
 fn dashboard_slim(body: &str) -> String {
     let Ok(Value::Array(mut rows)) = serde_json::from_str::<Value>(body) else {
@@ -13633,6 +13750,62 @@ mod spawn_group_tests {
         assert!(s.is_success());
         assert_eq!(groups_of("mine"), set(&["gtm"]));
         assert!(!env_of("mine").contains("CC_SPAWNED_BY"));
+    }
+}
+
+#[cfg(test)]
+mod sessions_delta_tests {
+    use super::sessions_delta;
+    use serde_json::{json, Value};
+
+    fn list(rows: &[(&str, u32)]) -> String {
+        // Padding, so one changed row is a small part of the list.
+        json!(rows.iter().map(|(n, v)| json!({"name": n, "v": v, "pad": "x".repeat(200)})).collect::<Vec<_>>()).to_string()
+    }
+
+    /// What the page does with a patch (app.js _sessionsFromAnswer).
+    fn patched(old: &str, delta: &str) -> Value {
+        let d: Value = serde_json::from_str(delta).unwrap();
+        let mut rows: Vec<Value> = serde_json::from_str(old).unwrap();
+        for r in d["rows"].as_array().unwrap() {
+            match rows.iter_mut().find(|o| o["name"] == r["name"]) {
+                Some(o) => *o = r.clone(),
+                None => rows.push(r.clone()),
+            }
+        }
+        if let Some(order) = d["order"].as_array() {
+            rows = order.iter().map(|n| rows.iter().find(|r| &r["name"] == n).unwrap().clone()).collect();
+        }
+        Value::Array(rows)
+    }
+
+    #[test]
+    fn a_known_list_gets_only_its_changed_rows_and_an_unknown_one_gets_everything() {
+        let a = list(&[("t1", 1), ("t2", 1), ("t3", 1), ("t4", 1)]);
+        assert!(sessions_delta("", "\"d-a\"", &a).is_none(), "nobody holds a list yet");
+        let b = list(&[("t1", 1), ("t2", 2), ("t3", 1), ("t4", 1)]);
+        let d = sessions_delta("\"d-a\"", "\"d-b\"", &b).expect("a patch");
+        assert!(d.len() < b.len() / 2, "{d}");
+        assert!(!d.contains("t1") && d.contains("t2"), "{d}");
+        assert_eq!(patched(&a, &d), serde_json::from_str::<Value>(&b).unwrap());
+        assert!(sessions_delta("\"d-never-sent\"", "\"d-b\"", &b).is_none());
+        assert!(sessions_delta("W/\"d-a\"", "\"d-b\"", &b).is_some(), "a proxy may weaken the validator");
+    }
+
+    #[test]
+    fn a_worker_added_removed_or_moved_is_carried_by_the_order() {
+        let a = list(&[("o1", 1), ("o2", 1), ("o3", 1), ("o4", 1), ("o5", 1)]);
+        sessions_delta("", "\"o-a\"", &a);
+        let b = list(&[("o3", 1), ("o1", 1), ("new", 1), ("o4", 1), ("o5", 1)]);
+        let d = sessions_delta("\"o-a\"", "\"o-b\"", &b).expect("a patch");
+        assert_eq!(patched(&a, &d), serde_json::from_str::<Value>(&b).unwrap());
+    }
+
+    #[test]
+    fn a_list_that_mostly_changed_is_sent_whole() {
+        let a = list(&[("m1", 1), ("m2", 1)]);
+        sessions_delta("", "\"m-a\"", &a);
+        assert!(sessions_delta("\"m-a\"", "\"m-b\"", &list(&[("m1", 2), ("m2", 2)])).is_none());
     }
 }
 

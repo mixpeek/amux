@@ -49,6 +49,12 @@ pub(crate) fn for_person(conn: &rusqlite::Connection, headers: &HeaderMap, key: 
 pub struct PrefsQuery {
     #[serde(default)]
     key: String,
+    /// Several keys at once, comma-separated: the same flat object as the full
+    /// read, holding only these. The full read was 6.5 MB on 2026-12-26 (1,962
+    /// rows, most of them one per worker), and every page load made it twice to
+    /// use a handful of keys.
+    #[serde(default)]
+    keys: String,
 }
 
 async fn get_prefs(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<PrefsQuery>) -> Response {
@@ -63,6 +69,16 @@ async fn get_prefs(State(state): State<AppState>, headers: HeaderMap, Query(q): 
     if !q.key.is_empty() {
         let value = for_person(&conn, &headers, &q.key);
         return Json(json!({"key": q.key, "value": value})).into_response();
+    }
+    if !q.keys.is_empty() {
+        let map: Map<String, Value> = q
+            .keys
+            .split(',')
+            .map(str::trim)
+            .filter(|k| !k.is_empty() && !k.contains("@member:") && (!limited || LAYOUT.contains(k)))
+            .filter_map(|k| for_person(&conn, &headers, k).map(|v| (k.to_string(), Value::String(v))))
+            .collect();
+        return Json(Value::Object(map)).into_response();
     }
     let mut stmt = match conn.prepare("SELECT key, value FROM prefs") {
         Ok(s) => s,

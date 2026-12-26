@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {createQueries} from '../crates/amux-dashboard/static/state/query.mjs';
 const source=fs.readFileSync('crates/amux-dashboard/static/app.js','utf8');
-const read=source.slice(source.indexOf('async function fetchBoard() {'),source.indexOf('// timeAgo lives once, further UP'));
+const read=source.slice(source.indexOf('let _boardFullReadAt = 0, _boardReadInFlight'),source.indexOf('// timeAgo lives once, further UP'));
 const queued=source.slice(source.indexOf('function _isLocallyQueued(r) {'),source.indexOf('// ── Interaction receipts:'));
 const clear=source.slice(source.indexOf('async function _fenceBoardMutationReads() {'),source.indexOf('function addBoardStatus() {'));
 const turn=()=>new Promise(r=>setImmediate(r));

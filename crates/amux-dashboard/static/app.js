@@ -861,7 +861,8 @@ function toggleTheme(checked) {
     _themeSelectFill();
   });
   // The server's copy wins on a device that has none, and brings custom themes.
-  fetch('/api/prefs').then(r => r.ok ? r.json() : null).then(p => {
+  // Two keys of ~2,000: the full read was 6.5 MB on every page load.
+  fetch('/api/prefs?keys=ui_theme,ui_themes').then(r => r.ok ? r.json() : null).then(p => {
     if (!p) return;
     // Themes made on another device join this one's (by id; this device's
     // copy of a theme it already has wins until it saves again).
@@ -6230,6 +6231,8 @@ async function _runSyncBanner(quiet = false, token = null) {
     measured: true, n_considered: items.length});
   updateConnectionStatus();
   fetchSessions();
+  // The whole board, not the change feed: it replaces the queued cards' placeholders,
+  // and a queued edit the server refused left no change to read.
   fetchBoard();
   // Pending messages just flushed — clear the amber pending UI and re-pull the
   // server-side history so the Messages tab flips ⏳pending → delivered.
@@ -7207,7 +7210,7 @@ const _stateSync = AmuxState.createSync({query:_stateQuery,
     if (!response.ok) throw new Error('State sync failed (' + response.status + ')');
     return response.json();
   },
-  refresh:() => Promise.all([fetchSessions(), fetchBoard()]),
+  refresh:() => Promise.all([fetchSessions(), _boardCatchUp()]),
 });
 function _interactionAccept(url, init = {}) {
   const path = new URL(url, location.origin).pathname;
@@ -8753,6 +8756,30 @@ function _amuxAuthWithheldBanner() {
 }
 
 let _sessEtag = null;
+// The list as the server sent it, by worker name, under the ETag it came with.
+// `sessions` holds copies: a screen may change its own row before the server
+// answers, and the next patch must start from what the server said.
+let _sessBase = null;   // {etag, order: [name], rows: Map(name -> row)}
+window._sessReads = window._sessReads || { full: 0, delta: 0, unchanged: 0 };
+// The whole list from an answer that may be a patch (X-Amux-Delta), or null
+// when the patch is for a list this page does not hold.
+function _sessionsFromAnswer(body, isDelta, etag) {
+  let order, rows;
+  if (isDelta) {
+    if (!_sessBase || !body || body.base !== _sessBase.etag) return null;
+    rows = new Map(_sessBase.rows);
+    for (const row of body.rows) rows.set(row.name, row);
+    order = body.order || _sessBase.order;
+    if (body.order) { const live = new Set(order); for (const n of [...rows.keys()]) if (!live.has(n)) rows.delete(n); }
+    if (order.some(n => !rows.has(n))) return null;
+  } else {
+    rows = new Map(body.map(row => [row.name, row]));
+    order = body.map(row => row.name);
+  }
+  // Held only with an ETag to name it, and only when names are unique.
+  _sessBase = etag && rows.size === order.length ? { etag, order, rows } : null;
+  return isDelta ? order.map(n => rows.get(n)) : body;
+}
 let _sessionFetchInFlight = null;
 let _sessionRetryTimer = null;
 let _sessionRetryAttempt = 0;
@@ -8810,6 +8837,8 @@ function _flushSessionsCache() {
   _sessionsCachePending = null;
   _sessionsCacheSavedAt = Date.now();
   const t0 = performance.now();
+  // A function is a list written out only when it is stored, not on every change.
+  if (typeof p.json === 'function') p.json = p.json();
   try { localStorage.setItem('amux_sessions_cache', p.json); localStorage.setItem('amux_sessions_cache_at', String(p.at)); }
   catch (e2) { try { localStorage.removeItem('amux_sessions_cache'); } catch (e3) {} }
   const ms = Math.round(performance.now() - t0);
@@ -8855,7 +8884,7 @@ async function _fetchSessionsOnce() {
     // AMUX-3504: conditional fetch — the server hashes the (now byte-stable)
     // payload, so an unchanged fleet answers 304 with no body. That is the
     // whole cost of the reconnect/resume refetches intermittent mobile fires.
-    const r = await _stateQuery.response(['sessions', 'response'], () => fetch(API + '/api/sessions', { headers: _sessEtag ? { 'If-None-Match': _sessEtag, 'X-Amux-View': 'dashboard' } : { 'X-Amux-View': 'dashboard' }, redirect: 'manual' }));
+    const r = await _stateQuery.response(['sessions', 'response'], () => fetch(API + '/api/sessions', { headers: _sessEtag ? { 'If-None-Match': _sessEtag, 'X-Amux-View': 'dashboard', 'X-Amux-Delta': '1' } : { 'X-Amux-View': 'dashboard', 'X-Amux-Delta': '1' }, redirect: 'manual' }));
     // amux never redirects this path, so a redirect is a login proxy's. Followed,
     // it dies on CORS and reads as "Network error" on a healthy server.
     if (r.type === 'opaqueredirect') {
@@ -8868,6 +8897,7 @@ async function _fetchSessionsOnce() {
       if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('poll_recovered'), 0);
       consecutiveFailures = 0;
       _lastDataTime = Date.now();
+      window._sessReads.unchanged++;
       if (!online) setOnline(true);
       _sessionReadRecovered();
       return;
@@ -8881,9 +8911,10 @@ async function _fetchSessionsOnce() {
     let data;
     try { data = await r.json(); }
     catch (_) { _sessionReadFailed(r.status, 'invalid_json'); return; }
+    const isDelta = r.headers.get('X-Amux-Delta') === '1' && !Array.isArray(data) && Array.isArray(data?.rows);
     // Same guard as fetchBoard (live crash 2026-08-09): a 401 error object
     // must not become `sessions` — every card render maps over it.
-    if (!Array.isArray(data)) {
+    if (!isDelta && !Array.isArray(data)) {
       _sessionReadFailed(r.status, 'invalid_payload');
       return;
     }
@@ -8897,7 +8928,18 @@ async function _fetchSessionsOnce() {
       console.info('sessions poll completed behind a newer stream snapshot; discarded');
       return;
     }
-    _sessEtag = r.headers.get('ETag') || null;
+    const etag = r.headers.get('ETag') || null;
+    const served = _sessionsFromAnswer(data, isDelta, etag);
+    if (!served) {
+      // A patch for a list this page no longer holds: read the whole list. It
+      // cannot loop, because with no ETag the server never sends a patch.
+      _sessEtag = null; _sessBase = null;
+      try { window._clientDebug?.('sessions-delta', { verdict: 'sessions_delta_base_missing', measured: true, n_considered: 1 }); } catch (_) {}
+      return _fetchSessionsOnce();
+    }
+    window._sessReads[isDelta ? 'delta' : 'full']++;
+    data = served.map(row => ({ ...row }));
+    _sessEtag = etag;
     if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('poll_recovered'), 0);
     consecutiveFailures = 0;
     _lastDataTime = Date.now();
@@ -8907,19 +8949,21 @@ async function _fetchSessionsOnce() {
     _sessionsReadAt = Date.now();
     if (firstLoad) render();
     if (!online) setOnline(true);
-    const j = JSON.stringify(data);
+    // The ETag is a hash of the bytes, so it stands for them; writing 1.4 MB out
+    // to compare it with the last copy cost more than the render it saved.
+    const j = etag || JSON.stringify(data);
     if (j !== lastSessionsJSON) {
       _checkSessionTransitions(data);
       lastSessionsJSON = j;
       sessions = _applyLifecycleAcks(data);
       _peekChatStateSync();
-      _stateQuery.set(['sessions'], data);
+      _stateQuery.set(['sessions'], served);   // unchanged rows keep their identity
       _sessionsSnapshotEpoch++;
       // Saved at most every 30s, and a quota-full store drops it (see
       // _saveSessionsCache). IDB is the durable fallback (no 5MB cap), so a
       // quota eviction still leaves sessions recoverable on offline startup.
-      _saveSessionsCache(j);
-      if (typeof _idb !== 'undefined') _idb.set('sessions_cache', data);
+      _saveSessionsCache(() => JSON.stringify(served));
+      if (typeof _idb !== 'undefined') _idb.set('sessions_cache', served);
       render();
       _refreshOpenPeekOnSessions();   // list AND details update from the one event
       _refreshBoardActivityOnSessions();
@@ -11963,6 +12007,24 @@ function _renderSessionCard(s) {
   </div>`;
 }
 
+let _cardsStale = false;   // the worker cards missed a render while another tab showed
+// A page opened on another tab starts as 'sessions' until _restoreScreen runs,
+// and drew every worker card for a list it was about to hide.
+let _bootOtherTab = (() => {
+  try {
+    const m = /^#view=([\w-]+)/.exec(location.hash);
+    if (m) return !/^(sessions|workers)$/.test(m[1]);
+    if (location.hash || location.search) return false;
+    const v = JSON.parse(sessionStorage.getItem('amux_ui_view') || 'null');
+    return !!(v && v.v && !/^(sessions|workers)$/.test(v.v));
+  } catch (e) { return false; }
+})();
+function _bootScreenSettled() {
+  if (!_bootOtherTab) return;
+  _bootOtherTab = false;
+  if (_cardsStale && activeView === 'sessions') render();
+}
+setTimeout(_bootScreenSettled, 4000);   // whatever happens to the restore, the list is drawn
 function render() {
   _cardBoardIdx = null;
   // The Send/Queue label reads the target's status, so it follows each render.
@@ -12008,6 +12070,11 @@ function render() {
   updateTelemetryPill();
   // Active-filter preview chips (provider/model/log-search) + Filters button badge
   renderActiveFilters();
+  // THE CARDS ARE BUILT ONLY WHERE THEY SHOW (2026-12-26). Every fleet change
+  // rebuilt ~14,000 nodes of worker cards behind Home, Board and every other
+  // tab. switchView('sessions') draws them the moment that tab opens.
+  _cardsStale = (activeView !== 'sessions' || _bootOtherTab) && !window._peekEmbed;
+  if (_cardsStale) { _renderGroupsTab(); return; }
   // Build tag filter bar
   const tagEl = document.getElementById('tag-filters');
   const liveTags = new Set(sessions.filter(s => !s.archived && !_workerLifecycleInactive(s)).flatMap(s => s.tags || []));
@@ -16182,7 +16249,7 @@ async function _viewYamlRun(dry) {
   } catch (e) { out.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; }
 }
 async function _viewReload() {
-  const p = await _facJson('/api/prefs');
+  const p = await _facJson('/api/prefs?keys=home,tabs_shown,ui_theme,view_home,view_dark_mode');
   try { if (p.home) localStorage.setItem('amux_home_choice', p.home); if (p.tabs_shown) localStorage.setItem('amux_tabs_shown', p.tabs_shown); } catch (e) { console.warn('[view] storage unwritable', e); }
   if (p.tabs_shown) _tabsShown = new Set(JSON.parse(p.tabs_shown));
   _homeSimple(p.home !== 'fleet');
@@ -16240,7 +16307,7 @@ async function _homeRefresh() {
     // refresh drew the list over it and the answer never opened by itself.
     if (_home.detailsFor || _home.sending) return;
     if (_home.open) _homeLoadOutcome(_home.open, true);
-    const [r, ap] = await Promise.all([_homeJson('/api/intent/outcomes'), _homeJson('/api/email/approvals')]);
+    const [r, ap] = await Promise.all([_homeJson('/api/intent/outcomes'), _approvalsShared()]);
     if (_home.mode === 'work' || _home.sending) return;
     if (ap.ok) _home.heldConvs = new Set((ap.v.pending || []).map(p => (p.preview || {}).conv).filter(Boolean));
     // Chat lists what the person asked for. A goal's own thread (marked
@@ -17033,7 +17100,7 @@ async function _homeLoadOutcome(id, quiet) {
   const rms = (rm.ok ? rm.v.reminders || [] : []).filter(x => !x.conv || x.conv === 'o:' + id);
   r.v.reminders = rms.filter(x => x.conv).concat(_homeTurnReminders(r.v.thread || [], rms.filter(x => !x.conv), r.v.worker, Date.now()));
   // Emails its helper wrote in these turns, held by the email API for her OK.
-  const ap = await _homeJson('/api/email/approvals');
+  const ap = await _approvalsShared();
   const now = Date.now();
   // A draft that names its conversation (amux email send --conv) belongs to
   // that one alone; one that names none falls back to its helper's turns.
@@ -17332,7 +17399,7 @@ async function _homeBootChoice() {
   try { choice = localStorage.getItem('amux_home_choice'); } catch (e) { console.warn('[home] storage unreadable', e); }
   // Retried: a server still starting answers nothing, and a missed answer
   // used to leave a new person on the fleet with the first-run tour over it.
-  const prefsAsked = _homeJson('/api/prefs');   // beside it, not after: the first screen waits on both
+  const prefsAsked = _homeJson('/api/prefs?keys=view_home,view_dark_mode');   // beside it, not after: the first screen waits on both
   let r = await _homeJson('/api/intent/home');
   for (let i = 0; i < 6 && !r.ok; i++) { await new Promise(res => setTimeout(res, 1000 * (i + 1))); r = await _homeJson('/api/intent/home'); }
   if (r.ok && r.v.home) { choice = r.v.home; try { localStorage.setItem('amux_home_choice', choice); } catch (e) { console.warn('[home] storage unwritable', e); } }
@@ -23424,6 +23491,7 @@ function _prefetchThrottled(trigger) {
 // (304). Throttled so a weak link isn't hit with 49 parallel requests.
 async function _offlinePrefetch(manual, trigger = 'manual') {
   if (_prefetchRunning) return;
+  if (!manual && _settingsWindowMode()) return;
   if (!manual && _prefetchThrottled(trigger)) return;
   if (typeof online !== 'undefined' && !online) { if (manual) showToast('Offline — connect to sync'); return; }
   if (!manual && !_linkIsCheap()) return;    // never auto-blast on 2g/3g/saveData
@@ -27369,7 +27437,7 @@ function _detectTextLinks(plain) {
   // and a file "philosophy/notebook.md", neither of which exists. Text gives a space no meaning, so
   // it counts as part of the path only where the path's ends are certain: between backticks, or
   // alone on its line. An option or a second path on the line makes it a command, not a path.
-  const spaced = new RegExp(String.raw`(\x60|^[ \t]*(?:[⏺•*-][ \t]+)?)((?:\/(?:Users|home|Volumes|private|tmp|opt|mnt|srv)|~)\/[^\n\x60<>"|:;$]* [^\n\x60<>"|:;$]*\w` + fileEnd + String.raw`)(\x60|[ \t]*$)`, 'gm');
+  const spaced = new RegExp(String.raw`(\x60|^[ \t]*(?:[\u23fa\u2022*-][ \t]+)?)((?:\/(?:Users|home|Volumes|private|tmp|opt|mnt|srv)|~)\/[^\n\x60<>"|:;$]* [^\n\x60<>"|:;$]*\w` + fileEnd + String.raw`)(\x60|[ \t]*$)`, 'gm');
   while ((m = spaced.exec(plain))) {
     const v = m[2], st = m.index + m[1].length;
     if ((m[1] === '\x60') !== (m[3] === '\x60')) continue;
@@ -27415,7 +27483,7 @@ function _detectTextLinks(plain) {
   // A relative path means something only against the worker's directory; with
   // none known it stays plain text rather than a link that does nothing.
   const cwdKnown = typeof peekSessionDir === 'string' && !!peekSessionDir;
-  const rel = new RegExp(String.raw`(^|[\s(\x60'"=\[@])((?:(?:\.\.\.|…|[\w+-][\w.@+-]*)\/)+[\w.@+…-]*\w` + fileEnd + String.raw`(?::\d+(?::\d+)?)?)(?![\w\/])`, 'g');
+  const rel = new RegExp(String.raw`(^|[\s(\x60'"=\[@])((?:(?:\.\.\.|\u2026|[\w+-][\w.@+-]*)\/)+[\w.@+\u2026-]*\w` + fileEnd + String.raw`(?::\d+(?::\d+)?)?)(?![\w\/])`, 'g');
   while (cwdKnown && (m = rel.exec(plain))) {
     const st = m.index + m[1].length, en = st + m[2].length;
     if (!notCall(en)) continue;
@@ -33340,6 +33408,19 @@ else document.addEventListener('DOMContentLoaded', _syncChipsFromServer);
 // browser with no worker origin — which is exactly the gate's definition of
 // a human context. Polled at 60s (an email approval waits until acted on, so a
 // minute of latency costs nothing; the endpoint is ~200 bytes).
+// Held emails for the screens that only need to know which conversation has one.
+// Home asked for all 200 KB every 4 s; now it reads again when the server says
+// outbound changed (the stream's `outbound` key), else every 20 s.
+let _apprShared = null;   // {at, ok, v}
+let _apprSharedAsk = null;
+async function _approvalsShared() {
+  if (_apprShared && _liveSSE && Date.now() - _apprShared.at < 20000) return _apprShared;
+  if (!_apprSharedAsk) _apprSharedAsk = _homeJson('/api/email/approvals').then(r => {
+    _apprShared = r.ok ? { at: Date.now(), ok: true, v: r.v } : null;
+    return r;
+  }).finally(() => { _apprSharedAsk = null; });
+  return _apprSharedAsk;
+}
 async function _approvalsRefresh() {
   const el = document.getElementById('email-approvals-banner');
   if (!el) return;
@@ -33351,6 +33432,7 @@ async function _approvalsRefresh() {
     const r = await fetch(API + '/api/email/approvals', { headers: _authHeaders() });
     if (!r.ok) return;
     const d = await r.json();
+    _apprShared = { at: Date.now(), ok: true, v: d };
     const pending = Array.isArray(d.pending) ? d.pending : [];
     // Approved for a later time: no longer a decision, so not in this banner.
     // The Email tab's Scheduled folder lists them (owner, 2026-11-09).
@@ -59147,8 +59229,8 @@ function switchView(view) {
   // under its own address and its own entry in the tab list.
   if (view === 'disk') document.getElementById('metrics-view').style.display = 'flex';
   if (_HOME_VIEWS[view]) _homeEnter(view); else _homeLeave();
-  if (view === 'groups') { _renderGroupsTab(); fetchBoard().then(() => _renderGroupsTab()); }
-  if (view === 'calendar') { fetchBoard().then(() => { _fcInit(); }); }
+  if (view === 'groups') { _renderGroupsTab(); _boardCatchUp().then(() => _renderGroupsTab()); }
+  if (view === 'calendar') { _boardCatchUp().then(() => { _fcInit(); }); }
   if (view === 'torrents') _torrentLoad(); else _torrentStopTimer();
   if (view === 'terminal') _termInit();
   if (view === 'graph') _graphInit();
@@ -59178,7 +59260,7 @@ function switchView(view) {
   // you happened to open last, with no indication that a filter was applied.
   // Per-session scoping lives on the peek's own Messages tab and on the
   // "Message history" modal reached from inside a peek.
-  if (view === 'sessions') { fetchSessions(); _dbgLog('Workers refreshed on navigation'); }
+  if (view === 'sessions') { if (_cardsStale) render(); fetchSessions(); _dbgLog('Workers refreshed on navigation'); }
   if (view === 'messages') { _msgsReenter(); _cvEnter(); try { const m = localStorage.getItem('amux_msg_mode'); if (m && ['messages','trends','ask'].includes(m)) _msgSetMode(m); } catch(e) {} }
   if (view === 'files' && !_filesLoadGeneration && _filesPath === '/' && !/^#path=/.test(location.hash)) _filesHomeWaitGen = 1;
   if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); _filesFit(); }
@@ -59226,7 +59308,7 @@ function switchView(view) {
   if (view === 'logs') { fetchLogs(); _startLogsTimer(); } else { _stopLogsTimer(); }
   if (view === 'board') {
     renderBoard();
-    fetchBoard();
+    _boardCatchUp();
     // Only poll if SSE is not active (SSE pushes board updates)
     if (_sseFallback && !boardTimer) boardTimer = setInterval(fetchBoard, 5000);
   } else if (view === 'scheduler') {
@@ -64237,9 +64319,11 @@ function _renderHealth(el, stats, analyze) {
 async function fetchSchedules() {
   try {
     const r = await fetch(API + '/api/schedules');
-    if (r.ok) { schedules = await r.json(); try { localStorage.setItem('amux_schedules_cache', JSON.stringify(schedules)); } catch(e) {} }
+    // IndexedDB, not localStorage: past localStorage's 5 MB the write threw
+    // every time, after paying to write the whole list out as text.
+    if (r.ok) { schedules = await r.json(); _idb.set('schedules_all', schedules); try { localStorage.removeItem('amux_schedules_cache'); } catch(e) {} }
   } catch(e) {
-    try { var c = localStorage.getItem('amux_schedules_cache'); if (c) schedules = JSON.parse(c); } catch(e2) {}
+    try { const c = await _idb.get('schedules_all'); if (Array.isArray(c)) schedules = c; } catch(e2) { console.warn('[scheduler] saved copy not read', e2); }
   }
 }
 
@@ -65977,7 +66061,38 @@ let _boardViewsLoaded = false;
 let _boardEtag = null;
 let _boardReadGeneration = 0;
 let _boardReadAppliedGeneration = 0;
-async function fetchBoard() {
+// What a page that was away needs: the cards that changed since it last read
+// (the change feed), not the 2.9 MB list again. Statuses and gates are not in
+// that feed and are 2 KB, so they are read each time. A full read still comes
+// every 5 minutes, for what a card shows that no change of its own records.
+let _boardFullReadAt = 0, _boardReadInFlight = null, _boardCatchUpInFlight = null;
+const _BOARD_FULL_EVERY_MS = 5 * 60 * 1000;
+function _boardCatchUp() {
+  if (_settingsWindowMode()) return Promise.resolve();   // the Settings window shows no cards
+  if (!_boardCatchUpInFlight) _boardCatchUpInFlight = _boardCatchUpOnce().finally(() => { _boardCatchUpInFlight = null; });
+  return _boardCatchUpInFlight;
+}
+async function _boardCatchUpOnce() {
+  if (_boardReadInFlight) await _boardReadInFlight;
+  // A placeholder is replaced only by the whole list: the feed would add the real card beside it.
+  if (!_cdcSeq || _boardReadError || boardItems.some(i => i.placeholder) || Date.now() - _boardFullReadAt > _BOARD_FULL_EVERY_MS) return fetchBoard();
+  try {
+    const [rs, rg] = await Promise.all([fetch(API + '/api/board/statuses'), fetch(API + '/api/board/session-gates'), _cdcBoardUpdate()]);
+    const st = rs.ok ? await rs.json() : null, gates = rg.ok ? await rg.json() : null;
+    if (gates && typeof gates === 'object' && !Array.isArray(gates)) sessionGates = gates;
+    if (Array.isArray(st) && st.length && JSON.stringify(st) !== lastStatusesJSON) {
+      lastStatusesJSON = JSON.stringify(st);
+      boardStatuses = st;
+      renderBoard();
+    }
+  } catch (e) { return fetchBoard(); }
+}
+function fetchBoard() {
+  const p = _fetchBoardOnce();
+  _boardReadInFlight = p;
+  return p.finally(() => { if (_boardReadInFlight === p) _boardReadInFlight = null; });
+}
+async function _fetchBoardOnce() {
   const readGeneration = ++_boardReadGeneration;
   // Saved views sync via /api/prefs so a view made on the desktop is on the
   // phone. Fetched once, not on every board poll.
@@ -66059,6 +66174,7 @@ async function fetchBoard() {
       // computed from `items`, still said 30. Data present, columns gone.
       if (Array.isArray(statusData) && statusData.length) boardStatuses = statusData;
     }
+    _boardFullReadAt = Date.now();
     if (r.status === 304) {
       if (statusesChanged) renderBoard();
       return;
@@ -71889,7 +72005,7 @@ async function addBoardItem(title, desc, status, worker, groups, due, ownerType,
   gate = gate || [];
   const tempId = Math.random().toString(16).slice(2, 8);
   const now = Math.floor(Date.now() / 1000);
-  const tempItem = { id: tempId, title, desc, status, session: worker || '', tags: groups || [], due: due || '', due_time: dueTime || '', gate: gate, creator: _getDeviceName(), owner_type: ownerType, created: now, updated: now, _pending: true };
+  const tempItem = { id: tempId, placeholder: true, title, desc, status, session: worker || '', tags: groups || [], due: due || '', due_time: dueTime || '', gate: gate, creator: _getDeviceName(), owner_type: ownerType, created: now, updated: now, _pending: true };
   boardItems.push(tempItem);
   _boardSnapshotEpoch++;   // a board read in flight predates this card
   saveBoardCache();
@@ -75003,7 +75119,7 @@ function connectSSE() {
       _outboxServerBack('sse_reconnect');
       setTimeout(_runDeltaSync, 200);
       _stateSync.catchUp().catch(error => _interactionDiagnostic({verdict:'sync_catchup_failed', error:String(error), measured:true, n_considered:1}));
-      setTimeout(() => { fetchSessions(); fetchBoard(); _recorderLivePoll(); }, 250);
+      setTimeout(() => { fetchSessions(); _boardCatchUp(); _recorderLivePoll(); }, 250);
       // And the open conversation: a post made before the stream (re)opened
       // has no event coming, and with SSE live Messages polls only every 15 s.
       if (typeof _cvViewOn === 'function' && _cvViewOn()) setTimeout(() => _cvPoll(false), 250);
@@ -75107,6 +75223,7 @@ function connectSSE() {
           // render a note or a contact.
           // Every other view's key (outbound, social, calls, schedules,
           // calendar, journal, crm) goes to the live-view registry above.
+          if (key === 'outbound') _apprShared = null;
           _liveViewOnKey(key);
           // AMUX-3503: the server no longer pushes full board/sessions lists
           // over SSE (1,060KB raw per connect + per change); it sends these
@@ -75300,7 +75417,7 @@ function _forceSseReconnect(reason) {
 }
 function _resyncEverything() {
   fetchSessions();
-  fetchBoard();
+  _boardCatchUp();
   _runDeltaSync();
 }
 function _onClientResume(reason) {
@@ -75412,9 +75529,10 @@ if (window._peekEmbed) {
   // full push; the server now sends hello + invalidates only, so a fresh
   // boot must fetch or it renders the cached board until something changes.
   fetchSessions();
-  fetchBoard();
+  if (!_settingsWindowMode()) fetchBoard();
   connectSSE();
-  fetchSchedules().then(() => render());
+  // Schedules load with the screens that show them (Scheduler, a worker's
+  // Schedules tab): 4,112 rows and 9.7 MB on every page load, drawn nowhere.
   // Resume confirmation for retained uncertain sends after a reload.
   _scheduleSyncRetry();
 }
@@ -80862,7 +80980,7 @@ function _restoreAppScreen() {
   _loadDeepLinkBase();
   const bootHash = location.hash;
   _handleDeeplink(bootHash);
-  _restoreScreen(bootHash);
+  try { _restoreScreen(bootHash); } finally { _bootScreenSettled(); }
   // The page booted on its own address; from here the address bar shows the open tab.
   try { _chromeAddressReady = true; _chromeAddressShow(); } catch (e) { console.warn('[tabs] address bar not set to the open tab', e); }
 }

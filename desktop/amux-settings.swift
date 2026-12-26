@@ -619,7 +619,7 @@ extension AppDelegate {
     @objc func showNativeSettings(_ sender: Any?) {
         if settings == nil { settings = SettingsWindowController(app: self) }
         dlog("verdict=settings_window_open server=\(serverURL == nil ? 0 : 1)")
-        settings?.reload()
+        settings?.reload(opening: true)
         settings?.showWindow(nil)
         settings?.window?.makeKeyAndOrderFront(nil)
         activateApp()
@@ -643,15 +643,16 @@ extension AppDelegate {
 // dashboard in its Settings-only mode, so the This Mac tab and every server tab
 // are the same code the gear opens; the app's own page (settingsHTML) is the
 // fallback when there is no server, it cannot be reached, or it predates the mode.
-final class SettingsWindowController: NSWindowController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+final class SettingsWindowController: NSWindowController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     weak var app: AppDelegate?
     /// The page on show.
     private(set) var webView: WKWebView
     /// The server's Settings loading out of sight (owner, 2026-12-12: "its slow
-    /// to open and buggy to open"). The window opens at once on the app's own
-    /// page, and this takes its place the moment it is ready, so Settings never
-    /// shows an empty window while the whole dashboard loads (over 30 s on a
-    /// loaded Mac). Logs: verdict=settings_window_swapped ms=.
+    /// to open and buggy to open"). The window opens at once on an outline of
+    /// Settings in the page's own colors, and this takes its place the moment it
+    /// is ready. It used to open on the app's own page, a different Settings in
+    /// different colors that was replaced 1 to 41 s later, under the pointer
+    /// (owner, 2026-12-26: "it loads weird"). Logs: verdict=settings_window_swapped ms=.
     private var loading: WKWebView?
     private var loadingServer: URL?
     private var loadingSince = Date()
@@ -660,6 +661,23 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     private(set) var server: URL?
     /// The app's own page even with a server (a test of its buttons).
     var builtIn = false
+    /// The server took longer than `patience`, so the app's own page is up and
+    /// stays up: the server's page, once loaded, waits for the next opening.
+    private var ownPageStays = false
+    private var loadedAside = false
+    private var themeObservation: NSKeyValueObservation?
+    private var release: DispatchWorkItem?
+    /// Up from the click until a page is ready. Drawn by the app: a page of its
+    /// own took 2 s to appear, the time WebKit needs to start a process.
+    private(set) var outline: SettingsOutline?
+
+    private static func seconds(_ name: String, _ fallback: Double) -> Double {
+        ProcessInfo.processInfo.environment[name].flatMap(Double.init) ?? fallback
+    }
+    /// How long the outline may stand before the app's own page takes over.
+    static let patience = seconds("AMUX_DESKTOP_SETTINGS_PATIENCE_S", 8)
+    /// How long a closed window keeps its page, for a quick second look.
+    static let keepClosed = seconds("AMUX_DESKTOP_SETTINGS_KEEP_S", 60)
 
     init(app: AppDelegate) {
         self.app = app
@@ -675,8 +693,75 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         w.center()
         w.setFrameAutosaveName("amuxSettings")
         super.init(window: w)
+        w.delegate = self
         webView = makeWebView()
         show(webView)
+    }
+
+    /// A closed Settings window lets its page go. Kept, it was a whole second
+    /// dashboard in memory, and it noticed a newer server only when shown, so
+    /// the next opening reloaded in front of the owner (5.8 and 7.7 s, 2026-12-24
+    /// and 25). Logs: verdict=settings_window_released.
+    func windowWillClose(_ notification: Notification) {
+        release?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.window?.isVisible == false, self.window?.isMiniaturized == false else { return }
+            if let v = self.loading { self.retire(v) }
+            self.loading = nil
+            self.loadingServer = nil
+            self.ownPageStays = false
+            self.loadedAside = false
+            self.themeObservation = nil
+            self.hideOutline()
+            self.server = nil
+            self.retire(self.webView)
+            self.webView = self.makeWebView()
+            self.show(self.webView)
+            dlog("verdict=settings_window_released")
+        }
+        release = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + SettingsWindowController.keepClosed, execute: work)
+    }
+
+    /// The window's title bar and backing take the page's color, as an amux window's do.
+    private func applyTheme(_ color: NSColor?) {
+        guard let c = color?.usingColorSpace(.sRGB) else { return }
+        window?.backgroundColor = c
+        window?.appearance = NSAppearance(named: Self.isDark(c) ? .darkAqua : .aqua)
+    }
+    private static let colorKey = "amuxSettingsPageColor"
+    private static func isDark(_ c: NSColor) -> Bool {
+        0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent < 0.5
+    }
+
+    /// Settings' outline, in the color of the amux window Settings belongs to.
+    private func showOutline() {
+        // From the menu bar there may be no amux window, or one still loading:
+        // then the color Settings had last.
+        let shown = (app?.keyController ?? app?.controllers.first)?.webView.themeColor
+        let kept = UserDefaults.standard.array(forKey: Self.colorKey) as? [Double]
+        let from = shown ?? kept.flatMap { $0.count == 3 ? NSColor(srgbRed: $0[0], green: $0[1], blue: $0[2], alpha: 1) : nil } ?? window?.backgroundColor
+        applyTheme(from)
+        let o = outline ?? SettingsOutline(frame: container.bounds)
+        o.autoresizingMask = [.width, .height]
+        o.fill = from?.usingColorSpace(.sRGB) ?? .windowBackgroundColor
+        o.ink = Self.isDark(from?.usingColorSpace(.sRGB) ?? .white) ? .white : .black
+        o.frame = container.bounds
+        container.addSubview(o, positioned: .above, relativeTo: nil)
+        outline = o
+    }
+    private func hideOutline() {
+        outline?.removeFromSuperview()
+        outline = nil
+    }
+
+    /// The server is slow: the app's own page now, and until the window is opened again.
+    private func ranOutOfPatience(_ v: WKWebView) {
+        guard let app = app, v === loading, !loadedAside, !ownPageStays else { return }
+        ownPageStays = true
+        dlog("verdict=settings_window_shown source=app reason=server_slow after_s=\(SettingsWindowController.patience)")
+        hideOutline()
+        webView.loadHTMLString(settingsHTML(app), baseURL: nil)
     }
 
     private func makeWebView() -> WKWebView {
@@ -708,13 +793,31 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         else { container.addSubview(v, positioned: .above, relativeTo: nil) }
     }
 
+    private func showLoaded(_ v: WKWebView) {
+        // After the state it was just told is drawn.
+        v.evaluateJavaScript("1") { [weak self] _, _ in
+            guard let self = self, v === self.loading else { return }
+            self.swapIn(v)
+            dlog("verdict=settings_window_shown source=server")
+            self.runAfterLoad()
+        }
+    }
+
     /// The server's page loaded and answered as Settings: it takes the window.
     private func swapIn(_ v: WKWebView) {
         let old = webView
         webView = v
         server = loadingServer
         loading = nil
+        ownPageStays = false
+        loadedAside = false
+        hideOutline()
         show(v)
+        themeObservation = v.observe(\.themeColor, options: [.initial, .new]) { [weak self] wv, _ in
+            guard let c = wv.themeColor?.usingColorSpace(.sRGB) else { return }
+            self?.applyTheme(c)
+            UserDefaults.standard.set([Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent)], forKey: Self.colorKey)
+        }
         if old !== v { retire(old) }
         dlog("verdict=settings_window_swapped ms=\(Int(Date().timeIntervalSince(loadingSince) * 1000))")
     }
@@ -734,9 +837,13 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         guard let v = loading else { return }
         loading = nil
         loadingServer = nil
+        ownPageStays = false
+        loadedAside = false
         retire(v)
+        hideOutline()
         dlog("verdict=settings_window_shown source=app reason=\(why)")
-        runAfterLoad()
+        // The outline was up; now the app's own page is what there is.
+        if let app = app { webView.loadHTMLString(settingsHTML(app), baseURL: nil) } else { runAfterLoad() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -763,12 +870,17 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
             webView.evaluateJavaScript("typeof _settingsWindowMode === 'function' && _settingsWindowMode()") { [weak self] r, _ in
                 guard let self = self, webView === self.loading else { return }
                 if (r as? Bool) == true {
-                    self.swapIn(webView)
-                    dlog("verdict=settings_window_shown source=server")
+                    // Told before it shows, so it never appears still saying "Loading".
                     self.app?.tellMacSettings(webView)
                     self.app?.tellNotifications(webView)
                     self.app?.settingsZoomSync(webView)
-                    self.runAfterLoad()
+                    if self.ownPageStays {
+                        self.loadedAside = true
+                        dlog("verdict=settings_window_ready_aside ms=\(Int(Date().timeIntervalSince(self.loadingSince) * 1000))")
+                        self.runAfterLoad()
+                        return
+                    }
+                    self.showLoaded(webView)
                 } else {
                     self.dropLoading("server_has_no_settings_window")
                 }
@@ -838,8 +950,11 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
 
     /// Show the current state: the server's Settings when there is a server
     /// (loaded once; afterwards only told the app's new state), else the app's page.
-    func reload() {
+    /// `opening`: the owner just asked for the window, so a page that finished
+    /// loading behind the app's own may take its place.
+    func reload(opening: Bool = false) {
         guard let app = app else { return }
+        if opening { release?.cancel(); release = nil }
         if !builtIn, let base = app.serverURL, let url = SettingsWindowController.pageURL(base) {
             if server == base, isSettingsPage(webView.url) {
                 app.tellMacSettings(webView)
@@ -849,11 +964,17 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
                 return
             }
             // Already loading this server's page: it swaps in when ready.
-            if loading != nil, loadingServer == base { return }
-            // Open at once on the app's own page; the server's loads beneath it.
-            if server == nil, webView.url == nil || !(webView.url.map(isSettingsPage) ?? false) {
-                webView.loadHTMLString(settingsHTML(app), baseURL: nil)
+            if let v = loading, loadingServer == base {
+                if loadedAside, opening { showLoaded(v) }
+                else if ownPageStays { webView.loadHTMLString(settingsHTML(app), baseURL: nil) }   // a switch on it changed
+                return
             }
+            // Open at once on the outline; the server's page loads beneath it.
+            if server == nil, webView.url == nil || !(webView.url.map(isSettingsPage) ?? false) {
+                showOutline()
+            }
+            ownPageStays = false
+            loadedAside = false
             if let old = loading { retire(old) }
             let v = makeWebView()
             loading = v
@@ -862,10 +983,14 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
             container.addSubview(v, positioned: .below, relativeTo: webView)
             v.load(URLRequest(url: url))
             dlog("verdict=settings_window_loading_server")
+            DispatchQueue.main.asyncAfter(deadline: .now() + SettingsWindowController.patience) { [weak self, weak v] in
+                if let v = v { self?.ranOutOfPatience(v) }
+            }
             return
         }
         if let v = loading { loading = nil; loadingServer = nil; retire(v) }
         server = nil
+        hideOutline()
         webView.loadHTMLString(settingsHTML(app), baseURL: nil)
     }
 
@@ -935,6 +1060,38 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         case "state": app.tellMacSettings(webView)
         case "close": window?.performClose(nil)
         default: app.settingsAction(m)
+        }
+    }
+}
+
+/// Settings before its page is ready: the sidebar and rows where they will be.
+final class SettingsOutline: NSView {
+    var fill = NSColor.windowBackgroundColor
+    var ink = NSColor.black
+    override var isFlipped: Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Loading Settings" }
+    override func draw(_ dirtyRect: NSRect) {
+        fill.setFill()
+        bounds.fill()
+        let side: CGFloat = 200
+        func bar(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ a: CGFloat) {
+            ink.withAlphaComponent(a).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: h / 2, yRadius: h / 2).fill()
+        }
+        ink.withAlphaComponent(0.1).setFill()
+        NSRect(x: side - 1, y: 0, width: 1, height: bounds.height).fill()
+        for (i, w) in [54, 78, 62, 58, 86, 66].enumerated() { bar(14, 26 + CGFloat(i) * 27, CGFloat(w) * 1.4, 10, 0.08) }
+        let left = side + 14, right = bounds.width - 28
+        var y: CGFloat = 28
+        for w in [0.42, 0.6, 0.5, 0.66, 0.46, 0.56, 0.52, 0.62] where y < bounds.height {
+            bar(left, y, (right - left) * CGFloat(w), 10, 0.09)
+            bar(left, y + 20, (right - left) * CGFloat(w) * 0.8, 8, 0.05)
+            bar(right - 36, y + 4, 36, 20, 0.08)
+            ink.withAlphaComponent(0.06).setFill()
+            NSRect(x: left, y: y + 48, width: right - left, height: 1).fill()
+            y += 68
         }
     }
 }

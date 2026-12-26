@@ -212,20 +212,29 @@ async fn serve_path(
             // gzipping it took ~55 ms of every cold page load, once for each
             // of the Mac app's tabs. CompressionLayer leaves a response that
             // already names its encoding alone.
-            let gz = accepts_gzip(&headers)
-                .then(|| gzipped(path, &content))
-                .flatten();
-            let mut resp = match gz {
-                Some(bytes) => (
+            let encoding = if accepts(&headers, "br") {
+                Encoding::Brotli
+            } else if accepts(&headers, "gzip") {
+                Encoding::Gzip
+            } else {
+                Encoding::Plain
+            };
+            let name = path.to_string();
+            // Off the async threads: the first answer after a deploy parses and
+            // compresses megabytes. Every later one is a lookup.
+            let made = tokio::task::spawn_blocking(move || encoded(&name, content, encoding)).await;
+            let mut resp = match made {
+                Ok((bytes, Some(name))) => (
                     [
                         (header::CONTENT_TYPE, mime),
-                        (header::CONTENT_ENCODING, "gzip"),
+                        (header::CONTENT_ENCODING, name),
                         (header::VARY, "accept-encoding"),
                     ],
                     bytes,
                 )
                     .into_response(),
-                None => ([(header::CONTENT_TYPE, mime)], content.into_owned()).into_response(),
+                Ok((bytes, None)) => ([(header::CONTENT_TYPE, mime)], bytes).into_response(),
+                Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{path} could not be prepared: {e}\n")).into_response(),
             };
             if let Ok(v) = HeaderValue::from_str(&etag) {
                 resp.headers_mut().insert(header::ETAG, v);
@@ -875,7 +884,7 @@ fn cache_control_for(query: Option<&str>) -> &'static str {
     }
 }
 
-fn accepts_gzip(headers: &HeaderMap) -> bool {
+fn accepts(headers: &HeaderMap, coding: &str) -> bool {
     headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
@@ -883,7 +892,7 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
         .flat_map(|v| v.split(','))
         .any(|t| {
             let mut parts = t.trim().split(';');
-            parts.next().is_some_and(|n| n.trim().eq_ignore_ascii_case("gzip"))
+            parts.next().is_some_and(|n| n.trim().eq_ignore_ascii_case(coding))
                 && !parts.any(|p| {
                     // q=0, q=0.0, Q=0.000: a weight of zero declines it.
                     let p = p.trim();
@@ -894,33 +903,107 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
         })
 }
 
-/// The gzip of one dashboard file at the current content hash, made the first
-/// time it is asked for. Only text worth compressing; `None` means send it
-/// as is (CompressionLayer may still compress it).
-fn gzipped(path: &str, content: &[u8]) -> Option<Vec<u8>> {
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Encoding {
+    Plain,
+    Gzip,
+    Brotli,
+}
+
+/// One dashboard file as it is sent, at the current content hash: slimmed
+/// ([`slimmed`]) and compressed the first time it is asked for, then kept. The
+/// name is the `Content-Encoding`; `None` sends it plain, which is right for a
+/// binary or tiny file (CompressionLayer may still compress it).
+fn encoded(path: &str, content: std::borrow::Cow<'static, [u8]>, encoding: Encoding) -> (axum::body::Bytes, Option<&'static str>) {
+    use axum::body::Bytes;
     use std::collections::HashMap;
     use std::io::Write;
-    use std::sync::{Mutex, OnceLock};
-    static GZ: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    use std::sync::{LazyLock, Mutex};
+    type Made = HashMap<(String, Encoding), Bytes>;
+    static MADE: LazyLock<Mutex<Made>> = LazyLock::new(Default::default);
     let mime = mime_for(path);
     let text = mime.starts_with("text/") || mime == "application/json" || mime == "image/svg+xml";
     if content.len() < 1024 || !text {
-        return None;
+        return (Bytes::from(content.into_owned()), None);
     }
-    let key = format!("{}:{path}", amux_dashboard::asset_version());
-    let map = GZ.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(b) = map.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
-        return Some(b.clone());
-    }
-    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    enc.write_all(content).ok()?;
-    let bytes = enc.finish().ok()?;
-    let mut m = map.lock().unwrap_or_else(|p| p.into_inner());
-    // A deploy moves the hash: drop the old version's entries.
+    let name = match encoding {
+        Encoding::Plain => None,
+        Encoding::Gzip => Some("gzip"),
+        Encoding::Brotli => Some("br"),
+    };
     let ver = format!("{}:", amux_dashboard::asset_version());
-    m.retain(|k, _| k.starts_with(&ver));
-    m.insert(key, bytes.clone());
-    Some(bytes)
+    let key = (format!("{ver}{path}"), encoding);
+    // Held while the file is made: ten tabs reloading on one deploy ask at
+    // once, and the parse and compression are worth doing one time.
+    let mut made = MADE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(b) = made.get(&key) {
+        return (b.clone(), name);
+    }
+    let plain_key = (key.0.clone(), Encoding::Plain);
+    let plain = match made.get(&plain_key) {
+        Some(b) => b.clone(),
+        None => Bytes::from(slimmed(path, content)),
+    };
+    let packed = match encoding {
+        Encoding::Plain => Some(plain.clone()),
+        Encoding::Gzip => {
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            enc.write_all(&plain).and_then(|()| enc.finish()).ok().map(Bytes::from)
+        }
+        Encoding::Brotli => {
+            let mut out = Vec::new();
+            let mut params = brotli::enc::BrotliEncoderParams::default();
+            params.quality = 7;
+            params.lgwin = 22;
+            params.size_hint = plain.len();
+            brotli::BrotliCompress(&mut &plain[..], &mut out, &params).ok().map(|_| Bytes::from(out))
+        }
+    };
+    // A deploy moves the hash: drop the old version's files.
+    made.retain(|(k, _), _| k.starts_with(&ver));
+    made.insert(plain_key, plain.clone());
+    match packed {
+        Some(b) => {
+            made.insert(key, b.clone());
+            (b, name)
+        }
+        None => (plain, None),
+    }
+}
+
+/// `AMUX_DASHBOARD_SLIM=0` serves scripts and styles as they are written.
+const SLIM_ENV: &str = "AMUX_DASHBOARD_SLIM";
+
+/// amux's own scripts and styles without their comments (api/asset_slim.rs);
+/// any other file, and any file that cannot be slimmed safely, as it is.
+fn slimmed(path: &str, content: std::borrow::Cow<'static, [u8]>) -> Vec<u8> {
+    let ours = !path.starts_with("vendor/") && !path.contains(".min.") && path != "sw.js";
+    let ext = path.rsplit('.').next().unwrap_or("");
+    if !ours || !matches!(ext, "js" | "mjs" | "css") || content.len() < 16 * 1024 || std::env::var(SLIM_ENV).is_ok_and(|v| v.trim() == "0") {
+        return content.into_owned();
+    }
+    let t0 = std::time::Instant::now();
+    let made = std::str::from_utf8(&content).ok().and_then(|src| match ext {
+        "css" => super::asset_slim::css(src).map(|code| (code, 0)),
+        _ => super::asset_slim::js(src, ext == "mjs").map(|s| (s.code, s.kept_wide)),
+    });
+    let ms = t0.elapsed().as_millis() as u64;
+    match made {
+        Some((code, wide)) => {
+            if wide > 0 {
+                tracing::warn!(path, wide, measured = true, n_considered = 1, verdict = "dashboard_asset_kept_wide",
+                    "String.raw text holds characters outside ASCII, so every tab keeps this file at two bytes a character; write them as \\u escapes");
+            }
+            tracing::info!(path, from = content.len(), to = code.len(), ms, measured = true, n_considered = 1,
+                verdict = "dashboard_asset_slimmed", "comments left out of a dashboard file");
+            code.into_bytes()
+        }
+        None => {
+            tracing::warn!(path, bytes = content.len(), ms, measured = true, n_considered = 1, verdict = "dashboard_asset_not_slimmed",
+                "a dashboard file could not be parsed, so it is served as written, comments included");
+            content.into_owned()
+        }
+    }
 }
 
 fn mime_for(path: &str) -> &'static str {
@@ -969,32 +1052,53 @@ mod tests {
     #[test]
     fn gzip_is_sent_only_to_a_client_that_takes_it() {
         let mut h = HeaderMap::new();
-        assert!(!accepts_gzip(&h));
+        assert!(!accepts(&h, "gzip"));
         h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("br, gzip, deflate"));
-        assert!(accepts_gzip(&h));
+        assert!(accepts(&h, "gzip"));
         h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip;q=0, br"));
-        assert!(!accepts_gzip(&h));
+        assert!(!accepts(&h, "gzip"));
         h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("GZIP;q=0.5"));
-        assert!(accepts_gzip(&h));
+        assert!(accepts(&h, "gzip"));
         for declined in ["gzip;q=0.0", "gzip; Q=0", "gzip;q=0.000"] {
             h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(declined));
-            assert!(!accepts_gzip(&h), "{declined}");
+            assert!(!accepts(&h, "gzip"), "{declined}");
         }
     }
 
     #[test]
-    fn a_dashboard_file_is_gzipped_once_and_decodes_to_itself() {
+    fn a_dashboard_file_is_packed_once_and_decodes_to_itself() {
         use std::io::Read;
         let body = "console.log('amux');\n".repeat(400);
-        let a = gzipped("probe-test.js", body.as_bytes()).expect("text over 1 KB is gzipped");
-        let b = gzipped("probe-test.js", body.as_bytes()).expect("cached");
-        assert_eq!(a, b);
+        let own = || std::borrow::Cow::Owned(body.clone().into_bytes());
+        let (a, name) = encoded("probe-test.js", own(), Encoding::Gzip);
+        assert_eq!(name, Some("gzip"), "text over 1 KB is packed");
+        assert_eq!(a, encoded("probe-test.js", own(), Encoding::Gzip).0);
         let mut out = String::new();
         flate2::read::GzDecoder::new(&a[..]).read_to_string(&mut out).unwrap();
         assert_eq!(out, body);
-        assert!(gzipped("tiny.js", b"x").is_none(), "too small to bother");
-        assert!(gzipped("icon.png", &[0u8; 4096]).is_none(), "binary passes through");
+        let (br, name) = encoded("probe-test.js", own(), Encoding::Brotli);
+        assert_eq!(name, Some("br"));
+        let mut out = Vec::new();
+        brotli::BrotliDecompress(&mut &br[..], &mut out).unwrap();
+        assert_eq!(out, body.as_bytes());
+        assert_eq!(encoded("tiny.js", (&b"x"[..]).into(), Encoding::Gzip).1, None, "too small to bother");
+        assert_eq!(encoded("icon.png", vec![0u8; 4096].into(), Encoding::Gzip).1, None, "binary passes through");
     }
+
+    /// The file every tab holds open. One wide character left in it doubles
+    /// what each tab keeps, and a moved line breaks every error report.
+    #[test]
+    fn app_js_is_sent_smaller_in_ascii_on_the_same_lines() {
+        let src = amux_dashboard::asset("app.js").expect("app.js ships").into_owned();
+        let sent = slimmed("app.js", src.clone().into());
+        assert!(sent.is_ascii(), "String.raw text in app.js holds a character outside ASCII; write it as \\u....");
+        assert!(sent.len() * 10 < src.len() * 9, "{} of {} bytes: app.js was not slimmed", sent.len(), src.len());
+        let lines = |b: &[u8]| b.iter().filter(|&&c| c == b'\n').count();
+        assert_eq!(lines(&sent), lines(&src));
+        let css = amux_dashboard::asset("app.css").expect("app.css ships").into_owned();
+        assert!(slimmed("app.css", css.clone().into()).len() < css.len());
+    }
+
     use std::sync::Arc;
     use std::time::Instant;
 

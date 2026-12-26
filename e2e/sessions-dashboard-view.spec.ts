@@ -21,7 +21,9 @@ test('the dashboard reads the slim worker list and other callers keep the full o
     page.on('response', async r => {
       const u = new URL(r.url());
       if (u.pathname === '/api/sessions' && r.request().method() === 'GET' && r.status() === 200) {
-        seen.push({ view: r.request().headers()['x-amux-view'], rows: await r.json().catch(() => null) });
+        // A page that already holds a list gets only the changed rows ({base, order, rows}).
+        const body = await r.json().catch(() => null);
+        seen.push({ view: r.request().headers()['x-amux-view'], rows: Array.isArray(body) ? body : body?.rows });
       }
     });
     await page.reload();

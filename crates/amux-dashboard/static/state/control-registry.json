@@ -450,6 +450,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boardCatchUp": {
+      "kind": "command._boardCatchUp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boardCatchUpOnce": {
+      "kind": "command._boardCatchUpOnce",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boardColSet": {
       "kind": "command._boardColSet",
       "feedback_required": true,
@@ -608,6 +620,12 @@
     },
     "_boardViewsSave": {
       "kind": "command._boardViewsSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bootScreenSettled": {
+      "kind": "command._bootScreenSettled",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3632,6 +3650,12 @@
     },
     "_feToggleExpand": {
       "kind": "command._feToggleExpand",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_fetchBoardOnce": {
+      "kind": "command._fetchBoardOnce",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -7,6 +7,13 @@ build = "build_script.rs"
 description = "amux server binary: HTTP API, SQLite store, orchestrator runtime, backends."
 
 [dependencies]
+# The dashboard's scripts are served without their comments (api/asset_slim.rs).
+oxc_allocator = "=0.158.0"
+oxc_ast = "=0.158.0"
+oxc_ast_visit = "=0.158.0"
+oxc_parser = { version = "=0.158.0", default-features = false }
+oxc_span = "=0.158.0"
+brotli = "9"
 amux-core = { path = "../amux-core" }
 amux-dashboard = { path = "../amux-dashboard" }
 serde.workspace = true
