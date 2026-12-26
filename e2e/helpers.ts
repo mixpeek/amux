@@ -86,3 +86,18 @@ export async function grantClipboard(context: BrowserContext, browserName: strin
   if (browserName === 'webkit') return;
   await context.grantPermissions(['clipboard-write']);
 }
+
+/**
+ * Reload the page, or let the page's own reload be the one that happens. amux refreshes itself when its service worker or
+ * version changes, and a refresh that starts at the same moment cancels ours with ERR_ABORTED (reproduced on a page of
+ * three lines, 2026-12-25). Either way a fresh page follows, which is what the caller asked for and goes on to check. Any
+ * other failure is still a failure.
+ */
+export async function reloadPage(page: import('@playwright/test').Page) {
+  try {
+    await page.reload();
+  } catch (e) {
+    if (!/net::ERR_ABORTED/.test(String(e))) throw e;
+    await page.waitForLoadState('domcontentloaded');
+  }
+}

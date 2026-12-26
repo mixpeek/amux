@@ -6,6 +6,7 @@
 // same dialog brings it back.
 // On a phone the bar stays one row.
 import { test, expect, Page } from './fixtures';
+import { reloadPage } from './helpers';
 import { ownView } from './view-prefs';
 
 async function visibleTabs(page: Page) {
@@ -20,7 +21,7 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
   await page.evaluate(() => { for (const k of ['amux_home_choice', 'amux_tabs_shown', 'amux_ui_view']) localStorage.removeItem(k); sessionStorage.clear(); localStorage.setItem('amux_walkthrough_done', '1'); });
   // Workers first (owner, 2026-12-17): Intent and Factories are not in a new person's bar.
   const start = ['sessions', 'everything'];
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => visibleTabs(page)).toEqual(start);
   await expect(page.locator('#tab-everything .tab-lbl')).toHaveText('More');
@@ -46,13 +47,13 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
 
   // Kept on the server: a fresh device (no local copy) shows it too.
   await page.evaluate(() => localStorage.removeItem('amux_tabs_shown'));
-  await page.reload();
+  await reloadPage(page);
   await expect.poll(() => visibleTabs(page), { timeout: 20_000 }).toContain('files');
 
   // A screen restored from last visit whose tab is not in the bar: Workers instead.
   await page.evaluate(() => (window as any).switchView('sessions'));
   await page.evaluate(() => { sessionStorage.setItem('amux_ui_view', JSON.stringify({ v: 'board', ts: Date.now() })); });
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
   expect(await visibleTabs(page), 'a restore adds nothing').not.toContain('board');
 
@@ -81,7 +82,7 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
   await expect(page.locator('#tab-everything')).toBeHidden();
   await expect(page.locator('#tab-home'), 'Intent stays out of every tab too').toBeHidden();
   await expect(page.locator('#tab-factories'), 'and Factories').toBeHidden();
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#tab-board')).toBeVisible({ timeout: 20_000 });
 
   // And back: there was no way to a short bar once every tab showed (owner, 2026-12-16).
@@ -90,6 +91,6 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
   await page.locator('#more-dialog').getByRole('button', { name: 'Close' }).click();
   await expect(page.locator('#session-view')).toBeVisible();
   await expect.poll(() => visibleTabs(page)).toEqual(['sessions', 'board', 'files', 'everything']);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
 });
