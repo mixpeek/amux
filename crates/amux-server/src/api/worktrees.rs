@@ -27,7 +27,9 @@ const REAPER_PY: &str = include_str!("../../../../scripts/worktree-reaper.py");
 pub(crate) const MODE_KEY: &str = "AMUX_WORKTREE_CLEAN";
 pub(crate) const IDLE_DAYS_KEY: &str = "AMUX_WORKTREE_IDLE_DAYS";
 /// Judging gets 300 s, removals and sizes up to 90 and 60 more, and one large
-/// removal may run past that. A run killed here is finished by the next one.
+/// removal may run past that. The script ends itself `SELF_END` before this, with
+/// its report written; a run killed here is finished by the next one.
+const SELF_END: Duration = Duration::from_secs(120);
 const RUN_LIMIT: Duration = Duration::from_secs(1500);
 const STATE_FILE: &str = "worktree-reaper.json";
 
@@ -96,6 +98,10 @@ fn report(state: &Value, repo: Option<&str>, worker: Option<&str>) -> Value {
         "ok": true, "last_run": state["last_run"], "mode": state["mode"],
         "judged_last_run": state["last_judged"], "considered_last_run": state["last_considered"],
         "repos_unreadable": state["repos_unreadable"], "totals": state["totals"],
+        // How far the last run got ("complete", "budget", "limit"), what it left for
+        // the next, and the drives whose files could not be opened.
+        "ended": state["last_ended"], "secs": state["last_secs"], "left_out": state["left_out"],
+        "volumes_unreadable": state["volumes_unreadable"],
         "worktrees": rows, "removed": history, "saved": state["saved"],
     })
 }
@@ -127,6 +133,30 @@ pub async fn worktrees(Query(q): Query<HashMap<String, String>>) -> Response {
     }
 }
 
+/// The pid of a run that has held the lock past the limit, from the lock file it
+/// writes itself into. A run outlives the server that started it.
+fn overdue(lock: &Value, now: f64) -> Option<i32> {
+    let (pid, started) = (lock["pid"].as_i64()?, lock["started"].as_f64()?);
+    (now - started > RUN_LIMIT.as_secs_f64()).then(|| i32::try_from(pid).ok()).flatten().filter(|p| *p > 1)
+}
+
+/// End a run an earlier server left behind (2026-12-26: one blocked on a drive read
+/// for 35 minutes, survived a restart, and every later run said already_running).
+async fn end_overdue(home: &Path) {
+    use crate::runtime_jobs::shell_detached::{kill_group, pid_alive};
+    let lock = state_path(home).with_extension("json.lock");
+    let Some(pid) = std::fs::read(&lock).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| overdue(&v, crate::config::now_f64())).filter(|p| pid_alive(*p)) else { return };
+    // The pid may have been used again since.
+    let ps = tokio::process::Command::new("ps").args(["-ww", "-o", "command=", "-p", &pid.to_string()]).output();
+    let ours = matches!(tokio::time::timeout(Duration::from_secs(10), ps).await, Ok(Ok(o)) if String::from_utf8_lossy(&o.stdout).contains("worktree-reaper.py"));
+    if ours {
+        kill_group(pid);
+        tracing::warn!(pid, limit_s = RUN_LIMIT.as_secs(), ended = !pid_alive(pid), measured = true, n_considered = 1, verdict = "worktree_clean_overrun_killed",
+            "a worktree clean-up from before this server started was past its limit, so it was ended");
+    }
+}
+
 /// One clean-up run. `--apply` asks; the setting the script reads back decides.
 pub(crate) async fn clean_tick() {
     let home = crate::config::amux_home();
@@ -137,36 +167,56 @@ pub(crate) async fn clean_tick() {
         tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "worktree_clean_not_started", "the worktree clean-up script could not be written");
         return;
     }
+    end_overdue(&home).await;
     // This server's own address, which it publishes at start.
     let url = std::fs::read(home.join("endpoint.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v["canonical_url"].as_str().map(str::to_string)).unwrap_or_default();
-    let run = tokio::process::Command::new("nice")
+    let started = tokio::process::Command::new("nice")
         .args(["-n", "15", "python3"])
         .arg(&script)
         .args(["--apply", "--clones", "--quiet", "--budget-s", "300", "--size-budget-s", "60", "--jobs", "2"])
+        .args(["--limit-s", &(RUN_LIMIT - SELF_END).as_secs().to_string()])
         .env("AMUX_HOME", &home)
         .env("AMUX_REAPER_URL", url)
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        // Its own group, so ending it ends the git or du it waits for.
+        .process_group(0)
         .kill_on_drop(true)
-        .output();
-    let out = match tokio::time::timeout(RUN_LIMIT, run).await {
+        .spawn();
+    let (pid, run) = match started {
+        Ok(child) => (child.id().and_then(|p| i32::try_from(p).ok()), child.wait_with_output()),
+        Err(e) => {
+            tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "worktree_clean_not_started", "the worktree clean-up could not start");
+            return;
+        }
+    };
+    tokio::pin!(run);
+    let out = match tokio::time::timeout(RUN_LIMIT, &mut run).await {
         Ok(Ok(o)) => o,
         Ok(Err(e)) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "worktree_clean_not_started", "the worktree clean-up could not start");
             return;
         }
         Err(_) => {
+            if let Some(pid) = pid {
+                crate::runtime_jobs::shell_detached::kill_group(pid);
+            }
             tracing::warn!(limit_s = RUN_LIMIT.as_secs(), measured = false, n_considered = 0, verdict = "worktree_clean_timeout",
                 "the worktree clean-up ran past its limit; the next run finishes what it left");
             return;
         }
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    for l in text.lines().filter(|l| ["verdict=removed ", "verdict=remove_failed ", "verdict=interrupted_"].iter().any(|v| l.contains(v))) {
+    for l in text.lines().filter(|l| ["verdict=removed ", "verdict=remove_failed ", "verdict=interrupted_", "verdict=volume_unreadable", "verdict=read_stuck"].iter().any(|v| l.contains(v))) {
         tracing::info!(line = l, measured = true, n_considered = 1, verdict = "worktree_clean_item", "worktree clean-up");
     }
     let last = text.lines().last().unwrap_or("").to_string();
-    if out.status.success() {
+    if last.contains("verdict=already_running") {
+        tracing::warn!(summary = %last, measured = false, n_considered = 0, verdict = "worktree_clean_already_running",
+            "another worktree clean-up holds the lock, so this one judged nothing");
+    } else if out.status.success() {
         tracing::info!(summary = %last, measured = true, n_considered = text.lines().count(), verdict = "worktree_clean_run", "worktree clean-up ran");
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -209,17 +259,31 @@ mod tests {
     }
 
     #[test]
+    fn only_a_run_past_its_limit_is_ended() {
+        let limit = RUN_LIMIT.as_secs_f64();
+        let run = json!({"pid": 4242, "started": 1000.0, "limit_s": 1380});
+        assert_eq!(overdue(&run, 1000.0 + limit - 1.0), None, "within its limit");
+        assert_eq!(overdue(&run, 1000.0 + limit + 1.0), Some(4242));
+        for v in [json!({}), json!({"pid": 1, "started": 0.0}), json!({"pid": 4242}), json!({"pid": -7, "started": 0.0})] {
+            assert_eq!(overdue(&v, 1e10), None, "{v}");
+        }
+    }
+
+    #[test]
     fn the_report_keeps_whole_totals_and_marks_an_unmeasured_size() {
         let state = json!({
             "entries": {"/w/a": {"path": "/w/a", "repo": "/r", "owner": "x", "verdict": "would_remove"},
                         "/w/b": {"path": "/w/b", "repo": "/r", "owner": "y", "verdict": "keep_dirty"}},
             "sizes": {"/w/a": {"size_kb": 10, "build_kb": 4}}, "why": {"keep_dirty": "uncommitted changes"},
             "totals": {"count": 2}, "history": [{"path": "/w/old"}, {"path": "/w/new"}],
+            "last_ended": "limit", "left_out": {"not_judged": 3}, "volumes_unreadable": [{"volume": "/Volumes/Cold", "worktrees": 1}],
         });
         let all = report(&state, None, None);
         assert_eq!(all["worktrees"].as_array().unwrap().len(), 2);
         assert_eq!(all["worktrees"][0]["path"], "/w/a", "largest first");
         assert_eq!(all["removed"][0]["path"], "/w/new", "newest removal first");
+        assert_eq!(all["volumes_unreadable"][0]["volume"], "/Volumes/Cold", "a drive that could not be read is named");
+        assert_eq!((all["ended"].as_str(), all["left_out"]["not_judged"].as_u64()), (Some("limit"), Some(3)), "a run that was cut says so");
         let one = report(&state, None, Some("y"));
         assert_eq!(one["worktrees"].as_array().unwrap().len(), 1);
         assert!(one["worktrees"][0]["size_kb"].is_null());

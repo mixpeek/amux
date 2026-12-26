@@ -310,6 +310,19 @@ test('the tiering policy is set from the Disk tab, validated, and kept', async (
   await expect(page.locator('#toast')).toContainText('Policy saved');
 });
 
+test('a drive that is connected and cannot be read says so where its space is shown', async ({page}) => {
+  // The server's own answer with the drive's fault put in: a real blocked open() cannot be made here.
+  const why = 'cannot read /Volumes/Cold: a read did not return within 10s. The drive is not answering';
+  await page.route('**/api/tiering', async route => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({response: res, json: {...body, cold_root: {path: '/Volumes/Cold/tier', available: true, free: 5e12, total: 18e12, cannot_read: why}}});
+  });
+  await openDisk(page);
+  await expect(page.locator('#tier-drive-text')).toContainText('free of');
+  await expect(page.locator('#tier-drive-unreadable')).toContainText('amux ' + why);
+});
+
 test('a double click queues one move', async ({page}) => {
   const src = path.join(base, 'double');
   makeTree(src);

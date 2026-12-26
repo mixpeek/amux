@@ -84417,6 +84417,7 @@ function _tierStatusHtml() {
     h += `<div class="reclaim-safe-text" id="tier-drive-text" style="overflow-wrap:anywhere;"><code>${esc(c.path)}</code>, ${c.available
       ? `${_tierBytes(c.free)} free of ${_tierBytes(c.total)}`
       : '<b style="color:var(--red);">not connected</b>'}${c.same_disk_as_mac ? '. <b>This is the same disk as the Mac, so a move frees nothing.</b>' : ''}</div>`;
+    if (c.cannot_read) h += `<div class="reclaim-safe-text tier-unreadable" id="tier-drive-unreadable" role="status">amux ${esc(c.cannot_read)}.</div>`;
   } else {
     h += '<div class="reclaim-safe-text" id="tier-drive-text" style="overflow-wrap:anywhere;">Pick a drive for folders you are not using. A watched folder moves there after it sits idle, leaves a link behind so every path still works, and comes back when it is used.</div>';
   }

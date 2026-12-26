@@ -45,6 +45,13 @@ unattended --apply may do. `clean --apply`, typed on purpose, always applies.
 Verbs (`amux worktrees ...`): list, clean, saved, restore. The report the server
 shows on GET /api/worktrees is the --state file.
 
+No read can hold a run up. On 2026-12-26 opening any file on the cold drive blocked
+while stat still answered, and the first live scan sat for 35 minutes on one .git
+file with nothing written. A checkout on another volume is judged only after a child
+process has opened a file there within a time limit; a checkout that does not answer
+is kept and named; and a run past --limit-s writes what it measured, lets go of its
+lock and ends.
+
 Every line carries verdict=; the summary carries measured=, n_considered= and the
 counts, and says which probes did not run instead of reading them as "none".
 
@@ -55,16 +62,17 @@ worktree_path is this path, then the path's shape.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures as cf
 import fcntl
 import json
 import os
+import queue
 import re
 import shutil
+import signal
 import ssl
-import shlex
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -75,6 +83,8 @@ AMUX_HOME = Path(os.environ.get("CC_HOME") or os.environ.get("AMUX_HOME") or HOM
 PROTECTED_NAMES = ("e2e-worktree", "activation-source", "deploy-build-src")
 GIT_TIMEOUT = 30
 READ_TIMEOUT = int(os.environ.get("AMUX_REAPER_READ_TIMEOUT_S", "60"))   # one git status or git cherry
+PROBE_TIMEOUT = float(os.environ.get("AMUX_REAPER_PROBE_TIMEOUT_S", "10"))   # opening one file on another volume
+STUCK_S = float(os.environ.get("AMUX_REAPER_STUCK_S", str(READ_TIMEOUT + 30)))   # one checkout, before another takes its turn
 DEFAULT_IDLE_DAYS = 3.0
 MODES = ("off", "dry_run", "apply")
 RETIRED = "refs/amux/retired/"
@@ -112,6 +122,7 @@ WHY = {
     "keep_in_progress": "a rebase, merge or other git step is part way through",
     "keep_changed": "it changed while it was being judged",
     "keep_unmeasured": "something could not be read, so it is kept",
+    "keep_unreadable_volume": "on a drive that cannot be read now",
     "keep_clone": "a full clone with its own history; never removed automatically",
     "prune_missing_dir": "the folder is already gone; only git's record is left",
     "skip_shared_checkout": "the repository's main checkout",
@@ -124,16 +135,179 @@ WHY = {
 REMOVE_TIMEOUT = int(os.environ.get("AMUX_REAPER_REMOVE_TIMEOUT_S", "900"))
 
 
-def git(cwd, *args, timeout=GIT_TIMEOUT):
-    """(rc, stdout). rc 124 on timeout, 127 when git could not run."""
+def bounded(cmd, timeout, **kw):
+    """(rc, stdout), rc 124 on timeout and 127 when it could not run. subprocess.run
+    waits for a killed child without a limit, and one stuck in a drive read may not die."""
     try:
-        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="surrogateescape",
-                           timeout=timeout, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-        return p.returncode, p.stdout
-    except subprocess.TimeoutExpired:
-        return 124, ""
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
+                             errors="surrogateescape", **kw)
     except OSError:
         return 127, ""
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        p.kill()
+        try:
+            p.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        return 124, ""
+
+
+def git(cwd, *args, timeout=GIT_TIMEOUT):
+    """(rc, stdout). rc 124 on timeout, 127 when git could not run."""
+    return bounded(["git", "-C", str(cwd), *args], timeout, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+
+
+# Opens one file at or under the path. It never reads: a read counts as use on a drive whose
+# folders come back when they are used, and it is the open that blocks.
+PROBE = """
+import os, stat, sys
+todo, seen = [sys.argv[1] + "/.git", sys.argv[1]], 0
+while todo and seen < 400:
+    p = todo.pop(0); seen += 1
+    try:
+        m = os.stat(p).st_mode
+        if stat.S_ISDIR(m):
+            todo += [os.path.join(p, n) for n in sorted(os.listdir(p))[:50]]
+        elif stat.S_ISREG(m) or (seen == 1 and stat.S_ISFIFO(m)):   # a pipe is the tests' stand-in
+            os.close(os.open(p, os.O_RDONLY)); sys.exit(0)
+    except FileNotFoundError:
+        pass
+"""
+
+
+class Volumes:
+    """Which volume a path is on, found without touching any volume but this Mac's own, and
+    whether files on the others can be opened: asked once each, by a child with a time limit."""
+
+    def __init__(self):
+        self.points, self.answers, self.held, self.lock = self.mounts(), {}, {}, threading.Lock()
+        self.home = self.of(os.path.abspath(AMUX_HOME))
+
+    @staticmethod
+    def mounts():
+        seam = os.environ.get("AMUX_REAPER_TEST_MOUNTS")
+        extra = seam.split(":") if seam else []
+        if sys.platform == "darwin":
+            _, out = bounded(["/sbin/mount"], 10)
+            found = re.findall(r"^.*? on (/.*) \([^()]*\)$", out, re.M)
+        else:
+            try:
+                found = [l.split()[1].replace("\\040", " ") for l in Path("/proc/self/mounts").read_text().splitlines()]
+            except (OSError, IndexError):
+                found = []
+        return sorted({p.rstrip("/") for p in found + extra} - {""}, key=len, reverse=True)
+
+    def at(self, path):
+        # /Volumes/<name> counts even when the mount list could not be read.
+        m = re.match(r"/Volumes/[^/]+", path)
+        return next((p for p in self.points if path == p or path.startswith(p + "/")), m.group(0) if m else "/")
+
+    def of(self, path):
+        """The mount point `path` resolves to. Links are followed one at a time and only on this
+        Mac's own volume, so nothing on a drive that may hang is looked at."""
+        path, home = os.path.normpath(str(path)), getattr(self, "home", None)
+        for _ in range(40):
+            cur = ""
+            for part in path.split("/")[1:]:
+                cur += "/" + part
+                if home is not None and self.at(cur) not in (home, "/"):
+                    return self.at(cur)
+                try:
+                    to = os.readlink(cur)
+                except OSError:
+                    continue
+                path = os.path.normpath(os.path.join(os.path.dirname(cur), to) + path[len(cur):])
+                break
+            else:
+                return self.at(path)
+        return self.at(path)
+
+    def blocked(self, path):
+        """The volume when files on it cannot be opened now, else ''."""
+        vol = self.of(path)
+        if vol in (self.home, "/"):
+            return ""
+        with self.lock:
+            if vol not in self.answers:
+                rc, _ = bounded([sys.executable, "-I", "-c", PROBE, str(path)], PROBE_TIMEOUT)
+                why = "" if rc == 0 else (f"opening a file there did not finish in {PROBE_TIMEOUT:g} s" if rc == 124 else "files there cannot be opened")
+                self.answers[vol] = why
+                if why:
+                    print(f"worktree-reaper: verdict=volume_unreadable volume={vol} why={why}")
+            if self.answers[vol]:
+                self.held.setdefault(vol, set()).add(str(path))
+            return vol if self.answers[vol] else ""
+
+    def unreadable(self):
+        return [{"volume": v, "why": w, "worktrees": len(self.held.get(v, ()))} for v, w in sorted(self.answers.items()) if w]
+
+
+def run_judges(entries, ctx, deadline, jobs, record):
+    """Judge `entries` in order on `jobs` threads, calling record(entry, result) here. A checkout
+    that does not answer in STUCK_S gives its turn to another thread, and nothing is waited for
+    past the deadline and STUCK_S. Returns the entries never started."""
+    todo, done, running, lock = list(entries), queue.Queue(), {}, threading.Lock()
+    alive = [0]
+
+    def work():
+        while True:
+            with lock:
+                if not todo or time.time() >= deadline:
+                    alive[0] -= 1
+                    break
+                e = todo.pop(0)
+                running[id(e)] = [e, time.time(), False]
+            try:
+                res = judge(e, ctx)
+            except Exception as ex:  # noqa: BLE001
+                res = {"path": e["path"], "repo": e["repo"], "verdict": "keep_unmeasured", "reason": repr(ex)[:200]}
+            done.put((e, res))
+        done.put(None)
+
+    def start():
+        with lock:
+            alive[0] += 1
+        threading.Thread(target=work, daemon=True).start()
+
+    for _ in range(max(1, jobs)):
+        start()
+    started = max(1, jobs)
+    while True:
+        try:
+            got = done.get(timeout=0.5)
+        except queue.Empty:
+            got = None
+        if got:
+            with lock:
+                running.pop(id(got[0]), None)
+            record(*got)
+            continue
+        now = time.time()
+        with lock:
+            late = [x for x in running.values() if now - x[1] >= STUCK_S and not x[2]]
+            idle = not running and (not todo or now >= deadline)
+        for x in late:
+            x[2] = True
+            if started < 16:   # each one stuck holds a thread until the run ends
+                started += 1
+                start()
+        if idle and done.empty():
+            break
+        with lock:
+            only_stuck = bool(running) and all(x[2] for x in running.values()) and (not todo or now >= deadline or started >= 16)
+        if (only_stuck and done.empty()) or now >= deadline + STUCK_S:
+            break
+    with lock:
+        left, stuck = list(todo), [x[0] for x in running.values()]
+        todo.clear()
+    for e in stuck:
+        print(f"worktree-reaper: verdict=read_stuck path={e['path']}")
+        record(e, {"path": e["path"], "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"],
+                   "stuck": True, "verdict": "keep_unmeasured", "reason": f"reading it did not finish in {STUCK_S:g} s"})
+    return left
 
 
 def real(p):
@@ -141,78 +315,6 @@ def real(p):
         return os.path.realpath(p)
     except OSError:
         return str(p)
-
-
-# ---- Volumes that do not answer ---------------------------------------------
-# 2026-12-26: the USB drive under /Volumes/Bulk stopped answering reads, and
-# old worktrees had been moved onto it as symlinks (the cold tier). One open()
-# of such a worktree's .git blocked for ever inside a judging thread, so every
-# run waited on that thread until the schedule killed it at 600 s (SCHED-5558,
-# 7 failures). A volume is now probed once, from a child process with a time
-# limit, before any thread touches a path on it; its worktrees are kept with
-# the reason, and the run says which volume did not answer.
-VOLUME_PROBE_S = 8
-
-
-def mount_points():
-    """Mount points from `mount`, longest first. Reads nothing on the volumes."""
-    try:
-        out = subprocess.run(["mount"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return ["/"]
-    pts = {m.group(1) for m in re.finditer(r" on (.+?) \(", out)} | {"/"}
-    pts |= {m for m in os.environ.get("AMUX_WT_REAPER_EXTRA_MOUNTS", "").split(":") if m}   # tests
-    return sorted(pts, key=len, reverse=True)
-
-
-def boot_volume(mp):
-    return mp == "/" or mp.startswith("/System/Volumes/")
-
-
-class Volumes:
-    def __init__(self, mounts=None, probe_s=VOLUME_PROBE_S):
-        self.mounts, self.probe_s, self.state = mounts if mounts is not None else mount_points(), probe_s, {}
-
-    def mount_of(self, p):
-        for mp in self.mounts:
-            if p == mp or p.startswith(mp.rstrip("/") + "/"):
-                return mp
-        return "/"
-
-    def dead(self, p):
-        """The mount point p lies on when that volume does not answer, else ''."""
-        mp = self.mount_of(p)
-        if boot_volume(mp):
-            return ""
-        if mp not in self.state:
-            try:
-                cmd = shlex.split(os.environ.get("AMUX_WT_REAPER_PROBE", "ls -1")) + [mp]   # tests swap the probe
-                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               stdin=subprocess.DEVNULL, timeout=self.probe_s)
-                self.state[mp] = True
-            except subprocess.TimeoutExpired:
-                self.state[mp] = False
-            except OSError:
-                self.state[mp] = True
-        return "" if self.state[mp] else mp
-
-    def resolve(self, path, hops=16):
-        """Follow symlinks one component at a time, by readlink alone, and stop
-        before any path on a volume that does not answer. Returns (target, dead)."""
-        parts, done = [c for c in path.split("/") if c], "/"
-        while parts:
-            cur = os.path.join(done, parts.pop(0))
-            bad = self.dead(cur)
-            if bad:
-                return os.path.join(cur, *parts), bad
-            if os.path.islink(cur) and hops > 0:
-                hops -= 1
-                t = os.readlink(cur)
-                t = t if os.path.isabs(t) else os.path.join(done, t)
-                parts, done = [c for c in os.path.normpath(t).split("/") if c] + parts, "/"
-                continue
-            done = cur
-        return done, ""
 
 
 def list_worktrees(repo):
@@ -375,10 +477,12 @@ def process_cwds():
         # /usr/sbin is not on a launchd or schedule PATH, and a missing lsof must
         # read as unmeasured, never as "no process is in any worktree".
         exe = shutil.which("lsof") or "/usr/sbin/lsof"
-        p = subprocess.run([exe, "-n", "-P", "-w", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=45)
-    except (OSError, subprocess.TimeoutExpired):
+        rc, out = bounded([exe, "-n", "-P", "-w", "-d", "cwd", "-Fn"], 45)
+    except OSError:
         return None
-    cwds = {line[1:] for line in p.stdout.splitlines() if line.startswith("n/")}
+    if rc in (124, 127):
+        return None
+    cwds = {line[1:] for line in out.splitlines() if line.startswith("n/")}
     return {real(c) for c in cwds} if cwds else None
 
 
@@ -698,10 +802,13 @@ def hidden_edits(path):
 
 def judge(e, ctx):
     path, now = e["path"], ctx["now"]
-    r = {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"]}
-    if e.get("dead_volume"):
-        return {**r, "verdict": "keep_unmeasured", "reason": f"its volume {e['dead_volume']} does not answer"}
+    # Before anything on it is looked at.
+    vol = ctx["volumes"].blocked(path)
+    if vol:
+        return {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"],
+                "verdict": "keep_unreadable_volume", "volume": vol, "reason": f"{vol}: {ctx['volumes'].answers[vol]}"}
     rp = real(path)
+    r = {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"]}
     if e["main"] or rp in ctx["never"]:
         return {**r, "verdict": "skip_shared_checkout"}
     if Path(rp).name in PROTECTED_NAMES and Path(rp).parent == Path(real(AMUX_HOME)):
@@ -1015,13 +1122,15 @@ def measure_size(path, timeout):
     """{'size_kb','build_kb'} or None. APFS shares blocks between copies, so this
     is what the files add up to, an upper bound on what removing them frees."""
     def du(p):
-        out = subprocess.run(["nice", "-n", "15", "du", "-skx", p], capture_output=True, text=True, timeout=timeout).stdout.split()
-        return int(out[0])
+        rc, out = bounded(["nice", "-n", "15", "du", "-skx", p], timeout)
+        if rc in (124, 127):
+            raise OSError("not measured")
+        return int(out.split()[0])
     try:
         build = [p for p in (os.path.join(path, x) for x in ("target", "node_modules", ".venv", "server/.venv"))
                  if os.path.isdir(p) and not os.path.islink(p)]
         return {"size_kb": du(path), "build_kb": sum(du(b) for b in build), "at": int(time.time())}
-    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+    except (OSError, ValueError, IndexError):
         return None
 
 
@@ -1099,6 +1208,11 @@ def cmd_list(a):
     print(f"\n{t['count']} checkouts, {gb(t['kb'])} measured in {t['sized']} of them, judged up to {time.strftime('%m-%d %H:%M', time.localtime(st['last_run']))}")
     for v, b in sorted(t["by_verdict"].items(), key=lambda x: -x[1]["kb"]):
         print(f"  {b['count']:>4}  {gb(b['kb']):>9}  {v}: {b['why']}")
+    for d in st.get("volumes_unreadable", []):
+        print(f"{d['volume']} cannot be read now ({d['why']}), so its {d['worktrees']} checkouts are kept.")
+    left = st.get("left_out", {})
+    if left.get("not_judged") or left.get("not_answering"):
+        print(f"The last run left out {left.get('not_judged', 0)} for the next one, and {left.get('not_answering', 0)} did not answer.")
     print(f"Can be removed now: {t['reclaimable_count']}, {gb(t['reclaimable_kb'])}. To do it: amux worktrees clean --apply")
     return 0
 
@@ -1143,14 +1257,14 @@ def cmd_restore(a):
     return 0
 
 
-def repo_tops(given, sessions):
+def repo_tops(given, sessions, volumes=None):
     repos = list(given)
     if not repos:
         env = os.environ.get("AMUX_WT_REAPER_REPOS")
         repos = env.split(":") if env else [str(HOME / "Dev" / "amux"), str(HOME / "Dev" / "mixpeek")]
         for s in (sessions or {}).values():
             for p in (s["worktree_repo"], s["dir"]):
-                if p and Path(p).is_dir():
+                if p and not (volumes and volumes.blocked(p)) and Path(p).is_dir():
                     repos.append(p)
     tops, seen = [], set()
     for p in dict.fromkeys(repos):
@@ -1200,6 +1314,9 @@ def main(argv=None):
     # new worktrees at --budget-s, removals stop at --budget-s + 90, and every
     # git call has its own timeout. What was not judged goes first next run.
     ap.add_argument("--budget-s", type=float, default=float(os.environ.get("AMUX_WT_REAPER_BUDGET_S", 150)))
+    # The run ends itself here, with its report written. Below the server's own limit
+    # (RUN_LIMIT in api/worktrees.rs), and above one large removal.
+    ap.add_argument("--limit-s", type=float, default=float(os.environ.get("AMUX_REAPER_LIMIT_S", 1380)))
     ap.add_argument("--max-remove", type=int, default=40, help="removals per run; the rest wait for the next run")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--sessions-json", default="")
@@ -1222,32 +1339,155 @@ def main(argv=None):
         sys.stdout.reconfigure(line_buffering=True)
     except (AttributeError, ValueError):
         pass
+    sys.stdout = Unheard(sys.stdout)
     Path(args.state).parent.mkdir(parents=True, exist_ok=True)
-    lock = open(args.state + ".lock", "w")
+    lock = open(args.state + ".lock", "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print("worktree-reaper: verdict=already_running measured=no n_considered=0")
+        who = load_state(args.state + ".lock")
+        age = f" pid={who['pid']} running_s={int(time.time() - who['started'])}" if who.get("pid") and who.get("started") else ""
+        print(f"worktree-reaper: verdict=already_running measured=no n_considered=0{age}")
         return 0
     now = time.time()
+    # Who holds it and since when, so a server that did not start this run can end it.
+    lock.truncate(0)
+    lock.write(json.dumps({"pid": os.getpid(), "started": now, "limit_s": args.limit_s}))
+    lock.flush()
+    return run(args, typed, lock, now)
+
+
+class Unheard:
+    """stdout that outlives its reader. A server restart closes the pipe, and the next print
+    would end the run with nothing written."""
+
+    def __init__(self, out):
+        self.out = out
+
+    def write(self, text):
+        try:
+            return self.out.write(text)
+        except (OSError, ValueError):
+            self.out = open(os.devnull, "w")
+            return len(text)
+
+    def flush(self):
+        try:
+            self.out.flush()
+        except (OSError, ValueError):
+            self.out = open(os.devnull, "w")
+
+
+def end_at_limit(args, lock, now, report):
+    """A run past its limit writes what it has, lets go of the lock and ends, whatever it is
+    waiting for. A removal cut here is finished or undone by the next run (its journal)."""
+    def watch():
+        time.sleep(max(0.1, now + args.limit_s - time.time()))
+        print(f"worktree-reaper: verdict=run_limit_reached limit_s={args.limit_s:g}")
+        t = threading.Thread(target=report, args=("limit",), daemon=True)
+        t.start()
+        t.join(20)
+        sys.stdout.flush()
+        fcntl.flock(lock, fcntl.LOCK_UN)   # exiting can itself wait for a blocked read
+        if os.getpgrp() == os.getpid():
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            os.killpg(os.getpid(), signal.SIGTERM)   # the git, du or rm it was waiting for
+        os._exit(3)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def run(args, typed, lock, now):
+    state_p = Path(args.state)
+    state = load_state(state_p)
+    judged_at, carded = state.get("judged_at", {}), state.get("carded", {})
+    landed, sizes, saved = state.get("landed", {}), state.get("sizes", {}), state.get("saved", [])
+    history, known = state.get("history", []), state.get("entries", {})
+    today = [t for t in state.get("card_times", []) if t > now - 86400]
+    volumes = Volumes()
+    entries, unreadable, results = [], [], []
+    # What the report says of this run, as far as it got.
+    at = {"phase": "starting", "listed": False, "over": 0, "mode": "dry_run", "setting": "unread", "reported": False}
+    guard = threading.RLock()
+
+    def merged():
+        """Every checkout's last answer: this run's, else the one kept from before. One repository
+        that could not be read, or a run cut before it had the list, keeps its last answers."""
+        rows = list(results)
+        present = {e["path"] for e in entries}
+
+        def still(p, r):
+            return not at["listed"] or p in present or r.get("repo") in unreadable or (
+                r["verdict"] == "keep_clone" and not args.clones and os.path.isdir(p))
+        out = {p: r for p, r in list(known.items()) if still(p, r)}
+        for r in rows:
+            if r["verdict"] == "removed":
+                out.pop(r["path"], None)
+            else:
+                out[r["path"]] = r
+        return out
+
+    def report(ended):
+        """Write what was measured and what was left out. Once: the end of the run or its limit."""
+        with guard:
+            if at["reported"]:
+                return
+            at["reported"] = True
+            rows = list(results)
+            for r in rows:
+                if r["verdict"] == "remove":   # judged, and the run ended before its turn
+                    r["verdict"] = "remove_deferred" if at["mode"] == "apply" else "would_remove"
+            counts = {}
+            for r in rows:
+                counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
+            drives = [{**v, "worktrees": sum(r.get("volume") == v["volume"] for r in rows)} for v in volumes.unreadable()]
+            not_judged = max(at["over"], len(entries) - sum(r["verdict"] != "keep_clone" for r in rows))
+            left = {"not_judged": not_judged, "not_answering": sum(bool(r.get("stuck")) for r in rows),
+                    "on_unreadable_volumes": sum(v["worktrees"] for v in drives)}
+            every = merged()
+            present, heads = {e["path"] for e in entries}, {e["head"] for e in entries}
+            t = totals(every, sizes)
+            out = {"judged_at": {k: v for k, v in list(judged_at.items()) if not at["listed"] or k in present}, "carded": carded, "card_times": today,
+                   "landed": {h: v for h, v in list(landed.items()) if not at["listed"] or h in heads},
+                   "sizes": {p: v for p, v in list(sizes.items()) if p in every},
+                   "saved": saved, "history": history[-HISTORY_MAX:], "entries": every, "totals": t, "why": WHY,
+                   "last_run": int(now), "last_counts": counts, "last_judged": len(rows), "last_considered": len(entries),
+                   "last_ended": ended, "last_phase": at["phase"], "last_secs": int(time.time() - now), "left_out": left, "volumes_unreadable": drives,
+                   "mode": at["mode"], "setting": at["setting"], "repos_unreadable": unreadable}
+            try:
+                write_json(state_p, out)
+                # mac-cleanup-tick.sh's own worktree arm stands down while this is fresh.
+                if at["mode"] == "apply" and not typed:
+                    state_p.with_name("worktree-clean.applying").write_text(str(int(now)))
+            except OSError as ex:
+                print(f"worktree-reaper: verdict=state_not_written error={ex}")
+            if args.json:
+                Path(args.json).write_text(json.dumps(rows, indent=1))
+            probe = lambda k: "measured" if at.get(k) is not None else "UNMEASURED"  # noqa: E731
+            print("worktree-reaper: summary measured=%s mode=%s repos=%d n_considered=%d judged=%d over_budget=%d "
+                  "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s reclaimable=%d reclaimable_gb=%.1f "
+                  "ended=%s phase=%s not_answering=%d volumes_unreadable=%s counts=%s" % (
+                      "yes" if at["listed"] else "no", at["mode"], len({e["repo"] for e in entries}) + len(unreadable), len(entries), len(rows), not_judged,
+                      counts.get("removed", 0), counts.get("remove_failed", 0), at.get("cards", 0),
+                      probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
+                      ended, at["phase"], left["not_answering"], ",".join("%s:%d" % (v["volume"], v["worktrees"]) for v in drives) or "none",
+                      json.dumps(dict(sorted(counts.items())), separators=(",", ":"))))
+
+    end_at_limit(args, lock, now, report)
     settings = fetch_settings(args)
     mode = settings["mode"] if settings else "unreadable"
     # An unattended --apply (a schedule, the server job) does what the setting says.
     # Someone who typed `clean --apply` has decided.
     apply = args.apply and (typed or mode == "apply")
+    at.update(mode="apply" if apply else "dry_run", setting=mode, settings=settings)
     if mode == "off" and not typed:
         print("worktree-reaper: verdict=off measured=no n_considered=0 (AMUX_WORKTREE_CLEAN=off)")
         return 0
     if args.apply and not apply:
         print(f"worktree-reaper: verdict=dry_run_by_setting mode={mode} (AMUX_WORKTREE_CLEAN=apply lets this run remove)")
 
-    sessions = fetch_sessions(args)
-    tops = repo_tops(args.repo, sessions)
-    state_p = Path(args.state)
-    state = load_state(state_p)
-    judged_at, carded = state.get("judged_at", {}), state.get("carded", {})
-    landed, sizes, saved = state.get("landed", {}), state.get("sizes", {}), state.get("saved", [])
-    history, known = state.get("history", []), state.get("entries", {})
+    at["phase"] = "listing"
+    sessions = at["sessions"] = fetch_sessions(args)
+    tops = repo_tops(args.repo, sessions, volumes)
 
     def removed_row(r, refs):
         history.append({"path": r["path"], "repo": r["repo"], "at": int(time.time()), "head": r.get("head"), "owner": r.get("owner"),
@@ -1258,7 +1498,7 @@ def main(argv=None):
         removed_row({**d, "head": d["head"][:10], "commit": d["head"]}, d.get("refs", []))
         known.pop(d["path"], None)
 
-    entries, upstream, common, unreadable = [], {}, {}, []
+    upstream, common, found = {}, {}, []
     for top in tops:
         lst = list_worktrees(top)
         if lst is None:
@@ -1272,53 +1512,39 @@ def main(argv=None):
             if e["bare"]:
                 continue
             e["repo"], e["main"] = top, i == 0
-            entries.append(e)
+            found.append(e)
     # Least recently judged first, so a budget cut rotates instead of re-judging the same ones.
-    entries.sort(key=lambda e: judged_at.get(e["path"], 0))
-    vols, dead_count = Volumes(), {}
-    for e in entries:
-        _, bad = vols.resolve(e["path"])
-        if bad:
-            e["dead_volume"] = bad
-            dead_count[bad] = dead_count.get(bad, 0) + 1
-    for mp, n in sorted(dead_count.items()):
-        print(f"worktree-reaper: WARN verdict=volume_unresponsive mount={mp} probe_s={VOLUME_PROBE_S} worktrees_kept={n}")
+    found.sort(key=lambda e: judged_at.get(e["path"], 0))
+    with guard:
+        entries += found
+        at.update(listed=True, phase="judging")
     ctx = {"now": now, "sessions": sessions, "upstream": upstream, "common": common, "settings": settings,
            "never": {real(p) for p in args.never + [str(HOME / "Dev" / "amux")]},
            "live_cwds": not args.cwds_json,
            "cwds": (set(map(real, json.loads(Path(args.cwds_json).read_text()))) if args.cwds_json else process_cwds()),
            "cmds": process_args(), "lands": fetch_lands(args), "landed": landed, "full": args.full,
-           "grace_h": args.grace_h, "orphan_h": args.orphan_h}
+           "grace_h": args.grace_h, "orphan_h": args.orphan_h, "volumes": volumes}
+    at.update(cwds=ctx["cwds"], lands=ctx["lands"])
 
-    results, over = [], 0
     # The budget covers judging, not the probes above: they took 100 s of 150 on
     # a loaded Mac, and the run then judged 15 of 520.
     deadline = time.time() + args.budget_s
     hard_deadline = deadline + 90
     by_path = {e["path"]: e for e in entries}
-    with cf.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        futs = {}
-        for e in entries:
-            futs[pool.submit(lambda e=e: judge(e, ctx) if time.time() < deadline else None)] = e
-        for f in cf.as_completed(futs):
-            try:
-                res = f.result()
-            except Exception as ex:  # noqa: BLE001
-                res = {"path": futs[f]["path"], "repo": futs[f]["repo"], "verdict": "keep_unmeasured", "reason": repr(ex)[:200]}
-            if res is None:
-                over += 1
-                continue
-            judged_at[res["path"]] = res["judged_at"] = int(now)
-            results.append(res)
+
+    def record(e, res):
+        judged_at[res["path"]] = res["judged_at"] = int(now)
+        results.append(res)
+    at["over"] = len(run_judges(entries, ctx, deadline, args.jobs, record))
     if args.clones:
-        clones, all_seen = find_clones({real(e["path"]) for e in entries if not e.get("dead_volume")}, 30)
+        clones, all_seen = find_clones({real(e["path"]) for e in entries}, 30)
         if not all_seen:
             print("worktree-reaper: verdict=clone_scan_incomplete")
         results += [{"path": c, "repo": c, "verdict": "keep_clone", "judged_at": int(now)} for c in clones]
 
+    at["phase"] = "removing"
     only = real(args.only_under) if args.only_under else ""
     removed = failed = cards = 0
-    today = [t for t in state.get("card_times", []) if t > now - 86400]
     for r in sorted(results, key=lambda r: r["path"]):
         v, path = r["verdict"], r["path"]
         if v == "prune_missing_dir" and apply and not path.startswith("/Volumes/"):
@@ -1355,7 +1581,7 @@ def main(argv=None):
                 r["card"] = cid or f"refused:{code}"
                 if cid and 200 <= code < 300:
                     carded[key] = cid
-                    cards += 1
+                    cards = at["cards"] = cards + 1
                     today.append(int(now))
         loud = r["verdict"] in ("removed", "remove_failed", "remove_deferred", "would_remove", "keep_changed", "handoff_unlanded", "handoff_dirty")
         if not args.quiet or loud:
@@ -1364,50 +1590,19 @@ def main(argv=None):
                              if r.get(k) not in (None, ""))
             print(f"worktree-reaper: verdict={r['verdict']} path={path} {extra}".rstrip())
 
-    counts = {}
-    for r in results:
-        counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
-    # The report covers every checkout, not only the ones this run reached. One
-    # repository that could not be read keeps its last answers.
-    present = {e["path"] for e in entries}
-    def still(p, r):
-        return p in present or r.get("repo") in unreadable or (r["verdict"] == "keep_clone" and not args.clones and os.path.isdir(p))
-    known = {p: r for p, r in known.items() if still(p, r)}
-    known.update({r["path"]: r for r in results if r["verdict"] != "removed"})
-    for p in [r["path"] for r in results if r["verdict"] == "removed"]:
-        known.pop(p, None)
+    at["phase"] = "sizing"
+    known_now = merged()
     size_until = time.time() + args.size_budget_s
-    order = sorted(known, key=lambda p: (known[p]["verdict"] not in ("would_remove", "remove_deferred"), sizes.get(p, {}).get("at", 0)))
+    order = sorted(known_now, key=lambda p: (known_now[p]["verdict"] not in ("would_remove", "remove_deferred"), sizes.get(p, {}).get("at", 0)))
     for p in order:
         if time.time() >= size_until:
             break
-        if sizes.get(p, {}).get("at", 0) < now - 86400 and os.path.isdir(p):
+        if sizes.get(p, {}).get("at", 0) < now - 86400 and not volumes.blocked(p) and os.path.isdir(p):
             m = measure_size(p, max(5, size_until - time.time()))
             if m:
                 sizes[p] = m
-    heads = {e["head"] for e in entries}
-    state = {"judged_at": {k: v for k, v in judged_at.items() if k in present}, "carded": carded, "card_times": today,
-             "landed": {h: v for h, v in landed.items() if h in heads}, "sizes": {p: v for p, v in sizes.items() if p in known},
-             "saved": saved, "history": history[-HISTORY_MAX:], "entries": known, "totals": totals(known, sizes), "why": WHY,
-             "last_run": int(now), "last_counts": counts, "last_judged": len(results), "last_considered": len(entries),
-             "mode": "apply" if apply else "dry_run", "setting": mode, "repos_unreadable": unreadable}
-    try:
-        write_json(state_p, state)
-        # mac-cleanup-tick.sh's own worktree arm stands down while this is fresh.
-        flag = state_p.with_name("worktree-clean.applying")
-        if apply and not typed:
-            flag.write_text(str(int(now)))
-    except OSError as ex:
-        print(f"worktree-reaper: verdict=state_not_written error={ex}")
-    if args.json:
-        Path(args.json).write_text(json.dumps(results, indent=1))
-    t = state["totals"]
-    probe = lambda k: "measured" if ctx[k] is not None else "UNMEASURED"  # noqa: E731
-    print("worktree-reaper: summary measured=yes mode=%s repos=%d n_considered=%d judged=%d over_budget=%d "
-          "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s dead_volumes=%s reclaimable=%d reclaimable_gb=%.1f counts=%s" % (
-              "apply" if apply else "dry_run", len(tops), len(entries), len(results), over, removed, failed,
-              cards, probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), ",".join(sorted(dead_count)) or "none", t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
-              json.dumps(dict(sorted(counts.items())), separators=(",", ":"))))
+    report("complete" if not at["over"] else "budget")
+    fcntl.flock(lock, fcntl.LOCK_UN)
     return 1 if failed else 0
 
 
