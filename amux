@@ -7791,6 +7791,9 @@ for a in sys.argv[1:]:
         k, v = a.split("=", 1); f[k] = int(v) if k == "limit" else v
     else: ids.append(a)
 d = {"contact_ids": ids}
+if "from" in f:
+    d["from"] = f.pop("from")
+    if "limit" in f: d["limit"] = f.pop("limit")
 if f: d["filter"] = f
 print(json.dumps(d))' "$@")
       _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/sequences/$seq/enroll"; echo
@@ -7810,6 +7813,63 @@ print(json.dumps(d))' "$@")
         VOX-*) _curl -sk -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/voices/$1"; echo ;;
         *) die "Usage: amux crm voice [add --stdin | VOX-1 | check VOX-1 CHANNEL ACTION [STEP]]" ;;
       esac
+      ;;
+    # Fields, lists and views (api/crm_model.rs), and what the CRM collects by
+    # itself (api/crm_hub.rs). JSON goes in on stdin and comes back as it is.
+    query|assert|field|list-new|view)
+      # amux crm query --stdin           {"target":"person"|"company"|"deal"|"LIST-1" or "view":"VIEW-1", filter, sorts, limit}
+      # amux crm assert person --stdin   {"match":"email","values":{...}}: create or update
+      # amux crm field --stdin           {"target","title","type","options","ai_prompt"}
+      # amux crm list-new --stdin        {"name","object","stages":[...]}
+      # amux crm view --stdin            {"name","target","layout","query":{...}}
+      local m=POST p; case "$sub" in
+        query) p=query ;; field) p=attributes ;; list-new) p=lists ;; view) p=views ;;
+        assert) m=PUT; p="assert/${1:-}"; [ $# -gt 0 ] && shift ;;
+      esac
+      [ "${1:-}" = --stdin ] || die "Usage: amux crm $sub$([ "$sub" = assert ] && echo ' person|company|deal') --stdin (JSON on stdin; amux crm help)"
+      _curl -sk -X "$m" -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" --data-binary @- "$AMUX_API/api/crm/$p"; echo
+      ;;
+    fields|lists|views|hub|results)
+      # amux crm fields person|company|deal|LIST-1; amux crm lists; amux crm views; amux crm hub; amux crm results SEQ-1
+      local p="$sub"; case "$sub" in
+        fields) p="attributes?target=${1:-person}" ;;
+        results) [ -n "${1:-}" ] || die "Usage: amux crm results SEQ-1"; p="sequences/$1/results" ;;
+      esac
+      _curl -sk -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/$p"; echo
+      ;;
+    field-set)
+      # amux crm field-set PPL-1 tier=Gold budget=5000   (ENT-1 for a list entry; an empty value clears)
+      local rid="${1:-}"; [ $# -ge 2 ] || die "Usage: amux crm field-set PPL-1|ACCT-1|DEAL-1|ENT-1 field=value [field=value ...]"
+      shift
+      local json; json=$(python3 -c '
+import json, sys
+print(json.dumps({k: (v or None) for k, v in (a.split("=", 1) for a in sys.argv[1:])}))' "$@") || die "each is field=value"
+      _curl -sk -X PUT -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/records/$rid/values"; echo
+      ;;
+    list-add)
+      # amux crm list-add LIST-1 PPL-1 PPL-2 ...
+      local lid="${1:-}"; [ $# -ge 2 ] || die "Usage: amux crm list-add LIST-1 PPL-1 [PPL-2 ...]"
+      shift
+      local json; json=$(python3 -c 'import json, sys; print(json.dumps({"record_ids": sys.argv[1:]}))' "$@")
+      _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/lists/$lid/entries"; echo
+      ;;
+    fill)
+      # amux crm fill ATR-1 [view=VIEW-1] [limit=25]: records a worker-filled field is empty for, and how to work it out
+      local aid="${1:-}"; [ -n "$aid" ] || die "Usage: amux crm fill ATR-1 [view=VIEW-1] [limit=N]"
+      shift
+      local qs=""; for a in "$@"; do qs="$qs&$a"; done
+      _curl -sk -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/attributes/$aid/todo?${qs#&}"; echo
+      ;;
+    pause)
+      # amux crm pause SEQ-1 PPL-1 [until=YYYY-MM-DD] [why="..."]
+      [ $# -ge 2 ] || die "Usage: amux crm pause SEQ-1 PPL-1 [until=YYYY-MM-DD] [why=\"...\"]"
+      local sid="$1" pid="$2"; shift 2
+      local json; json=$(python3 -c 'import json, sys; print(json.dumps(dict(a.split("=", 1) for a in sys.argv[1:])))' "$@") || die "each is key=value"
+      _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/sequences/$sid/people/$pid/pause"; echo
+      ;;
+    resume)
+      [ $# -ge 2 ] || die "Usage: amux crm resume SEQ-1 PPL-1"
+      _curl -sk -X DELETE -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/sequences/$1/people/$2/pause"; echo
       ;;
     brief)
       # amux crm brief PPL-1: everything known about a person, to make a touch personal
@@ -7845,6 +7905,17 @@ Agents (docs/design/crm.md):
   amux crm voice [VOX-1|add --stdin]        The voice touches are written in; examples from the owner's edits
   amux crm voice check VOX-1 CH ACTION [STEP] < draft   The voice rules a draft breaks, and its dead links
 
+Fields, lists and views (docs/design/crm-attio-apollo.md):
+  amux crm fields person|company|deal|LIST-1    Every field a record has, yours included
+  amux crm field --stdin                    Add one: {target, title, type, options?, ai_prompt?}
+  amux crm field-set PPL-1 tier=Gold        Set your fields (ENT-1 for a list entry); the old value is kept
+  amux crm fill ATR-1 [view=V] [limit=N]    Records a field with an ai_prompt is empty for: work each out, then set it
+  amux crm lists | list-new --stdin | list-add LIST-1 PPL-1 ...
+  amux crm views | view --stdin             Saved filters, as a table or a board
+  amux crm query --stdin                    {target or view, filter: {field, op, value} | {and|or: []} | {not: {}}, sorts, limit}
+  amux crm assert person --stdin            {match: "email", values: {...}}: create or update, safe to run twice
+  amux crm hub                              What the CRM collects by itself, and how each source is doing
+
 Outbound sequences (online and offline steps: email, linkedin, x, sms, whatsapp,
 slack, phone call, post letter or gift, event meet, in_person visit, ...):
   amux crm sequence add --stdin             {name, goal, steps:[{day, channel, action, template, after?}]};
@@ -7852,6 +7923,9 @@ slack, phone call, post letter or gift, event meet, in_person visit, ...):
                                             a template fills {first_name} {name} {company} {role} {signal}
   amux crm sequences                        Sequences with enrolled, active and replied counts
   amux crm sequence SEQ-1                   Who is in it, per-step results and the reply rate
+  amux crm enroll SEQ-1 from=VIEW-1|LIST-1 [limit=N]   Enroll the people a view or list holds
+  amux crm results SEQ-1                    A/B texts compared, and what is wrong with the sequence
+  amux crm pause SEQ-1 PPL-1 [until=DATE] [why=W] | resume SEQ-1 PPL-1   Hold one person
   amux crm enroll SEQ-1 PPL-1 PPL-2 | grade=AB [tag=T] [limit=N]   Enroll; step 1 is planned now
 A step done plans the next one, due its days later; a reply stops the sequence,
 and a reply asking to stop unsubscribes the person. Nobody unsubscribed, bounced

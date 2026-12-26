@@ -173,7 +173,7 @@ async fn list_accounts(State(state): State<AppState>, Query(q): Query<HashMap<St
     }
 }
 
-async fn create_account(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+pub(crate) async fn create_account(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if name.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "name required" }));
@@ -286,7 +286,7 @@ pub(crate) fn lookalikes_of(conn: &rusqlite::Connection, kind: &str, id: &str) -
     )
 }
 
-async fn patch_account(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+pub(crate) async fn patch_account(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     let mut extra: Vec<(&str, SqlValue)> = Vec::new();
     if let Some(g) = body.get("icp_grade") {
         match grade_of(g) {
@@ -469,7 +469,7 @@ async fn add_account_interaction(State(state): State<AppState>, headers: HeaderM
     }
 }
 
-async fn create_deal(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+pub(crate) async fn create_deal(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let title = body.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if title.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "title required" }));
@@ -517,7 +517,7 @@ async fn create_deal(State(state): State<AppState>, headers: HeaderMap, Json(bod
 /// What a deal PATCH did: the stage move it made (if any), or the rule that refused it.
 type StageWrite = Result<Option<Value>, (&'static str, String)>;
 
-async fn patch_deal(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+pub(crate) async fn patch_deal(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     let mut extra: Vec<(&str, SqlValue)> = Vec::new();
     let to = match body.get("stage").map(stage_of) {
         Some(Ok(s)) => Some(s),

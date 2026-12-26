@@ -1072,8 +1072,11 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::CRM_WATCH,
         name: "CRM watch and capture",
-        purpose: "Every 2 minutes, fetches each watched public page in the CRM that is due (a company's website or careers page, on its own check interval) and emits crm.channel.changed when it shows lines it did not before; then attaches new email.received and linkedin.message_received events, and delivered sends in the sent-mail log, to the people they are from or to, emitting crm.contact.replied for inbound. Social profiles are checked by workers, which report through /api/crm/channels/<id>/observed.",
-        env: &[EnvControl { var: "AMUX_CRM_WATCH_SECS", effect: "seconds between passes, default 120; 0 stops CRM watching and capture", off: Some("0") }],
+        purpose: "Every 2 minutes, fetches each watched public page in the CRM that is due (a company's website or careers page, on its own check interval) and emits crm.channel.changed when it shows lines it did not before; then attaches new email.received and linkedin.message_received events, and delivered sends in the sent-mail log, to the people they are from or to, emitting crm.contact.replied for inbound. Every 5 minutes it also collects people into the CRM from connected work mailboxes, calendars, bookings, signatures, Analytics and PostHog, and fills in companies from their home pages (GET /api/crm/hub has each source and its switch). Social profiles are checked by workers, which report through /api/crm/channels/<id>/observed.",
+        env: &[
+            EnvControl { var: "AMUX_CRM_WATCH_SECS", effect: "seconds between passes, default 120; 0 stops CRM watching and capture", off: Some("0") },
+            EnvControl { var: "AMUX_CRM_HUB_SECS", effect: "seconds between collecting passes, default 300; 0 stops collecting people and companies", off: Some("0") },
+        ],
         pref: None,
         detail: Some("/api/crm/channels?watch=1"),
     },

@@ -25,6 +25,8 @@
 //!        still hold it), as activating an Instantly campaign approves its sequence
 //!        (owner, 2026-12-02: "fully replace instantly"). Verdicts crm_copy_approved,
 //!        crm_touch_preapproved, crm_touch_preapproval_refused.
+//!        or {from: VIEW-n | LIST-n, limit?}: the people that view or list holds (crm_model.rs)
+//!        A/B texts, rules, pauses and results: crm_seq_rules.rs
 //!   POST /api/crm/sequences/{id}/stop    {contact_id}
 //!   GET  /api/crm/sequences/{id}/preview?step=N&contact=PPL-N   step N's template filled for one person
 //!        (the first enrolled one when no contact is named), as the drafter's touch would start
@@ -415,7 +417,23 @@ pub(crate) fn fill(conn: &rusqlite::Connection, template: &str, contact: &str) -
         .ok();
     let Some((name, company, role, account, id)) = row else { return template.to_string() };
     let first = first_name(&name);
-    template
+    // Conditions, fallbacks and custom attributes first (crm_seq_rules.rs), so
+    // nothing a person's own data holds is ever read as template syntax.
+    let get = |f: &str| match f {
+        "first_name" => first.clone(),
+        "name" => name.clone(),
+        "company" => company.clone(),
+        "role" => role.clone(),
+        "signal" => signal(conn, &id, &account),
+        "deal" => deal_field(conn, &id, &account, "title"),
+        "next_step" | "asset_url" => deal_field(conn, &id, &account, f),
+        _ => match f.split_once('.') {
+            Some(("person", k)) => super::crm_model::value_text(conn, "person", k, &id),
+            Some(("company", k)) => super::crm_model::value_text(conn, "company", k, &account),
+            _ => String::new(),
+        },
+    };
+    super::crm_seq_rules::fill_custom(&super::crm_seq_rules::resolve(template, &get), &get)
         .replace("{first_name}", &first)
         .replace("{name}", &name)
         .replace("{company}", &company)
@@ -555,17 +573,30 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
     let Some(step) = steps.get(n - 1) else { return Ok(None) };
     let day = day.unwrap_or_else(|| step.get("day").and_then(Value::as_i64).unwrap_or(0));
     let s = |k: &str| step.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let mut body = fill(conn, &super::crm_campaigns::fill_campaign(conn, &s("template"), seq, contact), contact);
+    let mut variant = super::crm_seq_rules::pick(conn, seq, n, step);
+    let template = super::crm_seq_rules::template_of(step, &variant);
+    let mut body = fill(conn, &super::crm_campaigns::fill_campaign(conn, &template, seq, contact), contact);
+    // A custom attribute they have no value for would leave a hole in the
+    // sentence: the text is left for the worker to write instead.
+    let holes: Vec<String> = empty_fields(conn, &template, seq, contact).into_iter().filter(|f| f.contains('.')).collect();
+    if !holes.is_empty() {
+        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, fields = %holes.join(","), measured = true, n_considered = 1,
+            verdict = "crm_template_field_missing", "a template names an attribute this person has no value for; the text is left to be written");
+        body = String::new();
+        variant = String::new();
+    }
     // A draft carried on the person (an RB2B ledger row: crm_rb2b.rs) is used
     // once, by the step it fits: the first email, the connect note, the DM.
     if let Some(d) = take_carried_draft(conn, contact, seq, &s("channel"), &s("action"))? {
         body = d;
+        variant = String::new();
     }
     // The person's own copy for this step (an Instantly lead's email1..3) wins.
     let (own, approved) = copy_for(conn, seq, contact, n);
     let from_copy = own.is_some();
     if let Some(text) = own {
         body = text;
+        variant = String::new();
     }
     let assignee = [s("assignee"), seq_assignee, fallback_assignee.to_string()].into_iter().find(|a| !a.is_empty()).unwrap_or_default();
     // A comment step comments on the newest post a check recorded (row 12);
@@ -590,11 +621,11 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
     let id = next_issue_id(conn, "TCH")?;
     let now = now_secs();
     conn.execute(
-        "INSERT INTO crm_touches (id,contact_id,channel,action,body,due_date,assignee,status,sequence,step,source,created,updated,voice_check,target_url) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13,?14)",
+        "INSERT INTO crm_touches (id,contact_id,channel,action,body,due_date,assignee,status,sequence,step,source,created,updated,voice_check,target_url,variant) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13,?14,?15)",
         rusqlite::params![&id, contact, s("channel"), s("action"), &body, day_plus(day),
             &assignee, if body.is_empty() { "planned" } else { "drafted" }, seq, n as i64, source, now,
-            super::crm_voice::plan_check(conn, &s("channel"), &s("action"), n as i64, &body), &target],
+            super::crm_voice::plan_check(conn, &s("channel"), &s("action"), n as i64, &body), &target, &variant],
     )?;
     conn.execute("UPDATE crm_enrollments SET step=?3, updated=?4 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, n as i64, now])?;
     // Copy the owner already approved with an earlier step goes out as written,
@@ -1035,6 +1066,8 @@ pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -
         // on (SEQ-33, 12-16). Only after the opt-out check: a request to stop always counts.
         tracing::info!(target: "amux::crm", contact = %contact, measured = true, n_considered = 1, verdict = "crm_reply_autoreply_ignored",
             "an out-of-office autoreply is not a reply; the person's sequences go on");
+        // Until they are back, when it says when.
+        super::crm_seq_rules::on_away(conn, contact, text)?;
         return Ok(0);
     }
     let stopped = conn.execute(
@@ -1050,6 +1083,7 @@ pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -
         .query_map([contact], |r| Ok((r.get(0)?, r.get(1)?)))?
         .filter_map(Result::ok)
         .collect();
+    super::crm_seq_rules::on_account_reply(conn, contact, &replied_to.iter().map(|r| r.0.clone()).collect::<Vec<_>>())?;
     for (seq, seq_name) in &replied_to {
         let account: String = conn.query_row("SELECT account_id FROM crm_contacts WHERE id=?1", [contact], |r| r.get(0)).unwrap_or_default();
         let open: bool = conn
@@ -1236,6 +1270,10 @@ fn valid_steps(v: &Value) -> Result<String, String> {
         if s.get("day").is_some_and(|d| d.as_i64().is_none_or(|d| d < 0)) {
             return Err(format!("step {}: day is a whole number of days after the previous step", i + 1));
         }
+        if let Some(e) = s.get("template").and_then(Value::as_str).and_then(super::crm_seq_rules::template_error) {
+            return Err(format!("step {}: {e}", i + 1));
+        }
+        super::crm_seq_rules::settle_variants(&mut s.clone(), i + 1, &std::collections::HashSet::new())?;
         if let Some(after) = s.get("after") {
             if after.as_str() != Some("accepted") {
                 return Err(format!("step {}: after is \"accepted\" (wait for the LinkedIn connect before it to be accepted), or left out", i + 1));
@@ -1286,6 +1324,10 @@ async fn create_sequence(State(state): State<AppState>, headers: HeaderMap, Json
         Ok(m) => m.unwrap_or_else(|| "[]".into()),
         Err(e) => return err(StatusCode::BAD_REQUEST, json!({ "error": e })),
     };
+    let rules = match super::crm_seq_rules::rules_of(body.get("rules")) {
+        Ok(r) => r.unwrap_or_default(),
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({ "error": e })),
+    };
     let out: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let w = out.clone();
     let res = state
@@ -1295,10 +1337,11 @@ async fn create_sequence(State(state): State<AppState>, headers: HeaderMap, Json
                 return Ok(WriteOutcome { applied: false, events: vec![] });
             }
             let id = next_issue_id(conn, "SEQ")?;
+            let steps = super::crm_seq_rules::settle_steps(conn, &id, &steps)?.unwrap_or_else(|_| steps.clone());
             super::crm_mailboxes::ensure(conn, &serde_json::from_str::<Vec<String>>(&mailboxes).unwrap_or_default())?;
             conn.execute(
-                "INSERT INTO crm_sequences (id,name,goal,steps,stop_on_reply,assignee,source,created,updated,campaign_id,mailboxes) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10)",
-                rusqlite::params![&id, &name, &goal, &steps, stop as i64, &assignee, &source, now_secs(), &campaign, &mailboxes],
+                "INSERT INTO crm_sequences (id,name,goal,steps,stop_on_reply,assignee,source,created,updated,campaign_id,mailboxes,rules) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10,?11)",
+                rusqlite::params![&id, &name, &goal, &steps, stop as i64, &assignee, &source, now_secs(), &campaign, &mailboxes, &rules],
             )?;
             *slot(&w) = Some(id.clone());
             Ok(WriteOutcome { applied: true, events: vec![ev("crm_sequence", &id, MutationKind::Created)] })
@@ -1341,6 +1384,7 @@ fn sequence_view(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Opti
         .unwrap_or(0);
     let replied = enrollments.iter().filter(|e| e["status"] == "replied").count() as i64;
     seq["steps"] = json!(steps);
+    seq["rules"] = super::crm_seq_rules::rules(conn, id);
     seq["mailboxes"] = json!(serde_json::from_str::<Vec<String>>(seq["mailboxes"].as_str().unwrap_or("[]")).unwrap_or_default());
     // The addresses its email steps rotate across: its own, else its campaign's.
     seq["from_pool"] = json!(super::crm_mailboxes::sequence_pool(conn, id));
@@ -1385,18 +1429,18 @@ fn sequence_progress(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<
     let mut people: Vec<(String, Value)> = Vec::new();
     let mut idx: std::collections::HashMap<String, usize> = Default::default();
     for e in query_rows_json(conn,
-        "SELECT e.contact_id, e.status, e.step, e.created, COALESCE(c.name,'') AS name, COALESCE(c.email,'') AS email, c.bounced_at \
+        "SELECT e.contact_id, e.status, e.step, e.created, e.paused_until, e.paused_why, COALESCE(c.name,'') AS name, COALESCE(c.email,'') AS email, c.bounced_at \
          FROM crm_enrollments e LEFT JOIN crm_contacts c ON c.id=e.contact_id WHERE e.sequence_id=?1 ORDER BY e.created, e.contact_id",
         &[&id as &dyn rusqlite::ToSql])?
     {
         let cid = e["contact_id"].as_str().unwrap_or("").to_string();
         idx.insert(cid.clone(), people.len());
         people.push((cid.clone(), json!({ "contact_id": cid, "name": e["name"], "email": e["email"], "enrollment": e["status"],
-            "at_step": e["step"], "enrolled_at": e["created"], "bounced_at": e["bounced_at"], "steps": {} })));
+            "at_step": e["step"], "enrolled_at": e["created"], "paused_until": super::crm_seq_rules::person_paused(conn, id, &cid).map(|p| p.0), "paused_why": e["paused_why"], "bounced_at": e["bounced_at"], "steps": {} })));
     }
     // One touch per person per step: the one that went out if any did, else the newest.
     let touches = query_rows_json(conn,
-        "SELECT t.id, t.contact_id, t.step, t.channel, t.action, t.status, t.done_at, t.mailbox, t.sent_subject, t.send_via, t.result, t.accepted_at, t.due_date, \
+        "SELECT t.id, t.contact_id, t.step, t.variant, t.channel, t.action, t.status, t.done_at, t.mailbox, t.sent_subject, t.send_via, t.result, t.accepted_at, t.due_date, \
          COALESCE(c.name,'') AS name, COALESCE(c.email,'') AS email, c.bounced_at, \
          (SELECT MIN(i.created) FROM crm_interactions i WHERE i.contact_id=t.contact_id AND i.direction='in' AND t.done_at IS NOT NULL AND i.created>=t.done_at) AS replied_at \
          FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id WHERE t.sequence=?1 AND t.deleted IS NULL \
@@ -1424,7 +1468,7 @@ fn sequence_progress(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<
         let bounced = sent && email && matches!((t["bounced_at"].as_i64(), t["done_at"].as_i64()), (Some(b), Some(d)) if b >= d);
         let replied = sent && !t["replied_at"].is_null();
         people[i].1["steps"][key] = json!({
-            "touch_id": t["id"], "channel": channel, "action": action, "status": status, "due_date": t["due_date"], "result": t["result"],
+            "touch_id": t["id"], "variant": t["variant"], "channel": channel, "action": action, "status": status, "due_date": t["due_date"], "result": t["result"],
             "sent": sent, "sent_at": if sent { t["done_at"].clone() } else { Value::Null },
             "mailbox": if t["mailbox"].as_str().unwrap_or("").is_empty() { Value::Null } else { t["mailbox"].clone() },
             "subject": t["sent_subject"], "send_via": t["send_via"],
@@ -1495,7 +1539,7 @@ async fn progress_route(State(state): State<AppState>, Path(id): Path<String>) -
 /// Step `step`'s template filled for one person: what the planned touch would
 /// start as. `contact` empty means the first person enrolled; with nobody
 /// enrolled the placeholders stay as written.
-fn preview(conn: &rusqlite::Connection, seq: &str, step: usize, contact: &str) -> Option<Value> {
+fn preview(conn: &rusqlite::Connection, seq: &str, step: usize, contact: &str, variant: &str) -> Option<Value> {
     let (steps, _) = steps_of(conn, seq)?;
     let st = steps.get(step.checked_sub(1)?)?.clone();
     let who: String = if contact.is_empty() {
@@ -1503,7 +1547,8 @@ fn preview(conn: &rusqlite::Connection, seq: &str, step: usize, contact: &str) -
     } else {
         contact.to_string()
     };
-    let template = st["template"].as_str().unwrap_or("");
+    let template = super::crm_seq_rules::template_of(&st, variant);
+    let template = template.as_str();
     let body = if who.is_empty() { template.to_string() } else { fill(conn, &super::crm_campaigns::fill_campaign(conn, template, seq, &who), &who) };
     let name: String = conn.query_row("SELECT name FROM crm_contacts WHERE id=?1", [&who], |r| r.get(0)).unwrap_or_default();
     Some(json!({ "step": step, "channel": st["channel"], "action": st["action"], "contact_id": who, "contact_name": name, "body": body,
@@ -1512,15 +1557,30 @@ fn preview(conn: &rusqlite::Connection, seq: &str, step: usize, contact: &str) -
 
 /// The template fields that are empty for this person, so the text would read
 /// with a hole in it ("as  you might like this").
-fn empty_fields(conn: &rusqlite::Connection, template: &str, seq: &str, contact: &str) -> Vec<&'static str> {
+fn empty_fields(conn: &rusqlite::Connection, template: &str, seq: &str, contact: &str) -> Vec<String> {
+    // What is left once conditions and fallbacks are worked out is what is sent.
+    let template = &without_plain(conn, template, contact);
+    let custom = super::crm_seq_rules::custom_fields(template).into_iter().map(|f| format!("{{{f}}}"));
     ["{first_name}", "{name}", "{company}", "{role}", "{signal}", "{campaign}", "{deal}", "{next_step}", "{asset_url}"]
         .into_iter()
-        .filter(|f| template.contains(f))
+        .map(str::to_string)
+        .filter(|f| template.contains(f.as_str()))
+        .chain(custom)
         .filter(|f| {
             let v = fill(conn, &super::crm_campaigns::fill_campaign(conn, f, seq, contact), contact);
-            v.trim().is_empty() || v == *f
+            v.trim().is_empty() || v == **f
         })
         .collect()
+}
+
+/// A template with its conditions and fallbacks worked out for a person and its
+/// plain fields left as written.
+fn without_plain(conn: &rusqlite::Connection, template: &str, contact: &str) -> String {
+    super::crm_seq_rules::resolve(template, &|f| {
+        let field = format!("{{{f}}}");
+        let v = fill(conn, &field, contact);
+        if v == field { String::new() } else { v }
+    })
 }
 
 /// One person in a sequence, step by step: the message each step sent, will
@@ -1557,10 +1617,13 @@ fn sequence_person(conn: &rusqlite::Connection, seq: &str, contact: &str) -> rus
         let field = |k: &str| cell.as_ref().and_then(|c| c[k].as_str()).filter(|x| !x.is_empty()).or_else(|| def[k].as_str()).unwrap_or("").to_string();
         let (channel, action) = (field("channel"), field("action"));
         let email = channel == "email";
-        let template = def["template"].as_str().unwrap_or("").to_string();
+        // The text they were given; before that, every text they may be.
+        let given = cell.as_ref().and_then(|c| c["variant"].as_str()).unwrap_or("").to_string();
+        let tested: Vec<String> = super::crm_seq_rules::variants(&def).into_iter().map(|v| v.0).collect();
+        let template = super::crm_seq_rules::template_of(&def, &given);
         let mut due = String::new();
         let mut estimated = false;
-        let mut empty: Vec<&'static str> = vec![];
+        let mut empty: Vec<String> = vec![];
         let (mut from_sender, mut held) = (false, String::new());
         let (state, source, text);
         if let Some(c) = &cell {
@@ -1665,13 +1728,15 @@ fn sequence_person(conn: &rusqlite::Connection, seq: &str, contact: &str) -> rus
             "subject": subject, "body": body, "footer": footer, "signature": adds, "empty_fields": empty,
             "from": from, "to": if email { who["email"].clone() } else { Value::Null },
             "day": def["day"], "after": def["after"], "due_date": due, "due_estimated": estimated,
+            "variant": given, "variants": tested,
             "touch_id": c["touch_id"], "sent_at": c["sent_at"], "result": c["result"], "held": held,
             "bounced": c["bounced"] == json!(true), "accepted_at": c["accepted_at"], "replied_at": c["replied_at"], "reply": reply,
         }));
     }
     Ok(Some(json!({
         "sequence": seq, "sequence_name": prog["name"], "contact_id": contact, "name": who["name"], "email": who["email"], "role": who["role"], "company": who["company"],
-        "enrollment": person["enrollment"], "enrolled_at": person["enrolled_at"], "steps": out, "measured": true, "n_considered": n_steps,
+        "enrollment": person["enrollment"], "enrolled_at": person["enrolled_at"],
+        "paused_until": person["paused_until"], "paused_why": person["paused_why"], "steps": out, "measured": true, "n_considered": n_steps,
     })))
 }
 
@@ -1696,12 +1761,14 @@ struct PreviewQuery {
     step: Option<usize>,
     #[serde(default)]
     contact: Option<String>,
+    #[serde(default)]
+    variant: Option<String>,
 }
 
 async fn preview_route(State(state): State<AppState>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<PreviewQuery>) -> Response {
     let store = state.store.clone();
-    let (step, contact) = (q.step.unwrap_or(1), q.contact.unwrap_or_default());
-    match tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Value>> { Ok(preview(&*store.read()?, &id, step, &contact)) }).await {
+    let (step, contact, variant) = (q.step.unwrap_or(1), q.contact.unwrap_or_default(), q.variant.unwrap_or_default());
+    match tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Value>> { Ok(preview(&*store.read()?, &id, step, &contact, &variant)) }).await {
         Ok(Ok(Some(v))) => Json(v).into_response(),
         Ok(Ok(None)) => err(StatusCode::NOT_FOUND, json!({ "error": "no such sequence or step" })),
         Ok(Err(e)) => internal(e),
@@ -1736,6 +1803,12 @@ async fn patch_sequence(State(state): State<AppState>, Path(id): Path<String>, J
         Ok(m) => m,
         Err(e) => return err(StatusCode::BAD_REQUEST, json!({ "error": e })),
     };
+    let rules = match super::crm_seq_rules::rules_of(body.get("rules")) {
+        Ok(r) => r,
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({ "error": e })),
+    };
+    let unsettled: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let uw = unsettled.clone();
     let missing = Arc::new(Mutex::new(false));
     let mw = missing.clone();
     let res = state
@@ -1750,10 +1823,20 @@ async fn patch_sequence(State(state): State<AppState>, Path(id): Path<String>, J
             if let Some(m) = &mailboxes {
                 super::crm_mailboxes::ensure(conn, &serde_json::from_str::<Vec<String>>(m).unwrap_or_default())?;
             }
+            let steps = match &steps {
+                Some(s) => match super::crm_seq_rules::settle_steps(conn, &id, s)? {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        *slot(&uw) = Some(e);
+                        return Ok(WriteOutcome { applied: false, events: vec![] });
+                    }
+                },
+                None => None,
+            };
             let n = conn.execute(
                 "UPDATE crm_sequences SET name=COALESCE(?2,name), goal=COALESCE(?3,goal), steps=COALESCE(?4,steps), assignee=COALESCE(?5,assignee), \
-                 stop_on_reply=COALESCE(?6,stop_on_reply), campaign_id=COALESCE(?8,campaign_id), mailboxes=COALESCE(?9,mailboxes), updated=?7 WHERE id=?1 AND deleted IS NULL",
-                rusqlite::params![&id, name, goal, steps, &assignee, stop.map(|b| b as i64), now_secs(), campaign, mailboxes],
+                 stop_on_reply=COALESCE(?6,stop_on_reply), campaign_id=COALESCE(?8,campaign_id), mailboxes=COALESCE(?9,mailboxes), rules=COALESCE(?10,rules), updated=?7 WHERE id=?1 AND deleted IS NULL",
+                rusqlite::params![&id, name, goal, steps, &assignee, stop.map(|b| b as i64), now_secs(), campaign, mailboxes, rules],
             )?;
             let mut events = if n > 0 { vec![ev("crm_sequence", &id, MutationKind::Updated)] } else { vec![] };
             // A NEW ASSIGNEE TAKES THE OPEN TOUCHES TOO (gtm-campaigns, 12-10):
@@ -1778,6 +1861,9 @@ async fn patch_sequence(State(state): State<AppState>, Path(id): Path<String>, J
             Ok(WriteOutcome { applied: n > 0, events })
         })
         .await;
+    if let Some(e) = slot(&unsettled).take() {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": e }));
+    }
     if *slot(&missing) {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "no campaign with that campaign_id", "code": "crm_campaign_not_found" }));
     }
@@ -1846,6 +1932,7 @@ pub(crate) fn enroll_people_with(conn: &rusqlite::Connection, seq: &str, ids: &[
     let channels = entry_channels(&steps);
     let (mut enrolled, mut skipped) = (Vec::new(), Vec::new());
     let worker = by.strip_prefix("worker:").unwrap_or("");
+    let rules = super::crm_seq_rules::rules(conn, seq);
     for cid in ids {
         let exists: bool = conn.query_row("SELECT 1 FROM crm_contacts WHERE id=?1 AND deleted IS NULL", [cid], |_| Ok(true)).unwrap_or(false);
         if !exists {
@@ -1861,6 +1948,11 @@ pub(crate) fn enroll_people_with(conn: &rusqlite::Connection, seq: &str, ids: &[
             continue;
         }
         if let Some((verdict, why)) = done_with(conn, cid) {
+            tracing::info!(target: "amux::crm", sequence = %seq, contact = %cid, measured = true, n_considered = 1, verdict, "not enrolled: {why}");
+            skipped.push(json!({ "contact_id": cid, "verdict": verdict, "why": why }));
+            continue;
+        }
+        if let Some((verdict, why)) = super::crm_seq_rules::enroll_refusal(conn, seq, &rules, cid) {
             tracing::info!(target: "amux::crm", sequence = %seq, contact = %cid, measured = true, n_considered = 1, verdict, "not enrolled: {why}");
             skipped.push(json!({ "contact_id": cid, "verdict": verdict, "why": why }));
             continue;
@@ -1962,6 +2054,21 @@ async fn enroll(State(state): State<AppState>, headers: HeaderMap, Path(id): Pat
                 let found: Vec<String> = q.query_map(rusqlite::params![g("grade").to_uppercase(), g("status"), g("source"), g("tag"), &id, limit], |r| r.get(0))?
                     .filter_map(Result::ok).collect();
                 ids.extend(found);
+            }
+            // Everyone a saved view or a list holds who is not in it yet, in its order.
+            let from = body.get("from").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if !from.is_empty() {
+                let limit = body.get("limit").and_then(Value::as_u64).unwrap_or(25).clamp(1, 500) as usize;
+                match super::crm_model::people_in(conn, &from)? {
+                    Ok(p) => {
+                        let fresh: Vec<String> = p.into_iter().filter(|c| !ids.contains(c) && conn.query_row("SELECT 1 FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2", [&id, c], |_| Ok(())).is_err()).take(limit).collect();
+                        ids.extend(fresh);
+                    }
+                    Err(e) => {
+                        *slot(&w) = Some(json!({ "error": e, "code": "bad_from" }));
+                        return Ok(WriteOutcome { applied: false, events: vec![] });
+                    }
+                }
             }
             if ids.is_empty() {
                 *slot(&w) = Some(json!({ "error": "send contact_ids or a filter that matches someone", "code": "nobody" }));
@@ -2132,6 +2239,7 @@ pub(crate) fn take_due(conn: &rusqlite::Connection, today: &str) -> rusqlite::Re
          WHERE t.deleted IS NULL AND t.status IN ('planned','drafted','approved') AND t.due_date<>'' AND t.due_date<=?1 AND t.due_announced_at IS NULL \
          AND NOT EXISTS (SELECT 1 FROM crm_sequences s JOIN crm_campaigns cp ON cp.id=s.campaign_id WHERE s.id=t.sequence AND cp.deleted IS NULL AND cp.status IN ('paused','done')) \
          AND NOT EXISTS (SELECT 1 FROM crm_sequences s WHERE s.id=t.sequence AND s.paused_at IS NOT NULL) \
+         AND NOT EXISTS (SELECT 1 FROM crm_enrollments e WHERE e.sequence_id=t.sequence AND e.contact_id=t.contact_id AND e.paused_until>?1) \
          ORDER BY t.due_date LIMIT 200",
         &[&today as &dyn rusqlite::ToSql])?;
     let now = now_secs();

@@ -112,14 +112,18 @@ fn hash(s: &str, n: usize) -> String {
 /// template, step assignee, after), the From pool its email rotates across,
 /// its assignee, campaign and stop rule. None for no such sequence.
 pub(crate) fn version(conn: &rusqlite::Connection, seq: &str) -> Option<String> {
-    let (steps, assignee, campaign, stop): (String, String, String, i64) = conn
-        .query_row("SELECT steps, assignee, campaign_id, stop_on_reply FROM crm_sequences WHERE id=?1 AND deleted IS NULL", [seq],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    let (steps, assignee, campaign, stop, rules): (String, String, String, i64, String) = conn
+        .query_row("SELECT steps, assignee, campaign_id, stop_on_reply, rules FROM crm_sequences WHERE id=?1 AND deleted IS NULL", [seq],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .ok()?;
     let steps: Value = serde_json::from_str(&steps).unwrap_or(Value::Null);
     let mut pool = super::crm_mailboxes::sequence_pool(conn, seq);
     pool.sort();
-    let v = json!({ "steps": steps, "pool": pool, "assignee": assignee, "campaign": campaign, "stop_on_reply": stop });
+    let mut v = json!({ "steps": steps, "pool": pool, "assignee": assignee, "campaign": campaign, "stop_on_reply": stop });
+    // Only when there are some, so every approval given before rules existed stands.
+    if !rules.is_empty() {
+        v["rules"] = serde_json::from_str(&rules).unwrap_or(Value::Null);
+    }
     Some(hash(&canonical(&v), 16))
 }
 
@@ -200,7 +204,7 @@ pub(crate) fn coverage(conn: &rusqlite::Connection, touch: &str, seq: &str, cont
     if seq.is_empty() {
         return None;
     }
-    if let Some(why) = paused_hold(conn, touch) {
+    if let Some(why) = sequence_paused(conn, touch) {
         return Some(Err(why));
     }
     let held: i64 = conn.query_row("SELECT COALESCE(seq_hold,0) FROM crm_touches WHERE id=?1", [touch], |r| r.get(0)).unwrap_or(0);
@@ -209,7 +213,9 @@ pub(crate) fn coverage(conn: &rusqlite::Connection, touch: &str, seq: &str, cont
     }
     if covers(conn, seq, contact) {
         let v = recorded(conn, seq).map(|r| r.version.chars().take(8).collect::<String>()).unwrap_or_default();
-        return Some(Ok(json!({ "sequence": seq, "version": v, "goes_on": due })));
+        // A person's own pause moves the day; it asks the owner nothing.
+        let on = super::crm_seq_rules::touch_paused(conn, touch).map(|p| p.0).filter(|u| u.as_str() > due).unwrap_or_else(|| due.to_string());
+        return Some(Ok(json!({ "sequence": seq, "version": v, "goes_on": on })));
     }
     Some(Err(match recorded(conn, seq) {
         Some(r) if !r.version.is_empty() && version(conn, seq).as_deref() != Some(r.version.as_str()) =>
@@ -219,9 +225,13 @@ pub(crate) fn coverage(conn: &rusqlite::Connection, touch: &str, seq: &str, cont
     }))
 }
 
-/// Why a touch may not go out now because its sequence is paused, if it is.
-/// Read by approve_in_as, the CRM sender and the browser window.
+/// Why a touch may not go out now because its sequence, or this person in it,
+/// is paused. Read by approve_in_as, the CRM sender and the browser window.
 pub(crate) fn paused_hold(conn: &rusqlite::Connection, touch: &str) -> Option<String> {
+    sequence_paused(conn, touch).or_else(|| super::crm_seq_rules::touch_paused(conn, touch).map(|p| p.1))
+}
+
+fn sequence_paused(conn: &rusqlite::Connection, touch: &str) -> Option<String> {
     let (seq, at, by): (String, Option<i64>, String) = conn
         .query_row("SELECT s.id, s.paused_at, s.paused_by FROM crm_touches t JOIN crm_sequences s ON s.id=t.sequence WHERE t.id=?1", [touch],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -311,6 +321,9 @@ pub(crate) fn summary(conn: &rusqlite::Connection, seq: &str) -> Option<Value> {
             "step": n, "channel": channel, "action": action, "day": s.get("day").and_then(Value::as_i64).unwrap_or(0),
             "after": s.get("after"), "outward": outward, "assignee": who, "text": source,
             "template": template.chars().take(600).collect::<String>(),
+            // Every text one Approve sends, not only the first.
+            "variants": super::crm_seq_rules::variants(s).iter().map(|(k, t)| json!({ "key": k, "template": t.chars().take(600).collect::<String>(),
+                "on": !s.get("off").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x == k.as_str())) })).collect::<Vec<_>>(),
             "would_go": would, "only_if_accepted": s.get("after").and_then(Value::as_str) == Some("accepted"),
             "drafted": count("SELECT COUNT(*) FROM crm_touches WHERE sequence=?1 AND step=?2 AND status='drafted' AND deleted IS NULL", n as i64),
             "planned": count("SELECT COUNT(*) FROM crm_touches WHERE sequence=?1 AND step=?2 AND status='planned' AND deleted IS NULL", n as i64),

@@ -1102,6 +1102,8 @@ pub(crate) async fn tick(state: &AppState) {
     super::crm_approvals::sync(state).await;
     super::crm_voice::recheck_planned(state).await;
     super::crm_signups::pull(state).await;
+    // Last: it reads mailboxes and web pages, and nothing above should wait for it.
+    super::crm_hub::tick(state).await;
 }
 
 /// Fetch each watched channel the server checks (`how=fetch`) that is due: a
@@ -1391,7 +1393,7 @@ fn internal_mail(conn: &rusqlite::Connection, from: &str, inbox: &str, own: &[St
 /// An address a program sends from: its local part (before any +tag) is one
 /// of the names services use for machine mail. A person's address is never
 /// matched by a partial word, so `ada@` or `info-team@` stays a contact.
-fn automated_sender(addr: &str) -> bool {
+pub(crate) fn automated_sender(addr: &str) -> bool {
     let Some((local, _)) = addr.rsplit_once('@') else { return false };
     let local = local.split('+').next().unwrap_or(local).replace(['.', '_'], "-");
     matches!(local.as_str(),

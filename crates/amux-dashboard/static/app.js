@@ -60256,10 +60256,12 @@ const _CRM_VIEWS = [
   ['people', 'People', (_icon('smile')), 'Reachable channels, watched sources and a brief on each person.'],
   ['companies', 'Companies', '▦', 'Account fit, domains and lookalike companies.'],
   ['deals', 'Deals', '◇', 'Opportunities opened by signups and outbound replies.'],
+  ['lists', 'Lists', '▤', 'Your own pipelines and saved views, as a table or a board, over people, companies and deals.'],
   ['followups', 'Follow-ups', '◷', 'What is due across channels: follow-ups and approved touches to do.'],
   ['sequences', 'Sequences', '≡', 'Multi-step outreach that workers draft and you approve.'],
   ['funnel', 'Funnel', '▽', 'How each sequence is doing, from enrolled to won: per sequence or per cohort.'],
   ['activity', 'Activity', '⌁', 'The CRM events workers subscribe to, newest first.'],
+  ['sources', 'Sources', '⇣', 'Where people come from by themselves: your email, calendar, apps and analytics.'],
 ];
 // Outbound is a link to another tab, never a section the CRM shows itself.
 const _crmSavedView = (() => { try { const v = localStorage.getItem('amux_crm_view'); return v !== 'outbound' && _CRM_VIEWS.some(x => x[0] === v) ? v : 'people'; } catch (_) { return 'people'; } })();
@@ -60272,7 +60274,7 @@ const _CRM_TYPES = ['email', 'call', 'meeting', 'booking', 'dm', 'note', 'event'
 const _CRM_WIDE = '(min-width: 1000px)';
 const _crmWide = () => window.matchMedia(_CRM_WIDE).matches;
 // Sequences and Activity use the whole width for their list; a record opened from them comes over it.
-const _crmPaneOn = () => _crmWide() && !['sequences', 'activity', 'funnel'].includes(_crm.view);
+const _crmPaneOn = () => _crmWide() && !['sequences', 'activity', 'funnel', 'lists', 'sources'].includes(_crm.view);
 
 function _crmFit() {
   const view = document.getElementById('crm-view');
@@ -60304,6 +60306,8 @@ async function _crmLoad() {
     sequences: () => _crmApi('/sequences'),
     campaigns: () => _crmApi('/campaigns'),
     activity: () => _crmApi('/activity?limit=300'),
+    lists: () => _crmGridLoad(),
+    sources: () => _crmApi('/hub'),
     funnel: () => _crmApi('/funnel?group=' + (_crm.funnelBy || 'campaign')),
   };
   const view = _crm.view;
@@ -60483,6 +60487,7 @@ function _crmRender() {
     const by = _crm.funnelBy || 'campaign';
     h += chip('funnel', 'campaign', 'By campaign', by === 'campaign') + chip('funnel', 'signal', 'By signal', by === 'signal') + chip('funnel', 'sequence', 'By sequence', by === 'sequence') + chip('funnel', 'cohort', 'By cohort', by === 'cohort');
   }
+  if (_crm.view === 'lists') h += _crmGridBar();
   if (_crm.view === 'activity') {
     const types = Object.entries((_crm.data.activity || {}).types || {}).sort((a, b) => b[1] - a[1]);
     h += types.map(([t, n]) => chip('act', t, t.replace(/^crm\./, ''), _crm.act === t, n)).join('');
@@ -60505,6 +60510,8 @@ function _crmRender() {
     + ' onclick="_crmOpen(this.dataset.kind,this.dataset.id)" onkeydown="if(event.key===\'Enter\')_crmOpen(this.dataset.kind,this.dataset.id)">' + inner + '</div>';
   const empty = (msg) => { list.innerHTML = '<div class="crm-empty">' + (_crm.err ? '' : msg) + '</div>'; };
   const filtered = _crm.q || _crm.grade || _crm.status || _crm.stage;
+  if (_crm.view === 'lists') { const w = list.querySelector('.crm-grid-wrap,.crm-board'), x = w ? w.scrollLeft : 0, y = w ? w.scrollTop : 0; if (list.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox' && document.activeElement.matches('.crm-panel input')) return; list.innerHTML = _crmGridHtml(); const w2 = list.querySelector('.crm-grid-wrap,.crm-board'); if (w2) { w2.scrollLeft = x; w2.scrollTop = y; } return; }
+  if (_crm.view === 'sources') { list.innerHTML = _crmSourcesHtml(rows); return; }
   if (_crm.view === 'funnel') { list.innerHTML = _crmFunnelHtml(rows); _crmFunnelBars(); return; }
   if (_crm.view === 'activity') {
     const d = rows || {};
@@ -60625,6 +60632,350 @@ function _crmDetailIdle() {
   const hint = { outbound: 'Pick a draft to review it.', people: 'Pick a person to see their brief, channels and touches.', companies: 'Pick a company to see its fit, people and lookalikes.',
     deals: 'Pick a deal.', campaigns: 'Pick a campaign to see its sequences, funnel and deals.', followups: 'Mark a touch complete, or open the person.', sequences: 'Workers enroll people; each step comes to Outbound for your approve.', activity: 'Tap an event to open the person.' }[_crm.view] || '';
   pane.innerHTML = '<div class="crm-detail-idle">' + esc(hint) + '</div>';
+}
+
+// ── Lists and views (api/crm_model.rs, after Attio) ──────────────────────────
+// One table or board over people, companies, deals or a list, with a filter,
+// columns and a sort that can be saved. The server works out every row; this
+// page only asks and draws.
+const _CRM_OPS = { contains: 'contains', eq: 'is', ne: 'is not', empty: 'is empty', not_empty: 'is set', gt: 'is more than', lt: 'is less than', within_days: 'in the last (days)', older_than_days: 'not for (days)', next_days: 'in the next (days)' };
+const _CRM_COLS = { person: ['company', 'role', 'connection', 'last_interaction', 'icp_grade'], company: ['domain', 'people', 'connection', 'last_interaction', 'open_deals'], deal: ['company', 'stage', 'amount', 'next_step', 'close_date'] };
+const _CRM_OBJECTS = { person: 'People', company: 'Companies', deal: 'Deals' };
+const _crmGrid = { pick: 'person', q: null, layout: 'table', attrs: [], lists: [], views: [], data: null, panel: '', dirty: false, limit: 200, gen: 0 };
+try { _crmGrid.pick = localStorage.getItem('amux_crm_grid') || 'person'; } catch (e) { console.warn('[crm] could not read the last list', e); }
+
+function _crmOpsFor(a) {
+  if (!a) return ['eq'];
+  if (a.type === 'date') return ['within_days', 'older_than_days', 'next_days', 'empty', 'not_empty'];
+  if (['number', 'currency', 'rating'].includes(a.type)) return ['gt', 'lt', 'eq', 'empty', 'not_empty'];
+  if (a.type === 'checkbox') return ['eq'];
+  if (['select', 'status'].includes(a.type) && !a.multi) return ['eq', 'ne', 'empty', 'not_empty'];
+  return ['contains', 'eq', 'ne', 'empty', 'not_empty'];
+}
+function _crmAttr(slug) { return _crmGrid.attrs.find(a => a.slug === slug); }
+function _crmGridTarget() { const v = _crmGrid.views.find(x => x.id === _crmGrid.pick); return v ? v.target : _crmGrid.pick; }
+function _crmGridObject() { const t = _crmGridTarget(), l = _crmGrid.lists.find(x => x.id === t); return l ? l.object : t; }
+// The filter as the rows this page can edit; a nested one (from a worker) is kept whole.
+function _crmFilterRows() {
+  const f = (_crmGrid.q || {}).filter;
+  if (!f || !Object.keys(f).length) return { how: 'and', rows: [] };
+  const how = f.or ? 'or' : 'and', rows = f[how] || (f.field ? [f] : null);
+  return rows && rows.every(r => r.field) ? { how, rows } : null;
+}
+
+async function _crmGridLoad() {
+  const g = _crmGrid, gen = ++g.gen;
+  [g.lists, g.views] = await Promise.all([_crmApi('/lists'), _crmApi('/views')]);
+  if (![...Object.keys(_CRM_OBJECTS), ...g.lists.map(l => l.id), ...g.views.map(v => v.id)].includes(g.pick)) { g.pick = 'person'; g.q = null; }
+  const target = _crmGridTarget();
+  g.attrs = (await _crmApi('/attributes?target=' + encodeURIComponent(target))).attributes;
+  if (!g.q) {
+    const v = g.views.find(x => x.id === g.pick), own = g.attrs.filter(a => a.custom).map(a => a.slug);
+    const stage = g.attrs.find(a => a.type === 'status' && a.custom);
+    g.layout = v ? v.layout : target.startsWith('LIST-') && stage ? 'kanban' : 'table';
+    g.q = v ? JSON.parse(JSON.stringify(v.query)) : { columns: [...(stage ? [stage.slug] : []), ...(_CRM_COLS[_crmGridObject()] || []), ...own.filter(s => !stage || s !== stage.slug).slice(0, 4)] };
+    if (!v && g.layout === 'kanban') g.q.group_by = stage.slug;
+    g.dirty = false;
+  }
+  if (_crm.q) g.q = { ...g.q };
+  const body = { target, filter: _crmGridFilter(), sorts: g.q.sorts || [], limit: g.limit };
+  if (g.layout === 'kanban' && g.q.group_by) body.group_by = g.q.group_by;
+  if (g.q.calculations) body.calculations = g.q.calculations;
+  const d = await _crmApi('/query', { method: 'POST', body: JSON.stringify(body) });
+  if (gen === g.gen) g.data = d;
+  return g.data;
+}
+// The saved filter and what is typed in Search, together.
+function _crmGridFilter() {
+  const f = (_crmGrid.q || {}).filter, parts = [];
+  if (f && Object.keys(f).length) parts.push(f);
+  if (_crm.q) parts.push({ or: ['name', 'company', 'email', 'domain'].filter(s => _crmAttr(s)).map(s => ({ field: s, op: 'contains', value: _crm.q })) });
+  return parts.length ? { and: parts } : null;
+}
+function _crmGridPick(v) {
+  const g = _crmGrid;
+  if (v === 'new-list') { _crmOpen('new', 'list'); _crmRender(); return; }
+  g.pick = v; g.q = null; g.data = null; g.panel = ''; g.limit = 200;
+  try { localStorage.setItem('amux_crm_grid', v); } catch (e) { console.warn('[crm] could not remember the list', e); }
+  _crmRender(); _crmLoad();
+}
+function _crmGridBar() {
+  const g = _crmGrid, opt = (v, l) => '<option value="' + esc(v) + '"' + (g.pick === v ? ' selected' : '') + '>' + esc(l) + '</option>';
+  const n = (_crmFilterRows() || { rows: [1] }).rows.length, view = g.views.find(v => v.id === g.pick);
+  const btn = (p, label) => '<button class="cx-filter' + (g.panel === p ? ' on' : '') + '" aria-expanded="' + (g.panel === p) + '" data-p="' + p + '" onclick="_crmGridPanel(this.dataset.p)">' + esc(label) + '</button>';
+  return '<select class="input crm-status" aria-label="List or view" onchange="_crmGridPick(this.value)"><optgroup label="Everything">' + Object.entries(_CRM_OBJECTS).map(([k, l]) => opt(k, 'All ' + l.toLowerCase())).join('') + '</optgroup>'
+    + (g.lists.length ? '<optgroup label="Lists">' + g.lists.map(l => opt(l.id, l.name + ' (' + l.entries + ')')).join('') + '</optgroup>' : '')
+    + (g.views.length ? '<optgroup label="Saved views">' + g.views.map(v => opt(v.id, v.name)).join('') + '</optgroup>' : '') + opt('new-list', '+ New list') + '</select>'
+    + ['table', 'kanban'].map(l => '<button class="cx-filter' + (g.layout === l ? ' on' : '') + '" aria-pressed="' + (g.layout === l) + '" data-l="' + l + '" onclick="_crmGridLayout(this.dataset.l)">' + (l === 'table' ? 'Table' : 'Board') + '</button>').join('')
+    + btn('filter', 'Filter' + (n ? ' (' + n + ')' : '')) + btn('columns', 'Fields') + btn('more', 'More')
+    + (g.dirty ? '<button class="cx-filter on" onclick="_crmGridSave(' + (view ? 'true' : 'false') + ')">' + (view ? 'Save view' : 'Save as view') + '</button>' : '');
+}
+function _crmGridPanel(p) { _crmGrid.panel = _crmGrid.panel === p ? '' : p; _crmRender(); }
+function _crmGridChanged(reload) { _crmGrid.dirty = true; if (reload) _crmLoad(); else _crmRender(); }
+function _crmGridLayout(l) {
+  const g = _crmGrid;
+  if (l === 'kanban' && !g.q.group_by) {
+    const a = g.attrs.find(x => x.type === 'status') || g.attrs.find(x => x.slug === 'stage') || g.attrs.find(x => x.type === 'select' && !x.multi);
+    if (!a) { showToast('A board needs a status or select field. Add one under Fields.', true); return; }
+    g.q.group_by = a.slug;
+  }
+  g.layout = l; _crmGridChanged(true);
+}
+function _crmGridSort(slug) {
+  const g = _crmGrid, s = (g.q.sorts || [])[0];
+  g.q.sorts = !s || s.field !== slug ? [{ field: slug, direction: 'asc' }] : s.direction === 'asc' ? [{ field: slug, direction: 'desc' }] : [];
+  _crmGridChanged(true);
+}
+function _crmFilterSet(i, k, v) {
+  const f = _crmFilterRows(); if (!f) return;
+  if (k === 'how') f.how = v;
+  else if (k === 'add') f.rows.push({ field: 'name', op: 'contains', value: '' });
+  else if (k === 'del') f.rows.splice(i, 1);
+  else {
+    const r = f.rows[i], a = () => _crmAttr(r.field);
+    r[k] = v;
+    if (k === 'field') { r.op = _crmOpsFor(a())[0]; r.value = a() && a().type === 'checkbox' ? true : ((a() || {}).options || []).length ? a().options[0].title : ''; }
+    if (k === 'value' && a() && a().type === 'checkbox') r.value = v === 'true';
+  }
+  _crmGrid.q.filter = f.rows.length ? { [f.how]: f.rows } : undefined;
+  // A row still missing its value is not asked yet: the server would refuse it.
+  const ready = f.rows.every(r => ['empty', 'not_empty'].includes(r.op) || r.value !== '' && r.value != null);
+  _crmGridChanged(ready);
+}
+function _crmFilterHtml() {
+  const f = _crmFilterRows();
+  if (!f) return '<div class="crm-meta crm-wrap">This view has a filter with groups, set by a worker. <button class="crm-link" onclick="_crmGrid.q.filter=undefined;_crmGridChanged(true)">Clear it</button></div>';
+  const fields = r => _crmGrid.attrs.map(a => '<option value="' + esc(a.slug) + '"' + (a.slug === r.field ? ' selected' : '') + '>' + esc(a.title) + '</option>').join('');
+  return (f.rows.length > 1 ? '<label class="crm-meta">Match <select class="input" aria-label="Match all or any" onchange="_crmFilterSet(0,\'how\',this.value)"><option value="and"' + (f.how === 'and' ? ' selected' : '') + '>all of these</option><option value="or"' + (f.how === 'or' ? ' selected' : '') + '>any of these</option></select></label>' : '')
+    + f.rows.map((r, i) => {
+      const a = _crmAttr(r.field), d = 'data-i="' + i + '" ';
+      const val = ['empty', 'not_empty'].includes(r.op) ? '' : a && a.type === 'checkbox'
+        ? '<select class="input" aria-label="Value" ' + d + 'onchange="_crmFilterSet(+this.dataset.i,\'value\',this.value)"><option value="true"' + (r.value ? ' selected' : '') + '>yes</option><option value="false"' + (r.value ? '' : ' selected') + '>no</option></select>'
+        : a && (a.options || []).length ? '<select class="input" aria-label="Value" ' + d + 'onchange="_crmFilterSet(+this.dataset.i,\'value\',this.value)">' + a.options.map(o => '<option' + (o.title === r.value ? ' selected' : '') + '>' + esc(o.title) + '</option>').join('') + '</select>'
+        : '<input class="input" aria-label="Value" ' + (/_days$/.test(r.op) || ['gt', 'lt'].includes(r.op) ? 'type="number" ' : '') + 'value="' + esc(r.value == null ? '' : r.value) + '" ' + d + 'onchange="_crmFilterSet(+this.dataset.i,\'value\',this.value)">';
+      return '<div class="crm-frow"><select class="input" aria-label="Field" ' + d + 'onchange="_crmFilterSet(+this.dataset.i,\'field\',this.value)">' + fields(r) + '</select>'
+        + '<select class="input" aria-label="Condition" ' + d + 'onchange="_crmFilterSet(+this.dataset.i,\'op\',this.value)">' + [...new Set([..._crmOpsFor(a), r.op])].map(o => '<option value="' + o + '"' + (o === r.op ? ' selected' : '') + '>' + esc(_CRM_OPS[o] || o) + '</option>').join('') + '</select>' + val
+        + '<button class="cx-x" aria-label="Remove this condition" ' + d + 'onclick="_crmFilterSet(+this.dataset.i,\'del\')">' + _icon('x') + '</button></div>';
+    }).join('') + '<div class="crm-actions"><button class="btn" onclick="_crmFilterSet(0,\'add\')">+ Add condition</button></div>';
+}
+function _crmColumn(slug, on) {
+  const g = _crmGrid, c = (g.q.columns || []).filter(x => x !== slug);
+  g.q.columns = on ? [...c, slug] : c; _crmGridChanged(false);
+}
+function _crmColumnsHtml() {
+  const on = _crmGrid.q.columns || [];
+  return '<div class="crm-fields">' + _crmGrid.attrs.filter(a => a.slug !== 'name').map(a => '<label class="crm-opt"><input type="checkbox" value="' + esc(a.slug) + '"' + (on.includes(a.slug) ? ' checked' : '') + ' onchange="_crmColumn(this.value,this.checked)"> ' + esc(a.title) + '</label>').join('') + '</div>'
+    + '<div class="crm-actions"><button class="btn" onclick="_crmOpen(\'new\',\'field\')">+ New field</button></div>';
+}
+function _crmMoreHtml() {
+  const g = _crmGrid, obj = _crmGridObject(), lists = g.lists.filter(l => l.object === obj && l.id !== g.pick), n = (g.data || {}).total || 0;
+  const list = g.lists.find(l => l.id === g.pick), view = g.views.find(v => v.id === g.pick);
+  return (lists.length && n ? '<div class="crm-form-row crm-form"><select id="crm-grid-to" class="input" aria-label="List to add to">' + lists.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select><button class="btn" onclick="_crmGridAddAll()">Add these ' + n + ' to the list</button></div>' : '')
+    + '<div class="crm-actions"><button class="btn" onclick="_crmOpen(\'new\',\'list\')">+ New list</button>' + (g.dirty || !view ? '<button class="btn" onclick="_crmGridSave(false)">Save as a new view</button>' : '')
+    + (view ? '<button class="btn" onclick="_crmGridDelete(\'view\')">Delete this view</button>' : '') + (list ? '<button class="btn" onclick="_crmGridDelete(\'list\')">Delete this list</button>' : '') + '</div>';
+}
+async function _crmGridAddAll() {
+  const to = document.getElementById('crm-grid-to').value, name = (_crmGrid.lists.find(l => l.id === to) || {}).name;
+  try {
+    const d = await _crmApi('/query', { method: 'POST', body: JSON.stringify({ target: _crmGridTarget(), filter: _crmGridFilter(), sorts: _crmGrid.q.sorts || [], limit: 5000 }) });
+    const ids = [...new Set(d.rows.map(r => r.id))];
+    if (!await showConfirm('Add ' + ids.length + ' to ' + name + '?', 'Add ' + ids.length)) return;
+    const r = await _crmApi('/lists/' + encodeURIComponent(to) + '/entries', { method: 'POST', body: JSON.stringify({ record_ids: ids }) });
+    showToast(r.added.length + ' added' + (r.skipped.length ? ', ' + r.skipped.length + ' already in it' : '')); _crmLoad();
+  } catch (e) { showToast('Not added: ' + e.message, true); }
+}
+async function _crmGridSave(over) {
+  const g = _crmGrid, q = { ...g.q };
+  if (g.layout === 'table') delete q.group_by;
+  try {
+    if (over) await _crmApi('/views/' + encodeURIComponent(g.pick), { method: 'PATCH', body: JSON.stringify({ layout: g.layout, query: q }) });
+    else {
+      const name = await showPrompt('Name this view', '');
+      if (!name) return;
+      g.pick = (await _crmApi('/views', { method: 'POST', body: JSON.stringify({ name, target: _crmGridTarget(), layout: g.layout, query: q }) })).id;
+      try { localStorage.setItem('amux_crm_grid', g.pick); } catch (e) { console.warn('[crm] could not remember the view', e); }
+    }
+    g.dirty = false; showToast('View saved'); _crmLoad();
+  } catch (e) { showToast('Not saved: ' + e.message, true); }
+}
+async function _crmGridDelete(kind) {
+  const g = _crmGrid, x = (kind === 'view' ? g.views : g.lists).find(v => v.id === g.pick); if (!x) return;
+  if (!await showConfirm(kind === 'view' ? 'Delete the view "' + x.name + '"? The records stay.' : 'Delete the list "' + x.name + '" and its views? The records in it stay in the CRM; where each stood in the list goes.', 'Delete')) return;
+  try { await _crmApi('/' + kind + 's/' + encodeURIComponent(x.id), { method: 'DELETE' }); showToast('Deleted'); _crmGridPick(kind === 'view' ? x.target : x.object); } catch (e) { showToast('Not deleted: ' + e.message, true); }
+}
+const _CRM_LINK_PILL = { 'Very strong': 'cx-ok', Strong: 'cx-ok', Good: 'cx-ok', Weak: 'cx-warn', 'Very weak': 'cx-idle', 'No connection': 'cx-idle' };
+function _crmCell(a, v) {
+  if (v == null || v === '' || Array.isArray(v) && !v.length) return '<span class="crm-meta">–</span>';
+  if (a.slug === 'connection') return '<span class="cx-pill ' + (_CRM_LINK_PILL[v] || 'cx-idle') + '">' + esc(v) + '</span>';
+  if (a.type === 'checkbox') return v ? 'Yes' : 'No';
+  if (a.type === 'currency') return esc(Number(v).toLocaleString());
+  if (a.type === 'rating') return '<span aria-label="' + esc(v) + ' of 5">' + '★'.repeat(v) + '</span>';
+  if (a.type === 'url' && /^https?:\/\//i.test(v)) return '<a href="' + esc(v) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(v.replace(/^https?:\/\/(www\.)?/, '')) + '</a>';
+  if (['select', 'status', 'tags'].includes(a.type)) return (Array.isArray(v) ? v : [v]).map(x => '<span class="crm-tag">' + esc(x) + '</span>').join(' ');
+  return esc(Array.isArray(v) ? v.join(', ') : v);
+}
+const _crmKind = () => ({ person: 'person', company: 'company', deal: 'deal' })[_crmGridObject()];
+function _crmGridHtml() {
+  const g = _crmGrid, d = g.data;
+  let h = g.panel ? '<div class="crm-panel">' + (g.panel === 'filter' ? _crmFilterHtml() : g.panel === 'columns' ? _crmColumnsHtml() : _crmMoreHtml()) + '</div>' : '';
+  if (!d) return h + '<div class="crm-empty">' + (_crm.err ? '' : 'Loading') + '</div>';
+  h += '<div class="crm-meta">' + esc(d.total + (d.total === d.n_considered ? '' : ' of ' + d.n_considered)) + '</div>';
+  if (!d.total) return h + '<div class="crm-empty">' + (g.pick.startsWith('LIST-') && !d.n_considered ? 'This list is empty. Open a person, company or deal and add it, or add a whole view from More.' : 'Nothing matches.') + '</div>';
+  if (g.layout === 'kanban' && _crmAttr(g.q.group_by)) return h + _crmBoardHtml(d);
+  const cols = (g.q.columns || []).map(_crmAttr).filter(Boolean), s = (g.q.sorts || [])[0], k = _crmKind(), calc = d.calculations || {};
+  const th = a => '<th aria-sort="' + (s && s.field === a.slug ? (s.direction === 'desc' ? 'descending' : 'ascending') : 'none') + '"><button class="btn btn-sm btn-text crm-th" data-f="' + esc(a.slug) + '" onclick="_crmGridSort(this.dataset.f)">' + esc(a.title) + (s && s.field === a.slug ? (s.direction === 'desc' ? ' ↓' : ' ↑') : '') + '</button></th>';
+  h += '<div class="metrics-table-wrap crm-grid-wrap"><table class="metrics-table crm-grid"><thead><tr>' + th({ slug: 'name', title: 'Name' }) + cols.map(th).join('') + '</tr></thead><tbody>'
+    + d.rows.map(r => '<tr data-id="' + esc(r.id) + '" onclick="_crmOpen(\'' + k + '\',this.dataset.id)"><th scope="row"><button class="crm-link">' + esc(r.name || r.id) + '</button></th>' + cols.map(a => '<td>' + _crmCell(a, r[a.slug]) + '</td>').join('') + '</tr>').join('') + '</tbody>'
+    + '<tfoot><tr><th scope="row">' + esc(d.total) + '</th>' + cols.map(a => '<td>' + _crmCalcHtml(a, calc) + '</td>').join('') + '</tr></tfoot></table></div>';
+  return h + (d.total > d.returned ? '<button class="btn crm-more" onclick="_crmGrid.limit+=200;_crmLoad()">Show 200 more (' + d.returned + ' of ' + d.total + ')</button>' : '');
+}
+// A number under a column: its sum, average or how many are filled in.
+function _crmCalcHtml(a, calc) {
+  const how = (_crmGrid.q.calculations || {})[a.slug] || '', numeric = ['number', 'currency', 'rating'].includes(a.type);
+  const opts = [['', 'Calculate'], ...(numeric ? [['sum', 'Sum'], ['avg', 'Average'], ['max', 'Most'], ['min', 'Least']] : []), ['filled', 'Filled in'], ['empty', 'Empty']];
+  return '<select class="input input-sm crm-calc" aria-label="Calculate ' + esc(a.title) + '" data-f="' + esc(a.slug) + '" onchange="_crmCalc(this.dataset.f,this.value)">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === how ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>'
+    + (how && calc[a.slug] != null ? ' <b>' + esc(typeof calc[a.slug] === 'number' ? calc[a.slug].toLocaleString() : calc[a.slug]) + '</b>' : '');
+}
+function _crmCalc(f, how) { const c = { ...(_crmGrid.q.calculations || {}) }; if (how) c[f] = how; else delete c[f]; _crmGrid.q.calculations = c; _crmGridChanged(true); }
+function _crmDaysIn(since) { return since ? Math.max(0, Math.round((new Date(_crmToday()) - new Date(since)) / 864e5)) : null; }
+function _crmBoardHtml(d) {
+  const g = _crmGrid, a = _crmAttr(g.q.group_by), k = _crmKind(), counts = Object.fromEntries((d.groups || []).map(x => [x.value, x]));
+  const known = (a.options || []).map(o => o.title), extra = (d.groups || []).map(x => x.value).filter(v => !known.includes(v));
+  const editable = a.custom && !a.multi || a.slug === 'stage' || a.slug === 'status' && k === 'person';
+  const all = a.slug === 'status' && !a.custom ? _CRM_STATUSES : known;
+  const cols = [...extra.filter(v => !v), ...(known.length ? known : all), ...extra.filter(v => v && !all.includes(v))];
+  return '<div class="crm-board">' + cols.map(c => {
+    const o = (a.options || []).find(x => x.title === c) || {}, rows = d.rows.filter(r => String(r[a.slug] == null ? '' : r[a.slug]) === c), n = counts[c] || { count: 0 };
+    return '<section class="crm-bcol" data-c="' + esc(c) + '" aria-label="' + esc(c || 'Not set') + '"' + (editable ? ' ondragover="event.preventDefault()" ondrop="_crmDrop(event,this.dataset.c)"' : '') + '><div class="crm-bcol-h">' + esc(c || 'Not set') + ' <span class="crm-chip-n">' + n.count + (n.amount ? ' · ' + Number(n.amount).toLocaleString() : '') + '</span></div>'
+      + rows.map(r => {
+        const id = a.custom && r.entry_id && a.target.startsWith('LIST-') ? r.entry_id : r.id, days = _crmDaysIn(r[a.slug + '.since'] || (a.slug === 'stage' ? r.stage_since : '')), late = o.target_days && days > o.target_days;
+        return '<article class="crm-bcard" data-rec="' + esc(id) + '"' + (editable ? ' draggable="true" ondragstart="event.dataTransfer.setData(\'text/plain\',this.dataset.rec)"' : '') + '><button class="crm-link crm-name" data-id="' + esc(r.id) + '" onclick="_crmOpen(\'' + k + '\',this.dataset.id)">' + esc(r.name || r.id) + '</button>'
+          + '<div class="crm-meta">' + esc([r.company, r.amount != null ? Number(r.amount).toLocaleString() : '', r.connection && r.connection !== 'No connection' ? r.connection : ''].filter(Boolean).join(' · ')) + '</div>'
+          + (days != null ? '<div class="crm-meta' + (late ? ' crm-due' : '') + '">' + days + ' day' + (days === 1 ? '' : 's') + ' here' + (late ? ', over ' + o.target_days : '') + '</div>' : '')
+          + (editable ? '<select class="input" aria-label="Move ' + esc(r.name || r.id) + '" data-rec="' + esc(id) + '" onchange="_crmMove(this.dataset.rec,this.value)">' + (c ? '' : '<option value="">Not set</option>') + [...new Set([...(all.length ? all : known), ...(c ? [c] : [])])].map(t => '<option value="' + esc(t) + '"' + (t === c ? ' selected' : '') + '>' + esc(_crmLabel(t)) + '</option>').join('') + '</select>' : '') + '</article>';
+      }).join('') + (n.count > rows.length ? '<button class="crm-link" onclick="_crmGrid.limit+=400;_crmLoad()">' + (n.count - rows.length) + ' more</button>' : '') + '</section>';
+  }).join('') + '</div>';
+}
+function _crmDrop(ev, col) { ev.preventDefault(); const id = ev.dataTransfer.getData('text/plain'); if (/^(PPL|ACCT|DEAL|ENT)-\d+$/.test(id)) _crmMove(id, col); }
+async function _crmMove(id, to) {
+  const a = _crmAttr(_crmGrid.q.group_by); if (!a) return;
+  try {
+    if (a.custom) await _crmApi('/records/' + encodeURIComponent(id) + '/values', { method: 'PUT', body: JSON.stringify({ [a.slug]: to || null }) });
+    else await _crmApi((_crmKind() === 'deal' ? '/deals/' : '/contacts/') + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ [a.slug]: to }) });
+    showToast('Moved to ' + (_crmLabel(to) || 'not set'));
+  } catch (e) { showToast('Not moved: ' + e.message, true); }
+  _crmLoad();
+}
+
+// ── A record's own fields, lists, connection and where they were seen ──
+function _crmValueInput(a, rec) {
+  const id = 'crmv-' + rec + '-' + a.slug, d = 'id="' + esc(id) + '" class="input" data-rec="' + esc(rec) + '" data-slug="' + esc(a.slug) + '" ';
+  const by = a.since ? '<div class="crm-meta">' + esc((a.by === 'owner' ? 'set by you' : 'set by ' + String(a.by || '').replace(/^worker:/, '')) + ' ' + timeAgo(a.since)) + '</div>' : a.ai_prompt ? '<div class="crm-meta crm-wrap">A worker fills this: ' + esc(a.ai_prompt) + '</div>' : '';
+  let f;
+  if (a.multi && a.options.length) f = '<div class="crm-fields" role="group" aria-label="' + esc(a.title) + '">' + a.options.map(o => '<label class="crm-opt"><input type="checkbox" data-rec="' + esc(rec) + '" data-slug="' + esc(a.slug) + '" value="' + esc(o.title) + '"' + ((a.value || []).includes(o.title) ? ' checked' : '') + ' onchange="_crmSetMulti(this)"> ' + esc(o.title) + '</label>').join('') + '</div>';
+  else if (a.options.length) f = '<select ' + d + 'onchange="_crmSetValue(this.dataset.rec,this.dataset.slug,this.value)"><option value="">Not set</option>' + a.options.map(o => '<option' + (o.title === a.value ? ' selected' : '') + '>' + esc(o.title) + '</option>').join('') + '</select>';
+  else if (a.type === 'checkbox') f = '<select ' + d + 'onchange="_crmSetValue(this.dataset.rec,this.dataset.slug,this.value)"><option value="">Not set</option><option value="true"' + (a.value === true ? ' selected' : '') + '>Yes</option><option value="false"' + (a.value === false ? ' selected' : '') + '>No</option></select>';
+  else f = '<input ' + d + 'type="' + ({ number: 'number', currency: 'number', rating: 'number', date: 'date', url: 'url' }[a.type] || 'text') + '"' + (a.type === 'rating' ? ' min="1" max="5"' : a.type === 'number' || a.type === 'currency' ? ' step="any"' : '') + (['person', 'company'].includes(a.type) ? ' placeholder="' + (a.type === 'person' ? 'PPL-1' : 'ACCT-1') + '"' : '')
+    + ' value="' + esc(a.value == null ? '' : Array.isArray(a.value) ? a.value.join(', ') : a.value) + '" data-multi="' + (a.multi ? 1 : '') + '" onchange="_crmSetValue(this.dataset.rec,this.dataset.slug,this.dataset.multi?this.value.split(\',\').map(x=>x.trim()).filter(Boolean):this.value)">';
+  return '<dt><label for="' + esc(id) + '">' + esc(a.title) + '</label></dt><dd>' + f + by + '</dd>';
+}
+async function _crmSetValue(rec, slug, v) {
+  try { await _crmApi('/records/' + encodeURIComponent(rec) + '/values', { method: 'PUT', body: JSON.stringify({ [slug]: v === '' ? null : v }) }); showToast('Saved'); _crmLoad(); } catch (e) { showToast('Not saved: ' + e.message, true); }
+}
+function _crmSetMulti(el) { _crmSetValue(el.dataset.rec, el.dataset.slug, [...el.closest('.crm-fields').querySelectorAll('input:checked')].map(x => x.value)); }
+const _CRM_SEEN = { mail: 'Email', calendar: 'Calendar', bookings: 'Scheduling', signatures: 'Signatures', posthog: 'PostHog' };
+function _crmSeenName(s) { const [k, n] = String(s).split(/:(.*)/); return _CRM_SEEN[k] || n || k; }
+function _crmConnHtml(r) {
+  const c = r.connection; if (!c) return '';
+  return '<div class="cx-sec">Connection</div><div class="crm-line crm-conn"><span class="cx-pill ' + (_CRM_LINK_PILL[c.connection] || 'cx-idle') + '">' + esc(c.connection) + '</span><span class="crm-meta crm-wrap">'
+    + esc([c.next_interaction ? 'next meeting ' + c.next_interaction : '', c.last_interaction ? 'last ' + c.last_interaction : 'never in touch', c.last_heard ? 'last heard from ' + c.last_heard : '', c.first_interaction ? 'since ' + c.first_interaction : ''].filter(Boolean).join(' · ')) + '</span></div>';
+}
+function _crmRecordHtml(r, object, lists) {
+  if (!r) return '';
+  let h = (r.about ? '<div class="crm-wrap crm-about">' + esc(r.about) + '</div>' : '') + _crmConnHtml(r);
+  if ((r.seen || []).length) h += '<div class="cx-sec">Seen in</div><div class="crm-stack">' + r.seen.map(s => '<div class="crm-meta crm-wrap"><b>' + esc(_crmSeenName(s.source)) + '</b> ' + esc([s.last_seen ? 'last ' + timeAgo(s.last_seen) : '', ...Object.entries(s.props || {}).slice(0, 6).map(([k, v]) => _crmLabel(k) + ' ' + v)].filter(Boolean).join(' · ')) + '</div>').join('') + '</div>';
+  h += '<div class="cx-sec">Fields</div>' + (r.attributes.length ? '<dl class="crm-kv">' + r.attributes.map(a => _crmValueInput(a, r.id)).join('') + '</dl>' : '')
+    + '<div class="crm-actions"><button class="btn" data-o="' + object + '" onclick="_crmGrid.fieldFor=this.dataset.o;_crmOpen(\'new\',\'field\')">+ New field</button></div>';
+  const can = (lists || []).filter(l => l.object === object && !r.lists.some(x => x.list_id === l.id));
+  h += '<div class="cx-sec">Lists</div>' + r.lists.map(l => '<section class="crm-card"><div class="crm-line"><button class="crm-link crm-name" data-id="' + esc(l.list_id) + '" onclick="_crmGoList(this.dataset.id)">' + esc(l.list) + '</button><button class="cx-x" aria-label="Take out of ' + esc(l.list) + '" data-id="' + esc(l.entry_id) + '" onclick="_crmUnlist(this.dataset.id)">' + _icon('x') + '</button></div>'
+    + (l.attributes.length ? '<dl class="crm-kv">' + l.attributes.map(a => _crmValueInput(a, l.entry_id)).join('') + '</dl>' : '') + '</section>').join('')
+    + (can.length ? '<div class="crm-form-row crm-form"><select id="crm-addlist" class="input" aria-label="List to add to">' + can.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select><button class="btn" data-id="' + esc(r.id) + '" onclick="_crmToList(this.dataset.id)">Add to list</button></div>' : r.lists.length ? '' : '<div class="crm-meta">In no list. Make one under Lists.</div>');
+  return h;
+}
+function _crmGoList(id) { _crmClose(); _crmGrid.pick = id; _crmGrid.q = null; _crmGrid.data = null; _crmSet('view', 'lists'); }
+async function _crmToList(id) {
+  try { await _crmApi('/lists/' + encodeURIComponent(document.getElementById('crm-addlist').value) + '/entries', { method: 'POST', body: JSON.stringify({ record_ids: [id] }) }); showToast('Added'); _crm.shown = ''; _crmDrawerRender(); _crmLoad(); } catch (e) { showToast('Not added: ' + e.message, true); }
+}
+async function _crmUnlist(entry) {
+  try { await _crmApi('/entries/' + encodeURIComponent(entry), { method: 'DELETE' }); showToast('Taken out of the list'); _crm.shown = ''; _crmDrawerRender(); _crmLoad(); } catch (e) { showToast('Not removed: ' + e.message, true); }
+}
+
+// ── Sources: what the CRM collects by itself (api/crm_hub.rs) ──
+function _crmSourcesHtml(d) {
+  if (!d) return '<div class="crm-empty">' + (_crm.err ? '' : 'Loading') + '</div>';
+  return (d.running ? '' : '<div class="crm-note">Collecting is off on this server (AMUX_CRM_WATCH_SECS or AMUX_CRM_HUB_SECS is 0).</div>')
+    + d.sources.map(s => {
+      const back = (s.reading || []).filter(r => r.back_to);
+      const state = s.needs ? ['cx-idle', 'Not set up'] : !s.on ? ['cx-idle', 'Off'] : s.error ? ['cx-bad', 'Problem'] : back.length ? ['cx-warn', 'Reading back'] : s.last_ok ? ['cx-ok', 'On'] : ['cx-warn', 'Starting'];
+      return '<section class="crm-card crm-source" data-source="' + s.id + '"><div class="crm-line"><span class="crm-name">' + esc(s.name) + '</span><span class="cx-pill ' + state[0] + '">' + state[1] + '</span></div>'
+        + '<div class="crm-meta crm-wrap">' + esc(s.what) + '</div><div class="crm-meta crm-wrap">' + esc([s.id === 'websites' ? d.companies_enriched + ' companies described' : s.people + ' people', s.last_ok ? 'read ' + timeAgo(s.last_ok) : ''].filter(Boolean).join(' · ')) + '</div>'
+        + (s.needs ? '<div class="crm-meta crm-wrap">' + esc(s.needs) + '</div>' : '') + (s.error && s.on ? '<div class="crm-stl-warn crm-wrap">' + esc(s.error) + '</div>' : '')
+        + (back.length && s.on ? '<div class="crm-meta crm-wrap">' + back.map(r => esc(r.account + ' back to ' + r.back_to)).join('<br>') + '</div>' : '')
+        + '<div class="crm-actions"><label class="crm-opt"><input type="checkbox" data-s="' + s.id + '"' + (s.on ? ' checked' : '') + ' onchange="_crmSource(this.dataset.s,\'on\',this.checked)"> Collect</label>'
+        + (s.can_be_personal ? '<label class="crm-opt"><input type="checkbox" data-s="' + s.id + '"' + (s.personal ? ' checked' : '') + ' onchange="_crmSource(this.dataset.s,\'personal\',this.checked)"> Include personal addresses (gmail.com and the like)</label>' : '') + '</div></section>';
+    }).join('') + (d.others || []).map(o => '<div class="crm-meta crm-wrap"><b>' + esc(_crmSeenName(o.source)) + '</b> sent ' + o.people + ' people, last ' + esc(timeAgo(o.last_seen)) + '</div>').join('');
+}
+async function _crmSource(id, k, on) {
+  try { await _crmApi('/hub/' + id, { method: 'PATCH', body: JSON.stringify({ [k]: on }) }); showToast('Saved'); } catch (e) { showToast('Not saved: ' + e.message, true); }
+  _crmLoad();
+}
+
+// ── Sequence rules after Apollo (api/crm_seq_rules.rs) ──
+function _crmVariantsHtml(s, i) {
+  if (s.channel !== 'email') return '';
+  const vs = s.variants || [], off = s.off || [], onoff = k => '<label class="crm-opt"><input type="checkbox" data-i="' + i + '" data-k="' + esc(k) + '"' + (off.includes(k) ? '' : ' checked') + ' onchange="_crmVariantOn(+this.dataset.i,this.dataset.k,this.checked)"> On</label>';
+  return (vs.length ? '<div class="crm-meta crm-wrap">Text A is above. Each person gets one text, split evenly. Turn a text off to stop giving it out and keep its results.</div><div class="crm-line"><b>A</b>' + onoff('A') + '</div>' : '')
+    + vs.map((v, n) => '<div class="crm-line"><b>' + esc(v.key || 'New') + '</b>' + (v.key ? onoff(v.key) : '') + '<button class="btn" data-i="' + i + '" data-n="' + n + '" onclick="_crmVariantDel(+this.dataset.i,+this.dataset.n)">Remove</button></div>'
+      + '<textarea class="input crm-ta" rows="5" aria-label="Text ' + esc(v.key || 'new') + '" data-i="' + i + '" data-n="' + n + '" oninput="_crmVariantSet(+this.dataset.i,+this.dataset.n,this.value)">' + esc(v.template || '') + '</textarea>').join('')
+    + (vs.length < 4 ? '<div><button class="btn" data-i="' + i + '" onclick="_crmVariantAdd(+this.dataset.i)">' + (vs.length ? '+ Another text' : 'A/B test this email') + '</button></div>' : '');
+}
+function _crmVariantAdd(i) { const ed = _crm.seqEdit, s = ed && ed.steps[i]; if (!s) return; s.variants = [...(s.variants || []), { template: s.template || '' }]; ed.dirty = true; _crmSeqLocal(); }
+function _crmVariantDel(i, n) { const ed = _crm.seqEdit, s = ed && ed.steps[i]; if (!s) return; s.variants.splice(n, 1); ed.dirty = true; _crmSeqLocal(); }
+function _crmVariantSet(i, n, v) { const ed = _crm.seqEdit, s = ed && ed.steps[i]; if (!s) return; s.variants[n].template = v; _crmSeqSet(i, 'template', s.template || ''); }
+function _crmVariantOn(i, k, on) { const ed = _crm.seqEdit, s = ed && ed.steps[i]; if (!s) return; s.off = (s.off || []).filter(x => x !== k); if (!on) s.off.push(k); ed.dirty = true; _crmSeqLocal(); }
+function _crmSeqResultsHtml(r) {
+  if (!r) return '';
+  return (r.health.length ? '<div class="cx-sec">Needs attention</div><div class="crm-stack">' + r.health.map(x => '<div class="crm-wrap ' + (['paused'].includes(x.code) ? 'crm-meta' : 'crm-stl-warn') + '">' + esc(x.say) + '</div>').join('') + '</div>' : '')
+    + r.tests.map(t => '<div class="cx-sec">A/B test, step ' + t.step + '</div><div class="crm-wrap">' + esc(t.say) + '</div><div class="metrics-table-wrap"><table class="metrics-table"><thead><tr><th>Text</th><th>Sent</th><th>Bounced</th><th>Replied</th></tr></thead><tbody>'
+      + t.variants.map(v => '<tr><th scope="row" title="' + esc(v.text) + '">' + esc(v.key + (v.on ? '' : ' (off)')) + '</th><td>' + v.sent + '</td><td>' + v.bounced + '</td><td>' + v.replied + _crmSeqPct(v.reply_rate) + '</td></tr>').join('') + '</tbody></table></div>').join('');
+}
+function _crmSeqRulesHtml(q) {
+  const r = q.rules || {}, what = r.account_reply || 'none', box = (k, l) => '<label class="crm-opt"><input type="checkbox" data-id="' + esc(q.id) + '" data-k="' + k + '"' + (r[k] ? ' checked' : '') + ' onchange="_crmSeqRule(this.dataset.id,this.dataset.k,this.checked)"> ' + esc(l) + '</label>';
+  return '<div class="cx-sec">Rules</div><dl class="crm-kv"><dt><label for="crm-rule-reply">When a colleague replies</label></dt><dd><select id="crm-rule-reply" class="input" data-id="' + esc(q.id) + '" onchange="_crmSeqRule(this.dataset.id,\'account_reply\',this.value)">'
+    + [['none', 'Keep writing to the rest of the company'], ['pause', 'Pause the rest of the company'], ['stop', 'Stop the rest of the company']].map(o => '<option value="' + o[0] + '"' + (o[0] === what ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></dd>'
+    + (what === 'pause' ? '<dt><label for="crm-rule-days">For how many days</label></dt><dd><input id="crm-rule-days" class="input" type="number" min="1" max="365" value="' + esc(r.account_reply_days || 30) + '" data-id="' + esc(q.id) + '" onchange="_crmSeqRule(this.dataset.id,\'account_reply_days\',+this.value)"></dd>' : '')
+    + '<dt>Who may join</dt><dd>' + box('one_per_company', 'One person per company') + box('skip_active_elsewhere', 'Nobody active in another sequence') + '</dd></dl>'
+    + '<div class="crm-meta crm-wrap">An out-of-office reply that says when they are back pauses that person until the day after. Changing a rule asks for your approval again.</div>';
+}
+async function _crmSeqRule(id, k, v) {
+  try {
+    const q = await _crmApi('/sequences/' + encodeURIComponent(id));
+    await _crmApi('/sequences/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ rules: { ...(q.rules || {}), [k]: v } }) });
+    showToast('Saved'); _crmSeqRerender(); _crmLoad();
+  } catch (e) { showToast('Not saved: ' + e.message, true); }
+}
+function _crmPausedText(p) { return p.paused_until ? 'Paused ' + (p.paused_until === '9999-12-31' ? 'until resumed' : 'until ' + p.paused_until) + (p.paused_why ? ': ' + p.paused_why : '') : ''; }
+async function _crmPausePerson(seq, who, on) {
+  const path = '/sequences/' + encodeURIComponent(seq) + '/people/' + encodeURIComponent(who) + '/pause';
+  try {
+    if (!on) await _crmApi(path, { method: 'DELETE' });
+    else {
+      const until = await showPrompt('Pause them until (YYYY-MM-DD). Leave it empty to pause until you resume them.', '');
+      if (until === null || until === undefined) return;
+      await _crmApi(path, { method: 'POST', body: JSON.stringify({ until: until.trim() }) });
+    }
+    showToast(on ? 'Paused' : 'Resumed'); _crm.shown = ''; _crmDrawerRender();
+  } catch (e) { showToast('Not changed: ' + e.message, true); }
 }
 
 // ── Channels and touches (the agent side: api/crm_agent.rs) ──
@@ -61393,7 +61744,7 @@ function _seqApprovalHtml(a, where) {
   const steps = (a.steps || []).map(s => '<li class="seq-ap-step"><span class="seq-ap-n">' + esc(String(s.step)) + '</span><span>'
     + esc(_obChan(s.channel)[1] + ' ' + s.action) + ' · ' + esc(s.only_if_accepted ? 'after they accept' + (s.day ? ', +' + s.day + 'd' : '') : 'day +' + (s.day || 0))
     + ' · ' + esc((s.outward ? 'up to ' + s.would_go : 'no message') + (s.assignee && s.channel !== 'email' ? ', by ' + s.assignee : ''))
-    + '<span class="crm-meta seq-ap-src">' + esc(s.text) + '</span></span></li>').join('');
+    + '<span class="crm-meta seq-ap-src">' + esc(s.text) + '</span>' + ((s.variants || []).length ? s.variants.map(v => '<details class="seq-ap-more"><summary>Text ' + esc(v.key) + (v.on ? '' : ' (off)') + '</summary><div class="crm-smsg-body">' + esc(v.template) + '</div></details>').join('') : '') + '</span></li>').join('');
   const camp = (a.send || {}).campaign;
   const mb = (a.mailboxes || []).map(m => m.address + (m.status && m.status !== 'ready' && m.status !== 'active' ? ' (' + m.status + ')' : '')).join(', ');
   const acc = (a.accounts || []).map(x => x.how).join('; ');
@@ -61494,7 +61845,7 @@ function _crmSeqPeopleHtml(q, prog) {
     const dots = Array.from({ length: n }, (_, i) => '<i class="crm-sdot ' + _crmSeqDot(cells[String(i + 1)]) + '"></i>').join('');
     return '<div class="crm-row crm-sperson" role="button" tabindex="0" data-id="' + esc(p.contact_id) + '" onclick="_crmSeqWho(this.dataset.id)" onkeydown="if(event.key===\'Enter\')_crmSeqWho(this.dataset.id)"><div class="crm-main">'
       + '<div class="crm-line"><span class="crm-name">' + esc(p.name || p.email || p.contact_id) + '</span><span class="crm-sdots" role="img" aria-label="' + esc(sent + ' of ' + n + ' steps sent') + '">' + dots + '</span></div>'
-      + '<div class="crm-meta">' + esc([sent + ' of ' + n + ' sent', next].filter(Boolean).join(' · ')) + '</div></div>' + _icon('chevron-right') + '</div>';
+      + '<div class="crm-meta">' + esc([sent + ' of ' + n + ' sent', p.enrollment === 'active' && p.paused_until ? _crmPausedText(p) : next].filter(Boolean).join(' · ')) + '</div></div>' + _icon('chevron-right') + '</div>';
   };
   let left = 500;
   let h = _SEQ_GROUPS.map(([k, label]) => {
@@ -61540,6 +61891,7 @@ function _crmSeqStepCard(s) {
     + (why ? '<div class="crm-meta crm-wrap">' + esc(why) + '</div>' : '') + m
     + ((s.empty_fields || []).length ? '<div class="crm-stl-warn">Empty for them: ' + esc(s.empty_fields.join(', ')) + '</div>' : '')
     + (src ? '<div class="crm-meta">' + src + '</div>' : '')
+    + (s.variant ? '<div class="crm-meta">Text ' + esc(s.variant) + ' of the A/B test</div>' : (s.variants || []).length && s.source === 'template' ? '<div class="crm-meta">One of texts ' + esc(s.variants.join(', ')) + '; this is A</div>' : '')
     + ev.map(e => '<div class="crm-prog-' + e[0] + '">' + esc(e[1]) + '</div>').join('')
     + (s.reply ? '<div class="crm-smsg in"><div class="crm-smsg-body">' + esc(s.reply) + '</div></div>' : '')
     + (open ? '<div class="crm-actions"><button class="btn" data-id="' + esc(s.touch_id) + '" onclick="_crmOpen(\'touch\',this.dataset.id)">' + (s.state === 'needs_approval' ? 'Review' : 'Open') + '</button></div>' : '')
@@ -61555,6 +61907,7 @@ function _crmSeqPersonHtml(p, prog) {
     + nav(-1, 'Previous person', 'chevron-up') + nav(1, 'Next person', 'chevron-down') + '</div><div class="cx-dbody">'
     + '<div class="crm-line crm-swho"><span class="cx-pill ' + g + '">' + esc(p.enrollment || 'not enrolled') + '</span><span class="crm-meta crm-wrap">' + esc([p.role, p.company, p.email].filter(Boolean).join(' · ')) + '</span>'
     + '<button class="btn" data-id="' + esc(p.contact_id) + '" onclick="_crmOpen(\'person\',this.dataset.id)">Open record</button></div>'
+    + (p.enrollment === 'active' ? '<div class="crm-line crm-swho">' + (p.paused_until ? '<span class="crm-stl-warn crm-wrap">' + esc(_crmPausedText(p)) + '</span>' : '') + '<button class="btn" data-s="' + esc(p.sequence) + '" data-id="' + esc(p.contact_id) + '" onclick="_crmPausePerson(this.dataset.s,this.dataset.id,' + (p.paused_until ? 'false' : 'true') + ')">' + (p.paused_until ? 'Resume' : 'Pause them') + '</button></div>' : '')
     + '<ol class="crm-stls">' + (p.steps || []).map(_crmSeqStepCard).join('') + '</ol></div></div>';
 }
 // Opens a person inside the open sequence; '' goes back to its people, where the list was.
@@ -61580,7 +61933,7 @@ function _crmPaint(el, html) {
   if (t) t.scrollLeft = tabs;
 }
 
-function _crmSequenceHtml(q, pool, prog) {
+function _crmSequenceHtml(q, pool, prog, res) {
   const ed = _crmSeqSteps(q);
   const p = '/sequences/' + encodeURIComponent(q.id);
   const enrolled = (q.enrollments || []).length;
@@ -61609,6 +61962,7 @@ function _crmSequenceHtml(q, pool, prog) {
   if (tab === 'results') {
     h += '<div class="crm-stats crm-seq-stats">' + tile(enrolled, 'Enrolled') + tile(q.reached || 0, 'Reached') + tile(replied + rate, 'Replied') + tile(g.booked || 0, 'Booked') + '</div>';
     if (approval) h += '<div class="cx-sec">Approval</div>' + approval;
+    h += _crmSeqResultsHtml(res);
     h += _crmSeqProgressHtml(prog);
     if (g.enrolled) h += '<div class="cx-sec">Funnel</div>' + _crmFunnelHtml(q.funnel);
     return h + '</div></div>';
@@ -61634,7 +61988,7 @@ function _crmSequenceHtml(q, pool, prog) {
         + '<label class="crm-meta">Days after the previous step <input class="input" type="number" min="0" aria-label="Days after the previous step" value="' + esc(String(s.day || 0)) + '" data-i="' + i + '" onchange="_crmSeqSet(+this.dataset.i,\'day\',this.value)"></label>'
         + (canAfter ? '<label class="crm-opt"><input type="checkbox" data-i="' + i + '" ' + (s.after === 'accepted' ? 'checked' : '') + ' onchange="_crmSeqSet(+this.dataset.i,\'after\',this.checked)"> Only after they accept the connect</label>' : '')
         + (['like', 'follow'].includes(s.action) ? '' : '<textarea class="input crm-ta" rows="5" aria-label="Template" placeholder="' + esc(s.channel === 'email' ? 'Subject: ...\n\nHi {first_name}, ...' : 'Hi {first_name}, ... (empty: the worker writes it for each person)') + '" data-i="' + i + '" oninput="_crmSeqSet(+this.dataset.i,\'template\',this.value)">' + esc(s.template || '') + '</textarea>'
-          + '<div class="crm-meta crm-wrap">Fills {first_name} {name} {company} {role} {signal} {campaign} {deal} {next_step} {asset_url}.</div>')
+          + '<div class="crm-meta crm-wrap">Fills {first_name} {name} {company} {role} {signal} {campaign} {deal} {next_step} {asset_url}, and your own fields as {person.field} or {company.field}. {role|your team} gives a fallback; {#if role}...{#else}...{#endif} a choice.</div>' + _crmVariantsHtml(s, i))
         + '<div class="crm-actions"><button class="btn" data-i="' + i + '" onclick="_crmSeqMove(+this.dataset.i,-1)"' + (i ? '' : ' disabled') + '>Move up</button>'
         + '<button class="btn" data-i="' + i + '" onclick="_crmSeqMove(+this.dataset.i,1)"' + (i < ed.steps.length - 1 ? '' : ' disabled') + '>Move down</button>'
         + '<button class="btn" data-i="' + i + '" onclick="_crmSeqRemove(+this.dataset.i)">Remove</button>'
@@ -61666,6 +62020,7 @@ function _crmSequenceHtml(q, pool, prog) {
 
   h += '<div class="cx-sec">Settings</div><dl class="crm-kv">' + _crmField('Name', 'name', q.name, p) + _crmField('Goal', 'goal', q.goal, p) + _crmField('Drafted by', 'assignee', q.assignee, p)
     + '<dt>Stops on reply</dt><dd><label class="crm-opt"><input type="checkbox" ' + (q.stop_on_reply ? 'checked' : '') + ' data-path="' + esc(p) + '" onchange="_crmSeqStop(this.dataset.path,this.checked)"> A reply, a booked meeting or an unsubscribe stops it for that person</label></dd></dl>';
+  h += _crmSeqRulesHtml(q);
 
   return h + '</div></div>';
 }
@@ -61676,6 +62031,7 @@ function _crmSeqAudienceHtml(q) {
     + ['A', 'B', 'C', 'D'].map(x => '<label class="crm-opt"><input type="checkbox" class="crm-seq-grade" value="' + x + '"' + (aud.grades.includes(x) ? ' checked' : '') + ' onchange="_crmSeqAud()"> ICP ' + x + '</label>').join('')
     + '<input id="crm-seq-limit" class="input" type="number" min="1" value="' + esc(String(aud.limit)) + '" aria-label="How many to enroll" oninput="_crmSeqAud()">'
     + '<button class="btn primary" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id)">Enroll</button></div>'
+    + ((_crm.seqFrom || []).length ? '<div class="crm-form-row crm-form"><select id="crm-seq-from" class="input" aria-label="List or view to enroll from">' + _crm.seqFrom.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</select><button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id,document.getElementById(\'crm-seq-from\').value)">Enroll from it</button></div>' : '')
     + '<div class="crm-meta crm-wrap">People start at the first step they can be reached on. Nobody gets an outward touch without your approval, and nobody who opted out, bounced or is do-not-contact is enrolled.</div>';
 }
 
@@ -61694,7 +62050,7 @@ function _crmSeqLocal() {
   if (!v || !o || o.kind !== 'sequence' || v.q.id !== o.id) { _crmSeqRerender(); return; }
   if (_crm.seqEdit) _crmSeqNormalize(_crm.seqEdit);
   if (o.who) return;
-  _crmPaint(_crmDrawerEl(), _crmSequenceHtml(v.q, v.pool, v.prog));
+  _crmPaint(_crmDrawerEl(), _crmSequenceHtml(v.q, v.pool, v.prog, v.res));
   _crmFunnelBars();
 }
 function _crmSeqToggle(i) { const ed = _crm.seqEdit; if (!ed) return; ed.open = ed.open === i ? -1 : i; _crmSeqLocal(); }
@@ -61769,19 +62125,19 @@ async function _crmSeqMailbox(id, addr, add) {
 async function _crmSeqStop(path, on) {
   try { await _crmApi(path, { method: 'PATCH', body: JSON.stringify({ stop_on_reply: on }) }); showToast('Saved'); } catch (e) { showToast('Not saved: ' + e.message, true); }
 }
-async function _crmSeqEnroll(id) {
+async function _crmSeqEnroll(id, from) {
   const grade = [...document.querySelectorAll('#crm-drawer .crm-seq-grade:checked')].map(x => x.value).join('');
   const limit = parseInt((document.getElementById('crm-seq-limit') || {}).value, 10) || 25;
-  if (!grade) { showToast('Pick at least one ICP grade', true); return; }
+  if (!grade && !from) { showToast('Pick at least one ICP grade', true); return; }
   try {
     // SAY WHO BEFORE ADDING ANYONE (mxp-brand-a-day, 12-08): Enroll on SEQ-30,
     // meant as a test on the owner, put 20 outside prospects into a sequence
     // whose copy said "this is a test". The server names who the filter
     // matches and writes nothing; the owner confirms that list, and exactly
     // those ids are enrolled (the filter is not re-run).
-    const p = await _crmApi('/sequences/' + encodeURIComponent(id) + '/enroll', { method: 'POST', body: JSON.stringify({ filter: { grade, limit }, preview: true }) });
+    const p = await _crmApi('/sequences/' + encodeURIComponent(id) + '/enroll', { method: 'POST', body: JSON.stringify(from ? { from, limit, preview: true } : { filter: { grade, limit }, preview: true }) });
     const who = (p.would_enroll || []).filter(x => !x.already_enrolled);
-    if (!who.length) { showToast('Nobody to enroll: no one with grade ' + grade + ' is outside this sequence'); return; }
+    if (!who.length) { showToast(from ? 'Nobody to enroll: everyone in it is in this sequence' : 'Nobody to enroll: no one with grade ' + grade + ' is outside this sequence'); return; }
     const line = x => '- ' + (x.name || x.email || x.contact_id) + (x.company ? ' (' + x.company + ')' : '') + (x.email ? ', ' + x.email : '');
     const shown = who.slice(0, 25).map(line).join('\n') + (who.length > 25 ? '\n... and ' + (who.length - 25) + ' more' : '');
     console.info('[amux] crm_enroll_confirm_asked', { sequence: id, would_add: who.length });
@@ -61849,21 +62205,24 @@ async function _crmDrawerRender() {
     return;
   }
   if (o.kind === 'sequence') {
-    let q = null, pool = null, prog = null, who = null;
+    let q = null, pool = null, prog = null, who = null, res = null, from = null;
     const wid = o.who || '';
     try {
-      [who, q, pool, prog] = await Promise.all([
+      [who, q, pool, prog, res, from] = await Promise.all([
         wid ? _crmApi('/sequences/' + encodeURIComponent(o.id) + '/people/' + encodeURIComponent(wid)).catch(e => { o.who = ''; showToast('Could not read their steps: ' + e.message, true); return null; }) : null,
         _crmApi('/sequences/' + encodeURIComponent(o.id)), _crmApi('/mailboxes').catch(() => null),
-        _crmApi('/sequences/' + encodeURIComponent(o.id) + '/progress').catch(e => { console.warn('[crm] sequence progress load failed', e); return null; })]);
+        _crmApi('/sequences/' + encodeURIComponent(o.id) + '/progress').catch(e => { console.warn('[crm] sequence progress load failed', e); return null; }),
+        _crmApi('/sequences/' + encodeURIComponent(o.id) + '/results').catch(e => { console.warn('[crm] sequence results load failed', e); return null; }),
+        Promise.all([_crmApi('/lists'), _crmApi('/views')]).catch(() => null)]);
+      _crm.seqFrom = from ? [...from[0], ...from[1]].filter(x => x.object === 'person') : [];
     } catch (e) { console.warn('[crm] sequence load failed', e); }
     if (!_crm.open || _crm.open.id !== o.id || gen !== _crm.drawerGen) return;
     const key = 'sequence:' + o.id + ':' + wid;
     if (_crm.shown === key && _crmEditing()) return;
     _crm.shown = key;
-    _crm.seqView = q ? { q, pool, prog } : null;
+    _crm.seqView = q ? { q, pool, prog, res } : null;
     if (q && who) { _crmPaint(el, _crmSeqPersonHtml(who, prog)); return; }
-    if (q) _crmPaint(el, _crmSequenceHtml(q, pool, prog)); else el.innerHTML = ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>');
+    if (q) _crmPaint(el, _crmSequenceHtml(q, pool, prog, res)); else el.innerHTML = ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>');
     _crmSeqPreviewShow();
     _crmFunnelBars();
     return;
@@ -61885,8 +62244,9 @@ async function _crmDrawerRender() {
     return;
   }
   const path = o.kind === 'person' ? '/contacts/' : o.kind === 'company' ? '/accounts/' : '/deals';
-  let x, chans = [], touches = [], brief = null, stages = [];
+  let x, chans = [], touches = [], brief = null, stages = [], rec = null, lists = [];
   try {
+    [rec, lists] = await Promise.all([_crmApi('/records/' + encodeURIComponent(o.id)).catch(e => { console.warn('[crm] record fields load failed', e); return null; }), _crmApi('/lists').catch(() => [])]);
     if (o.kind === 'deal') {
       [x, stages] = await Promise.all([_crmApi('/deals/' + encodeURIComponent(o.id)).catch(() => null), _crmApi('/deals/' + encodeURIComponent(o.id) + '/stages').then(r => r.stages || []).catch(() => [])]);
     }
@@ -61923,6 +62283,7 @@ async function _crmDrawerRender() {
       + '<dt><label for="crmf-status">Status</label></dt><dd><select id="crmf-status" class="input" data-path="' + esc(p) + '" onchange="_crmSave(this.dataset.path,\'status\',this.value)">'
       + ['', ..._CRM_STATUSES].map(st => '<option value="' + st + '"' + ((x.status || '') === st ? ' selected' : '') + '>' + (st ? esc(_crmLabel(st)) : 'Not set') + '</option>').join('') + '</select></dd></dl>';
     if (x.account) h += '<div class="crm-meta">At <button class="crm-link" data-id="' + esc(x.account.id) + '" onclick="_crmOpen(\'company\',this.dataset.id)">' + esc(x.account.name) + '</button></div>';
+    h += _crmRecordHtml(rec, 'person', lists);
     h += _crmGradePicker(p, x.icp_grade, x.icp_reasons);
     if ((x.tags || []).length) h += '<div class="cx-sec">Tags</div><div class="crm-meta">' + x.tags.map(esc).join(', ') + '</div>';
     if ((x.deals || []).length) h += '<div class="cx-sec">Deals</div><div class="crm-stack">' + x.deals.map(d => '<div class="crm-row" role="button" tabindex="0" data-id="' + esc(d.id) + '" onclick="_crmOpen(\'deal\',this.dataset.id)"><div class="crm-main"><span class="crm-name">' + esc(d.title) + '</span><span class="crm-meta">' + esc(d.stage) + '</span></div></div>').join('') + '</div>';
@@ -61939,6 +62300,7 @@ async function _crmDrawerRender() {
     h += '<div class="cx-sec">Company</div><dl class="crm-kv">' + _crmField('Name', 'name', x.name, p) + _crmField('Domain', 'domain', x.domain, p)
       + _crmField('Industry', 'industry', x.industry, p) + _crmField('Size', 'size', x.size, p) + _crmField('Location', 'location', x.location, p)
       + _crmField('LinkedIn', 'linkedin', x.linkedin, p) + '</dl>';
+    h += _crmRecordHtml(rec, 'company', lists);
     h += _crmGradePicker(p, x.icp_grade, x.icp_reasons);
     h += '<div class="cx-sec">People</div><div class="crm-stack">' + ((x.people || []).map(pp => '<div class="crm-row" role="button" tabindex="0" data-id="' + esc(pp.id) + '" onclick="_crmOpen(\'person\',this.dataset.id)">'
       + _crmGrade(pp.icp_grade) + '<div class="crm-main"><span class="crm-name">' + esc(pp.name) + '</span><span class="crm-meta">' + esc(pp.role || pp.email || '') + '</span></div></div>').join('') || '<div class="crm-meta">No people yet.</div>') + '</div>';
@@ -61958,6 +62320,7 @@ async function _crmDrawerRender() {
       + _crmField('App link', 'asset_url', x.asset_url, p, 'url') + '</dl>';
     h += '<div class="crm-meta crm-wrap">A won deal needs its contract value and close date; a lost one, its reason. Proposal and won are the owner\'s to set.</div>';
     if (/^https?:\/\//i.test(x.asset_url || '')) h += '<div class="crm-actions"><a class="btn" target="_blank" rel="noopener" href="' + esc(x.asset_url) + '">Open the app</a></div>';
+    h += _crmRecordHtml(rec, 'deal', lists);
     if (stages.length) h += '<div class="cx-sec">Stage history</div><div class="crm-stack">' + stages.map(st => '<div class="crm-meta crm-wrap crm-stage-row">'
       + esc([new Date(st.at * 1000).toLocaleDateString(), (st.from_stage ? st.from_stage + ' to ' : '') + st.to_stage, st.by, st.why].filter(Boolean).join(' · ')) + '</div>').join('') + '</div>';
     if (x.account_id) h += '<div class="crm-actions"><button class="btn" data-id="' + esc(x.account_id) + '" onclick="_crmOpen(\'company\',this.dataset.id)">Open company</button></div>';
@@ -61969,12 +62332,18 @@ async function _crmDrawerRender() {
 
 // + New: what kind is on screen decides the form (a person, a company or a deal).
 function _crmNew() {
-  _crmOpen('new', _crm.view === 'companies' ? 'company' : _crm.view === 'deals' ? 'deal' : _crm.view === 'campaigns' ? 'campaign' : _crm.view === 'sequences' ? 'sequence' : 'person');
+  _crmOpen('new', _crm.view === 'companies' ? 'company' : _crm.view === 'deals' ? 'deal' : _crm.view === 'campaigns' ? 'campaign' : _crm.view === 'sequences' ? 'sequence' : _crm.view === 'lists' ? 'list' : 'person');
 }
 
 function _crmNewHtml(kind) {
   const f = (id, ph, type = 'text') => '<input id="crm-new-' + id + '" class="input" type="' + type + '" placeholder="' + esc(ph) + '" aria-label="' + esc(ph) + '">';
-  let body = kind === 'sequence' ? f('name', 'Sequence name') + f('goal', 'Goal (book a meeting)') + f('mailboxes', 'From emails, comma separated (owner@trymixpeek.com, ...)')
+  const pick = (id, label, opts) => '<label class="crm-meta">' + esc(label) + ' <select id="crm-new-' + id + '" class="input">' + opts.map(o => '<option value="' + esc(o[0]) + '"' + (o[2] ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
+  const g = _crmGrid, on = g.fieldFor || (_crm.view === 'lists' ? _crmGridTarget() : 'person');
+  let body = kind === 'list' ? f('name', 'List name (Design partners)') + pick('object', 'Of', Object.entries(_CRM_OBJECTS).map(([k, l]) => [k, l, k === _crmGridObject()])) + f('stages', 'Stages, comma separated (Asked, Talking, Agreed)')
+    : kind === 'field' ? f('title', 'Field name') + pick('target', 'On', [...Object.entries(_CRM_OBJECTS), ...g.lists.map(l => [l.id, 'The list ' + l.name])].map(([k, l]) => [k, l, k === on]))
+      + pick('type', 'Type', [['text', 'Text'], ['select', 'Select'], ['multi', 'Select, several'], ['status', 'Status (a stage)'], ['number', 'Number'], ['currency', 'Money'], ['date', 'Date'], ['checkbox', 'Yes or no'], ['rating', 'Rating'], ['url', 'Link'], ['person', 'Person'], ['company', 'Company']])
+      + f('options', 'Options, comma separated (for select and status)') + f('ai_prompt', 'How a worker works it out (optional)')
+    : kind === 'sequence' ? f('name', 'Sequence name') + f('goal', 'Goal (book a meeting)') + f('mailboxes', 'From emails, comma separated (owner@trymixpeek.com, ...)')
     : kind === 'campaign' ? f('name', 'Campaign name') + f('goal', 'Goal (book IP check demos)') + f('use_case', 'Use case (ip-check, creative-dna)')
     : kind === 'company' ? f('name', 'Company name') + f('domain', 'domain.com') + f('industry', 'Industry')
     : kind === 'deal' ? f('title', 'Deal title') + f('account', 'Company name') + f('amount', 'Amount (USD)', 'number')
@@ -61997,6 +62366,18 @@ async function _crmCreate(kind) {
   const v = (id) => ((document.getElementById('crm-new-' + id) || {}).value || '').trim();
   try {
     let id;
+    const words = k => v(k).split(',').map(x => x.trim()).filter(Boolean);
+    if (kind === 'list') {
+      if (!v('name')) throw new Error('name it');
+      id = (await _crmApi('/lists', { method: 'POST', body: JSON.stringify({ name: v('name'), object: v('object'), stages: words('stages').length ? words('stages') : ['To do', 'In progress', 'Done'] }) })).id;
+      showToast('List made'); _crmGoList(id); return;
+    }
+    if (kind === 'field') {
+      const multi = v('type') === 'multi';
+      const a = await _crmApi('/attributes', { method: 'POST', body: JSON.stringify({ target: v('target'), title: v('title'), type: multi ? 'select' : v('type'), multi, options: words('options'), ai_prompt: v('ai_prompt') }) });
+      if (_crmGrid.q && _crmGridTarget() === a.target) _crmGrid.q.columns = [...(_crmGrid.q.columns || []), a.slug];
+      _crmGrid.fieldFor = ''; showToast('Field added'); _crmClose(); _crmLoad(); return;
+    }
     if (kind === 'sequence') {
       if (!v('name')) throw new Error('name it');
       // A first email step to edit; the builder adds the rest.

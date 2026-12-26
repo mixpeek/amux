@@ -12639,8 +12639,8 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .crm-brief { margin: var(--space-2) 0 var(--space-1); }
 @media (min-width: 1000px) {
   .crm-panes > .crm-list { flex: 0 1 46%; max-width: 560px; border-right: 1px solid var(--border); }
-  .crm-view:not([data-view="sequences"]):not([data-view="activity"]):not([data-view="funnel"]) .crm-detail { display: flex; flex-direction: column; flex: 1 1 54%; min-width: 0; overflow: hidden; }
-  .crm-view[data-view="sequences"] .crm-panes > .crm-list, .crm-view[data-view="activity"] .crm-panes > .crm-list, .crm-view[data-view="funnel"] .crm-panes > .crm-list { max-width: none; flex: 1; border-right: none; }
+  .crm-view:not([data-view="sequences"]):not([data-view="activity"]):not([data-view="funnel"]):not([data-view="lists"]):not([data-view="sources"]) .crm-detail { display: flex; flex-direction: column; flex: 1 1 54%; min-width: 0; overflow: hidden; }
+  .crm-view[data-view="sequences"] .crm-panes > .crm-list, .crm-view[data-view="activity"] .crm-panes > .crm-list, .crm-view[data-view="funnel"] .crm-panes > .crm-list, .crm-view[data-view="lists"] .crm-panes > .crm-list, .crm-view[data-view="sources"] .crm-panes > .crm-list { max-width: none; flex: 1; border-right: none; }
   .crm-detail > .crm-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .crm-vchip { display: none; }
 }
@@ -12721,6 +12721,30 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .crm-chip-n { color: var(--dim); font-weight: 400; margin-left: var(--space-1); }
 .crm-dname { flex: 1; min-width: 0; }
 .crm-status { flex: 0 0 auto; width: auto; }
+/* Lists: a table or a board of records, with the filter and field pickers above it. */
+.crm-panel { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.crm-panel .crm-actions { margin: 0; }
+.crm-frow { display: flex; gap: var(--space-2); align-items: center; }
+.crm-frow .input { flex: 1 1 0; min-width: 0; }
+.crm-fields { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+.crm-grid-wrap { overflow: auto; max-height: 100%; }
+.crm-grid tr[data-id] { cursor: pointer; }
+.crm-grid th, .crm-grid td { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.crm-grid th:first-child { position: sticky; left: 0; background: var(--card); z-index: 1; max-width: 200px; }
+.crm-grid thead th { position: sticky; top: 0; background: var(--card); z-index: 2; }
+.crm-grid thead th:first-child { z-index: 3; }
+.crm-th { padding: 0; color: inherit; font-weight: 600; }
+.crm-calc { color: var(--dim); width: auto; max-width: 120px; }
+.crm-board { display: flex; gap: var(--space-3); overflow: auto; align-items: flex-start; flex: 1 0 auto; padding-bottom: var(--space-3); }
+.crm-bcol { flex: 0 0 min(260px, 78vw); display: flex; flex-direction: column; gap: var(--space-2); }
+.crm-bcol-h { font-weight: 600; font-size: var(--fs-md); padding: var(--space-1) 0; }
+.crm-bcard { border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); padding: var(--space-2-5); display: flex; flex-direction: column; gap: var(--space-1); align-items: flex-start; }
+.crm-bcard .crm-name, .crm-bcard .crm-meta { max-width: 100%; text-align: left; }
+.crm-bcard .input { width: 100%; }
+.crm-conn { flex-wrap: wrap; }
+.crm-about { font-size: var(--fs-md); margin: var(--space-2) 0; }
+.crm-source .crm-actions { margin: var(--space-1) 0 0; }
+@media (max-width: 600px) { .crm-frow { flex-wrap: wrap; } .crm-frow .input { flex: 1 1 40%; } .crm-th, .crm-calc, .crm-bcard .crm-link { min-height: 44px; } }
 .crm-sep { flex: 0 0 1px; align-self: stretch; background: var(--border); margin: 0 var(--space-1); }
 .crm-new { flex: 0 0 auto; white-space: nowrap; }
 .crm-note { margin: 0 var(--space-4) var(--space-2); color: var(--yellow); font-size: var(--fs-sm); }

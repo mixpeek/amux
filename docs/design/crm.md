@@ -1,5 +1,8 @@
 # amux CRM: one place for every relationship (plan)
 
+Fields, lists, views, A/B texts and automatic collection were added on 2026-12-25:
+`docs/design/crm-attio-apollo.md`.
+
 Owner, 2026-11-23: "audit how we've been using crm across mixpeek and amux and
 personal and create a plan for amux crm to support it all (and we want to get
 away from instantly/lightfield eventually)", then "build the CRM tab ... a tab
