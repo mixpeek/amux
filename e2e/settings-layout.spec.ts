@@ -67,3 +67,5 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   await page.evaluate(() => (window as any)._openConnectionSecurity());
   await expect(page.locator('#connection-owner-token')).toBeVisible();
 });
+
+// scratch

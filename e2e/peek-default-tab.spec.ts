@@ -38,3 +38,5 @@ test('terminal identity uses canonical model and active worktree, and a closed p
   await expect(page.locator('#peek-overlay')).toHaveAttribute('inert','');
   await expect(page.locator('#peek-overlay')).toBeHidden();
 });
+
+// scratch

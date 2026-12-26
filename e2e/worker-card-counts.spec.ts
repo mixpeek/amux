@@ -88,3 +88,5 @@ test('worker card shows the truthful board status breakdown on the sched row', a
       { headers: { ...auth, 'X-Amux-UI-Token': ui }, data: {} }), testInfo);
   }
 });
+
+// scratch

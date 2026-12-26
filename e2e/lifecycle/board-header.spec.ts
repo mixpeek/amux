@@ -18,3 +18,5 @@ test('LC-BOARD-HEADER: a hidden Verified column opens and its header stays reada
  }
  await checkpoint(page,info,'verified-header-phone');
 });
+
+// scratch

@@ -55,3 +55,5 @@ test('client action failures reach the diagnostic log instead of only a toast', 
     verdict: 'script error', message: 'toolbar-observability-probe', measured: true, n_considered: 1,
   });
 });
+
+// scratch
