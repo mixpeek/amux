@@ -104,6 +104,7 @@ pub mod sidecar_scope;
 pub mod sealed_routes;
 pub mod sidecars;
 pub mod commit_mentions;
+pub mod compact_scan;
 pub mod computer;
 pub mod computer_mac;
 pub mod config_iac;

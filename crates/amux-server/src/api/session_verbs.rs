@@ -4524,14 +4524,9 @@ mod conversation_lost_tests {
     }
 }
 
-/// The one marker that means "the conversation was compacted here".
-///
-/// A single compaction writes SEVERAL records: a `system` row with
-/// `subtype:"compact_boundary"` (carrying `compactMetadata`), and a separate
-/// row flagged `isCompactSummary`. The first draft of the census behind
-/// AMUX-3742 counted any of the three and reported exactly 2x the truth —
-/// median 17 where the answer was 8. Count boundaries, not their debris.
-const COMPACT_BOUNDARY_MARKER: &[u8] = b"\"subtype\":\"compact_boundary\"";
+pub use super::compact_scan::{
+    compact_pre_tokens, count_compact_boundaries, count_compact_boundaries_with_chunk, CompactScan,
+};
 
 /// The transcript file backing a lane's CURRENT conversation, if there is one.
 fn transcript_path_for(name: &str) -> Option<PathBuf> {
@@ -4582,126 +4577,11 @@ pub(crate) fn compact_scan_of(name: &str) -> Option<CompactScan> {
     compact_pre_tokens(&transcript_path_for(name)?)
 }
 
-/// The incremental counter behind [`conversation_generations`], split out so
-/// the scanning is testable against a real file without a `$HOME` full of
-/// lanes — the census one is a smoke test at best, since it passes vacuously
-/// on a machine with no sessions (ethos rule 7).
-pub fn count_compact_boundaries(path: &Path) -> Option<u32> {
-    count_compact_boundaries_with_chunk(path, 64 * 1024 * 1024)
-}
-
-/// [`count_compact_boundaries`] with the per-iteration read size exposed.
-///
-/// The chunk size is a MEMORY bound, never a scan bound — but proving that
-/// needs a fixture bigger than the chunk, and a 64MB fixture is not worth
-/// writing. So the test drives this with a tiny chunk instead. Without this
-/// seam the EOF-scan test is vacuous: any fixture small enough to write fits
-/// in one 64MB read, so it passes against the single-read bug it exists to
-/// catch.
-pub fn count_compact_boundaries_with_chunk(path: &Path, chunk: u64) -> Option<u32> {
-    scan_compact_boundaries_with_chunk(path, chunk).map(|s| s.count)
-}
-
-/// What the incremental boundary scan knows about one transcript.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CompactScan {
-    pub count: u32,
-    /// `compactMetadata.preTokens` of the second-newest and newest boundary:
-    /// the context size each compaction fired at (gs12 review finding 12).
-    pub pre_tokens_prev: Option<u64>,
-    pub pre_tokens_last: Option<u64>,
-}
-
-/// The context size the last two compactions fired at, from the same
-/// incremental scan that counts generations.
-pub fn compact_pre_tokens(path: &Path) -> Option<CompactScan> {
-    scan_compact_boundaries_with_chunk(path, 64 * 1024 * 1024)
-}
-
 /// Has the compaction point fallen by more than 30% from one compaction to
 /// the next? That is a smaller effective window (a settings change, a model
 /// change), and it means the lane compacts far more often from then on.
 pub fn compact_window_shrank(scan: &CompactScan) -> bool {
     crate::api::launch_context::window_shrank(scan.pre_tokens_prev, scan.pre_tokens_last)
-}
-
-fn scan_compact_boundaries_with_chunk(path: &Path, chunk: u64) -> Option<CompactScan> {
-    use std::io::{Read, Seek, SeekFrom};
-    static CACHE: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (u64, CompactScan)>>> =
-        std::sync::Mutex::new(None);
-
-    let path = path.to_path_buf();
-    let len = std::fs::metadata(&path).ok()?.len();
-    let mut guard = CACHE.lock().ok()?;
-    let cache = guard.get_or_insert_with(std::collections::HashMap::new);
-    let (mut offset, mut scan) = cache.get(&path).copied().unwrap_or((0, CompactScan::default()));
-    if offset > len {
-        // Rotated or replaced: the cached count describes a file that no
-        // longer exists. Start over rather than report a number for it.
-        offset = 0;
-        scan = CompactScan::default();
-    }
-    if len > offset {
-        // CHUNKED TO EOF, not one bounded read. The first draft did a single
-        // `take(CHUNK)` and stopped, which on a 324MB transcript scanned the
-        // first 64MB and returned that partial count as if it were the answer:
-        // this lane read 30 against a hand count of 75. It was caught only
-        // because the live endpoint disagreed with the census that motivated
-        // the feature — a truncated scan is indistinguishable from a healthy
-        // low number, which is the exact failure the whole feature exists to
-        // stop reporting (ethos rule 4).
-        //
-        // A marker cannot straddle a chunk boundary: the offset only ever
-        // advances to the last complete LINE, so the next chunk re-reads from
-        // there. The cap is a memory bound per iteration, never a scan bound.
-        let chunk = chunk.max(4096);
-        let mut f = std::fs::File::open(&path).ok()?;
-        f.seek(SeekFrom::Start(offset)).ok()?;
-        loop {
-            let remaining = len.saturating_sub(offset);
-            if remaining == 0 {
-                break;
-            }
-            let mut buf = Vec::with_capacity(remaining.min(chunk) as usize);
-            (&f).take(chunk).read_to_end(&mut buf).ok()?;
-            if buf.is_empty() {
-                break;
-            }
-            let scanned = match buf.iter().rposition(|b| *b == b'\n') {
-                Some(i) => i + 1,
-                // No complete line in this chunk. Leave the offset where it is
-                // so the record is counted once it terminates, and stop rather
-                // than spin: without this break a trailing fragment loops.
-                None => break,
-            };
-            for line in buf[..scanned].split(|b| *b == b'\n') {
-                let hits = line
-                    .windows(COMPACT_BOUNDARY_MARKER.len())
-                    .filter(|w| *w == COMPACT_BOUNDARY_MARKER)
-                    .count() as u32;
-                if hits == 0 {
-                    continue;
-                }
-                scan.count += hits;
-                // A boundary line whose metadata does not parse still counts
-                // as a generation; it just carries no size.
-                let pre = serde_json::from_slice::<Value>(line)
-                    .ok()
-                    .and_then(|v| v.pointer("/compactMetadata/preTokens").and_then(Value::as_u64));
-                if pre.is_some() {
-                    scan.pre_tokens_prev = scan.pre_tokens_last;
-                    scan.pre_tokens_last = pre;
-                }
-            }
-            offset += scanned as u64;
-            if scanned < buf.len() {
-                // The chunk ended mid-line; re-read from the line boundary.
-                f.seek(SeekFrom::Start(offset)).ok()?;
-            }
-        }
-        cache.insert(path, (offset, scan));
-    }
-    Some(scan)
 }
 
 /// A lane is worth recycling somewhere around here. Deliberately a number in

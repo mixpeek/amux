@@ -22,6 +22,7 @@ use crate::api::session_verbs::{
 
 const JOB: &str = super::registry::ids::CONTEXT_HEALTH;
 const TICK_SECS: u64 = 3600;
+const REREAD_WARN_MB: u64 = 4096;
 
 /// One pass. Returns (measured, unmeasurable, over-threshold) so the test can
 /// assert on the counts rather than on a log line.
@@ -78,8 +79,17 @@ pub fn tick() -> (u32, u32, usize) {
     // nothing to measure" the same silence — the exact shape ethos rule 4 is
     // about, which is why `measured` and `unmeasurable` ride along even when
     // `over` is empty.
+    // The places it read from are saved, so a restart costs what was appended and no more. A pass
+    // that reads this much started from the first byte again (2026-12-26: every pass after one of
+    // the day's restarts, 254 transcripts).
+    let transcript_mb = crate::api::compact_scan::end_pass() / (1024 * 1024);
+    if transcript_mb > REREAD_WARN_MB {
+        tracing::warn!(job = JOB, verdict = "compact_scan_reread", transcript_mb, measured = true, n_considered = measured,
+            "the census read whole transcripts; expected once, when compact-scans.json is new or lost");
+    }
     tracing::info!(
         job = JOB,
+        transcript_mb,
         measured,
         unmeasurable,
         over = over.len(),
@@ -106,6 +116,7 @@ pub fn tick() -> (u32, u32, usize) {
 }
 
 pub fn spawn() -> super::PeriodicTask {
+    crate::api::compact_scan::persist_at(crate::api::session_verbs::home().join("compact-scans.json"));
     super::spawn_periodic(JOB, TICK_SECS, || async {
         let _ = tokio::task::spawn_blocking(|| {
             tick();
