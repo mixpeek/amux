@@ -4593,6 +4593,87 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/crm/deals/{id}/demo-done",
         methods: &["POST"],
     },
+    // Fields, lists, views, sources and A/B results (crm_model.rs, crm_hub.rs, crm_seq_rules.rs).
+    RouteEntry {
+        path: "/api/crm/attributes",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/attributes/{id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/crm/attributes/{id}/todo",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/crm/records/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/crm/records/{id}/values",
+        methods: &["PUT"],
+    },
+    RouteEntry {
+        path: "/api/crm/records/{id}/history",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/crm/assert/{object}",
+        methods: &["PUT"],
+    },
+    RouteEntry {
+        path: "/api/crm/lists",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/lists/{id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/crm/lists/{id}/entries",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/entries/{id}",
+        methods: &["DELETE"],
+    },
+    RouteEntry {
+        path: "/api/crm/views",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/views/{id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/crm/query",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/hub",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/crm/hub/seen",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/hub/{source}",
+        methods: &["PATCH"],
+    },
+    RouteEntry {
+        path: "/api/crm/hub/{source}/run",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/sequences/{id}/people/{contact}/pause",
+        methods: &["POST", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/crm/sequences/{id}/results",
+        methods: &["GET"],
+    },
     RouteEntry {
         path: "/api/crm/contacts/{id}/check-email",
         methods: &["POST"],

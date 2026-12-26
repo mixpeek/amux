@@ -1347,6 +1347,10 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("crm_warmup", "sent_at", false),
     ("crm_warmup", "checked_at", false),
     ("crm_warmup", "replied_at", false),
+    // 20261226100000 and 20261226100500: values with history, and who wrote to whom; epoch seconds.
+    ("crm_values", "active_until", false),
+    ("crm_correspondents", "wrote_at", false),
+    ("crm_correspondents", "heard_at", false),
     // 0170: api/crm_agent.rs writes epoch seconds.
     ("crm_channels", "last_checked_at", false),
     ("crm_channels", "last_changed_at", false),
