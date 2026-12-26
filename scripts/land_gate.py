@@ -3935,12 +3935,14 @@ def checks_leg(tree, files, added, base_tree_fn):
         if ok:
             continue
         try:
-            base = catalogue_runs(base_tree_fn()) or {}
+            # Asked once: a second ask reads the host again, and may refuse where this one did not.
+            btree = base_tree_fn()
+            base = catalogue_runs(btree) or {}
         except MainUnasked as e:
             return {"verdict": "checks_unmeasured", "measured": False, "why_unmeasured": str(e), "ran": ran, "failing_here": [name],
                     "main_unasked": True, "secs": round(time.time() - t0)}
-        base_ok, base_said = run_check(base_tree_fn(), base[name]) if base.get(name) is not None else (True, "")
-        new = [] if base_ok else new_complaints(said, base_said, (tree, base_tree_fn()))
+        base_ok, base_said = run_check(btree, base[name]) if base.get(name) is not None else (True, "")
+        new = [] if base_ok else new_complaints(said, base_said, (tree, btree))
         if not base_ok and not new:
             inherited.append(name)
         else:

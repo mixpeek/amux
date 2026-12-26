@@ -621,6 +621,17 @@ class Critical(unittest.TestCase):
         for w in ("rust_unmeasured", "checks_unmeasured", "e2e_unmeasured"):
             self.assertIn(w, g.BLOCKING)
 
+    def test_a_script_check_asks_for_main_once(self):
+        # The host turned critical between two asks, the refusal left the leg, and no runner was asked (review, 2026-12-26).
+        asked = []
+
+        def then_busy():
+            asked.append(1)
+            return "main" if len(asked) == 1 else self.busy_main()
+        self.fake(checks_selected=lambda f, a: [("one", "x")], catalogue_runs=lambda t: {"one": "false"}, run_check=lambda t, r: (False, "red"))
+        v = g.checks_leg("tree", [], set(), then_busy)
+        self.assertEqual((v["verdict"], v["inherited"], len(asked)), ("checks_pass", ["one"], 1))
+
     def elsewhere(self, answer, bar="", unasked=("e2e",)):
         asked = []
         self.addCleanup(g._owner_waits.__setitem__, "files", False)
