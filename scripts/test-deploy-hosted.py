@@ -227,13 +227,11 @@ class WhichCommit(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def block(self, name):
-        s = open(os.path.join(HERE, name)).read()
-        return re.search(r"# BEGIN deploy-hosted-setting[^\n]*\n(.*?)# END deploy-hosted-setting", s, re.S).group(1)
-
     def test_off_by_default_and_a_head_start_only_when_strained(self):
-        b = self.block("rust-auto-build.sh")
-        self.assertEqual(b, self.block("rust-prebuild.sh"))
+        b = ". '%s/deploy-hosted-setting.sh'" % HERE
+        for name in ("rust-auto-build.sh", "rust-prebuild.sh"):     # one place for it (A10)
+            with open(os.path.join(HERE, name)) as f:
+                self.assertNotRegex(f.read(), "AMUX_DEPLOY_HOSTED(_HEADSTART_S)?[:=}]", name)
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "server.env")
 
@@ -257,24 +255,55 @@ class Wiring(unittest.TestCase):
         self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["push"])
         self.assertIn("branches: [main]", on)
         self.assertEqual(set(re.findall(r"runs-on: (.*)", y)), {"ubuntu-24.04-arm", "ubuntu-latest"})
+        self.assertIn("cancel-in-progress: false", y, "a busy main would stop every cold build")
         for use in re.findall(r"uses: (\S+)", y):
             self.assertRegex(use, r"@[0-9a-f]{40}$")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        with tempfile.TemporaryDirectory() as g:
-            # The key script asks git for the file list, and the push hook runs this in a
-            # `git archive` copy, which has none: list the copy in a repository beside it.
-            if not os.path.exists(os.path.join(ROOT, ".git")):
-                env.update(GIT_DIR=g, GIT_WORK_TREE=ROOT)
-                subprocess.run(["git", "init", "-q"], env=env, check=True)
-                subprocess.run(["git", "add", "-A", "-f", "."], cwd=ROOT, env=env, check=True, capture_output=True)
-            r = subprocess.run(["node", os.path.join(HERE, "ci-rust-key.mjs"), "--json", "--rustc", "none"], cwd=ROOT,
-                               env=env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr[-800:])
-        inc = r.stdout
-        need = {i["path"] for i in json.loads(inc)["includes"] if not i["path"].startswith("crates/")}
-        have = set(re.findall(r"^      - '([^']+)'", on, re.M))
-        self.assertEqual(need - have, set(), "the compile reads these and mac-server.yml does not start on them")
-        self.assertLessEqual({"crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**"}, have)
+        self.assertNotIn("paths:", on, "a list kept here goes wrong with the next include; `needed` asks the compile")
+        self.assertRegex(y, r"(?s)\n  build:\n    needs: decide\n    if: needs.decide.outputs.build == 'yes' &&")
+
+    def test_a_push_builds_exactly_when_the_compile_reads_what_it_changed(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+        env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                return subprocess.run(["git", "-C", d, *a], env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+            def put(path, text):
+                p = os.path.join(d, path)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w") as f:
+                    f.write(text)
+
+            def push(path, text):
+                before = git("rev-parse", "HEAD")
+                put(path, text)
+                git("add", "-A")
+                git("commit", "-qm", path)
+                return needed(before)
+
+            def needed(before):
+                r = subprocess.run(["bash", "scripts/mac-server-build.sh", "needed", before], cwd=d, env=env, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return re.search(r"^build=(\w+)$", r.stdout, re.M).group(1)
+            for f in ("mac-server-build.sh", "ci-rust-key.mjs"):
+                put("scripts/" + f, open(os.path.join(HERE, f)).read())
+            put("Cargo.toml", "[workspace]\n")
+            put("crates/s/Cargo.toml", "[package]\n")
+            put("crates/s/src/lib.rs", 'const A: &str = include_str!("../../../skills/a.md");\n')
+            put("skills/a.md", "a\n")
+            put("skills/b.md", "b\n")
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            self.assertEqual(push("docs/x.md", "x\n"), "no")
+            self.assertEqual(push("skills/b.md", "2\n"), "no")
+            self.assertEqual(push("skills/a.md", "2\n"), "yes")
+            self.assertEqual(push("crates/s/src/lib.rs", 'const A: &str = include_str!("../../../skills/b.md");\n'), "yes")
+            self.assertEqual(push("skills/b.md", "3\n"), "yes", "a new include is known at once, with no list to edit")
+            self.assertEqual(push("skills/a.md", "3\n"), "no")
+            self.assertEqual(needed("0" * 40), "yes", "a push whose start is unknown is built")
+            self.assertEqual(push("crates/s/src/m.rs", "const B: &str = include_str!(NAME);\n"), "yes")
+            self.assertEqual(push("docs/x.md", "y\n"), "yes", "a list that cannot be read is built")
 
 
 if __name__ == "__main__":

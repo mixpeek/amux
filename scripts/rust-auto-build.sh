@@ -89,31 +89,6 @@ record_deploy_latency() { # <sha> <from_push_s> <kind: restamp|compiled|prebuilt
     >> "${AMUX_DEPLOY_LATENCY_LOG:-$HOME/.amux/deploy-latency.jsonl}" 2>/dev/null || true
 }
 
-# BEGIN deploy-hosted-setting (the same block is in rust-prebuild.sh; test-deploy-hosted.py compares them)
-# THE HOSTED BUILD (scripts/deploy_hosted.py, .github/workflows/mac-server.yml). Off unless
-# AMUX_DEPLOY_HOSTED=1, in the environment or in server.env (read here because the installed
-# launcher passes on only the keys it knows). Prints the head start in seconds and returns 0
-# when this Mac may use it: none on a quiet Mac, where the local compile starts at once as it
-# always did; AMUX_DEPLOY_HOSTED_HEADSTART_S (420) counted from the push on a strained one.
-deploy_hosted_head_start() { # <1 when the host is strained>
-  local k v f="${AMUX_SERVER_ENV:-$HOME/.amux/server.env}" on="${AMUX_DEPLOY_HOSTED:-}" hs="${AMUX_DEPLOY_HOSTED_HEADSTART_S:-}"
-  if [ -r "$f" ]; then
-    while IFS='=' read -r k v; do
-      v="${v%\"}"; v="${v#\"}"
-      case "$k" in
-        AMUX_DEPLOY_HOSTED) on="${on:-$v}" ;;
-        AMUX_DEPLOY_HOSTED_HEADSTART_S) hs="${hs:-$v}" ;;
-      esac
-    done < <(grep -E '^AMUX_DEPLOY_HOSTED(_HEADSTART_S)?=' "$f" 2>/dev/null || true)
-  fi
-  [ "$on" = 1 ] || return 1
-  [ "${AMUX_TEST_HOSTED_MAC:-$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || echo 0)}" = 1 ] || return 1
-  case "$hs" in ''|*[!0-9]*) hs=420 ;; esac
-  [ "${1:-0}" = 1 ] || hs=0
-  echo "$hs"
-}
-# END deploy-hosted-setting
-
 wait_live_identity() {
   local sha="$1" limit="$2" hold="${AMUX_ADOPT_SHELL_DEFER_MAX_S:-0}" said=0 runs="" released=0
   local grace="${AMUX_ADOPT_POST_HOLD_GRACE_S:-120}"
@@ -1291,6 +1266,11 @@ fi
     echo "== deploy build used the prebuilt binary for $built_sha ($(wc -c < "$PREBUILT" | tr -d ' ') bytes) ok=$BUILD_OK verdict=deploy_prebuilt_used" | tee -a "$BUILD_OUT"
   elif [ -n "$PREBUILT" ]; then
     echo "== deploy build: no prebuilt binary for $built_sha in $AMUX_DEPLOY_PREBUILT_DIR; compiling here verdict=deploy_prebuilt_missing"
+  fi
+  # Whether GitHub's build may be used is decided in one file, from the commit being built.
+  if ! { bash -n "$REPO/scripts/deploy-hosted-setting.sh" 2>/dev/null && . "$REPO/scripts/deploy-hosted-setting.sh"; }; then
+    deploy_hosted_head_start() { return 1; }
+    echo "== hosted build off: no usable scripts/deploy-hosted-setting.sh in $REPO; compiling here verdict=deploy_hosted_setting_missing"
   fi
   if [ "$BUILD_OK" = 1 ]; then
     :

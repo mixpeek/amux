@@ -70,31 +70,6 @@ else
     || { echo "$SHA" > "$FAILED"; say "skipped: could not create $STABLE verdict=prebuild_skipped reason=checkout"; exit 0; }
 fi
 
-# BEGIN deploy-hosted-setting (the same block is in rust-auto-build.sh; test-deploy-hosted.py compares them)
-# THE HOSTED BUILD (scripts/deploy_hosted.py, .github/workflows/mac-server.yml). Off unless
-# AMUX_DEPLOY_HOSTED=1, in the environment or in server.env (read here because the installed
-# launcher passes on only the keys it knows). Prints the head start in seconds and returns 0
-# when this Mac may use it: none on a quiet Mac, where the local compile starts at once as it
-# always did; AMUX_DEPLOY_HOSTED_HEADSTART_S (420) counted from the push on a strained one.
-deploy_hosted_head_start() { # <1 when the host is strained>
-  local k v f="${AMUX_SERVER_ENV:-$HOME/.amux/server.env}" on="${AMUX_DEPLOY_HOSTED:-}" hs="${AMUX_DEPLOY_HOSTED_HEADSTART_S:-}"
-  if [ -r "$f" ]; then
-    while IFS='=' read -r k v; do
-      v="${v%\"}"; v="${v#\"}"
-      case "$k" in
-        AMUX_DEPLOY_HOSTED) on="${on:-$v}" ;;
-        AMUX_DEPLOY_HOSTED_HEADSTART_S) hs="${hs:-$v}" ;;
-      esac
-    done < <(grep -E '^AMUX_DEPLOY_HOSTED(_HEADSTART_S)?=' "$f" 2>/dev/null || true)
-  fi
-  [ "$on" = 1 ] || return 1
-  [ "${AMUX_TEST_HOSTED_MAC:-$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || echo 0)}" = 1 ] || return 1
-  case "$hs" in ''|*[!0-9]*) hs=420 ;; esac
-  [ "${1:-0}" = 1 ] || hs=0
-  echo "$hs"
-}
-# END deploy-hosted-setting
-
 # The builder's settings (rust-auto-build.sh "THE DEPLOY PROFILE ONLY PAYS OFF
 # WITH ITS OWN SETTINGS"): every core on a Mac, niced so the fleet wins.
 if [ -n "${AMUX_DEPLOY_JOBS:-}" ]; then JOBS="$AMUX_DEPLOY_JOBS"
@@ -119,6 +94,10 @@ t0=$(date +%s)
 # stops and gives the lock back, and the builder installs that file (it checks the
 # attestation again). Nothing is installed from here.
 RACE=()
+if ! { bash -n "$STABLE/scripts/deploy-hosted-setting.sh" 2>/dev/null && . "$STABLE/scripts/deploy-hosted-setting.sh"; }; then
+  deploy_hosted_head_start() { return 1; }
+  say "hosted build off: no usable scripts/deploy-hosted-setting.sh at this commit; compiling here verdict=deploy_hosted_setting_missing"
+fi
 if HEAD_START=$(deploy_hosted_head_start "${STRAINED:-0}") && [ -f "$STABLE/scripts/deploy_hosted.py" ]; then
   sed 1d "${AMUX_RS_BUILD_STAMP:-$HOME/.amux/rust-build-stamp}.includes" > "$OUT.includes" 2>/dev/null || : > "$OUT.includes"
   RACE=(python3 "$STABLE/scripts/deploy_hosted.py" race --repo "$STABLE" --sha "$SHA" --includes "$OUT.includes"
