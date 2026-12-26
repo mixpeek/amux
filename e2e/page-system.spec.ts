@@ -158,6 +158,9 @@ test('the side nav opens the page you are on into its sub-pages, and a caret fol
   const want = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.board-quick-filters button[data-tab]')].filter(b => b.getClientRects().length).map(b => b.dataset.tab));
   expect(want.length).toBeGreaterThan(2);
   await expect.poll(async () => (await branch(page))?.rows.length).toBe(want.length);
+  await expect.poll(async () => (await branch(page))!.after).toBe('tab-board');
+  // The bar re-orders its tabs when the tab list settles; the tree stays under its tab.
+  await page.evaluate(() => (window as any)._applyTabVisibility());
   expect((await branch(page))!.after).toBe('tab-board');
   // Picked in the tree: the view follows. Picked in the view: the tree follows.
   const pick = await page.locator('#nav-branch .nav-sub').nth(2);

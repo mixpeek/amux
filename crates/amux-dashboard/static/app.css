@@ -14761,7 +14761,7 @@ body.nav-side .tab-bar .tab-lbl { display: inline; overflow: hidden; text-overfl
    is the highlighted row. Not in the icon rail, where there is no room to name a page. */
 #nav-branch { display: none; }
 body.nav-side:not(.nav-rail) #nav-branch { display: block; position: relative; margin: 0 0 var(--space-1); }
-body.nav-side .tab-bar > button.nav-has-tree { padding-right: 30px; }
+body.nav-side .tab-bar > button.nav-has-tree { padding-right: var(--space-8); }
 body.nav-side .tab-bar.nav-moved > button.active:not(.nav-owner) { background: none; color: var(--dim); font-weight: 400; }
 body.nav-side .tab-bar.nav-moved > button.nav-owner { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); font-weight: 600; }
 body.nav-side .tab-bar .nav-caret {
@@ -14775,9 +14775,9 @@ body.nav-side .tab-bar .nav-caret::before {
 body.nav-side .tab-bar .nav-caret[aria-expanded="false"]::before { transform: rotate(-45deg); }
 body.nav-side .tab-bar .nav-caret:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 body.nav-side .tab-bar .nav-caret-top { position: absolute; right: 4px; top: -28px; }
-body.nav-side .nav-tree { display: flex; flex-direction: column; gap: 1px; margin-left: 17px; padding-left: var(--space-2); border-left: 1px solid var(--border); }
-body.nav-side .nav-tree .nav-tree { margin-left: 10px; }
-body.nav-side .nav-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+body.nav-side .nav-tree { display: flex; flex-direction: column; gap: 1px; margin-left: var(--space-4); padding-left: var(--space-2); border-left: 1px solid var(--border); }
+body.nav-side .nav-tree .nav-tree { margin-left: var(--space-2-5); }
+body.nav-side .nav-row { display: flex; align-items: center; gap: var(--space-0-5); min-width: 0; }
 body.nav-side .tab-bar button.nav-sub {
   flex: 1; min-width: 0; min-height: 28px; padding: 0 var(--space-2); gap: var(--space-2); font-size: var(--fs-sm);
   color: var(--dim); font-weight: 400;

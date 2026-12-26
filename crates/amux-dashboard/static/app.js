@@ -13181,12 +13181,16 @@ function _applyTabVisibility() {
   // "Everything else" is not a tab (NOT_TABS): it always ends the bar.
   const everything = document.getElementById('tab-everything');
   if (everything) bar.appendChild(everything);
+  // The side nav's page tree sits under the tab that owns it; the reorder above left it at the top.
+  const branch = document.getElementById('nav-branch'), owner = bar.querySelector(':scope > button.nav-owner');
+  if (branch && owner) owner.after(branch);
   // Apply visibility
   ALL_TABS.forEach(t => {
     const el = document.getElementById('tab-' + t.id);
     // The hidden list is for every-tab mode; the short bar has its own list (_tabsShown).
     if (el) el.style.display = hiddenTabs.has(t.id) && !t.required && !document.body.classList.contains('intent-simple') ? 'none' : '';
   });
+  if (typeof _navTreeSoon === 'function') _navTreeSoon();
 }
 
 let _tabCustomizerOpen = false;

@@ -42,6 +42,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_applyTabVisibility": {
+      "kind": "command._applyTabVisibility",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_applyTheme": {
       "kind": "command._applyTheme",
       "feedback_required": true,
@@ -4676,6 +4682,12 @@
     },
     "_homeShowWork": {
       "kind": "command._homeShowWork",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeSimple": {
+      "kind": "command._homeSimple",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -10818,6 +10830,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wtGo": {
+      "kind": "command._wtGo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_wtKeyHandler": {
       "kind": "command._wtKeyHandler",
       "feedback_required": true,
@@ -10838,6 +10856,12 @@
     },
     "_wtRelease": {
       "kind": "command._wtRelease",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_wtRevealTabFor": {
+      "kind": "command._wtRevealTabFor",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
