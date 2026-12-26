@@ -15,12 +15,27 @@
 (async () => {
   const v = __AMUX_FILL_VALUES__;
   const visible = (el) => el && !el.disabled && !el.readOnly && (el.offsetParent !== null || el.getClientRects().length > 0);
+  // A selector string, or a function returning candidates (a field named only
+  // by its <label>, below).
   const pick = (sels) => {
     for (const s of sels) {
-      for (const el of document.querySelectorAll(s)) if (visible(el)) return el;
+      for (const el of (typeof s === 'function' ? s() : document.querySelectorAll(s))) if (visible(el)) return el;
     }
     return null;
   };
+  // A field named only by its <label for> or aria-labelledby text (AWS's
+  // sign-up card form, 2026-12-26: ids like "formField:ri:", autocomplete "on",
+  // labels "Card number", "Expiration date", "Security code", "Name on card").
+  // Tried last, after every attribute and placeholder selector.
+  // One entry per label: a field can carry the same text twice (a <label for>
+  // and an aria-labelledby pointing at it), and AWS's card number field has a
+  // second <label for> belonging to the postal code.
+  const labelTexts = (el) => [...(el.labels || [])].map(l => l.innerText || '')
+    .concat((el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+      .map(id => (document.getElementById(id) || {}).innerText || ''))
+    .map(t => t.trim());
+  const lab = (re) => () => [...document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])')]
+    .filter(el => labelTexts(el).some(t => re.test(t)));
   // Each key lists attribute fragments; each fragment is tried against
   // autocomplete first, then name, then id.
   const by = (tags, frags) => {
@@ -34,12 +49,12 @@
   // selector, so a field those find never loses to one only a placeholder names.
   const ph = (frags) => frags.map(f => 'input[placeholder*="' + f + '" i]');
   const F = {
-    number: ['[autocomplete="cc-number"]'].concat(by(INP, ['cardnumber', 'card_number', 'card-number', 'ccnumber', 'cc-number', 'cc_number'])),
-    exp: ['[autocomplete="cc-exp"]', 'input[name*="expiry" i]:not([name*="month" i]):not([name*="year" i])', 'input[id*="expiry" i]:not([id*="month" i]):not([id*="year" i])', 'input[name="exp" i]', 'input[id="exp" i]'].concat(ph(['MM/YY', 'MM / YY', 'MM/YYYY'])),
+    number: ['[autocomplete="cc-number"]'].concat(by(INP, ['cardnumber', 'card_number', 'card-number', 'ccnumber', 'cc-number', 'cc_number']), ph(['card number']), [lab(/^card number$/i)]),
+    exp: ['[autocomplete="cc-exp"]', 'input[name*="expiry" i]:not([name*="month" i]):not([name*="year" i])', 'input[id*="expiry" i]:not([id*="month" i]):not([id*="year" i])', 'input[name="exp" i]', 'input[id="exp" i]'].concat(ph(['MM/YY', 'MM / YY', 'MM/YYYY']), [lab(/^(expiration|expiry) date$/i)]),
     exp_month: ['[autocomplete="cc-exp-month"]'].concat(by(ANY, ['exp_month', 'exp-month', 'expiration-month', 'expiration_month', 'expmonth', 'cc-month', 'card-month']), by(SEL, ['month'])),
     exp_year: ['[autocomplete="cc-exp-year"]'].concat(by(ANY, ['exp_year', 'exp-year', 'expiration-year', 'expiration_year', 'expyear', 'cc-year', 'card-year']), by(SEL, ['year'])),
-    cvc: ['[autocomplete="cc-csc"]'].concat(by(INP, ['cvc', 'cvv', 'csc', 'security-code', 'securitycode', 'security_code'])),
-    name: ['[autocomplete="cc-name"]'].concat(by(INP, ['cardholder', 'nameoncard', 'name-on-card', 'name_on_card', 'card_name', 'card-name', 'name-card', 'name_card', 'cc-name']), ph(['name on card', 'cardholder', 'full name'])),
+    cvc: ['[autocomplete="cc-csc"]'].concat(by(INP, ['cvc', 'cvv', 'csc', 'security-code', 'securitycode', 'security_code']), ph(['CVV', 'CVC']), [lab(/^(security code|cvv|cvc)$/i)]),
+    name: ['[autocomplete="cc-name"]'].concat(by(INP, ['cardholder', 'nameoncard', 'name-on-card', 'name_on_card', 'card_name', 'card-name', 'name-card', 'name_card', 'cc-name']), ph(['name on card', 'cardholder', 'full name']), [lab(/^(name on card|cardholder name)$/i)]),
     // `~=` matches one token of the attribute, so Stripe's "billing
     // address-line1" counts as well as a plain "address-line1" (AF-1617).
     address: ['[autocomplete~="address-line1"]', '[autocomplete~="street-address"]'].concat(by(INP, ['address1', 'address-1', 'address_1', 'address-one', 'address_one', 'line1', 'street'])),
