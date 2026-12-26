@@ -96,13 +96,16 @@
       if (open) g.append(s('polyline', { points: pts.slice(-2).join(' '), class: cls + ' ck-dash' }));
       if (n === 1) g.append(s('circle', { cx: x(0), cy: y(q.data[0]), r: 4, class: 'ck-s' + (k + 1) }));
     });
+    // A note about a moment: a line at its place, and its words in the hover.
+    const said = {};
+    for (const m of o.marks || []) { (said[m.i] = said[m.i] || []).push(m.text); g.append(s('line', { x1: x(m.i), x2: x(m.i), y1: T, y2: H - B, class: 'ck-mark' }, s('title', {}, m.text))); }
     const cross = s('line', { y1: T, y2: H - B, class: 'ck-cross', visibility: 'hidden' }), tip = h('div', { class: 'ck-tip', hidden: true });
     g.append(cross);
     const wrap = h('div', { class: 'ck-plot' }, g, tip);
     wrap.addEventListener('pointermove', e => {
       const r = g.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W, i = Math.max(0, Math.min(n - 1, o.bars || o.stack ? Math.floor((px - L) / band) : Math.round((px - L) / ((W - L - R) / Math.max(1, n - 1)))));
       cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
-      tip.replaceChildren(h('b', {}, labels[i]), ...list.map((q, k) => h('div', {}, h('i', { class: 'ck-key ck-k' + ((q.slot == null ? k : q.slot) + 1) + (q.faint ? ' ck-faint' : '') }), q.name, h('b', {}, num(q.data[i])))));
+      tip.replaceChildren(h('b', {}, labels[i]), ...list.map((q, k) => h('div', {}, h('i', { class: 'ck-key ck-k' + ((q.slot == null ? k : q.slot) + 1) + (q.faint ? ' ck-faint' : '') }), q.name, h('b', {}, num(q.data[i])))), ...(said[i] || []).slice(0, 4).map(t => h('div', { class: 'craft-dim' }, t)));
       tip.hidden = false;
       const at = x(i) / W * 100; tip.style.left = at + '%'; tip.style.transform = at > 60 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)';
     });

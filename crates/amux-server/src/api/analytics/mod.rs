@@ -7,10 +7,22 @@
 //! - `visual`: heatmaps and A/B test results.
 //! - `store`: its own database file.
 //!
-//! Workers can read and ask, and save charts and dashboards. A flag that is on
-//! changes what visitors see, so turning one on or changing it is for a person.
+//! - `attribution`: which channel or campaign gets the credit. `channel`: what a channel is.
+//! - `links`: links that say which message or post they were in. `reach`: what those brought.
+//! - `cohorts`: groups of people. `health`: errors, page speed, surveys. `replay`: recordings.
+//!
+//! Workers do everything here a person can (owner, 2026-12-26: "make sure its all
+//! accessible via workers"), except delete a project or shorten how long events are kept,
+//! which destroy data. A change to what visitors see is written down with who made it.
 
+pub mod attribution;
+pub mod channel;
+pub mod cohorts;
 mod flags;
+pub mod health;
+pub(crate) mod links;
+mod reach;
+mod replay;
 mod intake;
 pub(crate) use intake::at_app;
 pub mod query;
@@ -102,6 +114,15 @@ pub fn routes(home: std::path::PathBuf) -> Router<AppState> {
         .route("/{p}/saved", get(saved).post(save_new))
         .route("/{p}/saved/{id}", put(save_old).delete(drop_saved))
         .route("/{p}/sql", post(sql))
+        .route("/{p}/attribution", post(credit))
+        .route("/{p}/reach", post(reached))
+        .route("/{p}/errors", post(errors).put(fixed))
+        .route("/{p}/vitals", post(vitals))
+        .route("/{p}/survey/{id}", post(survey))
+        .route("/{p}/cohort", post(cohort))
+        .route("/{p}/replays", get(replay::list))
+        .route("/{p}/replays/{session}", get(replay::show))
+        .route("/links", post(links::make))
         .merge(sites::routes());
     Router::new().nest("/api/analytics", inside).merge(intake::routes()).layer(Extension(Db::new(&home)))
 }
@@ -124,7 +145,9 @@ fn prune(db: &Db, project: &str) {
         m.insert(project.into(), now);
     }
     let r = db.write(|c| {
-        let days = project_body(c, project)?.and_then(|b| b["keep_days"].as_i64()).unwrap_or(730).max(1);
+        let b = project_body(c, project)?.unwrap_or_default();
+        let days = b["keep_days"].as_i64().unwrap_or(730).max(1);
+        replay::prune(c, project, b["replay_days"].as_i64().unwrap_or(30), now)?;
         c.execute("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE project=?1 AND ts<?2 LIMIT 50000)", params![project, now - days * 86_400_000])
     });
     match r {
@@ -185,6 +208,11 @@ struct ProjectIn {
     name: Option<String>,
     tz: Option<String>,
     keep_days: Option<i64>,
+    /// Record this share of visits, in percent.
+    replay: Option<f64>,
+    replay_days: Option<i64>,
+    /// The website a project made before it had one is for. It is proven again after.
+    site: Option<String>,
 }
 impl ProjectIn {
     fn onto(self, b: &mut Value) -> Res<()> {
@@ -205,6 +233,28 @@ impl ProjectIn {
             }
             b["keep_days"] = json!(d);
         }
+        if let Some(site) = self.site {
+            let host = sites::host_of(&site).ok_or_else(|| No::bad("site", "Enter the site's address, like example.com."))?;
+            if b["app"].is_string() {
+                return Err(No::bad("site", "This project counts an amux app."));
+            }
+            if b["site"] != host.as_str() {
+                b["site"] = json!(host);
+                b["verified"] = Value::Null;
+            }
+        }
+        if let Some(n) = self.replay {
+            if !(0.0..=100.0).contains(&n) {
+                return Err(No::bad("replay", "Record 0 to 100 percent of visits."));
+            }
+            b["replay"] = json!(n);
+        }
+        if let Some(d) = self.replay_days {
+            if !(1..=365).contains(&d) {
+                return Err(No::bad("replay_days", "Keep recordings for 1 to 365 days."));
+            }
+            b["replay_days"] = json!(d);
+        }
         Ok(())
     }
 }
@@ -223,9 +273,16 @@ async fn new_project(Extension(db): Extension<Db>, Json(p): Json<ProjectIn>) -> 
     }).await
 }
 async fn edit_project(Extension(db): Extension<Db>, h: HeaderMap, AxPath(id): AxPath<String>, Json(p): Json<ProjectIn>) -> Res<Json<Value>> {
-    human(&h, "Changing a project")?;
+    if p.keep_days.is_some() || p.replay_days.is_some() {
+        human(&h, "Changing how long things are kept")?;
+    }
     blocking(move || db.write(|c| {
         let Some(mut b) = project_body(c, &id)? else { return Ok(Err(no_project())) };
+        if let Some(h) = p.site.as_deref().and_then(sites::host_of) {
+            if c.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE json_extract(body,'$.site')=?1 AND id<>?2)", params![h, id], |r| r.get(0))? {
+                return Ok(Err(No(StatusCode::CONFLICT, "connected", format!("{h} is already connected."))));
+            }
+        }
         if let Err(e) = p.onto(&mut b) {
             return Ok(Err(e));
         }
@@ -236,7 +293,7 @@ async fn edit_project(Extension(db): Extension<Db>, h: HeaderMap, AxPath(id): Ax
 async fn drop_project(Extension(db): Extension<Db>, h: HeaderMap, AxPath(id): AxPath<String>) -> Res<Json<Value>> {
     human(&h, "Deleting a project and its events")?;
     blocking(move || db.write(|c| {
-        for t in ["events", "aliases", "people", "saved"] {
+        for t in ["events", "aliases", "people", "saved", "replays", "replay_parts"] {
             c.execute(&format!("DELETE FROM {t} WHERE project=?1"), [&id])?;
         }
         c.execute("DELETE FROM projects WHERE id=?1", [&id])
@@ -252,13 +309,20 @@ async fn meta(Extension(db): Extension<Db>, AxPath(p): AxPath<String>) -> Res<Js
             .query_map(params![p, now_ms() - 90 * 86_400_000], |r| Ok(json!({"name": r.get::<_, String>(0)?, "n": r.get::<_, i64>(1)?, "last": r.get::<_, i64>(2)?})))?.collect::<rusqlite::Result<_>>()?;
         let props: Vec<String> = c.prepare("SELECT DISTINCT j.key FROM (SELECT props FROM events WHERE project=?1 ORDER BY ts DESC LIMIT 2000) e, json_each(e.props) j ORDER BY 1 LIMIT 500")?
             .query_map([&p], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(Json(json!({"events": events, "props": props})))
+        let people: Vec<String> = c.prepare("SELECT DISTINCT j.key FROM (SELECT props FROM people WHERE project=?1 ORDER BY last DESC LIMIT 2000) e, json_each(e.props) j ORDER BY 1 LIMIT 300")?
+            .query_map([&p], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let cohorts: Vec<Value> = c.prepare("SELECT id, json_extract(body,'$.name') FROM saved WHERE project=?1 AND kind='cohort' ORDER BY 2")?
+            .query_map([&p], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, Option<String>>(1)?})))?.collect::<rusqlite::Result<_>>()?;
+        Ok(Json(json!({"events": events, "props": props, "people": people, "cohorts": cohorts})))
     }).await
 }
 
 async fn ask(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<query::Query>) -> Res<Json<Value>> {
     if q.steps.len() > 12 || q.filters.len() > 20 {
         return Err(No::bad("query", "Use at most 12 steps and 20 filters."));
+    }
+    if q.steps.iter().any(|s| s.about_people()) {
+        return Err(No::bad("query", "A filter on a person or a group goes on the whole question, not on one step."));
     }
     blocking(move || {
         let c = db.read()?;
@@ -282,19 +346,98 @@ async fn heatmap(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q
         Ok(Ok(Json(visual::heat(&c, &p, &q, &r)?)))
     }).await?
 }
-async fn experiment(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<visual::TestQuery>) -> Res<Json<Value>> {
-    if q.goal.event.is_empty() {
-        return Err(No::bad("goal", "Pick the event that counts as a win."));
-    }
+async fn experiment(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(mut q): Json<visual::TestQuery>) -> Res<Json<Value>> {
     blocking(move || {
         let c = db.read()?;
         let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
         let body: Option<String> = c.query_row("SELECT body FROM saved WHERE project=?1 AND kind='flag' AND json_extract(body,'$.key')=?2", params![p, q.flag], |r| r.get(0)).optional()?;
         let Some(f) = body.and_then(|b| serde_json::from_str::<flags::Flag>(&b).ok()) else { return Ok(Err(No::gone("That test is gone."))) };
-        let order: Vec<String> = f.variants.into_iter().map(|v| v.key).collect();
+        // Asked with no goal, it is the one kept with the test.
+        if let Some(t) = f.test.filter(|_| q.goal.event.is_empty()) {
+            (q.goal, q.more, q.mde) = (t.goal, t.more, t.mde);
+        }
+        if q.goal.event.is_empty() {
+            return Ok(Err(No::bad("goal", "Pick the event that counts as a win.")));
+        }
+        let order: Vec<(String, f64)> = f.variants.into_iter().map(|v| (v.key, v.percent)).collect();
         let r = query::Query { days: q.days, ..Default::default() }.range(tz, now_ms());
         Ok(Ok(Json(visual::test(&c, &p, &q, &order, &r)?)))
     }).await?
+}
+
+/// The project's goals, or the ones named.
+fn goals(c: &Connection, p: &str, only: &[String]) -> rusqlite::Result<Vec<attribution::Goal>> {
+    let list: Vec<(String, String)> = c.prepare("SELECT id,body FROM saved WHERE project=?1 AND kind='goal' ORDER BY updated")?.query_map([p], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    Ok(list.into_iter().filter(|(id, _)| only.is_empty() || only.contains(id)).filter_map(|(_, b)| serde_json::from_str(&b).ok()).collect())
+}
+fn span(q: &attribution::Ask, tz: Tz) -> query::Range {
+    query::Query { days: q.days, from: q.from.clone(), to: q.to.clone(), ..Default::default() }.range(tz, now_ms())
+}
+/// A question about a project over some days.
+async fn over<T: Send + 'static>(db: Db, p: String, days: u32, f: impl FnOnce(&Connection, &str, &query::Range) -> rusqlite::Result<T> + Send + 'static) -> Res<Json<T>> {
+    blocking(move || {
+        let c = db.read()?;
+        let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
+        let r = query::Query { days, ..Default::default() }.range(tz, now_ms());
+        Ok(Ok(Json(f(&c, &p, &r)?)))
+    }).await?
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Days {
+    days: u32,
+}
+
+async fn credit(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<attribution::Ask>) -> Res<Json<Value>> {
+    blocking(move || {
+        let c = db.read()?;
+        let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
+        Ok(Ok(Json(attribution::report(&c, &p, &goals(&c, &p, &q.goals)?, &q, &span(&q, tz))?)))
+    }).await?
+}
+/// What amux sent, and what it brought (reach.rs).
+async fn reached(axum::extract::State(st): axum::extract::State<AppState>, Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<attribution::Ask>) -> Res<Json<Value>> {
+    let main = st.store.read().map_err(|e| No(StatusCode::SERVICE_UNAVAILABLE, "busy", format!("The CRM could not be read: {e}")))?;
+    blocking(move || {
+        let c = db.read()?;
+        let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
+        Ok(Ok(Json(reach::report(&main, &c, &p, &goals(&c, &p, &q.goals)?, &span(&q, tz))?)))
+    }).await?
+}
+async fn errors(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<Days>) -> Res<Json<Value>> {
+    over(db, p, q.days, health::errors).await
+}
+#[derive(Deserialize)]
+struct Fixed {
+    print: String,
+    fixed: bool,
+}
+async fn fixed(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(f): Json<Fixed>) -> Res<Json<Value>> {
+    blocking(move || db.write(|c| health::set_fixed(c, &p, &f.print, f.fixed, now_ms()))).await?;
+    Ok(Json(json!({"ok": true})))
+}
+async fn vitals(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<Days>) -> Res<Json<Value>> {
+    over(db, p, q.days, health::vitals).await
+}
+async fn survey(Extension(db): Extension<Db>, AxPath((p, id)): AxPath<(String, String)>, Json(q): Json<Days>) -> Res<Json<Value>> {
+    let r = over(db, p, q.days, move |c, p, r| {
+        let body: Option<String> = c.query_row("SELECT body FROM saved WHERE project=?1 AND kind='survey' AND id=?2", params![p, id], |r| r.get(0)).optional()?;
+        body.and_then(|b| serde_json::from_str::<health::Survey>(&b).ok()).map(|s| health::answers(c, p, &id, &s, r)).transpose()
+    }).await?;
+    r.0.map(Json).ok_or_else(|| No::gone("That survey was deleted."))
+}
+/// How many people a group has, and some of them, before or after it is saved.
+async fn cohort(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(g): Json<cohorts::Cohort>) -> Res<Json<Value>> {
+    if let Some(w) = g.problem() {
+        return Err(No::bad("cohort", w));
+    }
+    over(db, p, 1, move |c, p, _| {
+        let mut who: Vec<String> = cohorts::who(c, p, &g, now_ms())?.into_iter().collect();
+        who.sort();
+        let n = who.len();
+        who.truncate(100);
+        Ok(json!({"n": n, "people": who}))
+    }).await
 }
 
 #[derive(Deserialize, Default)]
@@ -398,7 +541,25 @@ async fn saved(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Q(k): Q<
         Ok(Json(json!({"saved": list})))
     }).await
 }
-fn check(kind: &str, h: &HeaderMap, body: &Value) -> Res<()> {
+fn told(r: Result<Option<&'static str>, serde_json::Error>) -> Res<()> {
+    match r {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(No::bad("body", why)),
+        Err(e) => Err(No::bad("body", format!("That does not fit: {e}"))),
+    }
+}
+/// Write down a change to what visitors see: in the log, and as a note on every chart.
+fn seen_change(c: &Connection, p: &str, kind: &str, was: &Value, now: &Value, by: &str) -> rusqlite::Result<()> {
+    if !["flag", "survey"].contains(&kind) || (was["on"] != true && now["on"] != true) || was == now {
+        return Ok(());
+    }
+    let name = now["key"].as_str().or(now["name"].as_str()).or(was["key"].as_str()).or(was["name"].as_str()).unwrap_or("");
+    let what = match (was["on"] == true, now["on"] == true) { (false, true) => "on", (true, false) => "off", _ => "changed" };
+    tracing::info!(project = p, kind, name, by, what, verdict = "analytics_visitors_see_change", measured = true, n_considered = 1, "what visitors see was changed");
+    c.execute("INSERT INTO saved(id,project,kind,updated,body) VALUES(?1,?2,'note',?3,?4)", params![new_id(12), p, now_ms(), json!({"at": now_ms(), "text": format!("{kind} {name} {what}"), "by": by, "auto": true}).to_string()])?;
+    Ok(())
+}
+fn check(kind: &str, body: &Value) -> Res<()> {
     if !body.is_object() || body.to_string().len() > 256 * 1024 {
         return Err(No::bad("body", "That can't be saved."));
     }
@@ -409,9 +570,14 @@ fn check(kind: &str, h: &HeaderMap, body: &Value) -> Res<()> {
             if let Some(p) = f.problem() {
                 return Err(No::bad("flag", p));
             }
-            if f.on { human(h, "Changing a flag that is on") } else { Ok(()) }
+            Ok(())
         }
-        _ => Err(No::bad("kind", "Save an insight, a dashboard or a flag.")),
+        "goal" => told(serde_json::from_value::<attribution::Goal>(body.clone()).map(|g| if g.step.about_people() { Some("A goal is something people do. Use a group to look at some people.") } else { g.problem() })),
+        "cohort" => told(serde_json::from_value::<cohorts::Cohort>(body.clone()).map(|g| if g.rules.iter().any(|r| r.step.about_people()) { Some("A rule's event can't ask about the person. Add an “is” rule.") } else { g.problem() })),
+        "survey" => told(serde_json::from_value::<health::Survey>(body.clone()).map(|g| g.problem())),
+        // A line on every chart: a launch, a release, an outage.
+        "note" => if body["text"].as_str().is_some_and(|t| !t.trim().is_empty()) && body["at"].is_i64() { Ok(()) } else { Err(No::bad("note", "A note needs words and a time.")) },
+        _ => Err(No::bad("kind", "Save an insight, dashboard, flag, goal, cohort, survey or note.")),
     }
 }
 fn same_flag(c: &Connection, p: &str, id: &str, body: &Value) -> rusqlite::Result<bool> {
@@ -424,7 +590,8 @@ struct SaveIn {
     body: Value,
 }
 async fn save_new(Extension(db): Extension<Db>, h: HeaderMap, AxPath(p): AxPath<String>, Json(s): Json<SaveIn>) -> Res<Json<Value>> {
-    check(&s.kind, &h, &s.body)?;
+    check(&s.kind, &s.body)?;
+    let by = worker(&h).unwrap_or_else(|| "a person".into());
     blocking(move || db.write(|c| {
         if project_body(c, &p)?.is_none() {
             return Ok(Err(no_project()));
@@ -434,27 +601,35 @@ async fn save_new(Extension(db): Extension<Db>, h: HeaderMap, AxPath(p): AxPath<
             return Ok(Err(No::bad("flag", "Another flag already has that key.")));
         }
         c.execute("INSERT INTO saved(id,project,kind,updated,body) VALUES(?1,?2,?3,?4,?5)", params![id, p, s.kind, now_ms(), s.body.to_string()])?;
+        seen_change(c, &p, &s.kind, &Value::Null, &s.body, &by)?;
         Ok(Ok(Json(json!({"id": id, "body": s.body}))))
     })).await?
 }
 async fn save_old(Extension(db): Extension<Db>, h: HeaderMap, AxPath((p, id)): AxPath<(String, String)>, Json(s): Json<SaveIn>) -> Res<Json<Value>> {
+    let by = worker(&h).unwrap_or_else(|| "a person".into());
     blocking(move || db.write(|c| {
         let old = c.query_row("SELECT kind,body FROM saved WHERE id=?1 AND project=?2", params![id, p], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
         let Some((kind, was)) = old else { return Ok(Err(No::gone("That was deleted."))) };
-        let on = kind == "flag" && serde_json::from_str::<Value>(&was).is_ok_and(|b| b["on"] == true);
-        if let Err(e) = check(&kind, &h, &s.body).and_then(|_| if on { human(&h, "Changing a flag that is on") } else { Ok(()) }) {
+        if let Err(e) = check(&kind, &s.body) {
             return Ok(Err(e));
         }
         if kind == "flag" && same_flag(c, &p, &id, &s.body)? {
             return Ok(Err(No::bad("flag", "Another flag already has that key.")));
         }
         c.execute("UPDATE saved SET body=?3, updated=?4 WHERE id=?1 AND project=?2", params![id, p, s.body.to_string(), now_ms()])?;
+        seen_change(c, &p, &kind, &serde_json::from_str(&was).unwrap_or_default(), &s.body, &by)?;
         Ok(Ok(Json(json!({"id": id, "body": s.body}))))
     })).await?
 }
 async fn drop_saved(Extension(db): Extension<Db>, h: HeaderMap, AxPath((p, id)): AxPath<(String, String)>) -> Res<Json<Value>> {
-    human(&h, "Deleting this")?;
-    blocking(move || db.write(|c| c.execute("DELETE FROM saved WHERE id=?1 AND project=?2", params![id, p]))).await?;
+    let by = worker(&h).unwrap_or_else(|| "a person".into());
+    blocking(move || db.write(|c| {
+        let old = c.query_row("SELECT kind,body FROM saved WHERE id=?1 AND project=?2", params![id, p], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
+        if let Some((kind, was)) = old {
+            seen_change(c, &p, &kind, &serde_json::from_str(&was).unwrap_or_default(), &Value::Null, &by)?;
+        }
+        c.execute("DELETE FROM saved WHERE id=?1 AND project=?2", params![id, p])
+    })).await?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -463,9 +638,8 @@ struct SqlIn {
     sql: String,
 }
 /// Any question SQLite can answer. The file is opened read-only, so SQLite refuses a
-/// write whatever the text says. It reads every project, so it is for a person.
-async fn sql(Extension(db): Extension<Db>, h: HeaderMap, AxPath(_p): AxPath<String>, Json(q): Json<SqlIn>) -> Res<Json<Value>> {
-    human(&h, "Running SQL")?;
+/// write whatever the text says. A worker may ask too: it can already read every project.
+async fn sql(Extension(db): Extension<Db>, AxPath(_p): AxPath<String>, Json(q): Json<SqlIn>) -> Res<Json<Value>> {
     blocking(move || {
         let c = db.read()?;
         let stop = c.get_interrupt_handle();

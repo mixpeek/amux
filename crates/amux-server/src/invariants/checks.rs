@@ -1293,6 +1293,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("people", "created_at", false),
     ("person_identities", "created_at", false),
     ("person_identities", "last_at", false),
+    // 20261226200000: links sent out (api/analytics/links.rs), epoch seconds.
+    ("tracked_links", "created_at", false),
     // 20261224193000: Scheduling (api/bookings/), epoch seconds.
     ("bk_types", "updated_at", false),
     ("bk_schedules", "updated_at", false),

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const SCHEMA: &str = "
+const SCHEMA: &str = r#"
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
@@ -18,10 +18,13 @@ CREATE INDEX IF NOT EXISTS ev_name ON events(project, event, ts);
 CREATE INDEX IF NOT EXISTS ev_person ON events(project, person, ts);
 CREATE TABLE IF NOT EXISTS aliases(project TEXT NOT NULL, anon TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, anon));
 CREATE TABLE IF NOT EXISTS people(project TEXT NOT NULL, id TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, props TEXT NOT NULL, PRIMARY KEY(project, id));
+CREATE INDEX IF NOT EXISTS al_person ON aliases(project, person);
+CREATE INDEX IF NOT EXISTS ev_contact ON events(ts) WHERE json_extract(props,'$."$contact"') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ev_session ON events(project, session, ts);
 CREATE INDEX IF NOT EXISTS pp_last ON people(project, last);
 CREATE TABLE IF NOT EXISTS saved(id TEXT PRIMARY KEY, project TEXT NOT NULL, kind TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS sv ON saved(project, kind, updated);
-";
+"#;
 
 /// One event, as it will be stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +55,7 @@ impl Db {
                 let c = Connection::open(&self.path)?;
                 c.busy_timeout(Duration::from_secs(10))?;
                 c.execute_batch(SCHEMA)?;
+                c.execute_batch(super::replay::SCHEMA)?;
                 g.insert(c)
             }
         };
@@ -89,9 +93,18 @@ pub fn add(c: &Connection, project: &str, list: &[Event]) -> rusqlite::Result<us
         }
         n += 1;
         // Signing in joins what this browser did before to the person.
-        if e.event == "$identify" {
-            if let Some(a) = e.props["$anon_distinct_id"].as_str().filter(|a| !a.is_empty() && *a != e.person) {
-                c.execute("INSERT OR IGNORE INTO aliases(project,anon,person) VALUES(?1,?2,?3)", params![project, a, e.person])?;
+        // `$join` says the same about two ids of one browser, with nobody signing in.
+        if e.event == "$identify" || e.event == "$join" {
+            // An id that already stands for somebody is that somebody: names never chain.
+            let person: String = c.query_row("SELECT person FROM aliases WHERE project=?1 AND anon=?2", params![project, e.person], |r| r.get(0)).optional()?.unwrap_or_else(|| e.person.clone());
+            if let Some(a) = e.props["$anon_distinct_id"].as_str().filter(|a| !a.is_empty() && *a != person) {
+                c.execute("INSERT OR IGNORE INTO aliases(project,anon,person) VALUES(?1,?2,?3)", params![project, a, person])?;
+                c.execute("UPDATE aliases SET person=?3 WHERE project=?1 AND person=?2", params![project, a, person])?;
+                // What the browser knew before signing in stays: when and how they first came.
+                let was: Option<(i64, i64, String)> = c.query_row("SELECT first,last,props FROM people WHERE project=?1 AND id=?2", params![project, a], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+                if let Some((first, last, props)) = was {
+                    c.execute("INSERT INTO people(project,id,first,last,props) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(project,id) DO UPDATE SET first=MIN(first,excluded.first), last=MAX(last,excluded.last), props=json_patch(excluded.props,props)", params![project, person, first, last, props])?;
+                }
                 c.execute("DELETE FROM people WHERE project=?1 AND id=?2", params![project, a])?;
             }
         }
@@ -102,6 +115,18 @@ pub fn add(c: &Connection, project: &str, list: &[Event]) -> rusqlite::Result<us
         if let Some(o) = p.as_object_mut() {
             for (k, v) in e.props["$set_once"].as_object().into_iter().flatten() {
                 o.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+            // Who a link was sent to, not who opened it: links get forwarded.
+            if let Some(v) = e.props.get("$contact").filter(|v| v.is_string()) {
+                o.entry("$contact").or_insert_with(|| v.clone());
+            }
+            // Where they first came from, under the names PostHog gives them.
+            if e.event == "$pageview" && e.props["$channel"].is_string() {
+                for (k, from) in [("$initial_channel", "$channel"), ("$initial_utm_source", "$source"), ("$initial_utm_campaign", "$campaign"), ("$initial_referring_domain", "$referring_domain"), ("$initial_pathname", "$pathname")] {
+                    if let Some(v) = e.props.get(from).filter(|v| !v.is_null()) {
+                        o.entry(k).or_insert_with(|| v.clone());
+                    }
+                }
             }
             for (k, v) in e.props["$set"].as_object().into_iter().flatten() {
                 o.insert(k.clone(), v.clone());

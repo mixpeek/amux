@@ -4,13 +4,16 @@
   'use strict';
   const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy, isPrivate } = window.AmuxKit;
   const A = '/api/analytics';
-  const SECTIONS = [['', 'Web'], ['insights', 'Insights'], ['dashboards', 'Dashboards'], ['activity', 'Activity'], ['people', 'People'], ['heatmaps', 'Heatmaps'], ['tests', 'A/B tests'], ['flags', 'Flags'], ['sql', 'SQL'], ['setup', 'Setup']];
+  // Groups of sections: two rows of tabs, and one picker on a phone.
+  const GROUPS = [['Web', [['', 'Overview']]], ['Acquisition', [['channels', 'Channels'], ['reach', 'Outreach and posts'], ['links', 'Links'], ['goals', 'Goals']]], ['Product', [['insights', 'Insights'], ['dashboards', 'Dashboards'], ['sql', 'SQL']]], ['People', [['people', 'Everyone'], ['groups', 'Groups'], ['activity', 'Activity']]],
+    ['Experience', [['heatmaps', 'Heatmaps'], ['recordings', 'Recordings'], ['errors', 'Errors'], ['speed', 'Speed'], ['surveys', 'Surveys']]], ['Experiments', [['tests', 'A/B tests'], ['flags', 'Flags']]], ['Setup', [['setup', 'Setup']]]];
+  const SECTIONS = GROUPS.flatMap(g => g[1]), More = window.AmuxAnalyticsMore;
   const KINDS = [['trends', 'Trends'], ['funnel', 'Funnel'], ['retention', 'Retention'], ['paths', 'Paths'], ['stickiness', 'Stickiness'], ['lifecycle', 'Lifecycle']];
   const RANGES = [[1, 'Today'], [7, 'Last 7 days'], [14, 'Last 14 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [180, 'Last 180 days'], [365, 'Last year']];
   const OPS = [['is', 'is'], ['is_not', 'is not'], ['contains', 'contains'], ['not_contains', 'does not contain'], ['gt', 'is more than'], ['lt', 'is less than'], ['set', 'is set'], ['not_set', 'is not set']];
   const MATH = [['total', 'Total count'], ['people', 'Unique people'], ['sessions', 'Unique visits'], ['sum', 'Sum of'], ['average', 'Average of']];
-  const NAMES = { $pageview: 'Page view', $pageleave: 'Page leave', $autocapture: 'Click', $identify: 'Signed in', $heatmap: 'Heatmap', $exposure: 'Saw a version' };
-  let el = null, nav = null, at = '', rec = '', all = null, p = null, meta = { events: [], props: [] }, days = 7, webFilters = [], gen = 0, q = null, open = null, again = null;
+  const NAMES = { $pageview: 'Page view', $pageleave: 'Page leave', $autocapture: 'Click', $identify: 'Signed in', $heatmap: 'Heatmap', $exposure: 'Saw a version', $exception: 'Error', $rageclick: 'Angry clicks', $dead_click: 'Click that did nothing', $web_vitals: 'Page speed', $set: 'Details changed', $join: 'Same visitor, two ids' };
+  let el = null, nav = null, at = '', rec = '', all = null, p = null, meta = { events: [], props: [], people: [], cohorts: [] }, days = 7, webFilters = [], gen = 0, q = null, open = null, again = null;
   const api = (path, m, b) => call(A + '/' + p.id + path, m, b), label = e => NAMES[e] || e || 'Any event';
   const stamp = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const mark = (t, by) => new Date(t).toLocaleString(undefined, Object.assign({ timeZone: p.tz }, by === 'hour' ? { month: 'short', day: 'numeric', hour: 'numeric' } : by === 'month' ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' }));
@@ -32,11 +35,18 @@
     again = null; if (!el || !all) return;
     if (!p) { el.replaceChildren(h('h1', {}, 'Analytics'), empty('See what people do on your site', 'Add one line to your website, or point a PostHog library at amux. The data stays on this machine.', btn('New project', newProject, { cls: 'primary', icon: 'plus' }))); return; }
     const pickP = select(p.id, [...all.projects.map(x => [x.id, x.name]), ['+', 'New project…']], { 'aria-label': 'Project', onchange: e => { if (e.target.value === '+') { e.target.value = p.id; newProject(); return; } p = all.projects.find(x => x.id === e.target.value); try { localStorage.setItem('amux_analytics_project', p.id); } catch (x) { console.warn('[analytics] project not remembered', x); } q = open = null; webFilters = []; rec = ''; nav(at); load(); } });
-    const box = h('div', { class: 'ck-list' }), view = { '': web, insights, dashboards, activity, people, heatmaps, tests, flags, sql, setup }[at] || web;
-    el.replaceChildren(h('div', { class: 'ck-row' }, h('h1', {}, 'Analytics'), h('span', { class: 'craft-gap' }), h('div', {}, pickP)), tabs(SECTIONS, at, s => go(s), 'Analytics section'), box);
-    if (!p.last && !['setup', 'flags', 'tests'].includes(at)) { box.append(empty('No events yet', 'Put the snippet on your site and open a page. Events show up here within seconds.', btn('Set it up', () => go('setup'), { cls: 'primary' }))); return; }
+    const box = h('div', { class: 'ck-list' }), view = { '': web, ...Object.fromEntries(Object.entries(More).map(([k, f]) => [k, b => f(b, x, rec)])), insights, dashboards, activity, people, heatmaps, tests, flags, sql, setup }[at] || web;
+    el.replaceChildren(h('div', { class: 'ck-row' }, h('h1', {}, 'Analytics'), h('span', { class: 'craft-gap' }), h('div', {}, pickP)), nav_(), box);
+    if (!p.last && !['setup', 'flags', 'tests', 'goals', 'links', 'surveys', 'groups', 'reach'].includes(at)) { box.append(empty('No events yet', 'Put the snippet on your site and open a page. Events show up here within seconds.', btn('Set it up', () => go('setup'), { cls: 'primary' }))); return; }
     view(box);
   }
+  function nav_() {
+    const cur = GROUPS.find(g => g[1].some(s => s[0] === at)) || GROUPS[0];
+    if (window.innerWidth < 600) return h('div', { class: 'ck-sections' }, h('select', { class: 'input', 'aria-label': 'Analytics section', onchange: e => go(e.target.value) }, GROUPS.map(([g, list]) => h('optgroup', { label: g }, list.map(([k, t]) => h('option', { value: k, selected: k === at }, t))))));
+    return h('div', { class: 'ck-sections' }, tabs(GROUPS.map(g => [g[0], g[0]]), cur[0], g => go(GROUPS.find(q => q[0] === g)[1][0][0]), 'Analytics'), cur[1].length > 1 && tabs(cur[1], at, s => go(s), 'Analytics section'));
+  }
+  // What the other half of the tab (analytics-growth.js) works with.
+  const x = { api, fill: (...a) => fill(...a), go, label, stamp, range: on => range(on), partial: r => partial(r), filters: (...a) => filters(...a), lists: () => lists(), days: () => days, p: () => p, live: f => { again = f; } };
   // Fill a box from the server: say it is loading, draw, or say why not. An answer that
   // comes after a newer question is dropped.
   const fill = async (box, ask, paint) => {
@@ -48,16 +58,19 @@
   const range = on => select(days, RANGES, { 'aria-label': 'Dates', name: 'days', onchange: e => { days = Number(e.target.value); on(); } });
   const partial = r => r.partial && h('p', { class: 'ck-err' }, 'This covers the first 500,000 matching events. Pick fewer days for a full answer.');
 
+  // Launches, releases and changes to flags, at their place on the chart.
+  const marksOf = r => (r.notes || []).map(n => n.body).filter(n => n.at >= r.chart.at[0] && n.at < Date.now()).map(n => ({ i: r.chart.at.filter(t => t <= n.at).length - 1, text: n.text })).slice(0, 20);
+  const addNote = press(async () => { const t = await window.showPrompt('What happened?', 'Launched the new pricing page'); if (!t) return; await api('/saved', 'POST', { kind: 'note', body: { at: Date.now(), text: t } }); draw(); });
   function web(box) {
     const out = h('div', { class: 'ck-list' });
-    const ask = () => { chips.replaceChildren(...webFilters.map(f => btn(f.key.replace('$', '') + ' is ' + f.value, () => { webFilters = webFilters.filter(x => x !== f); ask(); }, { icon: 'x', name: 'Remove filter' }))); return fill(out, () => api('/web', 'POST', { days, filters: webFilters, interval: days <= 2 ? 'hour' : days > 120 ? 'week' : 'day' }), paint); };
+    const ask = () => { chips.replaceChildren(...webFilters.map(f => btn(f.key.replace('$', '') + ' is ' + f.value, () => { webFilters = webFilters.filter(x => x !== f); ask(); }, { icon: 'x', name: 'Remove filter' }))); return fill(out, async () => { const [r, n] = await Promise.all([api('/web', 'POST', { days, filters: webFilters, interval: days <= 2 ? 'hour' : days > 120 ? 'week' : 'day' }), api('/saved?kind=note')]); r.notes = n.saved; return r; }, paint); };
     const chips = h('div', { class: 'ck-row' }), stat = (t, v, now, was, down) => { const c = was ? Math.round(100 * (now - was) / was) : null; return h('div', { class: 'ck-card ck-stat' }, h('span', { class: 'craft-dim' }, t), h('b', {}, v), h('span', { class: 'craft-dim' }, c == null ? 'Nothing before to compare' : (c > 0 ? '▲ ' : c < 0 ? '▼ ' : '') + Math.abs(c) + '% ' + (c === 0 ? 'change' : (c > 0) !== !!down ? 'better' : 'worse'))); };
     const paint = r => {
       const n = r.now, b = r.before, L = r.chart.at.map(t => mark(t, r.chart.interval)), secs = Math.round(n.seconds);
       const list = (title, k, key) => (r.lists[k] || []).length ? h('div', { class: 'ck-card' }, h('h2', {}, title), table(k === 'pages' ? ['', 'People', 'Views', 'Bounce'] : ['', 'People', 'Views'], r.lists[k].slice(0, 10).map(x => [h('div', { class: 'ck-meter' }, h('i', { style: 'width:' + 100 * x.people / r.lists[k][0].people + '%' }), h('button', { type: 'button', class: 'ck-link', title: 'Show only this', onclick: () => { webFilters.push({ key, op: 'is', value: x.name === 'Direct' ? '$direct' : x.name }); ask(); } }, x.name)), num(x.people), num(x.views), ...(k === 'pages' ? [x.bounce == null ? '' : pct(x.bounce, 1)] : [])]), { num: [1, 2, 3] })) : null;
       return [partial(r), h('div', { class: 'ck-stats' }, stat('Visitors', num(n.people), n.people, b.people), stat('Page views', num(n.views), n.views, b.views), stat('Visits', num(n.visits), n.visits, b.visits), stat('Visit length', Math.floor(secs / 60) + 'm ' + secs % 60 + 's', n.seconds, b.seconds), stat('Bounce rate', pct(n.bounce, 1), n.bounce, b.bounce, true)),
-        h('div', { class: 'ck-card' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, 'Visitors'), h('span', { class: 'craft-dim' }, r.online + ' here now')), chart([Object.assign({}, r.chart.series[0], { slot: 0 }), Object.assign({}, r.chart_before[0], { faint: true, slot: 0, name: 'The ' + (days === 1 ? 'day' : days + ' days') + ' before', data: L.map((_, i) => r.chart_before[0].data[i] || 0) })], L, { label: 'Visitors', open: true })),
-        h('div', { class: 'ck-grid' }, list('Pages', 'pages', '$pathname'), list('Sources', 'sources', '$referring_domain'), list('Devices', 'devices', '$device_type'), list('Browsers', 'browsers', '$browser'), list('Campaigns', 'campaigns', 'utm_campaign'), list('Countries', 'countries', '$geoip_country_code'))];
+        h('div', { class: 'ck-card' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, 'Visitors'), h('span', { class: 'craft-dim' }, r.online + ' here now'), btn('Note', addNote, { icon: 'plus', cls: 'btn-sm' })), chart([Object.assign({}, r.chart.series[0], { slot: 0 }), Object.assign({}, r.chart_before[0], { faint: true, slot: 0, name: 'The ' + (days === 1 ? 'day' : days + ' days') + ' before', data: L.map((_, i) => r.chart_before[0].data[i] || 0) })], L, { label: 'Visitors', open: true, marks: marksOf(r) })),
+        h('div', { class: 'ck-grid' }, list('Channels', 'channels', '$channel'), list('First pages', 'landings', '$pathname'), list('Pages', 'pages', '$pathname'), list('Sources', 'sources', '$referring_domain'), list('Devices', 'devices', '$device_type'), list('Browsers', 'browsers', '$browser'), list('Campaigns', 'campaigns', 'utm_campaign'), list('Countries', 'countries', '$geoip_country_code'))];
     };
     box.append(h('div', { class: 'ck-row' }, h('div', {}, range(ask)), chips), out); ask(); again = ask;
   }
@@ -69,7 +82,7 @@
   function picture(k, r, small) {
     if (k.kind === 'funnel') {
       const top = (r.steps[0] || {}).people || 0, wait = m => m == null ? '' : m < 6e4 ? Math.round(m / 1e3) + ' s' : m < 36e5 ? Math.round(m / 6e4) + ' min' : m < 864e5 ? (m / 36e5).toFixed(1) + ' hr' : (m / 864e5).toFixed(1) + ' days';
-      return h('div', { class: 'ck-list' }, r.steps.map((s, i) => h('div', {}, h('div', { class: 'ck-row' }, h('b', { class: 'ck-grow' }, (i + 1) + '. ' + label(s.name)), h('span', {}, num(s.people) + ' people · ' + pct(s.people, top))), h('div', { class: 'ck-bar' }, h('i', { style: 'width:' + (top ? 100 * s.people / top : 0) + '%' })), i ? h('div', { class: 'craft-dim' }, num(r.steps[i - 1].people - s.people) + ' dropped off · ' + pct(s.people, r.steps[i - 1].people) + ' of the step before' + (s.median_ms != null ? ' · usually ' + wait(s.median_ms) : '')) : null)));
+      return h('div', { class: 'ck-list' }, r.steps.map((s, i) => h('div', {}, h('div', { class: 'ck-row' }, h('b', { class: 'ck-grow' }, (i + 1) + '. ' + label(s.name)), h('span', {}, num(s.people) + ' people · ' + pct(s.people, top))), h('div', { class: 'ck-bar' }, h('i', { style: 'width:' + (top ? 100 * s.people / top : 0) + '%' })), i ? h('div', { class: 'craft-dim' }, num(r.steps[i - 1].people - s.people) + ' dropped off · ' + pct(s.people, r.steps[i - 1].people) + ' of the step before' + (s.median_ms != null ? ' · usually ' + wait(s.median_ms) : '')) : null)), (r.groups || []).length ? table(['', ...r.steps.map((s, i) => i + 1 + '. ' + label(s.name)), 'All the way'], r.groups.map(g => [g.name, ...g.people.map(num), pct(g.people[g.people.length - 1], g.people[0])]), { num: r.steps.map((_, i) => i + 1).concat(r.steps.length + 1) }) : null);
     }
     if (k.kind === 'retention') {
       const unit = { week: 'Week', month: 'Month' }[r.interval] || 'Day', some = r.cohorts.filter(c => c.size).length;
@@ -84,15 +97,15 @@
     if (k.show === 'number' && k.kind === 'trends') return h('div', { class: 'ck-stats' }, ser.map(s => h('div', { class: 'ck-stat' }, h('span', { class: 'craft-dim' }, s.name), h('b', {}, num(s.total)))));
     return [chart(ser.slice(0, was.length ? 4 : 8).concat(was.slice(0, 4)), L, Object.assign({ label: word(k.kind), small }, type)), h('details', {}, h('summary', {}, 'Numbers'), table(['', k.kind === 'stickiness' ? 'People' : 'Total', ...L], ser.map(s => [s.name, num(s.total), ...s.data.map(num)]), { num: L.map((_, i) => i + 2).concat(1) }))];
   }
-  const csv = (k, r) => { const rows = r.steps ? [['step', 'people'], ...r.steps.map(s => [s.name, s.people])] : r.cohorts ? [['started', 'people'], ...r.cohorts.map(c => [new Date(c.at).toISOString(), ...c.back])] : r.links ? [['from', 'to', 'visits'], ...r.links.map(l => [l.from, l.to, l.n])] : [['series', ...(r.at || r.series[0].data.map((_, i) => i + 1)).map(t => r.at ? new Date(t).toISOString() : t)], ...r.series.map(s => [s.name, ...s.data])];
+  const csv = (k, r) => { const rows = r.steps ? [['step', 'people', ...(r.groups || []).map(g => g.name)], ...r.steps.map((s, i) => [s.name, s.people, ...(r.groups || []).map(g => g.people[i])])] : r.cohorts ? [['started', 'people'], ...r.cohorts.map(c => [new Date(c.at).toISOString(), ...c.back])] : r.links ? [['from', 'to', 'visits'], ...r.links.map(l => [l.from, l.to, l.n])] : [['series', ...(r.at || r.series[0].data.map((_, i) => i + 1)).map(t => r.at ? new Date(t).toISOString() : t)], ...r.series.map(s => [s.name, ...s.data])];
     // A leading = + - or @ would run as a formula in a spreadsheet.
     save(rows.map(x => x.map(c => { const t = String(c == null ? '' : c); return '"' + (/^[=+@\-\t]/.test(t) && isNaN(t) ? "'" : '') + t.replace(/"/g, '""') + '"'; }).join(',')).join('\n'), 'analytics.csv'); };
   const save = (text, name) => { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 
-  function filters(list, on) {
-    const box = h('div', { class: 'ck-list' });
-    const paint = () => box.replaceChildren(...list.map((f, i) => h('div', { class: 'ck-list' }, h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, input(f.key, { list: 'ck-props', placeholder: 'Property', 'aria-label': 'Property', onchange: e => { f.key = e.target.value.trim(); on(); } })), btn('', () => { list.splice(i, 1); paint(); on(); }, { icon: 'x', name: 'Remove filter' })), h('div', { class: 'ck-two' }, select(f.op || 'is', OPS, { 'aria-label': 'Test', onchange: e => { f.op = e.target.value; paint(); on(); } }), ['set', 'not_set'].includes(f.op) ? h('span') : input(f.value, { placeholder: 'Value', 'aria-label': 'Value', onchange: e => { f.value = e.target.value; on(); } })))),
-      btn('Filter', () => { list.push({ key: '', op: 'is', value: '' }); paint(); }, { icon: 'plus', cls: 'btn-sm' }));
+  function filters(list, on, one) {
+    const box = h('div', { class: 'ck-list' }), inGroup = f => f.key === '$cohort';
+    const paint = () => box.replaceChildren(...list.map((f, i) => h('div', { class: 'ck-list' }, h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, input(f.key, { list: 'ck-props', placeholder: 'Property', 'aria-label': 'Property', onchange: e => { const was = inGroup(f); f.key = e.target.value.trim(); if (was || inGroup(f)) { f.op = 'is'; f.value = ''; paint(); } on(); } })), !one && btn('', () => { list.splice(i, 1); paint(); on(); }, { icon: 'x', name: 'Remove filter' })), h('div', { class: 'ck-two' }, select(f.op || 'is', inGroup(f) ? OPS.slice(0, 2) : OPS, { 'aria-label': 'Test', onchange: e => { f.op = e.target.value; paint(); on(); } }), ['set', 'not_set'].includes(f.op) ? h('span') : inGroup(f) ? select(f.value, [['', 'Pick a group'], ...meta.cohorts.map(c => [c.id, c.name])], { 'aria-label': 'Group', onchange: e => { f.value = e.target.value; on(); } }) : input(f.value, { placeholder: 'Value', 'aria-label': 'Value', onchange: e => { f.value = e.target.value; on(); } })))),
+      !one && btn('Filter', () => { list.push({ key: '', op: 'is', value: '' }); paint(); }, { icon: 'plus', cls: 'btn-sm' }) || '');
     paint(); return box;
   }
   function insights(box) {
@@ -114,13 +127,13 @@
     paint();
     const set = (k, n) => e => { q[k] = n ? Number(e.target.value) : e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim(); ask(); };
     const name = input((open && open.body.name) || '', { placeholder: 'Untitled ' + word(q.kind).toLowerCase(), 'aria-label': 'Name' });
-    const side = h('div', { class: 'ck-side' }, h('div', { class: 'ck-card' }, steps), h('div', { class: 'ck-card ck-list' }, h('b', {}, 'Only events where'), filters(q.filters, ask), q.kind === 'trends' && field('Split by', input(q.breakdown, { list: 'ck-props', placeholder: 'Property', onchange: set('breakdown') })), q.kind === 'funnel' && field('Days to finish', input(q.window, { type: 'number', min: 1, max: 365, onchange: set('window', 1) }))));
+    const side = h('div', { class: 'ck-side' }, h('div', { class: 'ck-card' }, steps), h('div', { class: 'ck-card ck-list' }, h('b', {}, 'Only events where'), filters(q.filters, ask), ['trends', 'funnel'].includes(q.kind) && field('Split by', input(q.breakdown, { list: 'ck-props', placeholder: 'Property', onchange: set('breakdown') })), q.kind === 'funnel' && field('Days to finish', input(q.window, { type: 'number', min: 1, max: 365, onchange: set('window', 1) }))));
     box.append(h('div', { class: 'ck-row' }, h('div', { class: 'ck-grow' }, name), btn('Export CSV', () => answer && csv(q, answer), { icon: 'download' }), btn('Save', press(async () => { q.name = name.value.trim() || 'Untitled ' + word(q.kind).toLowerCase(); const r = await api('/saved' + (open ? '/' + open.id : ''), open ? 'PUT' : 'POST', { kind: 'insight', body: q }); open = { id: r.id, body: q }; window.showToast('Saved'); go('insights', r.id); }), { cls: 'primary' })),
       tabs(KINDS, q.kind, k => { q = Object.assign(fresh(k), { days: q.days, filters: q.filters }); draw(); }, 'Kind of insight'),
       h('div', { class: 'ck-split' }, side, h('div', { class: 'ck-list' }, h('div', { class: 'ck-row' }, h('div', {}, select(q.days, RANGES, { 'aria-label': 'Dates', name: 'days', onchange: set('days', 1) })), !['funnel', 'paths'].includes(q.kind) && h('div', {}, select(q.interval, [...(q.kind === 'trends' ? [['hour', 'By hour']] : []), ['day', 'By day'], ['week', 'By week'], ['month', 'By month']], { 'aria-label': 'Group by', onchange: set('interval') })), q.kind === 'trends' && h('div', {}, select(q.show || 'line', [['line', 'Lines'], ['bars', 'Bars'], ['number', 'Number']], { 'aria-label': 'Show as', onchange: set('show') })), q.kind === 'trends' && check('Compare with before', q.compare, set('compare'))), out)), ...lists());
     ask();
   }
-  const lists = () => [h('datalist', { id: 'ck-events' }, meta.events.map(e => h('option', { value: e.name }, label(e.name) + ' (' + num(e.n) + ')'))), h('datalist', { id: 'ck-props' }, meta.props.map(x => h('option', { value: x })))];
+  const lists = () => [h('datalist', { id: 'ck-events' }, meta.events.map(e => h('option', { value: e.name }, label(e.name) + ' (' + num(e.n) + ')'))), h('datalist', { id: 'ck-props' }, meta.props.map(x => h('option', { value: x })), meta.people.map(x => h('option', { value: 'person.' + x }, 'About the person')), meta.cohorts.length ? h('option', { value: '$cohort' }, 'In a group') : null)];
 
   function dashboards(box) {
     fill(box, async () => { const [a, b] = await Promise.all([api('/saved?kind=dashboard'), api('/saved?kind=insight')]); return { boards: a.saved, ins: b.saved }; }, r => {
@@ -143,7 +156,7 @@
     box.append(h('div', { class: 'ck-row' }, h('div', {}, select('', [['', 'All events'], ...meta.events.map(e => [e.name, label(e.name)])], { 'aria-label': 'Event', onchange: e => { ev = e.target.value; ask(); } })), btn('Refresh', () => ask(), { icon: 'refresh-cw' })), out); ask(); again = () => list.length > 100 || ask();
   }
   function people(box) {
-    if (rec) { fill(box, () => api('/people/' + encodeURIComponent(rec)), r => [h('h2', {}, (r.person.props.email || r.person.props.name || r.person.id)), h('div', { class: 'ck-grid' }, h('div', { class: 'ck-card' }, h('b', {}, 'About'), propsView(Object.assign({ id: r.person.id, 'first seen': stamp(r.person.first), 'last seen': stamp(r.person.last) }, r.person.props))), Object.keys(r.flags).length ? h('div', { class: 'ck-card' }, h('b', {}, 'Flags'), propsView(r.flags)) : null), h('div', { class: 'ck-card' }, h('b', {}, 'What they did'), eventRows(r.events))]); return; }
+    if (rec) { fill(box, () => api('/people/' + encodeURIComponent(rec)), r => [h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, (r.person.props.email || r.person.props.name || r.person.id)), r.person.props.$contact && h('span', { class: 'craft-dim' }, 'Came by a link sent to ' + r.person.props.$contact), r.events.some(e => e.props.$session_id) && btn('Latest visit', () => go('recordings', r.events.find(e => e.props.$session_id).props.$session_id), { icon: 'play' })), h('div', { class: 'ck-grid' }, h('div', { class: 'ck-card' }, h('b', {}, 'About'), propsView(Object.assign({ id: r.person.id, 'first seen': stamp(r.person.first), 'last seen': stamp(r.person.last) }, r.person.props))), Object.keys(r.flags).length ? h('div', { class: 'ck-card' }, h('b', {}, 'Flags'), propsView(r.flags)) : null), h('div', { class: 'ck-card' }, h('b', {}, 'What they did'), eventRows(r.events))]); return; }
     let find = '', wait = 0; const out = h('div', { class: 'ck-card' });
     const ask = () => fill(out, () => api('/people?q=' + encodeURIComponent(find)), r => r.people.length ? [h('p', { class: 'craft-dim' }, num(r.total) + ' people in all'), table(['Person', 'First seen', 'Last seen'], r.people.map(x => [h('button', { type: 'button', class: 'ck-link', onclick: () => go('people', x.id) }, x.props.email || x.props.name || x.id), stamp(x.first), stamp(x.last)]))] : empty('Nobody matches', 'Search by id, name or email.'));
     box.append(input('', { type: 'search', placeholder: 'Find by id, name or email', 'aria-label': 'Find a person', oninput: e => { find = e.target.value; clearTimeout(wait); wait = setTimeout(ask, 250); } }), out); ask();
@@ -210,34 +223,40 @@
   }
 
   // ── A/B tests: a flag with versions, and which one got more people to the goal ──
-  const goalOf = k => { try { return localStorage.getItem('amux_ab_goal:' + p.id + ':' + k) || ''; } catch (e) { console.warn('[analytics] goal not read', e); return ''; } };
   function tests(box) {
     fill(box, () => api('/saved?kind=flag'), r => {
-      const list = r.saved.filter(f => (f.body.variants || []).length > 1);
-      const make = btn('New A/B test', () => newTest(), { icon: 'plus', cls: 'primary' });
+      const list = r.saved.filter(f => (f.body.variants || []).length > 1), make = btn('New A/B test', () => newTest(), { icon: 'plus', cls: 'primary' });
       return list.length ? [h('div', {}, make), ...list.map(f => {
-        const out = h('div', { class: 'ck-list' }), k = f.body.key;
-        const ask = goal => goal ? fill(out, () => api('/experiment', 'POST', { flag: k, goal: { event: goal }, days: 90 }), x => result(x)) : out.replaceChildren(h('p', { class: 'craft-dim' }, 'Pick the event that counts as a win.'));
-        const goal = goalOf(k); ask(goal);
-        return h('div', { class: 'ck-card ck-list', 'data-test': k }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, k), h('span', { class: 'craft-dim' }, f.body.on ? 'Running' : 'Off'), btn('Open its flag', () => go('flags'))),
-          field('A win is', input(goal, { list: 'ck-events', placeholder: 'signed_up', onchange: e => { const v = e.target.value.trim(); try { localStorage.setItem('amux_ab_goal:' + p.id + ':' + k, v); } catch (x) { console.warn('[analytics] goal not kept', x); } ask(v); } })), out,
+        const out = h('div', { class: 'ck-list' }), k = f.body.key, t = f.body.test;
+        if (t && t.goal && t.goal.event) fill(out, () => api('/experiment', 'POST', { flag: k, days: 90 }), x => result(x)); else out.append(h('p', { class: 'craft-dim' }, 'Pick the event that counts as a win.'));
+        return h('div', { class: 'ck-card ck-list', 'data-test': k }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, k), h('span', { class: 'craft-dim' }, f.body.on ? 'Running' : 'Off'), btn('Goals', () => newTest(f), { icon: 'pencil' }), btn('Open its flag', () => go('flags'))),
+          t && t.goal && t.goal.event ? h('p', { class: 'craft-dim' }, 'A win is ' + said(t.goal)) : null, out,
           h('details', {}, h('summary', {}, 'Use it on your site'), h('code', { class: 'ck-code' }, "amux.flag('" + k + "').then(v => {\n  if (v === '" + f.body.variants[1].key + "') { /* show the new version */ }\n});"), h('p', { class: 'craft-dim' }, 'Asking for the version counts the person as having seen it, so ask only where it shows.')));
-      }), ...lists()] : [empty('Find out which version works better', 'Show half your visitors one version and half another. amux counts who reaches your goal and says when the difference is real.', make)];
+      })] : [empty('Find out which version works better', 'Show half your visitors one version and half another. amux counts who reaches your goal and says when the difference is real.', make)];
     });
   }
+  const said = g => label(g.event) + (g.math === 'total' ? ', how many times' : g.math === 'sum' ? ', total ' + g.prop : '');
+  const versions = r => { const counts = !['total', 'sum'].includes(r.math); return table(['Version', 'People', 'Did it', counts ? 'Rate' : 'Each', 'Against ' + r.versions[0].key, 'Likely range', 'Chance it is better'], r.versions.map((v, i) => [v.key, num(v.people), num(v.done), counts ? pct(v.rate, 1) : num(v.rate), i === 0 || v.lift == null ? '' : (v.lift > 0 ? '+' : '') + pct(v.lift, 1), v.range ? v.range.map(n => (n > 0 ? '+' : '') + pct(n, 1)).join(' to ') : '', v.chance == null ? '' : pct(v.chance, 1)]), { num: [1, 2, 3, 4, 5, 6] }); };
   function result(r) {
-    const best = r.versions.filter(v => v.p != null && v.p < 0.05).sort((a, b) => b.lift - a.lift)[0], said = !r.versions.some(v => v.people) ? 'Nobody has seen it yet.'
+    const best = r.versions.filter(v => v.p != null && v.p < 0.05).sort((a, b) => b.lift - a.lift)[0], unfair = r.split_p != null && r.split_p < 0.001, few = r.needed && r.versions.some(v => v.people < r.needed);
+    const say = !r.versions.some(v => v.people) ? 'Nobody has seen it yet.'
+      : unfair ? 'Do not trust this yet: people were not split the way you asked.'
       : best ? best.lift > 0 ? best.key + ' is better. A gap this big is luck ' + (best.p < 0.001 ? 'less than 0.1' : (100 * best.p).toFixed(1)) + '% of the time.' : r.versions[0].key + ' is better than ' + best.key + '.'
       : r.versions.slice(1).every(v => v.p == null) ? 'Too few people to tell yet.' : 'No clear difference yet.';
-    return [partial(r), h('p', { role: 'status' }, h('b', {}, said)), table(['Version', 'People', 'Wins', 'Rate', 'Against ' + r.versions[0].key], r.versions.map((v, i) => [v.key, num(v.people), num(v.done), pct(v.rate, 1), i === 0 || v.lift == null ? '' : (v.lift > 0 ? '+' : '') + pct(v.lift, 1)]), { num: [1, 2, 3, 4] }),
+    const worse = r.more.filter(m => m.versions.slice(1).some(v => v.p != null && v.p < 0.05 && v.lift < 0));
+    return [partial(r), h('p', { role: 'status' }, h('b', {}, say)), versions(r),
+      worse.length ? h('p', { class: 'ck-err' }, 'It made something else worse: ' + worse.map(m => label(m.name)).join(', ') + '.') : null,
+      r.needed ? h('p', { class: 'craft-dim' }, 'To find a change of ' + pct(r.mde, 1) + ', each version needs about ' + num(r.needed) + ' people.' + (few ? ' Keep it running until then: stopping at the first good number finds winners that are not there.' : '')) : null,
+      ...r.more.map(m => h('details', { open: true }, h('summary', {}, 'Also watching: ' + label(m.name)), versions(m))),
       r.mixed ? h('p', { class: 'craft-dim' }, num(r.mixed) + (r.mixed === 1 ? ' person saw' : ' people saw') + ' more than one version and count in neither.') : null].filter(Boolean);
   }
-  function newTest() {
-    const key = input('', { required: true, name: 'key', placeholder: 'new-headline' }), goal = input('', { list: 'ck-events', name: 'goal', placeholder: 'signed_up' });
-    dialog('New A/B test', [field('Name', key, 'Letters, numbers and dashes. Your site asks for it by this name.'), field('A win is', goal, 'The event you want more of'), h('p', { class: 'craft-dim' }, 'Half your visitors get “control” and half get “b”. It starts when you turn its flag on. You can change the split there.'), ...lists()], { label: 'Create', save: async close => {
-      const k = key.value.trim();
-      await api('/saved', 'POST', { kind: 'flag', body: { key: k, about: 'A/B test', on: false, groups: [{ filters: [], percent: 100 }], variants: [{ key: 'control', percent: 50 }, { key: 'b', percent: 50 }], payload: null } });
-      try { localStorage.setItem('amux_ab_goal:' + p.id + ':' + k, goal.value.trim()); } catch (x) { console.warn('[analytics] goal not kept', x); }
+  function newTest(f) {
+    const t = JSON.parse(JSON.stringify((f && f.body.test) || { goal: { event: '' }, more: [], mde: 0.2 }));
+    const key = input(f ? f.body.key : '', { required: true, name: 'key', placeholder: 'new-headline', disabled: !!f }), goal = input(t.goal.event, { list: 'ck-events', name: 'goal', placeholder: 'signed_up' }), math = select(t.goal.math || '', [['', 'Did it at all'], ['total', 'How many times'], ['sum', 'Total of a property']], { name: 'math' }), prop = input(t.goal.prop, { list: 'ck-props', name: 'prop', placeholder: 'amount' }), more = input(t.more.map(m => m.event).join(', '), { name: 'more', placeholder: 'refund, unsubscribed' }), mde = input(Math.round(t.mde * 100) || 20, { type: 'number', name: 'mde', min: 1, max: 500 });
+    dialog(f ? 'Goals of ' + f.body.key : 'New A/B test', [field('Name', key, 'Letters, numbers and dashes. Your site asks for it by this name.'), field('A win is', goal, 'The event you want more of'), h('div', { class: 'ck-two' }, field('Count', math), field('Property, for a total', prop)), field('Also watch', more, 'Events that should not get worse, with commas between'), field('Smallest change worth finding (%)', mde, 'Decides how many people it needs'), !f && h('p', { class: 'craft-dim' }, 'Half your visitors get “control” and half get “b”. It starts when you turn its flag on. You can change the split there.'), ...lists()], { label: f ? 'Save' : 'Create', save: async close => {
+      const test = { goal: { event: goal.value.trim(), math: math.value, prop: prop.value.trim() }, more: more.value.split(',').map(e => e.trim()).filter(Boolean).map(event => ({ event })), mde: (Number(mde.value) || 20) / 100 };
+      if (f) await api('/saved/' + f.id, 'PUT', { body: Object.assign({}, f.body, { test }) });
+      else await api('/saved', 'POST', { kind: 'flag', body: { key: key.value.trim(), about: 'A/B test', on: false, groups: [{ filters: [], percent: 100 }], variants: [{ key: 'control', percent: 50 }, { key: 'b', percent: 50 }], payload: null, test } });
       close(); draw();
     } });
   }
@@ -245,14 +264,14 @@
   function setup(box) {
     const host = all.host || location.origin + '/pub/t', tag = '<script async src="' + host + '/a.js" data-key="' + p.key + '"></' + 'script>';
     const code = (title, text, about) => h('div', { class: 'ck-card ck-list' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, title), btn('Copy', () => copy(text), { icon: 'copy' })), about && h('p', { class: 'craft-dim' }, about), h('code', { class: 'ck-code' }, text));
-    const name = input(p.name), tz = select(p.tz, (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).concat(p.tz).filter((x, i, a) => a.indexOf(x) === i).map(x => [x, x.replace(/_/g, ' ')])), keep = input(p.keep_days, { type: 'number', min: 1, max: 3650 });
+    const name = input(p.name), tz = select(p.tz, (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).concat(p.tz).filter((x, i, a) => a.indexOf(x) === i).map(x => [x, x.replace(/_/g, ' ')])), keep = input(p.keep_days, { type: 'number', min: 1, max: 3650 }), film = input(p.replay || 0, { type: 'number', min: 0, max: 100, step: 'any' }), filmDays = input(p.replay_days || 30, { type: 'number', min: 1, max: 365 });
     const site = p.site && h('div', { class: 'ck-card ck-list' }, h('h2', {}, p.site), h('p', { class: 'craft-dim' }, p.verified ? 'Confirmed as yours. Only its own pages can add events with this key.' : 'Not confirmed yet. Put the snippet on the home page, then check it.'),
       p.repo && h('p', { class: 'craft-dim' }, 'Repo: ' + p.repo) || '', h('div', { class: 'ck-row' }, btn(p.verified ? 'Check again' : 'Check my site', press(async () => { const r = await call(A + '/' + p.id + '/verify', 'POST'); if (r.found) { window.showToast('Your site is confirmed'); await load(); } else window.showToast(r.why, 'error'); }), { cls: p.verified ? '' : 'primary' })));
     const domains = h('div', { class: 'ck-list' });
     window._domainsPanel(domains, { use: 'analytics', changed: load });
-    box.append(site || '', isPrivate(host) ? h('p', { class: 'ck-err' }, 'Only browsers on your own network can reach ' + new URL(host).host + '. Add a domain below before putting this on a public site.') : '', code('On a website', tag, 'Put it in the page head. It records page views, clicks, visits and heatmaps, without cookies. Mark anything private with data-amux-off.'), code('Your own events', "amux.capture('signed_up', { plan: 'pro' });\namux.identify('user_123', { email: 'ada@example.com' });"), code('With a PostHog library', "posthog.init('" + p.key + "', { api_host: '" + host + "' });", 'Events and feature flags work. Session replay and surveys do not.'),
+    box.append(site || '', isPrivate(host) ? h('p', { class: 'ck-err' }, 'Only browsers on your own network can reach ' + new URL(host).host + '. Add a domain below before putting this on a public site.') : '', code('On a website', tag, 'Put it in the page head. It records page views, clicks, visits, heatmaps, errors and speed, without cookies. Mark anything private with data-amux-off. If the page already has PostHog, add data-mirror="posthog" and its events come here too.'), code('Your own events', "amux.capture('signed_up', { plan: 'pro' });\namux.identify('user_123', { email: 'ada@example.com' });"), code('With a PostHog library', "posthog.init('" + p.key + "', { api_host: '" + host + "' });", 'Events and feature flags work. For recordings and surveys, use the snippet above.'),
       h('div', { class: 'ck-card ck-list' }, h('h2', {}, 'Your own domain'), domains),
-      h('div', { class: 'ck-card ck-list' }, h('h2', {}, 'Project'), field('Name', name), field('Time zone', tz, 'Decides where one day ends'), field('Keep events for (days)', keep), h('div', { class: 'ck-row' }, btn('Save', press(async () => { await call(A + '/' + p.id, 'PATCH', { name: name.value, tz: tz.value, keep_days: Number(keep.value) }); window.showToast('Saved'); await load(); }), { cls: 'primary' }), btn('Delete project', async () => { if (await window.showConfirm('Delete “' + p.name + '” and every event in it? This cannot be undone.', 'Delete', true)) press(async () => { await call(A + '/' + p.id, 'DELETE'); p = null; await load(); })(); }, { cls: 'danger', icon: 'trash-2' }))));
+      h('div', { class: 'ck-card ck-list' }, h('h2', {}, 'Project'), field('Name', name), field('Time zone', tz, 'Decides where one day ends'), field('Keep events for (days)', keep), h('div', { class: 'ck-two' }, field('Record this percent of visits', film, 'What people type is never recorded'), field('Keep recordings for (days)', filmDays)), h('div', { class: 'ck-row' }, btn('Save', press(async () => { await call(A + '/' + p.id, 'PATCH', { name: name.value, tz: tz.value, keep_days: Number(keep.value), replay: Number(film.value), replay_days: Number(filmDays.value) }); window.showToast('Saved'); await load(); }), { cls: 'primary' }), btn('Delete project', async () => { if (await window.showConfirm('Delete “' + p.name + '” and every event in it? This cannot be undone.', 'Delete', true)) press(async () => { await call(A + '/' + p.id, 'DELETE'); p = null; await load(); })(); }, { cls: 'danger', icon: 'trash-2' }))));
   }
   function newProject() {
     const name = input('', { name: 'name', placeholder: 'My website' }), site = input('', { name: 'site', placeholder: 'example.com', autocapitalize: 'off', spellcheck: false }), repo = input('', { name: 'repo', placeholder: 'owner/name', autocapitalize: 'off', spellcheck: false });

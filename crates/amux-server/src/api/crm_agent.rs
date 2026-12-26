@@ -495,6 +495,7 @@ async fn create_touch(State(state): State<AppState>, headers: HeaderMap, Json(bo
                 target.clone()
             };
             let id = next_issue_id(conn, "TCH")?;
+            let text = super::analytics::links::tag_touch(conn, &text, &id, &contact, (&channel, &action), &sequence, step);
             let now = now_secs();
             conn.execute(
                 "INSERT INTO crm_touches (id,contact_id,account_id,channel,action,body,target_url,due_date,assignee,status,sequence,step,source,created,updated,voice_check) \
@@ -628,6 +629,15 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
                 }
             }
             let was: Option<String> = conn.query_row("SELECT body FROM crm_touches WHERE id=?1", [&id], |r| r.get(0)).ok();
+            // New words get tracked links as they are saved, so an approval reads what goes out.
+            let mut sets = sets;
+            if let Some((_, SqlValue::Text(b))) = sets.iter_mut().find(|(f, _)| *f == "body") {
+                let of = conn.query_row("SELECT contact_id, channel, action, sequence, step FROM crm_touches WHERE id=?1", [&id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)));
+                if let Ok((contact, ch, ac, seq, step)) = of {
+                    *b = super::analytics::links::tag_touch(conn, b, &id, &contact, (&ch, &ac), &seq, step);
+                }
+            }
             let mut params: Vec<SqlValue> = sets.iter().map(|(_, v)| v.clone()).collect();
             let set_sql: Vec<String> = sets.iter().enumerate().map(|(i, (f, _))| format!("{f}=?{}", i + 1)).collect();
             params.push(SqlValue::Integer(now_secs()));

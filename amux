@@ -7836,6 +7836,136 @@ print("done")'
   esac
 }
 
+cmd_analytics() {
+  # What people do on our sites, and what brought them (api/analytics). The same
+  # answers as the Analytics tab. A site is named by its address, name or id.
+  local body=""
+  case "${1:-}" in save|query) [ -t 0 ] && die "amux analytics $1 reads JSON from stdin"; body=$(cat) ;; esac
+  AMUX_STDIN="$body" AMUX_API="${AMUX_API:-https://localhost:8824}" python3 - "$@" <<'PY'
+import json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
+USE = """amux analytics                              the sites and apps being counted
+amux analytics web SITE [DAYS]               visitors, visits, bounce, top channels and pages
+amux analytics channels SITE [DAYS] [by=channel|source|campaign|content|page] [model=last|first|linear|decay|position] [window=90]
+amux analytics reach SITE [DAYS]             sequences and social posts: sent, replied, visited, goals
+amux analytics errors|speed SITE [DAYS]
+amux analytics replays SITE [with=errors|angry] [person=ID]     recorded visits
+amux analytics replay SITE SESSION           what happened in one visit, in words
+amux analytics people SITE [WORDS]           amux analytics person SITE ID
+amux analytics goals SITE                    amux analytics goal SITE "Name" EVENT [value=39 | value_prop=amount]
+amux analytics flags SITE                    amux analytics flag SITE KEY on|off
+amux analytics test SITE KEY                 how an A/B test is going
+amux analytics saved SITE KIND               insight, dashboard, flag, goal, cohort, survey or note
+amux analytics save SITE KIND < body.json    (id=ID changes one; the bodies are in docs/design/analytics.md)
+amux analytics query SITE < query.json       trends, funnel, retention, paths, stickiness, lifecycle
+amux analytics sql SITE "SELECT ..."         read only: events, people, aliases, replays
+amux analytics link URL source=X medium=Y [campaign=Z] [content=W]     a tracked link
+amux analytics note SITE "what happened"     a line on the charts
+amux analytics check SITE EVENT [days=1] [min=1] [max=N]     exit 1 outside the limits; for a kind=shell schedule
+Add --json to any of them for the whole answer."""
+args = [a for a in sys.argv[1:] if a != "--json"]; RAW = len(args) != len(sys.argv) - 1
+opt = {}; pos = []
+for a in args:
+    k, eq, v = a.partition("=")
+    if eq and k.isidentifier() and k in ("by", "model", "window", "with", "person", "value", "value_prop", "source", "medium", "campaign", "content", "term", "days", "min", "max", "id"): opt[k] = v
+    else: pos.append(a)
+def die(m): print("amux analytics: " + m, file=sys.stderr); sys.exit(2)
+def api(path, body=None, method=None):
+    q = urllib.request.Request(os.environ["AMUX_API"] + "/api/analytics" + path, data=None if body is None else json.dumps(body).encode(), method=method or ("GET" if body is None else "POST"),
+        headers={"Content-Type": "application/json", "X-Amux-Session": os.environ.get("AMUX_SESSION", "")})
+    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+    try: return json.load(urllib.request.urlopen(q, timeout=60, context=ctx))
+    except urllib.error.HTTPError as e:
+        t = e.read().decode(errors="replace")
+        try: t = json.loads(t).get("error", t)
+        except ValueError: pass
+        die("%s (HTTP %s)" % (t, e.code))
+    except OSError as e: die("the server did not answer: %s" % e)
+def show(v): print(json.dumps(v, indent=1, ensure_ascii=False))
+def table(heads, rows):
+    rows = [[("" if c is None else "%.4g" % c if isinstance(c, float) else str(c)).replace("\n", " ")[:70] for c in r] for r in rows]
+    w = [max(len(x[i]) for x in [heads] + rows) for i in range(len(heads))]
+    for r in [heads] + rows: print("  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip())
+def site(i=1):
+    if len(pos) <= i: die("name a site. `amux analytics` lists them.")
+    want = pos[i].lower().replace("https://", "").strip("/"); all_ = api("")["projects"]
+    hit = [p for p in all_ if want in (p["id"], p["name"].lower(), (p.get("site") or "").lower())]
+    if len(hit) != 1: die(("no site called " if not hit else "more than one site is called ") + pos[i] + ". There are: " + ", ".join(p["name"] for p in all_))
+    return "/" + hit[0]["id"]
+def days(i=2, d=7):
+    if "days" in opt: return int(opt["days"])
+    return int(pos[i]) if len(pos) > i and pos[i].isdigit() else d
+def need(i, what):
+    if len(pos) <= i: die("say " + what + "\n" + USE)
+    return pos[i]
+pc = lambda a, b: "%.1f%%" % (100 * a / b) if b else ""
+c = pos[0] if pos else "ls"
+if c in ("help", "-h", "--help"): print(USE)
+elif c in ("ls", "projects", "sites"):
+    import datetime
+    r = api("")
+    if RAW: show(r)
+    else: table(["id", "name", "site", "confirmed", "last event"], [[p["id"], p["name"], p.get("site"), "yes" if p.get("verified") else "", p.get("last") and datetime.datetime.fromtimestamp(p["last"] / 1000).strftime("%Y-%m-%d %H:%M")] for p in r["projects"]])
+elif c == "web":
+    r = api(site() + "/web", {"days": days()})
+    if RAW: show(r)
+    else:
+        n, b = r["now"], r["before"]
+        table(["", "now", "before"], [[k, n[k], b[k]] for k in ("people", "views", "visits", "seconds", "bounce")]); print("here now:", r["online"])
+        for k in ("channels", "landings", "pages", "sources", "campaigns", "countries"):
+            if r["lists"].get(k): print("\n" + k); table(["name", "people", "views"], [[x["name"], x["people"], x["views"]] for x in r["lists"][k][:10]])
+elif c == "channels":
+    r = api(site() + "/attribution", {"days": days(d=30), "by": opt.get("by", ""), "model": opt.get("model", ""), "window": int(opt.get("window", 90))})
+    if RAW: show(r)
+    else:
+        for g in r["goals"]: print("%s: %s times, %s people, value %s" % (g["name"], g["done"], g["people"], g["value"]))
+        if not r["goals"]: print("No goals yet: amux analytics goal SITE \"Signed up\" signed_up")
+        table([opt.get("by", "channel"), "people", "visits", "goals", "rate", "value"], [[x["name"], x["people"], x["visits"], round(x["done"], 1), "" if x["rate"] is None else pc(x["rate"], 1), round(x["value"], 2)] for x in r["rows"]])
+        if r["not_known"]: print("%s goals came from somebody whose visit was not seen" % r["not_known"])
+elif c == "reach":
+    r = api(site() + "/reach", {"days": days(d=30)})
+    if RAW: show(r)
+    else:
+        table(["sequence", "name", "sent", "people", "replied", "booked", "visited", "goals", "value"], [[s["id"], s["name"], s["sent"], s["people"], s["replied"], s["booked"], s["came"], s["done"], s["value"]] for s in r["sequences"]]); print()
+        table(["post", "where", "link", "visited", "goals", "value"], [[p["name"], p["platform"] + " " + p["account"], "yes" if p["tracked"] else "no", p["came"], p["done"], p["value"]] for p in r["posts"]])
+elif c == "errors":
+    r = api(site() + "/errors", {"days": days()})
+    if RAW: show(r)
+    else: table(["print", "state", "people", "times", "error", "page"], [[e["print"], e["state"], e["people"], e["n"], e["type"] + ": " + e["message"], e["pages"][0][0] if e["pages"] else ""] for e in r["errors"]])
+elif c == "speed": show(api(site() + "/vitals", {"days": days()}))
+elif c == "replays": show(api(site() + "/replays?" + urllib.parse.urlencode({k: opt[k] for k in ("with", "person") if k in opt}))["recordings"])
+elif c == "replay": show(api(site() + "/replays/" + urllib.parse.quote(need(2, "which visit"), safe="") + "?brief=1")["did"])
+elif c == "people": show(api(site() + "/people?q=" + urllib.parse.quote(" ".join(pos[2:]))))
+elif c == "person": show(api(site() + "/people/" + urllib.parse.quote(need(2, "who"), safe="")))
+elif c in ("goals", "flags"): show(api(site() + "/saved?kind=" + c[:-1])["saved"])
+elif c == "saved": show(api(site() + "/saved?kind=" + need(2, "a kind"))["saved"])
+elif c == "save":
+    s = site(); k = need(2, "a kind"); b = json.loads(os.environ["AMUX_STDIN"])
+    show(api(s + "/saved" + ("/" + opt["id"] if "id" in opt else ""), {"kind": k, "body": b}, "PUT" if "id" in opt else "POST"))
+elif c == "goal": show(api(site() + "/saved", {"kind": "goal", "body": {"name": need(2, "its name"), "step": {"event": need(3, "the event")}, "value": float(opt.get("value", 0)), "value_prop": opt.get("value_prop", "")}}))
+elif c == "flag":
+    s = site(); k = need(2, "the flag"); want = need(3, "on or off")
+    if want not in ("on", "off"): die("say on or off")
+    f = [x for x in api(s + "/saved?kind=flag")["saved"] if x["body"]["key"] == k] or die("no flag called " + k)
+    f[0]["body"]["on"] = want == "on"; api(s + "/saved/" + f[0]["id"], {"body": f[0]["body"]}, "PUT"); print(k, want)
+elif c == "test": show(api(site() + "/experiment", {"flag": need(2, "the test"), "days": days(3, 90)}))
+elif c == "query": show(api(site() + "/query", json.loads(os.environ["AMUX_STDIN"])))
+elif c == "sql":
+    r = api(site() + "/sql", {"sql": need(2, "the SQL")})
+    if RAW: show(r)
+    else: table(r["columns"], r["rows"])
+elif c == "link":
+    r = api("/links", dict({"url": need(1, "the page")}, **{k: opt[k] for k in ("source", "medium", "campaign", "content", "term") if k in opt})); print(r["url"])
+elif c == "note":
+    import time
+    api(site() + "/saved", {"kind": "note", "body": {"at": int(time.time() * 1000), "text": need(2, "what happened")}}); print("noted")
+elif c == "check":
+    s = site(); e = need(2, "the event"); d = int(opt.get("days", 1)); r = api(s + "/query", {"kind": "trends", "days": d, "steps": [{"event": e, "math": "total"}]})
+    n = r["series"][0]["total"]; ok = n >= float(opt.get("min", 1)) and n <= float(opt.get("max", "inf"))
+    print("%s happened %d times in %d day%s: %s" % (e, n, d, "" if d == 1 else "s", "fine" if ok else "outside the limits")); sys.exit(0 if ok else 1)
+else: die("no such command: " + c + "\n" + USE)
+PY
+}
+
 cmd_crm() {
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
   local sub="${1:-list}"; shift 2>/dev/null || true
@@ -21960,6 +22090,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     delegate-job|dj) shift; cmd_delegate_job "$@" ;;
     get)              shift; cmd_get "$@" ;;
     crm)              shift; cmd_crm "$@" ;;
+    analytics)        shift; cmd_analytics "$@" ;;
     call)             shift; cmd_call "$@" ;;
     calls)            shift; cmd_calls "$@" ;;
     map)              shift; cmd_map "$@" ;;

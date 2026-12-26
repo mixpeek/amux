@@ -480,7 +480,9 @@ async fn publish(
         };
         return social_publish::enqueue(&state, &ctx, &headers, drafts, when, body.reason.as_deref().unwrap_or("")).await;
     }
-    let draft = &drafts[0];
+    let mut draft = drafts[0].clone();
+    social_publish::track(&state, &ctx, &mut draft, &caller(&headers)).await;
+    let draft = &draft;
     let Some(publisher) = social_publish::publisher(&draft.platform) else {
         return not_built(&draft.platform);
     };

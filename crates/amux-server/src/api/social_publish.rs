@@ -323,6 +323,17 @@ fn keep_media(dir: &std::path::Path, mut drafts: Vec<Draft>) -> Result<Vec<Draft
     Ok(drafts)
 }
 
+/// Links to our own sites in a caption say which post they were in (analytics/links.rs).
+/// A caption the longer link would push past the platform's limit goes out as written.
+pub(crate) async fn track(state: &AppState, ctx: &SocialCtx, d: &mut Draft, by: &str) {
+    let was = d.caption.clone();
+    d.caption = crate::api::analytics::links::tag_post(state, &was, &d.platform, &d.account, by).await;
+    if d.caption != was && publisher(&d.platform).is_some_and(|p| p.check(ctx, d).is_err()) {
+        tracing::info!(platform = %d.platform, account = %d.account, measured = true, n_considered = 1, verdict = "social_link_untracked_too_long", "a post's link is not tracked: the longer link would not fit");
+        d.caption = was;
+    }
+}
+
 pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, drafts: Vec<Draft>, when: When, reason: &str) -> Response {
     let at = social::now();
     if let When::At(w) = when {
@@ -334,7 +345,8 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
         When::NextSlot(tz) => Some(tz.clone()),
         When::At(_) => None,
     };
-    for d in &drafts {
+    let mut drafts = drafts;
+    for d in &mut drafts {
         let Some(p) = publisher(&d.platform) else {
             return social::not_built(&d.platform);
         };
@@ -342,6 +354,7 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
             f.detail = json!({"platform": d.platform});
             return f.response();
         }
+        track(state, ctx, d, &social::caller(headers)).await;
     }
     // Refuse before anything is written when an account cannot take a slotted
     // post. The pick itself is redone inside the write, where it is atomic.
@@ -640,7 +653,7 @@ pub struct EditBody {
 /// caption, title or media before it publishes (owner, 2026-12-24: "I should
 /// be able to edit them too"). A held post is refused: the owner's approval
 /// card shows its words, and an approve made on those must not publish others.
-pub async fn edit(State(state): State<AppState>, Path(id): Path<i64>, Json(b): Json<EditBody>) -> Response {
+pub async fn edit(State(state): State<AppState>, axum::extract::Extension(ctx): axum::extract::Extension<std::sync::Arc<SocialCtx>>, Path(id): Path<i64>, Json(b): Json<EditBody>) -> Response {
     let cur = state.store.read().ok().and_then(|c| {
         c.query_row("SELECT status, draft FROM social_queue WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()
     });
@@ -656,6 +669,7 @@ pub async fn edit(State(state): State<AppState>, Path(id): Path<i64>, Json(b): J
     if let Some(c) = b.caption {
         if c != d.caption {
             d.caption = c;
+            track(&state, &ctx, &mut d, "").await;
             changed.push("caption");
         }
     }

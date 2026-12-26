@@ -391,6 +391,17 @@ fn app_people(db: &super::analytics::Db, from: i64) -> rusqlite::Result<(Vec<See
     Ok((out, upto))
 }
 
+/// One line a visit. It carries no direction: a page opened is not a reply, and must not
+/// stop a sequence or count as one.
+fn link_visits(conn: &Connection, came: &[(String, String, i64, String)]) -> rusqlite::Result<()> {
+    for (contact, visit, at, page) in came {
+        if conn.query_row("SELECT 1 FROM crm_contacts WHERE id=?1 AND deleted IS NULL", [contact], |_| Ok(())).is_ok() {
+            line(conn, contact, "visit", "", at / 1000, &day(at / 1000), &format!("Opened {page} from a link sent to them"), "", &format!("visit:{visit}"))?;
+        }
+    }
+    Ok(())
+}
+
 // ---- PostHog --------------------------------------------------------------------------
 
 /// PostHog's app host for its ingestion host.
@@ -830,6 +841,13 @@ async fn run(state: &AppState, source: &str, st: &Value, us: &Ours) -> anyhow::R
             let (list, upto) = tokio::task::spawn_blocking(move || app_people(&super::analytics::Db::new(&crate::config::amux_home()), from)).await??;
             let mut d = take(state, list, us).await?;
             d.state["cursor"] = json!(upto);
+            // Somebody opened a link we sent: it goes on that person's timeline.
+            let since = st["visits"].as_i64().unwrap_or(0);
+            let came = tokio::task::spawn_blocking(move || super::analytics::links::visits(super::analytics::shared(), since)).await??;
+            if let Some(last) = came.last().map(|v| v.2) {
+                tx(state, move |c| { link_visits(c, &came)?; Ok(Did::default()) }).await?;
+                d.state["visits"] = json!(last);
+            }
             Ok(d)
         }
         "posthog" => take(state, posthog().await?, us).await,

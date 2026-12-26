@@ -619,6 +619,8 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
         String::new()
     };
     let id = next_issue_id(conn, "TCH")?;
+    // Links to our own sites say which step brought the visit (analytics/links.rs).
+    let body = super::analytics::links::tag_touch(conn, &body, &id, contact, (&s("channel"), &s("action")), seq, n as i64);
     let now = now_secs();
     conn.execute(
         "INSERT INTO crm_touches (id,contact_id,channel,action,body,due_date,assignee,status,sequence,step,source,created,updated,voice_check,target_url,variant) \
@@ -1979,6 +1981,13 @@ pub(crate) fn enroll_people_with(conn: &rusqlite::Connection, seq: &str, ids: &[
         let now = now_secs();
         conn.execute("DELETE FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND status='unreachable'", rusqlite::params![seq, cid])?;
         let copy = copies.get(cid).cloned().unwrap_or_default();
+        let copy = if copy.is_empty() { copy } else {
+            let steps = steps_of(conn, seq).map(|(s, _)| s).unwrap_or_default();
+            super::analytics::links::tag_copy(conn, &copy, cid, seq, |n| {
+                let g = |k: &str| steps.get(n.wrapping_sub(1)).and_then(|s| s[k].as_str()).unwrap_or("").to_string();
+                (g("channel"), g("action"))
+            })
+        };
         conn.execute("INSERT INTO crm_enrollments (sequence_id,contact_id,enrolled_by,created,updated,cohort,signal,copy) VALUES (?1,?2,?3,?4,?4,?5,?6,?7)",
             rusqlite::params![seq, cid, by, now, cohort, signal, &copy])?;
         let touch = plan_step_due(conn, seq, cid, k + 1, Some(first_day), worker, &format!("sequence:{seq}"))?;

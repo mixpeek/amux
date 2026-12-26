@@ -43865,7 +43865,7 @@ async function _analyticsEnter(path) {
   if (path !== undefined) _analytics.path = path;
   const body = document.getElementById('analytics-body'), gen = ++_analytics.gen;
   if (!window.AmuxAnalytics) body.innerHTML = '<div class="craft-note">Loading…</div>';
-  try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile('analytics.js'); }
+  try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile('analytics-growth.js'); await _craftFile('analytics.js'); }
   catch (e) {
     console.warn('[analytics] verdict=tab_not_loaded', e);
     if (gen === _analytics.gen) body.innerHTML = '<div class="craft-note">Analytics could not load. <button type="button" class="btn" onclick="_analyticsEnter()">Try again</button></div>';

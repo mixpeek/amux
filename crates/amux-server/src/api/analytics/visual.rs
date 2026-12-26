@@ -104,6 +104,10 @@ pub fn heat(c: &Connection, project: &str, q: &HeatQuery, r: &Range) -> rusqlite
 pub struct TestQuery {
     pub flag: String,
     pub goal: Step,
+    /// Other things to watch, so a win does not hide a loss somewhere else.
+    pub more: Vec<Step>,
+    /// The smallest change worth finding, as a share of the rate now. 0 is 0.2.
+    pub mde: f64,
     pub days: u32,
 }
 
@@ -118,19 +122,79 @@ fn p_value(a: (u64, u64), b: (u64, u64)) -> Option<f64> {
     let z = (b.1 as f64 / nb - a.1 as f64 / na) / (pool * (1.0 - pool) * (1.0 / na + 1.0 / nb)).sqrt();
     Some(erfc(z.abs() / std::f64::consts::SQRT_2))
 }
-/// Numerical Recipes' erfc, good to 1.2e-7.
+/// Numerical Recipes' erfc, good to 1.2e-7. For x >= 0.
 fn erfc(x: f64) -> f64 {
     let t = 1.0 / (1.0 + 0.5 * x);
     let c = [-1.26551223, 1.00002368, 0.37409196, 0.09678418, -0.18628806, 0.27886807, -1.13520398, 1.48851587, -0.82215223, 0.17087277];
     t * (-x * x + c.iter().rev().fold(0.0, |s, k| s * t + k)).exp()
 }
+/// How often a number from the normal curve is under z.
+fn under(z: f64) -> f64 {
+    let half = erfc(z.abs() / std::f64::consts::SQRT_2) / 2.0;
+    if z < 0.0 { half } else { 1.0 - half }
+}
+/// The chance of a chi-squared this big or bigger with `k` degrees of freedom.
+fn chi_over(x: f64, k: usize) -> f64 {
+    let h = x / 2.0;
+    let (mut sum, mut term) = if k % 2 == 0 { (0.0, 1.0) } else { (0.0, (h / std::f64::consts::PI).sqrt() * 2.0) };
+    for i in 0..k / 2 {
+        sum += term;
+        term *= h / (i as f64 + if k % 2 == 0 { 1.0 } else { 1.5 });
+    }
+    (-h).exp() * sum + if k % 2 == 0 { 0.0 } else { erfc(h.sqrt()) }
+}
+/// The chance of a split this uneven when it was meant to be `shares`. Under 0.001, who
+/// got which version is broken and so is the result (PostHog's limit and its 100 people).
+fn split_chance(n: &[u64], shares: &[f64]) -> Option<f64> {
+    let (all, sum) = (n.iter().sum::<u64>() as f64, shares.iter().sum::<f64>());
+    let used: Vec<(f64, f64)> = n.iter().zip(shares).filter(|(_, s)| **s > 0.0).map(|(n, s)| (*n as f64, all * s / sum)).collect();
+    if all < 100.0 || used.len() < 2 {
+        return None;
+    }
+    Some(chi_over(used.iter().map(|(n, e)| (n - e).powi(2) / e).sum(), used.len() - 1))
+}
 
-/// Per version: people who saw it, and how many of them then did the goal.
+/// One version's people and what each of them did.
+#[derive(Default, Clone, Copy)]
+struct Arm {
+    n: f64,
+    sum: f64,
+    sq: f64,
+    did: u64,
+}
+impl Arm {
+    fn mean(&self) -> f64 {
+        if self.n > 0.0 { self.sum / self.n } else { 0.0 }
+    }
+    fn var(&self) -> f64 {
+        if self.n > 1.0 { ((self.sq - self.sum * self.sum / self.n) / (self.n - 1.0)).max(0.0) } else { 0.0 }
+    }
+}
+/// Against the first version: the change, its likely range (95%), the chance it is really
+/// higher, and how often luck alone does this.
+fn against(a: &Arm, b: &Arm, counts: bool) -> (Option<f64>, Option<[f64; 2]>, Option<f64>, Option<f64>) {
+    let (ma, mb) = (a.mean(), b.mean());
+    if ma <= 0.0 || a.n < 1.0 || b.n < 1.0 {
+        return (None, None, None, None);
+    }
+    let (ea, eb) = (a.var() / a.n, b.var() / b.n);
+    let lift = mb / ma - 1.0;
+    let sure = a.n >= 50.0 && b.n >= 50.0 && ea + eb > 0.0;
+    let wide = 1.96 * (eb / (ma * ma) + mb * mb * ea / ma.powi(4)).sqrt();
+    let z = (mb - ma) / (ea + eb).sqrt();
+    let p = if counts { p_value((a.n as u64, a.did), (b.n as u64, b.did)) } else { sure.then(|| erfc(z.abs() / std::f64::consts::SQRT_2)) };
+    (Some(lift), sure.then_some([lift - wide, lift + wide]), sure.then(|| under(z)), p)
+}
+
+/// Per version: people who saw it, and what they then did.
 /// Someone who saw two versions (a shared browser, a changed split) counts in neither.
-pub fn test(c: &Connection, project: &str, q: &TestQuery, order: &[String], r: &Range) -> rusqlite::Result<Value> {
-    let (data, partial) = rows(c, project, &[step(EXPOSURE), step(&q.goal.event)], &[], r)?;
+pub fn test(c: &Connection, project: &str, q: &TestQuery, order: &[(String, f64)], r: &Range) -> rusqlite::Result<Value> {
+    let goals: Vec<&Step> = std::iter::once(&q.goal).chain(&q.more).collect();
+    let wanted: Vec<Step> = std::iter::once(step(EXPOSURE)).chain(goals.iter().map(|g| step(&g.event))).collect();
+    let (data, partial) = rows(c, project, &wanted, &[], r)?;
     let mut seen: HashMap<&str, (String, bool)> = HashMap::new();
-    let mut done: HashSet<&str> = HashSet::new();
+    // What each person did after seeing it, for each goal.
+    let mut did: Vec<HashMap<&str, f64>> = vec![HashMap::new(); goals.len()];
     for x in &data {
         if x.event == EXPOSURE {
             let p: Value = serde_json::from_str(&x.props).unwrap_or_default();
@@ -140,21 +204,61 @@ pub fn test(c: &Connection, project: &str, q: &TestQuery, order: &[String], r: &
             }
         }
         // Rows are in time order, so an exposure here came first.
-        if q.goal.hit(x) && seen.contains_key(x.person.as_str()) {
-            done.insert(&x.person);
+        if !seen.contains_key(x.person.as_str()) {
+            continue;
+        }
+        for (g, d) in goals.iter().zip(did.iter_mut()).filter(|(g, _)| g.hit(x)) {
+            let n = match g.math.as_str() {
+                "sum" => { let p: Value = serde_json::from_str(&x.props).unwrap_or_default(); p[&g.prop].as_f64().or_else(|| p[&g.prop].as_str().and_then(|t| t.parse().ok())).unwrap_or(0.0) }
+                _ => 1.0,
+            };
+            *d.entry(&x.person).or_default() += n;
         }
     }
     let mixed = seen.values().filter(|(_, m)| *m).count();
-    let count = |v: &str| {
-        let who: Vec<&str> = seen.iter().filter(|(_, (x, m))| x == v && !m).map(|(p, _)| *p).collect();
-        (who.len() as u64, who.iter().filter(|p| done.contains(*p)).count() as u64)
+    let arms = |i: usize| -> Vec<Arm> {
+        // Reaching it at all, unless the goal is how many times or how much.
+        let counts = !["total", "sum"].contains(&goals[i].math.as_str());
+        order.iter().map(|(v, _)| seen.iter().filter(|(_, (x, m))| x == v && !m).fold(Arm::default(), |mut a, (who, _)| {
+            let n = did[i].get(who).copied();
+            let y = if counts { f64::from(u8::from(n.is_some())) } else { n.unwrap_or(0.0) };
+            a.n += 1.0;
+            a.sum += y;
+            a.sq += y * y;
+            a.did += u64::from(n.is_some());
+            a
+        })).collect()
     };
-    let rate = |n: (u64, u64)| if n.0 == 0 { 0.0 } else { n.1 as f64 / n.0 as f64 };
-    let base = order.first().map(|v| count(v)).unwrap_or_default();
-    let list: Vec<Value> = order.iter().enumerate().map(|(i, v)| {
-        let n = count(v);
-        json!({"key": v, "people": n.0, "done": n.1, "rate": rate(n),
-            "lift": (i > 0 && rate(base) > 0.0).then(|| rate(n) / rate(base) - 1.0), "p": if i > 0 { p_value(base, n) } else { None }})
-    }).collect();
-    Ok(json!({"versions": list, "mixed": mixed, "partial": partial, "n_considered": data.len()}))
+    let versions = |i: usize| -> Vec<Value> {
+        let (list, counts) = (arms(i), !["total", "sum"].contains(&goals[i].math.as_str()));
+        list.iter().enumerate().map(|(k, a)| {
+            let (lift, range, chance, p) = if k > 0 { against(&list[0], a, counts) } else { (None, None, None, None) };
+            json!({"key": order[k].0, "people": a.n as u64, "done": a.did, "rate": a.mean(), "lift": lift, "range": range, "chance": chance, "p": p})
+        }).collect()
+    };
+    let main = arms(0);
+    // People each version needs to find a change of `mde`: 16 variance / difference^2,
+    // which is right 80% of the time at 95%.
+    let mde = if q.mde > 0.0 { q.mde } else { 0.2 };
+    let needed = main.first().filter(|a| a.n >= 50.0 && a.mean() > 0.0 && a.var() > 0.0).map(|a| (16.0 * a.var() / (mde * a.mean()).powi(2)).ceil() as u64);
+    let n: Vec<u64> = main.iter().map(|a| a.n as u64).collect();
+    Ok(json!({"versions": versions(0), "more": (1..goals.len()).map(|i| json!({"name": goals[i].name(), "math": goals[i].math, "versions": versions(i)})).collect::<Vec<_>>(),
+        "mde": mde, "needed": needed, "split_p": split_chance(&n, &order.iter().map(|o| o.1).collect::<Vec<_>>()), "mixed": mixed, "partial": partial, "n_considered": data.len()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_curves_match_the_tables() {
+        for (x, k, want) in [(3.841, 1, 0.05), (5.991, 2, 0.05), (7.815, 3, 0.05), (9.488, 4, 0.05), (10.828, 1, 0.001)] {
+            assert!((chi_over(x, k) - want).abs() < want * 0.01, "{x} {k}: {}", chi_over(x, k));
+        }
+        assert!((under(1.6449) - 0.95).abs() < 1e-4 && (under(-1.96) - 0.025).abs() < 1e-4);
+        assert_eq!(split_chance(&[40, 40], &[50.0, 50.0]), None, "too few to say");
+        assert!(split_chance(&[500, 510], &[50.0, 50.0]).unwrap() > 0.5);
+        assert!(split_chance(&[900, 700], &[50.0, 50.0]).unwrap() < 0.001);
+        assert!(split_chance(&[900, 100], &[90.0, 10.0]).unwrap() > 0.9);
+    }
 }

@@ -68,7 +68,7 @@ async fn connect(Extension(db): Extension<Db>, Json(s): Json<Site>) -> Res<Json<
         return Err(No::bad("repo", "Enter a repo as owner/name, its address without a password, or a folder."));
     }
     let mut b = json!({"name": "", "tz": host_tz(), "keep_days": 730, "site": host});
-    ProjectIn { name: Some(if s.name.trim().is_empty() { host.clone() } else { s.name }), tz: s.tz, keep_days: None }.onto(&mut b)?;
+    ProjectIn { name: Some(if s.name.trim().is_empty() { host.clone() } else { s.name }), tz: s.tz, keep_days: None, replay: None, replay_days: None, site: None }.onto(&mut b)?;
     if !repo.is_empty() {
         b["repo"] = json!(repo);
     }

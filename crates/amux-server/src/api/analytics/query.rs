@@ -120,9 +120,9 @@ fn json_path(key: &str) -> String {
     format!("$.\"{}\"", key.replace('"', ""))
 }
 
-fn filter_sql(f: &Filter, args: &mut Vec<Sql>) -> String {
-    args.push(Sql::Text(json_path(&f.key)));
-    let p = format!("json_extract(e.props, ?{})", args.len());
+fn filter_sql(f: &Filter, args: &mut Vec<Sql>, props: &str) -> String {
+    args.push(Sql::Text(json_path(f.key.strip_prefix(PERSON).unwrap_or(&f.key))));
+    let p = format!("json_extract({props}, ?{})", args.len());
     let mut arg = |v: Sql| {
         args.push(v);
         format!("?{}", args.len())
@@ -140,6 +140,42 @@ fn filter_sql(f: &Filter, args: &mut Vec<Sql>) -> String {
     }
 }
 
+/// A filter or split on this asks about the person, not the event: `person.plan`.
+pub const PERSON: &str = "person.";
+
+/// Everyone in a project, or everyone a filter on their properties fits.
+pub fn people_filter(c: &Connection, project: &str, f: Option<&Filter>) -> rusqlite::Result<HashSet<String>> {
+    let mut args = vec![Sql::Text(project.into())];
+    let test = f.map(|f| format!(" AND {}", filter_sql(f, &mut args, "props"))).unwrap_or_default();
+    c.prepare(&format!("SELECT id FROM people WHERE project=?1{test}"))?.query_map(rusqlite::params_from_iter(args), |r| r.get(0))?.collect()
+}
+
+/// What to split by, for any event: its own property, or its person's.
+struct Split<'a> {
+    key: &'a str,
+    people: HashMap<String, String>,
+}
+impl<'a> Split<'a> {
+    fn new(c: &Connection, project: &str, key: &'a str) -> rusqlite::Result<Split<'a>> {
+        let people = match key.strip_prefix(PERSON) {
+            Some(k) => c.prepare("SELECT id, json_extract(props, ?2) FROM people WHERE project=?1 AND json_extract(props, ?2) IS NOT NULL")?
+                .query_map(rusqlite::params![project, json_path(k)], |r| Ok((r.get(0)?, r.get::<_, Sql>(1)?)))?
+                .map(|r| r.map(|(id, v)| (id, match v { Sql::Text(t) => t, Sql::Integer(n) => n.to_string(), Sql::Real(n) => n.to_string(), _ => String::new() }))).collect::<rusqlite::Result<_>>()?,
+            None => HashMap::new(),
+        };
+        Ok(Split { key, people })
+    }
+    fn of(&self, x: &Row) -> String {
+        if self.key.is_empty() {
+            return String::new();
+        }
+        let v = if self.key.starts_with(PERSON) { self.people.get(&x.person).cloned().unwrap_or_default() } else {
+            text(&serde_json::from_str::<Value>(&x.props).unwrap_or_default()[self.key])
+        };
+        if v.is_empty() { "(none)".into() } else { v }
+    }
+}
+
 /// Rows for any of the steps, oldest first. An identified person's earlier anonymous
 /// events count as theirs. The flag says the cap was reached.
 pub fn rows(c: &Connection, project: &str, steps: &[Step], filters: &[Filter], r: &Range) -> rusqlite::Result<(Vec<Row>, bool)> {
@@ -151,7 +187,17 @@ pub fn rows(c: &Connection, project: &str, steps: &[Step], filters: &[Filter], r
     }
     for f in filters.iter().filter(|f| !f.key.is_empty()) {
         sql += " AND ";
-        sql += &filter_sql(f, &mut args);
+        if f.key == super::cohorts::KEY {
+            let who = super::cohorts::members(c, project, &f.value)?;
+            args.push(Sql::Text(serde_json::to_string(&*who).unwrap_or_else(|_| "[]".into())));
+            let not = if f.op == "is_not" { "NOT " } else { "" };
+            sql += &format!("COALESCE(a.person, e.person) {not}IN (SELECT value FROM json_each(?{}))", args.len());
+        } else if f.key.starts_with(PERSON) {
+            let test = filter_sql(f, &mut args, "w.props");
+            sql += &format!("EXISTS(SELECT 1 FROM people w WHERE w.project=e.project AND w.id=COALESCE(a.person, e.person) AND {test})");
+        } else {
+            sql += &filter_sql(f, &mut args, "e.props");
+        }
     }
     sql += &format!(" ORDER BY e.ts, e.id LIMIT {}", MAX_ROWS + 1);
     let mut q = c.prepare(&sql)?;
@@ -196,7 +242,11 @@ impl Step {
             }
         })
     }
-    fn name(&self) -> String {
+    /// A step looks at one event, so it can't ask about the person who did it.
+    pub fn about_people(&self) -> bool {
+        self.filters.iter().any(|f| f.key == super::cohorts::KEY || f.key.starts_with(PERSON))
+    }
+    pub fn name(&self) -> String {
         if !self.label.is_empty() { self.label.clone() } else if self.event.is_empty() { "Any event".into() } else { self.event.clone() }
     }
 }
@@ -263,13 +313,11 @@ fn trends(c: &Connection, project: &str, tz: Tz, q: &Query, r: &Range) -> rusqli
     let marks = buckets(tz, by, r);
     let at = |ts: i64| marks.partition_point(|m| *m <= ts).saturating_sub(1);
     let mut series = vec![];
+    let split = Split::new(c, project, &q.breakdown)?;
     for s in &q.steps {
         let mut groups: BTreeMap<String, (Cell, Vec<Cell>)> = BTreeMap::new();
         for x in data.iter().filter(|x| s.hit(x)) {
-            let g = if q.breakdown.is_empty() { String::new() } else {
-                let p: Value = serde_json::from_str(&x.props).unwrap_or_default();
-                Some(text(&p[&q.breakdown])).filter(|t| !t.is_empty()).unwrap_or_else(|| "(none)".into())
-            };
+            let g = split.of(x);
             let e = groups.entry(g).or_insert_with(|| (Cell::default(), marks.iter().map(|_| Cell::default()).collect()));
             e.0.add(s, x);
             e.1[at(x.ts)].add(s, x);
@@ -297,6 +345,8 @@ fn funnel(c: &Connection, project: &str, q: &Query, r: &Range) -> rusqlite::Resu
     }
     let mut reached = vec![0u64; n];
     let mut waits: Vec<Vec<i64>> = vec![vec![]; n];
+    let split = Split::new(c, project, &q.breakdown)?;
+    let mut groups: HashMap<String, Vec<u64>> = HashMap::new();
     for ev in people.values() {
         // For each step: when the run now there began, and when it got there. A later
         // start replaces an earlier one, so the last chance to convert is not lost.
@@ -318,6 +368,11 @@ fn funnel(c: &Connection, project: &str, q: &Query, r: &Range) -> rusqlite::Resu
                 }
             }
         }
+        // Split by what was true the first time they took the first step.
+        if let Some(x) = ev.iter().find(|x| q.steps[0].hit(x)).filter(|_| !q.breakdown.is_empty() && !best.is_empty()) {
+            let g = groups.entry(split.of(x)).or_insert_with(|| vec![0; n]);
+            g.iter_mut().take(best.len()).for_each(|k| *k += 1);
+        }
         for i in 0..best.len() {
             reached[i] += 1;
             if i > 0 {
@@ -329,7 +384,10 @@ fn funnel(c: &Connection, project: &str, q: &Query, r: &Range) -> rusqlite::Resu
         waits[i].sort_unstable();
         json!({"name": s.name(), "people": reached[i], "median_ms": waits[i].get(waits[i].len() / 2)})
     }).collect();
-    Ok(json!({"steps": steps, "partial": partial, "n_considered": data.len()}))
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by(|a, b| b.1[0].cmp(&a.1[0]).then(a.0.cmp(&b.0)));
+    let groups: Vec<Value> = groups.into_iter().take(12).map(|(g, n)| json!({"name": g, "people": n})).collect();
+    Ok(json!({"steps": steps, "groups": groups, "partial": partial, "n_considered": data.len()}))
 }
 
 /// People by the period they first did step 1, and the later periods they did step 2.
@@ -441,7 +499,7 @@ pub fn web(c: &Connection, project: &str, tz: Tz, q: &Query, now: i64) -> rusqli
     let mut lists: BTreeMap<&str, HashMap<String, (u64, HashSet<&str>)>> = BTreeMap::new();
     for x in data.iter().filter(|x| x.event == "$pageview") {
         let p: Value = serde_json::from_str(&x.props).unwrap_or_default();
-        for (list, key) in [("pages", "$pathname"), ("sources", "$referring_domain"), ("countries", "$geoip_country_code"), ("browsers", "$browser"), ("devices", "$device_type"), ("campaigns", "utm_campaign")] {
+        for (list, key) in [("pages", "$pathname"), ("channels", "$channel"), ("sources", "$referring_domain"), ("countries", "$geoip_country_code"), ("browsers", "$browser"), ("devices", "$device_type"), ("campaigns", "utm_campaign")] {
             let v = text(&p[key]);
             let v = if v == "$direct" { "Direct".to_string() } else { v };
             if !v.is_empty() {
@@ -450,6 +508,12 @@ pub fn web(c: &Connection, project: &str, tz: Tz, q: &Query, now: i64) -> rusqli
                 e.1.insert(&x.person);
             }
         }
+    }
+    // Where visits began: the page each one opened on.
+    for v in visits.values().filter(|v| v.views > 0 && !v.entry.is_empty()) {
+        let e = lists.entry("landings").or_default().entry(v.entry.clone()).or_default();
+        e.0 += 1;
+        e.1.insert(v.who);
     }
     let mut bounced: HashMap<&str, (u64, u64)> = HashMap::new();
     for v in visits.values() {
@@ -471,21 +535,22 @@ pub fn web(c: &Connection, project: &str, tz: Tz, q: &Query, now: i64) -> rusqli
     Ok(json!({"now": nums, "before": headline(&old).0, "lists": lists, "chart": chart, "chart_before": before["series"], "online": online, "partial": partial, "n_considered": data.len()}))
 }
 
-struct Visit {
+struct Visit<'a> {
+    who: &'a str,
     first: i64,
     last: i64,
     views: u32,
     entry: String,
 }
-impl Visit {
+impl Visit<'_> {
     /// One page and under ten seconds.
     fn bounced(&self) -> bool {
         self.views <= 1 && self.last - self.first < 10_000
     }
 }
 
-fn headline(data: &[Row]) -> (Value, HashMap<&str, Visit>) {
-    let mut v: HashMap<&str, Visit> = HashMap::new();
+fn headline(data: &[Row]) -> (Value, HashMap<&str, Visit<'_>>) {
+    let mut v: HashMap<&str, Visit<'_>> = HashMap::new();
     let mut who = HashSet::new();
     let mut views = 0u64;
     for x in data {
@@ -496,7 +561,7 @@ fn headline(data: &[Row]) -> (Value, HashMap<&str, Visit>) {
         }
         let key = if x.session.is_empty() { &x.person } else { &x.session };
         let e = v.entry(key).or_insert_with(|| Visit {
-            first: x.ts, last: x.ts, views: 0, entry: text(&serde_json::from_str::<Value>(&x.props).unwrap_or_default()["$pathname"]),
+            who: &x.person, first: x.ts, last: x.ts, views: 0, entry: text(&serde_json::from_str::<Value>(&x.props).unwrap_or_default()["$pathname"]),
         });
         e.last = x.ts;
         e.views += page as u32;

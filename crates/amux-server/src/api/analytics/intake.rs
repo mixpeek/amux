@@ -4,10 +4,10 @@
 //! in every page's source, so nothing here reads anything back but flag values.
 
 use super::store::{self, Event};
-use super::{blocking, flags, now_ms, Db, No, Res};
+use super::{blocking, channel, flags, health, links, now_ms, replay, Db, No, Res};
 use crate::api::AppState;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Extension};
+use axum::extract::{DefaultBodyLimit, Extension, Query as Q, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -31,11 +31,14 @@ pub fn routes() -> Router<AppState> {
         .route("/pub/t/batch/", cap())
         .route("/pub/t/flags/", flag())
         .route("/pub/t/decide/", flag())
+        .route("/pub/t/s/", post(replay::intake).options(preflight))
+        .route("/pub/t/r.js", get(recorder))
+        .route("/pub/t/c", get(settings))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
 /// Any website may send events, so any origin may call. No cookie is read or set.
-fn cors(mut r: Response) -> Response {
+pub fn cors(mut r: Response) -> Response {
     let h = r.headers_mut();
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("POST, OPTIONS"));
@@ -47,8 +50,32 @@ async fn preflight() -> Response {
     cors(StatusCode::NO_CONTENT.into_response())
 }
 async fn script() -> Response {
-    let mut r = cors(([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=3600"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], include_str!("a.js")).into_response());
+    js(include_str!("a.js"), "public, max-age=3600")
+}
+/// rrweb's recorder (MIT), which a.js asks for only on a visit that is being recorded.
+async fn recorder() -> Response {
+    js(include_str!("rrweb-record.js"), "public, max-age=86400")
+}
+fn js(text: &'static str, keep: &'static str) -> Response {
+    let mut r = cors(([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, keep), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], text).into_response());
     r.headers_mut().insert("cross-origin-resource-policy", HeaderValue::from_static("cross-origin"));
+    r
+}
+
+#[derive(serde::Deserialize)]
+struct Which {
+    k: String,
+}
+/// What a page should do: how many visits to record, and which surveys to show.
+async fn settings(Extension(db): Extension<Db>, Q(w): Q<Which>) -> Response {
+    let r = blocking(move || {
+        let c = db.read()?;
+        let Some(p) = store::project_by_key(&c, &w.k)? else { return Ok(json!({})) };
+        let b = super::project_body(&c, &p)?.unwrap_or_default();
+        Ok(json!({"replay": b["replay"].as_f64().unwrap_or(0.0), "surveys": health::live(&c, &p)?}))
+    }).await;
+    let mut r = cors(match r { Ok(v) => axum::Json(v).into_response(), Err(e) => e.into_response() });
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=120"));
     r
 }
 
@@ -63,7 +90,10 @@ pub async fn at_app(app: &str, method: &axum::http::Method, sub: &str, h: Header
     if method == Method::GET && sub == "a.js" {
         return script().await;
     }
-    if method != Method::POST || !["e/", "i/v0/e/", "capture/", "batch/", "flags/", "decide/"].contains(&sub) {
+    if method == Method::GET && sub == "r.js" {
+        return recorder().await;
+    }
+    if method != Method::POST || !["e/", "i/v0/e/", "capture/", "batch/", "flags/", "decide/", "s/"].contains(&sub) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else { return cors(StatusCode::PAYLOAD_TOO_LARGE.into_response()) };
@@ -78,7 +108,12 @@ pub async fn at_app(app: &str, method: &axum::http::Method, sub: &str, h: Header
         return cors(StatusCode::UNAUTHORIZED.into_response());
     }
     let db = Extension(super::shared().clone());
-    if sub == "flags/" || sub == "decide/" { decide(db, body).await } else { capture(db, h, body).await }
+    match sub {
+        "flags/" | "decide/" => decide(db, body).await,
+        "s/" => replay::intake(db, h, body).await,
+        // Tracked links go to our own websites, never into an app's page.
+        _ => take(db, None, h, body).await,
+    }
 }
 
 /// The body as JSON: plain, gzipped, or a base64 form field, as the libraries send it.
@@ -138,7 +173,10 @@ pub fn events(v: Value, now: i64) -> Res<(String, Vec<Event>)> {
         if key.is_empty() {
             key = props.get("token").and_then(Value::as_str).unwrap_or("").to_string();
         }
-        props.remove("token");
+        // The server says these; a page that sends them is guessing.
+        for k in ["token", "$ip", "$channel", "$source", "$medium", "$campaign", "$link", "$link_kind", "$link_ref", "$contact"] {
+            props.remove(k);
+        }
         for k in ["$set", "$set_once"] {
             if e[k].is_object() {
                 props.insert(k.into(), e[k].take());
@@ -175,7 +213,10 @@ pub fn events(v: Value, now: i64) -> Res<(String, Vec<Event>)> {
     Ok((key, out))
 }
 
-async fn capture(Extension(db): Extension<Db>, h: HeaderMap, body: Bytes) -> Response {
+async fn capture(State(st): State<AppState>, db: Extension<Db>, h: HeaderMap, body: Bytes) -> Response {
+    take(db, Some(st), h, body).await
+}
+async fn take(Extension(db): Extension<Db>, st: Option<AppState>, h: HeaderMap, body: Bytes) -> Response {
     let r = async {
         let (key, mut list) = events(decode(&body)?, now_ms())?;
         // Cloudflare says which country a visitor is in, on analytics' own domain.
@@ -196,6 +237,16 @@ async fn capture(Extension(db): Extension<Db>, h: HeaderMap, body: Bytes) -> Res
                 return Ok(Err(No(StatusCode::FORBIDDEN, "other_site", "This key belongs to another website.".into())));
             }
             if !bot {
+                // Read only when a visit came by a tracked link. amux's database being busy
+                // costs the link's name, never the event.
+                if let Some(st) = st.filter(|_| list.iter().any(|e| !e.props[links::PARAM].is_null())) {
+                    if let Err(e) = st.store.read().map_err(|e| e.to_string()).and_then(|c| links::resolve(&c, &mut list).map_err(|e| e.to_string())) {
+                        tracing::warn!(project = %p, error = %e, verdict = "analytics_link_unread", measured = false, n_considered = list.len(), "a tracked link was not looked up");
+                    }
+                }
+                for p in list.iter_mut().filter(|e| e.event == "$pageview").filter_map(|e| e.props.as_object_mut()) {
+                    channel::stamp(p);
+                }
                 db.write(|c| store::add(c, &p, &list))?;
                 super::prune(&db, &p);
             }

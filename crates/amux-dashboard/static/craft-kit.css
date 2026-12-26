@@ -41,3 +41,8 @@
 /* A heatmap: the live page under a see-through picture of its clicks. The page never takes a click. */
 .ck-heat { max-height:75vh; overflow:auto; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--bg-inset); }
 .ck-heat-page { position:relative; overflow:hidden; margin:0 auto; } .ck-heat-page iframe { position:absolute; inset:0 auto auto 0; border:0; transform-origin:0 0; pointer-events:none; background:var(--on-solid); } .ck-heat-page canvas { position:absolute; inset:0; width:100%; height:100%; }
+.ck-mark { stroke:var(--s2); stroke-dasharray:2 3; }
+.ck-sections { display:flex; flex-direction:column; gap:var(--space-2); align-items:flex-start; min-width:0; } .ck-sections > select { width:100%; }
+.ck-replay { min-height:240px; overflow-x:auto; } .ck-replay .rr-player { max-width:100%; box-shadow:none; }
+.ck-is-good { color:var(--green); } .ck-is-fair { color:var(--yellow); } .ck-is-poor { color:var(--red); }
+@media (max-width:600px) { .ck-tools { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; } .ck-tools > * { flex:0 0 auto; } }

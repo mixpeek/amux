@@ -126,7 +126,7 @@ fn the_libraries_shapes_all_decode() {
 fn a_rollout_only_grows_and_is_fair() {
     let mut f = flags::Flag { key: "new-home".into(), on: true, groups: vec![flags::Group { percent: 30.0, ..Default::default() }], ..Default::default() };
     let none = serde_json::Map::new();
-    let on = |f: &flags::Flag| (0..4000).filter(|i| flags::value(f, &format!("p{i}"), &none) == json!(true)).collect::<Vec<_>>();
+    let on = |f: &flags::Flag| (0..4000).filter(|i| flags::value(f, &format!("p{i}"), &none, &|_| false) == json!(true)).collect::<Vec<_>>();
     let small = on(&f);
     assert!((1080..1320).contains(&small.len()), "{}", small.len());
     f.groups[0].percent = 60.0;
@@ -154,8 +154,13 @@ async fn events_arrive_with_a_key_and_nothing_reads_back() {
     assert_eq!(r["events"].as_array().unwrap().len(), 1, "the same event sent twice is one event");
     let flag = json!({"kind": "flag", "body": {"key": "beta", "on": true, "groups": [{"percent": 100, "filters": [{"key": "plan", "op": "is", "value": "pro"}]}]}});
     let w: &[(&str, &str)] = &[("content-type", "application/json"), ("x-amux-session", "helper")];
-    assert_eq!(call(&app, "POST", &format!("/api/analytics/{id}/saved"), w, Some(flag.clone())).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&app, "POST", &format!("/api/analytics/{id}/saved"), P, Some(flag)).await.0, StatusCode::OK);
+    // A worker runs a flag, and what it changed for visitors is written down with its name.
+    assert_eq!(call(&app, "POST", &format!("/api/analytics/{id}/saved"), w, Some(flag)).await.0, StatusCode::OK);
+    let (_, r) = call(&app, "GET", &format!("/api/analytics/{id}/saved?kind=note"), P, None).await;
+    assert_eq!((&r["saved"][0]["body"]["text"], &r["saved"][0]["body"]["by"]), (&json!("flag beta on"), &json!("helper")));
+    // What destroys data stays with a person.
+    assert_eq!(call(&app, "DELETE", &format!("/api/analytics/{id}"), w, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "PATCH", &format!("/api/analytics/{id}"), w, Some(json!({"keep_days": 1}))).await.0, StatusCode::FORBIDDEN);
     let (_, r) = call(&app, "POST", "/pub/t/flags/", P, Some(json!({"api_key": key, "distinct_id": "a", "person_properties": {"plan": "pro"}}))).await;
     assert_eq!(r["featureFlags"]["beta"], true);
     let (_, r) = call(&app, "POST", "/pub/t/flags/", P, Some(json!({"api_key": key, "distinct_id": "a"}))).await;
@@ -166,7 +171,7 @@ async fn events_arrive_with_a_key_and_nothing_reads_back() {
     for bad in ["DELETE FROM events", "ATTACH '/etc/hosts' AS x", "SELECT nope"] {
         assert_eq!(call(&app, "POST", &path, P, ask(bad)).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
-    assert_eq!(call(&app, "POST", &path, w, ask("SELECT 1")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "POST", &path, w, ask("SELECT 1 n")).await.1["rows"], json!([[1]]));
 }
 
 #[test]
@@ -272,13 +277,18 @@ fn an_ab_test_counts_wins_after_seeing_it_and_says_when_it_cannot_tell() {
     let (_d, db) = with(&list);
     let c = db.read().unwrap();
     let r = query::Range { from: 0, to: i64::MAX };
-    let order = ["control".to_string(), "b".to_string()];
-    let ask = |flag: &str| visual::test(&c, "p", &visual::TestQuery { flag: flag.into(), goal: step("buy", ""), days: 7 }, &order, &r).unwrap();
+    let order = [("control".to_string(), 50.0), ("b".to_string(), 50.0)];
+    let ask = |flag: &str| visual::test(&c, "p", &visual::TestQuery { flag: flag.into(), goal: step("buy", ""), more: vec![step("buy", "total")], days: 7, ..Default::default() }, &order, &r).unwrap();
     let v = ask("hero");
     let (a, b) = (&v["versions"][0], &v["versions"][1]);
     assert_eq!((&a["people"], &a["done"], &b["people"], &b["done"], &v["mixed"]), (&json!(200), &json!(20), &json!(201), &json!(40), &json!(1)));
     // z = 2.78 for 20 of 200 against 40 of 201.
     assert!((b["p"].as_f64().unwrap() - 0.0055).abs() < 0.001, "{}", b["p"]);
+    let range = &b["range"];
+    assert!(b["chance"].as_f64().unwrap() > 0.99 && (range[0].as_f64().unwrap() + 0.007).abs() < 0.01 && range[1].as_f64().unwrap() > 1.9, "{b}");
+    // 16 x 0.1 x 0.9 / (0.2 x 0.1)^2 = 3600, and a little more for the sample's own spread.
+    assert!((3600..3650).contains(&v["needed"].as_u64().unwrap()), "{}", v["needed"]);
+    assert!(v["split_p"].as_f64().unwrap() > 0.9 && v["more"][0]["versions"][1]["done"] == 40);
     assert_eq!(ask("footer")["versions"][1]["p"], Value::Null, "one person proves nothing");
 }
 
@@ -288,4 +298,175 @@ fn a_posthog_library_flag_call_is_an_exposure_only_when_it_names_a_version() {
     let (_, e) = intake::events(call(json!("b")), H).unwrap();
     assert_eq!((e[0].event.as_str(), &e[0].props["$flag"], &e[0].props["$variant"]), ("$exposure", &json!("hero"), &json!("b")));
     assert!(intake::events(call(json!(true)), H).unwrap().1.is_empty());
+}
+
+#[test]
+fn ids_joined_one_after_another_are_one_person() {
+    let d = t("2027-01-05T15:00:00Z");
+    let join = |anon: &str| json!({"$anon_distinct_id": anon});
+    let (_d, db) = with(&[
+        ("ours", "$pageview", d, json!({"$pathname": "/"})),
+        ("theirs", "$join", d + 1, join("ours")),
+        ("ada", "$identify", d + 2, join("theirs")),
+        ("theirs", "$join", d + 3, join("phone")),
+        ("phone", "$pageview", d + 4, json!({"$pathname": "/"})),
+        ("ada", "$pageview", d + 5, json!({"$pathname": "/"})),
+    ]);
+    let c = db.read().unwrap();
+    let ids: Vec<String> = c.prepare("SELECT id FROM people").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(ids, ["ada"]);
+    let r = query::Range { from: 0, to: i64::MAX };
+    let who: std::collections::HashSet<String> = query::rows(&c, "p", &[], &[], &r).unwrap().0.into_iter().map(|x| x.person).collect();
+    assert_eq!(who.len(), 1, "{who:?}");
+}
+
+/// A view that came from outside, as intake stores it.
+fn came(host: &str, campaign: &str) -> Value {
+    let mut p = json!({"$host": "a.io", "$referring_domain": host, "$pathname": "/", "$entry": true});
+    if !campaign.is_empty() {
+        p["utm_campaign"] = json!(campaign);
+        p["utm_source"] = json!(host);
+        p["utm_medium"] = json!("social");
+    }
+    let Value::Object(mut m) = p else { unreachable!() };
+    channel::stamp(&mut m);
+    Value::Object(m)
+}
+
+#[test]
+fn credit_goes_to_what_brought_them_and_direct_only_when_it_is_all_there_was() {
+    use attribution::{report, weights, Ask, Goal};
+    let d = |n: i64| t("2027-01-05T15:00:00Z") + n * 24 * H;
+    let (_d, db) = with(&[
+        ("a", "$pageview", d(0), came("google.com", "")), ("a", "$pageview", d(1), came("linkedin", "launch")), ("a", "$pageview", d(2), came("$direct", "")), ("a", "paid", d(2) + 1, json!({"usd": "40"})),
+        ("b", "$pageview", d(1), came("$direct", "")), ("b", "paid", d(1) + 1, json!({"usd": 10})),
+        ("old", "$pageview", d(-60), came("google.com", "")), ("old", "paid", d(1), json!({"usd": 5})),
+        ("srv", "paid", d(1), json!({"usd": 1})),
+        ("look", "$pageview", d(1), came("google.com", "")),
+    ]);
+    let c = db.read().unwrap();
+    let goal = [Goal { name: "Paid".into(), step: step("paid", ""), value_prop: "usd".into(), ..Default::default() }];
+    let r = query::Range { from: d(-1), to: d(3) };
+    let ask = |model: &str, by: &str| report(&c, "p", &goal, &Ask { model: model.into(), by: by.into(), window: 30, ..Default::default() }, &r).unwrap();
+    let get = |v: &Value, k: &str| v["rows"].as_array().unwrap().iter().find(|x| x["name"] == k).map(|x| (x["done"].as_f64().unwrap(), x["value"].as_f64().unwrap()));
+    let last = ask("last", "channel");
+    assert_eq!((get(&last, "Organic Social"), get(&last, "Direct"), get(&last, "Organic Search")), (Some((1.0, 40.0)), Some((1.0, 10.0)), Some((0.0, 0.0))));
+    assert_eq!((get(&last, "(not known)"), &last["not_known"], &last["value"]), (Some((2.0, 6.0)), &json!(2), &json!(56.0)), "a server's event, and one outside the window");
+    assert_eq!(get(&ask("first", "channel"), "Organic Search"), Some((1.0, 40.0)));
+    assert_eq!(get(&ask("linear", "campaign"), "launch"), Some((0.5, 20.0)));
+    assert_eq!(last["paths"][0]["n"], 1);
+    for m in attribution::MODELS {
+        for n in 1..6 {
+            let at: Vec<i64> = (0..n).map(d).collect();
+            assert!((weights(m, &at, d(9), 30 * 24 * H).iter().sum::<f64>() - 1.0).abs() < 1e-9, "{m} {n} gives out exactly one");
+        }
+    }
+}
+
+#[test]
+fn a_group_works_as_a_filter_a_split_and_a_flag() {
+    use cohorts::{who, Cohort, Rule};
+    let now = now_ms();
+    let (_d, db) = with(&[
+        ("ada", "$identify", now - 3 * H, json!({"$set": {"plan": "pro", "email": "Ada@x.io"}})), ("ada", "use", now - H, json!({})), ("ada", "use", now - 2 * H, json!({})),
+        ("bo", "$identify", now - 3 * H, json!({"$set": {"plan": "free"}})), ("bo", "use", now - H, json!({})),
+        ("cy", "$identify", now - 3 * H, json!({"$set": {"plan": "pro"}})),
+    ]);
+    let rule = |kind: &str, times: u32| Rule { kind: kind.into(), step: step("use", ""), times, days: 7, ..Default::default() };
+    let pro = Rule { kind: "is".into(), filter: Filter { key: "plan".into(), op: "is".into(), value: "pro".into() }, ..Default::default() };
+    let c = db.read().unwrap();
+    let get = |g: Cohort| { let mut v: Vec<String> = who(&c, "p", &g, now).unwrap().into_iter().collect(); v.sort(); v };
+    assert_eq!(get(Cohort { rules: vec![rule("did", 2)], ..Default::default() }), ["ada"]);
+    assert_eq!(get(Cohort { rules: vec![rule("did_not", 0)], ..Default::default() }), ["cy"]);
+    assert_eq!(get(Cohort { rules: vec![rule("did", 1), pro.clone()], ..Default::default() }), ["ada"]);
+    assert_eq!(get(Cohort { any: true, rules: vec![rule("did", 2), pro.clone()], people: vec!["ada@x.io".into()], ..Default::default() }), ["ada", "cy"]);
+    let g = json!({"name": "Pro users", "rules": [rule("did", 1), pro]});
+    db.write(|c| c.execute("INSERT INTO saved VALUES('grp1','p','cohort',1,?1)", [g.to_string()])).unwrap();
+    let ask = |f: Filter, by: &str| query::run(&c, "p", Tz::UTC, &Query { kind: "trends".into(), days: 2, steps: vec![step("use", "")], filters: vec![f], breakdown: by.into(), ..Default::default() }, now).unwrap();
+    let f = |key: &str, op: &str, value: &str| Filter { key: key.into(), op: op.into(), value: value.into() };
+    assert_eq!(ask(f("$cohort", "is", "grp1"), "")["n_considered"], 2);
+    assert_eq!(ask(f("$cohort", "is_not", "grp1"), "")["n_considered"], 1);
+    assert_eq!(ask(f("$cohort", "is", "gone"), "")["n_considered"], 0, "a deleted group is nobody");
+    assert_eq!(ask(f("person.plan", "is", "free"), "")["n_considered"], 1);
+    assert_eq!(ask(f("", "", ""), "person.plan")["series"][0]["name"], "pro");
+    let flag = json!({"key": "x", "on": true, "groups": [{"percent": 100, "filters": [{"key": "$cohort", "op": "is", "value": "grp1"}]}]});
+    db.write(|c| c.execute("INSERT INTO saved VALUES('fl','p','flag',1,?1)", [flag.to_string()])).unwrap();
+    let on = |p: &str| flags::answer(&c, "p", p, &Value::Null).unwrap()["featureFlags"]["x"].clone();
+    assert_eq!((on("ada"), on("bo")), (json!(true), json!(false)));
+}
+
+#[test]
+fn errors_group_by_where_and_a_fixed_one_that_happens_again_is_back() {
+    use health::{errors, print_of, set_fixed, vitals};
+    let d = t("2027-01-05T15:00:00Z");
+    let e = |msg: &str, file: &str| json!({"$pathname": "/", "$exception_list": [{"type": "TypeError", "value": msg, "stacktrace": {"type": "raw", "frames": [{"filename": "https://a.io/vendor.js", "function": "run"}, {"filename": file, "function": "save"}]}}]});
+    let plain = |m: &str| json!({"$exception_list": [{"type": "Error", "value": m}]});
+    assert_eq!(print_of(&e("x is null", "https://a.io/app-Ab12.js")), print_of(&e("y is null", "https://a.io/app-Cd34.js?v=2")), "a new build is the same place");
+    assert_eq!(print_of(&plain("order 55 failed")), print_of(&plain("order 81 failed")));
+    assert_ne!(print_of(&plain("order failed")), print_of(&plain("card failed")));
+    let (_d, db) = with(&[
+        ("a", "$exception", d, e("x", "/app.js")), ("b", "$exception", d + H, e("x", "/app.js")), ("a", "$exception", d, plain("other")),
+        ("a", "$web_vitals", d, json!({"$pathname": "/", "$web_vitals_LCP_value": 1000.0})), ("b", "$web_vitals", d, json!({"$pathname": "/", "$web_vitals_LCP_value": 5000.0, "$web_vitals_CLS_value": 0.02})),
+    ]);
+    let r = query::Range { from: 0, to: i64::MAX };
+    let state = || errors(&db.read().unwrap(), "p", &r).unwrap()["errors"][0].clone();
+    let one = state();
+    assert_eq!((&one["people"], &one["n"], &one["state"], &one["type"]), (&json!(2), &json!(2), &json!("open"), &json!("TypeError")));
+    let mark = |at: i64| db.write(|c| set_fixed(c, "p", one["print"].as_str().unwrap(), true, at)).unwrap();
+    mark(d + 2 * H);
+    assert_eq!(state()["state"], "fixed");
+    mark(d + 1);
+    assert_eq!(state()["state"], "back");
+    let v = vitals(&db.read().unwrap(), "p", &r).unwrap();
+    assert_eq!((&v["all"]["LCP"]["is"], &v["all"]["CLS"]["is"], &v["pages"][0]["path"]), (&json!("poor"), &json!("good"), &json!("/")));
+    let (_d, none) = with(&[]);
+    assert_eq!(vitals(&none.read().unwrap(), "p", &r).unwrap()["measured"], false);
+}
+
+#[test]
+fn a_survey_adds_up_its_answers() {
+    use health::{answers, Question, Survey};
+    let q = |kind: &str| Question { kind: kind.into(), ask: "?".into(), choices: vec!["A".into(), "B".into()], ..Default::default() };
+    let s = Survey { name: "s".into(), questions: vec![q("rating"), q("many"), q("text")], ..Default::default() };
+    assert_eq!(s.problem(), None);
+    let a = |n: i64| json!({"$survey_id": "s1", "$survey_response": n, "$survey_response_1": ["A", "B"], "$survey_response_2": "good"});
+    let (_d, db) = with(&[("a", "survey shown", 1, json!({"$survey_id": "s1"})), ("b", "survey shown", 1, json!({"$survey_id": "s1"})), ("c", "survey shown", 1, json!({"$survey_id": "s2"})),
+        ("a", "survey sent", 2, a(10)), ("b", "survey sent", 2, a(3)), ("b", "survey dismissed", 3, json!({"$survey_id": "s1"}))]);
+    let v = answers(&db.read().unwrap(), "p", "s1", &s, &query::Range { from: 0, to: i64::MAX }).unwrap();
+    assert_eq!((&v["shown"], &v["sent"], &v["dismissed"]), (&json!(2), &json!(2), &json!(1)));
+    assert_eq!((&v["questions"][0]["score"], &v["questions"][1]["tally"], &v["questions"][2]["n"]), (&json!(0.0), &json!({"A": 2, "B": 2}), &json!(2)));
+}
+
+/// End to end: a tagged email's link is opened, the visitor signs up, and the sequence
+/// gets the credit beside its sends and replies.
+#[tokio::test]
+async fn a_sequence_gets_the_visits_and_signups_its_links_brought() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = test_state();
+    let app = routes(dir.path().into()).with_state(st.clone());
+    let (_, r) = call(&app, "POST", "/api/analytics", P, Some(json!({"name": "Site", "tz": "UTC"}))).await;
+    let (id, key) = (r["project"]["id"].as_str().unwrap().to_string(), r["project"]["key"].as_str().unwrap().to_string());
+    let sec = chrono::Utc::now().timestamp() - 7200;
+    st.store.write_async(move |c| {
+        c.execute("INSERT INTO crm_sequences(id,name,created,updated) VALUES('SEQ-1','Founders',1,1)", [])?;
+        for (t, who) in [("TCH-1", "PPL-1"), ("TCH-2", "PPL-2")] {
+            c.execute("INSERT INTO crm_touches(id,contact_id,channel,action,body,status,sequence,step,done_at,created,updated) VALUES(?1,?2,'email','email','x','done','SEQ-1',1,?3,1,1)", params![t, who, sec])?;
+        }
+        c.execute("INSERT INTO tracked_links(token,url,kind,ref,contact,source,medium,campaign,content,created_at) VALUES('tok1','https://a.io/','touch','TCH-1','PPL-1','email','outbound','SEQ-1','step-1',1)", [])?;
+        Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+    }).await.unwrap();
+    let send = |event: &str, props: Value| json!({"api_key": key, "event": event, "distinct_id": "v1", "properties": props});
+    let batch = [send("$pageview", json!({"amx": "tok1", "$host": "a.io", "$pathname": "/", "$referring_domain": "$direct", "$entry": true, "$session_id": "s"})), send("signed_up", json!({"$contact": "PPL-99"}))];
+    for e in batch {
+        assert_eq!(call(&app, "POST", "/pub/t/e/", P, Some(e)).await.0, StatusCode::OK);
+    }
+    let goal = json!({"kind": "goal", "body": {"name": "Signed up", "step": {"event": "signed_up"}, "value": 39}});
+    assert_eq!(call(&app, "POST", &format!("/api/analytics/{id}/saved"), P, Some(goal)).await.0, StatusCode::OK);
+    let (_, r) = call(&app, "POST", &format!("/api/analytics/{id}/reach"), P, Some(json!({"days": 2}))).await;
+    let s = &r["sequences"][0];
+    assert_eq!((&s["name"], &s["sent"], &s["came"], &s["done"], &s["value"], &s["steps"][0]["came"]), (&json!("Founders"), &json!(2), &json!(1), &json!(1), &json!(39.0), &json!(1)), "{r}");
+    let (_, r) = call(&app, "POST", &format!("/api/analytics/{id}/attribution"), P, Some(json!({"days": 2}))).await;
+    assert_eq!((&r["rows"][0]["name"], &r["rows"][0]["done"]), (&json!("Outbound"), &json!(1.0)), "{r}");
+    let (_, r) = call(&app, "GET", &format!("/api/analytics/{id}/people/v1"), P, None).await;
+    assert_eq!(r["person"]["props"]["$contact"], "PPL-1", "who it was sent to, from the token and never from the page");
 }

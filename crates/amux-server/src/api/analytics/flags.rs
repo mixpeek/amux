@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 
-use super::query::Filter;
+use super::query::{Filter, Step};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +33,17 @@ pub struct Flag {
     pub variants: Vec<Variant>,
     /// Sent with the flag.
     pub payload: Value,
+    /// Set when the flag is an A/B test: what counts as a win.
+    pub test: Option<Test>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Test {
+    pub goal: Step,
+    /// Watched beside the goal.
+    pub more: Vec<Step>,
+    /// The smallest change worth finding, as a share of the rate now.
+    pub mde: f64,
 }
 
 impl Flag {
@@ -73,9 +84,9 @@ fn matches(f: &Filter, p: &Map<String, Value>) -> bool {
 }
 
 /// `false`, `true`, or the version's key.
-pub fn value(f: &Flag, person: &str, props: &Map<String, Value>) -> Value {
+pub fn value(f: &Flag, person: &str, props: &Map<String, Value>, in_group: &dyn Fn(&str) -> bool) -> Value {
     let here = place(&f.key, person, "") * 100.0;
-    if !f.on || !f.groups.iter().any(|g| here <= g.percent && g.percent > 0.0 && g.filters.iter().filter(|x| !x.key.is_empty()).all(|x| matches(x, props))) {
+    if !f.on || !f.groups.iter().any(|g| here <= g.percent && g.percent > 0.0 && g.filters.iter().filter(|x| !x.key.is_empty()).all(|x| if x.key == super::cohorts::KEY { in_group(&x.value) != (x.op == "is_not") } else { matches(x, props) })) {
         return json!(false);
     }
     let (at, mut sum) = (place(&f.key, person, "variant") * 100.0, 0.0);
@@ -94,9 +105,12 @@ pub fn answer(c: &Connection, project: &str, person: &str, given: &Value) -> rus
     let mut props: Map<String, Value> = stored.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     props.extend(given.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
     let list: Vec<String> = c.prepare("SELECT body FROM saved WHERE project=?1 AND kind='flag'")?.query_map([project], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let me: String = c.query_row("SELECT person FROM aliases WHERE project=?1 AND anon=?2", params![project, person], |r| r.get(0)).optional()?.unwrap_or_else(|| person.into());
+    // A group that can't be read has nobody in it.
+    let in_group = |id: &str| super::cohorts::members(c, project, id).is_ok_and(|m| m.contains(&me));
     let (mut flat, mut full, mut payloads) = (Map::new(), Map::new(), Map::new());
     for f in list.iter().filter_map(|b| serde_json::from_str::<Flag>(b).ok()) {
-        let v = value(&f, person, &props);
+        let v = value(&f, person, &props, &in_group);
         let on = v != json!(false);
         let payload = if on && !f.payload.is_null() { json!(f.payload.to_string()) } else { Value::Null };
         if !payload.is_null() {
