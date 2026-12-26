@@ -39,7 +39,7 @@ def weight(files, repo, pressure=None, owner=None):
         return w
     import land_gate as g
     # AMUX_LAND_GATE_PRESSURE pins the reading (tests).
-    level = pressure() if pressure else (os.environ.get("AMUX_LAND_GATE_PRESSURE") or g.memory_level())
+    level = pressure() if pressure else (os.environ.get("AMUX_LAND_GATE_PRESSURE") or g.host_level())
     g.owner_tier_mode(repo, files, owner=owner)
     why = g.ci_rust_reason({"pressure": level}, None)
     if why:
