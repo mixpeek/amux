@@ -16032,19 +16032,19 @@ function _homeGroupedHtml(items, allKey, redraw) {
   if (_home.q) items = items.filter(x => (x.title + ' ' + x.line + ' ' + (x.find || '') + ' ' + _madeByText(x.by)).toLowerCase().includes(_home.q));
   if (!items.length) return '<div class="home-none">Nothing matches</div>';
   const today = new Date().toDateString();
-  const sorted = items.slice().sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.at - a.at));
+  const sorted = items.slice().sort((a, b) => (!!b.pinned - !!a.pinned) || (b.needs - a.needs) || (b.working - a.working) || (b.at - a.at));
   const shown = _home[allKey] ? sorted : sorted.slice(0, 30);
   // One group per heading.
   const groups = [];
   for (const x of shown) {
-    const g = x.needs ? 'Needs you' : x.working || new Date(x.at || 0).toDateString() === today ? 'Today' : 'Older';
+    const g = x.pinned ? 'Pinned' : x.needs ? 'Needs you' : x.working || new Date(x.at || 0).toDateString() === today ? 'Today' : 'Older';
     if (!groups.length || groups[groups.length - 1].name !== g) groups.push({ name: g, rows: [] });
     groups[groups.length - 1].rows.push(x);
   }
   const rows = groups.map(g => {
     return '<div class="home-group"><span>' + g.name + '</span></div>'
       + g.rows.map(x => '<div class="home-line' + (x.working ? ' busy' : '') + '"><button type="button" class="home-row"' + (_madeByTitle(x.by) ? ' title="' + esc(_madeByTitle(x.by)) + '"' : '') + ' ' + x.attrs + '>'
-      + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + esc(x.title) + '</span>'
+      + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + (x.pinned ? '<span class="pin-icon">' + _icon('pin') + '</span> ' : '') + esc(x.title) + '</span>'
       + (x.at && !x.working && !x.noWhen ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
       + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : '')
@@ -16148,7 +16148,7 @@ function _homeRenderWork() {
     const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
     const landing = !needs && !working && s.landing > 0;
     const roll = _reqRollupLine((_reqRollups[s.name] || {}).v);
-    return { at, needs, working, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
+    return { at, needs, working, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
@@ -16263,7 +16263,7 @@ function _homeTerm(name) {
 }
 function _workMenu(e, name) {
   const s = _workRows().find(x => x.name === name); if (!s) return;
-  const go = { 'work-track': _workTrack, rename: _workRename, model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
+  const go = { pin: _workPin, 'work-track': _workTrack, rename: _workRename, model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
   _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })), s.created_by);
 }
 // The live list can trail a loaded server by half a minute, so what was just
@@ -16273,6 +16273,18 @@ function _workRows() {
   const live = (sessions || []).filter(s => s.work);
   for (const n of Object.keys(p)) if (now - p[n].at > 180000 || (!p[n].gone && live.some(s => s.name === n && (s.running || (s.archived && p[n].row?.pending !== 'starting'))))) delete p[n];
   return Object.values(p).filter(x => x.row).map(x => x.row).concat(live.filter(s => !p[s.name]));
+}
+// The pin is the Workers list's own (CC_PINNED). A row just started or ended is
+// drawn from `pend`, so that copy flips too; the open terminal is its own page,
+// so the list around it is told to read again.
+async function _workPin(name) {
+  const row = ((_home.pend || {})[name] || {}).row, live = (sessions || []).find(s => s.name === name);
+  if (row && row !== live) row.pinned = !row.pinned;
+  await togglePin(name);
+  const now = (sessions || []).find(s => s.name === name);
+  if (row && now) row.pinned = !!now.pinned;
+  if (activeView === 'home') _homeRenderWork();
+  try { if (window.parent !== window) window.parent.fetchSessions?.(); } catch (e) { console.warn('[home] the list around this terminal was not told', e); }
 }
 async function _workDelete(name) {
   const s = _workRows().find(x => x.name === name) || {};
@@ -16289,14 +16301,16 @@ async function _workDelete(name) {
 function _workActions(s) {
   const n = escJs(s.name);
   return [
+    { key: 'pin', icon: _icon('pin'), label: s.pinned ? 'Unpin' : 'Pin to top', run: "_workPin('" + n + "')" },
     { key: 'rename', icon: _icon('pencil'), label: 'Rename', run: "_workRename('" + n + "')" },
-    { key: 'work-track', icon: _icon('pin'), label: s.work_for ? 'Tracked under ' + s.work_for : 'Track under a worker', run: "_workTrack('" + n + "')" },
+    { key: 'work-track', icon: _icon('link'), label: s.work_for ? 'Tracked under ' + s.work_for : 'Track under a worker', run: "_workTrack('" + n + "')" },
     { key: 'model', icon: _icon('cpu'), label: 'Change model', run: "_workEdit('" + n + "','model')" },
     { key: 'provider', icon: _icon('arrow-left-right'), label: 'Change provider', run: "_workEdit('" + n + "','provider')" },
     { key: 'work-promote', icon: _icon('arrow-up'), label: 'Promote to a worker', run: "_workPromote('" + n + "')" },
     { key: 'work-export', icon: _icon('send'), label: 'Send to a worker', run: "_workExport('" + n + "')" },
     s.running && !s.archived ? { key: 'work-end', icon: _icon('circle-stop'), label: 'End now', run: "_workEnd('" + n + "')" } : null,
-    { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, run: "_workDelete('" + n + "')" },
+    // The server refuses to delete a pinned worker, as on the Workers list.
+    s.pinned ? null : { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, run: "_workDelete('" + n + "')" },
   ].filter(Boolean);
 }
 // THE MODEL PICKER beside Send. For a chat that is open it changes that chat; with

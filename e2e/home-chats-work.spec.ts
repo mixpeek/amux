@@ -386,6 +386,40 @@ test('a tracked job uses the chosen folder only when it is not a copy of the rep
   expect(sent[1]).toMatchObject({ worker: 'zz-crm', checkout: 'scratch', dir: '/tmp/zz-picked' });
 });
 
+test('a terminal is pinned to the top of the list from its menu, and unpinned', async ({ page }, info) => {
+  await boot(page, 'work');
+  // The server's own answer: the list says what the last toggle stored.
+  let pinned = false;
+  const sent: any[] = [];
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: SESSIONS.map(s => s.name === 'zz-done' ? { ...s, pinned } : s) }));
+  await page.route(/\/api\/sessions\/zz-done\/config$/, r => { sent.push(r.request().postDataJSON()); pinned = !pinned; return r.fulfill({ json: { ok: true } }); });
+  const titles = page.locator('#home-list .home-row-title'), groups = page.locator('#home-list .home-group > span');
+  const more = page.locator('.home-more[data-work="zz-done"]'), act = (k: string) => page.locator(`#file-ctx-menu [data-act="${k}"]`);
+  await page.locator('#home-list [data-work="zz-done"].home-row').hover();
+  await more.click();
+  await expect(act('delete')).toHaveCount(1);
+  await expect(act('pin')).toContainText('Pin to top');
+  await act('pin').click();
+  await expect(titles, 'above one that needs the owner').toHaveText([/Convert the video/, 'Fix the invoice', 'Rename the photos']);
+  await expect(groups).toHaveText(['Pinned', 'Needs you', 'Today']);
+  await expect(titles.first().locator('.pin-icon')).toBeVisible();
+  await expect.poll(() => sent).toEqual([{ toggle_pin: true }]);
+  await page.screenshot({ path: info.outputPath('work-pinned.png') });
+
+  // Kept by the server, so a reload shows it first too.
+  await page.reload();
+  await page.waitForFunction(() => (window as any).eval('typeof sessions !== "undefined" && sessions.length === 4'));
+  await page.evaluate(() => (window as any).switchView('home'));
+  await expect(titles.first()).toContainText('Convert the video');
+  await page.locator('#home-list [data-work="zz-done"].home-row').hover();
+  await more.click();
+  await expect(act('delete'), 'the server refuses to delete a pinned one').toHaveCount(0);
+  await expect(act('pin')).toContainText('Unpin');
+  await act('pin').click();
+  await expect(titles).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
+  await expect(groups).toHaveText(['Needs you', 'Today', 'Older']);
+});
+
 test('a terminal is tracked under a worker later, from its menu', async ({ page }) => {
   await boot(page, 'work');
   let tracked: any = null;

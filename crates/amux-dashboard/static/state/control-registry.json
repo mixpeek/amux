@@ -10140,6 +10140,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workPin": {
+      "kind": "command._workPin",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workPromote": {
       "kind": "command._workPromote",
       "feedback_required": true,

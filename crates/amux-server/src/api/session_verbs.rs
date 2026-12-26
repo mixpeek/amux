@@ -32731,7 +32731,10 @@ async fn post_dispatch(
                 );
             }
             let cfg = parse_env(name);
-            if cfg.get("CC_PINNED") == Some("1") && !is_session_blocked(name) {
+            // On a Work terminal a pin is only its place in the list: "End now"
+            // is this verb, keeps the conversation, and must still work.
+            let pin_holds = cfg.get("CC_PINNED") == Some("1") && !env_flag_on(cfg.get("CC_WORK"));
+            if pin_holds && !is_session_blocked(name) {
                 return jresp(
                     StatusCode::FORBIDDEN,
                     json!({"error": "cannot archive pinned session — unpin first"}),
@@ -55323,6 +55326,14 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         // Pinned guard fires first.
         let (st, v) = call(&app, "POST", "/api/sessions/probe/delete", None).await;
         assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+        let (st, v) = call(&app, "POST", "/api/sessions/probe/archive", None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+        // A pinned Work terminal still ends, and keeps its pin.
+        std::fs::write(env_path("pinned-work"), "CC_WORK=\"1\"\nCC_PINNED=\"1\"\n").unwrap();
+        let (st, v) = call(&app, "POST", "/api/sessions/pinned-work/archive", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let ended = parse_env("pinned-work");
+        assert_eq!((ended.get("CC_ARCHIVED"), ended.get("CC_PINNED")), (Some("1"), Some("1")));
         let (_, _) = call(
             &app,
             "PATCH",
