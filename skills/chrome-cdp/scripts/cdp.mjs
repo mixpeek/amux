@@ -1290,6 +1290,30 @@ DAEMON IPC (for advanced use / scripting)
   The socket disappears after 20 min of inactivity or when the tab closes.
 `;
 
+// A worker reads and drives web pages in amux's browser, then on the computer.
+// The owner, 2026-12-24: "Ideally no cdp just computer and browser use", and two
+// days later a worker was still filling in a form here, because only the words of
+// a skill said not to. So a worker is refused in the owner's own Chrome, unless it
+// names the message in which the owner asked for it. Opening a tab, saving its
+// sign-in into an amux profile and closing it stay: that is how a login is copied.
+// amux's own browsers (CDP_PORT, AMUX_PROFILE) have their own reason and audit.
+const DRIVES = new Set(['snap', 'snapshot', 'eval', 'shot', 'screenshot', 'html', 'nav', 'navigate',
+  'net', 'network', 'click', 'clickxy', 'type', 'loadall', 'evalraw']);
+export function ownersChromeRefusal(cmd, args = [], env = process.env) {
+  if (!DRIVES.has(cmd) || !env.AMUX_SESSION || env.CDP_PORT || env.AMUX_PROFILE) return null;
+  // `gnb auth` (skills/google-notebook.md) copies a sign-in this way.
+  if (cmd === 'evalraw' && args[1] === 'Network.getAllCookies') return null;
+  if (/\bMSG-\d+/.test(env.AMUX_CDP_REASON || '')) return null;
+  return [
+    `cdp ${cmd}: not run. Workers do not use the owner's Chrome for web pages (verdict=cdp_worker_refused).`,
+    `  1. The browser:       amux browser route start '{"url":"https://..."}'   then: state, shot, action`,
+    `  2. If it cannot:      amux browser route advance '{"reason":"what it could not do"}'   the same page on the computer`,
+    '  Signed in only in the owner\'s Chrome?   amux browser sync <url> --reason "MSG-<id>: the owner says he is signed in"',
+    '  The owner asked for their own Chrome?    AMUX_CDP_REASON="MSG-<id>: their words" before this command',
+    '  Then close what you opened here:         amux cdp close-mine',
+  ].join('\n');
+}
+
 const NEEDS_TARGET = new Set([
   'snap','snapshot','eval','shot','screenshot','html','nav','navigate',
   'net','network','click','clickxy','type','loadall','evalraw','save-profile',
@@ -1376,6 +1400,12 @@ async function main() {
     } catch { console.log('relay not running (it starts on the next command that needs Chrome)'); }
     return;
   }
+
+  const refusal = ownersChromeRefusal(cmd, args);
+  if (DRIVES.has(cmd) && WORKER && !process.env.CDP_PORT && !process.env.AMUX_PROFILE) {
+    helperLog({ verdict: refusal ? 'cdp_worker_refused' : 'cdp_worker_allowed', cmd, session: WORKER, reason: (process.env.AMUX_CDP_REASON || '').slice(0, 300) });
+  }
+  if (refusal) { console.error(refusal); process.exit(4); }
 
   // Every real command counts as driving. Placed after the daemon branch so the
   // long-lived daemon does not send one per poll, and before the help/usage

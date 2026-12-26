@@ -20891,9 +20891,9 @@ cmd_cdp() {
   if [ $# -eq 0 ]; then
     node "$script" 2>&1 | sed -n '1,30p'
     echo
-    echo "The owner's Chrome carries his live sign-ins. Start with: amux cdp list; then amux cdp open <url>, amux cdp eval <target> <js>, amux cdp shot <target>."
+    echo "The owner's Chrome carries his live sign-ins, and is for the owner's own use."
     echo "Stop at any password, CAPTCHA or 2-step prompt: that is the owner's."
-    echo "Workers: use amux browser route, then amux browser route advance (the computer)."
+    echo "Workers: use amux browser route, then amux browser route advance (the computer). Reading or driving a page here is refused without the message in which the owner asked for it."
     return 0
   fi
   node "$script" "$@"

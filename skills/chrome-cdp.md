@@ -13,7 +13,14 @@ Control the user's **live Chrome browser** via Chrome DevTools Protocol. Connect
 The owner, 2026-12-24: "Ideally no cdp just computer and browser use". Use
 `amux browser route start|state|shot|action`, then `amux browser route advance`
 to move the page to the computer. Run this CLI only when the owner asks for
-their own Chrome, and say so:
+their own Chrome. A worker's `eval`, `shot`, `click`, `type` and the like are refused
+there (`cdp_worker_refused`) unless it names that message:
+
+```bash
+AMUX_CDP_REASON="MSG-<id>: <the owner's words>" amux cdp eval <target> "document.title"
+```
+
+For one of amux's own browsers, say why the route cannot do it:
 
 ```bash
 AMUX_CDP_REASON="<why the route cannot do it>" AMUX_PROFILE=<profile> node skills/chrome-cdp/scripts/cdp.mjs list

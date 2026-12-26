@@ -96,7 +96,7 @@ Exercise it in the real UI before `verified`. Tests, API calls and greps justify
 `done` at most.
 
 ```bash
-node skills/chrome-cdp/scripts/cdp.mjs shot <target>
+amux browser route start '{"url":"<page>"}' && amux browser route shot
 ```
 
 Evidence is the screenshot path. **Look at the image.** "make sure u rview the

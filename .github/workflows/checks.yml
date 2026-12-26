@@ -189,7 +189,7 @@ jobs:
       # land, instead of reporting success (12-14: an approved Slack DM typed
       # six times into a composer that read back empty).
       - name: amux cdp outbound hold, type says when the text did not land, tabs run with focus emulation
-        run: node --test skills/chrome-cdp/scripts/cdp-outbound.test.mjs skills/chrome-cdp/scripts/cdp-type.test.mjs skills/chrome-cdp/scripts/cdp-focus.test.mjs skills/chrome-cdp/scripts/cdp-signin.test.mjs skills/chrome-cdp/scripts/profile-sync.test.mjs
+        run: node --test skills/chrome-cdp/scripts/cdp-outbound.test.mjs skills/chrome-cdp/scripts/cdp-type.test.mjs skills/chrome-cdp/scripts/cdp-focus.test.mjs skills/chrome-cdp/scripts/cdp-signin.test.mjs skills/chrome-cdp/scripts/cdp-worker.test.mjs skills/chrome-cdp/scripts/profile-sync.test.mjs
       # AF-1947: `amux browser for` loads the page in the profile and exits 3
       # when the session there is dead, instead of trusting cookie names.
       - name: amux browser for checks the live session
