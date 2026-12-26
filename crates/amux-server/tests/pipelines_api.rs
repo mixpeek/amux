@@ -53,7 +53,11 @@ async fn get(app: &axum::Router, uri: &str, who: Option<&str>) -> (StatusCode, V
 }
 
 async fn put_budget(app: &axum::Router, body: &Value, who: Option<&str>) -> (StatusCode, Value) {
-    let b = Request::builder().method("PUT").uri("/api/pipelines/budgets").header(header::CONTENT_TYPE, "application/json").header(header::AUTHORIZATION, "Bearer owner-tok");
+    put_to(app, "/api/pipelines/budgets", body, who).await
+}
+
+async fn put_to(app: &axum::Router, uri: &str, body: &Value, who: Option<&str>) -> (StatusCode, Value) {
+    let b = Request::builder().method("PUT").uri(uri).header(header::CONTENT_TYPE, "application/json").header(header::AUTHORIZATION, "Bearer owner-tok");
     // A worker on the owner's machine can hold the owner's bearer; naming itself is what refuses it.
     let b = match who {
         Some(w) => b.header("x-amux-session", w),
@@ -174,6 +178,35 @@ async fn every_land_is_listed_with_who_where_and_when() {
     assert_eq!(said, [("MSG-22".into(), "Not started".into(), 0), ("MSG-21".into(), "On its way".into(), 1), ("MSG-13".into(), "Live".into(), 1)], "{m}");
     let (_, m) = get(&app, &format!("{q}&parts=asked"), Some("pw-gtm")).await;
     assert!(!m.to_string().contains("hide it"), "a peer does not read what an isolated worker was asked");
+    // A priority is set on the message, and every commit that cites it carries it.
+    let prio = |body: Value, who: Option<&'static str>| { let app = app.clone(); async move { put_to(&app, "/api/pipelines/priority", &body, who).await } };
+    let (s, p) = prio(json!({"message": "MSG-22", "state": "high", "why": "needed today"}), None).await;
+    assert_eq!((s, &p["priority"]["state"], &p["tell"]["worker"]), (StatusCode::OK, &json!("high"), &json!("pw-ops")), "{p}");
+    let (_, p) = prio(json!({"message": "MSG-22", "state": "high"}), None).await;
+    assert_eq!((&p["changed"], &p["tell"]), (&json!(false), &Value::Null), "said once for each change of setting");
+    let (s, p) = prio(json!({"sha": b, "repo": REPO, "state": "first"}), None).await;
+    assert_eq!((s, &p["keys"], &p["tell"]), (StatusCode::OK, &json!(["MSG-13"]), &Value::Null), "it has a commit, so nobody is messaged: {p}");
+    let (_, again) = get(&app, &q, None).await;
+    assert_eq!(row(&again, &b)["priority"]["state"], json!("first"), "the commit carries its message's setting");
+    let (_, m) = get(&app, &format!("{q}&parts=asked"), None).await;
+    let of = |id: &str| m["asked"]["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(id)).cloned().unwrap()["priority"]["state"].clone();
+    assert_eq!((of("MSG-22"), of("MSG-13"), of("MSG-21")), (json!("high"), json!("first"), Value::Null));
+    // A worker may give up its place. It may not take one, for itself or anybody.
+    assert_eq!(prio(json!({"message": "MSG-22", "state": "first"}), Some("pw-ops")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(prio(json!({"message": "MSG-22", "state": "low"}), Some("pw-gtm")).await.0, StatusCode::FORBIDDEN, "another worker's");
+    assert_eq!(prio(json!({"message": "MSG-22", "state": "low"}), Some("pw-ops")).await.0, StatusCode::OK);
+    assert_eq!(prio(json!({"message": "MSG-22", "state": null}), Some("pw-ops")).await.0, StatusCode::FORBIDDEN, "undoing low is raising");
+    let (_, log) = get(&app, "/api/pipelines/priority", None).await;
+    assert_eq!((&log["set"]["MSG-22"]["state"], &log["changes"][0]["by"], &log["changes"][0]["old"], log["n_considered"].as_u64()), (&json!("low"), &json!("pw-ops"), &json!("high"), Some(2)), "{log}");
+    // The land scripts' copy can be edited by anyone here. The server answers from its own record,
+    // for an isolated worker's land too, and puts the copy back.
+    put(&home, "pipelines/priority.json", &json!({"set": {"MSG-21": {"state": "first", "at": 1.0, "by": "owner"}}}).to_string());
+    let (s, said) = get(&app, "/api/pipelines/priority?keys=MSG-21,MSG-22", Some("pw-iso")).await;
+    assert_eq!((s, &said["set"]["MSG-21"], &said["set"]["MSG-22"]["state"]), (StatusCode::OK, &Value::Null, &json!("low")), "{said}");
+    let copy: Value = serde_json::from_str(&std::fs::read_to_string(home.join("pipelines/priority.json")).unwrap()).unwrap();
+    assert_eq!((&copy["set"]["MSG-21"], &copy["set"]["MSG-22"]["at"]), (&Value::Null, &said["set"]["MSG-22"]["at"]), "the same instant on both sides, or no raise would ever be confirmed");
+    assert_eq!(prio(json!({"message": "MSG-22", "state": "loud"}), None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(prio(json!({"message": "MSG-404", "state": "low"}), None).await.0, StatusCode::NOT_FOUND);
     // A try that fell short of a change that has not landed since is that change, stopped.
     let failed: Vec<&Value> = v["lands"].as_array().unwrap().iter().filter(|r| r["state"] == json!("failed")).collect();
     assert_eq!(failed.len(), 0, "both failed tries belong to the change that landed: {failed:?}");

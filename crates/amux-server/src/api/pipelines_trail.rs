@@ -256,11 +256,13 @@ pub(crate) async fn asked(state: &AppState, from: i64, limit: usize) -> anyhow::
     state.store.read_async(move |c| {
         let human = super::history::HUMAN_TYPES.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
         let sender = super::history::sender_sql();
+        // A change of priority is said to the worker, and is not a new thing asked for.
+        let note = super::pipelines_priority::NOTE;
         // A database without tracing has no trace_id, and still answers.
         let trace = if c.prepare("SELECT trace_id FROM cmd_history LIMIT 0").is_ok() { "COALESCE(trace_id,'')" } else { "''" };
         let mut st = c.prepare(&format!(
             "SELECT id, COALESCE(ts,0)/1000, COALESCE(session,''), substr(COALESCE(text,''),1,200), {trace}, COALESCE(delivery,'')='queued' AND delivered_at IS NULL, COALESCE(card_id,'') \
-             FROM cmd_history WHERE ts >= ?1 AND COALESCE(type,'') IN ({human}) AND COALESCE(delivery,'') <> 'voided' AND {sender}='owner' ORDER BY ts DESC LIMIT ?2"
+             FROM cmd_history WHERE ts >= ?1 AND COALESCE(type,'') IN ({human}) AND COALESCE(delivery,'') <> 'voided' AND {sender}='owner' AND instr(COALESCE(text,''), '{note} MSG-')=0 ORDER BY ts DESC LIMIT ?2"
         ))?;
         let found: Vec<(Asked, String)> = st.query_map(rusqlite::params![from * 1000, limit as i64], |r| {
             Ok((Asked { id: r.get(0)?, at: r.get(1)?, worker: r.get(2)?, text: r.get(3)?, trace: r.get(4)?, queued: r.get(5)?, ..Default::default() }, r.get::<_, String>(6)?))
