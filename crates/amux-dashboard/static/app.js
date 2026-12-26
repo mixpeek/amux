@@ -104769,7 +104769,7 @@ function _pipeNavSet(kind, sub) {
 }
 function _pipeEnter(kind) {
   const p = _pipe[kind];
-  if (kind === 'peek' && p.worker !== peekSession) Object.assign(p, _pipeNew('peek'), { seq: p.seq + 1, worker: peekSession });
+  if (kind === 'peek' && p.worker !== peekSession) { _pipeLeave('peek'); Object.assign(p, _pipeNew('peek'), { seq: p.seq + 1, worker: peekSession }); }
   if (kind === 'main' && !p.data) {
     if (!_pipeSub(p)) _pipeRestore(p, localStorage.getItem('amux_pipelines') || '');
     // The last answer, so the view opens with something to read; its age is on it.
