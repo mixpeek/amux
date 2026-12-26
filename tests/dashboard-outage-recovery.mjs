@@ -1141,7 +1141,7 @@ test('a message delivery lock stolen before its work started yields: the thief d
 // a replay that stalled across windows: 8 deletes of two workers from two
 // browsers, none in the request log, and the workers came back.
 function shippedSkipList(ctx) {
-  for (const name of ['_OUTBOX_SKIP', '_OUTBOX_ANSWER_NOW']) vm.runInContext(declaration(name), ctx);
+  for (const name of ['_OUTBOX_ANSWER_NOW_ROUTES', '_OUTBOX_SKIP', '_OUTBOX_ANSWER_NOW']) vm.runInContext(declaration(name), ctx);
 }
 
 test('the shipped skip list keeps worker deletes out of the outbox and nothing else of a worker', () => {
@@ -1155,6 +1155,22 @@ test('the shipped skip list keeps worker deletes out of the outbox and nothing e
   assert.equal(ctx._outboxQueueable('/api/sessions/delete/start', post), true);
   assert.equal(ctx._outboxQueueable('/api/sessions/delete-me/archive', post), true);
   assert.equal(ctx._outboxQueueable('/api/board/TASK-1', patch), true);
+});
+
+test('every route that answers now is also never queued: one list builds both (vision review of 29f1124ad A10)', () => {
+  const {ctx} = fixture();
+  shippedSkipList(ctx);
+  const post = {method: 'POST'};
+  const re = name => vm.runInContext(name, ctx);   // a const in the context is not a property of it
+  for (const url of ['/api/boxes', '/api/boxes/b1/exec', '/api/inference/run', '/api/mdai/run', '/api/files/mdai/chat',
+    '/api/email/approve/A1', '/api/email/reject/A1', '/api/sessions/w1/delete']) {
+    assert.equal(re('_OUTBOX_ANSWER_NOW').test(url), true, 'answers now: ' + url);
+    assert.equal(ctx._outboxQueueable(url, post), false, 'never queued: ' + url);
+  }
+  // Skip-only routes are not dropped from an old queue.
+  assert.equal(re('_OUTBOX_ANSWER_NOW').test('/api/client-debug'), false);
+  assert.equal(re('_OUTBOX_SKIP').test('/api/client-debug'), true);
+  assert.equal(ctx._outboxQueueable('/api/boxesmith/x', post), true, 'a longer name is not a box route');
 });
 
 function apiCallFixture(fetchImpl) {
@@ -1236,4 +1252,29 @@ test('a change that gave up on a dropped connection before this fix goes back in
   await ctx.runSyncBanner();
   assert.equal(ctx.offlineQueue.length, 0, 'the old give-up is re-armed and delivered');
   assert.equal(element('sync-title-text').textContent, '1 synced');
+});
+
+// Vision review of a5c1f1d7e (A4): a read of what waits on this device that
+// fails was only in the console, and its rows vanished. It reaches the server
+// log once per failure stretch, and the end of the stretch is said too.
+test('a waiting-uploads read that fails is reported once per failure stretch, and its end too', async () => {
+  const {ctx} = fixture(['_hereRows', '_hereRefresh']);
+  vm.runInContext(declaration('_hereFailing'), ctx);
+  const sent = [];
+  let fail = true;
+  Object.assign(ctx, {
+    online: true, offlineQueue: [], drafts: [], _dictPendingRows: [], _durableAttachments: new Map(),
+    _hereBusy: false, _hereOfflineSince: 0, _savedShown: 0, _ops: {mirror() {}},
+    AmuxState: {hereRow: o => o, offlineRow: () => null, worthShowing: r => r},
+    _recorderUsed: () => false,
+    _upqList: async () => { if (fail) throw new Error('quota read failed'); return []; },
+    _outboxDiagnostic: (verdict, fields) => sent.push(verdict + ':' + fields.queue),
+    console: {...console, warn() {}},
+  });
+  vm.runInContext('var _hereBusy = false, _hereOfflineSince = 0, _savedShown = 0;', ctx);
+  for (let i = 0; i < 3; i++) await ctx._hereRefresh();
+  assert.deepEqual(sent, ['here_queue_unreadable:uploads'], 'one report for three failed reads');
+  fail = false;
+  await ctx._hereRefresh(); await ctx._hereRefresh();
+  assert.deepEqual(sent, ['here_queue_unreadable:uploads', 'here_queue_readable_again:uploads']);
 });

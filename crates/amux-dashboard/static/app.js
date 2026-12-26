@@ -7123,7 +7123,11 @@ const _origFetch = window.fetch.bind(window);
 // through this one offline, got the made-up "ok", and it then sent audio to a session amux
 // had never opened, backing off longer each time (found by the offline run, 2026-12-25).
 const _OUTBOX_NOW = /\/api\/(?:recordings\/(?:sessions|upload)(?:[\/?#]|$)|vault(?:[\/?#]|$)|settings\/env|connectors(?:\/[^/]+\/(?:credentials|accounts))?(?:[?#]|$)|dictation\/config|gmail\/connect|whatsapp\/link|journal\/config|stripe\/|sessions\/connect|sessions\/[^/?#]+\/(?:keys|git-push|git|worktree|promote|chat\/interrupt)(?:[?#]|$)|pull(?:[?#]|$)|tailnet\/|reclaim\/|torrents|tools\/|calls(?:[\/?#]|$)|system-jobs\/|intent\/plan|outcome\/plan|policy\/evaluate|policy\/use-cases|env\/apply|fs\/open(?:[?#]|$)|chatgpt-app\/|idle-workers\/|usage\/profiles|transcription\/transcribe|page-links|pages\/[^?#]*\/(?:sql|site-view|open))/;
-const _OUTBOX_SKIP = /\/api\/(inference\/|boxes(?:[\/?#]|$)|ops\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/|replay\/)/;
+// The routes that answer now (also dropped if an older build queued them, see
+// _OUTBOX_ANSWER_NOW below) are written once and both lists are built from them,
+// so a route added to one cannot be missing from the other (A10).
+const _OUTBOX_ANSWER_NOW_ROUTES = String.raw`inference\/|boxes(?:[\/?#]|$)|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|email\/(?:approve|reject)\/|sessions\/[^/?#]+\/delete(?:[?#]|$)`;
+const _OUTBOX_SKIP = new RegExp(String.raw`\/api\/(?:` + _OUTBOX_ANSWER_NOW_ROUTES + String.raw`|ops\/|palette\/(?:visit|history\/import)(?:[?#]|$)|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/|replay\/)`);
 const _OUTBOX_METHODS = { POST: 1, PATCH: 1, PUT: 1, DELETE: 1 };
 function _outboxQueueable(url, init) {
   if (!url || typeof url !== 'string') return false;
@@ -7156,7 +7160,7 @@ function _outboxAccepted(url, init) {
 // A worker delete queued before it joined the skip list is dropped the same
 // way: replayed days later it would remove a worker nobody is looking at, and
 // the person who pressed it has already seen the worker come back.
-const _OUTBOX_ANSWER_NOW = /\/api\/(?:inference\/|boxes(?:[\/?#]|$)|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|email\/(?:approve|reject)\/|sessions\/[^/?#]+\/delete(?:[?#]|$))/;
+const _OUTBOX_ANSWER_NOW = new RegExp(String.raw`\/api\/(?:` + _OUTBOX_ANSWER_NOW_ROUTES + ')');
 function _outboxDropAnswerNow() {
   let dropped = 0, considered = 0;
   return _mutateQueue(current => {
@@ -111538,8 +111542,15 @@ async function _hereRows() {
   }
   // Device storage can stall for a minute (see _upqListBounded): a read that does
   // not answer leaves its rows out of this pass and says so.
+  // A4: a read that fails reaches the server log once per failure stretch (the
+  // 2.5 s refresh would otherwise repeat it), and its end is said too.
   const read = (what, list) => Promise.race([list(), new Promise((_, no) => setTimeout(() => no(new Error('storage did not answer')), 2000))])
-    .catch(e => { console.warn('[ops] ' + what + ' waiting on this device could not be read', e); return []; });
+    .then(v => { if (_hereFailing.delete(what)) _outboxDiagnostic('here_queue_readable_again', { queue: what }); return v; },
+      e => {
+        console.warn('[ops] ' + what + ' waiting on this device could not be read', e);
+        if (!_hereFailing.has(what)) { _hereFailing.add(what); _outboxDiagnostic('here_queue_unreadable', { queue: what, error: String(e && e.message || e).slice(0, 200) }); }
+        return [];
+      });
   for (const u of await read('uploads', _upqList)) rows.push(make({ kind: 'upload', id: u.id, title: 'Upload ' + (u.name || 'a file'), at: u.ts, error: u.error || '' }));
   if (_recorderUsed()) for (const m of await read('recordings', _recorderList)) {
     if (!['local', 'failed', 'syncing'].includes(m.state)) continue;
@@ -111552,11 +111563,15 @@ async function _hereRows() {
   if (up) _savedShown = 0;
   return AmuxState.worthShowing([lost, ...rows]);
 }
+const _hereFailing = new Set();
 async function _hereRefresh() {
   if (_hereBusy || window._peekEmbed) return;
   _hereBusy = true;
-  try { _ops.mirror(await _hereRows()); }
-  catch (e) { console.warn('[ops] what waits on this device was not drawn', e); }
+  try { _ops.mirror(await _hereRows()); if (_hereFailing.delete('draw')) _outboxDiagnostic('here_queue_readable_again', { queue: 'draw' }); }
+  catch (e) {
+    console.warn('[ops] what waits on this device was not drawn', e);
+    if (!_hereFailing.has('draw')) { _hereFailing.add('draw'); _outboxDiagnostic('here_queue_unreadable', { queue: 'draw', error: String(e && e.message || e).slice(0, 200) }); }
+  }
   finally { _hereBusy = false; }
 }
 async function _hereAct(op, verb) {
