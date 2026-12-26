@@ -145,6 +145,7 @@ window.AMUX_ARTIFACT_KINDS = /*kinds*/{
   async function draw(box, d, alive) {
     const view = (KINDS[d.kind] || {}).view, none = why => box.append(el('p', 'amux-art-note', why));
     if (d.too_large) none('This file is too large to show here.');
+    else if (['video', 'audio', 'page', 'text'].includes(view) && !d.src && d.html == null) none('There is no preview for this kind of file.');
     else if (view === 'image' || view === 'render') {
       const i = el('img'); i.alt = d.name;
       i.onerror = () => { i.remove(); none('There is no preview for this kind of file.'); };

@@ -85,6 +85,10 @@ async fn page_api_handler(
     peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    // First: a published app is a local process, and the check below takes a local caller for the owner.
+    if let Some(r) = super::auth::published_app_refusal(&state, &headers, &method, &uri, peer.as_ref().map(|axum::Extension(c)| c.0)) {
+        return r;
+    }
     // The page's own check. This route sits outside the API's auth, and a call
     // here counts as the owner's: with no check, anyone who could reach the
     // port ran the app's SQL and woke its worker. Outside callers use /pub/<id>/api.
@@ -970,6 +974,14 @@ async fn restore(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Res
         if src.join("page.db").is_file() {
             let tmp = dir.join("page.db.restoring");
             std::fs::copy(src.join("page.db"), &tmp).map_err(|e| e.to_string())?;
+            if dir.join("page.db").is_file() {
+                if let Err(e) = super::page_admin::keep_current_access(&dir, &tmp) {
+                    // The copy holds the old keys, so one left behind is said.
+                    let left = std::fs::remove_file(&tmp).err().map(|e| e.to_string());
+                    tracing::warn!(target: "amux::pages", error = %e, copy_left_behind = ?left, verdict = "page_restore_refused", "an app was not restored: who may use it could not be carried over");
+                    return Err(format!("not restored: who may use this app could not be carried over ({e})"));
+                }
+            }
             for f in ["page.db-wal", "page.db-shm"] {
                 let _ = std::fs::remove_file(dir.join(f));
             }
@@ -1126,6 +1138,29 @@ mod tests {
         assert_eq!(remove(State(app_state(None)), UrlPath("gone-app".into())).await.status(), StatusCode::OK);
         let left: Vec<String> = load(home.path()).into_iter().map(|l| l.id).collect();
         assert_eq!(left, ["b2", "c3"]);
+    }
+
+    /// A published app runs on this machine, so this route took it for the owner and it could call
+    /// every other app's private API, even with AMUX_PUBLISHED_APP_API=enforce.
+    #[tokio::test]
+    async fn a_published_app_cannot_reach_another_apps_private_api() {
+        use crate::api::app_identity::{test_mode, Mode, ACTOR_HEADER};
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let call = || async {
+            let mut h = HeaderMap::new();
+            h.insert(ACTOR_HEADER, "app:shop".parse().unwrap());
+            let peer = axum::extract::ConnectInfo("127.0.0.1:5000".parse::<std::net::SocketAddr>().unwrap());
+            page_api_handler(State(app_state(Some("tok123"))), axum::extract::Path(("no-such-app".into(), "items".into())),
+                axum::http::Method::GET, h, "/pages/no-such-app/api/items".parse().unwrap(), Some(axum::Extension(peer)), Default::default()).await.status()
+        };
+        test_mode::set(Some(Mode::Enforce));
+        let refused = call().await;
+        test_mode::set(Some(Mode::Report));
+        let reported = call().await;
+        test_mode::set(None);
+        assert_eq!(refused, StatusCode::FORBIDDEN);
+        assert_ne!(reported, StatusCode::FORBIDDEN, "report counts the call and lets it on, as on every other route");
     }
 
     #[tokio::test]

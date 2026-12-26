@@ -235,24 +235,39 @@ pub async fn require_bearer(State(state): State<AppState>, mut req: Request, nex
 /// from an app, exempt, `off`, or counted in `report`. A request already
 /// proved as an app (its token) never reaches here.
 fn app_origin_refusal(state: &AppState, req: &Request) -> Option<Response> {
-    if super::app_identity::mode() == super::app_identity::Mode::Off
-        || exempt_from_credential(req)
-        || req.headers().contains_key(super::app_identity::ACTOR_HEADER)
-    {
+    if exempt_from_credential(req) {
         return None;
     }
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().copied()?.0;
+    app_process_refusal(state, req.headers(), req.method(), req.uri(), peer)
+}
+
+/// Both app checks, for a route that authenticates itself outside [`require_bearer`]
+/// (`/pages/<name>/api/*`). Without them a published app's process is a local caller, which
+/// that route takes for the owner. No allowlist rule can name such a route, so a call with
+/// the app's own token is outside its allowlist too.
+pub(crate) fn published_app_refusal(state: &AppState, headers: &HeaderMap, method: &Method, uri: &Uri, peer: Option<SocketAddr>) -> Option<Response> {
+    if let super::app_identity::Gate::Refuse(kind) = super::app_identity::gate_token(headers, method.as_str(), uri.path()) {
+        return Some(super::app_identity::refused(kind));
+    }
+    app_process_refusal(state, headers, method, uri, peer?)
+}
+
+fn app_process_refusal(state: &AppState, headers: &HeaderMap, method: &Method, uri: &Uri, peer: SocketAddr) -> Option<Response> {
+    if super::app_identity::mode() == super::app_identity::Mode::Off
+        || headers.contains_key(super::app_identity::ACTOR_HEADER)
+    {
+        return None;
+    }
     let super::app_identity::Origin::App(id) = super::app_identity::origin_of(peer) else { return None };
-    let presented = if state.auth_token.as_deref().is_some_and(|expected| {
-        provided_owner_token(req.headers(), req.uri()).is_some_and(|t| constant_time_eq(t.as_bytes(), expected.as_bytes()))
-    }) {
+    let presented = if has_owner_token(state, headers, uri) {
         super::app_identity::Presented::OwnerToken
-    } else if super::loopback_trust::worker_token_valid(req.headers()) {
+    } else if super::loopback_trust::worker_token_valid(headers) {
         super::app_identity::Presented::WorkerToken
     } else {
         super::app_identity::Presented::Nothing
     };
-    match super::app_identity::gate_origin(&id, presented, req.method().as_str(), req.uri().path()) {
+    match super::app_identity::gate_origin(&id, presented, method.as_str(), uri.path()) {
         super::app_identity::Gate::Refuse(kind) => Some(super::app_identity::refused(kind)),
         _ => None,
     }

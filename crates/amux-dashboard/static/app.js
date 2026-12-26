@@ -86918,7 +86918,13 @@ const _ART_KINDS = [['all', 'All'], ['deck', 'Decks'], ['pdf', 'PDFs'], ['page',
 // Several kinds share a chip: a spreadsheet is under Docs, a booking page under From apps.
 const _artChip = k => k === 'sheet' ? 'doc' : k === 'photo' ? 'image' : ['signature', 'booking', 'chart'].includes(k) ? 'app' : k;
 // What artifact.js asks the dashboard for (docs/design/artifact-embeds.md).
-if (window.AmuxArtifact) AmuxArtifact.configure({
+// The viewer is its own file. When it did not load, the lists still show, with icons only.
+if (!window.AmuxArtifact) {
+  console.warn('[artifacts] verdict=artifact_viewer_not_loaded');
+  window.AmuxArtifact = { KINDS: {}, kindOf: () => '', fileSrc: () => '', thumbHtml: () => '', watch() {}, configure() {},
+    mount(el) { el.textContent = 'The viewer did not load. Reload the page.'; return { ready: Promise.resolve(null), destroy() {} }; } };
+}
+AmuxArtifact.configure({
   src: u => _authUrl(API + u), icon: n => _icon(n), pdfjs: () => _ensurePdfjs(), open: d => _artGo(d),
   get: async address => {
     const r = await fetch(API + '/api/artifacts/resolve?address=' + encodeURIComponent(address), { headers: _authHeaders() }), d = await r.json().catch(() => ({}));

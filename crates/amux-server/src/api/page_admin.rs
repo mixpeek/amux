@@ -100,6 +100,57 @@ pub(super) fn ensure_user_columns(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Restoring an app brings back its data, never a right taken away since (VISION.md A19).
+/// Written into the restored copy before it goes live: today's API keys and signing secret, and
+/// each user's role, password, block and sign-outs as they are now. An account deleted since
+/// the snapshot comes back blocked, for the owner to decide.
+pub(super) fn keep_current_access(dir: &Path, restored: &Path) -> anyhow::Result<()> {
+    let has = |conn: &Connection, db: &str, table: &str| -> rusqlite::Result<bool> {
+        conn.query_row(&format!("SELECT count(*) FROM {db}.sqlite_master WHERE type = 'table' AND name = ?1"), [table], |r| r.get::<_, i64>(0)).map(|n| n > 0)
+    };
+    let live = Connection::open(dir.join("page.db"))?;
+    live.busy_timeout(std::time::Duration::from_secs(5))?;
+    let live_users = has(&live, "main", "users")? && built_in(&columns(&live)?);
+    if live_users {
+        ensure_user_columns(&live)?;
+    }
+    drop(live);
+    let mut conn = Connection::open(restored)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let old_users = has(&conn, "main", "users")? && built_in(&columns(&conn)?);
+    if old_users {
+        ensure_user_columns(&conn)?;
+    }
+    conn.execute("ATTACH ?1 AS live", [dir.join("page.db").to_string_lossy()])?;
+    let tx = conn.transaction()?;
+    if has(&tx, "live", "api_keys")? {
+        let ddl: String = tx.query_row("SELECT sql FROM live.sqlite_master WHERE type = 'table' AND name = 'api_keys'", [], |r| r.get(0))?;
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS main.api_keys; {ddl}; INSERT INTO main.api_keys SELECT * FROM live.api_keys;"))?;
+    }
+    if has(&tx, "live", "_amux_meta")? {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS main._amux_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT OR REPLACE INTO main._amux_meta (key, value) SELECT key, value FROM live._amux_meta WHERE key = 'jwt_secret';",
+        )?;
+    }
+    if old_users {
+        if live_users {
+            tx.execute_batch(
+                "UPDATE main.users SET (role, password_hash, blocked_at, token_version) =
+                   (SELECT l.role, l.password_hash, l.blocked_at, l.token_version FROM live.users l WHERE l.id = main.users.id)
+                 WHERE id IN (SELECT id FROM live.users);
+                 UPDATE main.users SET blocked_at = COALESCE(blocked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                 WHERE id NOT IN (SELECT id FROM live.users);",
+            )?;
+        } else {
+            tx.execute_batch("UPDATE main.users SET blocked_at = COALESCE(blocked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'));")?;
+        }
+    }
+    tx.commit()?;
+    conn.execute_batch("DETACH live; PRAGMA wal_checkpoint(TRUNCATE);")?;
+    Ok(())
+}
+
 /// The user's role now, or `None` when the token no longer signs them in.
 pub(super) fn live_role(dir: &Path, user_id: &str, token_version: i64) -> Option<String> {
     let conn = open(dir).ok()?;
@@ -398,6 +449,63 @@ async fn metrics(Query(q): Query<MetricsQuery>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restore undid every revocation since the snapshot: a revoked key and a blocked user
+    /// worked again (platform audit, 2026-12-26).
+    #[test]
+    fn a_restore_brings_back_data_and_no_right_taken_away_since() {
+        let d = tempfile::tempdir().unwrap();
+        let live = pages::open_db(d.path()).unwrap();
+        live.execute_batch(
+            "CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user');
+             CREATE TABLE api_keys (id TEXT PRIMARY KEY, key_hash TEXT NOT NULL, revoked_at TEXT);
+             CREATE TABLE _amux_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE t (v TEXT);
+             INSERT INTO t VALUES ('before');
+             INSERT INTO _amux_meta VALUES ('jwt_secret', 'old');
+             INSERT INTO api_keys VALUES ('k1', 'h1', NULL);
+             INSERT INTO users VALUES ('ann','ann@x.io','p1','admin'), ('bob','bob@x.io','p1','user'), ('cat','cat@x.io','p1','user');",
+        )
+        .unwrap();
+        let id = pages::take_snapshot(d.path(), "test").unwrap();
+        ensure_user_columns(&live).unwrap();
+        live.execute_batch(
+            "UPDATE t SET v = 'after';
+             UPDATE _amux_meta SET value = 'new';
+             UPDATE api_keys SET revoked_at = '2026-01-01';
+             INSERT INTO api_keys VALUES ('k2', 'h2', NULL);
+             UPDATE users SET role = 'user', password_hash = 'p2', token_version = 3 WHERE id = 'ann';
+             UPDATE users SET blocked_at = '2026-01-01' WHERE id = 'bob';
+             DELETE FROM users WHERE id = 'cat';",
+        )
+        .unwrap();
+        let copy = d.path().join("page.db.restoring");
+        std::fs::copy(d.path().join(".snapshots").join(id).join("page.db"), &copy).unwrap();
+        keep_current_access(d.path(), &copy).unwrap();
+        let c = Connection::open(&copy).unwrap();
+        let one = |q: &str| c.query_row(q, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(one("SELECT v FROM t"), "before", "the data is the snapshot's");
+        assert_eq!(one("SELECT group_concat(id || ':' || COALESCE(revoked_at, 'live'), ' ') FROM (SELECT * FROM api_keys ORDER BY id)"), "k1:2026-01-01 k2:live");
+        assert_eq!(one("SELECT value FROM _amux_meta WHERE key = 'jwt_secret'"), "new");
+        assert_eq!(one("SELECT role || password_hash || token_version FROM users WHERE id = 'ann'"), "userp23");
+        assert_eq!(one("SELECT blocked_at FROM users WHERE id = 'bob'"), "2026-01-01");
+        assert!(!one("SELECT blocked_at FROM users WHERE id = 'cat'").is_empty(), "a deleted account comes back blocked");
+        let live_v: String = live.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(live_v, "after", "the live app is only read");
+    }
+
+    /// An app that keeps no users or keys restores as it always did.
+    #[test]
+    fn a_restore_of_an_app_without_users_changes_nothing_else() {
+        let d = tempfile::tempdir().unwrap();
+        pages::open_db(d.path()).unwrap().execute_batch("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('x');").unwrap();
+        let id = pages::take_snapshot(d.path(), "test").unwrap();
+        let copy = d.path().join("page.db.restoring");
+        std::fs::copy(d.path().join(".snapshots").join(id).join("page.db"), &copy).unwrap();
+        keep_current_access(d.path(), &copy).unwrap();
+        let v: String = Connection::open(&copy).unwrap().query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, "x");
+    }
 
     #[test]
     fn percentiles_are_nearest_rank() {
