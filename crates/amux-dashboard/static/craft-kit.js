@@ -109,6 +109,8 @@
     wrap.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
     return h('div', {}, wrap, list.length > 1 && h('div', { class: 'ck-legend' }, list.map((q, k) => h('span', {}, h('i', { class: 'ck-key ck-k' + ((q.slot == null ? k : q.slot) + 1) + (q.faint ? ' ck-faint' : '') }), q.name))));
   }
+  // An address only this network can open: a tailnet, a LAN, this machine.
+  const isPrivate = url => { try { const n = new URL(url, location.href).hostname; return /(^|\.)(localhost|local|internal)$|\.ts\.net$|^(127|10)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(n) || !n.includes('.'); } catch (e) { console.warn('[craft-kit] address not read', e); return false; } };
   const copy = (text, said) => window._copyTextWithToast(text, said || 'Copied');
-  window.AmuxKit = { h, icon, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy };
+  window.AmuxKit = { h, icon, btn, call, press, dialog, field, input, select, check, tabs, empty, table, chart, num, copy, isPrivate };
 })();

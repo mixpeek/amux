@@ -84,7 +84,7 @@ fn shown(t: &EventType) -> Value {
 }
 fn host(s: &Settings) -> Value {
     // Whether Google writes to the guest. Without it the page must not promise an invitation.
-    json!({"name": s.name, "welcome": s.welcome, "invites": !s.account.is_empty() && s.invite})
+    json!({"name": s.name, "welcome": s.welcome, "invites": !s.account.is_empty() && s.invite, "front": front(&crate::config::amux_home())})
 }
 
 async fn home(State(st): State<AppState>) -> Res<Json<Value>> {

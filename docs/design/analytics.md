@@ -10,6 +10,13 @@ asked on 2026-12-24 for PostHog's job done inside amux.
 - **Insights:** trends, funnels, retention, paths, stickiness and lifecycle. Save them, put them on
   dashboards, export CSV.
 - **Activity, People and SQL:** single events, everything one person did, and read-only SQL.
+- **Heatmaps:** where people click on a page, per screen size, over the live page; angry clicks
+  (three quick ones on one spot) and how far people scroll.
+- **A/B tests:** a flag with versions, a goal, and people who reached it after seeing each version.
+  It says a version is better when a gap that big is luck less than 5% of the time, and says there
+  are too few people until each version has 5 who did and 5 who did not. Checking every day and
+  stopping at the first good number finds winners that are not there: decide how long first.
+- **Its own address:** Settings > Domains, or Setup. The script is then `https://e.example.com/a.js`.
 - **Feature flags:** groups by property, a percentage, versions and a payload.
 
 ## Sending events
@@ -60,6 +67,10 @@ a new visitor there. On a domain or origin of its own, they count as the same on
 - **Signing in joins** what that browser did before to the person.
 - **A rollout only adds people** as its percentage rises: a person's place is a hash of the flag and
   their id.
+- **Asking for a version is seeing it.** `amux.flag()` records it once a page, so ask only where the
+  version shows. Someone who saw two versions counts in neither.
+- **The heatmap frames only a web page that is not amux's.** Its address comes from events, which
+  anyone can send.
 - **A flag that is on changes for a person only.** Workers can ask questions and save charts.
 - One question reads at most 500,000 events, and says so when it hits that.
 - Events older than the project's limit (730 days unless changed) are dropped.
@@ -68,5 +79,5 @@ Log verdicts: `analytics_unknown_key`, `analytics_pruned`, `analytics_failed`.
 
 ## Not built
 
-Session replay, heatmaps, surveys, experiments with statistics, cohorts, error tracking, and
+Session replay, surveys, cohorts, error tracking, and
 importing history from PostHog.

@@ -755,7 +755,7 @@ pub fn outbound_kind(method: &Method, path: &str) -> Option<&'static str> {
     if *method != Method::POST {
         return None;
     }
-    if path == "/api/page-links" || path == "/api/page-links/site-view"
+    if path == "/api/domains" || path.starts_with("/api/domains/") || path == "/api/page-links" || path == "/api/page-links/site-view"
         || (path.starts_with("/api/page-links/")
             && (path.ends_with("/approve") || path.ends_with("/api") || path.ends_with("/app-token") || path.ends_with("/open") || path.contains("/domains")))
     {

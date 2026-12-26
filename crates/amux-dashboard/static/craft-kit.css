@@ -13,7 +13,7 @@
 .ck-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap:var(--space-3); } .ck-stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:var(--space-3); }
 .ck-stat b { display:block; font-size:var(--fs-5xl); line-height:1.2; }
 .ck-split { display:grid; grid-template-columns:320px minmax(0, 1fr); gap:var(--space-3); align-items:start; } .ck-side { display:flex; flex-direction:column; gap:var(--space-3); }
-.ck-field { display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--fs-md); } .ck-field > span { font-weight:600; } .ck-field .input { width:100%; }
+.ck-field { display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--fs-md); } .ck-field[hidden] { display:none; } .ck-field > span { font-weight:600; } .ck-field .input { width:100%; }
 .ck-check { display:flex; align-items:center; gap:var(--space-2); min-height:44px; } .ck-check input { width:20px; height:20px; }
 .ck-two { display:grid; grid-template-columns:1fr 1fr; gap:var(--space-3); }
 .art-seg.ck-tabs { max-width:100%; overflow-x:auto; scrollbar-width:none; } .art-seg.ck-tabs button { flex:0 0 auto; }
@@ -38,3 +38,6 @@
 .ck-heat td { text-align:center; min-width:52px; border:2px solid var(--card); }
 @media (max-width:900px) { .ck-split { grid-template-columns:1fr; } }
 @media (max-width:600px) { .ck-two { grid-template-columns:1fr; } .ck-item { flex-wrap:wrap; } .ck-item > .ck-grow { flex-basis:75%; } .ck-link { min-height:44px; } }
+/* A heatmap: the live page under a see-through picture of its clicks. The page never takes a click. */
+.ck-heat { max-height:75vh; overflow:auto; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--bg-inset); }
+.ck-heat-page { position:relative; overflow:hidden; margin:0 auto; } .ck-heat-page iframe { position:absolute; inset:0 auto auto 0; border:0; transform-origin:0 0; pointer-events:none; background:var(--on-solid); } .ck-heat-page canvas { position:absolute; inset:0; width:100%; height:100%; }

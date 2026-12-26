@@ -144,10 +144,18 @@ pub fn events(v: Value, now: i64) -> Res<(String, Vec<Event>)> {
                 props.insert(k.into(), e[k].take());
             }
         }
-        let name: String = first(&e, &["event"]).chars().take(200).collect();
+        let mut name: String = first(&e, &["event"]).chars().take(200).collect();
+        // PostHog's libraries say which version someone got in a flag call; that is an exposure here.
+        if name == "$feature_flag_called" {
+            if let (Some(f), Some(v)) = (props.get("$feature_flag").cloned(), props.get("$feature_flag_response").filter(|v| v.is_string()).cloned()) {
+                props.insert("$flag".into(), f);
+                props.insert("$variant".into(), v);
+                name = super::visual::EXPOSURE.into();
+            }
+        }
         let own = props.get("distinct_id").map(|d| d.as_str().map_or_else(|| d.to_string(), str::to_string));
         let person: String = Some(first(&e, &["distinct_id", "$distinct_id"]).to_string()).filter(|p| !p.is_empty()).or(own).unwrap_or_default().chars().take(400).collect();
-        // Session recordings and flag calls are other products' data, not events.
+        // Session recordings, and flags with no versions, are not events.
         if name.is_empty() || person.is_empty() || name == "$snapshot" || name == "$feature_flag_called" {
             continue;
         }
@@ -169,7 +177,13 @@ pub fn events(v: Value, now: i64) -> Res<(String, Vec<Event>)> {
 
 async fn capture(Extension(db): Extension<Db>, h: HeaderMap, body: Bytes) -> Response {
     let r = async {
-        let (key, list) = events(decode(&body)?, now_ms())?;
+        let (key, mut list) = events(decode(&body)?, now_ms())?;
+        // Cloudflare says which country a visitor is in, on analytics' own domain.
+        if let Some(cc) = h.get("cf-ipcountry").and_then(|v| v.to_str().ok()).filter(|c| c.len() == 2 && *c != "XX") {
+            for p in list.iter_mut().filter_map(|e| e.props.as_object_mut()) {
+                p.entry("$geoip_country_code").or_insert_with(|| json!(cc));
+            }
+        }
         let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
         let bot = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(is_bot);
         blocking(move || {

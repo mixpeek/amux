@@ -10,13 +10,15 @@
 //   DELETE /v1/domains/<host>          remove it, and the DNS record made for it
 //
 // Two kinds of name:
-//   - <name>.<suffix>, a suffix this server owns: the DNS record is made here (managed: true).
+//   - <name>.<suffix>, a suffix this server owns, or one of its exact `names`: the DNS record is
+//     made here (managed: true).
 //   - anyone's own domain: they add the one CNAME in `records`.
 // Both are Cloudflare custom hostnames on ZONE. The origin saved with each is the server that
 // owns it, so ownership needs no database and one server cannot touch another's names.
 //
 // Secrets and vars: CF_TOKEN (SSL and DNS edit on the zone), CF_ZONE_ID, ZONE, MAX_HOSTNAMES,
-// SERVERS = {"<name>": {"sha256": "<hex of its key>", "origin": "host", "suffixes": ["host"]}}.
+// SERVERS = {"<name>": {"sha256": "<hex of its key>", "origin": "host", "suffixes": ["host"],
+// "names": ["host"]}}.
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 const SSL = { method: 'http', type: 'dv', settings: { min_tls_version: '1.2' } };
 
@@ -51,7 +53,7 @@ async function cf(env, method, path, body) {
 const find = async (env, host) => (await cf(env, 'GET', `/custom_hostnames?hostname=${host}`)).result.find(h => h.hostname === host) || null;
 const records = async (env, host) => (await cf(env, 'GET', `/dns_records?name=${host}`)).result;
 const mark = s => `amux-domains:${s.name}`;
-const suffixOf = (s, host) => (s.suffixes || []).find(x => host.endsWith('.' + x) && !host.slice(0, -x.length - 1).includes('.'));
+const suffixOf = (s, host) => (s.names || []).includes(host) ? host : (s.suffixes || []).find(x => host.endsWith('.' + x) && !host.slice(0, -x.length - 1).includes('.'));
 
 /** What a person needs to know: is it live, and if not, whose move is it. */
 export function describe(h, server) {

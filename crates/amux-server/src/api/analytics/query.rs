@@ -173,7 +173,7 @@ impl Step {
     fn plain(&self) -> bool {
         self.filters.iter().all(|f| f.key.is_empty())
     }
-    fn hit(&self, r: &Row) -> bool {
+    pub fn hit(&self, r: &Row) -> bool {
         if !self.event.is_empty() && self.event != r.event {
             return false;
         }

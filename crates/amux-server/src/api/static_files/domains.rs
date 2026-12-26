@@ -97,18 +97,18 @@ pub(crate) fn owner_of<'a>(links: &'a [Link], host: &str) -> Option<&'a Link> {
 
 // ── The domain service ──────────────────────────────────────────────────────
 
-fn service(home: &Path) -> Option<(String, String)> {
+pub(crate) fn service(home: &Path) -> Option<(String, String)> {
     let get = |k| crate::api::settings::effective_env(home, k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     Some((get(URL_KEY)?.trim_end_matches('/').to_string(), get(TOKEN_KEY)?))
 }
 
-struct Failed {
-    status: StatusCode,
-    message: String,
+pub(crate) struct Failed {
+    pub status: StatusCode,
+    pub message: String,
 }
 
 /// One call to the domain service. `None`: this server has none.
-async fn ask_service(home: &Path, method: Method, host: &str, verb: &str) -> Option<Result<Value, Failed>> {
+pub(crate) async fn ask_service(home: &Path, method: Method, host: &str, verb: &str) -> Option<Result<Value, Failed>> {
     let (url, key) = service(home)?;
     let fail = |status, message: String| {
         tracing::warn!(host, method = %method, error = %message, measured = true, n_considered = 1, verdict = "domain_service_failed",
@@ -130,7 +130,12 @@ async fn ask_service(home: &Path, method: Method, host: &str, verb: &str) -> Opt
     fail(if code == StatusCode::UNAUTHORIZED { StatusCode::BAD_GATEWAY } else { code }, why)
 }
 
-fn manual(host: &str) -> Value {
+/// The domain this server can make names under, when it has a service to make them.
+pub(crate) fn suffix(home: &Path) -> Option<String> {
+    crate::api::settings::effective_env(home, SUFFIX_KEY).as_deref().and_then(public_origin::normalize_domain).filter(|_| service(home).is_some())
+}
+
+pub(crate) fn manual(host: &str) -> Value {
     json!({ "host": host, "status": "manual", "managed": false, "records": [],
         "detail": "This amux has no domain service. Point your own web server at the amux apps listener and keep the Host header." })
 }
@@ -150,6 +155,9 @@ async fn attach(home: &Path, id: &str, host: &str, person: &str) -> Result<Value
         }
         if owner_of(links, host).is_some_and(|o| o.id != id) {
             return Err((StatusCode::CONFLICT, "another app here already uses that domain".into()));
+        }
+        if super::shared_domains::holds(home, host) {
+            return Err((StatusCode::CONFLICT, "that domain is already used here (Settings, Domains)".into()));
         }
         // `<id>.<apps domain>` already belongs to the app published with --origin under that name.
         let named = public_origin::domain(home).and_then(|d| public_origin::label_for(host, &d));
@@ -254,7 +262,7 @@ pub(crate) async fn list(State(_): State<AppState>, AxPath(id): AxPath<String>) 
         "domains": link.domains.iter().zip(&seen).map(|(d, v)| row(d, v)).collect::<Vec<_>>(),
         "requested": link.domains_requested, "domains_only": link.domains_only,
         "service": service(&home).is_some(),
-        "suffix": crate::api::settings::effective_env(&home, SUFFIX_KEY).as_deref().and_then(public_origin::normalize_domain).filter(|_| service(&home).is_some()),
+        "suffix": suffix(&home),
         "measured": true, "n_considered": link.domains.len(),
     }))
     .into_response()

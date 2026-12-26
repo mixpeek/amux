@@ -2,7 +2,7 @@
 // Mounted by app.js (_craftBuiltin). Every section has an address: mount() is given it.
 (function () {
   'use strict';
-  const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, copy } = window.AmuxKit;
+  const { h, btn, call, press, dialog, field, input, select, check, tabs, empty, copy, isPrivate } = window.AmuxKit;
   const A = '/api/bookings', DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const COLORS = [['accent', 'Blue'], ['orange', 'Orange'], ['green', 'Green'], ['purple', 'Purple'], ['pink', 'Pink'], ['cyan', 'Cyan'], ['red', 'Red']];
   const PLACES = [['meet', 'Google Meet'], ['phone', 'Phone call'], ['place', 'In person'], ['link', 'Another link']];
@@ -26,20 +26,21 @@
   function draw() {
     if (!el || !d) return;
     const body = { '': types, meetings, hours, polls, settings }[at] || types;
-    el.replaceChildren(h('div', { class: 'ck-row' }, h('h1', {}, 'Scheduling'), h('span', { class: 'craft-gap' }), btn('', () => window.open(link('/pub/book/'), '_blank', 'noopener'), { icon: 'external-link', name: 'View your booking page' }), btn('New', () => edit(null), { icon: 'plus', cls: 'primary', name: 'New event type' })),
+    el.replaceChildren(h('div', { class: 'ck-row' }, h('h1', {}, 'Scheduling'), h('span', { class: 'craft-gap' }), btn('', () => window.open(link(d.front.startsWith('/pub/') ? d.front : '/'), '_blank', 'noopener'), { icon: 'external-link', name: 'View your booking page' }), btn('New', () => edit(null), { icon: 'plus', cls: 'primary', name: 'New event type' })),
       tabs(SECTIONS, at, go, 'Scheduling section'), body());
   }
 
   function types() {
     if (!d.types.length) return empty('Let people book time with you', 'Make an event type, like a 30 minute call. People pick a free time and it goes on your calendar.', btn('New event type', () => edit(null), { cls: 'primary', icon: 'plus' }));
-    return h('div', { class: 'ck-list' }, !d.settings.account && note(), d.types.map(t => {
-      const url = link('/pub/book/' + t.slug);
+    return h('div', { class: 'ck-list' }, !d.settings.account && note(), isPrivate(link('/')) && away(), d.types.map(t => {
+      const url = link(d.front + t.slug);
       return h('div', { class: 'ck-card ck-item' + (t.active ? '' : ' ck-off'), style: '--tone:var(--' + t.color + ')', 'data-type': t.slug },
-        h('div', { class: 'ck-grow' }, h('b', {}, t.name), h('div', {}, [mins(t.minutes), (PLACES.find(p => p[0] === t.place) || [])[1], t.seats > 1 ? 'Group of ' + t.seats : 'One-on-one', t.unlisted && 'Unlisted'].filter(Boolean).join(' · ')), h('div', {}, '/pub/book/' + t.slug)),
+        h('div', { class: 'ck-grow' }, h('b', {}, t.name), h('div', {}, [mins(t.minutes), (PLACES.find(p => p[0] === t.place) || [])[1], t.seats > 1 ? 'Group of ' + t.seats : 'One-on-one', t.unlisted && 'Unlisted'].filter(Boolean).join(' · ')), h('div', {}, url.replace(/^https:\/\//, ''))),
         h('div', { class: 'ck-row' }, h('button', { type: 'button', class: 'btn', role: 'switch', 'aria-checked': String(t.active), 'aria-label': t.name + ' takes bookings', onclick: press(async () => { await call(A + '/types/' + t.id, 'PATCH', { active: !t.active }); await load(); }) }, t.active ? 'On' : 'Off'),
           btn('Copy link', () => copy(url, 'Link copied'), { icon: 'link', disabled: !t.active }), btn('One-time link', press(() => once(t)), { name: 'One-time link for ' + t.name }), btn('Edit', () => edit(t), { icon: 'pencil' })));
     }));
   }
+  const away = () => h('div', { class: 'ck-card ck-row' }, h('span', { class: 'ck-grow', style: 'flex-basis:220px' }, 'Only people on your own network can open these links. Add a domain to share them with anyone.'), btn('Add a domain', () => go('settings')));
   const note = () => h('div', { class: 'ck-card ck-row' }, h('span', { class: 'ck-grow', style: 'flex-basis:220px' }, 'Bookings are kept in amux only: guests get no invitation and no Google Meet link. Choose a Google account to put them on your calendar.'), btn('Choose a calendar', () => go('settings')));
   async function once(t) {
     const r = await call(A + '/types/' + t.id + '/link', 'POST', {}), url = link(r.path);
@@ -127,11 +128,13 @@
   function settings() {
     const s = d.settings, granted = d.accounts.filter(a => a.calendar), name = input(s.name, { placeholder: 'Your name' }), welcome = h('textarea', { class: 'input', rows: 3, value: s.welcome });
     const account = select(s.account, [['', 'amux only'], ...granted.map(a => [a.account, a.account])]), invite = check('Google emails guests an invitation, and tells them about changes', s.invite);
+    const domains = h('div', { class: 'ck-list' });
+    window._domainsPanel(domains, { use: 'scheduling', changed: load });
     const boxes = granted.map(a => check(a.account, !s.check || s.check.includes(a.account)));
-    return h('div', { class: 'ck-card ck-list' }, field('Name on your page', name), field('Welcome message', welcome), field('Put bookings on', account, granted.length ? '' : 'Connect a Google account in Connectors first.'), invite, granted.length ? h('b', {}, 'Events on these calendars make a time busy') : null, boxes, h('div', {}, btn('Save', press(async () => {
+    return h('div', { class: 'ck-list' }, h('div', { class: 'ck-card ck-list' }, field('Name on your page', name), field('Welcome message', welcome), field('Put bookings on', account, granted.length ? '' : 'Connect a Google account in Connectors first.'), invite, granted.length ? h('b', {}, 'Events on these calendars make a time busy') : null, boxes, h('div', {}, btn('Save', press(async () => {
       const on = granted.filter((_, i) => boxes[i].querySelector('input').checked).map(a => a.account);
       await call(A + '/settings', 'PUT', { name: name.value.trim(), welcome: welcome.value, account: account.value, invite: invite.querySelector('input').checked, check: on.length === granted.length ? null : on }); window.showToast('Saved'); await load();
-    }), { cls: 'primary' })));
+    }), { cls: 'primary' }))), h('div', { class: 'ck-card ck-list' }, h('h2', {}, 'Your own domain'), domains));
   }
 
   window.AmuxScheduling = { mount(root, path, go_) { el = root; nav = go_; at = SECTIONS.some(s => s[0] === path) ? path : ''; if (d) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; },

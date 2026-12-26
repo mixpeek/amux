@@ -323,8 +323,23 @@ fn times(c: &Connection, t: &EventType, from: i64, to: i64, busy: &Busy, except:
 // Google Calendar
 // ---------------------------------------------------------------------------
 
+/// The address guests use: the booking page's own domain once it works, else this amux's.
 fn base(home: &std::path::Path) -> String {
-    super::static_files::public_links::public_url(home).unwrap_or_default().trim_end_matches('/').to_string()
+    use super::static_files::{public_links, shared_domains};
+    shared_domains::live(home, shared_domains::SCHEDULING).map(|(u, _)| u).or_else(|| public_links::public_url(home)).unwrap_or_default().trim_end_matches('/').to_string()
+}
+/// What goes in front of an event's name: `/ada/` on a domain of its own, else `/pub/book/`.
+fn front(home: &std::path::Path) -> String {
+    use super::static_files::shared_domains;
+    match shared_domains::live(home, shared_domains::SCHEDULING) {
+        Some((_, name)) if !name.is_empty() => format!("/{name}/"),
+        Some(_) => "/".into(),
+        None => "/pub/book/".into(),
+    }
+}
+/// The guest's side alone, for a domain of its own (static_files/shared_domains.rs).
+pub(crate) fn public_routes() -> Router<AppState> {
+    public::routes()
 }
 
 fn event_body(t: &EventType, b: &Booking, base: &str) -> Value {
@@ -541,6 +556,7 @@ async fn overview(State(st): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
     }).await?;
     v["accounts"] = json!(accounts);
     v["base"] = json!(base(&home));
+    v["front"] = json!(front(&home));
     v["person"] = json!(worker(&h).is_none());
     Ok(Json(v))
 }
@@ -628,7 +644,7 @@ async fn new_link(State(st): State<AppState>, h: HeaderMap, AxPath(id): AxPath<S
         let Some(t) = type_by(c, &id)? else { return Ok(Err(No::gone("That event type is gone."))) };
         let link = new_id(24);
         c.execute("INSERT INTO bk_links(id,type_id,created_at) VALUES(?1,?2,?3)", params![link, t.id, now()])?;
-        Ok(Ok(Json(json!({"id": link, "path": format!("/pub/book/{}?once={link}", t.slug)}))))
+        Ok(Ok(Json(json!({"id": link, "path": format!("{}{}?once={link}", front(&crate::config::amux_home()), t.slug)}))))
     }).await
 }
 

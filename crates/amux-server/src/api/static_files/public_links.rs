@@ -210,7 +210,7 @@ pub(crate) fn load(home: &Path) -> Vec<Link> {
         .unwrap_or_default()
 }
 
-fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

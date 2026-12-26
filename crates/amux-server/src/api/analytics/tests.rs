@@ -228,3 +228,64 @@ fn every_analytics_route_is_in_the_route_table() {
     let missing: Vec<_> = mounted.iter().filter(|m| !crate::api::request_log::ROUTE_TABLE.iter().any(|r| r.path == m.as_str())).collect();
     assert!(missing.is_empty(), "add to ROUTE_TABLE: {missing:?}");
 }
+
+#[test]
+fn a_heatmap_puts_clicks_where_they_landed_for_one_layout() {
+    let d = t("2027-01-05T15:00:00Z");
+    let leave = |w: i64, depth: f64, pts: Value| json!({"$pathname": "/", "$current_url": "https://a.example/?email=x", "$viewport_width": w, "$page_height": 3000, "$scroll_depth": depth, "$points": pts});
+    let (_d, db) = with(&[
+        ("a", "$heatmap", d, leave(1280, 1.0, json!([[0.5, 100, 0], [0.505, 110, 1], [2.0, 5, 0], ["x", 5]]))),
+        ("b", "$heatmap", d + H, leave(1280, 0.35, json!([]))),
+        ("c", "$heatmap", d + H, leave(390, 0.2, json!([[0.1, 10, 0]]))),
+        ("bad", "$heatmap", d + 2 * H, json!({"$pathname": "/x", "$current_url": "javascript:alert(1)", "$viewport_width": 1280})),
+    ]);
+    let c = db.read().unwrap();
+    let r = query::Range { from: 0, to: i64::MAX };
+    let ask = |path: &str, device: &str| visual::heat(&c, "p", &visual::HeatQuery { path: path.into(), device: device.into(), days: 7 }, &r).unwrap();
+    assert_eq!(ask("", "")["pages"], json!([{"path": "/", "people": 3, "clicks": 5}, {"path": "/x", "people": 1, "clicks": 0}]));
+    assert_eq!(ask("/x", "desktop")["url"], "", "only a web page is ever framed");
+    let v = ask("/", "desktop");
+    assert_eq!(v["cells"], json!([[50, 5, 2, 1]]), "two near clicks are one cell; a point off the page is nowhere");
+    assert_eq!((&v["views"], &v["clicks"], &v["height"]), (&json!(2), &json!(2), &json!(3000)));
+    assert_eq!((&v["depth"][0], &v["depth"][2], &v["depth"][3], &v["depth"][9]), (&json!(1.0), &json!(1.0), &json!(0.5), &json!(0.5)), "35% down is past 30%, short of 40%");
+    assert_eq!(v["url"], "https://a.example/", "a visitor's query is not shown");
+    assert_eq!(ask("/", "phone")["clicks"], json!(1));
+}
+
+#[test]
+fn an_ab_test_counts_wins_after_seeing_it_and_says_when_it_cannot_tell() {
+    let d = t("2027-01-05T15:00:00Z");
+    let see = |v: &str| json!({"$flag": "hero", "$variant": v});
+    let ids: Vec<String> = (0..400).map(|i| format!("p{i}")).collect();
+    let mut list: Vec<(&str, &str, i64, Value)> = vec![];
+    for (i, p) in ids.iter().enumerate() {
+        let b = i % 2 == 1;
+        list.push((p, "$exposure", d, see(if b { "b" } else { "control" })));
+        // 10% of control and 20% of b go on to buy.
+        if i / 2 % 10 < if b { 2 } else { 1 } { list.push((p, "buy", d + H, json!({}))); }
+    }
+    list.push(("early", "buy", d - H, json!({})));
+    list.push(("early", "$exposure", d, see("b")));
+    list.push(("both", "$exposure", d, see("b")));
+    list.push(("both", "$exposure", d + H, see("control")));
+    list.push(("other", "$exposure", d, json!({"$flag": "footer", "$variant": "b"})));
+    let (_d, db) = with(&list);
+    let c = db.read().unwrap();
+    let r = query::Range { from: 0, to: i64::MAX };
+    let order = ["control".to_string(), "b".to_string()];
+    let ask = |flag: &str| visual::test(&c, "p", &visual::TestQuery { flag: flag.into(), goal: step("buy", ""), days: 7 }, &order, &r).unwrap();
+    let v = ask("hero");
+    let (a, b) = (&v["versions"][0], &v["versions"][1]);
+    assert_eq!((&a["people"], &a["done"], &b["people"], &b["done"], &v["mixed"]), (&json!(200), &json!(20), &json!(201), &json!(40), &json!(1)));
+    // z = 2.78 for 20 of 200 against 40 of 201.
+    assert!((b["p"].as_f64().unwrap() - 0.0055).abs() < 0.001, "{}", b["p"]);
+    assert_eq!(ask("footer")["versions"][1]["p"], Value::Null, "one person proves nothing");
+}
+
+#[test]
+fn a_posthog_library_flag_call_is_an_exposure_only_when_it_names_a_version() {
+    let call = |r: Value| json!({"api_key": "k", "event": "$feature_flag_called", "distinct_id": "a", "properties": {"$feature_flag": "hero", "$feature_flag_response": r}});
+    let (_, e) = intake::events(call(json!("b")), H).unwrap();
+    assert_eq!((e[0].event.as_str(), &e[0].props["$flag"], &e[0].props["$variant"]), ("$exposure", &json!("hero"), &json!("b")));
+    assert!(intake::events(call(json!(true)), H).unwrap().1.is_empty());
+}

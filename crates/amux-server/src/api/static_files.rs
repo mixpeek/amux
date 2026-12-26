@@ -430,6 +430,7 @@ pub(crate) mod domains;
 pub(crate) mod endpoint_links;
 pub(crate) mod public_links;
 pub(crate) mod public_origin;
+pub(crate) mod shared_domains;
 pub(crate) mod cf_access;
 pub(crate) mod tailnet_auth;
 

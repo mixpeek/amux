@@ -7,7 +7,7 @@ const key = n => (n + '-').repeat(20).slice(0, 40), sha = s => createHash('sha25
 let hosts, dns, calls;
 const reset = () => { hosts = []; dns = [{ id: 'd0', name: 'shop.apps.example', type: 'A', content: '1.1.1.1', comment: null }]; calls = []; };
 const env = { CF_TOKEN: 't', CF_ZONE_ID: 'z', ZONE: 'example', MAX_HOSTNAMES: '3', SERVERS: JSON.stringify({
-  a: { sha256: sha(key('a')), origin: 'a.example', suffixes: ['apps.example'] }, b: { sha256: sha(key('b')), origin: 'b.example', suffixes: ['b.example'] } }) };
+  a: { sha256: sha(key('a')), origin: 'a.example', suffixes: ['apps.example'], names: ['cal.example', 'shop.apps.example'] }, b: { sha256: sha(key('b')), origin: 'b.example', suffixes: ['b.example'] } }) };
 globalThis.fetch = async (url, { method, body }) => {
   const u = new URL(url), p = u.pathname.replace('/client/v4/zones/z', ''), b = body && JSON.parse(body); calls.push(`${method} ${p}`);
   const ok = (result, extra) => Response.json({ success: true, result, ...extra });
@@ -30,6 +30,14 @@ const tests = {
     for (let i = 0; i < 2; i++) { const [s, d] = await call('a', 'PUT', '/v1/domains/demo.apps.example'); assert.equal(s, 200); assert.equal(d.status, 'setup'); assert.deepEqual(d.records, []); }
     assert.equal(hosts.length, 1); assert.equal(hosts[0].custom_origin_server, 'a.example');
     const mine = dns.filter(r => r.name === 'demo.apps.example'); assert.equal(mine.length, 1); assert.equal(mine[0].proxied, true);
+  },
+  async 'an exact name in the zone works for its server only, and is still never taken over'() {
+    const [s, d] = await call('a', 'PUT', '/v1/domains/cal.example'); assert.equal(s, 200); assert.equal(d.managed, true);
+    assert.equal(dns.filter(r => r.name === 'cal.example').length, 1);
+    assert.equal((await call('b', 'PUT', '/v1/domains/cal.example'))[0], 403);
+    assert.equal((await call('a', 'PUT', '/v1/domains/x.cal.example'))[0], 403);
+    assert.equal((await call('a', 'PUT', '/v1/domains/shop.apps.example'))[1].code, 'in_use');
+    await call('a', 'DELETE', '/v1/domains/cal.example'); assert.ok(!dns.some(r => r.name === 'cal.example'));
   },
   async 'someone\'s own domain says which CNAME to add, and no DNS is touched'() {
     const [, d] = await call('a', 'PUT', '/v1/domains/app.customer.test');

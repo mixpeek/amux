@@ -12,6 +12,8 @@ Calendly's job done inside amux.
   confirmation links to a page where the guest can move or cancel.
 - **One-time links** book once, even while the page is off. **Polls** let a group vote on times.
 
+- **Its own address:** Settings > Domains, or Settings here. `cal.example.com/ada/30`.
+
 ## Rules
 
 - **One booking per time.** Google is read first. The free times are then worked out again inside

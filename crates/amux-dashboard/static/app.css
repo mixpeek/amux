@@ -13929,8 +13929,8 @@ span.box-grants { padding-left:var(--space-2); }
 #craft-view .craft-body.file-tool { display:flex;flex-direction:column;padding:0;overflow:hidden; }
 #craft-view .craft-h1 { font-size:var(--fs-4xl);font-weight:600;margin:0;line-height:1.25; }
 #craft-view .craft-count { font-size:var(--fs-base);font-weight:400;color:var(--dim);margin-left:var(--space-1-5);white-space:nowrap; }
-:is(#craft-view, .craft-own) .craft-dim { color:var(--dim);font-size:var(--fs-md); }
-:is(#craft-view, .craft-own) .craft-note { color:var(--dim);padding:var(--space-5);text-align:center;grid-column:1 / -1; }
+:is(#craft-view, .craft-own, .craft-own-text) .craft-dim { color:var(--dim);font-size:var(--fs-md); }
+:is(#craft-view, .craft-own, .craft-own-text) .craft-note { color:var(--dim);padding:var(--space-5);text-align:center;grid-column:1 / -1; }
 #craft-view .fe-empty { grid-column:1 / -1; }
 #craft-view .craft-group h2, #craft-view .craft-files-head h2 { font-size:var(--fs-base);font-weight:600;margin:0; }
 #craft-view .craft-group { margin-top:var(--space-5); }

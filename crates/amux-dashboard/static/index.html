@@ -355,6 +355,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div class="settings-sidebar-group-label">Fleet</div>
           <button class="settings-sidebar-item" data-stab="workers" onclick="event.stopPropagation();_settingsTab('workers')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Workers</button>
           <button class="settings-sidebar-item" data-stab="integrations" onclick="event.stopPropagation();_settingsTab('integrations')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> Connections</button>
+          <button class="settings-sidebar-item" data-stab="domains" onclick="event.stopPropagation();_settingsTab('domains')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg> Domains</button>
           <div class="settings-sidebar-group-label">Account</div>
           <button class="settings-sidebar-item" data-stab="account" onclick="event.stopPropagation();_settingsTab('account')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Account</button>
         </div>
@@ -370,6 +371,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
             <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Notifications</button>
             <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connections</button>
+            <button class="settings-tab-btn" data-stab="domains" data-group="server" onclick="event.stopPropagation();_settingsTab('domains')">Domains</button>
           </div>
         </div>
         <div class="settings-tab-panel active" id="stab-account" data-stab="account">
@@ -710,6 +712,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <p class="connection-help ui-help">Connect ChatGPT to this amux so it can list workers, read their output, message them and manage board cards. Nothing can delete or stop a worker from ChatGPT. Every connection waits here for your approval.</p>
           <div id="chatgpt-app">Loading…</div>
         </section>
+        </div>
+        <div class="settings-tab-panel" id="stab-domains" data-stab="domains">
+        <div class="settings-section">
+          <div class="settings-section-label">Domains</div>
+          <p class="ui-help">Give your booking page, analytics or an app an address of your own.</p>
+          <div id="settings-domains" class="ck craft-own-text"></div>
+        </div>
         </div>
         <div class="settings-tab-panel" id="stab-mac" data-stab="mac">
           <div id="mac-settings" class="settings-section"><p class="ui-help">Loading this Mac's settings…</p></div>

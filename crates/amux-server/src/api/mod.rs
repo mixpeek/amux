@@ -925,6 +925,15 @@ pub fn router_with_connector_transport(
             "/api/page-links/{id}/approve",
             axum::routing::post(static_files::public_links::approve),
         )
+        // Every domain here, and the ones that are not an app's (static_files/shared_domains.rs).
+        .route(
+            "/api/domains",
+            axum::routing::get(static_files::shared_domains::list).post(static_files::shared_domains::add),
+        )
+        .route(
+            "/api/domains/{host}",
+            axum::routing::post(static_files::shared_domains::check).delete(static_files::shared_domains::remove),
+        )
         // An app's own hostnames (static_files/domains.rs).
         .route(
             "/api/page-links/{id}/domains",

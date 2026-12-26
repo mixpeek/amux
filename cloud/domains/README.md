@@ -1,6 +1,8 @@
 # Custom domains for amux apps
 
-An app published from amux can have its own address: a name under the server's domain
+An app, a booking page or the analytics address can have its own domain. **Settings > Domains**
+lists them all and adds one for the booking page or analytics; Scheduling and Analytics show the
+same panel. An app published from amux can have its own address: a name under the server's domain
 (`acme.sandbox.example.com`) or a domain its owner already has (`app.acme.com`). It is set per
 app, in **Apps > Manage > Domains**, or asked for with `amux publish ... --domain <host>`.
 
@@ -16,6 +18,30 @@ app, in **Apps > Manage > Domains**, or asked for with `amux publish ... --domai
 4. The request reaches the server's Caddy catch-all (`cloud/desktop/caddy-app-domains.caddy`),
    then amux's apps listener, which picks the app by its hostname
    (`crates/amux-server/src/api/static_files/domains.rs`).
+
+   A booking page's or analytics' domain is not an app's: it is kept in `~/.amux/domains.json`
+   and opens only that part's public side (`static_files/shared_domains.rs`).
+
+`https://cal.example.com/ada/30` is a booking page: the name (`ada`) is set with the domain, and
+`30` is the event type's link. `https://e.example.com/a.js` is the analytics script. amux puts a
+domain in its own links once opening it has reached this server, and keeps it there if a later
+look fails.
+
+## A private machine
+
+A laptop, or a server only a tailnet can reach, has no address a visitor can open. A Cloudflare
+Tunnel gives it one: the machine dials out, and nothing on it is opened. After that every domain
+works as it does on a public server.
+
+```bash
+cloud/domains/deploy.sh tunnel desktop =cal.example.com =e.example.com   # `=`: one exact name
+cloud/domains/tunnel.sh ~/.amux/cloud/tunnel-desktop.token               # keeps it running
+```
+
+The first needs a token with **Account > Cloudflare Tunnel > Edit**. The second needs
+`cloudflared`, and runs it as its own service so a deploy never drops a visitor. A machine that is
+asleep answers nobody, so use a server for anything that must always be up. The apps inside amux
+(`/app/`) are refused at the tunnel.
 
 ## Limits
 

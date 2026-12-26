@@ -4,6 +4,7 @@
 //! - This file: the dashboard's side, `/api/analytics`.
 //! - `intake`: where events arrive, `/pub/t`.
 //! - `query`: the questions it answers. `flags`: feature flags.
+//! - `visual`: heatmaps and A/B test results.
 //! - `store`: its own database file.
 //!
 //! Workers can read and ask, and save charts and dashboards. A flag that is on
@@ -15,6 +16,7 @@ pub(crate) use intake::at_app;
 pub mod query;
 mod sites;
 pub mod store;
+pub mod visual;
 
 use super::AppState;
 use axum::extract::{Extension, Path as AxPath, Query as Q};
@@ -92,6 +94,8 @@ pub fn routes(home: std::path::PathBuf) -> Router<AppState> {
         .route("/{p}/meta", get(meta))
         .route("/{p}/query", post(ask))
         .route("/{p}/web", post(web))
+        .route("/{p}/heatmap", post(heatmap))
+        .route("/{p}/experiment", post(experiment))
         .route("/{p}/events", get(events))
         .route("/{p}/people", get(people))
         .route("/{p}/people/{id}", get(person_page))
@@ -100,6 +104,11 @@ pub fn routes(home: std::path::PathBuf) -> Router<AppState> {
         .route("/{p}/sql", post(sql))
         .merge(sites::routes());
     Router::new().nest("/api/analytics", inside).merge(intake::routes()).layer(Extension(Db::new(&home)))
+}
+
+/// What a website sends to, on analytics' own domain (static_files/shared_domains.rs).
+pub(crate) fn public_routes(home: &std::path::Path) -> Router<AppState> {
+    intake::routes().layer(Extension(Db::new(home)))
 }
 
 /// Drop events past the project's limit, at most once an hour.
@@ -150,7 +159,11 @@ fn human(h: &HeaderMap, what: &str) -> Res<()> {
 
 async fn projects(Extension(db): Extension<Db>, h: HeaderMap) -> Res<Json<Value>> {
     let person = worker(&h).is_none();
-    let base = super::static_files::public_links::public_url(&crate::config::amux_home()).unwrap_or_default();
+    let home = crate::config::amux_home();
+    // On its own domain the script is at the top: https://e.example.com/a.js.
+    let host = super::static_files::shared_domains::live(&home, super::static_files::shared_domains::ANALYTICS).map(|(u, _)| u);
+    let base = super::static_files::public_links::public_url(&home).unwrap_or_default();
+    let host = host.unwrap_or_else(|| if base.is_empty() { String::new() } else { format!("{}/pub/t", base.trim_end_matches('/')) });
     blocking(move || {
         for (app, title) in super::pages::counted() {
             app_key(&db, &app, &title)?;
@@ -163,7 +176,7 @@ async fn projects(Extension(db): Extension<Db>, h: HeaderMap) -> Res<Json<Value>
             b["last"] = json!(r.get::<_, Option<i64>>(3)?);
             Ok(b)
         })?.collect::<rusqlite::Result<_>>()?;
-        Ok(Json(json!({"projects": list, "base": base, "person": person})))
+        Ok(Json(json!({"projects": list, "base": base, "host": host, "person": person})))
     }).await
 }
 
@@ -258,6 +271,29 @@ async fn web(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): J
         let c = db.read()?;
         let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
         Ok(Ok(Json(query::web(&c, &p, tz, &q, now_ms())?)))
+    }).await?
+}
+
+async fn heatmap(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<visual::HeatQuery>) -> Res<Json<Value>> {
+    blocking(move || {
+        let c = db.read()?;
+        let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
+        let r = query::Query { days: q.days, ..Default::default() }.range(tz, now_ms());
+        Ok(Ok(Json(visual::heat(&c, &p, &q, &r)?)))
+    }).await?
+}
+async fn experiment(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Json(q): Json<visual::TestQuery>) -> Res<Json<Value>> {
+    if q.goal.event.is_empty() {
+        return Err(No::bad("goal", "Pick the event that counts as a win."));
+    }
+    blocking(move || {
+        let c = db.read()?;
+        let Some(tz) = zone(&c, &p)? else { return Ok(Err(no_project())) };
+        let body: Option<String> = c.query_row("SELECT body FROM saved WHERE project=?1 AND kind='flag' AND json_extract(body,'$.key')=?2", params![p, q.flag], |r| r.get(0)).optional()?;
+        let Some(f) = body.and_then(|b| serde_json::from_str::<flags::Flag>(&b).ok()) else { return Ok(Err(No::gone("That test is gone."))) };
+        let order: Vec<String> = f.variants.into_iter().map(|v| v.key).collect();
+        let r = query::Query { days: q.days, ..Default::default() }.range(tz, now_ms());
+        Ok(Ok(Json(visual::test(&c, &p, &q, &order, &r)?)))
     }).await?
 }
 

@@ -95,7 +95,11 @@ pub(crate) async fn dispatch(mut req: Request, next: Next) -> Response {
     let req = match request_host(req.headers(), req.uri()) {
         Some(h) => match super::domains::try_serve(&home, &h, req).await {
             Ok(r) => return r,
-            Err(req) => *req,
+            // A booking page's or analytics' own domain (shared_domains.rs).
+            Err(req) => match super::shared_domains::try_serve(&home, &h, *req).await {
+                Ok(r) => return r,
+                Err(req) => *req,
+            },
         },
         None => req,
     };

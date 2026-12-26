@@ -3,7 +3,10 @@
 (() => {
   'use strict';
   const app = document.getElementById('app'), q = new URLSearchParams(location.search);
+  const inside = location.pathname.startsWith('/pub/book');   // else the page's own domain: /ada/30
   const parts = location.pathname.replace(/^\/pub\/book\/?/, '').split('/').filter(Boolean);
+  if (!inside && parts.length === 2 && !['m', 'poll'].includes(parts[0])) parts.shift();
+  const to = (host, slug) => (inside ? '/pub/book/' : host.front || '/') + slug;
   const h = (tag, props, ...kids) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props || {})) {
@@ -121,7 +124,7 @@
   async function mine(key) {
     const d = await api('m/' + encodeURIComponent(key)), b = d.booking;
     document.title = b.event;
-    if (b.status === 'canceled') return show(h('div', { className: 'card done' }, h('h1', {}, 'Canceled'), h('p', {}, b.event), h('p', { className: 'dim' }, long(b.starts, b.ends)), h('p', {}, h('a', { href: '/pub/book/' + b.slug }, 'Book another time'))));
+    if (b.status === 'canceled') return show(h('div', { className: 'card done' }, h('h1', {}, 'Canceled'), h('p', {}, b.event), h('p', { className: 'dim' }, long(b.starts, b.ends)), h('p', {}, h('a', { href: to(d.host, b.slug) }, 'Book another time'))));
     const err = h('p', { className: 'err', role: 'alert' }), why = h('textarea', { maxLength: 1000 }), over = b.starts * 1000 < Date.now();
     const cancel = h('form', { hidden: true, onsubmit: async e => { e.preventDefault(); try { await api('m/' + encodeURIComponent(key) + '/cancel', { reason: why.value }); await mine(key); } catch (x) { err.textContent = x.message; } } },
       h('label', {}, 'Reason (optional)', why), h('button', { className: 'main', type: 'submit' }, 'Cancel this meeting'));
@@ -135,7 +138,7 @@
     const d = await api('home');
     document.title = d.host.name ? 'Book time with ' + d.host.name : 'Book a time';
     show(h('div', { className: 'list' }, h('div', {}, h('h1', {}, d.host.name || 'Book a time'), h('p', { className: 'dim about' }, d.host.welcome)),
-      d.types.length ? d.types.map(t => h('a', { className: 'card', href: '/pub/book/' + t.slug }, h('b', {}, t.name), h('div', { className: 'dim' }, mins(t.minutes) + ' · ' + where(t, d.host)))) : h('p', { className: 'dim' }, 'Nothing to book right now.')));
+      d.types.length ? d.types.map(t => h('a', { className: 'card', href: to(d.host, t.slug) }, h('b', {}, t.name), h('div', { className: 'dim' }, mins(t.minutes) + ' · ' + where(t, d.host)))) : h('p', { className: 'dim' }, 'Nothing to book right now.')));
   }
 
   async function poll(id) {

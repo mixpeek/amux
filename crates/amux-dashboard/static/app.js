@@ -43196,6 +43196,13 @@ const _craftOwnSub = id => ({
   set: s => _craftOwnTab(id, s || ''),
   crumbs: s => { const app = window[_CRAFT_BUILTIN[id]], label = s && app ? app.crumb(s) : ''; return label ? [{ label, sub: s }] : []; },
 });
+// The domains panel (domains.js), wherever it is shown: Settings, Scheduling, Analytics.
+async function _domainsPanel(el, opts) {
+  if (!el) return;
+  try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile('domains.js'); }
+  catch (e) { console.warn('[domains] verdict=panel_not_loaded', e); el.textContent = 'Domains could not load. Open this again to retry.'; return; }
+  await window.AmuxDomains.mount(el, opts);
+}
 // The one way to move: '' is home, a kind id its folder, a path a folder inside it.
 function _craftGo(kind, path) {
   if (_craft.kind === 'signatures' && kind !== 'signatures' && window.AmuxSignatures) window.AmuxSignatures.leave();
@@ -78199,6 +78206,7 @@ function _settingsTabIntoView(menu) {
 }
 function _settingsTab(name) {
   if (name === 'integrations') setTimeout(() => { _chatgptAppLoad(); }, 0);
+  if (name === 'domains') _domainsPanel(document.getElementById('settings-domains'));
   if (name === 'device') { const a = document.getElementById('settings-iphone-app'); if (a) a.hidden = !_appBridgeHere(); }
   if (name === 'mac') { _macSettingsTabSync(); _macSettingsRender(); _macSettingsSend('state'); }
   const menu = document.getElementById('settings-menu');
