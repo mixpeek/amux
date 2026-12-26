@@ -35,6 +35,19 @@
 //! - **Capacity watermarks.** Below `pressure_free_pct` free on the Mac, the
 //!   idle limit drops to a quarter (at least a day), coldest folders first,
 //!   until `target_free_pct` is free again.
+//! - **A critical level.** Below `critical_free_pct` the limit is
+//!   `CRITICAL_IDLE_S`, the largest folders go first and the next pass is a
+//!   minute away. Azure File Sync does the same ("low disk space mode" checks
+//!   every minute, not every hour). In the week to 2026-12-26 this Mac fell to
+//!   17-32 GB free on four days while the policy still waited for a full idle day.
+//!
+//! # Coverage: places, not a list someone keeps
+//! On 2026-12-26 the engine worked and the Mac still filled up, because it
+//! watched 235 GB of the 1.7 TB in use: outside worker scratch, only folders
+//! somebody had added by hand. A `Place` is a pattern (`~/Dev/*/.worktrees`)
+//! expanded on every tick into roots whose subfolders age one by one, so a new
+//! repo or worktree is covered the day it appears. The status reports how much
+//! of the used space is watched, so the next gap is a number on the page.
 //!
 //! The point of all of it is that a person or an agent never notices: paths
 //! keep working through the link, nothing moves while it is open, and moves are
@@ -135,6 +148,13 @@ static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 fn tick_walk_budget(since_start: Duration) -> Duration {
     if since_start < BOOT_QUIET { Duration::ZERO } else { MEASURE_TICK_BUDGET }
 }
+
+/// A pass a person started (a place saved, or a click that arrived during a
+/// pass) walks its normal budget in the boot window too: with none, a place
+/// added right after a deploy found its folders and measured nothing.
+fn pass_walk_budget(trigger: &str, since_start: Duration) -> Duration {
+    if matches!(trigger, "places" | "rerun") { MEASURE_TICK_BUDGET } else { tick_walk_budget(since_start) }
+}
 /// A use must land this long after the move finished to count. Every write the
 /// move itself makes happens before that moment, so this only absorbs
 /// timestamp rounding (one second on APFS).
@@ -155,6 +175,20 @@ const ORPHAN_TERM_WAIT: Duration = Duration::from_secs(10);
 const ORPHAN_KILL_WAIT: Duration = Duration::from_secs(5);
 /// A copy that keeps failing is abandoned after this many ticks.
 const MAX_COPY_ATTEMPTS: u32 = 5;
+/// Idle limit while the Mac is under `critical_free_pct`. Reads show in a file's
+/// atime at most once a day, so this mostly means "nothing written for 6 hours";
+/// a folder that is only read keeps working from the drive, slower, and one with
+/// a file open is refused by the gate.
+const CRITICAL_IDLE_S: i64 = 6 * 3600;
+/// Next pass after one that moved something at the critical level.
+const CRITICAL_DELAY: Duration = Duration::from_secs(60);
+/// The policy moves a folder out only on a measurement newer than this. Stats
+/// live for STATS_TTL_S (6 h), which is as long as the critical idle limit: a
+/// folder written an hour ago would still read as idle.
+const MOVE_STATS_TTL_S: i64 = 900;
+/// A place with more subfolders than this is not expanded. Every entry is
+/// tracked and measured on its own, and `~/.claude/projects` holds 17,025.
+const MAX_SUBFOLDERS: usize = 2000;
 const OLD: &str = ".amux-tier-old";
 const NEW: &str = ".amux-tier-new";
 const LINK: &str = ".amux-tier-link";
@@ -214,6 +248,12 @@ pub(crate) struct Config {
     /// adding it. See `discover_scratch`.
     #[serde(default = "yes")]
     pub watch_scratch: bool,
+    /// Below this share of free space on the Mac, see `CRITICAL_IDLE_S`.
+    #[serde(default = "default_critical")]
+    pub critical_free_pct: u32,
+    /// Patterns expanded into watched roots on every tick. See `Place`.
+    #[serde(default = "default_places")]
+    pub places: Vec<Place>,
     /// When a tick first found the cold drive not connected; None while it is.
     #[serde(default)]
     pub offline_since: Option<i64>,
@@ -231,6 +271,34 @@ fn default_target() -> u32 {
 fn default_residency() -> u32 {
     24
 }
+fn default_critical() -> u32 {
+    5
+}
+
+/// Somewhere folders pile up. `pattern` is a path in which a whole component may
+/// be `*`; each folder it matches becomes a root (`each_subfolder`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Place {
+    pub pattern: String,
+    #[serde(default = "default_days")]
+    pub idle_days: u32,
+    #[serde(default = "yes")]
+    pub on: bool,
+}
+
+/// What amux itself piles up, for an install at the default home only. An e2e
+/// server or a worker's test copy has its own AMUX_HOME and the REAL $HOME, so
+/// with these on it would move this Mac's worktrees to its throwaway drive.
+fn default_places() -> Vec<Place> {
+    if crate::config::amux_home_is_default() { known_places() } else { Vec::new() }
+}
+
+fn known_places() -> Vec<Place> {
+    [("~/Dev/*/.worktrees", 3), ("~/Dev/*/.claude/worktrees", 3), ("~/.amux/restore", 7), ("~/.amux/evidence", 14)]
+        .into_iter()
+        .map(|(p, d)| Place { pattern: p.into(), idle_days: d, on: true })
+        .collect()
+}
 
 impl Default for Config {
     fn default() -> Self {
@@ -244,6 +312,8 @@ impl Default for Config {
             target_free_pct: default_target(),
             residency_hours: default_residency(),
             watch_scratch: true,
+            critical_free_pct: default_critical(),
+            places: default_places(),
             offline_since: None,
         }
     }
@@ -300,6 +370,9 @@ pub(crate) struct Folder {
     /// leaves alone. False means it follows the root, whatever the numbers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_idle_days: bool,
+    /// The pattern of the `Place` that found this root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +429,10 @@ pub(crate) struct Stats {
     /// until every other link is gone too.
     #[serde(default)]
     pub shared_bytes: u64,
+    /// A relative link that leads out of the folder. It resolves from where the
+    /// folder really is, so on the drive it would point at nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escapes: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -377,6 +454,9 @@ pub(crate) struct TickReport {
     /// The Mac was under the low-space watermark when the tick began.
     #[serde(default)]
     pub pressure: bool,
+    /// ...and under the critical one.
+    #[serde(default)]
+    pub critical: bool,
     /// Time this tick spent walking folders to measure them.
     #[serde(default)]
     pub measured_ms: u64,
@@ -398,8 +478,8 @@ pub(crate) struct TickReport {
 /// not answer) is asked again next tick, because it can clear at any moment.
 fn refusal_hold_s(class: &str) -> i64 {
     match class {
-        reclaim_owner::CLASS_GIT_TRACKED | "git_visible" | "protected" | "inside_cold_root" => 6 * 3600,
-        reclaim_owner::CLASS_WT_LIVE | reclaim_owner::CLASS_LIVE_SCRATCH | reclaim_owner::CLASS_TMP_ROOT | "live_scratch_recent" | "in_use" => 1800,
+        reclaim_owner::CLASS_GIT_TRACKED | "git_visible" | "protected" | "inside_cold_root" | "link_leads_out" => 6 * 3600,
+        reclaim_owner::CLASS_WT_LIVE | reclaim_owner::CLASS_LIVE_SCRATCH | reclaim_owner::CLASS_TMP_ROOT | "live_scratch_recent" | "worker_home" | "in_use" => 1800,
         _ => 0,
     }
 }
@@ -580,7 +660,7 @@ pub(crate) fn measure(root: &Path, budget: Duration) -> Stats {
 /// `measure`, also counting files read (atime) after `since`.
 pub(crate) fn measure_since(root: &Path, budget: Duration, since: i64) -> Stats {
     let start = Instant::now();
-    let mut st = Stats { bytes: 0, files: 0, last_used: 0, measured_at: now_secs(), complete: true, newest_write: 0, touched: 0, shared_bytes: 0 };
+    let mut st = Stats { bytes: 0, files: 0, last_used: 0, measured_at: now_secs(), complete: true, newest_write: 0, touched: 0, shared_bytes: 0, escapes: None };
     // Each entry carries whether it is inside a `.git` directory.
     let mut stack = vec![(root.to_path_buf(), false)];
     while let Some((dir, in_git)) = stack.pop() {
@@ -604,6 +684,9 @@ pub(crate) fn measure_since(root: &Path, budget: Duration, since: i64) -> Stats 
             }
             st.files += 1;
             st.bytes += m.blocks() * 512;
+            if st.escapes.is_none() && leads_out(root, &dir, &e, &m) {
+                st.escapes = Some(e.path().to_string_lossy().to_string());
+            }
             if m.nlink() > 1 {
                 st.shared_bytes += m.blocks() * 512;
             }
@@ -622,6 +705,43 @@ pub(crate) fn measure_since(root: &Path, budget: Duration, since: i64) -> Stats 
         }
     }
     st
+}
+
+/// Whether `target`, read from a link `depth` folders below the root, climbs
+/// above the root on its way.
+fn climbs_out(depth: usize, target: &Path) -> bool {
+    use std::path::Component;
+    let mut d = depth as i64;
+    for c in target.components() {
+        match c {
+            Component::RootDir => return false,
+            Component::ParentDir => d -= 1,
+            Component::Normal(_) => d += 1,
+            _ => {}
+        }
+        if d < 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// A relative symlink out of `root`, or a worktree's `.git` file with a relative
+/// `gitdir:` (git's `worktree.useRelativePaths`).
+fn leads_out(root: &Path, dir: &Path, e: &std::fs::DirEntry, m: &std::fs::Metadata) -> bool {
+    let target = if m.file_type().is_symlink() {
+        std::fs::read_link(e.path()).ok()
+    } else if m.is_file() && m.len() < 4096 && e.file_name() == ".git" {
+        std::fs::read_to_string(e.path()).ok().and_then(|t| t.trim().strip_prefix("gitdir:").map(|g| PathBuf::from(g.trim())))
+    } else {
+        None
+    };
+    target.is_some_and(|t| climbs_out(dir.strip_prefix(root).map(|r| r.components().count()).unwrap_or(0), &t))
+}
+
+fn escape_refusal(st: Option<&Stats>) -> Option<(String, String)> {
+    let l = st?.escapes.as_ref()?;
+    Some(("link_leads_out".into(), format!("{l} is a relative link out of the folder, and it would stop working on the cold drive")))
 }
 
 /// Inside `.git`, reads are never use: `git status` (which this module's own
@@ -1133,7 +1253,30 @@ fn cut_off_refusal(readable: Option<bool>) -> Option<(String, String)> {
          System Settings, Privacy & Security".into()))
 }
 
-async fn gate_to_hdd(f: &Folder, cold_root: &Path, owners: &reclaim_owner::Owners) -> Option<(String, String)> {
+/// The folders unarchived workers start in. A moved one still opens through its
+/// link, but a CLI keys its conversations by the real path, so the worker's next
+/// start would not find the one it left.
+fn worker_homes() -> Vec<(PathBuf, String)> {
+    use super::session_verbs::{all_session_workdirs, env_flag_on, load_meta, parse_env};
+    let mut out = Vec::new();
+    for (name, wd) in all_session_workdirs() {
+        if env_flag_on(Some(parse_env(&name).get_or("CC_ARCHIVED", ""))) {
+            continue;
+        }
+        if let Some(wt) = load_meta(&name).get("worktree_path").and_then(|v| v.as_str()).filter(|w| !w.is_empty()) {
+            out.push((PathBuf::from(wt), name.clone()));
+        }
+        out.push((PathBuf::from(wd), name));
+    }
+    out
+}
+
+fn worker_home_refusal(p: &Path, homes: &[(PathBuf, String)]) -> Option<(String, String)> {
+    let (_, name) = homes.iter().find(|(h, _)| h.starts_with(p))?;
+    Some(("worker_home".into(), format!("worker {name} starts in it, and its conversation is found by this path")))
+}
+
+async fn gate_to_hdd(f: &Folder, cold_root: &Path, owners: &reclaim_owner::Owners, homes: &[(PathBuf, String)], limit_s: i64) -> Option<(String, String)> {
     let src = PathBuf::from(&f.path);
     if rsync_bin().is_none() {
         return Some(("no_rsync".into(), "rsync is not installed on this machine, so nothing can be copied".into()));
@@ -1150,18 +1293,23 @@ async fn gate_to_hdd(f: &Folder, cold_root: &Path, owners: &reclaim_owner::Owner
     if let Err(why) = guard_path(&src) {
         return Some(("protected".into(), why));
     }
+    if let Some(r) = worker_home_refusal(&src, homes).or_else(|| escape_refusal(f.stats.as_ref())) {
+        return Some(r);
+    }
     let (owned, live_sub) = reclaim_owner::refusal_for_tiering(&src, owners).await;
     if let Some(r) = owned {
         return Some((r.class.to_string(), r.reason));
     }
     if live_sub {
-        // A running worker's scratch: only a subfolder idle for its full limit,
-        // whoever asks (owner, 2026-10-29: "Yes, idle subfolders").
-        let idle_ok = f.stats.as_ref().is_some_and(|s| s.complete && now_secs() - s.last_used >= i64::from(f.idle_days) * 86_400);
+        // A running worker's scratch: only an idle subfolder, whoever asks
+        // (owner, 2026-10-29: "Yes, idle subfolders"). The limit is the policy's
+        // own: held to the full one here, 178 folders (27 GB) the policy wanted
+        // out of a Mac short of space were refused on every tick (2026-12-26).
+        let idle_ok = f.stats.as_ref().is_some_and(|s| s.complete && now_secs() - s.last_used >= limit_s);
         if !idle_ok {
             return Some((
                 "live_scratch_recent".into(),
-                format!("it is inside a running worker's scratch and was used within its {} idle days", f.idle_days),
+                format!("it is inside a running worker's scratch and was used within the last {} hours", limit_s / 3600),
             ));
         }
     }
@@ -1504,6 +1652,7 @@ fn child(path: String, root: &Folder, adopted: Option<String>, now: i64) -> Fold
         parent: Some(root.path.clone()),
         orphaned_at: None,
         own_idle_days: false,
+        place: None,
     }
 }
 
@@ -1515,6 +1664,7 @@ pub(crate) fn discover(c: &mut Config) -> (usize, usize) {
     let now = now_secs();
     let roots: Vec<Folder> = c.folders.iter().filter(|f| f.each_subfolder).cloned().collect();
     let mut added = 0;
+    let mut known: std::collections::HashSet<String> = c.folders.iter().map(|f| f.path.clone()).collect();
     for root in &roots {
         let Ok(rd) = std::fs::read_dir(&root.path) else { continue };
         for e in rd.flatten() {
@@ -1524,7 +1674,7 @@ pub(crate) fn discover(c: &mut Config) -> (usize, usize) {
             }
             let p = e.path();
             let ps = p.to_string_lossy().to_string();
-            if c.folders.iter().any(|x| x.path == ps) {
+            if known.contains(&ps) {
                 continue;
             }
             let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
@@ -1538,6 +1688,7 @@ pub(crate) fn discover(c: &mut Config) -> (usize, usize) {
             } else {
                 continue;
             };
+            known.insert(ps.clone());
             c.folders.push(child(ps, root, adopted, now));
             added += 1;
         }
@@ -1568,6 +1719,7 @@ pub(crate) fn discover_scratch(c: &mut Config, scratch: &Path) -> usize {
     if !c.watch_scratch || c.cold_root.is_empty() {
         return 0;
     }
+    drop_dead_roots(c, |f| Path::new(&f.path).parent() == Some(scratch));
     let Ok(rd) = std::fs::read_dir(scratch) else { return 0 };
     let now = now_secs();
     let mut added = 0;
@@ -1605,10 +1757,124 @@ pub(crate) fn discover_scratch(c: &mut Config, scratch: &Path) -> usize {
             parent: None,
             orphaned_at: None,
             own_idle_days: false,
+            place: None,
         });
         added += 1;
     }
     added
+}
+
+/// Forget a root amux added itself once its folder is gone and nothing under it
+/// is tracked: 130 of the 380 cards on the Disk tab were folders deleted long ago.
+fn drop_dead_roots(c: &mut Config, ours: impl Fn(&Folder) -> bool) {
+    let parents: std::collections::HashSet<String> = c.folders.iter().filter_map(|f| f.parent.clone()).collect();
+    c.folders.retain(|f| {
+        !(f.each_subfolder && ours(f) && !parents.contains(&f.path)
+            && std::fs::symlink_metadata(&f.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
+    });
+}
+
+/// The real folders a place's pattern matches now. `*` skips hidden names.
+fn expand_place(pattern: &str, home: &Path) -> Vec<PathBuf> {
+    let full = pattern.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| PathBuf::from(pattern));
+    let mut at = vec![PathBuf::new()];
+    for part in full.components() {
+        if part.as_os_str() != "*" {
+            at.iter_mut().for_each(|p| p.push(part));
+            continue;
+        }
+        at = at
+            .iter()
+            .filter_map(|p| std::fs::read_dir(p).ok())
+            .flat_map(|rd| rd.flatten())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .collect();
+    }
+    at.retain(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()));
+    at.sort();
+    at
+}
+
+/// Bring the roots in line with the places: a new match is watched, and the
+/// roots of a place that was turned off or removed are let go, their files left
+/// where they are (as "Stop watching" does). Returns how many roots were added
+/// and a note for each match that could not be.
+pub(crate) fn discover_places(c: &mut Config, home: &Path) -> (usize, Vec<String>) {
+    let on: Vec<Place> = c.places.iter().filter(|p| p.on).cloned().collect();
+    let moving: std::collections::HashSet<String> = c.folders.iter().filter(|f| f.op.is_some()).filter_map(|f| f.parent.clone()).collect();
+    let gone: std::collections::HashSet<String> = c
+        .folders
+        .iter()
+        .filter(|f| f.place.as_ref().is_some_and(|p| !on.iter().any(|o| &o.pattern == p)) && !moving.contains(&f.path))
+        .map(|f| f.path.clone())
+        .collect();
+    c.folders.retain(|f| !gone.contains(&f.path) && !f.parent.as_ref().is_some_and(|p| gone.contains(p)));
+    drop_dead_roots(c, |f| f.place.is_some());
+    let (mut added, mut notes) = (0, Vec::new());
+    if c.cold_root.is_empty() {
+        return (0, notes);
+    }
+    for place in &on {
+        for p in expand_place(&place.pattern, home) {
+            // Already watched, or inside something watched, or holding a watched
+            // folder deeper down. One watched directly below keeps its own entry.
+            let taken = c.folders.iter().any(|x| {
+                let xp = Path::new(&x.path);
+                p.starts_with(xp) || (xp.starts_with(&p) && (xp.parent() != Some(p.as_path()) || x.each_subfolder))
+            });
+            if taken || p.starts_with(&c.cold_root) {
+                continue;
+            }
+            let n = std::fs::read_dir(&p).map(|rd| rd.flatten().count()).unwrap_or(0);
+            if n > MAX_SUBFOLDERS {
+                notes.push(format!("{}: not watched, it holds {n} entries and the limit is {MAX_SUBFOLDERS}", p.display()));
+                continue;
+            }
+            c.folders.push(Folder {
+                path: p.to_string_lossy().to_string(),
+                idle_days: place.idle_days,
+                promote_on_use: true,
+                added_at: now_secs(),
+                dest: None,
+                demoted_at: None,
+                baseline_used: None,
+                op: None,
+                stats: None,
+                last_refusal: None,
+                last_move: None,
+                last_error: None,
+                read_days: Vec::new(),
+                promoted_at: None,
+                each_subfolder: true,
+                parent: None,
+                orphaned_at: None,
+                own_idle_days: false,
+                place: Some(place.pattern.clone()),
+            });
+            added += 1;
+        }
+    }
+    (added, notes)
+}
+
+/// Check a pattern a person typed. It may not reach across a whole home or disk:
+/// every match becomes a folder whose contents move on their own.
+fn check_place(raw: &str) -> Result<String, String> {
+    let raw = raw.trim().trim_end_matches('/');
+    let full = clean_path(raw)?;
+    let home = home_dir();
+    let parts: Vec<String> = full.strip_prefix(&home).unwrap_or(&full).components().map(|c| c.as_os_str().to_string_lossy().to_string()).filter(|c| c != "/").collect();
+    if parts.iter().any(|c| c.contains('*') && c != "*") {
+        return Err("* stands for one whole folder name, as in ~/Dev/*/.worktrees".into());
+    }
+    if parts.len() < 2 || parts[0] == "*" {
+        return Err(format!("{raw} is too wide; name a folder at least two levels down, like ~/Dev/*/.worktrees"));
+    }
+    if full.starts_with("/Volumes") {
+        return Err("that is on a drive already".into());
+    }
+    Ok(raw.to_string())
 }
 
 // ── orphaned cold copies ────────────────────────────────────────────────────
@@ -1737,8 +2003,8 @@ pub(crate) async fn tick(trigger: &'static str) -> Option<TickReport> {
     // new folders took a person clicking "Check now" every few minutes on
     // 2026-10-30. Each pass walks for its full budget, so the chain advances
     // and ends when nothing is deferred.
-    if let Some(r) = rep.as_ref().filter(|r| r.deferred > 0) {
-        let delay = backlog_delay(r.measured_ms);
+    if let Some(r) = rep.as_ref().filter(|r| r.deferred > 0 || (r.critical && r.moved > 0)) {
+        let delay = if r.critical && r.moved > 0 { CRITICAL_DELAY } else { backlog_delay(r.measured_ms) };
         tracing::info!(deferred = r.deferred, measured_ms = r.measured_ms, delay_s = delay.as_secs(), verdict = "tier_backlog", "tiering: folders left to measure; next pass soon");
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
@@ -1756,6 +2022,16 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not add worker scratch"),
     }
+    let mut place_notes = Vec::new();
+    match update(|c| discover_places(c, &home_dir())) {
+        Ok((n, notes)) => {
+            if n > 0 {
+                tracing::info!(added = n, verdict = "tier_place_watched", "tiering: watching new folders in the listed places");
+            }
+            place_notes = notes;
+        }
+        Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not refresh the listed places"),
+    }
     match update(discover) {
         Ok((a, d)) if a + d > 0 => tracing::info!(added = a, dropped = d, verdict = "tier_discovered", "tiering: subfolders of watched roots changed"),
         Ok(_) => {}
@@ -1772,7 +2048,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         return None;
     }
     let cold_root = PathBuf::from(&cfg.cold_root);
-    let mut rep = TickReport { at: now_secs(), trigger: trigger.into(), ..Default::default() };
+    let mut rep = TickReport { at: now_secs(), trigger: trigger.into(), notes: place_notes, ..Default::default() };
     // An unplugged drive pauses everything (mvs-infra, 2026-12-16: the drive went
     // away with 280 folders on it). An orphan past its grace read as "already
     // gone", so its entry was dropped and its copy left on the drive with nothing
@@ -1833,13 +2109,21 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     let pct = |free: u64| free.saturating_mul(100).checked_div(mac_total).unwrap_or(100);
     let mut pressure = mac_total > 0 && pct(mac_free) < u64::from(cfg.pressure_free_pct);
     let mut freed: u64 = 0;
+    let mut critical = pressure && pct(mac_free) < u64::from(cfg.critical_free_pct);
     rep.pressure = pressure;
+    rep.critical = critical;
+    let homes = tokio::task::spawn_blocking(worker_homes).await.unwrap_or_default();
     let mut folders = cfg.folders.clone();
-    folders.sort_by_key(|f| f.stats.as_ref().map(|s| s.last_used).unwrap_or(0));
+    if critical {
+        // Room now matters more than age: one 50 GB folder before a thousand small ones.
+        folders.sort_by_key(|f| std::cmp::Reverse(f.stats.as_ref().map(|s| s.bytes.saturating_sub(s.shared_bytes)).unwrap_or(0)));
+    } else {
+        folders.sort_by_key(|f| f.stats.as_ref().map(|s| s.last_used).unwrap_or(0));
+    }
     // Asked once, by the first folder that would move.
     let mut readable: Option<Option<bool>> = None;
     let mut walked = Duration::ZERO;
-    let walk_budget = tick_walk_budget(STARTED.get_or_init(Instant::now).elapsed());
+    let walk_budget = pass_walk_budget(trigger, STARTED.get_or_init(Instant::now).elapsed());
     // A person asking ("Check now", a folder just added) re-measures and
     // re-checks everything.
     let forced = matches!(trigger, "manual" | "added");
@@ -1901,20 +2185,18 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         }
 
         // 3. A queued click, or the policy.
+        let ctx = PolicyCtx { now: now_secs(), pressure, critical, recall_read_days: cfg.recall_read_days, residency_s: i64::from(cfg.residency_hours) * 3600,
+            scheduled: scheduled.as_ref().is_ok_and(|u| u.contains_key(Path::new(&path))) };
         let want = match &f.op {
             Some(op) => Some((op.kind, true, op.requested_by.clone())),
-            None if cfg.auto => {
-                let ctx = PolicyCtx { now: now_secs(), pressure, recall_read_days: cfg.recall_read_days, residency_s: i64::from(cfg.residency_hours) * 3600,
-                    scheduled: scheduled.as_ref().is_ok_and(|u| u.contains_key(Path::new(&path))) };
-                policy(&f, &ctx).map(|k| (k, false, if pressure { "policy (low disk)" } else { "policy" }.to_string()))
-            }
+            None if cfg.auto => policy(&f, &ctx).map(|k| (k, false, if critical { "policy (critical disk)" } else if pressure { "policy (low disk)" } else { "policy" }.to_string())),
             None => None,
         };
         let Some((kind, manual, by)) = want else { continue };
-        let refusal = match kind {
+        let mut refusal = match kind {
             Kind::ToHdd => match schedule_refusal(&path, &scheduled) {
                 Some(r) => Some(r),
-                None => match gate_to_hdd(&f, &cold_root, &owners).await {
+                None => match gate_to_hdd(&f, &cold_root, &owners, &homes, idle_limit_s(f.idle_days, pressure, critical)).await {
                     Some(r) => Some(r),
                     None => {
                         if readable.is_none() {
@@ -1935,6 +2217,22 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
                 None => gate_to_mac(&f).await,
             },
         };
+        // Every gate passed on a measurement that may be hours old. Look again
+        // before moving, here rather than earlier so a folder that is refused on
+        // every tick is not also walked on every tick.
+        if refusal.is_none() && kind == Kind::ToHdd && !manual && f.stats.as_ref().is_some_and(|s| now_secs() - s.measured_at > MOVE_STATS_TTL_S) {
+            let root = PathBuf::from(&path);
+            let started = Instant::now();
+            if let Ok(st) = tokio::task::spawn_blocking(move || measure(&root, MEASURE_BUDGET)).await {
+                held.entry(&path).stats = Some((st.clone(), f.read_days.clone()));
+                f.stats = Some(st);
+            }
+            walked += started.elapsed();
+            if policy(&f, &PolicyCtx { now: now_secs(), ..ctx }) != Some(Kind::ToHdd) {
+                continue; // used since it was last measured
+            }
+            refusal = escape_refusal(f.stats.as_ref());
+        }
         if let Some((class, why)) = refusal {
             rep.refused += 1;
             rep.notes.push(format!("{path}: {why}"));
@@ -1972,7 +2270,8 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         let moved_before = rep.moved;
         run_and_record(&path, op, &mut rep).await;
         if kind == Kind::ToHdd && rep.moved > moved_before {
-            freed += f.stats.as_ref().map(|s| s.bytes - s.shared_bytes).unwrap_or(0);
+            freed += f.stats.as_ref().map(|s| s.bytes.saturating_sub(s.shared_bytes)).unwrap_or(0);
+            critical = critical && pct(mac_free + freed) < u64::from(cfg.critical_free_pct);
             if pressure && pct(mac_free + freed) >= u64::from(cfg.target_free_pct) {
                 pressure = false;
             }
@@ -1985,6 +2284,13 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     if rep.saves > SAVES_PER_TICK_WARN {
         tracing::warn!(trigger, saves = rep.saves, saved_bytes, moved = rep.moved, measured = true, n_considered = rep.considered,
             verdict = "tier_state_write_storm", "tiering: one tick saved its whole state file far too often");
+    }
+    if critical && rep.moved == 0 {
+        // Nothing left that may move and still short: the space is somewhere
+        // tiering does not watch, or in use. Say how much each is.
+        let c = coverage(&cfg.folders, mac_free, mac_total);
+        tracing::warn!(mac_free, watched_on_mac = c.on_mac, used = c.used, refused = rep.refused, measured = true, n_considered = rep.considered,
+            verdict = "tier_critical_unrelieved", "tiering: the Mac is critically low and nothing watched could move");
     }
     if rep.deferred > 0 {
         tracing::info!(trigger, measured_ms = rep.measured_ms, deferred = rep.deferred, measured = true, n_considered = rep.considered,
@@ -2000,9 +2306,37 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     Some(out)
 }
 
+/// How much of the Mac's used space tiering looks after.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Coverage {
+    pub used: u64,
+    pub on_mac: u64,
+    pub on_drive: u64,
+}
+
+fn coverage(folders: &[Folder], free: u64, total: u64) -> Coverage {
+    let sum = |drive: bool| folders.iter().filter(|f| !f.each_subfolder && f.dest.is_some() == drive).filter_map(|f| f.stats.as_ref()).map(|s| s.bytes).sum();
+    Coverage { used: total.saturating_sub(free), on_mac: sum(false), on_drive: sum(true) }
+}
+
+/// How long a folder must sit unused before it may move out. The policy and the
+/// gate both ask here, so they cannot disagree.
+pub(crate) fn idle_limit_s(idle_days: u32, pressure: bool, critical: bool) -> i64 {
+    let full = i64::from(idle_days) * 86_400;
+    if critical {
+        full.min(CRITICAL_IDLE_S)
+    } else if pressure {
+        (full / 4).max(86_400)
+    } else {
+        full
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct PolicyCtx {
     pub now: i64,
     pub pressure: bool,
+    pub critical: bool,
     pub recall_read_days: u32,
     pub residency_s: i64,
     /// An enabled schedule names this folder or something inside it.
@@ -2048,9 +2382,7 @@ pub(crate) fn policy(f: &Folder, ctx: &PolicyCtx) -> Option<Kind> {
             if f.promoted_at.map(|t| ctx.now - t < ctx.residency_s).unwrap_or(false) {
                 return None;
             }
-            let full = i64::from(f.idle_days) * 86_400;
-            let limit = if ctx.pressure { (full / 4).max(86_400) } else { full };
-            (ctx.now - st.last_used >= limit).then_some(Kind::ToHdd)
+            (ctx.now - st.last_used >= idle_limit_s(f.idle_days, ctx.pressure, ctx.critical)).then_some(Kind::ToHdd)
         }
         "hdd" if f.promote_on_use && ctx.scheduled => Some(Kind::ToMac),
         "hdd" if f.promote_on_use => {
@@ -2267,6 +2599,11 @@ async fn status() -> Response {
         "cold_root": cold_status,
         "auto": cfg.auto,
         "watch_scratch": cfg.watch_scratch,
+        "places": cfg.places.iter().map(|p| json!({
+            "pattern": p.pattern, "idle_days": p.idle_days, "on": p.on,
+            "roots": cfg.folders.iter().filter(|f| f.place.as_ref() == Some(&p.pattern)).count(),
+        })).collect::<Vec<_>>(),
+        "coverage": df_bytes(&home_dir()).map(|(free, total)| coverage(&cfg.folders, free, total)),
         "interval_s": TICK_SECS,
         "ticking": TICKING.load(Ordering::SeqCst),
         "volumes": volumes(),
@@ -2274,6 +2611,8 @@ async fn status() -> Response {
             "recall_read_days": cfg.recall_read_days,
             "pressure_free_pct": cfg.pressure_free_pct,
             "target_free_pct": cfg.target_free_pct,
+            "critical_free_pct": cfg.critical_free_pct,
+            "critical_idle_hours": CRITICAL_IDLE_S / 3600,
             "residency_hours": cfg.residency_hours,
             "read_window_days": READ_WINDOW_DAYS,
         },
@@ -2309,6 +2648,29 @@ struct ConfigReq {
     residency_hours: Option<u32>,
     #[serde(default)]
     watch_scratch: Option<bool>,
+    #[serde(default)]
+    critical_free_pct: Option<u32>,
+    /// The whole list; a place left out is no longer watched.
+    #[serde(default)]
+    places: Option<Vec<Place>>,
+}
+
+fn check_places(raw: Vec<Place>) -> Result<Vec<Place>, String> {
+    let mut out: Vec<Place> = Vec::new();
+    for p in raw {
+        let pattern = check_place(&p.pattern)?;
+        if !(1..=3650).contains(&p.idle_days) {
+            return Err(format!("{pattern}: idle days must be between 1 and 3650"));
+        }
+        if out.iter().any(|x| x.pattern == pattern) {
+            return Err(format!("{pattern} is listed twice"));
+        }
+        out.push(Place { pattern, ..p });
+    }
+    if out.len() > 50 {
+        return Err("at most 50 places".into());
+    }
+    Ok(out)
 }
 
 async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response {
@@ -2333,7 +2695,11 @@ async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response
             return err(StatusCode::UNPROCESSABLE_ENTITY, "reads must be seen on 1 to 7 days");
         }
     }
-    for (name, v) in [("low-space level", body.pressure_free_pct), ("target free space", body.target_free_pct)] {
+    let places = match body.places.map(check_places).transpose() {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, e),
+    };
+    for (name, v) in [("low-space level", body.pressure_free_pct), ("target free space", body.target_free_pct), ("critical level", body.critical_free_pct)] {
         if let Some(n) = v {
             if !(1..=90).contains(&n) {
                 return err(StatusCode::UNPROCESSABLE_ENTITY, format!("the {name} must be between 1 and 90 percent"));
@@ -2355,7 +2721,25 @@ async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response
     if target <= low {
         return err(StatusCode::UNPROCESSABLE_ENTITY, format!("the target free space ({target}%) must be above the low-space level ({low}%)"));
     }
+    let crit = body.critical_free_pct.unwrap_or(current.critical_free_pct);
+    if crit >= low {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, format!("the critical level ({crit}%) must be below the low-space level ({low}%)"));
+    }
+    let places_changed = places.is_some();
     match update(|c| {
+        if let Some(new) = places.clone() {
+            let changed: Vec<Place> = new.iter().filter(|p| c.places.iter().any(|o| o.pattern == p.pattern && o.idle_days != p.idle_days)).cloned().collect();
+            for p in &changed {
+                let roots: Vec<String> = c.folders.iter().filter(|f| f.place.as_ref() == Some(&p.pattern)).map(|f| f.path.clone()).collect();
+                for r in roots {
+                    if let Err((_, e)) = apply_edit(c, &r, Some(p.idle_days), None) {
+                        tracing::warn!(path = %r, error = %e, verdict = "tier_place_edit_failed", "tiering: a place's idle days did not reach one of its folders");
+                    }
+                }
+            }
+            c.places = new;
+        }
+        c.critical_free_pct = crit;
         if let Some(p) = cold.clone() {
             c.cold_root = p;
         }
@@ -2375,7 +2759,10 @@ async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response
         }
     }) {
         Ok(()) => {
-            tracing::info!(by = %by, cold_root = ?cold, auto = ?body.auto, verdict = "tier_config_set", "tiering: config changed");
+            tracing::info!(by = %by, cold_root = ?cold, auto = ?body.auto, places = places_changed, verdict = "tier_config_set", "tiering: config changed");
+            if places_changed {
+                kick("places");
+            }
             status().await
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -2456,6 +2843,7 @@ async fn add_folder(headers: HeaderMap, Json(body): Json<AddReq>) -> Response {
             parent: None,
             orphaned_at: None,
             own_idle_days: false,
+            place: None,
         });
         Ok(())
     });
@@ -2550,6 +2938,9 @@ async fn remove_folder(headers: HeaderMap, Query(q): Query<PathQuery>) -> Respon
         };
         if let Some(root) = &c.folders[i].parent {
             return Err((StatusCode::CONFLICT, format!("it is watched as part of {root}; stop watching that folder instead")));
+        }
+        if let Some(p) = &c.folders[i].place {
+            return Err((StatusCode::CONFLICT, format!("it is watched because of the place {p}; turn that off instead")));
         }
         let mine = |x: &Folder| x.path == q.path || x.parent.as_deref() == Some(q.path.as_str());
         if c.folders.iter().filter(|x| mine(x)).any(|x| x.op.as_ref().map(|o| o.phase != Phase::Queued).unwrap_or(false)) {
@@ -2648,6 +3039,10 @@ mod tests {
         assert!(!super::measure_this_tick(false, false, Duration::ZERO, b), "a boot walked stale folders");
         assert_eq!(super::tick_walk_budget(super::BOOT_QUIET), super::MEASURE_TICK_BUDGET, "after the boot window a pass walks its budget");
         assert!(super::measure_this_tick(false, true, Duration::ZERO, b), "a move under way is still measured at boot");
+        for t in ["places", "rerun"] {
+            assert_eq!(super::pass_walk_budget(t, Duration::from_secs(5)), super::MEASURE_TICK_BUDGET, "{t}: a person is waiting for this pass");
+        }
+        assert_eq!(super::pass_walk_budget("interval", Duration::from_secs(5)), Duration::ZERO);
         // A full 45 s pass rests 135 s; a 224 s pass (one folder may walk 180 s) rests 672 s.
         assert_eq!(super::backlog_delay(45_000), Duration::from_secs(135));
         assert_eq!(super::backlog_delay(224_000), Duration::from_secs(672));
@@ -2772,15 +3167,16 @@ mod tests {
             parent: None,
             orphaned_at: None,
             own_idle_days: false,
+            place: None,
         }
     }
 
     fn ctx(now: i64) -> PolicyCtx {
-        PolicyCtx { now, pressure: false, recall_read_days: 3, residency_s: 24 * 3600, scheduled: false }
+        PolicyCtx { now, pressure: false, critical: false, recall_read_days: 3, residency_s: 24 * 3600, scheduled: false }
     }
 
     fn stats(now: i64, last_used: i64, newest_write: i64) -> Stats {
-        Stats { bytes: 1, files: 10, last_used, measured_at: now, complete: true, newest_write, touched: 0, shared_bytes: 0 }
+        Stats { bytes: 1, files: 10, last_used, measured_at: now, complete: true, newest_write, touched: 0, shared_bytes: 0, escapes: None }
     }
 
     #[test]
@@ -2962,6 +3358,120 @@ mod tests {
         assert_eq!(policy(&f, &c), Some(Kind::ToHdd), "under pressure the limit is a quarter: 3.5 days");
         f.stats = Some(stats(now, now - 3600, now - 3600));
         assert_eq!(policy(&f, &c), None, "pressure never takes a folder used within a day");
+    }
+
+    #[test]
+    fn at_the_critical_level_a_folder_idle_for_hours_moves_and_the_gate_agrees() {
+        let mac = tempfile::tempdir().unwrap();
+        let src = mac.path().join("d");
+        tree(&src);
+        let now = now_secs();
+        let mut f = folder(&src, None);
+        f.stats = Some(stats(now, now - 7 * 3600, now - 7 * 3600));
+        let mut c = PolicyCtx { pressure: true, ..ctx(now) };
+        assert_eq!(policy(&f, &c), None, "7 hours is not idle when space is merely low");
+        c.critical = true;
+        assert_eq!(policy(&f, &c), Some(Kind::ToHdd));
+        f.stats = Some(stats(now, now - 3600, now - 3600));
+        assert_eq!(policy(&f, &c), None, "in use within the hour stays, however full the disk");
+        assert_eq!(idle_limit_s(3, false, false), 3 * 86_400);
+        assert_eq!(idle_limit_s(3, true, false), 86_400);
+        assert_eq!(idle_limit_s(3, true, true), CRITICAL_IDLE_S);
+    }
+
+    #[test]
+    fn a_relative_link_out_of_the_folder_keeps_it_on_the_mac() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("wt");
+        fs::create_dir_all(src.join("a/b")).unwrap();
+        symlink("../../a/b", src.join("a/b/inside")).unwrap();
+        symlink("/usr/bin/true", src.join("absolute")).unwrap();
+        fs::write(src.join(".git"), "gitdir: /repo/.git/worktrees/wt\n").unwrap();
+        assert_eq!(measure(&src, MEASURE_BUDGET).escapes, None);
+        symlink("../../../node_modules", src.join("a/b/out")).unwrap();
+        let st = measure(&src, MEASURE_BUDGET);
+        assert!(st.escapes.as_deref().is_some_and(|l| l.ends_with("a/b/out")), "{:?}", st.escapes);
+        assert_eq!(escape_refusal(Some(&st)).unwrap().0, "link_leads_out");
+        fs::remove_file(src.join("a/b/out")).unwrap();
+        fs::write(src.join(".git"), "gitdir: ../.git/worktrees/wt\n").unwrap();
+        assert!(measure(&src, MEASURE_BUDGET).escapes.is_some(), "a relative gitdir breaks the checkout the same way");
+    }
+
+    #[test]
+    fn a_folder_a_worker_starts_in_stays_where_its_conversation_is() {
+        let homes = vec![(PathBuf::from("/r/.worktrees/lane/sub"), "lane".to_string())];
+        assert_eq!(worker_home_refusal(Path::new("/r/.worktrees/lane"), &homes).unwrap().0, "worker_home");
+        assert!(worker_home_refusal(Path::new("/r/.worktrees/lane2"), &homes).is_none());
+    }
+
+    #[test]
+    fn a_place_watches_every_match_as_it_appears_and_lets_go_when_turned_off() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        for p in ["Dev/a/.worktrees/one", "Dev/b/.worktrees/two", "Dev/.hidden/.worktrees/x", "Dev/plain"] {
+            fs::create_dir_all(home.join(p)).unwrap();
+        }
+        let mut c = Config { cold_root: "/Volumes/Bulk/amux/tier".into(), folders: Vec::new(), ..Config::default() };
+        c.places = vec![Place { pattern: "~/Dev/*/.worktrees".into(), idle_days: 3, on: true }];
+        assert_eq!(discover_places(&mut c, home).0, 2);
+        assert_eq!(discover(&mut c), (2, 0));
+        assert_eq!(discover_places(&mut c, home).0, 0, "idempotent");
+        fs::create_dir_all(home.join("Dev/new/.worktrees/w")).unwrap();
+        assert_eq!(discover_places(&mut c, home).0, 1, "a new repo is covered without anyone adding it");
+        discover(&mut c);
+        assert!(c.folders.iter().filter(|f| f.parent.is_some()).all(|f| f.idle_days == 3));
+        // Turned off while one is mid-move: that root waits, the rest go.
+        let i = c.folders.iter().position(|f| f.path.ends_with("/one")).unwrap();
+        c.folders[i].op = Some(op(Kind::ToHdd, Phase::Copy, Path::new("/x")));
+        c.places[0].on = false;
+        discover_places(&mut c, home);
+        assert_eq!(c.folders.len(), 2, "{:?}", c.folders.iter().map(|f| &f.path).collect::<Vec<_>>());
+        c.folders[1].op = None;
+        discover_places(&mut c, home);
+        assert!(c.folders.is_empty());
+        assert!(home.join("Dev/a/.worktrees/one").is_dir(), "files stay where they are");
+    }
+
+    #[test]
+    fn a_place_keeps_a_folder_already_watched_below_it_and_refuses_a_huge_one() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        fs::create_dir_all(home.join(".amux/restore/by-hand")).unwrap();
+        fs::create_dir_all(home.join(".amux/restore/new")).unwrap();
+        let mut c = Config { cold_root: "/Volumes/Bulk/t".into(), folders: vec![folder(&home.join(".amux/restore/by-hand"), None)], ..Config::default() };
+        c.places = vec![Place { pattern: "~/.amux/restore".into(), idle_days: 7, on: true }, Place { pattern: "~/.claude/projects".into(), idle_days: 7, on: true }];
+        for i in 0..=MAX_SUBFOLDERS {
+            fs::create_dir_all(home.join(format!(".claude/projects/{i}"))).unwrap();
+        }
+        let (n, notes) = discover_places(&mut c, home);
+        assert_eq!(n, 1);
+        assert!(notes.len() == 1 && notes[0].contains("not watched"), "{notes:?}");
+        assert_eq!(discover(&mut c), (1, 0));
+        assert_eq!(c.folders.iter().find(|f| f.path.ends_with("by-hand")).unwrap().idle_days, 14, "its own rule stands");
+    }
+
+    #[test]
+    fn a_place_too_wide_or_malformed_is_refused() {
+        for bad in ["~/*", "~/Dev", "~/*/x", "relative/x", "~/Dev/wt-*/x", "~/Dev/../x", "/Volumes/Bulk/x"] {
+            assert!(check_place(bad).is_err(), "{bad}");
+        }
+        assert_eq!(check_place(" ~/Dev/*/.worktrees/ ").unwrap(), "~/Dev/*/.worktrees");
+        for p in known_places() {
+            assert_eq!(check_place(&p.pattern).as_ref(), Ok(&p.pattern));
+        }
+        let twice = vec![Place { pattern: "~/a/b".into(), idle_days: 1, on: true }; 2];
+        assert!(check_places(twice).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn coverage_counts_each_folder_once_and_by_where_it_is() {
+        let mut root = folder(Path::new("/r"), None);
+        root.each_subfolder = true;
+        root.stats = Some(stats(0, 0, 0));
+        let (mut a, mut b) = (folder(Path::new("/r/a"), None), folder(Path::new("/r/b"), Some(Path::new("/Volumes/B/b"))));
+        a.stats = Some(Stats { bytes: 30, ..stats(0, 0, 0) });
+        b.stats = Some(Stats { bytes: 500, ..stats(0, 0, 0) });
+        assert_eq!(coverage(&[root, a, b], 100, 1000), Coverage { used: 900, on_mac: 30, on_drive: 500 });
     }
 
     #[test]

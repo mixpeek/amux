@@ -234,6 +234,51 @@ test('a folder that keeps growing: old subfolders move, new ones stay and are fo
   expect(fs.readFileSync(path.join(runs, 'run-2026-09-01/runs/notes.txt'), 'utf8')).toBe('notes');
 });
 
+test('a place covers a new repo by itself, from the Disk tab', async ({page}) => {
+  test.setTimeout(150_000); // two real moves or refusals, each allowed 60 s
+  const dev = path.join(base, 'dev');
+  makeTree(path.join(dev, 'repo-a/.worktrees/old'), 30);
+  await openDisk(page);
+  // A test server shares the real home, so it must start with no places of its own.
+  await expect(page.locator('[data-tier-place]')).toHaveCount(0);
+  await expect(page.locator('#tier-coverage')).toContainText('used on this Mac');
+
+  await page.fill('#tier-place-new', '~/*');
+  await page.click('#tier-place-add');
+  await expect(page.locator('#toast')).toContainText('too wide');
+  const pattern = path.join(dev, '*/.worktrees');
+  await page.fill('#tier-place-new', pattern);
+  await page.click('#tier-place-add');
+  const place = page.locator(`[data-tier-place="${pattern}"]`);
+  await expect(place).toBeVisible();
+  await expect(page.locator('#tier-place-new')).toHaveValue('');
+  // No click and no reload from here: saving the place starts the check, and the page follows it.
+  const kid = (p: string) => card(page, path.join(dev, p));
+  await expect(kid('repo-a/.worktrees/old')).toHaveAttribute('data-tier-location', 'hdd', {timeout: 60_000});
+  expect(fs.readFileSync(path.join(dev, 'repo-a/.worktrees/old/runs/notes.txt'), 'utf8')).toBe('notes');
+
+  // Another repo appears. A folder with a link that would break stays, and says why.
+  makeTree(path.join(dev, 'repo-b/.worktrees/linked'));
+  fs.symlinkSync('../../node_modules', path.join(dev, 'repo-b/.worktrees/linked/node_modules'));
+  ageTree(path.join(dev, 'repo-b/.worktrees/linked/runs'), 30);
+  await page.click('#tier-run');
+  await expect(place).toContainText('2 found', {timeout: 30_000});
+  const b = page.locator(`.tier-root[data-tier-path="${path.join(dev, 'repo-b/.worktrees')}"]`);
+  await expect(b).toContainText('Found by the place');
+  await b.locator('[data-tier-kids] summary').click();
+  await kid('repo-b/.worktrees/linked').locator('[data-tier-act="to-hdd"]').click();
+  await expect(kid('repo-b/.worktrees/linked').locator('[data-tier-note="refused"]')).toContainText('relative link', {timeout: 60_000});
+
+  // The panel fits the page, on a phone too.
+  expect(await page.locator('#tier-places').evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+
+  await place.locator('[data-tier-act="place-remove"]').click();
+  await expect(place).toHaveCount(0);
+  await page.click('#tier-run');
+  await expect(b).toHaveCount(0, {timeout: 30_000});
+  expect(fs.lstatSync(path.join(dev, 'repo-a/.worktrees/old')).isSymbolicLink()).toBe(true);
+});
+
 test('refusals are specific and never read as success', async ({page}) => {
   await openDisk(page);
   const msg = page.locator('#tier-add-msg');

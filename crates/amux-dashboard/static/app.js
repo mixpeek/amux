@@ -84079,7 +84079,13 @@ async function _tierPoll() {
 
 function _tierRefresh() {
   const el = document.getElementById('tier-status');
+  // This redraws every 2 s while a check runs; a half-typed place survives it.
+  const was = document.getElementById('tier-place-new');
+  const typed = was?.value || '', focused = !!was && document.activeElement === was, at = was?.selectionStart;
   if (el) el.outerHTML = _tierStatusHtml();
+  const now = document.getElementById('tier-place-new');
+  if (now && typed) now.value = typed;
+  if (now && focused) { now.focus({preventScroll: true}); now.setSelectionRange(at, at); }
   _dskDrawn.delete('dsk-tiers');
 }
 
@@ -84123,17 +84129,62 @@ function _tierStatusHtml() {
     separate days within ${pol.read_window_days || 7}. A pass that reads nearly every file at once, like a backup, does not count.
     When this Mac drops under <input class="input" id="tier-low" type="number" min="1" max="90" value="${pol.pressure_free_pct || 15}" style="width:56px;" aria-label="Low-space level, percent free">% free,
     the coldest folders move out sooner until <input class="input" id="tier-target" type="number" min="2" max="90" value="${pol.target_free_pct || 25}" style="width:56px;" aria-label="Target free space, percent">% is free.
+    Under <input class="input tier-num" id="tier-critical" type="number" min="1" max="89" value="${pol.critical_free_pct || 5}" aria-label="Critical level, percent free">% free, anything unused for ${pol.critical_idle_hours || 6} hours moves, largest first.
     A folder that just came back stays at least ${pol.residency_hours ?? 24} hours.
     <button class="btn" id="tier-policy-save" onclick="_tierSavePolicy()">Save policy</button></div>`;
   const lt = t.last_tick;
   h += `<div class="reclaim-safe-text" id="tier-last-run">${t.auto ? `Checks every ${Math.round((t.interval_s || 300) / 60)} minutes.` : 'Automatic moves are off; the buttons below still work.'}
     ${lt ? ` Last check ${esc(timeAgo(lt.at))}: ${lt.moved} moved, ${lt.refused} refused${lt.resumed ? `, ${lt.resumed} resumed` : ''}${lt.pressure ? ', with the Mac low on space' : ''}.` : ' No check has run yet.'}</div></div>`;
+  h += _tierPlacesHtml(t);
   const fs = t.folders || [];
   const top = fs.filter(f => !f.parent);
   h += '<div id="tier-folders" class="reclaim-safe-grid" style="margin-top:var(--space-2-5);">';
   if (!top.length) h += '<div class="metrics-card reclaim-safe-text" id="tier-empty">No watched folders yet. Add one below.</div>';
   for (const f of top) h += f.each_subfolder ? _tierRootCard(f, fs.filter(k => k.parent === f.path)) : _tierFolderCard(f);
   return h + '</div></div>';
+}
+
+// Places: patterns the server expands on every check, so a new repo's worktrees
+// are covered without anyone adding them. Every control sends the whole list.
+function _tierPlacesHtml(t) {
+  const c = t.coverage;
+  let h = '<div class="metrics-card reclaim-safe-card tier-places" id="tier-places"><div class="reclaim-safe-head">Places watched automatically</div>';
+  if (c) h += `<div class="reclaim-safe-text" id="tier-coverage">Watching ${_tierBytes(c.on_mac)} of the ${_tierBytes(c.used)} used on this Mac. ${_tierBytes(c.on_drive)} is on the cold drive.</div>`;
+  h += '<div class="reclaim-safe-text">Each folder inside a place moves on its own, and new ones are picked up as they appear. * stands for any one folder name.</div>';
+  (t.places || []).forEach((p, i) => {
+    h += `<div class="reclaim-actions-row" data-tier-place="${esc(p.pattern)}">
+      <label class="reclaim-safe-text tier-inline tier-grow"><input type="checkbox"${p.on ? ' checked' : ''} onchange="_tierPlaceSet(${i},{on:this.checked})"> <span><code>${esc(p.pattern)}</code>${p.on ? `, ${p.roots} found` : ', off'}</span></label>
+      <label class="reclaim-safe-text tier-inline"><input class="input tier-num" type="number" min="1" max="3650" value="${Number(p.idle_days)}" aria-label="Idle days for ${esc(p.pattern)}" onchange="_tierPlaceSet(${i},{idle_days:Number(this.value)})"> idle days</label>
+      <button class="btn" data-tier-act="place-remove" onclick="_tierPlaceSet(${i},null)">Remove</button>
+    </div>`;
+  });
+  return h + `<div class="reclaim-actions-row"><input class="input tier-grow" id="tier-place-new" placeholder="~/Dev/*/runs" aria-label="New place" spellcheck="false" autocapitalize="off" onkeydown="if(event.key==='Enter')_tierPlaceAdd()">
+    <button class="btn" id="tier-place-add" onclick="_tierPlaceAdd()">Add place</button></div></div>`;
+}
+
+async function _tierPlacesSave(places) {
+  const r = await _tierCall('PUT', '/api/tiering/config', {places: places.map(p => ({pattern: p.pattern, idle_days: p.idle_days, on: p.on}))});
+  if (!r.ok) showToast(r.j?.error || `Could not save the places (HTTP ${r.status})`);
+  else {
+    showToast('Places saved');
+    await _tierLoad(); // saving starts a check; this is what follows it on screen
+  }
+  _tierRefresh();
+  return r.ok;
+}
+
+// change: the fields to set, or null to take the place off the list.
+function _tierPlaceSet(i, change) {
+  const list = _tier?.places || [];
+  return _tierPlacesSave(change ? list.map((p, k) => k === i ? {...p, ...change} : p) : list.filter((_, k) => k !== i));
+}
+
+async function _tierPlaceAdd() {
+  const pattern = (document.getElementById('tier-place-new')?.value || '').trim();
+  if (!pattern) { showToast('Type the place first, like ~/Dev/*/runs'); return; }
+  if (!(await _tierPlacesSave([...(_tier?.places || []), {pattern, idle_days: 14, on: true}]))) return;
+  const el = document.getElementById('tier-place-new');
+  if (el) el.value = '';
 }
 
 // A folder that keeps growing: it never moves itself, each subfolder does.
@@ -84154,7 +84205,7 @@ function _tierRootCard(f, kids) {
       <summary class="reclaim-safe-text" style="cursor:pointer;min-height:44px;display:flex;align-items:center;">Show subfolders</summary>
       <div class="reclaim-safe-grid" style="margin-top:var(--space-2);">${kids.map(_tierFolderCard).join('')}</div>
     </details>` : ''}
-    <div class="reclaim-actions-row"><button class="btn" data-tier-act="edit-days" onclick="_tierEditDays('${p}',${Number(f.idle_days)})">Change idle days</button><button class="btn" data-tier-act="unwatch" onclick="_tierRemove('${p}')">Stop watching</button></div>
+    ${f.place ? `<div class="reclaim-safe-text">Found by the place <code>${esc(f.place)}</code>.</div>` : `<div class="reclaim-actions-row"><button class="btn" data-tier-act="edit-days" onclick="_tierEditDays('${p}',${Number(f.idle_days)})">Change idle days</button><button class="btn" data-tier-act="unwatch" onclick="_tierRemove('${p}')">Stop watching</button></div>`}
   </div>`;
 }
 
@@ -84299,7 +84350,7 @@ async function _tierSetAuto(on) {
 async function _tierSavePolicy() {
   const num = id => parseInt(document.getElementById(id)?.value, 10);
   const r = await _tierCall('PUT', '/api/tiering/config', {
-    recall_read_days: num('tier-recall'), pressure_free_pct: num('tier-low'), target_free_pct: num('tier-target'),
+    recall_read_days: num('tier-recall'), pressure_free_pct: num('tier-low'), target_free_pct: num('tier-target'), critical_free_pct: num('tier-critical'),
   });
   if (!r.ok) { showToast(r.j?.error || `Could not save the policy (HTTP ${r.status})`); return; }
   _tier = r.j;

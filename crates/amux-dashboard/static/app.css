@@ -11066,6 +11066,10 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .reclaim-actions { margin: var(--space-1) 0 var(--space-3); }
 .reclaim-staged-banner { border: 1px solid var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); border-radius: var(--radius-lg); padding: var(--space-2-5) var(--space-3); font-size: var(--fs-md); line-height: 1.5; display: flex; flex-direction: column; gap: var(--space-2); }
 .reclaim-actions-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.tier-places { margin-top: var(--space-2-5); }
+.tier-inline { display: flex; align-items: center; gap: var(--space-1-5); min-height: 44px; }
+.tier-grow { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.input.tier-num { width: 64px; }
 .reclaim-safe-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-2-5); }
 .reclaim-safe-card { display: flex; flex-direction: column; gap: var(--space-2); }
 .reclaim-safe-head { font-weight: 600; font-size: var(--fs-lg); }
