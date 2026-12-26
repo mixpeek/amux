@@ -15,7 +15,8 @@ sed -n '/^_grep_all() {/,/^}/p' "$AM" > "$F"
 # still writing when grep -q has its match.
 list="target.json"; for i in $(seq 1 12000); do list="$list
 gen/file-$i.json"; done
-N=${N:-300}; plain=0; fixed=0
+# 100: the plain one missed 300 of 300 on GitHub, so a third of the time proves the same.
+N=${N:-100}; plain=0; fixed=0
 for _ in $(seq 1 "$N"); do
   { printf '%s\n' "$list" 2>/dev/null; } | grep -qxF -- target.json || plain=$((plain+1))
   printf '%s\n' "$list" | _grep_all -qxF -- target.json || fixed=$((fixed+1))

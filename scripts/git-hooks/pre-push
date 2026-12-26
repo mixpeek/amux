@@ -668,13 +668,71 @@ _TMP_PATH = re.compile(r"(?:/private)?/var/folders/\S+|/tmp/\S+")
 def _failing_cases(out, tree):
     return {_TMP_PATH.sub("<tmp>", m.replace(tree, "<tree>")).strip() for m in _FAIL_CASE.findall(out)}
 _SCRIPT_TESTS_MAX = 12
+
+
+def _on_a_runner():
+    """The land gate on a machine of its own (land_gate.py one_build), not a shared Mac."""
+    return os.environ.get("AMUX_LAND_GATE_ONE_BUILD") == "1"
+
+
+# A test that runs the CLI: ./amux, "$ROOT/amux", $(pwd)/amux, ROOT / "amux", os.path.join(root, "amux").
+_RUNS_CLI = re.compile(r'''(?:\.|\)|\$\{?\w+\}?)/amux(?=["'\s);}]|$)|/\s*["']amux["']|join\([^)\n]*["']amux["']\s*\)''', re.M)
+
+
 _SCRIPT_TEST_TIMEOUT_S = 300
 _SCRIPT_TESTS_AT_ONCE = 3
+# On a runner: 120 tests took 868 s one at a time on 4 cores, 246 s four at a time, 197 s eight
+# at a time and 201 s twelve at a time (2026-12-26), so twice the cores, and no more than 12.
+_SCRIPT_TESTS_AT_ONCE_ON_A_RUNNER = min(12, 2 * (os.cpu_count() or 4))
+# Measured then, alone. Started first: the longest one, started last, was 80 s of waiting on it.
+_SLOW_TESTS = {"scripts/test-land-generated-files.sh": 90, "scripts/test-land-release-priority.sh": 76,
+               "scripts/test-land-stale-hooks.sh": 42, "scripts/test-land-review-ahead.sh": 36,
+               "scripts/test-land-precheck-first.sh": 30, "scripts/test-land-worker-priority.sh": 29,
+               "scripts/test-land-recover.sh": 26, "scripts/test-land-regenerate-delete.sh": 26,
+               "scripts/test-land-gate-slots.sh": 22, "scripts/test-land-demote-sticks.sh": 21,
+               "scripts/test-land-reexec-keeps-gate.sh": 21, "scripts/test-grep-all-pipefail.sh": 10}
+# These failed only beside others in that run, so they go one at a time at the end.
+_TESTS_ALONE = {
+    "scripts/test-ci-wait.sh": "it counts which of three waiters became the poller, and a busy machine makes two",
+    "scripts/test-large-read-delegation.sh": "it pipes into a reader that stops early, and a slow writer gets a broken pipe",
+}
 
 
 def _git_show(sha, path):
     r = subprocess.run(["git", "show", "%s:%s" % (sha, path)], capture_output=True, text=True, timeout=30)
     return r.stdout if r.returncode == 0 else ""
+
+
+_CLI_TESTS_BUDGET_S = 600
+
+
+def _cli_tests_in_budget(sha, steps, tests):
+    """The quickest of `tests` whose recorded times add up to _CLI_TESTS_BUDGET_S. On 2026-12-26,
+    141 tests ran the CLI and took 3,742 s on GitHub, 20 minutes for every change to it three at a
+    time; 96 of them fit in 600. The ones left out are named, and main runs them."""
+    if not tests:
+        return []
+    try:
+        took = json.loads(_git_show(sha, "scripts/ci-checks-durations.json"))["seconds"]
+    except (ValueError, KeyError, TypeError):
+        took = {}
+    parts = re.split(r"(?m)^ *- name: ", steps)[1:]
+    # A step that runs several tests has one time; each gets its share.
+    secs = {t: max([took.get(p.split("\n", 1)[0].strip().strip('"'), 0) / max(1, len(set(_SCRIPT_TEST_STEP.findall(p))))
+                    for p in parts if t in p] or [0]) or 20 for t in tests}
+    secs.update((t, s) for t, s in _SLOW_TESTS.items() if t in secs)
+    kept, total = [], 0
+    for t in sorted(tests, key=lambda t: (secs[t], t)):
+        if total + secs[t] > _CLI_TESTS_BUDGET_S:
+            break
+        total += secs[t]
+        kept.append(t)
+    left = [t for t in tests if t not in kept]
+    if left:
+        sys.stderr.write("amux pre-push: %d of %d tests that run the CLI fit in %d s; main runs the other %d: %s\n" % (
+            len(kept), len(tests), _CLI_TESTS_BUDGET_S, len(left), " ".join(os.path.basename(t) for t in left)))
+    _audit("script_tests", "verdict=cli_tests_chosen kept=%d left=%d secs=%.0f timed=%s" % (len(kept), len(left), total, bool(took)))
+    return kept
 
 
 def _script_tests_for(sha, touched):
@@ -687,12 +745,16 @@ def _script_tests_for(sha, touched):
     # A file outside scripts/ counts by its whole path: `app.js` or `lib.rs`
     # alone would match tests about some other file of that name.
     sources = [p for p in touched if "/" in p and not p.startswith("scripts/")]
-    if not changed and not hooks and not sources:
+    # The CLI sits at the root, so neither rule above ever chose a test for it, and
+    # four changes to it reddened main. Tests that run it are chosen on a runner only
+    # (_cli_tests_in_budget); its receipt covers the push.
+    cli = "amux" in touched and _on_a_runner()
+    if not changed and not hooks and not sources and not cli:
         return [], 0
     steps = "\n".join(l for l in _git_show(sha, ".github/workflows/checks.yml").splitlines()
                       if not l.lstrip().startswith("#"))
     wired = list(dict.fromkeys(_SCRIPT_TEST_STEP.findall(steps)))
-    picked = []
+    picked, runs_cli = [], []
     for t in wired:
         if t in changed:
             picked.append(t)
@@ -704,6 +766,9 @@ def _script_tests_for(sha, touched):
         body += "".join(_git_show(sha, f) for f in dict.fromkeys(_RUNS_TEST_FILE.findall(body)))
         if any(os.path.basename(c) in body for c in changed) or any(p in body for p in sources):
             picked.append(t)
+        elif cli and _RUNS_CLI.search(body):
+            runs_cli.append(t)
+    picked += _cli_tests_in_budget(sha, steps, runs_cli)
     if hooks:
         listed = subprocess.run(["git", "ls-tree", "--name-only", sha, "scripts/git-hooks/"],
                                 capture_output=True, text=True, timeout=30).stdout.split()
@@ -719,13 +784,19 @@ def _script_test_failures(sha, tests, secs=None):
     a test cannot reach the live server. Returns failing names in the order
     given, or None. `secs`, when given, gets each test's wall time.
 
-    _SCRIPT_TESTS_AT_ONCE at a time, each on its own copy of the tree with its
+    Several at a time (_SCRIPT_TESTS_AT_ONCE), but for _TESTS_ALONE, each on its own copy of the tree with its
     own HOME: one after another, twelve of them ran past the land gate's 900 s
     beside its Rust and browser legs, and a land with no failing check was
     refused (2026-12-19)."""
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(_SCRIPT_TESTS_AT_ONCE) as pool:
-        ran = list(pool.map(lambda t: _run_script_test(sha, t), tests))
+    width = _SCRIPT_TESTS_AT_ONCE_ON_A_RUNNER if _on_a_runner() else _SCRIPT_TESTS_AT_ONCE
+    alone = [t for t in tests if t in _TESTS_ALONE]
+    first = sorted((t for t in tests if t not in alone), key=lambda t: -_SLOW_TESTS.get(t, 0))
+    with ThreadPoolExecutor(width) as pool:
+        got = dict(zip(first, pool.map(lambda t: _run_script_test(sha, t), first)))
+    for t in alone:
+        got[t] = _run_script_test(sha, t)
+    ran = [got[t] for t in tests]
     if any(r is None for r in ran):
         return None
     for t, (_, n) in zip(tests, ran):
@@ -766,16 +837,26 @@ def _run_script_test(sha, t):
     no seconds when the tree does not hold it. None: no copy could be made."""
     tmp = tempfile.mkdtemp(prefix="amux-script-tests-")
     try:
-        arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -x -C "$2"', "-", sha, tmp],
+        # On a runner the copy is a checkout, as main's checks have: a repository with its tags,
+        # an identity and node_modules. Without them three tests failed here and passed there.
+        copy = ('git clone -q --shared --no-checkout . "$2" && git -C "$2" checkout -q --detach "$1"' if _on_a_runner()
+                else 'git archive "$1" | tar -x -C "$2"')
+        arch = subprocess.run(["bash", "-o", "pipefail", "-c", copy, "-", sha, tmp],
                               capture_output=True, text=True, timeout=_COPY_TIMEOUT_S)
         if arch.returncode != 0:
             return None
+        nm = os.environ.get("AMUX_SPA_GATE_NODE_MODULES") or os.path.join(os.getcwd(), "node_modules")
+        if _on_a_runner() and os.path.isdir(nm):
+            os.symlink(nm, os.path.join(tmp, "node_modules"))
         if not os.path.exists(os.path.join(tmp, t)):
             return None, None
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("AMUX_", "CC_", "GIT_")) and k not in ("TMUX", "TMUX_PANE")}
         env["HOME"] = os.path.join(tmp, ".home")
         os.makedirs(env["HOME"])
+        if _on_a_runner():
+            with open(os.path.join(env["HOME"], ".gitconfig"), "w") as f:
+                f.write("[user]\n\tname = ci\n\temail = ci@amux.test\n")
         failed = None
         t0 = time.monotonic()
         try:
@@ -818,8 +899,11 @@ def _script_tests_gate(refs):
         if not tests:
             continue
         short = local[:9]
-        dropped = tests[_SCRIPT_TESTS_MAX:]
-        tests = tests[:_SCRIPT_TESTS_MAX]
+        # The cap keeps a push on a shared Mac short. A runner has the machine to
+        # itself, and a test dropped there is one main fails instead.
+        cap = len(tests) if _on_a_runner() else _SCRIPT_TESTS_MAX
+        dropped = tests[cap:]
+        tests = tests[:cap]
         t0 = datetime.datetime.now()
         # Per test, both trees: lanes skipped this leg after runs of 1,391 to
         # 1,779 s that logged no test names, so nobody could say which test
@@ -893,7 +977,7 @@ def _script_tests_gate(refs):
                          "changed script or hook, %d failing from this push, %d already failing on the remote, "
                          "%d too slow to judge, %d not run (cap %d), %.0fs (slowest %s) verdict=%s\n"
                          % (short, len(tests), wired, len(mine), len(inherited), len(slow), len(dropped),
-                            _SCRIPT_TESTS_MAX, secs, slowest or "-", verdict))
+                            cap, secs, slowest or "-", verdict))
         _audit("script_tests", "verdict=%s sha=%s tests=%d mine=%d inherited=%d secs=%.0f slowest=%s"
                % (verdict, short, len(tests), len(mine), len(inherited), secs, slowest or "-"))
         if mine:

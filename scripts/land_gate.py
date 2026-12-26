@@ -3348,6 +3348,14 @@ CHECKS_LEG = (
      lambda f, added: f == "amux"),
     ("verbs the docs and access ladder name exist in the shipped CLI",
      lambda f, added: f == "amux"),
+    # Both read the workflows, and both were red on main on 12-25 after lands no gate ran them on.
+    ("no self-hosted job is reachable from a pull request",
+     lambda f, added: f.startswith(".github/workflows/") or f == "scripts/ci-self-hosted-guard.py"),
+    ("the affected-test selector picks what a change can break (scripts/ci-affected.mjs)",
+     lambda f, added: f in ("scripts/ci-affected.mjs", "tests/ci-affected.test.mjs") or f.startswith("crates/") and "/tests/" in f and f in added),
+    # Two seconds, and any Rust file can add the include it refuses (ac29dbfdd, 12-26).
+    ("Rust-input cache key (scripts/ci-rust-key.mjs)",
+     lambda f, added: f.endswith(".rs") or f in ("scripts/ci-rust-key.mjs", "tests/ci-rust-key.test.mjs")),
 )
 CHECKS_STEP_TIMEOUT_S = 600
 

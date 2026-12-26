@@ -24,7 +24,7 @@ def check(cond, label):
         fails += 1
 
 
-SITE, WIRED, GUARD, CAT, LINT, VERBS = (n for n, _ in g.CHECKS_LEG)
+SITE, WIRED, GUARD, CAT, LINT, VERBS, HOSTED, PICKS, KEY = (n for n, _ in g.CHECKS_LEG)
 
 
 def names(files, added=()):
@@ -36,10 +36,15 @@ check(names(["site/blog/x/index.html"]) == [SITE], "a site page selects the head
 check(names(["scripts/site-header.html"]) == [SITE], "the header template selects it")
 check(names(["scripts/test-new.py"], ["scripts/test-new.py"]) == [WIRED, GUARD], "a new scripts/test-* selects both harness checks")
 check(names(["scripts/test-old.sh"]) == [], "an edited existing test selects neither")
-check(names([".github/workflows/checks.yml"]) == [CAT], "a workflow change selects the catalogue check")
+check(names([".github/workflows/checks.yml"]) == [CAT, HOSTED], "a workflow change selects the catalogue check and the self-hosted guard")
+check(names(["scripts/ci-self-hosted-guard.py"]) == [HOSTED], "so does the guard itself, for its own check")
+check(names(["scripts/ci-affected.mjs"]) == [PICKS], "the affected-test selector selects its own check")
+new_test = "crates/amux-server/tests/new_walk.rs"
+check(names([new_test], [new_test]) == [PICKS, KEY], "a new Rust test file selects it: the selector lists the tests that walk the tree")
+check(names([new_test]) == [KEY], "an edited one selects only the cache-key check, as any Rust file does")
 check(names(["amux"]) == [LINT, VERBS], "the CLI at the root selects its shellcheck and its verbs check")
-check(names(["crates/amux-server/src/api/board.rs"]) == [], "a Rust change selects none")
-check(g.checks_leg("/nonexistent", ["crates/x.rs"], set(), lambda: "/nonexistent")["verdict"] == "checks_none",
+check(names(["crates/amux-server/src/api/board.rs"]) == [KEY], "a Rust change selects the cache-key check alone")
+check(g.checks_leg("/nonexistent", ["docs/x.md"], set(), lambda: "/nonexistent")["verdict"] == "checks_none",
       "nothing selected reads checks_none, measured")
 
 

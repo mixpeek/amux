@@ -325,10 +325,66 @@ def main():
         check("a tree that cannot be read is not a pass",
               mod._script_test_failures("no-such-commit", ["scripts/test-a.sh"]), None)
 
-        # A test out of time here blames the push only when the remote's copy is
-        # quick: on 2026-12-24 an overloaded Mac refused a change the runner passed.
         import contextlib
         import io
+        import json
+        import time
+
+        # The CLI sits at the root and chose no test: a runner runs every test that
+        # runs it, and past the cap; a shared Mac does neither.
+        shown = {".github/workflows/checks.yml": "      - run: bash scripts/test-cli.sh\n      - run: bash scripts/test-pwd.sh\n      - run: python3 scripts/test-py.py\n      - run: bash scripts/test-far.sh\n",
+                 "scripts/test-cli.sh": 'AMUX="$ROOT/amux"\n', "scripts/test-pwd.sh": 'AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"\n',
+                 "scripts/test-py.py": 'os.path.join(HERE, "amux")\n',
+                 "scripts/test-far.sh": 'cd ~/Dev/amux/work; ls .amux; ssh box amux-server\n'}
+        real_show, mod._git_show = mod._git_show, lambda sha, path: shown.get(path, "")
+        os.environ["AMUX_LAND_GATE_ONE_BUILD"] = "1"
+        check("on a runner a CLI change selects the tests that run the CLI, and not one that only says amux",
+              mod._script_tests_for("HEAD", ["amux"])[0], ["scripts/test-cli.sh", "scripts/test-pwd.sh", "scripts/test-py.py"])
+        many = ["scripts/test-%02d.sh" % i for i in range(10)]
+        shown["scripts/ci-checks-durations.json"] = json.dumps({"seconds": {"step %d" % i: 200 - 10 * i for i in range(10)}})
+        steps = "".join("      - name: step %d\n        run: bash %s\n" % (i, t) for i, t in enumerate(many))
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            kept = mod._cli_tests_in_budget("HEAD", steps, many)
+        check("the quickest CLI tests that fit in the budget are kept", kept, many[:5:-1])
+        check("and the ones left to main are named", all(os.path.basename(t) in said.getvalue() for t in many[:6]), True)
+        # On a runner: longest first, the ones that fail beside others last and one at a time, and a
+        # copy that is a repository with an identity, as main's checks have.
+        order, busy, seen = [], [0], []
+        real_one, real_slow, real_alone = mod._run_script_test, mod._SLOW_TESTS, mod._TESTS_ALONE
+        mod._SLOW_TESTS, mod._TESTS_ALONE = {"slow": 9}, {"alone": "why"}
+
+        def one(sha, t):
+            busy[0] += 1
+            order.append(t)
+            time.sleep(0.2)
+            seen.append((t, busy[0]))
+            busy[0] -= 1
+            return None, 0.2
+        mod._run_script_test = one
+        mod._script_test_failures("HEAD", ["a", "alone", "b", "slow"], {})
+        mod._run_script_test, mod._SLOW_TESTS, mod._TESTS_ALONE = real_one, real_slow, real_alone
+        check("the slowest starts first and the lone one last", (order[0], order[-1]), ("slow", "alone"))
+        check("the lone one has the machine to itself, the others share it", (dict(seen)["alone"], max(n for _, n in seen) > 1), (1, True))
+        check("every test named for either list exists", [t for t in (*real_slow, *real_alone) if not os.path.exists(os.path.join(ROOT, t))], [])
+        open("scripts/test-repo.sh", "w").write("#!/usr/bin/env bash\nset -e\ngit rev-parse HEAD\ngit commit -q --allow-empty -m x\n")
+        git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run("git add -A && git -c user.name=t -c user.email=t@t commit -qnm repo", shell=True, check=True, env=git_env)
+        check("a test on a runner has a repository and an identity", mod._script_test_failures("HEAD", ["scripts/test-repo.sh"], {}), [])
+        ran_n = []
+        real_for, real_run = mod._script_tests_for, mod._script_test_failures
+        mod._script_tests_for = lambda sha, touched: (["scripts/test-%d.sh" % i for i in range(20)], 20)
+        mod._script_test_failures = lambda sha, tests, secs=None: ran_n.append(len(tests)) or []
+        mod._script_tests_gate([("HEAD", "HEAD", ["amux"])])
+        del os.environ["AMUX_LAND_GATE_ONE_BUILD"]
+        mod._script_tests_gate([("HEAD", "HEAD", ["amux"])])
+        check("a runner runs all 20 chosen tests, a shared Mac the first 12", ran_n, [20, 12])
+        mod._script_tests_for, mod._script_test_failures = real_for, real_run
+        check("on a shared Mac a CLI change selects none of them", mod._script_tests_for("HEAD", ["amux"])[0], [])
+        mod._git_show = real_show
+
+        # A test out of time here blames the push only when the remote's copy is
+        # quick: on 2026-12-24 an overloaded Mac refused a change the runner passed.
         first = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         mod._script_tests_for = lambda sha, touched: (["scripts/test-x.sh"], 1)
         mod._SCRIPT_TEST_TIMEOUT_S = 300
