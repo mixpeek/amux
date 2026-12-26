@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# The steps of .github/workflows/mac-server.yml that are more than an action call.
+# The steps of .github/workflows/land-runner-image.yml that are more than an action call.
 #
 #   mac-server-build.sh needed <sha>   did this push change what the server is built from?
-#   mac-server-build.sh last <branch>  the run that saved the newest build on that branch
+#   mac-server-build.sh fetch <dir> <branch>  the newest saved build on that branch, into <dir>
 #   mac-server-build.sh unpack <dir>   reuse the last build in <dir>, if this workflow made it on main
 #   mac-server-build.sh build  <dir>   build the Mac server; <dir>/amux-server.zst and facts.json
 #   mac-server-build.sh pack   <dir>   this build, for the next run
 #
 # Runs on a GitHub-hosted arm64 Linux machine (the pins below are its wheels). No Apple SDK is used (scripts/mac-stubs).
 set -euo pipefail
-VERB="${1:?needed, last, unpack, build or pack}"; DIR="${2-}"
+VERB="${1:?needed, fetch, unpack, build or pack}"; DIR="${2-}"
 [ -n "$DIR" ] || [ "$VERB" = needed ] || { echo "mac-server: $VERB needs a second argument" >&2; exit 2; }
 TARGET=aarch64-apple-darwin
 KEEP="target/$TARGET/deploy target/release target/deploy target/.rustc_info.json target/built-from"
@@ -64,7 +64,7 @@ import json, sys
 d = json.load(sys.stdin)
 if d.get("unresolved"): sys.exit("an include that cannot be read")
 print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].startswith("crates/")})))'); then
-        paths=(crates Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo scripts/mac-stubs scripts/mac-server-build.sh .github/workflows/mac-server.yml)
+        paths=(crates Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo scripts/mac-stubs scripts/mac-server-build.sh .github/workflows/land-runner-image.yml)
         while IFS= read -r p; do if [ -n "$p" ]; then paths+=("$p"); fi; done <<< "$includes"
         changed=$(git diff --name-only --no-renames "$DIR" HEAD -- "${paths[@]}")
         why="$(printf '%s\n' "$changed" | grep -c . || true) of its ${#paths[@]} inputs changed: $(printf '%s\n' "$changed" | head -3 | tr '\n' ' ')"
@@ -73,18 +73,31 @@ print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].starts
     fi
     say "build=$answer: $why verdict=mac_server_needed_$answer"
     echo "build=$answer" >> "${GITHUB_OUTPUT:-/dev/stdout}" ;;
-  last)
-    # The branch narrows the search; `unpack` checks who really made it before using it.
-    run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mac-server-warm&per_page=30" --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$DIR\" and (.expired | not))] | sort_by(.created_at) | last | .workflow_run.id // empty" || true)
-    say "the last saved build is from run ${run:-none}"
-    echo "run=$run" >> "${GITHUB_OUTPUT:-/dev/stdout}" ;;
+  fetch)
+    # The newest saved build on the branch. The branch narrows the search; `unpack` checks who
+    # really made it before using it. Eight connections: one took 51 to 95 s for 1.9 GB, eight 16 s.
+    # Without it this build is cold, not failed.
+    t=$(date +%s); branch="${3:?branch}"; mkdir -p "$DIR"; api="repos/$GITHUB_REPOSITORY/actions/artifacts"
+    id=$(gh api "$api?name=mac-server-exp-warm&per_page=30" --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$branch\" and (.expired | not))] | sort_by(.created_at) | last | .id // empty" || true)
+    [ -n "$id" ] || { say "no saved build on $branch verdict=mac_server_fetch_none"; exit 0; }
+    url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/$api/$id/zip" || true)
+    size=$(curl -s -r 0-0 -D - -o /dev/null "$url" | tr -d '\r' | sed -nE 's/^[Cc]ontent-[Rr]ange:.*\///p' || true)
+    if [[ "$size" =~ ^[0-9]+$ ]]; then
+      part=$(( size / 8 + 1 ))
+      for i in 0 1 2 3 4 5 6 7; do curl -sf --retry 3 --max-time 300 -r "$(( i * part ))-$(( (i + 1) * part - 1 ))" -o "$DIR.part$i" "$url" & done; wait
+      cat "$DIR".part? > "$DIR.zip" 2>/dev/null || true; rm -f -- "$DIR".part?
+      if [ "$(stat -c %s "$DIR.zip")" = "$size" ] && unzip -q "$DIR.zip" -d "$DIR"; then
+        rm -f -- "$DIR.zip"; say "fetched saved build $id, $size bytes in $(( $(date +%s) - t ))s verdict=mac_server_fetched"; exit 0
+      fi
+    fi
+    rm -rf -- "${DIR:?}" "$DIR.zip"; say "WARN saved build $id could not be fetched; building cold verdict=mac_server_fetch_failed" ;;
   unpack)
     if [ ! -s "$DIR/target.tar.zst" ]; then say "nothing to reuse; this build is cold verdict=mac_server_cold"; exit 0; fi
     t=$(date +%s)
     # The same workflow, on main, on a GitHub-hosted machine. Its commit is an older one, so
     # that alone is not pinned; the archive is checked before anything reads it.
     if ! gh attestation verify "$DIR/target.tar.zst" --bundle "$DIR/attestation.jsonl" --repo "$GITHUB_REPOSITORY" \
-         --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/mac-server.yml" --source-ref refs/heads/main \
+         --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/land-runner-image.yml" --source-ref refs/heads/land-ci/mac-server \
          --deny-self-hosted-runners > /dev/null; then
       rm -rf -- "${DIR:?}"
       say "WARN the cached build is not attested by this workflow on main; deleted, building cold verdict=mac_server_cache_refused"
@@ -128,7 +141,7 @@ PINS
       rustup toolchain uninstall "$RUSTUP_TOOLCHAIN" || true
       toolchain
     fi
-    t=$(date +%s); say "tools ready $(( t - ${T0:-t} ))s after the start"
+    lscpu | grep -E "Model name|^CPU.s.:"; t=$(date +%s); say "tools ready $(( t - ${T0:-t} ))s after the start"
     S="$PWD/scripts/mac-stubs"
     export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Clink-arg=-F$S -Clink-arg=-L$S"
     unset SDKROOT GH_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL

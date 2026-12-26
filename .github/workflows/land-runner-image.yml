@@ -1,40 +1,113 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+
+permissions: {}
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  # Asked of the compile itself (scripts/ci-rust-key.mjs), never of a list kept here: a new
+  # include made such a list wrong twice on 2026-12-26 and turned main's checks red.
+  decide:
+    if: github.repository == 'mixpeek/amux'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+    outputs:
+      build: ${{ steps.ask.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+          persist-credentials: false
+      - id: ask
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: scripts/mac-server-build.sh needed "$BEFORE"
+  build:
+    needs: decide
+    if: needs.decide.outputs.build == 'yes' && github.repository == 'mixpeek/amux'
+    # Free like ubuntu-latest, and it compiles a one-line change in a median 156 s against
+    # 227 s there (runs 51888329189, four edits each).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    # One at a time, and only the newest commit waits: GitHub drops an older one still in line. A
+    # build that has started is left to finish. The first two on main (51937334941, 51938039431)
+    # were each stopped by the next push at about 8 minutes of a 14-minute cold build, and until
+    # one finishes nothing is cached, so none would ever have been warm (4 minutes).
+    concurrency:
+      group: mac-server-exp
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read      # to find and fetch the last build
+      id-token: write
+      attestations: write
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CARGO_INCREMENTAL: '1'
+      CARGO_TERM_COLOR: never
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          persist-credentials: false
+          fetch-depth: 200
+          filter: blob:none
+      - name: Start
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Fetch the last build
+        run: scripts/mac-server-build.sh fetch "$RUNNER_TEMP/warm" land-ci/mac-server
+      - name: Unpack it, if this workflow made it on main
+        run: scripts/mac-server-build.sh unpack "$RUNNER_TEMP/warm"
+      - name: Build
+        run: scripts/mac-server-build.sh build "$RUNNER_TEMP/out"
+      - name: Attest the server
+        id: server
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/out/amux-server.zst
+      - name: Put the attestation beside it
+        env:
+          BUNDLE: ${{ steps.server.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/out/attestation.jsonl"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: amux-server-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      # From here on the Mac already has its file.
+      - name: Pack this build for the next one
+        run: scripts/mac-server-build.sh pack "$RUNNER_TEMP/warm"
+      - name: Attest what the next build will reuse
+        id: warm
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/warm/target.tar.zst
+      - name: Put that attestation beside it
+        env:
+          BUNDLE: ${{ steps.warm.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/warm/attestation.jsonl"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-server-exp-warm
+          path: ${{ runner.temp }}/warm
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+  # Only the newest saved build is wanted. Its own job: the build holds no right to delete.
+  prune:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mac-server-exp-warm&per_page=100" \
+            --jq '[.artifacts[] | select(.workflow_run.head_branch == "land-ci/mac-server")] | sort_by(.created_at) | reverse | .[1:][] | select(.expired | not) | .id' \
+            | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "deleted saved build $id"
+          done
