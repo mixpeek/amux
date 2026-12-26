@@ -73,6 +73,38 @@ pub fn call(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> std::io
     wire::recv(&mut s)
 }
 
+static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// A line about a terminal. Its host writes to the folder's `rmux.log`; a command, to stderr.
+pub(crate) fn say(line: &str) {
+    use std::io::Write;
+    let line = match NAME.get() {
+        Some(n) => format!("{} rmux terminal={n} pid={} {line}\n", log::local_time(), std::process::id()),
+        None => format!("rmux {line}\n"),
+    };
+    // Not eprintln: on a full disk that is a panic, and a log must not end a terminal.
+    let _ = std::io::stderr().write_all(line.as_bytes());
+}
+
+/// From here on this process writes what goes wrong to `DIR/rmux.log`, shared by the
+/// folder's terminals. The file it started with is deleted once it answers.
+pub(crate) fn keep_log(dir: &Path, name: &str) {
+    use std::os::fd::AsRawFd;
+    const MAX: u64 = 4 << 20;
+    let path = dir.join("rmux.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX) {
+        if let Err(e) = std::fs::rename(&path, dir.join("rmux.log.1")) { say(&format!("verdict=log_not_rolled error={e}")); }
+    }
+    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        // SAFETY: puts an open file in place of this process's stderr.
+        Ok(f) => { unsafe { libc::dup2(f.as_raw_fd(), 2) }; }
+        Err(e) => say(&format!("verdict=log_not_opened error={e}")),
+    }
+    if NAME.set(name.to_string()).is_ok() {
+        std::panic::set_hook(Box::new(|p| say(&format!("verdict=fault at={} what={}", p.location().map_or_else(String::new, |l| l.to_string()), p.payload_as_str().unwrap_or("")))));
+    }
+}
+
 fn records(dir: &Path) -> Vec<(i32, String)> {
     let mut v: Vec<(i32, String)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "run"))
@@ -110,14 +142,14 @@ pub fn crashed(dir: &Path) -> Vec<String> {
 pub fn remove(path: impl AsRef<Path>) {
     let p = path.as_ref();
     if let Err(e) = std::fs::remove_file(p) {
-        if e.kind() != std::io::ErrorKind::NotFound { eprintln!("rmux verdict=file_not_removed path={} error={e}", p.display()); }
+        if e.kind() != std::io::ErrorKind::NotFound { say(&format!("verdict=file_not_removed path={} error={e}", p.display())); }
     }
 }
 
 /// End a connection both ways. The other side may have ended it first.
 pub(crate) fn hang_up(s: &std::os::unix::net::UnixStream) {
     if let Err(e) = s.shutdown(std::net::Shutdown::Both) {
-        if e.kind() != std::io::ErrorKind::NotConnected { eprintln!("rmux verdict=hang_up_failed error={e}"); }
+        if e.kind() != std::io::ErrorKind::NotConnected { say(&format!("verdict=hang_up_failed error={e}")); }
     }
 }
 

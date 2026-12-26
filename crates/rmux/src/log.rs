@@ -133,7 +133,7 @@ impl Log {
     }
 }
 
-fn local_time() -> String {
+pub(crate) fn local_time() -> String {
     // SAFETY: localtime_r and strftime write only the buffers given.
     unsafe {
         let t = libc::time(std::ptr::null_mut());

@@ -39,6 +39,19 @@ A terminal leaves a `.run` record while it lives. A record whose process is gone
 a crash: the `terminal-recovery` job logs `verdict=terminal_host_lost` and starts
 that worker again, at most three times an hour. The others are not touched.
 
+Each terminal writes why it ended to `rmux.log` in the same folder: the program's exit
+code or signal, a close that was asked for, or a fault in rmux itself. The log is rolled
+at 4 MB.
+
+If something deletes a socket, a record or the whole folder, the terminal puts them back
+within about ten seconds and its program runs on. Terminals outside the workers' folder
+(tests) end when their folder is deleted, and workers' terminals end when amux's home is.
+
+A program that stops reading its input cannot hold up its terminal. Its screen stays
+readable, and keys for it are refused after eight seconds with "the program is not
+reading its input", inside the ten seconds a caller waits. Part of a long text may have
+reached the program by then.
+
 ## When the server goes
 
 A terminal does not need the amux server. On macOS it is a launchd job of its own; on

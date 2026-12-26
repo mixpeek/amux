@@ -59,9 +59,14 @@ fn short(d: PathBuf) -> PathBuf {
     if d.as_os_str().len() > 55 { PathBuf::from(format!("/tmp/rmux-{}/{:016x}", uid(), crate::hash(&d.to_string_lossy()))) } else { d }
 }
 
-fn home_folder(env: &Env) -> PathBuf {
+/// amux's own folder: `$AMUX_HOME`, else `~/.amux`.
+pub(crate) fn home(env: &Env) -> PathBuf {
     env.get("AMUX_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env.get("HOME").map_or("/", |h| h)).join(".amux")).join("run").join("rmux")
+        .unwrap_or_else(|| PathBuf::from(env.get("HOME").map_or("/", |h| h)).join(".amux"))
+}
+
+fn home_folder(env: &Env) -> PathBuf {
+    home(env).join("run").join("rmux")
 }
 
 pub fn fleet(env: &Env) -> PathBuf {

@@ -139,3 +139,94 @@ fn a_killed_terminal_is_named_and_the_others_go_on() {
     t.ok(&["new-session", "-d", "-s", "x", "exec sleep 60"]);
     assert!(rmux::crashed(dir).is_empty());
 }
+
+fn runs(pid: &str) -> bool { unsafe { libc::kill(pid.parse().unwrap(), 0) == 0 } }
+
+#[test]
+fn deleting_its_files_does_not_end_a_worker_or_hide_it() {
+    let t = Set::new("e");
+    // Workers' own folder, in a home of its own: the one place a terminal puts back.
+    let user = t.dir.join("u");
+    let home = user.join(".amux");
+    let folder = home.join("run/rmux");
+    std::fs::create_dir_all(&home).unwrap();
+    let out = |args: &[&str]| Command::new(&t.tmux).env("HOME", &user).env("RMUX_OLD_SOCKET", user.join("none")).env_remove("AMUX_HOME").env_remove("TMUX").env_remove("TMUX_TMPDIR").env_remove("RMUX_DIR").env_remove("TMUX_PANE").args(args).output().unwrap();
+    let text = |args: &[&str]| String::from_utf8_lossy(&out(args).stdout).trim().to_string();
+    let o = out(&["new-session", "-d", "-s", "w", "-x", "80", "-y", "10", "echo here; exec sleep 300"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let pid = text(&["display-message", "-p", "-t", "=w:", "#{pane_pid}"]);
+    let back = || out(&["has-session", "-t", "=w"]).status.success();
+    std::fs::remove_file(folder.join("w.sock")).unwrap();
+    assert!(!back(), "the test took the way in");
+    t.until("the socket to come back", back);
+    std::fs::remove_dir_all(home.join("run")).unwrap();
+    t.until("the folder to come back", back);
+    assert_eq!(text(&["display-message", "-p", "-t", "=w:", "#{pane_pid}"]), pid, "the same program all along");
+    assert!(text(&["capture-pane", "-p", "-t", "=w:"]).contains("here"));
+    assert_eq!(text(&["list-sessions", "-F", "#{session_name}"]), "w");
+    // Its home gone too, it is a test that is over: nothing is left running.
+    std::fs::remove_dir_all(&user).unwrap();
+    t.until("it to end with its home", || !runs(&pid));
+}
+
+#[test]
+fn a_program_that_never_reads_its_input_stops_neither_itself_nor_its_terminal() {
+    let t = Set::new("f");
+    // Asks where the cursor is 50,000 times and reads no answer.
+    let ask = "stty raw -echo; i=0; while [ $i -lt 1000 ]; do printf '\\033[6n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50; i=$((i+1)); done; echo asked-all; exec sleep 300";
+    t.ok(&["new-session", "-d", "-s", "w", "-x", "80", "-y", "10", ask]);
+    t.see("w", "asked-all");
+    // Keys for it are refused in time, and the refusal is heard: a sender that hears
+    // nothing sends again, and the program gets both.
+    // In parts: Linux takes at most 128 KB in one argument, and holds some of it unread.
+    let part = "x".repeat(100_000);
+    let (o, took) = (0..5).find_map(|_| {
+        let from = Instant::now();
+        let o = t.out(&["send-keys", "-t", "=w:", "-l", &part]);
+        (!o.status.success()).then(|| (o, from.elapsed()))
+    }).expect("keys nobody reads were taken five times");
+    assert!(took < Duration::from_secs(10), "{:?} after {took:?}", o.status);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("not reading"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(t.ok(&["capture-pane", "-p", "-t", "=w:"]).contains("asked-all"));
+}
+
+#[test]
+fn a_long_paste_arrives_whole() {
+    let t = Set::new("g");
+    let got = t.dir.join("got");
+    t.ok(&["new-session", "-d", "-s", "w", &format!("stty raw -echo; echo ready; head -c 400000 > {0}.part; mv {0}.part {0}; exec sleep 300", got.display())]);
+    t.see("w", "ready");
+    let text: String = (0..50_000).map(|i| format!("{i:07},")).collect();
+    for part in text.as_bytes().chunks(100_000) { t.ok(&["send-keys", "-t", "=w:", "-l", std::str::from_utf8(part).unwrap()]); }
+    t.until("all of it", || got.exists());
+    assert!(std::fs::read_to_string(&got).unwrap() == text, "changed on the way");
+}
+
+#[test]
+fn why_a_terminal_ended_is_written_down() {
+    let t = Set::new("h");
+    t.ok(&["new-session", "-d", "-s", "code", "sleep 1; exit 7"]);
+    t.ok(&["new-session", "-d", "-s", "sig", "sleep 1; kill -9 $$"]);
+    t.ok(&["new-session", "-d", "-s", "asked", "exec sleep 300"]);
+    t.ok(&["kill-session", "-t", "=asked"]);
+    let log = || std::fs::read_to_string(t.folder().join("rmux.log")).unwrap_or_default();
+    for (name, why) in [("code", "program_ended code=7"), ("sig", "program_ended signal=9"), ("asked", "terminal_closed")] {
+        t.until(why, || log().lines().any(|l| l.contains(&format!("terminal={name} ")) && l.contains(why)));
+    }
+}
+
+#[test]
+fn many_callers_at_once_while_it_prints() {
+    let t = Set::new("i");
+    t.ok(&["new-session", "-d", "-s", "w", "-x", "120", "-y", "30", "while :; do echo the quick brown fox jumps over the lazy dog; done"]);
+    let slowest = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8).map(|_| s.spawn(|| (0..15).map(|_| {
+            let from = Instant::now();
+            t.ok(&["capture-pane", "-p", "-t", "=w:"]);
+            t.ok(&["send-keys", "-t", "=w:", "-l", "x"]);
+            from.elapsed()
+        }).max().unwrap())).collect();
+        all.into_iter().map(|h| h.join().unwrap()).max().unwrap()
+    });
+    assert!(slowest < Duration::from_secs(8), "{slowest:?}");
+}
