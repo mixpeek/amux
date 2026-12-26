@@ -1,0 +1,40 @@
+name: pipelines-batch
+on:
+  push:
+    branches: ['land-ci/pipelines-batch-*']
+permissions: { contents: read }
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '2' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3 }
+      - run: sudo fallocate -l 16G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - uses: Swatinem/rust-cache@v2
+        with: { save-if: false, shared-key: server-bin }
+      - name: select
+        run: python3 scripts/test-land-gate-rust-select.py
+      - name: tests
+        if: always()
+        run: cargo test -p amux-server --test dead_pub_api --test chat_queue_visible --no-fail-fast
+      - name: loops
+        if: always()
+        run: |
+          bin=$(cargo test -p amux-server --test chat_queue_visible --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p' | tail -1); cp "$bin" /tmp/t; cd crates/amux-server
+          k=""; for i in 1 2 3; do (while :; do :; done) & k="$k $!"; done
+          f=0; for i in $(seq 1 40); do timeout 100 /tmp/t > /tmp/out.txt 2>&1 || { f=$((f+1)); cp /tmp/out.txt /tmp/bad.txt; }; done; kill $k
+          echo "RESULT three questions: $f of 40 failed"; [ "$f" = 0 ] || { tail -c 3000 /tmp/bad.txt; exit 1; }
+      - name: without the fix
+        if: always()
+        run: |
+          python3 - <<'E'
+          p='crates/amux-server/src/api/chat_worker.rs'; s=open(p).read(); a='.map(|q| q.text.clone()).collect();\n    drop_waiting(&mut owner_said'
+          assert s.count(a)==1; open(p,'w').write(s.replace(a,'.map(|q| q.text.clone()).take(0).collect();\n    drop_waiting(&mut owner_said'))
+          E
+          cargo test -p amux-server --test chat_queue_visible > /tmp/w.txt 2>&1 && { echo "RESULT without the fix: PASSED, so the test proves nothing"; exit 1; }
+          grep "panicked at" /tmp/w.txt; echo "RESULT without the fix: the test fails, as it should"
+      - name: clippy
+        if: always()
+        run: git checkout -q -- . && rustup component add clippy && cargo clippy -p amux-server --profile test --lib --test chat_queue_visible -- -D warnings
