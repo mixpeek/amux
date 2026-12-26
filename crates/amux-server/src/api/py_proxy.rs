@@ -87,6 +87,10 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
         "loopback-only screenshot capture (api/screen.rs); native, never proxied — \
          the bytes are of the owner's physical display",
     ),
+    (
+        "/api/mac-permissions",
+        "macOS permissions for Amux, measured and requested (api/mac_permissions.rs)",
+    ),
     ("/api/calendar.ics", "iCal feed"),
     ("/api/sync", "delta sync"),
     ("/api/events", "SSE stream"),
