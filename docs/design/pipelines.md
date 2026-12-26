@@ -50,11 +50,17 @@ In flight phases count now. `landed`, `live` and `stopped` count the last 7 days
 | `asked_by`, `asked_at`, `at`, `waited_s` | who asked, when, when it was answered, and the wait |
 | `source` | the message or finding it came from: `{kind, id}` |
 | `findings` | how many findings block it |
+| `why`, `reason` | what was asked for, and the reviewer's words |
+| `proven` | false when the version was only claimed, so an approval of it never counts |
 
-amux's automatic review is there today, from the land gate's receipt. Reviews by workers and people
-come from the record another agent is building (`docs/design/reviews.md`). Until it lands,
-`reviews_recorded` is false and the view says so, so an empty list never reads as "nobody needs to
-review this".
+amux's automatic review comes from the land gate's receipt. Reviews by workers and people come from
+the review record (`docs/design/reviews.md`), which this page reads and never writes
+(`api/pipelines_reviews.rs`). A row is matched by patch-id, then by commit, and the reviews of the
+change's earlier versions come with it. `reviews_recorded` is false, with `reviews_why`, when a row
+names no commit yet or the record could not be read, so an empty list never reads as "nobody needs
+to review this". A review opens no gate, so an open one is shown and never named as what a land
+waits on. `overview.reviews.owed` lists who was asked and has not answered. The search index is
+shared by every viewer, so a review an isolated worker takes part in is not in it.
 
 **The overview comes first.** `parts=overview` answers counts per phase with the age of the oldest,
 who changes wait on, throughput per day, and one table grouped `by` repository, group, worker,
@@ -62,10 +68,10 @@ reviewer, app or stage. A tap on any of them is a filter on the list. It is comp
 compact in-memory index of a year of commits, so its cost does not grow with the rows on screen.
 
 **Waiting on.** A change waits on the worker who wrote it when its last try stopped, on the owner
-when the land gate needs their approval, on a reviewer when a review is open, and otherwise on a
+when the land gate needs their approval, on the land gate's own review while it runs, and otherwise on a
 line or a runner. `waiting_on` groups by that name.
 
-**Still to do for this model.** The join by patch-id; reviews by workers and people; `written`; App
+**Still to do for this model.** `written`; App
 releases as rows (their agent publishes `GET /api/app-cicd` with stages in this shape); outside
 repositories, which appear only once a land of theirs is in the land log.
 

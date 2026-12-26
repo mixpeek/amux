@@ -7,7 +7,8 @@ things, press a button or something and a home -> worker (ephemeral) is spun up 
 - Engine: `scripts/cicd_opportunities.py`. It computes from records and calls no model.
 - Server: `crates/amux-server/src/api/opportunities.rs`. It runs the engine every hour, serves the
   answer, keeps each one's state, and starts the work.
-- View: the Pipelines tab (`docs/design/pipelines.md`), built by another worker from the fields below.
+- View: Pipelines, Savings (`_pipeSavings` in the dashboard). Each one shows its estimate, or why
+  there is none, its evidence, and "Fix it", which calls `start`.
 
 ## API
 

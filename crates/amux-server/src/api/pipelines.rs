@@ -41,7 +41,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::pipelines_data::{self as data, Active, Commit, Deploy, InFlight, Live, LogRow, Logs, Receipt, Repo, Workers};
-use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_priority as priority, pipelines_releases as releases_view, pipelines_spend as spend, pipelines_trail as trail, pipelines_usage as usage, AppState};
+use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pipelines_priority as priority, pipelines_releases as releases_view, pipelines_reviews as by_people, pipelines_spend as spend, pipelines_trail as trail, pipelines_usage as usage, AppState};
 
 const STAGES: [&str; 7] = ["queued", "gate", "pool", "review", "push", "build", "live"];
 /// Where a stage can have run. `local` is the machine this server is on.
@@ -90,6 +90,10 @@ impl Viewer {
         let peer = super::sessions_legacy::caller_is_peer(headers).then(|| super::session_verbs::hdr_worker(headers)).filter(|w| !w.is_empty());
         let isolated = peer.as_deref().is_some_and(super::session_verbs::session_is_isolated);
         Self { scope: super::org::local_member_scope(headers).filter(|s| !s.is_global()), peer, isolated }
+    }
+    /// The reviews this caller may read, by the review record's own rule.
+    fn reviews(&self) -> super::reviews::Sees {
+        super::reviews::Sees::of(self.scope.as_ref(), self.peer.as_deref())
     }
     /// For a log line.
     pub(crate) fn name(&self) -> &str {
@@ -991,6 +995,13 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     done.sort_by_key(|r| (r["state"] != json!("active"), std::cmp::Reverse(r["landed_at"].as_i64().or(r["since"].as_i64()))));
     let building = done.iter().filter(|r| r["state"] == json!("active")).count();
     rows.extend(done);
+    let reviews_why = by_people::join(&state, viewer.reviews(), &mut rows, repos, &files.workers).await.err();
+    if let Some(e) = &reviews_why {
+        tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_reviews_unread", "reviews by workers and people are missing from Pipelines");
+        for r in &mut rows {
+            r["reviews_why"] = json!("the review record could not be read");
+        }
+    }
     let mut audit = if viewer.whole() { data::audit(&home) } else { Value::Null };
     if let Some(usual) = files.deploys.as_deref().filter(|_| audit["metrics"].is_object()).and_then(|d| data::compiled_usual(d, now)) {
         audit["metrics"]["main_to_live"] = usual;
@@ -1011,7 +1022,7 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         changes::Open {
             id: s("id"), repo: s("repo"), worker: s("worker"), since: r["since"].as_i64().unwrap_or(now), on: r["waiting_on"].clone(),
             phase: changes::PHASES.iter().find(|p| r["phase"] == json!(p)).copied().unwrap_or("written"),
-            reviewer: r["reviews"].as_array().and_then(|v| v.last()).and_then(|v| v["reviewer"]["name"].as_str()).map(str::to_string),
+            reviewers: r["reviews"].as_array().into_iter().flatten().filter_map(|v| v["reviewer"]["name"].as_str().map(str::to_string)).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
         }
     }).filter(|o| o.phase != "stopped" || o.since >= now - changes::WEEK).collect();
     let money = if viewer.whole() { spend_report(&cx, &files, repos, &gh, today) } else { json!({"measured": false, "n_considered": 0, "why_unmeasured": "shared by the whole workspace, so it is outside your access", "budgets": []}) };
@@ -1147,6 +1158,19 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         out["overview"] = changes::overview(&picked, &live, &open, &changes::Scope {
             wants: &|w| cx.wants(w), groups: &|w| cx.workers.groups(w), name: &|w| cx.workers.current(w).to_string(), now, midnights: &midnights, by: &filter.by,
         });
+        let sees = viewer.reviews();
+        let read = match &reviews_why {
+            Some(e) => Err(anyhow::anyhow!(e.clone())),
+            None => state.store.read_async(move |c| super::reviews::by_somebody(c, &sees)).await,
+        };
+        out["overview"]["reviews"] = match read {
+            Ok(all) => {
+                let open: Vec<super::reviews::Review> = all.iter().filter(|r| r.state() == "requested").cloned().collect();
+                let wants = |r: &super::reviews::Review| filter.repo.as_deref().is_none_or(|x| r.repo == x) && cx.wants(if r.author.kind == "worker" { &r.author.name } else { "" });
+                json!({"measured": true, "n_considered": all.len(), "owed": by_people::owed(&open, &wants, &files.workers, now)})
+            }
+            Err(_) => json!({"measured": false, "n_considered": 0, "why_unmeasured": "the review record could not be read", "owed": []}),
+        };
     }
     if filter.part("lands") {
         out["truncated"] = json!(found > filter.offset + rows.len());
@@ -1333,8 +1357,11 @@ fn slim(row: &mut Value) {
     let stages: Vec<Value> = row["stages"].as_array().into_iter().flatten().filter(|s| s["secs"].as_i64().is_some_and(|n| n > 0))
         .map(|s| json!({"name": s["name"], "state": s["state"], "secs": s["secs"], "wait_s": s["wait_s"], "where": s["where"]})).collect();
     row["stages"] = json!(stages);
+    for v in row["reviews"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        v.retain(|k, _| ["reviewer", "verdict", "current", "proven", "findings", "version", "at"].contains(&k.as_str()));
+    }
     if let Some(o) = row.as_object_mut() {
-        for k in ["waiting_plain", "receipt", "run_url", "source", "kind", "reviews_recorded", "idle"] {
+        for k in ["waiting_plain", "receipt", "run_url", "source", "kind", "reviews_recorded", "reviews_why", "idle"] {
             o.remove(k);
         }
     }

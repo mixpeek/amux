@@ -7596,6 +7596,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pipeSavingAll": {
+      "kind": "command._pipeSavingAll",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeSavingDismiss": {
+      "kind": "command._pipeSavingDismiss",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeSavingFix": {
+      "kind": "command._pipeSavingFix",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipeSavingPost": {
+      "kind": "command._pipeSavingPost",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pipeSend": {
       "kind": "command._pipeSend",
       "feedback_required": true,

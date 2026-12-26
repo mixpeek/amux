@@ -277,6 +277,8 @@ pub(crate) struct Inputs {
     pub apps: Vec<Value>,
     /// sha -> patch-id, for the commits whose checks are matched by patch.
     pub patches: HashMap<String, String>,
+    /// Workers and people who reviewed a change, by patch-id and by commit.
+    pub reviewers: HashMap<String, BTreeSet<String>>,
 }
 
 pub(crate) fn build(i: Inputs) -> Index {
@@ -369,7 +371,7 @@ pub(crate) fn build(i: Inputs) -> Index {
             id: s("id"), kind: "change", worker, repo: s("repo"), sha: s("sha"), subject, stage, say, since,
             tense: if stage == STOPPED { "at" } else { "for" }, idle: r["idle"] == json!(true) && stage != STOPPED, stuck: page::stuck(r),
             on_you: r["waiting_on"]["kind"] == json!("person"), failed_at: (stage == STOPPED).then_some(since),
-            reviewer: r["reviews"].as_array().into_iter().flatten().filter_map(|v| v["reviewer"]["name"].as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" "),
+            reviewer: r["reviews"].as_array().into_iter().flatten().filter_map(|v| v["reviewer"]["name"].as_str()).filter(|n| !w.by_name.get(*n).is_some_and(|x| x.isolated)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" "),
             place: r["stages"].as_array().into_iter().flatten().rev().find(|s| matches!(s["state"].as_str(), Some("active" | "failed"))).and_then(|s| s["where"].as_str()).map(|p| page::PLACES.iter().find(|x| **x == p).copied().unwrap_or("unknown")).unwrap_or(""),
             checked: tries.iter().any(|t| t.pass), reviewed: tries.iter().any(|t| t.review == Some(true)), committed: r["committed_at"].as_i64(),
             trail: Some(json!({"track": r["track"], "landed_at": r["landed_at"], "live_at": r["live_at"]})), ..Default::default()
@@ -406,7 +408,8 @@ pub(crate) fn build(i: Inputs) -> Index {
             let last = tries.first();
             let mut d = Doc {
                 id: format!("commit/{}", c.sha), kind: "change", worker, repo: repo.name.clone(), sha: c.sha.clone(), subject: c.subject.clone(), stage, say: say.into(), tense, since,
-                reviewer: if tries.iter().any(|t| t.review.is_some()) { "land-review".into() } else { String::new() }, place: last.map_or("", |r| ran(r)),
+                reviewer: tries.iter().any(|t| t.review.is_some()).then_some("land-review").into_iter()
+                    .chain([i.patches.get(&c.sha), Some(&c.sha)].into_iter().flatten().filter_map(|k| i.reviewers.get(k)).flatten().map(|n| w.current(n))).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" "), place: last.map_or("", |r| ran(r)),
                 checked: tries.iter().any(|t| t.pass), reviewed: tries.iter().any(|t| t.review == Some(true)), committed: Some(c.ts), ..Default::default()
             };
             words(&mut d, &c.sha, &requests, &row.refs, &row.paths, "", "", &tries, deploy);
@@ -492,6 +495,7 @@ async fn refresh(state: AppState, home: PathBuf) {
     let answered = (pending > 0).then(|| format!("whether a message was answered is still being worked out for {pending} worker(s), so some of \"not started\" may be answered"));
     let apps = apps.unwrap_or_else(|e| { tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_search_apps_unread", "App releases are missing from the Pipelines search"); why.push("App releases could not be read"); Vec::new() });
     let patches: HashMap<String, String> = history.repos.iter().flat_map(|r| &r.recent).filter_map(|c| Some((c.sha.clone(), data::patch_of(&c.sha)?))).collect();
+    let reviewers = super::pipelines_reviews::names(&state).await.unwrap_or_else(|e| { tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_search_reviews_unread", "reviews are missing from the Pipelines search"); why.push("reviews could not be read"); HashMap::new() });
     let had_files = current(&home).is_some_and(|x| x.files);
     let passes: &[bool] = if had_files { &[true] } else { &[false, true] };
     for &files in passes {
@@ -502,7 +506,7 @@ async fn refresh(state: AppState, home: PathBuf) {
                 Err(e) => { tracing::warn!(repo = %r.name, error = %e, measured = false, n_considered = 0, verdict = "pipelines_search_log_unread", "one repository is missing from the Pipelines search"); why.push("a repository's history could not be read"); }
             }
         }
-        let i = Inputs { home: home.clone(), now, workers: workers.clone(), logs, deploys: deploys.clone(), receipts: receipts.clone(), runner_of: gh.clone(), open: open.clone(), asked: asked.clone(), apps: apps.clone(), patches: patches.clone() };
+        let i = Inputs { home: home.clone(), now, workers: workers.clone(), logs, deploys: deploys.clone(), receipts: receipts.clone(), runner_of: gh.clone(), open: open.clone(), asked: asked.clone(), apps: apps.clone(), patches: patches.clone(), reviewers: reviewers.clone() };
         let mut x = match tokio::task::spawn_blocking(move || build(i)).await {
             Ok(x) => x,
             Err(e) => {

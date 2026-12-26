@@ -13642,6 +13642,9 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .pipe-by { display:flex; gap:var(--space-1); overflow-x:auto; padding-bottom:var(--space-1); }
 .pipe-by .btn { flex:0 0 auto; min-height:44px; border-color:transparent; background:none; color:var(--dim); } .pipe-by .btn[aria-pressed="true"] { background:var(--bg-inset); color:var(--text); font-weight:600; }
 .pipe-review { display:inline-flex; flex-wrap:wrap; align-items:center; gap:0 var(--space-1); font-size:var(--fs-md); } .pipe-review.old { color:var(--dim); }
+.pipe-save { display:flex; flex-direction:column; gap:var(--space-1); padding:var(--space-3) 0; border-top:1px solid var(--border); font-size:var(--fs-md); overflow-wrap:anywhere; }
+.pipe-save-t { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1) var(--space-2); } .pipe-save-act { display:flex; flex-wrap:wrap; gap:var(--space-2); }
+.pipe-save-more > summary { display:flex; align-items:center; min-height:44px; color:var(--dim); font-size:var(--fs-md); cursor:pointer; }
 .pipe-reviews { display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--fs-md); }
 /* Spend: the three hues keep their meaning whatever is on screen. */
 .pipe-budget { padding-bottom:var(--space-3); }

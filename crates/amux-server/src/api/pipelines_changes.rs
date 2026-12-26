@@ -66,7 +66,7 @@ pub(crate) struct Open {
     pub since: i64,
     /// `{kind, name}`, with the name as this viewer may read it.
     pub on: Value,
-    pub reviewer: Option<String>,
+    pub reviewers: Vec<String>,
 }
 
 #[derive(Default)]
@@ -157,7 +157,7 @@ pub(crate) fn overview(repos: &[&Repo], live: &HashMap<String, Vec<Live>>, open:
             "repo" => vec![if o.repo.is_empty() { "not recorded".into() } else { o.repo.clone() }],
             "group" => { let g = (s.groups)(&o.worker); if g.is_empty() { vec!["no group".into()] } else { g } }
             "worker" => vec![if o.worker.is_empty() { "no worker named".into() } else { (s.name)(&o.worker) }],
-            "reviewer" => o.reviewer.iter().cloned().collect(),
+            "reviewer" => o.reviewers.clone(),
             _ => vec![o.phase.to_string()],
         };
         for k in keys {
@@ -193,7 +193,6 @@ pub(crate) fn overview(repos: &[&Repo], live: &HashMap<String, Vec<Live>>, open:
         }).collect::<Vec<_>>(),
         "waiting_on": waiting, "by": s.by, "groups": groups, "table": table,
         "throughput": s.midnights.windows(2).zip(&days).map(|(w, d)| json!({"at": w[0], "landed": d.0, "live": d.1})).collect::<Vec<_>>(),
-        "reviews_recorded": false, "why_reviews_unmeasured": "reviews by workers and people are not recorded yet; only amux's own review is",
     })
 }
 
@@ -228,7 +227,7 @@ mod tests {
         let live = HashMap::from([("k".to_string(), lives)]);
         let open: Vec<Open> = (0..500).map(|i| Open {
             id: format!("c{i}"), repo: "o/r".into(), worker: format!("w{}", i % 200), phase: if i % 5 == 0 { "stopped" } else { "checked" }, since: now - 60 * i,
-            on: if i == 7 { json!({"kind": "person", "name": "the owner"}) } else { json!({"kind": "runner", "name": "land runners"}) }, reviewer: None,
+            on: if i == 7 { json!({"kind": "person", "name": "the owner"}) } else { json!({"kind": "runner", "name": "land runners"}) }, reviewers: vec![],
         }).collect();
         let midnights: Vec<i64> = (0..=14).map(|d| now - (13 - d) * 86400).collect();
         for by in GROUPINGS {

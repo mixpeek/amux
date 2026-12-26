@@ -106890,7 +106890,7 @@ const _PIPE_STAGES = { queued: 'Queue', gate: 'Gate', pool: 'Runner pool', revie
 const _PIPE_STATES = [['', 'Any state'], ['active', 'In flight'], ['queued', 'Queued'], ['gate', 'In the gate'], ['pool', 'On the pool'], ['review', 'In review'], ['push', 'Merging'], ['build', 'Building'], ['live', 'Live'], ['landed', 'Landed'], ['failed', 'Failed']];
 // The names are the server's (`places`).
 const _pipePlaces = p => [['', 'Ran anywhere'], ...Object.entries(p.data?.places || {})];
-const _PIPE_TABS = [['upcoming', 'Upcoming'], ['released', 'Released'], ['asked', 'By message'], ['overview', 'Overview'], ['lands', 'Changes'], ['speed', 'Speed'], ['spend', 'Spend'], ['system', 'System']];
+const _PIPE_TABS = [['upcoming', 'Upcoming'], ['released', 'Released'], ['asked', 'By message'], ['overview', 'Overview'], ['lands', 'Changes'], ['speed', 'Speed'], ['savings', 'Savings'], ['spend', 'Spend'], ['system', 'System']];
 const _PIPE_PARTS = { asked: 'asked', cal: 'calendar', speed: 'audit,calendar', spend: 'spend', system: 'capacity,usage,workflows,reconciliation,releases' };
 const _PIPE_KEYS = ['worker', 'group', 'repo', 'state', 'where', 'day', 'phase', 'waiting_on'];
 const _PIPE_PAGE = 30;
@@ -106977,6 +106977,7 @@ function _pipeFrame(p) {
     + '<div data-tab="overview"><div data-part="neck2"></div><div data-part="top"></div><section class="pol-sec pipe-cal" data-part="cal"></section><section class="pol-sec" data-part="flow"></section><section class="pol-sec" data-part="waits"></section><section class="pol-sec" data-part="table"></section></div>'
     + '<div data-tab="lands"><div data-part="dayline"></div><div data-part="order"></div><section class="pol-sec" data-part="flying"></section><section class="pol-sec" data-part="done"></section></div>'
     + '<div data-tab="speed"><section class="pol-sec" data-part="speed"></section></div>'
+    + '<div data-tab="savings"><div data-part="savings"></div></div>'
     + '<div data-tab="spend"><div data-part="spend"></div></div>'
     + '<div data-tab="system"><div data-part="system"></div></div></div>'
     + '<div class="pipe-foot"><div data-part="age"></div></div>';
@@ -107001,7 +107002,7 @@ function _pipeBar(p) {
   const bar = _pipeEl(p, 'filters');
   if (!bar) return;
   const n = _pipeCount(p);
-  const h = '<div class="pipe-tabs" role="tablist" aria-label="Pipelines">' + _PIPE_TABS.map(([id, name]) => '<button type="button" role="tab" class="btn pipe-tab" aria-selected="' + (p.tab === id && !_pipeSearching(p)) + '" onclick="_pipeTab(\'' + p.kind + '\',\'' + id + '\')">' + name + '</button>').join('') + '</div>'
+  const h = '<div class="pipe-tabs" role="tablist" aria-label="Pipelines">' + _PIPE_TABS.filter(([id]) => p.kind === 'main' || id !== 'savings').map(([id, name]) => '<button type="button" role="tab" class="btn pipe-tab" aria-selected="' + (p.tab === id && !_pipeSearching(p)) + '" onclick="_pipeTab(\'' + p.kind + '\',\'' + id + '\')">' + name + '</button>').join('') + '</div>'
     + '<div class="pipe-inline">' + _pipeSelects(p) + '</div>'
     + '<button type="button" class="btn pipe-find-btn" aria-label="Search pipelines" aria-pressed="' + _pipeSearching(p) + '" onclick="_pipeFindOpen(\'' + p.kind + '\')">' + _icon('search') + '</button>'
     + '<button type="button" class="btn pipe-filter-btn" onclick="_pipeFilters(\'' + p.kind + '\',this)" aria-haspopup="dialog" aria-label="Filters' + (n ? ' (' + n + ')' : '') + '">' + _icon('sliders-horizontal') + (n ? ' ' + n : '') + '</button>';
@@ -107110,7 +107111,7 @@ async function _pipePart(p, name) {
   const part = p.parts[name] ||= { at: 0, seq: 0 }, seq = ++part.seq;
   if (part.at && !part.old && Date.now() - part.at < 55000) return;
   try {
-    const d = await _pipeAsk(p, { parts: _PIPE_PARTS[name] });
+    const d = name === 'savings' ? await _pipeSavingsRead() : await _pipeAsk(p, { parts: _PIPE_PARTS[name] });
     if (seq !== part.seq) return;
     Object.assign(part, { data: d, at: Date.now() - (d.refreshing ? 60000 : 0), error: '', old: false });
   } catch (e) {
@@ -107193,7 +107194,7 @@ function _pipeOverview(p, d, slot) {
     : '<button type="button" class="btn pipe-phase' + (x.name === 'stopped' && x.count ? ' bad' : '') + '" ' + drill('phase', x.name) + '><span>' + (_PIPE_PHASES[x.name] || esc(x.name)) + '</span><b>' + Number(x.count).toLocaleString() + '</b><span class="pipe-dim">' + esc(['landed', 'live', 'stopped'].includes(x.name) ? 'in 7 days' : old(x.oldest_s) || 'none waiting') + '</span></button>').join('') + '</div>');
   const w = o.waiting_on;
   _pipePut(slot('waits'), '<h3>Waiting on</h3>' + (w.length ? w.slice(0, 8).map(x => '<button type="button" class="btn pipe-wait-row" ' + drill('waiting_on', x.name) + '><span class="pipe-grow"><b>' + esc(x.name) + '</b> <span class="pipe-dim">' + esc({ person: 'a person', worker: 'to fix and send again', reviewer: 'reviewing', runner: 'a machine', line: 'a line' }[x.kind] || x.kind) + '</span></span><span>'
-      + esc(_pipeN(x.count, 'change')) + '<span class="pipe-dim">, ' + esc(old(x.oldest_s)) + '</span></span></button>').join('') : '<div class="pol-empty">No change is waiting on anyone.</div>') + (o.reviews_recorded ? '' : '<div class="pol-why">' + esc(o.why_reviews_unmeasured) + '.</div>'));
+      + esc(_pipeN(x.count, 'change')) + '<span class="pipe-dim">, ' + esc(old(x.oldest_s)) + '</span></span></button>').join('') : '<div class="pol-empty">No change is waiting on anyone.</div>') + _pipeOwed(p, o.reviews));
   const by = '<div class="pipe-by" role="group" aria-label="Group by">' + _PIPE_BY.filter(([k]) => p.kind === 'main' || !['worker', 'group'].includes(k)).map(([k, t]) => '<button type="button" class="btn pipe-tab" aria-pressed="' + (o.by === k) + '" onclick="_pipeBy(\'' + p.kind + '\',\'' + k + '\')">' + t + '</button>').join('') + '</div>';
   const key = { group: 'group', repo: 'repo', worker: 'worker', stage: 'phase' }[o.by], none = ['no group', 'no worker named', 'not recorded'];
   _pipePut(slot('table'), '<h3>By ' + _PIPE_BY.find(x => x[0] === o.by)[1].toLowerCase() + ' <span class="pol-count">' + o.groups + '</span></h3>' + by + (o.table.length ? o.table.slice(0, 25).map(x => {
@@ -107203,10 +107204,18 @@ function _pipeOverview(p, d, slot) {
 }
 // Who reviewed it, as chips: a verdict always has its word, and one for an older version says so.
 const _PIPE_VERDICT = { approved: ['ic-ok', 'circle-check', 'approved'], changes_requested: ['ic-err', 'octagon-x', 'asked for changes'], declined: ['ic-dim', 'octagon-x', 'declined'], requested: ['ic-warn', 'circle-alert', 'asked to review'] };
+// Reviews asked of a worker or a person and not answered. A tap finds what that reviewer looked at.
+function _pipeOwed(p, v) {
+  if (!v) return '';
+  if (!v.measured) return '<h3>Reviews owed</h3><div class="pol-why">Not measured: ' + esc(v.why_unmeasured) + '.</div>';
+  if (!v.owed.length) return '<h3>Reviews owed</h3><div class="pol-empty">' + (v.n_considered ? 'Nobody owes a review.' : 'No worker or person has been asked for a review yet. A worker asks with amux review request.') + '</div>';
+  return '<h3>Reviews owed</h3>' + v.owed.slice(0, 8).map(x => '<button type="button" class="btn pipe-wait-row" onclick="_pipeFindGo(\'' + p.kind + '\',\'reviewer:&quot;' + escJs(x.name) + '&quot;\')"><span class="pipe-grow"><b>' + esc(x.name === 'owner' ? 'The owner' : x.name) + '</b><br><span class="pipe-dim">' + esc(x.reviews.map(r => r.subject).join('; ')) + '</span></span><span>'
+    + esc(_pipeN(x.count, 'review')) + '<span class="pipe-dim">, oldest ' + esc(_pipeDur(x.oldest_s)) + '</span></span></button>').join('');
+}
 function _pipeReviews(r, full) {
   const list = r.reviews || [], shown = full ? list : list.slice(-3);
-  const chips = shown.map(v => { const [cls, ic, word] = _PIPE_VERDICT[v.verdict] || ['ic-dim', 'circle-help', v.verdict], stale = v.current === false; return '<span class="pipe-review' + (stale ? ' old' : '') + '">' + _icon(stale ? 'circle-alert' : ic, stale ? 'ic-dim' : cls) + ' <b>' + esc(v.reviewer.name) + '</b> ' + esc(stale ? word + ' an older version' : word) + (v.findings && !stale ? ', ' + _pipeN(v.findings, 'finding') : '') + (full ? '<span class="pipe-dim"> ' + esc([_pipeWhen(v.at), v.waited_s ? _pipeDur(v.waited_s) : '', 'version ' + String(v.version).slice(0, 9)].filter(Boolean).join(', ')) + '</span>' : '') + '</span>'; }).join('');
-  return full ? '<div class="pipe-reviews"><b>Reviews</b>' + (chips || '<span class="pipe-dim">None recorded.</span>') + (r.reviews_recorded === false ? '<span class="pipe-dim">Reviews by workers and people: not recorded.</span>' : '') + '</div>' : chips;
+  const chips = shown.map(v => { const [cls, ic, word] = _PIPE_VERDICT[v.verdict] || ['ic-dim', 'circle-help', v.verdict], stale = v.current === false; return '<span class="pipe-review' + (stale ? ' old' : '') + '">' + _icon(stale ? 'circle-alert' : ic, stale ? 'ic-dim' : cls) + ' <b>' + esc(v.reviewer.name + (v.reviewer.kind === 'account' ? ' on GitHub' : '')) + '</b> ' + esc(stale ? word + ' an older version' : word) + (v.proven === false && !stale ? ' (version not proven)' : '') + (v.findings && !stale ? ', ' + _pipeN(v.findings, 'finding') : '') + (full ? '<span class="pipe-dim"> ' + esc([v.at ? _pipeWhen(v.at) : v.asked_at ? 'asked ' + _pipeWhen(v.asked_at) + (v.asked_by ? ' by ' + v.asked_by : '') : '', v.waited_s ? _pipeDur(v.waited_s) : '', 'version ' + String(v.version).slice(0, 9)].filter(Boolean).join(', ')) + (v.reason || v.why ? '<br>' + esc(v.reason || v.why) : '') + '</span>' : '') + '</span>'; }).join('');
+  return full ? '<div class="pipe-reviews"><b>Reviews</b>' + (chips || '<span class="pipe-dim">None recorded.</span>') + (r.reviews_recorded === false ? '<span class="pipe-dim">Reviews by workers and people: ' + esc(r.reviews_why || 'not recorded') + '.</span>' : '') + '</div>' : chips;
 }
 
 // ── The calendar: a year of lands, one square a day ──
@@ -107432,12 +107441,12 @@ function _pipeTask(t) {
 // The whole trail of one release: every step with its state, its time and what it links to.
 function _pipeTrail(r, full) {
   const how = { cited: 'The commit names it.', turn: 'The commit does not name it; it was made in the turn this message began.', inferred: 'A guess: your last message to this worker before the change.' };
-  const last = (r.reviews || []).slice(-1)[0], in_ = {
+  const now = (r.reviews || []).filter(v => v.current !== false), in_ = {
     message: () => [...new Set((r.messages || []).map(m => m.how))].filter(h => how[h]).map(h => '<div class="pipe-dim">' + how[h] + '</div>').join('') + _pipeMessages(r, full),
     task: () => (r.tasks || []).map(_pipeTask).join('') + (full && r.own_tasks_why ? '<div class="pipe-dim">' + esc(r.own_tasks_why[0].toUpperCase() + r.own_tasks_why.slice(1)) + '.</div>' : ''),
     commit: () => (r.sha ? (r.commit_url ? _pipeOutLink(r.commit_url, r.sha.slice(0, 9)) : '<span class="pipe-mono">' + esc(r.sha.slice(0, 9)) + '</span>') + ' ' + esc(r.subject || '') : ''),
     checks: () => (r.run_url ? _pipeOutLink(r.run_url, 'The check\'s run') : ''),
-    review: () => (last ? esc([last.reviewer?.name, last.verdict].filter(Boolean).join(': ')) : ''),
+    review: () => esc(now.map(v => v.reviewer.name + ' ' + (_PIPE_VERDICT[v.verdict]?.[2] || v.verdict)).join(', ')),
     main: () => (r.landed_at ? esc(_pipeWhen(r.landed_at)) : ''), deploy: () => '', live: () => (r.live_at ? esc(_pipeWhen(r.live_at)) : ''),
   };
   return '<ol class="pipe-trail">' + (r.trail || []).map(t => { const more = in_[t.name](); return '<li class="' + esc(t.state) + '" data-step="' + t.name + '" tabindex="-1"><span class="pipe-step-n">' + _PIPE_TRACK[t.name] + '</span><span class="pipe-step-t">' + esc(_pipeStepWords(t)) + '</span>' + (more ? '<div class="pipe-trail-in">' + more + '</div>' : '') + '</li>'; }).join('') + '</ol>';
@@ -108039,6 +108048,76 @@ function _pipeAudit(d) {
     }).join('');
 }
 
+// ── Savings: where time or money can be cut, and one press that starts a worker on it ──
+// The list, its estimates and the work are api/opportunities.rs (docs/design/pipeline-opportunities.md).
+async function _pipeSavingsRead() {
+  const r = await fetch(API + '/api/pipelines/opportunities', { headers: _authHeaders() }), d = await r.json();
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+const _PIPE_SAVED = { waiting: ['idle', 'Measuring'], saved: ['active', 'Saved'], none: ['idle', 'Saved nothing'], worse: ['blocked', 'Worse'], unmeasured: ['idle', 'Not measured'] };
+// "13 min a land, $1,141 a month": what is known, and why the rest is not only when nothing is.
+function _pipeSaving(s) {
+  const out = [s.seconds_per_land ? _pipeDur(s.seconds_per_land) + ' a land' : '', s.usd_per_month ? _pipeUsd(s.usd_per_month) + ' a month' : '', !s.seconds_per_land && !s.usd_per_month && s.runner_minutes_per_month ? _pipeDur(s.runner_minutes_per_month * 60) + ' of runner time a month' : ''].filter(Boolean);
+  return out.length ? out.join(', ') : 'Not estimated: ' + (s.seconds_why || s.usd_why || 'no reason was recorded');
+}
+function _pipeSavingRow(p, x) {
+  const w = x.work, r = x.result, b = r && (_PIPE_SAVED[r.verdict] || ['idle', r.verdict]);
+  const worker = w?.worker && !w.ended ? '<button type="button" class="btn" onclick="_pipeGo(\'worker\',\'' + escJs(w.worker) + '\')">Open ' + esc(w.worker) + '</button>' : '';
+  const act = { new: x.checkout ? '<button type="button" class="btn primary" onclick="_pipeSavingFix(\'' + p.kind + '\',\'' + escJs(x.id) + '\')">Fix it</button>' : '', in_progress: worker, landed: worker, dismissed: '<button type="button" class="btn" onclick="_pipeSavingDismiss(\'' + p.kind + '\',\'' + escJs(x.id) + '\',true)">Bring back</button>' }[x.state] || '';
+  const later = x.state === 'new' ? '<button type="button" class="btn" aria-haspopup="dialog" onclick="_pipeSavingAsk(\'' + p.kind + '\',\'' + escJs(x.id) + '\',this)">Dismiss</button>' : '';
+  const note = [w?.ended && x.state === 'new' ? w.worker + ' stopped with nothing landed' : '', x.returned_because ? 'Back: ' + x.returned_because : '', x.state === 'new' && !x.checkout ? 'No copy of this repository is on this machine, so no worker can start on it' : '', x.dismissed ? 'Dismissed: ' + x.dismissed.reason : '', x.still_true === null && x.still_true_why ? 'Not checked again: ' + x.still_true_why : '',
+    r ? [r.why, r.measured && r.before !== null && r.after !== null ? 'from ' + r.before + ' to ' + r.after + ' ' + r.unit : ''].filter(Boolean).join(', ') : '', x.safety && !x.safety.ok ? 'The change guard found a problem with what landed' : ''].filter(Boolean);
+  return '<article class="pipe-save" data-id="' + esc(x.id) + '"><div class="pipe-save-t"><b>' + esc(x.title) + '</b>' + (b ? '<span class="status-badge ' + b[0] + '">' + esc(b[1]) + '</span>' : '') + '</div>'
+    + '<div>' + (x.state === 'landed' ? 'Was estimated at ' : 'Could save about ') + '<b>' + esc(_pipeSaving(x.saving)) + '</b></div>'
+    + '<div class="pipe-dim">' + esc([x.repository, x.risk.level + ' risk', x.confidence + ' confidence', x.protected ? 'covers a protected test, which stays' : ''].filter(Boolean).join(', ')) + '</div>'
+    + (note.length ? '<div class="pipe-dim">' + note.map(esc).join('. ') + '.</div>' : '')
+    + '<details class="pipe-save-more"><summary>Evidence and what the worker is told</summary><ul>' + x.evidence.map(e => '<li>' + esc(e) + '</li>').join('') + '</ul><p>' + esc(x.goal) + '</p><p class="pipe-dim">' + esc('Risk: ' + x.risk.why + ' Estimate: ' + x.saving.how) + '</p></details>'
+    + (act || later ? '<div class="pipe-save-act">' + act + later + '</div>' : '') + '</article>';
+}
+function _pipeSavings(p, d) {
+  if (!d.measured) return '<div class="pol-empty">Not measured: ' + esc(d.why_unmeasured || 'no reason was recorded') + '.</div>';
+  const all = d.opportunities.filter(x => !p.repo || x.repository === p.repo).sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9)), of = s => all.filter(x => x.state === s), fresh = of('new'), shown = p.saveAll ? fresh : fresh.slice(0, 8);
+  const list = (title, rows, count) => (rows.length ? '<section class="pol-sec"><h3>' + title + ' <span class="pol-count">' + count + '</span></h3>' + rows.map(x => _pipeSavingRow(p, x)).join('') + '</section>' : '');
+  const off = d.detectors.filter(x => !x.measured);
+  return '<div class="pol-why">Worked out from ' + Number(d.n_considered).toLocaleString() + ' records of the last ' + esc(String(d.window_days)) + ' days, ' + esc(timeAgo(d.at)) + '. Every saving is an estimate, and it is measured after the work lands. Fix it starts one worker, which lands its change through every check.</div>'
+    + list('Being worked on', of('in_progress'), of('in_progress').length) + list('Landed', of('landed'), of('landed').length) + list('Ways to save', shown, fresh.length)
+    + (fresh.length > shown.length ? '<button type="button" class="btn" onclick="_pipeSavingAll(\'' + p.kind + '\')">Show all ' + fresh.length + '</button>' : '') + (all.length ? '' : '<div class="pol-empty">Nothing to save was found.</div>')
+    + (of('dismissed').length ? '<details class="pipe-save-more"><summary>' + of('dismissed').length + ' dismissed</summary>' + of('dismissed').map(x => _pipeSavingRow(p, x)).join('') + '</details>' : '')
+    + (off.length ? '<section class="pol-sec"><h3>Not measured</h3>' + off.map(x => '<div class="pipe-line"><span class="pipe-grow">' + esc(x.detector.replace(/_/g, ' ')) + '<br><span class="pipe-dim">' + esc(x.why_unmeasured) + '</span></span></div>').join('') + '</section>' : '');
+}
+function _pipeSavingAll(kind) { const p = _pipe[kind]; p.saveAll = true; _pipeRender(p); }
+async function _pipeSavingPost(kind, id, what, body) {
+  const r = await fetch(API + '/api/pipelines/opportunities/' + encodeURIComponent(id) + '/' + what, { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) }), d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error([d.error, d.why].filter(Boolean).join(': ') || ('HTTP ' + r.status));
+  // The row says it at once, and the list is read again behind it.
+  const p = _pipe[kind], x = p.parts.savings?.data?.opportunities?.find(o => o.id === id);
+  if (x) Object.assign(x, { state: d.state || x.state }, d.worker ? { work: { ...(x.work || {}), worker: d.worker, ended: false } } : {}, what === 'dismiss' ? { dismissed: { reason: body.reason } } : what === 'restore' ? { dismissed: null } : {});
+  if (p.parts.savings) p.parts.savings.at = 0;
+  _pipeRender(p);
+  _pipePart(p, 'savings');
+  return d;
+}
+async function _pipeSavingFix(kind, id) {
+  try {
+    const d = await _pipeSavingPost(kind, id, 'start');
+    showToast(d.repeated ? d.worker + ' is already on this.' : d.worker + ' started on it.');
+  } catch (e) { showToast('Not started: ' + e.message); }
+}
+function _pipeSavingAsk(kind, id, from) {
+  const x = _pipe[kind].parts.savings?.data?.opportunities?.find(o => o.id === id);
+  if (!x) return;
+  _chipDetailModal('pipe-dismiss', 'Dismiss', _pipeClean(x.title, 120), '<div class="pipe-sheet-filters"><label class="pipe-pick"><span>Why not</span><input class="input" id="pipe-dismiss-why" placeholder="It comes back only if its evidence changes"></label><div class="ui-error" id="pipe-dismiss-err" role="alert"></div><button type="button" class="btn primary" onclick="_pipeSavingDismiss(\'' + kind + '\',\'' + escJs(id) + '\')">Dismiss</button></div>', { returnFocus: from }).classList.add('pipe-sheet');
+}
+async function _pipeSavingDismiss(kind, id, back) {
+  const err = document.getElementById('pipe-dismiss-err'), reason = document.getElementById('pipe-dismiss-why')?.value.trim();
+  if (!back && !reason) { err.textContent = 'Say why, so it is known when it comes back.'; return; }
+  try {
+    await _pipeSavingPost(kind, id, back ? 'restore' : 'dismiss', back ? {} : { reason });
+    if (!back) document.querySelector('#pipe-dismiss .modal-close')?.click();
+  } catch (e) { if (back || !err) showToast('Not changed: ' + e.message); else err.textContent = 'Not dismissed: ' + e.message; }
+}
+
 // ── Spend, and the owner's budgets ──
 // Cents below a dollar, and a real cost never reads as nothing.
 const _pipeUsd = v => (v === null || v === undefined ? 'Not recorded' : v === 0 ? '$0' : v < 0.001 ? 'under 0.1¢' : v < 1 ? (v * 100).toFixed(v < 0.1 ? 1 : 0) + '¢' : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -108252,7 +108331,7 @@ function _pipeRender(p) {
     } else if (c?.error) _pipePut(cal, '<h3>Lands in the last year</h3><div class="pol-empty" role="alert">Could not load: ' + esc(c.error) + '</div>');
     else if (!cal._html) _pipePut(cal, '<h3>Lands in the last year</h3><div class="pol-empty" role="status">Loading…</div>');
   } else {
-    const c = p.parts[p.tab], draw = { speed: _pipeSpeed, spend: x => _pipeSpend(p, x), system: _pipeSystem, asked: x => _pipeAsked(p, x) }[p.tab];
+    const c = p.parts[p.tab], draw = { speed: _pipeSpeed, savings: x => _pipeSavings(p, x), spend: x => _pipeSpend(p, x), system: _pipeSystem, asked: x => _pipeAsked(p, x) }[p.tab];
     const fresh = _pipePut(slot(p.tab), c?.data && !c.old ? draw(c.data) : c?.error ? '<div class="pol-empty" role="alert">Could not load: ' + esc(c.error) + '</div>' : '<div class="pol-empty" role="status">Loading…</div>');
     if (fresh) slot(p.tab).querySelectorAll('.pipe-chart-scroll').forEach(x => { x.scrollLeft = x.scrollWidth; }); // newest day first
   }
