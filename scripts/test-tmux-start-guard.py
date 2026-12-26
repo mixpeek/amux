@@ -69,6 +69,9 @@ class TmuxStartGuard(unittest.TestCase):
             Path(tmp, "bin").mkdir()
             Path(tmp, "bin/tmux").write_text("#!/bin/sh\necho tmux 3.6a\n")
             Path(tmp, "bin/tmux").chmod(0o755)
+            # cmd_start first looks for the agent CLI, and a CI machine has none (5bbf840bf).
+            Path(tmp, "bin/claude").write_text("#!/bin/sh\nexit 0\n")
+            Path(tmp, "bin/claude").chmod(0o755)
             env = dict(os.environ, CC_HOME=tmp, AMUX_HOME=tmp, GUARD_FIXTURE=tmp, GUARD_CASE=mode,
                        PATH=f"{tmp}/bin:{os.environ['PATH']}",
                        AMUX_SESSION="guard-fixture", AMUX_API="https://localhost:8824",

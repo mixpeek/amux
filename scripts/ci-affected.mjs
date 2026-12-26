@@ -120,6 +120,7 @@ export const RUST_ONLY_WALKERS = [
   'tmux_target_audit',
   // read_dir over a temp dir the test made, not the repository:
   'chat_delegate', 'chat_threads', 'restart_persistence', 'worker_integration_e2e', 'rt_yjs',
+  'app_cicd',
 ];
 
 // The SMOKE set runs on every PR that runs e2e at all. Fast (~72s planned over

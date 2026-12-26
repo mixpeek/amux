@@ -11,6 +11,7 @@ usage: ci-self-hosted-guard.py [WORKFLOW_DIR]     exit 1 and name each offender
        ci-self-hosted-guard.py --self-test         prove the guard catches what it should
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -32,16 +33,36 @@ def triggers(doc):
     return set()
 
 
-def self_hosted(runs_on):
+# The labels GitHub gives its own machines, whole. A runner of ours may be labelled
+# `ubuntu-builder`, so a name that only starts like one of these is not one.
+HOSTED = re.compile(r"(ubuntu|macos|windows)-(latest|\d+(\.\d+)?)(-(arm|intel|large|xlarge))?")
+MATRIX = re.compile(r"\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}")
+
+
+def matrix_values(job, key):
+    """Every value `matrix.<key>` can take in `job`, or None when the file alone cannot say."""
+    matrix = (job.get("strategy") or {}).get("matrix") if isinstance(job.get("strategy"), dict) else None
+    if not isinstance(matrix, dict):
+        return None                        # none, or built by an expression such as fromJSON
+    own, extra = matrix.get(key, []), matrix.get("include", [])
+    if not isinstance(own, list) or not isinstance(extra, list) or not all(isinstance(e, dict) for e in extra):
+        return None
+    return own + [e[key] for e in extra if key in e] or None
+
+
+def self_hosted(runs_on, job=None):
     """True when `runs-on` can select a self-hosted runner, or cannot be read statically."""
     if runs_on is None:
         return False
     if isinstance(runs_on, str):
-        if "${{" in runs_on:
-            return True                    # an expression could pick anything
-        return runs_on == "self-hosted" or not runs_on.startswith(("ubuntu-", "macos-", "windows-"))
+        one = MATRIX.fullmatch(runs_on.strip())
+        if one and job is not None:
+            values = matrix_values(job, one.group(1))
+            # Each value is judged with no job to hand, so one that is an expression is refused.
+            return values is None or any(self_hosted(v) for v in values)
+        return not HOSTED.fullmatch(runs_on)   # any other expression could pick anything
     if isinstance(runs_on, list):
-        return any(self_hosted(r) for r in runs_on)
+        return not runs_on or any(self_hosted(r) for r in runs_on)
     if isinstance(runs_on, dict):
         return True                        # group/labels form is for self-hosted runners
     return True
@@ -59,7 +80,7 @@ def offenders(workflow_dir):
                 docs[name] = yaml.safe_load(f) or {}
 
     def has_self_hosted(doc):
-        return any(isinstance(spec, dict) and self_hosted(spec.get("runs-on"))
+        return any(isinstance(spec, dict) and self_hosted(spec.get("runs-on"), spec)
                    for spec in (doc.get("jobs") or {}).values())
 
     out = []
@@ -69,7 +90,7 @@ def offenders(workflow_dir):
         for job, spec in (doc.get("jobs") or {}).items():
             if not isinstance(spec, dict):
                 continue
-            if other and self_hosted(spec.get("runs-on")):
+            if other and self_hosted(spec.get("runs-on"), spec):
                 # Anything beyond push/schedule/dispatch, including workflow_call: a reusable
                 # workflow runs with whatever its caller was triggered by (review F1/F2).
                 out.append(f"{name}: job '{job}' runs-on {spec.get('runs-on')!r} and the workflow is "
@@ -100,6 +121,19 @@ def self_test():
         "remote-caller.yml": ("on: pull_request_target\njobs:\n  b:\n    uses: other/repo/.github/workflows/x.yml@v1\n", 1),
         "hosted-callee.yml": ("on: workflow_call\njobs:\n  r:\n    runs-on: ubuntu-latest\n", 0),
         "safe-caller.yml": ("on: pull_request\njobs:\n  b:\n    uses: ./.github/workflows/hosted-callee.yml\n", 0),
+        # A label that only looks like GitHub's own.
+        "lookalike.yml": ("on: pull_request\njobs:\n  a:\n    runs-on: ubuntu-builder\n", 1),
+        # A matrix is judged by every value it holds, `include` too (server-binaries.yml, 0ceb84778).
+        "matrix-hosted.yml": ("on: workflow_run\njobs:\n  a:\n    strategy: {matrix: {include: [{r: ubuntu-22.04-arm}, {r: macos-15-intel}]}}\n"
+                              "    runs-on: ${{ matrix.r }}\n", 0),
+        "matrix-one-ours.yml": ("on: workflow_run\njobs:\n  a:\n    strategy: {matrix: {r: [ubuntu-latest], include: [{r: amux-land}]}}\n"
+                                "    runs-on: ${{ matrix.r }}\n", 1),
+        "matrix-ours-list.yml": ("on: pull_request\njobs:\n  a:\n    strategy: {matrix: {r: [ubuntu-latest, [self-hosted, amux-main]]}}\n"
+                                 "    runs-on: ${{ matrix.r }}\n", 1),
+        "matrix-built.yml": ("on: pull_request\njobs:\n  a:\n    strategy: {matrix: '${{ fromJSON(inputs.m) }}'}\n    runs-on: ${{ matrix.r }}\n", 1),
+        "matrix-value-built.yml": ("on: pull_request\njobs:\n  a:\n    strategy: {matrix: {r: ['${{ vars.RUNNER }}']}}\n    runs-on: ${{ matrix.r }}\n", 1),
+        "matrix-other-key.yml": ("on: pull_request\njobs:\n  a:\n    strategy: {matrix: {os: [ubuntu-latest]}}\n    runs-on: ${{ matrix.r }}\n", 1),
+        "matrix-part.yml": ("on: pull_request\njobs:\n  a:\n    strategy: {matrix: {r: [ubuntu-latest]}}\n    runs-on: ${{ matrix.r }}-ours\n", 1),
     }
     with tempfile.TemporaryDirectory() as d:
         for name, (text, _) in cases.items():
