@@ -535,13 +535,14 @@ fn is_dingbat_lead(s: &str) -> bool {
 
 lazy_re!(RE_SPINNER_TIMER, r"\((\d+h )?(\d+m )?\d+s\b");
 
-/// Claude's `*` spinner phase. `*` also starts a markdown bullet, so unlike
+/// Claude's `*` spinner phase, and the still `●` it shows with reduced motion
+/// (how amux starts it). `*` also starts a markdown bullet, so unlike
 /// the dingbat glyphs it counts only with the spinner's shape: … plus the
 /// elapsed-time parenthetical. This is the `*` half of
 /// session_verbs::is_plain_spinner_line (AMUX-3426); `·` keeps its looser
 /// rule here.
 fn is_asterisk_spinner(s: &str) -> bool {
-    s.starts_with('*') && s.contains('\u{2026}') && RE_SPINNER_TIMER.is_match(s)
+    s.starts_with(['*', '\u{25cf}']) && s.contains('\u{2026}') && RE_SPINNER_TIMER.is_match(s)
 }
 
 /// A provider authentication failure that leaves the CLI drawn at an input
@@ -2288,6 +2289,14 @@ CLAUDE-POSTFIX-COMPLETE
             matches!(st, TuiState::Active),
             "expected Active, got {st:?}"
         );
+    }
+
+    #[test]
+    fn still_reduced_motion_spinner_frame_is_active() {
+        // Claude Code 2.1.358 with prefersReducedMotion.
+        let frame = "\u{25cf} Effecting\u{2026} (14s \u{b7} \u{2193} 161 tokens)\n\u{276f}\n  \u{23f5}\u{23f5} auto mode on (shift+tab to cycle)";
+        let st = claude_tui_state(frame);
+        assert!(matches!(st, TuiState::Active), "expected Active, got {st:?}");
     }
 
     #[test]

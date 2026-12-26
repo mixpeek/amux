@@ -62,6 +62,11 @@ const settings = name => JSON.parse(fs.readFileSync(settingsFile(name), 'utf8'))
 const OWNER = () => ({Authorization: 'Bearer ' + fs.readFileSync(path.join(amux.home, 'auth_token'), 'utf8').trim()});
 const view = name => amux.req('GET', `/api/workers/${name}/sandbox`, undefined, 10000, OWNER());
 
+// Every launch holds Claude's animations still (AMUX_CLAUDE_REDUCED_MOTION) in
+// its one --settings flag, so "no sandbox layer" is exactly this and nothing else.
+const settingsArgs = argv => argv.flatMap((a, i) => a === '--settings' ? [argv[i + 1]] : []);
+const motionOnly = argv => JSON.stringify(settingsArgs(argv)) === JSON.stringify(['{"prefersReducedMotion":true}']);
+
 let ok = false;
 try {
   await mkWorker('sb-a');
@@ -71,7 +76,7 @@ try {
   const argvA = await start('sb-a');
   check('a. report: the settings layer is written with the sandbox disabled', fs.existsSync(settingsFile('sb-a'))
     && settings('sb-a').sandbox.enabled === false, fs.existsSync(settingsFile('sb-a')) && settings('sb-a'));
-  check('a. report: the CLI is not given the layer', !argvA.includes('--settings'), argvA);
+  check('a. report: the CLI is not given the layer', motionOnly(argvA), argvA);
 
   // b. The view names sources.
   const v = (await view('sb-a')).body;
@@ -108,9 +113,10 @@ try {
   amux.env.AMUX_CLI_SANDBOX = 'enforce';
   await amux.up();
   const argvE = await restartWorker('sb-b');
-  const i = argvE.indexOf('--settings');
-  check('e. enforce: the CLI is given the layer', i >= 0 && argvE[i + 1] === settingsFile('sb-b'), argvE);
+  check('e. enforce: the CLI is given the layer, in its only --settings',
+    JSON.stringify(settingsArgs(argvE)) === JSON.stringify([settingsFile('sb-b')]), argvE);
   const sE = settings('sb-b');
+  check('e. the layer also holds the animations still', sE.prefersReducedMotion === true, sE);
   check('e. the layer enables the sandbox and fails closed', sE.sandbox.enabled === true && sE.sandbox.failIfUnavailable === true, sE.sandbox);
   check('e. the Read and Edit tools are denied the secrets and the boundary', (sE.permissions?.deny || []).some(d => d.startsWith('Read(/') && d.includes('auth_token'))
     && (sE.permissions?.deny || []).some(d => d.startsWith('Edit(/') && d.includes('customers/sb-a')), sE.permissions);
@@ -127,7 +133,7 @@ try {
   await amux.up();
   fs.rmSync(settingsFile('sb-a'), {force: true});
   const argvO = await restartWorker('sb-a');
-  check('f. off: nothing written, nothing passed', !argvO.includes('--settings') && !fs.existsSync(settingsFile('sb-a')), argvO);
+  check('f. off: no layer written, none passed', motionOnly(argvO) && !fs.existsSync(settingsFile('sb-a')), argvO);
   ok = true;
 } finally {
   const receipt = {scenario: 'cli-sandbox', ok, checks};

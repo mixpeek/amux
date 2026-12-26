@@ -79,6 +79,14 @@ holds it.
 | `AMUX_START_MEM_GATE` | `1`; `0` starts workers whatever the memory | `server.env` |
 | `AMUX_MEM_SWAP_DENY_MB` | `8192`: swap at which starts are refused, if it is growing or pressure is raised | `server.env` |
 
+## Claude's animations
+
+amux starts Claude workers with Claude's own `prefersReducedMotion` setting, so
+seasonal effects such as the December snow, and spinner frames, hold still. They
+repaint the pane constantly and can cover a new worker's prompt. `AMUX_CLAUDE_REDUCED_MOTION=0` (worker, group or everywhere) leaves
+them on. It applies at the next start, never to Claude outside amux, and not to a
+worker whose own flags pass `--settings`.
+
 ## When a worker does not start
 
 Start, Resume and Wake are refused when the machine is out of memory. The
