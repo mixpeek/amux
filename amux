@@ -13488,7 +13488,7 @@ _land_status() {
   for df in "$HOME/.amux/locks/detached"/*; do
     [ -f "$df" ] || continue
     dp="${df##*/}"
-    [ "$(sed -n 1p "$df")" = "$me" ] && kill -0 "$dp" 2>/dev/null \
+    [ "$(sed -n 1p "$df")" = "$me" ] && _land_detached_live "$df" \
       && echo "your detached land: pid $dp from $(sed -n 3p "$df" || echo '?') (amux land --cancel $dp, or --cancel --all)"
   done
   if [ -n "$mine" ]; then
@@ -13780,6 +13780,44 @@ _land_await_exit() {
   done
 }
 
+# _land_detached_live <record file>: is the detached land a record names still
+# that land? A record names a pid, and a pid is reused: backend's --status on
+# 2026-12-26 offered `--cancel 69758` (and --cancel --all, which stops the
+# whole process group) for a pid that by then was another worker's claude
+# session, up 3 h 32 min. A record is live only when its pid runs AND that
+# process started when the land did: the start time written in the record
+# (line 4), or, for a record from before that line existed, no later than
+# the record was written (a reused pid always starts after). A stale record is
+# removed and logged (verdict=land_detached_record_stale).
+_land_pid_started() {
+  local s; s="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//')"
+  [ -n "$s" ] || return 1
+  LC_ALL=C date -j -f "%a %b %e %T %Y" "$s" +%s 2>/dev/null || date -d "$s" +%s 2>/dev/null
+}
+_land_detached_live() {
+  local f="$1" pid="${1##*/}" st rec mt why=""
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  st="$(_land_pid_started "$pid")" || st=""
+  rec="$(sed -n 4p "$f" 2>/dev/null)"
+  if [ -z "$st" ]; then
+    why="its start time could not be read"
+  elif [ -n "$rec" ]; then
+    [ "$st" = "$rec" ] || why="pid $pid started at $st, the land at $rec"
+  else
+    # GNU stat first: on Linux `stat -f` is filesystem status and exits 0 with no file time.
+    mt="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)"
+    case "$mt" in ''|*[!0-9]*) why="the record's write time could not be read ($mt)" ;;
+      *) [ "$st" -gt $((mt + 10)) ] && why="pid $pid started at $st, after the record was written at $mt" ;; esac
+  fi
+  [ -z "$why" ] && return 0
+  local who; who="$(sed -n 1p "$f" 2>/dev/null)"
+  [ -n "$st" ] && rm -f -- "$f"
+  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${who:-?}" "WARN verdict=land_detached_record_stale pid=$pid ($why; now $(ps -o comm= -p "$pid" 2>/dev/null | head -c 60)); not signalled" >> "$HOME/.amux/logs/land.log" 2>/dev/null
+  echo "amux land: WARN verdict=land_detached_record_stale: the record for pid $pid is not that land any more ($why); it is not signalled" >&2
+  return 1
+}
+
 _land_cancel() {
   local want="${1:-}" me="${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" d="$HOME/.amux/locks/detached" f pid who where here n=0 all=0
   # --all: every detached land of this session, whatever checkout it came from
@@ -13798,14 +13836,14 @@ _land_cancel() {
       # A record from before checkouts were recorded has no line 3 (gs12-cicd,
       # 2026-10-01: such a land was skipped and left queued). Read the
       # checkout from the process's own cwd instead of guessing.
-      if [ -z "$where" ] && kill -0 "$pid" 2>/dev/null; then
+      if [ -z "$where" ] && _land_detached_live "$f"; then
         local _pcwd
         _pcwd="$(_land_pid_cwd "$pid")"
         [ -n "$_pcwd" ] && where="$(git -C "$_pcwd" rev-parse --show-toplevel 2>/dev/null || echo "$_pcwd")"
       fi
       [ "$where" = "$here" ] || continue
     fi
-    if kill -0 "$pid" 2>/dev/null; then
+    if [ -f "$f" ] && _land_detached_live "$f"; then
       # Read before the kill: the waiter's process group is gone after it.
       local _ib; _ib="$(_land_inbatch "$pid")"
       kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
@@ -18202,7 +18240,7 @@ print(json.dumps(d))' "$_q_sha" "$priority" "$prio_reason" "${AMUX_LAND_ALLOW_RE
     _here="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
     for _f in "$HOME/.amux/locks/detached"/*; do
       [ -f "$_f" ] || continue
-      [ "$(sed -n 1p "$_f")" = "$me" ] && kill -0 "${_f##*/}" 2>/dev/null || continue
+      [ "$(sed -n 1p "$_f")" = "$me" ] && _land_detached_live "$_f" || continue
       _there="$(sed -n 3p "$_f")"
       # Same checkout, no --sha: the pending land pushes this checkout's HEAD
       # at its turn, commits made since included, so a second ticket only
@@ -18319,7 +18357,7 @@ p.communicate(msg.encode())
     # of the whole land; --cancel kills that group (gs12-gates, 2026-10-01:
     # killing the printed pid alone left the child land queued).
     mkdir -p "$HOME/.amux/locks/detached"
-    printf '%s\n%s\n%s\n' "$me" "$dlog" "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)" > "$HOME/.amux/locks/detached/$dpid"
+    printf '%s\n%s\n%s\n%s\n' "$me" "$dlog" "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)" "$(_land_pid_started "$dpid")" > "$HOME/.amux/locks/detached/$dpid"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "detached land started (pid $dpid, log $dlog)" >> "$log"
     echo "amux land: detached (pid $dpid). Output: $dlog. Nothing to watch: end your turn. The harness gates and lands it (on a critical host its compiles run on CI) and wakes you once, only if it is refused; a clean land is a receipt on your next wake (amux receipts). Stop it with: amux land --cancel"
     return 0
