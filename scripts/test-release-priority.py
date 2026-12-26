@@ -71,6 +71,37 @@ class Priority(unittest.TestCase):
         self.assertFalse(g.pool_claim("1-a", 1)[0], "one runner, and it is not this one's turn")
         self.assertTrue(g.pool_claim("2-b", 1)[0])
 
+    def test_two_ages_of_gate_never_leave_a_runner_idle(self):
+        new, old = land_gate(), land_gate()
+        old.release_priority = lambda: None   # arrival order only, as before priorities
+        d = os.path.join(self.home, "pool")
+        now = time.time()
+        os.makedirs(os.path.join(d, "one"))
+        self.put({"MSG-7": {"state": "low", "at": now}})
+        for n, at, req in [("1-low", now - 300, ["MSG-7"]), ("2-old", now - 200, [])]:
+            with open(os.path.join(d, "one", n), "w") as f:
+                json.dump({"pid": os.getpid(), "lane": "", "at": at, "requests": req}, f)
+        said = []
+        for g in (new, old):
+            g.pool_queue_dir = lambda: d
+            g.log = said.append
+        self.assertEqual(new.pool_claim("1-low", 1)[:2], (False, 2), "the new gate puts the other first")
+        self.assertEqual(old.pool_claim("2-old", 1)[:2], (False, 2), "and the older gate puts this one first")
+        idle = os.path.join(d, "one", ".idle")
+        with open(idle) as f:
+            seen = json.load(f)
+        with open(idle, "w") as f:
+            json.dump(dict(seen, at=now - new.POOL_IDLE_S - 1), f)
+        self.assertTrue(new.pool_claim("1-low", 1)[0], "a runner free that long is taken")
+        self.assertTrue(any("land_pool_order_disagreed id=1-low" in l for l in said))
+        self.assertEqual(old.pool_claim("2-old", 1)[:2], (False, 1), "one runner, one check")
+        # The next free runner starts its own count.
+        os.remove(os.path.join(d, "one", "1-low"))
+        for n, at, req in [("0-low", now - 400, ["MSG-7"])]:
+            with open(os.path.join(d, "one", n), "w") as f:
+                json.dump({"pid": os.getpid(), "lane": "", "at": at, "requests": req, "claimed": now}, f)
+        self.assertFalse(new.pool_claim("2-old", 1)[0], "every runner is busy, however long it was free before")
+
     def test_a_raise_written_by_hand_is_not_a_raise(self):
         g = land_gate()
         said = []
