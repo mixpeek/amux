@@ -106,3 +106,17 @@ test('no secret, keystroke or payment can enter the queue, and what a person wri
   for (const u of ['/api/file', '/api/fs/rename', '/api/journal', '/api/journal/local-a', '/api/journal/1/media', '/api/cal-events', '/api/board', '/api/board/A-1', '/api/conversations/x/posts', '/api/sessions/w/send', '/api/sessions/w/steer', '/api/saved-messages', '/api/schedules', '/api/prefs', '/api/recordings/r/notes', '/api/crm/contacts', '/api/dictation/dict', '/api/map/pins/1'])
     assert.ok(!direct(u), u);
 });
+
+test('only an item of a list has a made-up id, and only its own part of the path changes', () => {
+  assert.equal(o.madeId('/api/journal/local-ab-1/media'), 'local-ab-1');
+  assert.equal(o.madeId('/api/saved-messages/-1'), '-1');
+  // A worker by that name is not waiting for one, or its changes would never be sent.
+  for (const p of ['/api/sessions/local-dev/config', '/api/sessions/my-local-dev', '/api/workers/worker-1/notes/-1', '/api/journal/7', '/api/journal'])
+    assert.equal(o.madeId(p), null, p);
+  assert.deepEqual(o.names({url:'/api/sessions/my-local-dev/config', options:{method:'PATCH'}}), ['/api/sessions/my-local-dev/config']);
+  const ids = {'-1':42, 'local-a':'$&/x'};
+  assert.equal(o.withGivenId('/api/saved-messages/-1', ids), '/api/saved-messages/42');
+  assert.equal(o.withGivenId('/api/journal/local-a/media/local-a', ids), '/api/journal/%24%26%2Fx/media/local-a');
+  assert.equal(o.withGivenId('/api/sessions/worker-1/x/-1', ids), '/api/sessions/worker-1/x/-1');
+  assert.equal(o.withGivenId('/api/saved-messages/-2', ids), '/api/saved-messages/-2');
+});

@@ -26,6 +26,20 @@ export function localId(path, interaction) {
   const list = LISTS[path];
   return !list ? null : list.number ? -(hash(interaction) + 1) : LOCAL + String(interaction).replace(/^int_/, '');
 }
+/** The made-up id a path is about, or null. Only directly under a list above: a worker
+ *  named local-dev, or a note called worker-1, is not waiting for a name. */
+export function madeId(path) {
+  const list = Object.keys(LISTS).find(l => path.startsWith(l + '/'));
+  const id = list && path.slice(list.length + 1).split('/')[0];
+  return id && (LISTS[list].number ? /^-\d+$/ : /^local-[\w-]+$/).test(id) ? id : null;
+}
+/** That path with the id amux gave in place of the made-up one. */
+export function withGivenId(path, ids) {
+  const made = madeId(path);
+  if (made === null || ids[made] === undefined) return path;
+  const list = Object.keys(LISTS).find(l => path.startsWith(l + '/'));
+  return list + '/' + encodeURIComponent(ids[made]) + path.slice(list.length + 1 + made.length);
+}
 /** What a create answers with while it waits. */
 export function queuedReply(q) {
   const {path, method, body} = parts(q);
@@ -37,8 +51,7 @@ export function queuedReply(q) {
 export function names(q) {
   const {path, body} = parts(q);
   if (path === '/api/file' || path.startsWith('/api/fs/')) return [body?.path, body?.dest, body?.new_name && sibling(body.path, body.new_name)].filter(Boolean).map(p => 'file:' + p);
-  const local = /(?:local-[\w-]+|\/-\d+)(?=\/|$)/.exec(path);
-  return local ? [local[0].replace('/', '')] : [path];
+  return [madeId(path) ?? path];
 }
 const sibling = (p, name) => p.slice(0, p.lastIndexOf('/') + 1) + name;
 

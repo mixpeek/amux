@@ -7464,7 +7464,7 @@ async function _outboxFetch(input, init) {
     if (online) setTimeout(() => runSyncBanner(true), 0);
     return _outboxAccepted(url, init);
   }
-  const unnamed = /\/(local-[\w-]+|-\d+)(?=[\/?#]|$)/.exec(url);
+  const unnamed = AmuxState.overlay.madeId(new URL(url, location.origin).pathname) !== null;
   // One more change to a file with changes waiting joins them, or it would overtake them.
   const behind = !_outboxIsMessage({ url, options: init }) && offlineQueue.length && AmuxState.overlay.names({ url, options: init }).some(n => /^(file:|local-|-)/.test(n) && offlineQueue.some(q => AmuxState.overlay.names(q).includes(n)));
   if (!online || unnamed || behind) {
@@ -7555,10 +7555,8 @@ window.fetch = async function(input, init) {
   let url = new URL(String(input), location.origin);
   const method = (init?.method || 'GET').toUpperCase();
   // An id made here that amux has since replaced.
-  const made = /\/(local-[\w-]+|-\d+)(?=\/|$)/.exec(url.pathname);
-  if (made && url.origin === location.origin && _localIds[made[1]] !== undefined) {
-    url = new URL(url.href); url.pathname = url.pathname.replace(made[1], encodeURIComponent(_localIds[made[1]])); input = url.href;
-  }
+  const given = url.origin === location.origin ? AmuxState.overlay.withGivenId(url.pathname, _localIds) : url.pathname;
+  if (given !== url.pathname) { url = new URL(url.href); url.pathname = given; input = url.href; }
   // The dashboard's own bookkeeping reads (interaction status, effects, sync)
   // are never part of a press. A status poll that fired during a tap became
   // that tap's receipt, and its 404 toasted "<button>: Interaction not found"
