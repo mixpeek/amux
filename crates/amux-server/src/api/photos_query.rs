@@ -138,8 +138,16 @@ fn dates(w: &[String], today: NaiveDate) -> Option<(NaiveDate, NaiveDate, String
 pub fn interpret(q: &str, today: NaiveDate, offset_s: i32) -> Value {
     let w = words(q);
     let mut out = json!({});
-    if let Some(m) = model() {
-        for (head, label) in classify(m, &w) {
+    // A year says nothing of the medium or the kind, and the model was not
+    // trained on them: it read "photos from 2021" as documents.
+    let said: Vec<String> = w.iter().filter(|x| !x.bytes().all(|b| b.is_ascii_digit())).cloned().collect();
+    if picks(&w) {
+        // Nothing but picking words: each means what it says.
+        let any = |l: &[&str]| w.iter().any(|x| l.contains(&x.trim_end_matches('s')));
+        if any(&["video", "clip", "movie"]) { out["media"] = json!("video"); } else if any(&["photo", "picture", "pic", "image"]) { out["media"] = json!("photo"); }
+        for k in ["screenshot", "selfie", "document"] { if any(&[k]) { out["kind"] = json!(k); } }
+    } else if let Some(m) = model() {
+        for (head, label) in classify(m, &said) {
             if label != "any" { out[head] = json!(label); }
         }
     }
@@ -169,13 +177,30 @@ const PICKS: &str = " a an all any the my our me i of from in on at during taken
  last this today yesterday week month year spring summer fall autumn winter \
  january february march april may june july august september october november december ";
 
+fn picks_only(x: &str) -> bool {
+    PICKS.contains(&format!(" {x} ")) || (x.len() == 4 && x.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn picks(w: &[String]) -> bool {
+    !w.is_empty() && w.iter().all(|x| picks_only(x))
+}
+
 /// Does the phrase name nothing to look for beyond what was read from it?
 pub fn only_picks(q: &str, read: &Value) -> bool {
-    let w = words(q);
     let picked = ["media", "kind", "from"].iter().any(|k| !read[*k].is_null());
     // A word outside ascii is dropped by `words`, and it is a subject.
-    picked && q.is_ascii() && !w.is_empty()
-        && w.iter().all(|x| PICKS.contains(&format!(" {x} ")) || (x.len() == 4 && x.bytes().all(|b| b.is_ascii_digit())))
+    picked && q.is_ascii() && picks(&words(q))
+}
+
+/// The score a photo needs, given the best one of the same search. How high a
+/// true match scores depends on the words: a sentence about a photo scores
+/// about 0.2 and "dog" 0.1, so no fixed number serves both. On 1,000 labelled
+/// photos (2026-12-25, F2, SigLIP2 then SigLIP): sentences 0.81 and 0.80,
+/// single words 0.67 and 0.57, against 0.73 and 0.21, 0.05 and 0.50 with the
+/// fixed cutoffs. A few words describe many photos, so they keep more.
+pub fn near_best(q: &str, best: f64) -> f64 {
+    let subject = words(q).iter().filter(|x| !picks_only(x)).count();
+    best * if subject <= 3 { 0.7 } else { 0.85 }
 }
 
 #[cfg(test)]
@@ -203,6 +228,17 @@ mod tests {
         assert!(p("photos from last year") && p("videos") && p("December 2019") && p("my videos from last summer"));
         assert!(!p("photos of dogs last year") && !p("beach 2021") && !p("sunset") && !p("") && !p("photos de l'\u{e9}t\u{e9} 2021"));
         assert!(!only_picks("photos from last year", &json!({})), "with its chips taken off it is a search again");
+        for (q, media, kind) in [("photos from 2021", Some("photo"), None), ("2021", None, None), ("pictures from march", Some("photo"), None), ("videos from 2021", Some("video"), None), ("selfies from 2021", None, Some("selfie")), ("my screenshots", None, Some("screenshot"))] {
+            let a = ask(q);
+            assert_eq!((a["media"].as_str(), a["kind"].as_str(), p(q)), (media, kind, true), "{q}");
+        }
+        assert_eq!(ask("receipts 2021")["kind"], ask("receipts")["kind"], "a year does not change the kind");
+    }
+
+    #[test]
+    fn a_match_is_kept_when_it_is_close_to_the_best_and_one_word_keeps_more() {
+        assert!((near_best("dog", 0.1) - 0.07).abs() < 1e-9 && (near_best("photos of my dog from 2021", 0.1) - 0.07).abs() < 1e-9);
+        assert!((near_best("two dogs lying on dry grass", 0.2) - 0.17).abs() < 1e-9);
     }
 
     #[test]

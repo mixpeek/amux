@@ -214,15 +214,21 @@ async fn search(Extension(ctx): Extension<Arc<PhotosCtx>>, Query(q): Query<HashM
         }
     }
     let found = if super::photos_query::only_picks(text, &read) { picked(&ctx, &client, &read).await } else { client.search(ctx.http.as_ref(), text).await };
-    let docs = match found { Ok(d) => d, Err(e) => return failed(p, e) };
+    let mut docs = match found { Ok(d) => d, Err(e) => return failed(p, e) };
+    let considered = docs.len();
+    let score = |d: &Value| d["score"].as_f64();
+    if let Some(best) = docs.iter().filter_map(score).max_by(f64::total_cmp) {
+        let least = super::photos_query::near_best(text, best);
+        docs.retain(|d| score(d).is_none_or(|s| s >= least));
+    }
     // A video can answer with several of its moments: keep its best.
     let mut seen = std::collections::HashSet::new();
     let items: Vec<Value> = docs.iter().filter_map(|d| mixpeek::item(d, &|r| media_url(p, r)))
         .filter(|i| super::photos_query::passes(i, &read))
         .filter(|i| seen.insert(i["photo_id"].as_str().or(i["id"].as_str()).unwrap_or("").to_string())).collect();
     let items = placed(&ctx, with_originals(&ctx, p, &client.namespace, items));
-    tracing::info!(provider = p, n_considered = docs.len(), kept = items.len(), measured = true, verdict = "photos_searched", "photo search");
-    Json(json!({"provider": p, "items": items, "read_as": read, "considered": docs.len()})).into_response()
+    tracing::info!(provider = p, n_considered = considered, kept = items.len(), measured = true, verdict = "photos_searched", "photo search");
+    Json(json!({"provider": p, "items": items, "read_as": read, "considered": considered})).into_response()
 }
 
 /// The most items one answer carries when a phrase only picks.

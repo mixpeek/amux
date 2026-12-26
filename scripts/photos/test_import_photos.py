@@ -54,6 +54,9 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if p.endswith("/uploads/batch"):
             if s.limit:
                 s.limit -= 1; return self.answer({"error": {"message": "slow down", "details": {"retry_after_seconds": 0.2}}}, 429)
+            if s.most and len(body["uploads"]) > s.most:  # Mixpeek's free plan, word for word: waiting never helps
+                s.over += 1; return self.answer({"error": {"message": f"Concurrent upload limit exceeded. free tier allows maximum {s.most} concurrent uploads",
+                    "details": {"current_uploads": 0, "limit": s.most, "tier": "free", "batch_size": len(body["uploads"])}}}, 429)
             out = []
             for u in body["uploads"]:
                 uid = f"u{len(s.up)}"; s.up[uid] = u["object_metadata"]
@@ -85,7 +88,7 @@ class Import(unittest.TestCase):
         self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         self.s.made, self.s.up, self.s.batches, self.s.puts, self.s.refuse = set(), {}, [], [], set()
         self.s.lose, self.s.into, self.s.left, self.s.submitted = set(), [], 1.0, 0; self.s.chosen, self.s.has_ours = {}, False
-        self.s.lag = self.s.limit = self.s.bulk = 0
+        self.s.lag = self.s.limit = self.s.bulk = self.s.most = self.s.over = 0
         self.s.extractors = [{"feature_extractor_name": "universal_extractor", "version": "v1"}]
         threading.Thread(target=self.s.serve_forever, daemon=True).start()
     def tearDown(self):
@@ -128,6 +131,13 @@ class Import(unittest.TestCase):
         self.assertEqual((self.s.bulk, len(self.s.batches), set(self.s.puts)), (1, 1, {b"\xff\xd8"}))
         self.assertEqual(self.similar_asks(), {"input_mode": "document", "document_ref": {"document_id": "{{INPUT.document_id}}", "collection_id": "col"}})
 
+    def test_an_account_that_takes_fewer_at_once_gets_smaller_calls(self):
+        for i in range(30): self.put(f"p{i:02}.png", png(i))
+        self.s.most = 12; self.s.lose = {"p09.png"}
+        code, d = self.go("--provider", "mixpeek")
+        self.assertEqual((code, d["state"], d["indexed"], d["failed"]), (0, "done", 29, 1))
+        self.assertEqual((self.s.over, self.s.bulk, len(self.s.batches)), (1, 3, 1), "told once, three calls, still one paid batch")
+
     def test_people_are_found_once_each_picture_sent_once_and_a_group_keeps_its_id(self):
         import people
         def face(i, photo, at, q=0.6):
@@ -161,7 +171,7 @@ class Import(unittest.TestCase):
         self.put("a.png", png(1)); self.go(); self.assertEqual(search(), ("mixpeek://image_extractor@v1/google_siglip_base_v1", 0.03))
         self.s.has_ours = True; self.put("b.png", png(2)); self.go(); self.assertEqual(self.s.chosen["feature_extractor_name"], "image_extractor")
         self.s.made, self.home = set(), self.home + "2"; os.makedirs(self.home); self.go()
-        self.assertEqual(search(), ("mixpeek://amux_photos@v1/photo_vec", 0.129))
+        self.assertEqual(search(), ("mixpeek://amux_photos@v1/photo_vec", 0.075))
 
     def test_google_takeout_zips_are_unpacked_together_and_a_missing_or_broken_part_stops_first(self):
         import zipfile
@@ -202,6 +212,16 @@ class Import(unittest.TestCase):
         self.assertEqual(self.similar_asks(), {"input_mode": "document", "value": "{{INPUT.document_id}}"}, "minipeek's own form")
         self.assertEqual(ip.reason('{"error": {"message": "Not here."}}'), "Not here.")
         self.assertEqual((ip.reason('{"detail": "gone"}'), ip.reason("<html>")), ("gone", "<html>"))
+
+    def test_a_phone_says_what_is_a_screenshot_and_what_is_a_selfie(self):
+        from PIL import Image
+        def save(name, tag, value):
+            ex = Image.Exif(); ex.get_ifd(0x8769)[tag] = value
+            Image.new("RGB", (40, 30), (len(name), 80, 90)).save(os.path.join(self.dir, name), exif=ex)
+        save("IMG_1.JPG", 0x9286, b"ASCII\0\0\0Screenshot"); save("IMG_22.JPG", 0xA434, "iPhone 12 mini front camera 2.71mm f/2.2"); save("IMG_333.JPG", 0xA434, "iPhone 12 mini back camera")
+        self.assertEqual(self.go()[1]["indexed"], 3)
+        self.assertEqual({m["file_name"]: m.get("kind") for m in self.s.up.values()}, {"IMG_1.JPG": "screenshot", "IMG_22.JPG": "selfie", "IMG_333.JPG": None})
+        self.assertTrue(all(set(m) <= set(ip.FIELDS) for m in self.s.up.values()), "only the library's own fields are sent")
 
     def test_takeout_sidecar_names(self):
         def facts(photo, side):

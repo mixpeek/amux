@@ -31,12 +31,13 @@ FIELDS = {"photo_id": "string", "media_type": "string", "taken_at": "number", "p
           "duration_s": "number", "latitude": "number", "longitude": "number", "file_name": "string", "camera": "string",
           "description": "string", "kind": "string", "frame_at": "number"}
 EXTRACTOR = "image_extractor"  # SigLIP base, the same model on both
-# Below this a photo does not show what was asked for. Measured 2026-12-24 on 24 captions over 12 photos: it kept every
-# right photo and dropped 97% of the wrong ones. A small sample; measure again on a real library.
+# Below this nothing is a match at all. It is only a floor: amux keeps what is close to the best match of each search
+# (photos_query.rs, near_best), since one word scores far lower than a sentence about the same photo. The first cutoff
+# was fitted on sentences and "dog" found none of a real library's dogs (2026-12-25).
 MIN_SCORE = 0.03
 OURS = "amux_photos"  # scripts/photos/amux_photos.py, on a minipeek that has it: better search, and labels for Things
 # extractor: (its vector, the score below which a photo does not show what was asked for)
-VECTORS = {EXTRACTOR: ("google_siglip_base_v1", MIN_SCORE), OURS: ("photo_vec", 0.129)}
+VECTORS = {EXTRACTOR: ("google_siglip_base_v1", MIN_SCORE), OURS: ("photo_vec", 0.075)}
 DONE = {"COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELED", "CANCELLED"}
 
 
@@ -44,7 +45,17 @@ class Refused(Exception):
     """The instance said no, or did not answer (code 0)."""
     def __init__(self, code, why):
         super().__init__(f"The library's instance answered HTTP {code}: {why}" if code else f"The library's instance gave {why}")
-        self.code = code
+        self.code, self.most = code, None
+
+
+def too_big(text):
+    """The most this account may send at once, when a rate limit is really about the size of the call: Mixpeek's free
+    plan takes 50 uploads at a time and answers 100 with "retry in 60 s", which no wait can satisfy."""
+    try:
+        d = json.loads(text)["error"]["details"]
+        return d["limit"] if 0 < d["limit"] < d["batch_size"] else None
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def retry_after(text, headers):
@@ -74,6 +85,7 @@ class Stopped(Exception):
 
 class Api:
     provider = "minipeek"
+    most = BULK  # pictures in one call; fewer once the instance has said so
 
     def __init__(self, endpoint, namespace, key, tick=lambda **k: None):
         self.base, self.ns, self.key, self.tick = endpoint.rstrip("/"), namespace, key, tick
@@ -86,6 +98,10 @@ class Api:
                     return r.read()
             except urllib.error.HTTPError as e:
                 text = e.read().decode("utf-8", "replace")
+                if e.code == 429 and too_big(text):
+                    no = Refused(429, reason(text))
+                    no.most = too_big(text)
+                    raise no from None
                 if e.code == 429 and waits < 20:  # a rate limit says how long; waiting it out is not a failed try
                     waits += 1
                     end = time.time() + min(120, retry_after(text, e.headers) or 10)
@@ -219,11 +235,22 @@ class Api:
             raise Refused(200, f"the upload made no object: {got.get('message')}")
         return got["object_id"]
 
-    def add_many(self, rows):
-        """Up to BULK rows of (jpeg, fields) -> (object id, None) or (None, why not) for each, in order."""
-        ups = self.call("POST", "/buckets/photos/uploads/batch", {"uploads": [
+    def reserve(self, rows):
+        return self.call("POST", "/buckets/photos/uploads/batch", {"uploads": [
             {"filename": f"{f['photo_id']}-{f.get('frame_at', 0)}.jpg", "content_type": "image/jpeg", "file_size_bytes": len(j),
              "blob_property": "image", "skip_duplicates": False, "object_metadata": f} for j, f in rows]})["uploads"]
+
+    def add_many(self, rows):
+        """Up to BULK rows of (jpeg, fields) -> (object id, None) or (None, why not) for each, in order."""
+        if len(rows) > self.most:
+            return [got for i in range(0, len(rows), self.most) for got in self.add_many(rows[i:i + self.most])]
+        try:
+            ups = self.reserve(rows)
+        except Refused as e:
+            if not e.most or e.most >= len(rows):
+                raise
+            self.most = e.most
+            return self.add_many(rows)
         if len(ups) != len(rows):
             raise Refused(200, f"{len(rows)} uploads were asked for and {len(ups)} came back")
         with ThreadPoolExecutor(6) as pool:  # straight to storage, which the request limit does not count
@@ -322,7 +349,9 @@ def photo(path):
         ex = im.getexif()
         sub, gps = ex.get_ifd(0x8769), ex.get_ifd(0x8825)
         facts = {"taken_at": when(sub.get(0x9003) or ex.get(0x0132) or ""),
-                 "camera": " ".join(str(ex.get(t) or "").strip("\0 ") for t in (0x010F, 0x0110)).strip()[:80] or None}
+                 "camera": " ".join(str(ex.get(t) or "").strip("\0 ") for t in (0x010F, 0x0110)).strip()[:80] or None,
+                 "marked": "screenshot" in str(sub.get(0x9286) or "").lower(),
+                 "front": "front" in str(sub.get(0xA434) or "").lower()}
         try:
             deg = lambda v: float(v[0]) + float(v[1]) / 60 + float(v[2]) / 3600
             lat, lon = deg(gps[2]) * (-1 if gps.get(1) == "S" else 1), deg(gps[4]) * (-1 if gps.get(3) == "W" else 1)
@@ -400,9 +429,10 @@ def identity(path):
 
 
 def kind(path, facts):
-    if re.search(r"screen.?(shot|recording|capture)", os.path.basename(path), re.I):
+    """What the file itself says it is. An iPhone names a screenshot IMG_1234.PNG and marks it inside."""
+    if facts.get("marked") or re.search(r"screen.?(shot|recording|capture)", os.path.basename(path), re.I):
         return "screenshot"
-    return None
+    return "selfie" if facts.get("front") else None
 
 
 def percent(batch):
@@ -686,7 +716,7 @@ def main():
                     facts, pics = video(path) if is_video else photo(path)
                     facts.update(sidecar(path))
                     fields = {k: v for k, v in {**facts, "photo_id": pid, "media_type": "video" if is_video else "photo", "file_name": name,
-                                                "kind": kind(path, facts)}.items() if v is not None}
+                                                "kind": kind(path, facts)}.items() if v is not None and k in FIELDS}
                     rows = [(jpeg, {**fields, **({} if at is None else {"frame_at": at})}) for at, jpeg in pics]
                     mine = [] if bulk else [(api.add(f"{pid}-{n}.jpg", *row), pid) for n, row in enumerate(rows)]
                 except Refused:
