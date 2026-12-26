@@ -149,7 +149,7 @@ class Light(unittest.TestCase):
         self.assertNotEqual(light.needs_rust(g, ROOT, ["Cargo.lock"]), "")
         self.assertEqual(light.needs_rust(g, ROOT, ["e2e/peek-links.test.mjs"]), "")
 
-    def test_the_setting_is_off_by_default_and_only_for_light_gates(self):
+    def test_the_route_is_on_until_turned_off_and_only_for_light_gates(self):
         real, home = g.sh, g.SCOPE_HOME
         self.addCleanup(lambda: (setattr(g, "sh", real), setattr(g, "SCOPE_HOME", home)))
         g.SCOPE_HOME, rc = tempfile.mkdtemp(), [0]
@@ -163,7 +163,7 @@ class Light(unittest.TestCase):
             return g.light_hosted(".", tiers, list(files), owner)
         self.addCleanup(on)
         yes = {g.LIGHT_KEY: "1", "AMUX_LAND_GATE_WEIGHT": "light"}
-        self.assertFalse(on(AMUX_LAND_GATE_WEIGHT="light"))
+        self.assertTrue(on(AMUX_LAND_GATE_WEIGHT="light"), "on with nothing set")
         self.assertTrue(on(**yes))
         for w in ("ci", "build", ""):
             self.assertFalse(on(**dict(yes, AMUX_LAND_GATE_WEIGHT=w)), w)
@@ -174,9 +174,9 @@ class Light(unittest.TestCase):
         self.assertFalse(on(**yes), "main has no such workflow")
         rc[0] = 0
         with open(os.path.join(g.SCOPE_HOME, "amux.env"), "w") as f:
-            f.write("%s=1\n" % g.LIGHT_KEY)
-        self.assertTrue(on(AMUX_LAND_GATE_WEIGHT="light"), "set in the Scope tab at global level")
-        self.assertFalse(on(**dict(yes, **{g.LIGHT_KEY: "0"})), "the environment wins")
+            f.write("%s=0\n" % g.LIGHT_KEY)
+        self.assertFalse(on(AMUX_LAND_GATE_WEIGHT="light"), "turned off in the Scope tab at global level")
+        self.assertTrue(on(**yes), "the environment wins")
 
 
 class Check(unittest.TestCase):

@@ -131,8 +131,9 @@ runners:
 ## Light lands on hosted machines (2026-12-26, MSG-166772)
 
 A light gate (`land_gate_weight.py`: no Rust test selected, no server to build) ran on the owner's Mac in
-one slot. `AMUX_LAND_GATE_LIGHT_HOSTED=1` sends its tests to `land-light.yml`: two jobs on GitHub's
-standard `ubuntu-24.04` machines, which are free for a public repository. Off by default.
+one slot. Its tests now go to `land-light.yml`: two jobs on GitHub's standard `ubuntu-24.04` machines,
+which are free for a public repository. `AMUX_LAND_GATE_LIGHT_HOSTED=0` turns that off. The first live
+land took 143 s for its tests, both jobs started within 3 s (run 51941038502).
 
 - **The same selection.** `scripts/land-runner/light.py` imports `land_gate.py` from the base commit and
   calls its own legs. It only divides them: job a runs the checks, the harness guard and a share of the

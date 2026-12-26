@@ -2130,7 +2130,7 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
 # same functions, on two hosted machines (scripts/land-runner/light.py). A pass or a red there stands.
 # Anything else is no answer, and this gate goes on as if the route did not exist: the setting off, a
 # push or dispatch refused, a job GitHub has not started after LIGHT_START_S, a job lost, a part unmeasured.
-# Log: verdict=land_light_check. Off unless AMUX_LAND_GATE_LIGHT_HOSTED=1 (Scope tab, or the environment).
+# Log: verdict=land_light_check. On; AMUX_LAND_GATE_LIGHT_HOSTED=0 turns it off (Scope tab, or the environment).
 LIGHT_KEY = "AMUX_LAND_GATE_LIGHT_HOSTED"
 LIGHT_WORKFLOW = "land-light.yml"
 LIGHT_START_S = int(os.environ.get("AMUX_LAND_GATE_LIGHT_START_S", "45"))
@@ -2140,7 +2140,7 @@ LIGHT_POLL_S = 5
 
 def light_hosted(repo, tiers, files, owner=None):
     """Whether this gate's tests go to land-light.yml."""
-    on = os.environ.get(LIGHT_KEY) or _env_value(os.path.join(SCOPE_HOME, "amux.env"), LIGHT_KEY) or ""
+    on = os.environ.get(LIGHT_KEY) or _env_value(os.path.join(SCOPE_HOME, "amux.env"), LIGHT_KEY) or "1"
     if on.strip().lower() not in ("1", "true", "yes", "on") or os.environ.get("AMUX_LAND_GATE_WEIGHT") != "light":
         return False
     why = ""

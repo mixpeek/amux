@@ -1,7 +1,7 @@
 name: land-light
 run-name: land ${{ inputs.id }}
 # One land check that compiles nothing, on GitHub's own free machines (docs/design/land-runner-pool.md,
-# "Light lands on hosted machines"). `amux land` dispatches it when AMUX_LAND_GATE_LIGHT_HOSTED=1. It
+# "Light lands on hosted machines"). `amux land` dispatches it unless AMUX_LAND_GATE_LIGHT_HOSTED=0. It
 # answers; it never pushes.
 #
 # TRUST. The change's own code runs here, so:
