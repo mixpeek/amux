@@ -1,9 +1,9 @@
 # Pipelines that choose where they run and see a release through
 
-Asked by the owner, 2026-12-26 (MSG-168714). Status: plan, nothing here is built. It is the detail of
+Asked by the owner, 2026-12-26 (MSG-168714, and four follow-ups the same evening). Status: plan, nothing here is built. It is the detail of
 step 6 in `platform-plan.md`, which stays the one plan. What exists: `pipelines.md` (the view),
 `amux-box.md` (boxes and places), `land-runner-pool.md` (runners), `apps-cicd.md` (App releases),
-`analytics.md`. Vision: A1, A2, A3, A5, A8, A11, A17, A19, A22, A24.
+`analytics.md`. Vision: A1, A2, A3, A5, A8, A11, A17, A19, A22, A24, A25.
 
 ## The plan in short
 
@@ -17,7 +17,9 @@ step 6 in `platform-plan.md`, which stays the one plan. What exists: `pipelines.
    leave when it is short.
 6. **A release goes all the way:** staging, pre-production, canary, production, watch, result.
 7. **The worker that wrote the change owns it to the result,** using numbers from the Analytics tab.
-8. **The proof is one real release** of amux.io through all of it. It comes first and stays as the test.
+8. **A pipeline has any number of stages, and each step is an event.** Worker hooks, the gate, runners and
+   Analytics write them. Worker status, the board and Pipelines all read the same ones.
+9. **The proof is one real release** of amux.io through all of it. It comes early and stays as the test.
 
 ## What was measured, 2026-12-26
 
@@ -31,6 +33,38 @@ step 6 in `platform-plan.md`, which stays the one plan. What exists: `pipelines.
 | Modal price | unmeasured: no rates are set | The 50 USD daily limit reads Google machines only, so Modal spend has **no limit today** |
 | amux.io visitors | 933 in 7 days | A 5% canary is 7 people a day. Rollout sizes must follow traffic |
 
+## How accurate the page is today
+
+Checked 2026-12-26, 17:28 to 17:40, against live processes, the land logs and GitHub's own record.
+
+**"Stuck" means "30 minutes in one step" and nothing else** (`STUCK_S`, `pipelines.rs`). 36 of 75 changes in flight had it:
+
+| Rows | What was really happening | Right word |
+|---|---|---|
+| 19 at the runners | The line was moving: 45 checks answered in 3 hours, the last within a minute | Waiting, in order |
+| 9 in Mixpeek's merge line | **The real problem.** 15 waiting and 2 landed in 3 hours. amux's own line landed 18 | The line is slow |
+| 6 checking on this Mac | All six processes alive, each log written to in the last 6 minutes | Running late, or its own wait |
+| 2 in the light line | One slot, taken | Waiting, in order |
+
+So the flag is on for half of everything and hides the one line that needed help. No row in the group showed a
+dead process where one could be checked; the runner rows name a slot and no process, so 19 could not be.
+
+**Times:**
+
+| What | Found | Effect |
+|---|---|---|
+| Total time | On 61 of 115 live changes one stage alone is longer than the "total". When commits land together, all but one lose their time before landing | One change that waited over two hours reads 208 s |
+| Stages added up | "Checks on this Mac" contains the runner check, and both are shown as steps | Parts come to 3 times the whole at the median |
+| Landed | It is the time the commit was written. GitHub saw the push 179 s later at the median, 985 s at most (30 commits) | Landing looks early, and the deploy looks slow |
+| Finished steps | They keep a length and no start or end | No true timeline can be drawn |
+| Runner checks | Agree with GitHub within 31 to 178 s on 12 runs, the rest being hand-off | Good. Show the hand-off |
+| GitHub's cancelled jobs | A job that never started still shows about 50 s of running (12 of 12 looked at) | Count a job as run only if it has a runner |
+| Leftovers | A lock from November 10 is still listed | Clear by rule, with a log line |
+
+**Hosted machines rarely answer.** Today 3 of 29 Rust requests and 10 of 36 light ones came back with a verdict;
+most never started or ended with none. The runner pool answered 217 of 252. GitHub's free plan runs 20 jobs at once.
+So Auto-offload must score a place by answers, never by whether it accepts work.
+
 ## Work already under way
 
 | Lane | Has | Use |
@@ -38,6 +72,7 @@ step 6 in `platform-plan.md`, which stays the one plan. What exists: `pipelines.
 | `amux-multi-machine-exsd` | `machines/placement.rs`: a pure `choose` over machines, with leases. Committed, not on main | Its `choose` becomes the one chooser for jobs too. No second one is written |
 | `amux` | An uncommitted offload draft: `ci-offload.py`, five `AMUX_LAND_OFFLOAD_*` keys, a second `pipelines.md` and `pipelines.rs` | Take its stage list. Do not land it: see below |
 | `amux-cicd` | Runner pool, hosted lands, App releases, the Pipelines tab | These become adapters and stages |
+| `amux-core` | `workflow.rs` (stages) and `stall.rs` (waits and stalls), in use for the board | Extended to pipelines |
 | `amux-platform` | Owns every platform step, this one included | Owns the build unless the owner names another lane |
 
 **Why the draft should not land as it is.** Its two pipeline files replace the ones on main. It runs only
@@ -45,6 +80,75 @@ the Rust tests in place of the whole precheck. A box that fails to start reads a
 reads a tar file as text, which fails on this repository (tried: `UnicodeDecodeError`). The setting that turns it on is
 already `always` in this server's environment. It does nothing now only because the installed `amux` does
 not read it, so installing that draft would switch every land over at once.
+
+## Stages and events
+
+### Any number of stages
+
+A pipeline is an ordered list of stages that the owner or an allowed worker names. The model is on main already:
+`amux-core/src/workflow.rs` gives each board column a free name, an order, a gate, a target time and a place to go
+on failure. A pipeline stage is the same thing with a place, an image and a command. It is extended there; no
+second model is made.
+
+The name is free, and a fixed **role** tells amux how to treat it: `write`, `check`, `review`, `build`, `land`,
+`deploy`, `rollout`, `watch`, `result`, `approve` or `custom`. A pipeline with "Legal reads it" between staging and
+canary works with no code change. Stages may run side by side, and one may need several others.
+
+### One event for each step
+
+The bus carries 0 events for a land, a check or a pipeline today; `deploy.wake` is the only one near it. Pipelines works
+stages out from lock files and log lines, which is where the errors above come from. Each step becomes one event,
+written once by whoever did it:
+
+`pipeline.stage.waiting`, `.started`, `.progress`, `.passed`, `.failed`, `.unmeasured`, `.skipped`,
+plus `pipeline.started`, `.moved` and `.finished`.
+
+Each carries: the change, the request, the worker, the pipeline and its version, the stage and role, the try, the
+place, the image, who wrote it, the time it happened, the time amux heard, and why it waits.
+
+| Who writes it | Hook or source | Says |
+|---|---|---|
+| The worker's CLI | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStop`, `Stop`, `StopFailure` | Work started, is moving, a long command is running, handed off, finished its turn, cut off |
+| Git | `post-commit`, `pre-push` | **Written** (no record of it exists today) and the true landing time |
+| The gate and the lines | `land_gate.py`, the queues | Checking, place in line, verdict |
+| Runners and boxes | Start, every 30 s, end | Which machine, still alive, use, answer |
+| The builder | Swap and health check | Live |
+| Analytics | Rollout steps and guards | Share, numbers, held or rolled back |
+
+- **The hooks are installed already** and keep their events on disk through an outage (`native-status.py`). This adds the
+  change and the stage to them. No worker has to remember to report.
+- **A hook says what a worker did. Only the stage's own runner says that it passed.** A worker can edit its own hook.
+- **An event costs no model turn.** One wakes a worker only when it has to decide something (A2, ethos rule 9).
+- **Heartbeats are kept as the latest one,** so a busy fleet does not fill the log.
+- **A missing event shows as "not reported",** never as passed. A check each minute compares events with processes, git
+  and GitHub, and logs every difference.
+- **Isolated workers** are followed from outside: their status shows the stage, and nothing is sent to them (A9).
+- **Anyone may subscribe:** `amux subscribe "my change is held at canary"` uses the engine that exists.
+
+### What follows from an event
+
+| Where | Shows |
+|---|---|
+| **Worker status** | Two things side by side: what the worker is doing, and where its work is. "Idle. Canary at 10%, 4 h left" |
+| **Board** | The card carries the same stage. It moves by role: `write` is Doing, `check` and `review` are Review, landed is Done, and Verified comes only after `watch` passes. A stage may have its own column. The event is the evidence a gate asks for |
+| **Pipelines** | The timeline, from real starts and ends |
+| **Analytics** | Marks on charts, and time and cost for each stage |
+
+A card with several changes shows the one furthest behind. A card moved by a person stays where they put it, and the
+stage still shows. A worker with its board turned off has its stage in status alone.
+
+### What counts as stalled
+
+`amux-core/src/stall.rs` already separates a wait that has a reason from a stall. Every waiting stage names one:
+
+| State | Rule | What amux does |
+|---|---|---|
+| **In line** | Someone in front, and the line moved within twice its usual gap | Shows the place and time left. May move it if a place is sooner |
+| **Slow line** | The line takes in more than it lets out for 30 minutes, or its wait passes the stage's target | Spends budget here first, if machines would help |
+| **Waiting on someone** | A named person, reviewer or worker | Asks once, and never moves it |
+| **Late** | Running, still giving signs of life, past the usual time for that stage by half | Says by how much |
+| **Stalled** | No sign of life for three heartbeats, or its process or runner is gone | Restarts it once, then tells the author |
+| **Not reported** | Nothing was heard | Says so, and logs it as amux's own fault |
 
 ## Where work runs
 
@@ -107,6 +211,18 @@ passed over. Numbers above are examples.
 
 ## Auto-offload
 
+The owner, 2026-12-26: "there should be a daily budget, that's good, and the system automatically decides where to
+allocate based on what's stalled."
+
+**Where the budget goes.** 20 USD a day, reset at midnight in the server's time zone, changed on the switch itself. The next dollar goes to
+the slow line where it saves the most waiting: minutes saved for every change behind it, divided by the cost.
+
+- **Only where machines help.** A merge line lets one change through at a time. More runners do nothing for it, so amux
+  spends nothing there and names the cause. On the evening measured, that was the worst line.
+- **Free places first,** when they answer. A place's record of real answers is part of its score.
+- **A fifth is kept back** for changes marked First or High, so a busy morning cannot use it all.
+- **At the limit,** work goes on in the places that cost nothing extra, and the page says what more would have bought.
+
 **Computed first.** Every 15 seconds amux works out, for each waiting job, when it would finish in each
 allowed place: the line there, start time, copying, and the usual run time with a warm or cold cache. It
 moves a job when another place finishes at least 25% and two minutes sooner, on two readings in a row. This
@@ -146,6 +262,70 @@ A job is the exact commit, the stage's command, an image, the inputs, limits and
 - **A stage that needs a credential** names it, and only a stage run from the base commit may.
 - The three routes in `land_gate.py` (pool, light, hosted Rust) become adapters behind this. Their rules on
   trust and on "no answer" are the ones kept.
+
+## What GitHub Actions does, and what to take
+
+Read from GitHub's documentation on 2026-12-26, and from the records of 114 of our own runs. Where a page did not say, this says so.
+
+### How it works
+
+An **event** starts a **workflow** (a file in the repository), which makes a **run** of **jobs**. A job waits until those
+it `needs` are done, then for a runner whose labels match, then does its **steps** in order.
+
+| Part | What GitHub does | For amux |
+|---|---|---|
+| Status and result | Kept apart: queued, waiting, in progress, completed; then success, failure, cancelled, skipped, timed out | **Take,** and add `unmeasured` |
+| Order | `needs` makes a graph. A failed or skipped job skips those after it | **Take** |
+| Matrix | One job, many variants, 256 at most, stopping all when one fails unless told otherwise | **Take** for platforms and test shares |
+| Concurrency | A named group runs one at a time. By default a new run **cancels** the one waiting; a longer queue of 100 is a choice | Take the name. **Change** the default: keep everyone, in order |
+| Runners | Matched by label and group. One-job runners sign off by themselves | **Take.** Boxes join this way |
+| No matching runner | The job waits and fails after 24 hours | **Change:** say at once that nothing can take it |
+| Environments | Up to 6 reviewers with one approval enough, a wait of up to 30 days, secrets withheld until approved | **Take,** with approval by rule or person |
+| Re-run | All, failed only, or one job with those after it, on the same commit, for 30 days, 50 times | **Take.** Each try stays visible |
+| Reuse | Workflows call workflows; actions are shared by name | **Take,** pinned by digest. Lockfiles arrived for this on 2026-10-28 |
+| Caches | A branch reads its own and main's, never a sibling's. An entry never changes | **Take.** It is the rule our warm builds keep |
+| Time limits | 6 hours a job unless set | **Change:** from the stage's own history |
+| Where it is written | A file in the change itself | **Change:** the judge comes from the base commit |
+
+**What it does not do:** its pages give no reason for a queued job, only an average queue time; no page describes running a workflow
+locally; a manual run needs the file on the default branch first; and a release ends at "deployed", with no word on
+whether it worked for people.
+
+### Its screens, and ours
+
+| GitHub's screen | Good | Weak | Ours |
+|---|---|---|---|
+| List of runs | One place, by workflow | One change is several unrelated rows | One row for each change, as now, with its stages as a strip |
+| Run page with a graph | The whole shape at a glance; a click opens a job | It ends at deploy, and waiting looks like nothing | The same graph through to the result. Waits drawn to length, with the reason on them |
+| Job page | Steps with times. The failed one is already open | You read a log to learn why | The failed step open, with the cause in a sentence and the lines that prove it |
+| Log | Groups, line links, download, search | Search covers open steps only | Search everything, in this try and earlier ones |
+| Notes and summaries | A step can write a page | Easy to miss | The summary is the top of the change's page |
+| Re-run button | All, failed or one | The same machine and size again | The same three, and "in another place" |
+| Run by hand | A form made from the declared inputs | Only from the default branch | The same form, for any commit, with a dry run that shows places and cost |
+| Review a deployment | Approve or reject with a comment | You approve before any evidence | Approve beside the canary's numbers |
+| Metrics | Time, queue time and failures by workflow and runner | Kept away from the runs | On the stage itself, and in Analytics |
+
+### The change page
+
+```
+Fix the pricing table on phones          amux-homepage, asked in MSG-...
+Written > Checks > Review > Build > Staging > Canary 10% > 50% > Live > Watch > Result
+  2m       14m      3m       1m      4m        [now]
+Canary at 10%: 61 visitors, 0 page errors (0 before). Next step in 3 h 50 m, decided by amux-homepage.
+[Hold] [Roll back] [Go to 50%]
+
+Checks   Modal, amux-land-runner@7536   waited 40 s for a box, ran 13 min   0.09 USD   [Run again v]
+```
+
+- **One strip for any number of stages.** Past eight, finished ones fold into a count.
+- **Three questions answered at the top:** where is it, why is it waiting, what happens next and when.
+- **The editor is the same strip.** Press a stage to set its place, image, command, gate and time limit; press between
+  two to add one. A preview runs it on a past change before it is saved. Workers use the same thing as YAML, and
+  every save is a version.
+- **An existing workflow can be brought in.** `amux pipeline import .github/workflows/x.yml` makes stages from its jobs
+  and lists what it could not carry over. GitHub can go on running it, with amux reading the results.
+
+Numbers in the sketch are examples.
 
 ## Images
 
@@ -293,6 +473,7 @@ The change is one small item from `docs/homepage-experiments.md`, shown by a fla
 | 8 | 50% for two days, then 100% | The author worker makes each decision, with its reason kept |
 | 9 | Watch for a day | Nothing crossed |
 | 10 | Result | The worker writes the outcome, "too few to say" included, and its next step |
+| 10b | Follow along | At every step the worker's status, its card and Pipelines name the same stage within 5 s |
 | 11 | Look back | From the live page to the message that asked, with every place, image digest and cost |
 
 **Then it is broken on purpose.** Each of these must end as written, with no person helping:
@@ -318,18 +499,19 @@ One owner for all of it. Each step ends live, with an off switch, and with the o
 | Step | Build | Done when |
 |---|---|---|
 | 0 | Settle the overlap: stop the draft, take the machines lane's `choose`. Set Modal prices; make the daily limit count every provider and refuse an unknown price | A box over the limit is refused on Modal and on Google Cloud |
-| 1 | The job contract, bare job boxes on Modal, `amux image connect` and `preload` | **Proof steps 1 to 4** |
-| 1b | Boxes as GitHub runners in the `amux-land` group, started by hand, 2 at most | **Proof step 4b**; then the line clears faster with two more runners, measured over a day |
-| 2 | Page errors, results by version, the rollout controller, the worker's loop | **Proof steps 5 to 11, and the first break** |
-| 3 | The four settings, task places, `explain`, the table in Pipelines | Every row of the order above has a test; a customer's work never leaves its place in 1 million random cases |
-| 4 | Auto-offload, computed. A week in shadow, then on for Rust tests alone. Google Cloud when its policy allows it | Land time falls at the same limit; all breaks pass |
-| 5 | The meta model, in shadow, then kept or dropped on its numbers | It beats step 4 on 500 replayed lands it was not tuned on, or it is removed |
-| 6 | Images made by workers, private registries, scanning, cleanup | A worker makes one, another worker reuses it, and removal of a grant stops it |
-| 7 | Stage editor and the three starting pipelines, for amux, Apps and outside repositories | One App and one outside repository each release through "Careful" |
-| 8 | Delete the old switches: `AMUX_LAND_GATE_CI_RUST`, `..._HOSTED_RUST`, `..._LIGHT_HOSTED`, `AMUX_BOX_PLACE` | None is read anywhere; each was mapped to the new settings first |
+| 1 | **Stages and events.** The stage model, the events, hooks that carry the change and stage, true start and end times, the new stall rules. Worker status and board read them. The log and lock readers are deleted | On 200 changes, every time is within 5 s of its source and no stage is longer than its total. 50 staged waits and stalls are all named right. A 12-stage pipeline shows the same stage in status, board and Pipelines |
+| 2 | The job contract, bare job boxes on Modal, `amux image connect` and `preload` | **Proof steps 1 to 4** |
+| 2b | Boxes as GitHub runners in the `amux-land` group, started by hand, 2 at most | **Proof step 4b**; then the line clears faster with two more runners, measured over a day |
+| 3 | Page errors, results by version, the rollout controller, the worker's loop | **Proof steps 5 to 11, and the first break** |
+| 4 | The four settings, task places, `explain`, the table in Pipelines | Every row of the order above has a test; a customer's work never leaves its place in 1 million random cases |
+| 5 | Auto-offload with the daily budget, computed. A week in shadow, then on for Rust tests alone. Google Cloud when its policy allows it | Land time falls inside the budget; it spends nothing on a line machines cannot help; all breaks pass |
+| 6 | The meta model, in shadow, then kept or dropped on its numbers | It beats step 5 on 500 replayed lands it was not tuned on, or it is removed |
+| 7 | Images made by workers, private registries, scanning, cleanup | A worker makes one, another worker reuses it, and removal of a grant stops it |
+| 8 | The change page, the stage editor, import of GitHub workflows, and the three starting pipelines, for amux, Apps and outside repositories | One App and one outside repository each release through "Careful"; five people find why a change waits in under 10 seconds |
+| 9 | Delete the old switches: `AMUX_LAND_GATE_CI_RUST`, `..._HOSTED_RUST`, `..._LIGHT_HOSTED`, `AMUX_BOX_PLACE` | None is read anywhere; each was mapped to the new settings first |
 
-Steps 3 and 6 can go beside 2 and 4. A security review comes before step 1 runs a change's code in a box or 1b registers a runner, before
-step 2 lets a worker raise a share, and before step 6 takes private registries.
+Steps 4 and 7 can go beside 3 and 5. A security review comes before step 2 runs a change's code in a box or 2b registers a runner, before
+step 3 lets a worker raise a share, and before step 7 takes private registries.
 
 ## Scores
 
@@ -337,6 +519,8 @@ Targets are proposals until a baseline on the replayed lands.
 
 | Measure | Now | Target |
 |---|---|---|
+| Changes marked stuck that are only waiting their turn | at least 21 of 36 | under 1 in 20 |
+| Live changes with a stage longer than the total | 61 of 115 | 0 |
 | Land time | p50 23 min, p90 127 min | p50 10 min, p90 30 min |
 | Longest wait for a runner | about 73 min to clear the line | under 10 min |
 | Job start on a preloaded image | not measured | under 60 s |
@@ -347,18 +531,18 @@ Targets are proposals until a baseline on the replayed lands.
 
 ## Decisions for the owner
 
-1. **The daily limit for Auto-offload.** Proposed: 20 USD a day, inside the existing 50 for all boxes. On
-   2026-12-23 the rule for runners was "fixed not unbound", so nothing moves to a paid place until a number is set.
-2. **GitHub.** If the App cannot register runners, it needs that permission. Step 1b waits on it; nothing else does.
+1. **The daily budget: decided** (owner, 2026-12-26: "there should be a daily budget, that's good"). It starts at 20 USD,
+   inside the existing 50 for all boxes, and the owner changes it on the switch.
+2. **GitHub.** If the App cannot register runners, it needs that permission. Step 2b waits on it; nothing else does.
 3. **Google Cloud.** Boxes there wait on a policy change that another lane has already asked for. The plan does
-   not need it until step 4.
+   not need it until step 5.
 
 Everything else above is decided and can be changed later.
 
 ## Risks
 
 - **A cold Rust build in a box can lose to the line.** The finish-time estimate includes that, so such jobs stay.
-  Warm build data in Modal is what makes Rust worth moving, and step 4 measures it.
+  Warm build data in Modal is what makes Rust worth moving, and step 5 measures it.
 - **More runners move the wait to the merge line.** Land time is scored from start to finish so this shows.
 - **A flag suits changes a page can show two ways.** A change to the whole site needs a split at the web edge,
   which amux.io does not have. Until then such a change goes staging to production with a watch.
