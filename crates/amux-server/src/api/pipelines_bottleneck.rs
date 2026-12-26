@@ -61,13 +61,15 @@ struct Found {
     lost_s: i64,
     waiting: usize,
     holder: Option<String>,
+    /// The changes `waiting` counts.
+    ids: Vec<String>,
 }
 
 impl Found {
     fn json(&self) -> Value {
         json!({
             "stage": self.stage, "kind": self.kind, "sentence": self.sentence, "cause": self.cause, "established": self.cause.is_some(), "evidence": self.evidence, "clears": self.clears,
-            "since": self.since, "lost_change_minutes": self.lost_s / 60, "waiting": self.waiting, "holder": self.holder,
+            "since": self.since, "lost_change_minutes": self.lost_s / 60, "waiting": self.waiting, "holder": self.holder, "ids": self.ids,
         })
     }
 }
@@ -93,7 +95,7 @@ fn push_held(e: &Evidence, lands: &[Active]) -> Vec<Found> {
             cause: Some(format!("{name} holds the land lock{because}")),
             evidence: vec![format!("the land lock land-{} names {name}, taken {} ago", h.key, mins(held)), format!("{} in its queue", changes(behind.len()))],
             clears: format!("it clears when {name}'s push finishes, or when {name} cancels that land"),
-            since: Some(h.since), lost_s: behind.iter().map(|a| e.now - a.since).sum(), waiting: behind.len(), holder: Some(name),
+            since: Some(h.since), lost_s: behind.iter().map(|a| e.now - a.since).sum(), waiting: behind.len(), holder: Some(name), ids: behind.iter().map(|a| a.id.clone()).collect(),
         })
     }).collect()
 }
@@ -117,7 +119,7 @@ fn runners(e: &Evidence, lands: &[Active]) -> Option<Found> {
         stage: "pool", kind: "capacity",
         sentence: format!("Checks wait for runners: {of}, {} waiting{}.{}", waiting.len(), clear.map(|c| format!(", {c}")).unwrap_or_default(), if full { "" } else { " Cause not established." }),
         clears: if full { "a runner frees when a check ends; a higher runner limit allows more at once, and costs more".into() } else { "not known until the cause is".into() },
-        cause, evidence, since: waiting.iter().map(|a| a.since).min(), lost_s: waiting.iter().map(|a| e.now - a.since).sum(), waiting: waiting.len(), holder: None,
+        cause, evidence, since: waiting.iter().map(|a| a.since).min(), lost_s: waiting.iter().map(|a| e.now - a.since).sum(), waiting: waiting.len(), holder: None, ids: waiting.iter().map(|a| a.id.clone()).collect(),
     })
 }
 
@@ -141,7 +143,7 @@ fn gate_lines(e: &Evidence, lands: &[Active]) -> Vec<Found> {
             sentence: format!("{} in the {}: {}.", if waiting.len() == 1 { "1 change waits".into() } else { format!("{} changes wait", waiting.len()) }, l.name, cause.clone().unwrap_or_else(|| "cause not established".into())),
             evidence: vec![format!("{} slots in use, {} waiting", l.busy, l.waiting), clears(waiting.len(), e).unwrap_or_else(|| "no rate to project from".into())],
             clears: if parked * 2 > l.busy && parked > 0 { "a slot frees when one of those checks is answered, so free runners clear it".into() } else { "a slot frees when a gate ends".into() },
-            cause, since: waiting.iter().map(|a| a.since).min(), lost_s: waiting.iter().map(|a| e.now - a.since).sum(), waiting: waiting.len(), holder: None,
+            cause, since: waiting.iter().map(|a| a.since).min(), lost_s: waiting.iter().map(|a| e.now - a.since).sum(), waiting: waiting.len(), holder: None, ids: waiting.iter().map(|a| a.id.clone()).collect(),
         })
     }).collect()
 }
@@ -158,7 +160,7 @@ fn machine(e: &Evidence, lands: &[Active]) -> Option<Found> {
         sentence: format!("This machine is overloaded (load {per:.1} per core): {} {} on it.", changes(here.len()), if here.len() == 1 { "is running" } else { "are running" }),
         cause: Some(format!("load {load:.0} over {cores} cores")), evidence: vec![format!("one-minute load average {load:.0}, {cores} cores")],
         clears: "less running on this machine, or its checks sent to runners".into(),
-        since: None, lost_s: here.iter().map(|a| e.now - a.since).sum(), waiting: here.len(), holder: None,
+        since: None, lost_s: here.iter().map(|a| e.now - a.since).sum(), waiting: here.len(), holder: None, ids: here.iter().map(|a| a.id.clone()).collect(),
     })
 }
 
@@ -172,7 +174,7 @@ fn red_main(e: &Evidence) -> Option<Found> {
         sentence: format!("Deploys are held: main is failing its checks, and {} on it {} not live.", changes(e.not_live.len()), if e.not_live.len() == 1 { "is" } else { "are" }),
         cause: Some("main's newest commit failed the workflow the builder waits for".into()), evidence: vec!["activation-gate.json reads tip_state red".into()],
         clears: "a commit on main that passes its checks".into(),
-        since, lost_s: e.not_live.iter().map(|t| e.now - t).sum(), waiting: e.not_live.len(), holder: None,
+        since, lost_s: e.not_live.iter().map(|t| e.now - t).sum(), waiting: e.not_live.len(), holder: None, ids: Vec::new(),
     })
 }
 
@@ -187,7 +189,7 @@ fn slower(e: &Evidence) -> Option<Found> {
     Some(Found {
         stage: "gate", kind: "slower",
         sentence: format!("{label} is {ratio:.1} times slower than its last 7 days: {} against {}. Cause not established.", mins(now), mins(was)),
-        cause: None, evidence: vec![format!("the CI/CD audit's median over {} runs", v["n"])], clears: "not known until the cause is".into(), since: None, lost_s: 0, waiting: 0, holder: None,
+        cause: None, evidence: vec![format!("the CI/CD audit's median over {} runs", v["n"])], clears: "not known until the cause is".into(), since: None, lost_s: 0, waiting: 0, holder: None, ids: Vec::new(),
     })
 }
 
