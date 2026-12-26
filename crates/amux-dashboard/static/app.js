@@ -23553,6 +23553,17 @@ window._pageVitals = (() => {
   };
   observe('resource', e => { v.requests++; v.wire += e.transferSize || 0; v.body += e.decodedBodySize || 0; });
   observe('event', e => { v.slow_taps++; v.tap_max_ms = Math.max(v.tap_max_ms, e.duration); }, { durationThreshold: 200 });
+  // The first worker list: how long it waited for an answer, how long its body took
+  // to arrive, and how much else had arrived by then (a busy link, not a slow server).
+  const listLoad = () => {
+    const all = performance.getEntriesByType('resource'), list = all.find(e => new URL(e.name).pathname === '/api/sessions');
+    if (!list) return {};
+    const before = all.filter(e => e.responseEnd <= list.responseEnd);
+    return { boot_list_ask_ms: Math.round(list.startTime), boot_list_wait_ms: Math.round(list.responseStart - list.startTime),
+      boot_list_body_ms: Math.round(list.responseEnd - list.responseStart), boot_reads: before.length,
+      boot_kb: Math.round(before.reduce((n, e) => n + (e.transferSize || 0), 0) / 1024) };
+  };
+  let bootLoad = null;
   const send = why => {
     if (v.front_ms < 20000) return;
     const nav = performance.getEntriesByType('navigation')[0];
@@ -23565,7 +23576,7 @@ window._pageVitals = (() => {
       slow_taps: v.slow_taps, tap_max_ms: Math.round(v.tap_max_ms),
       // The load itself, in the first report only.
       ...(sent === 1 ? { boot_list_ms: boot, boot_html_ms: nav ? Math.round(nav.responseEnd) : null,
-        boot_ready_ms: nav ? Math.round(nav.domContentLoadedEventEnd) : null } : {}) });
+        boot_ready_ms: nav ? Math.round(nav.domContentLoadedEventEnd) : null, ...bootLoad } : {}) });
     v = zero();
   };
   setInterval(() => {
@@ -23579,7 +23590,7 @@ window._pageVitals = (() => {
     if (v.front_ms >= 300000) send('five_minutes');
   }, 1000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) send('hidden'); else last = performance.now(); });
-  return { applied(ms) { if (boot === null) boot = Math.round(performance.now()); v.applies++; v.apply_ms += ms; v.apply_max_ms = Math.max(v.apply_max_ms, ms); } };
+  return { applied(ms) { if (boot === null) { boot = Math.round(performance.now()); bootLoad = listLoad(); } v.applies++; v.apply_ms += ms; v.apply_max_ms = Math.max(v.apply_max_ms, ms); } };
 })();
 // The page asks for the app.js of its own build (index.html: /app.js?v=<ver>).
 // Running any other one means HTML and code came from different builds, which
@@ -23695,8 +23706,8 @@ let _peekScrollLockY = 0;
 // open. Two things make this affordable on a phone:
 //   • /peek supports ETag → 304 in 0 bytes, so re-syncing unchanged sessions is
 //     free; only the first sync pays (~36KB gzipped each).
-//   • We cache the SCROLLBACK only (lines=N), not the full history blob, which
-//     is the bulk of a peek payload.
+//   • We ask for the last _PEEK_CACHE_TAIL characters only (tail=N), not the full
+//     history blob, which is the bulk of a peek payload.
 // The index lives in IDB under 'peek_index': { name: {etag, time, bytes} }.
 const _PEEK_CACHE_LINES = 200;
 const _PEEK_CACHE_TAIL = 40000;      // per-session scrollback tail kept on-device (~40KB)
@@ -23771,7 +23782,7 @@ const _OFFLINE_ADAPTERS = {
       const h = _authHeaders();
       if (prev && prev.etag) h['If-None-Match'] = prev.etag;
       const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name)
-                            + '/peek?lines=' + _PEEK_CACHE_LINES, { headers: h });
+                            + '/peek?lines=' + _PEEK_CACHE_LINES + '&tail=' + _PEEK_CACHE_TAIL, { headers: h });
       if (r.status === 304) { _peekIndex[name] = { ...prev, time: Date.now() }; return { unchanged: true }; }
       if (!r.ok) return null;
       const d = await r.json();
@@ -23780,8 +23791,10 @@ const _OFFLINE_ADAPTERS = {
       // current frame (~1KB) — useless for review. The scrollback lives in
       // `history` (~119KB/session), which IS the full log. So keep the TAIL:
       // the most recent _PEEK_CACHE_TAIL chars, trimmed at a line boundary
-      // so the top isn't a half-line. The server already sent the whole
-      // thing, so trimming costs nothing in transfer and bounds storage.
+      // so the top isn't a half-line. `tail` asks the server for that much
+      // only: with the whole log a pass over 100 live workers was 4.0 MB on the
+      // wire, and is 0.8 MB with the tail and the cap (2026-12-26). Trimmed here too, for a worker type or an
+      // older server that sends it all.
       let hist = d.history || '';
       if (hist.length > _PEEK_CACHE_TAIL) {
         hist = hist.slice(-_PEEK_CACHE_TAIL);
@@ -23855,6 +23868,24 @@ function _prefetchThrottled(trigger) {
   return true;
 }
 
+// What says a worker did something since its copy was taken. Null while it is
+// working: its terminal is still changing, so its copy is always taken again.
+const _PEEK_COPY_MAX_MS = 60 * 60 * 1000;
+function _offlineMark(s) {
+  return s.status === 'idle' ? [s.last_progress_at, s.last_activity, s.last_human_ts, s.work_ended_at].map(v => v || 0).join('|') : null;
+}
+// An idle worker whose copy was taken while idle, with nothing done since, is not
+// read again for an hour. 37 of 103 running workers were idle on 2026-12-26.
+function _offlineCopyCurrent(s, prev) {
+  const mark = _offlineMark(s);
+  return !!prev && mark !== null && prev.mark === mark && Date.now() - (prev.copied || 0) < _PEEK_COPY_MAX_MS;
+}
+// Reading ahead waits until the server's own worker list has arrived. On the
+// owner's iPhone that list took 26s at launch while these copies shared its link.
+function _afterFirstList(run, ms) {
+  setTimeout(function wait() { if (_sessionsReadAt) run(); else setTimeout(wait, 2000); }, ms);
+}
+
 // Sync every running session's scrollback. Unchanged sessions cost 0 bytes
 // (304). Throttled so a weak link isn't hit with 49 parallel requests.
 async function _offlinePrefetch(manual, trigger = 'manual') {
@@ -23870,7 +23901,9 @@ async function _offlinePrefetch(manual, trigger = 'manual') {
   _prefetchRunning = true; _prefetchAbort = false;
   if (!manual) { try { localStorage.setItem(_PREFETCH_LAST_KEY, String(Date.now())); } catch (_) {} }
   await _peekIndexLoad();
-  const list = _prefetchOrder();
+  // No more than the device keeps. With 103 workers running and room for 80, a pass
+  // read all 103 and then dropped the 23 it read first, which are the busiest.
+  const list = _prefetchOrder().slice(0, _offlineCap);
   let fetched = 0, unchanged = 0, bytes = 0, done = 0;
   const synced = [];
   const CONC = manual ? 4 : 2;
@@ -23880,8 +23913,15 @@ async function _offlinePrefetch(manual, trigger = 'manual') {
     while (list.length && !_prefetchAbort) {
       const s = list.shift();
       const adapter = _OFFLINE_ADAPTERS[_workerRenderer(s.name)];
+      const prev = _peekIndex[s.name], mark = _offlineMark(s);
+      // A person's own sync reads every worker.
+      if (!manual && adapter && _offlineCopyCurrent(s, prev)) {
+        prev.time = Date.now(); unchanged++; done++;
+        continue;
+      }
       try {
-        const r = adapter ? await adapter.sync(s.name, _peekIndex[s.name]) : null;
+        const r = adapter ? await adapter.sync(s.name, prev) : null;
+        if (r && _peekIndex[s.name]) Object.assign(_peekIndex[s.name], { mark, copied: Date.now() });
         if (r) synced.push(s.name);
         if (r && r.unchanged) unchanged++;
         else if (r) { fetched++; bytes += r.bytes || 0; }
@@ -75621,7 +75661,7 @@ _idb.get('drafts').then(val => {
 // then top up on a good link. Re-syncs are ~free (304s), so this is cheap.
 _peekIndexLoad().then(() => {
   try { render(); } catch(e) {}
-  setTimeout(() => { try { _offlinePrefetch(false, 'boot'); } catch(e) {} }, 8000);
+  _afterFirstList(() => { void _offlinePrefetch(false, 'boot'); }, 8000);
 });
 setInterval(() => { try { _offlinePrefetch(false, 'interval'); } catch(e) {} }, 10 * 60 * 1000);
 window.addEventListener('online', () => setTimeout(() => { try { _offlinePrefetch(false, 'online'); } catch(e) {} }, 4000));
@@ -111536,7 +111576,7 @@ async function _warmOffline() {
   try {
     await _spLoadRoot();
     for (const p of ['/api/scratchpad/config', '/api/journal', '/api/journal/tags', '/api/journal/config', '/api/cal-events', '/api/recordings?limit=100', '/api/recordings/config', '/api/recordings/options',
-      '/api/conversations', '/api/saved-messages', '/api/pinned', '/api/dictation/dict', '/api/dictation/settings', '/api/skills', '/api/groups', '/api/prefs', '/api/identity', '/api/map', '/api/habits', '/api/reports']) await want(p);
+      '/api/conversations', '/api/saved-messages', '/api/pinned', '/api/dictation/dict', '/api/dictation/settings', '/api/skills', '/api/groups', '/api/identity', '/api/map', '/api/habits', '/api/reports']) await want(p);
     const dir = _SP_ROOT, ls = await want('/api/ls?path=' + encodeURIComponent(dir) + '&hidden=0&titles=1');
     for (const e of ((ls && ls.entries) || []).filter(e => e.type === 'file' && /\.(md|txt|markdown)$/i.test(e.name) && e.size < 300000).sort((a, b) => b.modified - a.modified).slice(0, 100))
       await want('/api/file?path=' + encodeURIComponent(dir + '/' + e.name));
@@ -111544,7 +111584,7 @@ async function _warmOffline() {
   finally { _warming = false; }
   if (read || failed) try { amuxTrack('offline_read_ahead', { read, failed, measured: true, n_considered: read + failed }); } catch (e) { console.warn('[offline] beacon not sent', e); }
 }
-setTimeout(_warmOffline, 20000);
+_afterFirstList(_warmOffline, 20000);
 setInterval(_amuxWakeful(() => { void _warmOffline(); }), 30 * 60 * 1000);
 // Ask the browser not to clear what is kept here; an installed app is usually granted it.
 setTimeout(() => { try { if (offlineQueue.length || _peekIndex) navigator.storage?.persist?.().catch(() => {}); } catch (e) { console.warn('[offline] storage was not made permanent', e); } }, 8000);

@@ -139,6 +139,9 @@ test('a page reports what it cost the device, in counts and times only', async (
   });
   await expect.poll(() => sent.length).toBe(1);
   const v = sent[0];
+  // Where the first worker list's time went, so a slow launch names its cause.
+  for (const k of ['boot_list_ask_ms', 'boot_list_wait_ms', 'boot_list_body_ms', 'boot_kb']) expect(v[k], k).toBeGreaterThanOrEqual(0);
+  expect(v.boot_reads).toBeGreaterThan(0);
   expect(v).toMatchObject({ verdict: 'page_vitals', why: 'hidden', measured: true, view: 'sessions', terminal: 0 });
   expect(v.front_s).toBeGreaterThanOrEqual(20);
   expect(v.requests).toBeGreaterThan(5);

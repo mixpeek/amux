@@ -37634,6 +37634,23 @@ async fn peek_conditional(headers: &HeaderMap, resp: Response) -> Response {
     Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
+/// `tail=N`: only the last N characters of `history`, from a whole line.
+///
+/// A device saving copies for offline keeps 40,000 characters of each worker and
+/// was sent the whole log: 4.0 MB on the wire for a pass over 100 live workers,
+/// repeated every 10 minutes on the owner's iPhone (2026-12-26). `history_lines` still counts the whole log, and
+/// `history_tail` says the text was cut.
+fn peek_keep_tail(resp: &mut Value, keep: usize) {
+    let Some(history) = resp["history"].as_str() else { return };
+    let Some((at, _)) = history.char_indices().rev().nth(keep) else { return };
+    let cut = &history[at..];
+    // From the next line start, unless the text is one very long line.
+    let from = cut.find('\n').filter(|n| *n < 2000).map_or_else(|| cut.chars().next().map_or(0, char::len_utf8), |n| n + 1);
+    let kept = cut[from..].to_string();
+    resp["history"] = json!(kept);
+    resp["history_tail"] = json!(true);
+}
+
 fn peek_etag(body: &[u8]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -37692,7 +37709,11 @@ pub(crate) async fn peek_verb(state: &AppState, name: &str, qs: &[(String, Strin
             }
         }
     } else {
-        peek_response_at(name, lines, table_cols).await
+        let mut full = peek_response_at(name, lines, table_cols).await;
+        if let Ok(keep) = qs_first(qs, "tail", "").parse::<usize>() {
+            peek_keep_tail(&mut full, keep);
+        }
+        full
     };
     peek_add_geometry(name, &mut resp).await;
     j200(resp)
@@ -52279,6 +52300,24 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
         assert_eq!(parse_pane_geometry("0x50"), None);
         assert_eq!(parse_pane_geometry("220x0"), None);
         assert_eq!(parse_pane_geometry("-1x50"), None);
+    }
+
+    #[test]
+    fn a_tail_peek_keeps_whole_last_lines_and_says_it_was_cut() {
+        let mut v = json!({"history": "one\ntwo\nthrée\nfour", "history_lines": 4});
+        peek_keep_tail(&mut v, 11);
+        assert_eq!(v["history"], "thrée\nfour", "a line that fits whole is kept");
+        assert_eq!((v["history_tail"].clone(), v["history_lines"].clone()), (json!(true), json!(4)));
+        peek_keep_tail(&mut v, 7);
+        assert_eq!(v["history"], "four", "a partial first line is dropped");
+        let mut long = json!({"history": "é".repeat(5000)});
+        peek_keep_tail(&mut long, 100);
+        assert_eq!(long["history"].as_str().unwrap().chars().count(), 100, "one long line is cut on a character");
+        for keep in [4, 5000] {
+            let mut short = json!({"history": "four"});
+            peek_keep_tail(&mut short, keep);
+            assert_eq!(short, json!({"history": "four"}), "nothing to cut, nothing claimed");
+        }
     }
 
     #[test]

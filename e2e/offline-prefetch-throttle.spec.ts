@@ -13,7 +13,7 @@ test('automatic offline prefetch runs once per window of time across windows; ma
   const stub = async (p: any) => {
     await p.route(/\/api\/sessions(?:\?.*)?$/, (r: any) => r.fulfill({ json: WORKERS.map(name => (
       { name, dir: '/tmp/' + name, running: true, status: 'active', flags: '', steering: [] })) }));
-    await p.route(/\/api\/sessions\/zz-pf-[ab]\/peek\?lines=200$/, (r: any) => {
+    await p.route(/\/api\/sessions\/zz-pf-[ab]\/peek\?lines=200&tail=40000$/, (r: any) => {
       peeks.push(r.request().url());
       return r.fulfill({ json: { output: 'frame\n', history: 'line\n' }, headers: { ETag: '"e' + peeks.length + '"' } });
     });

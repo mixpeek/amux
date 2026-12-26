@@ -94,6 +94,30 @@ slow taps, DOM nodes. The iPhone app adds `ios-usage`, iOS's own daily CPU, peak
 
 It keeps the last 500 beacons of all kinds; `~/.amux/logs/server-rs.log*` holds older ones.
 
+### The first report from the phone (15:12 to 15:16, AmuxApp 12005)
+
+Requests per minute, first minute of each sample left out. The use differed, so only part of the
+drop is the change: 182 to 99 in all, status reads 47 to 13, worker list reads 30 to 20.
+
+The page's own report: 211 s in front, 8.8 MB received, 0.4 s of stalls, and the first worker list
+from the server applied 26.6 s after launch (0.4 s in most Mac app launches). The server answered that read
+in 28 ms, so the time went on the link. Sharing the link: a copy of every running worker's terminal for
+offline use, and the whole `prefs` store (0.95 MB on the wire).
+
+| one offline pass, measured on 100 live terminals, gzip | |
+|---|---|
+| before: every running worker, whole log | 4,049 KB |
+| after, first pass: the 80 the device keeps, last 40,000 characters | 834 KB |
+| after, later passes: those not idle (66) | 722 KB |
+
+- `GET /api/sessions/<n>/peek?tail=N` sends the end of the log only.
+- An idle worker with nothing done since its copy is not read again for an hour.
+- A pass used to read all 103 running workers and then drop the 23 it had read first, the busiest.
+- Reading ahead waits for the server's worker list. The warm-up no longer reads all of `prefs`.
+- `page-vitals` now splits the first list into asked, waited and body time (`boot_list_*`), with what
+  else had arrived by then (`boot_kb`). Some of the 26.6 s came before most copies started, so this
+  says what is left.
+
 ## Not done
 
 - The board list is 2.9 MB at load. A third is `last_result` and `acceptance_criteria`, which most

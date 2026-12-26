@@ -109,3 +109,37 @@ test('no offline key prefix is written by hand outside the adapter table', () =>
   const literal = outside.match(/'(?:peek|chat|file)_' \+/g) || [];
   assert.deepEqual(literal, [], 'use the adapter key functions so eviction and the cap see every copy');
 });
+
+// The owner's iPhone, 2026-12-26: a pass downloaded the whole log of every
+// running worker (4 MB), idle ones too, while the launch screen waited for its list.
+test('a pass asks for the tail it keeps, and leaves an idle worker with a current copy alone', async () => {
+  const sessions = SESSIONS().slice(0, 2).map(s => ({ ...s, last_progress_at: 10 }));
+  const f = fixture(sessions, server());
+  const auto = async () => {
+    f.calls.length = 0;
+    f.run('_settingsWindowMode = () => false; _prefetchThrottled = () => false');
+    await f.ctx._offlinePrefetch(false, 'interval');
+    return f.calls.filter(u => u.includes('/api/sessions/')).map(u => u.split('/')[3]);
+  };
+  assert.deepEqual(await auto(), ['code-a', 'chat-b']);
+  assert.ok(f.calls.some(u => u.endsWith('/peek?lines=200&tail=40000')), f.calls.join(' '));
+  assert.deepEqual(await auto(), ['code-a'], 'a working worker is read again, the idle one is not');
+  sessions[0].status = 'idle';
+  assert.deepEqual(await auto(), ['code-a'], 'its copy was taken while it worked');
+  assert.deepEqual(await auto(), []);
+  sessions[1].last_progress_at = 11;
+  assert.deepEqual(await auto(), ['chat-b'], 'it did something');
+  f.run("_peekIndex['code-a'].copied -= 2 * 3600 * 1000");
+  assert.deepEqual(await auto(), ['code-a'], 'an old copy is taken again');
+  await f.ctx._offlinePrefetch(true);
+  assert.equal(f.calls.filter(u => u.includes('/api/sessions/')).length, 3, 'a person asking reads both');
+});
+
+test('a pass reads no more workers than the device keeps, busiest first', async () => {
+  const sessions = ['idle-a', 'busy-b', 'idle-c'].map(name => ({ name, running: true, status: name.startsWith('busy') ? 'active' : 'idle', worker_type: 'coding', last_activity: name === 'idle-c' ? 5 : 1 }));
+  const f = fixture(sessions, server());
+  f.run('_offlineCap = 2');
+  await f.ctx._offlinePrefetch(true);
+  assert.deepEqual(f.calls.filter(u => u.includes('/peek')).map(u => u.split('/')[3]), ['busy-b', 'idle-c']);
+  assert.deepEqual(Object.keys(f.store.get('peek_index')).sort(), ['busy-b', 'idle-c']);
+});
