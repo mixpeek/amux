@@ -15,9 +15,10 @@ printf '#!/bin/sh\necho new\n' > $IMG/amux-server-rs; cp $IMG/amux-server-rs $IM
 # Stand-ins for what a container does not have. curl answers /health and the registry.
 stub() { printf '#!/bin/bash\n%s\n' "$2" > "$S/$1"; chmod 755 "$S/$1"; }
 for c in logger systemctl sysctl npm ufw flock caddy make; do stub $c 'exit 0'; done
-stub git 'case "$*" in *rev-parse*) echo abc1234;; esac; exit 0'
-stub curl 'case "$*" in *127.0.0.1:8824/health*) echo "{\"commit\":\"abc\"}";; *ghcr.io/token*) echo "{\"token\":\"t\"}";; *manifests*) echo "docker-content-digest: sha256:$(cat /srv/digest)";; *) exit 1;; esac'
-stub docker 'case "$1" in create) echo cid;; cp) b=${2##*/}; cp "/srv/image/$b" "$3";; esac; exit 0'
+stub git 'case "$*" in *rev-parse*--verify*) echo "${*: -1}";; *rev-parse*) echo abc1234;; *merge-base*) exit "$(cat /srv/not-newer 2>/dev/null || echo 0)";; esac; exit 0'
+stub curl 'echo "$*" >> /srv/curl.log; case "$*" in *127.0.0.1:8824/health*) echo "{\"commit\":\"abc1234\"}";; *ghcr.io/token*) echo "{\"token\":\"t\"}";; *manifests*) echo "docker-content-digest: sha256:$(cat /srv/digest)";; *) exit 1;; esac'
+stub docker 'echo "$*" >> /srv/docker.log; case "$1" in image) [[ $2 == inspect ]] && cat /srv/revision;; create) echo cid;; cp) b=${2##*/}; cp "/srv/image/$b" "$3";; esac; exit 0'
+printf '%040d\n' 7 > /srv/revision
 export PATH="$S:$PATH" AMUX_IMAGE_VERIFY=off AMUX_UPDATE_REEXEC=1
 cat > /etc/caddy/Caddyfile <<'C'
 box.example.com {
@@ -65,6 +66,18 @@ ok "public address written" 'grep -qx AMUX_PUBLIC_URL=https://box.example.com $H
 ok "owner proof copied to the door" '[[ "$(cat /etc/amux-door/front-door-owner)" == proof-1 && "$(stat -c "%U %a" /etc/amux-door/front-door-owner)" == "amux-door 600" ]]'
 ok "new binaries installed, old ones kept" '[[ "$($H/.local/bin/amux-server-rs)" == new && "$($H/.local/bin/amux-rs.prev)" == old && "$(stat -c %U $H/.local/bin/amux-rs)" == amux ]]'
 ok "outcome recorded" 'grep -q "\"updated\"" /var/lib/amux-update/status.json'
+
+# 2b. Only a tested build that comes after the running one is installed.
+ok "the tested tag is the one followed" 'grep -q "manifests/latest" /srv/curl.log && ! grep -q "manifests/main" /srv/curl.log'
+home; echo 1 > /srv/not-newer; : > /srv/docker.log; run older
+ok "an older image was installed" '[[ "$($H/.local/bin/amux-server-rs)" == old ]] && grep -q "\"held_older_image\"" /var/lib/amux-update/status.json'
+run older
+ok "a held image is downloaded once, not every run" '[[ $(grep -c "^pull" /srv/docker.log) == 1 ]]'
+rm /srv/not-newer; run older
+ok "the same image, once it is newer, is installed" '[[ "$($H/.local/bin/amux-server-rs)" == new ]]'
+home; cp /srv/revision /srv/revision.keep; echo > /srv/revision; run unlabelled
+ok "an image that names no commit was installed" '[[ "$($H/.local/bin/amux-server-rs)" == old ]] && grep -q "\"held_unordered_image\"" /var/lib/amux-update/status.json'
+mv /srv/revision.keep /srv/revision
 
 # 3. No root-owned checkout: nothing of the user's runs as root in its place.
 home; mkdir -p $H/Dev/amux/cloud/desktop; echo 'touch /root/ran-as-root' > $H/Dev/amux/cloud/desktop/edge-harden.sh; chown -R amux:amux $H

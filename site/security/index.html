@@ -93,7 +93,7 @@
       <li><strong>Your data stays on it.</strong> Workers, files, the board, notes, schedules and model keys (your Claude, ChatGPT or Gemini sign-in, or API keys) are stored on that server only. Code and prompts never pass through an amux service.</li>
       <li><strong>A sign-in gate in front of everything.</strong> Every request to the server goes through its sign-in gate first, over TLS with a Let's Encrypt certificate that renews automatically.</li>
       <li><strong>Three open ports.</strong> The firewall allows only 22 (SSH), 80 (certificate checks and the redirect to HTTPS) and 443 (HTTPS).</li>
-      <li><strong>Public code, automatic updates.</strong> Each server updates itself hourly to the newest amux build that passed CI on the public repository's main branch, and rolls back if the new build does not come up healthy.</li>
+      <li><strong>Public code, automatic updates.</strong> Each server checks every two minutes for a newer amux server build that passed the public repository's full test run, installs it, and rolls back if it does not come up healthy. The setup scripts, sign-in page and command line follow the main branch directly.</li>
     </ul>
 
     <h2>Signup and payment</h2>

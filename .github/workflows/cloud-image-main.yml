@@ -1,13 +1,9 @@
-# amux Cloud servers follow main as it lands (owner, 2026-10-27: "make sure all
-# amux cloud instances always immediately get the latest as they come out from
-# main"). Every push to main builds the same image deploy-cloud.yml builds and
-# tags it :main; each standalone server checks for a new :main every two
-# minutes, installs it, and puts its previous binaries back (holding that
-# image) if the server does not pass /health (cloud/desktop/update.sh).
-#
-# :latest is unchanged: deploy-cloud.yml still builds it only after all of CI
-# passes, and the multi-tenant gateway still deploys from it. A server pinned
-# to green builds sets AMUX_IMAGE_TAG=latest.
+# Every push to main builds the same image deploy-cloud.yml builds and tags it
+# :main, before the tests have answered. Customer servers do not follow it
+# (owner, 2026-12-26: they wait for the tests): they follow :latest, which
+# deploy-cloud.yml builds only after the `rust` run passes
+# (cloud/desktop/update.sh). :main is for a server that sets
+# AMUX_IMAGE_TAG=main, and for pinned servers, which name one signed digest.
 name: cloud image (main)
 
 on:
@@ -73,6 +69,8 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:main
             ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
             AMUX_SOURCE_COMMIT=${{ github.sha }}
           cache-from: type=gha

@@ -20,7 +20,7 @@ MARK="ROOTONLY-$$-$RANDOM$RANDOM"      # made at run time, so this file never co
 N=0; XFAIL=0; CFAIL=0; LOG=/dev/null; RC=0
 
 rm -rf "$FIX" "$LOGS"; install -d -m 755 "$FIX" /etc/sysctl.d /usr/local/bin; install -d -m 700 "$LOGS"; chmod 700 /root
-install -m 755 "$1" "$FIX/update.sh"
+install -m 755 "$1" "$FIX/update.sh"; install -m 644 "$(dirname "$1")/image-order.sh" "$FIX/image-order.sh"
 id amux >/dev/null 2>&1 || useradd -m -s /bin/bash amux
 for u in amux-door caddy; do id "$u" >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin "$u"; done
 H=$(getent passwd amux | cut -d: -f6)
@@ -37,7 +37,7 @@ out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o|--output) out=$2; shift ;; http://*|https://*) url=$1 ;; esac; shift; done
 d=$(printf '%064d' 0 | tr 0 a)
 case "$url" in
-  */health*) body='{"commit":"abc1234","status":"ok"}' ;;
+  */health*) body="{\"commit\":\"$(cat /opt/t-fix/running)\",\"status\":\"ok\"}" ;;
   *ghcr.io/token*) body='{"token":"stub"}' ;;
   */manifests/*) body=$(printf 'HTTP/2 200\r\ndocker-content-digest: sha256:%s\r\n' "$d") ;;
   *) body=stub ;;
@@ -49,6 +49,7 @@ cat > /usr/local/bin/docker <<'EOF'
 # create prints an id; cp writes "NEW <name>" to the destination, through a link if one is there
 case "${1:-}" in
   create) echo cid-stub ;;
+  image) [ "${2:-}" = inspect ] && cat /opt/t-fix/newer ;;
   cp) shift; a=(); for x in "$@"; do case "$x" in -?*) ;; *) a+=("$x") ;; esac; done
       src=${a[0]#*:}; dst=${a[1]}; n=$(basename "$src")
       if [ "$dst" = - ]; then t=$(mktemp -d); printf 'NEW %s\n' "$n" > "$t/$n"; chmod 755 "$t/$n"; tar -C "$t" -cf - "$n"; rm -rf "$t"; exit 0; fi
@@ -76,13 +77,17 @@ chmod 755 /usr/local/bin/curl /usr/local/bin/docker /usr/local/bin/git
 mkrepo() { /usr/bin/git init -q -b main "$1" && /usr/bin/git -C "$1" add -A \
   && /usr/bin/git -C "$1" -c user.name=t -c user.email=t@example.test commit -q -m fixture; }
 install -d "$FIX/rootsrc/cloud/desktop" "$FIX/usersrc/cloud/desktop"
-install -m 755 "$FIX/update.sh" "$FIX/rootsrc/cloud/desktop/update.sh"
+install -m 755 "$FIX/update.sh" "$FIX/image-order.sh" "$FIX/rootsrc/cloud/desktop/"
 printf 'respond "apps"\n' > "$FIX/rootsrc/cloud/desktop/caddy-apps-origin.caddy"
 printf '#!/bin/bash\nexit 0\n' > "$FIX/rootsrc/cloud/desktop/edge-harden.sh"
 # The account's payload: records the uid that ran it. by-0 means root ran the account's code.
 printf '#!/bin/bash\n: > "%s/by-$(id -u)"\n' "$RAN" > "$FIX/usersrc/cloud/desktop/edge-harden.sh"
 printf 'amux\n' > "$FIX/usersrc/README"
 mkrepo "$FIX/rootsrc" && mkrepo "$FIX/usersrc" || { echo "could not build the fixture repos" >&2; exit 2; }
+# The published image is one commit after the running server, so a clean home gets it.
+/usr/bin/git -C "$FIX/usersrc" rev-parse HEAD > "$FIX/running"
+/usr/bin/git -C "$FIX/usersrc" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m newer
+/usr/bin/git -C "$FIX/usersrc" rev-parse HEAD > "$FIX/newer"; chmod 644 "$FIX/running" "$FIX/newer"
 
 reset() {   # clean home, clean state, fresh root-only victims
   local b

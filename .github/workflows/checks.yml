@@ -670,6 +670,8 @@ jobs:
         run: |
           IMAGE="$(bash cloud/desktop/alb-test-image.sh)"
           docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/w:ro "$IMAGE" bash /w/cloud/desktop/test_egress.sh
+      - name: A Cloud server never installs an amux older than the one it runs
+        run: bash cloud/desktop/test_image_order.sh
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home
