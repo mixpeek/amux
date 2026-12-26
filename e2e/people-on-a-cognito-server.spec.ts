@@ -16,7 +16,7 @@ async function open(page: any, answer: any) {
   await page.route('**/api/org/people**', (r: any) => {
     if (r.request().method() === 'GET') return r.fulfill({ json: answer });
     asked.push([decodeURIComponent(new URL(r.request().url()).pathname), r.request().postDataJSON()]);
-    return r.fulfill({ json: { ok: true, email: 'new@broker.example', how: 'password', one_time_password: PW, days: 7 } });
+    return r.fulfill({ json: { ok: true, email: 'new@broker.example', how: 'password', one_time_password: PW, days: 5 } });
   });
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
@@ -47,6 +47,7 @@ test('a person is added with a password shown once, and turned off again', async
   await page.locator('#person-team').selectOption('t1');
   await page.locator('#person-save').click();
   await expect(page.locator('#person-once')).toHaveValue(PW);
+  await expect(page.locator('.amux-workspace-dialog'), 'the server says how long, not the page').toContainText('within 5 days');
   expect(asked[1]).toEqual(['/api/org/people', { email: 'new@broker.example', team_id: 't1', grant_host_access: false }]);
   await page.locator('#person-done').click();
   await expect(page.locator('#person-once')).toHaveCount(0);

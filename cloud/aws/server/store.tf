@@ -52,7 +52,7 @@ resource "aws_cloudwatch_log_resource_policy" "delivery" {
 
 resource "aws_secretsmanager_secret" "server" {
   for_each = {
-    ai-key      = "The key amux's AI workers use. Workers can read it, so it has its own spending limit at the provider."
+    ai-key      = "The key amux's AI workers are run with. amux adds it to their requests and no worker holds it. It has its own spending limit at the provider."
     door-secret = "The sign-in door's own signing secret."
   }
   name                    = "${local.build}/${each.key}"

@@ -121,7 +121,9 @@ resource "aws_ssm_parameter" "settings" {
     logs    = aws_cloudwatch_log_group.logs["server"].name
     audit   = aws_cloudwatch_log_group.logs["sessions"].name
     secrets = { ai_key = aws_secretsmanager_secret.server["ai-key"].arn, door = aws_secretsmanager_secret.server["door-secret"].arn }
-    restore = { from = var.restore_database_from, at = var.restore_database_at }
+    # people.py tells whoever is given one.
+    password_days = local.password_days
+    restore       = { from = var.restore_database_from, at = var.restore_database_at }
     # What cloud/desktop/bootstrap.sh reads, by its own names.
     env = {
       AMUX_DOMAIN         = var.domain

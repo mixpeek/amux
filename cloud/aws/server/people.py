@@ -82,13 +82,13 @@ def one_time():
     return "".join(out)
 
 
-DAYS = 3   # how long that password works: temporary_password_validity_days in signin.tf
 OPS = ("list", "add", "access", "off", "on", "reset")   # what amux may ask
 DOOR_OPS = ("signed_out",)   # what the sign-in door may ask
 
 
 class People:
-    def __init__(self, pool, cognito, call, iam=None, support=""):
+    def __init__(self, pool, cognito, call, iam=None, support="", days=0):
+        self.days = days   # how long a password made here works, as signin.tf set it; 0 when it was not said
         self.support, *self.roles = support.split() or [""]
         self.iam = iam
         self.pool, self.c, self.call = pool, cognito, call   # call(method, path, body, headers) -> (status, dict)
@@ -233,7 +233,7 @@ class People:
             raise
         self.save(e, scope=scope, by=by, at=int(time.time()), off=False, unfinished=[])
         say("person_added", email=e, scope=scope, by=by, how="password" if pw else "company")
-        return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": DAYS} if pw else {})}
+        return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": self.days} if pw else {})}
 
     def fresh(self, e, pw, mail=False):
         """A sign-in made anew: a password that works once, and no authenticator. Cognito goes on asking for one that was
@@ -317,7 +317,7 @@ class People:
             raise No("turn them on first")
         self.fresh(e, one_time(), mail=True)
         say("person_reset", email=e, by=by, password="sent to them")
-        return {"email": e, "how": "emailed", "days": DAYS}
+        return {"email": e, "how": "emailed", "days": self.days}
 
     def signed_out(self, d):
         """They signed out in one browser: end every other sign-in they have open. For owners too, and no change to anyone."""
@@ -430,7 +430,7 @@ def main():
     pool, region = issuer.rsplit("/", 1)[1], issuer.split(".")[1]
 
     doors = open_doors(sys.argv[1], os.environ.get("AMUX_USER", "amux"), "amux-door")
-    people = People(pool, boto3.client("cognito-idp", region_name=region), http, boto3.client("iam"), os.environ.get("PEOPLE_SUPPORT", ""))
+    people = People(pool, boto3.client("cognito-idp", region_name=region), http, boto3.client("iam"), os.environ.get("PEOPLE_SUPPORT", ""), int(os.environ.get("PEOPLE_PASSWORD_DAYS") or 0))
     try:
         people.reconcile()
     except Exception as e:   # noqa: BLE001 - said, and the service still answers
