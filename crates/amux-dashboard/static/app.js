@@ -58873,9 +58873,9 @@ function _navTreeHtml(nodes, folds) {
     const k = n.key, has = !!(n.kids && n.kids.length), shut = has && folds.has(n.fold || k);
     _navTree.go.set(k, n.go);
     h += '<div class="nav-node' + (n.on ? ' cur' : '') + (n.path ? ' on-path' : '') + '">'
-      + '<div class="nav-row"><button type="button" class="nav-sub" data-nk="' + esc(k) + '"' + (n.on ? ' aria-current="page"' : '') + ' title="' + esc(n.label) + '">'
+      + '<div class="nav-row"><button type="button" class="nav-sub" onclick="_navTreeClick(event)" data-nk="' + esc(k) + '"' + (n.on ? ' aria-current="page"' : '') + ' title="' + esc(n.label) + '">'
       + '<span class="nav-sub-lbl">' + esc(n.label) + '</span>' + (n.count ? '<span class="nav-sub-count">' + esc(n.count) + '</span>' : '') + '</button>'
-      + (has ? '<button type="button" class="nav-caret" data-nf="' + esc(n.fold || k) + '" aria-expanded="' + !shut + '" aria-label="' + esc((shut ? 'Show the pages under ' : 'Hide the pages under ') + n.label) + '"></button>' : '')
+      + (has ? '<button type="button" class="nav-caret" onclick="_navTreeClick(event)" data-nf="' + esc(n.fold || k) + '" aria-expanded="' + !shut + '" aria-label="' + esc((shut ? 'Show the pages under ' : 'Hide the pages under ') + n.label) + '"></button>' : '')
       + '</div>' + (has && !shut ? _navTreeHtml(n.kids, folds) : '') + '</div>';
   }
   return h + '</div>';
@@ -58902,13 +58902,13 @@ function _navTreeSync() {
   // A worker open over another tab is a page of Workers: Workers reads as where you are.
   bar.classList.toggle('nav-moved', tab.id !== 'tab-' + activeView);
   if (!has) { if (branch) branch.remove(); _navTree.sig = ''; return; }
-  if (!branch) { branch = document.createElement('div'); branch.id = 'nav-branch'; branch.className = 'nav-branch'; branch.addEventListener('click', _navTreeClick); }
+  if (!branch) { branch = document.createElement('div'); branch.id = 'nav-branch'; branch.className = 'nav-branch'; }
   if (branch.previousElementSibling !== tab) tab.after(branch);
   if (sig === _navTree.sig) return;
   _navTree.sig = sig; _navTree.go = new Map(); _navTree.built++;
   const label = _navTabLabel(m.owner);
   branch.dataset.owner = m.owner;
-  branch.innerHTML = '<button type="button" class="nav-caret nav-caret-top" data-nf="' + esc(top) + '" aria-expanded="' + !shut + '" aria-label="'
+  branch.innerHTML = '<button type="button" class="nav-caret nav-caret-top" onclick="_navTreeClick(event)" data-nf="' + esc(top) + '" aria-expanded="' + !shut + '" aria-label="'
     + esc((shut ? 'Show the pages under ' : 'Hide the pages under ') + label) + '"></button>' + (shut ? '' : _navTreeHtml(m.kids, folds));
 }
 function _navTreeClick(e) {

@@ -174,7 +174,7 @@ test('the side nav opens the page you are on into its sub-pages, and a caret fol
   await page.locator('#nav-branch .nav-caret-top').click();
   await expect(page.locator('#nav-branch .nav-tree')).toHaveCount(0);
   await expect(page.locator('#nav-branch .nav-caret-top')).toHaveAttribute('aria-expanded', 'false');
-  expect(await page.evaluate(() => (window as any).activeView)).toBe('board');
+  expect(await page.evaluate(() => (0, eval)('activeView'))).toBe('board');
   await page.reload();
   await page.waitForFunction(() => typeof (window as any)._navTreeSync === 'function');
   await page.evaluate(() => { (window as any)._homeSimple(false); (window as any).switchView('board'); });
