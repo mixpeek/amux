@@ -12071,7 +12071,7 @@ function _renderSessionCard(s) {
       const hits = _msgMatches[s.name];
       return hits.slice(0, 2).map(h =>
         `<div class="card-log-hit card-msg-hit" onclick="event.stopPropagation();openPeek('${escJs(s.name)}',{tab:'messages'})"><span class="log-hit-loc">${esc(h.kind || 'msg')}</span> <span class="log-hit-text">${h.snip || esc((h.text || '').slice(0, 100))}</span></div>`
-      ).join('') + (hits.length > 2 ? `<div class="card-log-hit" style="color:var(--dim);font-style:italic;" onclick="event.stopPropagation();openPeek('${escJs(s.name)}',{tab:'messages'})">+${(hits.length - 2)} more</div>` : '');
+      ).join('') + (hits.length > 2 ? `<div class="card-log-hit card-log-more" onclick="event.stopPropagation();openPeek('${escJs(s.name)}',{tab:'messages'})">+${(hits.length - 2)} more</div>` : '');
     })() : ''}
     ${(s.tags||[]).length || model ? `<div class="card-key">
         ${(s.tags||[]).map(g => `<span class="grp-chip" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
