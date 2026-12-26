@@ -1762,7 +1762,10 @@ def rust_leg_run(tree, expr, skipped, base_tree_fn):
     still = [f for f in fails if f not in flaky]
     inherited = []
     if still:
-        btree = base_tree_fn()
+        try:
+            btree = base_tree_fn()
+        except MainUnasked as e:
+            return dict(out, verdict="rust_unmeasured", why_unmeasured=str(e), failing_here=still, flaky=flaky, main_unasked=True)
         was, was_detail, _ = nextest(btree, by_test_expr(still))
         if was is None:
             out["base_unmeasured"] = str(was_detail)[-600:]
@@ -2173,7 +2176,9 @@ _host_read = {}
 def host_critical():
     """(why this host is critical or "", load per core over 5 min). The server's host_guard rule: its load
     limit, read here, and the level `amux resources` reports. The load comes first because that command does
-    not answer on a host this busy. Read once a minute. AMUX_LAND_GATE_PRESSURE pins it (tests)."""
+    not answer on a host this busy, and no answer is critical too. Read once a minute. A GitHub or pool
+    runner is a machine of its own and never critical: there is nowhere else to send its check.
+    AMUX_LAND_GATE_PRESSURE pins it (tests)."""
     if time.time() - _host_read.get("at", 0) < HOST_READ_S:
         return _host_read["got"]
     try:
@@ -2181,12 +2186,52 @@ def host_critical():
     except OSError:
         per = 0.0
     pin = os.environ.get("AMUX_LAND_GATE_PRESSURE")
+    if not pin and (one_build() or os.environ.get("GITHUB_ACTIONS") == "true"):
+        return "", per
     if not pin and per >= float(os.environ.get("AMUX_HOST_LOAD_CRITICAL") or 2.5):
         why = "load %.2f per core over 5 min" % per
     else:
-        why = "host pressure critical" if (pin or memory_level()) == "critical" else ""
+        level = pin or memory_level()
+        why = "host pressure critical" if level == "critical" else ""
+        if level == "unmeasured" and shutil.which("amux"):
+            why = "`amux resources` gave no reading"
     _host_read.update(at=time.time(), got=(why, per))
     return why, per
+
+
+def host_level():
+    """The pressure word every leg goes by: critical by host_critical's rule, else what memory_level says."""
+    return os.environ.get("AMUX_LAND_GATE_PRESSURE") or ("critical" if host_critical()[0] else memory_level())
+
+
+class MainUnasked(RuntimeError):
+    """A leg failed here and this critical host does not run the same tests on main."""
+
+
+def pool_or_say(repo, base, composed, why):
+    """The runner pool's verdict on this land, or pool_unmeasured with `why` and what keeps it from the pool."""
+    bar = "nothing of an [owner] change runs elsewhere before the owner approves it" if _owner_waits["files"] else pool_bar(repo)
+    if not bar:
+        return pool_wait(repo, base, composed)
+    return {"verdict": "pool_unmeasured", "why": "this host is critical (%s), %s, and the runner pool cannot take it: %s" % (
+        host_critical()[0], why, bar)}
+
+
+def ask_main_elsewhere(repo, base, composed, legs):
+    """Legs that failed here while the host was critical do not know whether main fails too. The pool runs the
+    land and tells the two apart, so its answer replaces theirs. Without one they stay unmeasured."""
+    asked = [k for k in ("rust", "e2e", "checks") if (legs.get(k) or {}).get("main_unasked")]
+    if not asked:
+        return
+    print("land gate: %s failed here and this host is critical, so the runner pool decides" % ", ".join(asked), flush=True)
+    v = pool_or_say(repo, base, composed, "so whether main fails the same tests is not asked here")
+    log("verdict=land_main_asked_elsewhere legs=%s result=%s lane=%s" % (",".join(asked), v["verdict"], lane() or "human"))
+    legs["pool"] = v
+    if v["verdict"] in ("pool_pass", "pool_fail"):
+        here = {k: legs[k].get("failing_here") for k in asked}
+        legs.update(pool_side(v))
+        for k in asked:
+            legs[k]["failing_here"] = here[k]
 
 
 def light_waits(where):
@@ -2211,11 +2256,7 @@ def light_route(repo, base, composed, light, legs):
             legs["light"] = {"verdict": "light_no_answer", "why": v.get("why"), "run_url": v.get("run_url")}
     if v["verdict"] != "pool_fallback" or not light_waits("pool"):
         return v
-    bar = "nothing of an [owner] change runs elsewhere before the owner approves it" if _owner_waits["files"] else pool_bar(repo)
-    if not bar:
-        return pool_wait(repo, base, composed)
-    return {"verdict": "pool_unmeasured", "via": "light", "why": "this host is critical (%s), GitHub's machines gave no answer (%s), "
-            "and the runner pool cannot take it: %s" % (host_critical()[0], v.get("why"), bar)}
+    return pool_or_say(repo, base, composed, "GitHub's machines gave no answer (%s)" % v.get("why"))
 
 
 # WHETHER MAIN KEEPS A SERVER, IN ONE FILE FOR EVERY LIGHT LAND ON THIS MAC. Asked for each land by itself
@@ -3571,7 +3612,10 @@ def e2e_leg(repo, tree, base, base_tree_fn):
     if not res["unexpected"]:
         return dict(out, verdict="e2e_pass")
     files = sorted({re.sub(r"^\[[^\]]+\] ", "", n).split(" > ")[0] for n in res["unexpected"]})
-    btree = base_tree_fn()
+    try:
+        btree = base_tree_fn()
+    except MainUnasked as e:
+        return dict(out, verdict="e2e_unmeasured", detail=str(e), failing_here=res["unexpected"], main_unasked=True)
     link_node_modules(repo, btree)
     base_env = {}
     if server_how == "prebuilt":
@@ -3695,7 +3739,11 @@ def checks_leg(tree, files, added, base_tree_fn):
         ran.append({"name": name, "selected_by": why, "pass": ok})
         if ok:
             continue
-        base = catalogue_runs(base_tree_fn()) or {}
+        try:
+            base = catalogue_runs(base_tree_fn()) or {}
+        except MainUnasked as e:
+            return {"verdict": "checks_unmeasured", "measured": False, "why_unmeasured": str(e), "ran": ran, "failing_here": [name],
+                    "main_unasked": True, "secs": round(time.time() - t0)}
         base_ok, base_said = run_check(base_tree_fn(), base[name]) if base.get(name) is not None else (True, "")
         new = [] if base_ok else new_complaints(said, base_said, (tree, base_tree_fn()))
         if not base_ok and not new:
@@ -3825,7 +3873,7 @@ def wait_for_load():
         # Memory too (GitHub #526): the runs that could not finish sat at
         # 85-94% memory with swap nearly full while load per core stayed
         # under the limit. The level is the one `amux resources` reports.
-        level = memory_level()
+        level = host_level()
         if per <= limit and level not in ("strained", "critical"):
             return {"verdict": "load_ok", "per_core": round(per, 2), "pressure": level,
                     "waited_s": round(time.time() - t0)}
@@ -4128,7 +4176,7 @@ def gate(a):
     owner_tier_mode(repo, files, tiers, legs["owner"])
     _owner_waits["files"] = any(in_tier(tiers, "owner", f) for f in files) and not owner_settled(legs["owner"])
     if not skip and not a.no_rust and not a.no_e2e:
-        join_ci_line(tree, main, files, os.environ.get("AMUX_LAND_GATE_PRESSURE") or memory_level())
+        join_ci_line(tree, main, files, host_level())
     dep_variant_target(tree_name, files)
     base_cache = {}
 
@@ -4136,6 +4184,9 @@ def gate(a):
     base_lock = threading.Lock()
 
     def base_tree():
+        why, _ = host_critical()
+        if why:
+            raise MainUnasked("it failed here, and whether main fails too is not asked on a critical host (%s)" % why)
         # The Rust leg and the e2e leg run at once and may both ask.
         with base_lock:
             if "t" not in base_cache:
@@ -4152,7 +4203,9 @@ def gate(a):
             light = False
             legs["light"] = {"verdict": "light_no_server", "why": why}
             print("land gate: %s, so GitHub's machines are not asked" % why, flush=True)
-    may_run_here = skip or a.no_rust or a.no_e2e or os.environ.get("AMUX_LAND_GATE_WEIGHT") != "light" or one_build()
+    # One weighed `build` that did not join the CI line above compiles nothing after all: the same rule.
+    weights = ("light",) if CI_RUST_MODE in ("off", "0", "false", "no") else ("light", "build")
+    may_run_here = skip or a.no_rust or a.no_e2e or os.environ.get("AMUX_LAND_GATE_WEIGHT") not in weights or one_build()
     away = light or (not may_run_here and light_waits("pool"))
     # The CI line compiles nothing here, so it does not wait for the host.
     legs["load"] = ({"verdict": "load_skipped", "why": skip or "its tests go to other machines"} if skip or away
@@ -4235,6 +4288,7 @@ def gate(a):
         legs["e2e"] = ci_e2e_verdict(ci, legs["e2e"])
     legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
     legs["push_hooks"] = side.get("push_hooks") or {"verdict": "push_hooks_unmeasured"}
+    ask_main_elsewhere(repo, main, composed, legs)
     th.join()
     drop_variant_target()
     log("verdict=land_gate_legs_wall legs_wall_s=%d rust_s=%s e2e_s=%s review_s=%s" % (

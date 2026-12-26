@@ -309,7 +309,7 @@ class Critical(unittest.TestCase):
         real = os.getloadavg
         self.addCleanup(setattr, os, "getloadavg", real)
         self.addCleanup(g._host_read.clear)
-        for k in ("AMUX_LAND_GATE_PRESSURE", "AMUX_HOST_LOAD_CRITICAL"):
+        for k in ("AMUX_LAND_GATE_PRESSURE", "AMUX_HOST_LOAD_CRITICAL", "GITHUB_ACTIONS", "AMUX_LAND_GATE_ONE_BUILD"):
             was = os.environ.pop(k, None)
             self.addCleanup(lambda k=k, was=was: os.environ.pop(k, None) if was is None else os.environ.__setitem__(k, was))
 
@@ -318,16 +318,86 @@ class Critical(unittest.TestCase):
             os.getloadavg = lambda: (0.0, per * cores, 0.0)
             self.fake(memory_level=lambda: asked.append(1) or level)
             return bool(g.host_critical()[0])
+        cli, which = ["/bin/amux"], g.shutil.which
+        self.addCleanup(setattr, g.shutil, "which", which)
+        g.shutil.which = lambda n: cli[0]
         self.assertTrue(read(2.6, "ok"))
         self.assertEqual(asked, [], "the command that hangs on a busy host is not needed")
         self.assertTrue(read(0.5, "critical"))
         self.assertFalse(read(2.4, "strained"))
-        self.assertFalse(read(0.5, "unmeasured"))
+        self.assertTrue(read(0.5, "unmeasured"), "a host too busy to answer is not calm")
         self.assertEqual(len(asked), 3)
         g.host_critical()
         self.assertEqual(len(asked), 3, "one reading serves a minute")
+        cli[0] = None
+        self.assertFalse(read(0.5, "unmeasured"), "no amux on this machine says nothing about it")
+        self.assertEqual(g.host_level(), "unmeasured")
+        self.assertTrue(read(2.6, "ok"))
+        self.assertEqual(g.host_level(), "critical", "every leg goes by the load too")
+        self.assertEqual(g.ci_rust_reason({"pressure": g.host_level()}, None) or g.CI_RUST_MODE, "host_critical" if g.CI_RUST_MODE == "auto" else g.CI_RUST_MODE)
+        for k in ("GITHUB_ACTIONS", "AMUX_LAND_GATE_ONE_BUILD"):
+            os.environ[k] = {"GITHUB_ACTIONS": "true"}.get(k, "1")
+            self.assertFalse(read(9, "critical"), "a runner has nowhere else to send its check: " + k)
+            del os.environ[k]
         os.environ["AMUX_LAND_GATE_PRESSURE"] = "ok"
         self.assertFalse(read(9, "critical"), "a pinned reading")
+
+    def test_the_weight_goes_by_the_same_reading(self):
+        import land_gate_weight as w
+        was = os.environ.pop("AMUX_LAND_GATE_PRESSURE", None)
+        self.addCleanup(lambda: was is None or os.environ.__setitem__("AMUX_LAND_GATE_PRESSURE", was))
+        real = w._weight
+        self.addCleanup(setattr, w, "_weight", real)
+        w._weight = lambda files, repo: "build"
+        self.fake(CI_RUST_MODE="auto", owner_tier_mode=lambda *a, **k: None, memory_level=lambda: "ok")
+        for critical, want in ((("load 6.10 per core over 5 min", 6.1), "ci"), (("", 0.5), "build")):
+            self.fake(host_critical=lambda critical=critical: critical)
+            self.assertEqual(w.weight(["crates/x.rs"], "."), want)
+
+    def busy_main(self):
+        raise g.MainUnasked("it failed here, and whether main fails too is not asked on a critical host (load 6.10)")
+
+    def test_a_leg_that_failed_here_does_not_run_main_on_a_critical_host(self):
+        self.fake(nextest=lambda tree, expr: (["srv t::a"], "1 failed", 3.0))
+        v = g.rust_leg_run("tree", "x", [], self.busy_main)
+        self.assertEqual((v["verdict"], v["failing_here"], v["main_unasked"]), ("rust_unmeasured", ["srv t::a"], True))
+        self.fake(checks_selected=lambda f, a: [("one", "x")], catalogue_runs=lambda t: {"one": "false"}, run_check=lambda t, r: (False, "red"))
+        v = g.checks_leg("tree", [], set(), self.busy_main)
+        self.assertEqual((v["verdict"], v["failing_here"], v["main_unasked"]), ("checks_unmeasured", ["one"], True))
+        res = {"expected": 1, "flaky": [], "unexpected": ["[d] a.spec.ts > t"], "errors": {}}
+        self.fake(link_node_modules=lambda r, t: True, affected=lambda t, b: {"e2e": {"run": True, "specs": ["a.spec.ts"]}}, ci_line=lambda: False,
+                  git=lambda *a, **k: "", e2e_server=lambda t, b: ({}, "prebuilt"), playwright=lambda *a, **k: (res, {}, 1.0))
+        v = g.e2e_leg(".", "tree", BASE, self.busy_main)
+        self.assertEqual((v["verdict"], v["failing_here"], v["main_unasked"]), ("e2e_unmeasured", res["unexpected"], True))
+        for w in ("rust_unmeasured", "checks_unmeasured", "e2e_unmeasured"):
+            self.assertIn(w, g.BLOCKING)
+
+    def elsewhere(self, answer, bar="", unasked=("e2e",)):
+        asked = []
+        self.addCleanup(g._owner_waits.__setitem__, "files", False)
+        self.fake(host_critical=lambda: ("load 6.10 per core over 5 min", 6.1), pool_bar=lambda r: bar,
+                  pool_wait=lambda *a: asked.append(a) or dict(answer))
+        legs = {k: {"verdict": k + "_pass"} for k in ("rust", "e2e", "checks", "push_hooks")}
+        for k in unasked:
+            legs[k] = {"verdict": k + "_unmeasured", "main_unasked": True, "failing_here": ["a"]}
+        g.ask_main_elsewhere(".", BASE, HEAD, legs)
+        return legs, asked, sorted(k for k, v in legs.items() if v["verdict"] in g.BLOCKING)
+
+    def test_the_pool_says_whether_main_fails_too(self):
+        good = {"verdict": "pool_pass", "legs": {"push_hooks": {"verdict": "push_hooks_pass"}}, "inherited": ["e2e: a"]}
+        legs, asked, bad = self.elsewhere(good)
+        self.assertEqual((bad, len(asked), legs["e2e"]["failing_here"]), ([], 1, ["a"]))
+        self.assertEqual(self.elsewhere({"verdict": "pool_fail", "failing": ["e2e: a"]})[2], ["pool"])
+        legs, asked, bad = self.elsewhere({"verdict": "pool_unmeasured", "why": "no runner"})
+        self.assertEqual(bad, ["e2e", "pool"], "no answer is not a pass")
+        legs, asked, bad = self.elsewhere(good, bar="no_workflow")
+        self.assertEqual((bad, asked), (["e2e", "pool"], []))
+        for w in ("load 6.10", "main fails", "no_workflow"):
+            self.assertIn(w, legs["pool"]["why"])
+        legs, asked, bad = self.elsewhere(good, unasked=())
+        self.assertEqual((bad, asked, "pool" in legs), ([], [], False), "nothing to ask")
+        with open(g.LOG) as f:
+            self.assertIn("verdict=land_main_asked_elsewhere legs=e2e result=pool_pass", f.read())
 
 
 class Server(unittest.TestCase):
