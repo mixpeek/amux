@@ -105,9 +105,9 @@ fn open() -> rusqlite::Result<Connection> {
     let _ = std::fs::create_dir_all(&dir);
     let c = Connection::open(dir.join("versions.db"))?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
+    crate::db::enter_wal(&c, std::time::Duration::from_secs(10))?;
     c.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         CREATE TABLE IF NOT EXISTS versions (
+        "CREATE TABLE IF NOT EXISTS versions (
              id        INTEGER PRIMARY KEY,
              asset     TEXT NOT NULL,
              seq       INTEGER NOT NULL,

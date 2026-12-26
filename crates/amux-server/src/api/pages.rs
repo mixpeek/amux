@@ -258,7 +258,7 @@ CREATE TABLE IF NOT EXISTS _amux (key TEXT PRIMARY KEY, value TEXT);
 pub(super) fn open_db(dir: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let conn = rusqlite::Connection::open(dir.join("page.db"))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    crate::db::enter_wal(&conn, std::time::Duration::from_secs(5))?;
     conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     conn.execute_batch(PAGE_SCHEMA)?;
     Ok(conn)

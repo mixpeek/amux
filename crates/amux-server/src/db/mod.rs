@@ -1024,6 +1024,49 @@ fn parse_entity_type(raw: &str) -> amux_core::revision::EntityType {
         .unwrap_or_else(|_| EntityType::Other(raw.to_string()))
 }
 
+/// Put a small store in WAL mode, waiting out another opener.
+///
+/// `busy_timeout` does not cover this switch: while another connection holds
+/// the write reservation SQLite answers "database is locked" at once. Two first
+/// opens of one file therefore raced, and the loser's write was lost.
+pub(crate) fn enter_wal(c: &Connection, wait: std::time::Duration) -> rusqlite::Result<()> {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match c.pragma_update(None, "journal_mode", "WAL") {
+            Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(test)]
+mod enter_wal_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_switch_to_wal_waits_for_another_opener_and_gives_up_in_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("v.db");
+        let a = Connection::open(&p).unwrap();
+        a.execute_batch("CREATE TABLE v(a); BEGIN IMMEDIATE;").unwrap();
+        let b = Connection::open(&p).unwrap();
+        b.busy_timeout(Duration::from_secs(10)).unwrap();
+        assert!(b.pragma_update(None, "journal_mode", "WAL").is_err(), "SQLite waits by itself now: enter_wal can go");
+        assert!(enter_wal(&b, Duration::from_millis(20)).is_err(), "it does not wait forever");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            a.execute_batch("COMMIT").unwrap();
+        });
+        enter_wal(&b, Duration::from_secs(10)).unwrap();
+        holder.join().unwrap();
+        let mode: String = b.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+    }
+}
+
 /// `cache_size` AND `mmap_size` ARE DELIBERATELY LEFT AT SQLITE'S DEFAULTS.
 ///
 /// They are absent on purpose, not by oversight, and the measurement is written

@@ -159,7 +159,7 @@ fn ensure_key_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
 fn open_page_db(dir: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let conn = rusqlite::Connection::open(dir.join("page.db"))?;
     conn.busy_timeout(Duration::from_secs(5))?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
+    crate::db::enter_wal(&conn, Duration::from_secs(5))?;
     conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     Ok(conn)
 }
