@@ -85,7 +85,7 @@ column is measured in the same run as its speed.
 | **4. Live Craft** | GridCraft on a table with xlsx as import and export; Craft apps on their own origin; rooms; yrs against Loro for decks and timelines, decided by test | Keystroke to the other screen under 150 ms p95; 100,000 rows open under 1 s | Under 300 MB in the browser at 100,000 rows | xlsx in and out keeps values, formulas and formats on a fixed set of real files; two editors always end identical |
 | **5. Safe apps** | MCP Apps embed; the runner per app; proxy that adds credentials; one origin per app | Sandbox start under 300 ms p95; embed ready under 1 s | Idle app costs no memory; hard CPU, memory and disk limits per app | The 14-attack test plus an escape suite, 0 successes; the same app works in amux and one outside MCP host |
 | **6. App pipeline** | Gradual rollout, previews on a copy of the data, rollback on traffic from `/api/analytics/release`, outside sites | Push to live under 3 min p50; bad release undone under 60 s after the signal | Build cache capped; previews removed when idle | 50 seeded bad releases, at least 48 caught; 50 good ones, at most 1 rolled back by mistake |
-| **7. Scale** | Topics in place of one global revision; one writer per artifact; a directory of where each lives; moving an artifact; workers off one machine; offline-checkable tokens | Same p95 at 10,000 principals as at 100, within 2 times | Cost per active principal falls as numbers grow | Kill any one server at 1,000 principals and lose no confirmed write; two workspaces share one table |
+| **7. Scale** | Topics in place of one global revision; one writer per artifact; a directory of where each lives; moving an artifact; workers off one machine; offline-checkable tokens | Same p95 at 10,000 principals as at 100, within 2 times | Cost per active principal falls as numbers grow | Kill any one server at 1,000 principals and lose no confirmed write; two workspaces share one table; the five box tests |
 | **8. Lineage** | Artifact id, version, actor and parent on every write; "used by" and "came from" on every artifact; content credentials on exported media | Ten steps of history under 100 ms p95 | Under 10% extra storage per write | Lineage from 200 known chains is exact; undoing one app's writes leaves the others |
 | **9. Learning** | Usage and outcomes by artifact version; proposals as forks; replay on held-out use | One proposal cycle under 30 min | A model budget per proposal, stated before it runs | Wins on held-out use with no guardrail worse; planted useless changes are rejected |
 
@@ -113,7 +113,7 @@ Counted on origin/main, 2026-12-26, in `crates/amux-server/src` unless named (te
 | An app's page runs its own SQL on `page.db` | Two data models: private and shared | Every app table is a shared table, granted to exactly who had it | `amux.sql`, after existing apps move | 3 |
 | Craft opens and saves whole files | One bridge call for open, one for save | Craft edits the artifact in place; files are import and export | The whole-file bridge, for formats that have moved | 4 |
 | Things are named by path or name | A rename breaks references (audit) | The permanent id | Path as a key in any table | 1, 8 |
-| Boxes are separate amux servers | They share no workers, cards or messages (audit) | A box is a place to run workers for the one workspace | The second server on a box | 7 |
+| Boxes are separate amux servers | They share no workers, cards or messages (audit) | A box runs workers for the one workspace ("amux box", below) | The second server on a box | 7 |
 | The dashboard is one script | `app.js` is 6.5 MB of source | One module per surface, loaded when opened, on the same public API apps use | `app.js` as one file | 4, then each surface |
 | Very large server modules | `session_verbs.rs` 3.2 MB, `board.rs` 1.1 MB | Split along the seams above, never on its own | The parts each step retires | with each step |
 
@@ -171,6 +171,56 @@ improve one worker used by three apps. All three get better on their own tests w
 code. Then ship a worse version: it stops at the small share, and none of the three stays worse.
 
 `mixpeek-security` has not reviewed this section. It is reviewed before step 2 touches worker definitions.
+
+## amux box: the same worker, on another machine
+
+The owner, 2026-12-26: "amux box -> workers should have the same coordination principles and inherit
+whatever". **A worker on a box is an ordinary worker of the one workspace that happens to run elsewhere.**
+Messages, groups, goals, schedules, events and landing work the same, and settings, rules, memory, skills
+and boundaries come down the same way: global, then group, then worker.
+
+Today a box is a full second amux server (`amux-box.md`), so its workers are outside the workspace. In this
+plan it becomes a **runner**: it runs workers and keeps no record of its own. The workspace's server, called
+home here, holds every record and makes every decision. The runner opens the connection to home, so a box
+still has no public address.
+
+The answers below are design choices made here, not rulings by the owner.
+
+| Question | Decision |
+|---|---|
+| **Expiry and cost** | Kept as today: time limit enforced by the cloud, idle shutdown, goal check, receipts, per-box grants. New: the worker outlives its box. Its transcript and unlanded commits are copied home as it works, so an ended box leaves a stopped worker that can start again anywhere |
+| **Lost connection** | A command already running finishes, and its result is kept. No new turn starts, and nothing shared changes: no send, land, table write or schedule. Messages to the worker wait at home. On return, the runner sends what happened, once each and in order; home checks each against the rights held **now** and tells the worker what it refused |
+| **Two copies of one worker** | Prevented by a five-minute lease. A runner that cannot renew it stops its worker, and home starts the worker elsewhere only after the lease has ended |
+| **Provider keys** | API keys stay behind the credential proxy (step 5) and never reach the box. A subscription login keeps today's separate sign-in on each box until a test shows that provider's own tool works through the proxy and its terms allow it |
+| **Setup** | One path for both. amux.io/start and a box use the same bootstrap, the same amux binary, updater and health check, with one setting: `home` or `runner`. A runner starts without the store, dashboard and sign-in door. The proof is that both kinds build from one bootstrap in one test |
+| **Seeing it** | Its workers appear in the normal Workers list, marked with the machine. The box's own dashboard and the tunnel to it are removed. Its desktop view opens through home |
+
+**What is inherited and what is not.** Settings, rules, skills, memory and boundaries are inherited. Home works
+them out and sends them with a version; a change reaches the runner before its next turn. **Access and secrets
+are not inherited.** Each box is granted its own, a box can narrow a boundary and never widen one, and home
+checks boundaries on every shared action, because a box could be tampered with.
+
+**What this replaces.** On 2026-12-14 the owner said a box "should be a copy of the amux server without all the
+workers". This plan replaces that. Three requests from the same day stand: the same providers and settings as
+local, the most secure connection possible, and no second deployment workflow. `amux-box.md` still describes
+what runs today, and it is rewritten when the runner replaces it. Boxes keep working as they do now until then.
+
+**The cost of this design:** a box depends on home. If home is a laptop that sleeps, its boxes pause. Work that
+must run through the night needs a home that is always on, such as an amux.io server.
+
+**Tests:**
+
+1. **Same worker, two places.** One worker runs locally and on a box. Its effective settings, rules, skills,
+   memory and boundaries are identical, apart from a named list of machine facts and box grants. In both it can
+   message, be messaged, hold a goal, run on a schedule and land a change, and the records differ only in the machine.
+2. **Cut the connection** in the middle of a turn, for one minute and for ten. Nothing is lost or done twice, and
+   there are never two copies.
+3. **Remove a grant while the box is cut off.** What it queued under that grant is refused on return.
+4. **Kill the box.** The worker starts again at home with its transcript and commits, at most one minute old.
+5. **Search the box's disk, memory and environment** for a planted provider key. It is not there.
+
+**Order:** needs steps 1 and 2 (proven identity, one permission check) and the proxy from step 5. It is built in
+step 7. Nothing is built from this section before then, and `mixpeek-security` reviews it first.
 
 ## Security conditions
 
