@@ -11,7 +11,9 @@ other page:
 
 - **A figure is a scene**, `<figure class="vx" data-scene="..." data-topic="...">`. Never build a
   picture of the product out of HTML boxes, and never ship a still where a scene can go. Screen
-  recordings of the real product stay videos.
+  recordings of the real product stay videos. The one exception is the small working amux in the
+  homepage hero (`site/home/mini.js`, asked for by the owner the same day): it is an app people use, so it
+  is HTML. It runs only in the browser, says its workers are simulated, and sends nothing anywhere.
 - **It is drawn in an amux Craft app.** The scenes are VectorCraft documents in `assets/scenes/`, each
   with a wide and a phone artboard. `node assets/scenes/draw.mjs` draws and exports them;
   `--export` keeps edits made by hand in VectorCraft. Do not hand-edit `site/ix/art/`.
