@@ -5,6 +5,7 @@ import copy
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -386,6 +387,17 @@ class Server(unittest.TestCase):
         step = next(s for s in job["steps"] if str((s.get("with") or {}).get("name", "")).startswith(light.SERVER_ARTIFACT))
         self.assertIn("github.ref == 'refs/heads/main'", step["if"])
         self.assertEqual(step["with"]["path"], "target/debug/amux-server")
+
+
+class Probe(unittest.TestCase):
+    """The mark that shows whose files a server sends has to survive what the server does to a file."""
+
+    def test_the_mark_is_a_rule_with_its_own_name(self):
+        (rule, name), (_, other) = light.probe_rule(), light.probe_rule()
+        self.assertNotEqual(name, other)
+        slim = re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/", "", rule, flags=re.S))
+        self.assertIn(name, slim, "asset_slim.rs drops comments")
+        self.assertRegex(slim.strip(), r"^\.%s \{ [a-z]+: [^;]+; \}$" % name)
 
 
 class Workflow(unittest.TestCase):

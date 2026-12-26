@@ -151,7 +151,7 @@ land took 143 s for its tests, both jobs started within 3 s (run 51941038502).
   commit time when its commit is at most 3 hours behind the land's base. The verdict names the commit and how
   far behind it is. With one that is not exact a pass stands and a red is no answer, so an old server never blocks a good change. The gate asks
   before it dispatches, and tests on the Mac when there is none (`verdict=land_light_server source=none`). It serves the change's dashboard through
-  `AMUX_DASHBOARD_DIR`. Each run proves that first: it adds a random line to a copy of `app.css`, starts
+  `AMUX_DASHBOARD_DIR`. Each run proves that first: it adds a style rule of a random name to a copy of `app.css`, starts
   the server on it and asks for the file.
 - **Trust.** The job's token reads the repository and nothing else. It runs on the land's own branch, and
   GitHub keeps a branch's caches from main and from every other branch, so a land cannot leave anything

@@ -259,17 +259,24 @@ def needs_rust(g, tree, files):
     return "it changes what the server is built from: %s" % hit[0] if hit else ""
 
 
+def probe_rule():
+    """(a style rule, its name) no page has. The server sends app.css without its comments since 2026-12-26
+    (api/asset_slim.rs), so a comment, the first form of this mark, never came back."""
+    name = "land-light-" + os.urandom(8).hex()
+    return "\n.%s { top: 0; }\n" % name, name
+
+
 def serves_the_change(tree, server):
     """"" when `server` answers with the files AMUX_DASHBOARD_DIR names, else why not. Main's program has
-    main's dashboard inside it. The probe asks for this tree's app.css with a random line added, so an answer
-    that ends with that line can only have come from the directory."""
+    main's dashboard inside it. The probe asks for this tree's app.css with a rule of a random name added, so an
+    answer that holds that name can only have come from the directory."""
     import ssl, urllib.request
     with tempfile.TemporaryDirectory() as d:
         static = os.path.join(d, "static")
         shutil.copytree(os.path.join(tree, "crates", "amux-dashboard", "static"), static)
-        mark = "\n/* land-light %s */\n" % os.urandom(8).hex()
+        rule, name = probe_rule()
         with open(os.path.join(static, "app.css"), "a") as f:
-            f.write(mark)
+            f.write(rule)
         env = {k: v for k, v in os.environ.items() if not k.startswith("AMUX_")}
         env.update(AMUX_HOME=os.path.join(d, "home"), HOME=os.path.join(d, "user"), AMUX_RS_PORT="18790",
                    AMUX_RS_BIND="127.0.0.1", AMUX_ISOLATED="1", AMUX_NO_SELF_ADOPT="1", AMUX_DASHBOARD_DIR=static)
@@ -289,7 +296,7 @@ def serves_the_change(tree, server):
                     time.sleep(0.25)
             if got is None:
                 return "the server did not answer: " + last[:200]
-            return "" if got.endswith(mark.encode()) else "the server answered app.css from somewhere else (%d bytes)" % len(got)
+            return "" if name.encode() in got else "the server answered app.css from somewhere else (%d bytes)" % len(got)
         finally:
             p.kill()
             p.wait()
