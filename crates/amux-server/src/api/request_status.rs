@@ -366,8 +366,9 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
     let git = tokio::task::spawn_blocking(move || -> Result<GitRead, String> {
         let repo = super::sessions_legacy::worker_repo(&sess).ok_or_else(|| "the worker has no git checkout".to_string())?;
         let budget = super::sessions_legacy::TASK_GIT_BUDGET;
+        let base = crate::base_ref::remote_of(&repo);
         let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C").arg(&repo).args(["log", "origin/main", "--max-count=50", "--name-only"])
+        cmd.arg("-C").arg(&repo).args(["log", &base, "--max-count=50", "--name-only"])
             .arg(format!("--format={LOG_FORMAT}"))
             .arg(format!("--grep=MSG-{id}"))
             .arg(format!("--since=@{since}"))
@@ -382,7 +383,7 @@ async fn build(state: &AppState, id: i64) -> anyhow::Result<Option<Value>> {
             cmd.arg("-C").arg(&repo).args(["log", "-1", "--name-only"]).arg(format!("--format={LOG_FORMAT}")).arg(&sha)
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
             let mut anc = std::process::Command::new("git");
-            anc.arg("-C").arg(&repo).args(["merge-base", "--is-ancestor", &sha, "origin/main"])
+            anc.arg("-C").arg(&repo).args(["merge-base", "--is-ancestor", &sha, &base])
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             if super::sessions_legacy::run_bounded_output(anc, budget, "request-status").is_some_and(|o| o.status.success()) {
                 if let Some(o) = super::sessions_legacy::run_bounded_output(cmd, budget, "request-status") {

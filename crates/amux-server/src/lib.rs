@@ -8,6 +8,7 @@ pub mod test_tempdirs;
 pub mod highlight;
 pub mod api;
 pub mod backend;
+pub(crate) mod base_ref;
 pub mod bridge;
 mod cargo_target_guard;
 pub mod config;

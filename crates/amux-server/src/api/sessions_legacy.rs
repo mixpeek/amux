@@ -1124,7 +1124,7 @@ type TaskCommit = (String, i64, String, Vec<String>);
 fn commits_during(repo: &std::path::Path, session: &str, since: f64, until: f64) -> Result<Vec<TaskCommit>, String> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(repo)
-        .args(["log", "origin/main", "--max-count=200", "--fixed-strings"])
+        .args(["log", &crate::base_ref::remote_of(repo), "--max-count=200", "--fixed-strings"])
         .arg(format!("--since=@{}", since as i64)).arg(format!("--until=@{}", until as i64))
         .arg(format!("--grep=Amux-Session: {session}"))
         .arg("--format=%H%x1f%ct%x1f%s%x1f%B%x1e")
@@ -1722,9 +1722,10 @@ async fn compute_owner_requests(state: AppState, session: String, days: f64, key
             return Err("no owner requests in the window, so git was not read".to_string());
         }
         let repo = worker_repo(&sess).ok_or_else(|| "the worker has no git checkout".to_string())?;
+        let base = crate::base_ref::remote_of(&repo);
         let log = shared_git_stdout(format!("log|{}|{}", repo.display(), days as i64), || {
             let mut cmd = std::process::Command::new("git");
-            cmd.arg("-C").arg(&repo).args(["log", "origin/main", "--max-count=2000", "--format=%H%x1f%B%x1e"])
+            cmd.arg("-C").arg(&repo).args(["log", &base, "--max-count=2000", "--format=%H%x1f%B%x1e"])
                 .arg(format!("--since={} days ago", days as i64 + 3))
                 .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
             run_bounded_output(cmd, TASK_GIT_BUDGET, "owner-requests").map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -1746,7 +1747,7 @@ async fn compute_owner_requests(state: AppState, session: String, days: f64, key
         let mut closed_on_main = std::collections::HashSet::new();
         for sha in &closed_shas {
             let mut cmd = std::process::Command::new("git");
-            cmd.arg("-C").arg(&repo).args(["merge-base", "--is-ancestor", sha, "origin/main"])
+            cmd.arg("-C").arg(&repo).args(["merge-base", "--is-ancestor", sha, &base])
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             if run_bounded_output(cmd, TASK_GIT_BUDGET, "owner-requests-closed").is_some_and(|o| o.status.success()) {
                 closed_on_main.insert(sha.clone());

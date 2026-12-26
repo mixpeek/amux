@@ -485,8 +485,10 @@ async fn job_commits(job: &Job) -> Option<Vec<Value>> {
     let stamp = format!("--grep=^Amux-Session: {}$", regex::escape(&job.name));
     let copy = std::path::Path::new(&job.dir).join(".worktrees").join(&job.name);
     let copy = copy.to_string_lossy().into_owned();
-    let on_main = ["log", "origin/main", "-n", JOB_COMMITS_MAX, &since, "-E", &stamp, "--format=%h%x1f%s"];
-    let in_copy = ["log", "origin/main..HEAD", "-n", JOB_COMMITS_MAX, "--format=%h%x1f%s"];
+    let base = crate::base_ref::remote_of_async(&job.dir).await;
+    let ahead = format!("{base}..HEAD");
+    let on_main = ["log", &base, "-n", JOB_COMMITS_MAX, &since, "-E", &stamp, "--format=%h%x1f%s"];
+    let in_copy = ["log", &ahead, "-n", JOB_COMMITS_MAX, "--format=%h%x1f%s"];
     let (landed, waiting) = tokio::join!(git(&job.dir, &on_main), git(&copy, &in_copy));
     if landed.is_none() && waiting.is_none() {
         return None;

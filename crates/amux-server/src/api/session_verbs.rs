@@ -19178,7 +19178,8 @@ async fn start_session_inner(
         if let Some(parent) = wt_dir.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
-        // PIN AT origin/main, NOT THE MAIN CHECKOUT'S HEAD (AMUX-4770).
+        // PIN AT THE BASE BRANCH (origin/main, or the repository's own: base_ref),
+        // NOT THE MAIN CHECKOUT'S HEAD (AMUX-4770).
         //
         // graft-push never advances local HEAD on this fleet, so HEAD is stale
         // by construction — CLAUDE.md says so outright, and the worktree that
@@ -19191,6 +19192,7 @@ async fn start_session_inner(
         // The fallback is DECLARED rather than silent: a repo with no
         // origin/main (a fresh local repo, a fork mid-setup) still starts, and
         // the log says which ref it used and why.
+        let base_ref = crate::base_ref::remote_of_async(&work_dir).await;
         let pinned_at = match run_cmd(
             "git",
             &[
@@ -19199,18 +19201,18 @@ async fn start_session_inner(
                 "rev-parse",
                 "--verify",
                 "--quiet",
-                "origin/main",
+                &base_ref,
             ],
             OP_TIMEOUT,
         )
         .await
         {
-            Some(o) if o.status.success() => "origin/main",
+            Some(o) if o.status.success() => base_ref.as_str(),
             _ => {
                 tracing::warn!(
                     session = name,
                     verdict = "worktree_pin_fallback",
-                    "origin/main does not resolve in this repo; pinning the worktree at HEAD, \
+                    "the repo has no base branch on origin; pinning the worktree at HEAD, \
                      which on a graft-push fleet is stale by construction"
                 );
                 "HEAD"
@@ -65059,9 +65061,9 @@ mod amux4770_worktree_isolation_tests {
         // rev-parse probe, so the loose form stayed green under a mutation that
         // changed the resolved pin back to HEAD. Assert the RESOLUTION.
         assert!(
-            code.contains("=> \"origin/main\""),
-            "the worktree must RESOLVE to origin/main; HEAD is stale by construction on a \
-             graft-push fleet, and merely mentioning origin/main is not pinning to it"
+            code.contains("base_ref::remote_of_async(&work_dir)") && code.contains("=> base_ref.as_str()"),
+            "the worktree must RESOLVE to the repo's base branch; HEAD is stale by construction on a \
+             graft-push fleet, and merely mentioning the base is not pinning to it"
         );
         assert!(
             code.contains("&wt_path, pinned_at"),

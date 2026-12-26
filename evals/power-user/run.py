@@ -390,8 +390,9 @@ def done_after_squash(lab):
 @case('repo', 'done finds the worker by its folder: named by folder or branch, and never a namesake elsewhere')
 def done_by_folder(lab):
     sessions = lab.amux / 'sessions'
-    for task, said in (('by-folder', 'shop--by-folder'), ('by-branch', 'sam/by-branch')):
+    for task in ('by-folder', 'by-branch'):
         new(lab, task)
+        said = f'shop--{task}' if task == 'by-folder' else lab.git('branch', '--show-current', cwd=lab.ws / f'shop--{task}')
         lab.launch(lab.ws / f'shop--{task}')
         # Stopping waits up to 30 s for the agent, then every process's folder is read.
         r = lab.run(['amux', 'done', said], cwd=lab.main, timeout=150)

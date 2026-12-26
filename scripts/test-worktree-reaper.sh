@@ -552,4 +552,28 @@ check "and git's record of the missing one stays while it is unfinished" 1 "$([ 
 check "judged to the end: they go" "no no" "$([ -d "$W/part1" ] && echo yes || echo no) $([ -d "$W/part2" ] && echo yes || echo no)"
 check "and the report has nothing unfinished" 0 "$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["repos_unfinished"]))' "$T/state3.json")"
 
+echo "a repo whose shared branch is staging, landed by squash-merged pull requests"
+R4="$T/repo4"
+git init -q --bare -b staging "$T/origin4.git"; git clone -q "$T/origin4.git" "$R4" 2>/dev/null
+echo a > "$R4/f"; g "$R4" add f; g "$R4" commit -m base; g "$R4" push -q origin HEAD:staging; g "$R4" fetch -q origin; git -C "$R4" remote set-head origin staging
+git -C "$R4" config --unset-all amux.base 2>/dev/null || true
+four() { git -C "$R4" worktree add -q --detach "$W/$1" origin/staging >/dev/null 2>&1; }
+work() { for n in 1 2; do echo "$1$n" > "$W/$1/$1$n"; g "$W/$1" add "$1$n"; g "$W/$1" commit -m "$1 part $n"; done; }
+squash() { g "$R4" merge -q --squash "$(git -C "$W/$1" rev-parse HEAD)"; g "$R4" commit -m "$1 (#1)"; }
+four sq; work sq; four sqopen; work sqopen; four sqback; work sqback; four sqmerge; work sqmerge
+squash sq; squash sqback; g "$R4" revert --no-edit HEAD
+echo later > "$R4/later"; g "$R4" add later; g "$R4" commit -m later; g "$R4" push -q origin HEAD:staging; g "$R4" fetch -q origin
+# Taking the shared branch in again before the merge, as a pull request often does.
+g "$W/sqmerge" merge -q --no-edit origin/staging; squash sqmerge; g "$R4" push -q origin HEAD:staging; g "$R4" fetch -q origin
+for w in sq sqopen sqback sqmerge; do age "$W/$w"; done
+echo '{"mode":"dry_run","idle_days":0.04}' > "$T/settings4.json"   # no owner is known here, so only the idle limit lets one go
+python3 "$REAPER" --repo "$R4" --sessions-json "$T/none.json" --cwds-json "$T/none.json" --settings-json "$T/settings4.json" --lands-json "$T/lands.json" --state "$T/state4.json" --json "$T/out.json" --grace-h 1 > "$T/log.txt" 2>&1 || true
+check "the base is named" 1 "$(grep -c 'verdict=repo_base .*base=origin/staging' "$T/log.txt")"
+check "squash-merged -> would_remove" "would_remove squashed" "$(v sq) $(v sq landed)"
+check "and after taking the base in" "would_remove squashed" "$(v sqmerge) $(v sqmerge landed)"
+check "an open pull request's work is never landed" unlanded "$(v sqopen landed)"
+check "squashed, then reverted: still unlanded" unlanded "$(v sqback landed)"
+mkdir -p "$R4/.amux"; printf '[repo]\n\tbase = nosuch\n' > "$R4/.amux/repo.conf"
+check "a base that is not there is passed over" refs/remotes/origin/staging "$(cd "$HERE" && python3 -c 'import importlib.util,sys;s=importlib.util.spec_from_file_location("r",sys.argv[1]);m=importlib.util.module_from_spec(s);sys.modules["r"]=m;s.loader.exec_module(m);print(m.base_ref(sys.argv[2]))' "$REAPER" "$R4")"
+
 if [ "$fails" = 0 ]; then echo "worktree-reaper suite: PASS"; else echo "worktree-reaper suite: FAIL ($fails)"; exit 1; fi

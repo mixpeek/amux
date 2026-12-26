@@ -154,10 +154,10 @@ fn ids_in_text(text: &str, known: &BTreeSet<&str>) -> BTreeSet<String> {
 /// main, and capture-reconcile closed nothing while 22 open cards had a landed
 /// commit citing them. The remote-tracking ref is shared by every worktree of
 /// the repo, so each push refreshes it here.
-async fn scan_refs(repo: &str) -> Vec<&'static str> {
-    let mut refs = vec!["HEAD"];
-    for r in ["refs/remotes/origin/main", "refs/remotes/origin/master"] {
-        let known = git_output(repo, &["rev-parse", "--verify", "--quiet", r])
+async fn scan_refs(repo: &str) -> Vec<String> {
+    let mut refs = vec!["HEAD".to_string()];
+    for r in [format!("refs/remotes/{}", crate::base_ref::remote_of_async(repo).await), "refs/remotes/origin/master".into()] {
+        let known = git_output(repo, &["rev-parse", "--verify", "--quiet", &r])
             .await
             .is_some_and(|o| o.status.success());
         if known {
@@ -174,7 +174,8 @@ async fn scan_repo(repo: &str, ids: &BTreeSet<&str>) -> (Vec<CommitHit>, bool) {
     let fmt = format!("--format=%H{UNIT}%s{UNIT}%B{REC}");
     let max = format!("--max-count={MAX_SCANNED_COMMITS}");
     let mut args = vec!["log", "--no-merges", &max, &fmt];
-    args.extend(scan_refs(repo).await);
+    let refs = scan_refs(repo).await;
+    args.extend(refs.iter().map(String::as_str));
     let Some(out) = git_output(repo, &args).await else {
         return (hits, true);
     };

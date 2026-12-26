@@ -83,9 +83,9 @@ pub(crate) fn save(home: &Path, name: &str, workspace: &Workspace) -> Result<(),
 /// at creation, where the cause is still visible, rather than persist a record
 /// that can never integrate (AMUX-4921).
 ///
-/// The fork point with `origin/main` is preferred because it is the weakest
+/// The fork point with the repository's base branch is preferred because it is the weakest
 /// true statement about this history, so the ancestry guard stays meaningful.
-/// When there is no common ancestor, or no `origin/main` to compare against,
+/// When there is no common ancestor, or no such branch to compare against,
 /// the workspace's own HEAD is still a real commit its history descends from,
 /// and recording it catches any later rewrite that drops the adopted work.
 async fn adopted_base(repo: &str, path: &str) -> Result<String, String> {
@@ -93,7 +93,7 @@ async fn adopted_base(repo: &str, path: &str) -> Result<String, String> {
     if head.is_empty() {
         return Err("adopted workspace has no HEAD to derive a creation base from".into());
     }
-    match git(repo, &["merge-base", &head, "origin/main"]).await {
+    match git(repo, &["merge-base", &head, &crate::base_ref::remote_of_async(repo).await]).await {
         Ok(fork) if !fork.is_empty() => Ok(fork),
         _ => Ok(head),
     }
@@ -169,7 +169,7 @@ pub(crate) async fn ensure_named(home: &Path, name: &str, configured_repo: &str,
     let base = match recorded {
         Some(b) => b,
         None if existing => adopted_base(&repo, &path).await?,
-        None => git(&repo, &["rev-parse", "--verify", "origin/main"])
+        None => git(&repo, &["rev-parse", "--verify", &crate::base_ref::remote_of_async(&repo).await])
             .await
             .or(git(&repo, &["rev-parse", "HEAD"]).await)?,
     };
@@ -632,8 +632,11 @@ async fn integrate_attempt<F: Fn() -> Result<(), String>>(
     if !clean_status(&workspace.path).await?.is_empty() {
         return Err("Commit and verify the remaining workspace changes before integration".into());
     }
-    git(&workspace.repo, &["fetch", "origin", "main"]).await?;
-    let main = git(&workspace.repo, &["rev-parse", "origin/main"]).await?;
+    let to = crate::base_ref::of_async(&workspace.repo).await
+        .unwrap_or(crate::base_ref::Base { branch: "main".into(), by_pr: false });
+    let (base, onto) = (to.branch.as_str(), to.remote());
+    git(&workspace.repo, &["fetch", "origin", base]).await?;
+    let main = git(&workspace.repo, &["rev-parse", &onto]).await?;
     if git(
         &workspace.repo,
         &["merge-base", "--is-ancestor", head, &main],
@@ -642,6 +645,19 @@ async fn integrate_attempt<F: Fn() -> Result<(), String>>(
     .is_ok()
     {
         return Ok(Some(main));
+    }
+    if to.by_pr {
+        // A squash merge keeps none of these commits, so ask whether merging
+        // them now would still change anything.
+        let merged = git(&workspace.repo, &["merge-tree", "--write-tree", &main, head]).await.unwrap_or_default();
+        if !merged.is_empty() && git(&workspace.repo, &["rev-parse", &format!("{main}^{{tree}}")]).await? == merged {
+            return Ok(Some(main));
+        }
+        tracing::info!(repo = %workspace.repo, base, measured = true, n_considered = 1, verdict = "fanout_lands_by_pr",
+            "this repository lands through pull requests; nothing was pushed to its base branch");
+        return Err(format!("This repository lands through pull requests, so nothing was pushed to {base}. Open one from \
+            branch {} with `amux land` in your worktree, or as the repository's own instructions say. This is recorded \
+            as integrated once the pull request is merged into {base}", workspace.branch));
     }
     if workspace.base.is_empty() {
         // NAME WHICH OF THE TWO SITUATIONS THIS IS (AMUX-4921). This used to
@@ -661,7 +677,7 @@ async fn integrate_attempt<F: Fn() -> Result<(), String>>(
              rewrite and automatic integration will not run. This record PREDATES the AMUX-4921 \
              fix: the creation path can no longer persist an empty base, it fails at creation \
              instead. Worktree {} created {created}, branch {}. RECOVERY: the next adoption \
-             re-derives the base from the merge-base of its HEAD with origin/main, so restarting \
+             re-derives the base from the merge-base of its HEAD with {onto}, so restarting \
              this worker clears the stall without reconciling anything by hand.",
             workspace.path, workspace.branch
         ));
@@ -693,7 +709,7 @@ async fn integrate_attempt<F: Fn() -> Result<(), String>>(
     .await?;
     let result=async {
         integration_git(workspace,&candidate,&["merge","--no-ff","--no-edit",head],permit).await
-            .map_err(|e|format!("Integration conflict: rebase the worker branch on origin/main and resolve it there. {e}"))?;
+            .map_err(|e|format!("Integration conflict: rebase the worker branch on {onto} and resolve it there. {e}"))?;
         let merged=git(&candidate,&["rev-parse","HEAD"]).await?;
         // The configured command is run from the merged checkout. Existing git
         // hooks remain enabled, including the repository's pre-push gates.
@@ -710,21 +726,21 @@ async fn integrate_attempt<F: Fn() -> Result<(), String>>(
         // Detect a stale parent BEFORE an expensive pre-push hook. A remote
         // race after this check is handled the same way, using observed refs
         // rather than parsing a hook's possibly misleading error text.
-        git(&workspace.repo,&["fetch","origin","main"]).await?;
-        if git(&workspace.repo,&["rev-parse","origin/main"]).await? != main {
+        git(&workspace.repo,&["fetch","origin",base]).await?;
+        if git(&workspace.repo,&["rev-parse",&onto]).await? != main {
             return Ok(None);
         }
-        if let Err(error) = integration_git(workspace,&candidate,&["push","origin",&format!("{merged}:refs/heads/main")],permit).await {
+        if let Err(error) = integration_git(workspace,&candidate,&["push","origin",&format!("{merged}:refs/heads/{base}")],permit).await {
             permit()?;
-            git(&workspace.repo,&["fetch","origin","main"]).await?;
-            if git(&workspace.repo,&["rev-parse","origin/main"]).await? != main {
+            git(&workspace.repo,&["fetch","origin",base]).await?;
+            if git(&workspace.repo,&["rev-parse",&onto]).await? != main {
                 return Ok(None);
             }
             return Err(error);
         }
         // Exact remote read-back; another successful merge may already follow us.
-        git(&workspace.repo,&["fetch","origin","main"]).await?;
-        git(&workspace.repo,&["merge-base","--is-ancestor",&merged,"origin/main"]).await?;
+        git(&workspace.repo,&["fetch","origin",base]).await?;
+        git(&workspace.repo,&["merge-base","--is-ancestor",&merged,&onto]).await?;
         Ok(Some(merged))
     }.await;
     // Only this temporary candidate is disposable. Worker files and branches
@@ -783,7 +799,7 @@ pub fn not_landed_note(receipt: &serde_json::Value) -> Option<serde_json::Value>
         "landed": false,
         "integration_status": status,
         "detail": receipt["detail"].as_str().unwrap_or(""),
-        "why": "this card is terminal but its commits are not on origin/main.                 `done` means implemented, not delivered.",
+        "why": "this card is terminal but its commits are not on the repository's base branch.                 `done` means implemented, not delivered.",
     }))
 }
 
@@ -1379,6 +1395,29 @@ mod tests {
             .await
             .unwrap();
         (d, w)
+    }
+    /// A repository whose shared branch is `staging`: a workspace starts there,
+    /// nothing is ever pushed there, and a squash-merged pull request is landed.
+    #[tokio::test]
+    async fn a_repository_that_lands_by_pull_request_is_never_pushed_to() {
+        let (d, w) = fixture().await;
+        let remote = d.path().join("remote.git").to_string_lossy().into_owned();
+        git(&remote, &["branch", "-m", "main", "staging"]).await.unwrap();
+        git(&w.repo, &["fetch", "--prune", "origin"]).await.unwrap();
+        git(&w.repo, &["remote", "set-head", "origin", "staging"]).await.unwrap();
+        let w = ensure(&d.path().join("home"), "child-pr", &w.repo).await.unwrap();
+        let before = git(&remote, &["rev-parse", "staging"]).await.unwrap();
+        assert_eq!(w.base, before, "the workspace starts from the shared branch");
+        commit(&w, "one.txt", "1\n").await;
+        commit(&w, "two.txt", "2\n").await;
+        let said = integrate(&w, "true", || Ok(())).await.unwrap_err();
+        assert!(said.contains("pull request") && said.contains(&w.branch), "{said}");
+        assert_eq!(git(&remote, &["rev-parse", "staging"]).await.unwrap(), before, "something was pushed");
+        // What a merge queue does: one commit that is none of the branch's own.
+        let tree = git(&w.path, &["rev-parse", "HEAD^{tree}"]).await.unwrap();
+        let squash = git(&w.path, &["commit-tree", &tree, "-p", &before, "-m", "Both (#1)"]).await.unwrap();
+        git(&w.repo, &["push", "origin", &format!("{squash}:refs/heads/staging")]).await.unwrap();
+        assert_eq!(integrate(&w, "true", || Ok(())).await.unwrap(), squash);
     }
     async fn commit(w: &Workspace, file: &str, text: &str) {
         std::fs::write(Path::new(&w.path).join(file), text).unwrap();

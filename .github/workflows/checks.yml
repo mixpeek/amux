@@ -723,6 +723,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-mac-cleanup-worktrees.sh
+      - name: a repository that lands by pull request is never pushed to (amux land)
+        run: |
+          set -uo pipefail
+          ./scripts/test-land-by-pr.sh
       - name: the harness worktree reaper removes only landed, clean, unused worktrees and hands off orphaned work
         run: |
           set -uo pipefail

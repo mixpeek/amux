@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 const PROFILES_FILE: &str = ".worktree-profiles";
-const REF: &str = "refs/remotes/origin/main";
 /// `ls-tree -l` over Mixpeek takes seconds.
 const TREE_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -37,15 +36,16 @@ async fn git(repo: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
 }
 
 /// The body both profile routes answer with. Cached per (repo, commit): sizing
-/// the tree is the slow part, and it changes only when origin/main moves.
+/// the tree is the slow part, and it changes only when the base branch moves.
 pub(crate) async fn listing(repo: &str) -> Value {
     let unsupported = |why: &str| json!({"measured": true, "n_considered": 0, "supported": false, "profiles": [], "why": why});
-    let Some(sha) = git(repo, &["rev-parse", "--verify", "--quiet", &format!("{REF}^{{commit}}")], READ_TIMEOUT)
+    let base = crate::base_ref::remote_of_async(repo).await;
+    let Some(sha) = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{base}^{{commit}}")], READ_TIMEOUT)
         .await
         .map(|o| String::from_utf8_lossy(&o).trim().to_string())
         .filter(|s| !s.is_empty())
     else {
-        return unsupported("no origin/main");
+        return unsupported("no base branch on origin");
     };
     static CACHE: std::sync::Mutex<Option<(String, String, Value)>> = std::sync::Mutex::new(None);
     if let Some((r, s, mut v)) = CACHE.lock().ok().and_then(|g| g.clone()) {
@@ -56,7 +56,7 @@ pub(crate) async fn listing(repo: &str) -> Value {
     }
     let script = format!("{sha}:{}", super::session_verbs::WORKTREE_SCRIPT);
     if git(repo, &["cat-file", "-e", &script], READ_TIMEOUT).await.is_none() {
-        return unsupported("no scripts/worktree.sh at origin/main");
+        return unsupported(&format!("no scripts/worktree.sh at {base}"));
     }
     let text = git(repo, &["cat-file", "blob", &format!("{sha}:{PROFILES_FILE}")], READ_TIMEOUT).await;
     let defs = parse(&String::from_utf8_lossy(&text.unwrap_or_default()));

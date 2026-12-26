@@ -14,8 +14,10 @@ repo, so a worktree made anywhere (a lane's ad-hoc `git worktree add` under
 land-gate scratch) is seen, and decides one of:
 
   remove            ALL of: nothing uncommitted and no untracked or ignored file
-                    except known build output; every commit is on origin/main by
-                    patch-id, or is saved first under refs/amux/retired/; no
+                    except known build output; every commit is on the repo's base branch
+                    (base_ref: origin/main unless it says otherwise) by patch-id,
+                    or was squashed into it, or is saved first under
+                    refs/amux/retired/; no
                     process works in it or names it, and no land, gate or pool
                     ticket names its commit or its worker; its worker is archived
                     or gone, or it has been unused for AMUX_WORKTREE_IDLE_DAYS
@@ -744,8 +746,37 @@ def cherry(path, up, head, limit=""):
     return [l[2:] for l in out.splitlines() if l.startswith("+ ")] if rc == 0 else None
 
 
+def base_ref(top):
+    """The branch this repo's work lands on, as refs/remotes/origin/<name>, or "".
+
+    Asked as crates/amux-server/src/base_ref.rs asks: git config amux.base, the
+    committed .amux/repo.conf, origin/HEAD, then main. Every checkout of a repo
+    whose shared branch is `staging` used to be kept with "no origin/main in repo".
+    """
+    asks = [["config", "--get", "amux.base"]]
+    conf = os.path.join(top, ".amux", "repo.conf")
+    if os.path.isfile(conf):
+        asks.append(["config", "-f", conf, "--get", "repo.base"])
+    asks.append(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+    names = [out.strip().removeprefix("refs/remotes/origin/") for rc, out in (git(top, *a) for a in asks) if rc == 0]
+    for name in [*names, "main"]:
+        ref = "refs/remotes/origin/" + name
+        if name and git(top, "check-ref-format", ref)[0] == 0 and git(top, "rev-parse", "--verify", "-q", ref + "^{commit}")[0] == 0:
+            return ref
+    return ""
+
+
+def squashed(path, up, head):
+    """Would merging head into up change nothing? A squash merge puts all of a
+    branch on the base in one commit that shares no patch-id with any of its own.
+    A conflict, or a change since undone on the base, answers no."""
+    rc, out = git(path, "merge-tree", "--write-tree", up, head, timeout=READ_TIMEOUT)
+    rc2, tree = git(path, "rev-parse", up + "^{tree}")
+    return rc == 0 and rc2 == 0 and out.strip() == tree.strip()
+
+
 def landed_state(top, path, head, up, cache=None):
-    """('merged'|'patch_equivalent'|'rewritten'|'unlanded'|'unmeasured', [unlanded 'sha subject']).
+    """('merged'|'patch_equivalent'|'rewritten'|'squashed'|'unlanded'|'unmeasured', [unlanded 'sha subject']).
 
     cache (per commit) holds a landed answer for good, because main only grows,
     and for an unlanded one the main it was compared with.
@@ -756,7 +787,7 @@ def landed_state(top, path, head, up, cache=None):
     upsha = upsha.strip()
     if rc != 0 or not upsha:
         return "unmeasured", []
-    if c.get("state") in ("merged", "patch_equivalent", "rewritten"):
+    if c.get("state") in ("merged", "patch_equivalent", "rewritten", "squashed"):
         return c["state"], []
     if c.get("state") == "unlanded" and c.get("up") == upsha:
         return "unlanded", c["missing"]
@@ -783,6 +814,8 @@ def landed_state(top, path, head, up, cache=None):
     rc, merges = git(path, "log", "--merges", "--format=", "--cc", "--name-only", f"{up}..{head}", timeout=READ_TIMEOUT)
     if rc != 0:
         return "unmeasured", []
+    if (merges.strip() or plus) and squashed(path, up, head):
+        return keep("squashed")
     if merges.strip():
         rc, out = git(path, "log", "--merges", "--format=%h %s", f"{up}..{head}", timeout=READ_TIMEOUT)
         return keep("unlanded", [l + " (merge with its own edits)" for l in out.splitlines()] or ["a merge with its own edits"])
@@ -942,7 +975,7 @@ def look(e, ctx):
         return {**r, "verdict": "keep_in_progress", "reason": ", ".join(busy)}
     up = ctx["upstream"].get(e["repo"])
     if not up or not e["head"]:
-        return {**r, "verdict": "keep_unmeasured", "reason": "no origin/main in repo"}
+        return {**r, "verdict": "keep_unmeasured", "reason": "no base branch on origin (set one: git config amux.base <branch>)"}
     land, unlanded = landed_state(e["repo"], path, e["head"], up, ctx["landed"])
     r["landed"] = land
     if unlanded:
@@ -1218,11 +1251,12 @@ def file_card(r, args):
     title = (f"Worktree with {'unlanded commits' if r['verdict'] == 'handoff_unlanded' else 'uncommitted changes'}"
              f" and no live owner: {r['path']}")
     commits = "\n".join(f"- {c}" for c in r.get("unlanded", []))
+    base = base_ref(r["repo"]).removeprefix("refs/remotes/") or "origin/main"
     desc = (f"Found by scripts/worktree-reaper.py (verdict={r['verdict']}). It is never deleted while this holds.\n\n"
             f"repo: {r['repo']}\nhead: {r['head']}\nowner: {r['owner']} ({r['owner_state']}, from {r['owner_source']})\n"
             f"idle: {r.get('idle_h')}h\ndirty tracked files: {r.get('dirty_tracked')}\n\n"
-            + (f"Commits not on origin/main ({r.get('n_unlanded', 0)}):\n{commits}\n\n" if commits else "")
-            + f"Land it: cd {r['path']} && git fetch origin main && git rebase origin/main && amux land\n"
+            + (f"Commits not on {base} ({r.get('n_unlanded', 0)}):\n{commits}\n\n" if commits else "")
+            + f"Land it: cd {r['path']} && git fetch origin && git rebase {base} && amux land\n"
             f"Or discard it on purpose: git -C {r['repo']} worktree remove --force {r['path']}\n")
     try:
         url = bounded(["amux", "url"], 10)[1].strip()
@@ -1643,8 +1677,9 @@ def run(args, typed, lock, now):
             print(f"worktree-reaper: verdict=repo_unreadable repo={top}")
             unreadable.append(top)
             continue
-        rc, _ = git(top, "rev-parse", "--verify", "-q", "refs/remotes/origin/main")
-        upstream[top] = "refs/remotes/origin/main" if rc == 0 else ""
+        upstream[top] = base_ref(top)
+        if upstream[top] != "refs/remotes/origin/main":
+            print(f"worktree-reaper: verdict=repo_base repo={top} base={upstream[top].removeprefix('refs/remotes/') or 'none'}")
         common[top] = common_dir(top)
         for i, e in enumerate(lst):
             if e["bare"]:

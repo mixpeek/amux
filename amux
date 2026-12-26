@@ -1921,9 +1921,15 @@ _task_conf() { # <checkout> <key>: the person's git config, then the repo's file
 _task_check() { # <checkout>
   local cut
   [ -f "$1/.amux/repo.conf" ] || return 0
-  cut="$(grep -nE '^[[:space:]]*(setup|refresh|teardown|agent)[[:space:]]*=[[:space:]]*[^";#[:space:]][^"]*[;#]' "$1/.amux/repo.conf" || true)"
+  cut="$(grep -nE '^[[:space:]]*(setup|refresh|teardown|agent|pr)[[:space:]]*=[[:space:]]*[^";#[:space:]][^"]*[;#]' "$1/.amux/repo.conf" || true)"
   [ -z "$cut" ] || die "$1/.amux/repo.conf: a ; or # starts a comment there, so part of this line would not run. Put the value in double quotes:"$'\n'"$cut"
   git config -f "$1/.amux/repo.conf" --list >/dev/null || die "$1/.amux/repo.conf cannot be read"
+}
+# A base comes from a file anyone can commit, and goes to git as an argument: a name
+# that starts with a dash would be an option, and --upload-pack runs a program.
+_task_branch_ok() { # <branch>
+  case "$1" in ''|-*|+*) false ;; *) git check-ref-format "refs/heads/$1" ;; esac \
+    || die "'$1' cannot be a branch name (base, in .amux/repo.conf or amux.base)"
 }
 _task_base() { # <checkout>: never assumes a name
   local b
@@ -1931,12 +1937,14 @@ _task_base() { # <checkout>: never assumes a name
   [ -n "$b" ] || b="$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
   [ -n "$b" ] || b="$(git -C "$1" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')"
   [ -n "$b" ] || die "origin does not say which branch is its default; set one: git config amux.base <branch>"
+  _task_branch_ok "$b"
   printf '%s' "$b"
 }
 _task_fetch() { # <checkout> <branch>: GitHub drops a valid key now and then, so a blip is retried
   local i err=""
+  _task_branch_ok "$2"
   for i in 1 2 3 4 5; do
-    err="$(git -C "$1" fetch -q origin "$2" 2>&1)" && return 0
+    err="$(git -C "$1" fetch -q origin "+refs/heads/$2:refs/remotes/origin/$2" 2>&1)" && return 0
     case "$err" in *"couldn't find remote ref"*) break ;; esac
     [ "$i" = 5 ] || { echo "  fetch failed ($i of 5), trying again: $(printf '%s' "$err" | head -1)" >&2; sleep "$((i * 2))"; }
   done
@@ -2106,7 +2114,7 @@ cmd_done() {
   left="$(git -C "$wt" status --porcelain --ignore-submodules=none)"
   [ -z "$left" ] || die "$task has uncommitted work, so nothing was removed:"$'\n'"$left"
   base="$(_task_base_of "$wt")"; branch="$(git -C "$wt" branch --show-current)"
-  git -C "$main" fetch -q origin "$base" 2>/dev/null || true
+  git -C "$main" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null || true
   state="$(_task_landed "$wt" "$base")"
   if [ "$state" != landed ] && [ "$park" = 0 ]; then
     die "$task has $(git -C "$wt" rev-list --count "origin/$base..HEAD") commit(s) that are not on origin/$base, so nothing was removed. Merge them, or keep the branch and drop the worktree: amux done $task --park"
@@ -9319,6 +9327,8 @@ ${BOLD}Interaction:${RESET}
 
 ${BOLD}Coordination:${RESET}
   amux land [--branch main]      Gate HEAD on origin/main plus the change (scripts/land_gate.py), then rebase and push it holding a per-repo lock
+                                 ${DIM}In a repo that lands by pull request (a base other than main, or land = pr in${RESET}
+                                 ${DIM}.amux/repo.conf): push the branch and open or update its PR. Never pushes the base.${RESET}
   amux explain <path>... [--since 14d] [--save]   An explainer of that slice of the code and what changed in it lately
   amux sync-checkout [--check]   Bring this checkout's branch current with origin when that loses nothing; else name what blocks it
   amux sync-checkout --override  Make this checkout match origin exactly; local work is saved to a restore ref first
@@ -17954,8 +17964,164 @@ _land_review_ahead() {
   fi
   rm -rf "$d"
 }
+# ── Landing through a pull request ──
+# A repository whose people go PR, review, merge queue is never pushed to. It says
+# so with `land = pr` under [repo] in .amux/repo.conf (or amux.land in the person's
+# git config), and a base branch that is not `main` means it too, unless it says
+# `land = push`. The finished state is GitHub's: merged.
+# crates/amux-server/src/base_ref.rs asks the same way.
+_LAND_BASE=""   # the base branch _land_mode found
+_land_mode() { # sets _LAND_BASE; succeeds when this repository lands by pull request
+  local top mode base local_head
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  mode="$(_task_conf "$top" land)" || mode=""
+  base="$(_task_conf "$top" base)" || base=""
+  case "$mode" in
+    ''|pr|push) ;;
+    *) echo "amux land: repo.land is '$mode', which is neither pr nor push; reading it as pr (verdict=land_mode_unknown)" >&2; mode="pr" ;;
+  esac
+  if [ -z "$base" ]; then
+    local_head="$(git -C "$top" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')" || true
+    if [ "$local_head" = main ]; then base=main
+    elif [ -z "$local_head" ] && git -C "$top" show-ref --verify --quiet refs/remotes/origin/main; then base=main
+    else
+      # A `git clone --shared` scratch clone records the branch its source had
+      # checked out, so a name other than main is asked of origin itself.
+      base="$(git -C "$top" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')" || true
+      [ -n "$base" ] || { git -C "$top" show-ref --verify --quiet refs/remotes/origin/main && base=main; } || true
+    fi
+  fi
+  [ -z "$base" ] || _task_branch_ok "$base"
+  _LAND_BASE="$base"
+  [ "$mode" != push ] || return 1
+  [ "$mode" = pr ] || { [ -n "$base" ] && [ "$base" != main ]; }
+}
+
+_land_pr_of() { # <branch>: "<number> <url> <state> <head>" of its open pull request, else of its latest
+  local rows
+  rows="$(gh pr list --head "$1" --state all --json number,url,state,headRefOid)" || return 1
+  printf '%s' "$rows" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)
+rows.sort(key=lambda p: (p.get("state") == "OPEN", p.get("number", 0)))
+if rows:
+    p = rows[-1]
+    print(p["number"], p["url"], p["state"].lower(), p.get("headRefOid") or "-")'
+}
+
+_land_pr_status() { # <branch>
+  local pr row
+  pr="$(_land_pr_of "$1")" || die "GitHub could not be asked for the pull request of $1"
+  [ -n "$pr" ] || { echo "$1: no pull request yet (amux land opens one)"; return 0; }
+  row="$(gh pr view "${pr%% *}" --json number,url,state,isDraft,reviewDecision,mergeable,statusCheckRollup,autoMergeRequest)" || die "GitHub could not be asked about pull request #${pr%% *}"
+  printf '%s' "$row" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)
+state = "draft" if p.get("isDraft") and p["state"] == "OPEN" else p["state"].lower()
+print("#%s %s: %s" % (p["number"], state, p["url"]))
+if state in ("open", "draft"):
+    ran = {"passed": 0, "failed": 0, "running": 0}
+    for c in p.get("statusCheckRollup") or []:
+        said = (c.get("state") or (c.get("conclusion") if c.get("status") == "COMPLETED" else "PENDING") or "PENDING").upper()
+        ran["passed" if said in ("SUCCESS", "NEUTRAL", "SKIPPED") else "running" if said in ("PENDING", "EXPECTED") else "failed"] += 1
+    print("  checks: " + (", ".join("%d %s" % (n, k) for k, n in ran.items() if n) or "none reported"))
+    print("  review: " + ((p.get("reviewDecision") or "none required or none yet").lower().replace("_", " ")))
+    if p.get("mergeable") == "CONFLICTING":
+        print("  conflicts with its base: amux refresh <task>, then amux land")
+    if p.get("autoMergeRequest"):
+        print("  merges by itself when its requirements are met")'
+}
+
+_land_by_pr() { # <base> [amux land flags]
+  local base="$1" home_base="$1" title="" body="" auto=0 draft=0 status=0 top branch ahead pr tmpl cmd how text was; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --branch|--base) base="${2:?}"; shift 2 ;;
+      --title) title="${2:?}"; shift 2 ;;
+      --body-file) body="${2:?}"; shift 2 ;;
+      --auto) auto=1; shift ;;
+      --draft) draft=1; shift ;;
+      --status) status=1; shift ;;
+      --detach) shift ;;   # nothing to wait for: GitHub runs the checks
+      -h|--help) cat <<HELP
+usage: amux land [--title T] [--body-file F] [--draft] [--auto] [--base B] | --status
+  This repository lands through pull requests into $home_base. Pushes the branch you
+  are on and opens its pull request, or updates the one it has. Never pushes to $home_base.
+  --auto     ask GitHub to merge it, or queue it, once its requirements are met
+  --status   its checks, review and merge state
+  .amux/repo.conf [repo]: land = pr|push, base, pr = "<your own command>", merge = squash|merge|rebase
+HELP
+        return 0 ;;
+      *) die "this repository lands through pull requests, where $1 does nothing. See: amux land --help" ;;
+    esac
+  done
+  [ -n "$home_base" ] || die "origin does not say which branch is its default; set base under [repo] in .amux/repo.conf"
+  command -v gh >/dev/null 2>&1 || die "this repository lands through pull requests, which needs GitHub's gh on PATH"
+  [ -z "$body" ] || body="$(cd "$(dirname "$body")" && pwd)/$(basename "$body")"
+  top="$(git rev-parse --show-toplevel)"; cd "$top" || die "cannot enter $top"
+  _task_check "$top"
+  branch="$(git branch --show-current)"
+  [ -n "$branch" ] || die "a pull request needs a branch, and HEAD is detached: git switch -c <branch>"
+  { [ "$branch" != "$base" ] && [ "$branch" != "$home_base" ]; } || die "you are on $branch, which nothing pushes to. Move your commits to a branch: git switch -c <branch> (verdict=land_pr_on_base)"
+  if [ "$status" = 1 ]; then _land_pr_status "$branch"; return; fi
+  [ -z "$body" ] || [ -s "$body" ] || die "--body-file $body is missing or empty"
+  _task_fetch "$top" "$base"
+  pr="$(_land_pr_of "$branch")" || die "GitHub could not be asked whether $branch has a pull request, so nothing was pushed (gh auth status)"
+  case "$pr" in
+    *" merged $(git rev-parse HEAD)") echo "$branch is already merged: $(printf '%s' "$pr" | cut -d' ' -f2) (verdict=land_pr_merged)"; return 0 ;;
+    *" open "*) was=open ;;
+    *) was="" ;;
+  esac
+  ahead="$(git rev-list --count "origin/$base..HEAD")"
+  [ "$ahead" -gt 0 ] || die "$branch has no commits that origin/$base lacks"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || echo "  uncommitted changes stay here and are not in the pull request" >&2
+  tmpl="$(git ls-files | grep -iE '^(\.github/|docs/)?pull_request_template(\.md|\.txt|/)' | sed -n 1p)" || true
+  cmd="$(_task_conf "$top" pr)" || cmd=""
+  # Asked before the push, so a refusal leaves nothing on GitHub.
+  [ -n "$was" ] || [ -n "$cmd" ] || [ -n "$body" ] || [ -z "$tmpl" ] \
+    || die "this repository has a pull request template ($tmpl). Fill it in and pass it: amux land --title \"...\" --body-file <file>"
+  how="$(_task_conf "$top" merge)" || how=""
+  case "$how" in ''|squash|merge|rebase) ;; *) die "repo.merge is squash, merge or rebase, not '$how'" ;; esac
+  # After a rebase the branch on GitHub is replaced, only if everything there is
+  # already in this one: a teammate's push to it is never lost.
+  local push=(git push -q -u)
+  # No commit is named in the lease: git ignores --force-if-includes when one is,
+  # and a bare fetch would then make a teammate's commit safe to overwrite.
+  ! git show-ref --verify --quiet "refs/remotes/origin/$branch" || push+=("--force-with-lease=refs/heads/$branch" --force-if-includes)
+  "${push[@]}" origin "HEAD:refs/heads/$branch" || die "$branch was not pushed (above). If someone else pushed to it, take their commits in first: git pull --rebase origin $branch"
+  if [ -z "$was" ]; then
+    [ -n "$title" ] || title="$(git log --reverse --format=%s "origin/$base..HEAD" | sed -n 1p)"
+    if [ -n "$cmd" ]; then
+      echo "  pr: $cmd"
+      AMUX_PR_BASE="$base" AMUX_PR_BRANCH="$branch" AMUX_PR_TITLE="$title" AMUX_PR_BODY_FILE="$body" bash -c "$cmd" || die "the repository's own pull request command failed; $branch is pushed"
+    else
+      local open=(gh pr create --base "$base" --head "$branch" --title "$title")
+      if [ -n "$body" ]; then open+=(--body-file "$body")
+      else text="$(git log --reverse --format=%b "origin/$base..HEAD" | grep -vE '^(Amux-|Co-Authored-By:)' || true)"; open+=(--body "$text"); fi
+      [ "$draft" = 0 ] || open+=(--draft)
+      "${open[@]}" >/dev/null || die "GitHub did not open the pull request; $branch is pushed"
+    fi
+    pr="$(_land_pr_of "$branch")" || pr=""
+    case "$pr" in *" open "*) ;; *) die "no open pull request for $branch can be found on GitHub after opening it; $branch is pushed (verdict=land_pr_unconfirmed)" ;; esac
+  fi
+  if [ "$auto" = 1 ]; then
+    gh pr merge "${pr%% *}" --auto ${how:+"--$how"} || die "pull request #${pr%% *} is open, but GitHub would not queue it (above)"
+  fi
+  echo "$branch: pull request #${pr%% *} $([ -n "$was" ] && echo updated || echo opened) into $base$([ "$auto" = 0 ] || echo ', merging when its requirements are met')"
+  echo "  $(printf '%s' "$pr" | cut -d' ' -f2)"
+  echo "  It has landed when GitHub says merged: amux land --status. Then: amux done <task>"
+}
+
 cmd_land() {
   if [ "${1:-}" = stats ]; then shift; _land_stats "$@"; return; fi
+  _LAND_BASE=""
+  # A land already under way, and the verbs that manage the line, are never a new land.
+  case " ${AMUX_LAND_GUARDED:+guarded }$* " in
+    " guarded "*|*" --lease-check "*|*" --regenerate-on "*|*" --adopt "*|*" --cancel "*|*" --cancel-for "*|*" --to-head "*|*" --demote "*|*" --recover "*) ;;
+    *) if _land_mode; then _land_by_pr "$_LAND_BASE" ${1+"$@"}; return; fi
+      # Said as a flag, so a detached or requeued land, which reads no setting, is given it.
+      case " $* " in *" --branch "*) ;; *) case "$_LAND_BASE" in ''|main) ;; *) set -- --branch "$_LAND_BASE" ${1+"$@"} ;; esac ;; esac ;;
+  esac
   # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
   # mvs-infra's holder 6839 held main's lease 103 min while `git fetch -q
   # origin main` hung 44 min (its clone's alternates named a deleted clone).
