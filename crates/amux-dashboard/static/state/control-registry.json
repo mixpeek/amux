@@ -3252,6 +3252,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dskMenu": {
+      "kind": "command._dskMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_editSelectChanged": {
       "kind": "command._editSelectChanged",
       "feedback_required": true,
@@ -5526,6 +5532,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_metricsTab": {
+      "kind": "command._metricsTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mlInput": {
       "kind": "command._mlInput",
       "feedback_required": true,
@@ -7766,6 +7778,12 @@
     },
     "_reclaimPurgeAllStaged": {
       "kind": "command._reclaimPurgeAllStaged",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_reclaimPurgeConfirmed": {
+      "kind": "command._reclaimPurgeConfirmed",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

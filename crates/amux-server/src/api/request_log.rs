@@ -2814,6 +2814,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/reclaim/growth/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/reclaim/folder",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/reclaim/quarantine",
         methods: &["GET", "POST"],
     },

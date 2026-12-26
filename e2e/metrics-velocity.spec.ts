@@ -64,8 +64,6 @@ async function openVelocity(page: Page, mock = true) {
   await page.waitForFunction("typeof switchView === 'function' && typeof _metricsSetMode === 'function'");
   // The Usage tab opens Metrics in its Usage mode.
   await page.evaluate("openUsage()");
-  // A phone opens Metrics with the worker sidebar over the content; close it as a user would.
-  await page.evaluate("_metricsSidebarOpen = false; _metricsApplySidebarState()");
   await page.locator('#metricsmode-velocity').click();
   await expect(page.locator('#metricsmode-velocity')).toHaveClass(/active/);
 }
@@ -99,7 +97,7 @@ test('the fleet ranks by wasted hours and a worker opens its waste and projectio
   await expect(page.locator('.velocity-card[data-card="TP-201"]')).toContainText('over estimate: 140 of 90 min');
   await expect(page.locator('.velocity-card[data-card="TP-202"]')).not.toContainText('over estimate');
   // Back to the fleet; a re-entry into the mode keeps the open worker.
-  await page.evaluate("_metricsSetMode('system'); _metricsSetMode('velocity')");
+  await page.evaluate("_metricsSetMode('host'); _metricsSetMode('velocity')");
   await expect(page.locator('#velocity-summary')).toBeVisible();
   await page.locator('#velocity-back').click();
   await expect(page.locator('.velocity-row')).toHaveCount(2);
@@ -110,7 +108,7 @@ test('phone: the Metrics modes stay one row and scroll sideways', async ({ page 
   await openVelocity(page);
   const bar = (await page.locator('.metrics-modebar').boundingBox())!;
   expect(bar.height, 'one row').toBeLessThanOrEqual(56);
-  for (const id of ['system', 'host', 'resources', 'velocity', 'disk']) {
+  for (const id of ['host', 'resources', 'velocity', 'disk']) {
     const b = (await page.locator('#metricsmode-' + id).boundingBox())!;
     const mid = b.y + b.height / 2;
     expect(mid, id + ' in the one row').toBeGreaterThanOrEqual(bar.y);

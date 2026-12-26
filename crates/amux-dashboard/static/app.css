@@ -6730,22 +6730,8 @@
   .cost-day-labels { display: flex; justify-content: space-between; font-size: var(--fs-4xs); color: var(--dim); margin-top: var(--space-0-5); }
 
   /* ── Metrics view ──────────────────────────────────────────────────────────── */
-  #metrics-view { height: calc(100dvh - 110px); display: flex; flex-direction: row; overflow: hidden; position: relative; }
-  .metrics-sidebar { width: 220px; min-width: 180px; border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; background: var(--card); transition: transform 0.2s ease, opacity 0.2s ease; }
-  .metrics-sidebar.collapsed { transform: translateX(-110%); opacity: 0; pointer-events: none; position: absolute; }
-  .metrics-sidebar-hdr { display: flex; align-items: center; justify-content: space-between; padding: var(--space-2-5) var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-  .metrics-session-list { flex: 1; overflow-y: auto; padding: var(--space-1) 0; }
-  .metrics-session-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); cursor: pointer; transition: background 0.1s; border-bottom: 1px solid color-mix(in srgb, var(--on-solid) 3%, transparent); }
-  .metrics-session-item:hover { background: color-mix(in srgb, var(--on-solid) 4%, transparent); }
-  .metrics-session-item.active { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .metrics-session-dot { width: 9px; height: 9px; border-radius: var(--radius-round); flex-shrink: 0; }
-  .metrics-session-info { flex: 1; min-width: 0; }
-  .metrics-session-name { font-size: var(--fs-md); font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .metrics-session-sub { font-size: var(--fs-xs); color: var(--dim); margin-top: 1px; }
-  .metrics-main { flex: 1; overflow-y: auto; padding: var(--space-4); min-width: 0; position: relative; }
-  .metrics-expand-btn { display: none; position: absolute; top: 10px; left: 10px; z-index: 2; background: transparent; border: none; color: var(--dim); cursor: pointer; padding: var(--space-1); border-radius: var(--radius-sm); align-items: center; justify-content: center; }
-  .metrics-expand-btn:hover { background: color-mix(in srgb, var(--dim) 12%, transparent); color: var(--text); }
-  #metrics-view.sidebar-collapsed .metrics-expand-btn { display: flex; }
+  #metrics-view { height: calc(100dvh - 110px); display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .metrics-pane { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); }
   .metrics-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-4); flex-wrap: wrap; gap: var(--space-2); }
   .metrics-hdr-left { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
   .metrics-hdr-title { font-weight: 600; font-size: var(--fs-2xl); }
@@ -6773,7 +6759,7 @@
   .metrics-table tr:first-child { color: var(--dim); font-size: var(--fs-xs); }
   .metrics-section-title { font-size: var(--fs-xs); font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: var(--space-2-5); }
   /* Metrics sub-tabs (System / Disk Cleanup) */
-  .metrics-modebar { display: flex; gap: var(--space-1-5); margin-bottom: var(--space-3-5); flex-wrap: wrap; }
+  .metrics-modebar { display: flex; gap: var(--space-1-5); flex: none; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
   .metrics-modebtn { background: var(--card); border: 1px solid var(--border); color: var(--dim); border-radius: var(--radius-lg); padding: var(--space-1-5) var(--space-3-5); font-size: var(--fs-md); font-weight: 600; cursor: pointer; min-height: 34px; }
   .metrics-modebtn.active { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
@@ -6783,11 +6769,62 @@
   .reclaim-spinner { width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: var(--radius-round); animation: reclaim-spin 0.8s linear infinite; flex-shrink: 0; margin-top: var(--space-0-5); }
   @keyframes reclaim-spin { to { transform: rotate(360deg); } }
   .reclaim-curpath { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--dim); margin-top: var(--space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .reclaim-warn { border: 1px solid var(--yellow); background: color-mix(in srgb, color-mix(in srgb, var(--yellow) 83%, var(--on-solid)) 8%, transparent); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-3-5); margin-bottom: var(--space-4); font-size: var(--fs-md); }
+  .reclaim-warn { border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: var(--radius-lg); padding: var(--space-1-5) var(--space-3); margin-bottom: var(--space-2); font-size: var(--fs-base); line-height: 1.5; }
+  .reclaim-warn summary { cursor: pointer; font-weight: 600; }
   .reclaim-code { display: block; margin-top: var(--space-1-5); font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-1-5) var(--space-2); user-select: all; overflow-x: auto; }
   .reclaim-catcard { cursor: pointer; transition: border-color 0.12s ease; }
   .reclaim-catcard:hover { border-color: var(--accent); }
   .reclaim-catcard.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .metrics-loading { color: var(--dim); font-size: var(--fs-md); padding: var(--space-8) var(--space-4); text-align: center; }
+  .metrics-failed { color: var(--red); font-size: var(--fs-md); padding: var(--space-4); }
+  .metrics-show-all { margin: var(--space-2) 0 var(--space-4); }
+  .metrics-more { border-top: 1px solid var(--border); padding: var(--space-2) 0; }
+  .metrics-more summary { cursor: pointer; font-size: var(--fs-md); font-weight: 600; padding: var(--space-1) 0; }
+  .metrics-todo { border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: var(--radius-lg); padding: var(--space-2-5) var(--space-3); margin-bottom: var(--space-4); }
+  .metrics-todo.ok { border-left-color: var(--green); color: var(--dim); font-size: var(--fs-md); }
+  .metrics-todo .host-fix-list { margin: var(--space-1) 0 0; padding: 0; list-style: none; }
+  .metrics-todo .host-fix-list li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); padding: var(--space-1-5) 0; margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; font-size: var(--fs-md); }
+  .metrics-todo .host-fix-list li:first-child { border-top: 0; }
+  .metrics-todo .host-fix-list li p { flex: 1 1 260px; margin: 0; font-size: var(--fs-md); }
+  .metrics-todo .host-fix-cmd { flex: 0 1 auto; }
+  .metrics-todo-title { font-weight: 600; font-size: var(--fs-lg); }
+  #velocity-content .metrics-card { margin-bottom: var(--space-1-5); }
+  .velocity-row { cursor: pointer; }
+  #usage-summary { margin-bottom: var(--space-4); }
+  .usage-wait { min-height: 72px; color: var(--dim); font-size: var(--fs-md); }
+  .btn.res-open { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .res-open:hover, .res-open:focus-visible { color: var(--accent); text-decoration: underline; }
+  .res-mem { min-width: 110px; }
+  .res-mem.over { color: var(--red) !important; font-weight: 600; }
+  /* Disk: the map and its list. */
+  .dsk-gauge { margin: 0 0 var(--space-3); }
+  .dsk-free { font-size: var(--fs-md); color: var(--dim); }
+  .dsk-roots { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+  .dsk-low { color: var(--red); font-size: var(--fs-md); font-weight: 600; }
+  .dsk-grow { flex: 1; min-width: 0; }
+  .dsk-an-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+  .dsk-an-head .art-seg { flex: none; }
+  .dsk-an-head h2 { font-size: var(--fs-xl); font-weight: 600; margin: 0; }
+  .dsk-asof { margin-bottom: var(--space-2); }
+  .dsk-rows { border-top: 1px solid var(--border); }
+  .dsk-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto 32px; align-items: center; gap: var(--space-1); min-height: 44px; border-bottom: 1px solid var(--border); }
+  .dsk-row:hover, .dsk-row.on { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .dsk-tick { display: flex; align-items: center; justify-content: center; align-self: stretch; }
+  .dsk-tick input { width: 16px; height: 16px; }
+  .btn.dsk-name { background: none; border: 0; padding: var(--space-1-5) 0; text-align: left; color: var(--text); font: inherit; cursor: pointer; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0-5); }
+  .dsk-label { font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dsk-sub { font-size: var(--fs-xs); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dsk-share { height: 4px; border-radius: var(--radius-xs); background: var(--border); overflow: hidden; }
+  .dsk-share i { display: block; height: 100%; }
+  .dsk-size { display: flex; flex-direction: column; align-items: flex-end; font-size: var(--fs-md); white-space: nowrap; padding-left: var(--space-2); }
+  .dsk-size span { font-size: var(--fs-xs); color: var(--dim); }
+  .dsk-size .up { color: var(--red); }
+  .dsk-size .down { color: var(--green); }
+  .dsk-more { opacity: 0.7; min-height: 32px; }
+  .dsk-path { white-space: normal !important; word-break: break-all; font-family: var(--font-mono); font-size: var(--fs-sm); }
+  .dsk-what { white-space: normal !important; min-width: 180px; font-size: var(--fs-sm); }
+  #dsk-bar { position: sticky; bottom: 0; z-index: 3; }
+  #dsk-actions, #dsk-numbers, #dsk-findings, #dsk-quarantine { margin-top: var(--space-5); }
   .reclaim-mapbar { display: flex; align-items: center; gap: var(--space-2-5); margin-bottom: var(--space-2); flex-wrap: wrap; }
   .reclaim-mappath { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--text); word-break: break-all; flex: 1; min-width: 0; }
   .reclaim-map { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--card); }
@@ -6803,7 +6840,7 @@
   .reclaim-dot.review { background: var(--yellow); }
   .reclaim-split { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--space-4); align-items: start; }
   .reclaim-split-main { min-width: 0; }
-  .reclaim-recs { border: 1px solid var(--border); border-radius: var(--radius-dialog); background: var(--card); margin-top: var(--space-4); display: flex; flex-direction: column; max-height: 720px; }
+  .reclaim-recs { border: 1px solid var(--border); border-radius: var(--radius-dialog); background: var(--card); display: flex; flex-direction: column; max-height: 720px; }
   .reclaim-recs-hdr { padding: var(--space-3) var(--space-3-5) var(--space-2); }
   .reclaim-recs-title { font-weight: 600; font-size: var(--fs-xl); }
   .reclaim-recs-sub { font-size: var(--fs-sm); color: var(--dim); margin-top: var(--space-0-5); }
@@ -6830,13 +6867,13 @@
   .reclaim-script { width: 100%; }
   .reclaim-script summary { cursor: pointer; font-size: var(--fs-sm); color: var(--dim); }
   .reclaim-script pre { max-height: 220px; overflow: auto; font-size: var(--fs-xs); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--space-2); margin: var(--space-1-5) 0 0; white-space: pre; }
-  @media (max-width: 900px) { .reclaim-split { grid-template-columns: minmax(0, 1fr); } .reclaim-recs { max-height: none; } }
+  @media (max-width: 1100px) { .reclaim-split { grid-template-columns: minmax(0, 1fr); } .reclaim-recs { max-height: none; } }
   @media (max-width: 600px) {
     .reclaim-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .reclaim-recs-btns { width: 100%; }
     .reclaim-recs-btns .btn { flex: 1; min-height: 44px; }
   }
-  .reclaim-actionbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2-5); background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2-5); font-size: var(--fs-md); flex-wrap: wrap; }
+  .reclaim-actionbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2-5); background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); box-shadow: var(--shadow-sm); font-size: var(--fs-md); }
   .reclaim-danger { border-color: var(--red) !important; color: var(--red) !important; }
   .reclaim-minibtn { font-size: var(--fs-xs) !important; padding: var(--space-0-5) var(--space-2) !important; margin-left: var(--space-2); text-transform: none; letter-spacing: 0; font-weight: 500; min-height: 28px; }
   .reclaim-upbtn { font-size: var(--fs-sm); padding: var(--space-1) var(--space-2-5); min-height: 32px; }
@@ -6878,24 +6915,32 @@
   .metrics-speedtest-status { font-size: var(--fs-base); color: var(--dim); }
   @media (max-width: 600px) {
     #metrics-view { height: calc(100dvh - 122px - var(--chrome-tab-h, 0px)); position: relative; }
-    .metrics-sidebar { position: absolute; top: 0; left: 0; bottom: 0; z-index: 10; width: 100% !important; min-width: 0 !important; border-right: none; }
-    .metrics-sidebar.collapsed { width: 100% !important; opacity: 0; pointer-events: none; position: absolute; }
-    .metrics-main { width: 100%; padding: var(--space-10) var(--space-3) var(--space-3); }
+        .metrics-pane { padding: var(--space-2) var(--space-3) var(--space-6); }
     .metrics-cards { grid-template-columns: repeat(2, 1fr); }
     .metrics-speedtest-cards { grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
     .metrics-speedtest-value { font-size: var(--fs-4xl); }
-    .metrics-expand-btn { display: flex; }
-    /* Disk Cleanup at phone width: the treemap needs real height to stay
+      /* Disk Cleanup at phone width: the treemap needs real height to stay
        readable, and the action bar must not trap its buttons off-screen. */
     /* One row of modes on a phone: the row scrolls sideways rather than wrapping. */
-    .metrics-modebar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .metrics-modebar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: var(--space-1) var(--space-2); }
     .metrics-modebtn { flex: 1 0 auto; min-height: 44px; white-space: nowrap; }
     /* No fixed svg height here: the map is laid out at its real pixel size in
        _reclaimRender, so a CSS height that disagreed with the viewBox is what
        produced the letterboxed band at 390px. */
-    .reclaim-actionbar { flex-direction: column; align-items: stretch; gap: var(--space-2); }
-    .reclaim-actionbar button { width: 100%; min-height: 44px; }
+    .reclaim-actionbar { padding: var(--space-1-5) var(--space-2); font-size: var(--fs-sm); }
+    .reclaim-actionbar .reclaim-actions-row { flex-wrap: nowrap; }
     .reclaim-legend { gap: var(--space-1-5); }
+    .dsk-an-head h2 { font-size: var(--fs-lg); }
+    #reclaim-content .dsk-an-head .art-seg button { padding: 0 var(--space-2); }
+    #dsk-head .metrics-hdr { flex-wrap: nowrap; margin-bottom: var(--space-2); }
+    #dsk-head .metrics-hdr-left { gap: 0 var(--space-2); }
+    #dsk-head .reclaim-actions-row { flex-wrap: nowrap; }
+    #dsk-head .btn { padding: 0 var(--space-2-5); font-size: var(--fs-md); }
+    .dsk-row { grid-template-columns: 44px minmax(0, 1fr) auto 44px; }
+    .dsk-tick { min-height: 44px; }
+    .dsk-findings th:last-child, .dsk-findings td:last-child { display: none; }
+    .btn.res-open { min-height: 44px; }
+    .metrics-more summary, .reclaim-warn summary { min-height: 44px; display: flex; align-items: center; }
     /* 44px on EVERY control in this tab, not just the ones in the action bar.
        Measured at 390px: Rescan came out 40px and the treemap "up" button 32px,
        both under the touch-target floor in crates/amux-dashboard/CLAUDE.md. The

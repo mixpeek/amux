@@ -18,15 +18,6 @@ test('LC-HOST: measured host analysis, refresh and related navigation work at ea
     await page.locator('.tab-customize-wrap > .tab-customize-btn').click();
   }
   await tab.click();
-  // The phone worker list is a full-width sidebar. Follow its visible
-  // collapse/expand controls before reaching the host-wide mode selector.
-  const sidebar = page.locator('#metrics-sidebar');
-  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await expect(sidebar).toHaveClass(/collapsed/);
-  await page.getByRole('button', { name: 'Show workers list' }).click();
-  await expect(sidebar).not.toHaveClass(/collapsed/);
-  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await expect(sidebar).toHaveClass(/collapsed/);
   const response = page.waitForResponse(r => r.url().endsWith('/api/metrics/host'), { timeout: 60_000 });
   await page.locator('#metricsmode-host').click();
   const measured = await response;
@@ -35,7 +26,7 @@ test('LC-HOST: measured host analysis, refresh and related navigation work at ea
   expect(data.measured, 'the shipped host probe must actually run').toBe(true);
   expect(data.n_considered).toBeGreaterThan(0);
   expect(data.cpu.count).toBeGreaterThan(0);
-  await expect(page.locator('#host-content')).toContainText('Host Analysis');
+  await expect(page.locator('#host-content')).toContainText('This computer');
   await expect(page.locator('#host-content')).toContainText('Top by CPU');
   await checkpoint(page, info, 'host-analysis');
   for (const theme of ['light', 'dark']) {
@@ -79,13 +70,11 @@ test('LC-HOST: measured host analysis, refresh and related navigation work at ea
     await expect.poll(() => diagnostics.some(d => d.light === (theme === 'light') && d.verdict === 'readable' && d.n_considered === 6)).toBe(true);
     await checkpoint(page, info, `host-analysis-${theme}`);
   }
-  await page.locator('#host-content [title="Open Disk Cleanup"]').click();
+  await page.locator('#host-content [title="Open Disk"]').click();
   await expect(page.locator('#reclaim-content')).toBeVisible();
   await expect(page.locator('#host-content')).toBeHidden();
-  // Disk Cleanup is its own tab since 1a2963c8, so the Metrics mode bar is
-  // hidden while it shows. Return through the Metrics tab first (AMUX-4634).
-  await tab.click();
-  await page.locator('#metricsmode-system').click();
-  await expect(page.locator('#metrics-content')).toBeVisible();
+  // Disk has its own address, and the row of tabs stays: one tap goes back.
+  await page.locator('#metricsmode-host').click();
+  await expect(page.locator('#host-content')).toBeVisible();
   await expect(page.locator('#reclaim-content')).toBeHidden();
 });

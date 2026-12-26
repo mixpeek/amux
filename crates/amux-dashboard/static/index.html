@@ -2306,38 +2306,22 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 
 
 <!-- Metrics view -->
-<div id="metrics-view" style="display:none;flex-direction:row;overflow:hidden;">
-  <!-- Sidebar: session list -->
-  <div class="metrics-sidebar" id="metrics-sidebar">
-    <div class="metrics-sidebar-hdr">
-      <span style="font-weight:600;font-size:var(--fs-lg);">Workers</span>
-      <button class="notes-toggle-btn" onclick="_metricsToggleSidebar()" title="Collapse sidebar"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg></button>
-    </div>
-    <div id="metrics-session-list" class="metrics-session-list"></div>
+<div id="metrics-view" style="display:none;flex-direction:column;overflow:hidden;">
+  <!-- One row of tabs that never moves, and one pane per tab with its own
+       scroll. Disk is also a tab of its own in the tab list (view 'disk'), and
+       shows this same page. -->
+  <div class="metrics-modebar" role="tablist" aria-label="Metrics">
+    <button class="metrics-modebtn active" role="tab" aria-selected="true" aria-controls="metrics-pane-host" id="metricsmode-host" onclick="_metricsTab('host')">Computer</button>
+    <button class="metrics-modebtn" role="tab" aria-selected="false" aria-controls="metrics-pane-resources" id="metricsmode-resources" onclick="_metricsTab('resources')">Workers</button>
+    <button class="metrics-modebtn" role="tab" aria-selected="false" aria-controls="metrics-pane-velocity" id="metricsmode-velocity" onclick="_metricsTab('velocity')">Usage</button>
+    <button class="metrics-modebtn" role="tab" aria-selected="false" aria-controls="metrics-pane-disk" id="metricsmode-disk" onclick="_metricsTab('disk')">Disk</button>
   </div>
-  <!-- Main pane -->
-  <div class="metrics-main" id="metrics-main">
-    <button class="metrics-expand-btn" onclick="_metricsToggleSidebar()" title="Show workers list"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg></button>
-    <div class="metrics-modebar">
-      <button class="metrics-modebtn active" id="metricsmode-system" onclick="_metricsSetMode('system')">System</button>
-      <button class="metrics-modebtn" id="metricsmode-host" onclick="_metricsSetMode('host')">Host</button>
-      <button class="metrics-modebtn" id="metricsmode-resources" onclick="_metricsSetMode('resources')">Resources</button>
-      <button class="metrics-modebtn" id="metricsmode-velocity" onclick="_metricsSetMode('velocity')">Usage</button>
-      <button class="metrics-modebtn" id="metricsmode-disk" onclick="switchView('disk')">Disk Cleanup</button>
-    </div>
-    <div id="metrics-content"><div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-10);text-align:center;">Loading metrics&hellip;</div></div>
-    <div id="host-content" style="display:none;"></div>
-    <div id="resources-content" style="display:none;"></div>
-    <div id="velocity-content" style="display:none;"></div>
-  </div>
+  <div class="metrics-pane" id="metrics-pane-host" role="tabpanel" aria-labelledby="metricsmode-host"><div id="host-content"></div><div id="host-extras"></div></div>
+  <div class="metrics-pane" id="metrics-pane-resources" role="tabpanel" aria-labelledby="metricsmode-resources" style="display:none;"><div id="resources-content"></div></div>
+  <div class="metrics-pane" id="metrics-pane-velocity" role="tabpanel" aria-labelledby="metricsmode-velocity" style="display:none;"><div id="velocity-content"></div></div>
+  <div class="metrics-pane" id="metrics-pane-disk" role="tabpanel" aria-labelledby="metricsmode-disk" style="display:none;"><div id="reclaim-content"></div></div>
 </div>
 
-<!-- Disk view: promoted out of Metrics ▸ Disk Cleanup (AMUX system-tab request,
-     2026-09-11) into its own top-level tab so disk cleanup is one click, not
-     three (Metrics → sidebar collapse → Disk Cleanup submode). The submode
-     button/cards still exist for muscle memory and now just call
-     switchView('disk'); #reclaim-content itself and every _reclaim* function
-     are unchanged. -->
 <!-- Apps view (internal id 'pages', api/pages.rs): apps with a backend, inside
      amux or public, and files shared outside amux. HTML apps whose backend is
      a worker and a database live here too. The open page is mounted by pages-host.js in a sandboxed frame. -->
@@ -2413,10 +2397,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button class="btn primary" id="ann-send" onclick="_annSend()" disabled>Send</button></div>
     </div>
   </div>
-</div>
-
-<div id="disk-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
-  <div id="reclaim-content" style="display:flex;flex-direction:column;flex:1;min-height:0;"></div>
 </div>
 
 <!-- Torrents view -->

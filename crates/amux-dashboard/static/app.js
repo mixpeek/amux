@@ -13799,7 +13799,7 @@ function _embedFitZoom() {
 const _EMBED_VIEW_EL = {
   sessions:'session-view', board:'board-view', groups:'groups-view', calendar:'calendar-view',
   scheduler:'scheduler-view', files:'files-view', logs:'logs-view',
-  messages:'messages-view', map:'map-view', metrics:'metrics-view', cost:'cost-view',
+  messages:'messages-view', map:'map-view', metrics:'metrics-view', disk:'metrics-view', cost:'cost-view',
   torrents:'torrents-view', terminal:'terminal-view', browser:'browser-view', sql:'sql-view',
   graph:'graph-view', journal:'journal-view', habits:'habits-view', skills:'skills-view',
   draw:'draw-view'
@@ -14263,6 +14263,18 @@ function _hostPressureSuggestions(p) {
   return out;
 }
 
+// Each suggested step with its command (`cmd`), the worker it opens (`open`) or
+// pauses (`pause`), or the Metrics tab that deals with it (`tab`, `label`).
+function _hostFixListHtml(fixes) {
+  return '<ul class="chip-detail-list host-fix-list">' + fixes.map(f =>
+    '<li><p>' + esc(f.text) + '</p><div class="host-fix-row">'
+    + (f.cmd ? '<code class="host-fix-cmd">' + esc(f.cmd) + '</code><button class="btn btn-sm" data-host-fix-copy="' + esc(f.cmd) + '">Copy</button>' : '')
+    + (f.tab ? '<button class="btn btn-sm primary" onclick="_metricsTab(\'' + escJs(f.tab) + '\')">' + esc(f.label) + '</button>' : '')
+    + (f.open ? '<button class="btn btn-sm" onclick="openPeek(\'' + escJs(f.open) + '\')">Open worker</button>' : '')
+    + (f.pause ? '<button class="btn btn-sm primary" data-host-fix-pause="' + esc(f.pause) + '">Pause worker</button>' : '')
+    + '</div></li>').join('') + '</ul>';
+}
+
 function showHostPressure() {
   const p = _hostPressure || {};
   const r = p.readings || {};
@@ -14270,11 +14282,7 @@ function showHostPressure() {
   let html = (squeezed ? '<p>' + esc(squeezed) + '. The computer is not full: macOS is holding these back.</p>' : '')
     + '<ul class="chip-detail-list">' + ((p.reasons || []).map(x => '<li>' + esc(x) + '</li>').join('') || '<li>No pressure.</li>') + '</ul>';
   const fixes = _hostPressureSuggestions(p);
-  if (fixes.length) html += '<h4>Suggested fix</h4><ul class="chip-detail-list host-fix-list">' + fixes.map(f =>
-    '<li><p>' + esc(f.text) + '</p><div class="host-fix-row"><code class="host-fix-cmd">' + esc(f.cmd) + '</code>'
-    + '<button class="btn btn-sm" data-host-fix-copy="' + esc(f.cmd) + '">Copy</button>'
-    + (f.pause ? '<button class="btn btn-sm primary" data-host-fix-pause="' + esc(f.pause) + '">Pause worker</button>' : '')
-    + '</div></li>').join('') + '</ul>';
+  if (fixes.length) html += '<h4>Suggested fix</h4>' + _hostFixListHtml(fixes);
   html += '<p class="ui-help">Load ' + (r.load5 != null ? r.load5.toFixed(1) : '?') + ' on ' + (r.ncpu || '?') + ' cores · memory level '
     + (r.mem_level ?? '?') + ' · ' + (r.disk_free_gb != null ? Math.round(r.disk_free_gb) + ' GiB free' : 'disk ?') + '</p>';
   if (p.level === 'critical') html += '<p>Automated dispatch, schedules and worker starts are paused until this eases. Your own actions are not affected.</p>';
@@ -57670,6 +57678,9 @@ function switchView(view) {
     if (te) te.classList.toggle('active', view === name);
   }
   if (view !== 'record') _recChatLeave();
+  // Disk is Metrics on its Disk tab: the same page and the same row of tabs,
+  // under its own address and its own entry in the tab list.
+  if (view === 'disk') document.getElementById('metrics-view').style.display = 'flex';
   if (_HOME_VIEWS[view]) _homeEnter(view); else _homeLeave();
   if (view === 'groups') { _renderGroupsTab(); fetchBoard().then(() => _renderGroupsTab()); }
   if (view === 'calendar') { fetchBoard().then(() => { _fcInit(); }); }
@@ -57677,9 +57688,9 @@ function switchView(view) {
   if (view === 'terminal') _termInit();
   if (view === 'graph') _graphInit();
   if (view === 'map') { _mapLoad(); _mapInit(); if (_mapSwState()) _mapSwToggle(true); }
-  if (view === 'metrics') { _metricsLoad(); _metricsApplySidebarState(); try { const m = localStorage.getItem('amux_metrics_mode'); if (m && ['system','host','resources','velocity','disk'].includes(m)) _metricsSetMode(m); } catch(e) {} } // always refresh on tab switch
+  if (view === 'metrics') _metricsSetMode(_metricsSavedMode());
   if (view === 'cost') _costLoad();
-  if (view === 'disk') _reclaimLoad(); else { if (typeof _reclaimStopPolling === 'function') _reclaimStopPolling(); if (typeof _tierStopPolling === 'function') _tierStopPolling(); }
+  if (view === 'disk') _metricsSetMode('disk'); else { _reclaimStopPolling(); _tierStopPolling(); }
   if (view === 'browser') _bwInit(); else if (_bwHost !== 'peek' && typeof _bwStopLive === 'function') _bwStopLive();
 
   if (view === 'journal') _journalInit();
@@ -78110,6 +78121,13 @@ const _navSubs = {
     crumbs: s => _navPathCrumbs(s, ''),
     folders: true,
   },
+  // Disk: the folder open in the map. The map draws the shared path bar itself.
+  disk: {
+    get: () => (_reclaimTreePath && _reclaimTreePath !== _dskHome() ? _reclaimTreePath : ''),
+    set: s => _reclaimOpen(s || ''),
+    crumbs: s => _navPathCrumbs(s, _dskHome()),
+    folders: true,
+  },
   'peek:files': {
     get: () => (_peekFilesMounted() ? (_filesPath || '') : ''),
     set: s => { if (s) _peekFiles.path = s; if (_peekFilesMounted()) loadFiles(s || peekSessionDir || '/'); },
@@ -78695,7 +78713,7 @@ function _navBindOne(b) {
 // The layers below a tab (_navSubs) are wrapped the same way, as are Settings and its panes.
 for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail',
   'setPeekTab', 'loadFiles', '_craftGo', '_craftNew', '_craftLeaveEditor', '_craftSet', '_sqSectionSet',
-  '_gmOpenThread', '_gmBack', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
+  '_gmOpenThread', '_gmBack', '_reclaimOpen', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
   const orig = window[fn];
   if (typeof orig !== 'function') { _navBeacon('nav_hook_missing', { fn }); continue; }
   window[fn] = function () {
@@ -79995,23 +80013,6 @@ async function pullFromRemote(btn) {
 })();
 // ── block 2 (amux-server.py lines 59337-63632) — metrics tab + journal
 // ── Metrics tab ───────────────────────────────────────────────────────────────
-let _metricsSidebarOpen = localStorage.getItem('amux_metrics_sidebar') !== 'closed';
-let _metricsData = null;
-let _metricsSelectedSession = null;
-
-function _metricsToggleSidebar() {
-  _metricsSidebarOpen = !_metricsSidebarOpen;
-  localStorage.setItem('amux_metrics_sidebar', _metricsSidebarOpen ? 'open' : 'closed');
-  _metricsApplySidebarState();
-}
-
-function _metricsApplySidebarState() {
-  const view = document.getElementById('metrics-view');
-  const sidebar = document.getElementById('metrics-sidebar');
-  if (!view || !sidebar) return;
-  sidebar.classList.toggle('collapsed', !_metricsSidebarOpen);
-  view.classList.toggle('sidebar-collapsed', !_metricsSidebarOpen);
-}
 
 // \u2500\u2500 Cost / observability \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 function _fmtUsd(v) {
@@ -80504,25 +80505,8 @@ function _costOpenSession(name) {
   setTimeout(() => { try { openPeek(name); setTimeout(() => setPeekTab('cost'), 400); } catch(e) {} }, 100);
 }
 
-function _metricsLoad() {
-  const btn = document.getElementById('metrics-refresh-btn');
-  if (btn) { btn.disabled = true; btn.innerHTML = _icon('refresh-cw') + ' Loading\u2026'; }
-  fetch(API + '/api/metrics')
-    .then(r => r.ok ? r.json() : Promise.reject(r.status))
-    .then(data => { _metricsData = data; _metricsRender(); })
-    .catch(e => {
-      const el = document.getElementById('metrics-content');
-      if (el) el.innerHTML = '<div style="color:var(--red);padding:var(--space-5);font-size:var(--fs-lg);">Failed to load metrics: ' + e + '</div>';
-    })
-    .finally(() => { if (btn) { btn.disabled = false; btn.innerHTML = _icon('refresh-cw') + ' Refresh'; } });
-}
-
 function _metricsGaugeCls(pct) {
   return pct < 50 ? 'low' : pct < 80 ? 'mid' : 'high';
-}
-
-function _metricsGaugeColor(cls) {
-  return cls === 'low' ? 'var(--green)' : cls === 'mid' ? 'color-mix(in srgb, var(--yellow) 84%, var(--on-solid))' : 'var(--red)';
 }
 
 function _metricsFormatUptime(s) {
@@ -80649,229 +80633,7 @@ async function _metricsRunSpeedtest() {
   }
 }
 
-function _metricsRender() {
-  const data = _metricsData;
-  if (!data) return;
-  const sys = data.system || {};
-  const sessions = data.sessions || [];
-
-  // Sidebar session list
-  const listEl = document.getElementById('metrics-session-list');
-  if (listEl) {
-    if (!sessions.length) {
-      listEl.innerHTML = '<div style="padding:var(--space-4) var(--space-3);font-size:var(--fs-md);color:var(--dim);">No workers found</div>';
-    } else {
-      listEl.innerHTML = sessions.map(s => {
-        const cls = _metricsGaugeCls(s.cpu_percent);
-        const dotBg = s.active ? _metricsGaugeColor(cls) : 'transparent';
-        const dotBorder = s.active ? 'none' : '1.5px solid var(--dim)';
-        const sel = _metricsSelectedSession === s.name ? ' active' : '';
-        const sub = s.active ? (s.cpu_percent.toFixed(1) + '% \u00B7 ' + (s.rss_mb > 0 ? s.rss_mb.toFixed(0) + ' MB' : 'idle')) : 'stopped';
-        return `<div class="metrics-session-item${sel}" onclick="_metricsSelectSession('${s.name}')">
-          <div class="metrics-session-dot" style="background:${dotBg};border:${dotBorder};"></div>
-          <div class="metrics-session-info">
-            <div class="metrics-session-name">${s.name}</div>
-            <div class="metrics-session-sub">${sub}</div>
-          </div>
-        </div>`;
-      }).join('');
-    }
-  }
-
-  // Main content
-  const content = document.getElementById('metrics-content');
-  if (!content) return;
-
-  let html = '';
-
-  // Header
-  const cacheAge = data.cache_age_seconds;
-  const cacheLabel = cacheAge !== undefined
-    ? `<span style="font-size:var(--fs-xs);color:var(--dim);margin-left:var(--space-1);">(${cacheAge}s ago)</span>`
-    : '';
-  html += `<div class="metrics-hdr">
-    <div class="metrics-hdr-left">
-      <span class="metrics-hdr-title">System Metrics</span>
-      ${sys.hostname ? `<span class="metrics-hostname">${sys.hostname}</span>` : ''}
-      ${sys.uptime_seconds ? `<span class="metrics-uptime">up ${_metricsFormatUptime(sys.uptime_seconds)}</span>` : ''}
-    </div>
-    <div style="display:flex;align-items:center;gap:var(--space-2);">
-      ${cacheLabel}
-      <button class="btn" id="metrics-refresh-btn" onclick="_metricsLoad()">${_icon('refresh-cw')} Refresh</button>
-    </div>
-  </div>`;
-
-  if (!sys.psutil) {
-    html += `<div class="metrics-no-psutil">
-      ${_icon('triangle-alert', 'ic-warn')} Process-level CPU &amp; RAM per worker requires psutil &mdash;
-      run <code>pip3 install psutil</code> then restart the server.
-      System metrics are shown via fallback commands.
-    </div>`;
-  }
-
-  // System metric cards
-  html += '<div class="metrics-cards">';
-  if (sys.cpu_percent !== undefined) {
-    const cls = _metricsGaugeCls(sys.cpu_percent);
-    html += `<div class="metrics-card">
-      <div class="metrics-card-title">CPU</div>
-      <div class="metrics-card-value">${sys.cpu_percent.toFixed(1)}<span>%</span></div>
-      <div class="metrics-card-sub">${sys.cpu_count || ''} logical cores</div>
-      <div class="metrics-gauge"><div class="metrics-gauge-fill ${cls}" style="width:${Math.min(100,sys.cpu_percent)}%"></div></div>
-    </div>`;
-  }
-  if (sys.ram_total_mb) {
-    const cls = _metricsGaugeCls(sys.ram_percent || 0);
-    html += `<div class="metrics-card">
-      <div class="metrics-card-title">Memory (RAM)</div>
-      <div class="metrics-card-value">${(sys.ram_used_mb / 1024).toFixed(1)}<span> GB</span></div>
-      <div class="metrics-card-sub">of ${(sys.ram_total_mb / 1024).toFixed(1)} GB &mdash; ${(sys.ram_percent || 0).toFixed(0)}%</div>
-      <div class="metrics-gauge"><div class="metrics-gauge-fill ${cls}" style="width:${Math.min(100, sys.ram_percent || 0)}%"></div></div>
-    </div>`;
-  }
-  if (sys.swap_total_mb !== undefined) {
-    const swapPct = sys.swap_total_mb > 0 ? sys.swap_used_mb / sys.swap_total_mb * 100 : 0;
-    const cls = _metricsGaugeCls(swapPct);
-    const swapVal = sys.swap_used_mb < 1024 ? sys.swap_used_mb.toFixed(0) + ' MB' : (sys.swap_used_mb / 1024).toFixed(1) + ' GB';
-    const swapTot = sys.swap_total_mb < 1024 ? sys.swap_total_mb.toFixed(0) + ' MB' : (sys.swap_total_mb / 1024).toFixed(1) + ' GB';
-    html += `<div class="metrics-card">
-      <div class="metrics-card-title">Swap</div>
-      <div class="metrics-card-value" style="font-size:var(--fs-4xl);">${swapVal}</div>
-      <div class="metrics-card-sub">of ${swapTot} &mdash; ${swapPct.toFixed(0)}%</div>
-      <div class="metrics-gauge"><div class="metrics-gauge-fill ${cls}" style="width:${Math.min(100, swapPct)}%"></div></div>
-    </div>`;
-  }
-  if (sys.disk_total_gb) {
-    const cls = _metricsGaugeCls(sys.disk_percent || 0);
-    // Free space is the number you act on, so it leads. Clicking through to
-    // Disk Cleanup is the point: a red gauge with no next step is just anxiety.
-    html += `<div class="metrics-card reclaim-catcard" onclick="switchView('disk')" title="Open Disk Cleanup">
-      <div class="metrics-card-title">Disk</div>
-      <div class="metrics-card-value">${sys.disk_free_gb != null ? sys.disk_free_gb : (sys.disk_total_gb - sys.disk_used_gb).toFixed(1)}<span> GB free</span></div>
-      <div class="metrics-card-sub">${sys.disk_used_gb} of ${sys.disk_total_gb} GB used &mdash; ${(sys.disk_percent || 0).toFixed(0)}%</div>
-      <div class="metrics-gauge"><div class="metrics-gauge-fill ${cls}" style="width:${Math.min(100, sys.disk_percent || 0)}%"></div></div>
-      <div style="font-size:var(--fs-3xs);color:var(--accent);margin-top:var(--space-1-5);">Disk Cleanup &rsaquo;</div>
-    </div>`;
-  }
-  html += '</div>';
-
-  // Load averages
-  if (sys.load_avg && sys.load_avg.length) {
-    html += '<div class="metrics-section-title">Load Average</div><div class="metrics-load-row">';
-    const labels = ['1 min', '5 min', '15 min'];
-    sys.load_avg.forEach((v, i) => {
-      const pct = sys.cpu_count ? Math.min(100, v / sys.cpu_count * 100) : 0;
-      const cls = _metricsGaugeCls(pct);
-      html += `<div class="metrics-load-block">
-        <div class="metrics-load-val" style="color:${_metricsGaugeColor(cls)}">${v.toFixed(2)}</div>
-        <div class="metrics-load-lbl">${labels[i] || ''}</div>
-      </div>`;
-    });
-    html += '</div>';
-  }
-
-  // Server internals
-  const srv = data.server || {};
-  if (srv.pid) {
-    html += '<div class="metrics-section-title">Server Internals</div><div class="metrics-cards">';
-    html += `<div class="metrics-card">
-      <div class="metrics-card-title">Threads</div>
-      <div class="metrics-card-value">${srv.thread_count}</div>
-      <div class="metrics-card-sub">${Object.entries(srv.thread_breakdown || {}).map(([k,v]) => k + ': ' + v).join(' · ')}</div>
-    </div>`;
-    html += `<div class="metrics-card">
-      <div class="metrics-card-title">Requests</div>
-      <div class="metrics-card-value">${(srv.request_count || 0).toLocaleString()}</div>
-      <div class="metrics-card-sub">since last restart</div>
-    </div>`;
-    html += `<div class="metrics-card">
-      <div class="metrics-card-title">Server Uptime</div>
-      <div class="metrics-card-value" style="font-size:var(--fs-4xl);">${_metricsFormatUptime(srv.uptime_seconds || 0)}</div>
-      <div class="metrics-card-sub">PID ${srv.pid} · Python ${srv.python_version || '?'}</div>
-    </div>`;
-    html += '</div>';
-  }
-
-  // Network speed test
-  html += `<div class="metrics-section-title">Network Speed Test</div>
-    <div class="metrics-speedtest" id="metrics-speedtest">
-      <div class="metrics-speedtest-cards">
-        <div class="metrics-speedtest-card">
-          <div class="metrics-speedtest-label">Download</div>
-          <div class="metrics-speedtest-value" id="speedtest-down">&mdash;</div>
-          <div class="metrics-speedtest-sub" id="speedtest-down-sub">Mbps</div>
-        </div>
-        <div class="metrics-speedtest-card">
-          <div class="metrics-speedtest-label">Upload</div>
-          <div class="metrics-speedtest-value" id="speedtest-up">&mdash;</div>
-          <div class="metrics-speedtest-sub" id="speedtest-up-sub">Mbps</div>
-        </div>
-        <div class="metrics-speedtest-card">
-          <div class="metrics-speedtest-label">Latency</div>
-          <div class="metrics-speedtest-value" id="speedtest-ping">&mdash;</div>
-          <div class="metrics-speedtest-sub" id="speedtest-ping-sub">ms</div>
-        </div>
-      </div>
-      <div class="metrics-speedtest-bar"><div class="metrics-speedtest-bar-fill" id="speedtest-bar"></div></div>
-      <div class="metrics-speedtest-row">
-        <div class="metrics-speedtest-status" id="speedtest-status">Tests transfer ${(_metricsSpeedtestSize/1048576).toFixed(0)} MB to/from this server.</div>
-        <div style="display:flex;gap:var(--space-2);">
-          <button class="btn" id="speedtest-run-btn" onclick="_metricsRunSpeedtest()">Run speed test</button>
-          <button class="btn" id="speedtest-reset-btn" onclick="_metricsResetSpeedtest()">Reset</button>
-        </div>
-      </div>
-    </div>`;
-
-  // Session breakdown table
-  html += '<div class="metrics-section-title">Worker Breakdown</div>';
-  html += '<div class="metrics-table-wrap"><table class="metrics-table"><thead><tr>';
-  html += '<th>Worker</th><th>Status</th><th>CPU %</th><th>RAM (MB)</th><th>Memory File</th><th>Tokens Today</th><th>Last Active</th><th>Processes</th>';
-  html += '</tr></thead><tbody>';
-
-  if (!sessions.length) {
-    html += '<tr><td colspan="8" style="text-align:center;color:var(--dim);padding:var(--space-5);">No workers found</td></tr>';
-  } else {
-    const sorted = [...sessions].sort((a, b) => (b.cpu_percent - a.cpu_percent) || (b.rss_mb - a.rss_mb));
-    sorted.forEach(s => {
-      const sel = _metricsSelectedSession === s.name ? ' row-selected' : '';
-      const cpuCls = _metricsGaugeCls(s.cpu_percent);
-      const cpuColor = s.active ? _metricsGaugeColor(cpuCls) : 'var(--dim)';
-      const statusHtml = s.active
-        ? '<span style="color:var(--green);">&#x25CF;</span> active'
-        : '<span style="color:var(--dim);">' + _icon('circle') + '</span> stopped';
-      const cpuHtml = s.active
-        ? `<span style="color:${cpuColor};font-weight:600;">${s.cpu_percent.toFixed(1)}%</span>
-           <span class="metrics-mini-bar"><span class="metrics-mini-bar-fill metrics-gauge-fill ${cpuCls}" style="width:${Math.min(100,s.cpu_percent)}%"></span></span>`
-        : '\u2014';
-      const ramHtml = s.active && s.rss_mb > 0 ? s.rss_mb.toFixed(0) : '\u2014';
-      const memFile = s.memory_file_kb > 0 ? s.memory_file_kb.toFixed(1) + ' KB' : '\u2014';
-      const tokens = s.tokens_today > 0 ? s.tokens_today.toLocaleString() : '\u2014';
-      const lastAct = _metricsRelTime(s.last_active);
-      const procs = s.pids && s.pids.length ? s.pids.length : (s.active ? '1' : '\u2014');
-      html += `<tr class="${sel}" onclick="_metricsSelectSession('${s.name}')">
-        <td><strong>${s.name}</strong></td>
-        <td style="font-size:var(--fs-base);">${statusHtml}</td>
-        <td>${cpuHtml}</td>
-        <td>${ramHtml}</td>
-        <td style="font-size:var(--fs-base);color:var(--dim);">${memFile}</td>
-        <td style="font-size:var(--fs-base);">${tokens}</td>
-        <td style="font-size:var(--fs-base);color:var(--dim);">${lastAct}</td>
-        <td style="font-size:var(--fs-base);color:var(--dim);">${procs}</td>
-      </tr>`;
-    });
-  }
-  html += '</tbody></table></div>';
-
-  content.innerHTML = html;
-  _metricsApplySidebarState();
-}
-
-function _metricsSelectSession(name) {
-  _metricsSelectedSession = _metricsSelectedSession === name ? null : name;
-  _metricsRender();
-}
-
-// ── Metrics > Disk Cleanup (reclaim) ─────────────────────────────────────────
+// ── Metrics > Disk (reclaim) ─────────────────────────────────────────
 // Scan / findings / treemap / quarantine over /api/reclaim.
 //
 // The one number this UI must never fake: "reclaimed". A move within a volume
@@ -80879,7 +80641,13 @@ function _metricsSelectSession(name) {
 // still references the blocks — measured on 2026-08-16, deleting 22GB of ollama
 // models moved `df` by ~0. So every reclaim figure shown here is a real
 // free-space delta reported by the server, and estimates are labelled as such.
-let _metricsMode = 'system';
+let _metricsMode = 'host';
+// 'system' was a second Host tab until 2026-12-25; a saved one opens Computer.
+function _metricsSavedMode() {
+  let m = '';
+  try { m = localStorage.getItem('amux_metrics_mode') || ''; } catch (e) { /* private mode */ }
+  return ['host', 'resources', 'velocity'].includes(m) ? m : 'host';
+}
 let _reclaimScan = null;
 let _reclaimTimer = null;
 let _reclaimSel = new Set();
@@ -80887,6 +80655,15 @@ let _reclaimTreePath = null;
 let _reclaimTree = null;
 let _reclaimQuarantine = null;
 let _reclaimCat = null;
+let _reclaimNewest = null;      // a newer scan than the one shown: running, or cut off
+const _dskLive = new Map();     // folder -> its sizes measured just now (GET /api/reclaim/folder)
+const _dskSize = new Map();     // path -> bytes for everything the analyzer has listed
+let _dskMeasuring = null;       // the folder being measured
+let _dskLens = 'folders';       // 'folders' | 'grew'
+let _dskGrowth = null;
+let _dskAllRows = false;
+let _dskAllFindings = false;
+let _reclaimLoadGen = 0;
 
 const _RECLAIM_CATS = {
   build:     { label: 'Build artifacts', hint: 'Regenerable. Costs a rebuild, not data.', safe: true },
@@ -80974,8 +80751,24 @@ function _reclaimToggleRec(key) {
 }
 
 function _reclaimSelectSafe() {
+  if (_reclaimChecking()) return;
   _reclaimRecs(_reclaimScan?.findings).safe.forEach(r => r.paths.forEach(p => _reclaimSel.add(p)));
   _reclaimRender();
+}
+
+// The first answer comes without ownership, which takes seconds. Until it
+// arrives no finding is known to be safe, so none can be ticked.
+function _reclaimChecking() { return _reclaimScan?.ownership?.why_unmeasured === 'skipped by ownership=0'; }
+
+// What would be removed: a folder ticked inside another ticked folder goes with
+// it, and is neither sent nor counted twice.
+function _reclaimSelPaths() {
+  const all = [..._reclaimSel].filter(p => !_reclaimIsProtectedPath(p));
+  return all.filter(p => !all.some(q => q !== p && p.startsWith(q + '/')));
+}
+function _reclaimSelBytes() {
+  const f = new Map((_reclaimScan?.findings || []).map(x => [x.path, x.bytes || 0]));
+  return _reclaimSelPaths().reduce((a, p) => a + (f.get(p) ?? _dskSize.get(p) ?? 0), 0);
 }
 
 // The script for the current selection. It NEVER emits `rm` for a path.
@@ -81013,7 +80806,7 @@ function _reclaimScript() {
     '# This script deletes no path with rm. Paths go to the amux quarantine API,',
     '# which refuses anything a running worker, a git repo or an unpushed worktree',
     '# still owns (the reply lists each refusal and why), and moves the rest to',
-    '# ~/.amux/quarantine. Restore or purge them in Metrics > Disk Cleanup.',
+    '# ~/.amux/quarantine. Restore or purge them in Metrics > Disk.',
     '# Space comes back when you purge. Tool commands below are the tools\' own.',
     'set -u', ''];
   let n = 0;
@@ -81031,6 +80824,10 @@ function _reclaimScript() {
   };
   recs.safe.forEach(r => emit(r, false));
   recs.review.forEach(r => emit(r, true));
+  // Ticked in the disk map and not a finding: nothing says it can be rebuilt.
+  const known = new Set((_reclaimScan?.findings || []).map(f => f.path));
+  const extra = _reclaimSelPaths().filter(p => !known.has(p));
+  if (extra.length) { n++; reviewPaths.push(...extra); reviewLabels.push(...extra.map(p => `#   ${p} (${_fmtBytes(_dskSize.get(p) || 0)})`)); }
   if (safePaths.length) {
     lines.push(`# Move ${safePaths.length} path${safePaths.length === 1 ? '' : 's'} to quarantine:`, ...safeLabels);
     lines.push(..._reclaimQuarantineCall(safePaths, scanId), '');
@@ -81049,7 +80846,7 @@ function _reclaimCopyScript() {
 
 const _KIND_COLORS = {
   model: 'var(--purple)', media: 'var(--orange)', image: 'var(--green)', archive: 'color-mix(in srgb, var(--yellow) 83%, var(--on-solid))',
-  data: 'var(--accent)', code: 'color-mix(in srgb, var(--card) 52%, var(--term-text))', build: 'var(--red)', doc: 'var(--cyan)', other: 'color-mix(in srgb, var(--card) 57%, var(--dim))',
+  data: 'var(--accent)', code: 'color-mix(in srgb, var(--card) 52%, var(--term-text))', build: 'var(--red)', doc: 'var(--cyan)', other: 'var(--dim)',
 };
 
 // _fmtBytes is declared once, further down (the B/KB/MB/GB version by the
@@ -81059,28 +80856,71 @@ const _KIND_COLORS = {
 // for 3 runs on origin/main (reported by mixpeek-homepage-claude 2026-08-17,
 // which also blocked their MHC-377 CI step from ever running). Removed.
 
+const _METRICS_MODES = ['host', 'resources', 'velocity', 'disk'];
+const _metricsScroll = {};
+
+// A tap on one of the tabs. Disk has its own address, so it goes through
+// switchView; the page and the row of tabs are the same ones either way.
+function _metricsTab(mode) {
+  if (mode === 'disk') { if (activeView === 'disk') _metricsSetMode('disk'); else switchView('disk'); return; }
+  try { localStorage.setItem('amux_metrics_mode', mode); } catch (e) { /* private mode */ }
+  if (activeView === 'metrics') _metricsSetMode(mode); else switchView('metrics');
+}
+
+// Show one tab. The others keep what they last drew and where they were
+// scrolled, and a tab that has data keeps it on screen while it refreshes.
 function _metricsSetMode(mode) {
+  if (!_METRICS_MODES.includes(mode)) mode = 'host';
+  const pane = m => document.getElementById('metrics-pane-' + m);
+  const old = pane(_metricsMode);
+  if (old && old.style.display !== 'none') _metricsScroll[_metricsMode] = old.scrollTop;
   _metricsMode = mode;
-  try { localStorage.setItem('amux_metrics_mode', mode); } catch(e) {}
-  document.getElementById('metricsmode-system')?.classList.toggle('active', mode === 'system');
-  document.getElementById('metricsmode-host')?.classList.toggle('active', mode === 'host');
-  document.getElementById('metricsmode-resources')?.classList.toggle('active', mode === 'resources');
-  document.getElementById('metricsmode-velocity')?.classList.toggle('active', mode === 'velocity');
-  document.getElementById('metricsmode-disk')?.classList.toggle('active', mode === 'disk');
-  const mc = document.getElementById('metrics-content');
-  const hc = document.getElementById('host-content');
-  const rc = document.getElementById('resources-content');
-  if (mc) mc.style.display = mode === 'system' ? '' : 'none';
-  if (hc) hc.style.display = mode === 'host' ? '' : 'none';
-  if (rc) rc.style.display = mode === 'resources' ? '' : 'none';
-  const vc = document.getElementById('velocity-content');
-  if (vc) vc.style.display = mode === 'velocity' ? '' : 'none';
-  const sb = document.getElementById('metrics-sidebar');
-  if (sb) sb.style.display = (mode === 'system') ? '' : 'none';
-  if (mode === 'disk') _reclaimLoad(); else _reclaimStopPolling();
+  // Disk is reached by its own address, so it is never the tab Metrics reopens on.
+  if (mode !== 'disk') try { localStorage.setItem('amux_metrics_mode', mode); } catch (e) { /* private mode */ }
+  for (const m of _METRICS_MODES) {
+    const b = document.getElementById('metricsmode-' + m), p = pane(m), on = m === mode;
+    if (b) { b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
+    if (p) p.style.display = on ? '' : 'none';
+  }
+  const cur = pane(mode);
+  if (cur) cur.scrollTop = _metricsScroll[mode] || 0;
+  const bar = document.querySelector('.metrics-modebar'), btn = document.getElementById('metricsmode-' + mode);
+  if (bar && btn && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = btn.offsetLeft - (bar.clientWidth - btn.offsetWidth) / 2;
+  if (mode === 'disk') _reclaimLoad(); else { _reclaimStopPolling(); _tierStopPolling(); }
   if (mode === 'host') _hostLoad();
   if (mode === 'resources') _resourcesLoad();
   if (mode === 'velocity') _velocityLoad();
+}
+
+// What to do, at the top of a tab: each line says what is wrong and carries the
+// step that fixes it. `none` is what the tab says when nothing needs doing.
+function _metricsTodo(items, none) {
+  if (!items.length) return none ? '<div class="metrics-todo ok">' + _icon('circle-check') + ' ' + esc(none) + '</div>' : '';
+  return '<div class="metrics-todo"><div class="metrics-todo-title">What to do now</div>' + _hostFixListHtml(items) + '</div>';
+}
+
+// Under the Computer tab: rarely needed, so closed until opened.
+function _metricsExtrasInit() {
+  const el = document.getElementById('host-extras');
+  if (!el || el.childElementCount) return;
+  el.innerHTML = `<details class="metrics-more"><summary>Network speed test</summary>
+    <div class="metrics-speedtest" id="metrics-speedtest">
+      <div class="metrics-speedtest-cards">${[['Download', 'down', 'Mbps'], ['Upload', 'up', 'Mbps'], ['Latency', 'ping', 'ms']].map(([label, id, unit]) =>
+        `<div class="metrics-speedtest-card"><div class="metrics-speedtest-label">${label}</div>
+          <div class="metrics-speedtest-value" id="speedtest-${id}">&mdash;</div><div class="metrics-speedtest-sub" id="speedtest-${id}-sub">${unit}</div></div>`).join('')}</div>
+      <div class="metrics-speedtest-bar"><div class="metrics-speedtest-bar-fill" id="speedtest-bar"></div></div>
+      <div class="metrics-speedtest-row">
+        <div class="metrics-speedtest-status" id="speedtest-status">Tests transfer ${(_metricsSpeedtestSize/1048576).toFixed(0)} MB to and from this server.</div>
+        <div class="reclaim-actions-row"><button class="btn" id="speedtest-run-btn" onclick="_metricsRunSpeedtest()">Run speed test</button>
+          <button class="btn" id="speedtest-reset-btn" onclick="_metricsResetSpeedtest()">Reset</button></div>
+      </div></div></details>
+    <details class="metrics-more" ontoggle="if(this.open)_metricsServerLoad()"><summary>amux server</summary><div id="metrics-server" class="ui-help">Loading…</div></details>`;
+}
+async function _metricsServerLoad() {
+  const el = document.getElementById('metrics-server');
+  const d = await fetch(API + '/api/metrics').then(r => r.ok ? r.json() : null).catch(() => null);
+  const v = d && d.server;
+  if (el) el.textContent = v && v.pid ? 'Process ' + v.pid + ', up ' + _metricsFormatUptime(v.uptime_seconds || 0) + ', ' + v.thread_count + ' threads.' : 'The server details did not load.';
 }
 
 // ── Velocity (Metrics > Velocity) ─────────────────────────────────────────
@@ -81088,6 +80928,9 @@ function _metricsSetMode(mode) {
 // its open cards land (docs/design/worker-velocity.md, /api/velocity). The
 // fleet list first; a row opens that worker's breakdown and projection.
 let _velocityWorker = null;
+let _velocityFleet = null;   // the last /api/velocity answer
+let _usageOpt = null;        // the last /api/velocity/optimize answer
+let _velocityAll = false;    // the whole worker list, not its first rows
 // The fleet answer's `goals`: each worker with a goal checker and its number
 // now, an hour ago, at the start of today and its peak (from goal_samples).
 let _velocityGoals = [];
@@ -81105,11 +80948,12 @@ function _velocityGoalText(g) {
 }
 function _velocityGoalsHtml(goals) {
   if (!goals || goals.measured === false) return `<div class="metrics-section-title">Goals</div><div class="metrics-card reclaim-safe-text">${esc((goals && goals.why_unmeasured) || 'Goal history did not load.')}</div>`;
-  const rows = (goals.workers || []).map(g => `<div class="metrics-card velocity-goal" data-velocity-worker="${esc(g.worker)}" onclick="_velocityShowWorker(this.dataset.velocityWorker)">
+  const rank = g => g.stalled ? 0 : g.met ? 2 : 1;   // the ones that need a look first
+  const rows = (goals.workers || []).slice().sort((a, b) => rank(a) - rank(b)).map(g => `<div class="metrics-card velocity-goal" data-velocity-worker="${esc(g.worker)}" onclick="_velocityShowWorker(this.dataset.velocityWorker)">
       <div class="reclaim-safe-head">${esc(g.worker)}</div>
       <div class="reclaim-safe-text velocity-goal-text">${_velocityGoalText(g)}</div>
     </div>`).join('');
-  return rows ? `<div class="metrics-section-title">Goals (${goals.workers.length}) · now, 1 h ago, start of today, peak</div>${rows}` : '';
+  return rows ? `<div class="metrics-section-title">Goals (${goals.workers.length}) · stalled first</div>${rows}` : '';
 }
 
 // The Usage tab (docs/design/usage-optimization.md): Metrics in its Usage mode.
@@ -81132,31 +80976,49 @@ function _usageSummaryHtml(o) {
   const max = Math.max(1, ...(o.by_group || []).map(g => g.spend_usd));
   const groups = (o.by_group || []).slice(0, 8).map(g => `<div class="reclaim-safe-text" style="display:flex;align-items:center;gap:var(--space-2);"><span style="flex:0 0 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.group)}</span><span style="flex:1;height:8px;border-radius:var(--radius-sm);background:var(--border);"><span style="display:block;height:8px;border-radius:var(--radius-sm);background:var(--accent);width:${Math.round(100 * g.spend_usd / max)}%;"></span></span><span>${money(g.spend_usd)}</span></div>`).join('');
   const opps = (o.opportunities || []).slice(0, 6).map(x => `<div class="reclaim-safe-text usage-opportunity" data-kind="${esc(x.kind)}" data-owner="${esc(String(x.owner || ''))}" style="margin-bottom:var(--space-2);overflow-wrap:anywhere;"><b>${money(x.est_usd_month)}/mo</b> · ${esc(x.kind === 'background_spend' ? 'Background spend' : 'Unfinished attempts')} · fix: ${esc(String(x.owner || '–'))}<br>${esc(x.evidence || '')}<br><span style="color:var(--dim);">${esc(String(x.action || ''))}</span></div>`).join('');
-  return `<div class="metrics-section-title">Usage & optimization, last ${o.window_days} days</div>${tiles}
-    <div class="metrics-section-title">Where the spend goes</div><div class="metrics-card">${groups || '<div class="reclaim-safe-text">No spend recorded.</div>'}<div class="reclaim-safe-text" style="color:var(--dim);">${esc(o.spend_note || '')}</div></div>
-    <div class="metrics-section-title">Optimization opportunities (${(o.opportunities || []).length})</div><div class="metrics-card" id="usage-opportunities">${opps || '<div class="reclaim-safe-text">None found.</div>'}</div>`;
+  return `<div class="metrics-section-title">Spend and what it produced, last ${o.window_days} days</div>${tiles}
+    <div class="metrics-section-title">What to change (${(o.opportunities || []).length}), biggest saving first</div><div class="metrics-card" id="usage-opportunities">${opps || '<div class="reclaim-safe-text">None found.</div>'}</div>
+    <div class="metrics-section-title">Where the spend goes</div><div class="metrics-card">${groups || '<div class="reclaim-safe-text">No spend recorded.</div>'}<div class="reclaim-safe-text" style="color:var(--dim);">${esc(o.spend_note || '')}</div></div>`;
 }
 
+const _VELOCITY_ROWS = 15;
 function _velocityLoad() {
   const el = document.getElementById('velocity-content');
   if (!el) return;
   if (_velocityWorker) return _velocityShowWorker(_velocityWorker);
-  el.innerHTML = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-10);text-align:center;">Loading usage…</div>';
-  // The workers render as soon as they arrive; the Usage summary fills in
-  // above them when /optimize answers (it reads 7 days of attribution and
-  // took 8-27 s on a loaded Mac, 2026-10-31).
-  const opt = fetch(API + '/api/velocity/optimize?days=30').then(r => r.ok ? r.json() : null).catch(() => null);
+  if (_velocityFleet) _velocityRender();
+  else el.innerHTML = '<div class="metrics-loading">Loading usage…</div>';
+  // The workers render as soon as they arrive; the summary fills in above them
+  // when /optimize answers (it reads 7 days of attribution and took 8-27 s on a
+  // loaded Mac, 2026-10-31). Its space is held so nothing jumps when it does.
+  fetch(API + '/api/velocity/optimize?days=30').then(r => r.ok ? r.json() : null).catch(() => null).then(x => {
+    _usageOpt = x || _usageOpt || { failed: true };
+    const s = document.getElementById('usage-summary');
+    if (s && !_velocityWorker) s.innerHTML = _usageSlotHtml();
+  });
+  const failed = () => { if (!_velocityFleet && !_velocityWorker) el.innerHTML = '<div class="metrics-failed">Usage did not load. <button class="btn" onclick="_velocityLoad()">Try again</button></div>'; };
   fetch(API + '/api/velocity?days=30').then(r => r.ok ? r.json() : null).then(d => {
-    const o = null;
-    opt.then(x => { const s = document.getElementById('usage-summary'); if (s && x && !_velocityWorker) s.innerHTML = _usageSummaryHtml(x); });
-    if (!d || !Array.isArray(d.workers)) { el.innerHTML = '<div style="color:var(--red);padding:var(--space-5);">Velocity did not load.</div>'; return; }
+    if (!d || !Array.isArray(d.workers)) return failed();
+    _velocityFleet = d;
     _velocityGoals = (d.goals && d.goals.workers) || [];
-    const rows = d.workers.map(w => `<div class="metrics-card velocity-row" data-velocity-worker="${esc(w.worker)}" onclick="_velocityShowWorker(this.dataset.velocityWorker)" style="cursor:pointer;">
-        <div class="reclaim-safe-head">${esc(w.worker)}</div>
-        <div class="reclaim-safe-text">${w.finished_cards} finished (${w.finished_per_day}/day) · ${w.finished_share_of_time}% of time on finished work · ${w.wasted_hours} h wasted · top: ${esc(w.top_bottleneck || '–')}</div>
-      </div>`).join('');
-    el.innerHTML = `<div id="usage-summary">${_usageSummaryHtml(o) || '<div class="metrics-section-title">Usage & optimization: loading…</div>'}</div>${_velocityGoalsHtml(d.goals)}<div class="metrics-section-title">Workers, last ${d.window_days} days · most wasted hours first</div>${rows || '<div class="metrics-card reclaim-safe-text">No worker has enough history yet.</div>'}`;
-  }).catch(() => { el.innerHTML = '<div style="color:var(--red);padding:var(--space-5);">Velocity did not load.</div>'; });
+    if (!_velocityWorker) _velocityRender();
+  }).catch(failed);
+}
+function _usageSlotHtml() {
+  if (_usageOpt && _usageOpt.failed) return '<div class="metrics-section-title">Spend</div><div class="metrics-card reclaim-safe-text">The spend summary did not load.</div>';
+  return _usageSummaryHtml(_usageOpt) || '<div class="metrics-section-title">Spend and what it produced</div><div class="metrics-card usage-wait">Adding up the last 30 days. This can take half a minute.</div>';
+}
+function _velocityRender() {
+  const el = document.getElementById('velocity-content'), d = _velocityFleet;
+  if (!el || !d) return;
+  const shown = _velocityAll ? d.workers : d.workers.slice(0, _VELOCITY_ROWS);
+  const rows = shown.map(w => `<div class="metrics-card velocity-row" data-velocity-worker="${esc(w.worker)}" onclick="_velocityShowWorker(this.dataset.velocityWorker)">
+      <div class="reclaim-safe-head">${esc(w.worker)}</div>
+      <div class="reclaim-safe-text">${w.finished_cards} finished (${w.finished_per_day}/day) · ${w.finished_share_of_time}% of time on finished work · ${w.wasted_hours} h wasted · top: ${esc(String(w.top_bottleneck || '–').replaceAll('_', ' '))}</div>
+    </div>`).join('');
+  const more = d.workers.length - shown.length;
+  el.innerHTML = `<div id="usage-summary">${_usageSlotHtml()}</div><div class="metrics-section-title">Workers, last ${d.window_days} days · most wasted hours first</div>${rows || '<div class="metrics-card reclaim-safe-text">No worker has enough history yet.</div>'}${
+    more > 0 ? `<button class="btn metrics-show-all" onclick="_velocityAll=true;_velocityRender()">Show ${more} more</button>` : ''}${_velocityGoalsHtml(d.goals)}`;
 }
 
 function _velocityShowWorker(name) {
@@ -81204,16 +81066,17 @@ let _resourcesHours = 6;
 function _resourcesLoad() {
   const el = document.getElementById('resources-content');
   if (!el) return;
-  if (!_resourcesLive) el.innerHTML = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-10);text-align:center;">Loading worker resources…</div>';
+  if (!_resourcesLive) el.innerHTML = '<div class="metrics-loading">Loading workers…</div>';
   Promise.all([
     fetch(API + '/api/metrics/workers/live').then(r => r.ok ? r.json() : null),
     fetch(API + '/api/metrics/workers?since_h=' + _resourcesHours).then(r => r.ok ? r.json() : null),
   ]).then(([live, hist]) => {
-    _resourcesLive = live;
-    _resourcesData = hist;
+    if (!live && !_resourcesLive) throw new Error('no reading');
+    _resourcesLive = live || _resourcesLive;
+    _resourcesData = hist || _resourcesData;
     _resourcesRender();
   }).catch(() => {
-    el.innerHTML = '<div style="color:var(--red);padding:var(--space-5);font-size:var(--fs-lg);">Failed to load worker resources.</div>';
+    if (!_resourcesLive) el.innerHTML = '<div class="metrics-failed">The workers did not load. <button class="btn" onclick="_resourcesLoad()">Try again</button></div>';
   });
   clearInterval(_resourcesPoll);
   _resourcesPoll = setInterval(() => {
@@ -81234,100 +81097,50 @@ function _resourcesRender() {
   const hist = _resourcesData || {};
   const raised = w => w.priority === 'high' ? 1 : 0;   // above Normal first, then by memory
   const workers = (live.workers || []).slice().sort((a, b) => raised(b) - raised(a) || b.rss_kb - a.rss_kb);
-  const config = {
-    max_concurrent_active: hist.max_concurrent_active || live.max_concurrent_active || null,
-    max_rss_mb: hist.max_rss_mb || null,
-  };
-  const summaries = hist.workers || [];
+  const peaks = new Map((hist.workers || []).map(s => [s.session, s]));
+  const limitKb = (hist.max_rss_mb || 0) * 1024;
+  const cap = hist.max_concurrent_active || live.max_concurrent_active;
+  const gb = kb => (kb / 1048576).toFixed(kb < 10485760 ? 2 : 1) + ' GB';
+  const cores = pct => (pct / 100).toFixed(2);
+  const span = v => v < 24 ? v + 'h' : (v / 24) + 'd';
 
-  const rssLimit = config.max_rss_mb ? config.max_rss_mb * 1024 : 0;
-  let h = '';
+  let h = `<div class="metrics-hdr"><div class="metrics-hdr-left"><span class="metrics-hdr-title">Workers</span>
+      <span class="ui-help">${workers.length} running · ${((live.total_rss_mb || 0) / 1024).toFixed(1)} GB of memory · ${((live.total_cpu_pct || 0) / 100).toFixed(1)} CPU cores${cap ? ` · at most ${cap} work at once` : ''}</span></div>
+    <div class="reclaim-actions-row"><label class="ui-help">Peaks over <select class="input input-sm" style="width:auto;" onchange="_resourcesHours=+this.value;_resourcesLoad()">${
+      [1, 6, 24, 72, 168].map(v => `<option value="${v}"${v === _resourcesHours ? ' selected' : ''}>${span(v)}</option>`).join('')}</select></label>
+      <button class="btn" onclick="_resourcesLoad()">${_icon('refresh-cw')} Refresh</button></div></div>`;
 
-  // Header with totals
-  const totalRssMb = live.total_rss_mb || 0;
-  const totalCpu = live.total_cpu_pct || 0;
-  h += '<div style="display:flex;align-items:center;justify-content:space-between;padding:var(--space-3) var(--space-4) var(--space-2);">';
-  h += '<div style="display:flex;align-items:baseline;gap:var(--space-4);">';
-  h += '<span style="font-weight:600;font-size:var(--fs-2xl);">Worker Resources</span>';
-  h += '<span style="font-size:var(--fs-md);color:var(--dim);">' + workers.length + ' workers</span>';
-  h += '</div>';
-  h += '<div style="display:flex;align-items:center;gap:var(--space-3);">';
-  h += '<span style="font-size:var(--fs-md);">Total: <b>' + totalRssMb.toFixed(0) + ' MB</b> RSS, <b>' + totalCpu.toFixed(1) + '%</b> CPU</span>';
-  if (config.max_concurrent_active) h += '<span style="font-size:var(--fs-sm);color:var(--dim);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);">cap: ' + config.max_concurrent_active + ' concurrent</span>';
-  if (config.max_rss_mb) h += '<span style="font-size:var(--fs-sm);color:var(--dim);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);">RSS limit: ' + config.max_rss_mb + ' MB</span>';
-  h += '<select class="input input-sm" style="width:auto;" onchange="_resourcesHours=+this.value;_resourcesLoad()">';
-  [1, 6, 24, 72, 168].forEach(v => {
-    const lbl = v < 24 ? v + 'h' : (v / 24) + 'd';
-    h += '<option value="' + v + '"' + (v === _resourcesHours ? ' selected' : '') + '>' + lbl + '</option>';
+  if (!workers.length) {
+    el.innerHTML = h + '<div class="metrics-loading">No workers are running. This is read every 30 seconds.</div>';
+    return;
+  }
+  const over = limitKb ? workers.filter(w => w.rss_kb > limitKb).sort((a, b) => b.rss_kb - a.rss_kb) : [];
+  h += _metricsTodo(over.slice(0, 3).map(w => ({
+    text: `${w.session} holds ${gb(w.rss_kb)}, over the ${gb(limitKb)} a worker should use. Pause it if it can wait.`, open: w.session, pause: w.session,
+  })), 'No worker is over its memory limit.');
+
+  const maxRss = Math.max(...workers.map(w => w.rss_kb), 1);
+  h += '<div class="metrics-table-wrap"><table class="metrics-table res-table"><thead><tr><th>Worker</th><th>Priority</th><th>Memory</th><th class="num">CPU cores</th>'
+    + `<th class="num">Peak memory, ${span(_resourcesHours)}</th><th class="num">Peak cores, ${span(_resourcesHours)}</th><th class="num">Processes</th></tr></thead><tbody>`;
+  workers.forEach(w => {
+    const isOver = limitKb && w.rss_kb > limitKb, unreached = _workerPriorityUnreached(w), p = peaks.get(w.session);
+    h += `<tr data-resource-worker="${esc(w.session)}"${unreached ? '' : ' class="res-line"'}>
+      <td class="res-worker" title="${esc(w.session)}"><button class="btn btn-text res-open" onclick="openPeek('${escJs(w.session)}')" title="Open ${esc(w.session)}">${esc(w.session)}</button></td>
+      <td class="res-priority"><button class="btn" aria-label="Priority of ${esc(w.session)}: ${esc(_workerPriorityText(w.priority, w.priority_until))}" onclick="_workerPriorityPick('${escJs(w.session)}')">${esc(_workerPriorityText(w.priority, w.priority_until))}</button>
+        <div class="res-from">${esc(w.priority_from ? 'From ' + w.priority_from : 'Default')}</div></td>
+      <td class="res-mem${isOver ? ' over' : ''}">${gb(w.rss_kb)}<div class="metrics-gauge"><div class="metrics-gauge-fill" style="width:${(w.rss_kb / maxRss * 100).toFixed(1)}%;background:${isOver ? 'var(--red)' : 'var(--accent)'};"></div></div></td>
+      <td class="num">${cores(w.cpu_pct)}</td><td class="num">${p ? gb(p.peak_rss_kb || 0) : '—'}</td><td class="num">${p ? cores(p.peak_cpu_pct || 0) : '—'}</td><td class="num">${w.n_procs}</td></tr>`;
+    if (unreached) h += '<tr data-priority-unreached="' + esc(w.session) + '" class="res-line"><td colspan="7"><div class="res-note">' + esc(unreached) + '</div></td></tr>';
   });
-  h += '</select>';
-  h += '<button class="btn" onclick="_resourcesLoad()">' + _icon('refresh-cw') + '</button>';
-  h += '</div></div>';
+  h += '</tbody></table></div>';
 
-  // Live worker table
-  if (workers.length) {
-    h += '<div style="overflow-x:auto;padding:0 var(--space-4);">';
-    h += '<table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">';
-    h += '<thead><tr style="text-align:left;border-bottom:1px solid var(--border);">';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);">Worker</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);">Priority</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">RSS (MB)</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">CPU %</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">Processes</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);width:200px;">RSS</th>';
-    h += '</tr></thead><tbody>';
-
-    const maxRss = Math.max(...workers.map(w => w.rss_kb), 1);
-    workers.forEach(w => {
-      const rssMb = w.rss_kb / 1024;
-      const pct = (w.rss_kb / maxRss) * 100;
-      const over = rssLimit && w.rss_kb > rssLimit;
-      const barColor = over ? 'var(--red)' : rssMb > 512 ? 'var(--yellow)' : 'var(--green)';
-      const unreached = _workerPriorityUnreached(w);
-      h += '<tr data-resource-worker="' + esc(w.session) + '"' + (unreached ? '' : ' class="res-line"') + '>';
-      h += '<td class="res-worker" title="' + esc(w.session) + '">' + esc(w.session) + '</td>';
-      h += '<td class="res-priority"><button class="btn" aria-label="Priority of ' + esc(w.session) + ': ' + esc(_workerPriorityText(w.priority, w.priority_until)) + '" onclick="_workerPriorityPick(\'' + escJs(w.session) + '\')">' + esc(_workerPriorityText(w.priority, w.priority_until)) + '</button>'
-        + '<div class="res-from">' + esc(w.priority_from ? 'From ' + w.priority_from : 'Default') + '</div></td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;' + (over ? 'color:var(--red);font-weight:600;' : '') + '">' + rssMb.toFixed(0) + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + w.cpu_pct.toFixed(1) + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + w.n_procs + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);"><div style="height:10px;background:var(--border);border-radius:var(--radius-sm);overflow:hidden;"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:' + barColor + ';border-radius:var(--radius-sm);"></div></div></td>';
-      h += '</tr>';
-      if (unreached) h += '<tr data-priority-unreached="' + esc(w.session) + '" class="res-line"><td colspan="6"><div class="res-note">' + esc(unreached) + '</div></td></tr>';
-    });
-    h += '</tbody></table></div>';
-  } else {
-    h += '<div style="color:var(--dim);padding:var(--space-10);text-align:center;font-size:var(--fs-lg);">No workers detected. The sampling job runs every 30s.</div>';
+  const names = new Set(workers.map(w => w.session));
+  const ended = [...peaks.values()].filter(s => !names.has(s.session)).sort((a, b) => (b.peak_rss_kb || 0) - (a.peak_rss_kb || 0));
+  if (ended.length) {
+    h += `<details class="metrics-more"${document.querySelector('#res-ended[open]') ? ' open' : ''} id="res-ended"><summary>${ended.length} more ran in the past ${span(_resourcesHours)}</summary>
+      <div class="metrics-table-wrap"><table class="metrics-table"><thead><tr><th>Worker</th><th class="num">Peak memory</th><th class="num">Peak cores</th></tr></thead><tbody>${
+      ended.map(s => `<tr><td>${esc(s.session)}</td><td class="num">${gb(s.peak_rss_kb || 0)}</td><td class="num">${cores(s.peak_cpu_pct || 0)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
-
-  // Historical summaries (peak usage over the selected window)
-  if (summaries.length) {
-    h += '<div style="padding:var(--space-4) var(--space-4) var(--space-1);font-weight:600;font-size:var(--fs-lg);">Historical (past ' + _resourcesHours + 'h)</div>';
-    h += '<div style="overflow-x:auto;padding:0 var(--space-4) var(--space-4);">';
-    h += '<table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">';
-    h += '<thead><tr style="text-align:left;border-bottom:1px solid var(--border);">';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);">Worker</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">Peak RSS (MB)</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">Avg RSS (MB)</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">Peak CPU %</th>';
-    h += '<th style="padding:var(--space-1-5) var(--space-2);text-align:right;">Samples</th>';
-    h += '</tr></thead><tbody>';
-
-    summaries.slice().sort((a, b) => (b.peak_rss_kb || 0) - (a.peak_rss_kb || 0)).forEach(s => {
-      const peakMb = (s.peak_rss_kb || 0) / 1024;
-      const avgMb = (s.avg_rss_kb || 0) / 1024;
-      const over = rssLimit && s.peak_rss_kb > rssLimit;
-      h += '<tr style="border-bottom:1px solid var(--border);">';
-      h += '<td style="padding:var(--space-1) var(--space-2);font-weight:500;">' + esc(s.session) + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;' + (over ? 'color:var(--red);' : '') + '">' + peakMb.toFixed(0) + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + avgMb.toFixed(0) + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + (s.peak_cpu_pct || 0).toFixed(1) + '</td>';
-      h += '<td style="padding:var(--space-1) var(--space-2);text-align:right;">' + (s.sample_count || 0) + '</td>';
-      h += '</tr>';
-    });
-    h += '</tbody></table></div>';
-  }
-
   el.innerHTML = h;
 }
 
@@ -81410,15 +81223,24 @@ function _hostRatesHtml() {
   return h;
 }
 
+// The guard's own suggestions, plus what only this page knows: the disk.
+function _hostTodo(disk) {
+  const out = _hostRates && _hostRates.measured ? _hostPressureSuggestions(_hostRates) : [];
+  if (disk.free_gb != null && (disk.free_gb < 100 || disk.percent >= 90)) out.unshift({
+    text: `The disk has ${Math.round(disk.free_gb)} GB free, ${Math.round(100 - disk.percent)}% of it. See what is using it and clear what you do not need.`, tab: 'disk', label: 'Open Disk' });
+  return out;
+}
+
 function _hostLoad() {
+  _metricsExtrasInit();
   _hostRatesLoad();
   const el = document.getElementById('host-content');
-  if (el && !_hostData) el.innerHTML = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-10);text-align:center;">Analyzing host&hellip;</div>';
+  if (el && !_hostData) el.innerHTML = '<div class="metrics-loading">Measuring this computer&hellip;</div>';
   fetch(API + '/api/metrics/host')
     .then(r => r.ok ? r.json() : Promise.reject(r.status))
     .then(d => { _hostData = d; _hostRender(); })
     .catch(e => {
-      if (el) el.innerHTML = '<div style="color:var(--red);padding:var(--space-5);font-size:var(--fs-lg);">Failed to load host analysis: ' + esc(String(e)) + '</div>';
+      if (el && !_hostData) el.innerHTML = '<div class="metrics-failed">This computer could not be measured (' + esc(String(e)) + '). <button class="btn" onclick="_hostLoad()">Try again</button></div>';
     });
 }
 
@@ -81459,7 +81281,7 @@ function _hostRender() {
 
   let html = `<div class="metrics-hdr">
     <div class="metrics-hdr-left">
-      <span class="metrics-hdr-title">Host Analysis</span>
+      <span class="metrics-hdr-title">This computer</span>
       ${d.host ? `<span class="metrics-hostname">${esc(String(d.host))}</span>` : ''}
       ${(d.os || d.os_version || d.arch) ? `<span class="metrics-uptime">${esc([d.os, d.os_version, d.arch].filter(Boolean).join(' '))}</span>` : ''}
       ${d.uptime_seconds ? `<span class="metrics-uptime">up ${_metricsFormatUptime(d.uptime_seconds)}</span>` : ''}
@@ -81481,6 +81303,7 @@ function _hostRender() {
     <span style="width:8px;height:8px;border-radius:var(--radius-round);background:${_hostStateColor(state)};"></span>${label}: <b style="color:${_hostStateColor(state)};">${esc(String(state || 'unknown'))}</b></span>`;
   html += `<div style="display:flex;gap:var(--space-2);flex-wrap:wrap;margin:var(--space-1) 0 var(--space-3-5);">
     ${chip('CPU', v.cpu)} ${chip('Memory', v.memory)} ${chip('Disk', v.disk)}</div>`;
+  html += _metricsTodo(_hostTodo(disk), _hostRates && _hostRates.measured ? 'Nothing on this computer needs attention.' : '');
 
   html += '<div class="metrics-cards">';
   const lpc = cpu.load_per_core;
@@ -81508,12 +81331,12 @@ function _hostRender() {
     </div>`;
   }
   if (disk.total_gb) {
-    html += `<div class="metrics-card reclaim-catcard" onclick="switchView('disk')" title="Open Disk Cleanup">
+    html += `<div class="metrics-card reclaim-catcard" onclick="_metricsTab('disk')" title="Open Disk">
       <div class="metrics-card-title">Disk${disk.path ? ' (' + esc(String(disk.path)) + ')' : ''}</div>
       <div class="metrics-card-value">${num(disk.free_gb, 1)}<span> GB free</span></div>
       <div class="metrics-card-sub">${num(disk.used_gb, 1)} of ${num(disk.total_gb, 1)} GB — ${num(disk.percent, 0)}%</div>
       <div class="metrics-gauge"><div class="metrics-gauge-fill" style="width:${Math.min(100, disk.percent || 0)}%;background:${_hostStateColor(v.disk)};"></div></div>
-      <div style="font-size:var(--fs-3xs);color:var(--accent);margin-top:var(--space-1-5);">Disk Cleanup ›</div>
+      <div style="font-size:var(--fs-3xs);color:var(--accent);margin-top:var(--space-1-5);">See what is using it ›</div>
     </div>`;
   }
   html += '</div>';
@@ -81562,40 +81385,55 @@ function _reclaimStopPolling() {
   if (_reclaimTimer) { clearInterval(_reclaimTimer); _reclaimTimer = null; }
 }
 
+// Draw each part as it arrives. The page used to wait for all of it, and stayed
+// blank for as long as the slowest answer took (2026-12-25).
 async function _reclaimLoad() {
-  try {
-    const [scan, quar] = await Promise.all([
-      fetch(API + '/api/reclaim/scan/latest').then(r => r.ok ? r.json() : null).catch(() => null),
-      fetch(API + '/api/reclaim/quarantine').then(r => r.ok ? r.json() : null).catch(() => null),
-      _tierLoad(),
-    ]);
-    _reclaimScan = scan;
-    _reclaimQuarantine = quar;
-    _reclaimRender();
-    const st = scan?.scan?.status;
-    if (st === 'running' && !_reclaimTimer) _reclaimTimer = setInterval(_reclaimPoll, 1500);
-    if (st !== 'running') _reclaimStopPolling();
-    // Any terminal status, not just 'done'. A cancelled or interrupted scan
-    // still persists the tree it built before it stopped, and gating on 'done'
-    // meant the map silently never appeared for the two statuses that are most
-    // common here - the server restarts on every commit to this checkout.
-    if (st && st !== 'running' && !_reclaimTree) _reclaimLoadTree(null);
-  } catch (e) {
-    const el = document.getElementById('reclaim-content');
-    if (el) el.innerHTML = '<div style="color:var(--red);padding:var(--space-5);">Could not load reclaim data: ' + esc(String(e)) + '</div>';
+  const gen = ++_reclaimLoadGen, stale = () => gen !== _reclaimLoadGen;
+  const get = u => fetch(API + u).then(r => r.ok ? r.json() : null).catch(() => null);
+  _reclaimRender();
+  get('/api/reclaim/quarantine').then(q => { if (q && !stale()) { _reclaimQuarantine = q; _reclaimRender(); } });
+  _tierLoad().then(() => { if (!stale()) _reclaimRender(); });
+  if (!_reclaimTree) _reclaimLoadTree(_reclaimTreePath);
+  const latest = await get('/api/reclaim/scan/latest?ownership=0');
+  if (stale()) return;
+  if (!latest) {
+    // No scan yet and no answer look the same here; the quarantine answer tells them apart.
+    if (!_reclaimScan) { _reclaimScan = { none: true }; _reclaimRender(); }
+    return;
   }
+  const running = latest.scan?.status === 'running', map = latest.map_scan;
+  // A newer scan that is still running, or was cut off, has no map. Show the
+  // last complete one and say what happened to the newer.
+  const other = map && latest.scan && map.id !== latest.scan.id && latest.scan.status !== 'done';
+  _reclaimNewest = other || running ? latest.scan : null;
+  let shown = latest, url = '/api/reclaim/scan/latest';
+  if (other) {
+    url = '/api/reclaim/scan/' + encodeURIComponent(map.id);
+    shown = await get(url + '?ownership=0') || latest;
+    if (stale()) return;
+  }
+  // A refresh keeps the verdicts on screen until the new ones land.
+  if (!_reclaimScan?.scan || _reclaimScan.scan.id !== shown.scan?.id) _reclaimScan = shown;
+  _reclaimScan.volume_now = shown.volume_now || _reclaimScan.volume_now;
+  _reclaimRender();
+  if (running && !_reclaimTimer) _reclaimTimer = setInterval(_reclaimPoll, 1500);
+  if (!running) _reclaimStopPolling();
+  if (shown.ownership?.why_unmeasured !== 'skipped by ownership=0') { _reclaimScan = shown; _reclaimRender(); return; }
+  const checked = await get(url);
+  if (stale()) return;
+  if (checked) _reclaimScan = checked;
+  else showToast('Could not check which files are safe to remove. Refresh to try again.');
+  _reclaimRender();
 }
 
 async function _reclaimPoll() {
-  const r = await fetch(API + '/api/reclaim/scan/latest').then(r => r.ok ? r.json() : null).catch(() => null);
+  const r = await fetch(API + '/api/reclaim/scan/latest?ownership=0').then(r => r.ok ? r.json() : null).catch(() => null);
   if (!r) return;
-  const wasRunning = _reclaimScan?.scan?.status === 'running';
-  _reclaimScan = r;
-  _reclaimRender();
-  if (r.scan?.status !== 'running') {
-    _reclaimStopPolling();
-    if (wasRunning) { _reclaimTree = null; _reclaimLoadTree(null); showToast('Disk scan complete'); }
-  }
+  if (r.scan?.status === 'running') { _reclaimNewest = r.scan; _reclaimRender(); return; }
+  _reclaimStopPolling();
+  _reclaimNewest = null; _reclaimTree = null; _dskGrowth = null; _dskLive.clear();
+  showToast(r.scan?.status === 'done' ? 'Disk scan complete' : 'The disk scan stopped before it finished');
+  _reclaimLoad();
 }
 
 async function _reclaimStartScan() {
@@ -81610,28 +81448,81 @@ async function _reclaimStartScan() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast(d.error || 'Scan could not start'); }
     _reclaimSel = new Set();
-    await _reclaimLoad();
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Rescan'; }
+    _dskDrawn.delete('dsk-head');   // the button's own label changed, so draw it again
   }
+  await _reclaimLoad();
 }
 
 async function _reclaimCancelScan() {
-  const id = _reclaimScan?.scan?.id;
+  const id = (_reclaimNewest || _reclaimScan?.scan)?.id;
   if (!id) return;
   await fetch(API + '/api/reclaim/scan/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
   _reclaimLoad();
 }
 
+// The home folder, which the scan's map starts at.
+function _dskHome() { return _reclaimScan?.scan?.roots?.[0] || _dskHome.seen || ''; }
+function _dskShort(p) { const h = _dskHome(); return h && (p === h || p.startsWith(h + '/')) ? '~' + p.slice(h.length) : p; }
+
 async function _reclaimLoadTree(path) {
-  const id = _reclaimScan?.scan?.id;
-  if (!id) return;
-  const qs = path ? '?path=' + encodeURIComponent(path) : '';
-  _reclaimTree = await fetch(API + '/api/reclaim/tree/' + encodeURIComponent(id) + qs)
+  const get = id => fetch(API + '/api/reclaim/tree/' + encodeURIComponent(id) + (path ? '?path=' + encodeURIComponent(path) : ''))
     .then(r => r.ok ? r.json() : null).catch(() => null);
+  let t = await get('latest');
+  // Only a stopped scan exists: its partial map is better than none.
+  if (!t?.root && !path && _reclaimScan?.scan?.id) t = await get(_reclaimScan.scan.id) || t;
+  if ((path || '') !== (_reclaimTreePath || '')) return;   // another folder was opened meanwhile
+  if (!path && t?.root?.path) _dskHome.seen = t.root.path;
+  _reclaimTree = t || { root: null, children: [] };
+  _reclaimRender();
+  // Below what the scan kept: measure it now.
+  if (path && !(t?.children || []).length && !_dskLive.has(path)) _dskMeasure(path);
+}
+
+// Open a folder in the map. '' is the top. Goes through _navSubs.disk, so Back,
+// the address and a reload all land on the same folder.
+function _reclaimOpen(path) {
+  const home = _dskHome();
+  path = String(path || '').replace(/\/+$/, '');
+  if (path === '~' || path.startsWith('~/')) path = home + path.slice(1);
+  if (!path || path === home || home.startsWith(path + '/')) path = null;
+  if (path === _reclaimTreePath && _reclaimTree) { _dskLens = 'folders'; _reclaimRender(); return; }
   _reclaimTreePath = path;
+  _reclaimTree = null; _dskAllRows = false; _dskLens = 'folders';
+  _reclaimRender();
+  return _reclaimLoadTree(path);
+}
+
+async function _dskMeasure(path) {
+  _dskMeasuring = path;
+  _reclaimRender();
+  const r = await fetch(API + '/api/reclaim/folder?path=' + encodeURIComponent(path)).catch(() => null);
+  const d = r ? await r.json().catch(() => null) : null;
+  _dskLive.set(path, d && d.measured ? d : { failed: (d && d.error) || 'amux did not answer' });
+  if (_dskMeasuring === path) _dskMeasuring = null;
   _reclaimRender();
 }
+
+function _dskLensSet(lens) {
+  _dskLens = lens;
+  _reclaimRender();
+  if (lens !== 'grew' || _dskGrowth) return;
+  fetch(API + '/api/reclaim/growth/latest').then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(d => { _dskGrowth = d || { measured: false, why_unmeasured: 'the comparison did not load', grew: [] }; _reclaimRender(); });
+}
+
+// The row's shared ⋯ menu, with the disk's own steps on top. Its Delete and
+// Rename act at once and skip the ownership checks, so they are left out here.
+function _dskMenu(btn) {
+  const path = btn.closest('[data-path]').dataset.path, dir = btn.closest('[data-path]').dataset.dir === '1';
+  const lead = [];
+  if (dir) lead.push({ label: 'Open in Files', run: () => { switchView('files'); loadFiles(path); } },
+    { label: 'Measure again now', run: () => { _reclaimOpen(path); if (_dskMeasuring !== path) _dskMeasure(path); } });
+  else lead.push({ label: 'Open file', run: () => openFilePreview(path) });
+  if (_dskCanRemove(path, btn.closest('[data-path]').dataset.guard)) lead.push({ label: 'Move to quarantine…', run: () => _reclaimQuarantineSelected([path]) });
+  _showFilesMenu(path, btn, dir ? 'dir' : 'file', { lead, omit: ['rename', 'delete'] });
+}
+function _dskCanRemove(path, guard) { return !guard && !_reclaimIsProtectedPath(path); }
 
 function _reclaimToggle(path) {
   if (_reclaimSel.has(path)) _reclaimSel.delete(path);
@@ -81653,31 +81544,38 @@ function _reclaimSelectCategory(cat) {
   _reclaimRender();
 }
 
-async function _reclaimQuarantineSelected() {
-  const paths = [..._reclaimSel].filter(p => !_reclaimIsProtectedPath(p));
+async function _reclaimQuarantineSelected(only) {
+  const paths = only || _reclaimSelPaths();
   if (!paths.length) return;
-  const est = (_reclaimScan?.findings || []).filter(f => _reclaimSel.has(f.path))
-    .reduce((a, f) => a + (f.bytes || 0), 0);
-  const msg = 'Move ' + paths.length + ' item(s) to quarantine?\n\n'
-    + 'Estimated size: ' + _fmtBytes(est) + '\n\n'
-    + 'Nothing is deleted. Files move to ~/.amux/quarantine and can be restored '
-    + 'with one click. Space is NOT returned until you purge the batch.\n\n'
-    + paths.slice(0, 12).join('\n') + (paths.length > 12 ? '\n…and ' + (paths.length - 12) + ' more' : '');
-  if (!(await showConfirm(msg))) return;
+  const f = new Map((_reclaimScan?.findings || []).map(x => [x.path, x.bytes || 0]));
+  const est = paths.reduce((a, p) => a + (f.get(p) ?? _dskSize.get(p) ?? 0), 0);
+  const msg = 'Move ' + paths.length + ' item' + (paths.length === 1 ? '' : 's') + ' to quarantine?\n\n'
+    + 'About ' + _fmtBytes(est) + '. Nothing is deleted yet: you can restore it with one click, '
+    + 'and the space comes back when you delete it from quarantine.\n\n'
+    + 'Anything a running worker or a git repo still needs is left where it is.\n\n'
+    + paths.slice(0, 12).map(_dskShort).join('\n') + (paths.length > 12 ? '\n…and ' + (paths.length - 12) + ' more' : '');
+  if (!(await showConfirm(msg, 'Move to quarantine'))) return;
+  showToast('Moving ' + paths.length + ' item' + (paths.length === 1 ? '' : 's') + '…');
   const r = await fetch(API + '/api/reclaim/quarantine', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths, scan_id: _reclaimScan?.scan?.id }),
-  });
-  const d = await r.json().catch(() => ({}));
-  if (d.refused && d.refused.length) {
-    await showAlert('Staged ' + (d.moved || 0) + ' item(s).\n\nRefused ' + d.refused.length + ':\n'
-      + d.refused.map(x => x.path + ': ' + x.reason).join('\n'));
-  } else {
-    showToast('Staged ' + (d.moved || 0) + ' item(s) · ' + _fmtBytes(d.bytes || 0));
-  }
-  _reclaimSel = new Set();
+  }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { showToast('Nothing was moved: ' + (d.error || 'amux did not answer'), 'error'); return; }
+  paths.forEach(p => _reclaimSel.delete(p));
+  // The map lists what is there now, so read this folder again.
+  _dskLive.clear(); _reclaimTree = null; _dskGrowth = null;
   _reclaimLoad();
+  if (_dskLens === 'grew') _dskLensSet('grew');
+  if (d.refused && d.refused.length) {
+    await showAlert('Moved ' + (d.moved || 0) + '. Left ' + d.refused.length + ' where they are:\n\n'
+      + d.refused.map(x => _dskShort(x.path) + ': ' + x.reason).join('\n'));
+  }
+  if (!(d.moved > 0) || !d.batch_id) return;
+  if (await showConfirm(_fmtBytes(d.bytes || 0) + ' is in quarantine and still uses the disk.\n\nDelete it for good now, or keep it there so you can restore it?', 'Delete for good', true)) {
+    await _reclaimPurgeConfirmed(d.batch_id);
+  } else showToast('Kept in quarantine. Restore or delete it further down this page.');
 }
 
 async function _reclaimRestore(batchId) {
@@ -81705,6 +81603,9 @@ async function _reclaimPurge(batchId, bytes) {
     + 'Size: ' + _fmtBytes(bytes) + '\n\n'
     + 'This cannot be undone. Restore will no longer be possible.';
   if (!(await showConfirm(msg, 'Delete', true))) return;
+  await _reclaimPurgeConfirmed(batchId);
+}
+async function _reclaimPurgeConfirmed(batchId) {
   if ((await showPrompt('Type PURGE to confirm permanent deletion:', '', '', { trim: false })) !== 'PURGE') { showToast('Cancelled'); return; }
   const r = await fetch(API + '/api/reclaim/quarantine/' + encodeURIComponent(batchId)
     + '?confirm=' + encodeURIComponent(batchId), { method: 'DELETE' });
@@ -81795,11 +81696,11 @@ function _reclaimTreemapSvg(nodes, w, h) {
     const name = (r.path || '').split('/').pop() || r.path;
     const color = _KIND_COLORS[r.kind || 'other'] || _KIND_COLORS.other;
     const showLabel = r.w > 54 && r.h > 22;
-    const t = esc(name + ' — ' + _fmtBytes(r.bytes));
-    return `<g class="tm-cell" onclick="_reclaimLoadTree('${escJs(r.path)}')">
+    const t = esc(name + ', ' + _fmtBytes(r.bytes));
+    return `<g class="tm-cell" onclick="${r.dir === false ? 'openFilePreview' : '_reclaimOpen'}('${escJs(r.path)}')">
       <title>${t}</title>
       <rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${Math.max(0,r.w-1.5).toFixed(1)}" height="${Math.max(0,r.h-1.5).toFixed(1)}"
-            fill="${color}" fill-opacity="0.78" stroke="var(--bg)" stroke-width="1" rx="2"/>
+            fill="${color}" fill-opacity="0.92" stroke="var(--bg)" stroke-width="1" rx="2"/>
       ${showLabel ? `<text x="${(r.x+6).toFixed(1)}" y="${(r.y+15).toFixed(1)}" font-size="10.5" fill="var(--on-solid)" font-weight="600" pointer-events="none">${esc(name.slice(0,22))}</text>
       <text x="${(r.x+6).toFixed(1)}" y="${(r.y+27).toFixed(1)}" font-size="9.5" fill="var(--on-solid)" fill-opacity="0.82" pointer-events="none">${_fmtBytes(r.bytes)}</text>` : ''}
     </g>`;
@@ -81818,7 +81719,7 @@ function _reclaimRecsPanel(findings) {
   const row = r => {
     const st = _reclaimRecState(r);
     return `<label class="reclaim-rec${st !== 'none' ? ' on' : ''}" title="${esc(r.paths.length > 1 ? r.paths.length + ' paths' : r.paths[0])}">
-      <input type="checkbox"${st === 'all' ? ' checked' : ''}${st === 'some' ? ' data-partial="1"' : ''} onchange="_reclaimToggleRec('${escJs(r.key)}')">
+      <input type="checkbox"${_reclaimChecking() ? ' disabled' : ''}${st === 'all' ? ' checked' : ''}${st === 'some' ? ' data-partial="1"' : ''} onchange="_reclaimToggleRec('${escJs(r.key)}')">
       <span class="reclaim-rec-main"><span class="reclaim-rec-label">${esc(r.label)}</span>
         <code class="reclaim-rec-cmd">${esc(r.cmd || (r.paths.length > 1 ? 'quarantine ' + r.paths.length + ' paths' : 'quarantine ' + r.paths[0].replace(/^\/Users\/[^/]+/, '~')))}</code></span>
       <span class="reclaim-rec-size">${_fmtBytes(r.bytes)}</span>
@@ -81831,171 +81732,206 @@ function _reclaimRecsPanel(findings) {
       <span class="reclaim-rec-size">${_fmtBytes(f.bytes)}</span>
     </div>`;
   const list = (arr, cap) => arr.slice(0, cap).map(row).join('') +
-    (arr.length > cap ? `<div class="reclaim-rec-more">${arr.length - cap} more in Findings below</div>` : '');
-  const selBytes = (findings || []).filter(f => _reclaimSel.has(f.path)).reduce((a, f) => a + (f.bytes || 0), 0);
+    (arr.length > cap ? `<div class="reclaim-rec-more">${arr.length - cap} more in the full list below</div>` : '');
   return `<aside class="reclaim-recs">
     <div class="reclaim-recs-hdr"><div class="reclaim-recs-title">Recommendations</div>
-      <div class="reclaim-recs-sub">Tick items to build a cleanup script. Nothing runs from here.</div></div>
+      <div class="reclaim-recs-sub">${_reclaimChecking() ? 'Checking what running workers and git repos still need…' : 'Tick what you want gone, then move it to quarantine from the bar below.'}</div></div>
     <div class="reclaim-recs-body">
       <div class="reclaim-recs-group"><span class="reclaim-chip safe">Safe to remove</span><span>${_fmtBytes(sum(recs.safe))}</span></div>
       ${recs.safe.length ? list(recs.safe, 12) : '<div class="reclaim-rec-more">Nothing regenerable found.</div>'}
       <div class="reclaim-recs-group"><span class="reclaim-chip review">Review first</span><span>${_fmtBytes(sum(recs.review))}</span></div>
       ${recs.review.length ? list(recs.review, 10) : '<div class="reclaim-rec-more">Nothing large needs review.</div>'}
       ${recs.protected.length ? `<div class="reclaim-recs-group"><span class="reclaim-chip protected" title="Owned by a running worker, a git repo or a worktree with unsaved work. Never selectable.">Protected</span><span>${_fmtBytes(recs.protected.reduce((a, f) => a + (f.bytes || 0), 0))}</span></div>
-      ${recs.protected.slice(0, 8).map(protRow).join('')}${recs.protected.length > 8 ? `<div class="reclaim-rec-more">${recs.protected.length - 8} more in Findings below</div>` : ''}` : ''}
+      ${recs.protected.slice(0, 8).map(protRow).join('')}${recs.protected.length > 8 ? `<div class="reclaim-rec-more">${recs.protected.length - 8} more in the full list below</div>` : ''}` : ''}
     </div>
     <div class="reclaim-recs-foot">
-      <span class="reclaim-recs-sel"><b>${_fmtBytes(selBytes)}</b> selected · ${_reclaimSel.size} item${_reclaimSel.size === 1 ? '' : 's'}</span>
+      <span class="reclaim-recs-sel"><b>${_fmtBytes(_reclaimSelBytes())}</b> selected · ${_reclaimSel.size} item${_reclaimSel.size === 1 ? '' : 's'}</span>
       <span class="reclaim-recs-btns">
-        <button class="btn" onclick="_reclaimSelectSafe()" data-repeatable>Select safe</button>
-        <button class="btn primary" onclick="_reclaimCopyScript()" data-repeatable${_reclaimSel.size ? '' : ' disabled'}>Copy script</button>
+        <button class="btn" onclick="_reclaimSelectSafe()" data-repeatable${_reclaimChecking() ? ' disabled' : ''}>Select safe</button>
+        <button class="btn" onclick="_reclaimCopyScript()" data-repeatable${_reclaimSel.size ? '' : ' disabled'}>Copy script</button>
       </span>
       ${_reclaimSel.size ? `<details class="reclaim-script"><summary>Show script</summary><pre>${esc(_reclaimScript())}</pre></details>` : ''}
     </div>
   </aside>`;
 }
 
+// The page is a fixed list of parts, and a part is redrawn only when its own
+// markup changed: a poll or a tick leaves everything else on screen alone, open
+// sections and half-typed fields included.
+const _DSK_PARTS = ['dsk-head', 'dsk-notes', 'dsk-split', 'dsk-actions', 'dsk-numbers', 'dsk-findings', 'dsk-quarantine', 'dsk-coverage', 'dsk-tiers', 'dsk-bar'];
+const _dskDrawn = new Map();
+function _dskPut(id, html) {
+  const el = document.getElementById(id);
+  if (!el || (_dskDrawn.get(id) === html && el.dataset.drawn)) return;
+  _dskDrawn.set(id, html);
+  el.dataset.drawn = '1';
+  el.innerHTML = html;
+}
+
 function _reclaimRender() {
   const el = document.getElementById('reclaim-content');
   if (!el) return;
+  if (!document.getElementById('dsk-head')) el.innerHTML = _DSK_PARTS.map(id => `<div id="${id}"></div>`).join('');
   const scan = _reclaimScan?.scan;
   const findings = _reclaimScan?.findings || [];
-  const totals = _reclaimScan?.totals || [];
   // A path that became protected since it was ticked (its worker started, its
   // worktree got a commit) leaves the selection rather than lingering in it.
   findings.forEach(f => { if (_reclaimProtected(f)) _reclaimSel.delete(f.path); });
-  let html = '';
 
-  // Header + volume state. Free space is read NOW (volume_now), not at the last
-  // scan: a 6-day-old "4.67 GB free, 0.3%" was shown on 2026-10-20 while the
-  // disk had 284 GB free.
+  _dskPut('dsk-head', _dskHeadHtml(scan));
+  _dskPut('dsk-notes', _dskNotesHtml(scan, findings));
+  _dskPut('dsk-split', scan || _reclaimTree?.root ? `<div class="reclaim-split"><div class="reclaim-split-main">${_dskAnalyzerHtml(scan)}</div>${
+    scan ? _reclaimRecsPanel(findings) : ''}</div>` : '');
+  const ready = scan || _reclaimScan?.none;
+  _dskPut('dsk-actions', ready ? _reclaimActionsPanel(findings) : '');
+  _dskPut('dsk-numbers', scan ? _dskNumbersHtml(scan, findings) : '');
+  _dskPut('dsk-findings', scan ? _dskFindingsHtml(findings) : '');
+  _dskPut('dsk-quarantine', _dskQuarantineHtml());
+  _dskPut('dsk-coverage', _dskCoverageHtml());
+  _dskPut('dsk-tiers', _tier || ready ? _tierPanel() : '');
+  _dskPut('dsk-bar', _dskBarHtml());
+  el.querySelectorAll('.reclaim-rec input[data-partial]').forEach(i => { i.indeterminate = true; });
+}
+
+// Free space is read NOW (volume_now), not at the last scan: a 6-day-old
+// "4.67 GB free, 0.3%" was shown on 2026-10-20 while the disk had 284 GB free.
+function _dskHeadHtml(scan) {
   const vol = _reclaimVolumeNow();
-  const hdrFree = vol?.measured ? vol.df_free : scan?.df_free;
-  const hdrTotal = vol?.measured ? vol.df_total : scan?.df_total;
-  const freePct = hdrTotal ? (hdrFree / hdrTotal * 100) : null;
-  const critical = freePct !== null && freePct < 10;
-  html += `<div class="metrics-hdr">
-    <div class="metrics-hdr-left">
-      <span class="metrics-hdr-title">Disk Cleanup</span>
-      ${hdrTotal ? `<span class="metrics-hostname" id="reclaim-free-now">${_fmtBytes(hdrFree)} free of ${_fmtBytes(hdrTotal)}${vol?.measured ? ' now' : ' at last scan'}</span>` : ''}
-      ${critical ? `<span style="color:var(--red);font-size:var(--fs-xs);font-weight:600;">${freePct.toFixed(1)}% free</span>` : ''}
-    </div>
-    <div style="display:flex;gap:var(--space-2);align-items:center;">
-      ${scan?.status === 'running'
-        ? `<button class="btn" onclick="_reclaimCancelScan()">Stop scan</button>`
-        : `<button class="btn" id="reclaim-scan-btn" onclick="_reclaimStartScan()">${scan ? 'Rescan' : 'Run scan'}</button>`}
-    </div>
-  </div>`;
+  const free = vol?.measured ? vol.df_free : scan?.df_free;
+  const total = vol?.measured ? vol.df_total : scan?.df_total;
+  const pct = total ? free / total * 100 : null;
+  const staged = vol?.staged_bytes || 0;
+  const running = _reclaimNewest?.status === 'running' || scan?.status === 'running';
+  return `<div class="metrics-hdr"><div class="metrics-hdr-left">
+      <span class="metrics-hdr-title">Disk</span>
+      ${total ? `<span class="dsk-free" id="reclaim-free-now">${_dskBytes(free)} free of ${_dskBytes(total)}${vol?.measured ? ' now' : ' at last scan'}</span>` : ''}
+      ${pct !== null && pct < 10 ? `<span class="dsk-low">${pct.toFixed(0)}% free</span>` : ''}
+    </div><div class="reclaim-actions-row">
+      ${staged > 0 ? `<button class="btn" onclick="document.getElementById('reclaim-staged-banner')?.scrollIntoView({behavior:'smooth',block:'center'})">${_dskBytes(staged)} in quarantine</button>` : ''}
+      ${running ? '<button class="btn" onclick="_reclaimCancelScan()">Stop scan</button>'
+        : `<button class="btn" id="reclaim-scan-btn" onclick="_reclaimStartScan()">${_icon('refresh-cw')} ${scan ? 'Rescan' : 'Run scan'}</button>`}
+    </div></div>
+    ${total ? `<div class="metrics-gauge dsk-gauge" role="img" aria-label="${(100 - pct).toFixed(0)}% used"><div class="metrics-gauge-fill ${pct < 10 ? 'high' : pct < 25 ? 'mid' : 'low'}" style="width:${(100 - pct).toFixed(1)}%"></div></div>` : ''}`;
+}
 
-  // With a scan, the tiers panel follows the scan's own warnings: above them
-  // it pushed the snapshot note below a phone's fold (reclaim-snapshot-context,
-  // red on 3189c6825).
-  if (!scan) html += _tierPanel();
-  if (!scan) html += _reclaimActionsPanel(findings);
-
+// What to know about the scan before trusting the numbers, one line each: the
+// map has to stay in the first screen.
+function _dskNotesHtml(scan, findings) {
   if (!scan) {
-    html += `<div class="reclaim-empty">
-      <div style="font-weight:600;margin-bottom:var(--space-1-5);">No scan yet</div>
-      <div style="font-size:var(--fs-md);color:var(--dim);line-height:1.6;max-width:620px;">
-        Walks your home directory plus the dev-tool stores that live outside it, and ranks what can be
-        reclaimed. The scan is read-only and runs at background I/O priority so it does not compete
-        with the amux server for disk. Nothing is deleted without you selecting it.
-      </div>
-    </div>`;
-    el.innerHTML = html;
-    return;
+    if (_reclaimScan?.none) return `<div class="reclaim-empty"><b>No scan yet</b><p class="ui-help">A scan reads your home folder and the temp folders and shows what uses the space.
+      It only reads, and it runs in the background. Nothing is deleted unless you pick it.</p></div>`;
+    return _reclaimTree?.root ? '' : '<div class="metrics-loading">Reading the last disk scan…</div>';
   }
+  const day = t => new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const note = (title, body) => `<details class="reclaim-warn"><summary>${title}</summary><div>${body}</div></details>`;
+  let h = '';
+  const run = _reclaimNewest?.status === 'running' ? _reclaimNewest : scan.status === 'running' ? scan : null;
+  if (run) h += `<div class="reclaim-progress" id="reclaim-progress"><div class="reclaim-spinner"></div><div class="dsk-grow">
+      <b>Scanning: ${(run.files_walked || 0).toLocaleString()} files, ${_dskBytes(run.bytes_seen || 0)} so far</b>
+      <div class="reclaim-curpath">${run.current_phase ? esc(run.current_phase) + ' · ' : ''}${esc(run.current_path || '')}</div></div></div>`;
+  else if (_reclaimNewest) h += note(`The scan on ${day(_reclaimNewest.started_at)} did not finish. This is the one from ${day(scan.finished_at || scan.started_at)}.`,
+    esc(_reclaimNewest.error || 'It was stopped.') + ' Open any folder to measure it as it is now, or rescan for a fresh map.');
+  // A stall is a folder that stopped answering, not a restart, and is named so.
+  if (scan.status === 'stalled') h += note('The scan stopped on one folder that did not answer', esc(scan.error || '')
+    + ` It covers the ${(scan.dirs_walked || 0).toLocaleString()} folders read before that. A folder is skipped only after it hangs a second scan.`);
+  // With a map, the walk finished whatever its label says (mapped_scan, reclaim.rs).
+  if ((scan.status === 'interrupted' || (scan.status === 'cancelled' && scan.error)) && _reclaimScan.map_scan?.id !== scan.id)
+    h += note('The scan did not finish, so these results are partial', esc(scan.error || 'It was cancelled.')
+      + ` ${(scan.dirs_walked || 0).toLocaleString()} folders were read. Rescan for a complete picture.`);
+  if (scan.snapshot_count == null) h += note('Local snapshot status unavailable', `The scan could not measure local snapshots. This does not mean there are none.
+      Check backup status and free space before deciding on further deletion.`);
+  else if (findings.some(f => f.category === 'snapshot')) h += note(`${scan.snapshot_count} local snapshots observed`, `Snapshots may retain blocks shared with deleted files.
+      Their count does not show how much space they hold or how long a backup disk has been absent. macOS can remove snapshots as they age or storage is needed.
+      Check backup status and remeasure free space before deciding on further deletion.`);
+  return h;
+}
 
-  // Progress
-  if (scan.status === 'running') {
-    html += `<div class="reclaim-progress">
-      <div class="reclaim-spinner"></div>
-      <div style="flex:1;min-width:0;">
-        <div style="font-size:var(--fs-lg);font-weight:600;margin-bottom:var(--space-0-5);">Scanning…</div>
-        <div style="font-size:var(--fs-sm);color:var(--dim);">
-          ${(scan.dirs_walked||0).toLocaleString()} folders · ${(scan.files_walked||0).toLocaleString()} files · ${_fmtBytes(scan.bytes_seen)} seen
-        </div>
-        <div class="reclaim-curpath">${scan.current_phase ? `<b>${esc(scan.current_phase)}</b> · ` : ''}${esc(scan.current_path || '')}</div>
-      </div>
-    </div>`;
+const _DSK_ROWS = 12;
+function _dskAnalyzerHtml(scan) {
+  const seg = (id, label) => `<button aria-pressed="${_dskLens === id}" onclick="_dskLensSet('${id}')">${label}</button>`;
+  const at = scan && (scan.finished_at || scan.started_at);
+  let h = `<div class="dsk-an-head"><h2>What is using the disk</h2><div class="art-seg" role="group" aria-label="Show">${seg('folders', 'Folders')}${seg('grew', 'What grew')}</div></div>`;
+  return h + (_dskLens === 'grew' ? _dskGrewHtml() : _dskFoldersHtml(at));
+}
+
+// The disk's sizes: whole terabytes read as terabytes.
+function _dskBytes(b) { return b >= 1099511627776 ? (b / 1099511627776).toFixed(2) + ' TB' : b >= 10737418240 ? (b / 1073741824).toFixed(0) + ' GB' : _fmtBytes(b || 0); }
+function _dskAgo(t) { return _metricsRelTime(new Date(t * 1000).toISOString()); }
+
+// One row: tick it, open it, see its share and what changed, or its ⋯ menu.
+// Not a file-view row (_feBuildRow): that one has no share bar, no change and
+// no reason a row cannot be removed. The path bar and the menu are the shared ones.
+function _dskRow(c, whole, label) {
+  const dir = c.dir !== false, name = label || c.path.split('/').pop() || c.path;
+  const why = c.guard || (_reclaimScan?.findings || []).find(f => f.path === c.path)?.protected?.reason || '';
+  const pct = whole > 0 ? c.bytes / whole * 100 : 0;
+  if (c.bytes) _dskSize.set(c.path, c.bytes);
+  const diff = c.grew != null ? c.grew : c.prev_bytes != null ? c.bytes - c.prev_bytes : null;
+  const change = diff == null || Math.abs(diff) < 104857600 ? '' : `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${_dskBytes(Math.abs(diff))}</span>`;
+  const sub = [c.file_count != null ? c.file_count.toLocaleString() + (c.file_count === 1 ? ' file' : ' files') : '',
+    c.kind && c.kind !== 'other' ? 'mostly ' + c.kind : '', c.mtime ? 'changed ' + _dskAgo(c.mtime) : '', why ? 'kept: ' + why : ''].filter(Boolean).join(' · ');
+  return `<div class="dsk-row${_reclaimSel.has(c.path) ? ' on' : ''}" data-path="${esc(c.path)}" data-dir="${dir ? 1 : 0}" data-guard="${esc(why)}">
+    <label class="dsk-tick" title="${esc(why ? 'Cannot be removed: ' + why : 'Select')}"><input type="checkbox" aria-label="Select ${esc(name)}"${why ? ' disabled' : ''}${_reclaimSel.has(c.path) ? ' checked' : ''} onchange="_reclaimToggle('${escJs(c.path)}')"></label>
+    <button class="btn btn-text dsk-name" onclick="${dir ? '_reclaimOpen' : 'openFilePreview'}('${escJs(c.path)}')"><span class="dsk-label">${_icon(dir ? 'folder' : 'file')} ${esc(name)}</span><span class="dsk-sub">${esc(sub)}</span>
+      <span class="dsk-share"><i style="width:${Math.min(100, pct).toFixed(1)}%;background:${_KIND_COLORS[c.kind || 'other'] || _KIND_COLORS.other}"></i></span></button>
+    <span class="dsk-size"><b>${c.measured === false && !c.bytes ? 'not measured' : (c.measured === false ? 'over ' : '') + _dskBytes(c.bytes)}</b>${change || (pct >= 1 && c.grew == null ? `<span>${pct.toFixed(0)}%</span>` : '')}</span>
+    <button class="fe-menu-btn dsk-more" title="Options" aria-label="Options for ${esc(name)}" onclick="_dskMenu(this)">⋯</button></div>`;
+}
+
+function _dskFoldersHtml(at) {
+  const path = _reclaimTreePath || _dskHome(), live = _reclaimTreePath && _dskLive.get(_reclaimTreePath), ok = live && !live.failed;
+  const src = ok ? live : _reclaimTree, busy = _dskMeasuring && _dskMeasuring === _reclaimTreePath;
+  const kids = (src?.children || []).slice(), whole = src?.root?.bytes || kids.reduce((a, c) => a + (c.bytes || 0), 0);
+  const roots = (_reclaimScan?.scan?.roots || []).filter(r => r !== _dskHome());
+  const compared = !ok && _reclaimTree?.compared_with?.finished_at;
+  let h = `<div class="reclaim-mapbar"><div class="fe-breadcrumb">${_feCrumbsHtml(path || '/', '_reclaimOpen')}</div>
+      ${whole ? `<b>${_dskBytes(whole)}</b>` : ''}
+      ${_reclaimTreePath ? `<button class="btn" onclick="_dskMeasure(_reclaimTreePath)"${busy ? ' disabled' : ''}>${busy ? 'Measuring…' : 'Measure now'}</button>` : ''}</div>
+    <div class="ui-help dsk-asof">${ok ? 'Measured ' + _dskAgo(live.at) + (live.complete ? '' : '. It ran out of time, so some sizes are missing or low')
+      : at ? 'Sizes from the scan ' + _dskAgo(at) + (compared ? ', changes since ' + new Date(compared * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '') : ''}</div>`;
+  if (live?.failed && !kids.length) return h + `<div class="metrics-failed">This folder was not measured: ${esc(live.failed)}.</div>`;
+  if (!kids.length) {
+    if (busy || !_reclaimTree) return h + `<div class="metrics-loading">${busy ? 'Measuring this folder. Up to 20 seconds.' : 'Opening…'}</div>`;
+    return h + `<div class="metrics-loading">${_reclaimTreePath ? 'This folder is empty.' : 'This scan has no map. Rescan to draw one.'}</div>`;
   }
+  // Laid out at the size it takes, so the viewBox and the box agree.
+  const phone = window.innerWidth <= 600, pane = (document.getElementById('metrics-pane-disk')?.clientWidth || 900) - (phone ? 24 : 32);
+  const w = Math.round(Math.max(280, pane - (window.innerWidth > 1100 ? 376 : 0))), big = kids.filter(c => c.bytes > whole * 0.002).slice(0, 60);
+  const kinds = new Set(big.map(c => c.kind || 'other'));
+  h += `<div class="reclaim-map">${_reclaimTreemapSvg(big, w, phone ? 180 : 260)}</div>
+    <div class="reclaim-legend">${Object.entries(_KIND_COLORS).filter(([k]) => kinds.has(k)).map(([k, c]) => `<span class="reclaim-legend-item"><i style="background:${c}"></i>${k}</span>`).join('')}</div>`;
+  const shown = _dskAllRows ? kids : kids.slice(0, _DSK_ROWS), left = kids.slice(shown.length);
+  h += `<div class="dsk-rows">${shown.map(c => _dskRow(c, whole)).join('')}</div>`;
+  if (left.length) h += `<button class="btn metrics-show-all" onclick="_dskAllRows=true;_reclaimRender()">Show ${left.length} smaller (${_dskBytes(left.reduce((a, c) => a + (c.bytes || 0), 0))})</button>`;
+  const rest = whole - kids.reduce((a, c) => a + (c.bytes || 0), 0) - (src.gone_bytes || 0);
+  const foot = [];
+  if (src.gone) foot.push(`${src.gone} folder${src.gone === 1 ? '' : 's'} (${_dskBytes(src.gone_bytes)}) went away since the scan`);
+  if (!ok && rest > whole * 0.01) foot.push(`${_dskBytes(rest)} is in files directly in this folder`);
+  if (src.more) foot.push(`${src.more} smaller items (${_dskBytes(src.more_bytes)}) are not listed`);
+  if (src.stepped_over?.length) foot.push('not read, because macOS asks you first: ' + src.stepped_over.map(_dskShort).join(', '));
+  if (foot.length) h += `<div class="ui-help">${esc(foot.join('. '))}.</div>`;
+  // The scan's other roots are outside home, so no folder above leads to them.
+  if (!_reclaimTreePath && roots.length) h += `<div class="dsk-roots"><span class="ui-help">Also scanned</span>${roots.map(r => `<button class="btn" onclick="_reclaimOpen('${escJs(r)}')">${_icon('folder')} ${esc(r)}</button>`).join('')}</div>`;
+  return h;
+}
 
-  // A scan the watchdog declared stuck. This is a different failure from
-  // "interrupted" and must not be shown as one: nothing restarted, a directory
-  // stopped answering, and the walk thread is still parked in the kernel on it.
-  if (scan.status === 'stalled') {
-    html += `<div class="reclaim-warn">
-      <div style="font-weight:600;margin-bottom:var(--space-1);">${_icon('triangle-alert', 'ic-warn')} Scan stalled on one directory</div>
-      <div style="font-size:var(--fs-base);line-height:1.55;">
-        ${esc(scan.error || '')}
-        <div style="margin-top:var(--space-1-5);">
-          Recorded below. A directory is only stepped over after it hangs a second scan,
-          because one quiet spell on a loaded machine is contention rather than a broken folder.
-          Results cover ${(scan.dirs_walked||0).toLocaleString()} folders walked before the stall.
-        </div>
-      </div>
-    </div>`;
-  }
+function _dskGrewHtml() {
+  const g = _dskGrowth;
+  if (!g) return '<div class="metrics-loading">Comparing the last two scans…</div>';
+  if (!g.measured) return `<div class="metrics-card reclaim-safe-text">Nothing to compare: ${esc(g.why_unmeasured || 'not measured')}.</div>`;
+  const scan = _reclaimScan?.scan, v = _reclaimVolumeNow();
+  const since = scan?.df_free != null && v?.measured ? scan.df_free - v.df_free : 0;
+  const top = Math.max(1, ...g.grew.map(x => x.grew));
+  return `<div class="ui-help dsk-asof">Folders that grew between the scan ${esc(_dskAgo(g.compared_with.finished_at))} and the one ${scan ? esc(_dskAgo(scan.finished_at || scan.started_at)) : 'after it'}, biggest first.${
+      since > 10737418240 ? ` <b>Another ${_dskBytes(since)} has filled up since then: rescan to see where.</b>` : ''}</div>`
+    + (g.grew.length ? `<div class="dsk-rows">${(_dskAllRows ? g.grew : g.grew.slice(0, _DSK_ROWS)).map(x => _dskRow(x, top, _dskShort(x.path))).join('')}</div>`
+      + (!_dskAllRows && g.grew.length > _DSK_ROWS ? `<button class="btn metrics-show-all" onclick="_dskAllRows=true;_reclaimRender()">Show ${g.grew.length - _DSK_ROWS} more</button>` : '')
+      : '<div class="metrics-card reclaim-safe-text">Nothing grew by more than 256 MB.</div>');
+}
 
-  // An interrupted scan must say so. The server restarts on every commit to
-  // the shared checkout, so a scan dying mid-walk is common, and a UI that
-  // kept spinning would read as "still working" forever.
-  if (scan.status === 'interrupted' || (scan.status === 'cancelled' && scan.error)) {
-    html += `<div class="reclaim-warn">
-      <div style="font-weight:600;margin-bottom:var(--space-1);">Scan did not finish</div>
-      <div style="font-size:var(--fs-base);line-height:1.55;">
-        ${esc(scan.error || 'The scan was cancelled.')}
-        Results below are partial: ${(scan.dirs_walked||0).toLocaleString()} folders were walked before it stopped.
-        Run it again to get a complete picture.
-      </div>
-    </div>`;
-  }
-
-  // Snapshot warning: the thing that makes cleanup look broken.
-  const snapFinding = findings.find(f => f.category === 'snapshot');
-  if (scan.snapshot_count == null) {
-    html += `<div class="reclaim-warn">
-      <div style="font-weight:600;margin-bottom:var(--space-1);">Local snapshot status unavailable</div>
-      <div style="font-size:var(--fs-base);line-height:1.55;">
-        The scan could not measure local snapshots. This does not mean there are none.
-        Remeasure backup status and free space before deciding on further deletion.
-      </div>
-    </div>`;
-  } else if (snapFinding) {
-    html += `<div class="reclaim-warn">
-      <div style="font-weight:600;margin-bottom:var(--space-1);">${scan.snapshot_count} local snapshots observed</div>
-      <div style="font-size:var(--fs-base);line-height:1.55;">
-        Snapshots may retain blocks shared with deleted files. Their count does not show
-        how much space they hold or how long a backup disk has been absent.
-        macOS can remove snapshots as they age or storage is needed.
-        Check backup status and remeasure free space before deciding on further deletion.
-      </div>
-    </div>`;
-  }
-
-  html += _tierPanel();
-
-  // What the scan did NOT look at. Shown next to the results rather than
-  // behind a separate view, because a home-directory total that silently omits
-  // a subtree is a confident wrong answer — the reader has to be able to see
-  // the hole to weigh the number.
-  const skipped = _reclaimScan?.skipped || [];
-  if (skipped.length) {
-    html += `<div class="reclaim-skips">
-      <div style="font-weight:600;margin-bottom:var(--space-1);">Coverage notes (${skipped.length})</div>
-      ${skipped.map(s => `<div class="reclaim-skip-row">
-        <span class="reclaim-skip-reason ${s.active ? 'bad' : ''}">${esc(s.active ? 'skipped' : 'watching')}</span>
-        <code>${esc(s.path)}</code>
-        <span class="reclaim-skip-why">${esc(s.detail || '')}</span>
-        <button class="reclaim-minibtn" onclick="_reclaimUnskip('${escJs(s.path)}')" title="Try this directory again on the next scan">Re-include</button>
-      </div>`).join('')}
-    </div>`;
-  }
-
-  // After the scan's own status and warnings (those must stay in the first
-  // screen on a phone), before the numbers.
-  html += _reclaimActionsPanel(findings);
-
+function _dskNumbersHtml(scan, findings) {
+  const totals = _reclaimScan?.totals || [];
+  let html = '';
   // Headline: what is free, what the scan can vouch for, what needs a person,
   // and what it never looked at. "Not mapped" is the used space the scan did not
   // walk (system, apps, other volumes' clones): showing it keeps the other
@@ -82041,82 +81977,35 @@ function _reclaimRender() {
     html += '</div>';
   }
 
-  // Treemap beside the recommendations (stacked on narrow screens).
-  html += '<div class="reclaim-split"><div class="reclaim-split-main">';
-  // Treemap
-  if (_reclaimTree) {
-    const rootPath = _reclaimTree.root?.path || _reclaimTreePath || '~';
-    const parent = rootPath.includes('/') ? rootPath.slice(0, rootPath.lastIndexOf('/')) : null;
-    html += `<div class="metrics-section-title" style="margin-top:var(--space-4);">Disk map
-      <span style="text-transform:none;letter-spacing:0;font-weight:400;">(click a block to drill in)</span></div>`;
-    html += `<div class="reclaim-mapbar">
-      ${parent ? `<button class="btn reclaim-upbtn" onclick="_reclaimLoadTree('${escJs(parent)}')">${_icon('arrow-up')} up</button>` : ''}
-      <span class="reclaim-mappath">${esc(rootPath)}</span>
-      ${_reclaimTree.root ? `<span style="color:var(--dim);font-size:var(--fs-sm);">${_fmtBytes(_reclaimTree.root.bytes)}</span>` : ''}
-    </div>`;
-    // Lay the map out at the size it will actually occupy, so the viewBox and
-    // the box agree and nothing is letterboxed. Measured from the scroll pane
-    // (minus its 16px padding either side) rather than assumed.
-    const _mapW = Math.round(Math.max(300, Math.min(1200,
-      (document.getElementById('disk-view')?.clientWidth || document.getElementById('metrics-main')?.clientWidth || 900) - 32
-        - (window.innerWidth > 900 ? 376 : 0))));
-    const _mapH = window.innerWidth < 600 ? 300 : 340;
-    html += '<div class="reclaim-map">' + _reclaimTreemapSvg(_reclaimTree.children || [], _mapW, _mapH) + '</div>';
-    html += '<div class="reclaim-legend">' + Object.entries(_KIND_COLORS).map(([k, c]) =>
-      `<span class="reclaim-legend-item"><i style="background:${c}"></i>${k}</span>`).join('') + '</div>';
-  }
-  html += '</div>' + _reclaimRecsPanel(findings) + '</div>';
+  return html;
+}
 
-  // Findings table
+const _DSK_FINDINGS = 50;
+function _dskFindingsHtml(findings) {
   const shown = _reclaimCat ? findings.filter(f => f.category === _reclaimCat) : findings.filter(f => f.category !== 'snapshot');
-  const selBytes = findings.filter(f => _reclaimSel.has(f.path)).reduce((a, f) => a + (f.bytes || 0), 0);
-
-  html += `<div class="metrics-section-title" style="margin-top:var(--space-4);">
-    Findings${_reclaimCat ? ' — ' + esc(_RECLAIM_CATS[_reclaimCat]?.label || _reclaimCat) : ''}
-    <span style="text-transform:none;letter-spacing:0;font-weight:400;">(${shown.length})</span>
-    ${_reclaimCat ? `<button class="btn reclaim-minibtn" onclick="_reclaimSetCat(null)">clear filter</button>` : ''}
-    ${_reclaimCat && _RECLAIM_CATS[_reclaimCat]?.safe ? `<button class="btn reclaim-minibtn" onclick="_reclaimSelectCategory('${escJs(_reclaimCat)}')">select all regenerable</button>` : ''}
-  </div>`;
-
-  if (_reclaimSel.size) {
-    html += `<div class="reclaim-actionbar">
-      <span><b>${_reclaimSel.size}</b> selected · <b>${_fmtBytes(selBytes)}</b> <span style="color:var(--dim);">(estimated)</span></span>
-      <span style="display:flex;gap:var(--space-2);">
-        <button class="btn" onclick="_reclaimSel=new Set();_reclaimRender()">Clear</button>
-        <button class="btn reclaim-danger" onclick="_reclaimQuarantineSelected()">Move to quarantine…</button>
-      </span>
-    </div>`;
-  }
-
-  html += '<div class="metrics-table-wrap"><table class="metrics-table"><thead><tr>';
-  html += '<th style="width:28px;"></th><th>Path</th><th>Category</th><th>Size</th><th>Files</th><th>Detail</th>';
-  html += '</tr></thead><tbody>';
-  if (!shown.length) {
-    html += '<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:var(--space-5);">'
-      + (scan.status === 'running' ? 'Scan in progress…' : 'Nothing found in this category.') + '</td></tr>';
-  } else {
-    shown.slice(0, 400).forEach(f => {
-      const meta = _RECLAIM_CATS[f.category] || { label: f.category };
-      const checked = _reclaimSel.has(f.path) ? ' checked' : '';
-      const prot = _reclaimProtected(f);
-      html += `<tr class="${prot ? 'reclaim-row-protected' : (_reclaimSel.has(f.path) ? 'row-selected' : '')}"${prot ? ` data-protected="${esc(f.protected.class || '')}"` : ''}>
-        <td>${prot
-          ? `<input type="checkbox" disabled title="${esc(f.protected.reason || 'protected')}" aria-label="Protected, cannot be selected">`
-          : `<input type="checkbox"${checked} onchange="_reclaimToggle('${escJs(f.path)}')">`}</td>
-        <td style="font-family:var(--font-mono);font-size:var(--fs-sm);word-break:break-all;">${esc(f.path)}${prot
-          ? `<div class="reclaim-protected-why"><span class="reclaim-chip protected">Protected</span> ${esc(f.protected.reason || f.protected.class || '')}</div>` : ''}</td>
-        <td style="font-size:var(--fs-sm);">${esc(meta.label)}${f.regenerable ? '' : (' <span style="color:var(--yellow);" title="Not regenerable. Review before removing.">' + _icon('triangle-alert', 'ic-warn') + '</span>')}</td>
-        <td style="font-weight:600;">${_fmtBytes(f.bytes)}</td>
-        <td style="font-size:var(--fs-sm);color:var(--dim);">${(f.file_count||0).toLocaleString()}</td>
-        <td style="font-size:var(--fs-xs);color:var(--dim);">${esc(f.detail || '')}</td>
-      </tr>`;
-    });
-  }
+  const listed = shown.slice(0, _dskAllFindings ? 400 : _DSK_FINDINGS), wait = _reclaimChecking() ? ' disabled' : '';
+  let html = `<div class="metrics-section-title">Everything the scan found${_reclaimCat ? ', ' + esc(_RECLAIM_CATS[_reclaimCat]?.label || _reclaimCat) : ''} (${shown.length})
+    ${_reclaimCat ? '<button class="btn reclaim-minibtn" onclick="_reclaimSetCat(null)">Clear filter</button>' : ''}
+    ${_reclaimCat && _RECLAIM_CATS[_reclaimCat]?.safe ? `<button class="btn reclaim-minibtn" onclick="_reclaimSelectCategory('${escJs(_reclaimCat)}')"${wait}>Select all regenerable</button>` : ''}</div>`;
+  if (!shown.length) return html + '<div class="metrics-card reclaim-safe-text">Nothing here.</div>';
+  html += '<div class="metrics-table-wrap"><table class="metrics-table dsk-findings"><thead><tr><th></th><th>Path</th><th class="num">Size</th><th>What it is</th></tr></thead><tbody>';
+  listed.forEach(f => {
+    const meta = _RECLAIM_CATS[f.category] || { label: f.category }, prot = _reclaimProtected(f), on = _reclaimSel.has(f.path);
+    html += `<tr class="${prot ? 'reclaim-row-protected' : on ? 'row-selected' : ''}"${prot ? ` data-protected="${esc(f.protected.class || '')}"` : ''}>
+      <td>${prot ? `<input type="checkbox" disabled title="${esc(f.protected.reason || 'protected')}" aria-label="Protected, cannot be selected">`
+        : `<input type="checkbox" aria-label="Select ${esc(f.path)}"${wait}${on ? ' checked' : ''} onchange="_reclaimToggle('${escJs(f.path)}')">`}</td>
+      <td class="dsk-path">${esc(_dskShort(f.path))}${prot ? `<div class="reclaim-protected-why"><span class="reclaim-chip protected">Protected</span> ${esc(f.protected.reason || f.protected.class || '')}</div>` : ''}</td>
+      <td class="num"><b>${_fmtBytes(f.bytes)}</b></td>
+      <td class="dsk-what">${esc(meta.label)}${f.regenerable ? '' : ' · review first'}<div class="ui-help">${esc(f.detail || '')}</div></td></tr>`;
+  });
   html += '</tbody></table></div>';
-  if (shown.length > 400) {
-    html += `<div style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-1-5);">Showing the 400 largest of ${shown.length}. Narrow with a category filter to see the rest.</div>`;
-  }
+  if (listed.length < shown.length) html += _dskAllFindings ? '<div class="ui-help">The 400 largest are listed. Filter by category to see the rest.</div>'
+    : `<button class="btn metrics-show-all" onclick="_dskAllFindings=true;_reclaimRender()">Show ${shown.length - listed.length} more</button>`;
+  return html;
+}
 
+function _dskQuarantineHtml() {
+  let html = '';
   // Quarantine ledger
   const batches = (_reclaimQuarantine?.batches || []).filter(b => b.status !== 'purged' || b.item_count);
   if (batches.length) {
@@ -82150,9 +82039,43 @@ function _reclaimRender() {
       nothing until purge, and snapshots can hold the blocks after that.</div>`;
   }
 
-  el.innerHTML = html;
-  el.querySelectorAll('.reclaim-rec input[data-partial]').forEach(i => { i.indeterminate = true; });
+  return html;
 }
+
+// What the scan did not look at: a total that leaves a folder out without
+// saying so is a confident wrong answer.
+function _dskCoverageHtml() {
+  let html = '';
+  const skipped = _reclaimScan?.skipped || [];
+  if (skipped.length) {
+    html += `<div class="reclaim-skips">
+      <div style="font-weight:600;margin-bottom:var(--space-1);">Coverage notes (${skipped.length})</div>
+      ${skipped.map(s => `<div class="reclaim-skip-row">
+        <span class="reclaim-skip-reason ${s.active ? 'bad' : ''}">${esc(s.active ? 'skipped' : 'watching')}</span>
+        <code>${esc(s.path)}</code>
+        <span class="reclaim-skip-why">${esc(s.detail || '')}</span>
+        <button class="reclaim-minibtn" onclick="_reclaimUnskip('${escJs(s.path)}')" title="Try this directory again on the next scan">Re-include</button>
+      </div>`).join('')}
+    </div>`;
+  }
+
+  return html;
+}
+
+// The selection, from anywhere on the page, and the one step that acts on it.
+function _dskBarHtml() {
+  const n = _reclaimSelPaths().length;
+  if (!n) return '';
+  return `<div class="reclaim-actionbar"><span><b>${n}</b> selected · about <b>${_fmtBytes(_reclaimSelBytes())}</b></span>
+    <span class="reclaim-actions-row"><button class="btn" onclick="_reclaimSel=new Set();_reclaimRender()">Clear</button>
+      <button class="btn reclaim-danger" onclick="_reclaimQuarantineSelected()">Move to quarantine…</button></span></div>`;
+}
+
+// The map is laid out in pixels, so a new width needs a new layout.
+addEventListener('resize', () => {
+  clearTimeout(_reclaimRender.t);
+  if (activeView === 'disk') _reclaimRender.t = setTimeout(_reclaimRender, 150);
+});
 
 function _reclaimVolumeNow() {
   return _reclaimScan?.volume_now || _reclaimQuarantine?.volume_now || null;
@@ -82217,7 +82140,7 @@ function _reclaimActionsPanel(findings) {
         <div class="reclaim-safe-head">Rebuildable files</div>
         <div class="reclaim-safe-text">Build output (node_modules, target, .venv and the like) and tool caches the last scan found.
           They are rebuilt or downloaded again on next use. Anything a running worker, a git repo or an open file owns is refused by the server.</div>
-        <button class="btn primary" id="reclaim-clean-safe" ${safeN ? '' : 'disabled'} onclick="_reclaimCleanSafe()">${safeN ? `Clean ${safeN} item${safeN === 1 ? '' : 's'} (${_fmtBytes(safeBytes)})` : 'Nothing rebuildable found'}</button>
+        <button class="btn primary" id="reclaim-clean-safe" ${safeN && !_reclaimChecking() ? '' : 'disabled'} onclick="_reclaimCleanSafe()">${_reclaimChecking() ? 'Checking what is safe…' : safeN ? `Clean ${safeN} item${safeN === 1 ? '' : 's'} (${_fmtBytes(safeBytes)})` : 'Nothing rebuildable found'}</button>
       </div>
       <div class="metrics-card reclaim-safe-card">
         <div class="reclaim-safe-head">Host cleanup</div>
@@ -82468,6 +82391,7 @@ async function _tierPoll() {
 function _tierRefresh() {
   const el = document.getElementById('tier-status');
   if (el) el.outerHTML = _tierStatusHtml();
+  _dskDrawn.delete('dsk-tiers');
 }
 
 // TB once past a terabyte: an 18 TB drive read as "18543.23 GB free".

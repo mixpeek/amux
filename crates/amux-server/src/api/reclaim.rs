@@ -45,6 +45,8 @@ pub fn routes() -> Router<AppState> {
         .route("/scan/{id}", axum::routing::get(get_scan))
         .route("/scan/{id}/cancel", axum::routing::post(cancel_scan))
         .route("/tree/{id}", axum::routing::get(get_tree))
+        .route("/growth/{id}", axum::routing::get(get_growth))
+        .route("/folder", axum::routing::get(measure_folder))
         .route(
             "/quarantine",
             axum::routing::get(list_quarantine).post(create_quarantine),
@@ -830,10 +832,18 @@ pub(crate) struct DirLister {
 impl DirLister {
     pub(crate) fn new(quiet: std::time::Duration) -> Self {
         let (tx, rx) = Self::spawn();
-        DirLister { tx, rx, quiet, abandoned: 0 }
+        DirLister {
+            tx,
+            rx,
+            quiet,
+            abandoned: 0,
+        }
     }
 
-    fn spawn() -> (std::sync::mpsc::Sender<PathBuf>, std::sync::mpsc::Receiver<ListMsg>) {
+    fn spawn() -> (
+        std::sync::mpsc::Sender<PathBuf>,
+        std::sync::mpsc::Receiver<ListMsg>,
+    ) {
         let (req_tx, req_rx) = std::sync::mpsc::channel::<PathBuf>();
         let (res_tx, res_rx) = std::sync::mpsc::channel::<ListMsg>();
         let spawned = std::thread::Builder::new()
@@ -844,7 +854,10 @@ impl DirLister {
                     // Test hook: a directory that never answers, like the
                     // macOS-protected folders that hung real scans.
                     #[cfg(test)]
-                    if dir.file_name().is_some_and(|n| n == "NEVER_ANSWERS_FOR_TEST") {
+                    if dir
+                        .file_name()
+                        .is_some_and(|n| n == "NEVER_ANSWERS_FOR_TEST")
+                    {
                         std::thread::sleep(std::time::Duration::from_secs(30));
                     }
                     let it = match std::fs::read_dir(&dir) {
@@ -861,7 +874,9 @@ impl DirLister {
                         let name = e.file_name().to_string_lossy().to_string();
                         chunk.push((e.path(), name, e.metadata()));
                         if chunk.len() >= 256
-                            && res_tx.send(ListMsg::Chunk(std::mem::take(&mut chunk))).is_err()
+                            && res_tx
+                                .send(ListMsg::Chunk(std::mem::take(&mut chunk)))
+                                .is_err()
                         {
                             return;
                         }
@@ -875,7 +890,10 @@ impl DirLister {
                 }
             });
         if spawned.is_err() {
-            tracing::error!(verdict = "reclaim_readdir_thread_failed", "could not start the reclaim directory reader");
+            tracing::error!(
+                verdict = "reclaim_readdir_thread_failed",
+                "could not start the reclaim directory reader"
+            );
         }
         (req_tx, res_rx)
     }
@@ -1332,6 +1350,8 @@ fn subtree_totals(
             if md.is_dir() {
                 stack.push(entry.path());
             } else if seen.count(&md) {
+                let kind = kind_of(&entry.file_name().to_string_lossy());
+                *acc.kinds.entry(kind).or_default() += disk_bytes(&md);
                 acc.bytes += disk_bytes(&md);
                 acc.files += 1;
                 acc.newest_mtime = acc.newest_mtime.max(md.mtime());
@@ -1815,10 +1835,16 @@ fn run_scan(store: crate::db::SharedStore, scan_id: String, cfg: ScanCfg, cancel
         // overwrite the watchdog's verdict. A scan the watchdog declared
         // stalled stays stalled: the row that told the truth wins over the one
         // that arrived twenty minutes late claiming success.
+        //
+        // `interrupted` is different: it says "the scan thread did not survive",
+        // and this line running proves that it did. On 2026-12-18 a second
+        // server process reaped a live scan 3 s after it started; the walk went
+        // on for 13.5M files, wrote its whole tree, and stayed "interrupted".
         c.execute(
             "UPDATE reclaim_scans SET status=?2, finished_at=?3, dirs_walked=?4, files_walked=?5,
-                 bytes_seen=?6, current_path=NULL, current_phase=NULL, df_free=?7, snapshot_count=?8
-             WHERE id=?1 AND status='running'",
+                 bytes_seen=?6, current_path=NULL, current_phase=NULL, df_free=?7, snapshot_count=?8,
+                 error=NULL
+             WHERE id=?1 AND status IN ('running','interrupted')",
             rusqlite::params![
                 sid,
                 if cancelled { "cancelled" } else { "done" },
@@ -1891,6 +1917,42 @@ pub struct FindingsQuery {
     category: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
+    /// `0` skips the ownership probes (seconds of git and process checks), so
+    /// the page can draw before they answer. Findings then carry no verdict and
+    /// `ownership.measured` is false: a caller must not offer them for removal.
+    #[serde(default)]
+    ownership: Option<u8>,
+}
+
+/// The newest scan that holds a folder map, optionally older than `before`.
+///
+/// The tree is written once, when a walk ends, so its presence is what says a
+/// walk covered the disk; `status` does not (see the finalize write in
+/// `run_scan`). Cancelled, stalled and failed walks can write a partial tree and
+/// are not offered: sizes from half a walk read as folders that shrank.
+/// Returns (id, started_at, finished_at).
+fn mapped_scan(conn: &rusqlite::Connection, before: Option<i64>) -> Option<(String, i64, i64)> {
+    conn.query_row(
+        "SELECT s.id, s.started_at, COALESCE(s.finished_at, s.started_at) FROM reclaim_scans s
+          WHERE s.status IN ('done','interrupted') AND s.started_at < ?1
+            AND EXISTS (SELECT 1 FROM reclaim_tree t WHERE t.scan_id = s.id AND t.path = ?2)
+          ORDER BY s.started_at DESC LIMIT 1",
+        rusqlite::params![before.unwrap_or(i64::MAX), home_dir().to_string_lossy()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .ok()
+}
+
+/// The mapped scan before `id`, which growth is measured against.
+fn previous_mapped_scan(conn: &rusqlite::Connection, id: &str) -> Option<(String, i64, i64)> {
+    let started: i64 = conn
+        .query_row(
+            "SELECT started_at FROM reclaim_scans WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .ok()?;
+    mapped_scan(conn, Some(started))
 }
 
 async fn get_scan(
@@ -1904,10 +1966,23 @@ async fn get_scan(
         Ok(t) => t,
         Err(r) => return r,
     };
-    let ownership = annotate_protected(&mut findings).await;
+    let ownership = if q.ownership == Some(0) {
+        json!({"measured": false, "n_considered": 0, "why_unmeasured": "skipped by ownership=0"})
+    } else {
+        annotate_protected(&mut findings).await
+    };
+    // The scan whose map the page draws. Seven weekly scans in a row were cut
+    // off by server restarts up to 2026-12-25, and a page that followed only
+    // the newest one had no map at all.
+    let map_scan = state
+        .store
+        .read()
+        .ok()
+        .and_then(|c| mapped_scan(&c, None))
+        .map(|(id, started, finished)| json!({"id": id, "started_at": started, "finished_at": finished}));
     Json(json!({
         "scan": scan, "findings": findings, "totals": totals, "skipped": skipped,
-        "ownership": ownership, "volume_now": volume_now(&state),
+        "ownership": ownership, "volume_now": volume_now(&state), "map_scan": map_scan,
     }))
     .into_response()
 }
@@ -2258,15 +2333,12 @@ async fn get_tree(
         Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response(),
     };
     let id = if id == "latest" {
-        conn.query_row(
-            "SELECT id FROM reclaim_scans WHERE status IN ('done','cancelled') ORDER BY started_at DESC LIMIT 1",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap_or(id)
+        mapped_scan(&conn, None).map_or(id, |(id, _, _)| id)
     } else {
         id
     };
+    let prev = previous_mapped_scan(&conn, &id);
+    let prev_id = prev.as_ref().map(|(id, _, _)| id.clone());
     let root = match q.path.clone() {
         Some(p) => shellexpand_home(&p),
         None => home_dir().to_string_lossy().into_owned(),
@@ -2275,36 +2347,386 @@ async fn get_tree(
 
     let self_row = conn
         .query_row(
-            "SELECT bytes, file_count, kind FROM reclaim_tree WHERE scan_id=?1 AND path=?2",
-            rusqlite::params![id, root],
+            "SELECT bytes, file_count, kind,
+                    (SELECT p.bytes FROM reclaim_tree p WHERE p.scan_id=?3 AND p.path=?2)
+               FROM reclaim_tree WHERE scan_id=?1 AND path=?2",
+            rusqlite::params![id, root, prev_id],
             |r| {
                 Ok(json!({
                     "path": root,
                     "bytes": r.get::<_, i64>(0)?,
                     "file_count": r.get::<_, i64>(1)?,
                     "kind": r.get::<_, Option<String>>(2)?,
+                    "prev_bytes": r.get::<_, Option<i64>>(3)?,
                 }))
             },
         )
         .ok();
 
     let mut stmt = match conn.prepare(
-        "SELECT path, bytes, file_count, kind FROM reclaim_tree
-         WHERE scan_id=?1 AND parent=?2 ORDER BY bytes DESC LIMIT ?3",
+        "SELECT t.path, t.bytes, t.file_count, t.kind,
+                (SELECT p.bytes FROM reclaim_tree p WHERE p.scan_id=?4 AND p.path=t.path)
+           FROM reclaim_tree t
+          WHERE t.scan_id=?1 AND t.parent=?2 ORDER BY t.bytes DESC LIMIT ?3",
     ) {
         Ok(s) => s,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    let rows = stmt.query_map(rusqlite::params![id, root, limit], |r| {
-        Ok(json!({
-            "path": r.get::<_, String>(0)?,
-            "bytes": r.get::<_, i64>(1)?,
-            "file_count": r.get::<_, i64>(2)?,
-            "kind": r.get::<_, Option<String>>(3)?,
-        }))
+    let rows = stmt.query_map(rusqlite::params![id, root, limit, prev_id], |r| {
+        let path = r.get::<_, String>(0)?;
+        Ok((
+            path_gone(FsPath::new(&path)),
+            r.get::<_, i64>(1)?,
+            json!({
+                "guard": guard_path(FsPath::new(&path)).err(),
+                "path": path,
+                "bytes": r.get::<_, i64>(1)?,
+                "file_count": r.get::<_, i64>(2)?,
+                "kind": r.get::<_, Option<String>>(3)?,
+                "prev_bytes": r.get::<_, Option<i64>>(4)?,
+            }),
+        ))
     });
-    let children: Vec<_> = rows.map(|r| r.flatten().collect()).unwrap_or_default();
-    Json(json!({"scan_id": id, "root": self_row, "children": children})).into_response()
+    let mut children = Vec::new();
+    let (mut gone, mut gone_bytes) = (0usize, 0i64);
+    for (is_gone, bytes, row) in rows
+        .map(|r| r.flatten().collect::<Vec<_>>())
+        .unwrap_or_default()
+    {
+        if is_gone {
+            gone += 1;
+            gone_bytes += bytes;
+        } else {
+            children.push(row);
+        }
+    }
+    Json(json!({
+        "scan_id": id, "root": self_row, "children": children,
+        // Deleted or moved since the scan: left out of the list, and said so,
+        // because the folder's own total still counts them.
+        "gone": gone, "gone_bytes": gone_bytes,
+        "compared_with": prev.map(|(id, _, finished)| json!({"id": id, "finished_at": finished})),
+    }))
+    .into_response()
+}
+
+/// Whether a scanned path is no longer there. Only a definite "not found"
+/// counts: a folder this process may not stat is still using the disk.
+fn path_gone(p: &FsPath) -> bool {
+    matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+// ── growth between two scans ─────────────────────────────────────────────────
+
+/// Folders under this are not worth naming as growth.
+const GROWTH_FLOOR: i64 = 256 * 1024 * 1024;
+const GROWTH_ROWS: usize = 40;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Grew {
+    path: String,
+    parent: String,
+    bytes: i64,
+    prev: Option<i64>,
+}
+
+impl Grew {
+    fn delta(&self) -> i64 {
+        self.bytes - self.prev.unwrap_or(0)
+    }
+}
+
+/// Keep the folder that explains a growth and drop the ancestors that only
+/// carry it: a 200 GB build folder also makes its repo, `~/Dev` and `~` grow by
+/// 200 GB, and four rows for one cause hide the next three causes.
+fn growth_causes(rows: Vec<Grew>) -> Vec<Grew> {
+    let mut best_child: HashMap<&str, i64> = HashMap::new();
+    for r in &rows {
+        let e = best_child.entry(r.parent.as_str()).or_default();
+        *e = (*e).max(r.delta());
+    }
+    let mut out: Vec<Grew> = rows
+        .iter()
+        .filter(|r| {
+            let child = best_child.get(r.path.as_str()).copied().unwrap_or(0);
+            // One child holding most of it is the better answer.
+            child * 10 < r.delta() * 7
+        })
+        .cloned()
+        .collect();
+    out.sort_by_key(|r| std::cmp::Reverse(r.delta()));
+    out
+}
+
+/// What grew since the scan before: the folders behind it, biggest first.
+async fn get_growth(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let conn = match state.store.read() {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response(),
+    };
+    let id = if id == "latest" {
+        mapped_scan(&conn, None).map_or(id, |(id, _, _)| id)
+    } else {
+        id
+    };
+    let Some((prev_id, _, prev_at)) = previous_mapped_scan(&conn, &id) else {
+        return Json(json!({
+            "scan_id": id, "measured": false, "n_considered": 0, "grew": [],
+            "why_unmeasured": "there is no earlier complete scan to compare with",
+        }))
+        .into_response();
+    };
+    let rows: rusqlite::Result<Vec<Grew>> = (|| {
+        let mut stmt = conn.prepare(
+            "SELECT t.path, COALESCE(t.parent,''), t.bytes,
+                    (SELECT p.bytes FROM reclaim_tree p WHERE p.scan_id=?2 AND p.path=t.path) AS was
+               FROM reclaim_tree t
+              WHERE t.scan_id=?1 AND t.bytes >= ?3 AND t.bytes - COALESCE(was,0) >= ?3",
+        )?;
+        let it = stmt.query_map(rusqlite::params![id, prev_id, GROWTH_FLOOR], |r| {
+            Ok(Grew {
+                path: r.get(0)?,
+                parent: r.get(1)?,
+                bytes: r.get(2)?,
+                prev: r.get(3)?,
+            })
+        })?;
+        it.collect()
+    })();
+    let rows = match rows {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let considered = rows.len();
+    let grew: Vec<_> = growth_causes(rows)
+        .into_iter()
+        .filter(|g| !path_gone(FsPath::new(&g.path)))
+        .take(GROWTH_ROWS)
+        .map(|g| {
+            json!({
+                "path": g.path, "bytes": g.bytes, "prev_bytes": g.prev, "grew": g.delta(),
+                "guard": guard_path(FsPath::new(&g.path)).err(),
+            })
+        })
+        .collect();
+    Json(json!({
+        "scan_id": id, "measured": true, "n_considered": considered, "grew": grew,
+        "compared_with": {"id": prev_id, "finished_at": prev_at},
+    }))
+    .into_response()
+}
+
+// ── one folder, measured now ─────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct FolderQuery {
+    path: String,
+    #[serde(default)]
+    budget_s: Option<u64>,
+}
+
+/// Trees `measure_folder` reads: the scan's own roots and the local install
+/// trees. Not `/Volumes` or `/System/Volumes`, where one stat of a network
+/// mount can hang or raise a macOS prompt.
+fn measurable(p: &FsPath) -> bool {
+    default_roots()
+        .iter()
+        .map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()))
+        .chain(
+            [
+                "/Applications",
+                "/Library",
+                "/opt",
+                "/usr/local",
+                "/private/var",
+            ]
+            .map(PathBuf::from),
+        )
+        .any(|r| p.starts_with(r))
+}
+
+#[derive(Default)]
+struct FolderSizes {
+    rows: Vec<serde_json::Value>,
+    bytes: u64,
+    files: u64,
+    /// Children the budget ran out before, and the one it ran out in.
+    unmeasured: usize,
+    stepped_over: Vec<String>,
+}
+
+/// Size each direct child of `dir`, stopping when `stop` is set. Results land
+/// in `out` as they come, so a folder that is slow at the end still answers
+/// with what was sized before.
+fn size_children(dir: &FsPath, home: &FsPath, stop: &AtomicBool, out: &Mutex<FolderSizes>) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let dev = std::fs::metadata(dir).map(|m| m.dev()).unwrap_or(0);
+    let explicit = crate::macos_privacy::guarded_root(dir, home).is_some();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let shown = path.to_string_lossy().into_owned();
+        // Before the stat, for the same reason the walk does it there.
+        if !explicit && crate::macos_privacy::guarded_root(&path, home).is_some() {
+            if let Ok(mut o) = out.lock() {
+                o.stepped_over.push(shown);
+            }
+            continue;
+        }
+        let Ok(md) = entry.metadata() else { continue };
+        if md.is_symlink() || (dev != 0 && md.dev() != dev) {
+            continue;
+        }
+        let guard = guard_path(&path).err();
+        let started = !stop.load(Ordering::Relaxed);
+        let (bytes, files, mtime, kind) = if md.is_dir() {
+            if !started {
+                if let Ok(mut o) = out.lock() {
+                    o.unmeasured += 1;
+                    o.rows.push(json!({"path": shown, "dir": true, "measured": false, "bytes": 0, "guard": guard}));
+                }
+                continue;
+            }
+            let sub = subtree_totals(&path, dev, home, stop, &ScanPos::new());
+            let built = BUILD_DIRS.contains(&entry.file_name().to_string_lossy().as_ref());
+            let kind = if built {
+                "build"
+            } else {
+                sub.kinds
+                    .iter()
+                    .max_by_key(|(_, v)| **v)
+                    .map_or("other", |(k, _)| *k)
+            };
+            (sub.bytes, sub.files, sub.newest_mtime, kind)
+        } else {
+            (
+                disk_bytes(&md),
+                1,
+                md.mtime(),
+                kind_of(&entry.file_name().to_string_lossy()),
+            )
+        };
+        // Stopped part-way through this one: its size is a lower bound.
+        let cut = md.is_dir() && stop.load(Ordering::Relaxed);
+        if let Ok(mut o) = out.lock() {
+            o.bytes += bytes;
+            o.files += files;
+            o.unmeasured += cut as usize;
+            o.rows.push(json!({
+                "path": shown, "dir": md.is_dir(), "measured": !cut, "bytes": bytes,
+                "file_count": files, "mtime": mtime, "kind": kind, "guard": guard,
+            }));
+        }
+    }
+}
+
+/// Rows one answer carries. The rest are counted in `more`.
+const FOLDER_ROWS: usize = 300;
+
+/// The folder being measured now, so a newer click stops the older walk.
+fn folder_walk() -> &'static (Mutex<Arc<AtomicBool>>, tokio::sync::Semaphore) {
+    static W: OnceLock<(Mutex<Arc<AtomicBool>>, tokio::sync::Semaphore)> = OnceLock::new();
+    W.get_or_init(|| (Mutex::new(Arc::default()), tokio::sync::Semaphore::new(1)))
+}
+
+/// Size one folder's children now, at any depth. The scan keeps three levels
+/// under each root, so without this the map ends exactly where a repo's or a
+/// cache's contents begin. Read-only, one at a time, and bounded by `budget_s`:
+/// what the budget did not reach is returned with `measured: false`.
+async fn measure_folder(Query(q): Query<FolderQuery>) -> Response {
+    let raw = PathBuf::from(shellexpand_home(&q.path));
+    let budget = std::time::Duration::from_secs(q.budget_s.unwrap_or(20).clamp(1, 60));
+    let refuse = |code: StatusCode, why: &str| {
+        (
+            code,
+            Json(
+                json!({"error": why, "measured": false, "n_considered": 0, "why_unmeasured": why}),
+            ),
+        )
+            .into_response()
+    };
+    let resolved = tokio::task::spawn_blocking(move || {
+        let p = raw.canonicalize().ok()?;
+        p.is_dir().then_some(p)
+    })
+    .await;
+    let Ok(Some(dir)) = resolved else {
+        return refuse(StatusCode::NOT_FOUND, "no such folder");
+    };
+    if !measurable(&dir) {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "only folders on this computer's own disk are measured",
+        );
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (current, one) = folder_walk();
+    if let Ok(mut c) = current.lock() {
+        c.store(true, Ordering::Relaxed);
+        *c = stop.clone();
+    }
+    let Ok(_permit) = one.acquire().await else {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the folder reader stopped");
+    };
+    let out: Arc<Mutex<FolderSizes>> = Arc::default();
+    let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+    let (t_dir, t_stop, t_out) = (dir.clone(), stop.clone(), out.clone());
+    let started = std::time::Instant::now();
+    // Its own thread, not the blocking pool: a read that never returns would
+    // hold a pool slot for the life of the process.
+    let spawned = std::thread::Builder::new()
+        .name("reclaim-folder".into())
+        .spawn(move || {
+            size_children(&t_dir, &home_dir(), &t_stop, &t_out);
+            let _ = tx.send(());
+        });
+    if spawned.is_err() {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "could not start the folder reader",
+        );
+    }
+    let mut finished = tokio::time::timeout(budget, &mut rx).await.is_ok();
+    if !finished {
+        stop.store(true, Ordering::Relaxed);
+        // The walk checks the flag between folders, so this is normally instant.
+        finished = tokio::time::timeout(std::time::Duration::from_secs(3), &mut rx)
+            .await
+            .is_ok();
+    }
+    let mut sizes = out
+        .lock()
+        .map(|mut o| std::mem::take(&mut *o))
+        .unwrap_or_default();
+    sizes
+        .rows
+        .sort_by_key(|r| std::cmp::Reverse(r["bytes"].as_u64().unwrap_or(0)));
+    let considered = sizes.rows.len();
+    let more: u64 = sizes
+        .rows
+        .iter()
+        .skip(FOLDER_ROWS)
+        .filter_map(|r| r["bytes"].as_u64())
+        .sum();
+    let more_n = considered.saturating_sub(FOLDER_ROWS);
+    sizes.rows.truncate(FOLDER_ROWS);
+    let complete = finished && sizes.unmeasured == 0 && !stop.load(Ordering::Relaxed);
+    let ms = started.elapsed().as_millis() as u64;
+    if !complete {
+        tracing::info!(path = %dir.display(), elapsed_ms = ms, unmeasured = sizes.unmeasured, finished,
+            verdict = "reclaim_folder_partial", "a folder was not fully sized within its budget");
+    }
+    Json(json!({
+        "path": dir.to_string_lossy(), "measured": true, "n_considered": considered,
+        "complete": complete, "unmeasured": sizes.unmeasured, "elapsed_ms": ms, "at": now_secs(),
+        "root": {"path": dir.to_string_lossy(), "bytes": sizes.bytes, "file_count": sizes.files},
+        "children": sizes.rows, "more": more_n, "more_bytes": more,
+        "stepped_over": sizes.stepped_over,
+    }))
+    .into_response()
 }
 
 async fn list_snapshots(State(_state): State<AppState>) -> Response {
@@ -2517,9 +2939,11 @@ async fn list_quarantine(State(state): State<AppState>) -> Response {
         .unwrap_or_default();
 
     let scheduled = scheduled_summary(&scheduled_status_path(), &conn);
-    Json(json!({"batches": batches, "items": items, "root": quarantine_root().to_string_lossy(),
-        "volume_now": volume_now(&state), "scheduled": scheduled}))
-        .into_response()
+    Json(
+        json!({"batches": batches, "items": items, "root": quarantine_root().to_string_lossy(),
+        "volume_now": volume_now(&state), "scheduled": scheduled}),
+    )
+    .into_response()
 }
 
 /// Where scripts/disk-reclaim-tick.sh records its last run.
@@ -2536,7 +2960,10 @@ fn scheduled_status_path() -> PathBuf {
 ///
 /// `measured: false` with `why_unmeasured` when the tick has never written its
 /// status, so an empty panel cannot read as "nothing to clean".
-pub(crate) fn scheduled_summary(status_file: &FsPath, conn: &rusqlite::Connection) -> serde_json::Value {
+pub(crate) fn scheduled_summary(
+    status_file: &FsPath,
+    conn: &rusqlite::Connection,
+) -> serde_json::Value {
     let run: serde_json::Value = match std::fs::read_to_string(status_file) {
         Ok(s) => match serde_json::from_str(&s) {
             Ok(v) => v,
@@ -2553,8 +2980,17 @@ pub(crate) fn scheduled_summary(status_file: &FsPath, conn: &rusqlite::Connectio
     };
     let now = now_secs();
     let mut classes = Vec::new();
-    for c in run.get("classes").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
-        let session = c.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    for c in run
+        .get("classes")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        let session = c
+            .get("session")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let retain = c.get("retain_s").and_then(|v| v.as_i64()).unwrap_or(0);
         let (n, bytes, oldest): (i64, i64, Option<i64>) = conn
             .query_row(
@@ -3025,9 +3461,16 @@ mod tests {
             "Library/Caches/com.apple.Music",
             "Library/Photos",
         ] {
-            assert!(out.skipped.contains(&home.path().join(g)), "{g} was walked: {:?}", out.skipped);
+            assert!(
+                out.skipped.contains(&home.path().join(g)),
+                "{g} was walked: {:?}",
+                out.skipped
+            );
         }
-        assert!(!out.skipped.contains(&home.path().join("Dev")), "an ordinary folder was skipped");
+        assert!(
+            !out.skipped.contains(&home.path().join("Dev")),
+            "an ordinary folder was skipped"
+        );
         assert_eq!(
             out.files, 2,
             "only Dev/repo/f.bin and Library/Caches/Google/x/f.bin are counted: {} files",
@@ -3038,7 +3481,11 @@ mod tests {
         let mut cfg = cfg_for(&home.path().join("Documents"));
         cfg.home = home.path().to_path_buf();
         let out = walk(&cfg, &cancel, &pos, &skip, &mut noop);
-        assert!(out.skipped.is_empty(), "an explicit root was refused: {:?}", out.skipped);
+        assert!(
+            out.skipped.is_empty(),
+            "an explicit root was refused: {:?}",
+            out.skipped
+        );
         assert_eq!(out.files, 1, "Documents/notes/f.bin is counted");
     }
 
@@ -3063,7 +3510,11 @@ mod tests {
         let music = caches.join("com.apple.Music");
         let acc = subtree_totals(&music, 0, home.path(), &cancel, &ScanPos::new());
         assert_eq!(acc.files, 1, "com.apple.Music/x/f.bin is counted");
-        assert!(acc.guarded.is_empty(), "an explicit root was refused: {:?}", acc.guarded);
+        assert!(
+            acc.guarded.is_empty(),
+            "an explicit root was refused: {:?}",
+            acc.guarded
+        );
     }
 
     /// A walk must stay inside the roots it was given.
@@ -3250,6 +3701,115 @@ mod tests {
         );
     }
 
+    fn grew(path: &str, parent: &str, bytes: i64, prev: Option<i64>) -> Grew {
+        Grew {
+            path: path.into(),
+            parent: parent.into(),
+            bytes,
+            prev,
+        }
+    }
+
+    /// One cause is one row: the folder that grew, not every folder above it.
+    #[test]
+    fn growth_names_the_folder_that_grew_not_the_ones_that_carry_it() {
+        let causes = growth_causes(vec![
+            grew("/h", "/", 1000, Some(500)),
+            grew("/h/Dev", "/h", 700, Some(250)),
+            grew("/h/Dev/target", "/h/Dev", 440, None),
+            // Spread evenly over children: the folder itself is the answer.
+            grew("/h/tmp", "/h", 300, Some(0)),
+            grew("/h/tmp/a", "/h/tmp", 100, None),
+            grew("/h/tmp/b", "/h/tmp", 100, None),
+        ]);
+        let names: Vec<_> = causes.iter().map(|g| g.path.as_str()).collect();
+        assert!(names.contains(&"/h/Dev/target"));
+        assert!(names.contains(&"/h/tmp"));
+        assert!(
+            !names.contains(&"/h/Dev"),
+            "one child explains it: {names:?}"
+        );
+        assert_eq!(names[0], "/h/Dev/target", "biggest first: {names:?}");
+    }
+
+    /// The page's map comes from the newest scan that has one. A restart-killed
+    /// scan with no tree, and a cancelled scan with half of one, are passed over.
+    #[test]
+    fn the_map_comes_from_the_newest_complete_walk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = crate::db::Store::open(&dir.path().join("t.db")).expect("open");
+        let home = home_dir().to_string_lossy().into_owned();
+        store
+            .write(move |c| {
+                for (id, at, status, tree) in [
+                    ("OLD", 10, "done", true),
+                    ("FULL", 20, "interrupted", true),
+                    ("HALF", 30, "cancelled", true),
+                    ("CUT", 40, "interrupted", false),
+                ] {
+                    c.execute(
+                        "INSERT INTO reclaim_scans (id, started_at, finished_at, status) VALUES (?1,?2,?2,?3)",
+                        rusqlite::params![id, at, status],
+                    )?;
+                    if tree {
+                        c.execute(
+                            "INSERT INTO reclaim_tree (scan_id, path, bytes) VALUES (?1,?2,1)",
+                            rusqlite::params![id, home],
+                        )?;
+                    }
+                }
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .expect("seed");
+        let conn = store.read().expect("read");
+        assert_eq!(
+            mapped_scan(&conn, None).map(|m| m.0).as_deref(),
+            Some("FULL")
+        );
+        assert_eq!(
+            previous_mapped_scan(&conn, "FULL").map(|m| m.0).as_deref(),
+            Some("OLD")
+        );
+        assert_eq!(previous_mapped_scan(&conn, "OLD"), None);
+    }
+
+    /// Sizes land per child, and a stopped walk says which it did not reach
+    /// rather than reporting them as empty.
+    #[test]
+    fn a_folder_is_sized_by_child_and_a_stopped_walk_says_so() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canonical");
+        std::fs::create_dir_all(root.join("big/node_modules")).expect("mkdir");
+        std::fs::write(root.join("big/node_modules/a.bin"), vec![7u8; 300_000]).expect("write");
+        std::fs::write(root.join("note.txt"), b"hi").expect("write");
+        let home = PathBuf::from("/nonexistent-home");
+
+        let out = Mutex::new(FolderSizes::default());
+        size_children(&root, &home, &AtomicBool::new(false), &out);
+        let got = out.into_inner().expect("lock");
+        assert_eq!((got.rows.len(), got.unmeasured), (2, 0));
+        let big = got.rows.iter().find(|r| r["dir"] == true).expect("dir row");
+        assert!(big["bytes"].as_u64().unwrap() >= 300_000);
+        assert_eq!(big["measured"], true);
+
+        let out = Mutex::new(FolderSizes::default());
+        size_children(&root, &home, &AtomicBool::new(true), &out);
+        let got = out.into_inner().expect("lock");
+        assert_eq!(got.unmeasured, 1);
+        let big = got.rows.iter().find(|r| r["dir"] == true).expect("dir row");
+        assert_eq!(big["measured"], false);
+    }
+
+    #[test]
+    fn only_this_computers_own_trees_are_measured() {
+        assert!(measurable(
+            &home_dir().canonicalize().expect("home").join("Dev")
+        ));
+        for no in ["/", "/Volumes/Bulk", "/System/Volumes/Data", "/dev"] {
+            assert!(!measurable(FsPath::new(no)), "{no} must be refused");
+        }
+    }
+
     /// Provider roots are skipped by default, and a skip can be undone.
     ///
     /// A one-way ratchet would let the scan's coverage shrink silently over
@@ -3273,8 +3833,10 @@ mod tests {
 
         let rows = |store: &crate::db::SharedStore| -> usize {
             let conn = store.read().expect("read");
-            conn.query_row("SELECT COUNT(*) FROM reclaim_skipped", [], |r| r.get::<_, i64>(0))
-                .expect("count") as usize
+            conn.query_row("SELECT COUNT(*) FROM reclaim_skipped", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .expect("count") as usize
         };
         // Privacy rows are reported in the table but not loaded as skips (the
         // walk applies them by code), so count rows before and after rather
@@ -3292,7 +3854,11 @@ mod tests {
                 })
             })
             .expect("delete");
-        assert_eq!(rows(&store), before - 1, "clearing a skip must remove exactly one");
+        assert_eq!(
+            rows(&store),
+            before - 1,
+            "clearing a skip must remove exactly one"
+        );
     }
 
     /// A learned skip records WHY, so a future reader can tell an intentional
@@ -3492,8 +4058,14 @@ mod tests {
         let mut noop = |_: u64, _: u64, _: u64, _: &FsPath, _: &mut Vec<Finding>| {};
         let t0 = std::time::Instant::now();
         let out = walk(&cfg_for(dir.path()), &cancel, &pos, &skip, &mut noop);
-        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "the walk waited on the silent folder");
-        assert_eq!(out.timed_out, vec![dir.path().join("NEVER_ANSWERS_FOR_TEST")]);
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(20),
+            "the walk waited on the silent folder"
+        );
+        assert_eq!(
+            out.timed_out,
+            vec![dir.path().join("NEVER_ANSWERS_FOR_TEST")]
+        );
         assert_eq!(out.files, 2, "both answering folders were still counted");
     }
 
@@ -3512,7 +4084,9 @@ mod tests {
             Listing::Entries(e) => assert_eq!(e.len(), 1),
             _ => panic!("a fresh reader must serve the next directory"),
         }
-        assert!(matches!(l.list(&dir.path().join("missing")), Listing::Unreadable));
+        assert!(matches!(
+            l.list(&dir.path().join("missing")),
+            Listing::Unreadable
+        ));
     }
-
 }
