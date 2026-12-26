@@ -833,7 +833,9 @@ fn names(dir: &Path) -> Vec<String> {
 fn ticket(name: &str, path: &Path) -> Option<(i64, i32)> {
     let (ts, pid) = name.rsplit_once('-')?;
     let ts: i64 = ts.parse().ok()?;
-    Some((if ts > 1_000_000_000 { ts } else { mtime(path) }, pid.parse().ok()?))
+    // A priority moves the name away from the arrival, and never past the time the file was written.
+    let wrote = mtime(path);
+    Some((if ts > 1_000_000_000 && (wrote == 0 || ts <= wrote + 1) { ts } else { wrote }, pid.parse().ok()?))
 }
 
 /// Read every land in flight. `alive(pid, at)` says whether that process is the one that wrote a
@@ -849,7 +851,9 @@ pub(crate) fn read_in_flight(home: &Path, gate_log: &[LogRow], alive: &dyn Fn(i3
     let mut pool: Vec<Active> = Vec::new();
     // Lands with a check each: who has a runner, and who waits for one, oldest first.
     let one = home.join("land-ci/pool/one");
-    let (mut claimed, mut unclaimed): (HashMap<String, i64>, Vec<String>) = (HashMap::new(), Vec::new());
+    let (mut claimed, mut unclaimed): (HashMap<String, i64>, Vec<(i64, String)>) = (HashMap::new(), Vec::new());
+    let set = super::pipelines_priority::read(home);
+    let now = crate::config::now_f64() as i64;
     for n in names(&one).into_iter().filter(|n| !n.starts_with('.')) {
         let Some(r) = std::fs::read_to_string(one.join(&n)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
         if !r["pid"].as_i64().is_some_and(|p| alive(p as i32, r["at"].as_f64().unwrap_or(0.0) as i64)) {
@@ -858,9 +862,13 @@ pub(crate) fn read_in_flight(home: &Path, gate_log: &[LogRow], alive: &dyn Fn(i3
         if let Some(t) = r["claimed"].as_f64() {
             claimed.insert(n, t as i64);
         } else {
-            unclaimed.push(n);
+            let keys: Vec<String> = ["requests", "patches"].iter().flat_map(|k| r[*k].as_array().into_iter().flatten()).filter_map(|k| k.as_str().map(str::to_string)).collect();
+            let start = super::pipelines_priority::start_of(home, &set, &keys, r["lane"].as_str().unwrap_or(""), now);
+            unclaimed.push((r["at"].as_f64().unwrap_or(0.0) as i64 - start, n));
         }
     }
+    // The order land_gate.py's pool_order gives runners out in.
+    unclaimed.sort();
     out.claims = claimed.len();
     // Who leads a round, and how many checks it has running.
     let mut leaders: Vec<Leader> = Vec::new();
@@ -918,7 +926,7 @@ pub(crate) fn read_in_flight(home: &Path, gate_log: &[LogRow], alive: &dyn Fn(i3
                 a.sha = rec.as_ref().and_then(|r| r["head"].as_str()).unwrap_or(req.rsplit('-').next().unwrap_or("")).to_string();
                 a.since = rec.as_ref().and_then(|r| r["at"].as_f64()).map(|t| t as i64).unwrap_or_else(|| mtime(&p));
                 if own {
-                    a.wait = match (claimed.get(req), unclaimed.iter().position(|n| n == req)) {
+                    a.wait = match (claimed.get(req), unclaimed.iter().position(|(_, n)| n == req)) {
                         (None, Some(i)) => Wait::Runner { place: i + 1, of: unclaimed.len() },
                         (at, _) => {
                             a.since = at.copied().unwrap_or(a.since);

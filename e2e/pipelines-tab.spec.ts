@@ -103,7 +103,7 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     // It opens on the upcoming releases: each row answers without being opened.
     const rel = (text: string) => body.locator('.pipe-rl[data-land]:not(.pipe-rl-head)', { hasText: text });
     const up = rel('feat: this one is building');
-    await expect(up.locator('.pipe-rl-s')).toHaveText('Going live', { timeout: 30_000 });
+    await expect(up.locator('.pipe-rl-s')).toContainText('Going live', { timeout: 30_000 });
     await expect(body.locator('.pipe-rl:not(.pipe-rl-head)').first(), 'nearest to live leads').toContainText('feat: this one is building');
     await expect(up.locator('.pipe-st')).toHaveCount(8);
     await expect(up.locator('.pipe-st.active')).toHaveAttribute('title', /^Deploy: .* so far$/);
@@ -111,7 +111,23 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await expect(up.locator('.pipe-st').nth(3), 'nothing recorded is a gap, never a tick').toHaveAttribute('title', /^Checks: not recorded/);
     await expect(body.locator('[data-part="pend"] h3')).toContainText('Asked, no change yet', { timeout: 30_000 });
     const waits = body.locator('.pipe-ask', { hasText: 'start the next thing' });
-    await expect(waits.locator('.pipe-rl-s'), 'work shows from the moment it is asked for').toHaveText('Not started');
+    await expect(waits.locator('.pipe-rl-s'), 'work shows from the moment it is asked for').toContainText('Not started');
+    // Two taps: Prioritize, then the word. The worker is told once, since there is no commit to move.
+    const told: string[] = [];
+    await page.route('**/api/sessions/*/send', async r => { told.push(r.request().postDataJSON().text); await r.fulfill({ json: { ok: true } }); });
+    await waits.getByRole('button', { name: 'Prioritize' }).click();
+    const sheet = page.locator('#pipe-prio');
+    await expect(sheet).toContainText('This changes order only. It never skips a check');
+    await shot('pipelines-priority');
+    await sheet.getByRole('button', { name: /^High/ }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(waits.locator('.pipe-prio')).toContainText(/High\s*you/);
+    await expect.poll(() => told.length, { message: 'one message for one change of setting', timeout: 30_000 }).toBe(1);
+    expect(told[0]).toContain('[Priority] MSG-900013: do this before your other open requests');
+    await waits.locator('.pipe-prio').click();
+    await sheet.getByRole('button', { name: 'Undo: take the priority off' }).click();
+    await expect(waits.locator('.pipe-prio')).toHaveText('Prioritize');
+    await page.unroute('**/api/sessions/*/send');
     await expect(up).toContainText(s.mine);
     await expect(up).toContainText('No message cited');
     await expect(up).toContainText('no estimate');
@@ -120,7 +136,7 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     await shot('releases-upcoming');
     await tabTo('Released');
     const out = rel('fix: this one is live');
-    await expect(out.locator('.pipe-rl-s')).toHaveText('Released', { timeout: 30_000 });
+    await expect(out.locator('.pipe-rl-s'), 'what is live has no priority to set').toHaveText('Released', { timeout: 30_000 });
     await expect(out).toContainText('MSG-900011');
     await expect(out).toContainText('make this one live');
     await expect(out, 'MSG-900012 was never recorded here').toContainText('this message is no longer in the history');

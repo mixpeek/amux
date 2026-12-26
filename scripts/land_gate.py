@@ -2135,13 +2135,64 @@ POOL_ONE = os.environ.get("AMUX_LAND_GATE_POOL_ONE", "1").strip().lower() not in
 POOL_RUNNERS = max(1, int(os.environ.get("AMUX_LAND_GATE_POOL_RUNNERS", "4")))
 
 
+def release_priority():
+    """scripts/release_priority.py, or None where it is not beside this file."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import release_priority as rp
+        return rp
+    except ImportError as e:
+        log("verdict=land_pool_priority_unread why=%s" % str(e).replace(" ", "_")[:120])
+        return None
+    finally:
+        sys.path.pop(0)
+
+
+_PRIORITY_SAID = {}   # key -> when its mismatch was last logged: the line is read every few seconds
+
+
+def pool_settings():
+    """The settings in force, each raise confirmed by the server. Read before the line is locked."""
+    rp = release_priority()
+    if rp is None:
+        return None, {}
+
+    def ask(keys):
+        code, d = api("GET", "/api/pipelines/priority?keys=" + ",".join(keys))
+        return d.get("set") if code == 200 and isinstance(d.get("set"), dict) else None
+    every = rp.read()
+    kept = rp.confirmed(every, ask)
+    for k in sorted(set(every) - set(kept)):
+        if time.time() - _PRIORITY_SAID.get(k, 0) < 300:
+            continue
+        _PRIORITY_SAID[k] = time.time()
+        log("verdict=land_pool_priority_mismatch key=%s state=%s: no head start without the server's word" % (k, every[k]["state"]))
+    return rp, kept
+
+
+def pool_order(waiting, settings=None):
+    """Waiting requests, `{id: record}`, in the order they get a runner: a change's own priority,
+    else its worker's, then arrival. Read on every poll, so a change of mind moves a check that is
+    already waiting. It is order only: every request still gets the same check."""
+    rp, every = settings or pool_settings()
+    if rp is None:
+        return sorted(waiting)
+
+    def place(n):
+        r = waiting[n]
+        keys = list(r.get("requests") or []) + list(r.get("patches") or [])
+        return (float(r.get("at") or 0) - rp.head_start(every, keys, r.get("lane") or "")[1], n)
+    return sorted(waiting, key=place)
+
+
 def pool_claim(rid, runners=None):
     """Try to take a runner for waiting request `rid`. (claimed, place, why)."""
     d = os.path.join(pool_queue_dir(), "one")
     os.makedirs(d, exist_ok=True)
+    settings = pool_settings()
     with open(os.path.join(d, ".lock"), "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        waiting, out = [], 0
+        waiting, out = {}, 0
         for n in sorted(x for x in os.listdir(d) if not x.startswith(".")):
             r = _ci_read(os.path.join(d, n))
             if not r or not shell_pid_alive(r.get("pid")):
@@ -2154,12 +2205,16 @@ def pool_claim(rid, runners=None):
             if r.get("claimed"):
                 out += 1
             else:
-                waiting.append(n)
-        place = waiting.index(rid) + 1 if rid in waiting else 0
+                waiting[n] = r
+        order = pool_order(waiting, settings)
+        place = order.index(rid) + 1 if rid in waiting else 0
         if not place or place > (runners or POOL_RUNNERS) - out:
             return False, place, "%d of %d runners in use" % (out, runners or POOL_RUNNERS)
         r = _ci_read(os.path.join(d, rid))
         _write_json(os.path.join(d, rid), dict(r, claimed=time.time()))
+        came = sorted(waiting).index(rid) + 1
+        if came != place:
+            log("verdict=land_pool_priority id=%s lane=%s place=%d arrived=%d of=%d" % (rid, r.get("lane") or "human", place, came, len(order)))
         return True, place, ""
 
 
@@ -2176,7 +2231,11 @@ def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None
     os.makedirs(d, exist_ok=True)
     rid = "%d-%d-%s" % (int(clock() * 1000), os.getpid(), composed[:12])
     path, t0, said = os.path.join(d, rid), clock(), 0
-    _write_json(path, {"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": t0})
+    # What a rebase leaves alone, so a priority set on the message or on the patch finds this check.
+    rp = release_priority()
+    keys = rp.keys_of(repo, "%s..%s" % (base, composed)) if rp else []
+    _write_json(path, {"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": t0,
+                       "requests": [k for k in keys if k.startswith("MSG-")], "patches": [k for k in keys if not k.startswith("MSG-")]})
     slot_ci_wait("pool-" + rid, True)
     try:
         while True:
