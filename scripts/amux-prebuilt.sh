@@ -10,8 +10,8 @@
 #
 # Compiling amux-server takes 7 to 11 GB of memory whatever the job count, so most laptops
 # could not install or update amux at all (measured 2026-12-25: a 12 GB Ubuntu machine was
-# killed at 10.7 GB, eight minutes in). .github/workflows/server-binaries.yml publishes one
-# build per green main commit to the `server-latest` release: a manifest.json naming the
+# killed at 10.7 GB, eight minutes in). .github/workflows/server-binaries.yml publishes a
+# main commit, once it installs on clean machines, to `server-latest`: a manifest.json naming the
 # commit and each file's sha256, and one tar.gz per platform.
 #
 #   amux-prebuilt.sh update <cmd…> the updater's timer job: runs <cmd…> (the launcher) only

@@ -1,18 +1,19 @@
 # The server and CLI for people installing amux, so nobody has to compile them.
 #
 # Compiling amux-server takes 7 to 11 GB of memory, so a 12 GB machine was killed eight
-# minutes into the one-line install (2026-12-25). Each main commit whose `checks` passed is
-# built here for four platforms and published to the `server-latest` release: archives named
-# by commit first, then manifest.json, so a reader never sees a manifest whose files are
-# missing. scripts/amux-prebuilt.sh reads it. Then the one-line install itself is run on
-# clean machines against what was published.
+# minutes into the one-line install (2026-12-25). Every three hours the newest main commit is
+# built here for four platforms, the one-line install is run with that build on a clean
+# machine of each kind, and only a build all four installed is published to the
+# `server-latest` release: archives named by commit first, then manifest.json, so a reader
+# never sees a manifest whose files are missing. scripts/amux-prebuilt.sh reads it.
+#
+# On a timer, and not after `checks`: `checks` passed on none of the 30 main commits before
+# 2026-12-26 (most runs are cancelled by the next push), so nothing was ever published.
 name: server binaries
 
 on:
-  workflow_run:
-    workflows: [checks]
-    types: [completed]
-    branches: [main]
+  schedule:
+    - cron: '23 */3 * * *'
   workflow_dispatch:
 
 # A build that started finishes; of those waiting, only the newest is kept.
@@ -24,13 +25,27 @@ permissions:
   contents: read
 
 env:
-  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  SHA: ${{ github.sha }}
 
 jobs:
+  # Nothing to do when main has not moved since the last published build.
+  due:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.due.outputs.build }}
+    steps:
+      - id: due
+        run: |
+          set -euo pipefail
+          url="https://github.com/${{ github.repository }}/releases/download/server-latest/manifest.json"
+          have="$(curl -fsSL --max-time 30 "$url" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])' || true)"
+          echo "published: ${have:-none}; main: $SHA"
+          if [ "$have" = "$SHA" ]; then echo build=no; else echo build=yes; fi >> "$GITHUB_OUTPUT"
+
   build:
-    if: >-
-      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    needs: due
+    if: needs.due.outputs.build == 'yes'
     strategy:
       fail-fast: false
       matrix:
@@ -82,67 +97,59 @@ jobs:
           path: out/*.tar.gz
           retention-days: 3
 
-  publish:
+  candidate:
     needs: build
-    # One platform that failed keeps nobody else from updating.
-    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: in
           merge-multiple: true
-      - name: Publish the archives, then the manifest
+      - name: Name every file and its sha256
         run: |
           set -euo pipefail
           cd in
-          python3 - <<'PY'
+          python3 - <<'PYEOF'
           import glob, hashlib, json, os, re, time
           files = {}
           for p in sorted(glob.glob('*.tar.gz')):
               t = re.fullmatch(r'amux-[0-9a-f]{12}-([a-z0-9]+-[a-z0-9_]+)\.tar\.gz', p).group(1)
               b = open(p, 'rb').read()
               files[t] = {'name': p, 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}
-          assert files, 'no platform built'
+          assert len(files) == 4, f'expected four platforms, got {sorted(files)}'
           json.dump({'commit': os.environ['SHA'], 'built_at': int(time.time()), 'files': files}, open('manifest.json', 'w'), indent=1)
-          PY
+          PYEOF
           cat manifest.json
-          notes='The amux server and CLI that the installer downloads (curl -fsSL https://amux.io/install.sh | bash). Rebuilt from each main commit that passed CI.'
-          gh release view server-latest >/dev/null 2>&1 \
-            || gh release create server-latest --latest=false --target "$SHA" --title 'amux server builds' --notes "$notes"
-          gh release upload server-latest *.tar.gz --clobber
-          gh release upload server-latest manifest.json --clobber
-          # Keep the archives of the newest three commits: a download may be under way.
-          gh release view server-latest --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[].name' \
-            | { grep '\.tar\.gz$' || true; } > all.txt
-          sed -E 's/^amux-([0-9a-f]{12})-.*/\1/' all.txt | awk '!seen[$0]++' | tail -n +4 | while read -r old; do
-            { grep "^amux-$old-" all.txt || true; } | while read -r a; do gh release delete-asset server-latest "$a" --yes; done
-          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate
+          path: in/*
+          retention-days: 3
 
-  # The homepage command, on machines that have never seen amux.
+  # The homepage command, on machines that have never seen amux, with the build above.
   install:
-    needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    needs: candidate
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, ubuntu-24.04-arm, macos-15]
+        runner: [ubuntu-22.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: candidate
       - name: One-line install without Rust
         run: |
           set -euo pipefail
           rm -rf ~/.cargo ~/.rustup
+          export AMUX_PREBUILT_URL="file://$PWD/candidate"
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/$SHA/site/install.sh" | AMUX_YES=1 bash
           curl -skf https://localhost:8824/health
           ~/.local/bin/amux --version
           [ ! -e ~/.cargo ] || { echo '::error::the install compiled instead of downloading'; exit 1; }
+          [ "$(cat ~/.amux/install-prebuilt)" = "$SHA" ] || { echo '::error::the install did not use this build'; exit 1; }
       - name: Register and list a worker
         run: |
           set -euo pipefail
@@ -153,3 +160,32 @@ jobs:
       - name: Logs
         if: failure()
         run: tail -n 60 ~/.amux/logs/install.log ~/.amux/logs/server-rs.log || true
+
+  publish:
+    needs: install
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: in
+      - name: Publish the archives, then the manifest
+        run: |
+          set -euo pipefail
+          cd in
+          notes='The amux server and CLI that the installer downloads (curl -fsSL https://amux.io/install.sh | bash). Each build was installed on clean Mac and Linux machines before it was published here.'
+          gh release view server-latest >/dev/null 2>&1 \
+            || gh release create server-latest --latest=false --target "$SHA" --title 'amux server builds' --notes "$notes"
+          gh release upload server-latest ./*.tar.gz --clobber
+          gh release upload server-latest manifest.json --clobber
+          # Keep the archives of the newest three commits: a download may be under way.
+          gh release view server-latest --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[].name' \
+            | { grep '\.tar\.gz$' || true; } > all.txt
+          sed -E 's/^amux-([0-9a-f]{12})-.*/\1/' all.txt | awk '!seen[$0]++' | tail -n +4 | while read -r old; do
+            { grep "^amux-$old-" all.txt || true; } | while read -r a; do gh release delete-asset server-latest "$a" --yes; done
+          done

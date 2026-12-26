@@ -45,9 +45,10 @@ install where nobody lands work still follows main. A failed fetch logs
 `verdict=install_stopped reason=`. `scripts/test-install-onboarding.py` covers both files.
 
 Compiling amux-server takes 7 to 11 GB of memory, so a new install downloads it:
-`.github/workflows/server-binaries.yml` builds each main commit whose `checks` passed, for Mac
-and Linux on both chips, publishes it to the `server-latest` release and then runs the one-line
-install on clean machines. `amux-prebuilt.sh` fetches and verifies it. Such an install is marked
+every three hours `.github/workflows/server-binaries.yml` builds the newest main commit for Mac
+and Linux on both chips, runs the one-line install with it on a clean machine of each kind, and
+publishes it to the `server-latest` release if all four installed. It does not wait for `checks`,
+which is rarely green on main. `amux-prebuilt.sh` fetches and verifies it. Such an install is marked
 by `~/.amux/install-prebuilt` and updates the same way: its timer runs `amux-prebuilt update`,
 which starts the launcher only when a new build is published, and `AMUX_CI_VERDICT_CMD` lets the
 launcher pick only that commit. A source install, or a checkout with commits of its own, compiles
