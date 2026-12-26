@@ -69,6 +69,50 @@ line or a runner. `waiting_on` groups by that name.
 releases as rows (their agent publishes `GET /api/app-cicd` with stages in this shape); outside
 repositories, which appear only once a land of theirs is in the land log.
 
+## The trail: from what was asked to what is live
+
+Every release carries `trail`, eight steps: `message`, `task`, `commit`, `checks`, `review`,
+`main`, `deploy`, `live`. Each is `{name, state, at, secs, n, why, inferred}`, and a step nothing
+recorded has the state `gap`, never `done`.
+
+**How a message is joined to a change** (`how` on each message), first match wins:
+
+| `how` | The record | Said on the page |
+|---|---|---|
+| `cited` | the commit's `Amux-Request` names it | "The commit names it" |
+| `turn` | the commit's `Amux-Trace` is the message's `trace_id` | "made in the turn this message began" |
+| `inferred` | the owner's last message to that worker before the change | "A guess", with a dashed step |
+
+Of 150 commits on 2026-12-25, 75 cited a message, and the turn gave the owner's message for 52 of
+the other 75.
+
+**Tasks** (`kind` on each task). The card comes first, then the generated title, and with neither
+the step is a gap. A guessed message never gives a task:
+
+| `kind` | What it is |
+|---|---|
+| `card_amux` | the board card amux made from the message, with a generated title |
+| `card` | a card someone else made |
+| `generated` | the title amux writes for what a worker is on now. Only the current one is kept, so it covers the newest message alone |
+| `own`, `plan` | Claude Code's task list or a Codex plan, read from the conversation the commit names, on the release page only |
+| `helper` | a piece the worker handed to a helper |
+
+`parts=asked` is the other way round: every message the owner sent in the last 3 days, with the
+releases it produced and where it stands (`Waiting on you`, `Not started`, `In progress`, `On its
+way`, `Stopped`, `On main`, `Live`, `Answered`, `Closed`). Answered and closed come from the request
+ledger (`/api/task-history/requests`). The first three have no change yet, and Upcoming lists them
+under its releases.
+
+**Not recorded:** past generated titles, and which part of a message a task covers.
+
+## An answer at once
+
+The endpoint gives its last good answer when a new one takes longer than 0.6 s, and reads the new
+one behind it (`api/pipelines_snapshot.rs`). `age_s` says how old the answer is and `refreshing`
+that a newer one is coming; the page shows both. The unfiltered lists are kept in
+`~/.amux/pipelines/last-*.json`, so a restart has them too. A member held to some workers is always
+read afresh, because a grant can change.
+
 ## Send to a worker, and take anything off the page
 
 A change's sheet and the filtered list have one row of actions: Send to worker, Copy, Link, JSON,
@@ -139,6 +183,7 @@ same fields. The component reads these names and nothing else.
 | `phase` | string | the change's phase, above |
 | `status` | string | `On track`, `Running late`, `Waiting`, `Blocked`, `Going live`, `Failed` or `Released` |
 | `late` | object or null | `{by_s, usual_s, step}` once the current step is past its recent median by half and by a minute |
+| `trail` | list | the eight steps above |
 | `track` | list | six steps in the order they happen (`queued`, `checked`, `reviewed`, `merging`, `deploying`, `live`), each `{name, state, secs, wait_s}`. Nothing after the running step is ever `done` |
 | `estimate` | object or null | `{secs, basis}` from medians of the steps ahead, or `{secs: null, why}` |
 | `messages` | list | `{id, at, from, to, text}`; `inferred: true` when the change cites none and this is the owner's last message to its worker before it; `text: null` with `why` when it cannot be read |
