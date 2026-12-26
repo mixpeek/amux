@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # amux — phone-friendly Claude Code worker manager built on tmux
 # Usage: amux [command] [args...]
+
+# Apple's curl asks the macOS certificate service (TrustEvaluationAgent) about a
+# server's certificate even with -k. When that agent wedges, every call hangs
+# past --max-time (12-26: about 400 stuck curls, some for two hours, while the
+# server answered in 0.02 s). Our calls use -k against our own self-signed
+# server, so skip the agent; LibreSSL still checks other hosts against its own
+# CA bundle.
+export OPENSSL_X509_TEA_DISABLE="${OPENSSL_X509_TEA_DISABLE:-1}"
 #
 # LEGACY CLIENT, pending amux-rs verb parity: this bash CLI is an HTTP client
 # of the Rust server — it is NOT part of the removed Python server, and the

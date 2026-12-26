@@ -76,6 +76,11 @@ import threading
 import time
 import urllib.parse
 
+# The statusline runs this every few seconds and each run spawns curl -sk. Apple's
+# curl waits on the macOS certificate service even with -k, and when that agent
+# wedges each call hangs past --max-time (12-26). Skip it, as the amux CLI does.
+os.environ.setdefault("OPENSSL_X509_TEA_DISABLE", "1")
+
 HOME = os.path.expanduser("~")
 DIR = os.environ.get("CLAUDE_ROTATE_DIR", os.path.join(HOME, ".amux", "claude-usage"))
 ACCOUNTS = os.path.join(DIR, "accounts.json")
