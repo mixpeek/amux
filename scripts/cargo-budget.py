@@ -24,6 +24,7 @@ as much as the abort: a Python stack out of a pre-commit gate reads as a broken
 toolchain, and the next lane to see it goes looking for a Rust problem that does
 not exist. Cleanup here never raises, and `main` cannot emit a bare traceback.
 """
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -308,6 +309,39 @@ def first_to_go():
         pass
 
 
+# A BUILD'S DISK WORK YIELDS TO THE SCREEN (2026-12-26). Every file in
+# crates/amux-server/tests is a program of its own, 153 of them at about 400 MB,
+# so one test build writes tens of GB. At 03:41 that day several builds linked at
+# once, 50 GB went to disk in under 3 minutes, Finder sat waiting on the disk and
+# the owner had to hold the power button. nice covers the CPU only. macOS keeps a
+# disk priority per process, which children inherit: at "utility" a build uses the
+# whole disk while nobody else wants it and goes behind apps when they do.
+# AMUX_CARGO_DISK_YIELD=0 keeps the caller's.
+IOPOL_UTILITY = 4
+
+
+def disk_yield(profile=None):
+    """Lower this process's disk priority. True when macOS took it, None when not asked for."""
+    if sys.platform != 'darwin' or profile == 'deploy' or os.environ.get('AMUX_CARGO_DISK_YIELD') == '0':
+        return None
+    try:
+        return ctypes.CDLL(None).setiopolicy_np(0, 0, IOPOL_UTILITY) == 0   # disk, whole process
+    except (OSError, AttributeError):
+        return False
+
+
+def default_reserve_gb(target, profile=None):
+    """Free space a build must leave. 4 GB is right for a small box. On a disk of 1 TB or more it let
+    builds run the machine down to nothing: the Mac went from 160 GB free to 13 GB before its display
+    server hung on 2026-12-25, and a build can write 12 GB between two of the probes here. The deploy
+    build writes one program and may be the fix for a full disk, so it keeps 4."""
+    if profile == 'deploy':
+        return 4
+    while not target.exists():
+        target = target.parent
+    return 40 if shutil.disk_usage(target).total >= 1000 * 1000**3 else 4
+
+
 def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
               interval=2, disk_interval=30, profile=None, sizes=True):
     # sizes=False is the deploy build. Sizing the shared target is a walk of ~80 GB that ran
@@ -413,6 +447,11 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
          unenforced=sorted(unenforced))
     # Preserve the inherited Cargo lifetime lease in the child. If this monitor
     # is killed, cleanup must still see the active compiler/test as leased.
+    # Set here and inherited, not in the child: ctypes after a fork can deadlock.
+    # What is left for this process is sampling, which may wait too.
+    yielded = disk_yield(profile)
+    if yielded is not None:
+        emit('cargo_disk_yield', measured=True, verdict='cargo_disk_yield' if yielded else 'cargo_disk_yield_refused')
     proc = subprocess.Popen(command, start_new_session=True, close_fds=False,
                             preexec_fn=first_to_go)
     interrupted = []
@@ -558,7 +597,7 @@ def main():
                          # (mac-cleanup-tick.sh superseded_keep), so 64 stays the
                          # resting level and 96 is the headroom a build may use.
                          max_target=positive('AMUX_CARGO_MAX_TARGET_GB', 96) * 1024**3,
-                         min_free=positive('AMUX_CARGO_MIN_FREE_GB', 4) * 1024**3)
+                         min_free=positive('AMUX_CARGO_MIN_FREE_GB', default_reserve_gb(targets[0], profile)) * 1024**3)
     except (OSError, ValueError) as error:
         emit('cargo_budget_refused', measured=False, reason=str(error))
         return 75

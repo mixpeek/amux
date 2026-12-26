@@ -21,7 +21,8 @@ signal a peer build or a worker.
 | Aggregate RSS of owned process group | 12 GiB | `AMUX_CARGO_MAX_RSS_MB` |
 | Elapsed Cargo execution | 1 hour | `AMUX_CARGO_MAX_SECONDS` |
 | Combined selected target directories | 40 GiB | `AMUX_CARGO_MAX_TARGET_GB` |
-| Free space reserve on their volumes | 4 GiB | `AMUX_CARGO_MIN_FREE_GB` |
+| Free space reserve on their volumes | 40 GiB on a disk of 1 TB or more, else 4 GiB; the deploy build 4 GiB | `AMUX_CARGO_MIN_FREE_GB` |
+| Disk priority on macOS | "utility", behind apps; the deploy build keeps the caller's | `AMUX_CARGO_DISK_YIELD=0` keeps the caller's |
 | Idle debug-cache cleanup threshold | above 44 GiB (one warm workspace test build is 33-36 GiB) | `AMUX_BUILD_DEBUG_CLEAR_ABOVE_GB` |
 | Retry delay for unchanged failed build inputs | 15 minutes | `AMUX_BUILD_FAILURE_RETRY_SECS` |
 

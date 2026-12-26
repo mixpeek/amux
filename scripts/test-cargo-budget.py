@@ -105,6 +105,40 @@ class CargoBudgetTests(unittest.TestCase):
         self.assertIsNone(budget.profile_dir(['python3', '-c', 'pass']))
         self.assertIsNone(budget.profile_dir([]))
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS disk priorities')
+    def test_a_build_and_its_children_go_behind_apps_for_the_disk(self):
+        """2026-12-26: builds saturated the disk, Finder hung and the owner cut the power."""
+        ask = 'import ctypes; print("prio", ctypes.CDLL(None).getiopolicy_np(0, 0), flush=True)'
+        child = f'import subprocess, sys; subprocess.run([sys.executable, "-c", {ask!r}])'
+
+        def priority(profile, **env):
+            # A process of its own: the priority lasts for the life of the one that sets it.
+            # It starts at the default, since the tests before this one lowered their own process.
+            code = ('import ctypes, importlib.util, sys; from pathlib import Path; '
+                    'assert ctypes.CDLL(None).setiopolicy_np(0, 0, 0) == 0; '
+                    f's = importlib.util.spec_from_file_location("b", {str(ROOT / "cargo-budget.py")!r}); '
+                    'b = importlib.util.module_from_spec(s); s.loader.exec_module(b); '
+                    f'b.supervise([sys.executable, "-c", {child!r}], [Path({str(self.target)!r})], max_rss=2**30, '
+                    f'max_seconds=20, max_target=2**30, min_free=1, profile={profile!r})')
+            out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                                 env=dict(os.environ, **env))
+            return [l for l in out.stdout.splitlines() if l.startswith('prio')], out.stderr
+        lowered, log = priority('debug')
+        self.assertEqual(lowered, ['prio 4'], log)
+        self.assertIn('"verdict": "cargo_disk_yield"', log)
+        kept = priority('deploy')[0]
+        self.assertNotEqual(kept, ['prio 4'], 'the deploy build keeps its place')
+        self.assertEqual(priority('debug', AMUX_CARGO_DISK_YIELD='0')[0], kept)
+
+    def test_a_big_disk_keeps_a_bigger_reserve(self):
+        def reserve(total, profile='debug'):
+            usage = shutil.disk_usage(self.target)._replace(total=total)
+            with patch.object(budget.shutil, 'disk_usage', return_value=usage):
+                return budget.default_reserve_gb(self.target / 'not' / 'made', profile)
+        self.assertEqual(reserve(1995 * 1000**3), 40)
+        self.assertEqual(reserve(80 * 1000**3), 4, 'a small box could never build at 40')
+        self.assertEqual(reserve(1995 * 1000**3, 'deploy'), 4)
+
     def test_success_and_failure_exit_codes_survive(self):
         for expected in (0, 7):
             rc, log = self.run_budget(f'import sys; sys.exit({expected})')
