@@ -13,11 +13,19 @@ Tables moved (Phase 1, clean splits with no cross-DB triggers):
   - token_ledger       (~2.7M rows)
   - session_events     (~1.4M rows)
   - _amux_state_events (~1.0M rows)
+  - _amux_request_log  (~12.4M rows)
+
+A table that a trigger in amux.db is on, or names, is refused: a SQLite trigger
+cannot reach another file. That is what keeps _amux_ledger (its append-only
+guards and legal holds), _amux_policy_receipts (each one writes a ledger row)
+and cmd_history (message search) in amux.db. The ledger was moved on 2026-12-25
+and began a second chain; scripts/ledger-rejoin.py repairs that.
 
 After running, the server must ATTACH amux-history.db on every connection.
 The Rust code change for that is in db/mod.rs (attach_history_if_exists).
 """
 
+import re
 import sqlite3
 import sys
 import os
@@ -34,6 +42,7 @@ TABLES_TO_MOVE = [
     "token_ledger",
     "session_events",
     "_amux_state_events",
+    "_amux_request_log",
 ]
 
 
@@ -61,11 +70,25 @@ def get_table_schema(conn, table):
     return create_table, indexes
 
 
+def triggers_tied_to(conn, table):
+    """The main-file triggers that are on `table` or name it in their body."""
+    word = re.compile(rf"(?<!\w){re.escape(table)}(?!\w)")
+    return [
+        name
+        for name, on, sql in conn.execute("SELECT name, tbl_name, sql FROM main.sqlite_master WHERE type='trigger'")
+        if on == table or word.search(sql or "")
+    ]
+
+
 def move_table(conn, table):
     """Move a table from main to history database."""
     create_sql, index_sqls = get_table_schema(conn, table)
     if not create_sql:
         log(f"  {table}: not found in main, skipping")
+        return
+    tied = triggers_tied_to(conn, table)
+    if tied:
+        log(f"  {table}: REFUSED, it must stay in the main file: triggers {', '.join(tied)}")
         return
 
     # Check if already in history

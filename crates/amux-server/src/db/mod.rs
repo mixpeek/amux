@@ -463,9 +463,19 @@ impl Store {
         // touch the DB. Health returns 503 until `open` completes.
         let mut conn = Connection::open(db_path)?;
         configure_connection(&conn)?;
+        // The writer's statement journals stay in memory. SQLite puts one past
+        // 64 KB in a new temporary file, and the retention DELETEs pass that
+        // every time. 2026-12-25, live: 62 of 85 writer samples were inside
+        // open(2) for that file, with every other write queued behind it; a
+        // temporary file took 16 ms to create at p50 and 136 ms at p95. A
+        // journal holds the pages one statement changed, and the sweeps are
+        // capped, so this is a few MB. Readers keep the default: a report's
+        // sort can be large.
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
         // Before the migrations, so one that names a moved table finds it.
         if attach_history_if_exists(&conn, db_path)? {
             fold_shadow_tables(&conn)?;
+            misplaced_tables(&conn);
         }
         migrate::apply_all_guarded(&mut conn, db_path)?;
         // AMUX_LEDGER into the table the receipt trigger reads (api/ledger.rs).
@@ -1063,10 +1073,27 @@ fn configure_connection(c: &Connection) -> rusqlite::Result<()> {
 }
 
 /// The append-only tables `scripts/split-history-db.py` moves out of the main
-/// database (owner, 2026-12-25). Phase 2 moved `_amux_request_log` too; the
-/// rest of its list carries triggers and foreign keys that cannot reach into
-/// another file, so they stay in the main one.
+/// database (owner, 2026-12-25).
 const HISTORY_TABLES: [&str; 4] = ["token_ledger", "session_events", "_amux_state_events", "_amux_request_log"];
+
+/// Tables that stay in the main file: a trigger ties each to another table
+/// there, and a trigger cannot reach an attached file. One of them in the
+/// history is a split gone wrong. On 2026-12-25 the ledger was moved, and the
+/// empty table made in its place began a second chain that nothing announced.
+const MAIN_ONLY_TABLES: [&str; 3] = ["_amux_ledger", "_amux_policy_receipts", "cmd_history"];
+
+/// The main-only tables that also exist in the history database, with a WARN
+/// for each. `scripts/ledger-rejoin.py` repairs the ledger.
+fn misplaced_tables(c: &Connection) -> Vec<&'static str> {
+    MAIN_ONLY_TABLES
+        .into_iter()
+        .filter(|t| c.prepare(&format!("SELECT 1 FROM history.\"{t}\" LIMIT 0")).is_ok())
+        .inspect(|table| {
+            tracing::warn!(table, measured = true, n_considered = MAIN_ONLY_TABLES.len(), verdict = "main_table_in_history",
+                "a table that must stay in the main database is also in the history one; its rows there are not read");
+        })
+        .collect()
+}
 
 /// The history database, beside the main one.
 pub fn history_db_path(main_db: &Path) -> std::path::PathBuf {
@@ -2805,6 +2832,52 @@ mod background_checkpoint_tests {
         assert_eq!(in_main(&store), 0);
         event(&store, "last").unwrap();
         assert_eq!(one::<i64>(&store, "SELECT COUNT(*) FROM history.session_events"), 4);
+    }
+
+    #[test]
+    fn the_writer_keeps_statement_journals_in_memory_and_readers_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("amux.db")).unwrap();
+        let mode = |c: &Connection| c.query_row("PRAGMA temp_store", [], |r| r.get::<_, i64>(0));
+        let seen = Arc::new(std::sync::atomic::AtomicI64::new(-1));
+        let sink = seen.clone();
+        store.write(move |c| {
+            sink.store(mode(c)?, std::sync::atomic::Ordering::SeqCst);
+            Ok(WriteOutcome { applied: false, events: vec![] })
+        }).unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(mode(&store.read().unwrap()).unwrap(), 0);
+    }
+
+    /// A ledger in the history database is announced, and only then. The ledger
+    /// was moved there on 2026-12-25 and a second chain began in silence.
+    #[test]
+    fn a_table_that_must_stay_in_main_is_named_when_the_history_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("amux.db");
+        drop(Store::open(&db).unwrap());
+        split_history(&db);
+        let c = Connection::open(&db).unwrap();
+        assert!(attach_history_if_exists(&c, &db).unwrap());
+        assert!(misplaced_tables(&c).is_empty(), "a correct split is quiet");
+        c.execute_batch("CREATE TABLE history._amux_ledger (seq INTEGER PRIMARY KEY)").unwrap();
+        assert_eq!(misplaced_tables(&c), ["_amux_ledger"]);
+    }
+
+    /// The compliance, trace, velocity and file-visit reads ask this before they
+    /// read a table; asking `sqlite_master` alone answers for the main file only.
+    #[test]
+    fn a_moved_table_still_resolves_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("amux.db");
+        drop(Store::open(&db).unwrap());
+        split_history(&db);
+        let store = Store::open(&db).unwrap();
+        let c = store.read().unwrap();
+        for table in HISTORY_TABLES {
+            assert!(table_resolves(&c, table), "{table}");
+        }
+        assert!(!table_resolves(&c, "no_such_table"));
     }
 
     #[test]

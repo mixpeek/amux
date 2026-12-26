@@ -1961,12 +1961,7 @@ pub(crate) fn scan_stored_secrets(
         ("steering_history", "text", false),
         ("session_events", "data", true),
     ] {
-        let exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-            [table],
-            |r| r.get(0),
-        )?;
-        if !exists {
+        if !crate::db::table_resolves(conn, table) {
             report.insert(table.into(), json!({"measured": false, "why_unmeasured": "table absent"}));
             continue;
         }

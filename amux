@@ -2659,6 +2659,51 @@ def chain_from_db(path):
         hashes[row[0]] = h; prev = h
     return upto, hashes, bad
 
+def rejoined_from_db(path):
+    """(old seq, old hash) of every row a split ledger wrote on its own chain, rebuilt from the rows (ledger.rs `rejoined`)."""
+    import sqlite3
+    c = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name='_amux_ledger_rejoined'").fetchone(): return set(), None
+    cols = ("event_id, ts, kind, trace_id, parent_event_id, actor, claimed, on_behalf_of, authority, policy_version, action, "
+            "resource, input_hash, output_hash, decision, outcome, cost_microusd, source_table, source_id, span_id, parent_span_id, trace_source, client")
+    def s(v):
+        if v is None or isinstance(v, str): return v
+        if isinstance(v, bytes): return sha(v)
+        if isinstance(v, float): return str(int(v)) if v.is_integer() else repr(v)
+        return str(v)
+    ok, lists, prevs, present = set(), {}, {}, set()
+    q = "SELECT j.rejoin_id, j.old_seq, j.event_id, j.prev_hash, j.hash, l.seq, l.redacted_at, %s FROM _amux_ledger_rejoined j " \
+        "LEFT JOIN _amux_ledger l ON l.event_id = j.event_id ORDER BY j.rejoin_id, j.old_seq" % ", ".join("l." + x.strip() for x in cols.split(","))
+    for r in c.execute(q):
+        rid, old, ev, rp, rh, seq, redacted = r[:7]
+        lists.setdefault(rid, hashlib.sha256()).update(("%d\x1e%s\x1e%s\x1e%s\n" % (old, ev, rp, rh)).encode())
+        if prevs.get(rid, rp) != rp: return ok, {"seq": seq, "reason": "a rejoined row does not link to the one before it"}
+        prevs[rid] = rh
+        if seq is not None:
+            present.add(rid)
+            f = [str(old)] + [s(v) for v in r[7:]]
+            if all(v is None for v in f[20:]): f = f[:20]
+            elif f[23] is None: f = f[:23]
+            if redacted is None and sha((rp + "".join("\x1e" + (v if v is not None else "\x00") for v in f)).encode()) != rh:
+                return ok, {"seq": seq, "reason": "a rejoined row does not hash to the hash it had before it was moved"}
+        ok.add((old, rh))
+    for rid, d in lists.items():
+        rec = c.execute("SELECT output_hash FROM _amux_ledger WHERE event_id=? AND kind='ledger.rejoined'", ("rejoin:" + rid,)).fetchone()
+        if (rec is None and rid in present) or (rec and rec[0] != d.hexdigest()):
+            return set(), {"seq": None, "reason": "the list of rejoined rows does not match what the ledger recorded"}
+    return ok, None
+
+def server_at(seq):
+    r = subprocess.run([os.environ["AMUX_BIN"], "get", "api/ledger/at/%d" % seq], capture_output=True, text=True)
+    try: return json.loads(r.stdout)
+    except Exception: return {}
+
+rejoined, rejoined_bad = rejoined_from_db(db) if db else (set(), None)
+def on_rejoined(c):
+    """Was this checkpoint signed on the chain a split ledger wrote and a rejoin moved?"""
+    if db: return (c["seq"], c["head_hash"]) in rejoined
+    return c["head_hash"] in (server_at(c["seq"]).get("rejoined_hashes") or [])
+
 report = {"ok": True, "hosts": {}}
 for host, cps in groups.items():
     key = pinned or cps[0]["public_key"]
@@ -2677,14 +2722,14 @@ for host, cps in groups.items():
         elif not sig_ok(c["public_key"], m, c["signature"]): why = "signature does not verify"
         elif pq is False: why = "the ML-DSA-65 signature does not verify"
         elif c["prev_checkpoint_hash"] != prev: why = "does not link to the checkpoint before it (one was removed or reordered)"
-        elif c["seq"] < prev_seq: why = "seq went backwards"
+        elif c["seq"] < prev_seq and not on_rejoined(c): why = "seq went backwards"
         if why:
             first_bad = {"checkpoint_seq": c["seq"], "reason": why}; break
         if c.get("pq_public_key"):
             pq_key = c["pq_public_key"]
             if pq is True: pq_checked += 1
             else: pq_unchecked += 1
-        prev, prev_seq = c["checkpoint_hash"], c["seq"]
+        prev, prev_seq = c["checkpoint_hash"], max(prev_seq, c["seq"])
     if pq_unchecked:
         print("note: %s: %d ML-DSA-65 signature(s) NOT checked here (no ML-DSA verifier: Python cryptography with mldsa, "
               "or OpenSSL 3.5+). Their Ed25519 signatures were checked." % (host, pq_unchecked))
@@ -2697,18 +2742,19 @@ for host, cps in groups.items():
                 if c["seq"] > upto:
                     if hashes.get(c["seq"]) != c["head_hash"]:
                         first_bad = {"checkpoint_seq": c["seq"], "reason": "the database's chain does not hold the hash this checkpoint signed (rewritten)"}; break
+            ledger["rejoined_rows"] = len(rejoined)
+            if rejoined_bad and not first_bad:
+                first_bad = rejoined_bad
             if chain_bad and not first_bad:
                 first_bad = {"seq": chain_bad["seq"], "reason": "the database's chain is broken: " + chain_bad["reason"]}
         else:
             last = cps[-1]
-            r = subprocess.run([os.environ["AMUX_BIN"], "get", "api/ledger/at/%d" % last["seq"]], capture_output=True, text=True)
-            try:
-                at = json.loads(r.stdout)
-            except Exception:
-                at = {}
+            at = server_at(last["seq"])
             ledger = {"checked": bool(at), "source": "server", "seq": last["seq"], "server": at}
             if not at:
                 ledger["why_unmeasured"] = "the server did not answer"
+            elif last["head_hash"] in (at.get("rejoined_hashes") or []):
+                pass
             elif at.get("present") and at.get("hash") != last["head_hash"]:
                 first_bad = {"checkpoint_seq": last["seq"], "reason": "the server's ledger no longer holds the hash this checkpoint signed (rows up to it were rewritten)"}
             elif not at.get("present") and not at.get("pruned"):

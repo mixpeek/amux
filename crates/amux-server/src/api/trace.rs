@@ -269,9 +269,7 @@ pub fn tree(conn: &Connection, trace_id: &str) -> rusqlite::Result<Value> {
     let mut nodes: Vec<Value> = Vec::new();
     let mut sources = vec![];
 
-    let ledger_ok = conn
-        .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='_amux_ledger'", [], |_| Ok(()))
-        .is_ok();
+    let ledger_ok = crate::db::table_resolves(conn, "_amux_ledger");
     if ledger_ok {
         let mut st = conn.prepare(
             "SELECT event_id, ts, kind, actor, authority, action, resource, decision, outcome,

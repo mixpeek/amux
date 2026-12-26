@@ -273,8 +273,7 @@ fn pct(part: f64, whole: f64) -> Option<f64> {
 }
 
 fn table_exists(conn: &rusqlite::Connection, name: &str) -> bool {
-    conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |_| Ok(()))
-        .is_ok()
+    crate::db::table_resolves(conn, name)
 }
 
 fn load(conn: &rusqlite::Connection, since: i64) -> rusqlite::Result<Data> {

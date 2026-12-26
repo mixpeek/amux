@@ -27,5 +27,8 @@ fn main() {
     if let Some(code) = amux_server::tool_host::main_if_called().or_else(amux_server::api::customer_isolation::main_if_called) {
         std::process::exit(code);
     }
+    if let Some(code) = amux_server::api::ledger_checkpoint::main_if_called() {
+        std::process::exit(code);
+    }
     amux_server::run();
 }

@@ -598,6 +598,92 @@ pub fn verify_capturing(
     (v, captured, walked)
 }
 
+/// Rows a split ledger wrote on a chain of their own, moved to the end of the
+/// main chain by `scripts/ledger-rejoin.py`. A checkpoint signed on that chain
+/// names a seq and hash the rows no longer have, so `_amux_ledger_rejoined`
+/// keeps both and this rebuilds the old chain from the rows' contents as they
+/// stand now. The list is trusted only when its digest is the one the
+/// `ledger.rejoined` row carries in the main chain.
+#[derive(Debug, Default)]
+pub struct Rejoined {
+    /// (old seq, old hash) -> the row's seq now, or None once retention pruned it.
+    pub rows: std::collections::BTreeMap<(i64, String), Option<i64>>,
+    pub first_bad: Option<Value>,
+}
+
+/// One line of a rejoin's list; `scripts/ledger-rejoin.py` writes the same.
+fn rejoined_line(old_seq: i64, event_id: &str, prev: &str, hash: &str) -> String {
+    format!("{old_seq}\u{1e}{event_id}\u{1e}{prev}\u{1e}{hash}\n")
+}
+
+pub fn rejoined(conn: &Connection) -> rusqlite::Result<Rejoined> {
+    struct Group {
+        id: String,
+        listed: Sha256,
+        prev: Option<String>,
+        present: bool,
+    }
+    // The group's list, against the digest its own ledger row recorded. When
+    // retention pruned that row it pruned every row before it too.
+    fn close(conn: &Connection, g: Group) -> rusqlite::Result<Option<Value>> {
+        let event_id = format!("rejoin:{}", g.id);
+        let recorded: Option<Option<String>> = conn
+            .query_row("SELECT output_hash FROM _amux_ledger WHERE event_id=?1 AND kind='ledger.rejoined'", [&event_id], |r| r.get(0))
+            .optional()?;
+        let digest: String = g.listed.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let reason = match recorded {
+            None if g.present => "rows are listed as rejoined by a rejoin the ledger has no record of",
+            Some(d) if d.as_deref() != Some(digest.as_str()) => "the list of rejoined rows does not match the digest its ledger row recorded",
+            _ => return Ok(None),
+        };
+        Ok(Some(json!({"event_id": event_id, "reason": reason})))
+    }
+    let mut out = Rejoined::default();
+    let cols: String = COLS.split(',').map(|c| format!("l.{}", c.trim())).collect::<Vec<_>>().join(", ");
+    let mut st = conn.prepare(&format!(
+        "SELECT {cols}, l.redacted_at, j.rejoin_id, j.old_seq, j.event_id, j.prev_hash, j.hash
+           FROM _amux_ledger_rejoined j LEFT JOIN _amux_ledger l ON l.event_id = j.event_id
+          ORDER BY j.rejoin_id, j.old_seq"))?;
+    let mut rows = st.query([])?;
+    let mut group: Option<Group> = None;
+    while let Some(r) = rows.next()? {
+        let id: String = r.get(NCOLS + 1)?;
+        let old_seq: i64 = r.get(NCOLS + 2)?;
+        let event_id: String = r.get(NCOLS + 3)?;
+        let prev: String = r.get(NCOLS + 4)?;
+        let hash: String = r.get(NCOLS + 5)?;
+        if group.as_ref().is_some_and(|g| g.id != id) {
+            if let Some(b) = group.take().map(|g| close(conn, g)).transpose()?.flatten() {
+                out.first_bad = Some(b);
+                return Ok(out);
+            }
+        }
+        let g = group.get_or_insert_with(|| Group { id, listed: Sha256::new(), prev: None, present: false });
+        g.listed.update(rejoined_line(old_seq, &event_id, &prev, &hash).as_bytes());
+        let seq: Option<i64> = r.get(0)?;
+        g.present |= seq.is_some();
+        let mut reason = g.prev.as_ref().filter(|p| **p != prev).map(|_| "a rejoined row does not link to the one before it");
+        // An erased row's contents are checked against its erasure (check_erasures).
+        if seq.is_some() && r.get::<_, Option<i64>>(NCOLS)?.is_none() {
+            let mut f = fields(r)?;
+            f[0] = Some(old_seq.to_string());
+            if row_hash(&prev, &f) != hash {
+                reason = Some("a rejoined row does not hash to the hash it had before it was moved");
+            }
+        }
+        if let Some(reason) = reason {
+            out.first_bad = Some(json!({"seq": seq, "old_seq": old_seq, "event_id": event_id, "reason": reason}));
+            return Ok(out);
+        }
+        g.prev = Some(hash.clone());
+        out.rows.insert((old_seq, hash), seq);
+    }
+    if let Some(g) = group {
+        out.first_bad = close(conn, g)?;
+    }
+    Ok(out)
+}
+
 /// Each erasure's digest, recomputed from its rows as they stand now, must
 /// match the digest its own ledger row recorded (a row whose hash verified).
 fn check_erasures(conn: &Connection, seen: &std::collections::BTreeSet<String>) -> rusqlite::Result<Option<Value>> {

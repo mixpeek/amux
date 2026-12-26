@@ -75,11 +75,7 @@ fn now_ms() -> i64 {
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {
-    conn.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", [name], |_| Ok(()))
-        .optional()
-        .ok()
-        .flatten()
-        .is_some()
+    crate::db::table_resolves(conn, name)
 }
 
 /// The newest ledger row this actor wrote or was claimed by, epoch ms.

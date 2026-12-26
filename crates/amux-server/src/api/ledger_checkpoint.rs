@@ -504,18 +504,24 @@ fn bad(cp: &Checkpoint, reason: &str) -> Value {
 /// Check every stored checkpoint against itself, this host's key, the one
 /// before it and the chain. `captured` is the chain's hash at each checkpoint
 /// seq from the same walk as `chain` (ledger::verify_capturing); `walked` is
-/// the last seq that walk verified.
+/// the last seq that walk verified. `rejoined` is the chain a split ledger
+/// wrote and the rejoin moved (ledger::rejoined): a checkpoint signed on it has
+/// a seq that restarted, and stands when that chain, rebuilt from the rows,
+/// holds the hash it signed.
 pub fn check(
     cps: &[Checkpoint],
     pinned_key: Option<&str>,
     captured: &BTreeMap<i64, String>,
     walked: i64,
     anchor: &(i64, String),
+    rejoined: &BTreeMap<(i64, String), Option<i64>>,
 ) -> Value {
     let mut first_bad: Option<Value> = None;
-    let (mut ok_n, mut below_anchor, mut not_reached) = (0u64, 0u64, 0u64);
+    let (mut ok_n, mut below_anchor, mut not_reached, mut on_rejoined) = (0u64, 0u64, 0u64, 0u64);
     let mut prev = "genesis".to_string();
     let mut prev_seq = 0i64;
+    // Where the row the newest checkpoint signed is now.
+    let mut newest = 0i64;
     let first_key = cps.first().map(|c| c.public_key.clone());
     let mut pq_key: Option<String> = None;
     for cp in cps {
@@ -546,6 +552,10 @@ pub fn check(
             Some("the signature does not verify")
         } else if cp.prev_checkpoint_hash != prev {
             Some("does not link to the checkpoint before it (one was removed, added or reordered)")
+        } else if let Some(now) = rejoined.get(&(cp.seq, cp.head_hash.clone())) {
+            on_rejoined += 1;
+            newest = now.unwrap_or(anchor.0);
+            None
         } else if cp.seq < prev_seq {
             Some("its seq is lower than the checkpoint before it")
         } else if cp.seq > anchor.0 {
@@ -570,11 +580,14 @@ pub fn check(
         }
         ok_n += 1;
         prev = cp.checkpoint_hash.clone();
-        prev_seq = cp.seq;
+        if !rejoined.contains_key(&(cp.seq, cp.head_hash.clone())) {
+            prev_seq = cp.seq;
+            newest = cp.seq;
+        }
     }
     if first_bad.is_none() {
         if let Some(last) = cps.last() {
-            if last.seq < anchor.0 {
+            if newest < anchor.0 {
                 first_bad = Some(bad(last, "the prune anchor moved past the newest checkpoint (rows it covered are gone)"));
             }
         }
@@ -585,6 +598,7 @@ pub fn check(
         "verified": ok_n,
         "below_prune_anchor": below_anchor,
         "not_reached_by_chain_walk": not_reached,
+        "on_rejoined_rows": on_rejoined,
         "latest": cps.last().map(|c| json!({"seq": c.seq, "ts": c.ts, "checkpoint_hash": c.checkpoint_hash})),
         "pinned_key": pinned_key,
         "measured": true,
@@ -648,7 +662,12 @@ pub fn verify_all(conn: &Connection, home: &Path) -> Value {
     let (mut v, captured, walked) = super::ledger::verify_capturing(conn, &want);
     let anchor = super::ledger::anchor(conn).unwrap_or((0, "genesis".into()));
     let pinned = public_key(home, false).ok().flatten();
-    let c = check(&cps, pinned.as_deref(), &captured, walked, &anchor);
+    let rj = super::ledger::rejoined(conn);
+    let (rejoined, rj_bad, rj_err) = match rj {
+        Ok(r) => (r.rows, r.first_bad, None),
+        Err(e) => (BTreeMap::new(), None, Some(e.to_string())),
+    };
+    let c = check(&cps, pinned.as_deref(), &captured, walked, &anchor, &rejoined);
     let j = check_jsonl(home, &cps);
     let bad = c["ok"] != json!(true) || j["ok"] != json!(true);
     if bad {
@@ -661,10 +680,43 @@ pub fn verify_all(conn: &Connection, home: &Path) -> Value {
             v["first_bad_event"] = json!(null);
         }
     }
+    if rj_bad.is_some() || rj_err.is_some() {
+        v["ok"] = json!(false);
+        if let Some(b) = &rj_bad {
+            v["first_bad"] = b.clone();
+            v["first_bad_event"] = b["event_id"].clone();
+        }
+    }
+    v["rejoined"] = json!({"ok": rj_bad.is_none() && rj_err.is_none(), "first_bad": rj_bad, "measured": rj_err.is_none(),
+        "why_unmeasured": rj_err, "n_considered": rejoined.len()});
     v["checkpoints"] = c;
     v["checkpoints"]["export_file"] = j;
     v["checkpoints"]["enabled"] = json!(enabled());
     v
+}
+
+/// `amux-server-rs ledger-verify <home>`: this verify on another directory's
+/// `amux.db`, opened read-only, with no server started. A repair is checked on
+/// a copy this way before it touches the real ledger.
+pub fn main_if_called() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != "ledger-verify" {
+        return None;
+    }
+    let Some(home) = args.next().map(PathBuf::from) else {
+        eprintln!("usage: amux-server-rs ledger-verify <home>");
+        return Some(2);
+    };
+    let conn = match Connection::open_with_flags(home.join("amux.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("ledger-verify: {}: {e}", home.join("amux.db").display());
+            return Some(2);
+        }
+    };
+    let v = verify_all(&conn, &home);
+    println!("{v:#}");
+    Some(if v["ok"] == json!(true) { 0 } else { 1 })
 }
 
 /// Compare the S3 sink's copy with the local newest checkpoint (network, so
@@ -1181,12 +1233,17 @@ async fn at_route(State(state): State<AppState>, axum::extract::Path(seq): axum:
                 .query_row("SELECT hash FROM _amux_ledger WHERE seq=?1", [seq], |r| r.get(0))
                 .optional()?;
             let anchor = super::ledger::anchor(conn)?;
-            Ok((h, anchor))
+            // Hashes this seq had on a chain that was rejoined to this one.
+            let was: Vec<String> = conn
+                .prepare("SELECT hash FROM _amux_ledger_rejoined WHERE old_seq=?1")?
+                .query_map([seq], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok((h, anchor, was))
         })
         .await
     {
-        Ok((Some(h), _)) => Json(json!({"seq": seq, "present": true, "hash": h})).into_response(),
-        Ok((None, (upto, ah))) => Json(json!({"seq": seq, "present": false, "pruned": seq <= upto,
+        Ok((Some(h), _, was)) => Json(json!({"seq": seq, "present": true, "hash": h, "rejoined_hashes": was})).into_response(),
+        Ok((None, (upto, ah), was)) => Json(json!({"seq": seq, "present": false, "pruned": seq <= upto, "rejoined_hashes": was,
             "anchor": {"upto_seq": upto, "hash": ah}})).into_response(),
         Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": e.to_string()}))).into_response(),
     }
@@ -1387,12 +1444,12 @@ mod tests {
         b.signature = hex::encode(kp.sign(msg.as_bytes()).as_ref());
         b.checkpoint_hash = sha256_hex(msg.as_bytes());
         let captured: BTreeMap<i64, String> = [(1, "h1".to_string()), (2, "h2".to_string())].into();
-        let v = check(&[a.clone(), b], None, &captured, 2, &(0, String::new()));
+        let v = check(&[a.clone(), b], None, &captured, 2, &(0, String::new()), &BTreeMap::new());
         assert_eq!(v["ok"], json!(false));
         assert!(v["first_bad"]["reason"].as_str().unwrap().contains("post-quantum signature was dropped"), "{v}");
         // A v2 chain under one key passes.
         let c = v2(&seed, 2, &a.checkpoint_hash);
-        assert_eq!(check(&[a, c], None, &captured, 2, &(0, String::new()))["ok"], json!(true));
+        assert_eq!(check(&[a, c], None, &captured, 2, &(0, String::new()), &BTreeMap::new())["ok"], json!(true));
     }
 
     #[test]
@@ -1409,20 +1466,20 @@ mod tests {
         assert!(good.signature_ok());
         let captured: BTreeMap<i64, String> = [(1, "h".to_string())].into();
         let anchor = (0, "genesis".to_string());
-        assert_eq!(check(std::slice::from_ref(&good), Some(&good.public_key), &captured, 1, &anchor)["ok"], json!(true));
+        assert_eq!(check(std::slice::from_ref(&good), Some(&good.public_key), &captured, 1, &anchor, &BTreeMap::new())["ok"], json!(true));
         // A changed signature byte.
         let mut forged = good.clone();
         let flip = if &forged.signature[0..2] == "00" { "11" } else { "00" };
         forged.signature.replace_range(0..2, flip);
         assert!(!forged.signature_ok());
-        let v = check(std::slice::from_ref(&forged), Some(&good.public_key), &captured, 1, &anchor);
+        let v = check(std::slice::from_ref(&forged), Some(&good.public_key), &captured, 1, &anchor, &BTreeMap::new());
         assert_eq!(v["first_bad"]["reason"], json!("the signature does not verify"));
         // Re-signed with another key: the signature is valid, the key is not this host's.
         let mut resigned = Checkpoint { public_key: hex::encode(other.public_key().as_ref()), ..c };
         resigned.signature = hex::encode(other.sign(resigned.message().as_bytes()).as_ref());
         resigned.checkpoint_hash = sha256_hex(resigned.message().as_bytes());
         assert!(resigned.signature_ok());
-        let v = check(std::slice::from_ref(&resigned), Some(&good.public_key), &captured, 1, &anchor);
+        let v = check(std::slice::from_ref(&resigned), Some(&good.public_key), &captured, 1, &anchor, &BTreeMap::new());
         assert_eq!(v["first_bad"]["reason"], json!("signed by a different key than this host's ledger signing key"));
     }
 
@@ -1445,14 +1502,102 @@ mod tests {
         };
         let pk = cps[0].public_key.clone();
         let anchor = (0, "genesis".to_string());
-        assert_eq!(check(&cps, Some(&pk), &captured, walked, &anchor)["ok"], json!(true));
+        assert_eq!(check(&cps, Some(&pk), &captured, walked, &anchor, &BTreeMap::new())["ok"], json!(true));
         cps.remove(1);
-        let v = check(&cps, Some(&pk), &captured, walked, &anchor);
+        let v = check(&cps, Some(&pk), &captured, walked, &anchor, &BTreeMap::new());
         assert_eq!(v["first_bad"]["checkpoint_seq"], json!(3), "{v}");
         assert!(v["first_bad"]["reason"].as_str().unwrap().contains("does not link"));
         // The table itself refuses the delete.
         assert!(c.execute("DELETE FROM _amux_ledger_checkpoints WHERE seq=2", []).is_err());
         assert!(c.execute("UPDATE _amux_ledger_checkpoints SET head_hash='x'", []).is_err());
+    }
+
+    /// A ledger split on 2026-12-25's terms: five rows kept above the prune
+    /// anchor, three written on a chain that restarted at seq 1 and signed
+    /// there, then rejoined the way scripts/ledger-rejoin.py does it.
+    fn split_signed_and_rejoined(home: &Path) -> Connection {
+        file_keystore();
+        let c = db();
+        for i in 0..10 {
+            ledger::append(&c, &ev(&format!("old{i}"), i));
+        }
+        create(&c, home, 10, false).unwrap().expect("signed at seq 10");
+        ledger::prune(&c, 5).unwrap();
+        c.execute_batch("CREATE TABLE kept AS SELECT * FROM _amux_ledger;
+            INSERT OR REPLACE INTO _amux_ledger_prune_gate VALUES (1, 99); DELETE FROM _amux_ledger;
+            DELETE FROM _amux_ledger_prune_gate; DELETE FROM sqlite_sequence WHERE name='_amux_ledger';").unwrap();
+        for i in 0..3 {
+            ledger::append(&c, &ev(&format!("fork{i}"), 100 + i));
+        }
+        assert_eq!(create(&c, home, 20, false).unwrap().expect("signed on the fork").seq, 3);
+        let mut list = String::new();
+        for (seq, id, p, h) in c.prepare("SELECT seq, event_id, prev_hash, hash FROM _amux_ledger ORDER BY seq").unwrap()
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))).unwrap()
+            .map(Result::unwrap) {
+            list.push_str(&format!("{seq}\u{1e}{id}\u{1e}{p}\u{1e}{h}\n"));
+        }
+        c.execute_batch("INSERT INTO _amux_ledger_rejoined SELECT 'r', seq, event_id, prev_hash, hash FROM _amux_ledger;
+            CREATE TABLE fork AS SELECT * FROM _amux_ledger;
+            INSERT INTO _amux_ledger SELECT * FROM kept;
+            INSERT OR REPLACE INTO _amux_ledger_prune_gate VALUES (1, 3); DELETE FROM _amux_ledger WHERE seq <= 3;
+            DELETE FROM _amux_ledger_prune_gate; UPDATE fork SET seq = seq + 10, prev_hash = NULL, hash = NULL;
+            INSERT INTO _amux_ledger SELECT * FROM fork;").unwrap();
+        ledger::append(&c, &Event { event_id: "rejoin:r".into(), ts_ms: 200, kind: "ledger.rejoined".into(),
+            output_hash: Some(ledger::sha256_hex(list.as_bytes())), ..Default::default() });
+        export_jsonl(home, &all(&c).unwrap()).unwrap();
+        c
+    }
+
+    #[test]
+    fn a_checkpoint_signed_on_a_rejoined_chain_is_checked_against_the_moved_rows() {
+        let home = tempfile::tempdir().unwrap();
+        let c = split_signed_and_rejoined(home.path());
+        let v = verify(&c, home.path());
+        assert_eq!(v["ok"], json!(true), "its seq went back to 3, and the rows it signed are here: {v}");
+        assert_eq!(v["checkpoints"]["on_rejoined_rows"], json!(1));
+        assert_eq!(v["rejoined"]["n_considered"], json!(3));
+        // The next checkpoint is on the main chain again.
+        assert_eq!(create(&c, home.path(), 30, false).unwrap().expect("signed").seq, 14);
+        export_jsonl(home.path(), &all(&c).unwrap()).unwrap();
+        assert_eq!(verify(&c, home.path())["ok"], json!(true));
+        // Retention takes the moved rows and the rejoin's own row with them.
+        ledger::append(&c, &ev("later", 900));
+        create(&c, home.path(), 40, false).unwrap().expect("signed");
+        export_jsonl(home.path(), &all(&c).unwrap()).unwrap();
+        ledger::prune(&c, 900).unwrap();
+        let v = verify(&c, home.path());
+        assert_eq!(v["ok"], json!(true), "{v}");
+    }
+
+    #[test]
+    fn a_seq_that_goes_back_without_a_rejoin_is_still_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let c = split_signed_and_rejoined(home.path());
+        c.execute_batch("DROP TRIGGER amux_ledger_rejoined_no_delete; DELETE FROM _amux_ledger_rejoined;").unwrap();
+        let v = verify(&c, home.path());
+        assert_eq!(v["ok"], json!(false), "{v}");
+        assert!(v["checkpoints"]["first_bad"]["reason"].as_str().unwrap().contains("seq is lower"), "{v}");
+    }
+
+    #[test]
+    fn a_moved_row_changed_and_rehashed_fails_the_chain_it_came_from() {
+        let home = tempfile::tempdir().unwrap();
+        let c = split_signed_and_rejoined(home.path());
+        rewrite_and_rehash(&c, 12, "worker:someone-else");
+        assert_eq!(ledger::verify(&c)["chain_ok"], json!(true), "the re-hash fools the main chain");
+        let v = verify(&c, home.path());
+        assert_eq!(v["ok"], json!(false), "{v}");
+        assert!(v["rejoined"]["first_bad"]["reason"].as_str().unwrap().contains("before it was moved"), "{v}");
+    }
+
+    #[test]
+    fn a_changed_list_of_rejoined_rows_does_not_match_its_digest() {
+        let home = tempfile::tempdir().unwrap();
+        let c = split_signed_and_rejoined(home.path());
+        c.execute_batch("DROP TRIGGER amux_ledger_rejoined_no_delete; DELETE FROM _amux_ledger_rejoined WHERE old_seq=1;").unwrap();
+        let v = verify(&c, home.path());
+        assert_eq!(v["ok"], json!(false), "{v}");
+        assert!(v["rejoined"]["first_bad"]["reason"].as_str().unwrap().contains("digest"), "{v}");
     }
 
     #[test]

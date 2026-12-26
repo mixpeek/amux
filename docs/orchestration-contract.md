@@ -127,7 +127,10 @@ lock; `worm` is what the store answered to `?retention`, never assumed), and to
 `AMUX_LEDGER_CHECKPOINT_WEBHOOK`. `GET /api/ledger/verify` checks each
 checkpoint's signature, link and the hash the chain holds at its seq, the
 export file, and the S3 copy of the newest (and that the sink holds nothing
-newer). `amux ledger verify --against <file|s3> --pubkey <hex> [--db <copy>]`
+newer). A checkpoint whose seq is lower than the one before it is refused, unless
+`_amux_ledger_rejoined` shows the rows it signed were moved by
+`scripts/ledger-rejoin.py` and still hash to what it signed (`rejoined` in the
+answer). `amux ledger verify --against <file|s3> --pubkey <hex> [--db <copy>]`
 does the same for an auditor with only the export and the key. Someone holding
 both the database and the key can re-sign a rewrite; only a copy off the host
 catches that. `AMUX_LEDGER_CHECKPOINTS=off` stops it; a failed sink is counted
