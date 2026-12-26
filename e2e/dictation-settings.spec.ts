@@ -102,14 +102,14 @@ test('the microphone is saved on this device, sources and context on the server'
 // it is plugged into takes it over, and no other device is told about it.
 test('the old shared microphone goes only to the device that has it', async ({ page }) => {
   let shared = 'Rode NT-USB';
-  await page.route('**/api/dictation/settings', async route => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const res = await route.fetch(); const body = await res.json();
-    body.settings.mic = shared;
-    await route.fulfill({ response: res, json: body });
-  });
   const own = () => page.evaluate(() => localStorage.getItem('amux_dict_mic'));
   await settle(page);
+  // Read once and answered from here: a route.fetch still in flight when the
+  // test ends fails it with "Test ended".
+  const real = await serverSettings(page);
+  await page.route('**/api/dictation/settings', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { ...real, settings: { ...real.settings, mic: shared } } })
+    : route.fallback());
   await openSettings(page);
   await expect(page.locator('#dict-mic')).toHaveValue('');
   expect(await own()).toBeNull();
