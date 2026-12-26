@@ -822,10 +822,12 @@ test('Converse: per-worker settings stick, an idle call ends itself, typing reac
   });
   const { auth, worker, cleanup } = await boot(page, request, testInfo, 'cfg');
   const settingsUrl = `/api/converse/${worker}/settings`;
-  await page.route('**/api/converse/config*', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+  // The engines answer after the settings: in that order the voice list used to stay the browser's.
+  const settingsRead = page.waitForResponse(r => r.url().endsWith(settingsUrl)).then(r => r.finished());
+  await page.route('**/api/converse/config*', async r => { await settingsRead; await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
     measured: true, n_considered: 2, retention_days: 30, retention_source: 'default',
     engines: [{ id: 'openai', label: 'OpenAI Realtime', available: true, default: true, model: 'gpt-realtime-2.1', voice: 'marin', reason: 'stub' },
-              { id: 'browser', label: 'Browser speech', available: true }] }) }));
+              { id: 'browser', label: 'Browser speech', available: true }] }) }); });
   await page.route(`**/api/converse/${worker}/realtime-session`, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
     ok: true, client_secret: 'ek_e2e_stub', expires_at: 0, model: 'gpt-realtime-2.1', voice: 'marin',
     calls_url: 'https://api.openai.com/v1/realtime/calls', tools: ['ask_worker'] }) }));

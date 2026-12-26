@@ -99332,6 +99332,7 @@ async function _vxLoadConfig(worker) {
   const ok = engines.find(e => e.id === want && e.available);
   sel.value = ok ? want : 'browser';
   _vxEngineNote();
+  _vxFillVoices(); // the voices are the engine's; the settings may have painted first
   _vxPaintModels();
   const days = (_vxCfg && _vxCfg.retention_days) || 30;
   const line = document.getElementById('vx-retention-line');
