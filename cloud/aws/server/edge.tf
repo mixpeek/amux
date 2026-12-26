@@ -140,12 +140,15 @@ resource "aws_lb_listener" "https" {
     type  = "authenticate-cognito"
     order = 1
     authenticate_cognito {
-      user_pool_arn              = aws_cognito_user_pool.people.arn
-      user_pool_client_id        = local.client_id
-      user_pool_domain           = aws_cognito_user_pool_domain.people.domain
-      scope                      = "openid email"
-      session_timeout            = var.session_hours * 3600
-      on_unauthenticated_request = "authenticate"
+      user_pool_arn       = aws_cognito_user_pool.people.arn
+      user_pool_client_id = local.client_id
+      user_pool_domain    = aws_cognito_user_pool_domain.people.domain
+      scope               = "openid email"
+      session_timeout     = var.session_hours * 3600
+      # A new session always asks for the password and the code. Cognito keeps a cookie of its own for an hour, which let a
+      # browser straight back in after its owner had signed out everywhere (measured 2026-12-26).
+      authentication_request_extra_params = { prompt = "login" }
+      on_unauthenticated_request          = "authenticate"
     }
   }
   default_action {
@@ -182,12 +185,13 @@ resource "aws_lb_listener_rule" "api" {
     type  = "authenticate-cognito"
     order = 1
     authenticate_cognito {
-      user_pool_arn              = aws_cognito_user_pool.people.arn
-      user_pool_client_id        = local.client_id
-      user_pool_domain           = aws_cognito_user_pool_domain.people.domain
-      scope                      = "openid email"
-      session_timeout            = var.session_hours * 3600
-      on_unauthenticated_request = "deny"
+      user_pool_arn                       = aws_cognito_user_pool.people.arn
+      user_pool_client_id                 = local.client_id
+      user_pool_domain                    = aws_cognito_user_pool_domain.people.domain
+      scope                               = "openid email"
+      session_timeout                     = var.session_hours * 3600
+      authentication_request_extra_params = { prompt = "login" }
+      on_unauthenticated_request          = "deny"
     }
   }
   action {
