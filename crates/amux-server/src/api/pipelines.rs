@@ -991,7 +991,10 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     done.sort_by_key(|r| (r["state"] != json!("active"), std::cmp::Reverse(r["landed_at"].as_i64().or(r["since"].as_i64()))));
     let building = done.iter().filter(|r| r["state"] == json!("active")).count();
     rows.extend(done);
-    let audit = if viewer.whole() { data::audit(&home) } else { Value::Null };
+    let mut audit = if viewer.whole() { data::audit(&home) } else { Value::Null };
+    if let Some(usual) = files.deploys.as_deref().filter(|_| audit["metrics"].is_object()).and_then(|d| data::compiled_usual(d, now)) {
+        audit["metrics"]["main_to_live"] = usual;
+    }
     let main_red = gate.as_ref().is_some_and(|g| g["tip_state"] == json!("red"));
     for r in &mut rows {
         let idle = r["idle"] == json!(true);

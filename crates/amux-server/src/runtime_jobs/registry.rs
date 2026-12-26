@@ -137,6 +137,7 @@ pub mod ids {
     pub const TAILNET_WATCH: &str = "tailnet-watch";
     pub const TOOLS_SYNC: &str = "tools-sync";
     pub const PIPELINE_OPPORTUNITIES: &str = "pipeline-opportunities";
+    pub const RELEASE_PRIORITY: &str = "release-priority";
     pub const SIGNATURES: &str = "signatures";
     pub const TELEGRAM_POLL: &str = "telegram-poll";
     pub const BRIDGE_OUTBOUND: &str = "bridge-outbound";
@@ -220,6 +221,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::TAILNET_WATCH,
     ids::TOOLS_SYNC,
     ids::PIPELINE_OPPORTUNITIES,
+    ids::RELEASE_PRIORITY,
     ids::SIGNATURES,
     ids::TELEGRAM_POLL,
     ids::BRIDGE_OUTBOUND,
@@ -764,6 +766,14 @@ pub const CATALOG: &[Doc] = &[
         env: &[EnvControl { var: "AMUX_PIPELINE_OPPORTUNITIES_SECS", effect: "0 stops the hourly job; the last list stays and a person can still ask for a new one", off: Some("0") }],
         pref: None,
         detail: Some("/api/pipelines/opportunities"),
+    },
+    Doc {
+        id: ids::RELEASE_PRIORITY,
+        name: "Release priority",
+        purpose: "Every 10 seconds, tells lands already in line for main the priority set on their change, and asks the builder to look when a prioritised change is on main. It changes order only; without it a priority set after a land joined the line does nothing.",
+        env: NO_ENV,
+        pref: None,
+        detail: Some("/api/pipelines/priority"),
     },
     Doc {
         id: ids::TOOLS_SYNC,

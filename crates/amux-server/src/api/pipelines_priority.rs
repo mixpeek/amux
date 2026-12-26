@@ -498,13 +498,8 @@ async fn sweep(state: AppState, home: PathBuf) {
 }
 
 /// Every 10 s, for a land that joined a queue, or a change that reached main, after it was set.
-pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            sweep(state.clone(), crate::config::amux_home()).await;
-            tokio::time::sleep(Duration::from_secs(10)).await;
-        }
-    })
+pub(crate) fn spawn(state: AppState) -> crate::runtime_jobs::PeriodicTask {
+    crate::runtime_jobs::spawn_periodic(crate::runtime_jobs::registry::ids::RELEASE_PRIORITY, 10, move || sweep(state.clone(), crate::config::amux_home()))
 }
 
 #[cfg(test)]
