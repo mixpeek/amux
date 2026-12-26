@@ -1084,6 +1084,8 @@ jobs:
         run: bash scripts/test-land-skip-recheck-slots.sh
       - name: "land: test-land-precheck-bounds"
         run: bash scripts/test-land-precheck-bounds.sh
+      - name: "land: test-land-precheck-slot-release"
+        run: bash scripts/test-land-precheck-slot-release.sh
       - name: "land: test-land-precheck-inherited"
         run: bash scripts/test-land-precheck-inherited.sh
       - name: land precheck verdict and attributed cancel (6/8)
