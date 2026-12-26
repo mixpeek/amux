@@ -15240,7 +15240,7 @@ amux worktrees clean                               Judge them again; removes not
 amux worktrees clean --apply                       Remove what is landed or saved, clean and unused
 amux worktrees saved                               Commits kept when their worktree was removed
 amux worktrees restore <name> [--to <folder>]      Check a saved commit out again
-Settings: AMUX_WORKTREE_CLEAN (off, dry_run, apply), AMUX_WORKTREE_IDLE_DAYS (3, per worker)
+Settings: AMUX_WORKTREE_CLEAN (off, dry_run, apply), AMUX_WORKTREE_IDLE_DAYS (per worker)
 EOT
       return 0 ;;
     list|clean|saved|restore) : ;;

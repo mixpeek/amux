@@ -239,6 +239,8 @@ echo '[{"name":"reaper-test-owner","running":false,"archived":false}]' > "$T/ses
 check "live worker, 3h unused -> keep_active" keep_active "$(v worker3h)"
 setting '{"mode":"apply","idle_days":3,"per_worker":{"reaper-test-owner":0.1}}'; run
 check "that worker's own setting of 0.1 day -> would_remove" would_remove "$(v worker3h)"
+setting '{"mode":"apply","per_worker":{}}'; run
+check "a limit nobody set is left out, and the script's own default applies" keep_active "$(v worker3h)"
 setting '{"mode":"apply","idle_days":3}'
 echo "[]" > "$T/sessions.json"
 printf 'cwd=/x\n' > "$(gd "$W/worker3h")/amux-owner"; run

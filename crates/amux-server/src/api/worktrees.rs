@@ -10,7 +10,8 @@
 //! `?view=settings` is what the script reads back: the mode
 //! (`AMUX_WORKTREE_CLEAN`: off, dry_run, apply; dry_run unless someone chose
 //! otherwise) and the unused-days limit with each worker's own
-//! (`AMUX_WORKTREE_IDLE_DAYS`, scoped).
+//! (`AMUX_WORKTREE_IDLE_DAYS`, scoped). A limit nobody set is left out: the default
+//! is the script's `DEFAULT_IDLE_DAYS` and is written nowhere else.
 
 use crate::api::{measured, session_verbs as sv};
 use crate::environment::{resolve, Scope};
@@ -25,7 +26,6 @@ use std::time::Duration;
 const REAPER_PY: &str = include_str!("../../../../scripts/worktree-reaper.py");
 pub(crate) const MODE_KEY: &str = "AMUX_WORKTREE_CLEAN";
 pub(crate) const IDLE_DAYS_KEY: &str = "AMUX_WORKTREE_IDLE_DAYS";
-const DEFAULT_IDLE_DAYS: f64 = 3.0;
 /// Judging gets 300 s, removals and sizes up to 90 and 60 more, and one large
 /// removal may run past that. A run killed here is finished by the next one.
 const RUN_LIMIT: Duration = Duration::from_secs(1500);
@@ -40,18 +40,29 @@ fn mode(value: Option<&str>) -> &'static str {
     }
 }
 
-/// A limit nobody can read is the default, never zero days.
+/// A limit nobody can read counts as unset, never as zero days.
 fn idle_days(value: Option<&str>) -> Option<f64> {
     value.and_then(|v| v.trim().parse::<f64>().ok()).filter(|d| d.is_finite() && *d >= 0.0)
 }
 
 fn settings() -> Value {
-    let fallback = idle_days(resolve(Scope::Global, IDLE_DAYS_KEY).as_deref()).unwrap_or(DEFAULT_IDLE_DAYS);
-    let per: Map<String, Value> = sv::all_lane_names()
-        .into_iter()
-        .filter_map(|l| idle_days(resolve(Scope::Lane(&l), IDLE_DAYS_KEY).as_deref()).filter(|d| *d != fallback).map(|d| (l, json!(d))))
-        .collect();
-    json!({"mode": mode(resolve(Scope::Global, MODE_KEY).as_deref()), "idle_days": fallback, "per_worker": per})
+    let global = idle_days(resolve(Scope::Global, IDLE_DAYS_KEY).as_deref());
+    let lanes = sv::all_lane_names().into_iter().map(|l| {
+        let own = idle_days(resolve(Scope::Lane(&l), IDLE_DAYS_KEY).as_deref());
+        (l, own)
+    });
+    settings_from(mode(resolve(Scope::Global, MODE_KEY).as_deref()), global, lanes)
+}
+
+/// Only limits someone set are sent, so the script's default applies to the rest.
+fn settings_from(mode: &str, global: Option<f64>, lanes: impl Iterator<Item = (String, Option<f64>)>) -> Value {
+    let per: Map<String, Value> =
+        lanes.filter(|(_, d)| *d != global).filter_map(|(l, d)| d.map(|d| (l, json!(d)))).collect();
+    let mut out = json!({"mode": mode, "per_worker": per});
+    if let Some(days) = global {
+        out["idle_days"] = json!(days);
+    }
+    out
 }
 
 fn state_path(home: &Path) -> PathBuf {
@@ -184,6 +195,17 @@ mod tests {
         for v in ["", "soon", "-1", "NaN", "inf"] {
             assert_eq!(idle_days(Some(v)), None, "{v:?}");
         }
+    }
+
+    #[test]
+    fn a_limit_nobody_set_is_left_to_the_scripts_default() {
+        let lanes = || [("a".to_string(), Some(7.0)), ("b".to_string(), None)].into_iter();
+        let unset = settings_from("dry_run", None, lanes());
+        assert!(unset.get("idle_days").is_none(), "{unset}");
+        assert_eq!(unset["per_worker"], json!({"a": 7.0}));
+        let set = settings_from("dry_run", Some(7.0), lanes());
+        assert_eq!(set["idle_days"], json!(7.0));
+        assert_eq!(set["per_worker"], json!({}), "a worker at the global limit is not listed");
     }
 
     #[test]
