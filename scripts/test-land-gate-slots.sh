@@ -13,7 +13,7 @@ H="$(mktemp -d "${TMPDIR:-/tmp}/lgs.XXXXXX")"; trap 'kill $(jobs -p) 2>/dev/null
 sed -n '/^land_gate_slot_take() {/,/^}/p;/^land_gate_run() {/,/^}/p' "$AM" > "$H/fns.sh"
 source "$H/fns.sh"
 type land_gate_run >/dev/null 2>&1 || { echo "FAIL land_gate_run not found in $AM"; exit 1; }
-export HOME="$H" AMUX_LAND_GATE_SLOT_POLL_S=1 AMUX_WORKER=lgs
+export AMUX_LAND_GATE_SLOT_POLL_S=1 AMUX_WORKER=lgs
 export AMUX_LAND_GATE_CI_RUST=auto   # this host's global setting (Scope tab), or the runner pool's off, would decide the cells below
 gate() { echo "start $1 $(date +%s)" >> "$H/runs"; sleep 3; echo "end $1 $(date +%s)" >> "$H/runs"; }
 # A gate that stays until the other one has started too, 90 s at most. Whether
@@ -26,11 +26,19 @@ meet() {
   sleep 2; echo "end $1 $(date +%s)" >> "$H/runs"
 }
 export -f meet
-export -f gate; export H
+export -f gate
+# Until FILE holds TEXT, 60 s at most. A fixed sleep decided who came first, and a busy machine decides otherwise.
+seen() { local i=0; while ! grep -q -- "$2" "$1" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done; }
 
+# The cells mostly wait, so they run at once, each a process with a home of its own: one after another
+# they took 97 s, the longest test of any land that touches the gate (2026-12-26). A cell that dies
+# before its end fails the test, as does one that prints nothing.
+CELLS="one_slot two_slots swap taken_back fifo priority late_ticket poll_cost light_line ci_line weights ci_wait"
+
+one_slot() {
 # 1. One slot: two gates run one after the other, and the second says it waited.
 AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate a' 2> "$H/a.err" &
-sleep 0.5
+seen "$H/runs" 'start a'
 AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate b' 2> "$H/b.err" &
 wait
 a_end=$(awk '$1=="end" && $2=="a"{print $3}' "$H/runs"); b_start=$(awk '$1=="start" && $2=="b"{print $3}' "$H/runs")
@@ -38,6 +46,8 @@ a_end=$(awk '$1=="end" && $2=="a"{print $3}' "$H/runs"); b_start=$(awk '$1=="sta
 grep -q 'verdict=land_gate_slot_wait' "$H/b.err" && grep -q 'lgs (pid' "$H/b.err" && ok "the waiting gate says it waits and who holds the slot" || bad "no wait line: $(cat "$H/b.err")"
 [ -z "$(ls "$H/.amux/locks/land-gate" 2>/dev/null)" ] && ok "both slots are released after the gates" || bad "slots left: $(ls "$H/.amux/locks/land-gate")"
 
+}
+two_slots() {
 # 2. Two slots: two gates run together.
 : > "$H/runs"
 AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'meet c' 2>/dev/null &
@@ -46,11 +56,13 @@ wait
 c_end=$(awk '$1=="end" && $2=="c"{print $3}' "$H/runs"); d_start=$(awk '$1=="start" && $2=="d"{print $3}' "$H/runs")
 [ "$d_start" -lt "$c_end" ] && ok "two slots: two gates run at once" || bad "two slots serialized: $(cat "$H/runs")"
 
+}
+swap() {
 # 2a. Swap high (Mac cpu RCA 20261209-083459): two slots act as one, and the
 # narrowing is said; below the line both run together again.
 : > "$H/runs"
 AMUX_LAND_GATE_SWAP_PCT=93 AMUX_LAND_GATE_MEM_FREE_PCT=20 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s1' 2> "$H/s1.err" &
-sleep 0.5
+seen "$H/runs" 'start s1'
 AMUX_LAND_GATE_SWAP_PCT=93 AMUX_LAND_GATE_MEM_FREE_PCT=20 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s2' 2> "$H/s2.err" &
 wait
 s1_end=$(awk '$1=="end" && $2=="s1"{print $3}' "$H/runs"); s2_start=$(awk '$1=="start" && $2=="s2"{print $3}' "$H/runs")
@@ -63,6 +75,8 @@ wait
 s3_end=$(awk '$1=="end" && $2=="s3"{print $3}' "$H/runs"); s4_start=$(awk '$1=="start" && $2=="s4"{print $3}' "$H/runs")
 [ "$s4_start" -lt "$s3_end" ] && ok "swap at 93% with 83% of memory free: two slots run together" || bad "swap alone serialized: $(cat "$H/runs")"
 
+}
+taken_back() {
 # 2b. A slot made by another gate whose owner line is not written yet (the
 # race between its mkdir and its write) is waited out, not a crash of this
 # gate (checks red 2026-11-23 on Linux, where `stat -f` is the file system's).
@@ -78,6 +92,8 @@ rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true
 { [ "$rc" = 0 ] && grep -q 'verdict=land_gate_slot_reclaimed' "$H/g.err"; } && ok "a dead holder's slot is reclaimed" || bad "dead slot rc=$rc: $(cat "$H/g.err")"
 if ! grep -q 'verdict=land_gate_slot_wait' "$H/g.err"; then ok "and taken at once, with no false wait"; else bad "a reclaimed slot waited: $(cat "$H/g.err")"; fi
 
+}
+fifo() {
 # 5. FIFO: a gate that has waited longer takes the freed slot ahead of a
 # newer gate that polls more often (12-07: a gate waited 140 min while three
 # newer gates took the slots it was waiting for).
@@ -85,7 +101,7 @@ if ! grep -q 'verdict=land_gate_slot_wait' "$H/g.err"; then ok "and taken at onc
 sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=4 land_gate_run bash -c 'gate old' 2> "$H/old.err" &
-sleep 2
+seen "$H/old.err" 'verdict=land_gate_slot_wait'
 ls "$H/.amux/locks/land-gate"/wait-* >/dev/null 2>&1 && ok "a waiting gate leaves a ticket" || bad "no wait ticket: $(ls "$H/.amux/locks/land-gate")"
 kill "$holder"; wait "$holder" 2>/dev/null || true; rm -rf "$H/.amux/locks/land-gate/slot-1"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run bash -c 'gate new' 2> "$H/new.err" &
@@ -99,6 +115,8 @@ mkdir -p "$H/.amux/locks/land-gate"; printf '%s\nnot its start\n' "$$" > "$H/.am
 rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true' "$H/fns.sh" 2> "$H/t.err" || rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'verdict=land_gate_slot_wait' "$H/t.err" && [ ! -e "$H/.amux/locks/land-gate/wait-000000000001-$$" ]; } && ok "a stale ticket is dropped and blocks nobody" || bad "stale ticket rc=$rc: $(cat "$H/t.err")"
 
+}
+priority() {
 # 5p. A WORKER'S PRIORITY ORDERS THE LINE (owner, 2026-12-25). Three gates join a held
 # line as background, normal, high, and run as high, normal, background. The reader is the
 # shipped one, over a scope of this test's own.
@@ -129,6 +147,8 @@ grep -q 'place 2 of 2 in line' "$H/p-high.err" && ! grep -q 'verdict=land_gate_p
 kill "$holder" "$old" "$hi" 2>/dev/null || true; wait "$holder" "$old" "$hi" 2>/dev/null || true
 pkill -P "$hi" 2>/dev/null || true; rm -rf "$H/.amux/locks"
 
+}
+late_ticket() {
 # 5a. A ticket that appears while a poll reads the line is kept: the poll asked
 # ps about the tickets it had seen, and dropped the newcomer's as gone (12-22).
 rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1" "$H/late"
@@ -145,6 +165,8 @@ i=0; while ! grep -q 'verdict=land_gate_slot_wait' "$H/late.err" 2>/dev/null && 
 { [ -e "$H/late/done" ] && [ -f "$H/.amux/locks/land-gate/wait-000000000001-$late" ]; } && ok "a ticket written during a poll keeps its place" || bad "the newcomer's ticket was dropped: $(ls "$H/.amux/locks/land-gate")"
 kill "$holder" "$late" 2>/dev/null; wait "$holder" "$late" "$w" 2>/dev/null || true
 
+}
+poll_cost() {
 # 5b. A waiter's poll costs the same however long the line is (MSG-160038,
 # 12-21): it ran ps, head and sed once per ticket, so the line's cost grew with
 # the square of its length.
@@ -175,6 +197,8 @@ polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
 kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
 wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"
 
+}
+light_line() {
 # 4. The gate's exit status comes through, and 0 slots means no limit.
 rc=0; AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'exit 7' 2>/dev/null || rc=$?
 [ "$rc" = 7 ] && ok "the gate's exit status comes through" || bad "exit status lost"
@@ -189,7 +213,7 @@ sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
 AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l1' 2> "$H/l1.err" & l1=$!
-sleep 0.5
+seen "$H/runs" 'start l1'
 AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l2' 2> "$H/l2.err" & l2=$!
 AMUX_LAND_GATE_WEIGHT=build land_gate_run bash -c 'gate h1' 2> "$H/h1.err" & h1=$!
 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_LIGHT_SLOTS=0 land_gate_run bash -c 'gate h2' 2> "$H/h2.err" & h2=$!
@@ -203,6 +227,8 @@ wait "$h1" "$h2"
 grep -q 'end h1' "$H/runs" && grep -q 'end h2' "$H/runs" && ok "and run once it is free" || bad "never ran: $(cat "$H/runs")"
 unset AMUX_LAND_GATE_SLOTS
 
+}
+ci_line() {
 # 6b. A ci gate compiles nothing here: it does not wait behind the compile
 # slots, and AMUX_LAND_GATE_CI_SLOTS bounds its own line.
 : > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
@@ -210,7 +236,7 @@ sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
 AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c1' 2> "$H/c1.err" & c1=$!
-sleep 0.5
+seen "$H/runs" 'start c1'
 AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c2' 2> "$H/c2.err" & c2=$!
 wait "$c1" "$c2"
 c1_end=$(awk '$1=="end" && $2=="c1"{print $3}' "$H/runs"); c2_start=$(awk '$1=="start" && $2=="c2"{print $3}' "$H/runs")
@@ -219,6 +245,8 @@ c1_end=$(awk '$1=="end" && $2=="c1"{print $3}' "$H/runs"); c2_start=$(awk '$1=="
 kill "$holder"; wait "$holder" 2>/dev/null || true
 unset AMUX_LAND_GATE_SLOTS
 
+}
+weights() {
 # 7. What counts as light, judged by the gate's own rules.
 WT="$(cd "$(dirname "$AM")" && pwd)"
 w() { (cd "$WT" && AMUX_LAND_GATE_PRESSURE="${PRESSURE:-ok}" AMUX_LAND_GATE_PREBUILT_SERVER="${SRV:-/bin/sh}" python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
@@ -260,6 +288,8 @@ a() { (cd "$H/arch" && GIT_CEILING_DIRECTORIES="$H" AMUX_LAND_GATE_PRESSURE=ok A
 rm -f "$H/arch/crates/amux-server/Cargo.toml"
 [ "$(a crates/amux-dashboard/static/app.js)" = build ] && ok "no crate list: any crates/ file reads build" || bad "no crate list: $(a crates/amux-dashboard/static/app.js)"
 
+}
+ci_wait() {
 # CI WAIT. A light gate waiting on CI (a ci-wait-* marker in its slot) runs nothing here, so
 # the light line opens another slot beside it; without the marker the line still waits
 # (2026-12-24: one CI-waiting gate held the only light slot 50+ min with 9 lands behind it).
@@ -289,6 +319,18 @@ AMUX_LAND_GATE_CI_WAIT_EXTRA_MAX=1 AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_SL
 grep -q '^start cw3' "$H/runs" && bad "past the cap a gate ran in a slot the line doesn't have: $(cat "$H/runs" "$H/cw3.err")" || ok "past the CI-wait cap the line waits"
 grep -q '0 of 1 light land gate slots on this machine are free' "$H/cw3.err" && ok "and counts no slot free" || bad "past the cap it counts a slot it can't create as free: $(cat "$H/cw3.err")"
 kill "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true; rm -rf "${LD:?}"
+}
 
+for c in $CELLS; do
+  mkdir -p "$H/$c"; cp "$H/fns.sh" "$H/$c/fns.sh"
+  ( trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+    export H="$H/$c"; export HOME="$H"; "$c"; exit "$fail" ) > "$H/$c.out" 2>&1 &
+  echo "$!" > "$H/$c.pid"
+done
+for c in $CELLS; do
+  rc=0; wait "$(cat "$H/$c.pid")" || rc=$?
+  cat "$H/$c.out"
+  { [ "$rc" = 0 ] && grep -q '^ok ' "$H/$c.out"; } || bad "cell $c ended with $rc"
+done
 [ "$fail" = 0 ] && echo "PASS: land gate slots" || echo "FAIL: land gate slots"
 exit $fail
