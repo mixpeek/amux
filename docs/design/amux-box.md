@@ -254,6 +254,11 @@ or `--only github` adds to a running box.
 - **Labels.** Every box carries `owner`, `end-date`, `cost-per-day-usd-cents`, `amux-box`,
   plus `AMUX_BOX_LABELS` (for example `cost-center=ci`), so a company's spend controls can
   attribute and cap it.
+- **The day's limit** (2026-12-26). `AMUX_BOX_FLEET_USD_DAY_MAX` holds what boxes cost today in every cloud: what ended and
+  running ones have used since midnight, plus what running ones and the new one may still use before midnight. Over it, `up`
+  exits 3 with `verdict=box_refused_day_limit` and the numbers. A box with no known price is refused while a limit is set
+  (`box_refused_unpriced`). Two starts at once are checked one after the other. Until then only Google machines were counted,
+  and Modal boxes came to about 176 USD on 2026-12-21 under a limit of 50.
 - **Cap check.** `AMUX_BOX_CAP_CHECK` is a shell command. It runs before anything is made,
   with `AMUX_BOX_OWNER` and `AMUX_BOX_USD_DAY` in its environment. A non-zero exit refuses
   the box (exit 3, `verdict=box_refused_over_cap`). Unset, `up` says
@@ -440,9 +445,32 @@ copy, `--dir`, `--repo`, `pull` and the GitHub grant. Bucket, registry, secret a
   127.0.0.1:8824 (`AMUX_AUTH_TOKEN=none`, `AMUX_RS_PORT=8824`), the door on 127.0.0.1:8890, and Caddy
   on :8080 behind Modal's TLS tunnel. A request that has not signed in gets 401.
 - **Commands.** Modal's exec, bytes both ways; `amux box ssh ID` opens a shell there.
-- **Price.** `AMUX_BOX_MODAL_RATES=<cpu core-hour>,<GiB-hour>[,<GPU-hour>]`; unmeasured without it.
+- **Price.** Modal's list prices of 2026-12-26 (`MODAL_LIST`; its page gives no GPU price for Sandboxes, so the Functions one is used).
+  `AMUX_BOX_MODAL_RATES=<cpu core-hour>,<GiB-hour>[,<GPU-hour>]` replaces them. Use above what was asked for is billed too and is not counted here.
 - **Python.** `AMUX_BOX_MODAL_PYTHON` names the Python with the Modal SDK; by default the
   `uv tool install modal` environment (run as x86_64 on an Apple-silicon Mac whose wheels are).
+
+## Jobs and images
+
+`amux box job` runs one command on a machine that holds a commit, an image and nothing of ours (`scripts/amux-box-job.py`; the
+plan is `pipeline-placement.md`). Modal is the first place.
+
+```bash
+amux box image connect ghcr.io/mixpeek/amux-land-runner:main --name land-runner   # pinned to the digest it has now
+amux box image preload land-runner                                                # warm on Modal: 25 s once
+amux box job --image land-runner --dir . --size l --ttl 40m --stage rust -- cargo nextest run -p amux-core
+```
+
+- **The answer** is `pass`, `fail` or `unmeasured`, as JSON on the last line and as the exit code (0, 1, 4; 3 is over the day's
+  limit). A machine that never started, died or ran out of time is `unmeasured`. The code comes from a file the command leaves
+  on the machine, so a lost connection never reads as a pass or a failure.
+- **The commit** is what runs, never the working tree. For a repository anyone may read, the machine fetches the base from GitHub and
+  gets only the difference; it compares the tree's hash before anything runs. Otherwise the commit is sent whole.
+- **Nothing of ours:** no key, sign-in, setting, worker or address. `--env` refuses a name that reads like a credential.
+- **Cost:** counted in the day's limit, with a receipt. The CPU and memory asked for are the most it can use.
+- **Images** are kept in `images.json` with every digest they have had. A tag that moves changes nothing until `connect` is run again.
+  Private registries are not supported yet.
+- **`--volume NAME:/PATH`** mounts a Modal volume to read; `:rw` lets the job write it. Only a build of main should write what a change reads.
 
 ## GKE
 

@@ -69,6 +69,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import fcntl
 import hashlib
 import io
 import ipaddress
@@ -587,6 +588,7 @@ def save(st):
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(st, indent=1))
     os.replace(tmp, p)
+    spend_unlock()   # it is counted from its record now
 
 
 # Project roles a box may hold. Every process on the box can use them (the instance has the
@@ -917,17 +919,8 @@ def cmd_up(a):
     q = quote(g, machine, spot, disk_gb)
     usd_day = round(q["usd_hour"] * 24, 2) if q.get("measured") else None
     # The cap check runs before anything exists, so a refusal leaves nothing to clean up.
-    cap = env("AMUX_BOX_CAP_CHECK")
-    if cap:
-        r = subprocess.run(["bash", "-c", cap], capture_output=True, text=True, timeout=120,
-                           env={**scope_env(), **os.environ, "AMUX_BOX_OWNER": owner, "AMUX_BOX_USD_DAY": str(usd_day or "")})
-        if r.returncode != 0:
-            say(f"verdict=box_refused_over_cap owner={owner} exit={r.returncode}")
-            say((r.stdout + r.stderr).strip()[-800:])
-            return 3
-        say(f"verdict=box_cap_ok owner={owner}")
-    else:
-        say("verdict=box_cap_unchecked (AMUX_BOX_CAP_CHECK is not set)")
+    if not cap_ok(owner, usd_day, "gcp") or not (a.dry_run or day_limit_ok(owner, q, ttl, "gcp")):
+        return 3
 
     box_id = f"box-{slug(owner, 30)}-{secrets.token_hex(3)}"
     sa_name = f"amux-{box_id[-6:]}-{secrets.token_hex(2)}"
@@ -1113,14 +1106,145 @@ def instance(g, st):
 MODAL_SIZES = {"xs": (1, 2048), "s": (2, 4096), "m": (4, 16384), "hm": (4, 32768), "l": (8, 32768)}
 
 
+# Modal's list prices, read from modal.com/pricing on 2026-12-26: Sandbox CPU and memory by the hour, and GPUs at
+# the Functions price, since that page gives none for Sandboxes. Without them every Modal box was "unmeasured" and
+# no limit saw it: 2026-12-21 came to about 176 USD under a limit of 50. AMUX_BOX_MODAL_RATES replaces them.
+MODAL_LIST = {"cpu": 0.1419, "gib": 0.024, "gpu": {"T4": 0.54, "L4": 0.7416, "A10": 0.99, "A10G": 0.99, "A100": 2.1888,
+                                                   "A100-40GB": 2.1888, "A100-80GB": 2.6892, "H100": 4.2912}}
+
+
 def modal_quote(cpu, mem_mb, gpu):
     """Modal bills per second of CPU, memory and GPU. AMUX_BOX_MODAL_RATES gives the hourly rates
-    (cpu_core_hour,mem_gib_hour[,gpu_hour]); without them the price is said to be unmeasured."""
+    (cpu_core_hour,mem_gib_hour[,gpu_hour]), else its list prices are used. A GPU with neither is unmeasured."""
     rates = [x.strip() for x in env("AMUX_BOX_MODAL_RATES").split(",") if x.strip()]
-    if len(rates) < 2 or (gpu and len(rates) < 3):
-        return {"measured": False, "why_unmeasured": "set AMUX_BOX_MODAL_RATES=<cpu core-hour>,<GiB-hour>[,<GPU-hour>] from modal.com/pricing"}
-    usd = cpu * float(rates[0]) + mem_mb / 1024 * float(rates[1]) + (float(rates[2]) if gpu else 0)
-    return {"measured": True, "usd_hour": round(usd, 4), "source": "AMUX_BOX_MODAL_RATES", "cpu": cpu, "memory_mb": mem_mb, "gpu": gpu or ""}
+    source = "AMUX_BOX_MODAL_RATES"
+    if len(rates) < 2:
+        rates, source = [MODAL_LIST["cpu"], MODAL_LIST["gib"]], "Modal's list price, 2026-12-26"
+    n, kind = 0, ""
+    if gpu:
+        kind, _, count = gpu.upper().partition(":")
+        n = int(count) if count.isdigit() else 1
+        if len(rates) < 3:
+            if kind not in MODAL_LIST["gpu"]:
+                return {"measured": False, "why_unmeasured": f"no price known for GPU {gpu}: set AMUX_BOX_MODAL_RATES="
+                                                             "<cpu core-hour>,<GiB-hour>,<GPU-hour> from modal.com/pricing"}
+            rates = rates[:2] + [MODAL_LIST["gpu"][kind]]
+    usd = cpu * float(rates[0]) + mem_mb / 1024 * float(rates[1]) + (float(rates[2]) * n if gpu else 0)
+    return {"measured": True, "usd_hour": round(usd, 4), "source": source, "cpu": cpu, "memory_mb": mem_mb, "gpu": gpu or ""}
+
+
+def machine_price(rec) -> float | None:
+    """USD an hour of a box from its record or receipt; a Modal one made before it had a price is priced by its size."""
+    v = rec.get("usd_hour")
+    if v is None:
+        v = (rec.get("quote") or {}).get("usd_hour")
+    m = re.match(r"modal (\d+) CPU / (\d+) GiB(?: / (\S+))?", rec.get("machine") or "")
+    if v is None and m:
+        v = modal_quote(int(m[1]), int(m[2]) * 1024, m[3] or "").get("usd_hour")
+    return None if v is None else float(v)
+
+
+def spent_today(now=None, only=None) -> dict:
+    """What boxes cost today, in every cloud: what ended ones used since midnight here, what running ones have used,
+    and what running ones may still use before midnight or their end, whichever is first. `only` picks records."""
+    now = now or time.time()
+    midnight = dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    tomorrow = (dt.datetime.fromtimestamp(midnight) + dt.timedelta(days=1)).timestamp()
+    out = {"used": 0.0, "committed": 0.0, "live": 0, "ended": 0, "unpriced": [], "resets": tomorrow}
+    ended = set()
+    try:
+        lines = (box_dir() / "receipts.jsonl").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+            start, end = float(r["started"]), float(r["ended"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        ended.add(r.get("id"))
+        if end <= midnight or (only and not only(r)):
+            continue
+        out["ended"] += 1
+        price = machine_price(r)
+        if price is None:
+            out["unpriced"].append(r.get("id"))
+        else:
+            out["used"] += price * (min(end, now) - max(start, midnight)) / 3600
+    for b in box_records():
+        # A record whose time is up is over, whatever its state says: its cloud ended it then.
+        if b["id"] in ended or b.get("state") not in ("running", "creating") or b["expires"] <= midnight or (only and not only(b)):
+            continue
+        price = machine_price(b)
+        stop = min(b["expires"], tomorrow)
+        out["live"] += stop > now
+        if price is None:
+            out["unpriced"].append(b["id"])
+            continue
+        out["used"] += price * max(0, min(now, stop) - max(b["created"], midnight)) / 3600
+        out["committed"] += price * max(0, stop - now) / 3600
+    out["used"], out["committed"] = round(out["used"], 2), round(out["committed"], 2)
+    return out
+
+
+_SPEND_LOCK = None
+
+
+def spend_lock():
+    """Held from the check until the new box has its record, so two starts at once cannot each fit in what is left."""
+    global _SPEND_LOCK
+    box_dir().mkdir(parents=True, exist_ok=True)
+    f = open(box_dir() / ".spend.lock", "a")
+    for _ in range(120):
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _SPEND_LOCK = f
+            return True
+        except OSError:
+            time.sleep(0.5)
+    f.close()
+    return False
+
+
+def spend_unlock():
+    global _SPEND_LOCK
+    if _SPEND_LOCK:
+        _SPEND_LOCK.close()
+        _SPEND_LOCK = None
+
+
+def day_limit_ok(owner, q, ttl_s, provider) -> bool:
+    """The day's limit over every cloud (AMUX_BOX_FLEET_USD_DAY_MAX). The box counts for all it could cost before
+    midnight. One whose price nobody knows is refused, since no limit can hold it."""
+    raw = env("AMUX_BOX_FLEET_USD_DAY_MAX")
+    if not raw:
+        say("verdict=box_day_limit_unset (AMUX_BOX_FLEET_USD_DAY_MAX is not set)")
+        return True
+    try:
+        limit = float(raw)
+    except ValueError:
+        say(f"WARN verdict=box_refused_day_limit_unreadable value={raw[:40]!r}")
+        return False
+    if not q.get("measured"):
+        say(f"WARN verdict=box_refused_unpriced owner={owner} provider={provider}: {q.get('why_unmeasured', 'its price could not be read')}")
+        return False
+    if not spend_lock():
+        say("WARN verdict=box_refused_spend_busy: another box start held the spending record for 60 s; try again")
+        return False
+    now = time.time()
+    t = spent_today(now)
+    want = q["usd_hour"] * min(ttl_s, t["resets"] - now) / 3600
+    total = t["used"] + t["committed"] + want
+    line = (f"owner={owner} provider={provider} used={t['used']:.2f} running_may_use={t['committed']:.2f} this_box={want:.2f} "
+            f"limit={limit:.2f} live={t['live']} unpriced={len(t['unpriced'])}")
+    if total > limit:
+        spend_unlock()
+        say(f"WARN verdict=box_refused_day_limit {line}")
+        say(f"Boxes may cost {limit:.2f} USD today and this one could take that to {total:.2f}. Use a shorter --ttl or a smaller "
+            "--size, wait for midnight, or ask the owner to raise AMUX_BOX_FLEET_USD_DAY_MAX.")
+        return False
+    say(f"verdict=box_day_limit_ok {line}")
+    return True
 
 
 def cap_ok(owner, usd_day, provider) -> bool:
@@ -1158,7 +1282,7 @@ def cmd_up_modal(a):
     gpu = env("AMUX_BOX_MODAL_GPU") if a.size in ("gpu",) else ""
     q = modal_quote(cpu, mem, gpu)
     usd_day = round(q["usd_hour"] * 24, 2) if q.get("measured") else None
-    if not cap_ok(owner, usd_day, "modal"):
+    if not cap_ok(owner, usd_day, "modal") or not (a.dry_run or day_limit_ok(owner, q, ttl, "modal")):
         return 3
     check = a.check if a.check is not None else env("AMUX_GOAL_CHECK")
     box_id = f"box-{slug(owner, 30)}-{secrets.token_hex(3)}"
@@ -3234,6 +3358,10 @@ def aws_helper():
     return helper("aws")
 
 
+def job_helper():
+    return helper("job")
+
+
 _HELPERS: dict = {}
 
 
@@ -3263,6 +3391,8 @@ def main(argv=None):
     argv = choose_place(argv)
     if gke_route(argv):
         return gke_helper().main(argv, sys.modules[__name__])
+    if argv[:1] in (["job"], ["image"]):
+        return job_helper().main(argv, sys.modules[__name__])
     p = argparse.ArgumentParser(prog="amux box", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     up = sub.add_parser("up")

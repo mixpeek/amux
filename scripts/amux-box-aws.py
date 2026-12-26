@@ -159,7 +159,7 @@ def up(a, B):
     disk_gb = int(B.env("AMUX_BOX_DISK_GB", "50"))
     q = quote(B, machine, spot, disk_gb)
     usd_day = round(q["usd_hour"] * 24, 2) if q.get("measured") else None
-    if not B.cap_ok(owner, usd_day, "aws"):
+    if not B.cap_ok(owner, usd_day, "aws") or not (a.dry_run or B.day_limit_ok(owner, q, ttl, "aws")):
         return 3
     box_id = f"box-{B.slug(owner, 30)}-{os.urandom(3).hex()}"
     check = a.check if a.check is not None else B.env("AMUX_GOAL_CHECK")

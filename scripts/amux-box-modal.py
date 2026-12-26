@@ -17,6 +17,9 @@ Commands (JSON on stdout; anything secret arrives on stdin, never argv):
   create                                 stdin {"id","ttl_s","idle_s","cpu","memory_mb","gpu","owner_email","owner_hash"}
   exec SANDBOX_ID -- CMD                 run CMD with bash -lc; stdin is passed through; exit code is CMD's
   status SANDBOX_ID                      {"running": bool, "returncode": int|null}
+  job-image                              stdin {"ref"}: an image from a registry, by digest, warmed; {"image_id","secs"}
+  job-create                             stdin {"id","ref"|"image_id","ttl_s","cpu","memory_mb","gpu","volumes","tags"}: a machine
+                                         with that image and nothing else: no secret, no port, no amux
   terminate SANDBOX_ID
 """
 import hashlib
@@ -31,6 +34,7 @@ import modal  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 APP = os.environ.get("AMUX_BOX_MODAL_APP", "amux-box")
+JOBS_APP = os.environ.get("AMUX_BOX_MODAL_JOBS_APP", "amux-jobs")
 # :main, as every other cloud server follows (cloud-image-main.yml). :latest moves only with a full
 # cloud deploy, so a box could be older than this Mac, whose settings it then refused to import
 # ("bundle schema 207 is newer than this server's 206", 2026-12-21).
@@ -149,6 +153,50 @@ def cmd_create():
     out({"sandbox_id": sb.object_id, "url": url, "image_id": img.object_id, "image_reused": reused})
 
 
+def job_image(app, req):
+    if req.get("image_id"):
+        return modal.Image.from_id(req["image_id"])
+    ref = req["ref"]
+    if "@sha256:" not in ref:
+        raise SystemExit(f"a job image is named by its digest, not by a tag that can move: {ref}")
+    img = modal.Image.from_registry(ref)
+    img.build(app)
+    return img
+
+
+def cmd_job_image():
+    req = json.loads(sys.stdin.read())
+    t = time.time()
+    img = job_image(modal.App.lookup(JOBS_APP, create_if_missing=True), {"ref": req["ref"]})
+    out({"image_id": img.object_id, "secs": round(time.time() - t, 1)})
+
+
+def cmd_job_create():
+    """A bare machine (docs/design/pipeline-placement.md, "One job, one answer"). It gets the image it asked for, and
+    whatever it may cost is bounded: the CPU and memory asked for are the most it can use."""
+    req = json.loads(sys.stdin.read())
+    app = modal.App.lookup(JOBS_APP, create_if_missing=True)
+    t = time.time()
+    img = job_image(app, req)
+    cpu, mem = float(req["cpu"]), int(req["memory_mb"])
+    kw = dict(image=img, app=app, timeout=int(req["ttl_s"]), cpu=(cpu, cpu), memory=(mem, mem), name=req["id"])
+    if req.get("gpu"):
+        kw["gpu"] = req["gpu"]
+    vols = {}
+    for v in req.get("volumes") or []:
+        vol = modal.Volume.from_name(v["name"], create_if_missing=True)
+        vols[v["path"]] = vol if v.get("write") else vol.read_only()
+    if vols:
+        kw["volumes"] = vols
+    sb = modal.Sandbox.create("sleep", "infinity", **kw)
+    if req.get("tags"):
+        try:
+            sb.set_tags({k: str(v)[:256] for k, v in req["tags"].items() if v})
+        except Exception as e:  # noqa: BLE001 - tags are labels; the job still runs
+            print(f"WARN verdict=box_modal_tags_failed: {str(e)[:160]}", file=sys.stderr)
+    out({"sandbox_id": sb.object_id, "image_id": img.object_id, "secs": round(time.time() - t, 1)})
+
+
 # Modal's stdin writer holds 2 MiB between drains and raises BufferError past it: `--dir` with a
 # 436 MB folder failed on its first write (2026-12-21).
 STDIN_CHUNK = 1 << 20
@@ -201,6 +249,10 @@ def main(argv):
         cmd_image()
     elif c == "create":
         cmd_create()
+    elif c == "job-image":
+        cmd_job_image()
+    elif c == "job-create":
+        cmd_job_create()
     elif c == "exec":
         rest = argv[2:]
         if rest[:1] == ["--"]:
