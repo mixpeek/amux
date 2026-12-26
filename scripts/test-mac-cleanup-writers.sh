@@ -57,6 +57,26 @@ out=$(open_file_writers 1)
 check "the growing file is named first, with its rate" "yes" "$(printf '%s\n' "$out" | head -1 | grep -q '5040.dat.gz growing 3600.0G/h (35.0G now) by pid=68285 pg_dump' && echo yes || echo no)"
 check "and carries the verdict"                   "1" "$(printf '%s\n' "$out" | grep -c 'verdict=open_file_writer')"
 check "a VM disk under 1G/h, a shrinking file and a new one are not writers" "1" "$(printf '%s\n' "$out" | grep -c .)"
+echo "3b. an orphaned writer that reads its own output is stopped, and only that one (RCA 20261226-154946)"
+: > "$FIX/self.out"; : > "$FIX/other.out"
+( perl -e 'sleep 300' "$FIX/in.a" "$FIX/self.out" </dev/null >/dev/null 2>&1 & echo $! > "$FIX/orph.pid" )
+( perl -e 'sleep 300' "$FIX/in.a" </dev/null >/dev/null 2>&1 & echo $! > "$FIX/orph2.pid" )
+perl -e 'sleep 300' "$FIX/other.out" </dev/null >/dev/null 2>&1 & child=$!
+sleep 1; OP=$(cat "$FIX/orph.pid"); OP2=$(cat "$FIX/orph2.pid")
+printf '0' > "$FIX/n"
+fake_self() {
+  local n; n=$(cat "$FIX/n"); printf '%s' $((n + 1)) > "$FIX/n"
+  printf '%s\tcat\t%s\t%s\n' "$OP" $(( (5 + n) * 1073741824 )) "$FIX/self.out"
+  printf '%s\tperl\t%s\t%s\n' "$OP2" $(( (5 + n) * 1073741824 )) "$FIX/other2.out"
+  printf '%s\tperl\t%s\t%s\n' "$child" $(( (5 + n) * 1073741824 )) "$FIX/other.out"
+}
+OPEN_WRITERS_CMD=fake_self
+out=$(open_file_writers 1)
+check "the self-feeding orphan is stopped and says why" "1" "$(printf '%s\n' "$out" | grep -c "stopped pid=$OP: .*verdict=self_feeding_writer_stopped")"
+check "it is gone" "no" "$(kill -0 "$OP" 2>/dev/null && echo yes || echo no)"
+check "an orphan that does not read its output keeps running" "yes" "$(kill -0 "$OP2" 2>/dev/null && echo yes || echo no)"
+check "a writer naming its output but with a live parent keeps running" "yes" "$(kill -0 "$child" 2>/dev/null && echo yes || echo no)"
+kill "$OP2" "$child" 2>/dev/null || true
 OPEN_WRITERS_CMD=false
 check "no lsof answer lists nothing"               "" "$(open_file_writers 0)"
 
