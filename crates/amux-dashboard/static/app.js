@@ -58905,6 +58905,7 @@ function _navSideSync() {
   const b = document.body.classList, side = innerWidth >= _NAV_SIDE_MIN && _navPref() !== 'top'
     && !['embed', 'peek-embed', 'link-viewer', 'view-solo', 'intent-simple'].some(c => b.contains(c));
   const pref = _navPref(), rail = side && (pref === 'rail' || (!pref && (b.contains('tabs-icons') || (innerWidth < 1600 && ['draw', 'map'].includes(activeView)))));
+  _navWidthApply(side && !rail);
   if (b.contains('nav-side') === side && b.contains('nav-rail') === rail && document.getElementById('nav-rail-btn')?.innerHTML) return;
   b.toggle('nav-side', side); b.toggle('nav-rail', rail);
   const btn = document.getElementById('nav-rail-btn'), say = rail ? 'Show tab names' : 'Show icons only';
@@ -58927,6 +58928,58 @@ document.addEventListener('click', e => {
 function _navRailToggle() {
   try { localStorage.setItem('amux_nav', document.body.classList.contains('nav-rail') ? 'full' : 'rail'); } catch (e) { console.warn('[nav] choice not kept', e); }
   _navSideSync();
+}
+// The side nav's width is dragged at its right edge (owner, 2026-12-26: "this should be draggable").
+// amux_nav_w keeps this device's width; a double-click puts back the default, and a drag narrower
+// than _NAV_W_RAIL folds it to icons, the same as the panel button.
+const _NAV_W_MIN = 160, _NAV_W_MAX = 480, _NAV_W_RAIL = 110;
+function _navWidthSaved() {
+  let w = 0;
+  try { w = parseInt(localStorage.getItem('amux_nav_w') || '', 10) || 0; } catch (e) { console.warn('[nav] width unreadable', e); }
+  return w ? Math.min(_NAV_W_MAX, Math.max(_NAV_W_MIN, w)) : 0;
+}
+function _navWidthApply(on) {
+  const w = on ? _navWidthSaved() : 0, s = document.body.style;
+  // _navSideSync runs on every body class change; a drag in progress owns the width.
+  if (document.body.classList.contains('nav-resizing')) { /* keep the dragged width */ }
+  else if (w) s.setProperty('--nav-w', w + 'px'); else s.removeProperty('--nav-w');
+  const outer = document.querySelector('.tab-bar-outer');
+  if (outer && !outer.querySelector(':scope > .nav-resizer')) {
+    const h = document.createElement('div');
+    h.className = 'nav-resizer'; h.setAttribute('role', 'separator'); h.setAttribute('aria-orientation', 'vertical');
+    h.title = 'Drag to resize. Double-click for the default width.';
+    h.addEventListener('pointerdown', _navResizeStart);
+    h.addEventListener('dblclick', () => {
+      try { localStorage.removeItem('amux_nav_w'); } catch (e) { console.warn('[nav] width not cleared', e); }
+      _navWidthApply(true); dispatchEvent(new Event('resize'));
+    });
+    outer.appendChild(h);
+  }
+}
+function _navResizeStart(e) {
+  const b = document.body;
+  if (e.button !== 0 || !b.classList.contains('nav-side') || b.classList.contains('nav-rail')) return;
+  e.preventDefault();
+  const h = e.currentTarget; h.setPointerCapture?.(e.pointerId);
+  b.classList.add('nav-resizing');
+  let last = 0;
+  const move = ev => {
+    last = Math.round(ev.clientX);
+    b.style.setProperty('--nav-w', Math.min(_NAV_W_MAX, Math.max(_NAV_W_MIN, last)) + 'px');
+  };
+  const up = () => {
+    h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+    b.classList.remove('nav-resizing');
+    if (!last) return;
+    if (last < _NAV_W_RAIL) {
+      try { localStorage.setItem('amux_nav', 'rail'); } catch (err) { console.warn('[nav] choice not kept', err); }
+      _navSideSync();
+      return;
+    }
+    try { localStorage.setItem('amux_nav_w', String(Math.min(_NAV_W_MAX, Math.max(_NAV_W_MIN, last)))); } catch (err) { console.warn('[nav] width not kept', err); }
+    dispatchEvent(new Event('resize'));
+  };
+  h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
 }
 // ── The page tree in the side nav ──
 // Owner, 2026-12-26: "make the left hand sidebar have the nested pages ... collapsible via a carot

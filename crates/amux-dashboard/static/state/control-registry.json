@@ -5868,6 +5868,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_navResizeStart": {
+      "kind": "command._navResizeStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_navRestore": {
       "kind": "command._navRestore",
       "feedback_required": true,
