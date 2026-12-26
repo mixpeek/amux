@@ -24,7 +24,7 @@ def check(cond, label):
         fails += 1
 
 
-SITE, WIRED, GUARD, CAT = (n for n, _ in g.CHECKS_LEG)
+SITE, WIRED, GUARD, CAT, LINT, VERBS = (n for n, _ in g.CHECKS_LEG)
 
 
 def names(files, added=()):
@@ -37,6 +37,7 @@ check(names(["scripts/site-header.html"]) == [SITE], "the header template select
 check(names(["scripts/test-new.py"], ["scripts/test-new.py"]) == [WIRED, GUARD], "a new scripts/test-* selects both harness checks")
 check(names(["scripts/test-old.sh"]) == [], "an edited existing test selects neither")
 check(names([".github/workflows/checks.yml"]) == [CAT], "a workflow change selects the catalogue check")
+check(names(["amux"]) == [LINT, VERBS], "the CLI at the root selects its shellcheck and its verbs check")
 check(names(["crates/amux-server/src/api/board.rs"]) == [], "a Rust change selects none")
 check(g.checks_leg("/nonexistent", ["crates/x.rs"], set(), lambda: "/nonexistent")["verdict"] == "checks_none",
       "nothing selected reads checks_none, measured")
@@ -72,6 +73,18 @@ check("FAIL      " + SITE in g.render({"owner": {"verdict": "owner_not_needed"},
 bad_base = tree([(SITE, "false")])
 r = g.checks_leg(bad, site, set(), lambda: bad_base)
 check(r["verdict"] == "checks_pass" and r["inherited"] == [SITE], "a check origin/main also fails is inherited and does not block")
+
+# Main being red for one thing excuses that thing only. A shape per check that reddened main.
+for label, was, now, new in (
+        ("a second unguarded harness", "  FAIL  every harness\\n  1 of 150:\\n    scripts/test-old.sh", "  FAIL  every harness\\n  2 of 151:\\n    scripts/test-new.sh\\n    scripts/test-old.sh", "scripts/test-new.sh"),
+        ("another shellcheck finding of a kind main has", "In amux line 9:\\n  ^-^ SC2178 (warning): string.", "In amux line 12:\\n  ^-^ SC2178 (warning): string.\\nIn amux line 40:\\n     ^--^ SC2178 (warning): string.", "SC2178 (warning): string."),
+        ("another failed cell", "  FAIL  a is b", "  FAIL  a is b\\n  FAIL  c is d", "FAIL c is d")):
+    here, main_ = (tree([(SITE, "printf '%s\\n' && false" % t)]) for t in (now, was))
+    r = g.checks_leg(here, site, set(), lambda: main_)
+    check(r["verdict"] == "checks_fail" and new in r["details"][SITE].split("not for:")[-1].split("\n  ", 1)[-1], label + " blocks though main fails the check")
+    r = g.checks_leg(main_, site, set(), lambda: here)
+    check(r["inherited"] == [SITE], "control: " + label + " that only main has does not")
+    shutil.rmtree(here); shutil.rmtree(main_)
 
 renamed = tree([("site header, renamed", "true")])
 r = g.checks_leg(renamed, site, set(), lambda: renamed)

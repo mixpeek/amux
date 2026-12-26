@@ -38,7 +38,7 @@ an agent's push of commits no passing receipt covers (AMUX_LAND_GATE_REQUIRED=0
 turns that off; AMUX_SKIP_LAND_GATE=1 with AMUX_SKIP_LAND_GATE_REASON skips it
 once, logged). Log: ~/.amux/logs/land-gate.log.
 """
-import argparse, contextlib, fcntl, fnmatch, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import argparse, collections, contextlib, fcntl, fnmatch, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 import urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -3033,6 +3033,12 @@ CHECKS_LEG = (
      lambda f, added: f in added and f.startswith("scripts/") and os.path.basename(f).startswith("test")),
     ("the checks shards run the whole catalogue (scripts/ci-checks.py)",
      lambda f, added: f.startswith(".github/workflows/") or f.startswith("scripts/ci-checks")),
+    # `amux` is at the root, so no rule about scripts/ or a path with a folder ever chose a
+    # check for it: 4ea58ee18, 466b12411, b5b1158c3 and 0d94ed73f each reddened one of these.
+    ("shellcheck the amux CLI (new classes only; NOT the AMUX-3145 scope shape)",
+     lambda f, added: f == "amux"),
+    ("verbs the docs and access ladder name exist in the shipped CLI",
+     lambda f, added: f == "amux"),
 )
 CHECKS_STEP_TIMEOUT_S = 600
 
@@ -3060,13 +3066,30 @@ def catalogue_runs(tree):
         return None
 
 
+# What a failing check says is wrong: a failed cell, a shellcheck finding, or a file it lists.
+_CHECK_SAYS = re.compile(r"^\s*(?:(?:FAIL|ERROR|not ok)\b.*|.*\bSC\d{4} \(\w+\).*|[\w.-]+(?:/[\w.-]+)+)$", re.M)
+
+
+def new_complaints(out, base_out, trees=()):
+    """What a failing check says here and not on origin/main. Main failing the same check
+    used to excuse everything in it: AF-561's guard was red for one harness from
+    2026-12-24, and four more passed this gate behind it."""
+    def said(text):
+        for t in trees:
+            text = text.replace(t, "")
+        text = re.sub(r"(?:/private)?/(?:var/folders|tmp)/\S+", "<tmp>", text)
+        lines = [re.sub(r"\s+", " ", re.sub(r"[\^-]{2,}|\^", "", l)).strip() for l in _CHECK_SAYS.findall(text)]
+        return collections.Counter(re.sub(r"(?<![A-Z\d])\d+", "N", l) for l in lines)
+    return sorted((said(out) - said(base_out)).elements())
+
+
 def run_check(tree, run):
-    """(passed, last lines) for one catalogue step, as GitHub runs a `run:` step."""
+    """(passed, what it printed) for one catalogue step, as GitHub runs a `run:` step."""
     try:
         r = sh(["bash", "-e", "-c", run], cwd=tree, timeout=CHECKS_STEP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return False, "timed out after %ds" % CHECKS_STEP_TIMEOUT_S
-    return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-1200:]
+    return r.returncode == 0, (r.stdout or "") + (r.stderr or "")
 
 
 def checks_leg(tree, files, added, base_tree_fn):
@@ -3085,17 +3108,18 @@ def checks_leg(tree, files, added, base_tree_fn):
             failing.append(name)
             details[name] = "no catalogue step named this in checks.yml (CHECKS_LEG in land_gate.py names it)"
             continue
-        ok, tail = run_check(tree, run)
+        ok, said = run_check(tree, run)
         ran.append({"name": name, "selected_by": why, "pass": ok})
         if ok:
             continue
         base = catalogue_runs(base_tree_fn()) or {}
-        base_ok = base.get(name) is not None and run_check(base_tree_fn(), base[name])[0]
-        if base.get(name) is not None and not base_ok:
+        base_ok, base_said = run_check(base_tree_fn(), base[name]) if base.get(name) is not None else (True, "")
+        new = [] if base_ok else new_complaints(said, base_said, (tree, base_tree_fn()))
+        if not base_ok and not new:
             inherited.append(name)
         else:
             failing.append(name)
-            details[name] = tail
+            details[name] = (("origin/main fails this check too, but not for:\n  " + "\n  ".join(new[:20]) + "\n") if new else "") + said[-1200:]
     verdict = "checks_fail" if failing else "checks_pass"
     log("verdict=%s ran=%d failing=%d inherited=%d" % (verdict, len(ran), len(failing), len(inherited)))
     return {"verdict": verdict, "measured": True, "n_considered": len(picked), "ran": ran,

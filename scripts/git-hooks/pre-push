@@ -419,7 +419,10 @@ def _harness_guard_gate(refs):
         if not got or got[0] == 0:
             continue
         base = _harness_guard(remote) if remote != ZERO else None
-        if base and base[0] != 0:
+        # Main being red for one harness excuses that one, never another (12-24 to 12-25:
+        # four more got in behind the first).
+        unguarded = lambda out: set(re.findall(r"^\s+(scripts/test-\S+)$", out, re.M))
+        if base and base[0] != 0 and not unguarded(got[1]) - unguarded(base[1]):
             sys.stderr.write("amux pre-push: the AF-561 harness guard also fails on the remote's "
                              "tip, so not blocking this push verdict=harness_guard_inherited\n")
             continue
