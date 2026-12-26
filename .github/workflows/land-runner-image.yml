@@ -1,40 +1,41 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: '1', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_STRIP: symbols, CARGO_PROFILE_TEST_STRIP: symbols, AMUX_REQUIRE_TMUX: '1' }
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  share:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    permissions: { contents: read }
+    strategy: { fail-fast: false, matrix: { profile: [dev, deploy] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        with: { persist-credentials: false }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a || true; sudo fallocate -l 12G /swap2; sudo chmod 600 /swap2; sudo mkswap /swap2 >/dev/null; sudo swapon /swap2
+          sudo apt-get install -yq tmux >/dev/null; curl -fsSL https://get.nexte.st/latest/linux-arm | tar zxf - -C ~/.cargo/bin
+          git config --global user.name ci; git config --global user.email ci@amux.test
+          P=${{ matrix.profile }}; export CARGO_TARGET_DIR=$HOME/t
+          S() { local n=$1 t=$(date +%s); shift; "$@" > b.log 2>&1; local rc=$?; echo "RESULT $P $n rc=$rc secs=$(( $(date +%s) - t )) compiled=$(grep -cE '^ +Compiling' b.log)"; [ $rc = 0 ] || grep -E "^error|FAIL|Summary" b.log | sort -u | head -40; }
+          IT="--test route_table --test schema_fixtures --test worker_types_e2e --test dashboard_assets --test autofix_e2e --test restart_persistence"
+          all() {
+            S $1-server cargo build -p amux-server --profile $P
+            S $1-integration cargo test --no-run -p amux-server --profile $P $IT
+            S $1-libtests cargo test --no-run -p amux-server --profile $P --lib
+          }
+          E() { python3 - $1 <<'PY'
+          import re,sys
+          p="crates/amux-server/src/api/recordings.rs"; s=open(p).read(); m=list(re.finditer(r"(?m)^(?:pub(?:\([^)]*\))? )?(?:async )?fn \w+[^\n]*\{$",s))[int(sys.argv[1])*7]
+          open(p,"w").write(s[:m.end()]+"\n    std::hint::black_box(%s_u64);"%sys.argv[1]+s[m.end():])
+          PY
+          }
+          all cold
+          for k in 1 2 3; do E $k; all edit$k; done
+          E 4; S edit4-libtests-alone cargo test --no-run -p amux-server --profile $P --lib
+          git checkout -q -- crates; all clean-tree
+          S run-libtests cargo nextest run -p amux-server --cargo-profile $P --lib --no-fail-fast
+          grep -E "Summary" b.log
+          S run-integration cargo nextest run -p amux-server --cargo-profile $P $IT --no-fail-fast
+          grep -E "Summary" b.log
+          du -sm $HOME/t | sed "s/^/RESULT $P target_mb /"
