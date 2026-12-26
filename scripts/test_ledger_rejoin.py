@@ -148,6 +148,30 @@ class Rejoin(Split):
             with self.assertRaises(sqlite3.DatabaseError):
                 self.c.execute(sql)
 
+    def test_moved_in_pieces_each_with_its_own_record(self):
+        self.assertEqual(self.run_tool("--apply", "--batch", "2").returncode, 0)
+        seal(self.c)
+        self.assertIsNone(self.broken_link())
+        self.assertEqual([e for _, e, _, _ in self.rows() if e.startswith("new")], ["new0", "new1", "new2"])
+        self.assertEqual(self.c.execute(f"SELECT resource, input_hash FROM {T} WHERE kind='ledger.rejoined' ORDER BY seq").fetchall(),
+                         [("rows:2", "h2:new1"), ("rows:1", "h3:new2")])
+        self.assertEqual(self.c.execute("SELECT COUNT(DISTINCT rejoin_id), COUNT(*) FROM _amux_ledger_rejoined").fetchone(), (2, 3))
+
+    def test_stopped_between_pieces_a_second_run_moves_the_rest(self):
+        with subprocess.Popen([sys.executable, TOOL, "--home", self.dir.name, "--batch", "1", "--pause", "1", "--apply"],
+                              stdout=subprocess.DEVNULL) as p:
+            while p.poll() is None and not self.c.execute("SELECT 1 FROM _amux_ledger_rejoined").fetchone():
+                time.sleep(0.05)
+            p.kill()
+        seal(self.c)
+        self.assertIsNotNone(self.c.execute(f"SELECT 1 FROM {T} WHERE seq < 5").fetchone(), "stopped before the last piece")
+        r = self.run_tool("--apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        seal(self.c)
+        self.assertIsNone(self.broken_link())
+        self.assertEqual([e for _, e, _, _ in self.rows() if e.startswith("new")], ["new0", "new1", "new2"])
+        self.assertEqual(self.c.execute("SELECT COUNT(DISTINCT rejoin_id), COUNT(*) FROM _amux_ledger_rejoined").fetchone(), (2, 3))
+
     def test_a_row_the_server_has_not_sealed_yet_is_waited_for(self):
         self.c.execute(f"INSERT INTO {T} (event_id, ts, kind) VALUES ('late', 1, 't')")
         with subprocess.Popen([sys.executable, TOOL, "--home", self.dir.name, "--pause", "0", "--apply"],
@@ -275,6 +299,16 @@ class Signed(Split):
         self.assertEqual(h["ledger"]["rejoined_rows"], 3)
         self.sign_head()
         self.assertTrue(self.audit()["ok"])
+
+    def test_checkpoints_signed_on_the_fork_verify_when_it_moved_in_pieces(self):
+        add(self.c, "new3")
+        self.sign_head()
+        self.assertEqual(self.run_tool("--apply", "--batch", "1").returncode, 0)
+        seal(self.c)
+        self.sign_head()
+        h = self.audit()
+        self.assertTrue(h["ok"], h)
+        self.assertEqual((h["ledger"]["rejoined_rows"], len(self.cps)), (4, 4))
 
     def test_a_seq_that_goes_back_with_no_record_of_a_rejoin_fails(self):
         self.run_tool("--apply")

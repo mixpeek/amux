@@ -12,11 +12,11 @@ What this does, in short transactions, with the server running:
   1. Copies the newest history rows into amux.db first. SQLite then numbers the
      server's next row after them, and the server seals it to the real head.
   2. Copies the rest, newest to oldest, seq and hashes unchanged.
-  3. Moves the rows written in between to the end, unsealed, so the server
-     seals them into the chain. Their event ids and contents do not change;
+  3. Moves the rows written in between to the end, unsealed and a piece at a
+     time, so the server seals them into the chain. Their event ids and contents do not change;
      their seq and hash do. `_amux_ledger_rejoined` keeps the seq and hashes
      each had, so /api/ledger/verify can still check the checkpoints signed on
-     them, and a `ledger.rejoined` row commits to that list by its digest.
+     them, and a `ledger.rejoined` row per piece commits to its list by a digest.
   4. Compares every history row with its copy.
 
 The history copy is left alone. Without --apply it only reports.
@@ -186,49 +186,70 @@ def main():
         if time.time() - said > 15:
             said = time.time()
             print(f"  copied {copied} of about {hi - lo + 1} ({copied / (said - t0):.0f} rows/s, longest transaction {longest * 1000:.0f} ms)", flush=True)
-        time.sleep(a.pause)
+        # After a slow step, let the writes that waited for it through before taking the lock again.
+        time.sleep(max(a.pause, 2 * held))
     drain(c)
     print(f"copied {copied} rows in {time.time() - t0:.0f}s, longest transaction {longest * 1000:.0f} ms, "
           f"{retried} cut short and retried", flush=True)
 
-    # 3: the rows below the history's first seq can only be the ones in between.
+    # 3: the rows below the history's first seq can only be the ones in between, and no more are added: the server
+    # numbers its rows after the history now. They go in pieces, oldest first, so no piece holds the lock for long and
+    # a run that stops part way carries on. Each piece is a rejoin of its own, with its own list and ledger row.
+    chain = f"SELECT seq, event_id, prev_hash, hash FROM main.{T} WHERE seq < ? ORDER BY seq"
+    fork = c.execute(chain, (lo,)).fetchall()
+    broken = next((r[0] for p, r in zip([None] + fork, fork) if r[3] is None or (p and r[2] != p[3])), None)
+    if broken is not None:
+        fail(f"the rows in between are not one sealed chain (seq {broken}); none were moved")
     body = ",".join(k for k in cols if k not in ("seq", "prev_hash", "hash"))
-    for attempt in range(8):
-        warm(db)
-        held = time.time()
+    moved, pieces, size, longest, short_tries = 0, 0, min(a.batch, 200), 0.0, 0
+    warm(db)
+    warmed = time.time()
+    while moved < len(fork):
+        piece = fork[moved:moved + size]
+        last, held = piece[-1][0], time.time()
         try:
-            with short(c, 3.0):
+            with short(c, a.max_hold_ms / 1000):
                 held = time.time()
-                fork = c.execute(f"SELECT seq, event_id, prev_hash, hash FROM main.{T} WHERE seq < ? ORDER BY seq", (lo,)).fetchall()
-                fork_n = len(fork)
-                if fork:
-                    # Listed as they stand, so they must be one sealed chain.
-                    broken = next((r[0] for p, r in zip([None] + fork, fork) if r[3] is None or (p and r[2] != p[3])), None)
-                    if broken is not None:
-                        fail(f"the rows in between are not one sealed chain (seq {broken}); nothing was moved")
-                    rejoin = uuid.uuid4().hex
-                    c.executemany("INSERT INTO main._amux_ledger_rejoined (rejoin_id, old_seq, event_id, prev_hash, hash) VALUES (?,?,?,?,?)",
-                                  ((rejoin, *r) for r in fork))
-                    # The same line as rejoined_line in api/ledger.rs.
-                    digest = hashlib.sha256("".join("\x1e".join(map(str, r)) + "\n" for r in fork).encode()).hexdigest()
-                    c.execute(f"CREATE TEMP TABLE fork AS SELECT {body}, seq AS old_seq FROM main.{T} WHERE seq < ?", (lo,))
-                    c.execute("INSERT OR REPLACE INTO main._amux_ledger_prune_gate (id, upto_seq) VALUES (1, ?)", (fork[-1][0],))
-                    gone = c.execute(f"DELETE FROM main.{T} WHERE seq < ?", (lo,)).rowcount
-                    c.execute("DELETE FROM main._amux_ledger_prune_gate WHERE id=1")
-                    back = c.execute(f"INSERT INTO main.{T} ({body}) SELECT {body} FROM temp.fork ORDER BY old_seq").rowcount
-                    if not gone == back == fork_n:
-                        fail(f"moved {back} rows and removed {gone}, expected {fork_n}; that step was rolled back")
-                    c.execute(
-                        f"INSERT INTO main.{T} (event_id, ts, kind, actor, action, resource, input_hash, output_hash, outcome) VALUES (?,?,?,?,?,?,?,?,?)",
-                        (f"rejoin:{rejoin}", int(time.time() * 1000), "ledger.rejoined", "owner", "ledger.rejoin",
-                         f"rows:{fork_n}", fork[-1][3], digest, "ok"))
-            break
+                if c.execute(chain + " LIMIT ?", (lo, len(piece))).fetchall() != piece:
+                    fail(f"the rows in between changed while they were being moved (up to seq {last}); this piece was rolled back")
+                rejoin = uuid.uuid4().hex
+                c.executemany("INSERT INTO main._amux_ledger_rejoined (rejoin_id, old_seq, event_id, prev_hash, hash) VALUES (?,?,?,?,?)",
+                              ((rejoin, *r) for r in piece))
+                # The same line as rejoined_line in api/ledger.rs.
+                digest = hashlib.sha256("".join("\x1e".join(map(str, r)) + "\n" for r in piece).encode()).hexdigest()
+                c.execute(f"CREATE TEMP TABLE fork AS SELECT {body}, seq AS old_seq FROM main.{T} WHERE seq <= ?", (last,))
+                c.execute("INSERT OR REPLACE INTO main._amux_ledger_prune_gate (id, upto_seq) VALUES (1, ?)", (last,))
+                gone = c.execute(f"DELETE FROM main.{T} WHERE seq <= ?", (last,)).rowcount
+                c.execute("DELETE FROM main._amux_ledger_prune_gate WHERE id=1")
+                back = c.execute(f"INSERT INTO main.{T} ({body}) SELECT {body} FROM temp.fork ORDER BY old_seq").rowcount
+                c.execute("DROP TABLE temp.fork")
+                if not gone == back == len(piece):
+                    fail(f"moved {back} rows and removed {gone}, expected {len(piece)}; this piece was rolled back")
+                c.execute(
+                    f"INSERT INTO main.{T} (event_id, ts, kind, actor, action, resource, input_hash, output_hash, outcome) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (f"rejoin:{rejoin}", int(time.time() * 1000), "ledger.rejoined", "owner", "ledger.rejoin",
+                     f"rows:{len(piece)}", piece[-1][3], digest, "ok"))
         except TooLong:
-            time.sleep(2 * (attempt + 1))
-    else:
-        fail("the rows in between could not be moved within 3 s in 8 tries; the copy is kept, run this again when the disk is quieter")
-    held = time.time() - held
-    print(f"moved {fork_n} rows to the end of the chain, holding the lock {held * 1000:.0f} ms", flush=True)
+            short_tries += 1
+            longest = max(longest, time.time() - held)
+            if short_tries >= 40:
+                fail(f"the disk is too busy: {moved} of {len(fork)} rows in between were moved; run this again when it is quieter")
+            size = max(20, len(piece) // 4)
+            time.sleep(2)
+            warm(db)
+            warmed = time.time()
+            continue
+        held = time.time() - held
+        longest = max(longest, held)
+        moved, pieces = moved + len(piece), pieces + 1
+        size = int(max(20, min(a.batch, size * min(2.0, a.hold_ms / 1000 / max(held, 0.001)))))
+        if held > 1 and time.time() - warmed > 15:
+            warm(db)
+            warmed = time.time()
+        drain(c)
+        time.sleep(max(a.pause, 2 * held))
+    print(f"moved {moved} rows to the end of the chain in {pieces} pieces, longest transaction {longest * 1000:.0f} ms, "
+          f"{short_tries} cut short and retried", flush=True)
 
     # 4: every history row, with its hash, is in the main file.
     missing = 0
