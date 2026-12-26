@@ -1526,7 +1526,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         AgentWatch.shared.start(self)
         // A quiet test copy must not take ⌥Space from the owner's apps.
         if !desktopTestQuiet { setQuickAskHotKey(config.quickAsk ?? true) }
-        MacPermissions.refreshNotifications()
+        MacPermissions.start()
         setUpNotifications()
         refreshPins()
         pinsTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshPins() }
@@ -3108,6 +3108,7 @@ func buildMenuBar(_ d: AppDelegate) {
 struct AmuxDesktop {
     static let delegate = AppDelegate()
     static func main() {
+        MacPermissions.answerProbe()   // a permission probe prints and exits here
         let app = NSApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(desktopTestQuiet ? .accessory : .regular)

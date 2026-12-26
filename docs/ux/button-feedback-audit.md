@@ -2055,7 +2055,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Delete | `_macSettingsSend` | onclick |
 | app.js | Open | `_macSettingsSend` | onclick |
 | app.js | Rename | `_macSettingsSend` | onclick |
-| app.js | Turn On | `_macSettingsSend` | onclick |
 | app.js | Update | `_macSettingsSend` | onclick |
 | app.js | Update and Relaunch | `_macSettingsSend` | onclick |
 | index.html | Drop a pin on the map | `_mapAddPin` | onclick |

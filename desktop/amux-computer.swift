@@ -316,10 +316,21 @@ final class MacComputer {
         dlog("verdict=computer_use_stopped reason=\(reason) pid=\(p.processIdentifier)")
     }
 
+    /// Accessibility or Screen Recording changed: a driver that runs starts again to see it.
+    func restartForPermissions() {
+        guard running else { return }
+        stop(reason: "permission_changed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self, AmuxDesktop.delegate.config.computerUse ?? false, !self.stoppedByOwner else { return }
+            self.start()
+        }
+    }
+
     /// Stop Computer Use: ends every action now, and stays off until the switch is used again.
     func stopByOwner() {
         stoppedByOwner = true
         stop(reason: "owner_stop")
+        AmuxDesktop.delegate.settingsChanged()
     }
 
     private func exited(_ status: Int32) {
@@ -354,17 +365,6 @@ final class MacComputer {
             try? data.write(to: endpointFile, options: .atomic)
         }
     }
-
-    /// The System Settings pane for a permission this needs.
-    func openPrivacyPane(_ which: String) {
-        if which == "screen" { _ = CGRequestScreenCaptureAccess() }
-        else {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-        }
-        let anchor = which == "screen" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") { NSWorkspace.shared.open(u) }
-    }
 }
 
 extension AppDelegate {
@@ -372,17 +372,20 @@ extension AppDelegate {
         MacComputer.shared.apply(config.computerUse ?? false)
     }
 
+    /// The switch as shown: ⌘⇧Esc or Stop Computer Use turns it off until it is used again.
+    var computerUseOn: Bool { (config.computerUse ?? false) && !MacComputer.shared.stoppedByOwner }
+
     @objc func toggleComputerUse(_ sender: Any?) {
         config = loadConfig()
-        config.computerUse = !(config.computerUse ?? false)
+        config.computerUse = !computerUseOn
         saveConfig(config)
         MacComputer.shared.apply(config.computerUse ?? false)
     }
 
     @objc func stopComputerUse(_ sender: Any?) { MacComputer.shared.stopByOwner() }
     @objc func showQuickAsk(_ sender: Any?) { QuickAsk.shared.show() }
-    @objc func grantAccessibility(_ sender: Any?) { MacComputer.shared.openPrivacyPane("accessibility") }
-    @objc func grantScreenRecording(_ sender: Any?) { MacComputer.shared.openPrivacyPane("screen") }
+    @objc func grantAccessibility(_ sender: Any?) { MacPermissions.set("accessibility", true) }
+    @objc func grantScreenRecording(_ sender: Any?) { MacPermissions.set("screen", true) }
 }
 
 /// ⌘⇧Esc from any app (registered with the other Carbon hotkeys) stops computer use, as in Athena.

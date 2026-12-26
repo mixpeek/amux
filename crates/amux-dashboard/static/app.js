@@ -77623,11 +77623,13 @@ function _macSettingsRender() {
   const launch = [['last', 'Reopen the windows from last time'], ['new', 'Open one new window']]
     .concat(ws.map(w => ['layout:' + w.name, 'Open workspace: ' + w.name])).map(o => opt(o[0], o[1], s.launch)).join('');
   const split = [['right', 'To the right'], ['below', 'Below'], ['longer', "Along the pane's longer side"]].map(o => opt(o[0], o[1], s.split)).join('');
+  // Off takes the permission back at once; On needs the owner's yes in macOS, and `note` says where.
   const perms = (s.permissions || []).map(p => {
-    const on = p.state === 'on';
-    return '<div class="settings-row mac-set-row" data-permission="' + esc(p.id || '') + '"><div class="mac-set-label"><b>' + esc(p.name || '') + '</b><span class="ui-help">' + esc(p.for || '') + '</span></div>'
-      + '<span class="mac-perm-state" data-state="' + esc(p.state || '') + '">' + (on ? 'On' : p.state === 'off' ? 'Off' : 'Not set up') + '</span>'
-      + (on ? '' : '<button class="btn" onclick="_macSettingsSend(\'permission\',\'' + escJs(p.id || '') + '\')">Turn On</button>') + '</div>';
+    const id = 'mac-perm-' + esc(p.id || '');
+    return '<div class="settings-row mac-set-row" data-permission="' + esc(p.id || '') + '" data-state="' + esc(p.state || '') + '"><label class="mac-set-label" for="' + id + '"><b>' + esc(p.name || '') + '</b><span class="ui-help">' + esc(p.for || '') + '</span>'
+      + (p.note ? '<span class="ui-help mac-perm-note" role="status">' + esc(p.note) + '</span>' : '') + '</label>'
+      + '<label class="theme-toggle"><input type="checkbox" id="' + id + '"' + (p.state === 'on' ? ' checked' : '')
+      + ' onchange="_macSettingsSend(\'permission\',\'' + escJs(p.id || '') + '\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>';
   }).join('');
   const u = s.update || {};
   // The app redraws this on every change from any window; a name being typed survives it.
@@ -77640,7 +77642,7 @@ function _macSettingsRender() {
       "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you approve for it (AMUX_MAC_APPS in its Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: " + (s.computerUseNow || '') + '.'))
     + (s.toggles && s.toggles.screens !== undefined ? sec('Screens', _macToggleRow('screens', 'Share this Mac',
       'See and use this Mac from your other devices, in the Screens tab. Only you can open it, and the menu bar says when it is being viewed. Now: ' + (s.screensNow || '') + '.')) : '')
-    + sec('Permissions', perms || '<p class="ui-help">No permissions to show.</p>')
+    + sec('Permissions', perms ? '<p class="ui-help">What macOS lets the amux app do. Turning one on asks you to confirm in macOS, where the app is listed as Amux. Turning one off takes it back.</p>' + perms : '<p class="ui-help">No permissions to show.</p>')
     + sec('Quick Ask', _macToggleRow('quickAsk', '⌥Space asks a worker from any app', 'A small panel to send a worker a message, with the window you were in or the text you selected attached if you want.'))
     + _macDictationSection(s.dictation, sec)
     + sec('When amux opens', '<div class="settings-row mac-set-row"><select class="input" id="mac-set-launch" onchange="_macSettingsSend(\'launch\',\'\',this.value)">' + launch + '</select></div>'

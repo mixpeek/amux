@@ -13,7 +13,8 @@ const STATE = {
   toggles: { computerUse: true, quickAsk: true, openAtLogin: true, menuBar: true, notifications: true, dockBadge: true, snapToGrid: true, zoomAllWindows: false },
   computerUseNow: 'on, driver running', openAtLoginNow: 'on', spacesCanMove: true,
   permissions: [{ id: 'accessibility', name: 'Accessibility', for: 'computer use', state: 'on' },
-                { id: 'screen', name: 'Screen Recording', for: 'previews', state: 'off' }],
+                { id: 'screen', name: 'Screen Recording', for: 'previews', state: 'off', note: 'Turn on Amux in System Settings' },
+                { id: 'fulldisk', name: 'Full Disk Access', for: 'protected files', state: 'not set up' }],
   update: { built: 'built from abc123456', state: 'idle', detail: '', canInstall: false, busy: false },
   server: 'https://localhost:8824',
 };
@@ -27,6 +28,8 @@ async function boot(page: Page, bridge: boolean) {
       (window as any).__sent.push(m);
       const s = JSON.parse(JSON.stringify(st));
       if (m.action === 'toggle') s.toggles[m.name] = m.value;
+      // The app takes a permission back at once; one turned on waits for macOS.
+      if (m.action === 'permission' && !m.value) s.permissions.find((p: any) => p.id === m.name).state = 'not set up';
       // The app answers asynchronously, as evaluateJavaScript does.
       setTimeout(() => (window as any)._macSettingsState(s), 20);
     } } } };
@@ -52,8 +55,13 @@ test('inside the app, Settings… opens This Mac, draws the app state, and sends
   const host = page.locator('#mac-settings');
   await expect(host).toContainText('Morning');
   await expect(host).toContainText('open now');
-  await expect(host.locator('[data-permission]')).toHaveCount(2);
-  await expect(host.locator('[data-permission="screen"] .btn')).toHaveText('Turn On');
+  // Every permission is a switch, on or off as macOS says (owner, 2026-12-26).
+  await expect(host.locator('[data-permission]')).toHaveCount(3);
+  await expect(host.locator('[data-permission] input[type=checkbox]')).toHaveCount(3);
+  await expect(host.locator('#mac-perm-accessibility')).toBeChecked();
+  await expect(host.locator('#mac-perm-screen')).not.toBeChecked();
+  await expect(host.locator('#mac-perm-fulldisk')).not.toBeChecked();
+  await expect(host.locator('[data-permission="screen"] .mac-perm-note')).toHaveText('Turn on Amux in System Settings');
   await expect(page.locator('#mac-set-zoomAllWindows')).not.toBeChecked();
   await expect(page.locator('#mac-set-dockBadge')).toBeChecked();
   await page.screenshot({ path: test.info().outputPath('this-mac.png') });
@@ -69,9 +77,14 @@ test('inside the app, Settings… opens This Mac, draws the app state, and sends
   await page.waitForTimeout(100);
   await expect(page.locator('#mac-ws-name')).toHaveValue('Evening');
   await page.locator('#mac-ws-save').click();
-  await host.locator('[data-permission="screen"] .btn').click();
+  await host.locator('#mac-perm-screen + .theme-track').click();
+  // Not granted yet: the switch goes back to what macOS says.
+  await expect(host.locator('#mac-perm-screen')).not.toBeChecked();
+  await host.locator('#mac-perm-accessibility + .theme-track').click();
+  await expect(host.locator('[data-permission="accessibility"]')).toHaveAttribute('data-state', 'not set up');
+  await expect(host.locator('#mac-perm-accessibility')).not.toBeChecked();
   const sent = await page.evaluate(() => (window as any).__sent.map((m: any) => m.action + ':' + m.name + ':' + (m.value ?? '')));
-  expect(sent).toEqual(expect.arrayContaining(['splitDirection::below', 'save:Evening:', 'permission:screen:']));
+  expect(sent).toEqual(expect.arrayContaining(['splitDirection::below', 'save:Evening:', 'permission:screen:true', 'permission:accessibility:false']));
 
   // A name from another Mac can hold quotes and markup: it shows as text and its buttons send it exactly.
   await expect(host).toContainText(`The owner's "desk" <b id=inj>x</b>`);
@@ -81,7 +94,7 @@ test('inside the app, Settings… opens This Mac, draws the app state, and sends
 
   // A re-render from a fresh app answer keeps the tab and its rows.
   await page.evaluate(() => (window as any)._macSettingsSend('state'));
-  await expect(host.locator('[data-permission]')).toHaveCount(2);
+  await expect(host.locator('[data-permission]')).toHaveCount(3);
 });
 
 test('This Mac fits a phone: no row wider than the screen', async ({ page }) => {

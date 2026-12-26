@@ -90,7 +90,9 @@ script message handlers (`amuxPane`, `amuxMenu`, `amuxWindowLabel`, `amuxNotify`
 - While a worker uses this Mac the app shows a live preview and an outline over the driven
   window, and a dot on the menu bar icon (`amux-agentview.swift`, from the server's activity
   feed); both overlays use `sharingType = .none`. ⌥Space opens Quick Ask (Settings can turn it
-  off; a quiet test copy never registers it). Settings > Permissions shows what macOS granted.
+  off; a quiet test copy never registers it). Settings > Permissions is an on/off switch per
+  macOS permission (`amux-permissions.swift`): off is `tccutil reset` for this app's bundle id alone,
+  on asks macOS and follows the owner's click in System Settings (`permissions-e2e.py`, on stand-ins).
   `agent-view-e2e.py` proves them; `amux://test/quickask` drives Quick Ask.
 - Settings is one place, in its own window: amux > Settings… (⌘,), the Dock menu and the menu
   bar item open the Settings window (`SettingsWindowController`, apart from every amux window),

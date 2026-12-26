@@ -12720,8 +12720,7 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .mac-set-stack { flex-wrap: wrap; }
 .mac-set-stack > .mac-set-label { flex: 1 1 100%; }
 .mac-set-row > .input { flex: 1; min-width: 0; }
-.mac-perm-state { font-size: var(--fs-sm); color: var(--dim); }
-.mac-perm-state[data-state="on"] { color: var(--green, var(--accent)); }
+.mac-set-label .mac-perm-note { color: var(--accent); }
 @media (max-width: 600px) { .mac-set-row .btn, .mac-set-row .input { min-height: 44px; } }
 
 /* ── Outbound tab (app.js _ob*, api/outbound_feed.rs) ──

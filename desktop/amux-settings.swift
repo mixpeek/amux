@@ -1170,8 +1170,8 @@ extension AppDelegate {
         case "server":
             (keyController ?? openWindow(url: nil, frame: nil)).showConnectPage()
         case "permission":
-            MacPermissions.turnOn(name)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { after() }
+            // A dashboard from before the switches sends no value: its only button was Turn On.
+            MacPermissions.set(name, m["value"] as? Bool ?? true)
             return
         case "compactStorage": compactWebStorage(why: "settings"); return
         case "limit":
@@ -1227,7 +1227,7 @@ extension AppDelegate {
             "launch": c.launch ?? "last",
             "split": c.splitDirection ?? "right",
             "toggles": [
-                "computerUse": c.computerUse ?? false,
+                "computerUse": (c.computerUse ?? false) && !MacComputer.shared.stoppedByOwner,
                 "screens": c.screens ?? false,
                 "quickAsk": c.quickAsk ?? true,
                 "openAtLogin": c.openAtLogin ?? true,
@@ -1354,7 +1354,7 @@ func settingsHTML(_ app: AppDelegate) -> String {
     </div>
     <h2>Computer use</h2>
     <div class="card">
-      \(toggle("computerUse", c.computerUse ?? false, "Let workers use this Mac's apps", "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you list for it (AMUX_MAC_APPS in the dashboard's Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: \(htmlEscape(MacComputer.shared.stateLine))."))
+      \(toggle("computerUse", (c.computerUse ?? false) && !MacComputer.shared.stoppedByOwner, "Let workers use this Mac's apps", "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you list for it (AMUX_MAC_APPS in the dashboard's Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: \(htmlEscape(MacComputer.shared.stateLine))."))
     </div>
     <h2>Screens</h2>
     <div class="card">
@@ -1363,10 +1363,9 @@ func settingsHTML(_ app: AppDelegate) -> String {
     <h2>Permissions</h2>
     <div class="card" id="permissions">
       \(MacPermissions.all().map { p in
-        let on = p["state"] == "on"
-        return "<div class=\"row\" data-permission=\"\(p["id"] ?? "")\"><div class=\"info\"><div class=\"name\">\(htmlEscape(p["name"] ?? ""))</div><small>\(htmlEscape(p["for"] ?? ""))</small></div>"
-            + "<span class=\"perm-state\" data-state=\"\(p["state"] ?? "")\">\(on ? "On" : p["state"] == "off" ? "Off" : "Not set up")</span>"
-            + (on ? "" : " <button onclick=\"send('permission','\(p["id"] ?? "")',true)\">Turn On</button>") + "</div>"
+        let note = p["note"] ?? ""
+        return "<label class=\"toggle\" data-permission=\"\(p["id"] ?? "")\"><input type=\"checkbox\" \(p["state"] == "on" ? "checked" : "") onchange=\"send('permission','\(p["id"] ?? "")',this.checked)\">"
+            + "<span><b>\(htmlEscape(p["name"] ?? ""))</b><br><small>\(htmlEscape(p["for"] ?? ""))\(note.isEmpty ? "" : "<br><b>\(htmlEscape(note))</b>")</small></span></label>"
       }.joined(separator: "\n      "))
     </div>
     <h2>Quick Ask</h2>

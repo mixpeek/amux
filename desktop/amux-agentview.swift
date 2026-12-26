@@ -26,7 +26,6 @@ import Carbon.HIToolbox
 // - QuickAsk: ⌥Space from any app opens a small panel to send a worker a
 //   message, optionally with the window you were in and the text you had
 //   selected.
-// - Permissions: what this Mac has granted amux, for Settings.
 
 // MARK: - Live preview and window outline
 
@@ -475,58 +474,4 @@ func setQuickAskHotKey(_ on: Bool) {
     guard on else { return }
     RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: OSType(0x616D7578), id: 4),
                         GetApplicationEventTarget(), 0, &quickAskHotKeyRef)
-}
-
-// MARK: - Permissions
-
-enum MacPermissions {
-    static var notifications: String = "unknown"
-
-    /// Each permission: id, name, state (on / off / not set up), what it is for.
-    static func all() -> [[String: String]] {
-        let mic: String
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: mic = "on"
-        case .denied, .restricted: mic = "off"
-        default: mic = "not set up"
-        }
-        return [
-            ["id": "accessibility", "name": "Accessibility", "state": AXIsProcessTrusted() ? "on" : "off",
-             "for": "Computer use acts in apps; Quick Ask reads the text you selected."],
-            ["id": "screen", "name": "Screen Recording", "state": CGPreflightScreenCaptureAccess() ? "on" : "off",
-             "for": "Computer use sees an app's window; Quick Ask attaches the window you were in."],
-            ["id": "microphone", "name": "Microphone", "state": mic, "for": "Dictation and recordings."],
-            ["id": "notifications", "name": "Notifications", "state": notifications, "for": "When a worker needs you."],
-        ]
-    }
-
-    static func refreshNotifications(_ done: (() -> Void)? = nil) {
-        UNUserNotificationCenter.current().getNotificationSettings { s in
-            let v: String
-            switch s.authorizationStatus {
-            case .authorized, .provisional, .ephemeral: v = "on"
-            case .denied: v = "off"
-            default: v = "not set up"
-            }
-            DispatchQueue.main.async { notifications = v; done?() }
-        }
-    }
-
-    /// Turn On: ask, or open the System Settings pane when macOS will not ask again.
-    static func turnOn(_ id: String) {
-        dlog("verdict=permission_turn_on id=\(id)")
-        switch id {
-        case "accessibility": MacComputer.shared.openPrivacyPane("accessibility")
-        case "screen": MacComputer.shared.openPrivacyPane("screen")
-        case "microphone":
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .audio) { _ in }
-            } else if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                NSWorkspace.shared.open(u)
-            }
-        case "notifications":
-            if let u = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(u) }
-        default: break
-        }
-    }
 }

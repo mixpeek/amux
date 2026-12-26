@@ -244,7 +244,7 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         add("This Mac: \(mc.stateLine)", nil, to: cm, enabled: false)
         let sw = add("Let Workers Use This Mac's Apps", #selector(AppDelegate.toggleComputerUse(_:)), to: cm, enabled: mc.binary != nil)
         sw.target = app
-        sw.state = (app.config.computerUse ?? false) && !mc.stoppedByOwner ? .on : .off
+        sw.state = app.computerUseOn ? .on : .off
         if mc.running && !mc.accessibility { add("Grant Accessibility…", #selector(AppDelegate.grantAccessibility(_:)), to: cm).target = app }
         if mc.running && !mc.screenRecording { add("Grant Screen Recording…", #selector(AppDelegate.grantScreenRecording(_:)), to: cm).target = app }
         if mc.running {

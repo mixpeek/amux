@@ -9,8 +9,8 @@
 - the menu bar icon shows a dot and says who is using what
 - Quick Ask: opens, lists the server's workers, sends a message with the
   selected text and the window you were in attached, and the server has it
-- Settings > Permissions lists Accessibility, Screen Recording, Microphone
-  and Notifications with their real state
+- Settings > Permissions lists each macOS permission amux uses
+  with its real state
 
     desktop/test/agent-view-e2e.py [path/to/Amux.app] [amux-server binary]
 
@@ -229,9 +229,9 @@ try:
     # ── Permissions ──
     s = state(ap.pid)
     perms = {p["id"]: p["state"] for p in s["permissions"]}
-    check("Permissions lists the four, each with a state", set(perms) == {"accessibility", "screen", "microphone", "notifications"}
+    check("Permissions lists each one, with a state", set(perms) | {"automation"} == {"accessibility", "screen", "fulldisk", "microphone", "camera", "bluetooth", "automation", "notifications"}
           and all(v in ("on", "off", "not set up", "unknown") for v in perms.values()), perms)
-    check("and Settings shows a row for each", s["settings_permission_rows"] == 4, s["settings_permission_rows"])
+    check("and Settings shows a row for each", s["settings_permission_rows"] == len(perms), s["settings_permission_rows"])
     print("    this copy's permissions:", perms)
 finally:
     ap.send_signal(signal.SIGTERM)

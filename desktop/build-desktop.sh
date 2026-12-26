@@ -21,7 +21,7 @@ if [ "$DEV" = 1 ]; then BUNDLE_ID=com.amux.desktop.dev; fi
 # One binary: the app, the pinned-note overlay and the menu bar readout. The
 # last two keep their own standalone builds; -D AMUX_APP drops their entry
 # points here.
-SRC="desktop/amux-desktop.swift desktop/amux-terminal.swift desktop/amux-settings.swift desktop/amux-storage.swift desktop/amux-update.swift desktop/amux-workspace.swift desktop/amux-find.swift desktop/amux-dictation-core.swift desktop/amux-dictation.swift desktop/amux-dictation-relay.swift desktop/amux-dictbar-core.swift desktop/amux-dictbar.swift desktop/amux-rehome.swift desktop/amux-snapzones.swift desktop/amux-panegrid.swift desktop/amux-panes.swift desktop/amux-tabcolors.swift desktop/amux-switchmenu.swift desktop/amux-webcookies.swift desktop/amux-handoff.swift desktop/amux-recorder-core.swift desktop/amux-recorder.swift desktop/amux-screenrec-core.swift desktop/amux-screenrec.swift desktop/amux-statusmenu.swift desktop/amux-computer.swift desktop/amux-screens-core.swift desktop/amux-screens.swift desktop/amux-agentview.swift ios/AmuxApp/Sources/BluetoothBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift desktop/amux-recorder-video.swift desktop/amux-livescribe-core.swift desktop/amux-meeting-core.swift desktop/amux-meeting-pill.swift desktop/amux-linkmenu.swift desktop/amux-pagemenu.swift"
+SRC="desktop/amux-desktop.swift desktop/amux-terminal.swift desktop/amux-settings.swift desktop/amux-storage.swift desktop/amux-update.swift desktop/amux-workspace.swift desktop/amux-find.swift desktop/amux-dictation-core.swift desktop/amux-dictation.swift desktop/amux-dictation-relay.swift desktop/amux-dictbar-core.swift desktop/amux-dictbar.swift desktop/amux-rehome.swift desktop/amux-snapzones.swift desktop/amux-panegrid.swift desktop/amux-panes.swift desktop/amux-tabcolors.swift desktop/amux-switchmenu.swift desktop/amux-webcookies.swift desktop/amux-handoff.swift desktop/amux-recorder-core.swift desktop/amux-recorder.swift desktop/amux-screenrec-core.swift desktop/amux-screenrec.swift desktop/amux-statusmenu.swift desktop/amux-computer.swift desktop/amux-screens-core.swift desktop/amux-screens.swift desktop/amux-agentview.swift desktop/amux-permissions.swift ios/AmuxApp/Sources/BluetoothBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift desktop/amux-recorder-video.swift desktop/amux-livescribe-core.swift desktop/amux-meeting-core.swift desktop/amux-meeting-pill.swift desktop/amux-linkmenu.swift desktop/amux-pagemenu.swift"
 BIN="$APP/Contents/MacOS/amux"
 ICON_SRC="assets/icon-512.png"
 ICNS="$APP/Contents/Resources/AppIcon.icns"
@@ -44,7 +44,7 @@ MIN_MACOS=12.0
 FRAMEWORKS="-framework Cocoa -framework WebKit -framework Carbon -framework UserNotifications -framework ServiceManagement -framework AVFoundation -framework CoreMedia -framework VideoToolbox -framework IOKit -framework PDFKit -framework Speech -framework CoreBluetooth -Xlinker -weak_framework -Xlinker ScreenCaptureKit"
 compile() {  # $1 = output, $2 = optional -target
     # shellcheck disable=SC2086  # SRC and FRAMEWORKS are word lists
-    xcrun swiftc -O -parse-as-library -D AMUX_APP ${2:+-target "$2"} -o "$1" $SRC $FRAMEWORKS
+    xcrun swiftc ${AMUX_DESKTOP_SWIFT_OPT:--O} -parse-as-library -D AMUX_APP ${2:+-target "$2"} -o "$1" $SRC $FRAMEWORKS
 }
 if [ "${AMUX_DESKTOP_UNIVERSAL:-0}" = 1 ]; then
     TMPB=$(mktemp -d)
@@ -115,6 +115,8 @@ cat > "$APP/Contents/Info.plist" << 'PLIST'
     <string>amux uses the microphone for voice input and recordings you start.</string>
     <key>NSCameraUsageDescription</key>
     <string>amux uses the camera for recordings you start.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>amux opens a worker's terminal in iTerm when you ask for it.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>amux connects to the Bluetooth devices you pick and streams their data live to your own amux server.</string>
     <key>CFBundleURLTypes</key>
