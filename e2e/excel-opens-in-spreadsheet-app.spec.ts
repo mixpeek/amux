@@ -12,7 +12,7 @@ import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
-import { fakeApp } from './craft-fixture';
+import { appShell, fakeApp, inApp, stubApps } from './craft-fixture';
 
 const GRID = { id: 'gridcraft', label: 'GridCraft', native: ['.gridcraft'], also: ['.xlsx', '.xls', '.csv'],
   web: true, web_url: '/tools/gridcraft/', web_tag: 'v1' };
@@ -23,7 +23,7 @@ async function withGridcraft(page: Page, loads = true) {
   await page.route(/\/api\/tools(\?.*)?$/, r => r.fulfill({ json: {
     tools: [GRID], registry: true, mcp_registered: false, checked_at: Date.now(), measured: true, n_considered: 1 } }));
   // A build known to be silent is never loaded, so its page is not stubbed.
-  if (loads) await page.route(/\/tools\/gridcraft\/index\.html/, r => r.fulfill({ contentType: 'text/html', body: fakeApp('gridcraft') }));
+  if (loads) await stubApps(page, { gridcraft: fakeApp('gridcraft') });
 }
 
 function samples(home: string, tag: string) {
@@ -49,7 +49,7 @@ test('an Excel file opens in the preview, and in the spreadsheet app from the me
   await withGridcraft(page);
   await page.goto('/');
   const frame = page.locator('#file-body iframe.file-tool-frame');
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
 
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'budget.xlsx'));
   await expect.poll(() => page.evaluate(() => {
@@ -60,7 +60,7 @@ test('an Excel file opens in the preview, and in the spreadsheet app from the me
 
   for (const name of ['budget.xlsx', 'old.xls']) {
     await openInApp(page, path.join(dir, name));
-    await expect(frame).toHaveAttribute('src', /\/tools\/gridcraft\/index\.html\?host=parent/);
+    await expect(appShell(page)).toHaveAttribute('src', /\/tools\/gridcraft\/amux-shell\.html\?author=/);
     await expect(app.locator('#status')).toHaveText('opened ' + name);
   }
   await expect(app.locator('#doc')).toHaveValue('an old workbook');

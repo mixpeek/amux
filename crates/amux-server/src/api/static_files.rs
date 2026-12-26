@@ -84,14 +84,12 @@ pub fn routes() -> Router<AppState> {
         // route or it falls through to the dashboard shell.
         .route("/pub/{id}/", axum::routing::any(public_links::serve_routed))
         .route("/pub/{id}/{*rest}", axum::routing::any(public_links::serve_routed))
-        // An outside app's browser build (api/tools.rs), on this origin so the
-        // Files view can frame it and pass it files. `/tools/{id}` alone would
-        // resolve the build's relative URLs against `/tools/`, so it redirects.
-        .route("/tools/{id}", axum::routing::get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-            tools_redirect(&id)
+        // A Craft app's browser build used to be served here, where its code could
+        // act as the signed-in person. It is on the apps origin now (api/tools.rs);
+        // a page still open from before is told so rather than given the dashboard.
+        .route("/tools/{*rest}", axum::routing::any(|| async {
+            (StatusCode::GONE, "Craft apps moved to their own address. Reload amux.")
         }))
-        .route("/tools/{id}/", axum::routing::get(super::tools::serve_root))
-        .route("/tools/{id}/{*rest}", axum::routing::get(super::tools::serve))
         .route("/{*path}", axum::routing::any(serve_path))
 }
 
@@ -644,17 +642,6 @@ const RELAY_HEADERS: &[&str] = &["forwarded", "x-forwarded-for", "x-real-ip", "c
 /// A host behind amux's own sign-in front door (loopback_trust.rs) keeps the
 /// old behaviour: its Caddy always forwards, and the door already stands in
 /// front of every path there.
-/// `/tools/{id}` to `/tools/{id}/`. The id arrives percent-decoded, and
-/// `Redirect::permanent` panics on a value that is not a valid header
-/// (`/tools/%0A`), so anything but an id's own characters is a 404 (Mythos
-/// 12-26 unit 9, finding 6).
-fn tools_redirect(id: &str) -> Response {
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    Redirect::permanent(&format!("/tools/{id}/")).into_response()
-}
-
 pub(crate) fn relayed_without_front_door(headers: &HeaderMap) -> bool {
     RELAY_HEADERS.iter().any(|h| headers.contains_key(*h))
         && !super::loopback_trust::front_door_active()
@@ -1024,16 +1011,6 @@ fn mime_for(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_tools_redirect_with_a_bad_id_is_a_404_not_a_panic() {
-        assert_eq!(tools_redirect("\n").status(), StatusCode::NOT_FOUND);
-        assert_eq!(tools_redirect("a\r\nb").status(), StatusCode::NOT_FOUND);
-        assert_eq!(tools_redirect("").status(), StatusCode::NOT_FOUND);
-        let r = tools_redirect("anicraft");
-        assert_eq!(r.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(r.headers()[header::LOCATION], "/tools/anicraft/");
-    }
 
     #[test]
     fn only_the_current_versioned_url_is_cached_for_a_year() {

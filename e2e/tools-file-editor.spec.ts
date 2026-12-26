@@ -9,7 +9,7 @@
 import { test, expect } from './fixtures';
 import fs from 'fs';
 import path from 'path';
-import { seedCraftFixture } from './craft-fixture';
+import { inApp, seedCraftFixture } from './craft-fixture';
 
 test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ page }, info) => {
   const home = String(info.project.metadata?.home || '');
@@ -27,7 +27,7 @@ test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ 
     await expect(page.locator('#file-body')).toContainText('hello from disk');
     await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
   }
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
   await expect(app.locator('#doc')).toHaveValue('hello from disk');
   await expect(app.locator('#status')).toHaveText('opened doc.fakecraft');
 
@@ -72,6 +72,6 @@ test('on a phone a file opens in the built-in viewer, and the switch opens its a
   await expect(page.locator('#file-body iframe.file-tool-frame')).toHaveCount(0);
 
   await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
   await expect(app.locator('#doc')).toHaveValue('hello from disk');
 });

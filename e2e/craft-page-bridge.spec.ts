@@ -5,7 +5,7 @@
 import { test, expect } from './fixtures';
 import fs from 'fs';
 import path from 'path';
-import { seedCraftFixture } from './craft-fixture';
+import { inApp, seedCraftFixture } from './craft-fixture';
 
 test('a file opens in an app that only takes drops, and its download saves back', async ({ page }, info) => {
   const home = String(info.project.metadata?.home || '');
@@ -21,7 +21,7 @@ test('a file opens in an app that only takes drops, and its download saves back'
   await page.evaluate(() => (window as any)._toolsList(true));
   await page.evaluate(p => (window as any).openFilePreview(p), file);
   if (await page.evaluate(() => (window as any)._toolPhone())) await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
-  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  const app = inApp(page);
   await expect(app.locator('#status')).toHaveText('opened ball.tcraft x1');
   await expect(app.locator('#doc')).toHaveValue('from disk');
 

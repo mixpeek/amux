@@ -11,7 +11,7 @@ import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
-import { fakeApp } from './craft-fixture';
+import { appShell, fakeApp, inApp, stubApps } from './craft-fixture';
 
 const tool = (id: string, also: string[]) => ({ id, label: id, native: ['.' + id], also, web: true, web_url: `/tools/${id}/`, web_tag: 'v1' });
 const APPS = [
@@ -32,10 +32,7 @@ save.onclick = () => { post('save', { name: 'sales.xlsx', bytes: new TextEncoder
 
 async function install(page: Page, apps = APPS, lossy = false) {
   await page.route(/\/api\/tools(\?.*)?$/, r => r.fulfill({ json: { tools: apps, registry: true, mcp_registered: false, checked_at: Date.now(), measured: true, n_considered: apps.length } }));
-  if (apps.length) await page.route(/\/tools\/([a-z]+)\/index\.html/, r => {
-    const id = /\/tools\/([a-z]+)\//.exec(r.request().url())![1];
-    return r.fulfill({ contentType: 'text/html', body: id === 'gridcraft' ? sheet(lossy) : fakeApp(id) });
-  });
+  if (apps.length) await stubApps(page, Object.fromEntries(apps.map(({ id }) => [id, id === 'gridcraft' ? sheet(lossy) : fakeApp(id)])));
   await page.goto('/');
 }
 function folder(info: any, tag: string, files: Record<string, string>) {
@@ -53,7 +50,7 @@ const openInApp = async (page: Page, p: string) => {
   await page.evaluate(x => (window as any)._toolViewSwitch(x, false), p);
 };
 const frame = (page: Page) => page.locator('#file-body iframe.file-tool-frame');
-const inside = (page: Page) => page.frameLocator('#file-body iframe.file-tool-frame');
+const inside = (page: Page) => inApp(page);
 
 test('a CSV opens in the spreadsheet app and a save writes the same CSV back', async ({ page }, info) => {
   test.skip(page.viewportSize()!.width <= 700, 'the phone default is the built-in viewer (owner, 2026-12-23); tools-file-editor.spec.ts covers the switch');
@@ -72,7 +69,7 @@ test('a CSV opens in the spreadsheet app and a save writes the same CSV back', a
 
   // What CSV cannot hold is said, and an Excel copy is offered.
   await expect(inside(page).locator('#status')).toHaveText(/^saved /);
-  await page.evaluate(() => { (document.querySelector('.file-tool-frame') as any).contentWindow.warn = ['bold']; });
+  await inside(page).locator('body').evaluate(() => { (window as any).warn = ['bold']; });
   await inside(page).locator('#save').click();
   await page.getByRole('button', { name: 'Keep an Excel copy' }).click();
   await expect.poll(() => fs.existsSync(path.join(dir, 'sales.xlsx'))).toBe(true);
@@ -132,7 +129,7 @@ test('each format goes to its app; pictures, code and a phone\'s PDFs stay in th
       await expect(frame(page), n + ' opens in the preview').toHaveCount(0);
       await page.evaluate(x => (window as any)._toolViewSwitch(x, false), path.join(dir, n));
     }
-    await expect(frame(page), n).toHaveAttribute('src', new RegExp(`/tools/${app}/`));
+    await expect(appShell(page), n).toHaveAttribute('src', new RegExp(`/tools/${app}/`));
     await expect(inside(page).locator('#status'), n).toHaveText('opened ' + n);
   }
   for (const n of ['l.png', 'm.svg', 'n.md']) {

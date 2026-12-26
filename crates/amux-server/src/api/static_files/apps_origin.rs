@@ -5,7 +5,8 @@
 //! window it opens (red-team, 2026-10-25). So the server binds a second
 //! listener, `AMUX_APPS_PORT` (default: the amux port + 1), whose router serves
 //! nothing but `/app/<id>/...`: an app a person added to the Apps tab, relayed from its
-//! loopback port (app_relay.rs). On an amux Cloud server Caddy exposes it as
+//! loopback port (app_relay.rs), and the Craft apps' browser builds under one fixed id
+//! (api/tools.rs). On an amux Cloud server Caddy exposes it as
 //! `https://<domain>:8443`; `AMUX_APPS_URL` names that address.
 //!
 //! The dashboard's sign-in does not reach that origin. Opening an app from
@@ -218,6 +219,8 @@ pub(crate) fn router() -> Router {
         .route("/app/{id}", axum::routing::any(serve))
         .route("/app/{id}/", axum::routing::any(serve))
         .route("/app/{id}/{*rest}", axum::routing::any(serve))
+        // The Craft apps' browser builds (api/tools.rs), under one fixed id.
+        .merge(crate::api::tools::origin_routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "Not found.\n") })
         // A public app on a host of its own (public_origin.rs) is told apart
         // by its Host before any /app/ route is tried.
@@ -662,7 +665,7 @@ pub(crate) async fn site_view(State(state): State<AppState>, headers: HeaderMap,
 
 /// The dashboard origins that open apps: the configured or learned public
 /// address, and the apps origin's host on amux's own port.
-fn dashboard_origins(headers: &HeaderMap, uri: &Uri) -> Vec<String> {
+pub(crate) fn dashboard_origins(headers: &HeaderMap, uri: &Uri) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(u) = public_links::public_url(&crate::config::amux_home()) {
         out.push(u);

@@ -42462,7 +42462,7 @@ function _fileVideoMount(data, body, opts) {
 }
 // OUTSIDE APPS (docs/design/external-tools.md, owner 2026-12-14: "integrated into
 // our file system, worker integration / collaboration"). An installed app's
-// browser build (GET /api/tools, served at /tools/<id>/) edits a file inside the
+// browser build (GET /api/tools `web_url`, on the apps origin) edits a file inside the
 // viewer. It talks craft-web-host: the app posts <app>:ready, we send <app>:open
 // with the file's bytes; it posts <app>:save, we write through PUT /api/file with
 // the ETag we opened and answer <app>:saved. A worker's newer save is never
@@ -42604,7 +42604,7 @@ function _toolDrop(s) {
   if (!s) return;
   _toolMarkClear(s.path);
   if (_toolSess === s) _toolSess = null;
-  window.removeEventListener('message', s.onMsg);
+  if (s.frame.contentWindow) s.frame.contentWindow.removeEventListener('message', s.onMsg);
   clearInterval(s.poll);
   clearInterval(s.silent);
 }
@@ -42647,17 +42647,38 @@ function _toolCrashLoop(app, path) {
 // time marked a slow connection's device as "silent" for good (2026-12-21).
 // An app on amux's page bridge says it is starting, so a slow first screen
 // (MaterialCraft on a busy Mac: 20 s) is waited for.
-const _TOOL_START_MAX_MS = 120000, _TOOL_SILENT_MS = 15000, _TOOL_LOAD_MAX_MS = 600000;
-// 'loading', 'failed' (the program did not arrive) or 'loaded'.
-function _toolLoadState(frame) {
-  try {
-    const w = frame.contentWindow, d = w.document;
-    if (d.readyState !== 'complete' || w.location.href === 'about:blank') return 'loading';
-    if (!d.documentElement.innerHTML.includes('.wasm')) return 'loaded';
-    const got = w.performance.getEntriesByType('resource').filter(e => /\.wasm(\?|$)/.test(e.name));
-    if (!got.length) return 'loading';
-    return got.some(e => e.decodedBodySize !== 0) ? 'loaded' : 'failed';
-  } catch (e) { return 'loaded'; }
+const _TOOL_START_MAX_MS = 120000, _TOOL_SILENT_MS = 15000, _TOOL_LOAD_MAX_MS = 600000, _TOOL_REACH_MAX_MS = 45000;
+// What an app may say to this page, field by field. It runs on another origin
+// (api/tools.rs) and its code is not amux's, so anything else is dropped: an
+// unknown kind, a field of the wrong type, a name that is not a plain file name.
+const _TOOL_SAYS = {
+  starting: {}, ready: {},
+  dirty: { dirty: 'boolean' },
+  save: { name: 'name?', bytes: 'bytes', id: 'id?', saveAs: 'boolean?', export: 'boolean?' },
+  failed: { error: 'text?' }, handoff: { name: 'text?' },
+  load: { state: 'load' }, result: { id: 'id', ok: 'boolean', value: 'any?', error: 'text?' },
+};
+const _TOOL_IS = {
+  boolean: v => typeof v === 'boolean',
+  text: v => typeof v === 'string',
+  id: v => (typeof v === 'string' && v.length <= 200) || Number.isFinite(v),
+  // By name: it comes through the wrapper frame, whose ArrayBuffer is not this page's.
+  bytes: v => Object.prototype.toString.call(v) === '[object ArrayBuffer]' || ArrayBuffer.isView(v),
+  name: v => typeof v === 'string' && v.length <= 255 && /^[^.\x00-\x1f\\/][^\x00-\x1f\\/]*$/.test(v.split('/').pop()),
+  load: v => v === 'loading' || v === 'loaded' || v === 'failed',
+  any: () => true,
+};
+function _toolMessage(app, m) {
+  if (!m || typeof m !== 'object' || typeof m.type !== 'string' || !m.type.startsWith(app + ':')) return null;
+  const kind = m.type.slice(app.length + 1), fields = Object.prototype.hasOwnProperty.call(_TOOL_SAYS, kind) ? _TOOL_SAYS[kind] : null;
+  if (!fields) return null;
+  const out = { kind };
+  for (const [k, t] of Object.entries(fields)) {
+    if ((m[k] === undefined || m[k] === null || m[k] === '') && t.endsWith('?')) continue;
+    if (!_TOOL_IS[t.replace('?', '')](m[k])) { _toolBeacon('tool_message_refused', { app, kind, field: k }); return { kind: 'refused', of: kind }; }
+    out[k] = t.startsWith('text') ? m[k].slice(0, 1000) : m[k];
+  }
+  return out;
 }
 function _toolSilentMap() { try { return JSON.parse(localStorage.getItem('amux_tool_silent_2') || '{}') || {}; } catch (e) { console.warn('[tools] silent list not read', e); return {}; } }
 function _toolSilentSet(tool, silent) {
@@ -42749,15 +42770,28 @@ function _toolMount(data, body, tool, create, opts) {
   const frame = document.createElement('iframe');
   frame.className = 'file-tool-frame';
   frame.title = create ? 'New ' + what : 'Editing ' + name;
-  const author = _localMemberEmail || _cloudEmail || 'Owner';
-  frame.src = tool.web_url + 'index.html?host=parent&save=managed&author=' + encodeURIComponent(author);
+  // Three frames. This one is the dashboard's own, holds no script, and lets only
+  // the app's folder load inside it. That rule also covers where a frame inside is
+  // sent later: the app shares an origin with the shell and could move it to
+  // another site with the file in the address. `shell` is on the apps origin and
+  // frames the app: no new windows, no forms. What the app may connect to is in
+  // api/tools.rs.
+  const author = _localMemberEmail || _cloudEmail || 'Owner', at = new URL(tool.web_url, location.href), home = at.origin;
+  const shell = document.createElement('iframe');
+  shell.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-pointer-lock');
+  shell.allow = 'clipboard-read; clipboard-write; fullscreen';
+  shell.title = frame.title;
+  shell.src = at.href + 'amux-shell.html?author=' + encodeURIComponent(author);
+  frame.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; frame-src ' + esc(at.href) + '">'
+    + '<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style><body></body>';
+  frame.onload = () => { frame.contentWindow.addEventListener('message', s.onMsg); frame.contentDocument.body.append(shell); };
   body.append(note, frame);
   const s = { app, path: create ? '' : data.path, name, etag: '', dirty: false, frame, note, t0: performance.now() };
   const say = (text, action) => {
     note.hidden = !text; note.textContent = text || '';
     if (action) { const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = action[0]; b.onclick = action[1]; note.append(' ', b); }
   };
-  const post = (kind, fields, transfer) => frame.contentWindow && frame.contentWindow.postMessage(Object.assign({ type: app + ':' + kind }, fields), location.origin, transfer || []);
+  const post = (kind, fields, transfer) => shell.contentWindow && shell.contentWindow.postMessage(Object.assign({ type: app + ':' + kind }, fields), home, transfer || []);
   const send = async () => {
     const r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(s.path), { headers: _authHeaders(), cache: 'no-store' });
     if (!r.ok) throw new Error('could not read the file (HTTP ' + r.status + ')');
@@ -42772,11 +42806,12 @@ function _toolMount(data, body, tool, create, opts) {
   // when neither is exact the built-in table shows it.
   const csvKind = path => ({ '.csv': ['csv', ','], '.tsv': ['tsv', '\t'] }[_toolExt(path)]);
   let csv = create ? undefined : csvKind(data.path);
-  const run = (command, params) => {
-    const api = frame.contentWindow && frame.contentWindow[app];
-    if (!api || typeof api.execute !== 'function') throw new Error('this build cannot write ' + csv[0].toUpperCase());
-    return api.execute(command, params);
-  };
+  const runs = new Map(); let runSeq = 0;
+  const run = (command, params) => new Promise((done, fail) => {
+    const id = 'run-' + (++runSeq), t = setTimeout(() => { runs.delete(id); fail(new Error('the editor did not answer')); }, 60000);
+    runs.set(id, m => { clearTimeout(t); runs.delete(id); if (m.ok) done(m.value || {}); else fail(new Error(m.error || 'the editor could not do that')); });
+    post('run', { id, command, params });
+  });
   const csvText = async () => {
     const out = await run('file.saveBytes', { format: csv[0] });
     return { text: new TextDecoder().decode(Uint8Array.from(atob(out.base64), c => c.charCodeAt(0))), warnings: out.warnings || [] };
@@ -42868,10 +42903,13 @@ function _toolMount(data, body, tool, create, opts) {
       }]);
   };
   s.onMsg = (ev) => {
-    if (ev.origin !== location.origin || ev.source !== frame.contentWindow) return;
-    const m = ev.data || {}, kind = String(m.type || '');
-    if (!kind.startsWith(app + ':')) return;
-    switch (kind.slice(app.length + 1)) {
+    if (ev.origin !== home || ev.source !== shell.contentWindow) return;
+    const m = _toolMessage(app, ev.data);
+    if (!m) return;
+    switch (m.kind) {
+      case 'load': s.load = m.state; break;
+      case 'result': { const f = runs.get(m.id); if (f) f(m); break; }
+      case 'refused': if (m.of === 'save') { s.dirty = true; say('Save failed: the editor gave this file a name amux cannot use.'); } break;
       // amux's own page bridge is in: the app will take the file once it has drawn.
       case 'starting': s.starting = true; break;
       case 'ready':
@@ -42888,7 +42926,6 @@ function _toolMount(data, body, tool, create, opts) {
       case 'handoff': say(String(m.name || 'This file') + ' opens in a different editor; save it and open it from Files.'); break;
     }
   };
-  window.addEventListener('message', s.onMsg);
   // A worker's save: reopen when nothing here is unsaved, else say so.
   s.poll = setInterval(async () => {
     if (!frame.isConnected) { _toolDrop(s); return; }
@@ -42906,6 +42943,7 @@ function _toolMount(data, body, tool, create, opts) {
     _toolBeacon('tool_host_silent', { app, tag: tool.web_tag || '', create: !!create, load: load || 'remembered', ms: Math.round(performance.now() - s.t0) });
     if (load === 'loaded') _toolSilentSet(tool, true);
     if (opts && opts.onSilent) { _toolDrop(s); opts.onSilent(); return; }
+    if (load === 'unreachable') { say('This editor did not load. It comes from ' + home + ', which this device could not reach.'); return; }
     say(create ? 'This editor cannot save into amux yet: saving downloads the file to this device. Use Upload afterwards to keep it here.'
                : 'This editor cannot open files from amux yet, so what it shows is not your file. Use Download to work on it elsewhere.');
   };
@@ -42914,7 +42952,9 @@ function _toolMount(data, body, tool, create, opts) {
     let since = 0;
     s.silent = setInterval(() => {
       if (!frame.isConnected) { clearInterval(s.silent); return; }
-      const now = performance.now(), load = _toolLoadState(frame);
+      const now = performance.now(), load = s.load || 'loading';
+      // Nothing at all from the apps origin: this device cannot reach it.
+      if (!s.load && now - s.t0 > _TOOL_REACH_MAX_MS) { silent('unreachable'); return; }
       if (load === 'loading') { since = 0; if (now - s.t0 > _TOOL_LOAD_MAX_MS) silent(load); return; }
       since = since || now;
       if (now - since >= (s.starting ? _TOOL_START_MAX_MS : _TOOL_SILENT_MS)) silent(load);
