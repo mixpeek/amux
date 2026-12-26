@@ -10,7 +10,7 @@
   const OPS = [['is', 'is'], ['is_not', 'is not'], ['contains', 'contains'], ['not_contains', 'does not contain'], ['gt', 'is more than'], ['lt', 'is less than'], ['set', 'is set'], ['not_set', 'is not set']];
   const MATH = [['total', 'Total count'], ['people', 'Unique people'], ['sessions', 'Unique visits'], ['sum', 'Sum of'], ['average', 'Average of']];
   const NAMES = { $pageview: 'Page view', $pageleave: 'Page leave', $autocapture: 'Click', $identify: 'Signed in' };
-  let el = null, nav = null, at = '', rec = '', all = null, p = null, meta = { events: [], props: [] }, days = 7, webFilters = [], gen = 0, q = null, open = null;
+  let el = null, nav = null, at = '', rec = '', all = null, p = null, meta = { events: [], props: [] }, days = 7, webFilters = [], gen = 0, q = null, open = null, again = null;
   const api = (path, m, b) => call(A + '/' + p.id + path, m, b), label = e => NAMES[e] || e || 'Any event';
   const stamp = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const mark = (t, by) => new Date(t).toLocaleString(undefined, Object.assign({ timeZone: p.tz }, by === 'hour' ? { month: 'short', day: 'numeric', hour: 'numeric' } : by === 'month' ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' }));
@@ -29,7 +29,7 @@
     } catch (e) { if (my === gen && el) el.replaceChildren(empty('Analytics could not load', e.message, btn('Try again', load))); }
   }
   function draw() {
-    if (!el || !all) return;
+    again = null; if (!el || !all) return;
     if (!p) { el.replaceChildren(h('h1', {}, 'Analytics'), empty('See what people do on your site', 'Add one line to your website, or point a PostHog library at amux. The data stays on this machine.', btn('New project', newProject, { cls: 'primary', icon: 'plus' }))); return; }
     const pickP = select(p.id, [...all.projects.map(x => [x.id, x.name]), ['+', 'New project…']], { 'aria-label': 'Project', onchange: e => { if (e.target.value === '+') { e.target.value = p.id; newProject(); return; } p = all.projects.find(x => x.id === e.target.value); try { localStorage.setItem('amux_analytics_project', p.id); } catch (x) { console.warn('[analytics] project not remembered', x); } q = open = null; webFilters = []; rec = ''; nav(at); load(); } });
     const box = h('div', { class: 'ck-list' }), view = { '': web, insights, dashboards, activity, people, flags, sql, setup }[at] || web;
@@ -59,7 +59,7 @@
         h('div', { class: 'ck-card' }, h('div', { class: 'ck-row' }, h('h2', { class: 'ck-grow' }, 'Visitors'), h('span', { class: 'craft-dim' }, r.online + ' here now')), chart([Object.assign({}, r.chart.series[0], { slot: 0 }), Object.assign({}, r.chart_before[0], { faint: true, slot: 0, name: 'The ' + (days === 1 ? 'day' : days + ' days') + ' before', data: L.map((_, i) => r.chart_before[0].data[i] || 0) })], L, { label: 'Visitors', open: true })),
         h('div', { class: 'ck-grid' }, list('Pages', 'pages', '$pathname'), list('Sources', 'sources', '$referring_domain'), list('Devices', 'devices', '$device_type'), list('Browsers', 'browsers', '$browser'), list('Campaigns', 'campaigns', 'utm_campaign'), list('Countries', 'countries', '$geoip_country_code'))];
     };
-    box.append(h('div', { class: 'ck-row' }, h('div', {}, range(ask)), chips), out); ask();
+    box.append(h('div', { class: 'ck-row' }, h('div', {}, range(ask)), chips), out); ask(); again = ask;
   }
 
   // ── Insights ────────────────────────────────────────────────────────────
@@ -140,7 +140,7 @@
   function activity(box) {
     let ev = '', list = []; const out = h('div', { class: 'ck-card' });
     const ask = before => fill(out, () => api('/events?event=' + encodeURIComponent(ev) + (before ? '&before=' + before : '')), r => { list = before ? list.concat(r.events) : r.events; return list.length ? [eventRows(list), r.events.length === 100 && btn('Load older', () => ask(list[list.length - 1].ts))] : empty('No events match', 'Pick another event.'); });
-    box.append(h('div', { class: 'ck-row' }, h('div', {}, select('', [['', 'All events'], ...meta.events.map(e => [e.name, label(e.name)])], { 'aria-label': 'Event', onchange: e => { ev = e.target.value; ask(); } })), btn('Refresh', () => ask(), { icon: 'refresh-cw' })), out); ask();
+    box.append(h('div', { class: 'ck-row' }, h('div', {}, select('', [['', 'All events'], ...meta.events.map(e => [e.name, label(e.name)])], { 'aria-label': 'Event', onchange: e => { ev = e.target.value; ask(); } })), btn('Refresh', () => ask(), { icon: 'refresh-cw' })), out); ask(); again = () => list.length > 100 || ask();
   }
   function people(box) {
     if (rec) { fill(box, () => api('/people/' + encodeURIComponent(rec)), r => [h('h2', {}, (r.person.props.email || r.person.props.name || r.person.id)), h('div', { class: 'ck-grid' }, h('div', { class: 'ck-card' }, h('b', {}, 'About'), propsView(Object.assign({ id: r.person.id, 'first seen': stamp(r.person.first), 'last seen': stamp(r.person.last) }, r.person.props))), Object.keys(r.flags).length ? h('div', { class: 'ck-card' }, h('b', {}, 'Flags'), propsView(r.flags)) : null), h('div', { class: 'ck-card' }, h('b', {}, 'What they did'), eventRows(r.events))]); return; }
@@ -191,5 +191,8 @@
   }
 
   const read = path => { const [s, r] = String(path || '').split('/'); at = SECTIONS.some(x => x[0] === s) ? s : ''; try { rec = r ? decodeURIComponent(r) : ''; } catch (e) { console.warn('[analytics] address not read', e); rec = ''; } };
-  window.AmuxAnalytics = { mount(root, path, go_) { el = root; nav = go_; read(path); if (all) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; }, pick(id) { p = { id }; all = null; }, crumb: x => (SECTIONS.find(s => s[0] && s[0] === String(x).split('/')[0]) || [])[1] };
+  window.AmuxAnalytics = { mount(root, path, go_) { el = root; nav = go_; read(path); if (all) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; again = null; gen++; },
+    // New events arrived (app.js, the live view): the open numbers are asked for again in
+    // place. A project's first event brings the whole view; older pages opened are left alone.
+    refresh() { if (!el || !p) return; if (!p.last) return load(); if (again) return again(); }, pick(id) { p = { id }; all = null; }, crumb: x => (SECTIONS.find(s => s[0] && s[0] === String(x).split('/')[0]) || [])[1] };
 })();

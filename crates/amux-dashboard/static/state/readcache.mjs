@@ -26,6 +26,9 @@ export function cacheKey(input, origin, method = 'GET', now = Date.now()) {
   return url.pathname + (q.length ? '?' + new URLSearchParams(q) : '');
 }
 
+// A name for an answer that came without a tag (an older server, a proxy).
+function nameOf(text) { let h = 5381; for (let i = 0; i < text.length; i++) h = (h * 33 ^ text.charCodeAt(i)) >>> 0; return 'h-' + h.toString(36) + '-' + text.length; }
+
 /** IndexedDB, apart from the outbox's database: a slow write here never holds a send. */
 export function idbStore(name = 'amux-reads') {
   let opening = null;
@@ -64,8 +67,33 @@ export function idbStore(name = 'amux-reads') {
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('device storage did not answer')), ms))]);
 
 export function createReadCache({store, origin, device = () => true, server = () => true, now = Date.now, diagnostic = () => {},
-  maxBytes = 300 * 1024 * 1024, maxEntries = 6000, everyMs = 20000, waitMs = 2500, onServe = () => {}}) {
+  maxBytes = 300 * 1024 * 1024, maxEntries = 6000, everyMs = 20000, waitMs = 2500, onServe = () => {}, freshMs = 5000, maxHot = 24 * 1024 * 1024}) {
   const meta = new Map(), saving = new Map();
+  // What the open screens last read, in memory: a poll is answered from here when the
+  // server says "same as before". given: the tag of what the page itself was last handed.
+  const hot = new Map(), given = new Map(), offered = new Map(), stats = {asked:0, same:0, bytes:0, saved:0};
+  function heat(key, m) {
+    hot.delete(key); hot.set(key, m);
+    let n = 0; for (const h of hot.values()) n += h.body.length;
+    for (const k of [...hot.keys()]) { if (n <= maxHot || k === key) break; n -= hot.get(k).body.length; hot.delete(k); }
+  }
+  const hand = (key, tag) => { if (tag) { given.delete(key); given.set(key, tag); if (given.size > 500) given.delete(given.keys().next().value); } };
+  const made = (m, more = {}) => new Response(m.body, {status:200, headers:{'Content-Type':m.type || 'application/json', ...(m.tag ? {ETag:m.tag} : {}), ...more}});
+  const tagged = r => r.headers.get('etag') || '';
+  // Ask for a thing we hold: the server answers "same" in a few bytes or sends the new one.
+  async function conditional(key, init, ask) {
+    const mine = new Headers(init?.headers || {}).has('if-none-match');
+    let held = mine ? null : hot.get(key);
+    if (!held && !mine && meta.get(key)?.tag) held = {tag:meta.get(key).tag, type:meta.get(key).type, body:null};
+    if (!held?.tag) return ask();
+    const r = await ask({'If-None-Match':held.tag});
+    if (r.status !== 304) return r;
+    if (held.body === null) { try { held.body = await within(store.body(key), 3000); } catch (_) { held.body = undefined; } }
+    // The copy went (cleared, or replaced by another tab): ask again for all of it.
+    if (held.body === undefined || (meta.get(key)?.tag && !hot.has(key) && meta.get(key).tag !== held.tag)) return ask();
+    stats.same++; stats.saved += held.body.length;
+    return made(held, {'X-Amux-Same':'1'});
+  }
   let ready = null, told = 0;
   const index = () => ready ||= within(store.meta(), 5000).then(rows => { for (const m of rows) if (!meta.has(m.key)) meta.set(m.key, m); })
     .catch(e => { ready = null; diagnostic({verdict:'read_cache_unreadable', error:String(e?.message || e), measured:false, n_considered:0}); });
@@ -91,7 +119,7 @@ export function createReadCache({store, origin, device = () => true, server = ()
       const body = await response.text();
       if (!body || body.length > MAX_ONE) return;
       await index();
-      const m = {key, at:now(), used:now(), size:body.length, type};
+      const m = {key, at:now(), used:now(), size:body.length, type, tag:tagged(response)};
       await store.put(key, body, m);
       meta.set(key, m);
       const gone = trim();
@@ -118,7 +146,10 @@ export function createReadCache({store, origin, device = () => true, server = ()
       const key = cacheKey(input, origin, (init?.method || 'GET').toUpperCase());
       if (!key) return ask();
       if (!device()) return await saved(key) || ask();
-      const net = ask();
+      // The refresh that found something new has just read it: that is this answer.
+      const offer = offered.get(key); offered.delete(key);
+      if (offer && now() - offer < freshMs && hot.has(key)) { const m = hot.get(key); hand(key, m.tag); return made(m); }
+      const net = conditional(key, init, ask);
       try {
         let r;
         if (server()) r = await net;
@@ -129,7 +160,9 @@ export function createReadCache({store, origin, device = () => true, server = ()
         }
         if (r.headers.get('X-Amux-Cache')) return r;
         if (gone(r)) return await saved(key) || r;
-        if (r.status === 200) void save(key, r.clone());
+        if (r.status === 200) {
+          if (tagged(r)) hand(key, tagged(r)); else void r.clone().text().then(t => hand(key, nameOf(t)), () => {});
+           if (!r.headers.get('X-Amux-Same')) { hot.delete(key); void save(key, r.clone()); } }
         return r;
       } catch (e) {
         // The caller stopped it on purpose. A time limit is not that.
@@ -139,8 +172,26 @@ export function createReadCache({store, origin, device = () => true, server = ()
         return r;
       }
     },
+    /**
+     * What an open screen asks on its timer (state/pace.mjs): has this changed? The
+     * answer is kept for the screen's own read, which follows at once when it has.
+     */
+    async probe(input, init, ask) {
+      const key = cacheKey(input, origin, 'GET') || String(input), t0 = now();
+      stats.asked++;
+      const r = await conditional(key, init, ask), tookMs = now() - t0;
+      if (r.status !== 200) return {ok:false, status:r.status, tookMs};
+      if (r.headers.get('X-Amux-Same')) return {ok:true, tag:tagged(r), bytes:200, tookMs};
+      const keep = r.clone(), body = await r.text(), tag = tagged(r) || nameOf(body);
+      heat(key, {tag, body, type:r.headers.get('content-type') || ''});
+      if (cacheKey(input, origin, 'GET')) { offered.set(key, now()); void save(key, keep); }
+      stats.bytes += body.length;
+      return {ok:true, tag, bytes:body.length, tookMs};
+    },
+    shown: input => given.get(cacheKey(input, origin, 'GET') || ''),
+    stats,
     has: async key => { await index(); return meta.get(key) || null; },
     async info() { await index(); let bytes = 0; for (const m of meta.values()) bytes += m.size; return {entries:meta.size, bytes}; },
-    async clear() { meta.clear(); await store.clear(); },
+    async clear() { meta.clear(); hot.clear(); given.clear(); offered.clear(); await store.clear(); },
   };
 }

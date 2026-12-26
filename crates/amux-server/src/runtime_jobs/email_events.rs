@@ -39,7 +39,17 @@ const DEFAULT_SECS: i64 = 15;
 const WINDOW: usize = 25;
 
 /// The ids each account's last list returned, this process only.
-type Seen = Mutex<HashMap<String, HashSet<String>>>;
+#[derive(Default)]
+struct Seen {
+    ids: Mutex<HashMap<String, HashSet<String>>>,
+    /// The mailbox's `historyId` at the last tick, per account.
+    history: Mutex<HashMap<String, String>>,
+}
+
+/// Whether the mailbox changed since the last tick. The first look only takes note.
+fn moved(history: &mut HashMap<String, String>, account: &str, at: &str) -> bool {
+    history.insert(account.to_string(), at.to_string()).is_some_and(|before| before != at)
+}
 
 /// The listed ids (`[{id}]`) to read: every one when this process has not
 /// listed the account yet, else only those the last list did not return.
@@ -135,6 +145,19 @@ async fn tick(state: &AppState, client: &GmailClient, seen: &Seen) {
                 verdict = "email_events_seeded", "watching this inbox from now; mail already there does not fire");
             continue;
         };
+        // The open Email tab refreshes when this number moves (api/live.rs), so mail read
+        // or filed on a phone shows too, and a quiet mailbox makes no page ask for anything.
+        match tokio::time::timeout(std::time::Duration::from_secs(20), client.history_id(&account)).await {
+            Ok(Ok(at)) => {
+                if moved(&mut seen.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &account, &at) {
+                    crate::api::live::touch("email");
+                }
+            }
+            Ok(Err(e)) => tracing::debug!(target: "amux::email_events", account = %account, error = %e, measured = false,
+                verdict = "email_history_unread", "whether the mailbox changed is not known; the inbox is still listed"),
+            Err(_) => tracing::debug!(target: "amux::email_events", account = %account, error = "timed out after 20s", measured = false,
+                verdict = "email_history_unread", "whether the mailbox changed is not known; the inbox is still listed"),
+        }
         let q = format!("in:inbox after:{}", chrono::Utc::now().timestamp() - 86_400);
         let listed = match tokio::time::timeout(std::time::Duration::from_secs(20), client.list_ids(&account, &q, WINDOW, None)).await {
             Ok(Ok(v)) => v["messages"].as_array().cloned().unwrap_or_default(),
@@ -157,7 +180,7 @@ async fn tick(state: &AppState, client: &GmailClient, seen: &Seen) {
             }
         };
         let wanted = {
-            let g = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let g = seen.ids.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             unseen(&listed, g.get(&account))
         };
         let messages = if wanted.is_empty() {
@@ -172,7 +195,7 @@ async fn tick(state: &AppState, client: &GmailClient, seen: &Seen) {
                 }
             }
         };
-        seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account.clone(), seen_after(&listed, &wanted, &messages));
+        seen.ids.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account.clone(), seen_after(&listed, &wanted, &messages));
         for m in fresh(&messages, start) {
             let id = m["gmail_id"].as_str().unwrap_or("");
             crate::api::session_verbs::emit_event_store(
@@ -214,7 +237,7 @@ fn every() -> i64 {
 pub fn spawn(state: AppState) -> super::PeriodicTask {
     let secs = every().max(1) as u64;
     let client = std::sync::Arc::new(GmailClient::new_default());
-    let seen: std::sync::Arc<Seen> = std::sync::Arc::new(Mutex::new(HashMap::new()));
+    let seen: std::sync::Arc<Seen> = std::sync::Arc::new(Seen::default());
     super::spawn_periodic(JOB, secs, move || {
         let (state, client, seen) = (state.clone(), client.clone(), seen.clone());
         async move {
@@ -239,6 +262,15 @@ mod tests {
         ];
         let ids: Vec<&str> = fresh(&msgs, 2_000).iter().map(|m| m["gmail_id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["new"]);
+    }
+
+    #[test]
+    fn the_email_tab_is_told_only_when_the_mailbox_moved() {
+        let mut h = HashMap::new();
+        assert!(!moved(&mut h, "a", "10"), "the first look is not a change");
+        assert!(!moved(&mut h, "a", "10"));
+        assert!(moved(&mut h, "a", "11"));
+        assert!(!moved(&mut h, "b", "11"), "each mailbox has its own number");
     }
 
     #[test]

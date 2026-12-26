@@ -636,6 +636,16 @@ pub struct ListParams {
     /// a schedule bound to a session surfaces for it, not for everyone).
     #[serde(default)]
     pub session: Option<String>,
+    /// `1`: only the ones that can still fire. Most rows are one-offs that ran.
+    #[serde(default)]
+    pub enabled: Option<String>,
+    /// `1`: `{id: row_tag}` for every schedule and nothing else, so a page that holds
+    /// the list learns what changed or went without reading 4,000 rows again.
+    #[serde(default)]
+    pub index: Option<String>,
+    /// Comma-separated ids: only these. One that is missing from the answer was deleted.
+    #[serde(default)]
+    pub ids: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
     #[serde(default)]
@@ -646,7 +656,14 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
     let store = state.store.clone();
     let joined = crate::db::interactions::spawn_blocking(move || -> anyhow::Result<_> {
         let conn = store.read()?;
-        let rows = list_schedules(&conn, p.session.as_deref())?;
+        let mut rows = list_schedules(&conn, p.session.as_deref())?;
+        if p.enabled.as_deref() == Some("1") {
+            rows.retain(|s| s.i64_field("enabled", 0) == 1);
+        }
+        if let Some(ids) = p.ids.as_deref() {
+            let ids: std::collections::HashSet<&str> = ids.split(',').map(str::trim).collect();
+            rows.retain(|s| ids.contains(s.id()));
+        }
         // Measured fires/day + fleet share (Python parity: the runaway-canary
         // audit — counted from actual runs, not parsed from the expr).
         let day_ago = chrono::Utc::now().timestamp() - 86_400;
@@ -743,7 +760,14 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
     })
     .await;
     match joined {
-        Ok(Ok(out)) => {
+        Ok(Ok(mut out)) => {
+            for v in &mut out {
+                v["row_tag"] = json!(row_tag(v));
+            }
+            if p.index.as_deref() == Some("1") {
+                let index: serde_json::Map<String, Value> = out.iter().filter_map(|v| Some((v["id"].as_str()?.to_string(), v["row_tag"].clone()))).collect();
+                return Json(json!({ "index": index, "measured": true, "n_considered": out.len() })).into_response();
+            }
             let total = out.len();
             let offset = p.offset.unwrap_or(0);
             let page: Vec<Value> = if offset >= out.len() {
@@ -785,6 +809,21 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
         Ok(Err(e)) => internal(e),
         Err(e) => internal(e),
     }
+}
+
+/// Names the content of one row. `fleet_share` is left out: it moves on every row
+/// whenever anything runs, and says nothing about this one.
+fn row_tag(row: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let mut row = row.clone();
+    if let Some(m) = row.as_object_mut() {
+        m.remove("fleet_share");
+        m.remove("row_tag");
+        if let Some(stats) = m.get_mut("run_stats_24h").and_then(Value::as_object_mut) {
+            stats.remove("n_considered");   // every run of every schedule
+        }
+    }
+    Sha256::digest(row.to_string().as_bytes()).iter().take(5).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Which group the Scheduler page files a schedule under, decided by the SAME
@@ -4326,6 +4365,42 @@ mod tests {
 
     /// Runs/day and Failures are COUNTED from schedule_runs in one window,
     /// with the denominator published beside them.
+    #[tokio::test]
+    async fn a_page_can_ask_for_the_ones_that_can_fire_and_for_some_by_name() {
+        let (app, _dir) = app();
+        let mut ids = vec![];
+        for title in ["on", "off", "other"] {
+            let body = json!({ "title": title, "session": "alpha", "schedule_expr": "every 10m" });
+            let (st, made) = send(&app, "POST", "/api/schedules", Some(body), &SES).await;
+            assert_eq!(st, StatusCode::CREATED, "{made}");
+            ids.push(made["id"].as_str().unwrap().to_string());
+        }
+        let (st, _) = send(&app, "PATCH", &format!("/api/schedules/{}", ids[1]), Some(json!({"enabled": 0})), &SES).await;
+        assert_eq!(st, StatusCode::OK);
+        let read = |q: String| { let app = app.clone(); async move {
+            let (_, v) = send(&app, "GET", &format!("/api/schedules{q}"), None, &[]).await;
+            let mut got: Vec<String> = v.as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap().to_string()).collect();
+            got.sort();
+            got
+        } };
+        assert_eq!(read("".into()).await, ["off", "on", "other"]);
+        assert_eq!(read("?enabled=1".into()).await, ["on", "other"]);
+        assert_eq!(read(format!("?ids={},gone", ids[1])).await, ["off"], "an id that is not there is simply missing");
+
+        // The index names every row, moves only for the one that changed, and drops a deleted one.
+        let index = || { let app = app.clone(); async move { send(&app, "GET", "/api/schedules?index=1", None, &[]).await.1["index"].clone() } };
+        let before = index().await;
+        assert_eq!(before.as_object().unwrap().len(), 3);
+        let (_, rows) = send(&app, "GET", "/api/schedules", None, &[]).await;
+        assert!(rows.as_array().unwrap().iter().all(|r| before[r["id"].as_str().unwrap()] == r["row_tag"]), "a row carries its own tag");
+        send(&app, "PATCH", &format!("/api/schedules/{}", ids[0]), Some(json!({"title": "renamed"})), &SES).await;
+        send(&app, "DELETE", &format!("/api/schedules/{}", ids[1]), None, &SES).await;
+        let after = index().await;
+        assert_ne!(after[&ids[0]], before[&ids[0]]);
+        assert_eq!(after[&ids[2]], before[&ids[2]]);
+        assert!(after.get(&ids[1]).is_none(), "a paused one that was deleted is gone too");
+    }
+
     #[tokio::test]
     async fn list_counts_runs_and_failures_from_run_history() {
         let (app, dir) = app();

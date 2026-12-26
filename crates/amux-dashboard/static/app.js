@@ -7404,6 +7404,12 @@ let _savedShown = 0;
 const _readCache = AmuxState.createReadCache({ store: _readStore, origin: location.origin, diagnostic: _interactionDiagnostic,
   device: () => navigator.onLine !== false, server: () => online !== false,
   onServe: at => { if (at && (!_savedShown || at < _savedShown)) _savedShown = at; } });
+function _withHeaders(init, more) {
+  if (!more) return init;
+  const headers = new Headers(init?.headers || {});
+  for (const [k, v] of Object.entries(more)) headers.set(k, v);
+  return Object.assign({}, init, { headers });
+}
 async function _readFetch(url, input, init, ask) {
   const over = AmuxState.overlay.overlaid(url.pathname);
   const waiting = () => over ? offlineQueue : [];
@@ -7569,7 +7575,7 @@ window.fetch = async function(input, init) {
     const receipt = _interactionAccept(url.href, init);
     _interactionSet(receipt.id, {phase:'sending', feedback:{message:'Loading'}});
     let response;
-    try { response = await _readFetch(url, input, init, () => navigator.onLine === false ? _origFetch(input, init) : _netRetry.read(input, init)); }
+    try { response = await _readFetch(url, input, init, more => { const o = _withHeaders(init, more); return navigator.onLine === false ? _origFetch(input, o) : _netRetry.read(input, o); }); }
     catch (error) { _interactionFail(receipt.id, error, false); throw error; }
     // A read returns its response NOW; its receipt is bookkeeping and is
     // recorded beside it. Awaited, it held the response hostage: in the Mac
@@ -7584,7 +7590,7 @@ window.fetch = async function(input, init) {
       error:String(error && error.message || error), measured:true, n_considered:1}));
     return response;
   }
-  if (url.origin === location.origin && method === 'GET' && url.pathname.startsWith('/api/')) return _readFetch(url, input, init, () => _origFetch(input, init));
+  if (url.origin === location.origin && method === 'GET' && url.pathname.startsWith('/api/')) return _readFetch(url, input, init, more => _origFetch(input, _withHeaders(init, more)));
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/') ||
       !_OUTBOX_METHODS[method] || url.pathname === '/api/client-debug') return _origFetch(input, init);
   // Upload chunks belong to their parent's workflow; do not claim that each
@@ -10900,7 +10906,7 @@ async function _grpSchedFetch(g) {
   const c = _grpSchedCache[g];
   if (c && Date.now() - c.ts < 60000) return;
   try {
-    const r = await fetch(API + '/api/schedules', { headers: _authHeaders() });
+    const r = await fetch(API + '/api/schedules?enabled=1', { headers: _authHeaders() });
     const d = await r.json();
     const names = new Set(_grpMembers(g).map(s => s.name));
     const n = (d || []).filter(s => s.enabled && names.has(s.session)).length;
@@ -22624,7 +22630,7 @@ async function _peekUpdateTabCounts() {
   // makes opening the tab instant (_obBadge('peek') sets the count).
   _obLoad(true, 'peek');
   try {
-    const r = await fetch(API + '/api/schedules');
+    const r = await fetch(API + '/api/schedules?session=' + encodeURIComponent(sess));
     if (peekSession !== sess) return;
     const all = await r.json();
     const sched = all.filter(s => s.session === sess && !s.deleted);
@@ -48773,7 +48779,8 @@ async function loadFiles(path) {
   const generation = ++_filesLoadGeneration;
   const current = () => generation === _filesLoadGeneration;
   const body = document.getElementById('files-body');
-  body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">Loading...</div>';
+  const quiet = _liveQuiet;   // something in the folder changed: the listing stays until the new one is here
+  if (!quiet) body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">Loading...</div>';
   if (path !== _filesPath) _filesPickedGen = generation;
   _filesPath = path;
   if (_fd.path && _fnavDir(_fd.path) !== String(path || '').replace(/\/$/, '')) _fdClose();
@@ -48810,7 +48817,7 @@ async function loadFiles(path) {
   // server a bounded wait.
   let fresh = false;
   _idb.getFile(path).then(cached => {
-    if (!current() || fresh || !cached || cached.type !== 'dir') return;
+    if (quiet || !current() || fresh || !cached || cached.type !== 'dir') return;
     _renderFilesEntries(body, path, cached.data, cached.ts);
   }).catch(() => {});
   try {
@@ -50560,6 +50567,22 @@ function _gmShowList() {
 
 // ---- the conversation list ----
 
+// Something in a mailbox moved. The list and the counts are read again in place; an
+// open conversation gets its new message unless a reply is being written in it.
+async function _gmRefresh() {
+  const open = _gm.open, at = _gm.threads[_gm.cursor]?.id;
+  _gm.countsFor = '';
+  await _emailLoad();
+  if (at) _gm.cursor = _gm.threads.findIndex(t => t.id === at);
+  if (!open || _gm.open !== open) return;
+  const acct = _emailAccount, had = JSON.stringify((_gm.openMsgs || []).map(m => m.gmail_id || m.id || m.message_id));
+  const r = await fetch(API + '/api/gmail/thread/' + encodeURIComponent(open) + '?account=' + encodeURIComponent(acct), { headers: _authHeaders() });
+  const d = await r.json().catch(() => ({}));
+  if (_gm.open !== open || !r.ok || d.error || !Array.isArray(d.messages) || _liveViewEditing(_liveViews.email)) return;
+  if (JSON.stringify(d.messages.map(m => m.gmail_id || m.id || m.message_id)) === had) return;
+  _gm.openMsgs = d.messages;
+  _gmRenderThread(_gm.threads.find(t => t.id === open) || { id: open, labels: [] });
+}
 async function _gmLoadThreads() {
   const host = document.getElementById('email-list');
   const themes = document.getElementById('email-themes');
@@ -51505,7 +51528,7 @@ async function _emailThemesRefresh(btn) {
 async function _connectorsTabLoad() {
   const host = document.getElementById('connectors-list');
   if (!host) return;
-  host.innerHTML = '<div class="conn-empty">Loading connectors…</div>';
+  if (!_liveQuiet) host.innerHTML = '<div class="conn-empty">Loading connectors…</div>';
   try {
     const r = await fetch('/api/connectors');
     const d = await r.json();
@@ -64317,6 +64340,19 @@ function _renderHealth(el, stats, analyze) {
 
 // ── end Logs tab ──────────────────────────────────────────────────────────────
 
+// A live refresh reads the name and tag of every schedule (100 KB, where the list is
+// 9.5 MB), then only the rows whose tag is not the one held here.
+async function _schedRefresh() {
+  if (!Array.isArray(schedules) || !schedules.length || !schedules[0].row_tag) return fetchSchedules();
+  const get = async q => { const r = await fetch(API + '/api/schedules?' + q); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+  const index = (await get('index=1')).index;
+  if (!index) return fetchSchedules();
+  const held = new Map(schedules.map(x => [x.id, x]));
+  const want = Object.keys(index).filter(id => held.get(id)?.row_tag !== index[id]);
+  if (want.length > 400) return fetchSchedules();
+  const news = new Map((want.length ? await get('ids=' + want.map(encodeURIComponent).join(',')) : []).map(x => [x.id, x]));
+  schedules = [...[...news.values()].filter(x => !held.has(x.id)), ...schedules.filter(x => x.id in index).map(x => news.get(x.id) || x)];
+}
 async function fetchSchedules() {
   try {
     const r = await fetch(API + '/api/schedules');
@@ -75015,7 +75051,46 @@ document.addEventListener('visibilitychange', () => {
 // open view reloads once per burst (400 ms), never while the tab is hidden
 // (it reloads once when shown), never under an edit box (it waits for blur),
 // and on the polling fallback's cadence when the stream is down.
+// Data nothing announces (metrics, a folder on disk, a provider's usage) names `every`
+// and `reads`: while the screen is open and in front, those reads are asked again with
+// the tag of what we hold, and the screen reloads only when one of them has news.
+// state/pace.mjs sets the gap from the connection, the size, what the answer costs the
+// server and how long nothing has changed. A view may have both.
 const _liveViews = {};
+let _liveQuiet = false;         // true while a live reload starts: a loader keeps what is on screen
+let _liveSmallMs = [];          // how long the last "same as before" answers took: the connection's own delay
+const _pacer = AmuxState.createPacer({
+  shown: path => _readCache.shown(location.origin + path),
+  probe: async path => {
+    const url = location.origin + path;
+    const got = await _readCache.probe(url, {}, more => _origFetch(url, { headers: Object.assign({}, _authHeaders(), more), signal: AbortSignal.timeout(45000) }));
+    if (got.ok && got.bytes === 200) _liveSmallMs = [..._liveSmallMs.slice(-4), got.tookMs];
+    return got;
+  } });
+function _liveLink() {
+  return AmuxState.linkOf({ hidden: document.hidden || !!window._amuxDormant, online: online !== false && navigator.onLine !== false,
+    connection: navigator.connection, rttMs: _liveSmallMs.length > 2 ? Math.min(..._liveSmallMs) : 0 });
+}
+let _liveTicking = false;
+async function _liveTick() {
+  if (_liveTicking) return;
+  const link = _liveLink();
+  if (link === 'off') return;
+  _liveTicking = true;
+  try {
+    for (const v of Object.values(_liveViews)) {
+      if (!v.every) continue;
+      if (!v.active()) { v.open = false; continue; }
+      // Just opened: its own loader is reading it now.
+      if (!v.open) { v.open = true; _pacer.wake(v.name); _pacer.shown(v.name); continue; }
+      if (v.timer || !_pacer.due(v.name, v.every, link) || _liveViewEditing(v) || (v.busy && v.busy())) continue;
+      if (await _pacer.changed(v.name, v.reads()) && v.active()) _liveViewRun(v, 'timer');
+    }
+  } finally { _liveTicking = false; }
+}
+setInterval(_amuxWakeful(() => { void _liveTick(); }), 2000);
+// Someone is using the screen: it is asked at its full rate again.
+document.addEventListener('pointerdown', () => { for (const v of Object.values(_liveViews)) if (v.every && v.open) _pacer.wake(v.name); }, { passive: true, capture: true });
 const _liveViewStats = {};      // 'view key' -> refreshes run, read by e2e and the beacon
 let _liveViewBeaconAt = 0;
 function _liveView(name, spec) {
@@ -75025,6 +75100,9 @@ function _liveView(name, spec) {
 // An edit box with focus inside the view's root: a reload would rebuild it.
 function _liveViewEditing(v) {
   const a = document.activeElement, root = v.root && document.getElementById(v.root);
+  // Words being selected to copy would be lost with the row they are in.
+  const sel = window.getSelection && getSelection();
+  if (root && sel && !sel.isCollapsed && sel.anchorNode && root.contains(sel.anchorNode)) return true;
   if (!a || !root || !root.contains(a)) return false;
   if (a.isContentEditable || a.tagName === 'TEXTAREA') return true;
   return a.tagName === 'INPUT' && !/^(search|checkbox|radio|button|submit)$/.test(a.type || '');
@@ -75033,7 +75111,9 @@ function _liveViewKick(v, key) {
   if (!v.active()) return;
   if (document.hidden) { v.dirty = v.dirty || key; return; }
   clearTimeout(v.timer);
-  const wait = Math.max(400, v.minGapMs - (Date.now() - v.lastAt));
+  // A change shows at once. Only a reload that is heavy (over 2 s) or a slow connection waits between two.
+  const rest = v.tookMs > 2000 ? Math.min(60000, v.tookMs * 5) : { slow: 3000, save: 10000 }[_liveLink()] || 0;
+  const wait = Math.max(400, Math.max(v.minGapMs, rest) - (Date.now() - v.lastAt));
   v.timer = setTimeout(() => {
     v.timer = null;
     if (!v.active()) return;
@@ -75047,13 +75127,16 @@ function _liveViewRun(v, key) {
   const k = v.name + ' ' + key;
   _liveViewStats[k] = (_liveViewStats[k] || 0) + 1;
   if (_liveViewStats[k] === 1) console.info('[amux] verdict=live_view_refreshed view=' + v.name + ' key=' + key);
-  try { const p = v.load(key); if (p && p.catch) p.catch(e => console.warn('[amux] live view ' + v.name + ' reload failed', e)); }
-  catch (e) { console.warn('[amux] live view ' + v.name + ' reload failed', e); }
+  const t0 = Date.now(), failed = e => console.warn('[amux] live view ' + v.name + ' reload failed', e);
+  _liveQuiet = true;   // read by the loader before its first await
+  try { const p = v.load(key); if (p && p.then) p.then(() => { v.tookMs = Date.now() - t0; if (v.every) _pacer.shown(v.name); }, failed); }
+  catch (e) { failed(e); }
+  finally { _liveQuiet = false; }
   // Counted, not one line per event: a summary at most every 10 minutes.
   if (Date.now() - _liveViewBeaconAt > 600000) {
     _liveViewBeaconAt = Date.now();
     fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-      body: JSON.stringify({ kind: 'live-view', verdict: 'live_view_refreshed', counts: _liveViewStats,
+      body: JSON.stringify({ kind: 'live-view', verdict: 'live_view_refreshed', counts: _liveViewStats, link: _liveLink(), reads: _readCache.stats,
         measured: true, n_considered: Object.keys(_liveViewStats).length, ver: APP_VER }) }).catch(() => {});
   }
 }
@@ -75065,12 +75148,16 @@ function _liveViewOnEntity(entity) {
 }
 // Shown again: a view that missed changes while hidden reloads once.
 function _liveViewResume() {
-  for (const v of Object.values(_liveViews)) if (v.dirty && v.active()) _liveViewKick(v, v.dirty);
+  for (const v of Object.values(_liveViews)) {
+    if (v.dirty && v.active()) _liveViewKick(v, v.dirty);
+    else if (v.every && v.open) { _pacer.wake(v.name); _pacer.state(v.name).at = 0; }   // asked at the next tick
+  }
+  void _liveTick();
 }
 // SSE down: the open view reloads on the polling fallback's cadence.
 function _liveViewPollTick() {
   if (document.hidden) return;
-  for (const v of Object.values(_liveViews)) if (v.active()) _liveViewKick(v, 'poll');
+  for (const v of Object.values(_liveViews)) if (v.active() && v.keys.length && !v.every) _liveViewKick(v, 'poll');
 }
 // Keep the reader where they were: list and detail scroll survive a reload.
 function _liveViewKeepScroll(ids, fn) {
@@ -75090,12 +75177,70 @@ _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-li
 _liveView('peek-calls', { keys: ['calls'], root: 'callsp-view', active: _callsShown,
   load: () => _liveViewKeepScroll(['callsp-list'], () => _callsLoad('peek')) });
 _liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
-  load: () => Promise.all([fetchSchedules(), fetchSchedulerRuns(), fetchSchedulerAudit()]).then(() => { renderScheduler(); renderSchedulerAudit(); }) });
+  load: () => Promise.all([_schedRefresh(), fetchSchedulerRuns(), fetchSchedulerAudit()]).then(() => { renderScheduler(); renderSchedulerAudit(); }) });
 _liveView('calendar', { keys: ['calendar'], load: () => fetchCalEvents() });
 // Rooted at the list: on a desktop the open record sits inside the tab, and typing
 // in it held the list back. The record keeps its own fields (_crmEditing).
 _liveView('crm', { keys: ['crm'], entities: [/^crm_/], root: 'crm-list', load: () => _crmLoad() });
 _liveView('journal', { keys: ['journal'], load: () => _journalLoad() });
+// Mail: the server watches each mailbox and says when anything in it moved.
+_liveView('email', { keys: ['email'], minGapMs: 3000, busy: () => _gm.sel.size > 0,
+  load: () => _liveViewKeepScroll(['email-list', 'email-thread'], () => _gmRefresh()) });
+// What is computed when asked for.
+const _metricsOn = mode => activeView === 'metrics' && _metricsMode === mode;
+const _live30d = '/api/velocity?days=30';
+// Its Computer tab is what Metrics opens on, so that one carries the screen's name.
+_liveView('metrics', { every: 30000, active: () => _metricsOn('host') && !_ht.drag, reads: () => ['/api/metrics/host'],
+  load: () => _liveViewKeepScroll(['metrics-pane-host'], () => _hostLoad()) });
+_liveView('metrics-resources', { every: 15000, root: 'metrics-view', active: () => _metricsOn('resources'),
+  reads: () => ['/api/metrics/workers/live', '/api/metrics/workers?since_h=' + _resourcesHours],
+  load: () => _liveViewKeepScroll(['metrics-pane-resources'], () => _resourcesLoad()) });
+_liveView('metrics-velocity', { every: 60000, root: 'metrics-view', active: () => _metricsOn('velocity') && !_velocityWorker, reads: () => [_live30d],
+  load: () => _liveViewKeepScroll(['metrics-pane-velocity'], () => _velocityLoad()) });
+_liveView('disk', { every: 30000, root: 'metrics-view', active: () => activeView === 'disk' && !_reclaimTimer && !_tierTimer,
+  reads: () => ['/api/reclaim/scan/latest?ownership=0', '/api/tiering'], load: () => _liveViewKeepScroll(['metrics-pane-disk'], () => _reclaimLoad()) });
+// A visitor books, votes or cancels on the public page.
+_liveView('scheduling', { keys: ['bookings'], load: () => window.AmuxScheduling && window.AmuxScheduling.refresh() });
+// Its list of projects says when each last had an event.
+_liveView('analytics', { every: 10000, reads: () => ['/api/analytics'], load: () => window.AmuxAnalytics && window.AmuxAnalytics.refresh() });
+_liveView('cost', { every: 60000, reads: () => ['/api/observability?' + _costQuery()], load: () => _liveViewKeepScroll(['cost-view'], () => _costLoad()) });
+// What is on a disk.
+_liveView('files', { every: 8000, active: () => activeView === 'files' && !_filesWorkerOnlyOn() && !peekSession,
+  reads: () => ['/api/ls?path=' + encodeURIComponent(_filesPath) + (_filesShowHidden ? '&hidden=1' : '')],
+  load: () => _liveViewKeepScroll(['files-body'], () => loadFiles(_filesPath)) });
+_liveView('artifacts', { every: 60000, active: () => _artShown('main'), reads: () => ['/api/artifacts'],
+  load: () => _liveViewKeepScroll(['artifacts-view'], () => _artLoad('main')) });
+_liveView('peek-artifacts', { every: 30000, root: 'peek-artifacts-panel', active: () => _artShown('peek'),
+  reads: () => ['/api/sessions/' + encodeURIComponent(peekSession) + '/artifacts'], load: () => _artLoad('peek') });
+_liveView('mdai', { keys: ['mdai'], every: 15000, active: () => activeView === 'mdai' && !_mdaiCur && !!_mdaiListData && document.getElementById('mdai-create-page')?.style.display === 'none',
+  reads: () => ['/api/mdai'], load: () => _liveViewKeepScroll(['mdai-list'], () => _mdaiTabLoad()) });
+_liveView('pages', { keys: ['pages'], every: 60000, active: () => activeView === 'pages' && !_pagesCur && !_navSubs.pages.get(), reads: () => ['/api/page-links'], load: () => _pubList() });
+// Records kept in files: the write itself says so, and a slow look covers an edit made by hand.
+_liveView('connectors', { keys: ['connectors'], every: 60000, busy: () => !!_connOpenId, reads: () => ['/api/connectors', '/api/connectors/accounts'],
+  load: () => _liveViewKeepScroll(['connectors-view'], () => _connectorsTabLoad()) });
+_liveView('policies', { keys: ['policies'], every: 60000, busy: () => !!_pol.policy && JSON.stringify(_pol.policy) !== _pol.saved,
+  reads: () => ['/api/policy'], load: () => _liveViewKeepScroll(['policies-view'], () => _polLoad()) });
+_liveView('skills', { keys: ['skills'], every: 60000, reads: () => ['/api/slash-commands', '/api/skills'],
+  load: () => _liveViewKeepScroll(['skills-tab-sections', 'skills-view'], () => _skillsTabLoad(true)) });
+_liveView('habits', { keys: ['habits'], load: () => _habitsLoad() });
+_liveView('models', { keys: ['models'], every: 30000, reads: () => ['/api/inference/models', '/api/inference/runtimes'], load: () => _mdlLoad() });
+_liveView('dictation', { keys: ['dictation'], load: () => _dictGlobalLoad() });
+_liveView('boxes', { keys: ['boxes'], every: 15000, busy: () => !!_boxUi.id, reads: () => ['/api/boxes' + _boxQuery()], load: () => _boxLoad() });
+// History that a turn adds to. The query is heavy, so it has no key: a busy fleet would run it without end.
+_liveView('tasks', { every: 60000, active: () => activeView === 'tasks' && _tasksScopes.main.mode !== 'timeline' && !_tasksScopes.main.open.size,
+  reads: () => ['/api/task-history?' + _tasksParams('main', { limit: _TASKS_PAGE, offset: _tasksScopes.main.offset })],
+  load: () => _liveViewKeepScroll(['tasks-view'], () => _tasksLoad('main', false)) });
+_liveView('peek-schedules', { keys: ['schedules'], minGapMs: 3000, root: 'peek-schedules-panel', active: () => !!peekSession && !!document.getElementById('peek-schedules-panel')?.classList.contains('active'),
+  load: () => Promise.all([_schedRefresh(), fetchSchedulerRuns()]).then(() => _peekRefreshSchedIfActive()) });
+// A screen with neither a key nor a timer here, and why (e2e/live-views.test.mjs reads this list).
+const _LIVE_ELSEWHERE = {
+  sessions: 'SSE sessions', board: 'SSE board', messages: 'SSE messages', groups: 'drawn from the worker list', home: 'its own 2 s timer',
+  logs: 'SSE logs and a timer', scratchpad: 'its own 3 s timer', record: 'recorder timers', map: 'position events', torrents: 'its own 3 s timer',
+  terminal: 'a live connection', browser: 'a live connection', bluetooth: 'its own 5 s timer', draw: 'a shared document', graph: 'drawn from the worker list',
+  sql: 'the answer to one question', vault: 'secrets are read only when asked for', hotkeys: 'settings of this device', craft: 'an editor with its own saves',
+  photos: 'photos.js pages a library', factories: 'drawn from the board and schedules, on open',
+  pipelines: 'its own 10 s timer, drawn in place',
+};
 // The held-email banner on every page: a hold or a release elsewhere shows at once
 // instead of on its 60 s poll (that poll stays as the fallback for expiry).
 _liveView('approvals-banner', { keys: ['outbound'], minGapMs: 5000, root: 'email-approvals-banner',
@@ -82138,12 +82283,14 @@ function _costFillGroups(sel) {
     + tags.map(t => '<option value="' + escJs(t) + '"' + (t === cur ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
   el.value = cur || '';
 }
+function _costQuery() {
+  const grp = document.getElementById('cost-group')?.value || '';
+  return 'days=' + encodeURIComponent(document.getElementById('cost-days')?.value || '7') + (grp ? '&group=' + encodeURIComponent(grp) : '');
+}
 function _costLoad() {
   const days = document.getElementById('cost-days')?.value || '7';
-  const grp = document.getElementById('cost-group')?.value || '';
   const body = document.getElementById('cost-body');
-  fetch(API + '/api/observability?days=' + encodeURIComponent(days)
-        + (grp ? '&group=' + encodeURIComponent(grp) : ''))
+  return fetch(API + '/api/observability?' + _costQuery())
     .then(r => r.json())
     .then(d => {
       if (d.error) { body.innerHTML = '<div style="color:var(--red);padding:var(--space-5);">' + esc(d.error) + '</div>'; return; }
@@ -82680,7 +82827,7 @@ function _velocityLoad() {
     if (s && !_velocityWorker) s.innerHTML = _usageSlotHtml();
   });
   const failed = () => { if (!_velocityFleet && !_velocityWorker) el.innerHTML = '<div class="metrics-failed">Usage did not load. <button class="btn" onclick="_velocityLoad()">Try again</button></div>'; };
-  fetch(API + '/api/velocity?days=30').then(r => r.ok ? r.json() : null).then(d => {
+  return fetch(API + '/api/velocity?days=30').then(r => r.ok ? r.json() : null).then(d => {
     if (!d || !Array.isArray(d.workers)) return failed();
     _velocityFleet = d;
     _velocityGoals = (d.goals && d.goals.workers) || [];
@@ -82743,14 +82890,13 @@ function _velocityShowWorker(name) {
 // ── Worker Resources (Metrics > Resources) ─────────────────────────────────
 let _resourcesData = null;
 let _resourcesLive = null;
-let _resourcesPoll = null;
 let _resourcesHours = 6;
 
 function _resourcesLoad() {
   const el = document.getElementById('resources-content');
   if (!el) return;
   if (!_resourcesLive) el.innerHTML = '<div class="metrics-loading">Loading workers…</div>';
-  Promise.all([
+  return Promise.all([
     fetch(API + '/api/metrics/workers/live').then(r => r.ok ? r.json() : null),
     fetch(API + '/api/metrics/workers?since_h=' + _resourcesHours).then(r => r.ok ? r.json() : null),
   ]).then(([live, hist]) => {
@@ -82761,11 +82907,6 @@ function _resourcesLoad() {
   }).catch(() => {
     if (!_resourcesLive) el.innerHTML = '<div class="metrics-failed">The workers did not load. <button class="btn" onclick="_resourcesLoad()">Try again</button></div>';
   });
-  clearInterval(_resourcesPoll);
-  _resourcesPoll = setInterval(() => {
-    if (_metricsMode !== 'resources') { clearInterval(_resourcesPoll); _resourcesPoll = null; return; }
-    _resourcesLiveLoad();
-  }, 30000);
 }
 function _resourcesLiveLoad() {
   return fetch(API + '/api/metrics/workers/live').then(r => r.ok ? r.json() : null).then(d => {
@@ -83086,7 +83227,7 @@ function _hostLoad() {
   _htLoad();
   const el = document.getElementById('host-content');
   if (el && !_hostData) el.innerHTML = '<div class="metrics-loading">Measuring this computer&hellip;</div>';
-  fetch(API + '/api/metrics/host')
+  return fetch(API + '/api/metrics/host')
     .then(r => r.ok ? r.json() : Promise.reject(r.status))
     .then(d => { _hostData = d; _hostRender(); })
     .catch(e => {
@@ -86801,7 +86942,7 @@ async function _artLoad(where) {
     ? 'Your access covers some workers, not all: open one of your workers and use its Artifacts tab.'
     : 'This worker is outside your access.';
   else if (!r.ok || !data.measured) st.err = 'Artifacts could not be listed: ' + (data.why_unmeasured || data.error || ('HTTP ' + r.status)) + '.';
-  else { st.err = ''; st.resp = data; st.rows = data.artifacts || []; }
+  else { st.err = ''; st.resp = data; if (!(data.complete === false && (st.rows || []).length > (data.artifacts || []).length)) st.rows = data.artifacts || []; }
   _artRender(where);
   // A reply cut short by its budget is continued, like the Files tab's worker filter.
   if (data.complete === false && st.retries < 5) {
@@ -106650,7 +106791,7 @@ function _polLabel(list, v) { const x = list.find(p => p[0] === v); return x ? x
 function _polDirty() { return !!_pol.policy && JSON.stringify(_pol.policy) !== _pol.saved; }
 
 async function _polLoad() {
-  _pol.loading = true; _polRender();
+  if (!_liveQuiet) { _pol.loading = true; _polRender(); }
   try {
     const r = await fetch(API + '/api/policy');
     const d = await r.json();
@@ -108277,14 +108418,13 @@ function _boxEnter() {
   _boxFillFilters();
   _boxRender();
   _boxLoad();
-  clearInterval(_box.timer);
-  _box.timer = setInterval(() => { if (!document.hidden) _boxLoad(); }, 15000);
+  _box.on = true;   // kept current by _liveView('boxes')
 }
-function _boxLeave() { clearInterval(_box.timer); _box.timer = null; }
+function _boxLeave() { _box.on = false; }
 
 const _boxNarrow = window.matchMedia?.('(max-width: 600px)');
 _boxNarrow?.addEventListener?.('change', () => {
-  if (_box.timer) { _boxFillFilters(); _boxRender(); }
+  if (_box.on) { _boxFillFilters(); _boxRender(); }
 });
 function _boxFillFilters() {
   const narrow = _boxNarrow?.matches;
@@ -108304,15 +108444,16 @@ function _boxFilter() {
   _boxLoad();
 }
 
+function _boxQuery() {
+  const q = new URLSearchParams();
+  for (const k of ['group', 'worker', 'state']) if (_box[k]) q.set(k, _box[k]);
+  return q.toString() ? '?' + q : '';
+}
 async function _boxLoad() {
   const seq = ++_box.seq;
   if (_peekBoxesOn()) _peekBoxesLoad();
-  const q = new URLSearchParams();
-  if (_box.group) q.set('group', _box.group);
-  if (_box.worker) q.set('worker', _box.worker);
-  if (_box.state) q.set('state', _box.state);
   try {
-    const r = await fetch(API + '/api/boxes' + (q.toString() ? '?' + q : ''));
+    const r = await fetch(API + '/api/boxes' + _boxQuery());
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
     if (seq !== _box.seq) return; // a filter change overtook this poll
@@ -108748,7 +108889,7 @@ function _boxUiFit() {
 }
 window.addEventListener('resize', () => requestAnimationFrame(() => {
   if (_boxUi.id) _boxUiFit();
-  else if (_box.timer) _boxFitGoals();
+  else if (_box.on) _boxFitGoals();
 }));
 
 // Files: the box's own file view, in the same frame (its session is already signed in).
@@ -110479,7 +110620,7 @@ async function _facParts(list) {
   let cards = null, scheds = null;
   try { cards = (await _facJson('/api/board?status=needsyou')).filter(i => i && i.status === 'needsyou' && !i.archived && !i.deleted); }
   catch (e) { console.warn('[factories] what needs you was not read', e); }
-  try { const r = await _facJson('/api/schedules'); scheds = (Array.isArray(r) ? r : r.schedules || []).filter(x => x.enabled !== 0 && x.enabled !== false && x.schedule_expr); }
+  try { const r = await _facJson('/api/schedules?enabled=1'); scheds = (Array.isArray(r) ? r : r.schedules || []).filter(x => x.enabled !== 0 && x.enabled !== false && x.schedule_expr); }
   catch (e) { console.warn('[factories] schedules not read', e); }
   for (const f of list) {
     const mine = new Set(f.workers || []);

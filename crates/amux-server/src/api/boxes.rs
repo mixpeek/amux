@@ -110,6 +110,12 @@ pub(crate) fn read_boxes(home: &Path, dir: &Path) -> Vec<Value> {
             if b["place"].is_object() {
                 b["place"] = json!({ "name": b["place"]["name"], "title": b["place"]["title"], "provider": b["place"]["provider"] });
             }
+            // Every file name the settings copy passed over, 2,800 for each box: 37 of the 38 MB
+            // this list sent every 15 s. Nothing reads the names; the box's own file keeps them.
+            for k in ["skipped", "denied"] {
+                let n = match &b["config"][k] { Value::Array(a) => a.len(), Value::Object(o) => o.len(), _ => continue };
+                b["config"][k] = json!(n);
+            }
             b["grant_labels"] = json!(b["grants"].as_array().map(|g| g.iter().map(grant_label).collect::<Vec<_>>()).unwrap_or_default());
             b["health"] = health_chips(&b["last_verify"]);
             b["groups"] = json!(super::scope::session_tags_of(home, &owner));

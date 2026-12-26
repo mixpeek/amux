@@ -1158,6 +1158,9 @@ pub fn router_with_connector_transport(
     // receipt so the ledger row it writes carries the trace.
     let app = app.layer(axum::middleware::from_fn(trace::layer));
 
+    // Inside compression: the tag names the content, whatever it is sent as (live.rs).
+    let app = app.layer(axum::middleware::from_fn(live::layer));
+
     // Transparent gzip compression for every response whose client sends
     // Accept-Encoding: gzip. Board slim drops from 690KB to 162KB,
     // sessions from 149KB to 21KB, and the SPA shell from 215KB to 46KB.

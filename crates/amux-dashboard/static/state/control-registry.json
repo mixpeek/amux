@@ -4176,6 +4176,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_gmRefresh": {
+      "kind": "command._gmRefresh",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_gmSearch": {
       "kind": "command._gmSearch",
       "feedback_required": true,
@@ -4892,6 +4898,12 @@
     },
     "_linkViewerReturn": {
       "kind": "command._linkViewerReturn",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_liveTick": {
+      "kind": "command._liveTick",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

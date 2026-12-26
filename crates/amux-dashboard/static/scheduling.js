@@ -134,5 +134,7 @@
     }), { cls: 'primary' })));
   }
 
-  window.AmuxScheduling = { mount(root, path, go_) { el = root; nav = go_; at = SECTIONS.some(s => s[0] === path) ? path : ''; if (d) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; }, crumb: p => (SECTIONS.find(s => s[0] === p && p) || [])[1] };
+  window.AmuxScheduling = { mount(root, path, go_) { el = root; nav = go_; at = SECTIONS.some(s => s[0] === path) ? path : ''; if (d) draw(); else el.replaceChildren(h('p', { class: 'craft-note' }, 'Loading…')); load(); }, leave() { el = null; gen++; },
+    // Not over the Settings form: its answers are not saved until Save.
+    refresh() { if (el && at !== 'settings') return load(); }, crumb: p => (SECTIONS.find(s => s[0] === p && p) || [])[1] };
 })();

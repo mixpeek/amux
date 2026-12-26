@@ -1352,6 +1352,14 @@ impl GmailClient {
         reason_hits || domain_hits
     }
 
+    /// The mailbox's `historyId`: it moves when anything in it does (mail that arrived
+    /// or was sent, read, filed, starred, on any device). One quota unit.
+    pub async fn history_id(&self, account: &str) -> Result<String, String> {
+        let v = self.api(account, "GET", &format!("{GMAIL_BASE}/profile"), None).await?;
+        v["historyId"].as_str().map(str::to_string).or_else(|| v["historyId"].as_u64().map(|n| n.to_string()))
+            .ok_or_else(|| "gmail profile had no historyId".to_string())
+    }
+
     fn metadata_url(&self, id: &str, headers: &[&str]) -> String {
         let hs: String = headers
             .iter()
