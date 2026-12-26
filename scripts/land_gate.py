@@ -3687,10 +3687,16 @@ def render(legs):
         out.append("%s: %s %s %s" % (k, v["verdict"], v.get("summary", ""), ("(%ss)" % v["secs"]) if "secs" in v else ""))
         if v.get("note"):
             out.append("  note: " + v["note"])
+        # e2e keeps one error per test, by name. Rust keeps the compiler's own, as a list, when the change does
+        # not compile; read as the first kind it crashed the gate, and the lane got a traceback in place of its
+        # compile error (three checks on 2026-12-25).
+        errs = v.get("errors") or {}
+        by_test, plain = (errs, []) if isinstance(errs, dict) else ({}, [str(e) for e in errs])
         for n in v.get("failing", []):
             out.append("  FAIL      " + n)
-            if (v.get("errors") or {}).get(n):
-                out.append("            " + v["errors"][n])
+            if by_test.get(n):
+                out.append("            " + by_test[n])
+        out += ["            " + e[:900] for e in plain[:5]]
         if v.get("failing") and v.get("output_dir"):
             out.append("  output kept %dd: %s" % (E2E_OUTPUT_KEEP_S // 86400, v["output_dir"]))
         for n in v.get("flaky", []):
