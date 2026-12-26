@@ -46,6 +46,9 @@ def weight(files, repo, pressure=None, owner=None):
         sys.stderr.write("amux land: this gate's Rust and e2e server tests run on CI and it compiles nothing here "
                          "(verdict=land_gate_weight_ci reason=%s pressure=%s)\n" % (why, level))
         return "ci"
+    # Said aloud, with the owner leg's answer: an approved change sent here is the fault of 2026-12-26 again.
+    sys.stderr.write("amux land: this gate compiles here, in the build line (verdict=land_gate_weight_build owner=%s "
+                     "mode=%s pressure=%s)\n" % ((owner or {}).get("verdict") or "none", g.CI_RUST_MODE, level))
     return "build"
 
 

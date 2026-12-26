@@ -19,7 +19,7 @@ fixtures, so the round logic is tested without a model:
 
 Run: python3 scripts/git-hooks/test_land_gate.py   (exit 0 = pass)
 """
-import http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
+import contextlib, http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(ROOT, "scripts", "git-hooks", "pre-push")
@@ -645,6 +645,12 @@ def rust_leg_goes_to_ci(tmp):
                     lg.CI_RUST_MODE = "always"
                     check("ci line: a change to the gate whose owner leg says %s waits in the %s line" % (said, line),
                           lgw.weight(["secret/k"], repo, pressure=lambda: "ok", owner={"verdict": said}), line)
+                for owner, said in (({"verdict": "owner_pending"}, "owner_pending"), (None, "none")):
+                    lg.CI_RUST_MODE, err = "always", io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        lgw.weight(["secret/k"], repo, pressure=lambda: "ok", owner=owner)
+                    check("ci line: a change sent to the build line says so, with its owner leg: %s" % said,
+                          "verdict=land_gate_weight_build owner=%s mode=auto pressure=ok" % said in err.getvalue(), True)
             finally:
                 if weight_was is not None:
                     os.environ["AMUX_LAND_GATE_WEIGHT"] = weight_was
