@@ -1153,6 +1153,7 @@ extension AppDelegate {
             case "snapToGrid": cfg.snapToGrid = on
             case "openAtLogin": cfg.openAtLogin = on
             case "computerUse": cfg.computerUse = on
+            case "screens": cfg.screens = on
             case "quickAsk": cfg.quickAsk = on; if !desktopTestQuiet { setQuickAskHotKey(on) }
             case "zoomAllWindows":
                 if on != zoomAllWindows { toggleZoomAllWindows(nil) }
@@ -1165,6 +1166,7 @@ extension AppDelegate {
             if name == "openAtLogin" { applyOpenAtLogin() }
             if name == "menuBar" { startMenuBarItem() }
             if name == "computerUse" { MacComputer.shared.apply(on) }
+            if name == "screens" { MacScreens.shared.apply(on) }
         case "server":
             (keyController ?? openWindow(url: nil, frame: nil)).showConnectPage()
         case "permission":
@@ -1226,6 +1228,7 @@ extension AppDelegate {
             "split": c.splitDirection ?? "right",
             "toggles": [
                 "computerUse": c.computerUse ?? false,
+                "screens": c.screens ?? false,
                 "quickAsk": c.quickAsk ?? true,
                 "openAtLogin": c.openAtLogin ?? true,
                 "menuBar": c.menuBar ?? true,
@@ -1236,6 +1239,7 @@ extension AppDelegate {
             ],
             "dictation": GlobalDictation.shared.macSettings(),
             "computerUseNow": MacComputer.shared.stateLine,
+            "screensNow": MacScreens.shared.stateLine,
             "openAtLoginNow": openAtLoginStatus,
             "spacesCanMove": Spaces.canMove,
             "permissions": MacPermissions.all(),
@@ -1351,6 +1355,10 @@ func settingsHTML(_ app: AppDelegate) -> String {
     <h2>Computer use</h2>
     <div class="card">
       \(toggle("computerUse", c.computerUse ?? false, "Let workers use this Mac's apps", "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you list for it (AMUX_MAC_APPS in the dashboard's Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: \(htmlEscape(MacComputer.shared.stateLine))."))
+    </div>
+    <h2>Screens</h2>
+    <div class="card">
+      \(toggle("screens", c.screens ?? false, "Share this Mac", "See and use this Mac from your other devices, in the Screens tab. Only you can open it, and the menu bar says when it is being viewed. Now: \(htmlEscape(MacScreens.shared.stateLine))."))
     </div>
     <h2>Permissions</h2>
     <div class="card" id="permissions">

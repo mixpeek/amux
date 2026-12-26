@@ -208,6 +208,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/slash-commands", "slash commands"),
     ("/api/map", "map + geocoding"),
     ("/api/inference", "models: a registry of models (add, where each may run, install) and one run call across Ollama on this server, OpenAI-compatible endpoints and on-device runners (api/models.rs)"),
+    ("/api/screens", "see and use a computer from the Screens tab: the computers that can be opened, and the live sockets (owner only; api/screens.rs, docs/design/screens.md)"),
     ("/api/bluetooth", "live relay for any Bluetooth LE device: raw GATT values in, out as lines in ~/.amux/bluetooth/live.jsonl (follow with tail -F; GET /api/bluetooth/file) and as SSE at /api/bluetooth/live (api/bluetooth.rs)"),
     ("/api/signatures", "documents sent to be signed: drafts, fields, sending, reminders, templates, the audit record (api/signatures/; the signer's side is /pub/sign)"),
     ("/api/bookings", "pages where people book time: event types, hours, meetings, one-time links, polls (api/bookings/; the guest's side is /pub/book)"),

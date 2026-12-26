@@ -262,6 +262,16 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
             if !serverIsLocal { it.toolTip = "The live view is on the server's own machine" }
         }
         cu.submenu = cm
+        // This Mac on the owner's other devices (amux-screens.swift).
+        let ms = MacScreens.shared
+        let share = add("Share This Mac in Screens", #selector(AppDelegate.toggleScreens(_:)), enabled: MacScreens.supported)
+        share.target = app
+        share.state = (app.config.screens ?? false) ? .on : .off
+        share.toolTip = ms.stateLine
+        if !ms.viewers.isEmpty {
+            add(ms.stateLine, nil, enabled: false)
+            add("Stop Viewing", #selector(AppDelegate.endScreens(_:))).target = app
+        }
         menu.addItem(.separator())
 
         let pins = add("Pins", nil)

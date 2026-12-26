@@ -501,6 +501,12 @@ where
         Box::pin(async move {
             let mut first = [0u8; 1];
             let n = stream.peek(&mut first).await?;
+            // Small messages leave at once. Without this the kernel holds one until
+            // the last is acknowledged, and a phone's delayed acknowledgement makes
+            // that up to 40 ms: every keystroke echo and Screens picture waited.
+            if let Err(error) = stream.set_nodelay(true) {
+                tracing::debug!(%error, verdict = "tcp_nodelay_refused", "a connection keeps its small messages waiting");
+            }
             if n == 1 && first[0] != 0x16 {
                 // Plain HTTP: read the head. OAuth callbacks are SERVED in
                 // place (see is_oauth_callback_path — a 301 into https strands

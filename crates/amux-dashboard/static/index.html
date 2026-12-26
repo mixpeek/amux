@@ -881,6 +881,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-record" onclick="switchView('record')"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Record</span></button>
   <button id="tab-models" title="Models: add a model, choose where it runs (this server, an endpoint, or a device), and use it through one amux API" onclick="switchView('models')"><span class="tab-ico" data-ic="brain"></span><span class="tab-lbl">Models</span></button>
   <button id="tab-bluetooth" title="Bluetooth: connect any Bluetooth device and stream its data live" onclick="switchView('bluetooth')"><span class="tab-ico" data-ic="audio-lines"></span><span class="tab-lbl">Bluetooth</span></button>
+  <button id="tab-screens" title="Screens: see and use your computers from here" onclick="switchView('screens')"><span class="tab-ico" data-ic="monitor"></span><span class="tab-lbl">Screens</span></button>
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico" data-ic="sparkles"></span><span class="tab-lbl">MDAI</span></button>
   <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico" data-ic="app-window"></span><span class="tab-lbl">Apps</span></button>
@@ -1295,6 +1296,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <pre id="mdl-api" class="mdl-api"></pre>
   </div>
 </div>
+<!-- Screens: see and use a computer (screens.js, loaded on first open). -->
+<div id="screens-view" class="scr-host" style="display:none;"></div>
 <div id="bluetooth-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="recorder-wrap rec-app bt-wrap">
     <div class="rec-head">

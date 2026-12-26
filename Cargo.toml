@@ -6,6 +6,7 @@ members = [
     "crates/amux-cli",
     "crates/amux-dashboard",
     "crates/rmux",
+    "crates/amux-screens",
 ]
 exclude = ["crates/rmux/vendor"]
 

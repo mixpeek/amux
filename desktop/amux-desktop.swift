@@ -115,6 +115,8 @@ struct Config: Codable {
     var menuBar: Bool?
     // Computer use on this Mac (amux-computer.swift), off until the owner turns it on.
     var computerUse: Bool?
+    // This Mac can be opened from the owner's other devices (amux-screens.swift), off until turned on.
+    var screens: Bool?
     // ⌥Space opens Quick Ask (amux-agentview.swift); on unless turned off.
     var quickAsk: Bool?
     var notifications: Bool?
@@ -1528,6 +1530,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         BluetoothBridge.shared.setUp(host: self)
         startMenuBarItem()
         startComputerUse()
+        startScreens()
         AgentWatch.shared.start(self)
         // A quiet test copy must not take ⌥Space from the owner's apps.
         if !desktopTestQuiet { setQuickAskHotKey(config.quickAsk ?? true) }
@@ -1700,6 +1703,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             saveConfig(c)
             NSLog("amux-desktop: verdict=windows_saved_on_quit n=%d", windows.count)
             MacComputer.shared.stop(reason: "quit")
+            MacScreens.shared.disconnectAll("the app quit")
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

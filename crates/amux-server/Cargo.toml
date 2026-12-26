@@ -16,6 +16,7 @@ oxc_span = "=0.158.0"
 brotli = "9"
 amux-core = { path = "../amux-core" }
 amux-dashboard = { path = "../amux-dashboard" }
+amux-screens = { path = "../amux-screens" }
 serde.workspace = true
 serde_json.workspace = true
 yrs.workspace = true

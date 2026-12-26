@@ -1,5 +1,7 @@
 # Research: Remote-desktop tab for amux — top 3 options + integration architectures
 
+> **Superseded 2026-12-26** by `docs/design/screens.md`: the Screens tab captures natively and does not go through VNC.
+
 *Deep-research report, 2026-07-13. 5 search angles, 21 primary sources fetched, 103 claims
 extracted, top 25 adversarially verified with 3-vote panels: 23 confirmed, 2 refuted.
 **Research only — nothing was built or integrated.***

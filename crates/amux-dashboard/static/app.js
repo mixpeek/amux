@@ -59676,7 +59676,7 @@ function switchView(view) {
   const _svViews = [
     ['session', 'sessions', ''], ['board', 'board', ''], ['groups', 'groups', ''],
     ['calendar', 'calendar', 'flex'], ['scheduler', 'scheduler', ''],
-    ['files', 'files', 'flex'], ['scratchpad', 'scratchpad', 'flex'], ['record', 'record', 'flex'], ['models', 'models', 'flex'], ['bluetooth', 'bluetooth', 'flex'], ['mdai', 'mdai', 'flex'],
+    ['files', 'files', 'flex'], ['scratchpad', 'scratchpad', 'flex'], ['record', 'record', 'flex'], ['models', 'models', 'flex'], ['bluetooth', 'bluetooth', 'flex'], ['screens', 'screens', 'flex'], ['mdai', 'mdai', 'flex'],
     ['logs', 'logs', 'flex'], ['messages', 'messages', 'flex'], ['skills', 'skills', 'flex'],
     ['sql', 'sql', 'flex'], ['map', 'map', 'flex'], ['metrics', 'metrics', 'flex'],
     ['cost', 'cost', 'flex'], ['disk', 'disk', 'flex'], ['torrents', 'torrents', 'flex'], ['terminal', 'terminal', 'flex'],
@@ -59740,6 +59740,7 @@ function switchView(view) {
   if (view === 'record') { _recorderInit(); if (_recSideTab === 'chat') _recRenderSide(); }
   if (view === 'models') _mdlInit();
   if (view === 'bluetooth') _btInit(); else if (typeof _btLeave === 'function') _btLeave();
+  if (view === 'screens') _screensEnter(); else _screensLeave();
   if (view === 'mdai') _mdaiTabLoad();
   if (view === 'email') _emailLoad();
 
@@ -76063,7 +76064,7 @@ _liveView('peek-schedules', { keys: ['schedules'], minGapMs: 3000, root: 'peek-s
 const _LIVE_ELSEWHERE = {
   sessions: 'SSE sessions', board: 'SSE board', messages: 'SSE messages', groups: 'drawn from the worker list', home: 'its own 2 s timer',
   logs: 'SSE logs and a timer', scratchpad: 'its own 3 s timer', record: 'recorder timers', map: 'position events', torrents: 'its own 3 s timer',
-  terminal: 'a live connection', browser: 'a live connection', bluetooth: 'its own 5 s timer', draw: 'a shared document', graph: 'drawn from the worker list',
+  terminal: 'a live connection', browser: 'a live connection', bluetooth: 'its own 5 s timer', screens: 'its own 5 s timer, and a live connection once a computer is open', draw: 'a shared document', graph: 'drawn from the worker list',
   sql: 'the answer to one question', vault: 'secrets are read only when asked for', hotkeys: 'settings of this device', craft: 'an editor with its own saves',
   photos: 'photos.js pages a library', factories: 'drawn from the board and schedules, on open',
   pipelines: 'its own 10 s timer, drawn in place',
@@ -78738,6 +78739,7 @@ function _macSettingsOpen() {
 function _macSettingsState(s) {
   _macSettings = s || null;
   _macSettingsRender();
+  if (window.AmuxScreens) window.AmuxScreens.mac();
   // The Dictation tab draws the same rows; only its block is redrawn, so
   // context or snippets typed and not saved yet stay as typed.
   const keys = document.getElementById('dict-mac-keys');
@@ -78788,6 +78790,8 @@ function _macSettingsRender() {
       + ' onkeydown="if(event.key===\'Enter\')_macSettingsSaveWs()"><button class="btn primary" id="mac-ws-save" onclick="_macSettingsSaveWs()">Save current windows</button></div>')
     + sec('Computer use', _macToggleRow('computerUse', "Let workers use this Mac's apps",
       "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you approve for it (AMUX_MAC_APPS in its Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: " + (s.computerUseNow || '') + '.'))
+    + (s.toggles && s.toggles.screens !== undefined ? sec('Screens', _macToggleRow('screens', 'Share this Mac',
+      'See and use this Mac from your other devices, in the Screens tab. Only you can open it, and the menu bar says when it is being viewed. Now: ' + (s.screensNow || '') + '.')) : '')
     + sec('Permissions', perms || '<p class="ui-help">No permissions to show.</p>')
     + sec('Quick Ask', _macToggleRow('quickAsk', '⌥Space asks a worker from any app', 'A small panel to send a worker a message, with the window you were in or the text you selected attached if you want.'))
     + _macDictationSection(s.dictation, sec)
@@ -80704,6 +80708,12 @@ function _navPathCrumbs(path, root) {
   return parts.map(part => { cum += '/' + part; return { label: part, sub: cum }; });
 }
 const _navSubs = {
+  // Screens: the computer that is open (screens.js).
+  screens: {
+    get: () => (window.AmuxScreens ? window.AmuxScreens.place : _screens.want),
+    set: id => { if (window.AmuxScreens) window.AmuxScreens.go(id || ''); else _screens.want = id || ''; },
+    crumbs: id => (id ? [{ label: window.AmuxScreens ? window.AmuxScreens.name(id) : 'Screen', sub: id }] : []),
+  },
   files: {
     // A folder picked for another view (_filesPick) is that view's question, not a place.
     get: () => (_peekFilesMounted() || _filesPick ? '' : (_filesPath || '/')),
@@ -87876,6 +87886,39 @@ async function _photosEnter() {
   }
 }
 function _photosLeave() { if (window.AmuxPhotos) window.AmuxPhotos.leave(); }
+// The Screens tab: see and use a computer (screens.js, docs/design/screens.md).
+// Loaded on first open, like Photos.
+const _screens = { want: '', loading: null };
+function _screensAssets() {
+  if (window.AmuxScreens) return Promise.resolve();
+  if (_screens.loading) return _screens.loading;
+  const load = (el, what) => new Promise((resolve, reject) => {
+    el.onload = resolve;
+    el.onerror = () => reject(new Error(what + ' did not load'));
+    document.head.appendChild(el);
+  });
+  const css = document.createElement('link');
+  css.rel = 'stylesheet'; css.href = '/screens.css?v=' + APP_VER;
+  const js = document.createElement('script');
+  js.src = '/screens.js?v=' + APP_VER;
+  _screens.loading = Promise.all([load(css, 'screens.css'), load(js, 'screens.js')])
+    .catch(e => { _screens.loading = null; throw e; });
+  return _screens.loading;
+}
+async function _screensEnter() {
+  const el = document.getElementById('screens-view');
+  try { await _screensAssets(); }
+  catch (e) {
+    console.warn('[screens] verdict=tab_not_loaded', e);
+    el.innerHTML = '<div class="craft-note">Screens could not load. <button type="button" class="btn" onclick="_screensEnter()">Try again</button></div>';
+    return;
+  }
+  if (activeView !== 'screens') return;   // left while it loaded
+  window.AmuxScreens.mount(el, _navSoon);
+  const id = _screens.want; _screens.want = '';
+  if (id) window.AmuxScreens.go(id);
+}
+function _screensLeave() { if (window.AmuxScreens) window.AmuxScreens.leave(); }
 async function _pagesEnter() {
   const h = window._viewParams || location.hash;
   window._viewParams = null;

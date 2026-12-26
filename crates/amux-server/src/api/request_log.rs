@@ -5303,6 +5303,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/screens",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/screens/view",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/screens/host",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/screens/host/session",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/bluetooth/readings",
         methods: &["POST"],
     },

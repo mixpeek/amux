@@ -145,6 +145,8 @@ struct WebView: UIViewRepresentable {
         // The page called this bridge for weeks before the app registered it, so in the app
         // both buttons were hidden or did nothing.
         config.userContentController.add(context.coordinator, name: "amuxApp")
+        // The Screens tab: the whole phone for another computer (ScreensMode.swift).
+        config.userContentController.add(context.coordinator, name: "amuxScreens")
         // Whether the selection is plain page text or inside something the
         // owner edits (AmuxWebView below).
         config.userContentController.add(context.coordinator, name: "amuxEditMenu")
@@ -204,6 +206,7 @@ struct WebView: UIViewRepresentable {
     /// live connection to the server ends with it.
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.stopLoading()
+        ScreensMode.shared.pageGone(webView)
         webView.configuration.userContentController.removeAllScriptMessageHandlers()
         coordinator.disarmWatchdog()
         coordinator.stopReconnectProbe()
@@ -457,6 +460,11 @@ struct WebView: UIViewRepresentable {
                 parent.onAppBridge(op)
                 return
             }
+            if message.name == "amuxScreens" {
+                guard parent.isActive else { return }
+                ScreensMode.shared.handle(message.body as? [String: Any] ?? [:], from: webView)
+                return
+            }
             if message.name == "amuxBluetooth" {
                 BluetoothBridge.shared.handle(message.body as? [String: Any] ?? [:])
                 return
@@ -637,6 +645,7 @@ struct WebView: UIViewRepresentable {
 
         // Every main-frame page change, including a back swipe, commits here.
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            ScreensMode.shared.pageGone(webView)
             let scheme = webView.url?.scheme?.lowercased()
             showingDashboard = (scheme == "http" || scheme == "https")
                 && DashboardPage.isDashboard(webView.url, server: parent.url)
@@ -761,6 +770,7 @@ struct WebView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             logger.fault("WebContent process terminated — reloading")
+            ScreensMode.shared.pageGone(webView)
             pendingTermination = ["kind": "ios-webcontent-terminated", "verdict": "page_process_killed",
                                   "view": webView.url?.fragment ?? "",
                                   "page_up_s": lastFinishAt.map { Int(Date().timeIntervalSince($0)) } ?? -1,
@@ -775,7 +785,8 @@ struct WebView: UIViewRepresentable {
         }
 
         @objc func handleTwoFingerTap(_ sender: UITapGestureRecognizer) {
-            guard sender.state == .ended else { return }
+            // On a remote computer two fingers are a right click.
+            guard sender.state == .ended, !ScreensMode.shared.on else { return }
             logger.info("two-finger tap: opening Settings")
             parent.onSettingsGesture()
         }

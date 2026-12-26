@@ -205,6 +205,7 @@ pub mod log_search;
 pub mod lookup;
 pub mod location;
 pub mod bluetooth;
+pub mod screens;
 pub mod map;
 pub mod models;
 pub mod map_store;
@@ -731,6 +732,8 @@ pub fn router_with_connector_transport(
         .nest("/api/inference", models::routes())
         // Bluetooth: any BLE device's raw values, to one bounded file and live subscribers (bluetooth.rs).
         .nest("/api/bluetooth", bluetooth::routes())
+        // Screens: see and use a computer; owner only (screens.rs).
+        .nest("/api/screens", screens::routes())
         // Apple Health data from the iPhone app (api/healthkit.rs): owner-only writes, readable by workers.
         .nest("/api/healthkit", healthkit::routes())
         // A device's push notification, fetched once by its token

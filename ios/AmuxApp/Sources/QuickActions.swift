@@ -50,6 +50,10 @@ enum QuickActions {
 }
 
 final class AmuxAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        ScreensMode.orientations(on: ScreensMode.shared.on, phone: UIDevice.current.userInterfaceIdiom == .phone)
+    }
+
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let item = options.shortcutItem { QuickActions.handle(item) }

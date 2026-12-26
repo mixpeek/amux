@@ -6,6 +6,8 @@ struct AmuxApp: App {
     @StateObject private var serverManager = ServerManager()
     /// The status bar follows the page's color (PageAppearance.swift).
     @ObservedObject private var pageAppearance = PageAppearance.shared
+    /// The Screens tab has another computer open (ScreensMode.swift).
+    @ObservedObject private var screensMode = ScreensMode.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -26,6 +28,7 @@ struct AmuxApp: App {
                 }
             }
             .preferredColorScheme(pageAppearance.scheme)
+            .screensMode(screensMode.on)
             // A copied file link (https://<server>/f/<path>, or amux://) opens
             // that file here (DeepLink.swift). onOpenURL receives both the app's
             // scheme and universal links; the activity handler is the same path
