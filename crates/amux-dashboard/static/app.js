@@ -7433,8 +7433,9 @@ async function _readFetch(url, input, init, ask) {
 const _netRetry = AmuxState.createRetry({fetch:_origFetch, diagnostic:_interactionDiagnostic,
   online:() => online !== false,
   status:async id => (await _origFetch(API + '/api/interactions/' + encodeURIComponent(id), {headers:_authHeaders(), signal:AbortSignal.timeout(5000)})).status});
-// Keystrokes and page actions: late or out of order is worse than not at all.
-const _WRITE_ONCE = /^\/api\/(terminal|browser|computer|rt|upload|speedtest|dictat)/;
+// Keystrokes and page actions: late or out of order is worse than not at all. Signing in
+// and saving a certificate (connection/) are sent only when a person presses.
+const _WRITE_ONCE = /^\/api\/(terminal|browser|computer|rt|upload|speedtest|dictat|connection\/)/;
 async function _outboxFetch(input, init) {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
   if (!_outboxQueueable(url, init)) return _origFetch(input, init);

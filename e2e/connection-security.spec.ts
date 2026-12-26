@@ -61,7 +61,7 @@ for(const width of [390,1280]) {
     await expect(page.locator('#connection-certificate-save')).toBeDisabled();
     mode='valid';await page.locator('#connection-owner-token').fill('good-token-sentinel');
     await page.locator('#connection-sign-in').click();
-    await expect(page).toHaveURL(/\/api\/_clear_sw$/);
+    await expect(page).toHaveURL(/\/api\/_clear_sw(#[^?]*)?$/);   // the page's own address comes along after the #
     expect(posts).toBe(3);expect(requests[2].body).toEqual({token:'good-token-sentinel'});
     expect(requests.every(r=>!r.url.includes('token'))).toBe(true);
     expect((await page.context().cookies()).find(c=>c.name==='__Host-amux_owner')?.httpOnly).toBe(true);
