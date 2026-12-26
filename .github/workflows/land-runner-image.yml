@@ -1,40 +1,49 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: '1', RUSTC_BOOTSTRAP: '1', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  cgu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions: { contents: read }
+    strategy: { fail-fast: false, max-parallel: 1, matrix: { units: [all] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        with: { persist-credentials: false, fetch-depth: 200, filter: 'blob:none', ref: main }
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a || true; sudo fallocate -l 10G /swap2; sudo chmod 600 /swap2; sudo mkswap /swap2 >/dev/null; sudo swapon /swap2
+          export CARGO_TARGET_DIR=$HOME/t; lscpu | grep "Model name" | sed 's/^/CPU /'
+          cat > /tmp/p.py <<'PY'
+          import json,re,glob,os,sys
+          t={}
+          for l in open("o.log",errors="replace"):
+              m=re.search(r"time: (\{.*\})",l)
+              if m:
+                  try: d=json.loads(m.group(1)); t[d["pass"]]=max(t.get(d["pass"],0),d["time"])
+                  except Exception: pass
+              if l.startswith("error"): print("   ",l[:200])
+          # the units whose machine code was made anew: files of this session not hard-linked from the last
+          s=sorted(glob.glob(os.environ["CARGO_TARGET_DIR"]+"/debug/incremental/amux_server-*/s-*"),key=os.path.getmtime)
+          s=[x for x in s if os.path.isdir(x) and len(os.listdir(x))>50][-1:]
+          prev=json.load(open("/tmp/prev-"+os.environ["KIND"])) if os.path.exists("/tmp/prev-"+os.environ["KIND"]) else {}
+          now={f:os.stat(os.path.join(s[0],f)).st_mtime_ns for f in os.listdir(s[0]) if f.endswith(".o")} if s else {}
+          new=[f for f in now if prev.get(f)!=now[f]]; json.dump(now,open("/tmp/prev-"+os.environ["KIND"],"w"))
+          size=lambda fs:sum(os.path.getsize(os.path.join(s[0],f)) for f in fs)>>20
+          print("   UNITS total=%d remade=%d of_mb=%d remade_mb=%d"%(len(now),len(new),size(now),size(new)))
+          print("   PASSES"," ".join("%s=%.0f"%(k,t.get(k,0)) for k in ("total","LLVM_passes","codegen_to_LLVM_IR","type_check_crate","MIR_borrow_checking","coherence_checking","macro_expand_crate","generate_crate_metadata","monomorphization_collector_graph_walk","partition_and_assert_distinct_symbols","serialize_dep_graph")))
+          PY
+          df -h / | tail -1 | sed 's/^/RESULT disk /'
+          C() { # commit, then the settings in this order; library and test program apart
+            local c=$1 u k t rc; shift
+            for u in "$@"; do P="--config profile.dev.package.amux-server.codegen-units=$u"
+              for k in lib test; do export KIND=$k-$u; rc=0; t=$(date +%s); X=""; [ $k = lib ] || X="--profile test"
+                /usr/bin/time -f "%U %S %M" -o tm cargo rustc -p amux-server --lib $X $P -- -Ztime-passes -Ztime-passes-format=json > o.log 2>&1 || rc=$?
+                echo "RESULT units=$u $k $c rc=$rc secs=$(( $(date +%s) - t )) cpu=$(awk 'END{printf "%d",$1+$2}' tm)"; python3 /tmp/p.py; done; done; }
+          git checkout -q --detach 94b85fc9e; C cold 256 4096 8192
+          git checkout -q --detach 5d9ca8cbc; C 5d9ca8cbc 4096 8192 256
+          git checkout -q --detach 723e85b05; C 723e85b05 8192 256 4096
+          git checkout -q --detach 255b664c9; C 255b664c9 256 8192 4096
+          git checkout -q --detach 61b58147a; C 61b58147a 4096 256 8192
+          df -h / | tail -1 | sed 's/^/RESULT disk /'
