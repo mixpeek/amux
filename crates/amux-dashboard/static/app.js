@@ -78563,6 +78563,14 @@ function _navRestore(p) {
 // of the entry, and says so: verdict=nav_back_fallback. Nothing above either
 // is verdict=nav_back_nowhere; neither leaves amux.
 function navBack() {
+  // A place is recorded a third of a second after the click that opened it (_navSoon). A ‹ pressed
+  // sooner stepped back from the place before it: Settings opened over Metrics and left at once
+  // landed on Workers. Record what is on screen first.
+  if (!_nav.restoring && _navEnabled() && _nav.pos >= 0 && !_navSame(_navCurrent(), _nav.list[_nav.pos])) {
+    clearTimeout(_nav.timer);
+    _navNote();
+    _navBeacon('nav_back_recorded_first', { place: _nav.list[_nav.pos].k });
+  }
   if (_nav.pos > 0) { history.back(); return; }
   const trail = _navEnabled() ? _navTrail() : [];
   const parent = trail.length > 1 ? trail[trail.length - 2] : null;

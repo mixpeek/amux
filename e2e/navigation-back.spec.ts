@@ -311,6 +311,21 @@ test('Settings: each pane is a layer, Back walks the panes then closes Settings,
   expect((await labels(page)).slice(-2)).toEqual(['Settings', 'Workers']);
 });
 
+test('Settings left by its own Back at once returns to the page under it', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => (window as any).switchView('board'));
+  await settled(page);
+  // One task, so no place is recorded between opening Settings and leaving it.
+  await page.evaluate(() => {
+    (document.getElementById('settings-btn') as HTMLElement).click();
+    (document.querySelector('#settings-sidebar .settings-sidebar-back') as HTMLElement).click();
+  });
+  await expect(page.locator('#settings-menu')).not.toHaveClass(/open/);
+  await settled(page);
+  expect(await page.evaluate(() => (0, eval)('activeView'))).toBe('board');
+  expect(await labels(page)).toEqual(['Board']);
+});
+
 test('Craft: a kind, a folder in it and a document, each one Back apart, and the address keeps the folder', async ({ page }) => {
   const root = await tree();
   const docs = join(root, 'decks');
