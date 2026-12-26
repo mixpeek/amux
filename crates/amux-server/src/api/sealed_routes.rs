@@ -107,20 +107,32 @@ fn named(headers: &HeaderMap) -> Vec<String> {
     out
 }
 
-/// Strings in a body that are a path on this machine, wherever they are in it. Under a name that says it is a
-/// file, any string is one: a relative path is read from this server's folder, not the worker's.
-fn paths_in(v: &Value, file: bool, out: &mut Vec<String>) {
+/// Every string in a body that is a path on this machine, wherever it is, replaced by what `take` makes of it: this
+/// server's own copy. Under a name that says it is a file, any string is one: a relative path is read from this server's
+/// folder, not the worker's.
+fn take_paths(v: &mut Value, file: bool, take: &mut dyn FnMut(&str) -> Result<String, String>) -> Result<(), String> {
     match v {
         Value::String(s) => {
             let t = s.trim();
-            if file || ((t.starts_with('/') || t.starts_with("~/") || t == "~" || t.starts_with("file:")) && !t.contains('\n') && t.len() < 4096) {
-                out.push(t.strip_prefix("file://").unwrap_or(t).to_string());
+            if !t.is_empty() && (file || ((t.starts_with('/') || t.starts_with("~/") || t == "~" || t.starts_with("file:")) && !t.contains('\n') && t.len() < 4096)) {
+                let t = t.strip_prefix("file://").unwrap_or(t).to_string();
+                *s = take(&t).map_err(|why| format!("{t}: {why}"))?;
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| paths_in(x, file, out)),
-        Value::Object(o) => o.iter().for_each(|(k, x)| paths_in(x, matches!(k.as_str(), "path" | "script_path" | "file" | "files" | "dir" | "folder" | "attachments") && !x.is_object(), out)),
+        Value::Array(a) => {
+            for x in a {
+                take_paths(x, file, take)?;
+            }
+        }
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                let named = matches!(k.as_str(), "path" | "script_path" | "file" | "files" | "dir" | "folder" | "attachments") && !x.is_object();
+                take_paths(x, named, take)?;
+            }
+        }
         _ => {}
     }
+    Ok(())
 }
 
 /// A message is its words. `!` opens a shell in the agent's terminal and `/` commands the agent itself, neither of
@@ -187,13 +199,13 @@ async fn gate_in(home: &Path, state: &AppState, req: Request, next: Next) -> Res
     if matches!(method, Method::GET | Method::HEAD) {
         return next.run(req).await;
     }
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, BODY_MAX).await else {
         return refuse(&lane, &method, &path, "the request is larger than 8 MB");
     };
     if !bytes.is_empty() {
         // Read whatever its Content-Type says: a handler may do the same.
-        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
             return if path.starts_with("/api/otel/") { next.run(Request::from_parts(parts, axum::body::Body::from(bytes))).await }
                 else { refuse(&lane, &method, &path, "the request is not JSON") };
         };
@@ -206,11 +218,23 @@ async fn gate_in(home: &Path, state: &AppState, req: Request, next: Next) -> Res
         if let Some(why) = path.ends_with("/send").then(|| message_refused(&v)).flatten().filter(|_| !path.starts_with("/api/email/")) {
             return refuse(&lane, &method, &path, why);
         }
-        let mut found = Vec::new();
-        paths_in(&v, false, &mut found);
-        let whole = |p: &str| p.starts_with('/') || p == "~" || p.starts_with("~/");
-        if let Some(p) = found.iter().find(|p| !p.is_empty() && (!whole(p) || !iso::visible(home, &lane, p))) {
-            return refuse(&lane, &method, &path, &format!("{p} is not a file it can see"));
+        let mut taken = 0usize;
+        let copied = take_paths(&mut v, false, &mut |p| {
+            if !(p.starts_with('/') || p.starts_with("~/")) {
+                return Err("name it by its whole path".into());
+            }
+            taken += 1;
+            iso::take_copy(home, &lane, p).map(|c| c.to_string_lossy().into_owned())
+        });
+        if let Err(why) = copied {
+            return refuse(&lane, &method, &path, &format!("{why}. It can hand over files from its own folders, and no links"));
+        }
+        if taken > 0 {
+            iso::counters::bump("files_copied");
+            tracing::info!(session = %lane, %method, path, measured = true, n_considered = taken, verdict = "sealed_files_copied", "what a sealed worker handed over is this server's own copy");
+            iso::counters::bump("route_allowed");
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            return next.run(Request::from_parts(parts, axum::body::Body::from(v.to_string()))).await;
         }
     }
     iso::counters::bump("route_allowed");
@@ -255,9 +279,16 @@ mod tests {
 
     #[test]
     fn a_path_is_found_wherever_a_body_hides_it() {
-        let mut v = Vec::new();
-        paths_in(&json!({"to": "a@b.c", "body": "see /etc/hosts for it", "attachments": [{"path": "~/.amux/x"}, "/srv/y", "file:///srv/z", {"path": ".amux/x", "name": "x"}]}), false, &mut v);
-        assert_eq!(v, ["~/.amux/x", "/srv/y", "/srv/z", ".amux/x"], "a relative path is this server's, so it is refused");
+        let mut v = json!({"to": "a@b.c", "body": "see /etc/hosts for it", "attachments": [{"path": "~/.amux/x"}, "/srv/y", "file:///srv/z", {"path": ".amux/x", "name": "x"}]});
+        let mut seen = Vec::new();
+        take_paths(&mut v, false, &mut |p| {
+            seen.push(p.to_string());
+            Ok(format!("copy{}", seen.len()))
+        })
+        .unwrap();
+        assert_eq!(seen, ["~/.amux/x", "/srv/y", "/srv/z", ".amux/x"], "a relative path is this server's, so it is asked about too");
+        assert_eq!(v, json!({"to": "a@b.c", "body": "see /etc/hosts for it", "attachments": [{"path": "copy1"}, "copy2", "copy3", {"path": "copy4", "name": "x"}]}), "what is read later is the copy");
+        assert_eq!(take_paths(&mut json!({"path": "/x"}), false, &mut |_| Err("a link is in its path".into())), Err("/x: a link is in its path".into()));
     }
 
     #[test]
