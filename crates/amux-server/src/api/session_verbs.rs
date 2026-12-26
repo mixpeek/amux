@@ -9079,19 +9079,6 @@ pub(crate) async fn cmd_hist_record_schedule(
 /// every refresh.
 const CLIENT_META_MAX_BYTES: usize = 2048;
 
-/// What is known about a message beyond its text.
-///
-/// The first three are one fact: HOW it reached a lane and whether it was ever
-/// seen to submit. They are written together, read together, and are
-/// meaningless apart — `queued_at` without `delivery` cannot say what it timed.
-///
-/// `client_meta` is NOT that fact and is not pretended to be. It is the context
-/// the sender composed in, true at compose time rather than at delivery time,
-/// and independent of all three. It rides here because this struct is what the
-/// recorder already threads, and an eighth parameter would trip the
-/// argument-count lint this struct was introduced to satisfy — a practical
-/// reason, stated as one, rather than a claim that the fields belong together.
-#[derive(Default, Clone, Copy)]
 /// The suggested prompt an empty send submitted, per worker, until the send's
 /// history row takes it. An empty send from the dashboard or the iPhone app
 /// submits the composer's suggestion, which Claude Code wrote, and the row
@@ -9112,10 +9099,8 @@ pub(crate) fn note_accepted_suggestion(name: &str, text: &str) {
 /// The suggestion an empty send to `name` submitted at or after `since`, once.
 pub(crate) fn take_accepted_suggestion(name: &str, since: f64) -> Option<String> {
     let mut m = accepted_suggestions().lock().ok()?;
-    match m.remove(name) {
-        Some((at, text)) if at >= since => Some(text),
-        _ => None,
-    }
+    // An older note is left for the send it belongs to, not destroyed by this one.
+    if m.get(name).is_some_and(|(at, _)| *at >= since) { m.remove(name).map(|(_, t)| t) } else { None }
 }
 
 /// The sender context a human send's history row carries, with the author the
@@ -9134,6 +9119,9 @@ pub(crate) fn attributed_client_meta(raw: Option<&str>, headers: &HeaderMap, acc
         }
         None => serde_json::Map::new(),
     };
+    // Only the server sets these: a client's own copy is dropped, never trusted.
+    obj.remove("author_key");
+    obj.remove("accepted_suggestion");
     let author = super::human_proof::proven(headers).map(|p| p.actor()).unwrap_or_else(|| "anonymous".to_string());
     obj.insert("author_key".into(), json!(author));
     if accepted_suggestion {
@@ -9142,6 +9130,19 @@ pub(crate) fn attributed_client_meta(raw: Option<&str>, headers: &HeaderMap, acc
     Value::Object(obj).to_string()
 }
 
+/// What is known about a message beyond its text.
+///
+/// The first three are one fact: HOW it reached a lane and whether it was ever
+/// seen to submit. They are written together, read together, and are
+/// meaningless apart — `queued_at` without `delivery` cannot say what it timed.
+///
+/// `client_meta` is NOT that fact and is not pretended to be. It is the context
+/// the sender composed in, true at compose time rather than at delivery time,
+/// and independent of all three. It rides here because this struct is what the
+/// recorder already threads, and an eighth parameter would trip the
+/// argument-count lint this struct was introduced to satisfy — a practical
+/// reason, stated as one, rather than a claim that the fields belong together.
+#[derive(Default, Clone, Copy)]
 pub(crate) struct DeliveryMeta<'a> {
     pub delivery: Option<Delivery>,
     pub queued_at_ms: Option<i64>,
@@ -66620,6 +66621,10 @@ mod direct_send_attribution_tests {
         assert_eq!(v["author_key"], super::super::auth::OWNER_TOKEN_ACTOR);
         assert_eq!(v["accepted_suggestion"], true);
 
+        let v: Value = serde_json::from_str(&attributed_client_meta(Some(r#"{"author_key":"owner-token","accepted_suggestion":true}"#), &none, false)).unwrap();
+        assert_eq!(v["author_key"], "anonymous", "a client cannot name its own author");
+        assert!(v.get("accepted_suggestion").is_none(), "a client cannot mark its words a suggestion");
+
         let v: Value = serde_json::from_str(&attributed_client_meta(Some("not json"), &none, false)).unwrap();
         assert_eq!(v["client"], "not json", "a context that is not an object is kept, not dropped");
     }
@@ -66630,7 +66635,7 @@ mod direct_send_attribution_tests {
         let t0 = now_f64();
         note_accepted_suggestion(name, "u have more budget");
         assert_eq!(take_accepted_suggestion(name, t0 + 3600.0), None, "a send that started after it does not take it");
-        note_accepted_suggestion(name, "u have more budget");
+        // ...and does not destroy it for the send it belongs to.
         assert_eq!(take_accepted_suggestion(name, t0).as_deref(), Some("u have more budget"));
         assert_eq!(take_accepted_suggestion(name, t0), None, "taken once");
     }
