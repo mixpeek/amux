@@ -16965,6 +16965,8 @@ function _workActions(s) {
   return [
     { key: 'pin', icon: _icon('pin'), label: s.pinned ? 'Unpin' : 'Pin to top', run: "_workPin('" + n + "')" },
     { key: 'rename', icon: _icon('pencil'), label: 'Rename', run: "_workRename('" + n + "')" },
+    // The id is what `amux send`, `amux peek` and the API take (owner, 2026-12-26).
+    { key: 'work-copy-id', icon: _icon('copy'), label: 'Copy id (' + s.name + ')', run: "_copyTextWithToast('" + n + "','Copied " + n + "')" },
     { key: 'work-track', icon: _icon('link'), label: s.work_for ? 'Tracked under ' + s.work_for : 'Track under a worker', run: "_workTrack('" + n + "')" },
     { key: 'model', icon: _icon('cpu'), label: 'Change model', run: "_workEdit('" + n + "','model')" },
     { key: 'provider', icon: _icon('arrow-left-right'), label: 'Change provider', run: "_workEdit('" + n + "','provider')" },

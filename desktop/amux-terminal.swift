@@ -222,6 +222,55 @@ final class WorkerMenu: NSObject {
     private func createTerminal(kind: TerminalKind, target: TerminalTarget) {
         dlog("verdict=terminal_create kind=\(kind.rawValue) target=\(targetLabel(target))")
 
+        // A scratch terminal on this Mac is a Home Work terminal, the same one Scratch > in amux
+        // starts, so it shows under Home > Work wherever it was opened (owner, 2026-12-26: "they
+        // should show up in the scratch amux list even if i created it in dock -> iterm").
+        // `amux exec` made an ordinary worker, which Home > Work never lists.
+        if kind == .scratch, case .local = target {
+            startHomeWork { [weak self] name in
+                guard let self = self else { return }
+                if let name = name {
+                    dlog("verdict=terminal_home_work name=\(name)")
+                    self.openITerm(command: self.attachCommand(name: name, target: target))
+                } else {
+                    dlog("verdict=terminal_home_work_failed fallback=exec")
+                    self.createNamedTerminal(kind: kind, target: target)
+                }
+            }
+            return
+        }
+        createNamedTerminal(kind: kind, target: target)
+    }
+
+    /// `POST /api/work` with no task: a blank Home Work terminal, named "Terminal" until its
+    /// first message. Answers its id, or nil when the server did not start one.
+    private func startHomeWork(completion: @escaping (String?) -> Void) {
+        guard let base = app?.serverURL else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: base.appendingPathComponent("/api/work"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": "", "request_id": UUID().uuidString])
+        req.timeoutInterval = 30
+        let session = URLSession(configuration: .ephemeral, delegate: TrustLocalDelegate(), delegateQueue: nil)
+        session.dataTask(with: req) { data, resp, error in
+            DispatchQueue.main.async {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data = data, error == nil, (200..<300).contains(code),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let name = json["name"] as? String, !name.isEmpty else {
+                    dlog("verdict=terminal_home_work_refused status=\(code)")
+                    completion(nil)
+                    return
+                }
+                completion(name)
+            }
+        }.resume()
+    }
+
+    private func createNamedTerminal(kind: TerminalKind, target: TerminalTarget) {
         suggestName(kind: kind) { [weak self] suggested in
             guard let self = self else { return }
             let name = suggested ?? Self.fallbackName(kind: kind)

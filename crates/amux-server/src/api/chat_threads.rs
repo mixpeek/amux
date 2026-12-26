@@ -560,6 +560,25 @@ fn first_title(text: &str) -> String {
     if words.is_empty() { "Attached files".into() } else { words.join(" ").chars().take(60).collect() }
 }
 
+/// The model's name for a chat, as `work::name_later` gives a Work terminal one. The words
+/// title it until then, and stay when the model gives no usable name.
+fn name_chat_later(id: &str, given: &str, text: &str) {
+    if cfg!(test) || text.trim().is_empty() {
+        return;
+    }
+    let (id, given, text) = (id.to_string(), given.to_string(), text.to_string());
+    tokio::spawn(async move {
+        let Some(title) = super::session_verbs::name_for_task(&text, std::time::Duration::from_secs(60)).await else { return };
+        // Renamed meanwhile: what the owner typed stays.
+        let renamed = meta_str(&load(&id), "title") != given;
+        if !renamed {
+            update(&id, &[("title", json!(clean_title(&title)))]);
+        }
+        tracing::info!(chat = %id, renamed, measured = true, n_considered = 1,
+            verdict = if renamed { "chat_named_kept_owner_title" } else { "chat_named" }, "a chat was named for its first message");
+    });
+}
+
 fn clean_title(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect()
 }
@@ -861,11 +880,18 @@ pub(crate) async fn session_route(
     }
     let m = load(&id);
     let mut up: Vec<(&str, Value)> = vec![("updated", json!(crate::config::now_f64()))];
-    // An untitled chat is named by its first message (computed, no model call).
-    if meta_str(&m, "title").trim().is_empty() {
-        up.push(("title", json!(first_title(&raw_text))));
+    // An untitled chat is named the way a Home Work terminal is (owner, 2026-12-26: "scratch
+    // chats should have the same naming as scratch workers"): its first words at once, then
+    // the model's three to five word name for it, unless it was renamed meanwhile.
+    let untitled = meta_str(&m, "title").trim().is_empty();
+    let words = first_title(&raw_text);
+    if untitled {
+        up.push(("title", json!(words)));
     }
     update(&id, &up);
+    if untitled {
+        name_chat_later(&id, &words, &raw_text);
+    }
     tracing::info!(chat = %id, chars = text.len(), measured = true, n_considered = 1, verdict = "chat_thread_send",
         "the owner sent a message to a chat");
     (StatusCode::OK, Json(json!({"ok": true, "msg_id": msg_id, "message": message, "submitted": true, "submission": "confirmed"}))).into_response()

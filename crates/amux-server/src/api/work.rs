@@ -323,7 +323,15 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
         },
         other => return refuse(StatusCode::BAD_REQUEST, format!("checkout is \"scratch\" or \"copy\", not \"{other}\"")),
     };
-    let yolo = body["yolo"].as_bool().unwrap_or(false);
+    // Not said: the owner's "new workers start in YOLO" setting, as the dashboard sends it.
+    // The Mac app's Scratch > in iTerm starts one without saying.
+    let yolo = match body["yolo"].as_bool() {
+        Some(y) => y,
+        None => state.store.read_async(|c| Ok(super::prefs::yolo_default(c))).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, measured = false, n_considered = 0, verdict = "work_yolo_default_unread", "the YOLO default could not be read; the terminal starts without it");
+            false
+        }),
+    };
     launch(state, headers, Launch { text, title: None, request, worker, picked, repo, yolo, engine: Engine::from_body(&body), expire }).await
 }
 
