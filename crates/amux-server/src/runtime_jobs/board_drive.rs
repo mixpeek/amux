@@ -3694,6 +3694,12 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             continue;
         }
         report.n_considered += 1;
+        // A turn whose end was missed (amux was down, or it ended before this
+        // shipped) is read here, once, so Home is right about it too.
+        let events = if work { state.store.read().ok().map(|c| crate::api::native_status::history(&c, name)).unwrap_or_default() } else { vec![] };
+        let read = if work && fleet.is_running(name).await && fleet.at_boundary(name).await {
+            crate::api::work_turn::read_turn(name, "", crate::api::work::turn_ended_at(&events).unwrap_or(0.0)).await
+        } else { true };
         let hours = if work { work_idle_hours(name) } else { crate::environment::resolve(crate::environment::Scope::Lane(name), RETIRE_IDLE_HOURS_KEY)
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
@@ -3710,6 +3716,19 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             if fleet.any_background_work(name) {
                 tracing::debug!(session = %name, measured = true, n_considered = 1, verdict = "intent_worker_kept_background_work",
                     "its turn ended but a job of its own is still running; kept");
+                continue;
+            }
+        }
+        // Idle is not done: a question to the person, a step it said was next, a
+        // land on its way or a message still queued all keep it.
+        if work {
+            let lane = name.to_string();
+            let queued = state.store.read_async(move |conn| Ok(conn.query_row("SELECT COUNT(*) FROM steering_queue WHERE session=?1", [lane], |r| r.get::<_, i64>(0))?)).await;
+            let landing = crate::api::work::landing_count(&home, name);
+            let open = crate::api::work_turn::open_item(&crate::api::session_verbs::load_meta(name), &events, true, now_ms as f64 / 1000.0);
+            if !read || !matches!(queued, Ok(0)) || landing > 0 || open.is_some() {
+                tracing::debug!(session = %name, read, ?queued, landing, open = open.map_or("", |o| o.source), measured = read && queued.is_ok(),
+                    n_considered = 1, verdict = "work_kept_not_done", "a Work terminal is idle but not done; kept");
                 continue;
             }
         }
@@ -13542,6 +13561,37 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         let r = retire_intent_workers(&state, &fleet).await;
         assert_eq!(r.reaped_done, 1, "with nothing running it does shut down");
+    }
+
+    /// Owner, 2026-12-25: retire "only when its definitely done (rather than
+    /// waiting on something from the user)".
+    #[tokio::test]
+    async fn an_idle_terminal_with_something_open_is_never_shut_down() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let env = home.path().join("sessions/w.env");
+        std::fs::write(&env, "CC_WORK=1\nCC_ISOLATED=1\nAMUX_RETIRE_WHEN_DONE=1\nAMUX_WORK_IDLE_MINUTES=0.000001\n").unwrap();
+        let (_dir, state, _store) = drive_state();
+        let fleet = BoundaryFleet::default();
+        fleet.running.store(true, std::sync::atomic::Ordering::SeqCst);
+        fleet.boundary.store(true, std::sync::atomic::Ordering::SeqCst);
+        let far = 9_999_999_999.0;
+        let left = |ask: &str, next: &str| crate::api::session_verbs::update_meta("w", &[("work_ask", serde_json::json!(ask)),
+            ("work_next", serde_json::json!(next)), ("work_turn_at", serde_json::json!(1000.0)), ("work_turn_read_at", serde_json::json!(far))]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        left("Should I land it?", "");
+        assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 0, "it asked");
+        left("", "Next I'll rerun the tests.");
+        assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 0, "it stopped partway");
+        left("", "");
+        let locks = home.path().join("locks/detached");
+        std::fs::create_dir_all(&locks).unwrap();
+        let land = locks.join(std::process::id().to_string());
+        std::fs::write(&land, "w\n").unwrap();
+        assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 0, "its land is on the way");
+        std::fs::remove_file(&land).unwrap();
+        assert_eq!(retire_intent_workers(&state, &fleet).await.reaped_done, 1, "nothing left: it closes");
     }
 
     #[tokio::test]

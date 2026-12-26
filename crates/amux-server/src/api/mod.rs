@@ -369,6 +369,7 @@ pub mod workspace_plan;
 pub mod intent;
 pub mod intent_store;
 pub mod work;
+pub(crate) mod work_turn;
 pub mod intent_items;
 pub mod intent_record;
 pub mod worker_exec;

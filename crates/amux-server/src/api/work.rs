@@ -608,6 +608,9 @@ fn with_landing(status: &'static str, landing: usize) -> &'static str {
     }
 }
 
+/// A terminal that is not up is still starting for this long.
+const START_GRACE_S: f64 = 180.0;
+
 fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::sessions_legacy::FleetSignals>) -> Value {
     let event = last_event(state, name);
     let running = signals.map(|s| s.agent_running(&format!("amux-{name}")));
@@ -616,18 +619,32 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
         worker_status(&status, crate::runtime_jobs::board_drive::explain_has_background_work(&ex))
     });
     let asleep = running != Some(true) && sv::env_flag_on(env.get("CC_ARCHIVED"));
+    // Not up and nothing heard for a while: it stopped. Without this a dead one
+    // read "starting", or the last thing it did, for good.
+    let started = std::fs::metadata(sv::env_path(name)).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
+    let heard = event.map_or(started, |e| e.1.max(started));
+    let stopped = running == Some(false) && crate::config::now_f64() - heard > START_GRACE_S;
     // Only Claude Code sends the lifecycle events that say a new one is up.
     let claude = sv::provider_of(env) == "claude";
     let status = match event {
         _ if asleep => "finished",
+        _ if stopped => "stopped",
         Some(e) => seen.unwrap_or(e.0),
         None if claude => "starting",
         None => seen.unwrap_or("starting"),
     };
     let landing = landing_count(&crate::config::amux_home(), name);
     let status = with_landing(status, landing);
+    // Its turn is over: is it done, or is something left with the person?
+    let open = (matches!(status, "ready" | "landing") || (status == "working" && event.is_some_and(|e| e.0 == "ready"))).then(|| {
+        let events = state.store.read().ok().map(|c| super::native_status::history(&c, name)).unwrap_or_default();
+        super::work_turn::open_item(&sv::load_meta(name), &events, status == "ready", crate::config::now_f64())
+    }).flatten();
+    let status = if open.is_some() { "waiting" } else { status };
     json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep, "landing": landing,
         "expire_minutes": idle_minutes(name), "landing_step": (landing > 0).then(|| landing_step(&crate::config::amux_home(), name)),
+        "waiting_on": open.map(|o| json!({"why": o.source, "text": o.text, "since": o.since})),
         "started_by": env.get("CC_SPAWNED_BY"),
         "created_by": super::attribution::made_by(sv::load_meta(name).get("created_by").unwrap_or(&Value::Null),
             env.get("CC_CREATOR").unwrap_or(""), env.get("CC_SPAWNED_BY").unwrap_or("")), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})

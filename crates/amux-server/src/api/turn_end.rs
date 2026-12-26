@@ -1144,6 +1144,11 @@ pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: Strin
     // Per-turn checkpoint of the worker's checkout (off unless
     // AMUX_TURN_CHECKPOINTS is set; it skips isolated workers itself).
     tokio::spawn(super::turn_checkpoints::on_turn_end(name.clone()));
+    // A Work terminal's last words decide what Home says of it; read only.
+    if super::work::is_work(&name) {
+        super::work_turn::on_turn_end(&state, &name, &session_id).await;
+        return;
+    }
     if sv::session_is_isolated(&name) {
         tracing::info!(session = %name, verdict = "turn_end_isolated_skipped", measured = true, n_considered = 1,
             "turn-end: raw owner conversation is not classified, captured or steered");

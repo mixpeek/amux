@@ -21,6 +21,9 @@ test('a Work terminal reads starting until it runs, and stops saying so once a s
  assert.match(badge({work:true,running:false}),/>starting</);
  assert.doesNotMatch(badge({work:true,running:false,start_error:'tmux timed out'}),/>starting</);
  assert.doesNotMatch(badge({work:true,running:false,archived:true}),/>starting</);
+ const now=Date.now()/1000;
+ assert.match(badge({work:true,running:false,last_activity:now-5}),/>starting</);
+ assert.doesNotMatch(badge({work:true,running:false,last_activity:now-600}),/>starting</);   // it died
 });
 test('every observed runtime state exposes inspectable status evidence',()=>{
  for(const status of ['active','idle','waiting','blocked','error','rate_limited']) {

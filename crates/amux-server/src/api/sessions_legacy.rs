@@ -2606,6 +2606,18 @@ pub(crate) fn held_wait_loop_notice(session: &str, loops: &[HeldWaitLoop]) -> Op
     Some((id, text))
 }
 
+/// A process Claude starts for a Bash-tool command: a shell, or amux's own
+/// runner in front of one (`tool_host::RUNNER`). Since the runner shipped,
+/// 2026-12-24, no worker's job was a shell, so every worker's job list was
+/// empty and "waiting on" could not say what. Linux cuts `comm` to 15 letters.
+fn is_job_shell(comm: &str) -> bool {
+    matches!(comm, "bash" | "sh" | "zsh") || is_tool_runner(comm)
+}
+
+fn is_tool_runner(comm: &str) -> bool {
+    comm == crate::tool_host::RUNNER || comm == &crate::tool_host::RUNNER[..15]
+}
+
 /// session -> the pids of the Bash-tool shells directly under its `claude`.
 fn claude_shell_pids(pane_roots: &[(String, String)], ps_output: &str) -> BTreeMap<String, Vec<String>> {
     let base = |c: &str| Path::new(c).file_name().and_then(|n| n.to_str()).unwrap_or(c).trim_start_matches('-').to_string();
@@ -2632,7 +2644,7 @@ fn claude_shell_pids(pane_roots: &[(String, String)], ps_output: &str) -> BTreeM
         }
         let Some(claude) = claude else { continue };
         let shells: Vec<String> = children.get(&claude).map(|k| k.iter()
-            .filter(|(_, c)| matches!(c.as_str(), "bash" | "sh" | "zsh"))
+            .filter(|(_, c)| is_job_shell(c))
             .map(|(p, _)| p.clone()).collect()).unwrap_or_default();
         if !shells.is_empty() { out.insert(session.clone(), shells); }
     }
@@ -2818,7 +2830,7 @@ fn claude_lanes_with_only_waiting_shells(
         }
         let Some(claude) = claude else { continue };
         let shells: Vec<String> = children.get(&claude).map(|k| k.iter()
-            .filter(|(_, c)| matches!(c.as_str(), "bash" | "sh" | "zsh"))
+            .filter(|(_, c)| is_job_shell(c))
             .map(|(p, _)| p.clone()).collect()).unwrap_or_default();
         if shells.is_empty() { continue; }
         let mut all_waiting = true;
@@ -2829,7 +2841,7 @@ fn claude_lanes_with_only_waiting_shells(
             if n > 512 { all_waiting = false; break; }
             if let Some(k) = children.get(&pid) {
                 for (p, c) in k {
-                    if !WAITERS.contains(&c.as_str()) { all_waiting = false; }
+                    if !WAITERS.contains(&c.as_str()) && !is_tool_runner(c) { all_waiting = false; }
                     stack.push(p.clone());
                 }
             }
@@ -7881,6 +7893,8 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
                 if landing > 0 {
                     row["landing_step"] = crate::api::work::landing_step(&crate::config::amux_home(), &name);
                 }
+                // Minutes idle before it closes, where a limit is set; 0 never does.
+                row["work_idle_minutes"] = json!(crate::api::work::idle_minutes(&name));
             }
             if row["work"] == json!(true) && row["running"] != json!(true) {
                 // Why its last start failed; empty once one works.
@@ -9031,6 +9045,12 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                 v["waiting_reason"] = json!("owner");
                 v["waiting_label"] = json!(if b.card.is_empty() { "Needs input".to_string() } else { format!("Needs input · {}", b.card) });
                 v["owner_block"] = json!({"card": b.card, "ask": b.ask, "since": b.since, "source": b.source});
+            }
+            if v["work"] == true {
+                let events = crate::api::native_status::history(conn, &name);
+                if let Some(meta) = meta.as_object() {
+                    crate::api::work_turn::lay(v, &events, meta, crate::config::now_f64());
+                }
             }
         }
     }
@@ -12698,6 +12718,11 @@ Checked, nothing of mine was at risk, no action needed from you.
                   200 1 S /bin/sh\n201 200 S+ claude\n202 201 Ss /bin/bash\n203 202 S sleep\n";
         let shells = super::claude_shell_pids(&roots, ps);
         assert_eq!(shells.get("tsp"), Some(&vec!["102".to_string()]));
+        for runner in ["/h/.amux/bin/amux-tool-runner", "amux-tool-runne"] {
+            let ps = format!("100 1 S /bin/sh\n101 100 S+ claude\n102 101 Ss {runner}\n103 102 S sleep\n");
+            assert_eq!(super::claude_shell_pids(&roots, &ps).get("tsp"), Some(&vec!["102".to_string()]), "a job behind amux's runner: {runner}");
+            assert!(super::claude_lanes_with_only_waiting_shells(&roots, &ps).contains("tsp"), "{runner}");
+        }
         let args = format!("102 1:02:05 {}\n202 3:00 {}\n",
             wrap("cd /w && bash etl_rest2.sh"), wrap("until grep -q done log; do sleep 15; done"));
         let jobs = super::background_jobs_from_ps(&shells, &args);

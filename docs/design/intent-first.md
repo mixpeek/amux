@@ -60,7 +60,10 @@ processes and keeps its conversation; the owner's next send wakes it. It is open
 with its task (`claude -- "<task>"`), and a start is retried under one request id, so
 a stalled server neither loses it nor makes two. A terminal with any job of its own
 still running, even one that only waits, is never shut down: on 2026-12-22 one was
-closed under a commit queued for a build. Its status is the worker status
+closed under a commit queued for a build. Idle is not done either (`api/work_turn.rs`, owner,
+2026-12-25): a terminal whose last turn asked something reads "Waiting for you" with the
+question, one that stopped before a step it said was next reads "Stopped partway", both
+sit under Needs you, and neither they nor one with a land or a queued message is shut down. Its status is the worker status
 (`FleetSignals`), and it has the Terminal, Steering, Messages and Files tabs. The
 model picker beside Send chooses what the next chat or terminal starts on, and
 changes the open chat; an open terminal changes model from its model badge or menu. Agents reach it over

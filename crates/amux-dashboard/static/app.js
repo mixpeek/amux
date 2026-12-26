@@ -1328,7 +1328,8 @@ function _lastSeen(s) {
 }
 
 // Work's terminal between "send" and its CLI: not running yet, not shut down, nothing said it failed.
-function _workStarting(s) { return !!(s.work && !s.running && !s.archived && !s.start_error); }
+// Only for a while: a terminal that died or lost its machine read "Starting" for good.
+function _workStarting(s) { const at = Math.max(Number(s.last_activity || 0), Number((s.created_by || {}).at || 0)) * 1000; return !!(s.work && !s.running && !s.archived && !s.start_error && (s.pending === 'starting' || !at || Date.now() - at < 180000)); }
 function _workerStatus(s) {
   const g = (key, group) => ({ key, group: group || key });
   if (_workerLifecyclePendingLabel(s)) return g('pending', 'starting');
@@ -9124,7 +9125,9 @@ function _needsInputBadge(s, opts) {
     + '</button>';
 }
 function _needsInputSessions() {
-  return sessions.filter(s => s.running && s.status === 'waiting' && s.waiting_reason === 'owner');
+  // A scratch worker's question is in Home, under Needs you: this queue is kept to
+  // what blocks a worker's own work (THE BAR, below).
+  return sessions.filter(s => s.running && !s.work && s.status === 'waiting' && s.waiting_reason === 'owner');
 }
 // Header chip, same pattern as updateRateLimitPill. Since AMUX-5286 the count
 // is the triage queue (cards, email approvals and blocked workers, minus
@@ -10391,6 +10394,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   else if (k === 'blocked') badge = '<button type="button" class="status-badge blocked" title="Agent is waiting on a permission decision. Click for details." onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">blocked ' + _icon('chevron-down') + '</button>';
   else if (k === 'rate_limited') badge = '<span class="status-badge rate-limited">rate limited</span>';
   else if (k === 'api_error') badge = `<button type="button" class="status-badge rate-limited" title="API Error ${esc(s.api_error_code || '5xx')} — server-side and retryable. Send &quot;continue&quot;." onclick="event.stopPropagation();_openStatusDetail('${escJs(s.name)}')">API ${esc(s.api_error_code || '5xx')} ${_icon('chevron-down')}</button>`;
+  else if (k === 'idle' && s.work && !(s.landing > 0) && s.work_ended_at) badge = '<span class="status-badge idle" title="Its last turn is over, nothing of its own is running and it asked you nothing.">done</span>';
   else if (k === 'idle')    badge = '<span class="status-badge idle"' + _idleMovedTitle(s) + '>idle' + _idleMovedSuffix(s) + '</span>';
 
   // SAY WHEN THE STATUS IS A GUESS (owner, 2026-12-15). `inferred` means amux
@@ -11608,8 +11612,8 @@ function _mdTaskOpenWorker(tab) {
     closeFilePreview();
     if (fo.classList.contains('active')) return;   // unsaved edits keep the file open
   }
-  if (typeof openPeek === 'function') openPeek(name);
-  if (typeof setPeekTab === 'function') setPeekTab(tab);
+  if (typeof openPeek === 'function') openPeek(name, { tab });
+  if (typeof setPeekTab === 'function' && peekSession === name) setPeekTab(tab);
   if (typeof _navSoon === 'function') _navSoon();
 }
 
@@ -16623,12 +16627,12 @@ function _homeGroupedHtml(items, allKey, redraw) {
   if (_home.q) items = items.filter(x => (x.title + ' ' + x.line + ' ' + (x.find || '') + ' ' + _madeByText(x.by)).toLowerCase().includes(_home.q));
   if (!items.length) return '<div class="home-none">Nothing matches</div>';
   const today = new Date().toDateString();
-  const sorted = items.slice().sort((a, b) => (!!b.pinned - !!a.pinned) || (b.needs - a.needs) || (b.working - a.working) || (b.at - a.at));
+  const sorted = items.slice().sort((a, b) => (!!b.pinned - !!a.pinned) || (b.needs - a.needs) || (!!(b.busy || b.working) - !!(a.busy || a.working)) || (b.at - a.at));
   const shown = _home[allKey] ? sorted : sorted.slice(0, 30);
   // One group per heading.
   const groups = [];
   for (const x of shown) {
-    const g = x.pinned ? 'Pinned' : x.needs ? 'Needs you' : x.working || new Date(x.at || 0).toDateString() === today ? 'Today' : 'Older';
+    const g = x.pinned ? 'Pinned' : x.needs ? 'Needs you' : x.busy ? 'Working' : x.working || new Date(x.at || 0).toDateString() === today ? 'Today' : 'Older';
     if (!groups.length || groups[groups.length - 1].name !== g) groups.push({ name: g, rows: [] });
     groups[groups.length - 1].rows.push(x);
   }
@@ -16721,6 +16725,46 @@ function _homeModePaint() {
 }
 // ── Work: raw terminals for one piece of work (server: api/work.rs). They are
 // rows of the live worker list flagged `work`, so nothing here is fetched.
+// What a terminal's row says, and which group it sits in. Three things a person
+// needs told apart (owner, 2026-12-25: it reads idle "only when its definitely
+// done (rather than waiting on something from the user, which should be clear)"):
+// it needs you (a question, an approval, an error, a step it never took), it is
+// working (a turn, a job of its own, a land, a usage limit), or it is done.
+// A working one counts from the last message sent to it, the rest from when its
+// turn ended.
+function _workRowState(s) {
+  const st = _workerStatus(s), own = st.group;
+  const k = s.pending || ((s.steering || []).length && own !== 'working' ? 'starting' : own), off = k === 'stopped';
+  const sent = Number(s.last_activity || 0) * 1000, ended = Math.max(sent, Number(s.work_ended_at || 0) * 1000);
+  const when = (verb, at) => at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '');
+  const row = (line, at, x) => ({ line, at, needs: false, working: false, busy: false, ...x });
+  const needs = { needs: true }, busy = { busy: true };
+  // Its work can still be on its way after it closed.
+  const land = s.landing > 0 ? _landStep(s) : null;
+  if (off && land) return row(land.text, ended, { ...busy, step: land.n });
+  if (off) return s.archived ? row(when('Completed', ended), ended) : s.start_error ? row(when('Did not start', ended), ended, needs) : row(when('Stopped', ended), ended);
+  if (k === 'starting') return row(when('Starting since', sent), sent, { working: true, busy: true });
+  if (k === 'error' || k === 'api_error') return row(when('Stopped on an error', ended), ended, needs);
+  if (k === 'rate_limited') return row('Waiting for the usage limit' + (s.rate_limited_until ? ', resets ' + _fmtResetTime(s.rate_limited_until) : ''), ended, busy);
+  if (k === 'waiting' || k === 'blocked') {
+    const b = s.owner_block || {}, ask = String(b.ask || '').replace(/\s+/g, ' ').trim();
+    if (b.source === 'partway' && ask) return row('Stopped partway · ' + ask, ended, needs);
+    return row(ask ? 'Waiting for you · ' + ask : when(k === 'blocked' ? 'Waiting for your OK since' : 'Waiting for you since', ended), ended, needs);
+  }
+  // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
+  if (!s.pending && st.key === 'background') {
+    const lead = (s.background_jobs || []).find(j => !j.waiting) || {};
+    return row('Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : ''), sent, { working: true, busy: true });
+  }
+  if (k === 'working') return row(when('Working since', sent), sent, { working: true, busy: true });
+  if (k === 'unknown') return row('Status not known', ended);
+  // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
+  if (land) return row(land.text, ended, { ...busy, step: land.n });
+  if (s.work_title === 'Terminal' && !sent) return row('Ready', ended);
+  // Where an idle limit is set, when it closes. A message reopens it.
+  const left = Number(s.work_idle_minutes || 0) * 60000, closes = left && ended ? ended + left : 0;
+  return row(when('Done', ended) + (closes > Date.now() ? ' · closes ' + _homeDay(closes) : closes ? ' · closing' : ''), ended);
+}
 function _homeRenderWork() {
   _homeTrackFill();   // Work can open before the workers arrive; keeps what is picked
   const list = _workRows();
@@ -16729,17 +16773,10 @@ function _homeRenderWork() {
   for (const st of starts) if (!_workStartLive[st.id]) _workStartRun(st);
   if (!list.length && !starts.length) return _homeListHtml('<div class="home-none">No terminals yet</div>');
   const html = _homeGroupedHtml(list.map(s => {
-    const own = _sessStatusKey(s), k = s.pending || ((s.steering || []).length && own !== 'working' ? 'starting' : own), off = k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
-    // One line per row: what it is doing and when (owner, 2026-12-23). A working one
-    // counts from the last message sent to it, a done one from when its turn ended.
-    const working = !off && (k === 'working' || k === 'starting'), sent = Number(s.last_activity || 0) * 1000, at = working ? sent : Math.max(sent, Number(s.work_ended_at || 0) * 1000);
-    const verb = off ? (s.start_error && !s.archived ? 'Did not start' : 'Completed') : needs ? 'Waiting for you since' : k === 'starting' ? 'Starting since' : k === 'working' ? 'Working since' : 'Answered';
-    // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
-    // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
-    const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
-    const landing = !needs && !working && s.landing > 0 ? _landStep(s) : null;
+    const st = _workRowState(s), at = st.at;
     const roll = _reqRollupLine((_reqRollups[s.name] || {}).v);
-    return { at, needs, working, pinned: !!s.pinned, step: landing ? landing.n : null, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? landing.text : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
+    return { at, needs: st.needs, working: st.working, busy: st.busy, step: st.step, pinned: !!s.pinned, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name,
+      line: st.line + (s.work_for ? ' · ' + s.work_for : '') + (roll ? ' · Requests: ' + roll : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
@@ -25685,7 +25722,29 @@ function _peekBootReveal(verdict, name) {
   amuxTrack('peek_boot_reveal', { verdict, session: name || '', ms: Math.round(performance.now()), measured: true, n_considered: 1 });
   if (verdict !== 'worker_opened') console.warn('[amux] peek_boot_reveal: ' + verdict + ', the Workers list shows instead of ' + (name || 'the worker'));
 }
+// A WORKER OPENED FROM INSIDE A WORKER FRAME OPENS ON THE PAGE (owner,
+// 2026-12-25: "When I click a worker link inside a scratch worker it opens that
+// worker inside the scratch worker, this is wrong"). A frame (?peekEmbed=) shows
+// its own worker and nothing else; every way of opening another one comes through
+// openPeek, so this is the one place it is handed out, as Cmd-K is (_cmdkParent).
+function _frameHandsOut(name, opts) {
+  if (!window._peekEmbed || name === window._peekEmbed) return false;
+  const up = _cmdkParent();
+  if (!up || typeof up._openFromFrame !== 'function') return false;
+  try { up.focus(); up._openFromFrame(name, opts); } catch (e) { console.warn('[amux] the page around this worker did not open ' + name + '; opening it here', e); return false; }
+  amuxTrack('worker_link_opened_on_page', { from: window._peekEmbed, to: name, measured: true, n_considered: 1 });
+  return true;
+}
+// The page's side of it: another terminal is picked in Home's list, a worker opens in its own view.
+function _openFromFrame(name, opts) {
+  const s = (sessions || []).find(x => x.name === name);
+  if (s && s.work && activeView === 'home') { if (_home.mode !== 'work') _homeSetMode('work'); _workOpen(name); }
+  else openPeek(name, opts);
+  if (opts && opts.tab && peekSession === name) setPeekTab(opts.tab);
+  if (typeof _navSoon === 'function') _navSoon();
+}
 function openPeek(name, opts) {
+  if (_frameHandsOut(name, opts)) return;
   _peekBootReveal('worker_opened', name);
   if (_frozenWorker(name)) return;
   _composerReturn();   // a borrowed composer comes home before this worker's draft loads
@@ -54887,6 +54946,9 @@ function _openOwnLink(href, how) {
       body: JSON.stringify({ kind: 'own-link', verdict: 'opened_here', how, target: hash.split('=')[0], measured: true, n_considered: 1,
         ver: typeof APP_VER !== 'undefined' ? APP_VER : '?' }) }).catch(() => {});
   } catch (_) {}
+  // From a worker frame, a link to a worker or a tab moves the page around it.
+  const up = /^#(peek|view)=/.test(hash) && hash !== '#peek=' + encodeURIComponent(window._peekEmbed || '') ? _cmdkParent() : null;
+  if (up) { try { up.focus(); up._openOwnLink(location.origin + '/' + hash, how); return true; } catch (e) { console.warn('[own-link] the page around this worker did not open it; opening it here', e); } }
   if (location.hash === hash) _handleDeeplink(hash);
   else location.hash = hash;
   return true;
@@ -58788,6 +58850,8 @@ function _cmdClickHash(el) {
   return '';
 }
 function _openHashInNewTab(hash) {
+  const up = _cmdkParent();   // a frame has no tab bar of its own
+  if (up && typeof up._openHashInNewTab === 'function') return up._openHashInNewTab(hash);
   const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxPane;
   if (_nativeTabs && h) {
     try { h.postMessage({ op: 'tab', hash }); return 'native'; } catch (e) { console.warn('[tabs] native new tab refused; opening here instead', e); }

@@ -49,7 +49,7 @@ test('Chats and Work are one toggle, each list grouped, and nothing overflows', 
 
   await page.locator('#home-mode-work').click();
   await expect(page.locator('#home-mode-work')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#home-list .home-group > span')).toHaveText(['Needs you', 'Today', 'Older']);
+  await expect(page.locator('#home-list .home-group > span')).toHaveText(['Needs you', 'Working', 'Older']);
   await expect(page.locator('#home-list .home-row-title')).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
   const snips = page.locator('#home-list .home-row-snip');
   await expect(snips.nth(0)).toHaveText(/^Waiting for you since \d+:\d\d [AP]M$/);
@@ -401,7 +401,7 @@ test('a terminal is pinned to the top of the list from its menu, and unpinned', 
   await expect(act('pin')).toContainText('Pin to top');
   await act('pin').click();
   await expect(titles, 'above one that needs the owner').toHaveText([/Convert the video/, 'Fix the invoice', 'Rename the photos']);
-  await expect(groups).toHaveText(['Pinned', 'Needs you', 'Today']);
+  await expect(groups).toHaveText(['Pinned', 'Needs you', 'Working']);
   await expect(titles.first().locator('.pin-icon')).toBeVisible();
   await expect.poll(() => sent).toEqual([{ toggle_pin: true }]);
   await page.screenshot({ path: info.outputPath('work-pinned.png') });
@@ -417,7 +417,7 @@ test('a terminal is pinned to the top of the list from its menu, and unpinned', 
   await expect(act('pin')).toContainText('Unpin');
   await act('pin').click();
   await expect(titles).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
-  await expect(groups).toHaveText(['Needs you', 'Today', 'Older']);
+  await expect(groups).toHaveText(['Needs you', 'Working', 'Older']);
 });
 
 test('a terminal is tracked under a worker later, from its menu', async ({ page }) => {
@@ -854,4 +854,59 @@ test('an empty Home composer shows no expand button, a phone shows no resize mar
   else await expect(page.locator('#home-composer #peek-composer-grip')).toBeVisible();
   await input.fill('something to expand');
   await expect(page.locator('#home-composer #peek-input-expand'), 'text brings the expand button back').toBeVisible();
+});
+
+// Owner, 2026-12-25: "make sure the status of scratch workers on the sidebar is
+// correct and up to date, and it moves appropriately", and idle "only when its
+// definitely done (rather than waiting on something from the user, which should
+// be clear)".
+test('a terminal says whether it needs you, is working or is done, and moves between them', async ({ page }, info) => {
+  await boot(page, 'work');
+  const set = (row: any) => page.evaluate(r => { const w = window as any, l = w.eval('sessions'), i = l.findIndex((x: any) => x.name === 'zz-photos');
+    l[i] = { name: 'zz-photos', dir: '/tmp/zz', flags: '', steering: [], tags: [], running: true, isolated: true, work: true, work_title: 'Rename the photos', last_activity: Date.now() / 1000 - 60, work_ended_at: Date.now() / 1000 - 30, ...r };
+    w._homeRenderWork(); }, row);
+  const row = page.locator('#home-list [data-work="zz-photos"].home-row');
+  const group = () => row.evaluate(e => { let n: Element | null = e.parentElement; while (n && !n.classList.contains('home-group')) n = n.previousElementSibling; return n!.textContent; });
+  const is = async (state: any, g: string, line: RegExp) => { await set(state); await expect(row.locator('.home-row-snip')).toHaveText(line); expect(await group()).toBe(g); };
+  await is({ status: 'active' }, 'Working', /^Working since /);
+  await is({ status: 'waiting', waiting_reason: 'owner', owner_block: { card: '', ask: 'Should I land it?', source: 'asked' } }, 'Needs you', /^Waiting for you · Should I land it\?$/);
+  await page.screenshot({ path: info.outputPath('work-asks.png') });
+  await is({ status: 'waiting', waiting_reason: 'owner', owner_block: { card: '', ask: 'Next I\'ll rerun the tests.', source: 'partway' } }, 'Needs you', /^Stopped partway · Next I'll rerun the tests\.$/);
+  await is({ status: 'blocked' }, 'Needs you', /^Waiting for your OK since /);
+  await is({ status: 'api_error' }, 'Needs you', /^Stopped on an error /);
+  await is({ status: 'active', activity: 'background_shell', background_jobs: [{ label: 'build.sh', elapsed_s: 120, waiting: false }] }, 'Working', /^Waiting on build · /);
+  await is({ status: 'idle', landing: 1, landing_step: { step: 'merging' } }, 'Working', /^Merging$/);
+  await is({ status: 'idle' }, 'Today', /^Done \d+:\d\d [AP]M$/);
+  await is({ status: 'idle', work_idle_minutes: 10 }, 'Today', /^Done .* · closes \d+:\d\d [AP]M$/);
+  await page.screenshot({ path: info.outputPath('work-done.png') });
+  await is({ running: false, status: 'stopped', last_activity: 1, work_ended_at: 1 }, 'Older', /^Stopped /);
+  expect(await page.evaluate(() => (window as any)._needsInputSessions().length), 'its question stays in Home, not the triage count').toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('a worker link inside a terminal opens that worker on the page, not inside the terminal', async ({ page }) => {
+  await boot(page, 'work');
+  if (narrow(page)) return;   // a phone opens the worker view itself, with no page inside the page
+  await page.evaluate(() => (window as any)._workOpen('zz-photos'));
+  const pane = page.frameLocator('#home-term'), inner = () => page.frames().find(f => f.url().includes('peekEmbed='))!;
+  await expect(pane.locator('#peek-title')).toHaveText('Rename the photos', { timeout: 20_000 });
+  const link = (html: string) => inner().evaluate(h => { document.getElementById('zz-link')?.remove(); const d = document.createElement('div'); d.id = 'zz-link'; d.style.cssText = 'position:fixed;top:0;left:0;z-index:99999;background:#fff'; d.innerHTML = h; document.body.appendChild(d); }, html);
+  const back = async () => { await page.evaluate(() => (window as any).closePeek()); await expect(page.locator('#home-term')).toBeVisible(); };
+  // A worker's name in what the terminal said, a deep link, and code that opens a worker.
+  for (const html of ['<a href="#peek=zz-crm" class="md-worker-link wk-name-link" data-worker="zz-crm" onclick="return _wkNameLinkClick(event,this)">zz-crm</a>',
+    '<a href="' + new URL('/#peek=zz-crm', page.url()).href + '">zz-crm</a>', '<button onclick="openPeek(\'zz-crm\')">zz-crm</button>']) {
+    await link(html);
+    await pane.locator('#zz-link > *').click();
+    const direct = page.locator('#peek-overlay.active #peek-title'), ask = pane.locator('.mtc-term');
+    await expect.poll(async () => await direct.isVisible() || await ask.isVisible()).toBe(true);
+    if (!(await direct.isVisible())) await ask.click();   // a mention opens its small card first
+    await expect(direct).toHaveText('zz-crm');
+    await expect(pane.locator('#peek-title'), 'the terminal still shows itself').toHaveText('Rename the photos');
+    await back();
+  }
+  // Another terminal is picked in the list beside it.
+  await link('<button onclick="openPeek(\'zz-ask\')">zz-ask</button>');
+  await pane.locator('#zz-link > *').click();
+  await expect(page.locator('#home-list .home-line.on')).toContainText('Fix the invoice');
+  await expect(pane.locator('#peek-title')).toHaveText('Fix the invoice', { timeout: 20_000 });
 });
