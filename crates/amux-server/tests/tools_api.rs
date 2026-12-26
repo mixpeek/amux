@@ -36,6 +36,11 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     std::env::set_var("HOME", dir.path());
     std::env::remove_var("AMUX_REPO_DIR");
     std::env::remove_var("AMUX_REPO");
+    // The dashboard address the requests below use. Unset, the port is 8823 and the
+    // apps port after it is 8824, which reads as the dashboard's own.
+    std::env::set_var("AMUX_RS_PORT", "8824");
+    std::env::remove_var("AMUX_APPS_PORT");
+    std::env::remove_var("AMUX_APPS_URL");
     let state = AppState {
         store: Arc::new(Store::open(&dir.path().join("amux-test.db")).unwrap()),
         started: std::time::Instant::now(),
@@ -73,7 +78,7 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     let fig = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "figcraft").unwrap();
     assert_eq!(fig["web"], true);
     let web_url = fig["web_url"].as_str().expect("an installed browser build has an address").to_string();
-    assert!(web_url.starts_with("https://mac.example.ts.net:") && web_url.ends_with("/figcraft/"), "{web_url}");
+    assert!(web_url.starts_with("https://mac.example.ts.net:8825/") && web_url.ends_with("/figcraft/"), "{web_url}");
     assert!(!web_url.starts_with("https://mac.example.ts.net:8824/"), "the dashboard's own origin: {web_url}");
     let deck = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft").unwrap();
     assert_eq!(deck["web"], false);

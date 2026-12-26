@@ -2,7 +2,7 @@
 // dashboard's, and may reach its own files and nothing else (api/tools.rs,
 // docs/design/external-tools.md "Where an app's page runs"; mixpeek-security,
 // 2026-12-25). This app tries every way out it knows from the real server.
-import { test, expect } from './fixtures';
+import { test, expect, allowUnusedRoute } from './fixtures';
 import fs from 'fs';
 import path from 'path';
 import { appShell, inApp, seedCraftFixture } from './craft-fixture';
@@ -20,6 +20,7 @@ test('a hostile app reaches neither the dashboard, another app nor the internet'
   const left: string[] = [];
   page.on('request', r => { if (/example\.com/.test(r.url())) left.push(r.url()); });
   await page.route(/example\.com/, r => r.fulfill({ body: 'outside' }));
+  allowUnusedRoute(page, /example\.com/);   // unused is the pass: the policy stops each attempt before it is a request
   await page.goto('/');
   const at = page.url();
   await page.evaluate(() => (window as any)._toolsList(true));
