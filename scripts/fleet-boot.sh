@@ -253,5 +253,16 @@ else
   log "verdict skipped — server never answered, so 'still down' could not be distinguished from 'unreadable'"
 fi
 
+# A reopened conversation sits at its prompt, so a turn the restart cut off stays
+# lost until someone asks for it again. After the crash of 2026-12-26 the owner
+# typed "continue" into workers by hand. The wait lets workers that pick their
+# own work back up do so first: those are left alone. AMUX_FLEET_BOOT_BASE means
+# a test's stub server, which has no work to resume.
+if (( server_up == 1 )) && [[ -z "${AMUX_FLEET_BOOT_BASE:-}" ]]; then
+  sleep "${AMUX_FLEET_BOOT_RESUME_WAIT:-180}"
+  AMUX_BIN="$AMUX_BIN" python3 "$(dirname "${BASH_SOURCE[0]}")/crash-resume.py" --send >> "$LOG" 2>&1 \
+    || log "WARN: crash-resume did not finish cleanly; see the lines above"
+fi
+
 log "=== fleet-boot done ==="
 exit "$rc"

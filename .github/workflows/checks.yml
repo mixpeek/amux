@@ -1466,6 +1466,7 @@ jobs:
           # is the control that keeps A honest (agreement must stay silent and
           # green), and F separates a genuine `0 started` from a failed parse.
           ./scripts/test-fleet-boot-divergence.sh
+          python3 ./scripts/test-crash-recovery.py
           # AF-498: a LaunchAgent loads at GUI LOGIN, not at boot, so an
           # unattended reboot (an OS auto-update overnight) leaves every worker
           # down until a human sits down. fleet-boot's log begins when it RUNS,
