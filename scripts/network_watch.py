@@ -133,6 +133,15 @@ def is_loopback(addr: str) -> bool:
     return addr.startswith("127.") or addr in ("::1", "[::1]", "localhost")
 
 
+def is_tailnet(addr: str) -> bool:
+    """A Tailscale address (100.64.0.0/10, or Tailscale's fd7a:115c:a1e0::/48)."""
+    a = addr.strip("[]")
+    if a.lower().startswith("fd7a:115c:a1e0:"):
+        return True
+    m = re.match(r"100\.(\d+)\.", a)
+    return bool(m) and 64 <= int(m.group(1)) <= 127
+
+
 def is_private(addr: str) -> bool:
     a = addr.strip("[]")
     if is_loopback(a) or a.startswith(("10.", "192.168.", "169.254.", "fe80:", "fd", "fc")):
@@ -434,9 +443,12 @@ def evaluate(snap: dict, base: dict, reqs: dict) -> list[dict]:
         # An empty client_ip is a request with no socket: the server calling its own
         # router in-process (the event dispatcher running a schedule, 12-09). It never
         # crossed the network, so it is no client; its refusals still count below.
-        # Without the tailnet probe the peer list is unknown, so every tailnet
-        # client would read as unknown; the summary names the gap instead.
-        if ip and not is_loopback(ip) and not snap.get("tailnet_error") and ip not in reqs["peer_ips"]:
+        # Without the tailnet probe the peer list is unknown, so a tailnet
+        # client cannot be judged; the summary names the gap, and main holds
+        # the cursor so these requests are judged once the probe answers.
+        # Any other address is still judged.
+        unjudged = snap.get("tailnet_error") and is_tailnet(ip or "")
+        if ip and not is_loopback(ip) and not unjudged and ip not in reqs["peer_ips"]:
             out.append({"key": f"client:{ip}", "kind": "UNKNOWN-CLIENT", "ip": ip, "n": n, "fails": fails})
         if (fails or 0) >= AUTH_FAIL_BURST:
             # Keyed by hour so a continuing burst reports again, at most hourly.
@@ -566,7 +578,9 @@ def main() -> int:
            else f"{len(snap['peers'])} tailnet nodes, ")
         + f"{len(snap['egress'])} processes with public egress (lsof {snap.get('lsof_s', 0):.0f}s), firewall {snap['firewall']}, "
         f"{len(reqs['clients'])} clients in the request window ({reqs['db']}), "
-        f"{len(rows)} anomalies, {len(fresh)} unseen" + (" (baseline recorded)" if first else "")
+        f"{len(rows)} anomalies, {len(fresh)} unseen"
+        + ((" (baseline deferred until the tailnet answers)" if snap.get("tailnet_error") and not base.get("peers")
+            else " (baseline recorded)") if first else "")
     )
     for r in fresh:
         print("  " + line(r))
@@ -579,7 +593,7 @@ def main() -> int:
         body += "\nTriage per docs/security/NETWORK-WATCH.md; --rebaseline once one is accepted as normal."
         if dry:
             print(body)
-            return 0
+            return 2 if snap.get("tailnet_error") else 0
         try:
             p = subprocess.run([AMUX, "send", WORKER, "--no-board", "--stdin"], input=body,
                                text=True, capture_output=True, timeout=60)
@@ -590,10 +604,13 @@ def main() -> int:
             print(f"network watch found {len(fresh)} but could not deliver: {why}", file=sys.stderr)
             return 3
     if not dry:
-        if first:
+        # A first baseline taken without the tailnet would record no peers and
+        # flag every node on the next healthy run; take it then instead.
+        if first and not (snap.get("tailnet_error") and not base.get("peers")):  # same test as the summary
             save("baseline.json", base)
         save("seen.json", remember(seen, [r["key"] for r in rows], time.time()))
-        save("cursor.json", {"ts": reqs["newest"]})
+        if not snap.get("tailnet_error"):
+            save("cursor.json", {"ts": reqs["newest"]})
     if snap.get("tailnet_error"):
         print(f"network watch ran without the tailnet probe: {snap['tailnet_error']}", file=sys.stderr)
         return 2

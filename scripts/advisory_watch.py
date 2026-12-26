@@ -283,13 +283,13 @@ def fetch_main(repo: Path) -> None:
     try:
         git(repo, "fetch", "-q", "origin", "main")
         return
-    except CouldNotRun as first:
+    except (CouldNotRun, subprocess.TimeoutExpired) as first:  # a hung helper times out
         alt = ssh_url(git(repo, "remote", "get-url", "origin"))
         if not alt:
             raise
         try:
             git(repo, "fetch", "-q", alt, "+main:refs/remotes/origin/main")
-        except CouldNotRun:
+        except (CouldNotRun, subprocess.TimeoutExpired):
             raise first from None
         print(f"advisory watch: {repo.name}: HTTPS fetch failed ({first}); fetched over SSH instead",
               file=sys.stderr)

@@ -139,6 +139,34 @@ class TailnetProbeFails(unittest.TestCase):
         reqs = {"clients": [("100.64.0.1", 50, 0, None)], "peer_ips": set(), "newest": 0, "db": "x"}
         kinds = [r["kind"] for r in nw.evaluate(snap, {"peers": [], "egress": [], "listeners": []}, reqs)]
         self.assertNotIn("UNKNOWN-CLIENT", kinds)
+        # A client outside the tailnet is still judged during the gap.
+        reqs["clients"] = [("192.168.1.50", 5, 0, None)]
+        keys = [r["key"] for r in nw.evaluate(snap, {"peers": [], "egress": [], "listeners": []}, reqs)]
+        self.assertIn("client:192.168.1.50", keys)
+
+    def test_a_run_during_the_gap_holds_the_cursor_and_takes_no_first_baseline(self):
+        import json, shutil
+        state = Path(tempfile.mkdtemp())
+        real = (nw.STATE, nw.requests_since, nw.github_nets_from_meta, nw.AMUX)
+        nw.STATE = state
+        nw.requests_since = lambda since, ips: {"clients": [], "newest": 999.0, "peer_ips": ips, "db": "x"}
+        nw.github_nets_from_meta = lambda: []
+        nw.AMUX = "/usr/bin/true"  # a listener anomaly must not reach a real send
+        saved_argv = sys.argv
+        sys.argv = ["network_watch.py"]
+        try:
+            import io, contextlib
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(nw.main(), 2)
+            self.assertIn("baseline deferred", out.getvalue())
+            self.assertFalse((state / "baseline.json").exists(), "no first baseline without the tailnet")
+            self.assertFalse((state / "cursor.json").exists(), "the cursor is held")
+            self.assertTrue((state / "seen.json").exists())
+        finally:
+            nw.STATE, nw.requests_since, nw.github_nets_from_meta, nw.AMUX = real
+            sys.argv = saved_argv
+            shutil.rmtree(state, ignore_errors=True)
 
     def test_a_rebaseline_during_the_gap_keeps_the_accepted_peers(self):
         snap = nw.collect()
