@@ -31995,6 +31995,66 @@ function _peekClearInput() {
   );
 }
 
+// SCHEDULE SEND (owner, 2026-12-26: "schedule out work so i want to send a command later it should be
+// visible in the scheduler tab global if its a scratch worker or a scratch worker that hasnt been
+// created yet and/or tied to a named worker"). The composer's text becomes a one-off amux schedule,
+// listed in the Scheduler tab like any other. To a worker that exists (this one, the open Home Work
+// terminal, or any named worker) it is a prompt schedule (kind tmux) on that worker. To a terminal
+// not made yet it is a shell schedule that runs `amux work` when it fires, owned by the worker it is
+// tracked under (so it runs as that worker and the terminal is filed as its job), or by nobody.
+function _schedSendTarget() {
+  const inp = document.getElementById('peek-cmd-input');
+  const docked = !!inp?.closest('.composer-docked');
+  if (!docked) return peekSession || '';
+  return (typeof _home !== 'undefined' && _home.mode === 'work' && _home.term) ? _home.term : '';
+}
+function _schedSendLocal(ms) {
+  const d = new Date(ms), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+async function _schedSendOpen() {
+  const inp = document.getElementById('peek-cmd-input');
+  const text = (inp?.value || '').trim();
+  if (!text) { showToast('Type the message to schedule first'); try { inp?.focus(); } catch (e) {} return; }
+  if (typeof peekFiles !== 'undefined' && peekFiles.length) { showToast('A scheduled send carries text only; remove the attachments first'); return; }
+  const here = _schedSendTarget();
+  const NEW = ':new';   // no worker name holds a colon
+  const named = _workHosts().filter(w => w !== here);
+  const opt = (v, label, sel) => '<option value="' + esc(v) + '"' + (sel ? ' selected' : '') + '>' + esc(label) + '</option>';
+  const ok = await showFormModal('Schedule send',
+    '<label class="outcome-field">When<input id="sched-send-at" class="input" type="datetime-local" value="' + _schedSendLocal(Date.now() + 3600e3) + '" min="' + _schedSendLocal(Date.now()) + '"></label>'
+    + '<label class="outcome-field">Send to<select id="sched-send-to" class="input" onchange="document.getElementById(\'sched-send-track-row\').hidden=this.value!==\'' + escJs(NEW) + '\'">'
+    + (here ? opt(here, here + ' (this one)', true) : '')
+    + opt(NEW, 'A new Home Work terminal', !here)
+    + (named.length ? '<optgroup label="Workers">' + named.map(w => opt(w, w, false)).join('') + '</optgroup>' : '')
+    + '</select></label>'
+    + '<label class="outcome-field" id="sched-send-track-row"' + (here ? ' hidden' : '') + '>Track under<select id="sched-send-track" class="input">' + opt('', 'No worker', true)
+    + _workHosts().map(w => opt(w, w, false)).join('') + '</select></label>'
+    + '<div class="ui-help">It shows in the Scheduler tab until it runs.</div>', 'Schedule');
+  if (!ok) return;
+  const at = document.getElementById('sched-send-at').value;
+  const to = document.getElementById('sched-send-to').value;
+  const track = document.getElementById('sched-send-track').value;
+  if (!at || new Date(at).getTime() <= Date.now()) { showToast('Pick a time in the future'); return; }
+  const gist = text.replace(/\s+/g, ' ').slice(0, 60);
+  let body;
+  if (to === NEW) {
+    // A heredoc keeps the text byte for byte; its end word cannot appear in the text.
+    let end = 'AMUX_TASK';
+    while (text.split('\n').some(l => l.trim() === end)) end += '_X';
+    body = { title: 'New Home Work' + (track ? ' for ' + track : '') + ': ' + gist, session: track, kind: 'shell', once: at,
+      command: 'amux work ' + (track ? '--for ' + track + ' ' : '') + "- <<'" + end + "'\n" + text + '\n' + end };
+  } else {
+    body = { title: 'Send to ' + to + ': ' + gist, session: to, kind: 'tmux', once: at, command: text };
+  }
+  const r = await _homeJson('/api/schedules', { method: 'POST', body: JSON.stringify(body) });
+  if (!r.ok) { showToast('Not scheduled: ' + (r.v.error || r.v.detail || 'please try again')); return; }
+  inp.value = ''; inp.style.height = 'auto';
+  _draftClear(_peekComposerTarget());
+  try { window._clientDebug?.('schedule', { verdict: 'composer_send_scheduled', target: to === NEW ? 'new_work' : 'worker', tracked: !!track, measured: true, n_considered: 1 }); } catch (e) { console.warn('[schedule] verdict=composer_send_scheduled not sent', e); }
+  showToast('Scheduled for ' + new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' (Scheduler tab' + (r.v.id ? ', ' + r.v.id : '') + ')');
+}
+
 function clearPeekFiles() {
   peekFiles = peekFiles.filter(f => {
     if (!_cancelUpload(f)) return true;
