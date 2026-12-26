@@ -23,7 +23,9 @@ const uiToken = async () => ui ||= (/_AMUX_UI_TOKEN\s*=\s*['"]([^'"]+)/.exec(JSO
 const call = async (m, p, b) => amux.req(m, p, b, 60000, { ...owner(), 'X-Amux-UI-Token': await uiToken() });
 const post = (n, verb, b = {}) => call('POST', `/api/${verb === 'pause' || verb === 'resume' ? 'workers' : 'sessions'}/${n}/${verb}`, b);
 const ok2 = r => r.status >= 200 && r.status < 300 && r.body?.ok !== false;
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// A finished process nobody has collected still answers a signal, and in a container the
+// first process never collects any.
+const alive = pid => { try { process.kill(pid, 0); } catch { return false; } try { return !/^Z/.test(execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()); } catch { return false; } };
 // The `tmux` the server itself uses: amux's own where it is installed.
 const own = path.join(amux.home, 'shims/rmux/tmux');
 const terminals = () => { try { return execFileSync(fs.existsSync(own) ? own : 'tmux', ['list-sessions', '-F', '#{session_name}'], { env: amux.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean); } catch { return []; } };

@@ -68,6 +68,22 @@ pub fn fleet(env: &Env) -> PathBuf {
     short(home_folder(env))
 }
 
+/// This account's shell, as tmux finds it when `SHELL` is not set (a service, a container).
+/// /bin/sh instead put a shell in a shell on Linux: dash does not replace itself with the
+/// last command, so ending "the program" ended the shell its terminal should fall back to.
+fn login_shell() -> String {
+    let mut b = [0 as libc::c_char; 4096];
+    // SAFETY: getpwuid_r fills the struct and the buffer it points into, both of this frame.
+    unsafe {
+        let (mut p, mut found): (libc::passwd, *mut libc::passwd) = (std::mem::zeroed(), std::ptr::null_mut());
+        if libc::getpwuid_r(uid(), &mut p, b.as_mut_ptr(), b.len(), &mut found) == 0 && !found.is_null() && !p.pw_shell.is_null() {
+            let s = std::ffi::CStr::from_ptr(p.pw_shell).to_string_lossy();
+            if s.starts_with('/') && Path::new(&*s).is_file() { return s.into_owned() }
+        }
+    }
+    "/bin/sh".into()
+}
+
 fn uid() -> u32 {
     // SAFETY: reads this process's user id.
     unsafe { libc::getuid() }
@@ -93,7 +109,7 @@ fn verb(v: &str) -> Option<&'static str> {
         "kill-pane", "kill-server", "kill-session", "kill-window", "list-clients", "list-panes", "list-sessions", "list-windows", "load-buffer",
         "new-session", "paste-buffer", "pipe-pane", "refresh-client", "rename-session", "rename-window", "resize-window", "respawn-pane",
         "run-shell", "select-pane", "select-window", "send-keys", "set-buffer", "set-environment", "set-option", "set-window-option",
-        "show-buffer", "show-environment", "show-options", "sleep-session", "start-server"];
+        "show-buffer", "show-environment", "show-options", "sleep-session", "start-server", "update-host"];
     const SHORT: &[(&str, &str)] = &[("a", "attach-session"), ("attach", "attach-session"), ("at", "attach-session"), ("new", "new-session"), ("ls", "list-sessions"),
         ("lsp", "list-panes"), ("lsw", "list-windows"), ("lsc", "list-clients"), ("has", "has-session"), ("send", "send-keys"), ("capturep", "capture-pane"),
         ("display", "display-message"), ("set", "set-option"), ("setw", "set-window-option"), ("show", "show-options"), ("setenv", "set-environment"),
@@ -254,8 +270,8 @@ fn single(dir: &Path, said: &Path, is_fleet: bool, a: &[String], env: &Env, inpu
             let tx = tx.clone();
             s.spawn(move || {
                 let got = call(dir, n, &["display-message", "-p", f], Duration::from_secs(2));
-                let line = match got { Ok((0, b)) => Some(b), _ => { eprintln!("rmux: {n} did not answer"); None } };
-                if tx.send((i, line)).is_err() { eprintln!("rmux: nobody waits for {n}"); }
+                let line = match got { Ok((0, b)) => Some(b), _ => { crate::say!("rmux: {n} did not answer"); None } };
+                if tx.send((i, line)).is_err() { crate::say!("rmux: nobody waits for {n}"); }
             });
         });
         drop(tx);
@@ -292,6 +308,10 @@ fn single(dir: &Path, said: &Path, is_fleet: bool, a: &[String], env: &Env, inpu
             };
         }
         "run-shell" => return run_shell(dir, said, rest, env),
+        "update-host" => {
+            let Some(t) = t else { return fail("usage: update-host -t NAME") };
+            return match program().and_then(|p| crate::update(dir, &t, &p)) { Ok((0, b)) => good([b, b"\n".to_vec()].concat()), Ok((_, b)) => fail(String::from_utf8_lossy(&b)), Err(e) => fail(e) };
+        }
         "set-option" | "set-window-option" if rest.iter().any(|x| x.starts_with("-g") || x == "-s") => return set_default(dir, said, rest),
         "show-options" => return good(defaults(dir).iter().map(|(k, v)| format!("{k} {v}\n")).collect::<String>()),
         "set-buffer" | "load-buffer" | "delete-buffer" | "show-buffer" | "paste-buffer" => return buffer(dir, said, v, rest, t, input),
@@ -351,7 +371,7 @@ fn ask(dir: &Path, name: &str, a: &[String]) -> Out {
 
 /// End one terminal of several. One that does not answer is named, and the rest still end.
 fn end(dir: &Path, n: &str) {
-    if let Err(e) = call(dir, n, &["kill-session"], ANSWER) { eprintln!("rmux verdict=terminal_not_ended terminal={n} error={e}"); }
+    if let Err(e) = call(dir, n, &["kill-session"], ANSWER) { crate::say!("rmux verdict=terminal_not_ended terminal={n} error={e}"); }
 }
 
 /// The fleet is every worker. No command line ends it.
@@ -362,7 +382,7 @@ fn refuse(env: &Env, what: &str) -> Out {
     let wrote = std::fs::create_dir_all(format!("{home}/logs"))
         .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(format!("{home}/logs/tmux-fleet-shim.log")))
         .and_then(|mut f| f.write_all(line.as_bytes()));
-    if let Err(e) = wrote { eprintln!("rmux verdict=refusal_not_logged error={e}"); }
+    if let Err(e) = wrote { crate::say!("rmux verdict=refusal_not_logged error={e}"); }
     Out { code: 64, out: vec![], err: format!("amux: refused `tmux {what}`. It would stop every worker.\nName your own set of terminals instead: tmux -L <name> {what}\n").into_bytes() }
 }
 
@@ -489,6 +509,7 @@ fn create(dir: &Path, said: &Path, a: &[String], env: &Env) -> Out {
     let mut child: Env = if dir == fleet(env) { clean(env) } else { env.clone() };
     for k in ["TMUX", "TMUX_PANE", "XPC_SERVICE_NAME", "XPC_FLAGS", "OLDPWD", "_"] { child.remove(k); }
     child.insert("PWD".into(), cwd.clone());
+    if !child.get("SHELL").is_some_and(|s| s.starts_with('/')) { child.insert("SHELL".into(), login_shell()); }
     let argv = host::command(argv, child.get("SHELL"));
     let id = format!("{:x}{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
     let job = format!("io.amux.rmux.{}.{id}", name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_".contains(c) { c } else { '_' }).collect::<String>());
@@ -547,7 +568,7 @@ fn launch(exe: &Path, spec: &Path, err: &Path, job: &str, dir: &Path) -> std::io
     if ok { return Ok(()) }
     // No login session (ssh to a Mac nobody is logged in to): it still starts, in
     // the caller's CPU share.
-    eprintln!("rmux verdict=launchd_refused job={job}");
+    crate::say!("rmux verdict=launchd_refused job={job}");
     detached(Command::new(exe), spec, err)
 }
 
@@ -599,10 +620,10 @@ fn host_main(file: &str) -> i32 {
 }
 
 fn host_from(file: &str, read: std::io::Result<Vec<u8>>) -> i32 {
-    let w = match read { Ok(b) => wire::split(&b), Err(e) => { eprintln!("{file}: {e}"); return 1 } };
+    let w = match read { Ok(b) => wire::split(&b), Err(e) => { crate::say!("{file}: {e}"); return 1 } };
     let n: usize = w.get(9).and_then(|n| n.parse().ok()).unwrap_or(0);
     let own: usize = w.get(11 + n).and_then(|n| n.parse().ok()).unwrap_or(usize::MAX);
-    if n == 0 || own == usize::MAX || w.len() < 12 + n + own { eprintln!("the terminal's description is incomplete"); return 1 }
+    if n == 0 || own == usize::MAX || w.len() < 12 + n + own { crate::say!("the terminal's description is incomplete"); return 1 }
     let pairs = |w: &[String]| w.iter().filter_map(|e| e.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let size = |i: usize, d: u16| w[i].parse().ok().filter(|v| *v > 0).unwrap_or(d);
     let spec = host::Spec {
@@ -611,7 +632,7 @@ fn host_from(file: &str, read: std::io::Result<Vec<u8>>) -> i32 {
         said: file.into(), job: Some(w[8].clone()), argv: w[11..11 + n].to_vec(), fleet: w[10] == "1",
         env: pairs(&w[12 + n..12 + n + own]), base: pairs(&w[12 + n + own..]),
     };
-    match host::main(spec) { Ok(()) => 0, Err(e) => { eprintln!("{e}"); 1 } }
+    match host::main(spec) { Ok(()) => 0, Err(e) => { crate::say!("{e}"); 1 } }
 }
 
 /// This program under the name `tmux`, or as `rmux-host`. None for anything else.
@@ -619,7 +640,14 @@ pub fn main_if_called() -> Option<i32> {
     let mut a = std::env::args();
     let me = a.next()?;
     let args: Vec<String> = a.collect();
-    if args.first().map(String::as_str) == Some("rmux-host") { return Some(host_main(args.get(1)?)) }
+    if args.first().map(String::as_str) == Some("rmux-host") {
+        let fd = args.get(2).and_then(|f| f.parse().ok());
+        return Some(match (args.get(1)?.as_str(), fd) {
+            ("--can-take", Some(fd)) => match crate::handover::Live::load(fd) { Ok(_) => { println!("yes"); 0 } Err(e) => { println!("{e}"); 1 } },
+            ("--take", Some(fd)) => match crate::handover::Live::load(fd).and_then(host::take) { Ok(()) => 0, Err(e) => { crate::say!("rmux verdict=takeover_failed error={e}"); 1 } },
+            (file, _) => host_main(file),
+        });
+    }
     if Path::new(&me).file_name()? != "tmux" { return None }
     let env = environment();
     // A person's `tmux` with no words, `new -s x` without -d, or an attach.
@@ -631,11 +659,11 @@ pub fn main_if_called() -> Option<i32> {
         if let (Some(n), true, Some(bin)) = (&n, dir == fleet(&env), old::tmux()) {
             if !socket(&dir, n).exists() && old::has(bin, n) {
                 use std::os::unix::process::CommandExt;
-                eprintln!("{}", Command::new(bin).args(&args).exec());
+                crate::say!("{}", Command::new(bin).args(&args).exec());
                 return Some(1);
             }
         }
-        return Some(n.map_or_else(|| { eprintln!("no sessions"); 1 }, |n| attach(&dir, &n)));
+        return Some(n.map_or_else(|| { crate::say!("no sessions"); 1 }, |n| attach(&dir, &n)));
     }
     // SAFETY: asks whether stdin is a terminal.
     if v == Some("new-session") && !p.rest.iter().any(|x| x == "-d") && unsafe { libc::isatty(0) } == 1 {
@@ -656,12 +684,12 @@ pub fn main_if_called() -> Option<i32> {
 
 /// A person's view. `C-b d` or `C-a d` leaves it; everything else is typed.
 fn attach(dir: &Path, name: &str) -> i32 {
-    let Ok(mut s) = UnixStream::connect(socket(dir, name)) else { eprintln!("can't find session: {name}"); return 1 };
-    if let Err(e) = wire::send(&mut s, 0, b"attach-session") { eprintln!("{e}"); return 1 }
+    let Ok(mut s) = UnixStream::connect(socket(dir, name)) else { crate::say!("can't find session: {name}"); return 1 };
+    if let Err(e) = wire::send(&mut s, 0, b"attach-session") { crate::say!("{e}"); return 1 }
     // SAFETY: plain terminal calls on this process's own stdin.
     let old = unsafe {
         let mut t: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(0, &mut t) != 0 { eprintln!("open terminal failed: not a terminal"); return 1 }
+        if libc::tcgetattr(0, &mut t) != 0 { crate::say!("open terminal failed: not a terminal"); return 1 }
         let mut r = t;
         libc::cfmakeraw(&mut r);
         libc::tcsetattr(0, libc::TCSANOW, &r);

@@ -10,6 +10,8 @@ pub struct Row {
     used: usize,
 }
 
+crate::state!(Row { cells, wrapped, used });
+
 impl Row {
     pub fn new(cols: u16) -> Self {
         Self {
@@ -19,7 +21,7 @@ impl Row {
         }
     }
 
-    fn cols(&self) -> u16 {
+    pub(crate) fn cols(&self) -> u16 {
         self.cells
             .len()
             .try_into()

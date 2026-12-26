@@ -67,6 +67,35 @@ unsent text or a wake-up stays until that is over (`verdict=rmux_move_held` says
 A worker stopped to move and not yet started is started before any other moves, also
 after a server restart (`verdict=rmux_move_finished`).
 
+## A new version under running workers
+
+A terminal keeps the program it began with, so a fix used to reach a worker only when it
+restarted. After a deploy the server now asks each terminal to go on as the new program
+(`update-host`, `rmux::handover`): the host writes its screen, history and settings to a
+file with no name and replaces itself by `exec`. It is the same process, so the pty, the
+worker, the socket, open connections and the launchd job stay.
+
+- The new program first reads the state in a process of its own. One that cannot is
+  never switched to, and the terminal goes on as it was.
+- The quietest terminal is tried first. If it does not come back with the same worker, no
+  other is touched until the next build (`terminal_update_stopped`).
+- A terminal someone is attached to waits (`terminal_update_held`).
+- A terminal from before this existed is updated when its worker next starts.
+- `amux resources` shows how many are on the installed version, and any that do not
+  answer. `AMUX_RMUX_UPDATE=0` turns it off.
+
+`crates/rmux/tests/handover.rs` replaces a program 25 times while its worker prints, is
+typed to and is read, and counts every line. `e2e/chaos/server-crash.mjs` does it to a
+server's workers.
+
+## After the machine restarts
+
+A restart ends every terminal. The records say which ran, and each worker's last report
+whether it was in a turn. Those are written to `run/cut-off` before the server listens;
+`amux start-all` starts them first, and each is told once that its turn was cut off
+(`worker_after_restart`). One that is not back in 15 minutes is named by `amux resources`.
+`fleet-boot.sh` asks again while any start fails. Isolated workers are not written to.
+
 ## Going back
 
 There is no switch: with one, half of amux would look in tmux and half in rmux, and a

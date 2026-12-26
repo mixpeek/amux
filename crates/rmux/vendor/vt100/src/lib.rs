@@ -48,6 +48,7 @@
 #![allow(clippy::type_complexity)]
 
 mod attrs;
+pub mod state;
 mod callbacks;
 mod cell;
 pub mod grid;

@@ -7,7 +7,20 @@
 //!
 //! Commands take tmux's own arguments, for the subset in `host::run`. A caller in
 //! Rust uses [`call`], which starts no process.
+/// A line on stderr, or nothing. `eprintln!` panics when stderr cannot be written: on a full
+/// disk the log failed, saying so failed, and the thread that read the program's output was
+/// gone, so the terminal stood still for good (2026-12-25).
+#[macro_export]
+macro_rules! say { ($($t:tt)*) => { $crate::said(format_args!($($t)*)) } }
+
+#[doc(hidden)]
+pub fn said(line: std::fmt::Arguments<'_>) -> bool {
+    use std::io::Write;
+    writeln!(std::io::stderr(), "{line}").is_ok()
+}
+
 pub mod front;
+pub mod handover;
 pub mod host;
 pub mod keys;
 pub mod log;
@@ -73,6 +86,12 @@ pub fn call(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> std::io
     wire::recv(&mut s)
 }
 
+/// Put `exe` in place of the program a terminal runs, under its worker. The answer is
+/// the new program's build. A host from before this could is told by "unknown command".
+pub fn update(dir: &Path, name: &str, exe: &Path) -> std::io::Result<Answer> {
+    call(dir, name, &["update-host", &exe.to_string_lossy()], Duration::from_secs(30))
+}
+
 fn records(dir: &Path) -> Vec<(i32, String)> {
     let mut v: Vec<(i32, String)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "run"))
@@ -94,6 +113,16 @@ pub fn alive(pid: i32) -> bool {
     pid > 0 && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
+/// Every terminal with a record here, running or not.
+pub fn recorded(dir: &Path) -> Vec<String> {
+    records(dir).into_iter().map(|r| r.1).collect()
+}
+
+/// The terminals whose process runs, whether or not they answer.
+pub fn living(dir: &Path) -> Vec<String> {
+    records(dir).into_iter().filter(|(p, _)| alive(*p)).map(|r| r.1).collect()
+}
+
 /// The terminals here, by name.
 pub fn names(dir: &Path) -> Vec<String> {
     records(dir).into_iter().filter(|(p, n)| alive(*p) && UnixStream::connect(socket(dir, n)).is_ok()).map(|r| r.1).collect()
@@ -110,14 +139,14 @@ pub fn crashed(dir: &Path) -> Vec<String> {
 pub fn remove(path: impl AsRef<Path>) {
     let p = path.as_ref();
     if let Err(e) = std::fs::remove_file(p) {
-        if e.kind() != std::io::ErrorKind::NotFound { eprintln!("rmux verdict=file_not_removed path={} error={e}", p.display()); }
+        if e.kind() != std::io::ErrorKind::NotFound { crate::say!("rmux verdict=file_not_removed path={} error={e}", p.display()); }
     }
 }
 
 /// End a connection both ways. The other side may have ended it first.
 pub(crate) fn hang_up(s: &std::os::unix::net::UnixStream) {
     if let Err(e) = s.shutdown(std::net::Shutdown::Both) {
-        if e.kind() != std::io::ErrorKind::NotConnected { eprintln!("rmux verdict=hang_up_failed error={e}"); }
+        if e.kind() != std::io::ErrorKind::NotConnected { crate::say!("rmux verdict=hang_up_failed error={e}"); }
     }
 }
 

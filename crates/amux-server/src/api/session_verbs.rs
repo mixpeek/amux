@@ -40415,7 +40415,9 @@ pub(crate) async fn retry_model_change(state: &AppState, name: &str, model: &str
 /// Deliver one config slash command to a pane that is not mid-turn and wait
 /// for its acknowledgement (answering the confirmation dialog).
 async fn deliver_hot_config_now(state: &AppState, name: &str, cmd: &str, ack: &str, before: String) -> HotOutcome {
-    let (sent, msg) = send_text(state, name, cmd, true, SendOrigin::Automation).await;
+    // A person chose this model or effort. Sent as amux's own it was refused by every
+    // isolated worker, and so each switch in a Home terminal restarted it (2026-12-25).
+    let (sent, msg) = send_text(state, name, cmd, true, SendOrigin::Owner).await;
     tracing::info!(session = name, cmd, sent, result = %msg, "hot config: delivered");
     if !sent {
         return HotOutcome::Failed(msg);

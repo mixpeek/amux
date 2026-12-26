@@ -287,12 +287,16 @@ pub(crate) fn per_job_disable_var(name: &str) -> String {
 ///   - a GLOBAL isolation switch (`AMUX_ISOLATED=1` / `AMUX_NO_FLEET=1`) - the
 ///     one knob a dev/test server sets ONCE to opt the whole process out;
 ///   - a PER-JOB `AMUX_<NAME>_SECS=0` opt-out, to silence one loop.
+///
+/// `AMUX_ISOLATED_RUN` names the jobs a test server runs all the same (commas between):
+/// only ones that stay inside its own home, as `terminal-recovery` does.
 pub(crate) fn isolation_reason_with<F: Fn(&str) -> Option<String>>(
     name: &str,
     get: F,
 ) -> Option<String> {
+    let wanted = get("AMUX_ISOLATED_RUN").is_some_and(|v| v.split(',').any(|j| j.trim() == name));
     for var in ["AMUX_ISOLATED", "AMUX_NO_FLEET"] {
-        if get(var).as_deref().map(str::trim) == Some("1") {
+        if !wanted && get(var).as_deref().map(str::trim) == Some("1") {
             return Some(format!("{var}=1"));
         }
     }
@@ -642,6 +646,12 @@ mod tests {
     fn isolation_reason_reads_both_switches_with_negative_controls() {
         // Prod default: no switch set, so no job is suppressed.
         assert_eq!(isolation_reason_with("pane_size", |_| None), None);
+        // One named job runs in a test server; the others, and its own switch, hold.
+        let one = |k: &str| match k { "AMUX_ISOLATED" => Some("1".to_string()), "AMUX_ISOLATED_RUN" => Some("a, terminal-recovery".to_string()), _ => None };
+        assert_eq!(isolation_reason_with("terminal-recovery", one), None);
+        assert_eq!(isolation_reason_with("pane_size", one).as_deref(), Some("AMUX_ISOLATED=1"));
+        let off = |k: &str| if k == "AMUX_TERMINAL_RECOVERY_SECS" { Some("0".to_string()) } else { one(k) };
+        assert!(isolation_reason_with("terminal-recovery", off).is_some());
 
         // Global switches disable ANY job, and name themselves.
         let iso = |k: &str| (k == "AMUX_ISOLATED").then(|| "1".to_string());
