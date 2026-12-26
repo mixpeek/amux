@@ -470,7 +470,10 @@ async fn refresh(state: AppState, home: PathBuf) {
     let h = home.clone();
     let Ok((workers, receipts, deploys, keys, gh)) = tokio::task::spawn_blocking(move || {
         (data::read_workers(&h), data::read_receipts(&h, page::RECEIPT_DAYS).unwrap_or_default(), data::read_deploys(&h).unwrap_or_default(), data::read_logs(&h).keys(), data::github_now(&h)["runner_of"].clone())
-    }).await else { return };
+    }).await else {
+        tracing::error!(measured = false, n_considered = 0, verdict = "pipelines_search_unbuilt", "the records behind the Pipelines search could not be read, so it keeps its last index");
+        return;
+    };
     let Some(history) = data::history(&home, &workers, keys).await else {
         tracing::debug!(measured = false, n_considered = 0, verdict = "pipelines_search_waits_for_history", "the search index waits for the first read of main");
         return;
@@ -493,7 +496,13 @@ async fn refresh(state: AppState, home: PathBuf) {
             }
         }
         let i = Inputs { home: home.clone(), now, workers: workers.clone(), logs, deploys: deploys.clone(), receipts: receipts.clone(), runner_of: gh.clone(), open: open.clone(), asked: asked.clone(), apps: apps.clone(), patches: patches.clone() };
-        let Ok(mut x) = tokio::task::spawn_blocking(move || build(i)).await else { return };
+        let mut x = match tokio::task::spawn_blocking(move || build(i)).await {
+            Ok(x) => x,
+            Err(e) => {
+                tracing::error!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_search_unbuilt", "the Pipelines search index was not built, so it keeps its last one");
+                return;
+            }
+        };
         x.why = Some(why.iter().map(|w| w.to_string()).chain(answered.clone()).collect::<Vec<_>>().join(", ")).filter(|w| !w.is_empty());
         x.secs = began.elapsed().as_secs_f64();
         tracing::info!(target: "amux::pipelines", docs = x.docs.len(), files, secs = x.secs, measured = x.why.is_none(), n_considered = x.docs.len(), verdict = "pipelines_search_indexed", "the Pipelines search index was built");
@@ -641,7 +650,7 @@ fn passes(d: &Doc, k: &str, v: &str, x: &Look) -> Result<bool, String> {
         "landed" => match moment(v, x.now) { Some(t) => (DEPLOY..=LANDED).contains(&d.stage) && d.committed.is_some_and(|c| c >= t), None => return bad("use today, 24h or 7d") },
         "is" => match v {
             // What the Upcoming and Released lists hold, by the same rule (pipelines.rs `wants_state`).
-            "upcoming" => d.kind == "change" && ((2..=DEPLOY).contains(&d.stage) || d.failed_at.is_some_and(|t| x.now - t < 86400)),
+            "upcoming" => d.kind == "change" && ((2..=DEPLOY).contains(&d.stage) || d.failed_at.is_some_and(|t| x.now - t < page::STOPPED_STAYS_S)),
             "released" => d.kind == "change" && matches!(d.stage, LIVE | LANDED),
             "change" => d.kind == "change",
             "stuck" => d.stuck, "failed" | "stopped" => d.failed_at.is_some(), "waiting-on-me" | "on-me" => d.on_you, "live" => d.stage == LIVE, _ => return bad("it is stuck, failed or waiting-on-me") },
@@ -682,9 +691,15 @@ fn hit(d: &Doc, w: &Word, end: usize) -> Option<(i32, usize)> {
 /// `shown`: without it, only what was said to the change's own worker may be quoted.
 fn snippet(d: &Doc, x: &Index, w: &Word, part: usize, whole: bool) -> Option<Value> {
     let kept: String;
+    let mut msg = Value::Null;
     let whole: &str = match part {
         0 | 4 | 5 | 6 => return None,
-        2 | ELSEWHERE => { kept = d.keys.iter().filter_map(|k| x.said.get(k)).filter(|s| whole || s.worker == d.worker).map(|s| s.text.as_str()).find(|t| t.to_ascii_lowercase().contains(&w.text))?.to_string(); &kept }
+        2 | ELSEWHERE => {
+            let (k, s) = d.keys.iter().filter_map(|k| Some((k, x.said.get(k)?))).filter(|(_, s)| whole || s.worker == d.worker).find(|(_, s)| s.text.to_ascii_lowercase().contains(&w.text))?;
+            msg = json!(k);
+            kept = s.text.clone();
+            &kept
+        }
         _ => d.part(part),
     };
     let low = whole.to_ascii_lowercase();
@@ -693,7 +708,7 @@ fn snippet(d: &Doc, x: &Index, w: &Word, part: usize, whole: bool) -> Option<Val
     let to = whole[at..].char_indices().nth(w.text.chars().count() + 90).map_or(whole.len(), |(i, _)| at + i);
     let cut = |i: usize| (0..=i).rev().find(|j| whole.is_char_boundary(*j)).unwrap_or(0);
     let text = whole[cut(from)..cut(to)].split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(json!({"in": PARTS.get(part).map_or("your message", |p| p.1), "text": format!("{}{text}{}", if from > 0 { "\u{2026}" } else { "" }, if to < whole.len() { "\u{2026}" } else { "" })}))
+    Some(json!({"msg": msg, "in": PARTS.get(part).map_or("your message", |p| p.1), "text": format!("{}{text}{}", if from > 0 { "\u{2026}" } else { "" }, if to < whole.len() { "\u{2026}" } else { "" })}))
 }
 
 fn shown(d: &Doc, x: &Index, words: &[Word], end: usize, set: &Map<String, Value>, whole: bool, now: i64) -> Value {
@@ -943,6 +958,56 @@ fn suggest(q: &str, mine: &[&Doc], who: &Who) -> Vec<Value> {
 /// `GET /api/pipelines/search?q=`. `worker`, `group` and `repo` hold it to the page's own filters,
 /// `by`, `sort` and `base` lay it out ([`How`]), `open` shows one group whole, and `flat=N` answers
 /// with the best N in one list.
+/// The last look at an answer before it leaves: nothing said to a worker this caller may not read
+/// is in it. The search leaves those out itself, by the same rule ([`Viewer::sees`]); this is for
+/// the day it does not. Returns `(the change, the message)` of each thing taken out.
+fn stop_leaks(v: &mut Value, x: &Index, who: &Who) -> Vec<(String, String)> {
+    let may = |k: &str| x.said.get(k).is_some_and(|s| who.viewer.sees(who.workers, &s.worker));
+    let mut out = Vec::new();
+    match v {
+        Value::Array(rows) => {
+            rows.retain(|r| {
+                let id = r["id"].as_str().unwrap_or("");
+                let ok = r["kind"] != json!("message") || may(id);
+                if !ok {
+                    out.push((id.to_string(), id.to_string()));
+                }
+                ok
+            });
+            for r in rows {
+                out.extend(stop_leaks(r, x, who));
+            }
+        }
+        Value::Object(o) => {
+            let change = o.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            for (list, key) in [("messages", "id"), ("matched", "msg")] {
+                let Some(a) = o.get_mut(list).and_then(Value::as_array_mut) else { continue };
+                a.retain(|m| {
+                    // A quote with no message named is of something else, unless it says it is one.
+                    let (k, says) = (m[key].as_str(), list == "messages" || m["in"] == json!("your message"));
+                    let ok = k.map_or(!says, may);
+                    if !ok {
+                        out.push((change.clone(), k.unwrap_or("not named").to_string()));
+                    }
+                    ok
+                });
+            }
+            // A group by message is headed by its first words.
+            if let Some(k) = o.get("stage").and_then(Value::as_str).filter(|k| k.starts_with("MSG-") && !may(k)).map(str::to_string) {
+                if o.get("label").is_some_and(|l| *l != json!(k)) {
+                    out.push((String::new(), k.clone()));
+                    o.insert("label".into(), json!(k));
+                }
+            }
+            for (_, r) in o.iter_mut() {
+                out.extend(stop_leaks(r, x, who));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 pub(crate) async fn get(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let home = crate::config::amux_home();
     let had = current(&home);
@@ -969,7 +1034,13 @@ pub(crate) async fn get(State(state): State<AppState>, headers: HeaderMap, Query
         let one = |k: &str, of: &[&str]| get(k).filter(|v| of.contains(&v.as_str())).unwrap_or_default();
         let flat = q.get("flat").and_then(|n| n.parse::<usize>().ok()).map(|n| n.clamp(1, 50));
         let who = Who { viewer: &viewer, workers: &workers, priority: &set };
-        search(&x, &who, q.get("q").map(String::as_str).unwrap_or(""), &fixed, &How { open: q.get("open").cloned().unwrap_or_default(), flat, by: one("by", &GROUPS), sort: one("sort", &["best", "nearest", "waiting", "newest", "priority"]), base: one("base", &["upcoming", "released", "change"]) }, crate::config::now_f64() as i64)
+        let mut v = search(&x, &who, q.get("q").map(String::as_str).unwrap_or(""), &fixed, &How { open: q.get("open").cloned().unwrap_or_default(), flat, by: one("by", &GROUPS), sort: one("sort", &["best", "nearest", "waiting", "newest", "priority"]), base: one("base", &["upcoming", "released", "change"]) }, crate::config::now_f64() as i64);
+        let leaks = stop_leaks(&mut v, &x, &who);
+        if let Some((change, message)) = leaks.first() {
+            tracing::warn!(target: "amux::pipelines", viewer = viewer.name(), %change, %message, measured = true, n_considered = leaks.len(), verdict = "pipelines_search_leak_stopped",
+                "a Pipelines search was about to show words its viewer may not read; they were taken out");
+        }
+        v
     }).await;
     match answer {
         Ok(mut v) => {
@@ -1137,6 +1208,34 @@ mod tests {
         let v = ask_as(&x, &Viewer::worker("cloud", false), "hidden words");
         assert_eq!(v["total"], json!(0));
         assert!(!ask_as(&x, &Viewer::worker("cloud", false), "fix").to_string().contains("hidden words"));
+    }
+
+    #[test]
+    fn words_the_viewer_may_not_read_are_taken_out_of_a_finished_answer() {
+        let (x, w, set) = (sample(), workers(), Map::new());
+        // MSG-7 went to cloud, which anybody here may read; MSG-9 to an isolated worker.
+        let planted = || json!({"total": 2, "groups": [{"stage": "MSG-9", "label": "MSG-9: hidden words", "rows": [
+            {"id": "commit/1", "kind": "change", "subject": "fix: it", "messages": [{"id": "MSG-9", "text": "hidden words"}, {"id": "MSG-7", "text": "kanban"}],
+             "matched": [{"in": "your message", "msg": "MSG-9", "text": "hidden words"}, {"in": "your message", "text": "hidden words, unnamed"}, {"in": "file", "msg": null, "text": "a/b.rs"}]},
+            {"id": "MSG-9", "kind": "message", "subject": "hidden words", "messages": [], "matched": []}]}], "closest": {"rows": [{"id": "MSG-9", "kind": "message", "subject": "hidden words"}]}});
+        let peer = Viewer::worker("cloud", false);
+        let mut v = planted();
+        let out = stop_leaks(&mut v, &x, &Who { viewer: &peer, workers: &w, priority: &set });
+        assert!(!v.to_string().contains("hidden"), "{v}");
+        assert!(v.to_string().contains("kanban") && v.to_string().contains("a/b.rs"), "what it may read stays: {v}");
+        assert_eq!(out.len(), 6, "{out:?}");
+        assert!(out.iter().any(|(c, m)| c == "commit/1" && m == "MSG-9") && !format!("{out:?}").contains("hidden"), "the change and the key, never the words: {out:?}");
+        let me = Viewer::everyone();
+        let mut all = planted();
+        assert_eq!(stop_leaks(&mut all, &x, &Who { viewer: &me, workers: &w, priority: &set }).len(), 1, "the owner reads both; a quote that names nothing goes");
+        // And a real answer passes untouched, for the owner and for a worker.
+        for viewer in [&me, &peer] {
+            for q in ["kanban", "board", "fix", "hidden words", ""] {
+                let mut v = ask_as(&x, viewer, q);
+                let was = v.clone();
+                assert!(stop_leaks(&mut v, &x, &Who { viewer, workers: &w, priority: &set }).is_empty() && v == was, "{q}");
+            }
+        }
     }
 
     #[test]
