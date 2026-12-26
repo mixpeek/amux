@@ -10,7 +10,10 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/ut.XXXXXX")"; R="$T/root"; mkdir -p "$R"
 mkdir -p "$R/tmp.oldidle1" "$R/tmp.fresh0001" "$R/tmp.oldinuse1" "$R/other.keepme"
 echo x > "$R/tmp.oldidle1/f"
 touch -t 202609300000 "$R/tmp.oldidle1" "$R/tmp.oldinuse1" "$R/other.keepme"
-(cd "$R/tmp.oldinuse1" && exec sleep 30) & holder=$!
+# The holder lives for the whole file (killed at the end): a 30 s holder ended
+# before the cap case on a loaded Mac, its dir became idle and took the cap of 1
+# (pre-push 2026-12-26: "cap: left=2", on main as well).
+(cd "$R/tmp.oldinuse1" && exec sleep 900) & holder=$!
 sleep 1
 F="$(mktemp "${TMPDIR:-/tmp}/utf.XXXXXX")"
 sed -n '/^reap_user_tmp() {/,/^}/p' "$ROOT/scripts/mac-cleanup-tick.sh" > "$F"
