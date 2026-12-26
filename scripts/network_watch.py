@@ -449,8 +449,8 @@ def evaluate(snap: dict, base: dict, reqs: dict) -> list[dict]:
         # router in-process (the event dispatcher running a schedule, 12-09). It never
         # crossed the network, so it is no client; its refusals still count below.
         # Without the tailnet probe the peer list is unknown, so a tailnet
-        # client cannot be judged; the summary names the gap, and main holds
-        # the cursor so these requests are judged once the probe answers.
+        # client cannot be judged; the summary names the gap, and the first
+        # measured run after it judges the gap's tailnet clients (gap_clients).
         # Any other address is still judged.
         unjudged = snap.get("tailnet_error") and is_tailnet(ip or "")
         if ip and not is_loopback(ip) and not unjudged and ip not in reqs["peer_ips"]:
@@ -459,6 +459,12 @@ def evaluate(snap: dict, base: dict, reqs: dict) -> list[dict]:
             # Keyed by hour so a continuing burst reports again, at most hourly.
             hour = int(time.time() // 3600)
             out.append({"key": f"burst:{ip}:{hour}", "kind": "AUTH-BURST", "ip": ip, "n": n, "fails": fails})
+    # Tailnet clients seen during a gap that just ended, judged now that the peer
+    # list is known. Refusals are not counted again: the runs in the gap did.
+    seen_ips = {r.get("ip") for r in out}
+    for ip, n, fails, _ in reqs.get("gap_clients", []):
+        if ip and is_tailnet(ip) and ip not in reqs["peer_ips"] and ip not in seen_ips:
+            out.append({"key": f"client:{ip}", "kind": "UNKNOWN-CLIENT", "ip": ip, "n": n, "fails": fails})
     return out
 
 
@@ -565,6 +571,13 @@ def main() -> int:
             w["parent"] = parent_cmdline(w["pid"])
         peer_ips = {p["ip"] for p in snap["peers"].values() if p["ip"]}
         reqs = requests_since(cursor, peer_ips)
+        # The first measured run after a tailnet gap also reads the gap's
+        # requests, for its tailnet clients only. The cursor itself always
+        # advances: holding it re-read the same window every run, and a burst
+        # inside it re-alerted every hour (2026-12-26).
+        since = gap_since()
+        if since is not None and not snap.get("tailnet_error") and since < cursor:
+            reqs["gap_clients"] = requests_since(since, peer_ips)["clients"]
     except (CouldNotRun, ValueError, OSError) as exc:
         print(f"network watch could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
@@ -617,8 +630,7 @@ def main() -> int:
         if first and not (snap.get("tailnet_error") and not base.get("peers")):  # same test as the summary
             save("baseline.json", base)
         save("seen.json", remember(seen, [r["key"] for r in rows], time.time()))
-        if not snap.get("tailnet_error"):
-            save("cursor.json", {"ts": reqs["newest"]})
+        save("cursor.json", {"ts": reqs["newest"]})
     return tailnet_gap_code(snap, record=not dry)
 
 

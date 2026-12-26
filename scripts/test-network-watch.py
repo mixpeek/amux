@@ -280,8 +280,12 @@ finally:
 
 # --- the tailnet probe alone fails (2026-12-26: the tailscale CLI hung) -------
 # The other checks still run and deliver; the run exits 4 (logged by the
-# schedule), holds the request cursor and leaves the baseline alone.
+# schedule), advances the request cursor and leaves the baseline alone.
 cursor_before = (state / "cursor.json").read_text()
+con = sqlite3.connect(db)  # one new local request, so an advancing cursor has somewhere to go
+con.execute("insert into _amux_request_log values (?, 200, '127.0.0.1')", (time.time() + 1,))
+con.commit()
+con.close()
 baseline_before = (state / "baseline.json").read_text()
 bad_ts = tmp / "badts"
 bad_ts.write_text("#!/bin/sh\necho boom >&2\nexit 7\n")
@@ -294,7 +298,7 @@ garbage.write_text("#!/bin/sh\necho not-json\n")
 garbage.chmod(0o755)
 p = watch(e={**env, "NETWORK_WATCH_TAILSCALE": str(garbage)})
 check("unparseable tailscale exits 4", p.returncode == 4, p.stdout + p.stderr)
-check("the cursor is held during the gap", (state / "cursor.json").read_text() == cursor_before)
+check("the cursor advances during the gap", (state / "cursor.json").read_text() != cursor_before)
 check("the baseline is untouched during the gap", (state / "baseline.json").read_text() == baseline_before)
 p = watch(e={**env, "NETWORK_WATCH_TAILSCALE": str(bad_ts), "NETWORK_WATCH_TAILNET_GAP_ALERT_H": "0"})
 check("a long tailnet gap exits 2", p.returncode == 2, p.stdout + p.stderr)

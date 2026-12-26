@@ -144,7 +144,7 @@ class TailnetProbeFails(unittest.TestCase):
         keys = [r["key"] for r in nw.evaluate(snap, {"peers": [], "egress": [], "listeners": []}, reqs)]
         self.assertIn("client:192.168.1.50", keys)
 
-    def test_a_run_during_the_gap_holds_the_cursor_and_takes_no_first_baseline(self):
+    def test_a_run_during_the_gap_advances_the_cursor_and_takes_no_first_baseline(self):
         import json, shutil
         state = Path(tempfile.mkdtemp())
         real = (nw.STATE, nw.requests_since, nw.github_nets_from_meta, nw.AMUX)
@@ -166,7 +166,7 @@ class TailnetProbeFails(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(nw.main(), 2, "a long gap alerts")
             self.assertFalse((state / "baseline.json").exists(), "no first baseline without the tailnet")
-            self.assertFalse((state / "cursor.json").exists(), "the cursor is held")
+            self.assertTrue((state / "cursor.json").exists(), "the cursor advances, so a burst is not re-read every run")
             self.assertTrue((state / "seen.json").exists())
             nw.save("baseline.json", {"peers": ["n1"], "listeners": [], "egress": []})
             (state / "tailnet_gap.json").unlink()
@@ -192,6 +192,15 @@ class TailnetProbeFails(unittest.TestCase):
             nw.STATE = real
         for raw, want in (("nan", 6.0), ("inf", 6.0), ("-1", 6.0), ("abc", 6.0), (None, 6.0), ("2", 2.0)):
             self.assertEqual(nw._gap_hours(raw), want, raw)
+
+    def test_tailnet_clients_from_a_gap_are_judged_when_it_ends_and_bursts_are_not_recounted(self):
+        snap = {"wide": [], "peers": {}, "egress": {}, "serving": False, "firewall": "off", "tailnet_error": ""}
+        base = {"peers": [], "egress": [], "listeners": []}
+        reqs = {"clients": [], "peer_ips": {"100.64.0.1"}, "newest": 0, "db": "x",
+                "gap_clients": [("100.64.0.1", 9, 0, None), ("100.99.0.7", 3, 400, None), ("192.168.1.9", 2, 0, None)]}
+        rows = nw.evaluate(snap, base, reqs)
+        self.assertEqual([r["key"] for r in rows], ["client:100.99.0.7"],
+                         "only the unknown tailnet client; no burst from the gap's refusals; LAN clients were judged then")
 
     def test_a_measured_run_clears_the_gap(self):
         state = Path(tempfile.mkdtemp())
