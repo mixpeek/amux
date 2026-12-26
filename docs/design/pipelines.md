@@ -130,12 +130,16 @@ failed test or selection of rows; suggesting the owner of the failing area.
 
 ## Resource use
 
-A stage may carry `usage`: `{cores_limit, cores_avg, cores_p95, mem_limit_mb, mem_peak_mb,
-disk_read_mb, disk_write_mb, samples: [[t_s, cores, mem_mb], ...], where, host, measured,
-why_unmeasured}`. The sheet shows "uses 2.0 of 15 cores, peaked at 41 of 48 GiB" on a step that has
-it and "Resource use not recorded" on one that does not. Nothing records it yet, and the server does
-not copy it onto stages until the receipts have it. **Not built:** the sparkline, the chart, and the
-roll-up by location, worker, repository and step.
+The land runner samples its container every two seconds and writes `usage` beside each leg of a
+receipt: `{cores_limit, cores_avg, cores_p95, mem_limit_mb, mem_peak_mb, disk_read_mb,
+disk_write_mb, samples: [[t_s, cores, mem_mb], ...], where, host, start_s, end_s, measured}`.
+
+- A release's page shows each leg of its last sampled try: cores and memory over time against the
+  limit, disk, and what sat idle. Legs of one check share a machine, so they are never added.
+- `parts=usage` rolls the last 7 days up by step, location and worker, weighted by time. A size
+  verdict needs three runs, and speaks only where it is plain: memory past 90%, cores past 85%, or
+  under 35% of cores with under half the memory.
+- **Not recorded:** network, builds on this machine, pushes and deploys. A step with no sample says so.
 
 ## Spend and budgets
 
