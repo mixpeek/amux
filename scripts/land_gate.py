@@ -2135,10 +2135,24 @@ POOL_ONE = os.environ.get("AMUX_LAND_GATE_POOL_ONE", "1").strip().lower() not in
 POOL_RUNNERS = max(1, int(os.environ.get("AMUX_LAND_GATE_POOL_RUNNERS", "4")))
 
 
+def pool_runners():
+    """How many land checks may run at once: the number in ~/.amux/land-ci/pool/runners when there is one,
+    read at every poll, else POOL_RUNNERS. A gate reads its environment once, at its start, so a runner set
+    that grew at 21:40 on 2026-12-25 stayed idle while lands waited 13 minutes for one of the first four."""
+    try:
+        with open(os.path.join(pool_queue_dir(), "runners")) as f:
+            n = int(f.read().strip())
+        return n if 1 <= n <= 32 else POOL_RUNNERS
+    except (OSError, ValueError):
+        return POOL_RUNNERS
+
+
+
 def pool_claim(rid, runners=None):
     """Try to take a runner for waiting request `rid`. (claimed, place, why)."""
     d = os.path.join(pool_queue_dir(), "one")
     os.makedirs(d, exist_ok=True)
+    limit = runners or pool_runners()
     with open(os.path.join(d, ".lock"), "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         waiting, out = [], 0
@@ -2156,8 +2170,8 @@ def pool_claim(rid, runners=None):
             else:
                 waiting.append(n)
         place = waiting.index(rid) + 1 if rid in waiting else 0
-        if not place or place > (runners or POOL_RUNNERS) - out:
-            return False, place, "%d of %d runners in use" % (out, runners or POOL_RUNNERS)
+        if not place or place > limit - out:
+            return False, place, "%d of %d runners in use" % (out, limit)
         r = _ci_read(os.path.join(d, rid))
         _write_json(os.path.join(d, rid), dict(r, claimed=time.time()))
         return True, place, ""
