@@ -527,6 +527,11 @@ def claim_tree(name):
     raise RuntimeError("nine gates of %s are running; wait for one to end" % (name or "human"))
 
 
+def is_sparse(tree):
+    """Whether this checkout leaves part of the repository out."""
+    return sh(["git", "-C", tree, "config", "--type=bool", "--get", "core.sparseCheckout"]).stdout.strip() == "true"
+
+
 def checkout(repo, tree, ref):
     if not os.path.isdir(os.path.join(tree, ".git")) and not os.path.isfile(os.path.join(tree, ".git")):
         os.makedirs(os.path.dirname(tree), exist_ok=True)
@@ -539,6 +544,13 @@ def checkout(repo, tree, ref):
             print("land gate: its scratch checkout %s had been deleted; re-created it" % tree, file=sys.stderr)
         git(repo, "worktree", "add", "-f", "-q", "--detach", tree, ref, timeout=600)
     git(tree, "reset", "-q", "--hard", ref, timeout=600)
+    if is_sparse(tree):
+        # `worktree add` copies the sparse patterns of the lane's checkout. On 2026-12-26 a
+        # lane without crates/ and e2e/ got a gate tree without them, and the gate read
+        # rust_not_affected for a change that selects Rust tests.
+        git(tree, "sparse-checkout", "disable", timeout=600)
+        git(tree, "reset", "-q", "--hard", ref, timeout=600)
+        log("verdict=land_gate_tree_unsparsed tree=%s" % os.path.basename(tree))
     git(tree, "clean", "-fdq", "-e", "node_modules", "-e", "target", timeout=600)
 
 
@@ -679,6 +691,9 @@ def crate_pkgs(tree):
         m = re.search(r'^name\s*=\s*"([^"]+)"', open(toml).read(), re.M)
         if m:
             out[os.path.basename(os.path.dirname(toml))] = m.group(1)
+    if not out and is_sparse(tree):
+        # No crate would read as "no Rust test is affected", which is a pass.
+        raise RuntimeError("%s is a sparse checkout without crates/, so its Rust tests cannot be picked" % tree)
     return out
 
 
