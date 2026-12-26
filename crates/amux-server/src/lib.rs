@@ -1398,6 +1398,15 @@ async fn async_main() {
                         observed = current;
                         continue;
                     }
+                    if candidate.build == running_build {
+                        if let Some(now) = activation::advance(&exe, &running_build) {
+                            tracing::info!(verdict = "adopted_without_restart", from = running_commit, commit = %now.full,
+                                pid = std::process::id(), measured = true, n_considered = 1,
+                                "a deploy that changed nothing in this program: serving its commit from here on");
+                            observed = current;
+                            continue;
+                        }
+                    }
                     tracing::info!(pid = std::process::id(), running_commit, running_build = %running_build,
                         candidate_commit = ?candidate.commit, candidate_build = %candidate.build,
                         revision_only = candidate.build == running_build,

@@ -82,9 +82,37 @@ pub fn served_from(receipt: Option<&[u8]>, running_build: &str, compiled_full: &
     }
 }
 
+/// What [`advance`] took since the start. Each value is leaked: one small record per deploy.
+static ADVANCED: std::sync::RwLock<Option<&'static Served>> = std::sync::RwLock::new(None);
+/// Told after [`advance`], for what runs once per deployed commit (deploy_wake).
+pub static ADVANCED_TO: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The commit a re-stamped receipt moves this process to without a restart: a later commit, for
+/// these exact bytes, that serves the dashboard already being served. Anything else is `None`,
+/// and the caller execs as it always did.
+pub fn advance_from(running: &Served, receipt: &[u8], running_build: &str) -> Option<Served> {
+    let next = served_from(Some(receipt), running_build, "", "");
+    (next.source == "receipt" && next.full != running.full && next.dashboard_dir == running.dashboard_dir).then_some(next)
+}
+
+/// Take the commit of the receipt beside `exe`, when [`advance_from`] allows it.
+///
+/// A restart is dear: on 2026-12-26 each one read 25 GB or more from disk, and 9 of that day's 45
+/// (49 of 98 two days before) were for commits that changed nothing in the program.
+pub fn advance(exe: &Path, running_build: &str) -> Option<&'static Served> {
+    let next = advance_from(served(), &std::fs::read(receipt_path(exe)).ok()?, running_build)?;
+    let next: &'static Served = Box::leak(Box::new(next));
+    *ADVANCED.write().unwrap_or_else(|p| p.into_inner()) = Some(next);
+    ADVANCED_TO.notify_one();
+    Some(next)
+}
+
 /// The commit this process serves: the receipt's when it names these bytes,
-/// else the compiled stamp. Read once; a new commit arrives by exec.
+/// else the compiled stamp. A new commit arrives by exec, or by [`advance`].
 pub fn served() -> &'static Served {
+    if let Some(s) = *ADVANCED.read().unwrap_or_else(|p| p.into_inner()) {
+        return s;
+    }
     static SERVED: std::sync::OnceLock<Served> = std::sync::OnceLock::new();
     SERVED.get_or_init(|| {
         let receipt = std::env::current_exe().ok().and_then(|exe| std::fs::read(receipt_path(&exe)).ok());
@@ -218,7 +246,7 @@ mod tests {
         assert_eq!(Candidate::read(&exe).unwrap().skip_reason(&old, &build), Some("same_binary"));
         stamp(&new);
         assert_eq!(Candidate::read(&exe).unwrap().skip_reason(&old, &build), None,
-            "same bytes re-stamped for a later commit must exec");
+            "same bytes re-stamped for a later commit is a deploy");
         stamp("not-a-sha");
         assert_eq!(Candidate::read(&exe).unwrap().skip_reason(&old, &build), Some("same_binary"));
     }
@@ -249,6 +277,27 @@ mod tests {
         }
         assert!(read > 300, "read only {read} files");
         assert!(found.is_empty(), "{found:?} compile the commit in; use activation::compiled()");
+    }
+
+    #[test]
+    fn a_restart_is_saved_only_for_these_bytes_and_this_dashboard() {
+        let (old, new) = ("a".repeat(40), "b".repeat(40));
+        let running = |dir: Option<&str>| Served { full: old.clone(), short: old[..12].into(), source: "receipt", dashboard_dir: dir.map(PathBuf::from) };
+        let receipt = |sha: &str, build: &str, dir: Option<&str>| serde_json::json!({"sha": sha, "build": build, "dashboard_dir": dir}).to_string().into_bytes();
+        for dir in [None, Some("/snaps/x")] {
+            let got = advance_from(&running(dir), &receipt(&new, "b1", dir), "b1").expect("nothing changed but the commit");
+            assert_eq!((got.full.as_str(), got.short.as_str(), got.dashboard_dir), (new.as_str(), &new[..12], dir.map(PathBuf::from)));
+        }
+        for (why, r) in [
+            ("other bytes", receipt(&new, "b2", None)),
+            ("a changed dashboard", receipt(&new, "b1", Some("/snaps/y"))),
+            ("the commit it already serves", receipt(&old, "b1", None)),
+            ("no commit", receipt("main", "b1", None)),
+            ("no receipt", b"{".to_vec()),
+        ] {
+            assert_eq!(advance_from(&running(None), &r, "b1"), None, "{why}");
+        }
+        assert_eq!(advance_from(&running(Some("/snaps/x")), &receipt(&new, "b1", None), "b1"), None, "back to the embedded dashboard");
     }
 
     #[test]

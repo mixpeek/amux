@@ -509,13 +509,16 @@ pub async fn run_once(state: &AppState, home: &Path, served: &str) -> Vec<String
     woken
 }
 
-/// One-shot after boot. Not periodic: the event is "this process started on
-/// a new commit", which happens exactly once per process.
+/// Once after boot, and once after each deploy this process took without a restart
+/// (activation::advance). Not periodic: the event is "a new commit is served".
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(BOOT_DELAY_S)).await;
         let home = crate::config::amux_home();
-        run_once(&state, &home, crate::activation::served().full.as_str()).await;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(BOOT_DELAY_S)).await;
+            run_once(&state, &home, crate::activation::served().full.as_str()).await;
+            crate::activation::ADVANCED_TO.notified().await;
+        }
     });
 }
 
