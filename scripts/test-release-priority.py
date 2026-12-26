@@ -42,6 +42,10 @@ class Priority(unittest.TestCase):
             if state:
                 self.assertEqual(rp.head_start(every, c["keys"])[1], c["head_start"], c)
 
+    def test_the_numbers_the_server_uses_too(self):
+        self.assertEqual(rp.worker_priority.HEAD_START_S, CASES["workers"])
+        self.assertEqual(rp.STATES["low"], -CASES["low_yields_s"])
+
     def test_mixed_priorities_and_low_does_not_starve(self):
         g = land_gate()
         self.put(CASES["settings"])

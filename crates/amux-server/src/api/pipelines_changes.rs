@@ -13,7 +13,7 @@ use super::pipelines_data::{Active, Live, Receipt, Repo, Wait};
 /// In the order a change passes them. `written` has no record yet.
 pub(crate) const PHASES: [&str; 9] = ["written", "queued", "checked", "reviewed", "merging", "landed", "deployed", "live", "stopped"];
 pub(crate) const GROUPINGS: [&str; 5] = ["repo", "group", "worker", "stage", "reviewer"];
-const WEEK: i64 = 7 * 86400;
+pub(super) const WEEK: i64 = 7 * 86400;
 
 /// The phase of a row, from its state and stage.
 pub(crate) fn phase(state: &str, stage: &str) -> &'static str {

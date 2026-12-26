@@ -43,6 +43,9 @@ const STATES: [(&str, i64); 4] = [("first", 10 * 365 * 86400), ("high", STEP_S),
 const STEP_S: i64 = 6 * 3600;
 /// A setting nobody has touched for this long is of a change that is long gone.
 const KEEP_S: f64 = 30.0 * 86400.0;
+/// Who set what is kept half a year. `put` drops older rows of `release_priority_log` as it writes,
+/// so the table holds what people and workers set in that time and nothing more.
+const LOG_KEEP_S: f64 = 180.0 * 86400.0;
 /// The start of the message a worker gets, so it is never read as a new thing the owner asked for.
 pub(crate) const NOTE: &str = "[Priority]";
 
@@ -205,8 +208,11 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Quer
             Ok(json!({"at": r.get::<_, f64>(0)?, "by": r.get::<_, String>(1)?, "keys": keys, "worker": r.get::<_, String>(3)?, "old": r.get::<_, Option<String>>(4)?, "new": r.get::<_, Option<String>>(5)?, "why": r.get::<_, String>(6)?}))
         })?.collect::<Result<Vec<_>, _>>()?;
         Ok(v)
-    }).await.unwrap_or_default();
-    Json(json!({"measured": true, "n_considered": all.len(), "set": all, "changes": changes, "offered": offered(&home)})).into_response()
+    }).await.map(Value::from).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "release_priority_log_unread", "who set which priority could not be read");
+        Value::Null
+    });
+    Json(json!({"measured": true, "n_considered": all.len(), "set": all, "changes": changes, "log_days": (LOG_KEEP_S / 86400.0) as i64, "offered": offered(&home)})).into_response()
 }
 
 /// What a request names: its keys, the worker it belongs to, and whether it has a commit.
@@ -261,7 +267,7 @@ pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, uri: 
         let log = (serde_json::to_string(&change.keys).unwrap_or_default(), change.worker.clone(), was["state"].as_str().map(str::to_string));
         let (who, reason) = (by.clone(), why.clone());
         let wrote = state.store.write_async(move |c| {
-            c.execute("DELETE FROM release_priority WHERE set_at < ?1", [now - KEEP_S])?;
+            prune(c, now)?;
             for k in &keys {
                 c.execute("DELETE FROM release_priority WHERE key = ?1", [k])?;
             }
@@ -290,6 +296,11 @@ pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, uri: 
         .then(|| json!({"worker": change.worker, "text": note(to, change.keys.first().map_or("", String::as_str))}));
     let now_set = shown(&read(&home), change.keys.iter().map(String::as_str));
     Json(json!({"ok": true, "changed": !same, "priority": now_set, "was": was["state"], "keys": change.keys, "tell": tell})).into_response()
+}
+
+/// Both tables are bounded by age, in the write that adds to them.
+fn prune(c: &rusqlite::Connection, now: f64) -> rusqlite::Result<usize> {
+    Ok(c.execute("DELETE FROM release_priority WHERE set_at < ?1", [now - KEEP_S])? + c.execute("DELETE FROM release_priority_log WHERE at < ?1", [now - LOG_KEEP_S])?)
 }
 
 async fn find(state: &AppState, home: &Path, body: &Value) -> Result<Change, String> {
@@ -323,14 +334,12 @@ async fn find(state: &AppState, home: &Path, body: &Value) -> Result<Change, Str
 /// The commit's `git patch-id --stable`, the id the land gate's receipts use.
 pub(crate) async fn patch_id(git_dir: &str, sha: &str) -> Option<String> {
     let (dir, sha) = (git_dir.to_string(), sha.to_string());
-    let run = tokio::task::spawn_blocking(move || {
-        use std::process::{Command, Stdio};
-        let mut show = Command::new("git").args(["-C", &dir, "show", "--format=", &sha, "--"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let out = Command::new("git").args(["-C", &dir, "patch-id", "--stable"]).stdin(show.stdout.take()?).stderr(Stdio::null()).output().ok()?;
-        show.wait().ok()?;
-        String::from_utf8_lossy(&out.stdout).split_whitespace().next().map(str::to_string)
-    });
-    tokio::time::timeout(Duration::from_secs(20), run).await.ok()?.ok()?
+    let run = tokio::task::spawn_blocking(move || data::patch_ids(&dir, &[sha]));
+    let got = match tokio::time::timeout(Duration::from_secs(20), run).await {
+        Ok(r) => r.unwrap_or_else(|e| Err(format!("the read ended early: {e}"))),
+        Err(_) => Err("git did not answer in 20 s".into()),
+    };
+    got.map_err(|e| tracing::warn!(repo = git_dir, error = %e, measured = false, n_considered = 1, verdict = "release_priority_patch_unread", "a commit's patch-id could not be read")).ok()?.into_iter().next().map(|(_, p)| p)
 }
 
 /// The history the page reads, asked for the same way: other keys would read the whole year again.
@@ -397,20 +406,28 @@ fn ticket_keys(clone: &str, sha: &str, patches: bool) -> Vec<String> {
     }
     let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(clone).args(args).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success());
     let range = format!("origin/main..{sha}");
-    let Some(o) = git(&["log", "--max-count=50", "--format=%H%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2C)", &range]) else { return Vec::new() };
-    let mut keys = Vec::new();
+    let unread = |why: &str| {
+        // Asked for again on every sweep, so said once an hour for a land.
+        if data::say_again(&format!("ticket {sha}"), 3600) {
+            tracing::warn!(clone, sha, error = why, measured = false, n_considered = 1, verdict = "release_priority_ticket_unread", "a land in the queue for main could not be read, so a priority set on its change does not move it");
+        }
+    };
+    let Some(o) = git(&["log", "--max-count=50", "--format=%H%x1f%(trailers:key=Amux-Request,valueonly,separator=%x2C)", &range]) else {
+        unread("git log failed on its commits");
+        return Vec::new();
+    };
+    let (mut keys, mut shas) = (Vec::new(), Vec::new());
     for l in String::from_utf8_lossy(&o.stdout).lines() {
         let (h, req) = l.split_once('\u{1f}').unwrap_or((l, ""));
         keys.extend(data::request_ids(req));
-        if patches {
-            use std::process::{Command, Stdio};
-            let show = Command::new("git").args(["-C", clone, "show", "--format=", h, "--"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
-            if let Some((mut child, out)) = show.ok().and_then(|mut c| c.stdout.take().map(|o| (c, o))) {
-                let got = Command::new("git").args(["-C", clone, "patch-id", "--stable"]).stdin(out).stderr(Stdio::null()).output();
-                keys.extend(got.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(str::to_string)));
-                if let Err(e) = child.wait() {
-                    tracing::debug!(error = %e, measured = false, n_considered = 1, verdict = "release_priority_git_wait", "git show was not waited for");
-                }
+        shas.push(h.to_string());
+    }
+    if patches && !shas.is_empty() {
+        match data::patch_ids(clone, &shas) {
+            Ok(got) => keys.extend(got.into_iter().map(|(_, p)| p)),
+            Err(e) => {
+                unread(&e);
+                return keys;
             }
         }
     }
@@ -474,7 +491,7 @@ async fn sweep(state: AppState, home: PathBuf) {
         let Some(live) = data::live_times(&r.marks, &deploys) else { continue };
         let waits: HashSet<u64> = r.marks.iter().zip(&live).filter(|(_, l)| **l == data::Live::NotYet).map(|(m, _)| m.key).collect();
         let ask = r.recent.iter().find(|c| waits.contains(&data::sha_key(&c.sha)) && urgent(c));
-        let Some(c) = ask.filter(|c| KICKED.lock().is_ok_and(|mut k| k.insert(c.sha.clone()))) else { continue };
+        let Some(c) = ask.filter(|c| KICKED.lock().is_ok_and(|mut k| { if k.len() > 500 { k.clear(); } k.insert(c.sha.clone()) })) else { continue };
         let got = super::self_update::kick_builder().await;
         tracing::info!(sha = %c.sha, kicked = %got["kicked"], why = %got["why"], measured = true, n_considered = waits.len(), verdict = "release_priority_build", "a prioritised change is on main, so the builder was asked to look now");
     }
@@ -564,6 +581,34 @@ mod tests {
         std::fs::write(home.path().join("server.env"), "").expect("server.env");
         sweep(state, home.path().to_path_buf()).await;
         assert!(home.path().join("pipelines/priority.json").exists(), "the same sweep writes when it is on");
+    }
+
+    #[tokio::test]
+    async fn both_tables_are_bounded_by_age() {
+        let state = crate::api::standing_approvals::tests::test_state();
+        let now = 1_800_000_000.0;
+        let left = state.store.write_async(move |c| {
+            for (days, key) in [(1.0, "MSG-1"), (29.0, "MSG-2"), (31.0, "MSG-3"), (179.0, "MSG-4"), (181.0, "MSG-5")] {
+                let at = now - days * 86400.0;
+                c.execute("INSERT INTO release_priority (key, state, set_by, set_at, why) VALUES (?1,'high','owner',?2,'')", rusqlite::params![key, at])?;
+                c.execute("INSERT INTO release_priority_log (at, set_by, keys, worker, old, new, why) VALUES (?1,'owner',?2,'w',NULL,'high','')", rusqlite::params![at, key])?;
+            }
+            assert_eq!(prune(c, now)?, 3 + 1, "three settings past 30 days, one row past 180");
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await;
+        left.expect("pruned");
+        let n = state.store.read_async(|c| Ok((c.query_row("SELECT count(*) FROM release_priority", [], |r| r.get::<_, i64>(0))?, c.query_row("SELECT count(*) FROM release_priority_log", [], |r| r.get::<_, i64>(0))?))).await.expect("counts");
+        assert_eq!(n, (2, 4));
+    }
+
+    #[test]
+    fn a_workers_own_head_start_is_the_one_the_scripts_use() {
+        let home = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(home.path().join("sessions")).expect("sessions");
+        for (p, s) in cases()["workers"].as_object().into_iter().flatten() {
+            std::fs::write(home.path().join("sessions/w.env"), format!("AMUX_WORKER_PRIORITY={p}\n")).expect("worker");
+            assert_eq!(Some(start_of(home.path(), &Map::new(), &[], "w", 0)), s.as_i64(), "{p}");
+        }
     }
 
     #[test]
