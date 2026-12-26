@@ -23687,32 +23687,31 @@ let _peekScrollLockY = 0;
 // The index lives in IDB under 'peek_index': { name: {etag, time, bytes} }.
 const _PEEK_CACHE_LINES = 200;
 const _PEEK_CACHE_TAIL = 40000;      // per-session scrollback tail kept on-device (~40KB)
-// Offline cache cap (FIFO — oldest-touched entries evicted first). Saved
-// SERVER-side via /api/prefs so the limit follows you across devices instead of
-// each phone quietly keeping its own. _PEEK_CACHE_MAX stays as the fallback
-// until the pref loads, so a slow prefs fetch can never mean "unbounded".
+// Offline cache cap (FIFO: oldest-touched entries evicted first). Saved on this
+// device only, like the storage limit below: how much a phone can hold says
+// nothing about a laptop (owner, 2026-12-26: "make sure some settings like mic
+// are client saved not server").
 const _PEEK_CACHE_MAX = 80;
 let _offlineCap = _PEEK_CACHE_MAX;
 const _OFFLINE_CAP_CHOICES = [10, 25, 50, 80, 150, 300];
-async function _offlineCapLoad() {
-  try {
-    const d = await (await fetch(API + '/api/prefs?key=offline_cache_cap')).json();
-    const n = parseInt(d && d.value, 10);
-    if (n > 0) _offlineCap = n;
-  } catch(e) {}
-  return _offlineCap;
+function _deviceNum(key, fallback) {
+  try { const n = parseInt(localStorage.getItem(key), 10); return n > 0 ? n : fallback; }
+  catch (e) { console.warn('[device] could not read ' + key, e); return fallback; }
 }
+// True when it was kept. A refused write still applies until the page closes.
+function _deviceSet(key, value) {
+  try { localStorage.setItem(key, String(value)); return true; }
+  catch (e) { console.warn('[device] could not save ' + key, e); showToast('This browser would not save the setting'); return false; }
+}
+function _offlineCapLoad() { return (_offlineCap = _deviceNum('amux_offline_cache_cap', _PEEK_CACHE_MAX)); }
 async function _offlineCapSet(n) {
   n = parseInt(n, 10);
   if (!(n > 0)) return;
   _offlineCap = n;
-  try {
-    await fetch(API + '/api/prefs', { method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ key: 'offline_cache_cap', value: String(n) }) });
-  } catch(e) {}
+  const kept = _deviceSet('amux_offline_cache_cap', n);
   await _offlineTrimToCap();      // shrinking the cap must evict NOW, not next sync
   _offlineInfoRefresh();
-  showToast('Offline cache limit: ' + n + ' workers');
+  if (kept) showToast('Offline cache limit on this device: ' + n + ' workers');
 }
 // FIFO eviction by last-touched time. Shared by the post-sync prune and the
 // settings change, so both use one definition of "oldest".
@@ -37788,14 +37787,15 @@ async function _dictLoad() {
   _dictRender();
 }
 // Dictation settings live on the server (GET/PUT /api/dictation/settings), so the browser,
-// the Mac app and the phone dictate with the same microphone and the same context.
-// `mic` is a microphone's NAME: each device matches it against its own inputs.
+// the Mac app and the phone dictate with the same context, language and cleanup. The
+// microphone is not one of them: it is this device's own (_DICT_MIC_KEY below).
 let _dictSettings = null, _dictSources = null, _dictSettingsAt = 0, _dictMicWarned = '';
 async function _dictSettingsLoad() {
   try {
     const r = await fetch(API + '/api/dictation/settings', { headers: _authHeaders() });
     const d = await r.json();
     if (d && d.settings) { _dictSettings = d.settings; _dictSources = d.sources || null; _dictSettingsAt = Date.now(); }
+    await _dictMicAdopt();
   } catch (e) { console.warn('dictation: settings did not load', e); }
   return _dictSettings;
 }
@@ -37803,16 +37803,17 @@ async function _dictSettingsLoad() {
 async function _dictSettingsEnsure() {
   if (!_dictSettings) await _dictSettingsLoad();
   else if (Date.now() - _dictSettingsAt > 60000) _dictSettingsLoad();
-  return _dictSettings || { mic: '', context: '', workers: true, contacts: false, language: 'en' };
+  return _dictSettings || { context: '', workers: true, contacts: false, language: 'en' };
 }
 // Saves run one at a time, and each carries every edit made so far: two quick changes (a
 // switch, then the context) sent at once could land out of order and the older one
 // overwrote the newer on the server.
 let _dictSettingsWant = null, _dictSettingsQueue = Promise.resolve();
 function _dictSettingsSave(patch) {
-  _dictSettingsWant = Object.assign({ mic: '', context: '', workers: true, contacts: false },
+  _dictSettingsWant = Object.assign({ context: '', workers: true, contacts: false },
     _dictSettingsWant || _dictSettings || {}, patch);
   const next = Object.assign({}, _dictSettingsWant);
+  delete next.mic;   // this device's own, never the server's
   const run = _dictSettingsQueue.then(() => _dictSettingsPut(next));
   _dictSettingsQueue = run.catch(() => false);
   return run;
@@ -37831,14 +37832,7 @@ async function _dictSettingsPut(next) {
     _dictRenderSettings();
     return false;
   }
-  const micChanged = (_dictSettings || {}).mic !== d.settings.mic;
   _dictSettings = d.settings; _dictSettingsAt = Date.now();
-  // A warm stream is the old microphone: the next take opens the new one.
-  if (micChanged && _dictStream) {
-    try { _dictStream.getTracks().forEach(t => t.stop()); } catch (e) { console.warn('dictation: could not release the previous microphone', e); }
-    _dictStream = null;
-  }
-  _dictMicWarned = '';
   showToast('Dictation settings saved');
   // No repaint here: the controls already show the saved values, and a repaint would wipe
   // context typed while this save was in flight.
@@ -37869,15 +37863,13 @@ async function _dictMicReveal() {
 }
 // The microphone is this device's own choice (owner, 2026-11-20: "dictation mic
 // settings should be client specific not server saved"): a phone, a laptop and
-// the Mac app each keep theirs in localStorage. A device that never chose one
-// starts from the server's old shared value, so nobody's pick is lost.
+// the Mac app each keep theirs in localStorage. One that never chose uses its
+// own default; the server's old shared value is never used in its place.
 const _DICT_MIC_KEY = 'amux_dict_mic';
 function _dictMic() {
   let mic = '';
-  try {
-    const own = localStorage.getItem(_DICT_MIC_KEY);
-    mic = own !== null ? own : ((_dictSettings || {}).mic || '');
-  } catch (e) { console.warn('dictation: could not read this device\'s microphone', e); mic = ((_dictSettings || {}).mic || ''); }
+  try { mic = localStorage.getItem(_DICT_MIC_KEY) || ''; }
+  catch (e) { console.warn('dictation: could not read this device\'s microphone', e); }
   // A chosen microphone that sent only silence is passed over for a while
   // (see _dictSilentCheck); the Mac's default is used instead.
   if (mic && _dictMicSilent && _dictMicSilent.name === mic && Date.now() - _dictMicSilent.at < _DICT_SILENT_MS) return '';
@@ -37905,6 +37897,19 @@ function _dictSilentCheck(take, mic) {
   try { bridge && bridge.postMessage({ op: 'cancel', take }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); }
   showToast(mic + ' is sending no sound. Using your Mac\'s microphone for now; keep talking.');
   if (bridge) { _dictNativeStart(bridge); if (_dictNative) _dictNative.retried = true; }
+}
+// The microphone chosen before it became per-device is still in the server's
+// settings. The device it is plugged into takes it as its own choice, once; on
+// any other device it is ignored.
+async function _dictMicAdopt() {
+  const old = ((_dictSettings || {}).mic || '').trim();
+  if (!old) return;
+  try {
+    if (localStorage.getItem(_DICT_MIC_KEY) !== null) return;
+    const { names } = await _dictMicNames();
+    const here = names.find(n => _dictMicSame(n, old));
+    if (here && localStorage.getItem(_DICT_MIC_KEY) === null) localStorage.setItem(_DICT_MIC_KEY, here);
+  } catch (e) { console.warn('dictation: the earlier microphone was not taken over', e); }
 }
 function _dictSetMic(name) {
   const was = _dictMic();
@@ -38421,7 +38426,7 @@ function _dictNativeStart(bridge) {
   // `lang`: Dictation settings > Language, for the app's recognizer ('auto' detects).
   bridge.postMessage({ op: 'start', take: _dictTakeId, hints: _dictNativeHints(), input: mic, lang: (_dictSettings && _dictSettings.language) || 'en' });
   if (mic) { const take = _dictTakeId; setTimeout(() => _dictSilentCheck(take, mic), 1600); }
-  if (_dictSettings && _dictSettings.mic) _dictSettingsEnsure();
+  _dictSettingsEnsure();
 }
 function _dictNativeStop() {
   if (_dictNative) _dictNative.stopAt = Date.now();
@@ -40125,7 +40130,7 @@ function _dictRenderSettings() {
   const body = document.getElementById('dict-set-body');
   if (!body) return;
   const c = _dictCfg || {};
-  const ds = _dictSettings || { mic: '', context: '', workers: true, contacts: false };
+  const ds = _dictSettings || { context: '', workers: true, contacts: false };
   const src = _dictSources || {};
   // A repaint (the tab's background reload) keeps context typed but not saved yet.
   const prevCtx = document.getElementById('dict-context');
@@ -52994,34 +52999,24 @@ function _idbEntryBytes(r) {
        + (d.entries ? JSON.stringify(d.entries).length : 0)
        + (d.blob ? (d.blob.size || d.blob_bytes || 0) : 0);   // streamed images saved as Blobs
 }
-// Total offline storage budget, saved SERVER-side so it follows you across
-// devices. Default 200MB: generous on a phone, far under the ~1GB a PWA can
-// claim, and small enough that a runaway cache is capped rather than eating
-// the device. Applied FIFO by last-opened.
+// Total offline storage budget, saved on this device only. Default 200MB:
+// generous on a phone, far under the ~1GB a PWA can claim, and small enough
+// that a runaway cache is capped rather than eating the device. Applied FIFO
+// by last-opened.
 const _OFFLINE_MB_DEFAULT = 200;
 const _OFFLINE_MB_CHOICES = [50, 100, 200, 500, 1000];
 let _offlineMB = _OFFLINE_MB_DEFAULT;
-async function _offlineMBLoad() {
-  try {
-    const d = await (await fetch(API + '/api/prefs?key=offline_cache_mb')).json();
-    const n = parseInt(d && d.value, 10);
-    if (n > 0) _offlineMB = n;
-  } catch(e) {}
-  return _offlineMB;
-}
+function _offlineMBLoad() { return (_offlineMB = _deviceNum('amux_offline_cache_mb', _OFFLINE_MB_DEFAULT)); }
 async function _offlineMBSet(n) {
   n = parseInt(n, 10);
   if (!(n > 0)) return;
   _offlineMB = n;
-  try {
-    await fetch(API + '/api/prefs', { method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ key: 'offline_cache_mb', value: String(n) }) });
-  } catch(e) {}
+  const kept = _deviceSet('amux_offline_cache_mb', n);
   // Lowering the limit must evict NOW. A cap that only applies to future writes
   // is not a cap — the device stays full until something happens to age out.
   const res = await _idb.trimFilesToBytes(_offlineMB * 1024 * 1024);
   _offlineInfoRefresh();
-  showToast('Offline limit ' + n + ' MB' + (res.removed ? ' — evicted ' + res.removed + ' file(s)' : ''));
+  if (kept) showToast('Offline limit on this device: ' + n + ' MB' + (res.removed ? ', evicted ' + res.removed + ' file(s)' : ''));
 }
 const _SKIP_CACHE_DIRS = new Set(['.git','node_modules','__pycache__','.next','.nuxt','dist','build','.venv','venv','.tox','.mypy_cache','target','vendor']);
 
@@ -74344,8 +74339,9 @@ const _idb = (() => {
 })();
 
 // Expire offline-cached files not opened in the last 30 days (LRU by last-open ts).
-_offlineMBLoad().then(() => _idb.trimFilesToBytes(_offlineMB * 1024 * 1024)).catch(() => {});
-_offlineCapLoad().catch(() => {});
+_offlineMBLoad();
+_offlineCapLoad();
+_idb.trimFilesToBytes(_offlineMB * 1024 * 1024).catch(() => {});
 _idb.pruneFiles(_FILE_CACHE_TTL_MS).then(n => {
   if (n) console.log('[files] evicted ' + n + ' offline file(s) not opened in 30 days');
 });
@@ -76552,14 +76548,9 @@ async function _offlineInfoRefresh() {
     + quota
     + `<br>${durability}`;
 }
-// Settings controls for the offline caps. Both persist to /api/prefs, so the
-// limits follow you to every device instead of each phone keeping its own.
-// Icon-only tabs. Persisted to /api/prefs so the choice follows you to the
-// phone, AND cached in localStorage so it is saved on the client too
-// (AMUX-3432): the cache applies instantly on load (no flash of the default
-// while the async pref fetch is in flight) and survives the pref endpoint
-// being unreachable — the old catch reset to 'both', so going offline or a
-// slow start visibly wiped the setting. Server value wins on reconcile.
+// Tabs as icons, text or both. Saved on this device only: a phone's bar has room
+// for icons where a laptop's has room for words, and the server's copy used to
+// overwrite this device's on every load.
 const _TABS_MODES = ['both', 'icons', 'text'];
 const _TABS_LABEL = { both: 'Icons and text', icons: 'Icons only', text: 'Text only' };
 let _tabsDisplay = (function () {
@@ -76576,49 +76567,22 @@ function _tabsDisplayApply() {
   const b = document.getElementById('tabs-icons-toggle');
   if (b) {
     // The header button cycles; Settings is the canonical control. Both write
-    // the same pref, so they cannot disagree.
+    // the same key, so they cannot disagree.
     b.textContent = _tabsDisplay === 'icons' ? '⇲' : _tabsDisplay === 'text' ? 'A' : '⇱';
     b.title = 'Tabs: ' + _TABS_LABEL[_tabsDisplay] + ' (click to cycle)';
   }
 }
-async function _tabsDisplayLoad() {
-  try {
-    const r = await fetch(API + '/api/prefs?key=tabs_display');
-    const d = await r.json();
-    let v = String((d && d.value) || '');
-    // Migrate the earlier boolean pref rather than silently resetting anyone
-    // who had already chosen icons-only.
-    if (!_TABS_MODES.includes(v)) {
-      const old = await (await fetch(API + '/api/prefs?key=tabs_icons_only')).json().catch(() => ({}));
-      v = String((old && old.value) || '') === '1' ? 'icons' : 'text';
-    }
-    _tabsDisplay = _TABS_MODES.includes(v) ? v : 'text';
-    try { localStorage.setItem('amux_tabs_display', _tabsDisplay); } catch (e2) {}
-  } catch (e) {
-    // Prefs unreachable (offline PWA, slow start): KEEP the client-cached
-    // choice. Resetting to 'both' here was the visible "my setting did not
-    // save" (AMUX-3432) — the save had worked; this reset undid it.
-  }
-  _tabsDisplayApply();
-}
-async function _tabsDisplaySet(mode) {
+function _tabsDisplaySet(mode) {
   _tabsDisplay = _TABS_MODES.includes(mode) ? mode : 'both';
-  try { localStorage.setItem('amux_tabs_display', _tabsDisplay); } catch (e) {}
+  const kept = _deviceSet('amux_tabs_display', _tabsDisplay);
   _tabsDisplayApply();
-  try {
-    await fetch(API + '/api/prefs', { method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ key: 'tabs_display', value: _tabsDisplay }) });
-  } catch (e) {}
-  if (typeof showToast === 'function') showToast('Tabs: ' + _TABS_LABEL[_tabsDisplay]);
+  if (kept) showToast('Tabs on this device: ' + _TABS_LABEL[_tabsDisplay]);
 }
 function toggleTabsIcons() {   // header button: cycle both -> icons -> text
   _tabsDisplaySet(_TABS_MODES[(_TABS_MODES.indexOf(_tabsDisplay) + 1) % _TABS_MODES.length]);
 }
-// Apply the cached choice synchronously (no flash of the default), then
-// reconcile with the server pref so the choice still roams across devices.
-function _tabsDisplayInit() { _tabsDisplayApply(); _tabsDisplayLoad(); }
-if (document.body) _tabsDisplayInit();
-else document.addEventListener('DOMContentLoaded', _tabsDisplayInit);
+if (document.body) _tabsDisplayApply();
+else document.addEventListener('DOMContentLoaded', _tabsDisplayApply);
 
 function _offlineSettingsHTML() {
   const mb = _OFFLINE_MB_CHOICES.map(v =>
@@ -76633,7 +76597,7 @@ function _offlineSettingsHTML() {
     + `Storage limit<select class="input" style="${sel}" onchange="_offlineMBSet(this.value)">${mb}</select></label>`
     + `<label style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-2-5);font-size:var(--fs-base);color:var(--dim);">`
     + `Scrollback limit<select class="input" style="${sel}" onchange="_offlineCapSet(this.value)">${cap}</select></label>`
-    + '</div>';
+    + '<div class="ui-help">Both limits are saved on this device only.</div></div>';
 }
 // AMUX-2975: settings is grouped into 5 tabs (account/workers/notifications/
 // integrations/device). Switch the visible panel + active button, remember the
@@ -77882,13 +77846,11 @@ function toggleSettings() {
     try { savedTab = localStorage.getItem('amux_settings_tab') || 'account'; } catch (e) {}
     if (savedTab === 'mac' && !_macSettingsBridge()) savedTab = 'account';
     _settingsTab(savedTab);
-    // Load the server-saved caps before painting, so the selects show the real
-    // values rather than defaults that then silently change under the user.
-    Promise.all([_offlineMBLoad(), _offlineCapLoad()]).then(() => {
-      const host = document.getElementById('offline-cache-settings');
-      if (host) host.innerHTML = _offlineSettingsHTML();
-      _offlineInfoRefresh();
-    }).catch(() => {});
+    // Another window on this device may have changed the limits since boot.
+    _offlineMBLoad(); _offlineCapLoad();
+    const offlineHost = document.getElementById('offline-cache-settings');
+    if (offlineHost) offlineHost.innerHTML = _offlineSettingsHTML();
+    _offlineInfoRefresh();
     _renderInstanceSwitcher();
     _loadCloudPlan();
     loadDefaultModel();

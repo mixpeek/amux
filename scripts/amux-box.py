@@ -1652,8 +1652,7 @@ HOST_ONLY_PREFIXES = (("AMUX_BOX_", "box settings make boxes; a box does not mak
 # Prefs are mostly state (nudge markers, dedupe fingerprints, window layouts). These are settings.
 PREFS_ALLOW = ("helper_model", "auto_compact_enabled", "auto_compact_threshold", "rate_limit_action",
                "resume_mode_action", "yolo_default", "outcome_defaults", "ui_theme", "hotkeys",
-               "tabs_display", "tabs_icons_only", "dictation_settings", "board_autotask",
-               "auto_resume_summary", "peek_tab_layout", "ui_chips", "offline_cache_cap")
+               "dictation_settings", "board_autotask", "auto_resume_summary", "peek_tab_layout", "ui_chips")
 # Grok is left off boxes (owner, 2026-12-14: "Forget grok in box"): its CLI signs in by browser
 # OAuth and there is no key to copy, so a box would carry it installed and signed out.
 PROVIDERS = ("claude", "codex", "gemini")

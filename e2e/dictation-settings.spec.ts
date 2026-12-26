@@ -98,6 +98,36 @@ test('the microphone is saved on this device, sources and context on the server'
   await expect(page.locator('#dict-context')).toHaveValue('I run Mixpeek and talk about Tailspin.');
 });
 
+// The microphone saved on the server before each device kept its own: the device
+// it is plugged into takes it over, and no other device is told about it.
+test('the old shared microphone goes only to the device that has it', async ({ page }) => {
+  let shared = 'Rode NT-USB';
+  await page.route('**/api/dictation/settings', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch(); const body = await res.json();
+    body.settings.mic = shared;
+    await route.fulfill({ response: res, json: body });
+  });
+  const own = () => page.evaluate(() => localStorage.getItem('amux_dict_mic'));
+  await settle(page);
+  await openSettings(page);
+  await expect(page.locator('#dict-mic')).toHaveValue('');
+  expect(await own()).toBeNull();
+
+  shared = 'Shure MV7';
+  await page.evaluate(() => (window as any)._dictSettingsLoad());
+  expect(await own()).toBe('Shure MV7');
+
+  // Its own choice, the default included, is never replaced.
+  await page.evaluate(async () => { (window as any)._dictSetMic(''); await (window as any)._dictSettingsLoad(); });
+  expect(await own()).toBe('');
+
+  // Saving another setting does not send a microphone.
+  const put = page.waitForRequest(r => r.url().endsWith('/api/dictation/settings') && r.method() === 'PUT');
+  await page.evaluate(() => (window as any)._dictSettingsSave({ contacts: true }));
+  expect((await put).postDataJSON()).not.toHaveProperty('mic');
+});
+
 test('dictating in a browser opens the chosen microphone, and says so when it is not connected', async ({ page }) => {
   await settle(page);
   await page.evaluate(() => (window as any)._dictSetMic('Shure MV7'));

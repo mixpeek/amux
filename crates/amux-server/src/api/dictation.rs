@@ -2050,21 +2050,20 @@ pub(crate) fn dictation_key(conn: &rusqlite::Connection) -> (String, &'static st
     (env_gemini_key(), "server")
 }
 
-// ---- settings: microphone and context sources ------------------------------
+// ---- settings: language, cleanup and context sources ------------------------------
 
 /// The `prefs` key holding `DictSettings` as JSON.
 pub(crate) const SETTINGS_KEY: &str = "dictation_settings";
-const MIC_MAX: usize = 200;
 const CONTEXT_MAX: usize = 4000;
 const CONTACTS_MAX: usize = 200;
 
-/// Dictation settings shared by every device. `mic` is a microphone's NAME, because a
-/// browser's device ids differ per site and per device; each client matches the name
-/// against its own inputs and says so when the microphone is not connected there.
+/// Dictation settings shared by every device. The microphone is not one of them: each
+/// device keeps its own (app.js `_DICT_MIC_KEY`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub(crate) struct DictSettings {
-    /// "" is the system default.
+    /// Read only: the microphone saved here before each device kept its own. The device
+    /// it is plugged into takes it over (app.js `_dictMicAdopt`); a PUT never changes it.
     pub mic: String,
     /// Free text about the speaker and what they talk about, given to the transcriber.
     pub context: String,
@@ -2179,12 +2178,11 @@ async fn put_settings(State(state): State<AppState>, body: axum::body::Bytes) ->
     let res = state
         .store
         .write_async(move |conn| {
-            let checked = super::dictation_clean::merge_settings(&read_settings(conn), &patch).and_then(|mut s| {
-                s.mic = s.mic.trim().to_string();
+            let current = read_settings(conn);
+            let checked = super::dictation_clean::merge_settings(&current, &patch).and_then(|mut s| {
+                // An older page or app still sends its microphone here.
+                s.mic = current.mic.clone();
                 s.context = s.context.trim().to_string();
-                if s.mic.chars().count() > MIC_MAX {
-                    return Err(format!("microphone name is over {MIC_MAX} characters"));
-                }
                 if s.context.chars().count() > CONTEXT_MAX {
                     return Err(format!("context is over {CONTEXT_MAX} characters"));
                 }
@@ -2224,10 +2222,10 @@ async fn put_settings(State(state): State<AppState>, body: axum::body::Bytes) ->
             let f = &s.formatting;
             let k = &s.context_kinds;
             tracing::info!(
-                "dictation_settings verdict=saved mic_set={} context_chars={} workers={} contacts={} language={} final_pass={} \
+                "dictation_settings verdict=saved context_chars={} workers={} contacts={} language={} final_pass={} \
                  fillers={} spoken_punct={} numerals={} profanity={} ctx_app={} ctx_title={} ctx_doc={} ctx_url={} ctx_surrounding={} \
                  ctx_selection={} snippets={} never_learn={}",
-                !s.mic.is_empty(), s.context.chars().count(), s.workers, s.contacts, s.language, s.final_pass,
+                s.context.chars().count(), s.workers, s.contacts, s.language, s.final_pass,
                 f.filler_words, f.spoken_punctuation, f.numerals, f.profanity, k.app, k.window_title, k.document, k.url, k.surrounding,
                 k.selection, s.snippets.len(), s.never_learn.len()
             );
@@ -5406,10 +5404,10 @@ pub(crate) mod tests {
         let body = json!({"mic": " Shure MV7 ", "context": "I build amux and Mixpeek.", "workers": false, "contacts": true});
         let (st, v) = send(&app, "PUT", "/api/dictation/settings", Some(body)).await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["settings"]["mic"], json!("Shure MV7"), "the name is trimmed");
+        assert_eq!(v["settings"]["mic"], json!(""), "one device's microphone is not every device's");
 
         let (_, v) = send(&app, "GET", "/api/dictation/settings", None).await;
-        assert_eq!(v["settings"]["mic"], json!("Shure MV7"));
+        assert_eq!(v["settings"]["mic"], json!(""));
         assert_eq!(v["sources"]["contacts"], json!(1));
 
         let vocab = dictation_vocab(&conn);

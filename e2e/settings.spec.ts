@@ -11,8 +11,8 @@
 //  1  Walkthrough button (_wtRestart)          client/localStorage           TESTED
 //  2  Cloud plan card + Upgrade/Manage billing /api/stripe/* (cloud gateway) hidden-by-design (asserted)
 //  3  "Save all workers for offline"           GET /api/sessions/<n>/peek    TESTED (0-worker completion)
-//  4  Offline storage-limit select             POST /api/prefs offline_cache_mb   TESTED
-//  5  Offline scrollback-limit select          POST /api/prefs offline_cache_cap  TESTED
+//  4  Offline storage-limit select             localStorage amux_offline_cache_mb   TESTED (this device's own)
+//  5  Offline scrollback-limit select          localStorage amux_offline_cache_cap  TESTED (this device's own)
 //  6  Device name input                        localStorage amux_device_name TESTED (client-side by design)
 //  7  Subscription usage meter                 GET /api/usage                TESTED (ported in api/usage.rs)
 //  8  Native context management explanation    provider-owned; no ineffective toggle
@@ -22,7 +22,7 @@
 // 12  "Send test alert" button                 POST /api/alert/owner         FIXME — needs porting (py:65560)
 // 13  Default-model select                     GET+PATCH /api/settings/default-model TESTED (+bootstrap-gap note)
 // 14  Dark/Light theme toggle                  localStorage amux_theme       TESTED (client-side by design)
-// 15  Tabs display select                      POST /api/prefs tabs_display  TESTED
+// 15  Tabs display select                      localStorage amux_tabs_display  TESTED (this device's own)
 // 16  Zoom −/+/Reset                           localStorage amux_zoom        TESTED (client-side by design)
 // 17  Anthropic API key input + Save           removed 2026-11-11 (an API key is a secret)
 // 18  Commit-guard toggle                      GET+PATCH /api/settings/commit-guard  TESTED
@@ -200,100 +200,41 @@ for (const t of AUTOMATION_TOGGLES) {
 }
 
 // ============================================================================
-// Server-backed prefs — selects (tabs display, offline caps)
+// This device's own settings: tabs display and the offline limits
 // ============================================================================
 
-test('settings_select_tabs_display', async ({ page, request }) => {
-  await settle(page);
-  const token = await appToken(page);
-  await openSettings(page);
+// Owner, 2026-12-26: "make sure some settings like mic are client saved not
+// server". Each is kept here and never sent, and a value the server still holds
+// from before is not used.
+for (const s of [
+  { name: 'tabs_display', select: '#tabs-display-select', nth: 0, initial: 'text', pick: 'icons', server: 'both' },
+  { name: 'offline_cache_mb', select: '#offline-cache-settings select', nth: 0, initial: '200', pick: '500', server: '50' },
+  { name: 'offline_cache_cap', select: '#offline-cache-settings select', nth: 1, initial: '80', pick: '150', server: '10' },
+]) {
+  test(`settings_device_only_${s.name}`, async ({ page, request }, info) => {
+    await settle(page);
+    const token = await appToken(page);
+    const put = (value: string) => request.post('/api/prefs', { headers: { Authorization: `Bearer ${token}` }, data: { key: s.name, value } });
+    expect((await put(s.server)).ok()).toBe(true);
+    try {
+      const sent: string[] = [];
+      page.on('request', r => { if (r.url().includes('/api/prefs') && (r.url() + (r.postData() || '')).includes(s.name)) sent.push(r.method()); });
+      await settle(page);
+      await openSettings(page);
+      const sel = () => page.locator(s.select).nth(s.nth);
+      await expect(sel()).toHaveValue(s.initial);
+      await sel().selectOption(s.pick);
+      await expect.poll(() => page.evaluate(k => localStorage.getItem('amux_' + k), s.name)).toBe(s.pick);
+      if (s.name === 'tabs_display') await expect(page.locator('#tab-board .tab-lbl')).toBeHidden();
 
-  const sel = page.locator('#tabs-display-select');
-  await expect(sel).toHaveValue('text'); // default
-
-  const [res] = await Promise.all([
-    waitForPrefWrite(page, 'tabs_display'),
-    sel.selectOption('icons'),
-  ]);
-  expect(res.status()).toBe(200);
-  expect(await getPref(request, token, 'tabs_display')).toBe('icons');
-  // The control's own effect is visible outside the panel too: tab labels hide.
-  await expect(page.locator('#tab-board .tab-lbl')).toBeHidden();
-
-  await settle(page);
-  await openSettings(page);
-  await expect(page.locator('#tabs-display-select')).toHaveValue('icons'); // survived reload
-
-  const [res2] = await Promise.all([
-    waitForPrefWrite(page, 'tabs_display'),
-    page.locator('#tabs-display-select').selectOption('both'),
-  ]);
-  expect(res2.status()).toBe(200);
-  expect(await getPref(request, token, 'tabs_display')).toBe('both');
-});
-
-test('settings_select_offline_storage_limit', async ({ page, request }) => {
-  await settle(page);
-  const token = await appToken(page);
-  await openSettings(page);
-
-  // The two offline selects are injected into #offline-cache-settings when the
-  // panel opens (after the server-saved caps load). Order per
-  // _offlineSettingsHTML: [0]=storage MB, [1]=scrollback cap.
-  const selects = page.locator('#offline-cache-settings select');
-  await expect(selects).toHaveCount(2);
-  const mb = selects.nth(0);
-  await expect(mb).toHaveValue('200'); // default
-
-  const [res] = await Promise.all([
-    waitForPrefWrite(page, 'offline_cache_mb'),
-    mb.selectOption('500'),
-  ]);
-  expect(res.status()).toBe(200);
-  expect(await getPref(request, token, 'offline_cache_mb')).toBe('500');
-
-  await settle(page);
-  await openSettings(page);
-  const mbAfter = page.locator('#offline-cache-settings select').nth(0);
-  await expect(mbAfter).toHaveValue('500'); // loaded back from the Rust store
-
-  const [res2] = await Promise.all([
-    waitForPrefWrite(page, 'offline_cache_mb'),
-    mbAfter.selectOption('200'),
-  ]);
-  expect(res2.status()).toBe(200);
-  expect(await getPref(request, token, 'offline_cache_mb')).toBe('200');
-});
-
-test('settings_select_offline_scrollback_limit', async ({ page, request }) => {
-  await settle(page);
-  const token = await appToken(page);
-  await openSettings(page);
-
-  const selects = page.locator('#offline-cache-settings select');
-  await expect(selects).toHaveCount(2);
-  const cap = selects.nth(1);
-  await expect(cap).toHaveValue('80'); // default (_PEEK_CACHE_MAX)
-
-  const [res] = await Promise.all([
-    waitForPrefWrite(page, 'offline_cache_cap'),
-    cap.selectOption('150'),
-  ]);
-  expect(res.status()).toBe(200);
-  expect(await getPref(request, token, 'offline_cache_cap')).toBe('150');
-
-  await settle(page);
-  await openSettings(page);
-  const capAfter = page.locator('#offline-cache-settings select').nth(1);
-  await expect(capAfter).toHaveValue('150');
-
-  const [res2] = await Promise.all([
-    waitForPrefWrite(page, 'offline_cache_cap'),
-    capAfter.selectOption('80'),
-  ]);
-  expect(res2.status()).toBe(200);
-  expect(await getPref(request, token, 'offline_cache_cap')).toBe('80');
-});
+      await settle(page);
+      await openSettings(page);
+      await expect(sel()).toHaveValue(s.pick);   // survived the reload
+      expect(await getPref(request, token, s.name)).toBe(s.server);
+      expect(sent, 'the server is neither asked nor told').toEqual([]);
+    } finally { await cleanup('clear ' + s.name, () => put(''), info); }
+  });
+}
 
 // ============================================================================
 // /api/settings/* endpoints (default model, API key, guards)

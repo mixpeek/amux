@@ -47,7 +47,6 @@ test('header badge, controls and text tabs fit both themes from phone through de
  // Four text tabs fit at 375px; icon-plus-label is intentionally horizontally scrollable.
  // Pin both the initial cache and async preference so live owner settings cannot race this assertion.
  await page.addInitScript(()=>{localStorage.setItem('amux_walkthrough_done','1');localStorage.setItem('amux_tabs_display','text');});
- await page.route(/\/api\/prefs\?key=tabs_display$/,r=>r.fulfill({json:{value:'text'}}));
  await page.route(/\/api\/sessions(?:\?.*)?$/,r=>r.fulfill({json:Array.from({length:52},(_,i)=>({name:'header-test-'+i,running:true,dir:'/workspace',provider:'codex',rate_limited_until:i<23?Date.now()/1000+3600:null}))}));
  await page.goto('/');await expect(page.locator('#active-count')).toHaveText('52');
   await expect(page.locator('#active-btn')).toBeHidden();

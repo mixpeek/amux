@@ -6162,18 +6162,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_offlineCapSet": {
-      "kind": "command._offlineCapSet",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_offlineMBSet": {
-      "kind": "command._offlineMBSet",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_offlinePrefetch": {
       "kind": "command._offlinePrefetch",
       "feedback_required": true,
@@ -9426,12 +9414,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_tabsDisplaySet": {
-      "kind": "command._tabsDisplaySet",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_tabsShowAdd": {
       "kind": "command._tabsShowAdd",
       "feedback_required": true,
@@ -12410,12 +12392,6 @@
     },
     "toggleTabCustomizer": {
       "kind": "command.toggleTabCustomizer",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "toggleTabsIcons": {
-      "kind": "command.toggleTabsIcons",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
