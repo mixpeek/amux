@@ -112,7 +112,7 @@ test('a plan of one plain worker opens in the full form, and an ask asks before 
   const one = { ...PLAN, workers: [PLAN.workers[0]], groups: [], schedules: [], cards: [], held_for_owner: [] };
   const { calls } = await boot(page, one);
   // Neither path here applies a plan: these stubs only keep a mistake from writing.
-  for (const never of [/\/api\/work$/, /\/api\/board$/, /\/api\/scope$/]) allowUnusedRoute(page, never);
+  for (const never of [/\/api\/work$/, /\/api\/board$/, /\/api\/scope$/, /\/api\/schedules$/]) allowUnusedRoute(page, never);
   await describe(page, 'One worker for prospect research');
   await page.locator('#ws-full-form').click();
   await expect(page.locator('#create-overlay')).toHaveClass(/active/);
