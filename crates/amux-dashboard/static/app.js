@@ -20067,7 +20067,7 @@ function _workerEnvHTML(name) {
     rows.push('<div class="worker-config-note">No environment keys set. Use Edit to add KEY=VALUE pairs.</div>');
   }
   return rows.join('')
-    + '<div style="margin-top:var(--space-1);display:flex;gap:var(--space-1);flex-wrap:wrap;">'
+    + '<div class="worker-env-actions">'
     + '<button class="btn primary" onclick="event.stopPropagation();_scopeEditOpen(\'worker\',\'' + q + '\',\'env\')">Edit environment</button>'
     + '</div>';
 }

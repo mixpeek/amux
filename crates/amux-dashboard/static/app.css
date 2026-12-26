@@ -5557,6 +5557,7 @@
   .worker-env-src { color:var(--dim); font-size:var(--fs-3xs); }
   .worker-env-inherited .worker-env-key { background:color-mix(in srgb, var(--text) 3%, transparent); }
   .worker-env-inherited .worker-env-key code { color:var(--dim); }
+  .worker-env-actions { margin-top:var(--space-1); display:flex; gap:var(--space-1); flex-wrap:wrap; }
   /* Metrics > Resources: the worker and its priority stay in view on a phone; the rest scrolls. */
   .res-line { border-bottom:1px solid var(--border); }
   .star-split { margin:0 0 var(--space-3); padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-md); }
