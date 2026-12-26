@@ -429,7 +429,7 @@ class Workflow(unittest.TestCase):
     def test_the_two_jobs_name_every_part_once(self):
         parts = [p for m in self.job["strategy"]["matrix"]["include"] for p in m["parts"].split()]
         legs = [light.parse_part(p) for p in parts]
-        self.assertEqual({l[0] for l in legs}, set(light.NEEDS))
+        self.assertEqual({l[0] for l in legs}, set(light.NEEDS) - set(light.RUST))
         ps = [part(p, {"verdict": "checks_none" if p == "checks" else "e2e_pass" if p == "e2e" else "push_hooks_pass"}, [], []) for p in parts]
         self.assertEqual(verdict(copy.deepcopy(ps))["verdict"], "land_pass")
 

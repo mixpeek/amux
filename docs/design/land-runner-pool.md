@@ -153,7 +153,7 @@ land took 143 s for its tests, both jobs started within 3 s (run 51941038502).
   before it dispatches, and tests on the Mac when there is none (`verdict=land_light_server source=none`). It serves the change's dashboard through
   `AMUX_DASHBOARD_DIR`. Each run proves that first: it adds a style rule of a random name to a copy of `app.css`, starts
   the server on it and asks for the file.
-- **Trust.** The job's token reads the repository and nothing else. It runs on the land's own branch, and
+- **Trust.** The job's token reads the repository and its Actions runs, and writes neither. It runs on the land's own branch, and
   GitHub keeps a branch's caches from main and from every other branch, so a land cannot leave anything
   that a later run uses. A change to `land-light.yml` itself is tested on the Mac.
 
@@ -166,3 +166,53 @@ Measured on 2026-12-26, tests only (the review runs beside them on the Mac in ei
 | dfa862912, one dashboard unit test: 300 of them, 5 specs | 96 s with its review, on a quiet Mac | job b 101 s, plus 166 s of queueing (run 51931202140) | the queue |
 
 The queue is the limit: the organisation runs 20 hosted jobs at once.
+
+## Rust lands on hosted machines (2026-12-26, MSG-166772)
+
+A land that waits for a pool runner may also ask for GitHub's machines when
+`AMUX_LAND_GATE_HOSTED_RUST=1`. Off by default, and it needs the repository variable `LAND_WARM` at 1.
+
+- **A land runs once.** One loop holds both requests. A pool runner that comes free cancels the hosted run
+  while that still waits for a machine. When every hosted job has started, the land leaves the pool's line,
+  before a test begins. A hosted run that gives no answer puts the land back at the place it had, and it
+  does not try again. A request that has not started in 45 s is withdrawn and made again after 300 s.
+  At most two lands use hosted machines at once (`AMUX_LAND_GATE_HOSTED_MAX`).
+- **Three arm64 jobs** (`land-hosted.yml`), about 30% faster at compiling than x64 and free as well. One links
+  the change's server, hands it to the others and runs the integration tests; one compiles and runs the
+  unit tests and nothing else; one runs the checks and push hooks. The first and the last share the browser
+  tests. The tests are the ones `land_gate.py` of the base commit selects.
+- **It starts from main's build.** `land-warm.yml` builds main after each push that changes Rust and keeps the
+  dependencies and the incremental data, 1.7 GB for each half, as artifacts. A land compiles what differs.
+- **Which build it trusts.** The gate names a run. Before a byte is fetched the land's job asks GitHub for that
+  run's record and refuses it unless the workflow is `land-warm.yml`, the event a push, the branch main and
+  the result success, in this repository. GitHub writes those fields. A land's own run is a
+  `workflow_dispatch` on `land-ci/<id>` whose token can only read, so it cannot add to a run of main.
+- **Memory.** The unit tests' one compile needs more than the machine's 16 GB: 4.2 GB of swap were in use in a
+  warm compile, of 20 GB added. If the kernel kills anything during a part, a failure in it is unmeasured and
+  the pool decides. That compile has a machine to itself because a browser beside it slowed it from about
+  240 to 632 s and made a browser test fail that passes elsewhere (run 51945684904).
+- **A browser failure is judged on main's own server**, which `land-warm.yml` keeps too, when it was built from
+  the same Rust files. Otherwise the failure is unmeasured.
+
+- **A red is the land's answer**, with the failing names. A change that does not compile says so with the
+  compiler's words.
+
+Measured on 2026-12-26, two jobs at a time. Seconds of each job; the verdict and the number of Rust tests were
+the pool's every time:
+
+| land | runs | result | unit | link, integration, browser | checks, browser |
+|---|---|---|---|---|---|
+| session_verbs.rs, 800 tests, 12 specs | 3 | pass | 334 to 568 | 438 to 695 | 300 to 319 |
+| small Rust change, 232 tests | 4 | pass | 203 to 316 | 296 to 313 | 54 to 69 |
+| dashboard only, 786 tests | 3 | pass | 171 to 205 | 276 to 296 | 226 to 263 |
+| planted test failures | 1 | fail, both named | 615 | 621 | 64 |
+| does not compile | 1 | fail, the error named | 713 | 571 | 45 |
+| planted browser failure | 1 | fail, named | 294 | 299 | 90 |
+| a build main did not make | 1 | unmeasured | 37 | 42 | 40 |
+| memory taken away until the kernel killed the build | 1 | unmeasured | 234 | 632 | 164 |
+
+The machines vary: one server build took 136 s in one run and 255 s in the next. A replay of 23 hours of lands with
+two hosted at once took the wait and check of a Rust land from 1,492 to about 860 s at the median and from
+12,292 to about 4,100 s at p90, with main's own runs unchanged (an estimate).
+
+Log: `land_hosted_check result=`, `land_hosted_no_start how= why=`, and `via=hosted` on `land_pool_one`.

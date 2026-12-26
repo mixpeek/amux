@@ -1,0 +1,106 @@
+name: land-hosted
+run-name: land ${{ inputs.id }}
+# One land check of a change that compiles Rust, on GitHub's own free machines
+# (docs/design/land-runner-pool.md, "Rust lands on hosted machines"). `amux land` dispatches it for a land
+# that waits for the runner pool when AMUX_LAND_GATE_HOSTED_RUST=1. It answers; it never pushes.
+#
+# TRUST is land-light.yml's, and one thing more: it starts from a build of main. `warm` names the run
+# that made it. Before a byte is fetched, light.py asks GitHub for that run's record and refuses it unless
+# the workflow is land-warm.yml, the event a push, the branch main and the result success. A land's run
+# is a workflow_dispatch on land-ci/<id>, and `actions: read` cannot write to any run but its own.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: 'The caller''s id for this check', required: true, type: string }
+      base: { description: 'The main commit the change is composed on', required: true, type: string }
+      head: { description: 'The composed commit; the dispatched ref must be at it', required: true, type: string }
+      warm: { description: 'The run of land-warm.yml to start from', required: true, type: string }
+permissions:
+  contents: read
+  actions: read
+jobs:
+  part:
+    name: part ${{ matrix.job }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Compiling is about 30% faster on the arm machines, which are free too.
+          # Job r links the change's server first and hands it on, and r and c then share the browser tests,
+          # which took 466 s on one of these machines. Job u compiles the unit tests and does nothing else:
+          # that one compile fills the machine's 16 GB, and with a third of the browser tests beside it it took
+          # 632 s where it takes 207 to 236 alone, and a browser test failed that passes elsewhere.
+          - { job: r, kind: rest, parts: 'rust.rest e2e:1/2' }
+          - { job: u, kind: unit, parts: 'rust.unit' }
+          - { job: c, kind: '', parts: 'checks hooks.guard hooks.scripts hooks.spa e2e:2/2' }
+    env:
+      LAND_ID: ${{ inputs.id }}
+      LAND_BASE: ${{ inputs.base }}
+      LAND_HEAD: ${{ inputs.head }}
+      LAND_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      LIGHT: scripts/land-runner/light.py
+    steps:
+      - name: Fetch the change, the gate from its base, and main's build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAND_WARM: ${{ inputs.warm }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          [[ "$LAND_BASE $LAND_HEAD" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}$ ]] && [ "$LAND_HEAD" = "$GITHUB_SHA" ]
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" mirror="$HOME/land/mirror.git"
+          git init -q --bare "$mirror"
+          git -C "$mirror" fetch -q --no-tags --depth=4 "$url" "+$LAND_BASE:refs/heads/main" "+$LAND_HEAD:refs/heads/change"
+          mkdir "$RUNNER_TEMP/gate"
+          git -C "$mirror" archive "$LAND_BASE" scripts | tar -x -C "$RUNNER_TEMP/gate"
+          cd "$RUNNER_TEMP/gate"
+          python3 "$LIGHT" fetch --url "$url" --base "$LAND_BASE" --head "$LAND_HEAD" --kind "$KIND" --warm "$LAND_WARM"
+      - name: Link the change's server
+        if: matrix.job == 'r'
+        env: { LIGHT_RUST_ELSEWHERE: '1' }
+        run: cd "$RUNNER_TEMP/gate" && python3 "$LIGHT" build-server --out "$RUNNER_TEMP/server"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.job == 'r'
+        with:
+          name: land-server
+          path: ${{ runner.temp }}/server
+          compression-level: 1
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - name: Run this job's parts
+        env:
+          PARTS: ${{ matrix.parts }}
+          JOB: ${{ matrix.job }}
+          LIGHT_RUST_ELSEWHERE: '1'
+          # To fetch the server from this same run. It reads what anybody can, and no part is given it.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/gate"
+          python3 "$LIGHT" run --id "$LAND_ID" --base "$LAND_BASE" --head "$LAND_HEAD" --job "$JOB" --parts "$PARTS" --out "$RUNNER_TEMP/parts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: land-part-${{ matrix.job }}
+          path: ${{ runner.temp }}/parts
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: land-part-*
+          path: ${{ runner.temp }}/all
+      - name: The last job writes the verdict
+        run: |
+          cd "$RUNNER_TEMP/gate"
+          python3 "$LIGHT" collect --rust --id "$LAND_ID" --base "$LAND_BASE" --head "$LAND_HEAD" --jobs "${{ strategy.job-total }}" --dir "$RUNNER_TEMP/all" --out "$RUNNER_TEMP/land-verdict.json"
+      # Two jobs may find every report. They write the same answer, so the second replaces the first.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: land-verdict
+          path: ${{ runner.temp }}/land-verdict.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

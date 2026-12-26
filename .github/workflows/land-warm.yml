@@ -1,0 +1,80 @@
+name: land-warm
+# A build of main for land-hosted.yml to start from: a cold one takes 11 to 13 minutes, a land's compile
+# on top of a warm one 2 to 5. Off until the repository variable LAND_WARM is 1.
+#
+# TRUST. Lands run what is in here, so:
+#  - It runs on a push to main and on nothing else, on GitHub's own machines, and never on a land runner.
+#  - It starts from its own last build, checked the way a land checks it: GitHub's record of the run must say
+#    land-warm.yml, push, main, success.
+#  - Only `prune` may delete, and it runs no code from the tree.
+on:
+  push:
+    branches: [main]
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', '.github/workflows/land-warm.yml']
+# One at a time, and the newest waiting. A land can start from any of them; an older one compiles more.
+concurrency:
+  group: land-warm
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  build:
+    if: vars.LAND_WARM == '1' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    name: build ${{ matrix.kind }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: true
+      matrix:
+        kind: [unit, rest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Build main on top of the last build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/land-warm.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' || true)
+          python3 scripts/land-runner/light.py warm --kind "$KIND" --warm "$last" --head "$GITHUB_SHA" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/warm"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: land-warm-${{ matrix.kind }}
+          path: ${{ runner.temp }}/warm
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      # Main's own server, to ask whether main fails a browser test too.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.kind == 'rest'
+        with:
+          name: land-warm-server
+          path: ${{ runner.temp }}/warm-server
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 3
+  # 3.5 GB a build, and the organisation's artifact storage is shared with a private repository whose
+  # uploads were once refused for want of it. Two builds stay: the newest, and the one a land may be
+  # downloading right now.
+  prune:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -euo pipefail
+          for kind in unit rest server; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=land-warm-$kind&per_page=100" \
+              --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[2:][] | .id' | while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "deleted $kind $id"
+            done
+          done

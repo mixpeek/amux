@@ -978,6 +978,8 @@ jobs:
         run: python3 scripts/test-land-light.py
       - name: a land's Rust tests leave the Mac for the runner pool, and for rust.yml only where there is no pool
         run: python3 scripts/test-land-cloud-door.py
+      - name: a Rust land on hosted machines runs once, from main's own build, and memory running out is not its failure
+        run: python3 scripts/test-land-hosted.py
       - name: land precheck verdict and attributed cancel (1/8)
         run: |
           set -uo pipefail

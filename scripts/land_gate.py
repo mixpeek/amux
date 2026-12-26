@@ -2200,21 +2200,28 @@ def light_server(repo, tree, base):
 
 def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_run=""):
     """One land-light.yml check of base..composed: pool_pass, pool_fail, or pool_fallback (no answer)."""
+    return hosted_check(repo, base, composed, LIGHT_WORKFLOW, "light", LIGHT_WAIT_S, inputs=("server_run=" + server_run,), sleep=sleep, clock=clock)
+
+
+def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=None, began=None, sleep=time.sleep, clock=time.time):
+    """One check on GitHub's own machines. While its jobs wait for one, `leave()` is asked at every poll
+    whether to give the request up; `began()` is called once, when every job has started."""
     slug, t0 = ci_slug(repo), clock()
-    lid = "%s-%d-light" % (composed[:12], os.getpid())
+    lid = "%s-%d-%s" % (composed[:12], os.getpid(), tag)
     ref, run, over = "land-ci/" + lid, {}, False
-    out = {"via": "light", "pool_id": lid, "ci_commit": composed, "ci_base": base}
+    out = {"via": tag, "pool_id": lid, "ci_commit": composed, "ci_base": base}
 
     def done(verdict, result, why="", **kw):
         out.update(kw, verdict=verdict, secs=round(clock() - t0), **({"why": why} if why else {}))
-        log("verdict=land_light_check result=%s id=%s run=%s secs=%d why=%s lane=%s" % (
-            result, lid, out.get("run_url") or "-", out["secs"], re.sub(r"\s+", "_", why)[:200] or "-", lane() or "human"))
+        log("verdict=land_%s_check result=%s id=%s run=%s secs=%d why=%s lane=%s" % (
+            tag, result, lid, out.get("run_url") or "-", out["secs"], re.sub(r"\s+", "_", why)[:200] or "-", lane() or "human"))
         if verdict == "pool_fallback":
-            print("land gate: GitHub's machines gave no answer (%s: %s); testing here" % (result, why), flush=True)
+            print("land gate: GitHub's machines gave no answer (%s: %s); %s" % (
+                result, why, "testing here" if tag == "light" else "the runner pool decides"), flush=True)
         return out
 
     def find():
-        runs = ask("workflows/%s/runs?event=workflow_dispatch&branch=%s&per_page=5" % (LIGHT_WORKFLOW, ref)).get("workflow_runs") or []
+        runs = ask("workflows/%s/runs?event=workflow_dispatch&branch=%s&per_page=5" % (workflow, ref)).get("workflow_runs") or []
         return next((r for r in runs if r.get("head_sha") == composed), {})
 
     def ask(path):
@@ -2231,8 +2238,8 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_
         return done("pool_fallback", "push_failed", err)
     slot_ci_wait(ref, True)   # nothing runs here while it waits, so the light line opens another slot
     try:
-        rc, _, err = ci_gh(["workflow", "run", LIGHT_WORKFLOW, "--repo", slug, "--ref", ref,
-                            "-f", "id=" + lid, "-f", "base=" + base, "-f", "head=" + composed, "-f", "server_run=" + server_run])
+        rc, _, err = ci_gh(["workflow", "run", workflow, "--repo", slug, "--ref", ref, "-f", "id=" + lid,
+                            "-f", "base=" + base, "-f", "head=" + composed, *[x for i in inputs for x in ("-f", i)]])
         if rc != 0:
             over = True
             return done("pool_fallback", "dispatch_failed", err.strip()[-300:])
@@ -2246,10 +2253,14 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_
             if not started and run.get("id"):
                 jobs = ask("runs/%s/jobs?per_page=20" % run["id"]).get("jobs") or []
                 started = bool(jobs) and all(j.get("status") not in CI_QUEUED for j in jobs)
+                if started and began:
+                    began()
+            if not started and leave and leave():
+                return done("pool_fallback", "pool_first", "a pool runner came free before its jobs had started")
             waited = clock() - t_sub
             if not started and waited >= LIGHT_START_S:
                 return done("pool_fallback", "not_started", "a job had not started after %ds" % waited)
-            if waited >= LIGHT_WAIT_S:
+            if waited >= wait_s:
                 return done("pool_fallback", "no_verdict", "no answer in %ds" % waited)
             sleep(LIGHT_POLL_S)
         v = pool_artifact(slug, run["id"])
@@ -2258,8 +2269,9 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_
         kept = {k: v[k] for k in ("blocked_by", "failing", "flaky", "inherited", "legs") if v.get(k) is not None}
         for p in ((v.get("legs") or {}).get("e2e") or {}).get("parts") or []:
             s = p.get("main_server") or {}
-            log("verdict=land_light_server_used commit=%s exact=%s hours_behind=%s source=%s id=%s" % (
-                str(s.get("commit") or "-")[:12], s.get("exact"), s.get("hours_behind", "-"), str(s.get("source")).replace(" ", "_"), lid))
+            if s:   # a hosted Rust land tests its own server
+                log("verdict=land_light_server_used commit=%s exact=%s hours_behind=%s source=%s id=%s" % (
+                    str(s.get("commit") or "-")[:12], s.get("exact"), s.get("hours_behind", "-"), str(s.get("source")).replace(" ", "_"), lid))
         if v.get("verdict") == "land_pass" and pool_legs_pass(v):
             return done("pool_pass", "pass", **kept)
         if v.get("verdict") == "land_fail":
@@ -2273,6 +2285,91 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time, server_
         dropped, _ = ci_push(repo, ":refs/heads/%s" % ref)
         if not dropped:
             log("verdict=land_light_ref_drop_failed ref=%s" % ref)
+
+
+# A RUST LAND THAT WAITS FOR THE POOL MAY START ON GITHUB'S MACHINES (2026-12-26, MSG-166772). The
+# pool's wait was 2,200 s at the median that day, and a hosted check of a Rust change takes about 330 to
+# 440 s once it starts. So while a land stands in the pool's line it may also ask for hosted machines, and
+# whichever STARTS first runs it: a runner that comes free cancels the hosted run while that still waits,
+# and a hosted run whose jobs have all started takes the land out of the line. No land is checked twice.
+# A hosted run that gives no answer puts the land back in line at the place it had, and it does not
+# try again. Off unless AMUX_LAND_GATE_HOSTED_RUST=1.
+#
+# land-hosted.yml starts from the build of main that land-warm.yml keeps; the gate names the run, and the
+# land's jobs ask GitHub whether it was land-warm.yml's own on main before they use it.
+HOSTED_KEY = "AMUX_LAND_GATE_HOSTED_RUST"
+HOSTED_WORKFLOW, WARM_WORKFLOW = "land-hosted.yml", "land-warm.yml"
+HOSTED_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_HOSTED_WAIT_S", "1500"))
+HOSTED_RETRY_S = int(os.environ.get("AMUX_LAND_GATE_HOSTED_RETRY_S", "300"))
+# Three machines a land. Two lands leave the rest of the 20 to main's own runs and the light lands.
+HOSTED_MAX = int(os.environ.get("AMUX_LAND_GATE_HOSTED_MAX", "2"))
+
+
+def warm_run(repo, base):
+    """The newest run of land-warm.yml on main that built an ancestor of `base`, or "". """
+    rc, body, _ = ci_gh(["api", "repos/%s/actions/workflows/%s/runs?branch=main&event=push&status=success&per_page=10" % (ci_slug(repo), WARM_WORKFLOW)])
+    try:
+        runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else []
+    except ValueError:
+        runs = []
+    for r in runs:
+        if re.fullmatch(r"[0-9a-f]{40}", str(r.get("head_sha"))) and is_ancestor(repo, r["head_sha"], base):
+            return str(r.get("id") or "")
+    return ""
+
+
+def hosted_slot():
+    """An open, locked file while fewer than HOSTED_MAX lands use hosted machines, else None."""
+    for n in range(HOSTED_MAX):
+        f = open(os.path.join(pool_queue_dir(), "hosted-%d.lock" % n), "a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            f.close()
+    return None
+
+
+def hosted_rust_on(repo, base, composed):
+    """Whether a land in the pool's line may ask for hosted machines too."""
+    on = os.environ.get(HOSTED_KEY) or _env_value(os.path.join(SCOPE_HOME, "amux.env"), HOSTED_KEY) or ""
+    if on.strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    why = ""
+    if ".github/workflows/" + HOSTED_WORKFLOW in git(repo, "diff", "--name-only", base, composed).splitlines():
+        why = "changes_its_own_judge"   # GitHub reads the workflow from the change's branch
+    elif sh(["git", "-C", repo, "cat-file", "-e", "origin/main:.github/workflows/" + HOSTED_WORKFLOW]).returncode != 0:
+        why = "no_workflow"
+    if why:
+        log("verdict=land_hosted_skipped why=%s lane=%s" % (why, lane() or "human"))
+    return not why
+
+
+def hosted_try(repo, base, composed, claim, withdraw, sleep=time.sleep, clock=time.time):
+    """One attempt at hosted machines for a land in line. ("claimed", None) when a pool runner came first,
+    ("answer", verdict), ("none", why) when nothing started, ("lost", why) when it started and gave no answer."""
+    slot = hosted_slot()
+    if slot is None:
+        return "none", "%d lands use hosted machines already" % HOSTED_MAX
+    try:
+        warm = warm_run(repo, base)
+        if not warm:
+            return "none", "land-warm.yml has no build of main for it"
+        got, began = [], []
+
+        def leave():
+            if claim():
+                got.append(1)
+            return bool(got)
+        v = hosted_check(repo, base, composed, HOSTED_WORKFLOW, "hosted", HOSTED_WAIT_S, inputs=("warm=" + warm,), leave=leave,
+                         began=lambda: (began.append(1), withdraw()), sleep=sleep, clock=clock)
+        if got:
+            return "claimed", None
+        if v["verdict"] != "pool_fallback":
+            return "answer", v
+        return ("lost" if began else "none"), str(v.get("why") or "")
+    finally:
+        slot.close()
 
 
 # Batching. The pool is one box running one check at a time, so lands that
@@ -2465,9 +2562,11 @@ def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None
     # What a rebase leaves alone, so a priority set on the message or on the patch finds this check.
     rp = release_priority()
     keys = rp.keys_of(repo, "%s..%s" % (base, composed)) if rp else []
-    _write_json(path, {"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": t0,
-                       "requests": [k for k in keys if k.startswith("MSG-")], "patches": [k for k in keys if not k.startswith("MSG-")]})
+    ask = {"base": base, "head": composed, "pid": os.getpid(), "lane": lane(), "at": t0,
+           "requests": [k for k in keys if k.startswith("MSG-")], "patches": [k for k in keys if not k.startswith("MSG-")]}
+    _write_json(path, ask)
     slot_ci_wait("pool-" + rid, True)
+    hosted, next_try = hosted_rust_on(repo, base, composed), t0
     try:
         while True:
             ok, place, why = pool_claim(rid)
@@ -2476,6 +2575,20 @@ def pool_one(repo, base, composed, sleep=time.sleep, clock=time.time, check=None
             if clock() - t0 >= CI_QUEUE_MAX_S:
                 log("verdict=land_pool_one id=%s result=no_runner waited_s=%d lane=%s" % (rid, clock() - t0, lane() or "human"))
                 return {"verdict": "pool_fallback", "why": "no free runner in %ds" % (clock() - t0)}
+            if hosted and clock() >= next_try:
+                how, v = hosted_try(repo, base, composed, lambda: pool_claim(rid)[0], lambda: os.remove(path), sleep, clock)
+                if how == "claimed":
+                    break
+                if how == "answer":
+                    log("verdict=land_pool_one id=%s result=%s waited_s=%d secs=%s via=hosted lane=%s" % (
+                        rid, v["verdict"], clock() - t0 - v.get("secs", 0), v.get("secs", "-"), lane() or "human"))
+                    return dict(v, batch=1, queue_s=round(clock() - t0 - v.get("secs", 0)))
+                log("verdict=land_hosted_no_start how=%s why=%s id=%s lane=%s" % (how, re.sub(r"\s+", "_", v)[:200], rid, lane() or "human"))
+                if how == "lost":   # it left the line when its jobs started: back to the same place
+                    _write_json(path, ask)
+                    hosted = False
+                next_try = clock() + HOSTED_RETRY_S
+                continue
             if clock() - said >= 300:
                 said = clock()
                 print("land gate: waiting for a land runner at place %d (%s), %ds so far" % (place, why, clock() - t0), flush=True)
@@ -3998,7 +4111,7 @@ def render(legs):
         out += ["  " + f for f in op.get("findings", [])]
     pl = legs.get("pool") or legs.get("light") or {}
     if pl:
-        out.append("%s: %s %s" % ("on GitHub's machines" if pl.get("via") == "light" or "light" in legs else "runner pool", pl["verdict"], pl.get("run_url") or ""))
+        out.append("%s: %s %s" % ("on GitHub's machines" if pl.get("via") in ("light", "hosted") or "light" in legs else "runner pool", pl["verdict"], pl.get("run_url") or ""))
         out += ["  FAIL      " + str(x) for x in pl.get("failing") or []]
         for k, l in sorted((pl.get("legs") or {}).items()):
             if str(l.get("verdict") or "").endswith("_fail") and l.get("detail"):
