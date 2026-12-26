@@ -1407,6 +1407,10 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // 0157: api/ledger.rs writes epoch milliseconds (the command's own ts;
     // prune stamps Utc::now().timestamp_millis()).
     ("_amux_ledger", "ts", true),
+    // 20261226173125: runtime_jobs/ledger_rollup.rs copies the ledger's epoch milliseconds.
+    ("_amux_ledger_rollup", "hour", true),
+    ("_amux_ledger_rollup_state", "lo_ts", true),
+    ("_amux_ledger_stops", "ts", true),
     ("_amux_ledger_anchor", "pruned_at", true),
     // 0164: api/mfa.rs, api/sso.rs and api/scim.rs write chrono::Utc::now().timestamp() epoch seconds.
     ("org_invites", "mfa_at", false),

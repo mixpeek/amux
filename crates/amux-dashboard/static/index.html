@@ -866,6 +866,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-security" title="Security: what needs a look, what is exposed, and who can get in" onclick="switchView('security')"><span class="tab-ico" data-ic="shield-check"></span><span class="tab-lbl">Security</span></button>
   <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico" data-ic="lock"></span><span class="tab-lbl">Policies</span></button>
   <button id="tab-pipelines" title="Pipelines: every land, where it is, what it waits for and whose it is" onclick="switchView('pipelines')"><span class="tab-ico" data-ic="route"></span><span class="tab-lbl">Pipelines</span></button>
+  <button id="tab-ledger" title="Ledger: who did what, on whose authority, with the evidence" onclick="switchView('ledger')"><span class="tab-ico" data-ic="scroll-text"></span><span class="tab-lbl">Ledger</span></button>
   <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico" data-ic="box"></span><span class="tab-lbl">Boxes</span></button>
   <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico" data-ic="key-round"></span><span class="tab-lbl">Vault</span></button>
   <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico" data-ic="keyboard"></span><span class="tab-lbl">Hotkeys</span></button>
@@ -1819,6 +1820,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="sq-note" class="sq-note sq-hidden"></div>
     <div id="sq-list" class="sq-list"></div>
   </div>
+</div>
+<!-- Ledger (docs/design/ledger-tab.md): who did what, on whose authority. Drawn by app.js _ld*. -->
+<div id="ledger-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="pol-bar" id="ledger-bar"></div>
+  <div id="ledger-body" class="ld-body"></div>
 </div>
 <div id="policies-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="pol-bar">

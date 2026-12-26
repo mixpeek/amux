@@ -790,6 +790,14 @@ test('settings_send_test_alert', async ({ request }) => {
 test('settings_team_section', async ({ page, request }, testInfo) => {
   await settle(page);
   const token = await appToken(page);
+  // This test renames the workspace on a server the whole run shares. A first try that
+  // stops after the rename left its name there, so a rerun could never pass and showed
+  // only the leftover name instead of the first error. Only that name is put back.
+  const left = await (await request.get('/api/org', { headers: authHeaders(token) })).json();
+  if (left.name === 'E2E Workspace') {
+    const back = await request.patch('/api/org', { headers: authHeaders(token), data: { name: 'My Workspace' } });
+    expect(back.status()).toBe(200);
+  }
   await openSettings(page);
 
   // Panel-open ran loadTeamSection: lazily-created org name + the members list.

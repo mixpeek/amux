@@ -36,7 +36,7 @@ use std::sync::{Mutex, OnceLock};
 /// Every key this server publishes, for the docs and the lagged-client path:
 /// a client that missed keys is told all of them.
 pub const KEYS: &[&str] = &["outbound", "social", "calls", "schedules", "calendar", "journal", "crm", "email", "policies", "connectors",
-    "skills", "habits", "pages", "models", "dictation", "photos", "boxes", "bookings", "network"];
+    "skills", "habits", "pages", "models", "dictation", "photos", "boxes", "bookings", "network", "ledger"];
 
 /// The views a write to `table` changes. Empty for every table no view reads.
 ///
@@ -45,7 +45,10 @@ pub const KEYS: &[&str] = &["outbound", "social", "calls", "schedules", "calenda
 /// path, a worker's POST or a sender's state change, reaches the open tab.
 pub fn keys_for_table(table: &str) -> &'static [&'static str] {
     match table {
-        "outbound_requests" | "bridge_outbound" | "_amux_approval_cards" => &["outbound"],
+        "outbound_requests" | "_amux_approval_cards" => &["outbound", "ledger"],
+        "bridge_outbound" => &["outbound"],
+        // Written only when something was refused (runtime_jobs/ledger_rollup.rs).
+        "_amux_ledger_stops" => &["ledger"],
         "crm_touches" => &["outbound", "crm"],
         "social_queue" => &["outbound", "social"],
         "social_slots" | "social_posts" => &["social"],

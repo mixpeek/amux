@@ -438,6 +438,13 @@ pub(crate) fn authorize_local_member_request(
         let ok = *method == Method::POST && super::static_files::public_links::member_app(&scope, id).is_some();
         return (!ok).then(|| forbidden(&scope, "an app your workers did not build"));
     }
+    // The Ledger tab (ledger_view.rs): every one of these handlers shows a
+    // member the lineage of the workers in their grant and masks the rest. The
+    // raw rows, the chain checks and the package stay the owner's, an admin's
+    // or an auditor's.
+    if (*method == Method::GET && super::ledger_view::member_paths(path)) || (*method == Method::POST && path == super::ledger_view::ASK) {
+        return None;
+    }
     // How the screen is laid out: prefs.rs answers a member with those keys and no other, and
     // intent/home names the screen that opens first. Refused, the page stayed empty for 21 seconds
     // and then opened as the owner's full console (practice AWS server, 2026-12-26).
@@ -639,6 +646,10 @@ pub(crate) fn local_member_is_auditor(headers: &HeaderMap) -> bool {
 
 /// What an auditor may reach: reads of the record, never a write.
 pub(crate) fn auditor_may(method: &Method, path: &str) -> bool {
+    // A question about the record is a read that needs a body.
+    if *method == Method::POST && path == super::ledger_view::ASK {
+        return true;
+    }
     if *method != Method::GET && *method != Method::HEAD {
         return false;
     }

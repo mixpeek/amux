@@ -45748,6 +45748,21 @@ function _mdxDiffLines(a, b) {
   for (let k = sa; k < A.length; k++) out.push([' ', k + 1, sb + (k - sa) + 1, A[k]]);
   return out;
 }
+// The changed lines as a table, with three lines around each. The Ledger tab
+// shows a kept before and after with it too.
+function _mdxDiffTable(rows) {
+  // Only the changes and three lines around each.
+  const keep = new Set();
+  rows.forEach((r, i) => { if (r[0] !== ' ') for (let k = Math.max(0, i - 3); k <= Math.min(rows.length - 1, i + 3); k++) keep.add(k); });
+  let h = '<table class="mdx-diff"><tbody>';
+  let gap = false;
+  rows.forEach((r, i) => {
+    if (!keep.has(i)) { if (!gap) h += '<tr class="mdx-gap"><td colspan="3">⋯</td></tr>'; gap = true; return; }
+    gap = false;
+    h += '<tr class="' + (r[0] === '+' ? 'mdx-row-add' : r[0] === '-' ? 'mdx-row-del' : '') + '"><td class="mdx-dn">' + (r[1] || '') + '</td><td class="mdx-dn">' + (r[2] || '') + '</td><td class="mdx-dl"><span class="mdx-dm">' + r[0] + '</span>' + esc(r[3]) + '</td></tr>';
+  });
+  return h + '</tbody></table>';
+}
 function _mdxRenderDiff() {
   const alt = document.getElementById('mdx-alt'), ta = document.getElementById('file-edit-ta');
   if (!alt || !ta || !_fileData) return;
@@ -45763,19 +45778,7 @@ function _mdxRenderDiff() {
   let h = '<div class="mdx-diff-head"><span class="mdx-diff-ends"><span class="mdx-del">' + what + '</span> \u2192 <span class="mdx-add">the text now</span></span> '
     + (add || del ? '<b class="mdx-add">+' + add + '</b> <b class="mdx-del">−' + del + '</b>' : '<span>no changes</span>')
     + (_mdx.against ? ' <button type="button" class="btn mdx-diff-saved">Compare with the file as opened</button>' : '') + '</div>';
-  if (add || del) {
-    // Only the changes and three lines around each.
-    const keep = new Set();
-    rows.forEach((r, i) => { if (r[0] !== ' ') for (let k = Math.max(0, i - 3); k <= Math.min(rows.length - 1, i + 3); k++) keep.add(k); });
-    h += '<table class="mdx-diff"><tbody>';
-    let gap = false;
-    rows.forEach((r, i) => {
-      if (!keep.has(i)) { if (!gap) h += '<tr class="mdx-gap"><td colspan="3">⋯</td></tr>'; gap = true; return; }
-      gap = false;
-      h += '<tr class="' + (r[0] === '+' ? 'mdx-row-add' : r[0] === '-' ? 'mdx-row-del' : '') + '"><td class="mdx-dn">' + (r[1] || '') + '</td><td class="mdx-dn">' + (r[2] || '') + '</td><td class="mdx-dl"><span class="mdx-dm">' + r[0] + '</span>' + esc(r[3]) + '</td></tr>';
-    });
-    h += '</tbody></table>';
-  }
+  if (add || del) h += _mdxDiffTable(rows);
   alt.innerHTML = h;
 }
 
@@ -58715,7 +58718,7 @@ function switchView(view) {
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['pipelines', 'pipelines', 'flex'], ['craft', 'craft', 'flex'], ['analytics', 'analytics', 'flex'],
     ['scheduling', 'scheduling', 'flex'], ['networking', 'networking', 'flex'], ['security', 'security', 'flex'],
-    ['factories', 'factories', 'flex'],
+    ['factories', 'factories', 'flex'], ['ledger', 'ledger', 'flex'],
   ];
   _pageTitleSync(view);
   _navSideSync();
@@ -58784,6 +58787,7 @@ function switchView(view) {
   // "Used by" link opened Calls under a drawer that took every click.
   else if (typeof _connOpenId !== 'undefined' && _connOpenId) _connClose();
   if (view === 'policies') _polLoad();
+  if (view === 'ledger') _ldEnter(); else if (typeof _ldLeave === 'function') _ldLeave();
   if (view === 'boxes') _boxEnter(); else if (typeof _boxLeave === 'function') _boxLeave();
   if (view === 'pipelines') _pipeEnter('main'); else if (typeof _pipeLeave === 'function') _pipeLeave('main');
   _craftOwnLeave();
@@ -73032,6 +73036,8 @@ _liveView('outbound', { keys: ['outbound'], load: () => _obLoad(true) });
 // A worker's own Outbound tab: the same key, only while it is the open peek tab.
 _liveView('peek-outbound', { keys: ['outbound'], root: 'obp-view', active: () => _obShown('peek'),
   load: () => _obLoad(true, 'peek') });
+// The ledger moves all day: a change redraws an open page at most every 15 s.
+_liveView('ledger', { keys: ['ledger'], minGapMs: 15000, load: () => _ldRefresh() });
 _liveView('social', { keys: ['social'], load: () => _liveViewKeepScroll(['sq-list'], () => _sqLoad()) });
 _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-list'], () => _callsLoad()) });
 _liveView('peek-calls', { keys: ['calls'], root: 'callsp-view', active: _callsShown,
@@ -77872,6 +77878,18 @@ const _navSubs = {
     set: s => { if (_sqData) _sqSectionSet(s || 'schedule'); else _sqSection = s || 'schedule'; },
     crumbs: s => { const r = (typeof _SQ_SECTIONS !== 'undefined' ? _SQ_SECTIONS : []).find(x => x[0] === s); return r ? [{ label: r[1], sub: s }] : []; },
   },
+  ledger: {
+    get: () => (typeof _ld === 'undefined' ? '' : _ld.layer || _ld.page),
+    set: s => _ldGo(s),
+    crumbs: s => {
+      const page = (_LD_PAGES.find(p => p[0] === s && s) || _LD_PAGES.find(p => p[0] === _ld.page && _ld.page));
+      const out = page ? [{ label: page[1], sub: page[0] }] : [];
+      if (String(s).startsWith('o:')) out.push({ label: _ld.story && 'o:' + _ld.story.ref === s ? _ld.story.outcome.title : 'Outcome', sub: s });
+      if (String(s).startsWith('e:')) out.push({ label: 'Action', sub: s });
+      if (String(s).startsWith('t:')) out.push({ label: 'Graph', sub: s });
+      return out;
+    },
+  },
   home: {
     get: () => {
       if (_home.mode === 'work') return _home.term ? 'work:' + _home.term : 'work';
@@ -78459,7 +78477,7 @@ function _navBindOne(b) {
 // The layers below a tab (_navSubs) are wrapped the same way, as are Settings and its panes.
 for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail',
   'setPeekTab', 'loadFiles', '_craftGo', '_craftNew', '_craftLeaveEditor', '_craftSet', '_sqSectionSet',
-  '_gmOpenThread', '_gmBack', '_reclaimOpen', '_htSelect', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
+  '_ldGo', '_gmOpenThread', '_gmBack', '_reclaimOpen', '_htSelect', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
   const orig = window[fn];
   if (typeof orig !== 'function') { _navBeacon('nav_hook_missing', { fn }); continue; }
   window[fn] = function () {
@@ -105078,6 +105096,880 @@ async function _obBulk(verb, where = 'main') {
   showToast((refs.length - failed) + ' ' + (verb === 'approve' ? 'approved' : 'discarded') + (failed ? ', ' + failed + ' failed (still selected)' : ''));
   _obReloadOther(where);
   await _obLoad(true, where);
+}
+
+// ═══════ LEDGER ═══════
+// The Ledger tab (docs/design/ledger-tab.md, api/ledger_view.rs): for anything
+// that happened in amux, who did it, on whose authority, based on what, and
+// what it produced. Three pages (Overview, Outcomes, Actions) and two layers
+// below them (one outcome's story, one action), each with an address through
+// _navSubs. It changes nothing: Outbound, Board, Workers and Vault act, and
+// this links to them. Lists reuse the button, input and toolbar components,
+// and a change is shown by the file editor's line diff.
+const _LD_RANGES = [['24', 'Last 24 hours'], ['168', 'Last 7 days'], ['720', 'Last 30 days'], ['2160', 'Last 90 days']];
+const _LD_PAGES = [['', 'Overview'], ['outcomes', 'Outcomes'], ['actions', 'Actions']];
+const _LD_KINDS = [['', 'Every kind'], ['outbound', 'Outside messages'], ['email', 'Emails'], ['social', 'Social posts'], ['crm', 'Sales messages'], ['call', 'Phone calls'],
+  ['publish', 'Published pages'], ['grant', 'Spending requests'], ['capability', 'Permission requests'], ['land', 'Code changes'], ['task', 'Tasks']];
+const _LD_STATES = [['', 'Every state'], ['done', 'Done'], ['waiting', 'Waiting for a person'], ['moving', 'In progress'], ['stopped', 'Stopped'], ['failed', 'Failed']];
+const _LD_CATS = [['', 'Every kind of action'], ['outside', 'Sent outside'], ['decision', 'Approvals and decisions'], ['task', 'Tasks'], ['message', 'Messages'],
+  ['browser', 'Browser and computer'], ['code', 'Code'], ['file', 'Files and documents'], ['schedule', 'Scheduled work'], ['worker', 'Workers'],
+  ['access', 'Access and settings'], ['other', 'Other'], ['check', 'Automatic checks']];
+const _LD_VERDICTS = [['', 'Any result'], ['blocked', 'Stopped'], ['warned', 'Would have been stopped'], ['failed', 'Failed'], ['ok', 'Went through']];
+const _LD_TRUST = [['', 'Any identity'], ['proven', 'Identity proven'], ['named', 'Named, not proven'], ['none', 'Nobody named']];
+const _ld = { page: '', layer: '', range: '24', q: '', kind: '', state: '', cat: '', verdict: '', trust: '', team: '', who: '',
+  over: null, outs: null, acts: null, story: null, event: null, steps: {}, err: '', gen: 0, timer: 0, check: null, view: 'graph' };
+try { if (localStorage.getItem('amux_ledger_view') === 'list') _ld.view = 'list'; const r = localStorage.getItem('amux_ledger_range'); if (_LD_RANGES.some(x => x[0] === r)) _ld.range = r; } catch (e) { /* the default range */ }
+
+const _ldNum = n => Number(n || 0).toLocaleString();
+const _ldPct = (a, b) => (b ? Math.floor(100 * a / b) + '%' : 'None yet');
+function _ldSpan(ms) {
+  if (ms === null || ms === undefined) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.round(s / 60) + ' min';
+  if (s < 172800) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h + 'h' + (m && h < 10 ? ' ' + m + 'm' : ''); }
+  return Math.round(s / 86400) + ' days';
+}
+const _ldAgo = ms => timeAgo(Math.floor(ms / 1000));
+function _ldTime(ms, day) {
+  const d = new Date(ms);
+  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return day ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + t : t;
+}
+const _ldDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+const _ldFull = ms => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' });
+
+// ── Moving around ────────────────────────────────────────────────────────────
+function _ldGo(to) {
+  const s = String(to || '');
+  if (/^[oet]:/.test(s)) _ld.layer = s;
+  else { _ld.layer = ''; _ld.page = _LD_PAGES.some(p => p[0] === s) ? s : ''; }
+  _ld.err = '';
+  _ldBar();
+  const b = document.getElementById('ledger-body');
+  if (b) b.scrollTop = 0;
+  _ldLoad();
+}
+// Open a page already filtered: a tile or a team is a question, and this answers it.
+function _ldOpen(page, set) {
+  Object.assign(_ld, { kind: '', state: '', cat: '', verdict: '', trust: '', team: '', who: '', q: '' }, set || {});
+  _ld.outs = _ld.acts = null;
+  _ldGo(page);
+}
+function _ldSet(k, v) {
+  _ld[k] = v;
+  if (k === 'range') { try { localStorage.setItem('amux_ledger_range', v); } catch (e) { console.warn('[ledger] range not kept', e); } }
+  if (k === 'q' && v && !_ld.layer && !_ld.page) _ld.page = 'actions';
+  _ld.outs = _ld.acts = null;
+  _ldBar();
+  _ldLoad();
+}
+function _ldView(v) {
+  _ld.view = v;
+  try { localStorage.setItem('amux_ledger_view', v); } catch (e) { console.warn('[ledger] view not kept', e); }
+  _ldBar();
+  _ldRender(true);
+}
+let _ldQTimer = 0;
+function _ldQuery(v) { clearTimeout(_ldQTimer); _ldQTimer = setTimeout(() => _ldSet('q', v.trim()), 350); }
+function _ldEnter() {
+  _ldBar();
+  _ldLoad();
+  clearInterval(_ld.timer);
+  _ld.timer = setInterval(() => { if (activeView === 'ledger' && !document.hidden) _ldRefresh(); }, 60000);
+}
+function _ldLeave() { clearInterval(_ld.timer); _ld.timer = 0; }
+// A live update redraws what is read at the top of a list. It leaves alone a
+// story or an action being read, and a list someone has paged through.
+function _ldRefresh() {
+  if (_ld.layer) return;
+  const paged = _ld.page === 'outcomes' ? _ld.outs && _ld.outs.paged : _ld.page === 'actions' ? _ld.acts && _ld.acts.paged : false;
+  if (paged) return;
+  return _liveViewKeepScroll(['ledger-body'], () => _ldLoad(true));
+}
+
+async function _ldGet(path, params) {
+  const qs = new URLSearchParams();
+  Object.entries(params || {}).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined) qs.set(k, v); });
+  const r = await fetch(API + '/api/ledger/' + path + (String(qs) ? '?' + qs : ''), { headers: _authHeaders() });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'The server answered ' + r.status);
+  return d;
+}
+async function _ldLoad(quiet) {
+  const gen = ++_ld.gen;
+  if (!quiet) _ldRender();
+  try {
+    if (_ld.layer.startsWith('o:')) {
+      const ref = _ld.layer.slice(2), d = await _ldGet('story', { ref });
+      if (gen !== _ld.gen) return;
+      _ld.story = Object.assign(d, { ref }); _ld.steps = {};
+    } else if (_ld.layer.startsWith('t:')) {
+      // The graph reads its own data (_lgLoad).
+    } else if (_ld.layer.startsWith('e:')) {
+      const id = _ld.layer.slice(2), d = await _ldGet('event', { id });
+      if (gen !== _ld.gen) return;
+      _ld.event = Object.assign(d, { id });
+    } else if (_ld.page === 'outcomes') {
+      const d = await _ldGet('outcomes', { since_h: _ld.range, kind: _ld.kind, state: _ld.state, team: _ld.team, who: _ld.who, q: _ld.q });
+      if (gen !== _ld.gen) return;
+      _ld.outs = d;
+    } else if (_ld.page === 'actions') {
+      const d = await _ldGet('events', _ldActsQ());
+      if (gen !== _ld.gen) return;
+      _ld.acts = d;
+    } else {
+      const [d, o] = await Promise.all([_ldGet('overview', { since_h: _ld.range }), _ldGet('outcomes', { since_h: _ld.range, limit: 8 })]);
+      if (gen !== _ld.gen) return;
+      _ld.over = d; _ld.recent = o;
+    }
+    _ld.err = '';
+  } catch (e) {
+    if (gen !== _ld.gen) return;
+    _ld.err = e.message || 'The ledger could not be read.';
+  }
+  _ldRender(true);
+}
+const _ldActsQ = () => ({ since_h: _ld.range, category: _ld.cat, verdict: _ld.verdict, trust: _ld.trust, team: _ld.team, who: _ld.who, q: _ld.q });
+async function _ldMore() {
+  // A filter changed while this was on its way makes it an answer to an old question.
+  const gen = _ld.gen, page = _ld.page, had = page === 'outcomes' ? _ld.outs : _ld.acts;
+  if (!had) return;
+  const current = () => gen === _ld.gen && had === (page === 'outcomes' ? _ld.outs : _ld.acts);
+  try {
+    if (page === 'outcomes') {
+      const d = await _ldGet('outcomes', { since_h: _ld.range, kind: _ld.kind, state: _ld.state, team: _ld.team, who: _ld.who, q: _ld.q, offset: had.next_offset });
+      if (!current()) return;
+      _ld.outs = Object.assign(d, { outcomes: had.outcomes.concat(d.outcomes), paged: true });
+    } else {
+      const d = await _ldGet('events', Object.assign(_ldActsQ(), { before: had.next_before }));
+      if (!current()) return;
+      _ld.acts = Object.assign(d, { events: had.events.concat(d.events), paged: true });
+    }
+  } catch (e) { if (!current()) return; showToast('Could not load more: ' + e.message); throw e; }
+  _ldRender(true);
+}
+
+// ── The one row of controls ──────────────────────────────────────────────────
+function _ldPick(id, label, list, value) {
+  return '<select class="input input-sm" id="ld-' + id + '" aria-label="' + label + '" onchange="_ldSet(\'' + id + '\',this.value)">'
+    + list.map(o => '<option value="' + o[0] + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>';
+}
+function _ldBar() {
+  const bar = document.getElementById('ledger-bar');
+  if (!bar) return;
+  const kept = document.activeElement && document.activeElement.id === 'ld-q';
+  if (kept) { _ldBarMarks(); return; }   // never rebuild the box someone types in
+  const page = _ld.layer ? '' : _ld.page;
+  bar.innerHTML = '<div class="pol-title">Ledger</div><div class="ld-pages" role="group" aria-label="Ledger pages">'
+    + _LD_PAGES.map(p => '<button class="btn btn-sm" data-page="' + p[0] + '" onclick="_ldGo(\'' + p[0] + '\')">' + p[1] + '</button>').join('') + '</div>'
+    + (_ld.layer ? '' : '<input class="input input-sm ld-q" id="ld-q" type="search" placeholder="Search who, what or an id" aria-label="Search the ledger" value="' + esc(_ld.q) + '" oninput="_ldQuery(this.value)">'
+      + _ldPick('range', 'Time range', _LD_RANGES, _ld.range))
+    + (page === 'outcomes' ? _ldPick('kind', 'Kind of outcome', _LD_KINDS, _ld.kind) + _ldPick('state', 'State', _LD_STATES, _ld.state) : '')
+    + (page === 'actions' ? _ldPick('cat', 'Kind of action', _LD_CATS, _ld.cat) + _ldPick('verdict', 'Result', _LD_VERDICTS, _ld.verdict) + _ldPick('trust', 'Identity', _LD_TRUST, _ld.trust) : '')
+    + (_ld.layer.startsWith('o:') ? '<div class="ld-pages" role="group" aria-label="Show as">' + [['graph', 'Graph'], ['list', 'List']].map(v => '<button class="btn btn-sm" aria-pressed="' + (_ld.view === v[0]) + '" onclick="_ldView(\'' + v[0] + '\')">' + v[1] + '</button>').join('') + '</div>' : '')
+    + (_ld.layer.startsWith('t:') || (_ld.layer.startsWith('o:') && _ld.view === 'graph') ? '<button class="btn btn-sm" onclick="_lgWhole()">See it all</button><button class="btn btn-sm" onclick="_lgZoom(0.8)" data-repeatable aria-label="Zoom out">' + _icon('minimize-2') + '</button><button class="btn btn-sm" onclick="_lgZoom(1.25)" data-repeatable aria-label="Zoom in">' + _icon('maximize-2') + '</button>'
+      + (_lg.d && _lg.d.problems ? '<button class="btn btn-sm" id="lg-problems" aria-pressed="' + _lg.problems + '" onclick="_lgProblems()">' + _icon('octagon-x') + ' Show ' + _ldNum(_lg.d.problems) + (_lg.d.problems === 1 ? ' problem' : ' problems') + '</button>' : '') : '')
+    + (/^[et]:/.test(_ld.layer) ? '' : '<button class="btn btn-sm" id="ld-package" onclick="_ldPackage()" title="A file an auditor can read and check without amux">' + _icon('download') + ' Audit package</button>');
+  _ldBarMarks();
+}
+function _ldBarMarks() {
+  document.querySelectorAll('#ledger-bar [data-page]').forEach(b => {
+    const on = b.dataset.page === _ld.page && !_ld.layer;
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+}
+async function _ldPackage() {
+  const ref = _ld.layer.startsWith('o:') ? _ld.layer.slice(2) : '';
+  const url = API + '/api/ledger/package?' + new URLSearchParams(ref ? { ref } : Object.assign({ since_h: _ld.range }, _ld.who ? { who: _ld.who } : {}));
+  try {
+    await _downloadFileBytes(url, 'amux-audit-' + (ref || 'last-' + _ld.range + 'h').replace(/[^\w-]+/g, '-') + '.zip');
+    showToast('Audit package saved. It holds a page to read and a script that checks it.');
+  } catch (e) {
+    showToast(/403/.test(e.message) ? 'Only the owner, an admin or an auditor can download an audit package.' : 'Could not make the package: ' + e.message);
+    throw e;
+  }
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────────────
+function _ldRender(loaded) {
+  const root = document.getElementById('ledger-body');
+  if (!root) return;
+  const want = _ld.layer || _ld.page || 'overview';
+  const data = _ld.layer.startsWith('o:') ? (_ld.story && 'o:' + _ld.story.ref === _ld.layer ? _ld.story : null)
+    : _ld.layer.startsWith('t:') ? {} : _ld.layer.startsWith('e:') ? (_ld.event && 'e:' + _ld.event.id === _ld.layer ? _ld.event : null)
+    : _ld.page === 'outcomes' ? _ld.outs : _ld.page === 'actions' ? _ld.acts : _ld.over;
+  root.dataset.page = want;
+  // The graph keeps its canvas: a redraw of the page would throw away where someone is in it.
+  const graph = _ld.layer.startsWith('t:') || (_ld.layer.startsWith('o:') && _ld.view === 'graph');
+  root.classList.toggle('ld-fill', graph && !_ld.err);
+  if (graph && !_ld.err && data && root.dataset.graph === want && _lgCanvas()) { _lgPaint(); return; }
+  root.dataset.graph = graph && !_ld.err && data ? want : '';
+  const err = _ld.err ? '<div class="ld-note" role="alert">' + _icon('circle-alert', 'ic-err') + '<span>' + esc(_ld.err) + '</span><button class="btn btn-sm" onclick="_ldLoad()">Try again</button></div>' : '';
+  if (!data) { root.innerHTML = err || '<div class="ld-empty" aria-busy="true">Reading the ledger…</div>'; return; }
+  root.innerHTML = err + (_ld.layer.startsWith('o:') ? _ldStoryHtml(data) : _ld.layer.startsWith('t:') ? _ldGraphHtml() : _ld.layer.startsWith('e:') ? _ldEventHtml(data)
+    : _ld.page === 'outcomes' ? _ldOutsHtml(data) : _ld.page === 'actions' ? _ldActsHtml(data) : _ldOverHtml(data));
+  if (loaded) _ldImages(root);
+  if (root.dataset.graph) _ldGraphMount(_ld.layer.startsWith('o:') ? { ref: _ld.layer.slice(2) } : { event: _ld.layer.slice(2) });
+  // A layer opened from a link names itself once its data is here.
+  if (_ld.layer && typeof _navSoon === 'function') _navSoon();
+}
+const _LD_STATE_ICON = { done: ['circle-check', 'ic-ok'], waiting: ['hourglass', 'ic-warn'], moving: ['clock', 'ic-dim'], stopped: ['octagon-x', 'ic-dim'], failed: ['circle-alert', 'ic-err'] };
+const _LD_WHO_ICON = { person: 'user', worker: 'bot', app: 'app-window', automation: 'settings', unknown: 'circle-help' };
+const _ldWho = (kind, label) => '<span class="ld-who">' + _icon(_LD_WHO_ICON[kind] || 'circle-help', 'ic-dim', { person: 'Person', worker: 'Agent', app: 'App', automation: 'Automation' }[kind] || 'Unknown') + ' ' + esc(label) + '</span>';
+function _ldState(o) { const i = _LD_STATE_ICON[o.state] || _LD_STATE_ICON.moving; return _icon(i[0], i[1]); }
+const _ldTrust = t => (t === 'proven' ? '' : '<span class="ld-chip">' + (t === 'named' ? 'identity not proven' : 'nobody named') + '</span>');
+function _ldSign(s) {
+  if (!s) return '';
+  if (s.by === 'person') return 'Signed off by ' + s.label;
+  if (s.by === 'rule') return 'Allowed by ' + s.label.charAt(0).toLowerCase() + s.label.slice(1);
+  if (s.by === 'worker') return 'Approved by the worker ' + s.label;
+  return s.label;
+}
+function _ldOutRow(o) {
+  const took = o.state === 'waiting' ? 'open ' + _ldSpan(Date.now() - o.started_at) : o.took_ms > 1000 ? 'took ' + _ldSpan(o.took_ms) : '';
+  return '<button class="ld-row" data-go="' + esc('o:' + o.ref) + '" onclick="_ldGo(this.dataset.go)">' + _ldState(o)
+    + '<span class="ld-main"><span class="ld-t">' + esc(o.title) + '</span><span class="ld-s">' + _ldWho(o.who_kind, o.who_label) + '<span>' + esc(o.state_label) + '</span>'
+    + (o.leaves_amux && o.signoff && o.state !== 'waiting' ? '<span>' + esc(_ldSign(o.signoff)) + '</span>' : '') + '</span></span>'
+    + '<span class="ld-when" title="' + esc(_ldFull(o.at)) + '">' + esc(_ldAgo(o.at)) + (took ? '<br>' + esc(took) : '') + '</span></button>';
+}
+function _ldActRow(e) {
+  const ic = { blocked: ['octagon-x', 'ic-err'], warned: ['triangle-alert', 'ic-warn'], failed: ['circle-alert', 'ic-err'] }[e.verdict];
+  return '<button class="ld-row"' + (e.id ? ' data-go="' + esc('e:' + e.id) + '" onclick="_ldGo(this.dataset.go)"' : ' disabled') + '>' + (ic ? _icon(ic[0], ic[1]) : _icon(_LD_WHO_ICON[e.who_kind] || 'circle-help', 'ic-dim'))
+    + '<span class="ld-main"><span class="ld-t"><b>' + esc(e.who_label) + '</b> ' + esc(e.what) + (e.count > 1 ? ' <span class="ld-dim">' + _ldNum(e.count) + ' times</span>' : '') + '</span>'
+    + '<span class="ld-s"><span>' + esc(e.authority || '') + '</span>' + (e.trust ? _ldTrust(e.trust) : '') + (e.reason ? '<span>' + esc(e.reason) + '</span>' : '') + '</span></span>'
+    + '<span class="ld-when" title="' + esc(_ldFull(e.at)) + '">' + esc(_ldTime(e.at, _ld.page !== 'actions' || !!_ld.layer)) + '</span></button>';
+}
+function _ldTile(label, value, sub, go) {
+  return '<button class="ld-tile" onclick="' + go + '"><span class="ld-tl">' + esc(label) + '</span><span class="ld-tv">' + esc(value) + '</span><span class="ld-ts">' + esc(sub) + '</span></button>';
+}
+function _ldSplit(r, max) {
+  let x = 0;
+  const seg = (cls, n) => {
+    const w = max ? 100 * n / max : 0, at = x;
+    x += w;
+    return '<rect class="' + cls + '" x="' + at.toFixed(2) + '%" width="' + w.toFixed(2) + '%" height="100%"></rect>';
+  };
+  const told = _ldNum(r.agents) + ' by agents, ' + _ldNum(r.people) + ' by people, ' + _ldNum(r.other) + ' by automation or nobody named';
+  return '<svg class="ld-bar" role="img" aria-label="' + told + '"><title>' + told + '</title>' + seg('ld-b-a', r.agents) + seg('ld-b-p', r.people) + seg('ld-b-o', r.other) + '</svg>';
+}
+const _ldSec = (title, note, body, more) => '<section class="pol-sec ld-sec"><h3>' + esc(title) + (note ? ' <span class="pol-count">' + esc(note) + '</span>' : '') + (more || '') + '</h3>' + body + '</section>';
+const _ldAll = (page, set) => '<button class="btn btn-sm btn-text ld-all" onclick="_ldOpen(\'' + page + '\',' + esc(JSON.stringify(set || {})) + ')">See all</button>';
+
+function _ldOverHtml(d) {
+  const range = (_LD_RANGES.find(r => r[0] === _ld.range) || _LD_RANGES[0])[1].toLowerCase();
+  const a = d.attributed, named = a.proven + a.named + a.nobody, s = d.signoff, w = d.waiting, oldest = w.length ? _ldSpan(Date.now() - w[0].started_at) : '';
+  let h = '';
+  if (d.measured === false) return '<div class="ld-note">' + _icon('hourglass', 'ic-dim') + '<span>' + esc(d.why_unmeasured) + '</span></div>';
+  if (d.totals && !d.totals.complete) h += '<div class="ld-note">' + _icon('hourglass', 'ic-dim') + '<span>Still counting older records. Totals go back to ' + esc(d.totals.counted_from ? _ldTime(d.totals.counted_from, true) : 'now') + ' so far, so the numbers for this range will rise.</span></div>';
+  if (d.unread && d.unread.length) h += '<div class="ld-note" role="alert">' + _icon('circle-alert', 'ic-err') + '<span>Could not read: ' + esc(d.unread.map(u => u.source).join(', ')) + '. The outcomes below leave them out.</span></div>';
+  if (d.scoped) h += '<div class="ld-note">' + _icon('eye', 'ic-dim') + '<span>You see the workers you were given access to.</span></div>';
+  h += '<div class="ld-tiles">'
+    + _ldTile('Agents working', _ldNum(d.workers_active), 'and ' + _ldNum(d.people_active) + (d.people_active === 1 ? ' person, ' : ' people, ') + range, "_ldOpen('actions')")
+    + _ldTile('Actions', _ldNum(d.actions), 'and ' + _ldNum(d.checks) + ' automatic checks', "_ldOpen('actions')")
+    + _ldTile('Identity proven', _ldPct(a.proven, named), _ldNum(a.named) + ' named only, ' + _ldNum(a.nobody) + ' by nobody named', "_ldOpen('actions',{trust:'" + (a.nobody ? 'none' : 'named') + "'})")
+    + _ldTile('Signed off by a person', s.left_amux ? _ldNum(s.person) + ' of ' + _ldNum(s.left_amux) : 'None yet', s.left_amux ? 'that left amux; ' + _ldNum(s.rule) + ' by a rule, ' + _ldNum(s.neither) + ' by neither' : 'nothing left amux', "_ldOpen('outcomes',{state:'done'})")
+    + _ldTile('Waiting for a person', _ldNum(w.length), w.length ? 'oldest ' + oldest : 'nothing is waiting', "document.getElementById('ld-waiting').scrollIntoView({behavior:'smooth'})")
+    + '</div>';
+  const show = _ld.allWaiting ? w : w.slice(0, 5);
+  h += '<div class="ld-two"><div id="ld-waiting">' + _ldSec('Waiting for a person', _ldNum(w.length), (show.map(_ldOutRow).join('') || '<div class="pol-empty">Nothing is waiting.</div>')
+      + (w.length > 5 ? '<button class="btn btn-sm btn-text" onclick="_ld.allWaiting=!_ld.allWaiting;_ldRender(true)">' + (_ld.allWaiting ? 'Show fewer' : 'Show all ' + _ldNum(w.length)) + '</button>' : '')
+      + (d.waiting_cards ? '<div class="ld-dim ld-foot">' + _ldNum(d.waiting_cards) + ' board tasks are also marked as needing you. <button class="btn btn-sm btn-text" onclick="switchView(\'board\')">Open the Board</button></div>' : ''))
+    + '</div><div>' + _ldSec('Stopped', _ldNum(d.stopped_total), d.stopped.slice(0, 5).map(_ldActRow).join('') || '<div class="pol-empty">Nothing was stopped.</div>', d.stopped_groups > 5 ? _ldAll('actions', { verdict: 'blocked' }) : '') + '</div></div>';
+  const rec = (_ld.recent && _ld.recent.outcomes) || [];
+  h += _ldSec('Latest outcomes', _ld.recent ? _ldNum(_ld.recent.total) : '', rec.map(_ldOutRow).join('') || '<div class="pol-empty">Nothing was finished in this time.</div>', _ldAll('outcomes'));
+  const kMax = Math.max(1, ...d.by_kind.map(k => k.total)), tMax = Math.max(1, ...d.by_team.map(k => k.total));
+  const key = '<div class="ld-key"><span><i class="ld-b-a"></i>Agents</span><span><i class="ld-b-p"></i>People</span><span><i class="ld-b-o"></i>Automation, or nobody named</span></div>';
+  const line = (name, r, max, go) => '<button class="ld-split" onclick="' + go + '"><span class="ld-sn">' + esc(name) + '</span>' + _ldSplit(r, max) + '<span class="ld-sv">' + _ldNum(r.total) + '</span></button>';
+  h += '<div class="ld-two"><div>' + _ldSec('Who does what', '', key + (d.by_kind.map(k => line(k.label, k, kMax, "_ldOpen('actions',{cat:'" + esc(k.key) + "'})")).join('') || '<div class="pol-empty">No actions yet.</div>')) + '</div>'
+    + '<div>' + _ldSec('By team', '', key + d.by_team.slice(0, _ld.allTeams ? 200 : 10).map(t => line(t.team, t, tMax, /^(No team|People|Nobody named|Automation and apps)$/.test(t.team)
+        ? "_ldOpen('actions'" + (t.team === 'Nobody named' ? ",{trust:'none'}" : '') + ')' : "_ldOpen('actions',{team:'" + esc(escJs(t.team)) + "'})")).join('')
+      + (d.by_team.length > 10 ? '<button class="btn btn-sm btn-text" onclick="_ld.allTeams=!_ld.allTeams;_ldRender(true)">' + (_ld.allTeams ? 'Show fewer' : 'Show all ' + d.by_team.length) + '</button>' : '')) + '</div></div>';
+  const seal = d.seal, ck = _ld.check;
+  h += '<div class="ld-seal">' + _icon(ck && ck.ok === false ? 'octagon-x' : 'shield-check', ck && ck.ok === false ? 'ic-err' : 'ic-dim') + '<span>'
+    + (seal ? 'Records cannot be edited. The latest signature covers ' + _ldNum(seal.rows) + ' records, made ' + esc(_ldAgo(seal.at)) + (seal.signed ? '.' : ', and it does not check out.') : 'Records cannot be edited. None are signed yet; the first signature is made within an hour.')
+    + (ck ? ' ' + esc(ck.text) : '') + '</span>' + (d.scoped ? '' : '<button class="btn btn-sm" onclick="_ldVerify()">Check every record</button>') + '</div>';
+  return h;
+}
+// The server walks the whole chain, so this can take a minute or two on a big record.
+async function _ldVerify() {
+  _ld.check = { text: 'Checking every record. This can take a few minutes.' };
+  _ldRender(true);
+  try {
+    const d = await _ldGet('verify');
+    if (d.measured === false) throw new Error(d.why_unmeasured || 'it could not be read');
+    _ld.check = d.chain_ok ? { ok: true, text: 'Checked just now: all ' + _ldNum(d.sealed) + ' records are as they were written.' }
+      : { ok: false, text: 'Checked just now: record ' + (d.first_bad && d.first_bad.seq) + ' does not match. ' + ((d.first_bad && d.first_bad.reason) || '') };
+  } catch (e) { _ld.check = { text: 'Could not check: ' + e.message + '.' }; }
+  if (!_ld.layer && !_ld.page) _ldRender(true);
+}
+
+function _ldFilters() {
+  const on = [['who', _ld.who.replace(/^worker:/, '')], ['team', _ld.team && 'Team ' + _ld.team]].filter(x => x[1]);
+  return on.length ? '<div class="ld-filters">' + on.map(x => '<button class="btn btn-sm" onclick="_ldSet(\'' + x[0] + '\',\'\')" title="Remove this filter">' + esc(x[1]) + ' ' + _icon('x') + '</button>').join('') + '</div>' : '';
+}
+function _ldOutsHtml(d) {
+  return _ldFilters() + '<div class="ld-count">' + _ldNum(d.total) + (d.total === 1 ? ' outcome' : ' outcomes') + '</div>'
+    + (d.outcomes.map(_ldOutRow).join('') || '<div class="ld-empty">No outcomes match. Try a longer time range or fewer filters.</div>')
+    + (d.next_offset ? '<div class="ld-more"><button class="btn" onclick="_ldMore()">Show more</button></div>' : '');
+}
+function _ldActsHtml(d) {
+  let day = '', h = _ldFilters();
+  d.events.forEach(e => { const x = _ldDay(e.at); if (x !== day) { h += '<div class="ld-day">' + esc(x) + '</div>'; day = x; } h += _ldActRow(e); });
+  if (!d.events.length) h += '<div class="ld-empty">' + (d.next_before ? 'Nothing matches back to ' + esc(_ldTime(d.searched_back_to, true)) + '.' : 'No actions match. Try a longer time range or fewer filters.') + '</div>';
+  return h + (d.next_before ? '<div class="ld-more"><button class="btn" onclick="_ldMore()">' + (d.events.length ? 'Show more' : 'Keep looking') + '</button><span class="ld-dim">Looked back to ' + esc(_ldTime(d.searched_back_to, true)) + '</span></div>' : '');
+}
+
+// ── One outcome ──────────────────────────────────────────────────────────────
+function _ldWhere(o) {
+  const id = o.ref.slice(o.ref.indexOf(':') + 1), b = [];
+  if (o.kind === 'task') b.push('<button class="btn btn-sm" data-id="' + esc(id) + '" onclick="openBoardDetail(this.dataset.id)">Open the task</button>');
+  else if (['outbound', 'email', 'crm', 'social'].includes(o.kind)) b.push('<button class="btn btn-sm" onclick="switchView(\'outbound\')">Open Outbound</button>');
+  if (o.who_kind === 'worker') b.push('<button class="btn btn-sm" data-id="' + esc(o.who.replace(/^worker:/, '')) + '" onclick="openPeek(this.dataset.id)">Open the worker</button>');
+  if (o.url) b.push('<a class="btn btn-sm" href="' + esc(o.url) + '" target="_blank" rel="noopener noreferrer">See it ' + _icon('external-link') + '</a>');
+  return b.join('');
+}
+function _ldStoryHtml(d) {
+  const o = d.outcome, facts = [['State', o.state_label], ['Made by', o.who_label], ['Signed off', o.leaves_amux || o.signoff.by !== 'none' ? _ldSign(o.signoff) : 'Not needed for this kind'],
+    ['Took', o.took_ms !== null && o.took_ms !== undefined ? _ldSpan(o.took_ms) : 'Still open, ' + _ldSpan(Date.now() - o.started_at)], ['Waited for a person', d.waited_for_person_ms ? _ldSpan(d.waited_for_person_ms) : '']].filter(f => f[1]);
+  const head = '<div class="ld-head"><h2>' + _ldState(o) + ' ' + esc(o.title) + '</h2>' + (o.detail ? '<div class="ld-dim">' + esc(o.detail) + '</div>' : '')
+    + '<dl class="ld-facts">' + facts.map(f => '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>').join('') + '</dl></div>';
+  if (_ld.view === 'graph') return head + _ldGraphHtml();
+  return head + '<div class="ld-two ld-wide"><div>' + _ldSec('What happened', d.steps.length + (d.steps.length === 1 ? ' step' : ' steps'), '<ol class="ld-steps">' + d.steps.map(_ldStepHtml).join('') + '</ol>') + '</div><div>' + _ldAbout(d) + '</div></div>';
+}
+// What the story says apart from its steps: the gaps, who was involved, what came of it.
+function _ldAbout(d) {
+  const c = d.contributors;
+  let h = '<div class="ld-links">' + _ldWhere(d.outcome) + '</div>';
+  if (d.gaps.length) h += '<div class="ld-note">' + _icon('info', 'ic-dim') + '<span>' + d.gaps.map(esc).join('<br>') + '</span></div>';
+  h += _ldSec('Who was involved', '', c.map(p => '<div class="ld-person">' + _ldWho(p.kind, p.label) + '<span class="ld-dim">'
+      + [[p.actions, 'action'], [p.decisions, 'decision'], [p.requests, 'request']].filter(x => x[0]).map(x => _ldNum(x[0]) + ' ' + x[1] + (x[0] === 1 ? '' : 's')).join(', ') + '</span></div>').join('')
+    + '<div class="ld-dim ld-foot">' + esc(d.contribution_method) + '</div>');
+  if (d.produced.length) h += _ldSec('What it produced', '', d.produced.map(p => '<div class="ld-made"><span>' + esc(p.kind) + '</span> <code>' + esc(p.ref) + '</code></div>').join(''));
+  if (d.content.length) h += _ldSec('The content', '', d.content.map(_ldKept).join(''));
+  return h;
+}
+function _ldStepHtml(s, i) {
+  const open = _ld.steps[i], more = !s.hidden && (s.event || s.kept.length);
+  const wait = i && s.after_ms > 60000 ? '<div class="ld-gap">' + esc(_ldSpan(s.after_ms)) + ' later</div>' : '';
+  return '<li class="ld-step' + (s.link === 'nearby' ? ' ld-nearby' : '') + '">' + wait + '<button class="ld-row" aria-expanded="' + !!open + '"' + (more ? ' onclick="_ldStep(' + i + ')"' : ' disabled') + '>' + _icon(_LD_WHO_ICON[s.who_kind] || 'circle-help', 'ic-dim')
+    + '<span class="ld-main"><span class="ld-t"><b>' + esc(s.who_label) + '</b> ' + esc(s.what) + (s.count > 1 && !/^(did the work|used a browser)/.test(s.what) ? ' <span class="ld-dim">' + _ldNum(s.count) + ' times</span>' : '') + '</span>'
+    + '<span class="ld-s">' + (s.authority ? '<span>' + esc(s.authority) + '</span>' : '') + _ldTrust(s.trust) + (s.link === 'nearby' ? '<span class="ld-chip">around the same time</span>' : '') + (s.took_ms > 60000 ? '<span>over ' + esc(_ldSpan(s.took_ms)) + '</span>' : '')
+    + (s.note ? '<span>' + esc(s.note) + '</span>' : '') + '</span></span><span class="ld-when" title="' + esc(_ldFull(s.at)) + '">' + esc(_ldTime(s.at, true)) + '</span></button>'
+    + (open ? '<div class="ld-open">' + s.kept.map(_ldKept).join('') + (s.event ? (open.data ? _ldProofHtml(open.data, true) : '<div class="ld-dim">' + esc(open.err || 'Reading the evidence…') + '</div>') : '') + '</div>' : '') + '</li>';
+}
+async function _ldStep(i) {
+  const s = _ld.story && _ld.story.steps[i];
+  if (!s) return;
+  if (_ld.steps[i]) { delete _ld.steps[i]; _ldRender(true); return; }
+  const story = _ld.story, o = _ld.steps[i] = {};
+  _ldRender(true);
+  if (!s.event) return;
+  try { o.data = await _ldGet('event', { id: s.event }); } catch (e) { o.err = 'Could not read the evidence: ' + e.message; }
+  if (_ld.story === story && _ld.steps[i] === o && _ld.layer.startsWith('o:')) _ldRender(true);
+}
+function _ldKept(b) {
+  const text = v => v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+  const head = '<div class="ld-kt">' + esc(b.title) + (b.matches_record ? ' <span class="ld-chip">matches the record</span>' : b.matches_record === false ? ' <span class="ld-chip ld-bad">does not match the record</span>' : '') + '</div>';
+  if (b.kind === 'diff') return '<div class="ld-kept">' + head + _mdxDiffTable(_mdxDiffLines(text(b.before), text(b.after))) + '</div>';
+  if (b.kind === 'image') return '<div class="ld-kept">' + head + '<div class="ld-dim">' + esc(b.text || '') + '</div><img class="ld-img" alt="The page the worker saw" data-shot="' + esc(b.id) + '"></div>';
+  if (b.kind === 'gone') return '<div class="ld-kept">' + head + '<div class="ld-dim">' + esc(b.text) + '</div></div>';
+  return '<div class="ld-kept">' + head + '<pre>' + esc(b.text) + '</pre></div>';
+}
+// An <img> cannot send the sign-in header, so the picture is fetched and handed to it.
+const _ldShots = {};
+function _ldImages(root) {
+  root.querySelectorAll('img[data-shot]').forEach(async img => {
+    const id = img.dataset.shot;
+    try {
+      if (!_ldShots[id]) {
+        const r = await fetch(API + '/api/ledger/image?id=' + encodeURIComponent(id), { headers: _authHeaders() });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        _ldShots[id] = URL.createObjectURL(await r.blob());
+      }
+      img.src = _ldShots[id];
+    } catch (e) { const n = document.createElement('div'); n.className = 'ld-dim'; n.textContent = 'The screenshot is no longer kept.'; img.replaceWith(n); }
+  });
+}
+
+// ── The action graph ─────────────────────────────────────────────────────────
+// Every recorded step behind an outcome or a request, left to right (owner,
+// 2026-12-25: "massive traces that allows users to click and follow and
+// troubleshoot"). The server folds alike steps into counted nodes and sends
+// what is open (api/ledger_graph.rs), so the page never holds a whole trace.
+// One canvas, drawn only when something changes: off-screen nodes are skipped
+// and words and icons drop out as it zooms away, so thousands of open nodes
+// still move smoothly. The List view says the same in text, and the arrow keys
+// walk the graph.
+const _LG = { colW: 210, rowH: 108, r: 21, minK: 0.01, maxK: 2 };
+const _lg = { which: null, d: null, by: new Map(), rows: [], open: [], shut: new Set(), sel: '', k: 1, x: 0, y: 0, raf: 0, problems: false,
+  err: '', busy: false, gen: 0, pointers: new Map(), pinch: 0, moved: false, asks: {}, detail: {}, box: null, colors: null };
+const _lgIcons = {};
+// A Lucide icon as one canvas path.
+function _lgIcon(name) {
+  if (_lgIcons[name]) return _lgIcons[name];
+  const p = new Path2D(), doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + (_LUCIDE[name] || _LUCIDE['circle-dot']) + '</svg>', 'image/svg+xml');
+  for (const e of doc.documentElement.children) {
+    const n = a => +(e.getAttribute(a) || 0);
+    if (e.tagName === 'path') p.addPath(new Path2D(e.getAttribute('d')));
+    else if (e.tagName === 'circle') { p.moveTo(n('cx') + n('r'), n('cy')); p.arc(n('cx'), n('cy'), n('r'), 0, 7); }
+    else if (e.tagName === 'rect') p.roundRect(n('x'), n('y'), n('width'), n('height'), n('rx'));
+    else if (e.tagName === 'line') { p.moveTo(n('x1'), n('y1')); p.lineTo(n('x2'), n('y2')); }
+    else if (e.tagName === 'polyline') (e.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number).forEach((v, i, a) => { if (i % 2) i === 1 ? p.moveTo(a[0], v) : p.lineTo(a[i - 1], v); });
+  }
+  return (_lgIcons[name] = p);
+}
+const _LG_CAT_ICON = { outside: 'send', decision: 'signature', task: 'square-check', message: 'message-square', browser: 'globe', code: 'git-commit', file: 'file-text',
+  schedule: 'timer', worker: 'bot', access: 'key-round', other: 'circle-dot', check: 'settings' };
+function _lgLook(n) {
+  const c = _lg.colors, bad = n.verdict === 'blocked' || n.verdict === 'failed';
+  if (n.kind === 'outcome') return { icon: bad ? 'octagon-x' : 'flag', color: bad ? c.red : c.green };
+  if (n.kind === 'more') return { icon: 'ellipsis', color: c.dim };
+  const icon = n.kind === 'tools' ? 'terminal' : _LG_CAT_ICON[n.category] || 'circle-dot';
+  return { icon, color: bad ? c.red : n.who_kind === 'person' ? c.orange : n.who_kind === 'worker' ? (n.kind === 'tools' ? c.cyan : c.accent) : n.who_kind === 'unknown' ? c.yellow : c.dim };
+}
+function _lgColors() {
+  const s = getComputedStyle(document.body), g = k => s.getPropertyValue('--' + k).trim();
+  _lg.colors = {};
+  ['bg', 'card', 'border', 'text', 'dim', 'accent', 'green', 'red', 'orange', 'yellow', 'cyan'].forEach(k => { _lg.colors[k] = g(k); });
+  _lg.colors.solid = g('on-solid'); _lg.font = g('font-ui') || 'sans-serif';
+  _lg.theme = document.body.className;
+}
+
+async function _lgLoad(which, opts) {
+  const o = opts || {}, gen = ++_lg.gen, same = _lg.which && JSON.stringify(_lg.which) === JSON.stringify(which);
+  if (!same) Object.assign(_lg, { which, held: false, d: null, by: new Map(), rows: [], open: [], shut: new Set(), sel: '', problems: false, detail: {}, asks: {} });
+  _lg.err = ''; _lg.busy = true;
+  try {
+    const d = await _ldGet('graph', Object.assign({}, which, { open: _lg.open.join(','), to: o.to || _lg.sel.replace(/^g:.*/, ''), problems: _lg.problems ? 1 : '' }));
+    if (gen !== _lg.gen) return;
+    const keep = o.hold && _lg.by.get(o.hold), at = keep && { x: keep.x, y: keep.y };
+    _lg.d = d;
+    _lgLayout();
+    const now = o.hold && _lg.by.get(o.hold);
+    // What was pressed stays under the pointer while the graph grows around it.
+    if (at && now) { _lg.x += (at.x - now.x) * _lg.k; _lg.y += (at.y - now.y) * _lg.k; }
+    else if (!same) _lgFit();
+    if (o.to) { _lg.sel = _lg.by.has(o.to) ? o.to : _lg.sel; _lgCenter(_lg.sel); }
+  } catch (e) { if (gen !== _lg.gen) return; _lg.err = e.message; }
+  _lg.busy = false;
+  _lgPaint();
+  _lgSide();
+}
+
+// A tidy tree in one pass from the leaves: each leaf takes the next row, each
+// parent sits level with the middle of its children.
+function _lgLayout() {
+  const by = new Map(), roots = [];
+  _lg.d.nodes.forEach(n => by.set(n.key, n));
+  _lg.d.nodes.forEach(n => { n.kids = []; });
+  _lg.d.nodes.forEach(n => { const p = n.parent && by.get(n.parent); if (p) p.kids.push(n); else roots.push(n); });
+  const out = [], blocks = [];
+  let row = 0;
+  // Many steps with nothing after them become one block, read left to right:
+  // a column of hundreds is a line nobody can read, and one edge serves the block.
+  const pack = (list, depth) => {
+    const cols = Math.max(4, Math.ceil(Math.sqrt(list.length)), Math.min(list.length, Math.ceil(Math.sqrt(_lg.d.nodes.length) * 0.7))), top = row;
+    list.forEach((n, i) => { n.x = (depth + i % cols) * _LG.colW; n.y = (top + Math.floor(i / cols)) * _LG.rowH; n.block = true; out.push(n); });
+    row = top + Math.ceil(list.length / cols) + 0.4;
+    const b = { x: depth * _LG.colW - 100, y: top * _LG.rowH - 38, w: (Math.min(cols, list.length) - 1) * _LG.colW + 200, h: (Math.ceil(list.length / cols) - 1) * _LG.rowH + 116 };
+    b.mid = b.y + b.h / 2;
+    blocks.push(b);
+    return b;
+  };
+  const stack = roots.slice().reverse().map(n => [n, 0, false]);
+  while (stack.length) {
+    const [n, depth, done] = stack.pop();
+    const all = _lg.shut.has(n.key) ? [] : n.kids, ends = all.filter(k => !k.kids.length && !k.path && k.kind !== 'more');
+    const packed = ends.length >= 8, show = packed ? all.filter(k => !ends.includes(k)) : all;
+    if (!done) {
+      n.block = false; n.edge = null;
+      n.x = depth * _LG.colW;
+      out.push(n);
+      if (!all.length) { n.y = row++ * _LG.rowH; continue; }
+      stack.push([n, depth, true]);
+      for (let i = show.length - 1; i >= 0; i--) stack.push([show[i], depth + 1, false]);
+    } else {
+      if (packed) n.edge = pack(ends, depth + 1);
+      const ys = show.map(k => k.y).concat(packed ? [n.edge.mid] : []);
+      n.y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    }
+  }
+  _lg.by = new Map(out.map(n => [n.key, n]));
+  _lg.rows = out;
+  _lg.blocks = blocks;
+  _lg.box = out.reduce((b, n) => ({ x0: Math.min(b.x0, n.x), x1: Math.max(b.x1, n.x), y0: Math.min(b.y0, n.y), y1: Math.max(b.y1, n.y) }), { x0: 0, x1: 0, y0: 0, y1: 0 });
+}
+const _lgCanvas = () => document.getElementById('lg-canvas');
+function _lgFit() {
+  const c = _lgCanvas(), b = _lg.box;
+  if (!c || !b) return;
+  const w = c.clientWidth, h = c.clientHeight, pad = 115;
+  _lg.k = Math.max(_LG.minK, Math.min(1, w / (b.x1 - b.x0 + 2 * pad), h / (b.y1 - b.y0 + 2 * pad)));
+  // Too much to read at once: start at a size that can be read, at the beginning of the path.
+  if (_lg.k < 0.55) {
+    const first = _lg.rows.find(n => n.path) || _lg.rows[0];
+    _lg.k = 0.8; _lg.x = pad * 0.8 - first.x * 0.8; _lg.y = h / 2 - first.y * 0.8;
+  } else { _lg.x = (w - (b.x0 + b.x1) * _lg.k) / 2; _lg.y = (h - 30 - (b.y0 + b.y1) * _lg.k) / 2; }
+  _lgPaint();
+}
+function _lgWhole() {
+  _lg.held = true;
+  const c = _lgCanvas(), b = _lg.box;
+  if (!c || !b) return;
+  const w = c.clientWidth, h = c.clientHeight;
+  _lg.k = Math.max(_LG.minK, Math.min(1, w / (b.x1 - b.x0 + 180), h / (b.y1 - b.y0 + 180)));
+  _lg.x = (w - (b.x0 + b.x1) * _lg.k) / 2; _lg.y = (h - (b.y0 + b.y1) * _lg.k) / 2;
+  _lgPaint();
+}
+function _lgCenter(key) {
+  const n = _lg.by.get(key), c = _lgCanvas();
+  if (!n || !c) return;
+  _lg.held = true;
+  _lg.k = Math.max(_lg.k, 0.8);
+  _lg.x = c.clientWidth / 2 - n.x * _lg.k; _lg.y = c.clientHeight / 2 - n.y * _lg.k;
+  _lgPaint();
+}
+function _lgZoom(f, px, py) {
+  const c = _lgCanvas();
+  if (!c) return;
+  _lg.held = true;
+  const x = px === undefined ? c.clientWidth / 2 : px, y = py === undefined ? c.clientHeight / 2 : py;
+  const k = Math.max(_LG.minK, Math.min(_LG.maxK, _lg.k * f));
+  _lg.x = x - (x - _lg.x) * k / _lg.k; _lg.y = y - (y - _lg.y) * k / _lg.k; _lg.k = k;
+  _lgPaint();
+}
+
+function _lgPaint() { if (!_lg.raf) _lg.raf = requestAnimationFrame(() => { _lg.raf = 0; _lgDraw(); }); }
+// Words for under a node, cut to width once and kept on it.
+function _lgWords(g, n) {
+  if (n.words) return n.words;
+  const cut = (s, w) => { let t = String(s || ''); if (g.measureText(t).width <= w) return t; while (t && g.measureText(t + '…').width > w) t = t.slice(0, -Math.max(1, t.length >> 4)); return t.trimEnd() + '…'; };
+  const w = _LG.colW - 26, out = [cut(n.who_label, w)], all = String(n.what || '').split(' ');
+  let line = '';
+  while (all.length && g.measureText(line + ' ' + all[0]).width <= w) line = (line + ' ' + all.shift()).trim();
+  if (!line && all.length) line = cut(all.shift(), w);
+  out.push(line);
+  if (all.length) out.push(cut(all.join(' '), w));
+  return (n.words = out);
+}
+function _lgDraw() {
+  const c = _lgCanvas();
+  if (!c || !_lg.d) return;
+  if (!_lg.colors || _lg.theme !== document.body.className) _lgColors();
+  const t0 = performance.now(), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext('2d'), C = _lg.colors, k = _lg.k, R = _LG.r;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.setTransform(dpr * k, 0, 0, dpr * k, dpr * _lg.x, dpr * _lg.y);
+  const x0 = -_lg.x / k - _LG.colW, x1 = (w - _lg.x) / k + _LG.colW, y0 = -_lg.y / k - _LG.rowH, y1 = (h - _lg.y) / k + _LG.rowH;
+  // Edges, one stroke per style.
+  const lines = { path: new Path2D(), plain: new Path2D(), loose: new Path2D(), then: new Path2D() }, gaps = [];
+  g.fillStyle = g.strokeStyle = C.border; g.lineWidth = 1 / Math.min(1, k);
+  for (const b of _lg.blocks) {
+    if (b.x > x1 || b.x + b.w < x0 || b.y > y1 || b.y + b.h < y0) continue;
+    g.globalAlpha = 0.18; g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 14); g.fill(); g.globalAlpha = 1; g.stroke();
+  }
+  for (const n of _lg.rows) {
+    if (n.edge && n.x < x1 && Math.max(n.y, n.edge.mid) > y0 && Math.min(n.y, n.edge.mid) < y1) {
+      const mx = (n.x + n.edge.x) / 2;
+      lines.plain.moveTo(n.x + R, n.y); lines.plain.bezierCurveTo(mx, n.y, mx, n.edge.mid, n.edge.x, n.edge.mid);
+    }
+    const p = !n.block && n.parent && _lg.by.get(n.parent);
+    if (!p || n.x < x0 || p.x > x1 || Math.max(n.y, p.y) < y0 || Math.min(n.y, p.y) > y1) continue;
+    const s = n.link === 'then' ? 'then' : n.path && p.path ? 'path' : n.link === 'delivered' ? 'loose' : 'plain', mid = (p.x + n.x) / 2;
+    lines[s].moveTo(p.x + R, p.y); lines[s].bezierCurveTo(mid, p.y, mid, n.y, n.x - R, n.y);
+    if (k > 0.6 && n.path && n.at - (p.until || p.at) > 60000) gaps.push([mid, (p.y + n.y) / 2, _ldSpan(n.at - (p.until || p.at))]);
+  }
+  const wide = Math.max(1.25, 1 / k);
+  g.setLineDash([]); g.lineWidth = wide; g.strokeStyle = C.border; g.stroke(lines.plain); g.stroke(lines.loose);
+  g.lineWidth = wide * 1.8; g.strokeStyle = C.accent; g.stroke(lines.path);
+  g.setLineDash([5, 5]); g.lineWidth = wide * 1.4; g.stroke(lines.then); g.setLineDash([]);
+  let drawn = 0;
+  g.textAlign = 'center';
+  for (const n of _lg.rows) {
+    if (n.x < x0 || n.x > x1 || n.y < y0 || n.y > y1) continue;
+    drawn++;
+    const look = _lgLook(n), on = n.key === _lg.sel, trouble = n.stopped + n.failed;
+    if (k < 0.3) {   // far away: a dot, larger where there is trouble
+      g.fillStyle = trouble ? C.red : look.color; g.beginPath(); g.arc(n.x, n.y, on ? R * 1.6 : R, 0, 7); g.fill();
+      continue;
+    }
+    if (n.kind === 'group' && !n.open) { g.strokeStyle = look.color; g.lineWidth = 1; g.beginPath(); g.arc(n.x, n.y, R + 4, 0, 7); g.stroke(); }
+    g.fillStyle = C.card; g.strokeStyle = look.color; g.lineWidth = on ? 3.5 : 1.75;
+    g.beginPath(); g.arc(n.x, n.y, R, 0, 7); g.fill();
+    g.globalAlpha = 0.1; g.fillStyle = look.color; g.fill(); g.globalAlpha = 1; g.stroke();
+    if (on) { g.globalAlpha = 0.25; g.lineWidth = 9; g.beginPath(); g.arc(n.x, n.y, R + 6, 0, 7); g.stroke(); g.globalAlpha = 1; }
+    g.save(); g.translate(n.x - 10, n.y - 10); g.scale(20 / 24, 20 / 24); g.lineWidth = 1.75; g.lineCap = g.lineJoin = 'round'; g.stroke(_lgIcon(look.icon)); g.restore();
+    const pill = (x, y, text, fill, ink) => { g.font = '600 11px ' + _lg.font; const pw = Math.max(16, g.measureText(text).width + 9); g.fillStyle = fill; g.beginPath(); g.roundRect(x - pw / 2, y - 8, pw, 16, 8); g.fill(); g.fillStyle = ink; g.fillText(text, x, y + 4); };
+    const more = n.n > 1 ? n.n : !n.open && n.under ? n.under : 0;
+    if (more) pill(n.x + R * 0.8, n.y - R * 0.8, (n.n > 1 ? '' : '+') + (more > 9999 ? Math.round(more / 1000) + 'k' : more), C.dim, C.bg);
+    if (trouble && n.verdict === 'ok') pill(n.x - R * 0.8, n.y + R * 0.8, String(trouble), C.red, C.solid);
+    if (n.trust !== 'proven' && n.kind !== 'more') pill(n.x - R * 0.8, n.y - R * 0.8, '?', C.yellow, C.bg);
+    if (_lg.shut.has(n.key)) pill(n.x + R + 12, n.y, '+', look.color, C.bg);
+    if (k > 0.5) {
+      g.font = '12px ' + _lg.font;
+      _lgWords(g, n).forEach((t, i) => { g.fillStyle = i ? C.dim : C.text; g.fillText(t, n.x, n.y + R + 16 + i * 15); });
+    }
+  }
+  g.font = '11px ' + _lg.font;
+  for (const [x, y, t] of gaps) { const tw = g.measureText(t).width + 8; g.fillStyle = C.bg; g.fillRect(x - tw / 2, y - 8, tw, 16); g.fillStyle = C.dim; g.fillText(t, x, y + 4); }
+  _lgMap(g, dpr, w, h);
+  _lg.stats = { drawn, nodes: _lg.rows.length, ms: performance.now() - t0 };
+}
+// The whole graph in the corner, once it is larger than the view.
+function _lgMapBox(w, h) {
+  const b = _lg.box, gw = b.x1 - b.x0 + 200, gh = b.y1 - b.y0 + 160;
+  if (w < 600 || (gw * _lg.k < w * 1.3 && gh * _lg.k < h * 1.3)) return null;
+  const s = Math.min(170 / gw, 110 / gh), mw = Math.max(24, gw * s), mh = Math.max(16, gh * s);
+  return { s, x: w - mw - 12, y: h - mh - 12, w: mw, h: mh, ox: b.x0 - 100, oy: b.y0 - 80 };
+}
+function _lgMap(g, dpr, w, h) {
+  const m = _lgMapBox(w, h), C = _lg.colors;
+  if (!m) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = C.card; g.strokeStyle = C.border; g.lineWidth = 1;
+  g.beginPath(); g.rect(m.x - 4, m.y - 4, m.w + 8, m.h + 8); g.fill(); g.stroke();
+  for (const n of _lg.rows) { g.fillStyle = n.verdict !== 'ok' ? C.red : n.path ? C.accent : C.dim; g.fillRect(m.x + (n.x - m.ox) * m.s - 1, m.y + (n.y - m.oy) * m.s - 1, 2, 2); }
+  g.save(); g.beginPath(); g.rect(m.x - 4, m.y - 4, m.w + 8, m.h + 8); g.clip();
+  g.strokeStyle = C.text; g.strokeRect(m.x + (-_lg.x / _lg.k - m.ox) * m.s, m.y + (-_lg.y / _lg.k - m.oy) * m.s, w / _lg.k * m.s, h / _lg.k * m.s);
+  g.restore();
+}
+
+// ── Pointing, dragging, keys ─────────────────────────────────────────────────
+function _lgAt(px, py) {
+  const x = (px - _lg.x) / _lg.k, y = (py - _lg.y) / _lg.k, r = Math.max(_LG.r + 6, 14 / _lg.k);
+  let best = null, d = r * r;
+  for (const n of _lg.rows) {
+    const q = (n.x - x) ** 2 + (n.y - y) ** 2;
+    if (q <= d) { d = q; best = n; }
+    // The words under a node are the node too.
+    else if (!best && _lg.k > 0.5 && Math.abs(n.x - x) < _LG.colW / 2 - 12 && y > n.y && y < n.y + _LG.r + 50) best = n;
+  }
+  return best;
+}
+function _lgBind(c) {
+  const at = e => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  // Until someone moves it, the graph refits as the page settles or the phone turns.
+  c.addEventListener('wheel', e => {
+    e.preventDefault(); _lg.held = true;
+    if (e.ctrlKey || e.metaKey) { const [x, y] = at(e); _lgZoom(Math.exp(-e.deltaY * 0.01), x, y); return; }
+    const u = e.deltaMode ? 20 : 1; _lg.x -= e.deltaX * u; _lg.y -= e.deltaY * u; _lgPaint();
+  }, { passive: false });
+  c.addEventListener('pointerdown', e => {
+    _lg.held = true; c.setPointerCapture(e.pointerId); _lg.pointers.set(e.pointerId, at(e));
+    if (_lg.pointers.size === 1) _lg.moved = false; else _lg.moved = true;
+    _lg.pinch = 0;
+    const [x, y] = at(e), m = _lgMapBox(c.clientWidth, c.clientHeight);
+    _lg.mapping = !!m && x > m.x && y > m.y && m;
+    if (_lg.mapping) _lgMapTo(c, x, y);
+  });
+  c.addEventListener('pointermove', e => {
+    const was = _lg.pointers.get(e.pointerId), now = at(e);
+    if (!was) { c.style.cursor = _lgAt(now[0], now[1]) ? 'pointer' : 'grab'; return; }
+    if (_lg.mapping) { _lgMapTo(c, now[0], now[1]); return; }
+    if (_lg.pointers.size > 1) {
+      _lg.pointers.set(e.pointerId, now);
+      const [a, b] = [..._lg.pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (_lg.pinch) _lgZoom(d / _lg.pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      _lg.pinch = d;
+      return;
+    }
+    if (!_lg.moved && Math.hypot(now[0] - was[0], now[1] - was[1]) < 5) return;
+    _lg.moved = true; _lg.x += now[0] - was[0]; _lg.y += now[1] - was[1]; _lg.pointers.set(e.pointerId, now); _lgPaint();
+  });
+  const up = e => {
+    const tap = _lg.pointers.size === 1 && !_lg.moved && !_lg.mapping && e.type === 'pointerup';
+    _lg.pointers.delete(e.pointerId); _lg.pinch = 0;
+    if (!_lg.pointers.size) _lg.mapping = null;
+    if (tap) { const [x, y] = at(e), n = _lgAt(x, y); _lgPick(n ? n.key : '', true); }
+  };
+  c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+  c.addEventListener('keydown', e => {
+    const n = _lg.by.get(_lg.sel), p = n && n.parent && _lg.by.get(n.parent), sib = p ? p.kids : _lg.rows.filter(x => !x.parent), i = n ? sib.indexOf(n) : -1;
+    let to = null;
+    if (e.key === 'ArrowRight') to = n ? n.kids.find(x => x.path) || n.kids[0] : _lg.rows[0];
+    else if (e.key === 'ArrowLeft') to = p;
+    else if (e.key === 'ArrowDown') to = sib[i + 1];
+    else if (e.key === 'ArrowUp') to = sib[i - 1];
+    else if (e.key === 'Enter' && n) { e.preventDefault(); _lgToggle(n.key); return; }
+    else if (e.key === '+' || e.key === '=') _lgZoom(1.25);
+    else if (e.key === '-') _lgZoom(0.8);
+    else return;
+    e.preventDefault();
+    if (to && _lg.by.has(to.key)) { _lgPick(to.key); _lgCenter(to.key); }
+  });
+  if (window.ResizeObserver) new ResizeObserver(() => { if (_lg.d && !_lg.held) _lgFit(); else _lgPaint(); }).observe(c);
+}
+function _lgMapTo(c, x, y) {
+  const m = _lg.mapping;
+  _lg.moved = true;
+  _lg.x = c.clientWidth / 2 - ((x - m.x) / m.s + m.ox) * _lg.k; _lg.y = c.clientHeight / 2 - ((y - m.y) / m.s + m.oy) * _lg.k;
+  _lgPaint();
+}
+// Choosing a closed node opens it, so following a trace is one press a step.
+function _lgPick(key, press) {
+  const n = _lg.by.get(key), again = key && key === _lg.sel;
+  if (n && n.kind === 'more') { _lg.open.push(n.opens); return _lgLoad(_lg.which, { hold: n.opens }); }
+  _lg.sel = key;
+  _lgPaint(); _lgSide();
+  if (n && press && (again || !n.open && (n.under || n.kind === 'group'))) _lgToggle(key);
+}
+function _lgToggle(key) {
+  const n = _lg.by.get(key);
+  if (!n) return;
+  if (n.kind === 'group' ? !n.open : !n.kids.length && n.under) { _lg.open.push(key); _lg.shut.delete(key); return _lgLoad(_lg.which, { hold: key }); }
+  if (!n.kids.length) return;
+  if (_lg.shut.has(key)) _lg.shut.delete(key); else _lg.shut.add(key);
+  const at = { x: n.x, y: n.y };
+  _lgLayout();
+  _lg.x += (at.x - n.x) * _lg.k; _lg.y += (at.y - n.y) * _lg.k;
+  _lgPaint();
+  _lgSide();
+}
+function _lgTo(key) {
+  if (_lg.by.has(key)) { _lgPick(key); _lgCenter(key); return; }
+  _lg.shut.clear();
+  return _lgLoad(_lg.which, { to: key });
+}
+function _lgProblems() {
+  _lg.problems = !_lg.problems;
+  _ldBar();
+  return _lgLoad(_lg.which, {}).then(() => { const b = _lg.problems && _lg.rows.find(n => n.verdict === 'blocked' || n.verdict === 'failed'); if (b && b.kind !== 'outcome') { _lgPick(b.key); _lgCenter(b.key); } });
+}
+
+// ── The panel beside it: what it is, its proof, and questions ────────────────
+function _ldGraphHtml() {
+  return '<div class="lg"><div class="lg-stage"><canvas id="lg-canvas" class="lg-canvas" tabindex="0" role="application" aria-label="Action graph. Arrow keys move between steps, Enter opens one. The List view has the same steps as text."></canvas>'
+    + '<div class="lg-key"><span><i class="lg-l-p"></i>led to the outcome</span><span><i class="lg-l-t"></i>next in time, not tied by the record</span></div></div>'
+    + '<div class="lg-side" id="lg-side" aria-live="polite"></div></div>';
+}
+function _ldGraphMount(which) {
+  const c = _lgCanvas();
+  if (!c) return;
+  _lgBind(c);
+  if (_lg.which && JSON.stringify(_lg.which) === JSON.stringify(which) && _lg.d) { _lgPaint(); _lgSide(); return; }
+  _lgSide();
+  _lgLoad(which, which.event ? { to: which.event } : {}).then(() => _ldBar());
+}
+function _lgSide() {
+  const el = document.getElementById('lg-side');
+  if (!el) return;
+  const typed = document.getElementById('lg-q'), draft = typed ? typed.value : '', focus = typed && document.activeElement === typed;
+  const n = _lg.by.get(_lg.sel);
+  let h = '';
+  if (_lg.err) h = '<div class="ld-note" role="alert">' + _icon('circle-alert', 'ic-err') + '<span>' + esc(_lg.err) + '</span><button class="btn btn-sm" onclick="_lgLoad(_lg.which)">Try again</button></div>';
+  else if (!_lg.d) h = '<div class="ld-empty" aria-busy="true">Reading the steps…</div>';
+  else h = n ? _lgNodeHtml(n) : _lgAllHtml();
+  el.innerHTML = '<div class="lg-info">' + h + '</div>' + (_lg.d ? _lgAskHtml(n) : '');
+  const q = document.getElementById('lg-q');
+  if (q) { q.value = draft; if (focus) q.focus(); }
+  _ldImages(el);
+  if (n) _lgDetail(n);
+}
+function _lgAllHtml() {
+  const d = _lg.d, s = _ld.layer.startsWith('o:') ? _ld.story : null;
+  let h = '<div class="ld-dim">' + _ldNum(d.steps) + (d.steps === 1 ? ' step' : ' steps') + (d.checks ? ', and ' + _ldNum(d.checks) + ' automatic checks left out' : '') + '. '
+    + (d.problems ? _ldNum(d.problems) + (d.problems === 1 ? ' was' : ' were') + ' stopped or failed.' : 'None were stopped or failed.') + ' Choose a step to see its proof, or ask about all of them.</div>';
+  if (d.stops_early) h += '<div class="ld-note">' + _icon('info', 'ic-dim') + '<span>This is too large to read in full. The earliest steps are shown.</span></div>';
+  return h + (s ? _ldAbout(s) : '');
+}
+function _lgNodeHtml(n) {
+  const x = _lg.detail[n.key], prev = n.parent && _lg.by.get(n.parent), next = n.kids.find(k => k.path) || n.kids[0];
+  let h = '<div class="lg-nav"><button class="btn btn-sm" ' + (prev ? 'data-k="' + esc(prev.key) + '" onclick="_lgTo(this.dataset.k)"' : 'disabled') + '>' + _icon('chevron-left') + ' Before</button><button class="btn btn-sm" '
+    + (next ? 'data-k="' + esc(next.key) + '" onclick="_lgTo(this.dataset.k)"' : 'disabled') + '>After ' + _icon('chevron-right') + '</button><button class="btn btn-sm btn-text" onclick="_lgPick(\'\')" aria-label="Close this step">' + _icon('x') + '</button></div>'
+    + '<h3 class="lg-h">' + esc(n.who_label) + ' ' + esc(n.what) + '</h3><div class="ld-s">' + _ldTrust(n.trust) + '<span>' + esc(_ldFull(n.at)) + '</span>' + (n.until - n.at > 1000 ? '<span>over ' + esc(_ldSpan(n.until - n.at)) + '</span>' : '') + '</div>';
+  if (n.link === 'then') h += '<div class="ld-dim">Next in time on the same item. The record does not say the step before caused it.</div>';
+  else if (n.link === 'delivered') h += '<div class="ld-dim">Done after the last message this worker was given.</div>';
+  if (n.stopped || n.failed) h += '<div class="ld-note">' + _icon('octagon-x', 'ic-err') + '<span>' + [n.stopped && _ldNum(n.stopped) + ' stopped', n.failed && _ldNum(n.failed) + ' failed'].filter(Boolean).join(' and ') + (n.kind === 'group' ? ' in here.' : ' after this.') + '</span></div>';
+  if (n.kind === 'group' || n.under) h += '<button class="btn btn-sm" onclick="_lgToggle(_lg.sel)">' + (n.kind === 'group' ? (n.open && !_lg.shut.has(n.key) ? 'Fold these ' : 'Show these ') + _ldNum(n.n) : n.kids.length && !_lg.shut.has(n.key) ? 'Hide what follows' : 'Show the ' + _ldNum(n.under) + ' that follow') + '</button>';
+  if (n.kind === 'outcome') return h + (_ld.story ? _ldAbout(_ld.story) : '');
+  if (n.event) h += x ? (x.err ? '<div class="ld-dim">' + esc(x.err) + '</div>' : _ldProofHtml(x, true)) : '<div class="ld-dim" aria-busy="true">Reading the evidence…</div>';
+  else if (n.authority) h += '<dl class="ld-facts"><div><dt>Allowed by</dt><dd>' + esc(n.authority) + '</dd></div></dl>';
+  if (n.tools) h += !x ? '<div class="ld-dim" aria-busy="true">Reading the calls…</div>' : x.err ? '<div class="ld-dim">' + esc(x.err) + '</div>'
+    : x.calls.map(c => '<div class="ld-kept"><div class="ld-kt">' + esc(_ldTime(c.at, true)) + (c.took_ms ? ', ' + esc(c.took_ms < 1000 ? c.took_ms + ' ms' : _ldSpan(c.took_ms)) : '') + (c.error ? ' <span class="ld-chip ld-bad">failed: ' + esc(c.error) + '</span>' : '') + '</div><pre>' + esc(c.input || 'What it was given was not kept.') + '</pre></div>').join('')
+      + (x.next_offset ? '<button class="btn btn-sm" onclick="_lgMoreCalls()">Show more</button>' : '');
+  return h;
+}
+async function _lgDetail(n) {
+  if (_lg.detail[n.key] || !(n.event || n.tools)) return;
+  const which = _lg.which;
+  let x;
+  try { x = n.event ? await _ldGet('event', { id: n.event }) : await _ldGet('tools', n.tools); } catch (e) { x = { err: 'Could not read it: ' + e.message }; }
+  if (_lg.which !== which) return;
+  _lg.detail[n.key] = x;
+  if (_lg.sel === n.key) _lgSide();
+}
+async function _lgMoreCalls() {
+  const n = _lg.by.get(_lg.sel), x = n && _lg.detail[n.key];
+  if (!x) return;
+  const d = await _ldGet('tools', Object.assign({ offset: x.next_offset }, n.tools));
+  if (_lg.detail[n.key] !== x) return;   // another graph, or another page came first
+  _lg.detail[n.key] = Object.assign(d, { calls: x.calls.concat(d.calls) });
+  if (_lg.sel === n.key) _lgSide();
+}
+function _lgHints(n) {
+  if (!n) return ['Explain this from start to finish', 'Where did the time go?'].concat(_lg.d.problems ? ['What went wrong?'] : ['Who approved this, and on what basis?']);
+  if (n.verdict === 'blocked') return ['Why was this stopped?', 'What happened after it?'];
+  if (n.verdict === 'failed' || n.failed) return ['Why did this fail?', 'Was it fixed later?'];
+  return ['Why did this happen?', 'What did it lead to?'];
+}
+function _lgAskHtml(n) {
+  const a = _lg.asks[_lg.sel] || [], busy = a.length && a[a.length - 1].busy;
+  return '<div class="lg-ask"><div class="lg-thread">' + a.map(t => '<div class="lg-asked">' + esc(t.q) + '</div><div class="lg-answer">' + (t.busy ? '<span class="ld-dim" aria-busy="true">Reading the record…</span>' : t.err ? '<span class="ld-dim">' + esc(t.err) + '</span>' : _lgAnswer(t)) + '</div>').join('') + '</div>'
+    + (a.length ? '' : '<div class="ld-links">' + _lgHints(n).map(q => '<button class="btn btn-sm" data-q="' + esc(q) + '" onclick="_lgAsk(this.dataset.q)">' + esc(q) + '</button>').join('') + '</div>')
+    + '<form class="lg-form" onsubmit="event.preventDefault();_lgAsk(document.getElementById(\'lg-q\').value)"><input class="input" id="lg-q" placeholder="' + (n ? 'Ask about this step' : 'Ask about this trace') + '" aria-label="Ask a question"><button class="btn primary" type="submit"' + (busy ? ' disabled' : '') + '>Ask</button></form></div>';
+}
+// The answer is a model's words about untrusted text: escaped, with only its step numbers made live.
+function _lgAnswer(t) {
+  const by = new Map(t.cited.map(c => [c.n, c.key]));
+  const html = esc(t.a).replace(/\[(?:steps?\s*)?(\d+(?:\s*[,;]\s*(?:step\s*)?\d+)*)\]/g, (m, l) => l.split(/[,;]/).map(x => { const n = +x.replace(/\D/g, ''); return by.has(n) ? '<button class="btn btn-sm lg-cite" data-k="' + esc(by.get(n)) + '" onclick="_lgTo(this.dataset.k)" title="Show this step">' + n + '</button>' : ''; }).join(''));
+  return html.split(/\n{2,}/).map(p => '<p>' + p.replace(/\n/g, '<br>') + '</p>').join('') + (t.left ? '<div class="ld-dim">' + _ldNum(t.left) + ' steps did not fit in the question and were not read.</div>' : '');
+}
+async function _lgAsk(q) {
+  const text = String(q || '').trim(), key = _lg.sel, which = _lg.which;
+  if (!text) return;
+  const list = _lg.asks[key] = _lg.asks[key] || [];
+  if (list.length && list[list.length - 1].busy) return;
+  const t = { q: text, busy: true }, box = document.getElementById('lg-q');
+  const history = list.filter(x => x.a).slice(-6).map(x => ({ question: x.q, answer: x.a }));
+  list.push(t);
+  if (box) box.value = '';
+  _lgSide();
+  try {
+    // _origFetch for the reason _askRun gives: the outbox would queue a slow question and answer 202.
+    const r = await _origFetch(API + '/api/ledger/ask', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), _skipOutbox: true, signal: AbortSignal.timeout(300000),
+      body: JSON.stringify(Object.assign({}, which, { node: key.replace(/^g:.*/, ''), question: text, history })) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.answer) throw new Error(d.error || 'The server answered ' + r.status);
+    Object.assign(t, { a: d.answer, cited: d.cited || [], left: d.left_out });
+  } catch (e) { t.err = e.message; }
+  t.busy = false;
+  if (_lg.which === which && _lg.sel === key) { _lgSide(); const th = document.querySelector('.lg-thread'); if (th) th.scrollIntoView({ block: 'end' }); }
+}
+
+// ── One action ───────────────────────────────────────────────────────────────
+function _ldProofHtml(d, inStory) {
+  const p = d.proof, e = d.event;
+  let h = '<dl class="ld-facts"><div><dt>Allowed by</dt><dd>' + esc(e.authority) + '</dd></div>'
+    + (e.for ? '<div><dt>For</dt><dd>' + esc(e.for) + '</dd></div>' : '') + (e.device ? '<div><dt>From</dt><dd>' + esc(e.device) + '</dd></div>' : '')
+    + '<div><dt>Record</dt><dd>' + (p.redacted ? 'A person\'s name was erased from this record' : !p.sealed ? 'Written, not sealed yet' : p.matches === false ? '<span class="ld-bad">Does not match its seal</span>'
+      : 'Unchanged since it was written' + (p.signed_at ? ', signed ' + esc(_ldTime(p.signed_at, true)) : '')) + '</dd></div></dl>';
+  h += d.evidence.map(_ldKept).join('');
+  if (!d.evidence.length) h += '<div class="ld-dim">This record keeps who, what and when. Nothing more was stored for it.</div>';
+  if (inStory) h += '<button class="btn btn-sm" data-go="' + esc('e:' + e.id) + '" onclick="_ldGo(this.dataset.go)">Open this action</button>';
+  return h;
+}
+function _ldEventHtml(d) {
+  const e = d.event, r = d.raw;
+  let h = '<div class="ld-head"><h2>' + esc(e.who_label) + ' ' + esc(e.what) + '</h2><div class="ld-s">' + _ldTrust(e.trust) + '<span>' + esc(_ldFull(e.at)) + '</span></div></div><div class="ld-two ld-wide"><div>' + _ldSec('Proof', '', _ldProofHtml(d)) + '</div><div>';
+  h += _ldSec('Came from', '', (d.asked ? _ldKept(d.asked.message) : '') + d.came_from.map(_ldActRow).join('') || '<div class="pol-empty">' + (d.is_origin ? 'This is where it started.' : 'The step before this was not recorded.') + '</div>');
+  h += _ldSec('Led to', d.led_to.length ? _ldNum(d.led_to.length) : '', d.led_to.map(_ldActRow).join('') || '<div class="pol-empty">Nothing recorded after it.</div>');
+  h += _ldSec('More', '', '<div class="ld-links">' + (e.who_kind === 'unknown' ? '' : '<button class="btn btn-sm" data-who="' + esc(e.who) + '" onclick="_ldOpen(\'actions\',{who:this.dataset.who})">Everything by ' + esc(e.who_label) + '</button>')
+      + (e.trace_id ? '<button class="btn btn-sm" data-go="' + esc('t:' + e.id) + '" onclick="_ldGo(this.dataset.go)">Follow it in the graph</button><button class="btn btn-sm" data-q="' + esc(e.trace_id) + '" onclick="_ldOpen(\'actions\',{q:this.dataset.q})">Everything in this request</button>' : '') + '</div>'
+    + '<details class="ld-raw"><summary>The record as stored</summary><pre>' + esc(JSON.stringify(r, null, 2)) + '</pre></details>');
+  return h + '</div></div>';
 }
 
 // ═══════ POLICIES ═══════

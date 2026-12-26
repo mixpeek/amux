@@ -340,6 +340,41 @@ pub(crate) fn unfence(answer: &str) -> String {
     }
 }
 
+const MAX_ATTEMPTS: u32 = 2;
+
+/// One answer from the workspace's helper model, and how many calls it took.
+/// Shared by every "ask" surface (Messages, the Ledger's graph).
+///
+/// ONE retry, and the caller owns it deliberately. The read-only client
+/// answers from a helper started before the call and returns a failure on
+/// that exchange straight through ("caller owns the retry budget, no hidden
+/// cold retry"), so a helper that died while idle, or a single refused
+/// exchange, would otherwise surface to the reader as "the model could not
+/// answer this question". The second attempt runs after that helper is gone,
+/// which is the cold path. Bounded at two so a persistent failure is still
+/// reported rather than retried forever.
+pub(crate) async fn complete(model: &str, prompt: &str, included: usize) -> Result<(String, u32), String> {
+    let mut first_error = String::new();
+    for attempt in 1..=MAX_ATTEMPTS {
+        let client = client();
+        let (m, p) = (model.to_string(), prompt.to_string());
+        let call = tokio::task::spawn_blocking(move || client.complete(&m, &p)).await;
+        let why = match call {
+            Ok(Ok(text)) => return Ok((unfence(&text), attempt)),
+            Ok(Err(e)) => e,
+            Err(e) => format!("the model call panicked or was cancelled: {e}"),
+        };
+        if attempt == MAX_ATTEMPTS {
+            return Err(format!("{why} (first attempt: {first_error})"));
+        }
+        tracing::warn!(target: "amux::history_ask", verdict = "ask_model_retry",
+            measured = true, n_considered = included, error = %why,
+            "the model call failed; retrying once off the pre-started helper");
+        first_error = why;
+    }
+    Err(first_error)
+}
+
 pub async fn ask(State(state): State<AppState>, Json(body): Json<AskBody>) -> Response {
     let question = body.question.trim().to_string();
     if question.chars().count() < 3 {
@@ -419,38 +454,10 @@ pub async fn ask(State(state): State<AppState>, Json(body): Json<AskBody>) -> Re
     .replacen("\nQUESTION: ", &format!("{}\nQUESTION: ", matches_note(&matches, &picked)), 1);
     let model = super::model_helper::resolve_model(None);
     let started = std::time::Instant::now();
-    // ONE retry, and the caller owns it deliberately. The read-only client
-    // answers from a helper started before the call and returns a failure on
-    // that exchange straight through ("caller owns the retry budget, no hidden
-    // cold retry"), so a helper that died while idle, or a single refused
-    // exchange, would otherwise surface to the reader as "the model could not
-    // answer this question". The second attempt runs after that helper is gone,
-    // which is the cold path. Bounded at two so a persistent failure is still
-    // reported rather than retried forever.
-    let mut attempts = 0u32;
-    let mut first_error = String::new();
-    let answer = loop {
-        attempts += 1;
-        let client = client();
-        let (m, p) = (model.clone(), prompt.clone());
-        let call = tokio::task::spawn_blocking(move || client.complete(&m, &p)).await;
-        let why = match call {
-            Ok(Ok(text)) => break Ok(unfence(&text)),
-            Ok(Err(e)) => e,
-            Err(e) => format!("the model call panicked or was cancelled: {e}"),
-        };
-        if attempts == 1 {
-            first_error = why.clone();
-            tracing::warn!(target: "amux::history_ask", verdict = "ask_model_retry",
-                measured = true, n_considered = included, error = %why,
-                "the model call failed; retrying once off the pre-started helper");
-            continue;
-        }
-        break Err(format!("{why} (first attempt: {first_error})"));
-    };
+    let answer = complete(&model, &prompt, included).await;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let answer = match answer {
-        Ok(text) => text,
+    let (answer, attempts) = match answer {
+        Ok(v) => v,
         Err(why) => {
             tracing::warn!(target: "amux::history_ask", verdict = "ask_model_unavailable",
                 measured = false, n_considered = included, elapsed_ms, error = %why,
@@ -466,7 +473,7 @@ pub async fn ask(State(state): State<AppState>, Json(body): Json<AskBody>) -> Re
                     "n_available": available,
                     "window_days": days,
                     "elapsed_ms": elapsed_ms,
-                    "attempts": attempts,
+                    "attempts": MAX_ATTEMPTS,
                 }),
             );
         }

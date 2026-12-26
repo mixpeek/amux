@@ -167,6 +167,13 @@ fn seed(home: &Path, create: bool) -> Result<Option<[u8; 32]>, String> {
     if let Some(s) = seed_cache().lock().ok().and_then(|c| c.get(home).copied()) {
         return Ok(Some(s));
     }
+    // One caller makes the key. Two first downloads at once each wrote their
+    // own over the other's, and both failed (or signed with a key that was lost).
+    static MINT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MINT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = seed_cache().lock().ok().and_then(|c| c.get(home).copied()) {
+        return Ok(Some(s));
+    }
     let file = super::vault_secrets::keystore_is_file();
     let read = |h: &Path| if file { read_key_file(h) } else { super::vault_secrets::read_keychain_item(KEYCHAIN_SERVICE, h) };
     let s = match read(home)? {
@@ -216,6 +223,15 @@ pub fn public_key(home: &Path, create: bool) -> Result<Option<String>, String> {
         Some(s) => Some(hex::encode(keypair(&s)?.public_key().as_ref())),
         None => None,
     })
+}
+
+/// Sign bytes that leave this host (an audit package's manifest) with the key
+/// that signs the checkpoints: (public key, signature), both hex.
+pub(crate) fn sign_detached(home: &Path, message: &[u8]) -> Result<(String, String), String> {
+    use ring::signature::KeyPair;
+    let seed = seed(home, true)?.ok_or("no signing key")?;
+    let pair = keypair(&seed)?;
+    Ok((hex::encode(pair.public_key().as_ref()), hex::encode(pair.sign(message).as_ref())))
 }
 
 /// The public key as an SPKI PEM, which `openssl pkeyutl -verify` reads.
@@ -1450,6 +1466,20 @@ mod tests {
         // A v2 chain under one key passes.
         let c = v2(&seed, 2, &a.checkpoint_hash);
         assert_eq!(check(&[a, c], None, &captured, 2, &(0, String::new()), &BTreeMap::new())["ok"], json!(true));
+    }
+
+    #[test]
+    fn callers_who_need_the_first_key_at_once_get_the_same_one() {
+        file_keystore();
+        for _ in 0..20 {
+            let d = tempfile::tempdir().unwrap();
+            let keys: Vec<_> = std::thread::scope(|t| {
+                let made: Vec<_> = (0..8).map(|_| t.spawn(|| sign_detached(d.path(), b"m").unwrap())).collect();
+                made.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(keys.iter().all(|k| *k == keys[0]), "{keys:?}");
+            assert_eq!(read_key_file(d.path()).unwrap().map(|s| hex::encode(keypair(&s).unwrap().sign(b"m").as_ref())), Some(keys[0].1.clone()));
+        }
     }
 
     #[test]

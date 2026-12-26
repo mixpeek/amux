@@ -154,6 +154,7 @@ pub mod ids {
     pub const SUBSCRIPTION_RELAUNCH: &str = "subscription-relaunch";
     pub const DISK_WATCH: &str = "disk-watch";
     pub const LEDGER_CHECKPOINT: &str = "ledger-checkpoint";
+    pub const LEDGER_ROLLUP: &str = "ledger-rollup";
     pub const STATUS_HISTORY: &str = "status-history";
     pub const BROWSER_LOGIN_SYNC: &str = "browser-login-sync";
     pub const CONNECTOR_MAINTENANCE: &str = "connector-maintenance";
@@ -240,6 +241,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::SUBSCRIPTION_RELAUNCH,
     ids::DISK_WATCH,
     ids::LEDGER_CHECKPOINT,
+    ids::LEDGER_ROLLUP,
     ids::HOST_METRICS,
     ids::CLIPBOARD,
     ids::TRACE_ARCHIVE,
@@ -1003,6 +1005,14 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/ledger/checkpoints"),
+    },
+    Doc {
+        id: ids::LEDGER_ROLLUP,
+        name: "Ledger totals",
+        purpose: "Counts new ledger rows by hour, actor and kind of work every 15 seconds, and notes the refused ones, so the Ledger tab reads totals instead of millions of rows. On first run it works back through the whole kept ledger, 10,000 rows a tick. Off, the tab's totals stop moving and say when they were last current.",
+        env: &[EnvControl { var: "AMUX_LEDGER_ROLLUP_SECS", effect: "0 disables the tick loop", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/ledger/overview"),
     },
     Doc {
         id: ids::HOST_METRICS,

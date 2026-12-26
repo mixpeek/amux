@@ -6052,6 +6052,37 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/ledger/verify",
         methods: &["GET"],
     },
+    RouteEntry { path: "/api/ledger/graph", methods: &["GET"] },
+    RouteEntry { path: "/api/ledger/tools", methods: &["GET"] },
+    RouteEntry { path: "/api/ledger/ask", methods: &["POST"] },
+    RouteEntry {
+        path: "/api/ledger/overview",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ledger/outcomes",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ledger/events",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ledger/story",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ledger/event",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ledger/image",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/ledger/package",
+        methods: &["GET"],
+    },
     RouteEntry {
         path: "/api/audit/export",
         methods: &["GET"],

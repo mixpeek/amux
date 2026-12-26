@@ -55,6 +55,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/ledger", get(list))
         .route("/api/ledger/verify", get(verify_route))
         .merge(super::ledger_checkpoint::routes())
+        .merge(super::ledger_view::routes())
 }
 
 /// `AMUX_LEDGER` is on unless it says off.
@@ -364,6 +365,29 @@ pub fn row_hash(prev: &str, fields: &[Option<String>]) -> String {
         }
     }
     sha256_hex(buf.as_bytes())
+}
+
+/// One row with everything its hash was made from, so a reader holding only
+/// this can recompute it (`amux-ledger-row-v1`: SHA-256 over prev_hash, then for
+/// each field U+001E and the value, or U+0000 for a missing one).
+pub(crate) fn proof(conn: &Connection, seq: i64) -> rusqlite::Result<Option<Value>> {
+    conn.query_row(
+        &format!("SELECT {COLS}, prev_hash, hash, redacted_at FROM _amux_ledger WHERE seq = ?1"),
+        [seq],
+        |r| {
+            let f = fields(r)?;
+            let (prev, hash): (Option<String>, Option<String>) = (r.get(NCOLS)?, r.get(NCOLS + 1)?);
+            let redacted = r.get::<_, Option<i64>>(NCOLS + 2)?.is_some();
+            let matches = match (&prev, &hash) {
+                (Some(p), Some(h)) => Some(row_hash(p, &f) == *h),
+                _ => None,
+            };
+            Ok(json!({"seq": seq, "event_id": f[1], "fields": f, "prev_hash": prev, "hash": hash,
+                // An erased row keeps its hash and no longer hashes to it.
+                "matches": if redacted { None } else { matches }, "redacted": redacted}))
+        },
+    )
+    .optional()
 }
 
 /// A ledger row `l` matches an active legal hold `h`. The same predicate as

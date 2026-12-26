@@ -129,6 +129,7 @@ pub mod status_history;
 pub mod storage;
 pub mod trace_archive;
 pub mod ledger_checkpoint;
+pub mod ledger_rollup;
 pub mod tailnet_watch;
 pub mod tools_sync;
 pub mod telegram_poll;

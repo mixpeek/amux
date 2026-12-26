@@ -674,6 +674,7 @@ pub fn erase(conn: &Connection, s: &Subject, p: &Principal, dry_run: bool) -> ru
             rusqlite::params![rid, actor, rationale])?;
     }
     let decisions = super::decision_record::erase_person(conn, &s.email, &token)?;
+    super::ledger_words::erase_person(conn, &s.email, &token)?;
     counters::bump(&counters::ERASURES, 1);
     counters::bump(&counters::ERASED_ROWS, n as u64);
     tracing::warn!(erasure = %id, ledger_rows = n, interactions = gone, receipts, verdict = "person_erased",
