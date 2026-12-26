@@ -105919,8 +105919,8 @@ async function _polTry() {
 const _PIPE_STAGES = { queued: 'Queue', gate: 'Gate', pool: 'Runner pool', review: 'Review', push: 'Merge and push', build: 'Build', live: 'Live' };
 const _PIPE_STATES = [['', 'Any state'], ['active', 'In flight'], ['queued', 'Queued'], ['gate', 'In the gate'], ['pool', 'On the pool'], ['review', 'In review'], ['push', 'Merging'], ['build', 'Building'], ['live', 'Live'], ['landed', 'Landed'], ['failed', 'Failed']];
 const _PIPE_PLACES = [['', 'Ran anywhere'], ['local', 'This machine'], ['gke', 'GCP'], ['github', 'GitHub'], ['hetzner', 'Hetzner'], ['unknown', 'Unknown']];
-const _PIPE_TABS = [['upcoming', 'Upcoming'], ['released', 'Released'], ['overview', 'Overview'], ['lands', 'Changes'], ['speed', 'Speed'], ['spend', 'Spend'], ['system', 'System']];
-const _PIPE_PARTS = { cal: 'calendar', speed: 'audit,calendar', spend: 'spend', system: 'capacity,workflows,reconciliation,releases' };
+const _PIPE_TABS = [['upcoming', 'Upcoming'], ['released', 'Released'], ['asked', 'By message'], ['overview', 'Overview'], ['lands', 'Changes'], ['speed', 'Speed'], ['spend', 'Spend'], ['system', 'System']];
+const _PIPE_PARTS = { asked: 'asked', cal: 'calendar', speed: 'audit,calendar', spend: 'spend', system: 'capacity,workflows,reconciliation,releases' };
 const _PIPE_KEYS = ['worker', 'group', 'repo', 'state', 'where', 'day', 'phase', 'waiting_on'];
 const _PIPE_PAGE = 30;
 const _pipeNew = kind => ({ kind, tab: 'upcoming', sort: '', at0: 0, page: '', title: '', from: null, by: kind === 'peek' ? 'repo' : 'group', worker: '', group: '', repo: '', state: '', where: '', day: '', phase: '', waiting_on: '', limit: _PIPE_PAGE, data: null, at: 0, error: '', parts: {}, timer: null, seq: 0, calX: null, near: null });
@@ -105993,7 +105993,8 @@ function _pipeFrame(p) {
   const root = _pipeEl(p, 'body');
   if (!root || root.querySelector('.pipe-panels')) return;
   root.innerHTML = '<div class="pipe-panels"><div data-tab="page"><div data-part="page"></div></div>'
-    + '<div data-tab="releases"><div data-part="neck"></div><div data-part="relbar"></div><div class="pipe-rel" data-part="rel"></div><div data-part="relfoot"></div></div>'
+    + '<div data-tab="releases"><div data-part="neck"></div><div data-part="relbar"></div><div class="pipe-rel" data-part="rel"></div><div data-part="relfoot"></div><div data-part="pend"></div></div>'
+    + '<div data-tab="asked"><div data-part="asked"></div></div>'
     + '<div data-tab="overview"><div data-part="neck2"></div><div data-part="top"></div><section class="pol-sec pipe-cal" data-part="cal"></section><section class="pol-sec" data-part="flow"></section><section class="pol-sec" data-part="waits"></section><section class="pol-sec" data-part="table"></section></div>'
     + '<div data-tab="lands"><div data-part="dayline"></div><section class="pol-sec" data-part="flying"></section><section class="pol-sec" data-part="done"></section></div>'
     + '<div data-tab="speed"><section class="pol-sec" data-part="speed"></section></div>'
@@ -106092,7 +106093,10 @@ async function _pipeLoad(kind) {
     const list = ['upcoming', 'released'].includes(p.tab) ? p.tab : '';
     const d = await _pipeAsk(p, Object.assign({ compact: '1', parts: list === 'released' ? 'lands' : list ? 'bottleneck,lands' : 'bottleneck,overview,lands', limit: p.limit, by: p.by }, list && !p.state ? { state: list } : {}, p.sort && list ? { sort: p.sort } : {}));
     if (seq !== p.seq) return; // a filter change overtook this poll
-    p.data = d; p.list = list; p.at = Date.now(); p.error = '';
+    p.data = d; p.list = list; p.at = Date.now() - (d.age_s || 0) * 1000; p.error = '';
+    // The server gave its last answer and is reading a new one: ask for that soon.
+    p.reading = !!d.refreshing;
+    if (p.reading) setTimeout(() => { if (seq === p.seq && _pipeShown(p) && !document.hidden) _pipeLoad(kind); }, 3000);
     if (kind === 'main') { try { localStorage.setItem('amux_pipelines_last', JSON.stringify({ sub, at: p.at, list, data: d })); } catch (e) { console.warn('[pipelines] the answer was not kept for next time', e); } }
   } catch (e) {
     if (seq !== p.seq) return;
@@ -106103,7 +106107,8 @@ async function _pipeLoad(kind) {
   _pipeRender(p);
   // The other sections move slowly: once a minute, and only the ones on screen.
   if (p.page) _pipePageLoad(p);
-  const open = p.tab === 'overview' ? 'cal' : p.tab;
+  const open = p.tab === 'overview' ? 'cal' : p.tab === 'upcoming' ? 'asked' : p.tab;
+  if (open === 'asked' && !p.parts.asked) return _pipePart(p, open);
   if (p.parts[open] && Date.now() - p.parts[open].at > 60000) _pipePart(p, open);
 }
 async function _pipePart(p, name) {
@@ -106112,7 +106117,7 @@ async function _pipePart(p, name) {
   try {
     const d = await _pipeAsk(p, { parts: _PIPE_PARTS[name] });
     if (seq !== part.seq) return;
-    Object.assign(part, { data: d, at: Date.now(), error: '', old: false });
+    Object.assign(part, { data: d, at: Date.now() - (d.refreshing ? 60000 : 0), error: '', old: false });
   } catch (e) {
     if (seq !== part.seq) return;
     _interactionDiagnostic({ verdict: 'pipelines_part_failed', measured: false, n_considered: 0 });
@@ -106361,12 +106366,12 @@ function _pipePage(p, r, full) {
   const fails = [...new Set((x.attempts || []).flatMap(a => a.failing || []))], late = (x.attempts || []).filter(a => a.failing?.length).pop();
   const workers = [...new Set([r.worker, ...(r.reviews || []).filter(v => v.reviewer.kind === 'worker').map(v => v.reviewer.name), ...(x.related?.waits_for || []).map(o => o.worker)].filter(Boolean))];
   return '<div class="pipe-page-top"><h2>' + esc(_pipeTitle(r)) + '</h2><div class="pipe-meta">' + _pipeStatus(r) + '<span class="pipe-time">' + esc(_pipeTime(r)) + '</span>' + (r.repo ? '<span>' + esc(r.repo) + '</span>' : '') + '</div>'
-    + (_pipeWhy(r) ? '<div class="pipe-why">' + esc(_pipeWhy(r)) + '</div>' : '') + '<div class="pipe-track-full">' + _pipeTrack(p, r) + '</div>'
+    + (_pipeWhy(r) ? '<div class="pipe-why">' + esc(_pipeWhy(r)) + '</div>' : '') + '<div class="pipe-track-full">' + _pipeTrack(r) + '</div>'
     + facts([['Total', esc(r.total_s === null || r.total_s === undefined ? 'not measured' : _pipeDur(r.total_s) + (r.state === 'active' ? ' so far' : ''))], ['To live', r.state === 'active' ? esc(_pipeEta(r, true)) : ''], ['Worker', r.worker ? _pipeWho(r) : esc(r.author || 'not named')], ['Groups', esc((r.groups || []).join(', '))], ['Tries', r.tries > 1 ? String(r.tries) : '']])
     + _pipeOut() + '</div>'
+    + _pipeCard('From message to live', _pipeTrail(r, full), true)
     + _pipeCard('Timeline', _pipeBarHtml(p, r) + '<ol class="pipe-steps">' + r.stages.map(s => '<li class="' + esc(s.state) + '"><span class="pipe-step-n">' + esc(_PIPE_STAGES[s.name] || s.name) + '</span>' + (_pipePlace(p, s) || '<span></span>') + '<span class="pipe-step-t">' + esc(say(s)) + '</span><span class="pipe-dim">' + esc([times(s), full ? _pipeUse(s) : ''].filter(Boolean).join('. ')) + '</span></li>').join('') + '</ol>'
       + (full ? '<h3 class="pipe-h3">Tries</h3>' + (x.attempts?.length ? x.attempts.map(a => '<div class="pipe-line"><span class="status-badge ' + (a.pass ? 'active">Passed' : 'blocked">Stopped') + '</span><span class="pipe-grow">' + esc(_pipeWhen(a.at)) + ', ' + esc(_pipeDur(a.secs)) + (a.blocked_by?.length ? ', by ' + esc(a.blocked_by.join(' and ')) : '') + '<br><span class="pipe-dim">version ' + esc(String(a.version).slice(0, 9)) + '</span></span>' + (a.run_url ? _pipeOutLink(a.run_url, 'Run') : '') + '</div>').join('') : '<div class="pol-empty">' + esc(x.attempts_why || 'Not recorded.') + '.</div>') + '<div class="pol-why">Cost per step is not recorded yet.</div>' : ''), true)
-    + part('Messages', _pipeMessages(r, true), true)
     + part('Commit and files', c.measured ? '<div class="pipe-acts">' + (r.commit_url ? _pipeOutLink(r.commit_url, 'Diff on GitHub') : '<span class="pipe-dim">Not on GitHub until it lands.</span>') + '</div><pre class="pipe-commit">' + esc(c.message) + '</pre>' + c.files.map(f => '<div class="pipe-line"><span class="pipe-grow pipe-mono">' + esc(f.path) + '</span><span class="pipe-dim">' + (f.added === null ? 'binary' : '+' + f.added + ' -' + f.removed) + '</span></div>').join('') + (c.n_files > c.files.length ? '<div class="pol-why">And ' + (c.n_files - c.files.length) + ' more files.</div>' : '') : '<div class="pol-empty">Not recorded: ' + esc(c.why_unmeasured || 'no commit') + '.</div>')
     + part('Reviews and approvals', _pipeReviews(r, true))
     + part('Check results', fails.length ? '<div class="pol-why">Failed on some try, the last ' + esc(_pipeWhen(late.at)) + '. ' + esc(x.logs_why || '') + '.</div>' + fails.map(f => '<div class="pipe-line pipe-mono">' + esc(f) + '</div>').join('') : '<div class="pol-empty">' + (x.attempts?.length ? 'No failing test is recorded.' : 'Not recorded: no receipt names this change.') + '</div>')
@@ -106376,17 +106381,72 @@ function _pipePage(p, r, full) {
 }
 
 // ── Upcoming and Released: one row a release, readable without opening it ──
-// In the order a change passes them (pipelines_releases.rs track).
-const _PIPE_TRACK = { queued: 'Queued', checked: 'Checked', reviewed: 'Reviewed', merging: 'Merging', deploying: 'Deploying', live: 'Live' };
+// From what was asked to what is live, in order (pipelines_trail.rs).
+const _PIPE_TRACK = { message: 'Asked', task: 'Task', commit: 'Commit', checks: 'Checks', review: 'Review', main: 'Main', deploy: 'Deploy', live: 'Live' };
 const _PIPE_STATUS = { 'Going live': 'active', 'On track': 'active', Waiting: 'waiting', 'Running late': 'waiting', Blocked: 'blocked', Failed: 'blocked', Released: 'idle' };
 const _pipeStatus = r => (r.status ? '<span class="status-badge ' + (_PIPE_STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span>' : _pipeBadge(r));
 // Short enough for a column; the full words are in the title.
 const _pipeShort = s => { s = Math.max(0, Math.round(s)); return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' + (Math.floor(s % 3600 / 60) ? Math.floor(s % 3600 / 60) + 'm' : '') : Math.floor(s / 86400) + 'd'; };
-function _pipeTrack(p, r) {
-  return (r.track || []).map(t => {
-    const name = _PIPE_TRACK[t.name], time = t.secs !== null && t.secs !== undefined, words = { done: time ? (t.secs < 1 ? 'no wait' : _pipeDur(t.secs)) : 'done, time not recorded', active: (time ? _pipeDur(t.secs) : 'now') + ' so far', failed: 'stopped here' + (time ? ' after ' + _pipeDur(t.secs) : ''), todo: 'ahead', skipped: 'not needed', unmeasured: 'not recorded' }[t.state] || t.state;
-    return '<span class="pipe-st ' + esc(t.state) + '" data-tip="' + esc(name + ': ' + words) + '" title="' + esc(name + ': ' + words) + '"><i></i><em>' + name + '</em><b>' + (time && t.state !== 'todo' && !(t.state === 'done' && t.secs < 1) ? _pipeShort(t.secs) : { done: '✓', failed: '✕', active: 'now', skipped: '–', unmeasured: '?', todo: '' }[t.state] || '') + '</b></span>';
+const _pipeStepWords = t => {
+  const time = t.secs !== null && t.secs !== undefined, n = t.n || 0;
+  if (t.state === 'gap') return 'not recorded' + (t.why && t.why !== 'not recorded' ? ': ' + t.why : '');
+  if (t.name === 'message' && t.state === 'done') return _pipeN(n, 'message') + (t.inferred ? ', inferred' : '') + (t.at ? ', ' + _pipeWhen(t.at) : '');
+  if (t.name === 'task') return t.state === 'todo' ? 'none yet' : _pipeN(n, 'task') + (t.state === 'active' ? ', no commit yet' : '');
+  if (t.name === 'commit') return t.state === 'done' ? 'made' + (t.at ? ' ' + _pipeWhen(t.at) : '') : 'none yet';
+  return ({ done: time ? (t.secs < 1 ? 'no wait' : _pipeDur(t.secs)) : 'done, time not recorded', active: (time ? _pipeDur(t.secs) : 'now') + ' so far', failed: 'stopped here' + (time ? ' after ' + _pipeDur(t.secs) : ''), todo: 'ahead', skipped: 'not needed' }[t.state] || t.state) + (t.why ? ', ' + t.why : '');
+};
+function _pipeTrack(r) {
+  return (r.trail || []).map(t => {
+    const name = _PIPE_TRACK[t.name], words = esc(name + ': ' + _pipeStepWords(t)), timed = t.secs !== null && t.secs !== undefined && t.state !== 'todo' && t.state !== 'gap' && !(t.state === 'done' && t.secs < 1);
+    const mark = t.n > 1 && t.state !== 'todo' ? String(t.n) : timed ? _pipeShort(t.secs) : { done: t.inferred ? '~' : '✓', failed: '✕', active: 'now', skipped: '–', gap: '?', todo: '' }[t.state] || '';
+    return '<span class="pipe-st ' + esc(t.state) + (t.inferred ? ' inferred' : '') + '" data-tip="' + words + '" title="' + words + '"><i></i><em>' + name + '</em><b>' + mark + '</b></span>';
   }).join('');
+}
+// A task, who wrote it and what it covers.
+function _pipeTask(t) {
+  const title = esc(t.title), name = t.link ? '<a class="pipe-act" href="' + esc(t.link) + '">' + title + '</a>' : '<b>' + title + '</b>';
+  return '<div class="pipe-task">' + name + '<span class="pipe-dim">' + esc([t.id, t.by, String(t.status || 'status not recorded').replace(/_/g, ' '), t.messages?.length ? 'for ' + t.messages.join(', ') : ''].filter(Boolean).join(' · ')) + '</span></div>';
+}
+// The whole trail of one release: every step with its state, its time and what it links to.
+function _pipeTrail(r, full) {
+  const how = { cited: 'The commit names it.', turn: 'The commit does not name it; it was made in the turn this message began.', inferred: 'A guess: your last message to this worker before the change.' };
+  const last = (r.reviews || []).slice(-1)[0], in_ = {
+    message: () => [...new Set((r.messages || []).map(m => m.how))].filter(h => how[h]).map(h => '<div class="pipe-dim">' + how[h] + '</div>').join('') + _pipeMessages(r),
+    task: () => (r.tasks || []).map(_pipeTask).join('') + (full && r.own_tasks_why ? '<div class="pipe-dim">' + esc(r.own_tasks_why[0].toUpperCase() + r.own_tasks_why.slice(1)) + '.</div>' : ''),
+    commit: () => (r.sha ? (r.commit_url ? _pipeOutLink(r.commit_url, r.sha.slice(0, 9)) : '<span class="pipe-mono">' + esc(r.sha.slice(0, 9)) + '</span>') + ' ' + esc(r.subject || '') : ''),
+    checks: () => (r.run_url ? _pipeOutLink(r.run_url, 'The check\'s run') : ''),
+    review: () => (last ? esc([last.reviewer?.name, last.verdict].filter(Boolean).join(': ')) : ''),
+    main: () => (r.landed_at ? esc(_pipeWhen(r.landed_at)) : ''), deploy: () => '', live: () => (r.live_at ? esc(_pipeWhen(r.live_at)) : ''),
+  };
+  return '<ol class="pipe-trail">' + (r.trail || []).map(t => { const more = in_[t.name](); return '<li class="' + esc(t.state) + '"><span class="pipe-step-n">' + _PIPE_TRACK[t.name] + '</span><span class="pipe-step-t">' + esc(_pipeStepWords(t)) + '</span>' + (more ? '<div class="pipe-trail-in">' + more + '</div>' : '') + '</li>'; }).join('') + '</ol>';
+}
+// ── By message: one row for each thing the owner asked, with all it produced ──
+const _PIPE_STAND = { 'Waiting on you': 'waiting', 'Not started': 'idle', 'In progress': 'active', 'On its way': 'active', Stopped: 'blocked', 'On main': 'active', Live: 'active', Answered: 'idle', Closed: 'idle' };
+function _pipeAskRow(p, m) {
+  const text = _pipeClean(String(m.text || '').replace(/^\[\d+:\d+ [AP]M\] /, ''), 160), made = m.releases.map(r => '<a class="pipe-act" href="' + esc(_pipeHref(p, r)) + '">' + esc(_pipeTitle(r)) + '</a>').join('');
+  return '<article class="pipe-rl pipe-ask" data-land="' + esc(m.id) + '"><div class="pipe-rl-t"><details class="pipe-msg" ontoggle="_pipeMsgRead(this)" data-msg="' + esc(m.id) + '"><summary>' + esc(text || 'An empty message') + '</summary><div class="pipe-msg-t">Loading…</div></details><span class="pipe-dim">' + esc(m.id + ' · ' + m.why) + '</span>' + (made ? '<div class="pipe-made">' + made + (m.n_releases > m.releases.length ? '<span class="pipe-dim">and ' + (m.n_releases - m.releases.length) + ' more</span>' : '') + '</div>' : '') + '</div>'
+    + '<div class="pipe-rl-s"><span class="status-badge ' + (_PIPE_STAND[m.state] || 'idle') + '">' + esc(m.state) + '</span></div><div class="pipe-rl-k">' + _pipeTrack(m) + '</div>'
+    + '<div class="pipe-rl-n"><span class="pipe-lbl">Changes </span>' + m.n_releases + '</div><div class="pipe-rl-e"><span class="pipe-lbl">Asked </span>' + esc(_pipeWhen(m.at)) + '</div>'
+    + '<div class="pipe-rl-w">' + _pipeWho(m) + '</div><div class="pipe-rl-m">' + (m.tasks.length ? m.tasks.map(_pipeTask).join('') : '<span class="pipe-dim">No task recorded</span>') + '</div></article>';
+}
+const _pipeAskHead = '<div class="pipe-rl pipe-rl-head"><div>Message</div><div>Status</div><div class="pipe-rl-k">' + Object.values(_PIPE_TRACK).map(t => '<span>' + t + '</span>').join('') + '</div><div>Made</div><div>Asked</div><div>Worker</div><div>Task</div></div>';
+function _pipeAsked(p, d) {
+  const a = d.asked || {};
+  if (!a.measured) return '<div class="pol-empty">Not measured: ' + esc(a.why_unmeasured || 'the server did not say') + '.</div>';
+  const only = p.stand || '', rows = a.rows.filter(m => !only || m.state === only);
+  const chip = (v, n) => '<button type="button" class="btn" aria-pressed="' + (only === v) + '" onclick="_pipeStand(\'' + p.kind + '\',\'' + v + '\')">' + (v || 'All') + ' ' + n + '</button>';
+  return '<div class="pipe-relbar"><h3>By message <span class="pol-count">' + a.n_considered + '</span></h3></div><div class="pol-why">What you asked in the last ' + a.window_days + ' days, newest first, with everything each message produced.' + (a.why_partial ? ' ' + esc(a.why_partial[0].toUpperCase() + a.why_partial.slice(1)) + '.' : '') + '</div>'
+    + '<div class="pipe-by" role="group" aria-label="Where it stands">' + chip('', a.n_considered) + Object.keys(_PIPE_STAND).filter(s => a.counts[s]).map(s => chip(s, a.counts[s])).join('') + '</div>'
+    + (rows.length ? '<div class="pipe-rel">' + _pipeAskHead + rows.map(m => _pipeAskRow(p, m)).join('') + '</div>' : '<div class="pol-empty">No message matches.</div>') + (a.rows.length < a.n_considered ? '<div class="pol-why">The newest ' + a.rows.length + ' are listed.</div>' : '');
+}
+function _pipeStand(kind, v) { const p = _pipe[kind]; p.stand = v; _pipeRender(p); }
+// Asked for and not a change yet: the stage before Queued.
+function _pipePending(p) {
+  const c = p.parts.asked, a = c?.data?.asked;
+  if (!a?.measured) return a || c?.error ? '<div class="pol-empty">What was asked is not measured: ' + esc(c?.error || a.why_unmeasured) + '.</div>' : '';
+  const rows = a.rows.filter(m => ['Waiting on you', 'In progress', 'Not started'].includes(m.state)), n = ['Waiting on you', 'In progress', 'Not started'].reduce((t, s) => t + (a.counts[s] || 0), 0);
+  return '<div class="pipe-relbar"><h3>Asked, no change yet <span class="pol-count">' + n + '</span></h3></div>' + (rows.length ? '<div class="pipe-rel">' + _pipeAskHead + rows.slice(0, 20).map(m => _pipeAskRow(p, m)).join('') + '</div>' : '<div class="pol-empty">Everything you asked in the last ' + a.window_days + ' days has a change or an answer.</div>')
+    + (n > 20 ? '<div class="pipe-more"><button type="button" class="btn" onclick="_pipeTab(\'' + p.kind + '\',\'asked\')">Show all by message</button></div>' : '');
 }
 // An estimate is not known to the second, so it is not said to the second.
 const _pipeRound = s => _pipeDur(s < 60 ? 60 : s < 600 ? Math.round(s / 60) * 60 : s < 3600 ? Math.round(s / 300) * 300 : Math.round(s / 900) * 900);
@@ -106434,7 +106494,7 @@ function _pipeRelease(p, r, together) {
   return '<article class="pipe-rl' + (r.stuck ? ' stuck' : '') + '" data-land="' + esc(r.id) + '"><div class="pipe-rl-t"><a class="pipe-rl-open" href="' + esc(_pipeHref(p, r)) + '" onclick="event.preventDefault();_pipeOpen(\'' + p.kind + '\',this.closest(\'.pipe-rl\'))">' + esc(_pipeTitle(r)) + '</a>'
     + '<span class="pipe-dim">' + esc([r.repo || (r.dir ? 'repository not recorded' : ''), r.sha ? r.sha.slice(0, 9) : ''].filter(Boolean).join(' ')) + (together ? ' · goes live with ' + _pipeN(together, 'other') : '') + (r.tries > 1 ? ' · ' + _pipeN(r.tries, 'try', 'tries') : '') + '</span>'
     + (up && why ? '<span class="pipe-why">' + esc(why) + '</span>' : '') + '</div>'
-    + '<div class="pipe-rl-s">' + _pipeStatus(r) + '</div><div class="pipe-rl-k">' + _pipeTrack(p, r) + '</div>'
+    + '<div class="pipe-rl-s">' + _pipeStatus(r) + '</div><div class="pipe-rl-k">' + _pipeTrack(r) + '</div>'
     + '<div class="pipe-rl-n"><span class="pipe-lbl">Total </span>' + (r.total_s === null || r.total_s === undefined ? '<span class="pipe-dim" title="not measured">?</span>' : esc(_pipeShort(r.total_s))) + '</div>'
     + '<div class="pipe-rl-e" title="' + esc(up ? _pipeEta(r, true) : '') + '">' + (up ? '<span class="pipe-lbl">To live </span>' + esc(_pipeEta(r)) : esc(_pipeWhen(r.live_at || r.landed_at))) + '</div>'
     + '<div class="pipe-rl-w">' + _pipeWho(r) + _pipeReachRow(p, r) + '</div><div class="pipe-rl-m">' + _pipeMessages(r) + '</div></article>';
@@ -106470,6 +106530,7 @@ function _pipeReach(how, kind, btn) {
 function _pipeReleaseList(p, d, slot) {
   const up = p.tab === 'upcoming';
   _pipePut(slot('neck'), up && d ? _pipeNeck(p, d.bottleneck) : '');
+  _pipePut(slot('pend'), up ? _pipePending(p) : '');
   const chips = _PIPE_KEYS.filter(k => p[k] && !(k === 'worker' && p.kind === 'peek')).length;
   _pipePut(slot('relbar'), '<div class="pipe-relbar"><h3>' + (up ? 'Upcoming releases' : 'Released') + (d && p.list === p.tab ? ' <span class="pol-count">' + d.n_considered + '</span>' : '') + '</h3>'
     + (up ? '<label class="pipe-sort"><span>Sort</span><select class="input" aria-label="Sort" onchange="_pipeSort(\'' + p.kind + '\',this.value)">' + [['', 'Nearest to live'], ['waiting', 'Longest waiting'], ['worker', 'Worker']].map(([v, t]) => '<option value="' + v + '"' + (p.sort === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' : '') + '</div>');
@@ -106762,7 +106823,7 @@ function _pipeAge(p) {
   if (!p.at) return '';
   const s = Math.round((Date.now() - p.at) / 1000), age = s < 20 ? 'just now' : _pipeDur(s) + ' ago';
   return p.error ? '<div class="pipe-stale" role="status">' + _icon('triangle-alert', 'ic-warn') + (navigator.onLine === false ? ' Offline.' : ' Could not refresh: ' + esc(p.error) + '.') + ' Showing data from ' + age + '. <button type="button" class="btn" onclick="_pipeLoad(\'' + p.kind + '\')">Retry</button></div>'
-    : '<span class="pipe-dim">Updated ' + (s < 60 ? 'just now' : age) + '</span>';
+    : '<span class="pipe-dim">Updated ' + (s < 60 ? 'just now' : age) + (p.reading ? ', reading again now' : '') + '</span>';
 }
 function _pipeRender(p) {
   const root = _pipeEl(p, 'body');
@@ -106794,7 +106855,7 @@ function _pipeRender(p) {
     } else if (c?.error) _pipePut(cal, '<h3>Lands in the last year</h3><div class="pol-empty" role="alert">Could not load: ' + esc(c.error) + '</div>');
     else if (!cal._html) _pipePut(cal, '<h3>Lands in the last year</h3><div class="pol-empty" role="status">Loading…</div>');
   } else {
-    const c = p.parts[p.tab], draw = { speed: _pipeSpeed, spend: x => _pipeSpend(p, x), system: _pipeSystem }[p.tab];
+    const c = p.parts[p.tab], draw = { speed: _pipeSpeed, spend: x => _pipeSpend(p, x), system: _pipeSystem, asked: x => _pipeAsked(p, x) }[p.tab];
     const fresh = _pipePut(slot(p.tab), c?.data && !c.old ? draw(c.data) : c?.error ? '<div class="pol-empty" role="alert">Could not load: ' + esc(c.error) + '</div>' : '<div class="pol-empty" role="status">Loading…</div>');
     if (fresh) slot(p.tab).querySelectorAll('.pipe-chart-scroll').forEach(x => { x.scrollLeft = x.scrollWidth; }); // newest day first
   }

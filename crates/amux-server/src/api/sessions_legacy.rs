@@ -1586,7 +1586,7 @@ pub async fn owner_requests(
 
 /// One worker's cached answer, refreshing it behind the reply when it is stale
 /// or missing (AF-1081, AF-1083).
-fn owner_requests_one(state: &AppState, session: String, days: f64) -> Value {
+pub(crate) fn owner_requests_one(state: &AppState, session: String, days: f64) -> Value {
     let key = format!("{session}|{days}");
     let cached = OWNER_REQUESTS_CACHE.lock().ok().and_then(|c| c.get(&key).cloned());
     let verdict = cached_answer(cached.as_ref().map(|(at, _)| at.elapsed()));

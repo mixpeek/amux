@@ -7338,6 +7338,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pipeStand": {
+      "kind": "command._pipeStand",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pipeTab": {
       "kind": "command._pipeTab",
       "feedback_required": true,
