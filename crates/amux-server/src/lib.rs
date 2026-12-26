@@ -468,7 +468,7 @@ async fn async_main() {
 
     let running_build = build_hash();
     tracing::info!(port = cfg.port, db = %cfg.db_path.display(), pid = std::process::id(),
-        commit = %activation::served().full, build_commit = env!("AMUX_BUILD_COMMIT_FULL"), build = %running_build,
+        commit = %activation::served().full, build_commit = activation::compiled().0, build = %running_build,
         self_adopted = std::env::var("AMUX_SELF_ADOPTED").is_ok(), "starting amux-rust");
     lower_secondary_priority(&cfg.amux_home);
     {

@@ -675,6 +675,22 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}"
 # pushed, so every checkout built from one would read as that one.
 AMUX_CARGO_CHECKOUT="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
 export AMUX_CARGO_CHECKOUT
+# A hand-built server names its commit, which src/main.rs alone reads, so only the binary is
+# made again for it. A deploy build does not: its receipt names the commit, and without this
+# the same source is the same bytes.
+_plain_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git "$@" 2>/dev/null; }
+case "${1:-}" in
+  build|run)
+    if [ -z "${AMUX_SOURCE_COMMIT:-}" ] && [ "$_is_deploy" = 0 ]; then
+      AMUX_SOURCE_COMMIT="$(_plain_git rev-parse HEAD || true)"
+      if [ -n "$AMUX_SOURCE_COMMIT" ]; then
+        _src="$AMUX_CARGO_CHECKOUT"
+        [ -z "$(_plain_git status --porcelain -- "$_src/crates" "$_src/Cargo.toml" "$_src/Cargo.lock" || true)" ] \
+          || AMUX_SOURCE_COMMIT="$AMUX_SOURCE_COMMIT-dirty"
+        export AMUX_SOURCE_COMMIT
+      else unset AMUX_SOURCE_COMMIT; fi
+    fi ;;
+esac
 _guard_cmd=(python3 "$_target_guard" run --target "$CARGO_TARGET_DIR")
 if [ "${1:-}" = "clean" ]; then _guard_cmd+=(--exclusive-run); fi
 # Cargo's explicit --target-dir wins over the environment. Lease both roots.

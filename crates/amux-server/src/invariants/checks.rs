@@ -3460,7 +3460,7 @@ pub fn uncommitted_edit(on_disk: String, local_head: Option<&str>) -> Option<Str
 ///   now true when it fires.
 /// - no git (head_src None): fall back to the build-time baked source, and a
 ///   mismatch HEDGES — it names both possible causes and this binary's own
-///   commit (AMUX_BUILD_COMMIT), because from a baked sha alone a hand-edit
+///   commit (its receipt's), because from a baked sha alone a hand-edit
 ///   and a binary predating a legitimate script commit are indistinguishable.
 pub fn installed_script_matches_committed(
     spec: &InstalledScript,
@@ -3543,7 +3543,7 @@ pub fn installed_script_matches_committed(
              acting; reinstalling only helps in the first case.",
             spec.noun,
             &runtime_sha[..12],
-            env!("AMUX_BUILD_COMMIT"),
+            crate::activation::served().short,
             spec.committed_path,
         ),
     )
@@ -3551,7 +3551,7 @@ pub fn installed_script_matches_committed(
         "committed_sha": baked_sha,
         "runtime_sha": runtime_sha,
         "committed_source": "baked at build time (no repo reachable)",
-        "build_commit": env!("AMUX_BUILD_COMMIT"),
+        "build_commit": crate::activation::served().short,
         "runtime_path": spec.runtime_path,
         "committed_path": spec.committed_path,
     }))]

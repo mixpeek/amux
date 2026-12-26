@@ -17,6 +17,8 @@ fn cap_malloc_arenas() {
 }
 
 fn main() {
+    // The one place that reads it, so another commit of the same source compiles nothing else.
+    amux_server::activation::set_compiled(option_env!("AMUX_SOURCE_COMMIT"));
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     cap_malloc_arenas();
     #[cfg(unix)]
