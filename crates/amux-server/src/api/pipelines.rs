@@ -1244,6 +1244,23 @@ async fn asked_report(cx: &Ctx<'_>, state: &AppState, rows: &[Value]) -> Value {
     for a in &mut asks {
         a.ledger = said.remove(&format!("MSG-{}", a.id));
     }
+    // What was committed for a request and left behind stays in sight past the window, until it
+    // is live or its request is closed.
+    let left = tokio::task::spawn_blocking(|| crate::runtime_jobs::release_keeper::read(&crate::config::amux_home())).await.unwrap_or_default();
+    let mut held: HashMap<String, (String, String)> = HashMap::new();
+    for u in left.workers.iter().filter(|u| !u.landing && cx.wants(&u.worker)) {
+        for m in u.requests() {
+            held.insert(m.to_string(), (format!("{} commit(s) by {} are not on main: {}", u.commits.len(), u.worker, u.blocker), u.next.clone()));
+        }
+    }
+    for a in &mut asks {
+        a.held = held.remove(&format!("MSG-{}", a.id));
+    }
+    let older: Vec<i64> = held.keys().filter_map(|m| m.strip_prefix("MSG-")?.parse().ok()).collect();
+    match trail::asked_by_id(state, older, 200).await {
+        Ok(more) => asks.extend(more.into_iter().map(|mut a| { a.held = held.remove(&format!("MSG-{}", a.id)); a })),
+        Err(e) => tracing::warn!(error = %e, measured = false, n_considered = held.len(), verdict = "pipelines_older_asks_unread", "requests with work left behind from before the window could not be read"),
+    }
     let made = trail::products(&asks, rows);
     let set = priority::read(&crate::config::amux_home());
     let none = Vec::new();

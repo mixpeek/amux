@@ -37,6 +37,7 @@ CHAOS_SCENARIOS=(
   e2e/chaos/scheduler-dispatch-recovery.mjs scheduler-dispatch
   e2e/chaos/peer-receive-recovery.mjs peer-receive
   e2e/chaos/server-crash.mjs server-crash
+  e2e/chaos/request-durability.mjs request-durability
   e2e/chaos/worker-states.mjs worker-states
   e2e/chaos/worker-group-boundary-recovery.mjs worker-group-boundary
   e2e/chaos/directive-recovery.mjs directive

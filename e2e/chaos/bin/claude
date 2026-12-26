@@ -22,7 +22,7 @@ It ignores every argument amux passes (--model, --resume, ...), because the
 point is to exercise amux's paste, Enter and submission-verification path,
 not the model.
 """
-import hashlib, json, os, select, subprocess, sys, time, termios, tty
+import hashlib, json, os, re, select, subprocess, sys, time, termios, tty, uuid
 
 LOG = os.environ.get("FAKE_CLAUDE_LOG")
 # Optional: every raw input byte, for diagnosing what the harness actually typed.
@@ -43,6 +43,35 @@ pending_restore = None   # (due_time, text)
 if not LOG:
     sys.stderr.write("FAKE_CLAUDE_LOG is required\n")
     sys.exit(2)
+
+# Optional: behave like the CLI around the prompt too. Its lifecycle hooks run (the
+# observer amux installs) and, as `claude`, it keeps a transcript, so what amux reads to
+# know "mid-turn", "it arrived" and "the turn ended on an error" is there to read.
+FULL = os.environ.get("FAKE_CLAUDE_FULL") == "1"
+BIN = os.path.basename(sys.argv[0])
+SID = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a in ("--session-id", "--resume", "-r")), "") or str(uuid.uuid4())
+
+def hook(event, wait=False, **extra):
+    script = os.path.join(os.environ.get("AMUX_STATUS_HOME", ""), "native-status.py")
+    if not FULL or not os.path.isfile(script):
+        return
+    data = dict({"hook_event_name": event, "session_id": SID, "cwd": os.getcwd()}, **extra)
+    p = subprocess.Popen([sys.executable, script, BIN if BIN in ("claude", "codex", "gemini") else "claude"],
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    p.stdin.write(json.dumps(data).encode()); p.stdin.close()
+    if wait:
+        p.wait()
+
+def transcript(kind, text, **extra):
+    if not FULL or BIN != "claude":
+        return
+    d = os.path.join(os.path.expanduser("~"), ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
+    os.makedirs(d, exist_ok=True)
+    at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".%03dZ" % (time.time() % 1 * 1000)
+    rec = dict({"type": kind, "uuid": str(uuid.uuid4()), "sessionId": SID, "cwd": os.getcwd(), "timestamp": at,
+                "message": {"role": kind, "content": text if kind == "user" else [{"type": "text", "text": text}]}}, **extra)
+    with open(os.path.join(d, SID + ".jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec) + "\n")
 
 RULE = "─" * 24
 buf = []          # the composer's current contents
@@ -90,6 +119,25 @@ def submit():
             os.fsync(f.fileno())
         if BUSY_S:
             busy_until = time.time() + BUSY_S
+        # What one message asks of the stand-in: "[busy 4]" stays mid-turn for
+        # four seconds, "[die]" is a CLI that crashes with the work unfinished.
+        asked = re.search(r"\[busy (\d+)\]", text)
+        if asked:
+            busy_until = time.time() + int(asked.group(1))
+        took(text)
+
+def took(text):
+    """A turn, from the prompt to its end, as the hooks and the transcript show it."""
+    hook("UserPromptSubmit", wait=True, prompt=text)
+    transcript("user", text)
+    if "[die]" in text:
+        os.kill(os.getpid(), 9)
+    if "[api error]" in text:
+        transcript("assistant", "API Error: 529 Overloaded", isApiErrorMessage=True, error="server_error")
+        hook("StopFailure", error="server_error")
+    elif time.time() >= busy_until:
+        transcript("assistant", "done")
+        hook("Stop")
 
 def env_hashes():
     """sha256 of each $FAKE_CLAUDE_ENV_KEYS variable (None when unset), so a
@@ -124,6 +172,13 @@ def headless():
 def main():
     if not sys.stdin.isatty():
         headless()
+    # A CLI that cannot start (a bad update, a full disk) while this file exists.
+    broken = os.environ.get("FAKE_CLAUDE_BROKEN_DIR", "")
+    if broken and os.path.exists(os.path.join(broken, os.environ.get("AMUX_STATUS_WORKER") or os.path.basename(os.getcwd()))):
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"event": "broken", "cwd": os.getcwd(), "t": time.time()}) + "\n")
+        sys.stderr.write("the CLI cannot start\n")
+        sys.exit(1)
     with open(LOG, "a", encoding="utf-8") as f:
         rec = {"event": "launch", "bin": os.path.basename(sys.argv[0]),
                "cwd": os.getcwd(), "pid": os.getpid(),
@@ -152,6 +207,12 @@ def main():
     old = termios.tcgetattr(fd)
     tty.setraw(fd)
     try:
+        hook("SessionStart", source="startup")
+        # Opened on a prompt (`claude -- "<prompt>"`): it is the first turn.
+        if FULL and "--" in sys.argv[1:]:
+            opened = " ".join(sys.argv[sys.argv.index("--", 1) + 1:])
+            said.append(opened)
+            took(opened)
         draw()
         # Terminal input parsing: ESC '[' ... final byte (0x40-0x7e) is a CSI
         # sequence (arrows, bracketed-paste markers), ESC 'O' x is SS3, and an
@@ -177,6 +238,8 @@ def main():
                     draw()
                 now_busy = time.time() < busy_until
                 if was_busy and not now_busy:
+                    transcript("assistant", "done")
+                    hook("Stop")
                     draw()
                 was_busy = now_busy
                 continue

@@ -21,7 +21,8 @@
 //!      `deploy-wake`), deduped per (lane, served sha) in `session_events`.
 //!
 //! Isolated and paused lanes are refused by `steer_enqueue` itself, the same
-//! as every other automated producer, and that refusal is logged here.
+//! as every other automated producer, and that refusal is logged here. A Home
+//! terminal is the exception: its request ends when it has seen its change live.
 //!
 //! Kill switch: `AMUX_DEPLOY_WAKE=0`, scoped (process env, then worker > group
 //! > global scope files). Default ON.
@@ -471,7 +472,10 @@ pub async fn run_once(state: &AppState, home: &Path, served: &str) -> Vec<String
             continue;
         }
         let text = wake_text(served, w, &ci_red);
-        match crate::api::session_verbs::steer_enqueue(state, lane, &text, GUARD, "").await {
+        // A Home terminal is isolated, and this is the end of its owner's own request: it is
+        // told like a resumed one, which isolation lets through (`is_owner_configured_guard`).
+        let guard = if crate::api::work::is_work(lane) { format!("auto-resume:release:{}", &served[..served.len().min(12)]) } else { GUARD.to_string() };
+        match crate::api::session_verbs::steer_enqueue(state, lane, &text, &guard, "").await {
             Ok(queue_id) => {
                 record_woken(state, lane, served, &idem, &queue_id).await;
                 tracing::info!(lane = %lane, served, commits = w.shas.len(), cards = ?w.cards,

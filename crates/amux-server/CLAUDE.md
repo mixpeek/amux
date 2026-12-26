@@ -72,6 +72,13 @@ and authorization gates intact. See `docs/harness-recovery.md` and
 `scripts/test-harness-recovery.sh`; retaining rows alone is not proof that unfinished work
 recovers.
 
+An accepted request has one owner until it is live. `api/request_keeper.rs` keeps the
+request and starts the worker again; `runtime_jobs/release_keeper.rs` finds commits nobody is
+landing. Both only keep, start and tell: what to do next is the worker's to decide, from facts
+it can ask for itself (`amux unreleased`). A new way for a send to fail either says so to the
+sender or leaves a queued row; `e2e/chaos/request-durability.mjs` holds every kind of worker
+to that.
+
 ## Isolated workers (A9)
 
 Isolated means the worker cannot message other workers or be messaged by them, and gets direct
@@ -81,12 +88,18 @@ context, change permissions, send prompts, or trigger boards. Preserve owner inp
 receipts and message history. Explicit owner queuing is transport only. Isolation overrides
 stale worker metadata; a restarted raw CLI must not inherit harness routing.
 
-Three owner-configured exceptions reach isolated workers: their schedules, the goal keeper
+Four owner-configured exceptions reach isolated workers: their schedules, the goal keeper
 continuing an owner-set Claude Code `/goal` that is not met (`AMUX_GOAL_CONTINUE=0` opts out),
 and the worker boundaries in `boundaries.toml` (payments, email, credentials, resources, the
 subagent cap), whose guard refuses the same tool calls for isolated workers
 (`apply_to_isolated = false` opts out). The guard knows an isolated worker by
 `AMUX_ISOLATED_WORKER`. A refusal injects no prompt and routes nothing.
+
+The fourth is the continuation of the owner's own request (guard `auto-resume:`; owner,
+2026-12-26: "it gets done no matter what. Scratch workers or named workers"): after a usage
+limit, an API error, an account change, a CLI that died inside its turn, or commits left off
+main. `AMUX_AUTO_RESUME=0` turns it off at any scope. A worker's message to itself is its own
+transport and is delivered: that is how `amux land --detach` reports a refused land.
 
 An isolated worker may have a board (owner, 2026-12-21: "Isolated should still support board,
 isolated just means it cant communicate with other workers"). It is off until the owner turns on

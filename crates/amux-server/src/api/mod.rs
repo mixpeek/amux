@@ -290,6 +290,7 @@ pub mod screen;
 pub mod search;
 pub mod self_update;
 pub(crate) mod repeat_ask;
+pub(crate) mod request_keeper;
 pub(crate) mod send_probe;
 pub mod session_verbs;
 #[cfg(test)]
