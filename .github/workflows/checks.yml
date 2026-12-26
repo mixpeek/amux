@@ -441,6 +441,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-cli-email-reply.sh
+      - name: a batch of queued lands passes the push guard on its waiters' own tickets
+        run: |
+          set -uo pipefail
+          ./scripts/test-land-batch-consent.sh
       - name: amux register stores each provider's own --yolo spelling
         run: |
           set -uo pipefail

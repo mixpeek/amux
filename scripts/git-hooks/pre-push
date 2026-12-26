@@ -224,7 +224,57 @@ def _patch_ids(argv, timeout=25):
     return out
 
 
-def _upstream_duplicates(shas, limit):
+def _upstream_of(refs):
+    """What "already upstream" is measured against: the branches being pushed.
+
+    It was every origin branch, scratch ones included. A lane's own check of its
+    change puts the commit on one, so another lane's unlanded work read as
+    already upstream and went to main with no consent (2026-12-24, d4b8dfc9b).
+    A push that makes a new branch has none, and is measured against them all."""
+    if not refs or any(sha == ZERO for _ref, sha in refs):
+        return ["--remotes=origin"]
+    return [sha for _ref, sha in refs]
+
+
+def _paths_of(shas, timeout=25):
+    """{full sha: a digest of the files it touches}, or None when git failed.
+
+    A commit's files never change, so they are kept by sha: the first read of
+    400 commits took 17 s on a busy disk (2026-12-26). A wrong entry can only
+    leave a commit foreign or cost one more comparison; the patch-id decides."""
+    import hashlib
+    try:
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+        kept = os.path.expanduser("~/.amux/cache/push-guard/%s.json" % hashlib.sha1(common.encode()).hexdigest()[:16])
+        try:
+            with open(kept) as fh:
+                have = json.load(fh)
+        except (OSError, ValueError):
+            have = {}
+        need = [c for c in shas if not isinstance(have.get(c), str)]
+        if need:
+            r = subprocess.run(["git", "log", "--no-walk", "--no-renames", "--name-only", "--format=%x01%H"] + need,
+                               capture_output=True, text=True, timeout=timeout)
+            if r.returncode != 0:
+                return None
+            for block in r.stdout.split("\x01")[1:]:
+                rows = [x for x in block.splitlines() if x]
+                have[rows[0]] = hashlib.sha1("\n".join(sorted(rows[1:])).encode()).hexdigest() if rows[1:] else ""
+            try:
+                os.makedirs(os.path.dirname(kept), exist_ok=True)
+                tmp = "%s.%d" % (kept, os.getpid())
+                with open(tmp, "w") as fh:
+                    json.dump({c: have[c] for c in shas if c in have}, fh)
+                os.replace(tmp, kept)
+            except OSError:
+                pass            # it is read again next time
+        return {c: have[c] for c in shas if c in have}
+    except Exception:
+        return None
+
+
+def _upstream_duplicates(shas, limit, refs=()):
     """Which of `shas` are ALREADY UPSTREAM under a different sha? (AC-227)
 
     THE BUG THIS FIXES. CLAUDE.md's pre-push recipe lists `origin/main..main`
@@ -257,11 +307,28 @@ def _upstream_duplicates(shas, limit):
     None when the check could not run at all, which keeps every commit foreign —
     the safe direction, since this only ever REMOVES a block.
     """
-    up = _patch_ids(["log", "--no-merges", "-p", "-n", str(limit), "--remotes=origin"])
+    # ONLY COMMITS THAT TOUCH THE SAME FILES CAN BE A TWIN. This printed the
+    # whole diff of the last 400 origin commits, which outran its 25 s on a busy
+    # disk (2026-12-26) and then answered nothing, on every push that carried a
+    # foreign commit. Which files each commit touches is read from trees alone,
+    # and a revert touches the same files too, so the check below still sees it.
+    try:
+        rev = lambda a: subprocess.run(["git", "rev-list"] + a, capture_output=True, text=True, timeout=25,
+                                       check=True).stdout.split()
+        mine = rev(["--no-walk"] + list(shas))
+        recent = rev(["-n", str(limit), "--no-merges"] + _upstream_of(refs))
+    except Exception:
+        return None, "could not list the last origin commits"
+    files = _paths_of(recent + mine)
+    if files is None:
+        return None, "could not read which files the commits touch"
+    wanted = {files.get(c) for c in mine} - {None, ""}
+    twins = [c for c in recent if files.get(c) in wanted]
+    up = _patch_ids(["log", "--no-walk", "-p"] + twins) if twins else {}
     if up is None:
         return None, "could not compute upstream patch-ids"
     dup = {}
-    for sha in shas:
+    for sha in shas if up else []:
         mine = _patch_ids(["show", "--no-merges", sha], timeout=15)
         if not mine:
             continue                       # empty diff, or unreadable: not a duplicate
@@ -283,6 +350,139 @@ def _upstream_duplicates(shas, limit):
     # as "not upstream" and the commit stays blocked. That is the safe error, but
     # it is still an error and the caller must be able to see it was possible.
     return dup, "compared against the last %d origin commit(s)" % limit
+
+
+# A QUEUED LAND IS ITS AUTHOR'S REQUEST TO LAND THOSE COMMITS (2026-12-26).
+#
+# `amux land` pushes the lands waiting behind it together with its own, as one
+# batch. Every commit of another lane in it read as foreign here, so from
+# 12-24 to 12-26 22 of this repository's 24 batches were refused, each minutes after
+# it was built, and their lanes sent to land one at a time. A waiter filed
+# its ticket itself, an isolated one included: nobody had to ask it.
+#
+# `<sha>:<session>:ticket:<name>` names that ticket, and nothing the pusher says
+# about it is believed. This reads the ticket from the queue of the remote and
+# branch being pushed, and every rule below must hold or the commit stays
+# foreign:
+#   - the ticket is a plain file of this user in that queue;
+#   - its land is still running: the process is alive, is an `amux land`, and
+#     started before the ticket was last written, so a reused pid is not it;
+#   - it was filed by the session in the commit's own Amux-Session trailer, and
+#     says it may ride in a batch;
+#   - the pushed commit is the same change, by the same session, as a commit
+#     between the branch and the commit the ticket names. Compared with
+#     whitespace: re-indented Python is another program.
+#
+# WHAT IT DOES NOT PROVE. Every lane runs as one user, and that user can write a
+# ticket file. So this is evidence, not a signature. It asks more than the
+# two-field form, which takes the pusher's bare word for any lane that can be
+# asked, and more than `:owner`, which takes it for an isolated one: a false
+# ticket needs a running land and that lane's change in it, and the audit line
+# names the ticket.
+_TICKET_NAME = re.compile(r"[0-9]{12}-[1-9][0-9]{0,9}")
+_TICKET_RANGE_MAX = 200
+
+
+def _land_queue(remote, url, ref):
+    """The queue `amux land` keeps for this remote and branch, worked out here
+    from the push itself and never from what the pusher exports."""
+    import hashlib
+    r = subprocess.run(["git", "remote", "get-url", remote], capture_output=True, text=True, timeout=10)
+    url = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else url
+    key = hashlib.sha1(("%s %s" % (url, ref[len("refs/heads/"):])).encode()).hexdigest()[:16]
+    return os.path.expanduser("~/.amux/locks/land-%s.q" % key)
+
+
+def _ticket_dead(pid, written):
+    """Why the land behind a ticket is not running, or None when it is."""
+    r = subprocess.run(["ps", "-ww", "-o", "lstart=,command=", "-p", str(pid)], capture_output=True, text=True,
+                       timeout=10, env=dict(os.environ, LC_ALL="C"))
+    words = r.stdout.split()
+    if r.returncode != 0 or len(words) < 6:
+        return "its land is no longer running"
+    try:
+        started = datetime.datetime.strptime(" ".join(words[:5]), "%a %b %d %H:%M:%S %Y").timestamp()
+    except ValueError:
+        return "when its process started could not be read"
+    if not any(os.path.basename(a) == "amux" and b == "land" for a, b in zip(words[5:], words[6:])):
+        return "process %d is not an amux land" % pid
+    if started > written + 2:
+        return "process %d started after the ticket was written, so it is another one" % pid
+    return None
+
+
+def _changes(argv):
+    """{whitespace-exact patch-id: sessions} of the commits, or None if unread."""
+    try:
+        diff = subprocess.run(["git", "log", "--no-merges", "-p", "--format=commit %H"] + argv,
+                              capture_output=True, timeout=60)
+        ids = subprocess.run(["git", "patch-id", "--verbatim"], input=diff.stdout, capture_output=True, timeout=60)
+        who = subprocess.run(["git", "log", "--no-merges",
+                              "--format=%H%x1f%(trailers:key=Amux-Session,valueonly,separator=)"] + argv,
+                             capture_output=True, text=True, timeout=30)
+    except Exception:
+        return None
+    if diff.returncode or ids.returncode or who.returncode:
+        return None
+    by = dict(r.split("\x1f", 1) for r in who.stdout.splitlines() if "\x1f" in r)
+    out = {}
+    for row in ids.stdout.decode("ascii", "replace").splitlines():
+        pid, _, sha = row.partition(" ")
+        out.setdefault(pid, set()).add(by.get(sha.strip(), "").strip())
+    return out
+
+
+def _read_ticket(path, name, ref):
+    """(session, its changes, None), or (None, None, why it cannot be used)."""
+    import stat
+
+    def no(why):
+        return None, None, "ticket %s: %s" % (name, why)
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > 8192:
+            return no("it is not a plain ticket file of this user")
+        with open(path) as fh:
+            rows = fh.read().split("\n")
+    except FileNotFoundError:
+        return no("the queue of the branch being pushed holds none by that name")
+    except (OSError, ValueError):
+        return no("it could not be read")
+    if len(rows) < 4 or not rows[0] or not re.fullmatch(r"[0-9a-f]{40}", rows[1]):
+        return no("it names no commit")
+    dead = _ticket_dead(int(name.split("-")[1]), st.st_mtime)
+    if dead:
+        return no(dead)
+    if rows[3] != "1":
+        return no("its lane asked to land alone")
+    base = [] if ref[1] == ZERO else ["^" + ref[1]]
+    changes = _changes(["-n", str(_TICKET_RANGE_MAX), rows[1]] + base)
+    if changes is None:
+        return no("the commits it asks to land could not be read")
+    return rows[0], changes, None
+
+
+def _consent_ticket(name, session, sha, push, read):
+    """(True, "ticket:<name>") when that queued land covers `sha`, else (False,
+    why). `push` is (remote, url, [(ref, remote sha)]); `read` keeps tickets."""
+    remote, url, refs = push
+    if not _TICKET_NAME.fullmatch(name):
+        return False, "'%s' is not a ticket name" % name[:60]
+    if len(refs) != 1 or not refs[0][0].startswith("refs/heads/"):
+        return False, "a ticket covers a push of one branch"
+    if name not in read:
+        read[name] = _read_ticket(os.path.join(_land_queue(remote, url, refs[0][0]), name), name, refs[0])
+    owner, changes, why = read[name]
+    if why:
+        return False, why
+    if owner != session:
+        return False, "ticket %s was filed by %s, not %s" % (name, owner, session)
+    mine = _changes(["--no-walk", sha])
+    if not mine:
+        return False, "what %s changes could not be read" % sha[:12]
+    if session not in changes.get(next(iter(mine)), set()):
+        return False, "ticket %s asks to land no commit of %s with this exact change" % (name, session)
+    return True, "ticket:%s" % name
 
 
 def _audit(kind, detail):
@@ -880,6 +1080,12 @@ def _kill_switch_engaged():
 
 
 def main():
+    # `pre-push --consent <remote> <url>`: answer only whose commits these are.
+    # `amux land` asks it the moment a batch is built, before minutes of checks.
+    # Git passes a hook the remote's name first and never this, and no variable
+    # reaches it, so it cannot shorten a real push.
+    if sys.argv[1:2] == ["--consent"]:
+        return _foreign_guard(sys.stdin.read(), sys.argv[2:4])
     # DATA-LOSS GUARD FIRST, and BEFORE the session early-returns: a stale
     # shared-file republish (MG-1483 — 10 pushed entry-lines silently reverted,
     # no conflict) destroys published work no matter who pushes, so the
@@ -909,6 +1115,11 @@ def main():
                 return r.returncode
     except Exception:
         pass  # fail open — the guard must never brick a push on its own bug
+
+    # WHOSE COMMITS THESE ARE, before any check that costs minutes: a refusal
+    # here used to come last, after every gate below had run for nothing.
+    if _foreign_guard(stdin_text, sys.argv[1:3]):
+        return 1
 
     # UNWIRED HARNESS (AMUX-4823). A scripts/test-*.sh that no workflow invokes
     # and no baseline records reds `checks` on AF-346 — after the push, for
@@ -1061,12 +1272,18 @@ def main():
         sys.stderr.write("amux pre-push: the pushed-commit gates errored (%s); CI still runs "
                          "them verdict=spa_gates_unmeasured\n" % e)
 
+    return 0
+
+
+def _foreign_guard(stdin_text, argv):
+    """1 to refuse a push that ships another session's commits without consent."""
     sess = os.environ.get("AMUX_SESSION", "")
     if not sess or os.environ.get("AMUX_ALLOW_FOREIGN"):
         return 0
     if os.environ.get("AMUX_PUSH_GUARD", "1").strip().lower() in ("0", "false", "off", "no"):
         return 0
     foreign = {}
+    refs = []             # [(remote ref, remote sha)]: whose queue a ticket is in
     ordered = []
     committed_here = {}   # sha -> Amux-Committer, present only on a mismatch (AF-479)
     try:
@@ -1077,6 +1294,7 @@ def main():
             local_sha, remote_sha = parts[1], parts[3]
             if local_sha.strip("0") == "":
                 continue                      # branch deletion
+            refs.append((parts[2], remote_sha))
             # A NEW branch has no remote counterpart, so remote_sha is all
             # zeros. Walking `local_sha` alone then means "everything reachable"
             # — the ENTIRE history — and the guard reported 1081 foreign commits
@@ -1161,15 +1379,20 @@ def main():
     # consent, because a commit that ships nothing new should never need anyone's
     # permission — that is the exact cost amux-cloud recorded: a blocked push and
     # a peer asked for consent they did not need to give.
+    # Skipped when every foreign commit has a consent entry: each entry is
+    # checked below, and a wrong one refuses the push.
     dup_note = ""
-    if foreign:
+    named = [t.split(":")[0].lower() for t in
+             os.environ.get("AMUX_FOREIGN_CONSENT", "").replace(",", " ").split() if ":" in t]
+    if foreign and not all(any(len(n) >= 7 and (n.startswith(sha) or sha.startswith(n)) for n in named)
+                           for rows in foreign.values() for sha, _s in rows):
         try:
             limit = int(os.environ.get("AMUX_PATCHID_LIMIT", "400"))
         except ValueError:
             limit = 400
         if limit > 0:
             all_shas = [sha for rows in foreign.values() for sha, _s in rows]
-            dup, note = _upstream_duplicates(all_shas, limit)
+            dup, note = _upstream_duplicates(all_shas, limit, refs)
             if dup:
                 remaining = {}
                 for who, rows in foreign.items():
@@ -1281,6 +1504,9 @@ def main():
             bits = [b.strip() for b in tok.split(":")]
             if len(bits) == 4 and bits[2].lower() == "msg":
                 pairs.append((bits[0], bits[1], False, bits[3]))
+            elif len(bits) == 4 and bits[2].lower() == "ticket":
+                # A QUEUED LAND, read from the queue itself (_consent_ticket).
+                pairs.append((bits[0], bits[1], False, "ticket:" + bits[3]))
             elif len(bits) == 3 and bits[2].lower() == "owner":
                 pairs.append((bits[0], bits[1], True, None))
             elif len(bits) == 2:
@@ -1298,6 +1524,8 @@ def main():
                 % ", ".join(malformed))
             return 1
         cleared, mismatched = [], []
+        push = tuple((list(argv) + ["", ""])[:2]) + (refs,)
+        tickets = {}
         for sha_in, who_in, owner_grant, msg_id in pairs:
             real = subprocess.run(
                 ["git", "log", "-1",
@@ -1311,6 +1539,13 @@ def main():
             if real_who != who_in:
                 mismatched.append(
                     (sha_in, who_in, "actually authored by %s" % (real_who or "(no trailer)")))
+                continue
+            if msg_id and msg_id.startswith("ticket:"):
+                ok_tk, why_tk = _consent_ticket(msg_id[7:], who_in, sha_in, push, tickets)
+                if ok_tk:
+                    cleared.append((bits[0], who_in, False, why_tk))
+                else:
+                    mismatched.append((sha_in, who_in, why_tk))
                 continue
             if msg_id:
                 # CHECKED BEFORE the isolation branches below, deliberately. A
@@ -1388,6 +1623,7 @@ def main():
             # blurs them cannot answer who authorized a push months later.
             # CONSENT-MSG is the only one that carries its own evidence.
             _kind = ("CONSENT-OWNER" if any(c[2] for c in cleared)
+                     else "CONSENT-TICKET" if any((c[3] or "").startswith("ticket:") for c in cleared)
                      else "CONSENT-MSG" if any(c[3] for c in cleared)
                      else "CONSENT")
             _audit(

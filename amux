@@ -13328,7 +13328,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-22.83"
+LAND_BEHAVIOR_VERSION="2026-12-26.84"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -15880,6 +15880,19 @@ _land_ahead_field() { { git log -1 --format=%B "$1" 2>/dev/null || true; } | sed
 # "-" is a span the land never entered. outcome: landed (it pushed), batched
 # (another holder's batch carried it), landed_elsewhere (it was on main while
 # it waited on the lease), failed (the holder ended rc != 0).
+# ONE VERDICT LINE A BATCH (2026-12-26): from 12-24 to 12-26 22 of this
+# repository's 24 batches were refused, and finding that out took reading four
+# kinds of line. Defined here and fed by globals because the holder's exit trap
+# calls it: that trap is set before cmd_land's own helpers exist and runs after
+# its variables are gone, and a command it cannot find would stop it before it
+# gives the lock back.
+_LAND_BT_T0=""
+_land_batch_close() { # <landed|refused|raced|stopped> <why>
+  [ -n "${_LAND_BT_T0:-}" ] || return 0
+  printf '%s %s verdict=land_batch size=%s outcome=%s secs=%s why="%s" [%s]\n' "$(date -u +%FT%TZ)" "$_LAND_BT_HEAD" "$_LAND_BT_N" "$1" \
+    "$(( $(date +%s) - _LAND_BT_T0 ))" "$(printf '%s' "$2" | tr '"\n' "' " | cut -c1-240)" "$_LAND_BT_KEY" >> "$_LAND_BT_LOG" 2>/dev/null || true
+  _LAND_BT_T0=""
+}
 _land_timeline() {
   local now t0 tk lk ls ps g o="$1" sha="${2:-}"
   now="$(date +%s)"; t0="${AMUX_LAND_T0:-}"; tk="${_LT_TICKET:-}"; lk="${_LT_LOCK:-}"; ls="${_LT_LEASE:-}"; ps="${_LT_PUSH:-}"; g="${AMUX_LAND_GATE_S:-}"
@@ -18723,7 +18736,7 @@ p.communicate(msg.encode())
   # A hold cancelled by another lane (--cancel-for) names who and why in the
   # holder's OWN output: gs12-compute's detached log ended at "batching ..."
   # with neither, and it read as a crash (2026-10-02 20:31Z).
-  trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_pending_exit \$_LAND_EXIT_RC '${lock:?}'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
+  trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_batch_close stopped 'the land ended before its push did'; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_pending_exit \$_LAND_EXIT_RC '${lock:?}'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
   _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
   _land_rl_prep_start "$remote" "$branch" "$lock" || true
@@ -19193,6 +19206,74 @@ $f"
       _land_log "a refusal names files of waiters ($owners) and files no waiter touches; not dropping anyone on a partial match"
     fi
   }
+  _land_batch_open() { # <waiters>
+    _land_batch_close stopped "this attempt ended before its push"
+    _LAND_BT_T0="$(date +%s)"; _LAND_BT_N=$(( $1 + 1 )); _LAND_BT_HEAD="$me"; _LAND_BT_KEY="$key"; _LAND_BT_LOG="$log"
+  }
+  # A WAITER'S TICKET IS ITS OWN REQUEST TO LAND ITS COMMITS (2026-12-26). The
+  # push hook refuses another lane's commits, and nothing told it that these
+  # were queued lands. Each carried commit is named with the ticket that asks
+  # for it; the hook reads that ticket itself (_consent_ticket in
+  # scripts/git-hooks/pre-push) and refuses what it does not cover.
+  _land_ticket_consent() {
+    [ -n "$stack_in" ] || return 0
+    local line tk who c n
+    while read -r line; do
+      [ -n "$line" ] || continue
+      tk="${line%% *}"; n=0
+      who="$(printf '%s\n' "$stack_in" | awk -v t="$tk" '$1==t {print $2; exit}')"
+      for c in ${line#* }; do
+        n=$((n + 1))   # pairs are "replayed original"
+        if [ $((n % 2)) = 1 ]; then printf ' %s:%s:ticket:%s' "$c" "$who" "$tk"; fi
+      done
+    done <<< "$stack_map"
+  }
+  # _land_consent_left_out <hook output>: leave out each waiter whose ticket the
+  # hook says does not cover its commit. It keeps its place, because its land is
+  # not at fault: it ended, or changed its commits, after this batch was built.
+  # Prints their names; nothing when the hook named none.
+  _land_consent_left_out() {
+    local line tk c why
+    while read -r line; do
+      [ -n "$line" ] || continue
+      tk="${line%% *}"
+      for c in ${line#* }; do
+        why="$(printf '%s\n' "$1" | sed -n "s/^ *$c:[^ ]* -> //p" | head -1)"
+        [ -n "$why" ] || continue
+        echo "excluded: its ticket does not cover ${c:0:10} in this batch ($why); landing on your own turn" > "$rdir/$tk"
+        rm -f -- "${q:?}/.inbatch-${tk:?}"
+        printf '%s %s\n' "$tk" "$(printf '%s\n' "$stack_in" | awk -v t="$tk" '$1==t {print $2; exit}')"
+        break
+      done
+    done <<< "$stack_map"
+  }
+  # _land_batch_consent: whose commits this batch carries, asked of the push hook
+  # before the composed precheck and the push, which cost minutes. 0: covered, or
+  # the repository's hook does not answer this. 1: somebody was left out, or the
+  # holder's own commits are not covered (then it goes on alone, as before).
+  _land_batch_consent() {
+    local hook co crc=0 left names
+    hook="$(git rev-parse --path-format=absolute --git-path hooks/pre-push 2>/dev/null)" || return 0
+    { [ -x "$hook" ] && grep -qF '["--consent"]' "$hook"; } || return 0
+    co="$(printf 'refs/heads/%s %s refs/heads/%s %s\n' "$branch" "$stack_tip" "$branch" "$(git rev-parse "$remote/$branch")" \
+      | AMUX_FOREIGN_CONSENT="${AMUX_FOREIGN_CONSENT:-}$(_land_ticket_consent)" "$hook" --consent "$remote" "$url" 2>&1)" || crc=$?
+    [ "$crc" != 0 ] || return 0
+    full="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-a$i-consent.log"
+    mkdir -p "${full%/*}"; printf '%s\n' "$co" > "$full"
+    left="$(_land_consent_left_out "$co")"
+    if [ -n "$left" ]; then
+      batch_skip="$batch_skip$(printf '%s\n' "$left" | awk '{printf "%s ", $1}')"
+      names="$(printf '%s\n' "$left" | awk '{printf "%s%s", sep, $2; sep=", "}')"
+      _land_log "batch with ${lanes}: the push hook does not take the ticket of ${names}; building the batch again without it. Output: $full"
+      _land_batch_close refused "consent: the ticket of $names does not cover its commits"
+    else
+      _land_tell "excluded: $me's own commits need consent, so it pushes alone; landing on your own turn"
+      _land_log "batch with ${lanes}: this lane's own commits carry work the push hook wants consent for; pushing this lane alone. Output: $full"
+      _land_batch_close refused "consent: the holder's own commits are not covered"
+      solo=1
+    fi
+    return 1
+  }
   # _land_tell <message>: write the outcome to every batched waiter; a landed
   # waiter's ticket is removed so the next holder does not batch it again.
   _land_tell() {
@@ -19368,7 +19449,11 @@ $f"
       # shellcheck disable=SC2046  # the tickets this stack carries, one per word
       _land_ahead_publish "$stack_tip" "" $(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')
     fi
-    [ -z "$lanes" ] || _land_log "batching ${lanes} behind this push (one gate run)"
+    if [ -n "$lanes" ]; then
+      _land_log "batching ${lanes} behind this push (one gate run)"
+      _land_batch_open "$(printf '%s' "$stack_in" | grep -c .)"
+      _land_batch_consent || continue
+    fi
     # A regenerable replay kept main's generated files; re-render them from
     # the pushed tree when the repository declares how (amux.landRegenerate).
     # amux.landRegenerateWhen=always (the default once a command is declared)
@@ -19488,6 +19573,7 @@ $f"
             echo "excluded: the push hook refused the batch on your commit (land precheck, full output $full); fix it and run amux land again" > "$rdir/$_pc_tk"
             rm -f -- "${q:?}/${_pc_tk:?}"
           done
+          _land_batch_close refused "land precheck, on ${_pc_excl}'s commit"
           _land_log "composed batch with ${lanes} failed the land precheck on ${_pc_excl}'s commit in $(( $(date +%s) - _pc_t0 ))s; retrying without it, no gate run spent. Output: $full"
         elif [ -z "$lanes" ]; then
           # Alone (the stale-hooks path): the committed check refused this
@@ -19497,6 +19583,7 @@ $f"
           echo "amux land: $remote/$branch's land precheck refused this stack (full output $full). Fix the commits and run amux land again." >&2
           return 1
         else
+          _land_batch_close refused "land precheck, naming no waiter"
           _land_tell "excluded: the composed batch failed the land precheck (full output $full); landing on your own turn"
           _land_log "composed batch with ${lanes} failed the land precheck naming no waiter in $(( $(date +%s) - _pc_t0 ))s; pushing this lane alone, no gate run spent. Output: $full"
           solo=1
@@ -19750,7 +19837,8 @@ $f"
     # backoff instead of stopping: on 2026-10-03 23:30-23:50Z the router's DNS
     # timed out and gs12-obs's land stopped on "Could not resolve host:
     # github.com" as if the hook had refused it, so the lane re-ran it by hand.
-    local _net=0 _net_max="${AMUX_LAND_NET_RETRIES:-8}" _net_wait
+    local _net=0 _net_max="${AMUX_LAND_NET_RETRIES:-8}" _net_wait _tk_consent
+    _tk_consent="${AMUX_FOREIGN_CONSENT:-}$(_land_ticket_consent)"
     # git opens the connection BEFORE pre-push runs, and GitHub closes an idle one
     # at about 6 minutes, so a hook over that lost the push after every leg passed
     # (2026-11-02: 611s of script tests, then "closed by remote host"). An ssh
@@ -19772,7 +19860,7 @@ $f"
     if [ -n "${_LAND_PROGRESS:-}" ]; then
       ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _ptp=$!
     fi
-    rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git ${_hp[@]+"${_hp[@]}"} push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; [ -z "${_LAND_RL_DIR:-}" ] || echo $! > "$_LAND_RL_DIR/own-push.pid"; wait $!; } \
+    rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_FOREIGN_CONSENT="$_tk_consent" AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git ${_hp[@]+"${_hp[@]}"} push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; [ -z "${_LAND_RL_DIR:-}" ] || echo $! > "$_LAND_RL_DIR/own-push.pid"; wait $!; } \
       | AMUX_TL="$_tl" perl -MTime::HiRes=time -ne 'BEGIN{$|=1; $t0=time; open($o,">>",$ENV{AMUX_TL}) or die} printf $o "%8.1fs %s", time-$t0, $_; print')" || rc=$?
     [ -z "$_ptp" ] || { kill "$_ptp" 2>/dev/null; wait "$_ptp" 2>/dev/null; } || true
     [ -z "${_LAND_RL_DIR:-}" ] || rm -f -- "$_LAND_RL_DIR/own-push.pid"
@@ -19826,6 +19914,7 @@ $f"
       [ "$_mq" = off ] || _land_mq_release_kept "$remote" "$lock" "its land is pushed"
       if [ -n "$lanes" ]; then
         _land_tell "landed $(git rev-parse --short "$stack_tip") on $branch, batched by $me"
+        _land_batch_close landed "$(git rev-parse --short "$stack_tip") with $lanes"
         _land_log "landed $(git rev-parse --short "$stack_tip") on $branch (attempt $i), with ${lanes}. Hook output: $full"
         _land_timeline landed "$stack_tip"
       else
@@ -19849,6 +19938,7 @@ $f"
     fi
     if printf '%s' "$out" | _grep_all -qE 'non-fast-forward|fetch first|\[rejected\]|cannot lock ref'; then
       _land_log "lost a race to a push outside land (attempt $i); refetching"
+      _land_batch_close raced "a push outside land moved $branch"
       # Under a held lease, name the push that moved the branch: it came from
       # outside land, and the repository's pre-push can refuse it with
       # `amux land --lease-check` (2026-11-23: a green candidate lost this way).
@@ -19870,6 +19960,17 @@ $f"
     # commit and land dropped that waiter for it (gs12-gates, 2026-10-02 10:45Z).
     verdicts="$(printf '%s\n' "$out" | grep -E '✗|FAIL|BLOCKED|REFUSED|refus|^error:|^fatal:' | grep -viE 'not refused|not a refusal' | head -40)"
     if [ -n "$lanes" ]; then
+      # A ticket that stopped covering its commits since the batch was built
+      # (its land ended, or it committed something else) names its waiter too,
+      # and is no fault of that lane's: it is left out and keeps its place.
+      local _ct; _ct="$(_land_consent_left_out "$out")"
+      if [ -n "$_ct" ]; then
+        batch_skip="$batch_skip$(printf '%s\n' "$_ct" | awk '{printf "%s ", $1}')"
+        _ct="$(printf '%s\n' "$_ct" | awk '{printf "%s%s", sep, $2; sep=", "}')"
+        _land_batch_close refused "consent at the push: the ticket of $_ct does not cover its commits"
+        _land_log "batch with ${lanes} refused on the ticket of ${_ct} (attempt $i, rc $rc); building it again without it. Full output: $full"
+        continue
+      fi
       # MO-4104: when the refusal NAMES a batched waiter's commit (replayed or
       # original sha, 10+ hex chars), drop that waiter and retry the rest of the
       # batch: one bad commit no longer sends five good lanes back to the queue.
@@ -19883,11 +19984,13 @@ $f"
           echo "excluded: the push hook refused the batch on your commit (full output $full); fix it and run amux land again" > "$rdir/$_tk"
           rm -f -- "${q:?}/${_tk:?}"
         done
+        _land_batch_close refused "push hook, on ${_excl}'s commit"
         _land_log "batch with ${lanes} refused on ${_excl}'s commit (attempt $i, rc $rc); retrying the batch without it. Full output: $full"
         continue
       fi
       # A refusal that names no waiter blames nobody: push this lane alone, and
       # the batched waiters keep their places and land on their own turns.
+      _land_batch_close refused "push hook, naming no waiter"
       _land_tell "excluded: the batch was refused by the push hook (full output $full); landing on your own turn"
       _land_log "batch with ${lanes} refused (attempt $i, rc $rc); pushing this lane alone. Full output: $full"
       solo=1
