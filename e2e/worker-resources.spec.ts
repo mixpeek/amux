@@ -144,8 +144,10 @@ test('the Host page says who waits for the CPU, and draws the day', async ({ pag
     process_starts: { per_s: 298 }, profile: { measured: true, cpu: { busy_percent: 75.3, system_percent: 26.7, idle_percent: 24.7, performance_busy_percent: 69.2, efficiency_busy_percent: 90.7, cores: 28 },
       groups: [share('60 workers sharing one group', 6.2, 27.8)], workers: [share('busy-lane', 3, 6.7), share('idle-lane', 0, 0.01)], short_lived_cores: 12, squeezed,
       io: { disk_ops_s: 10877, disk_mb_s: 150, net_in_mb_s: 0.2, net_out_mb_s: 0.3, top_disk: [] }, database: { size_mb: 25217, wal_mb: 913 } } } }));
-  await page.route('**/api/metrics/host/history?*', r => r.fulfill({ json: { measured: true, samples: [3, 2, 1, 0].map(i => ({ ts: 1_000_000 + 300 * i, load_per_core: i, mem_percent: 90,
-    rates: i === 1 ? {} : { cpu_busy_percent: 60 + i, workers_cores: 6, workers_wanted_cores: 28 } })) } }));
+  // The third reading is missing the CPU: a gap, not a zero.
+  const flat = (v: number) => [v, v, v, v];
+  await page.route('**/api/metrics/host/series?*', r => r.fulfill({ json: { measured: true, n_considered: 4, since_h: 24, from: 1_000_000, to: 1_000_900, step_s: 300, ts: [0, 300, 600, 900].map(s => 1_000_000 + s),
+    series: { cpu_busy_percent: [60, 61, null, 63], workers_cores: flat(6), workers_wanted_cores: flat(28), load_per_core: flat(5), mem_percent: flat(90) }, levels: {}, disk_forecast: { measured: false } } }));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._hostLoad === 'function');
   await page.evaluate(() => { const el = document.getElementById('host-content')!; document.body.appendChild(el); el.style.display = ''; (window as any)._hostLoad(); });

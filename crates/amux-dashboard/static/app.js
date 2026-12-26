@@ -78121,6 +78121,18 @@ const _navSubs = {
     crumbs: s => _navPathCrumbs(s, ''),
     folders: true,
   },
+  // Computer: the stretch of time picked on a graph, <hours>:<from>-<to>.
+  metrics: {
+    get: () => (_metricsMode === 'host' && _ht.sel ? _ht.h + ':' + _ht.sel.join('-') : ''),
+    set: s => {
+      const m = /^(\d+):(\d+)-(\d+)$/.exec(s || '');
+      if (!m) { if (_ht.sel) _htSelect(0); return; }
+      if (_metricsMode !== 'host') _metricsSetMode('host');
+      if (+m[1] !== _ht.h && _HT_RANGES.some(r => r[0] === +m[1])) _htRange(+m[1]);
+      _htSelect(+m[2], +m[3]);
+    },
+    crumbs: () => [],
+  },
   // Disk: the folder open in the map. The map draws the shared path bar itself.
   disk: {
     get: () => (_reclaimTreePath && _reclaimTreePath !== _dskHome() ? _reclaimTreePath : ''),
@@ -78713,7 +78725,7 @@ function _navBindOne(b) {
 // The layers below a tab (_navSubs) are wrapped the same way, as are Settings and its panes.
 for (const fn of ['switchView', 'openPeek', 'closePeek', 'openFilePreview', 'closeFilePreview', 'openBoardDetail', 'closeBoardDetail',
   'setPeekTab', 'loadFiles', '_craftGo', '_craftNew', '_craftLeaveEditor', '_craftSet', '_sqSectionSet',
-  '_gmOpenThread', '_gmBack', '_reclaimOpen', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
+  '_gmOpenThread', '_gmBack', '_reclaimOpen', '_htSelect', '_homeSetMode', '_homeTerm', '_chatxOpen', '_homeOpenOutcome', '_homeBack', 'toggleSettings', 'closeSettings', '_settingsTab']) {
   const orig = window[fn];
   if (typeof orig !== 'function') { _navBeacon('nav_hook_missing', { fn }); continue; }
   window[fn] = function () {
@@ -81150,38 +81162,211 @@ function _resourcesRender() {
 // server runs on (this Mac in dev, the Linux LXC in cloud).
 let _hostData = null;
 let _hostRates = null;     // GET /api/metrics/host/pressure
-let _hostSeries = null;    // GET /api/metrics/host/history, oldest first
 
 async function _hostRatesLoad() {
   const get = u => fetch(API + u, { headers: _authHeaders() }).then(r => r.ok ? r.json() : null).catch(() => null);
-  const [p, h] = await Promise.all([get('/api/metrics/host/pressure'), get('/api/metrics/host/history?since_h=24&limit=300')]);
+  const p = await get('/api/metrics/host/pressure');
   if (p) _hostRates = p;
-  if (h) _hostSeries = (h.samples || []).slice().reverse();
   _hostRender();
 }
-// One day of one number: its latest value, its peak, and the line between.
-// A gap in the readings is a gap in the line.
-function _hostSpark(title, pick, unit, dp, second) {
-  const rows = _hostSeries || [];
-  const vals = rows.map(pick), more = second ? rows.map(second.pick) : [];
-  const seen = vals.filter(v => v != null);
-  if (seen.length < 2) return '';
-  const top = Math.max(...seen, ...more.filter(v => v != null), 0.001);
-  const line = (vs, color) => {
-    let d = '', on = false;
-    vs.forEach((v, i) => {
-      if (v == null) { on = false; return; }
-      d += (on ? 'L' : 'M') + (i / (vs.length - 1) * 200).toFixed(1) + ' ' + (38 - v / top * 36).toFixed(1);
-      on = true;
-    });
-    return '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/>';
-  };
-  const last = seen[seen.length - 1];
-  return '<div class="metrics-card" data-host-spark="' + esc(title) + '"><div class="metrics-card-title">' + esc(title) + '</div>'
-    + '<svg class="metrics-spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label="' + esc(title + ' over the last day, now ' + last.toFixed(dp) + unit) + '">'
-    + (second ? line(more, 'var(--dim)') : '') + line(vals, 'var(--accent)') + '</svg>'
-    + '<div class="metrics-card-sub">now ' + last.toFixed(dp) + unit + ' \u00b7 peak ' + Math.max(...seen).toFixed(dp) + unit + (second ? ' \u00b7 grey: ' + esc(second.label) : '') + '</div></div>';
+// ── The graphs on the Computer tab ──────────────────────────────────────────
+// One time range for all of them, one line under the pointer across all of
+// them, and a click or a drag on any of them asks what was running then
+// (GET /api/metrics/host/series and /moment, api/host_series.rs).
+const _HT_RANGES = [[3, '3 hours'], [24, 'Day'], [168, 'Week'], [720, 'Month']];
+const _HT_CHARTS = [
+  { id: 'cpu', title: 'CPU in use', key: 'cpu_busy_percent', unit: '%', dp: 0, max: 100 },
+  { id: 'cores', title: 'Cores workers got', key: 'workers_cores', unit: '', dp: 1, also: 'workers_wanted_cores', alsoLabel: 'wanted' },
+  { id: 'load', title: 'Load per core', key: 'load_per_core', unit: '', dp: 1 },
+  { id: 'mem', title: 'Memory', key: 'mem_percent', unit: '%', dp: 0, max: 100 },
+  { id: 'free', title: 'Free disk space', key: 'disk_free_gb', unit: ' GB', dp: 0 },
+  { id: 'disk', title: 'Disk traffic', key: 'disk_mb_s', unit: ' MB/s', dp: 0 },
+  { id: 'starts', title: 'Programs started', key: 'process_starts_s', unit: '/s', dp: 0 },
+  { id: 'net', title: 'Network in', key: 'net_in_mb_s', unit: ' MB/s', dp: 1 },
+];
+const _ht = { h: 24, data: null, failed: '', at: null, sel: null, moment: null, drag: null, gen: 0 };
+try { const h = +localStorage.getItem('amux_metrics_range'); if (_HT_RANGES.some(r => r[0] === h)) _ht.h = h; } catch (e) { /* private mode */ }
+
+// The graphs live in their own element, which survives a redraw of the page
+// around them: a refresh never drops the line under the pointer.
+function _htEl() {
+  if (!_htEl.node) {
+    const n = _htEl.node = document.createElement('section');
+    n.id = 'host-time';
+    n.addEventListener('pointermove', _htMove);
+    n.addEventListener('pointerleave', () => { if (!_ht.drag) _htPoint(null); });
+    n.addEventListener('pointerdown', _htDown);
+    n.addEventListener('keydown', _htKey);
+    n.addEventListener('focusout', () => _htPoint(null));
+  }
+  return _htEl.node;
 }
+async function _htLoad() {
+  const gen = ++_ht.gen, h = _ht.h;
+  const d = await fetch(API + '/api/metrics/host/series?since_h=' + h, { headers: _authHeaders() }).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (gen !== _ht.gen) return;
+  _ht.failed = d && d.measured ? '' : (d && d.why_unmeasured) || 'the readings did not load';
+  if (!_ht.failed) _ht.data = d; else if (_ht.data && _ht.data.since_h !== h) _ht.data = null;
+  _htRender();
+  if (_hostData) _hostRender();   // the to-do list reads the disk forecast
+}
+function _htRange(h) {
+  _ht.h = h; _ht.sel = null; _ht.moment = null; _ht.at = null;
+  try { localStorage.setItem('amux_metrics_range', h); } catch (e) { /* private mode */ }
+  _htRender();
+  _htLoad();
+}
+function _htTime(ts, long) {
+  return new Date(ts * 1000).toLocaleString(undefined, Object.assign({ hour: 'numeric', minute: '2-digit' }, long || _ht.h > 24 ? { weekday: 'short', month: 'short', day: 'numeric' } : {}));
+}
+const _htVal = (c, v) => v == null ? 'no reading' : v.toFixed(c.dp) + c.unit;
+
+function _htCard(c, d) {
+  const vals = d.series[c.key] || [], also = c.also ? d.series[c.also] || [] : [], seen = vals.filter(v => v != null);
+  if (seen.length < 2) return '';
+  const lv = d.levels[c.key], span = d.to - d.from;
+  // A level is drawn once the readings come near it, so a calm graph keeps its scale.
+  const peak = Math.max(...seen, ...also.filter(v => v != null)), marks = lv ? [['warn', lv.warn], ['critical', lv.critical]].filter(m => m[1] <= peak) : [];
+  const top = c.max || Math.max(peak * 1.05, 0.001), y = v => 58 - Math.min(1, v / top) * 56, x = ts => (ts - d.from) / span * 300;
+  const line = (vs, cls) => {
+    let p = '', on = false;
+    vs.forEach((v, i) => { if (v == null) { on = false; return; } p += (on ? 'L' : 'M') + x(d.ts[i]).toFixed(1) + ' ' + y(v).toFixed(1) + (!on && vs[i + 1] == null ? 'h0' : ''); on = true; });
+    return `<path class="${cls}" d="${p}" vector-effect="non-scaling-stroke"/>`;
+  };
+  const worst = c.key === 'disk_free_gb' ? 'lowest ' + _htVal(c, Math.min(...seen)) : 'peak ' + _htVal(c, Math.max(...seen));
+  const share = lv && (lv.critical_share > 0.005 ? ['critical', lv.critical_share] : lv.warn_share > 0.005 ? ['high', lv.warn_share] : null);
+  const past = share ? ` · <span class="ht-${share[0]}">${c.key === 'disk_free_gb' ? 'under ' + (share[0] === 'critical' ? lv.critical : lv.warn) + ' GB' : 'over ' + (share[0] === 'critical' ? lv.critical : lv.warn)} for ${Math.max(1, Math.round(share[1] * 100))}% of it</span>` : '';
+  const sel = _ht.sel ? `<rect class="ht-sel" x="${Math.max(0, x(_ht.sel[0])).toFixed(1)}" y="0" width="${Math.max(1.5, x(_ht.sel[1]) - x(_ht.sel[0])).toFixed(1)}" height="60"/>` : '';
+  const name = c.title + ', ' + worst + ', now ' + _htVal(c, seen[seen.length - 1]);
+  return `<div class="metrics-card ht-card" data-host-spark="${esc(c.title)}"><div class="ht-top"><span class="metrics-card-title">${esc(c.title)}</span><b class="ht-now" data-ht="${c.id}">${_htVal(c, seen[seen.length - 1])}</b></div>
+    <svg class="ht-svg" viewBox="0 0 300 60" preserveAspectRatio="none" tabindex="0" role="img" aria-label="${esc(name)}. Arrow keys move through time, Enter shows what was running.">
+      ${sel}${marks.map(m => `<line class="ht-level ${m[0]}" x1="0" x2="300" y1="${y(m[1]).toFixed(1)}" y2="${y(m[1]).toFixed(1)}" vector-effect="non-scaling-stroke"/>`).join('')}
+      ${also.length ? line(also, 'ht-also') : ''}${line(vals, 'ht-line')}<line class="ht-cursor" x1="0" x2="0" y1="0" y2="60" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>
+    <div class="metrics-card-sub">${esc(worst)}${past}${c.also ? ' · grey: ' + esc(c.alsoLabel) : ''}</div></div>`;
+}
+
+function _htRender() {
+  const el = _htEl(), d = _ht.data, seg = _HT_RANGES.map(([h, t]) => `<button aria-pressed="${_ht.h === h}" onclick="_htRange(${h})">${t}</button>`).join('');
+  const ready = d && d.since_h === _ht.h;
+  el.innerHTML = `<div class="dsk-an-head"><h2>Over time</h2><div class="art-seg" role="group" aria-label="Time range">${seg}</div></div>
+    <div class="ui-help ht-hint" id="ht-when">${_htHint()}</div>
+    ${ready ? `<div class="ht-grid">${_HT_CHARTS.map(c => _htCard(c, d)).join('')}</div>` : `<div class="metrics-loading ht-wait">${_ht.failed ? 'No graphs: ' + esc(_ht.failed) + '.' : 'Loading the graphs…'}</div>`}<div id="ht-moment">${_htMomentHtml()}</div>`;
+  _htPoint(_ht.at);
+}
+function _htHint() { return 'Click a spike, or drag across one, to see what was running then.'; }
+
+// The point nearest a place on a graph.
+function _htIndex(svg, clientX) {
+  const d = _ht.data, b = svg.getBoundingClientRect(), ts = d.from + Math.min(1, Math.max(0, (clientX - b.left) / b.width)) * (d.to - d.from);
+  let best = 0;
+  d.ts.forEach((t, i) => { if (Math.abs(t - ts) < Math.abs(d.ts[best] - ts)) best = i; });
+  return best;
+}
+// Move the line on every graph, and show each one's value there.
+function _htPoint(i) {
+  const d = _ht.data, el = _htEl.node;
+  _ht.at = i;
+  if (!d || !el) return;
+  const x = i == null ? 0 : (d.ts[i] - d.from) / (d.to - d.from) * 300;
+  el.querySelectorAll('.ht-cursor').forEach(l => { l.setAttribute('x1', x); l.setAttribute('x2', x); l.setAttribute('visibility', i == null ? 'hidden' : 'visible'); });
+  el.querySelectorAll('.ht-now').forEach(b => {
+    const c = _HT_CHARTS.find(k => k.id === b.dataset.ht), vals = d.series[c.key];
+    b.textContent = _htVal(c, i == null ? vals.filter(v => v != null).pop() : vals[i]);
+  });
+  const when = document.getElementById('ht-when');
+  if (when) when.textContent = i == null ? _htHint() : _htTime(d.ts[i], true) + (d.step_s > 900 ? ', the worst reading of ' + Math.round(d.step_s / 60) + ' minutes' : '');
+}
+function _htMove(e) {
+  const svg = _ht.drag ? _ht.drag.svg : e.target.closest('.ht-svg');
+  if (!svg || !_ht.data) { if (!_ht.drag && _ht.at != null && e.pointerType === 'mouse') _htPoint(null); return; }
+  const i = _htIndex(svg, e.clientX);
+  if (i !== _ht.at) _htPoint(i);
+}
+// A press picks one moment; with a mouse, dragging picks a stretch. A finger
+// that moves is scrolling the page, and the browser cancels its press.
+function _htDown(e) {
+  const svg = e.target.closest('.ht-svg');
+  if (!svg || !_ht.data || e.button) return;
+  const from = _htIndex(svg, e.clientX);
+  _ht.drag = { svg };
+  const end = up => {
+    removeEventListener('pointerup', end); removeEventListener('pointercancel', end); removeEventListener('pointermove', _htMove);
+    _ht.drag = null;
+    if (up.type === 'pointercancel') { _htPoint(null); return; }
+    const to = e.pointerType === 'mouse' ? _htIndex(svg, up.clientX) : from;
+    _htPick(Math.min(from, to), Math.max(from, to));
+  };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end); addEventListener('pointermove', _htMove);
+}
+function _htKey(e) {
+  const svg = e.target.closest('.ht-svg'), d = _ht.data;
+  if (!svg || !d) return;
+  const last = d.ts.length - 1, i = _ht.at == null ? last : _ht.at;
+  if (e.key === 'ArrowLeft') _htPoint(Math.max(0, _ht.at == null ? last : i - 1));
+  else if (e.key === 'ArrowRight') _htPoint(Math.min(last, i + 1));
+  else if (e.key === 'Enter' || e.key === ' ') _htPick(i, i);
+  else return;
+  e.preventDefault();
+}
+function _htPick(a, b) {
+  const d = _ht.data, half = Math.max(d.step_s, 300) / 2;
+  _htSelect(Math.round(d.ts[a] - half), Math.round(d.ts[b] + half));
+}
+// Show what was running between two times. Named in _navSubs.metrics, so the
+// address holds the moment and Back closes it.
+async function _htSelect(from, to) {
+  if (!from) { _ht.sel = null; _ht.moment = null; _htRender(); return; }
+  const sel = _ht.sel = [from, to];
+  _ht.moment = null;
+  _htRender();
+  const m = await fetch(API + '/api/metrics/host/moment?from=' + from + '&to=' + to, { headers: _authHeaders() }).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (_ht.sel !== sel) return;
+  _ht.moment = m || { measured: false, why_unmeasured: 'it did not load' };
+  _htRender();
+  // Under the graphs, so the one that was clicked stays where it is.
+  document.getElementById('ht-moment')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+// Which graphs were furthest from their usual level then: the likely cause sits
+// beside the graph that was clicked.
+function _htUnusual() {
+  const d = _ht.data, out = [];
+  if (!d || !_ht.sel) return out;
+  for (const c of _HT_CHARTS) {
+    const inside = [], rest = [];
+    (d.series[c.key] || []).forEach((v, i) => { if (v != null) (d.ts[i] >= _ht.sel[0] && d.ts[i] <= _ht.sel[1] ? inside : rest).push(v); });
+    if (!inside.length || rest.length < 12) continue;
+    const mean = a => a.reduce((x, y) => x + y, 0) / a.length, m = mean(rest), sd = Math.sqrt(mean(rest.map(v => (v - m) ** 2)));
+    const far = sd > 0 ? (mean(inside) - m) / sd : 0;
+    if (Math.abs(far) >= 2) out.push({ far, text: `${c.title} ${_htVal(c, mean(inside))}, usually ${_htVal(c, m)}` });
+  }
+  return out.sort((a, b) => Math.abs(b.far) - Math.abs(a.far)).slice(0, 3);
+}
+function _htMomentHtml() {
+  if (!_ht.sel) return '';
+  const m = _ht.moment, [a, b] = _ht.sel, when = b - a <= 900 ? 'around ' + _htTime((a + b) / 2, true) : _htTime(a, true) + ' to ' + _htTime(b, true);
+  let h = `<div class="metrics-card ht-moment"><div class="ht-top"><b>What was running ${esc(when)}</b><button class="btn btn-sm" onclick="_htSelect(0)">Close</button></div>`;
+  if (!m) return h + '<div class="metrics-loading">Looking…</div></div>';
+  if (!m.measured) return h + `<div class="reclaim-safe-text">Not known: ${esc(m.why_unmeasured || 'no reading')}.</div></div>`;
+  const odd = _htUnusual();
+  if (odd.length) h += `<div class="reclaim-safe-text">Unusual then: ${esc(odd.map(o => o.text).join('; '))}.</div>`;
+  const change = (v, was) => was == null ? '<span class="ht-new">new</span>' : v - was >= 0.5 && v > was * 1.5 ? `<span class="ht-new">up from ${was.toFixed(1)}</span>` : '';
+  const rows = m.used.filter(u => u.cores >= 0.05 || u.disk_mb_s >= 5).slice(0, 8);
+  const known = new Set((sessions || []).map(s => s.name));
+  h += `<div class="metrics-table-wrap"><table class="metrics-table"><thead><tr><th>Name</th><th class="num">CPU cores</th><th class="num">Memory</th><th class="num">Disk</th></tr></thead><tbody>${rows.map(u =>
+    `<tr data-moment="${esc(u.name)}"><td class="res-worker">${known.has(u.name) ? `<button class="btn btn-text res-open" onclick="openPeek('${escJs(u.name)}')">${esc(u.name)}</button>` : esc(u.name)}</td>
+      <td class="num">${u.cores.toFixed(1)} ${m.compared_readings ? change(u.cores, u.was_cores) : ''}</td><td class="num">${(u.memory_mb / 1024).toFixed(1)} GB</td><td class="num">${u.disk_mb_s.toFixed(1)} MB/s</td></tr>`).join('')
+    || '<tr><td colspan="4">Nothing used more than a sliver of the CPU.</td></tr>'}</tbody></table></div>`;
+  return h + `<div class="ui-help">The busiest programs and workers, averaged over ${m.n_considered} reading${m.n_considered === 1 ? '' : 's'}${m.compared_readings ? ', against the ' + _metricsFormatUptime(m.from - m.compared_from) + ' before' : ''}. Programs that lived a few seconds are not listed.</div></div>`;
+}
+// "At this rate the disk is full in 9 hours", or nothing: api/host_series.rs
+// gives a date only when the last hours fell steadily.
+function _hostDiskForecast(within) {
+  const f = _ht.data && _ht.data.disk_forecast;
+  if (!f || !f.measured || f.hours_left == null || f.hours_left > within) return '';
+  const h = f.hours_left;
+  return `Free space has fallen ${Math.abs(f.gb_per_h).toFixed(0)} GB an hour for ${Math.round(f.over_h)} hours. At that rate the disk is full in ${h < 1.5 ? 'about an hour' : h < 48 ? Math.round(h) + ' hours' : Math.round(h / 24) + ' days'}.`;
+}
+
 function _hostRatesHtml() {
   const p = _hostRates, r = p && p.profile;
   if (!r) return '';
@@ -81209,31 +81394,23 @@ function _hostRatesHtml() {
   if (ws.length) h += table('Workers: cores they got and wanted', ws, true);
   const gs = (r.groups || []).filter(w => w.wanted_cores >= 0.05).slice(0, 8);
   if (gs.length) h += table('CPU groups: macOS gives each a share', gs, false);
-  const line = (_hostSeries || []).length ? [
-    _hostSpark('CPU in use', x => (x.rates || {}).cpu_busy_percent, '%', 0),
-    _hostSpark('Cores workers got', x => (x.rates || {}).workers_cores, '', 1, { pick: x => (x.rates || {}).workers_wanted_cores, label: 'wanted' }),
-    _hostSpark('Load per core', x => x.load_per_core, '', 1),
-    _hostSpark('Memory', x => x.mem_percent, '%', 0),
-    _hostSpark('Disk traffic', x => (x.rates || {}).disk_mb_s, ' MB/s', 0),
-    _hostSpark('Programs started', x => (x.rates || {}).process_starts_s, '/s', 0),
-    _hostSpark('Network in', x => (x.rates || {}).net_in_mb_s, ' MB/s', 1),
-    _hostSpark('Database size', x => (x.rates || {}).db_mb == null ? null : x.rates.db_mb / 1000, ' GB', 1),
-  ].join('') : '';
-  if (line) h += '<div class="metrics-section-title">Last 24 hours</div><div class="metrics-cards">' + line + '</div>';
   return h;
 }
 
 // The guard's own suggestions, plus what only this page knows: the disk.
 function _hostTodo(disk) {
   const out = _hostRates && _hostRates.measured ? _hostPressureSuggestions(_hostRates) : [];
-  if (disk.free_gb != null && (disk.free_gb < 100 || disk.percent >= 90)) out.unshift({
-    text: `The disk has ${Math.round(disk.free_gb)} GB free, ${Math.round(100 - disk.percent)}% of it. See what is using it and clear what you do not need.`, tab: 'disk', label: 'Open Disk' });
+  const soon = _hostDiskForecast(72);
+  if (soon || (disk.free_gb != null && (disk.free_gb < 100 || disk.percent >= 90))) out.unshift({
+    text: soon ? soon + ' See what is growing.' : `The disk has ${Math.round(disk.free_gb)} GB free, ${Math.round(100 - disk.percent)}% of it. See what is using it and clear what you do not need.`, tab: 'disk', label: 'Open Disk' });
   return out;
 }
 
 function _hostLoad() {
   _metricsExtrasInit();
   _hostRatesLoad();
+  _htRender();
+  _htLoad();
   const el = document.getElementById('host-content');
   if (el && !_hostData) el.innerHTML = '<div class="metrics-loading">Measuring this computer&hellip;</div>';
   fetch(API + '/api/metrics/host')
@@ -81341,7 +81518,7 @@ function _hostRender() {
   }
   html += '</div>';
 
-  html += _hostRatesHtml();
+  html += '<div id="host-time-slot"></div>' + _hostRatesHtml();
 
   if (cpu.load_avg && cpu.load_avg.length) {
     html += '<div class="metrics-section-title">Load Average</div><div class="metrics-load-row">';
@@ -81378,6 +81555,7 @@ function _hostRender() {
   html += procTable('Top by Memory', d.top_mem, 'mem');
 
   el.innerHTML = html;
+  document.getElementById('host-time-slot').replaceWith(_htEl());
   requestAnimationFrame(_hostContrastCheck);
 }
 
@@ -81393,6 +81571,7 @@ async function _reclaimLoad() {
   _reclaimRender();
   get('/api/reclaim/quarantine').then(q => { if (q && !stale()) { _reclaimQuarantine = q; _reclaimRender(); } });
   _tierLoad().then(() => { if (!stale()) _reclaimRender(); });
+  _htLoad().then(() => { if (!stale()) _reclaimRender(); });
   if (!_reclaimTree) _reclaimLoadTree(_reclaimTreePath);
   const latest = await get('/api/reclaim/scan/latest?ownership=0');
   if (stale()) return;
@@ -81817,6 +81996,10 @@ function _dskHeadHtml(scan) {
 // What to know about the scan before trusting the numbers, one line each: the
 // map has to stay in the first screen.
 function _dskNotesHtml(scan, findings) {
+  const soon = _hostDiskForecast(72);
+  return (soon ? `<div class="metrics-todo" id="dsk-forecast">${esc(soon)}</div>` : '') + _dskScanNotesHtml(scan, findings);
+}
+function _dskScanNotesHtml(scan, findings) {
   if (!scan) {
     if (_reclaimScan?.none) return `<div class="reclaim-empty"><b>No scan yet</b><p class="ui-help">A scan reads your home folder and the temp folders and shows what uses the space.
       It only reads, and it runs in the background. Nothing is deleted unless you pick it.</p></div>`;

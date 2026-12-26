@@ -18,6 +18,8 @@ pub fn routes() -> Router<AppState> {
         .route("/", axum::routing::get(metrics))
         .route("/host", axum::routing::get(host))
         .route("/host/history", axum::routing::get(host_history))
+        .route("/host/series", axum::routing::get(super::host_series::series))
+        .route("/host/moment", axum::routing::get(super::host_series::moment))
         .route("/host/pressure", axum::routing::get(host_pressure))
         .route("/fleet", axum::routing::get(fleet))
         .route("/telemetry", axum::routing::get(telemetry))
@@ -958,7 +960,7 @@ async fn worker_resources(
             (
                 "SELECT session, ts, rss_kb, cpu_pct, n_procs, n_threads \
                  FROM worker_resource_samples \
-                 WHERE ts >= datetime('now', ?1) AND session = ?2 \
+                 WHERE ts >= strftime('%Y-%m-%dT%H:%M:%S','now',?1) AND session = ?2 \
                  ORDER BY ts DESC LIMIT ?3".to_string(),
                 vec![
                     Box::new(format!("-{since_h} hours")) as Box<dyn rusqlite::types::ToSql>,
@@ -970,7 +972,7 @@ async fn worker_resources(
             (
                 "SELECT session, ts, rss_kb, cpu_pct, n_procs, n_threads \
                  FROM worker_resource_samples \
-                 WHERE ts >= datetime('now', ?1) \
+                 WHERE ts >= strftime('%Y-%m-%dT%H:%M:%S','now',?1) \
                  ORDER BY ts DESC LIMIT ?2".to_string(),
                 vec![
                     Box::new(format!("-{since_h} hours")) as Box<dyn rusqlite::types::ToSql>,
@@ -995,46 +997,38 @@ async fn worker_resources(
             .filter_map(|r| r.ok())
             .collect();
 
-        // Compute per-worker summary: latest, peak, and average
-        let mut summaries: std::collections::HashMap<String, serde_json::Value> =
-            std::collections::HashMap::new();
-        for s in samples.iter().rev() {
-            let sess = s["session"].as_str().unwrap_or("").to_string();
-            let rss = s["rss_kb"].as_i64().unwrap_or(0);
-            let cpu = s["cpu_pct"].as_f64().unwrap_or(0.0);
-
-            let entry = summaries.entry(sess.clone()).or_insert_with(|| json!({
-                "session": sess,
-                "latest_rss_kb": 0,
-                "peak_rss_kb": 0,
-                "avg_rss_kb": 0,
-                "latest_cpu_pct": 0.0,
-                "peak_cpu_pct": 0.0,
-                "sample_count": 0,
-                "_sum_rss": 0i64,
-            }));
-            let count = entry["sample_count"].as_i64().unwrap_or(0) + 1;
-            let sum_rss = entry["_sum_rss"].as_i64().unwrap_or(0) + rss;
-            let peak_rss = entry["peak_rss_kb"].as_i64().unwrap_or(0).max(rss);
-            let peak_cpu = if cpu > entry["peak_cpu_pct"].as_f64().unwrap_or(0.0) { cpu } else { entry["peak_cpu_pct"].as_f64().unwrap_or(0.0) };
-            *entry = json!({
-                "session": sess,
-                "latest_rss_kb": rss,
-                "peak_rss_kb": peak_rss,
-                "avg_rss_kb": sum_rss / count,
-                "latest_cpu_pct": cpu,
-                "peak_cpu_pct": peak_cpu,
-                "sample_count": count,
-                "_sum_rss": sum_rss,
-            });
+        // Summed over EVERY sample in the range, not over `samples`: that list
+        // stops at `limit` rows, and with 94 workers sampled every 30 s its
+        // 1,000 rows were the last 5 minutes shown as "past 6h" (2026-12-25).
+        let mut stmt = conn.prepare(
+            "SELECT session, MAX(rss_kb), CAST(AVG(rss_kb) AS INTEGER), MAX(cpu_pct), AVG(cpu_pct), COUNT(*)
+               FROM worker_resource_samples
+              WHERE ts >= strftime('%Y-%m-%dT%H:%M:%S','now',?1) AND (?2 IS NULL OR session = ?2)
+              GROUP BY session ORDER BY 2 DESC",
+        )?;
+        let mut latest: std::collections::HashMap<&str, &serde_json::Value> = Default::default();
+        for s in &samples {
+            latest.entry(s["session"].as_str().unwrap_or("")).or_insert(s);
         }
-
-        let mut worker_summaries: Vec<serde_json::Value> = summaries.into_values()
-            .map(|mut v| { v.as_object_mut().map(|o| o.remove("_sum_rss")); v })
-            .collect();
-        worker_summaries.sort_by(|a, b| {
-            b["peak_rss_kb"].as_i64().cmp(&a["peak_rss_kb"].as_i64())
-        });
+        let mut considered = 0i64;
+        let worker_summaries: Vec<serde_json::Value> = stmt
+            .query_map(rusqlite::params![format!("-{since_h} hours"), session_filter], |r| {
+                let session: String = r.get(0)?;
+                let n: i64 = r.get(5)?;
+                considered += n;
+                let last = latest.get(session.as_str());
+                Ok(json!({
+                    "latest_rss_kb": last.map(|s| s["rss_kb"].clone()),
+                    "latest_cpu_pct": last.map(|s| s["cpu_pct"].clone()),
+                    "session": session,
+                    "peak_rss_kb": r.get::<_, i64>(1)?,
+                    "avg_rss_kb": r.get::<_, i64>(2)?,
+                    "peak_cpu_pct": r.get::<_, f64>(3)?,
+                    "avg_cpu_pct": r.get::<_, f64>(4)?,
+                    "sample_count": n,
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
 
         let max_concurrent = crate::runtime_jobs::worker_resources::max_concurrent();
         let max_rss_mb = std::env::var("AMUX_WORKER_MAX_RSS_MB")
@@ -1045,6 +1039,8 @@ async fn worker_resources(
         Ok(json!({
             "since_h": since_h,
             "limit": limit,
+            "measured": true,
+            "n_considered": considered,
             "sample_count": samples.len(),
             "worker_count": worker_summaries.len(),
             "max_concurrent_active": if max_concurrent > 0 { json!(max_concurrent) } else { json!(null) },
@@ -1340,6 +1336,33 @@ mod tests {
     }
 
     /// RC-13: per-route request counters appear on the metrics endpoint.
+    /// Peaks cover the whole range asked for: not the newest rows alone, and
+    /// not everything since midnight.
+    #[tokio::test]
+    async fn worker_peaks_cover_the_range_and_no_more() {
+        let (app, store, _d) = app();
+        store
+            .write(|c| {
+                for (ago, rss) in [("-9 hours", 900), ("-5 hours", 500), ("-1 minutes", 100)] {
+                    c.execute(
+                        "INSERT INTO worker_resource_samples (session, ts, rss_kb, cpu_pct)
+                         VALUES ('w', strftime('%Y-%m-%dT%H:%M:%S','now',?1), ?2, 10.0)",
+                        rusqlite::params![ago, rss],
+                    )?;
+                }
+                Ok(WriteOutcome { applied: true, events: vec![] })
+            })
+            .unwrap();
+        let req = Request::get("/api/metrics/workers?since_h=6&limit=1").body(Body::empty()).unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["samples"].as_array().unwrap().len(), 1);
+        assert_eq!(v["n_considered"], 2);
+        assert_eq!(v["workers"][0]["peak_rss_kb"], 500, "{v}");
+        assert_eq!(v["workers"][0]["latest_rss_kb"], 100);
+    }
+
     #[tokio::test]
     async fn metrics_endpoint_exposes_per_route_request_counters() {
         let (app, _store, _dir) = app();

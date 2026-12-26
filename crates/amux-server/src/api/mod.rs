@@ -65,6 +65,7 @@ pub mod email_welcome;
 pub mod human_proof;
 // Apple Health data (docs/design/health-data.md).
 pub mod healthkit;
+pub mod host_series;
 pub mod loopback_trust;
 pub mod contract_fresh;
 pub mod prod_change;
