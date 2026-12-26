@@ -2242,6 +2242,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Clear filter | `_reclaimSetCat` | onclick |
 | app.js | ${_icon(x)} | `_removeConnection` | onclick |
 | app.js | … | `_removeConnection` | onclick |
+| app.js | Rename ${esc(c.name)} | `_renameConnection` | onclick |
 | app.js | Download code | `_richCodeSave` | onclick |
 | app.js | Close table | `_richTableClose` | onclick |
 | app.js | Copy | `_richTableCopy` | onclick |

@@ -3665,7 +3665,7 @@ function _renderInstanceSwitcher() {
     menu.innerHTML = conns.map((c, i) => {
       const isCurr = c.url.replace(/\/$/, '') === origin.replace(/\/$/, '');
       const allConns = [...conns, ...(conns.some(x => x.url.replace(/\/+$/,'')===location.origin) ? [] : [{name:location.host,url:location.origin}])];
-      const payload = btoa(JSON.stringify({servers:allConns,deviceName:localStorage.getItem('amux_device_name')||''}));
+      const payload = _syncPack({servers:allConns,deviceName:localStorage.getItem('amux_device_name')||''});
       const syncUrl = isCurr ? '' : (c.url + '/?_sync=' + encodeURIComponent(payload));
       return `<a href="${syncUrl}" style="display:block;padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);cursor:pointer;font-size:var(--fs-md);${isCurr ? 'background:color-mix(in srgb, var(--accent) 10%, transparent);font-weight:600;' : ''}display:flex;justify-content:space-between;align-items:center;text-decoration:none;color:inherit;"
         onclick="event.stopPropagation();${isCurr ? 'event.preventDefault();' : `closeSettings();_switchServerUrl(${i},event);`}"
@@ -3689,7 +3689,8 @@ function _renderInstanceSwitcher() {
             </div>
             ${isCurr
               ? '<span style="font-size:var(--fs-2xs);color:var(--accent);flex-shrink:0;">current</span>'
-              : `<a href="${c.url+'/?_sync='+encodeURIComponent(btoa(JSON.stringify({servers:[...conns,...(conns.some(x=>x.url.replace(/\/+$/,'')===location.origin)?[]:[{name:location.host,url:location.origin}])],deviceName:localStorage.getItem('amux_device_name')||''})))}" onclick="event.stopPropagation();closeSettings();_switchServerUrl(${i},event);" style="background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;flex-shrink:0;text-decoration:none;">Open</a>`}
+              : `<a href="${c.url+'/?_sync='+encodeURIComponent(_syncPack({servers:[...conns,...(conns.some(x=>x.url.replace(/\/+$/,'')===location.origin)?[]:[{name:location.host,url:location.origin}])],deviceName:localStorage.getItem('amux_device_name')||''}))}" onclick="event.stopPropagation();closeSettings();_switchServerUrl(${i},event);" style="background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;flex-shrink:0;text-decoration:none;">Open</a>`}
+            <button class="btn btn-text" onclick="event.stopPropagation();_renameConnection(${i})" title="Rename" aria-label="Rename ${esc(c.name)}">${_icon('pencil')}</button>
             <button class="btn btn-text" onclick="_removeConnection(${i})" style="flex-shrink:0;" title="Remove">${_icon('x')}</button>
           </div>`;
         }).join('');
@@ -3699,6 +3700,22 @@ function _renderInstanceSwitcher() {
 function _switchInstance(i) {
   const conns = _loadConnections();
   if (conns[i]) window.location.href = conns[i].url;
+}
+
+// The name is this device's own label for a server; its address and sign-in stay as they are. Blank goes back to the address.
+async function _renameConnection(i) {
+  const c = _loadConnections()[i];
+  if (!c) return;
+  const host = new URL(c.url).host;
+  const typed = await showPrompt('Rename ' + c.name, host, c.name);
+  if (typed === null) return;
+  // Read again, by address: another tab may have changed the list while the dialog was open.
+  const conns = _loadConnections(), now = conns.find(x => x.url === c.url);
+  if (!now) { showToast('That connection is no longer saved'); return; }
+  now.name = typed || host;
+  _saveConnections(conns);
+  _renderInstanceSwitcher();
+  _wsDraw();
 }
 
 function _removeConnection(i) {
@@ -77793,6 +77810,7 @@ function _getSavedServers() {
 function _saveServers(list) { localStorage.setItem('amux_servers', JSON.stringify(_connectionEntries(list))); }
 
 // A name can hold any letter; a payload from an older server is plain ASCII, which reads the same way.
+function _syncPack(data) { return btoa(unescape(encodeURIComponent(JSON.stringify(data)))); }
 function _syncRead(raw) { const t = atob(raw); try { return JSON.parse(decodeURIComponent(escape(t))); } catch (e) { return JSON.parse(t); } }
 // Bootstrap: migrate amux_servers → amux_connections (one-time), then read ?_sync=
 (function _bootstrapFromUrl() {
@@ -77848,7 +77866,7 @@ function renderServerList() {
   if (!allConns.some(c => c.url.replace(/\/+$/, '') === current)) {
     allConns.push({ name: location.host, url: current });
   }
-  const payload = btoa(JSON.stringify({ servers: allConns, deviceName: localStorage.getItem('amux_device_name') || '' }));
+  const payload = _syncPack({ servers: allConns, deviceName: localStorage.getItem('amux_device_name') || '' });
   let html = '<div style="display:flex;align-items:center;justify-content:space-between;padding:var(--space-1-5) var(--space-2);border-radius:var(--radius-md);background:color-mix(in srgb, var(--accent) 8%, transparent);margin-bottom:var(--space-1);">';
   html += '<div style="min-width:0;flex:1;"><div style="font-size:var(--fs-sm);font-weight:600;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(location.host) + '</div>';
   html += '<div style="font-size:var(--fs-3xs);color:var(--dim);">current</div></div></div>';
@@ -77934,7 +77952,7 @@ function _serverGo(idx) {
   // This server is in the list we pass, so the destination can switch back. `up` says this page works: it is how the server
   // we came from learns that going without a sign-in was right.
   const all = servers.some(x => _wsBare(x.url) === location.origin) ? servers : [...servers, { name: location.host, url: location.origin }];
-  const next = '/?_sync=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({ servers: all, deviceName: localStorage.getItem('amux_device_name') || '', up: location.origin })))));
+  const next = '/?_sync=' + encodeURIComponent(_syncPack({ servers: all, deviceName: localStorage.getItem('amux_device_name') || '', up: location.origin }));
   const login = _connLoginFor(s.url), origin = new URL(s.url).origin, signed = Date.now() - (_connSigned()[origin] || 0) < _CONN_SIGNED_FOR;
   _serverGoing(s);
   amuxTrack('server_switch', { verdict: !login ? 'plain' : signed ? 'sign_in_skipped' : 'signs_in', measured: true, n_considered: servers.length });
@@ -79939,10 +79957,10 @@ function renderSettingsServerList() {
   if (!allServers.some(srv => srv.url.replace(/\/+$/, '') === current)) {
     allServers.push({ name: location.host, url: current });
   }
-  const payload = btoa(JSON.stringify({
+  const payload = _syncPack({
     servers: allServers,
     deviceName: localStorage.getItem('amux_device_name') || ''
-  }));
+  });
   let html = '';
   // Current server
   html += '<div class="settings-server-item settings-server-current">';

@@ -32,7 +32,7 @@
 // 22  Team: +Invite / workspace name / members /api/org(+/members,/invites)  TESTED (ported in org.rs;
 //       invite REVOKE control renders only in cloud mode, so revoke-restoration goes via the API)
 // 23  Workspace switcher section               gateway orgs (cloud)          hidden-by-design (asserted)
-// 24  Connections + Add / presets / remove     localStorage amux_connections TESTED (client-side by design)
+// 24  Connections + Add / rename / remove      localStorage amux_connections TESTED (client-side by design)
 // 25  "About amux & token stats" link          modal is client-side          TESTED open/close;
 //       └ token stats inside the modal         GET /api/stats/daily          FIXME — needs porting (py:67813)
 //       └ branding editor inside the modal     GET/POST/DELETE /api/branding FIXME — needs porting (py:67562)
@@ -562,6 +562,54 @@ test('settings_connections_add_remove', async ({ page }, testInfo) => {
   // Restore: remove via the row's × button.
   await page.locator('#settings-connections-list button[title="Remove"]').click();
   await expect(page.locator('#settings-connections-list')).toContainText('No connections saved');
+});
+
+// Owner, 2026-12-26: "Allow me to change a workspace display name".
+test('settings_connections_rename', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem('amux_connections')) return;
+    localStorage.setItem('amux_connections', JSON.stringify([
+      { name: 'Sandbox', url: 'https://sandbox.example.test' },
+      { name: location.host, url: location.origin },
+    ]));
+    localStorage.setItem('amux_conn_logins', JSON.stringify({ 'https://sandbox.example.test': { user: 'pat', pass: 'x' } }));
+  });
+  await settle(page);
+  await openSettings(page);
+  const list = page.locator('#settings-connections-list'), box = page.locator('#modal-prompt-input');
+  const rename = async (from: string, to: string, button = 'OK') => {
+    await list.getByRole('button', { name: 'Rename ' + from, exact: true }).click();
+    await expect(box).toHaveValue(from);
+    await box.fill(to);
+    await page.locator('#modal-btns').getByRole('button', { name: button, exact: true }).click();
+    await expect(box).toBeHidden();
+  };
+
+  // Any letter works, the address and the saved sign-in stay, and Settings stays open.
+  await rename('Sandbox', 'Café 日本 🚀');
+  await expect(list).toContainText('Café 日本 🚀');
+  await expect(list).toContainText('https://sandbox.example.test · signs in as pat');
+  await expect(page.locator('#settings-menu')).toHaveClass(/open/);
+  // The link that hands the list to the other server carries the new name.
+  const sent = await list.getByRole('link', { name: 'Open' }).evaluate((a: any) =>
+    (window as any)._syncRead(new URL(a.href).searchParams.get('_sync')).servers.map((s: any) => s.name));
+  expect(sent).toContain('Café 日本 🚀');
+
+  // The server this window is on: the switcher at the top of the side nav follows at once.
+  const host = await page.evaluate(() => location.host);
+  await rename(host, 'Desk');
+  await expect(page.locator('#ws-name')).toHaveText('Desk');
+  await page.screenshot({ path: testInfo.outputPath('connections-rename.png') });
+  expect(await list.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+
+  // Cancel changes nothing, a reload keeps the names, and blank goes back to the address.
+  await rename('Desk', 'Nope', 'Cancel');
+  await settle(page);
+  await openSettings(page);
+  await expect(list).toContainText('Desk');
+  await expect(list).toContainText('Café 日本 🚀');
+  await rename('Desk', '  ');
+  await expect(list.getByRole('button', { name: 'Rename ' + host, exact: true })).toBeVisible();
 });
 
 test('settings_walkthrough_button', async ({ page }) => {
