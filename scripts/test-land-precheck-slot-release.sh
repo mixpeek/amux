@@ -35,6 +35,7 @@ EOF
 chmod +x "$TMP/check"
 start() { # <lane> <what its check does> [phase]: a land's precheck in its own process
   printf '%s\n' "$2" > "$TMP/do-$1"
+  rm -f "$HOME/.amux/locks/precheck-runs"   # every lane here lands the same commit, and two timeouts of one are final
   LANE="$1" AMUX_LAND_PRECHECK="$TMP/check" bash -c 'source "$1"; set +e
     _land_precheck origin main HEAD "$2" "$3" "$4"; echo "rc=$? unjudged=${AMUX_LAND_UNJUDGED:-}" > "$T/end-$2"' \
     _ "$ROOT/amux" "$1" "$log" "${3:-enqueue}" > "$TMP/out-$1" 2>&1 &
