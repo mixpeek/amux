@@ -162,11 +162,33 @@ class Plan(unittest.TestCase):
             self.assertEqual(f.read(), self.at.guide_md(self.tools), "run scripts/tools/amux_tools.py guide")
 
     def test_newest_release_wins_nightly_included_drafts_skipped(self):
-        up = self.at.resolve(self.tools["figcraft"], self.fake_get)
+        up = self.at.newest(self.tools["figcraft"], self.fake_get)
         self.assertEqual(up["tag"], "v1.1.0-nightly.1")
         self.assertEqual(up["sha"], "a" * 40)
 
-    def test_only_unbuilt_kinds_are_planned_and_one_bad_repo_does_not_stop_the_rest(self):
+    def test_every_built_app_is_pinned_and_a_new_release_changes_nothing(self):
+        """An app's page can act as the signed-in person, so an upstream release
+        must not reach a machine by itself (mixpeek-security, 2026-12-25)."""
+        def no_network(path):
+            raise AssertionError(f"the commit was looked up upstream: {path}")
+        for tid, t in self.tools.items():
+            if t["source"] == "build":
+                self.assertRegex((t["pin"] or {}).get("sha", ""), r"^[0-9a-f]{40}$", tid)
+                self.assertEqual(self.at.resolve(t, no_network)["sha"], t["pin"]["sha"])
+        for bad in (None, {}, {"sha": "main"}, {"sha": "a" * 12}):
+            with self.assertRaises(LookupError):
+                self.at.resolve(dict(self.tools["figcraft"], pin=bad), no_network)
+        rows = {r["id"]: r for r in self.at.behind(self.tools, self.fake_get)}
+        fig = self.tools["figcraft"]
+        self.assertEqual(rows["figcraft"]["verdict"], "tool_pin_behind")
+        self.assertEqual(rows["figcraft"]["read"],
+                         f"https://github.com/{fig['repo']}/compare/{fig['pin']['sha']}...{'a' * 40}")
+        self.assertEqual(rows["photocraft"]["verdict"], "tool_newest_failed")
+        self.assertNotIn("blender", rows)
+
+    def test_only_unbuilt_kinds_are_planned_and_one_unpinned_app_does_not_stop_the_rest(self):
+        # Pinned here to a known commit; PhotoCraft has lost its pin.
+        self.tools = {k: dict(t, pin=None if k == "photocraft" else {"sha": "a" * 40, "tag": "v1"}) for k, t in self.tools.items()}
         built = {self.at.artifact_names("figcraft", "a" * 40, "macos-aarch64")["cli"]}
         rows, report = self.at.plan(self.tools, lambda n: n in built, get=self.fake_get)
         fig = {r["artifact"]: r for r in rows if r["id"] == "figcraft"}

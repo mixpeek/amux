@@ -7,7 +7,8 @@ to build, and the Mac's installer (scripts/tools/sync.py) asks the same
 functions what it should be running.
 
     amux_tools.py plan [--own-repo OWNER/NAME] [--force]   # the build matrix, as JSON
-    amux_tools.py resolve [ID...]                     # each tool's upstream tag and commit
+    amux_tools.py resolve [ID...]                     # the tag and commit each tool is pinned to
+    amux_tools.py behind [ID...]                      # each pin beside the newest release, and the diff to read
     amux_tools.py web-inputs SRC                      # trunk and fonts SRC's own release uses
     amux_tools.py guide                               # write docs/craft-apps.md
     amux_tools.py web-unpack DIST OUT                 # the site in DIST's *-web-*.zip, as OUT
@@ -110,7 +111,7 @@ def guide_md(tools):
 def load_registry(path=None):
     with open(path or registry_path()) as f:
         reg = json.load(f)
-    d = reg.get("defaults", {})
+    d, pins = reg.get("defaults", {}), reg.get("pins", {})
     out = {}
     for tid, t in reg["tools"].items():
         if t.get("enabled", True) is False:
@@ -122,6 +123,8 @@ def load_registry(path=None):
             "label": t.get("label", tid),
             "group": t.get("group", "other"),
             "track": t.get("track", d.get("track", "latest-release")),
+            # The one commit amux builds and installs (resolve). None: neither.
+            "pin": pins.get(tid),
             "cli_package": t.get("cli_package", name + "-cli"),
             "cli_bin": t.get("cli_bin", name + "-cli"),
             "web": t.get("web", d.get("web")),
@@ -259,12 +262,25 @@ def gh_get(path, token=None):
 
 
 def resolve(tool, get=gh_get):
-    """The upstream tag and commit this tool should be at.
+    """The commit this tool is built from and installed at: its pin in the registry.
 
-    latest-release: the newest release by publish time, a nightly included
-    (GitHub's /releases/latest skips prereleases, and most of these apps ship
-    nightlies only). The commit is the one the tag names, read from the tag
-    itself so a moved branch cannot change what a tag means."""
+    A Craft app's page runs on the dashboard's own origin, so its code can act as
+    the signed-in person. Until it has an origin of its own, a build reaches a
+    machine only through a commit here that moves the pin, made after the change
+    was read (mixpeek-security, 2026-12-25). `newest` finds what a pin could move to."""
+    pin = tool.get("pin") or {}
+    if not re.fullmatch(r"[0-9a-f]{40}", pin.get("sha") or ""):
+        raise LookupError(f"{tool['id']}: no pinned commit in tools/registry.json, so it is not built or installed")
+    return {"tag": pin.get("tag") or pin["sha"][:12], "sha": pin["sha"]}
+
+
+def newest(tool, get=gh_get):
+    """The newest upstream release's tag and commit: what a pin could move to.
+
+    latest-release: by publish time, a nightly included (GitHub's /releases/latest
+    skips prereleases, and most of these apps ship nightlies only). The commit is
+    the one the tag names, read from the tag itself so a moved branch cannot
+    change what a tag means."""
     if tool["track"] != "latest-release":
         raise ValueError(f"{tool['id']}: unknown track {tool['track']!r}")
     rels = get(f"/repos/{tool['repo']}/releases?per_page=5")
@@ -274,6 +290,23 @@ def resolve(tool, get=gh_get):
     rel = max(rels, key=lambda r: r.get("published_at") or "")
     commit = get(f"/repos/{tool['repo']}/commits/{rel['tag_name']}")
     return {"tag": rel["tag_name"], "sha": commit["sha"], "published_at": rel.get("published_at")}
+
+
+def behind(tools, get=gh_get):
+    """Each built app's pin beside its newest release, with the page to read
+    before moving it."""
+    for tid, t in sorted(tools.items()):
+        if t["source"] != "build":
+            continue
+        pin = (t.get("pin") or {}).get("sha")
+        try:
+            up = newest(t, get)
+        except Exception as e:
+            yield {"id": tid, "verdict": "tool_newest_failed", "error": str(e)}
+            continue
+        yield {"id": tid, "verdict": "tool_pin_newest" if pin == up["sha"] else "tool_pin_behind" if pin else "tool_unpinned",
+               "pin": pin, "newest": up["sha"], "tag": up["tag"],
+               **({"read": f"https://github.com/{t['repo']}/compare/{pin}...{up['sha']}"} if pin and pin != up["sha"] else {})}
 
 
 def artifact_exists(own_repo, name, get=gh_get):
@@ -371,7 +404,7 @@ def web_unpack(dist, out):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("plan", "resolve", "web-inputs", "web-unpack", "guide"):
+    if not argv or argv[0] not in ("plan", "resolve", "behind", "web-inputs", "web-unpack", "guide"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     if argv[0] == "guide":
@@ -404,6 +437,10 @@ def main(argv):
     if argv[0] == "resolve":
         for tid in argv[1:] or sorted(tools):
             print(json.dumps({"id": tid, **resolve(tools[tid])}))
+        return 0
+    if argv[0] == "behind":
+        for row in behind({k: v for k, v in tools.items() if not argv[1:] or k in argv[1:]}):
+            print(json.dumps(row))
         return 0
     own = argv[argv.index("--own-repo") + 1] if "--own-repo" in argv else os.environ.get("GITHUB_REPOSITORY", "mixpeek/amux")
     only = os.environ.get("AMUX_TOOLS_ONLY", "").split(",")

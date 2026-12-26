@@ -7,6 +7,26 @@
     "web": "packaging/web/package.sh",
     "bridge": "craft-web-host"
   },
+  "pins": {
+    "anicraft": {"sha": "863aabceaca558d8ad3944dc63152bde26f84f91", "tag": "v0.3.0-nightly.20261225.51719926122.1.g863aabceaca5"},
+    "cadcraft": {"sha": "298515c692d8e90ad93683275c3fbb76b3a4a687", "tag": "v0.22.1"},
+    "craft-anything": {"sha": "1b08a293b8555c410e042890ef94f8342b6d776c", "tag": "v0.7.0-nightly.20261223.51277066909.1.g1b08a293b855"},
+    "deckcraft": {"sha": "92476e1c4eb05a5f6a1424f7d1fd01b460ee9114", "tag": "v0.20.0-nightly.20261217.49947055937.1.g92476e1c4eb0"},
+    "designcraft": {"sha": "76128787e839c44faa46bfdf531031a1608009b4", "tag": "v0.22.0-nightly.20261217.49952282902.1.g76128787e839"},
+    "effectcraft": {"sha": "4f9764be527c994bf0b3882f75f48facd6d0131d", "tag": "v0.26.0-nightly.20261217.49955712304.1.g4f9764be527c"},
+    "figcraft": {"sha": "8484515ecdaaeb1da86e4a452cad52b4d9bd5857", "tag": "v0.21.0"},
+    "filmcraft": {"sha": "7e11b76f2d6817f42d6589b60432f3d917d66d56", "tag": "v0.21.1-nightly.20261217.49964665365.1.g7e11b76f2d68"},
+    "gridcraft": {"sha": "8011cdda74a8d61e645fb98a7f46e76060d0510c", "tag": "v0.20.0-nightly.20261217.49968391393.1.g8011cdda74a8"},
+    "lightcraft": {"sha": "2a3e7b9714f3440fb3bfcca11db2ee7d1bcabd07", "tag": "v0.23.0-nightly.20261217.49973865393.1.g2a3e7b9714f3"},
+    "loopcraft": {"sha": "85dd66a75516efb47bd7b375248ab9f0092b53a8", "tag": "v0.1.1-nightly.20261214.49229209906.1.g85dd66a75516"},
+    "materialcraft": {"sha": "98c6be8ff8aaae700fe711faaeb692cb6be31082", "tag": "v0.5.0-nightly.20261213.49067619405.1.g98c6be8ff8aa"},
+    "pdfcraft": {"sha": "cf6d7a863c609f52d7f3fb984aee83251a01aa31", "tag": "v0.23.2-nightly.20261214.49241633321.1.gcf6d7a863c60"},
+    "photocraft": {"sha": "3d27be07e0fa5337d269dff6dd0f2fa8a035ef81", "tag": "v0.24.6-nightly.20261225.51728791796.1.g3d27be07e0fa"},
+    "soundcraft": {"sha": "ab5ca5ded674aa7f6ec6c284792afd33ac9283a0", "tag": "v0.21.0-nightly.20261217.49984515993.1.gab5ca5ded674"},
+    "texturecraft": {"sha": "73573603560dd6a8c811813cba396ffa5788db95", "tag": "v0.7.3-nightly.20261217.49988995357.1.g73573603560d"},
+    "vectorcraft": {"sha": "f6f77a6eaf7503010e6d5cd424e69f4b93d786c8", "tag": "v0.25.3-nightly.20261210.48490319672.1.gf6f77a6eaf75"},
+    "wordcraft": {"sha": "0d2bc699200f023be3fed56ebb86c69a76cd4d50", "tag": "v0.21.0-nightly.20261217.49997004886.1.g0d2bc699200f"}
+  },
   "tools": {
     "figcraft": {"about": "Interface design and prototyping: frames, components, auto layout, click-through prototypes, code export.", "use_for": "Screens for an app or website, clickable prototypes, component sets, reading a Figma or Sketch file.", "instead": "A logo or icon: vectorcraft. A printed page: designcraft. A slide deck: deckcraft.", "saves": "figcraft, fig, svg, png, jpg, webp, pdf", "repo": "storytold/figcraft",      "label": "FigCraft",      "group": "design",   "native": [".figcraft"],      "also": [".fig", ".sketch", ".xd"]},
     "vectorcraft": {"about": "Vector art: logos, icons and illustrations, exported as SVG, PDF and PNG.", "use_for": "Logos, icons, illustrations, diagrams, one-page art that must stay sharp at any size.", "instead": "Several pages of flowing text: designcraft or wordcraft. Retouching a photo: photocraft. Anything that moves: anicraft or effectcraft.", "saves": "vectorcraft, svg, pdf, png", "limits": "Its program is the largest (about 200 MB), so the first open is the slowest.", "repo": "storytold/vectorcraft",   "label": "VectorCraft",   "group": "design",   "native": [".vectorcraft"],   "also": [".svg", ".ai"]},

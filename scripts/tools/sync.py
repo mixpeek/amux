@@ -7,8 +7,8 @@
 Which apps: --only, else AMUX_TOOLS_APPS, else the apps this machine chose in
 the Craft tab's Apps view (tools/chosen.json). Every app is opt-in.
 
-For each tool in tools/registry.json: find the commit its newest upstream release
-names, fetch that commit's builds (the CLI for this machine, the browser build)
+For each tool in tools/registry.json: take the commit it is pinned to there (an app
+with no pin is not installed), fetch that commit's builds (the CLI for this machine, the browser build)
 from the amux repo's tools-build artifacts, or with no GitHub token from the
 public release the builder copies them to, check them, and switch to them. The CLI and
 the browser build are installed and switched separately, so one that is built
