@@ -425,6 +425,61 @@ pub fn claude_settings(plan: &Plan, enabled: bool) -> Value {
     v
 }
 
+/// Whether a Claude worker starts with its terminal animations held still.
+pub const MOTION_KEY: &str = "AMUX_CLAUDE_REDUCED_MOTION";
+
+fn reduced_motion(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "false" | "off" | "no"))
+}
+
+/// The launch's one `--settings` flag, with Claude's animations held still.
+///
+/// WHY (2026-12-25): Claude Code 2.1.358 draws falling snow over the first
+/// minute of a session. Every flake repaints the pane (24 KB in 5 s against
+/// 45 bytes, measured), it covers a new worker's prompt, and its braille flakes
+/// match the braille spinner rule wherever status falls back to the screen.
+///
+/// Claude honours only the LAST `--settings` (measured on 2.1.358), so this
+/// joins the sandbox layer when that is passed, and stands aside when the
+/// worker's own flags carry one.
+pub fn with_reduced_motion(home: &Path, lane: &str, provider: &str, sandbox_opts: String, own_flags: &[&str]) -> String {
+    if provider != "claude" {
+        return sandbox_opts;
+    }
+    let value = crate::environment::resolve(crate::environment::Scope::Lane(lane), MOTION_KEY);
+    let (opts, verdict) = motion_opts(home, lane, sandbox_opts, own_flags, reduced_motion(value.as_deref()));
+    if verdict == "claude_motion_own_settings" || verdict == "claude_motion_merge_failed" {
+        tracing::warn!(session = lane, verdict, "Claude's animations stay on for this worker; they can cover its output");
+    } else {
+        tracing::info!(session = lane, verdict, "Claude animation setting for this launch");
+    }
+    opts
+}
+
+fn motion_opts(home: &Path, lane: &str, sandbox_opts: String, own_flags: &[&str], on: bool) -> (String, &'static str) {
+    if !on {
+        return (sandbox_opts, "claude_motion_left_on");
+    }
+    if !sandbox_opts.is_empty() {
+        let path = settings_path(home, lane);
+        let merged = std::fs::read(&path).ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .filter(Value::is_object)
+            .and_then(|mut v| {
+                v["prefersReducedMotion"] = json!(true);
+                std::fs::write(&path, serde_json::to_vec_pretty(&v).ok()?).ok()
+            });
+        return (sandbox_opts, if merged.is_some() { "claude_motion_reduced" } else { "claude_motion_merge_failed" });
+    }
+    let own = own_flags.iter().flat_map(|f| f.split_whitespace())
+        .any(|w| w == "--settings" || w.starts_with("--settings="));
+    if own {
+        return (sandbox_opts, "claude_motion_own_settings");
+    }
+    let layer = json!({ "prefersReducedMotion": true }).to_string();
+    (format!(" --settings {}", super::session_verbs::sh_quote(&layer)), "claude_motion_reduced")
+}
+
 pub fn settings_path(home: &Path, lane: &str) -> PathBuf {
     home.join("sandbox").join(format!("{lane}.claude-settings.json"))
 }
@@ -722,6 +777,34 @@ mod tests {
         let v: Value = serde_json::from_slice(&std::fs::read(settings_path(&home, "contoso")).unwrap()).unwrap();
         assert_eq!(v["sandbox"]["enabled"], false);
         assert!(v.get("permissions").is_none(), "{v}");
+    }
+
+    #[test]
+    fn a_claude_launch_holds_animations_still_in_one_settings_flag() {
+        let (_t, home, hd) = setup();
+        // No sandbox layer: an inline one of its own.
+        let (opts, v) = motion_opts(&home, "contoso", String::new(), &["--model opus", ""], true);
+        assert_eq!((opts.as_str(), v), (" --settings '{\"prefersReducedMotion\":true}'", "claude_motion_reduced"));
+        // The worker's own --settings would lose to a second flag, so none is added.
+        for own in ["--settings /x.json", "--settings=/x.json"] {
+            assert_eq!(motion_opts(&home, "contoso", String::new(), &[own], true), (String::new(), "claude_motion_own_settings"));
+        }
+        assert_eq!(motion_opts(&home, "contoso", String::new(), &[], false), (String::new(), "claude_motion_left_on"));
+        // An enforced sandbox: same flag, same file, and the sandbox survives.
+        let rt = Runtime { available: true, missing: vec![], platform: "linux" };
+        let (sb, _) = launch_opts_with(&home, "contoso", "claude", &hd.join("customers/contoso"), Mode::Enforce, &rt);
+        let (opts, v) = motion_opts(&home, "contoso", sb.clone(), &[], true);
+        assert_eq!((&opts, v), (&sb, "claude_motion_reduced"));
+        let file: Value = serde_json::from_slice(&std::fs::read(settings_path(&home, "contoso")).unwrap()).unwrap();
+        assert_eq!(file["prefersReducedMotion"], true);
+        assert_eq!(file["sandbox"]["enabled"], true);
+        assert!(file["permissions"]["deny"].as_array().is_some_and(|d| !d.is_empty()));
+    }
+
+    #[test]
+    fn animations_are_held_still_unless_the_owner_turns_that_off() {
+        for on in [None, Some(""), Some("1"), Some("true")] { assert!(reduced_motion(on), "{on:?}"); }
+        for off in ["0", "false", " OFF ", "no"] { assert!(!reduced_motion(Some(off)), "{off}"); }
     }
 
     #[test]
