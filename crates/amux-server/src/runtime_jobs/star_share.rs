@@ -3,7 +3,7 @@
 //! Owner, 2026-12-25: "just prioritize some workers and because everything is a
 //! percent it naturally reduces others", without each new worker taking a slice
 //! from the starred ones. A starred worker is one at `high` priority. The share
-//! is `AMUX_STAR_SHARE` percent (default 60, 0 turns the split off), and every
+//! is `AMUX_STAR_SHARE` percent ([`SHARE_DEFAULT`] unless set, 0 turns the split off), and every
 //! other worker, however many there are, divides what is left.
 //!
 //! What a share can mean differs by resource, so each has its own rule. None of
@@ -223,8 +223,11 @@ struct Cores {
     moved: BTreeSet<u32>,
     /// The file was read: a server that was replaced left commands to put back.
     loaded: bool,
+    /// When the last pass ran (0 before the first) and how many processes it read.
+    read_at: f64,
+    read: usize,
 }
-static CORES: Mutex<Cores> = Mutex::new(Cores { wanted_at: 0.0, waiting: 0.0, moved: BTreeSet::new(), loaded: false });
+static CORES: Mutex<Cores> = Mutex::new(Cores { wanted_at: 0.0, waiting: 0.0, moved: BTreeSet::new(), loaded: false, read_at: 0.0, read: 0 });
 
 /// Move other workers' commands to the slow cores while a starred worker waits,
 /// and back when it does not. Called by the host guard with its own sample.
@@ -242,6 +245,7 @@ pub fn cores(procs: &[Proc], panes: &HashMap<u32, String>, workers: &[Share]) {
         c.loaded = true;
         c.moved = std::fs::read_to_string(&file).unwrap_or_default().split_whitespace().filter_map(|p| p.parse().ok()).collect();
     }
+    (c.read_at, c.read) = (now(), procs.len());
     c.waiting = waiting(workers, |w| is(w, Priority::High));
     if on && c.waiting >= WAITING_CORES {
         c.wanted_at = now();
@@ -302,6 +306,14 @@ fn overrides(home: &Path) -> Vec<Value> {
     out
 }
 
+/// The cores part. Before the first pass there is no reading, so no zeros.
+fn cores_json(c: &Cores, supported: bool) -> Value {
+    let why = if !supported { Some("only macOS has slow cores to move commands to") } else if c.read_at == 0.0 { Some("not read since the server started") } else { None };
+    let read = why.is_none();
+    json!({ "supported": supported, "measured": read, "why_unmeasured": why, "n_considered": c.read, "read_at": read.then_some(c.read_at),
+        "moved": read.then_some(c.moved.len()), "waiting_cores": read.then_some((c.waiting * 10.0).round() / 10.0) })
+}
+
 /// The split, for Metrics: its size, who is starred and what it is doing now.
 pub fn describe() -> Value {
     let home = crate::config::amux_home();
@@ -312,8 +324,9 @@ pub fn describe() -> Value {
     let c = CORES.lock().unwrap_or_else(|e| e.into_inner());
     json!({
         "share_percent": share(&home),
+        "share_default": SHARE_DEFAULT,
         "starred": starred,
-        "cores": { "supported": cfg!(target_os = "macos"), "moved": c.moved.len(), "waiting_cores": (c.waiting * 10.0).round() / 10.0 },
+        "cores": cores_json(&c, cfg!(target_os = "macos")),
         "tokens": { "measured": t.as_ref().is_some_and(|t| t.why_unmeasured.is_none()),
             "why_unmeasured": match &t { None => Some("not read since the server started".to_string()), Some(t) => t.why_unmeasured.clone() },
             "starred_percent_24h": t.as_ref().and_then(|t| t.star_percent), "allowance_left_percent": t.as_ref().and_then(|t| t.allowance_left),
@@ -367,6 +380,16 @@ mod tests {
         assert_eq!(tightness(0, a(99.5), 1000.0, 80_000.0), 0.0, "0 turns the split off");
         assert_eq!(tightness(60, a(99.5), 0.0, 80_000.0), 0.0, "idle starred workers are owed nothing");
         assert!(tightness(20, a(60.0), 50_000.0, 80_000.0) < tightness(60, a(60.0), 50_000.0, 80_000.0), "the share is the most they are owed");
+    }
+
+    #[test]
+    fn cores_read_as_unmeasured_until_a_pass_has_run() {
+        let j = cores_json(&Cores::default(), true);
+        assert_eq!((&j["measured"], &j["moved"], &j["waiting_cores"]), (&json!(false), &Value::Null, &Value::Null), "{j}");
+        assert_eq!(j["why_unmeasured"], "not read since the server started");
+        let j = cores_json(&Cores { read_at: 5.0, read: 900, ..Default::default() }, true);
+        assert_eq!((&j["measured"], &j["n_considered"], &j["moved"], &j["why_unmeasured"]), (&json!(true), &json!(900), &json!(0), &Value::Null), "a quiet host is a real zero: {j}");
+        assert_eq!(cores_json(&Cores { read_at: 5.0, ..Default::default() }, false)["measured"], false, "a host without slow cores");
     }
 
     #[test]

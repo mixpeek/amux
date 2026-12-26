@@ -19983,10 +19983,11 @@ async function _starShareSet(el) {
   await _resourcesLiveLoad();
 }
 async function _workerResetAll() {
-  const all = ((_resourcesLive || {}).star || {}).overrides || [];
+  const star = (_resourcesLive || {}).star || {}, all = star.overrides || [];
+  if (!all.length) return;
   const n = k => all.filter(o => o.level === k).length;
   const some = [n('worker') && n('worker') + ' worker' + (n('worker') === 1 ? '' : 's'), n('group') && n('group') + ' group' + (n('group') === 1 ? '' : 's'), n('global') && 'the settings for everyone'].filter(Boolean).join(' and ');
-  if (!await showConfirm('Reset priority and resources for everyone?\n\nThis clears every star, priority, core limit, memory limit and speed setting on ' + some + '. Every worker is then equal, and the starred share goes back to 60%.\n\nThis cannot be undone.', 'Reset all', true)) return;
+  if (!await showConfirm('Reset priority and resources for everyone?\n\nThis clears every star, priority, core limit, memory limit and speed setting on ' + some + '. Every worker is then equal, and the starred share goes back to ' + (star.share_default ? star.share_default + '%' : 'its default') + '.\n\nThis cannot be undone.', 'Reset all', true)) return;
   let failed = 0;
   for (const o of all) {
     try { await _scopeEnvPut(o.level, o.name, Object.fromEntries(Object.keys(o.values).map(k => [k, null]))); } catch (e) { failed++; }

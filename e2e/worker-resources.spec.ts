@@ -189,7 +189,7 @@ test('Metrics > Workers: a row opens to its settings, a star and the share are s
   await page.route('**/api/metrics/workers?*', r => r.fulfill({ json: { measured: true, workers: [] } }));
   await page.route('**/api/metrics/workers/live', r => r.fulfill({ json: { measured: true, n_considered: 2, total_rss_mb: 1, total_cpu_pct: 1,
     workers: [NAME, 'other'].map(session => ({ session, rss_kb: 1000, cpu_pct: 1, n_procs: 1, n_threads: 0, priority: starred().includes(session) ? 'high' : 'low', priority_from: 'global', priority_until: null, priority_in_force: true })),
-    star: { share_percent: Number(own.global.AMUX_STAR_SHARE || 60), starred: starred(), cores: { supported: true, moved: 0, waiting_cores: 0 }, tokens: { measured: true, starred_percent_24h: 8.3, tight: 0 },
+    star: { share_default: 60, share_percent: Number(own.global.AMUX_STAR_SHARE || 60), starred: starred(), cores: { supported: true, measured: true, n_considered: 9, moved: 0, waiting_cores: 0 }, tokens: { measured: true, starred_percent_24h: 8.3, tight: 0 },
       overrides: Object.entries(own).filter(([, v]) => Object.keys(v).length).map(([k, values]) => ({ level: k === 'global' ? 'global' : 'worker', name: k === 'global' ? '' : k, values })) } } }));
   await page.route('**/api/metrics/workers/priority?*', r => r.fulfill({ json: { priority: 'low', priority_from: 'global' } }));
   await page.route('**/api/resources?*', r => r.fulfill({ json: { worker: { name: NAME, measured: true, cpu_percent: 1, rss_mb: 1, profile: { priority: 'low', from: {}, cpus_in_force: 7 } } } }));
@@ -240,6 +240,7 @@ test('Metrics > Workers: a row opens to its settings, a star and the share are s
 
   await view.getByRole('button', { name: 'Reset all' }).click();
   await expect(appDialog(page)).toContainText('on 2 workers and the settings for everyone');
+  await expect(appDialog(page)).toContainText('goes back to 60%');
   await appDialog(page).getByRole('button', { name: 'Reset all' }).click();
   await expect(view.locator('.star-split')).toContainText('No worker is starred');
   expect(own).toEqual({ global: {}, [NAME]: {}, other: {} });
