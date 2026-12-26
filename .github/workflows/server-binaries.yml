@@ -145,7 +145,7 @@ jobs:
           set -euo pipefail
           rm -rf ~/.cargo ~/.rustup
           export AMUX_PREBUILT_URL="file://$PWD/candidate"
-          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/$SHA/site/install.sh" | AMUX_YES=1 bash
+          curl -fsSL --retry 5 "https://raw.githubusercontent.com/${{ github.repository }}/$SHA/site/install.sh" | AMUX_YES=1 bash
           curl -skf https://localhost:8824/health
           ~/.local/bin/amux --version
           [ ! -e ~/.cargo ] || { echo '::error::the install compiled instead of downloading'; exit 1; }
