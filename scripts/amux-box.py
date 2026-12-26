@@ -444,8 +444,24 @@ class Gcloud:
             # Keep the head and the tail: a multi-zone refusal puts its reason first, and a 600-character
             # tail showed mxp-presales only "... failed: t in another" (2026-12-14).
             e = gcloud_error(r.stderr)
+            if e.startswith("(a role is missing"):
+                e = self.identity() + " " + e
             raise RuntimeError(f"gcloud {shlex.join(args[:3])} failed: " + (e if len(e) <= 900 else e[:450] + " ... " + e[-450:]))
         return r.stdout if r.returncode == 0 else None
+
+    def identity(self):
+        """Who a refused call ran as, and where, so the refusal says which account needs the role
+        (a worker's GCP box was refused with neither named, 2026-12-26)."""
+        who = env("AMUX_BOX_IMPERSONATE")
+        how = f"impersonating {who}" + (f" from {self.account}" if self.account else "")
+        if not who:
+            who = self.account
+            if not who:
+                r = subprocess.run(["gcloud", "config", "get-value", "account"], capture_output=True, text=True)
+                who = (r.stdout or "").strip() or "gcloud's active account (unknown)"
+            how = f"as {who}"
+        return (f"[ran {how} in project {self.project or '(unset)'}; AMUX_BOX_IMPERSONATE, AMUX_BOX_ACCOUNT "
+                f"and AMUX_BOX_PROJECT choose these, in the Scope tab]")
 
     def json(self, args):
         out = self.run(args + ["--format=json"], check=False, mutate=False)
@@ -1028,7 +1044,7 @@ def cmd_up(a):
     me = Path(__file__).resolve()
     code, body = amux_api("POST", "/api/schedules", {
         "title": f"amux box reaper: {box_id}", "session": owner, "kind": "shell",
-        "command": f"python3 {shlex.quote(str(me))} reap {box_id}", "schedule_expr": every,
+        "command": reaper_command(box_id), "schedule_expr": every,
         "until": dt.datetime.fromtimestamp(now + ttl + 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     if 200 <= code < 300:
         st["reaper"] = json.loads(body).get("id")
@@ -1188,12 +1204,42 @@ def cmd_up_modal(a):
     return 0 if provision(Gcloud(), st, a, only=None) else 5
 
 
+def reaper_command(box_id):
+    """The reaper's shell command. The scheduler runs it with the server's environment, not the
+    caller's, so it names the folder this box's record is in and the Modal profile it was made
+    with. A box made with AMUX_BOX_DIR set inline had a reaper that read the default folder, found
+    no record and failed, paging its owner (2026-12-26, a Modal box: "amux box: no box ...")."""
+    pin = [f"AMUX_BOX_DIR={shlex.quote(str(box_dir()))}"]
+    if os.environ.get("MODAL_PROFILE", "").strip():
+        pin.append(f"MODAL_PROFILE={shlex.quote(os.environ['MODAL_PROFILE'].strip())}")
+    return f"env {' '.join(pin)} python3 {shlex.quote(str(Path(__file__).resolve()))} reap {box_id}"
+
+
+def drop_reapers_of(box_id) -> list:
+    """Delete every schedule whose command reaps this box; returns the ids deleted."""
+    code, body = amux_api("GET", "/api/schedules")
+    if not 200 <= code < 300:
+        return []
+    try:
+        rows = json.loads(body)
+    except ValueError:
+        return []
+    rows = rows.get("schedules", []) if isinstance(rows, dict) else rows
+    gone = []
+    for r in rows:
+        if (r.get("command") or "").rstrip().endswith(f" reap {box_id}") and r.get("id"):
+            c, _ = amux_api("DELETE", f"/api/schedules/{r['id']}")
+            if 200 <= c < 300:
+                gone.append(r["id"])
+    return gone
+
+
 def start_reaper(st, otherwise):
     every = env("AMUX_BOX_REAP_EVERY", "every 5m")
     every = every if every.startswith("every ") else "every " + every
     code, body = amux_api("POST", "/api/schedules", {
         "title": f"amux box reaper: {st['id']}", "session": st["owner"], "kind": "shell",
-        "command": f"python3 {shlex.quote(str(Path(__file__).resolve()))} reap {st['id']}", "schedule_expr": every,
+        "command": reaper_command(st["id"]), "schedule_expr": every,
         "until": dt.datetime.fromtimestamp(st["expires"] + 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     if 200 <= code < 300:
         st["reaper"] = json.loads(body).get("id")
@@ -1204,6 +1250,13 @@ def start_reaper(st, otherwise):
 
 
 def cmd_reap(a):
+    if not state_path(a.id).exists():
+        # Nothing left to reap: the record is gone, so is the box (`down` writes the record before
+        # it ends). Failing here paged the owner every few minutes; the reaper removes itself.
+        gone = drop_reapers_of(a.id)
+        say(f"WARN verdict=box_record_missing id={a.id} dir={box_dir()}: no record, nothing to reap; "
+            f"removed reaper schedule(s) {', '.join(gone) or 'none found'}")
+        return 0
     st = load(a.id)
     if st.get("state") in ("deleted", "failed"):
         say(f"verdict=box_already_gone id={st['id']}")
