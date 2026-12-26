@@ -62,6 +62,7 @@ import os
 import re
 import shutil
 import ssl
+import shlex
 import subprocess
 import sys
 import time
@@ -140,6 +141,78 @@ def real(p):
         return os.path.realpath(p)
     except OSError:
         return str(p)
+
+
+# ---- Volumes that do not answer ---------------------------------------------
+# 2026-12-26: the USB drive under /Volumes/Bulk stopped answering reads, and
+# old worktrees had been moved onto it as symlinks (the cold tier). One open()
+# of such a worktree's .git blocked for ever inside a judging thread, so every
+# run waited on that thread until the schedule killed it at 600 s (SCHED-5558,
+# 7 failures). A volume is now probed once, from a child process with a time
+# limit, before any thread touches a path on it; its worktrees are kept with
+# the reason, and the run says which volume did not answer.
+VOLUME_PROBE_S = 8
+
+
+def mount_points():
+    """Mount points from `mount`, longest first. Reads nothing on the volumes."""
+    try:
+        out = subprocess.run(["mount"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ["/"]
+    pts = {m.group(1) for m in re.finditer(r" on (.+?) \(", out)} | {"/"}
+    pts |= {m for m in os.environ.get("AMUX_WT_REAPER_EXTRA_MOUNTS", "").split(":") if m}   # tests
+    return sorted(pts, key=len, reverse=True)
+
+
+def boot_volume(mp):
+    return mp == "/" or mp.startswith("/System/Volumes/")
+
+
+class Volumes:
+    def __init__(self, mounts=None, probe_s=VOLUME_PROBE_S):
+        self.mounts, self.probe_s, self.state = mounts if mounts is not None else mount_points(), probe_s, {}
+
+    def mount_of(self, p):
+        for mp in self.mounts:
+            if p == mp or p.startswith(mp.rstrip("/") + "/"):
+                return mp
+        return "/"
+
+    def dead(self, p):
+        """The mount point p lies on when that volume does not answer, else ''."""
+        mp = self.mount_of(p)
+        if boot_volume(mp):
+            return ""
+        if mp not in self.state:
+            try:
+                cmd = shlex.split(os.environ.get("AMUX_WT_REAPER_PROBE", "ls -1")) + [mp]   # tests swap the probe
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL, timeout=self.probe_s)
+                self.state[mp] = True
+            except subprocess.TimeoutExpired:
+                self.state[mp] = False
+            except OSError:
+                self.state[mp] = True
+        return "" if self.state[mp] else mp
+
+    def resolve(self, path, hops=16):
+        """Follow symlinks one component at a time, by readlink alone, and stop
+        before any path on a volume that does not answer. Returns (target, dead)."""
+        parts, done = [c for c in path.split("/") if c], "/"
+        while parts:
+            cur = os.path.join(done, parts.pop(0))
+            bad = self.dead(cur)
+            if bad:
+                return os.path.join(cur, *parts), bad
+            if os.path.islink(cur) and hops > 0:
+                hops -= 1
+                t = os.readlink(cur)
+                t = t if os.path.isabs(t) else os.path.join(done, t)
+                parts, done = [c for c in os.path.normpath(t).split("/") if c] + parts, "/"
+                continue
+            done = cur
+        return done, ""
 
 
 def list_worktrees(repo):
@@ -625,8 +698,10 @@ def hidden_edits(path):
 
 def judge(e, ctx):
     path, now = e["path"], ctx["now"]
-    rp = real(path)
     r = {"path": path, "repo": e["repo"], "head": e["head"][:10], "commit": e["head"], "branch": e["branch"]}
+    if e.get("dead_volume"):
+        return {**r, "verdict": "keep_unmeasured", "reason": f"its volume {e['dead_volume']} does not answer"}
+    rp = real(path)
     if e["main"] or rp in ctx["never"]:
         return {**r, "verdict": "skip_shared_checkout"}
     if Path(rp).name in PROTECTED_NAMES and Path(rp).parent == Path(real(AMUX_HOME)):
@@ -1200,6 +1275,14 @@ def main(argv=None):
             entries.append(e)
     # Least recently judged first, so a budget cut rotates instead of re-judging the same ones.
     entries.sort(key=lambda e: judged_at.get(e["path"], 0))
+    vols, dead_count = Volumes(), {}
+    for e in entries:
+        _, bad = vols.resolve(e["path"])
+        if bad:
+            e["dead_volume"] = bad
+            dead_count[bad] = dead_count.get(bad, 0) + 1
+    for mp, n in sorted(dead_count.items()):
+        print(f"worktree-reaper: WARN verdict=volume_unresponsive mount={mp} probe_s={VOLUME_PROBE_S} worktrees_kept={n}")
     ctx = {"now": now, "sessions": sessions, "upstream": upstream, "common": common, "settings": settings,
            "never": {real(p) for p in args.never + [str(HOME / "Dev" / "amux")]},
            "live_cwds": not args.cwds_json,
@@ -1228,7 +1311,7 @@ def main(argv=None):
             judged_at[res["path"]] = res["judged_at"] = int(now)
             results.append(res)
     if args.clones:
-        clones, all_seen = find_clones({real(e["path"]) for e in entries}, 30)
+        clones, all_seen = find_clones({real(e["path"]) for e in entries if not e.get("dead_volume")}, 30)
         if not all_seen:
             print("worktree-reaper: verdict=clone_scan_incomplete")
         results += [{"path": c, "repo": c, "verdict": "keep_clone", "judged_at": int(now)} for c in clones]
@@ -1321,9 +1404,9 @@ def main(argv=None):
     t = state["totals"]
     probe = lambda k: "measured" if ctx[k] is not None else "UNMEASURED"  # noqa: E731
     print("worktree-reaper: summary measured=yes mode=%s repos=%d n_considered=%d judged=%d over_budget=%d "
-          "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s reclaimable=%d reclaimable_gb=%.1f counts=%s" % (
+          "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s dead_volumes=%s reclaimable=%d reclaimable_gb=%.1f counts=%s" % (
               "apply" if apply else "dry_run", len(tops), len(entries), len(results), over, removed, failed,
-              cards, probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
+              cards, probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), ",".join(sorted(dead_count)) or "none", t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
               json.dumps(dict(sorted(counts.items())), separators=(",", ":"))))
     return 1 if failed else 0
 

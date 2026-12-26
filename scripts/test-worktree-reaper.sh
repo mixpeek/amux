@@ -369,4 +369,20 @@ check "a second run at the same time does nothing" 1 "$(grep -c 'verdict=already
 kill $P4; wait $P4 2>/dev/null || true
 
 echo
+echo "[22] a worktree on a volume that does not answer"
+# The cold tier moves an old worktree to another volume and leaves a symlink.
+# Its .git is a FIFO here, so any open() of it blocks for ever, as reads did on
+# the hung USB drive on 2026-12-26.
+new cold; mkdir -p "$T/bulk"; B=$(cd "$T/bulk" && pwd -P)   # a mount point is a real path
+mv "$W/cold" "$B/cold"; ln -s "$B/cold" "$W/cold"
+rm "$T/bulk/cold/.git"; mkfifo "$T/bulk/cold/.git"
+( export AMUX_WT_REAPER_EXTRA_MOUNTS="$B" AMUX_WT_REAPER_PROBE="sh -c 'sleep 30' probe"; run ) & P=$!
+for _ in $(seq 120); do kill -0 $P 2>/dev/null || break; sleep 1; done
+hung=no; if kill -0 $P 2>/dev/null; then hung=yes; pkill -f "$REAPER" 2>/dev/null; kill $P 2>/dev/null; fi; wait $P 2>/dev/null || true
+check "the run finishes (no thread waits on the dead volume)" no "$hung"
+check "its worktree is kept, with the reason" keep_unmeasured "$(v cold)"
+check "the run names the volume" 1 "$(grep -c "verdict=volume_unresponsive mount=$B" "$T/log.txt")"
+check "and the summary carries it" 1 "$(grep -c "dead_volumes=$B" "$T/log.txt")"
+rm -f "$T/bulk/cold/.git"; rm -f "$W/cold"; rm -rf "$T/bulk"
+
 if [ "$fails" = 0 ]; then echo "worktree-reaper suite: PASS"; else echo "worktree-reaper suite: FAIL ($fails)"; exit 1; fi
