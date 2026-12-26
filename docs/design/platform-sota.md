@@ -1,6 +1,10 @@
 # Platform: the state-of-the-art choice for each gap
 
 Parent: `docs/design/platform.md`. Vision: A18, A19, A20, A21, A22.
+The build order, scores and tests are in `docs/design/platform-plan.md`, which also changes two picks
+made here: tokens stay server-side until a second machine must check one, and no Zanzibar service or
+Cedar is added while `authorize` can express the rules.
+
 Researched 2026-12-26 by amux-platform for the owner. Sources are listed per section; most are
 vendor docs, so each choice below names what it bets on.
 

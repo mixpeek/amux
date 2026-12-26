@@ -269,6 +269,8 @@ one team and dozens of workers. For hundreds of thousands of agents and people:
 
 ## Stages
 
+How each is built, scored and proven, with the lifecycle test: `docs/design/platform-plan.md`.
+
 0. **A record and an identity `authorize` can trust** (`audit-our-dn7b`, 2026-12-25).
    - The ledger verifies again: `/api/ledger/verify` answered `ok=false` at 20:23 on 2026-12-25;
      `resume-database-jj3t` owns the repair, approved by the owner.
@@ -296,6 +298,9 @@ one team and dozens of workers. For hundreds of thousands of agents and people:
    a held-out replay score.
 
 ## Lanes working toward this (steered 2026-12-25)
+
+**Superseded 2026-12-26:** `amux-platform` owns every step (`docs/design/platform-plan.md`, "Order and
+owner"). The table below is the record of who began what.
 
 | Lane | Working on | Steer |
 |---|---|---|

@@ -31,7 +31,8 @@ opinionated apps amux offers (Craft, the CRM), so a person on one and a teammate
 share the same state, and either can open, change or fork what the other uses. The customer owns
 the outcome because they can see and change how it works. The aim is a fluid application
 experience for every knowledge worker, whatever app they use, that learns and improves as they
-use it. Design and plan: `docs/design/platform.md`.
+use it. Design: `docs/design/platform.md`. Build order, scores and what gets replaced:
+`docs/design/platform-plan.md`.
 
 **Five journeys prove it.** Each works from start to finish, for two people and their workers at
 once, or the goal is not met. None does yet (`docs/audits/2026-12-26-platform-audit.md`).
@@ -41,6 +42,10 @@ once, or the goal is not met. None does yet (`docs/audits/2026-12-26-platform-au
 3. Two apps read and write one table, each person seeing only what they may.
 4. Fork an app, Excel included, make it your own, and keep working on the same data.
 5. One app calls another app's API, as the person using it.
+
+One recorded story, the lifecycle test in `docs/design/platform-plan.md`, runs all five in order and
+adds an attack, a bad release, a lost server and an improvement learned from use. Its score is the
+steps that pass.
 
 **Everything lives in one system, so anything can improve itself.** Messages, logs,
 conversations, steering, chat, the board, schedules, memories, files, email, the CRM, the
@@ -178,7 +183,7 @@ the same state.
 
 A folder is the file view, a prompt is the shared dialog, a list is the existing list. A
 missing hook is added to the shared one. A second copy drifts from the first on every later
-change.
+change. When the paradigm itself is wrong, replace it for everyone (A23).
 
 ### A9. Isolation means isolation
 
@@ -293,6 +298,17 @@ going public is the owner's decision. A user's app, local repo or connected outs
 itself (A8): a gate before live, deploy, a check that it works live, rollback, and analytics on
 by default. A security change to this model is reviewed by a security lane before it ships.
 
+### A23. The current system is not permanent
+
+These invariants and people's data last. The code, the stores, the formats and the libraries
+do not (owner, 2026-12-26: "don't take the current system as the permanent"). A design starts
+from what the goal needs, and what exists stays where it wins on the same test. A replacement
+starts when the old shape blocks a test or a score, or leaves two ways to do one thing (A8);
+tidying alone does not qualify. It runs beside the old path, takes over in steps that can be
+undone, and is finished when the old path is deleted. Moving people's live data waits for the
+owner. amux's own features (the board, the CRM, files, Craft) move onto the platform users get,
+with no private door.
+
 ## How a change keeps this
 
 Every change names the invariants it serves in its commit body (`Vision: A12, A17`). Each
@@ -310,6 +326,7 @@ write (A14).
 | A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
 | A13 | the server's origin stamp on sends; commit trailers written by the hooks |
 | A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
+| A23 | none yet; the plan's scorecards are to count old paths still present |
 | A18, A19, A20, A21, A22 | none yet; the five journeys are the acceptance tests to write first. Page apps refuse `ATTACH` (`api/pages.rs`) and keep refusing it: tables are shared through the decision function A19 names |
 
 `amux land` refuses a commit whose body has no `Vision:` line. After a land, a fresh model
