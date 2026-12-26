@@ -37,6 +37,17 @@ impl Log {
         })
     }
 
+    /// What another program needs to go on with this log in the middle of a line.
+    pub fn part(&self) -> crate::handover::LogPart {
+        crate::handover::LogPart { path: self.path.to_string_lossy().into_owned(), max: self.max, raw: self.raw, flush_ms: self.flush.as_millis() as u64, buf: self.buf.clone(), prev: self.prev.clone() }
+    }
+
+    pub fn again(p: &crate::handover::LogPart) -> std::io::Result<Log> {
+        let mut l = Log::open(p.path.clone().into(), p.max, p.raw, Duration::from_millis(p.flush_ms))?;
+        (l.buf, l.prev) = (p.buf.clone(), p.prev.clone());
+        Ok(l)
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         if self.raw {
             self.file.write_all(bytes)?;

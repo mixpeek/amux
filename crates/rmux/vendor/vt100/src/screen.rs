@@ -69,7 +69,15 @@ pub struct Screen {
     mouse_protocol_encoding: MouseProtocolEncoding,
 }
 
+crate::state!(Screen { grid, alternate_grid, attrs, saved_attrs, before_alternate, no_wrap, last_char, modes, mouse_protocol_mode, mouse_protocol_encoding });
+
 impl Screen {
+    /// Whether what was read back is a screen this size: a damaged one is refused.
+    #[must_use]
+    pub fn sound(&self) -> bool {
+        self.grid.sound(false) && self.alternate_grid.sound(true) && self.grid.size() == self.alternate_grid.size()
+    }
+
     pub(crate) fn new(
         size: crate::grid::Size,
         scrollback_len: usize,

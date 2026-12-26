@@ -9,17 +9,24 @@
 // started. When it is back it finds the same processes and starts nothing twice.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { startAmux, waitFor } from './harness.mjs';
 
 const checks = [];
 const check = (name, ok, detail) => { checks.push({ name, ok: !!ok }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' ' + JSON.stringify(detail ?? null).slice(0, 500)}`); };
 const sleep = ms => new Promise(s => setTimeout(s, ms));
-const amux = await startAmux({ binary: process.env.AMUX_CHAOS_BINARY, env: { AMUX_BOARD_DRIVE_SECS: '0', AMUX_AUTOFIX_SECS: '0', AMUX_MODEL_CATALOG_REFRESH_SECS: '0' } });
+// A copy of its own, which the test can replace as a deploy does.
+const bin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'amux-chaos-bin-')), 'amux-server');
+const deploy = when => { fs.copyFileSync(process.env.AMUX_CHAOS_BINARY, bin + '.new'); fs.chmodSync(bin + '.new', 0o755); fs.utimesSync(bin + '.new', when, when); fs.renameSync(bin + '.new', bin); };
+deploy(1_700_000_000);
+const amux = await startAmux({ binary: bin, env: { AMUX_BOARD_DRIVE_SECS: '0', AMUX_AUTOFIX_SECS: '0', AMUX_MODEL_CATALOG_REFRESH_SECS: '0', AMUX_ISOLATED_RUN: 'terminal-recovery' } });
 const own = path.join(amux.home, 'shims/rmux/tmux');
 const t = (...a) => execFileSync(own, a, { env: amux.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const call = (m, p, b) => amux.req(m, p, b, 60000);
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// A finished process nobody has collected still answers a signal, and in a container the
+// first process never collects any.
+const alive = pid => { try { process.kill(pid, 0); } catch { return false; } try { return !/^Z/.test(execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()); } catch { return false; } };
 const within = (what, f, ms = 45000) => waitFor(what, f, ms).then(() => true, () => false);
 const launches = dir => amux.fakeLog().filter(e => e.event === 'launch' && fs.realpathSync(e.cwd) === fs.realpathSync(dir));
 const got = text => amux.fakeLog().filter(e => (e.text || '').includes(text)).length;
@@ -28,8 +35,8 @@ const count = () => Math.max(0, ...[...screen('counter').matchAll(/tick (\d+)/g)
 const ps = (pid, what) => execFileSync('ps', ['-o', what + '=', '-p', String(pid)], { encoding: 'utf8' }).trim();
 const running = async n => (await call('GET', '/api/sessions/' + n)).body?.running === true;
 
-/** The process that hosts a terminal: the agent's topmost parent below the system. */
-const hostOf = pid => { let p = pid; for (let i = 0; i < 8 && +ps(p, 'ppid') > 1; i++) p = +ps(p, 'ppid'); return p; };
+/** The process that hosts a terminal, among the agent's parents. */
+const hostOf = pid => { let p = pid; for (let i = 0; i < 8 && p > 1; i++) { if (/rmux-host/.test(ps(p, 'command'))) return p; p = +ps(p, 'ppid'); } return 0; };
 
 /** Attach as a person does, on a real pty, type a line, leave; what was shown. */
 const attach = (name, words) => new Promise(res => {
@@ -67,7 +74,7 @@ try {
   const began = Object.fromEntries(names.map(n => [n, launches(dir(n)).length]));
   const same = label => { for (const n of names) check(`${label}: ${n}: the same agent process`, alive(agent[n]) && launches(dir(n)).length === began[n], { alive: alive(agent[n]), launches: launches(dir(n)).length, began: began[n] }); };
   const hosts = names.map(n => hostOf(agent[n]));
-  check('each terminal has a process of its own, outside the server', new Set(hosts).size === names.length && hosts.every(h => +ps(h, 'ppid') === 1 && /rmux-host/.test(ps(h, 'command'))), hosts.map(h => ps(h, 'command')));
+  check('each terminal has a process of its own, outside the server', new Set(hosts).size === names.length && hosts.every(h => h > 1 && +ps(h, 'pgid') === h), hosts);
 
   // ── down ──
   const before = count();
@@ -110,17 +117,44 @@ try {
     check(`back: ${n}: a message arrives once`, came && got(words) === 1, got(words));
   }
 
-  // ── killed in the middle of delivering, again and again ──
-  for (let i = 1; i <= 4; i++) {
+  // ── killed in the middle of delivering, at one moment after another ──
+  // From before the server has the message to after it is in: typed and not yet sent is
+  // in there, whatever the machine's speed.
+  const seen2 = {};
+  // `null` waits until the words are on the screen, and kills it there and then.
+  for (const [i, ms] of [60, 300, null, 800, null, 1500, null, null, 3000].entries()) {
     const words = `crash round ${i} words`;
     const sending = call('POST', '/api/sessions/crash-c/send', { text: words }).then(r => r.status, () => 'cut off');
-    await sleep(60 * i); await amux.down(); const answer = await sending; await amux.up();
-    await within('late delivery', () => got(words) > 0, 8000);
+    if (ms) await sleep(ms); else for (let t0 = Date.now(); Date.now() - t0 < 20000 && !screen('amux-crash-c').includes(words) && !got(words);) await sleep(1);
+    const typed = screen('amux-crash-c').includes(words), had = got(words);
+    await amux.down(); const answer = await sending; await amux.up();
+    await within('late delivery', () => got(words) > 0, 15000);
     await sleep(1500);
-    check(`round ${i}: killed while delivering: not delivered twice, and not lost once accepted`, got(words) <= 1 && (answer !== 200 || got(words) === 1), { answer, delivered: got(words) });
-    console.log(`     round ${i}: answered ${answer}, delivered ${got(words)} time(s)`);
+    const state = had ? 'after it was in' : typed ? 'typed, not sent' : 'before it was typed';
+    seen2[state] = (seen2[state] || 0) + 1;
+    check(`killed ${ms ? ms + " ms into a send" : "as the words appeared"} (${state}): not twice, and not lost once accepted or typed`, got(words) <= 1 && (!(answer === 200 || typed || had) || got(words) === 1), { answer, typed, delivered: got(words) });
   }
-  same('after four more crashes');
+  console.log('     the moments it was killed at: ' + JSON.stringify(seen2));
+  same('after nine more crashes');
+
+  // ── a deploy: every terminal goes on as the new program, under the same worker ──
+  await amux.down(); deploy(1_700_000_100); await amux.up();
+  const builds = () => t('list-sessions', '-F', '#{host_build}').split('\n').filter(Boolean);
+  const was = builds();
+  check('deploy: the running terminals name the program they began with', was.length >= names.length && was.every(Boolean), was);
+  check('deploy: every terminal is on the new program', await within('updated', () => new Set(builds()).size === 1 && builds()[0] !== was[0], 150000), builds());
+  same('deploy');
+  const from = count(); await sleep(1500);
+  check('deploy: a running command goes on printing', count() > from, { from, now: count() });
+  for (const n of names) {
+    const words = `${n} after the deploy`;
+    await call('POST', `/api/sessions/${n}/send`, { text: words });
+    const came = await within('sent', () => got(words) > 0);
+    await sleep(700);
+    check(`deploy: ${n}: a message arrives once`, came && got(words) === 1, got(words));
+  }
+  const state = (await call('GET', '/api/resources')).body?.terminals;
+  check('deploy: amux says so', state?.measured && state.updating === 0 && !state.stopped, state);
 
   // ── and the other way: one terminal dies, the rest and the server do not ──
   process.kill(hosts[2], 'SIGKILL');
@@ -133,6 +167,7 @@ try {
 } finally {
   try { execFileSync(own, ['kill-server'], { env: { ...amux.env, RMUX_CLOSE_FLEET: '1' }, stdio: 'ignore' }); } catch { /* none left */ }
   await amux.stop();
+  fs.rmSync(path.dirname(bin), { recursive: true, force: true });
 }
 const failed = checks.filter(c => !c.ok).length;
 console.log(JSON.stringify({ measured: checks.length > 0, n_considered: checks.length, failed, artifacts: amux.root }));

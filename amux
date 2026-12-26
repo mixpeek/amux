@@ -3797,7 +3797,13 @@ cmd_start_all() {
   shopt -s nullglob
   local files=("$CC_SESSIONS"/*.env)
   shopt -u nullglob
-  local f name
+  # The ones a restart cut off in the middle of a turn come first (rmux.rs writes them).
+  local first=() cut
+  while IFS=$'\t' read -r cut _; do
+    [[ -n "$cut" && -f "$CC_SESSIONS/$cut.env" ]] && first+=("$CC_SESSIONS/$cut.env")
+  done < <(cat "${AMUX_HOME:-$HOME/.amux}/run/cut-off" 2>/dev/null)
+  files=(${first[@]+"${first[@]}"} ${files[@]+"${files[@]}"})
+  local f name seen=" "
   # `${files[@]+"${files[@]}"}`, never a bare `"${files[@]}"`. macOS ships bash
   # 3.2, where expanding an EMPTY array under `set -u` is ITSELF the "unbound
   # variable" fatal (bash fixed this in 4.4; a `#!/usr/bin/env bash` script on
@@ -3816,6 +3822,8 @@ cmd_start_all() {
   for f in ${files[@]+"${files[@]}"}; do
     [[ -f "$f" ]] || continue
     name=$(basename "$f" .env)
+    [[ "$seen" == *" $name "* ]] && continue
+    seen+="$name "
     # Archived workers are retired on purpose. Read the flag from the env file
     # rather than the server so cold start does not depend on the server being
     # up yet — at boot it frequently is not.
@@ -9000,6 +9008,20 @@ if m.get('measured') and m.get('unattributed_cpu_percent', 0) > 0:
         if o['cpu_percent'] < 10:
             break
         print('  %-10s %5.0f%% CPU  %5.1f GB  %3d procs  pid %d %s' % (o['kind'], o['cpu_percent'], o['rss_mb'] / 1024, o['n_processes'], o['root_pid'], o['command'].rsplit('/', 1)[-1][:40]))
+t = d.get('terminals') or {}
+if t.get('measured'):
+    parts = ['%d on the installed version' % t['current']]
+    if t.get('updating'):
+        parts.append('%d to be updated while they run' % t['updating'])
+    if t.get('current_after_worker_restart'):
+        parts.append('%d updated when their worker next starts' % t['current_after_worker_restart'])
+    print('Terminals  %d in rmux: %s' % (t['total'], ', '.join(parts)))
+    if t.get('stopped'):
+        print('  updates stopped: ' + t['stopped'])
+    if t.get('not_answering'):
+        print('  not answering: ' + ', '.join(t['not_answering']))
+    if t.get('not_back_after_restart'):
+        print('  not back since the machine restarted: ' + ', '.join(t['not_back_after_restart']))
 w = d.get('worker')
 if w:
     print('You      %s' % w['name'])

@@ -200,6 +200,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_RESUME_MODE_ACTION", PO, "answer to the resume-mode prompt"),
     k("AMUX_RETIRE_IDLE_HOURS", SF, "hours a finished Intent worker sits idle before it is archived (unset or 0, the default: never; opt-in)"),
     k("AMUX_RMUX_MOVE_IDLE", PO, "1 moves idle workers out of the old tmux server, one at a time (they restart and resume)"),
+    k("AMUX_RMUX_UPDATE", PO, "0 leaves a running terminal on the program it began with until its worker restarts (default: updated after a deploy)"),
     k("AMUX_RS_LEGACY_PORT", PO, "legacy port compatibility bind"),
     k("AMUX_RS_ORCH", PO, "1 runs the retiring orchestrator tick loop (off by default)"),
     k("AMUX_SEND_QUEUE_FOR_PAUSED", PF, "queue sends to a paused worker"),

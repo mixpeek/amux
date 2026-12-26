@@ -16,6 +16,25 @@ pub struct Cell {
 }
 const _: () = assert!(std::mem::size_of::<Cell>() == 32);
 
+impl crate::state::State for Cell {
+    fn put(&self, b: &mut Vec<u8>) {
+        let Self { contents, len, attrs } = self;
+        // Most cells are blank: only what is used is written.
+        b.push(*len);
+        b.extend(&contents[..usize::from(len & LEN_BITS).min(CONTENT_BYTES)]);
+        crate::state::State::put(attrs, b);
+    }
+    fn get(r: &mut crate::state::Reader<'_>) -> Option<Self> {
+        let len = u8::get(r)?;
+        let n = usize::from(len & LEN_BITS);
+        let mut contents = [0; CONTENT_BYTES];
+        let text = r.take(n)?;
+        std::str::from_utf8(text).ok()?;
+        contents.get_mut(..n)?.copy_from_slice(text);
+        Some(Self { contents, len, attrs: crate::state::State::get(r)? })
+    }
+}
+
 impl PartialEq<Self> for Cell {
     fn eq(&self, other: &Self) -> bool {
         if self.len != other.len {
