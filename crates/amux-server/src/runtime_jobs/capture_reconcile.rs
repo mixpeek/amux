@@ -786,11 +786,13 @@ fn open_capture_cards(conn: &Connection) -> rusqlite::Result<Vec<bs::IssueRow>> 
     Ok(out)
 }
 
+const LINKED_MSGS_SQL: &str = "SELECT id FROM cmd_history WHERE card_id=?1";
+
 /// The linked MSG ids of a capture card: its intake log lines plus the
 /// `cmd_history.card_id` back-link.
 fn linked_msgs(conn: &Connection, row: &bs::IssueRow) -> BTreeSet<i64> {
     let mut out = intake_msg_ids(row.log.as_deref().unwrap_or(""));
-    if let Ok(mut st) = conn.prepare("SELECT id FROM cmd_history WHERE card_id=?1") {
+    if let Ok(mut st) = conn.prepare(LINKED_MSGS_SQL) {
         if let Ok(rows) = st.query_map([&row.id], |r| r.get::<_, i64>(0)) {
             out.extend(rows.flatten());
         }
@@ -1156,6 +1158,22 @@ pub fn spawn(state: AppState) -> super::PeriodicTask {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// It runs once per open capture card, so a scan costs the whole message
+    /// history each time (2026-12-22).
+    #[test]
+    fn a_cards_messages_are_found_by_index_not_by_reading_every_message() {
+        let conn = crate::db::migrate::test_memdb();
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {LINKED_MSGS_SQL}"))
+            .unwrap()
+            .query_map(["AMUX-1"], |r| r.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(plan.iter().any(|p| p.contains("idx_cmd_history_card")), "{plan:?}");
+        assert!(!plan.iter().any(|p| p.starts_with("SCAN")), "{plan:?}");
+    }
 
     fn state() -> (AppState, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
