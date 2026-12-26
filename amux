@@ -13432,7 +13432,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.86"
+LAND_BEHAVIOR_VERSION="2026-12-26.87"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -16753,6 +16753,7 @@ _land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured -
       0) _land_mq_keep "$1"; _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=green run=fast what="${4:-}"
          echo "green - mq/$1"; return 0 ;;
       1) _land_mq_drop_ref "$1" || true; _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=red run=fast what="${4:-}"
+         [ -z "${_LAND_FAST_RED:-}" ] || printf '%s\n' "$out" > "$_LAND_FAST_RED"
          echo "red - mq/$1"; return 0 ;;
       2) ;;
       # Any other exit is the check failing to run (127 not found, 126 not
@@ -16774,6 +16775,25 @@ _land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured -
     fi
     sleep "${AMUX_LAND_FAST_VERDICT_POLL_S:-15}"
   done
+}
+# _land_fast_named <what the red check said> <tip> <own tip> <base>: the landings of this batch
+# it names, one a line: 0 for the holder, k for the k-th waiter. A commit counts by 10 or more
+# hex characters, replayed or as its lane wrote it. "<tip> doesn't land" names the batch itself,
+# which is also the last waiter's commit when nothing was rendered, so it names nobody.
+_land_fast_named() {
+  local words w k line c own
+  words="$(printf '%s\n' "$1" | sed -E "s/${2:0:10}[0-9a-f]* (doesn.t|does not|cannot|can.t) land//g" | grep -oE '[0-9a-f]{10,40}' | sort -u || true)"
+  [ -n "$words" ] || return 0
+  own="$(git rev-list "$4..$3" 2>/dev/null || true) ${_LAND_OWN_WRITTEN:-}"
+  for w in $words; do
+    for c in $own; do case "$c" in "$w"*) echo 0 ;; esac; done
+    k=0
+    while read -r line; do
+      [ -n "$line" ] || continue
+      k=$((k + 1))
+      for c in ${line#* }; do case "$c" in "$w"*) echo "$k" ;; esac; done
+    done <<< "$stack_map"
+  done | sort -nu
 }
 _land_mq_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured <run id> <url> [why]"
   if [ -n "$(_land_fast_check)" ]; then _land_fast_judge "$@"; return 0; fi
@@ -16807,6 +16827,15 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
   n="$(printf '%s\n' "$stack_map" | grep -c .)"; hi="$n"
   cap="$(_land_mq_cfg BisectParallel "${AMUX_LAND_MQ_BISECT_PARALLEL:-8}")"
   case "$cap" in ''|*[!0-9]*|0) cap=1 ;; esac
+  # THE CHECK THAT WENT RED IS THE ONE THAT IS ASKED (mixpeek, 2026-12-26). The fast check
+  # refused a batch over the holder's own commit; the bisect asked the workflow, which does not
+  # read what the fast check reads and ran green, so a waiter was ejected for it. The fast check
+  # answers in minutes and runs here, so it is asked one prefix at a time.
+  local by=workflow
+  if [ -n "$(_land_fast_check)" ]; then
+    by=fast; cap=1
+    _land_log "merge queue: the fast check went red and named no landing of this batch; bisecting with it, not the workflow (verdict=mq_bisect_by=fast)"
+  fi
   while :; do
   while [ $(( hi - lo )) -gt 1 ]; do
     c=$(( hi - lo - 1 )); [ "$c" -le "$cap" ] || c="$cap"
@@ -16818,7 +16847,8 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
       else tip="$(printf '%s\n' "$stack_map" | grep . | sed -n "${m}p" | awk '{print $(NF-1)}')"; fi
       # A failing generator leaves the prefix unrendered, as the full stack would be.
       { v="$(_land_regenerate "$tip")" || [ $? = 3 ]; } && [ -n "$v" ] && tip="$v"
-      v="$(_land_mq_start "$2-b$m" "$1" "$tip" "bisect: prefix of $((m + 1)) of $((n + 1)) landings")"
+      if [ "$by" = fast ]; then v=""
+      else v="$(_land_mq_start "$2-b$m" "$1" "$tip" "bisect: prefix of $((m + 1)) of $((n + 1)) landings")"; fi
       if [ -n "$v" ]; then
         for (( k = 0; k < ${#ids[@]}; k++ )); do _land_mq_abandon "${ids[k]}" "${tips[k]}"; done
         echo "unmeasured prefix_$((m + 1)):${v#* }"; return 0
@@ -16827,7 +16857,8 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
     done
     [ "${#mids[@]}" = 1 ] || _land_log "merge queue: bisect dispatched ${#mids[@]} prefixes at once (landings $(( mids[0] + 1 ))..$(( mids[${#mids[@]}-1] + 1 )) of $((n + 1))), so this round holds $branch for one run (verdict=mq_bisect_parallel)"
     for (( k = 0; k < ${#mids[@]}; k++ )); do
-      v="$(_land_mq_finish "${ids[k]}" "$1" "${tips[k]}" "bisect: prefix of $(( mids[k] + 1 )) of $((n + 1)) landings")"
+      if [ "$by" = fast ]; then v="$(_land_fast_judge "${ids[k]}" "$1" "${tips[k]}" "bisect: prefix of $(( mids[k] + 1 )) of $((n + 1)) landings")"
+      else v="$(_land_mq_finish "${ids[k]}" "$1" "${tips[k]}" "bisect: prefix of $(( mids[k] + 1 )) of $((n + 1)) landings")"; fi
       case "${v%% *}" in
         green) lo="${mids[k]}"; gtip="${tips[k]}"; _land_mq_release_kept "$remote" "$lock" "a longer prefix ran green" last ;;
         red) hi="${mids[k]}"; url="$(printf '%s' "$v" | cut -d' ' -f3)"; rrid="$(printf '%s' "$v" | cut -d' ' -f2)"; rtip="${tips[k]}" ;;
@@ -16874,7 +16905,8 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
   # prefix's red. Exit 0: unrelated to its new commits, so that prefix runs
   # once more; green moves the bisect past it, a second red ejects as before.
   # 1 (related, or nothing says) and 2 (unreadable) eject.
-  if [ -n "$rtip" ] && [ -n "$(_land_mq_cfg FlakeCheck "")" ]; then
+  # It reads a workflow run, so a red of the fast check, which has none, is not its question.
+  if [ "$by" = workflow ] && [ -n "$rtip" ] && [ -n "$(_land_mq_cfg FlakeCheck "")" ]; then
     case "$flaked" in *" $hi "*) ;; *)
       flaked="$flaked$hi "
       local fbase="$1" frc fv
@@ -20056,6 +20088,7 @@ $f"
           _AHEAD_START="$stack_tip"; _AHEAD_CREF="mq/$_mq_id"; _AHEAD_FP=""
           _AHEAD_SKIP="$(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')"
           _land_ahead_tick
+          _LAND_FAST_RED="${TMPDIR:-/tmp}/amux-land-fast-red.$$"; rm -f "$_LAND_FAST_RED"
           _mq_v="$(_LAND_MQ_YIELDABLE=1 _LAND_FAST_HOLD_BOUND=1 _land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
           if [ "${_mq_v%% *}" = unknown_hold ]; then
             local _fu_spent _fu_traps _fu_off=0
@@ -20115,6 +20148,35 @@ $f"
               _land_mq_ledger phase=refused batch="$_mq_id" lane="$me" run="$_mq_url"
               _land_log "merge queue: candidate red ($_mq_url); this lane's change is refused and nothing was pushed. Fix it and land again"
               return 6
+            fi
+            # NAMED BY THE CHECK THAT REFUSED IT: no bisect, and nobody else is asked about.
+            local _fr="" _fn _fk _fw="" _fself=0
+            [ ! -s "${_LAND_FAST_RED:-/dev/null}" ] || _fr="$(cat "$_LAND_FAST_RED")"
+            _LAND_FAST_RED=""
+            if [ -n "$_fr" ]; then
+              _LAND_OWN_WRITTEN="$(git rev-list "$remote/$branch..${land_sha:-${_replay_head:-HEAD}}" 2>/dev/null | tr '\n' ' ' || true)"
+              _fn="$(_land_fast_named "$_fr" "$stack_tip" "$_mq_own" "$_mq_base")"
+              for _fk in $_fn; do
+                if [ "$_fk" = 0 ]; then _fself=1; continue; fi
+                _mq_tk="$(printf '%s\n' "$stack_in" | grep . | sed -n "${_fk}p" | awk '{print $1}')"; [ -n "$_mq_tk" ] || continue
+                batch_skip="$batch_skip$_mq_tk "
+                echo "excluded: the merge queue's fast check refused the batch and named your commit; fix it and run amux land again. It said: $(printf '%s' "$_fr" | tail -2 | tr '\n' ' ' | cut -c1-300)" > "$rdir/$_mq_tk"
+                rm -f -- "${q:?}/${_mq_tk:?}"
+                _mq_tk="$(printf '%s\n' "$stack_in" | grep . | sed -n "${_fk}p" | awk '{print $2}')"; _fw="$_fw${_fw:+, }$_mq_tk"
+                _land_mq_ledger phase=ejected batch="$_mq_id" lane="$_mq_tk" run=fast
+              done
+              if [ "$_fself" = 1 ]; then
+                _land_mq_ledger phase=refused batch="$_mq_id" lane="$me" run=fast
+                _land_batch_close refused "fast check, naming the holder's own commit"
+                _land_tell "excluded: the fast check refused $me's own commit; landing on your own turn"
+                _land_log "merge queue: the fast check names this lane's own commit${_fw:+, and ejected $_fw}; refused, nothing pushed, no bisect. The waiters keep their places (verdict=mq_eject_named by=fast lanes=\"$me${_fw:+, $_fw}\")"
+                return 6
+              fi
+              if [ -n "$_fw" ]; then
+                _land_batch_close refused "fast check, naming ${_fw}'s commit"
+                _land_log "merge queue: the fast check names ${_fw}'s commit; ejected without a bisect, re-composing the rest (verdict=mq_eject_named by=fast lanes=\"$_fw\")"
+                continue
+              fi
             fi
             # THE BISECT RUNS OFF THE LEASE (mixpeek-meta-worker, 2026-12-01:
             # lease hold p50 667 s, p90 1579 s, the tail being red batches that

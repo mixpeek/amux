@@ -48,6 +48,8 @@
 #   fast check  amux.landFastVerdictCheck judges the candidate instead of a CI
 #             run: green lands with no dispatch, red pushes nothing, unknown
 #             past the bound pushes nothing, a slow check is never killed
+#             a batch it refuses: the landings it names are ejected with no bisect;
+#             when it names none, it is asked about the prefixes, not the workflow
 #   flake check  a bisect's red read as unrelated reruns that prefix: green
 #             lands with nobody ejected; red again ejects; read as related
 #             ejects at once; with no check set nothing changes
@@ -922,6 +924,57 @@ done_case
 fast_case 'exit 1'
 { [ "$rc" != 0 ] && ! main_has fc && [ "$(dispatches)" = 0 ]; } && ok "fast check 1: red, nothing pushed" || bad "fast red rc=$rc main_has=$(main_has fc && echo y)"
 done_case
+
+# A red fast check on a batch (mixpeek, 2026-12-26): it named the holder's own commit, the
+# bisect asked the workflow, which ran green on it, and a waiter was ejected instead.
+# The check here is red while the tree has a file `bad`, and names the commit that added it
+# when `names` exists. Its last words name the batch's tip, as prejudge's do.
+fast_batch() { # <holder's file> <names it? 1|0> <waiter files...> -> rc; H, L, q, key
+  local hf="$1" names="$2" w n=0; shift 2
+  setup; queue_on; commit_file "$hf" x; L="$H/.amux/logs/land.log"
+  key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+  q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+  for w in "$@"; do n=$((n + 1)); plant "w$n" "$w"; done
+  [ "$names" = 0 ] || touch "$H/names"
+  cat > "$H/check.sh" <<'CHK'
+#!/usr/bin/env bash
+D="$(dirname "$0")"; t="$AMUX_LAND_TIP"
+git cat-file -e "$t:bad" 2>/dev/null || exit 0
+[ ! -e "$D/names" ] || echo "precheck records: RED: enqueue records red for $(git log -1 --format=%H "$t" -- bad | cut -c1-10); batch gates red: none"
+echo "prejudge: ${t:0:10} doesn't land"
+exit 1
+CHK
+  chmod +x "$H/check.sh"; git config amux.landFastVerdictCheck "$H/check.sh"
+  AMUX_LAND_FAST_VERDICT_POLL_S=1 land; rc=$?
+}
+batch_done() { kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case; }
+told() { grep -l "$1" "$H/.amux/locks/land-$key.r/"* 2>/dev/null | grep -c . ; }
+
+fast_batch bad 1 w1 w2
+{ [ "$rc" = 6 ] && ! main_has bad && ! main_has w1; } && ok "fast check names the holder's commit: the holder is refused (rc 6)" || bad "named holder rc=$rc; $(grep -a 'merge queue' "$L" | tail -4)"
+[ "$(ls "$q" | grep -c '^0')" = 2 ] && [ "$(told 'named your commit\|refused the batch on your commit')" = 0 ] \
+  && ok "  and both waiters keep their places, neither ejected" || bad "tickets: $(ls "$q"); told: $(cat "$H/.amux/locks/land-$key.r/"* 2>/dev/null)"
+grep -q 'verdict=mq_eject_named by=fast lanes="lmq"' "$L" && [ "$(dispatches)" = 0 ] && ! grep -q 'bisecting' "$L" \
+  && ok "  with no bisect and no workflow run, and the check that decided is logged" || bad "dispatches=$(dispatches); $(grep -a 'merge queue' "$L" | tail -4)"
+batch_done
+
+fast_batch h 1 w1 bad w3
+{ [ "$rc" = 0 ] && main_has h && main_has w1 && main_has w3 && ! main_has bad; } \
+  && ok "fast check names a passenger: it alone is ejected and the rest land" || bad "named passenger rc=$rc; $(grep -a 'merge queue' "$L" | tail -5)"
+{ grep -q 'verdict=mq_eject_named by=fast lanes="w2"' "$L" && [ "$(told 'named your commit')" = 1 ] && [ "$(dispatches)" = 0 ]; } \
+  && ok "  it is told so, with no bisect and no workflow run" || bad "dispatches=$(dispatches) told=$(told 'named your commit'); $(grep -a 'merge queue' "$L" | tail -4)"
+batch_done
+
+fast_batch h 0 bad
+{ [ "$rc" = 0 ] && main_has h && ! main_has bad; } && ok "fast check names nobody: the bisect finds the waiter and the holder lands" || bad "unnamed rc=$rc; $(grep -a 'merge queue' "$L" | tail -5)"
+{ grep -q 'verdict=mq_bisect_by=fast' "$L" && ! grep -q 'mq_eject_named' "$L" && [ "$(dispatches)" = 0 ] && grep -q "bisected to w1's commit" "$L"; } \
+  && ok "  asking the fast check, never the workflow" || bad "dispatches=$(dispatches); $(grep -a 'merge queue' "$L" | tail -5)"
+batch_done
+
+fast_batch h 0 w1 bad w3
+{ [ "$rc" = 0 ] && main_has h && main_has w1 && ! main_has bad && ! main_has w3 && [ "$(told 'refused the batch')" = 0 ] && [ "$(dispatches)" = 0 ]; } \
+  && ok "  the tip it calls unlandable is the batch, so the last waiter is not blamed; the green prefix lands" || bad "unnamed 4 rc=$rc told=$(told 'refused the batch'); $(grep -a 'merge queue' "$L" | tail -5)"
+batch_done
 
 AMUX_LAND_FAST_VERDICT_WAIT_S=2 fast_case 'exit 2'
 { ! main_has fc && grep -q 'verdict=land_fast_verdict_unknown' "$H/.amux/logs/land.log"; } && ok "fast check 2: unknown past the bound, nothing pushed" || bad "fast unknown rc=$rc; $(grep -a 'fast check' "$H/.amux/logs/land.log" | tail -2)"
