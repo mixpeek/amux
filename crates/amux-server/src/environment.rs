@@ -179,6 +179,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_MAC_FOREGROUND", PF, "Mac computer use may take the foreground"),
     k("AMUX_MAC_OUTSIDE_UNTIL", PF, "Mac computer use may leave its apps until this time"),
     k("AMUX_MAX_DOING_PER_SESSION", PF, "cards a worker may hold in doing"),
+    k("AMUX_MEMBERS_MAY", PO, "what a member with access to some workers may also use: calendar (read), signatures (documents they started); comma-separated, nothing by default"),
     k("AMUX_MEMORY_DREAM", PF, "ask this worker to curate a large memory"),
     k("AMUX_MEMORY_DREAM_KB", PO, "memory size that triggers a curate ask"),
     k("AMUX_MEMORY_INHERIT_FILES", PO, "memory files a new worker inherits"),

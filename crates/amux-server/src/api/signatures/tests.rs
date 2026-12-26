@@ -419,6 +419,54 @@ async fn with_several_accounts_the_sender_chooses_and_nothing_is_guessed() {
 }
 
 #[tokio::test]
+async fn a_member_of_one_group_has_the_documents_they_started_and_no_others() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("server.env"), "AMUX_SIGN_URL=https://sign.contoso.test\nAMUX_SIGN_FROM=ada@contoso.test\n").unwrap();
+    let parts = Parts { home: dir.path().into(), mailer: Arc::new(Box_ { two: true, ..Box_::default() }) };
+    let st = crate::api::standing_approvals::tests::test_state();
+    let (ctx, mail) = (parts.ctx(&st.store).unwrap(), Arc::new(Box_::default()));
+    let f = Fx { app: routes(parts).with_state(st.clone()), ctx, mail, _dir: dir };
+    let as_member = |email: &str, group: &str| {
+        let mut h = HeaderMap::new();
+        crate::api::org::stamp_member_headers(&mut h, email, &crate::api::org::parse_member_scope(if group.is_empty() { "global" } else { "group" }, group).unwrap());
+        h
+    };
+    let pairs = |h: &HeaderMap| h.iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string())).collect::<Vec<_>>();
+    let (sam, pat, everyone) = (as_member("sam@contoso.test", "ops"), as_member("pat@contoso.test", "ops"), as_member("lee@contoso.test", ""));
+    let (sp, pp) = (pairs(&sam), pairs(&pat));
+    let (sh, ph): (Vec<_>, Vec<_>) = (sp.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(), pp.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect());
+    let owners = f.ready(&[ZOE]).await;
+    f.ok("POST", &format!("/api/signatures/{owners}/template"), &[], json!({"name": "Form"})).await;
+    let form = f.ok("GET", "/api/signatures/templates", &sh, Value::Null).await["templates"][0]["id"].as_str().unwrap().to_string();
+    let theirs = f.ok("POST", "/api/signatures", &sh, json!({"template": form})).await;
+    let id = theirs["id"].as_str().unwrap().to_string();
+    assert_eq!(theirs["created_by"], "member:sam@contoso.test");
+
+    let ids = |v: Value| v["documents"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(f.ok("GET", "/api/signatures", &sh, Value::Null).await), [id.clone()]);
+    assert!(ids(f.ok("GET", "/api/signatures", &ph, Value::Null).await).is_empty());
+    assert_eq!(ids(f.ok("GET", "/api/signatures", &[], Value::Null).await).len(), 2, "the owner sees them all");
+
+    let may = |h: &HeaderMap, m: Method, p: &str| member_may(&st, &f.ctx.home, h, &m, &format!("/api/signatures{p}"));
+    for tail in ["", "/source", "/finished", "/audit", "/send", "/void", "/signers/1/link"] {
+        assert!(may(&sam, Method::POST, &format!("/{id}{tail}")) && may(&everyone, Method::POST, &format!("/{owners}{tail}")), "{tail}");
+        assert!(!may(&sam, Method::GET, &format!("/{owners}{tail}")) && !may(&pat, Method::POST, &format!("/{id}{tail}")), "{tail}");
+    }
+    for (m, p, ok) in [(Method::GET, "", true), (Method::POST, "/", true), (Method::GET, "/config", true), (Method::GET, "/templates", true), (Method::PUT, "/config", false),
+        (Method::POST, "/config/test", false), (Method::DELETE, "/templates/x", false), (Method::DELETE, "", false), (Method::GET, "/no-such", false)] {
+        assert_eq!(may(&sam, m.clone(), p), ok, "{m} {p}");
+    }
+
+    assert_eq!(f.call("POST", "/api/signatures", &sh, json!({"path": "/etc/hosts"})).await.1["code"], "upload_it");
+    let edit = format!("/api/signatures/{id}");
+    assert_eq!(f.call("PATCH", &edit, &sh, json!({"sender": {"name": "Sam", "email": "outreach@contoso.test"}})).await.1["code"], "not_your_mailbox");
+    f.ok("PATCH", &edit, &sh, json!({"sender": {"name": "Sam", "email": "ada@contoso.test"}})).await;
+    let c = f.ok("GET", "/api/signatures/config", &sh, Value::Null).await;
+    assert_eq!((&c["accounts"], &c["settings"]["from"]), (&json!(["ada@contoso.test"]), &json!("")));
+    assert_eq!(f.ok("GET", "/api/signatures/config", &[], Value::Null).await["accounts"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_template_keeps_the_layout_and_no_people() {
     let f = fx();
     let id = f.ready(&[ZOE, SAM]).await;

@@ -12,6 +12,10 @@
 //! templates. A document that goes to anyone outside this organization is sent by a
 //! person, the same line outbound email has. Voiding, reminding and changing a sent
 //! document follow it too.
+//!
+//! WHO SEES WHAT. The owner and members of the whole workspace see every document. A
+//! member who reaches only some workers gets here only when the owner allows it
+//! (`AMUX_MEMBERS_MAY`), and then has the documents they started and the saved forms.
 
 mod ceremony;
 mod finish;
@@ -24,7 +28,7 @@ use super::static_files::shared_domains;
 use super::AppState;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as AxPath, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -261,6 +265,33 @@ pub fn routes(parts: Parts) -> Router<AppState> {
     Router::new().nest("/api/signatures", sender).merge(ceremony::routes()).layer(Extension(parts))
 }
 
+/// The member behind a request, if they have only their own documents here.
+fn own_only(headers: &HeaderMap) -> Option<String> {
+    let scope = super::org::local_member_scope(headers)?;
+    // No name is still limited: it matches nobody's documents.
+    (!scope.is_global()).then(|| super::org::local_member_actor(headers).unwrap_or("member:").to_string())
+}
+
+/// Whether a member who reaches only some workers may ask for this (org.rs asks, before any
+/// handler runs). A route not named here is refused, and so is a document they did not start.
+pub(crate) fn member_may(st: &AppState, home: &std::path::Path, headers: &HeaderMap, method: &Method, path: &str) -> bool {
+    let Some(me) = own_only(headers) else { return true };
+    let rest = path.strip_prefix("/api/signatures").unwrap_or("").trim_matches('/');
+    match rest.split('/').collect::<Vec<_>>()[..] {
+        [""] => matches!(*method, Method::GET | Method::POST),
+        ["config"] | ["templates"] => *method == Method::GET,
+        ["config" | "templates", ..] => false,
+        [id, ..] => {
+            let mine = Keys::load(home).ok().zip(st.store.read().ok()).and_then(|(k, c)| store::load(&c, &k, id).ok()).is_some_and(|d| d.created_by == me);
+            if !mine {
+                tracing::warn!(document = %id, by = %me, verdict = "signature_not_theirs", measured = true, n_considered = 1, "a member asked for a document they did not start");
+            }
+            mine
+        }
+        [] => false,
+    }
+}
+
 /// One document as an artifact (artifact_address.rs). People by name only: an app
 /// that shows it has no use for their addresses.
 fn artifact_of(d: &Doc) -> Value {
@@ -313,10 +344,14 @@ fn view(d: &Doc) -> Value {
     v
 }
 
-async fn list(State(st): State<AppState>, Extension(p): Extension<Parts>) -> Res<Response> {
+async fn list(State(st): State<AppState>, Extension(p): Extension<Parts>, headers: HeaderMap) -> Res<Response> {
     let ctx = p.ctx(&st.store)?;
     let k = ctx.keys.clone();
-    let (docs, unreadable) = store::read(&st.store, move |c| store::list(c, &k, 1000)).await?;
+    let (mut docs, mut unreadable) = store::read(&st.store, move |c| store::list(c, &k, 1000)).await?;
+    if let Some(me) = own_only(&headers) {
+        docs.retain(|d| d.created_by == me);
+        unreadable = Default::default();
+    }
     let rows: Vec<Value> = docs.iter().map(|d| json!({
         "id": d.id, "title": d.title, "status": d.status, "updated_at": d.updated_at, "sent_at": d.sent_at, "finished_at": d.finished_at,
         "expires_at": d.expires_at, "created_by": d.created_by, "sender": d.sender,
@@ -356,6 +391,10 @@ async fn create(State(st): State<AppState>, Extension(p): Extension<Parts>, Quer
         let f: Start = serde_json::from_slice(&body).map_err(|e| No::bad("bad_json", e.to_string()))?;
         if f.template.is_empty() && f.path.is_empty() {
             return Err(No::bad("no_document", "Choose a PDF."));
+        }
+        // A file on this machine may be anybody's: a member uploads theirs.
+        if !f.path.is_empty() && own_only(&headers).is_some() {
+            return Err(No::new(StatusCode::FORBIDDEN, "upload_it", "Choose the PDF from your own computer."));
         }
         let b = if f.template.is_empty() {
             let meta = tokio::fs::metadata(&f.path).await.map_err(|e| No::bad("no_file", format!("{} could not be read: {e}", f.path)))?;
@@ -476,8 +515,15 @@ impl EditSigner {
     }
 }
 
-async fn update(State(st): State<AppState>, Extension(p): Extension<Parts>, AxPath(id): AxPath<String>, Json(e): Json<Edit>) -> Res<Response> {
+async fn update(State(st): State<AppState>, Extension(p): Extension<Parts>, AxPath(id): AxPath<String>, headers: HeaderMap, Json(e): Json<Edit>) -> Res<Response> {
     let ctx = p.ctx(&st.store)?;
+    // Which mailboxes are connected is the owner's to know, and so is sending from another one.
+    if let (Some(_), Some(s)) = (own_only(&headers), &e.sender) {
+        let usual = ctx.usual_from().unwrap_or_default();
+        if !s.email.trim().eq_ignore_ascii_case(&usual) && ctx.mailer.accounts().iter().any(|a| a.eq_ignore_ascii_case(s.email.trim())) {
+            return Err(No::new(StatusCode::FORBIDDEN, "not_your_mailbox", "Documents are sent from the address set for everyone here."));
+        }
+    }
     let k = ctx.keys.clone();
     let (d, ()) = store::change(&st.store, &ctx.keys, &id, move |_, d, _| {
         d.must_be(Status::Draft, "edited")?;
@@ -858,19 +904,21 @@ const SETTINGS: [(&str, &str); 10] = [
     ("smtp_host", "AMUX_SMTP_HOST"), ("smtp_port", "AMUX_SMTP_PORT"), ("smtp_user", "AMUX_SMTP_USER"), ("smtp_from", "AMUX_SMTP_FROM"), ("smtp_password", "AMUX_SMTP_PASSWORD"),
 ];
 
-async fn config(State(st): State<AppState>, Extension(p): Extension<Parts>) -> Res<Response> {
+async fn config(State(st): State<AppState>, Extension(p): Extension<Parts>, headers: HeaderMap) -> Res<Response> {
     let ctx = p.ctx(&st.store)?;
+    let member = own_only(&headers).is_some();
     let mut set = serde_json::Map::new();
     for (name, key) in SETTINGS {
         // The password goes in and never comes out.
-        let v = if name == "smtp_password" { json!(ctx.set(key).is_some()) } else { json!(ctx.set(key).unwrap_or_default()) };
+        let v = if member { json!("") } else if name == "smtp_password" { json!(ctx.set(key).is_some()) } else { json!(ctx.set(key).unwrap_or_default()) };
         set.insert(name.into(), v);
     }
     let base = ctx.base().unwrap_or_default();
     let ctx2 = ctx.clone();
     let seal = tokio::task::spawn_blocking(move || ctx2.sealer()).await.map_err(No::internal)?;
+    let accounts = if member { ctx.usual_from().into_iter().collect() } else { ctx.mailer.accounts() };
     Ok(Json(json!({
-        "settings": set, "url": base, "reach": reach(&base), "accounts": ctx.mailer.accounts(), "usual_from": ctx.usual_from(),
+        "settings": set, "url": base, "reach": reach(&base), "accounts": accounts, "usual_from": ctx.usual_from(),
         "timestamp": ctx.timestamp_url(),
         "seal": match &seal { Ok(s) => json!({ "certificate_sha256": s.fingerprint(), "own_certificate": s.own_certificate }), Err(e) => json!({ "error": e }) },
         "limits": { "bytes": pdf::MAX_BYTES, "pages": pdf::MAX_PAGES, "signers": store::MAX_SIGNERS },
@@ -903,7 +951,7 @@ async fn set_config(State(st): State<AppState>, Extension(p): Extension<Parts>, 
         to.push((key, val.trim_end_matches('/')));
     }
     super::settings::set_server_env_keys(&ctx.home, &to).map_err(|e| No::internal(format!("the settings were not saved: {e}")))?;
-    config(State(st), Extension(p)).await
+    config(State(st), Extension(p), headers).await
 }
 
 async fn test_mail(State(st): State<AppState>, Extension(p): Extension<Parts>, peer: Peer, headers: HeaderMap) -> Res<Response> {

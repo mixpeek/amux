@@ -317,6 +317,15 @@ fn resolved_worker_name(conn: &rusqlite::Connection, target: &str) -> Option<Str
     })
 }
 
+/// What the owner opened (`may`, comma-separated) that this request is for, if anything.
+fn opened_to_members(may: &str, method: &Method, path: &str) -> Option<&'static str> {
+    let on = |what: &str| may.split(',').any(|x| x.trim().eq_ignore_ascii_case(what));
+    if path == "/api/cal-events" && *method == Method::GET && on("calendar") {
+        return Some("calendar");
+    }
+    ((path == "/api/signatures" || path.starts_with("/api/signatures/")) && on("signatures")).then_some("signatures")
+}
+
 /// Route-level guard for scoped invitees. Handlers that return collections or
 /// accept a new worker assignment also intersect/validate inside the handler;
 /// this guard closes every direct-by-id path before it can read or mutate.
@@ -408,6 +417,17 @@ pub(crate) fn authorize_local_member_request(
     // to decide, from the name amux gives it (X-Amux-Viewer).
     if path == "/api/page-links" && *method == Method::GET {
         return None;
+    }
+    // What the owner opened to everybody here (AMUX_MEMBERS_MAY, nothing by default): reading the
+    // calendar, which is one for the whole server, and Signatures, where a member has the
+    // documents they started and no one else's (signatures/mod.rs `member_may`).
+    match opened_to_members(&super::settings::effective_env(&super::groups::amux_home(), "AMUX_MEMBERS_MAY").unwrap_or_default(), method, path) {
+        Some("calendar") => return None,
+        Some(_) => {
+            let ok = super::signatures::member_may(state, &super::groups::amux_home(), headers, method, path);
+            return (!ok).then(|| forbidden(&scope, "a document somebody else started, or Signatures settings"));
+        }
+        None => {}
     }
     // Pipelines: the handler shows a member the lands of the workers in their grant and names
     // nobody else (pipelines.rs `Viewer`).
@@ -2851,6 +2871,19 @@ mod tests {
         // Control: without the tailnet owner, a forged cookie gets no owner session.
         let (_, headers, shell) = raw_send(&app, "GET", "/", "", &[("cookie", "amux_member=forged-by-a-page")]).await;
         assert!(headers.get(header::SET_COOKIE).is_none() && !shell.contains(&owner_guard));
+    }
+
+    #[test]
+    fn a_member_of_one_group_gets_the_calendar_and_signatures_only_when_the_owner_opens_them() {
+        let (get, post) = (Method::GET, Method::POST);
+        for (may, method, path, want) in [
+            ("", &get, "/api/cal-events", None), ("", &get, "/api/signatures", None), ("everything", &get, "/api/signatures", None),
+            ("calendar", &get, "/api/cal-events", Some("calendar")), ("calendar", &post, "/api/cal-events", None), ("calendar", &get, "/api/cal-events/EVT-1", None),
+            ("calendar", &get, "/api/signatures", None), ("signatures", &get, "/api/cal-events", None), ("signatures", &post, "/api/signatures/x/send", Some("signatures")),
+            ("signatures", &get, "/api/signatures-old", None), (" Calendar , SIGNATURES", &get, "/api/signatures", Some("signatures")), ("calendar,signatures", &get, "/api/settings", None),
+        ] {
+            assert_eq!(opened_to_members(may, method, path), want, "{may:?} {method} {path}");
+        }
     }
 
     #[tokio::test]

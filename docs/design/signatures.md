@@ -27,6 +27,14 @@ passcode from the sender), read the document, fill in what is theirs, agree to s
 electronically and finish. A signature is drawn, typed or a photo of one. They can decline
 and say why. No account, and it works on a phone.
 
+## Who sees what
+
+The owner and members of the whole workspace see every document. A member who reaches only some
+workers gets Signatures when the owner allows it (`AMUX_MEMBERS_MAY=signatures`, nothing by
+default), and then has the documents they started and the saved forms, sends from the address set
+for everyone, and cannot open the settings. `AMUX_MEMBERS_MAY=calendar,signatures` also lets them
+read the calendar.
+
 ## Who may send
 
 A worker can prepare everything: upload, people, fields, templates. A document that goes to
