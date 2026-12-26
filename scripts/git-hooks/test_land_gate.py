@@ -1048,6 +1048,8 @@ def pool_decides_the_ci_line(tmp):
             asked, real_in = [], sys.stdin
             hook._gate_already_ran = lambda refs: False
             hook._kill_switch_engaged = lambda: None
+            # Whose commits these are is another guard's question, asked first; it has its own tests.
+            hook._foreign_guard = lambda *a: 0
             for n in ("_spa_gates", "_harness_guard_gate", "_script_tests_gate"):
                 setattr(hook, n, lambda refs, n=n: asked.append(n) or 0)
             for refuse, want in ((1, ["receipt"]), (0, ["receipt", "_spa_gates", "_harness_guard_gate", "_script_tests_gate"])):
