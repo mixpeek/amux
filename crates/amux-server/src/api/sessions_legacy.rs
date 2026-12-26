@@ -1336,7 +1336,7 @@ pub(crate) fn classify_requests(
     answered: &std::collections::HashMap<i64, String>,
 ) -> Vec<OwnerRequest> {
     msgs.into_iter()
-        .filter(|(_, _, text)| !is_ack(text))
+        .filter(|(_, _, text)| !is_ack(text) && !text.contains(&format!("{} MSG-", super::pipelines_priority::NOTE)))
         .map(|(id, ts_ms, text)| {
             let sha = landed.get(&id).cloned().or_else(|| closed.get(&id).and_then(|c| c.1.clone()));
             let (status, evidence) = match (&sha, closed.get(&id)) {
