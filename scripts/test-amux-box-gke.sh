@@ -355,7 +355,7 @@ ok "verify on a finished Job reports the pool back at zero, from the cluster and
 : > "$T/log"; FAKE_NODES="$T/nodes-a.json" FAKE_GROUP_SIZE=1 PATH="$T/gbin:$PATH" gke verify smoke-1 "${RT[@]}" --pool
 ok "verify --pool fails while a node is still up, and says to read it again" '[[ $(cat "$T/rc") == 1 ]] && grep -q "FAIL  node pool research-a-gpu is back to zero nodes  \[the cluster lists 1 node(s); its instance groups are set to 1 node(s). A pool takes some minutes" "$T/out" && [[ $(calls "get job ") == 0 ]]'
 # Everything in /usr/bin and /bin but gcloud, which GitHub's Ubuntu image keeps there.
-mkdir -p "$T/nogcloud"; ln -sf /usr/bin/* /bin/* "$T/nogcloud/"; rm -f "$T/nogcloud/gcloud"
+mkdir -p "$T/nogcloud"; ln -sf /usr/bin/* "$T/nogcloud/"; ln -sf /bin/* "$T/nogcloud/"; rm -f "$T/nogcloud/gcloud"
 : > "$T/log"; FAKE_NODES="$T/none.json" PATH="$T/bin:$T/nogcloud" gke verify smoke-1 "${RT[@]}" --pool
 ok "with no gcloud the pool is read from the cluster alone, and the gap is said" '[[ $(cat "$T/rc") == 0 ]] && grep -q "the cluster lists 0 node(s); gcloud is not on PATH, so the node pool.s own size was not read" "$T/out"'
 

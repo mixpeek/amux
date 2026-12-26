@@ -149,7 +149,10 @@ class Tests(unittest.TestCase):
         for uid, want in ((os.getuid(), True), (os.getuid() + 1, False)):
             path = str(self.t / ("s%d" % uid)); s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(2)
             threading.Thread(target=P.serve, args=(self.p, s, uid), daemon=True).start()
-            c = socket.socket(socket.AF_UNIX); c.connect(path); c.sendall(b'{"op":"list"}\n'); c.settimeout(5); self.assertEqual(bool(c.recv(9999)), want)
+            c = socket.socket(socket.AF_UNIX); c.connect(path); c.sendall(b'{"op":"list"}\n'); c.settimeout(5)
+            try: got = c.recv(9999)
+            except ConnectionResetError: got = b""   # hung up on with the request unread: Linux says so with a reset
+            self.assertEqual(bool(got), want)
 
 
 if __name__ == "__main__":

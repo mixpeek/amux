@@ -14,6 +14,9 @@ mkdir -p /srv/boot; cp "$HERE"/* /srv/boot/ 2>/dev/null; chown -R root:root /srv
 H=/home/amux; S=/usr/local/sbin; CALLS=/srv/calls
 DIGEST=sha256:$(printf 'ab%.0s' {1..32}); echo "$DIGEST" > /srv/signed
 useradd -r caddy; useradd -r amux-door
+# The home below is laid out for uid 1000, which the script's own useradd must then get. The image
+# comes with a user "ubuntu" there, so amux got 1001 and could not write its home.
+! id -u ubuntu >/dev/null 2>&1 || userdel ubuntu
 mkdir -p /srv/scopes /srv/image /etc/caddy /etc/ssh/sshd_config.d /opt/amux/src/.git /opt/amux/src/cloud/desktop /opt/amux/bin /run/user/1000 $H/Dev/amux/scripts/hooks $H/.amux
 cp /srv/boot/*.caddy /srv/boot/*.sh /srv/boot/door.py /opt/amux/src/cloud/desktop/
 git init -q $H/Dev/amux; cp "$HERE"/../../scripts/amux-server.service.template $H/Dev/amux/scripts/; : > $H/Dev/amux/scripts/hooks/install-native-status-hooks.py
