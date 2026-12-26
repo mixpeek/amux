@@ -205,6 +205,54 @@ def main():
         lg = open(os.path.join(tmp, ".amux", "logs", "land-gate.log")).read()
         check("the skip and its reason are in the log", "test of the logged skip" in lg, True)
 
+        # A direct push lets the land that holds main's lease finish first.
+        import socket
+        sleeper = subprocess.Popen(["sleep", "300"])
+        me = socket.gethostname().split(".")[0]
+        started = subprocess.run(["ps", "-o", "lstart=", "-p", str(sleeper.pid)], capture_output=True, text=True).stdout.strip()
+
+        def lease(pid=None, start=None, ttl=600, host=me):
+            tree = run(work, "hash-object", "-t", "tree", "-w", "/dev/null").stdout.strip()
+            c = run(work, "commit-tree", tree, "-m", "amux land lease\n\nholder=%s:%s\nholder_start=%s\nlane=peer-lane\ntaken_at=1\n"
+                    "expires_at=%d" % (host, pid or sleeper.pid, started if start is None else start, time.time() + ttl)).stdout.strip()
+            run(work, "push", "-q", "--no-verify", "-f", "origin", c + ":refs/amux/land-lock/main")
+
+        def direct(n, subject=None, **env):
+            write(work, "src/lease.txt", "%s\n" % n)
+            commit(work, subject or "feat: lease %s" % n, "src")
+            t0 = time.time()
+            r = run(work, "push", "origin", "main", env=dict(base_env, **env))
+            return r, time.time() - t0
+        lease()
+        r, took = direct(1, AMUX_LAND_LEASE_WAIT_S="7")
+        check("a direct push waits for the land that holds main, up to the bound, then goes in",
+              (r.returncode, took >= 7, "ended=bound" in r.stderr), (0, True, True), r.stderr)
+        check("it says who it waits for", "peer-lane is landing on main" in r.stderr, True, r.stderr)
+        rel = threading.Timer(3, lambda: subprocess.run(["git", "--git-dir=" + origin, "update-ref", "-d", "refs/amux/land-lock/main"]))
+        rel.start()
+        r, took = direct(2, AMUX_LAND_LEASE_WAIT_S="100")
+        check("and goes in as soon as the lease is released", (r.returncode, took < 60, "ended=released" in r.stderr), (0, True, True), r.stderr)
+        waited = lambda r: "push_waited_for_lease" in r.stderr
+        r, _ = direct(3)
+        check("no lease, no wait", (r.returncode, waited(r)), (0, False), r.stderr)
+        lease(ttl=-5)
+        r, _ = direct(4)
+        check("an expired lease is not waited for", (r.returncode, waited(r)), (0, False), r.stderr)
+        lease(start="Thu Jan  1 00:00:00 1970")
+        r, _ = direct(5)
+        check("nor one whose process is gone and its pid reused", (r.returncode, waited(r)), (0, False), r.stderr)
+        lease(pid=os.getpid(), start="")
+        r, _ = direct(6)
+        check("nor the one the push runs under", (r.returncode, waited(r)), (0, False), r.stderr)
+        lease()
+        r, _ = direct(7, AMUX_LAND_HOLDER_PID="1")
+        check("a land's own push never waits", (r.returncode, waited(r)), (0, False), r.stderr)
+        r, took = direct(8, subject='Revert "feat: lease 7"')
+        check("a revert goes at once, and the log says so", (r.returncode, "secs=0 ended=revert" in r.stderr), (0, True), r.stderr)
+        run(work, "push", "-q", "--no-verify", "origin", ":refs/amux/land-lock/main")
+        sleeper.kill()
+        check("no private ref is left behind", run(work, "for-each-ref", "refs/amux/land-lock-seen/").stdout, "")
+
         # [owner] path: needs the owner's approval of this exact diff. The pushed
         # hook reads the account's real global scope, which this test cannot
         # redirect by design: where the owner turned approval off, it just lands.

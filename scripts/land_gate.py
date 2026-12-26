@@ -4206,6 +4206,91 @@ def pre_push(a):
     return 1
 
 
+def main_lease(repo):
+    """The live lease another land holds on main: {holder, lane, taken_at, ...}, or None. None too for a lease that
+    has expired, one this machine's own dead process left, and the one the push itself runs under. `amux land`
+    writes it (_land_rl_commit) and renews it every 300 s, so its sha changes and its holder does not."""
+    ref = "refs/amux/land-lock/main"
+    seen = "refs/amux/land-lock-seen/main-%d" % os.getpid()
+    if not git(repo, "ls-remote", "origin", ref, check=False, timeout=30).strip():
+        return None
+    try:
+        git(repo, "fetch", "-q", "--no-tags", "origin", "+%s:%s" % (ref, seen), check=False, timeout=30)
+        body = git(repo, "log", "-1", "--format=%B", seen, check=False)
+    finally:
+        git(repo, "update-ref", "-d", seen, check=False)
+    got = dict(l.split("=", 1) for l in body.splitlines() if "=" in l)
+    if not got.get("expires_at", "").isdigit() or int(got["expires_at"]) <= time.time():
+        return None
+    host, _, pid = got.get("holder", "").rpartition(":")
+    if host == socket.gethostname().split(".")[0] and pid.isdigit():
+        started = sh(["ps", "-o", "lstart=", "-p", pid], check=False).stdout.split()
+        if not started or got.get("holder_start") and started != got["holder_start"].split():
+            return None
+        up = os.getpid()   # a push started by the holder must never wait for the holder
+        while up > 1:
+            if up == int(pid):
+                return None
+            up = int(sh(["ps", "-o", "ppid=", "-p", str(up)], check=False).stdout.strip() or 0)
+    return got
+
+
+def wait_for_lease(a):
+    """A direct push to main lets a land that holds the lease finish first, for AMUX_LAND_LEASE_WAIT_S (120) at
+    most, then goes on. On 2026-12-26 one landed under a batch's lease: four lands composed, regenerated and
+    prechecked again, about 5 minutes. It waits for that one land and not for the next. A land's own push, a
+    revert and a push made while main's `gate` is red do not wait."""
+    if os.environ.get("AMUX_LAND_HOLDER_PID"):
+        return
+    try:
+        most = min(240.0, float(os.environ.get("AMUX_LAND_LEASE_WAIT_S") or 120))
+    except ValueError:
+        most = 120.0
+    if most <= 0:
+        return
+    t0, first, why = time.time(), None, "released"
+    try:
+        repo = git(".", "rev-parse", "--show-toplevel").strip()
+        first = main_lease(repo)
+        if not first:
+            return
+        said = git(repo, "log", "--format=%s%n%b", "%s..%s" % (a.remote, a.local), check=False) if a.remote.strip("0") else ""
+        if re.search(r"^(Revert \"|This reverts commit )", said, re.M):
+            why = "revert"
+        elif main_gate_red(repo):
+            why = "main_red"
+        else:
+            sys.stderr.write("amux pre-push: %s is landing on main; this push waits for it, %d s at most "
+                             "(AMUX_LAND_LEASE_WAIT_S=0 does not wait)\n" % (first.get("lane") or first.get("holder"), most))
+            who = (first.get("holder"), first.get("taken_at"))
+            while True:
+                left = most - (time.time() - t0)
+                if left <= 0:
+                    why = "bound"
+                    break
+                time.sleep(min(left, 5))
+                now = main_lease(repo)
+                if not now or (now.get("holder"), now.get("taken_at")) != who:
+                    break
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+        why = "unmeasured:%s" % type(e).__name__
+    line = "verdict=push_waited_for_lease secs=%d ended=%s holder=%s lane=%s" % (
+        time.time() - t0, why, (first or {}).get("holder", "-"), (first or {}).get("lane", "-"))
+    log(line)
+    sys.stderr.write("amux pre-push: the wait for the land on main is over (%s). If main moved, git refuses this push: "
+                     "fetch, rebase and push again\n" % line)
+
+
+def main_gate_red(repo):
+    """Whether the newest finished `gate` run on main failed. Unreadable is no: the wait is short and bounded."""
+    slug = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", git(repo, "remote", "get-url", "origin", check=False).strip())
+    if not slug:
+        return False
+    r = sh(["gh", "api", "repos/%s/actions/workflows/gate.yml/runs?branch=main&status=completed&per_page=1" % slug.group(1),
+            "-q", ".workflow_runs[0].conclusion"], check=False, timeout=15)
+    return r.returncode == 0 and r.stdout.strip() == "failure"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--head", default="HEAD")
@@ -4221,7 +4306,10 @@ def main():
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     if a.pre_push:
-        return pre_push(a)
+        rc = pre_push(a)
+        if rc == 0:
+            wait_for_lease(a)
+        return rc
     if a.receipts:
         return receipts(a)
     if a.resolve:
