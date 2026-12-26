@@ -40202,7 +40202,7 @@ async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response
         .store
         .read_async(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, command FROM schedules WHERE enabled=1 AND instr(command, ?1) > 0",
+                "SELECT id, command FROM schedules WHERE enabled=1 AND deleted IS NULL AND instr(command, ?1) > 0",
             )?;
             let rows = stmt.query_map([&old_s], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             Ok(rows

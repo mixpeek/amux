@@ -3644,7 +3644,7 @@ fn intent_worker_load(conn: &Connection, lane: &str) -> anyhow::Result<(i64, i64
     let open: i64 = conn.query_row(
         "SELECT COUNT(*) FROM issues WHERE session=?1 AND deleted IS NULL AND COALESCE(archived,0)=0 \
          AND status IN ('todo','doing','needsyou','review')", [lane], |r| r.get(0))?;
-    let scheds: i64 = conn.query_row("SELECT COUNT(*) FROM schedules WHERE session=?1 AND enabled=1", [lane], |r| r.get(0))?;
+    let scheds: i64 = conn.query_row("SELECT COUNT(*) FROM schedules WHERE session=?1 AND enabled=1 AND deleted IS NULL", [lane], |r| r.get(0))?;
     let last_msg: Option<i64> = conn.query_row("SELECT MAX(ts) FROM cmd_history WHERE session=?1", [lane], |r| r.get(0))?;
     Ok((open, scheds, last_msg))
 }
@@ -13592,6 +13592,15 @@ mod tests {
         assert_eq!((open, scheds), (1, 0));
         let (open, _, last) = intent_worker_load(&conn, "nobody-at-all").unwrap();
         assert_eq!((open, last), (0, None));
+        // Deleting a schedule keeps its row and its enabled flag. On 2026-12-26 one
+        // deleted that morning held a finished worker open (748 such rows on the host).
+        store.write(|c| {
+            for (id, deleted) in [("SCHED-kept", None), ("SCHED-gone", Some(5i64))] {
+                c.execute("INSERT INTO schedules (id,title,session,command,enabled,created,updated,deleted) VALUES (?1,?1,'w','x',1,0,0,?2)", rusqlite::params![id, deleted])?;
+            }
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        assert_eq!(intent_worker_load(&store.read().unwrap(), "w").unwrap().1, 1, "a deleted schedule is no work left");
     }
 
     #[tokio::test]
