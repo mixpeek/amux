@@ -331,9 +331,11 @@ Each is built once and used by reference, never copied, so work on one part pays
 
 ### A25. Every stage of work is an event
 
-Work moves through a pipeline of any number of stages, named by whoever set it up (owner, 2026-12-26). Each
+Any work is a pipeline: a release, a month-end close, a contract, a hire (owner, 2026-12-26: "anything can be
+part of a pipeline"). The worker sets out its stages first, from the task or a template, any number of them, each
+with a way to tell that it is done, and is told as each one happens so it can drive the work to the end. Each
 change of stage is one event, written once by the part that did it: a worker's hook, git, the gate, a runner,
-the builder, Analytics. It says when it happened, whose work it is, which request it serves and, when the work
+the builder, email, a file, a signature, Analytics. It says when it happened, whose work it is, which request it serves and, when the work
 waits, what it waits for. A worker's status, its card, Pipelines and every wake read those events. None of
 them works out a stage of its own from logs, timers or terminal text.
 

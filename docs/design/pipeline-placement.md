@@ -1,9 +1,40 @@
-# Pipelines that choose where they run and see a release through
+# Pipelines for any work, seen through to the result
 
 Asked by the owner, 2026-12-26 (MSG-168714, and four follow-ups the same evening). Status: plan, nothing here is built. It is the detail of
 step 6 in `platform-plan.md`, which stays the one plan. What exists: `pipelines.md` (the view),
 `amux-box.md` (boxes and places), `land-runner-pool.md` (runners), `apps-cicd.md` (App releases),
 `analytics.md`. Vision: A1, A2, A3, A5, A8, A11, A17, A19, A22, A24, A25.
+
+## Any work is a pipeline
+
+The owner, 2026-12-26: "anything can be part of a pipeline ... each of these are verifiable steps no different than code and the
+worker has hooks to receive each one as they happen so it can drive to completion."
+
+A pipeline is the steps a piece of work takes, each with a way to tell that it is done. The worker sets them out first, then is told
+as each one happens. Code is one template. An accountant's month-end is another:
+
+| Step | Done when | How amux hears | If it does not happen |
+|---|---|---|---|
+| Make the workbook | It opens, and has the sheets the template names | The file is saved (*to add*) | The worker goes on |
+| Enter the month | Totals match the bank's export to the cent. Code checks it | The sheet changes (*to add*) | It names the rows that differ |
+| Email the boss | The message left, with that version attached | The send is approved and sent (*to add*) | Held for the owner, as every outside email is |
+| Boss approves | A reply from the boss's address that approves **that version** | `email.received`, live today | A reminder after two days, drafted for the owner's yes |
+| Post it | The books show the entry | The connector's answer | Stops and says what was refused |
+| Result | The month is closed, and how long it took | The last step | |
+
+Nothing here is special to accounting, and nothing in amux knows what a month-end is. The same stages, events, strip, board and stall rules serve both.
+
+- **Ways a step can be checked:** code runs a test; a file, sheet or record holds what it should; someone outside answers; a named
+  person approves; a time passes; a number in Analytics moves; or a worker judges it, which is marked as a judgment.
+- **An approval is for one version.** If the workbook changes after the boss says yes, that step opens again (A19).
+- **An outside answer is a message, never a command.** A reply is matched by its sender and thread. A worker may read what it means, and
+  where money or a signature follows, a person confirms it.
+- **Events that exist:** email received, a CRM deal's stage, a meeting booked, a reply sorted, a call finished, a Slack or LinkedIn message, a card moved.
+  **To add:** email held, approved and sent; a file, sheet or table changed; a document signed; a payment made. All come from features amux has.
+- **Templates** ship for code, a website, an App, month-end, a contract, a sales deal, a hire and a research report. Each is an artifact to fork.
+  A worker offers to save a pipeline as a template when it has gone well three times.
+
+Placement, images and boxes below apply to steps that run on a machine. A step that waits for a person needs none of them.
 
 ## The plan in short
 
@@ -85,14 +116,40 @@ not read it, so installing that draft would switch every land over at once.
 
 ### Any number of stages
 
-A pipeline is an ordered list of stages that the owner or an allowed worker names. The model is on main already:
+A pipeline is an ordered list of stages that the owner or an allowed worker names, for any kind of work. The model is on main already:
 `amux-core/src/workflow.rs` gives each board column a free name, an order, a gate, a target time and a place to go
 on failure. A pipeline stage is the same thing with a place, an image and a command. It is extended there; no
 second model is made.
 
-The name is free, and a fixed **role** tells amux how to treat it: `write`, `check`, `review`, `build`, `land`,
-`deploy`, `rollout`, `watch`, `result`, `approve` or `custom`. A pipeline with "Legal reads it" between staging and
+The name is free, and a fixed **role** tells amux how to treat it: `make`, `check`, `review`, `approve`, `send`,
+`wait`, `build`, `land`, `deploy`, `rollout`, `watch`, `result` or `custom`. A pipeline with "Legal reads it" between staging and
 canary works with no code change. Stages may run side by side, and one may need several others.
+
+### The worker sets the stages from the task
+
+The owner, 2026-12-26: "pipeline stages should also be assembled by the worker based on the task you give it."
+
+1. **It reads the task and names the stages,** starting from the closest starting pipeline. A question gets one stage,
+   "Answer". A site change gets the "Site or App" stages. A contract gets "Draft, Legal reads it, Signed". The person
+   sees the strip with the first reply and can change it.
+2. **Code checks the plan before it counts.** Stages the repository or the owner requires (checks, review, approvals) are
+   added back if they are missing. A worker may add stages. It may drop only optional ones.
+3. **It may change the plan as it learns,** as a new version with a reason. A stage that has passed is never removed.
+4. **Each stage says how it ends:** a check that code can run where there is one, else a person or a named reviewer.
+
+**The last stage tells a scratch worker when to go.** Today one closes after sitting idle, and only where a limit is set, so
+amux guesses from silence. With stages it knows:
+
+| The strip shows | A scratch worker |
+|---|---|
+| The last stage passed, nothing queued for it, no question open, no job of its own running | Closes itself, keeps its conversation, and gives back its folder and machine |
+| Waiting on a machine, a line or a canary | Shuts down and costs nothing. The next event that needs a decision starts it again |
+| Waiting on a person | The same, and the answer starts it again |
+| A stage failed | Stays, and is told why |
+| No stages were ever set | Keeps today's idle limit |
+
+A message reopens a closed one, as now. A worker that is not scratch goes to its next task instead of closing. Unlanded
+commits always keep it.
 
 ### One event for each step
 
@@ -114,6 +171,7 @@ place, the image, who wrote it, the time it happened, the time amux heard, and w
 | Runners and boxes | Start, every 30 s, end | Which machine, still alive, use, answer |
 | The builder | Swap and health check | Live |
 | Analytics | Rollout steps and guards | Share, numbers, held or rolled back |
+| Email, files, sheets, CRM, signatures, calls | The feature itself, when the thing happens | Sent, answered, changed, signed, booked |
 
 - **The hooks are installed already** and keep their events on disk through an outage (`native-status.py`). This adds the
   change and the stage to them. No worker has to remember to report.
@@ -130,12 +188,30 @@ place, the image, who wrote it, the time it happened, the time amux heard, and w
 | Where | Shows |
 |---|---|
 | **Worker status** | Two things side by side: what the worker is doing, and where its work is. "Idle. Canary at 10%, 4 h left" |
-| **Board** | The card carries the same stage. It moves by role: `write` is Doing, `check` and `review` are Review, landed is Done, and Verified comes only after `watch` passes. A stage may have its own column. The event is the evidence a gate asks for |
+| **Board** | The card carries the same stage. It moves by role: `make` is Doing, `check` and `review` are Review, landed or sent is Done, and Verified comes only after the last check on the real result passes. A stage may have its own column. The event is the evidence a gate asks for |
 | **Pipelines** | The timeline, from real starts and ends |
 | **Analytics** | Marks on charts, and time and cost for each stage |
 
 A card with several changes shows the one furthest behind. A card moved by a person stays where they put it, and the
 stage still shows. A worker with its board turned off has its stage in status alone.
+
+**One component draws it everywhere.** The dot says what the worker is doing, and the strip how far its work has got, for any number
+of stages. `_stageStripHtml` and `_workerJourneyHtml` in the dashboard are used on Home, the worker card and the worker's
+page. They read today's three landing steps now and the events when step 1 lands. Board cards and Pipelines rows come next.
+
+### Knowing where the work is, whatever happens
+
+| Need | How |
+|---|---|
+| **The worker always knows** | At the start of a turn it gets one short line from the record: "Change 3 of 4: canary 10%, holding, next decision at 14:20". It is computed, and sent only when it changed. `amux where` prints it at any time |
+| **It survives a compaction, a restart or a handover** | The record is on the server, never in the conversation. A new conversation or a successor reads the same line |
+| **Nothing is lost** | Events are saved on disk before they are sent, and sent again until answered, as the status hooks do today |
+| **Nothing counts twice** | Each has an id. A repeat changes nothing, and an older try cannot overwrite a newer one |
+| **No stage is left without someone** | A stage always has one owner: a machine with a lease, a named person or a worker. When a lease ends, the stage goes back in line |
+| **amux restarts in the middle** | It rebuilds each change from its events, then asks git, the runners and Analytics what is true now. The outside answer wins, and the difference is logged |
+| **An action happens once** | Landing, deploying and raising a share carry the change's version. A second copy of the same request gets the first answer |
+
+One writer decides stage moves on the server. Workers, hooks and runners send what they saw, and none sets the stage itself.
 
 ### What counts as stalled
 
@@ -263,9 +339,30 @@ A job is the exact commit, the stage's command, an image, the inputs, limits and
 - The three routes in `land_gate.py` (pool, light, hosted Rust) become adapters behind this. Their rules on
   trust and on "no answer" are the ones kept.
 
+## Everything a stage makes is an artifact
+
+A18 and A19 apply here with nothing new to invent. Each thing has one id and carries its owner, versions, grants and where it came from.
+
+| Thing | As an artifact | So it can be reused |
+|---|---|---|
+| Pipeline definition | Versioned, forked, shared by grant | A team forks "Careful" and keeps getting its updates |
+| A stage | Used by name from many pipelines | One better "Browser check" improves every pipeline that uses it (A24) |
+| Image | Already above | One image for a gate, a box and a worker |
+| Build output | Its hash is its version | Staging, canary and production run the same bytes. Rolling back is picking an earlier version |
+| Screenshots, videos, reports | Opened by the viewer that exists (`artifact-embeds.md`) | Shown on the change, the card, in a message or in an App |
+| Result | What moved, with its chart | The next worker reads what was learned before it starts |
+
+- **Lineage runs the whole way:** message, change, build, image, release, result, in both directions.
+- **Evidence stays evidence.** `artifact-embeds.md` keeps logs and proofs apart from artifacts, and so does this: a log belongs to its
+  stage, and a report someone would open again is an artifact.
+- **It needs platform step 2** (one id and one permission check). Until then these use the ids they have, and each is listed in the
+  migration, so no private store is left behind.
+
 ## What GitHub Actions does, and what to take
 
-Read from GitHub's documentation on 2026-12-26, and from the records of 114 of our own runs. Where a page did not say, this says so.
+From three sources on 2026-12-26: GitHub's documentation, the records of 114 of our own runs, and its screens opened on our own
+public repository. The screens were read **signed out**: the run list, search, a run, its graph, and a job. Logs, re-run, the form for a
+manual run, deployment reviews and metrics need a sign-in, so those rows come from the documentation alone.
 
 ### How it works
 
@@ -290,6 +387,22 @@ it `needs` are done, then for a runner whose labels match, then does its **steps
 **What it does not do:** its pages give no reason for a queued job, only an average queue time; no page describes running a workflow
 locally; a manual run needs the file on the default branch first; and a release ends at "deployed", with no word on
 whether it worked for people.
+
+### What its screens showed, on our own runs
+
+| Seen | What it teaches |
+|---|---|
+| A run titled "land 903ce39dfd10-50893-hosted", by a bot | The title has to be the change and the person who asked. Ours have both |
+| Five queued runs, one for 18 minutes, each saying only "Queued" | No reason, no place in line, no time left. This is the biggest gap to fill |
+| A failed run: 6 errors, each "Process completed with exit code 100" | Eight shards ran and none says which test failed. The top line must be the test and its message |
+| The failed run's graph: jobs that need each other in columns, shards folded into one box, times on each | Clear at 17 jobs. **Take** the folding. Our strip opens into this |
+| Skipped jobs drawn like the others, "0s" | Fold what did not run into one line that says why |
+| "Total duration 50m 54s" with no split | Say how much was waiting and how much was work |
+| The same Node warning three times on a green run | Group the same notice and count it |
+| Build outputs with size and hash on the run page | **Take.** Ours open in the viewer and link to where they went |
+| 30 workflows in the side list, three of them old trials | A list by file name grows for ever. Ours is by change, with pipelines behind it |
+| Filters for workflow, event, status, branch and person, a search box, and refresh every 30 s | **Take** the filters, which Pipelines has. Ours updates from events |
+| Moving between a job and the run keeps the job list beside you | **Take** |
 
 ### Its screens, and ours
 
@@ -424,6 +537,15 @@ reading its answer.
 the change, the worker and the version. So a release is a mark on every chart, results can be split by version, and
 pipeline time and cost are charts like any other. Pipelines links to the chart and keeps no copy (A10).
 
+**The same tab, projects and flags are used.** No second store is made:
+
+- Each workspace gets one **Pipelines project** in Analytics, made by itself like an App's. Every stage event goes there, so land
+  time, waits, cost and pass rate are saved charts anyone can change, share or put on a dashboard.
+- A release also writes a mark into **the project of the thing released** (the site or the App), with its version. "Did signups
+  move after this?" is a normal question in that project.
+- **A stage can wait on any saved chart:** "signups a visitor, at least as good as the old version".
+- The Pipelines project holds no message text, code or log lines, only names, times, results and cost.
+
 **The worker that wrote the change owns its rollout.** This extends today's deploy wake:
 
 1. **Before release** it states the goal, the guards and how long to wait. Example: "GitHub clicks go up;
@@ -499,7 +621,8 @@ One owner for all of it. Each step ends live, with an off switch, and with the o
 | Step | Build | Done when |
 |---|---|---|
 | 0 | Settle the overlap: stop the draft, take the machines lane's `choose`. Set Modal prices; make the daily limit count every provider and refuse an unknown price | A box over the limit is refused on Modal and on Google Cloud |
-| 1 | **Stages and events.** The stage model, the events, hooks that carry the change and stage, true start and end times, the new stall rules. Worker status and board read them. The log and lock readers are deleted | On 200 changes, every time is within 5 s of its source and no stage is longer than its total. 50 staged waits and stalls are all named right. A 12-stage pipeline shows the same stage in status, board and Pipelines |
+| 1 | **Stages and events.** The stage model, the events, hooks that carry the change and stage, true start and end times, the new stall rules. Worker status and board read them. The log and lock readers are deleted | On 200 changes, every time is within 5 s of its source and no stage is longer than its total. 50 staged waits and stalls are all named right. A 12-stage pipeline shows the same stage in status, board and Pipelines. amux is killed 100 times in the middle of a change and no stage is lost or done twice |
+| 1b | **Stages from the task**, and scratch workers that close on their last stage | On 50 real past tasks a person accepts the stages unchanged on 40. No worker closes with unlanded work, an open question or a running job |
 | 2 | The job contract, bare job boxes on Modal, `amux image connect` and `preload` | **Proof steps 1 to 4** |
 | 2b | Boxes as GitHub runners in the `amux-land` group, started by hand, 2 at most | **Proof step 4b**; then the line clears faster with two more runners, measured over a day |
 | 3 | Page errors, results by version, the rollout controller, the worker's loop | **Proof steps 5 to 11, and the first break** |
@@ -508,10 +631,25 @@ One owner for all of it. Each step ends live, with an off switch, and with the o
 | 6 | The meta model, in shadow, then kept or dropped on its numbers | It beats step 5 on 500 replayed lands it was not tuned on, or it is removed |
 | 7 | Images made by workers, private registries, scanning, cleanup | A worker makes one, another worker reuses it, and removal of a grant stops it |
 | 8 | The change page, the stage editor, import of GitHub workflows, and the three starting pipelines, for amux, Apps and outside repositories | One App and one outside repository each release through "Careful"; five people find why a change waits in under 10 seconds |
+| 8b | The missing events for email, files, sheets and signatures, and the first templates outside code | **The month-end above runs from the first message to closed** on a test company, with the "boss" answering late, saying no once, and the workbook changed after a yes |
 | 9 | Delete the old switches: `AMUX_LAND_GATE_CI_RUST`, `..._HOSTED_RUST`, `..._LIGHT_HOSTED`, `AMUX_BOX_PLACE` | None is read anywhere; each was mapped to the new settings first |
 
 Steps 4 and 7 can go beside 3 and 5. A security review comes before step 2 runs a change's code in a box or 2b registers a runner, before
 step 3 lets a worker raise a share, and before step 7 takes private registries.
+
+## Gaps found on the last pass
+
+Not asked for, and each would hurt later:
+
+1. **Stopping everything.** One "Hold all releases" switch for the workspace. Rollbacks still work while it is on.
+2. **Two releases of one thing at once.** A canary has the site or App to itself. The next change waits and says for whom.
+3. **Changes to data.** Each such stage names its undo, or says there is none, and then a person approves it.
+4. **Secrets for staging.** Each environment has its own, and a stage sees only its environment's.
+5. **amux as the thing being released.** If a bad amux version stops the server, the builder outside it must still roll back. It does today, and
+   that part stays outside the new system.
+6. **Phones.** The change page and its Hold and Roll back buttons are designed for a phone first.
+7. **How long things are kept.** Events for a year, heartbeats for a day, logs for 30 days, outputs for as long as a version can be rolled back to.
+8. **Telling people.** A person hears about their own release when it is live, held or rolled back, and about nothing in between.
 
 ## Scores
 
