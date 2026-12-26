@@ -56,6 +56,8 @@ def _weight(files, repo):
     import land_gate as g
     if not files or not os.access(g.PREBUILT_SERVER, os.X_OK):
         return "build"   # nothing to judge, or no built server for the e2e leg to borrow
+    if g.is_sparse(repo):
+        return _weight_sparse(g, files, repo)
     pkgs = g.crate_pkgs(repo)
     if not pkgs and any(f.startswith("crates/") for f in files):
         return "build"   # no crate list to judge a crate's files by
@@ -67,6 +69,26 @@ def _weight(files, repo):
     if any(g.SERVER_INPUT.match(f) for f in files):
         return "build"
     return "light"
+
+
+def _weight_sparse(g, files, repo):
+    """The weight where the checkout leaves files out. It may hold no crates/, and then no Rust test
+    reads anything: on 2026-12-26 a site change was weighed light, and GitHub's machine, with the whole
+    tree, picked Rust tests for it. One search of the committed Rust sources (7 to 9 s on this Mac at
+    load 80; writing them out took 186): rust_filter picks a test for a file outside crates/ only when
+    a source names it, so a name found nowhere is light. A name found is `build`, which may be too much."""
+    if any(f.startswith("crates/") or g.SERVER_INPUT.match(f) for f in files):
+        return "build"
+    names = sorted({os.path.basename(f) for f in files if not f.endswith(".rs")})
+    if not names:
+        return "light"
+    if len(names) > 500:
+        return "build"
+    r = subprocess.run(["git", "-C", repo, "grep", "-q", "-F", *[a for n in names for a in ("-e", n)], "HEAD", "--",
+                        "crates/**/*.rs"], capture_output=True, text=True, timeout=300)
+    if r.returncode > 1:
+        raise RuntimeError("git grep: " + r.stderr.strip()[-200:])
+    return "light" if r.returncode else "build"
 
 
 def main(argv):
