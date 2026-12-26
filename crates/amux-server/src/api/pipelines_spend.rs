@@ -83,6 +83,9 @@ pub(crate) struct Cost {
     pub worker: String,
     pub repo: String,
     pub measured: bool,
+    /// What it paid for, in words, and the commit it was for.
+    pub what: String,
+    pub sha: String,
 }
 
 /// What one check cost, from its time on a GCP runner and that runner's rate. None when it did
@@ -117,7 +120,7 @@ pub(crate) fn costs(receipts: &[Receipt], repo: &str, rates: &Value, runner: &dy
     let mut out = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for r in receipts.iter().filter(|r| r.at >= from && r.at <= now) {
-        let cost = |usd: f64, location, stage, measured| Cost { at: r.at, usd, location, stage, worker: r.worker.clone(), repo: repo.to_string(), measured };
+        let cost = |usd: f64, location, stage, measured| Cost { at: r.at, usd, location, stage, worker: r.worker.clone(), repo: repo.to_string(), measured, what: r.subject.clone(), sha: r.head.clone() };
         if let Some(usd) = r.review_usd {
             out.push(cost(usd, "review", "review", true));
         }
@@ -140,7 +143,7 @@ pub(crate) fn costs(receipts: &[Receipt], repo: &str, rates: &Value, runner: &dy
     for w in midnights.windows(2).filter(|_| pooled) {
         let (a, b) = (w[0].max(from), w[1].min(now));
         let part = |x: i64, y: i64| (b.min(y) - a.max(x)).max(0) as f64 / month_s;
-        let standing = |usd: f64, location, stage| Cost { at: a, usd, location, stage, worker: String::new(), repo: repo.to_string(), measured: false };
+        let standing = |usd: f64, location, stage| Cost { at: a, usd, location, stage, worker: String::new(), repo: repo.to_string(), measured: false, what: if location == "gke" { "Runner disks, all day".into() } else { "The standing server, all day".into() }, sha: String::new() };
         let disks = part(GKE_FROM, i64::MAX) * rate("gke_disks") * rate("gke_disk_gib") * rate("gke_disk_usd_gib_month");
         let hetzner = part(hetzner_from, GKE_FROM) * rate("hetzner_usd_month");
         if disks > 0.0 {
@@ -232,6 +235,8 @@ pub(crate) struct Inputs<'a> {
     pub private: Option<bool>,
     pub landed_7d: usize,
     pub failed_7d: usize,
+    /// One day, from and to, to list every cost of.
+    pub day: Option<(i64, i64)>,
 }
 
 /// What this leaves out, in the words the view shows.
@@ -280,6 +285,12 @@ pub(crate) fn report(i: &Inputs) -> Value {
         let of = |l: &str| cents(sum(rows.iter().filter(|c| c.at >= w[0] && c.at < w[1] && c.location == l)));
         json!({"at": w[0], "gke": of("gke"), "hetzner": of("hetzner"), "review": cents(sum(review.iter().filter(|c| c.at >= w[0] && c.at < w[1])))})
     }).collect();
+    // Every cost of one day. Rounded one by one, so the total is of the unrounded.
+    let of_day = i.day.map(|(a, b)| {
+        let mut v: Vec<&Cost> = rows.iter().filter(|c| c.at >= a && c.at < b).collect();
+        v.sort_by(|x, y| y.usd.total_cmp(&x.usd));
+        json!({"at": a, "total": cents(sum(v.iter().copied())), "n": v.len(), "rows": v.iter().map(|c| json!({"what": c.what, "sha": c.sha, "worker": (i.current)(&c.worker), "location": c.location, "at": c.at, "usd": cents(c.usd)})).collect::<Vec<_>>()})
+    });
     let (month, elapsed) = (since(i.clock.month), (i.clock.now - i.clock.month).max(1) as f64);
     let spent_7d = since(week);
     json!({
@@ -293,7 +304,7 @@ pub(crate) fn report(i: &Inputs) -> Value {
         "landed_7d": i.landed_7d, "failed_7d": i.failed_7d,
         "by_location": locations, "by_stage": split(&|c| vec![c.stage.to_string()]), "by_repo": split(&|c| vec![c.repo.clone()]),
         "by_worker": split(&|c| owned(c, vec![(i.current)(&c.worker)])), "by_group": split(&|c| owned(c, { let g = (i.groups)(&c.worker); if g.is_empty() { vec!["no group".into()] } else { g } })),
-        "days": days, "rates": rates, "left_out": LEFT_OUT, "budgets": standing(&conf, &all, i, true),
+        "days": days, "of_day": of_day, "rates": rates, "left_out": LEFT_OUT, "budgets": standing(&conf, &all, i, true),
     })
 }
 
