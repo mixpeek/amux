@@ -1989,7 +1989,7 @@ fn backend_of_cfg(cfg: &EnvFile) -> String {
 fn session_backend(name: &str) -> String {
     backend_of_cfg(&parse_env(name))
 }
-fn iterm2_id(cfg: &EnvFile) -> String {
+pub(crate) fn iterm2_id(cfg: &EnvFile) -> String {
     cfg.get_or("CC_ITERM2_SESSION_ID", "").trim().to_string()
 }
 
@@ -10483,7 +10483,7 @@ pub(crate) async fn cmd_hist_record_with_id(
     msg_row_id.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-async fn link_queued_message(state: &AppState, session: &str, row_id: i64, queue_id: &str) {
+pub(crate) async fn link_queued_message(state: &AppState, session: &str, row_id: i64, queue_id: &str) {
     if row_id <= 0 || queue_id.is_empty() {
         tracing::warn!(
             session,
@@ -11911,6 +11911,42 @@ pub(crate) async fn send_dedup_gate(state: &AppState, name: &str, msg_id: &str) 
     ))
 }
 
+/// [`send_dedup_gate`] for a message whose words are at hand. An attempt that died with its
+/// server left a reservation and no receipt, and the retry was refused for good with "inspect
+/// the worker terminal": the client held a request amux had never typed (2026-12-26 chaos
+/// run, every kind of worker). The worker's own transcript and screen answer it: there, the
+/// retry is acknowledged; not there, it is sent. When neither can say, it is sent as a
+/// possible repeat (`Ok(true)`). An attempt still running keeps its reservation.
+async fn send_dedup_admit(state: &AppState, name: &str, msg_id: &str, text: &str) -> Result<bool, Box<Response>> {
+    let Some(refusal) = send_dedup_gate(state, name, msg_id).await else { return Ok(false) };
+    if refusal.status() != StatusCode::CONFLICT || text.trim().is_empty() || send_is_in_flight(name, msg_id) {
+        return Err(Box::new(refusal));
+    }
+    let (session, identity) = (name.to_string(), msg_id.to_string());
+    let reserved = state.store.read_async(move |c| Ok(c.query_row(
+        "SELECT ts FROM send_dedup WHERE session=?1 AND msg_id=?2 AND receipt_id IS NULL", [session, identity], |r| r.get::<_, i64>(0))?)).await;
+    let Ok(reserved) = reserved else { return Err(Box::new(refusal)) };
+    // Older than a day: the tail of a transcript cannot reach back, and a repeat that late is a new decision.
+    if now_i64() - reserved > stranded_expire_secs() {
+        return Err(Box::new(refusal));
+    }
+    let (lane, words) = (name.to_string(), text.to_string());
+    let landed = crate::db::interactions::spawn_blocking(move || orphan_landing(&lane, &words, reserved as f64)).await.unwrap_or(OrphanLanding::Unknown);
+    tracing::warn!(target: "amux::message_acceptance", session = name, ?landed, measured = landed != OrphanLanding::Unknown, n_considered = 1,
+        verdict = "interrupted_send_settled", "a retry of a send its server did not survive was settled from the worker's own record");
+    if landed == OrphanLanding::Landed {
+        send_dedup_accept(state, name, msg_id, &send_response_id(name, msg_id)).await;
+        return Err(Box::new(j200(json!({"ok": true, "deduped": true, "id": send_response_id(name, msg_id), "submitted": true, "submission": "confirmed",
+            "message": "it had already arrived before the server restarted"}))));
+    }
+    send_dedup_forget(state, name, msg_id).await;
+    match send_dedup_gate(state, name, msg_id).await {
+        None => Ok(landed == OrphanLanding::Unknown),
+        // Another retry of the same message was first.
+        Some(other) => Err(Box::new(other)),
+    }
+}
+
 // Read the durable acceptance fact without repeating the send or waiting for
 // downstream semantic board intake to finish the original HTTP request.
 pub(crate) fn send_receipt(state: &AppState, name: &str, msg_id: &str) -> Response {
@@ -12702,7 +12738,7 @@ pub(crate) async fn is_running(name: &str) -> bool {
 /// worker may be mid-turn. A start or a wake must act only on `Some(false)`,
 /// because starting a live worker kills it (2026-11-02, a stall under host
 /// pressure read `mem` as stopped, and the send that followed killed it).
-async fn running_measured(name: &str) -> Option<bool> {
+pub(crate) async fn running_measured(name: &str) -> Option<bool> {
     if let crate::api::worker_exec::Dispatch::Handled(r) =
         crate::api::worker_exec::adapter_for_session(name).running(name)
     {
@@ -14992,7 +15028,17 @@ async fn queue_boot_prompt_with_id(
     } else {
         "auto-deliver"
     };
-    match steer_enqueue_idempotent_report(state, name, text, guard, "", &id).await {
+    let mut queued = steer_enqueue_idempotent_report(state, name, text, guard, "", &id).await;
+    // The id is one per boot and text, so the words a person already sent in this boot
+    // ("continue") matched the first one's history and were dropped with a success. A retry
+    // of the SAME message never gets here (`send_dedup_gate`); this is a new request.
+    if origin == SendOrigin::Owner && matches!(&queued, Ok(row) if row.disposition == StableEnqueueDisposition::AlreadyDelivered) {
+        let again = format!("{id}:{}", chrono::Utc::now().timestamp_micros());
+        tracing::info!(session = name, delivery_id = %again, measured = true, n_considered = 1, verdict = "boot_delivery_repeated_words",
+            "a person sent the same words again in one boot; queued as a request of its own");
+        queued = steer_enqueue_idempotent_report(state, name, text, guard, "", &again).await;
+    }
+    match queued {
         Ok(row) => {
             tracing::info!(
                 session = name,
@@ -15135,8 +15181,8 @@ pub(crate) async fn start_with_prompt(state: &AppState, name: &str, prompt: &str
         cmd_hist_record_full(state, name, prompt, "user", author, true, DeliveryMeta::direct()),
         start_until_tmux_answers("api-create", state, name, prompt),
     );
-    if !ok {
-        take_launch_prompt(name);
+    let untaken = take_launch_prompt(name);
+    if !ok || !untaken.is_empty() {
         let (queued, why) = queue_boot_prompt(state, name, prompt, SendOrigin::Owner).await;
         tracing::warn!(session = name, queued, %why, %detail, measured = true, n_considered = 1, verdict = "launch_prompt_queued",
             "the terminal did not start with its prompt; the prompt waits in the queue for the next start");
@@ -15518,9 +15564,12 @@ pub(crate) fn is_schedule_guard(guard: &str) -> bool {
 /// have been continued automatically on the harness level. especially since
 /// its a /goal"). Both reach isolated workers, as owner input. So does a
 /// subscription the owner made, or the worker made for itself (PR #584,
-/// `signals::OWN_SEND_GUARD`); a peer's subscription stays automation.
+/// `signals::OWN_SEND_GUARD`); a peer's subscription stays automation. So does
+/// the continuation of the owner's own request after an infrastructure stop
+/// (`auto-resume:`, owner 2026-12-26: "it gets done no matter what. Scratch workers
+/// or named workers"); `AMUX_AUTO_RESUME=0` turns that off at any scope.
 pub(crate) fn is_owner_configured_guard(guard: &str) -> bool {
-    is_schedule_guard(guard) || guard.starts_with("goal:") || guard == super::signals::OWN_SEND_GUARD
+    is_schedule_guard(guard) || guard.starts_with("goal:") || guard.starts_with("auto-resume:") || guard == super::signals::OWN_SEND_GUARD
 }
 
 pub(crate) async fn deliver_automated(
@@ -16197,6 +16246,23 @@ async fn send_text_inner_bound_body(
     }
     if !out_st.is_empty() && at_resume_picker(&strip_ansi(&out_st)) {
         return (false, "session is in resume picker".into());
+    }
+    // ONE HELD MESSAGE IS NOT CLEARED FOR THE NEXT (2026-12-26 chaos run). A message whose
+    // mid-turn Enter was dropped waits in the input box; the clear below erased it for the
+    // message after it, on every CLI, and both had been answered as accepted.
+    if !from_steering && !text.trim().is_empty() {
+        let held = composer_state(&out_st).typed().is_some_and(|draft| direct_draft_held(name, draft));
+        if held {
+            return match steer_enqueue(state, name, text, park_guard(origin), &current_peer_sender()).await {
+                Ok(id) => {
+                    tracing::info!(session = name, queue_id = %id, measured = true, n_considered = 1, verdict = "send_queued_behind_held_draft",
+                        "an earlier message still waits in the input box; this one is queued behind it");
+                    *queue_id = Some(id);
+                    (true, "queued (steering) — an earlier message is still in the input box; this one goes in after it".into())
+                }
+                Err(why) => (false, block_reason_refused(why, name)),
+            };
+        }
     }
     // The background-conversation manager (opened with `←`) draws its OWN
     // composer over the lane, and it starts a NEW task rather than messaging
@@ -17190,6 +17256,16 @@ async fn send_text_inner_bound_body(
         spawn_direct_draft_idle_submit(name, &text, sent_at, 90.0);
         return held_behind_turn(name, send_outcome(second, generating, true));
     }
+    // TYPED AT A CLI THAT HAD JUST ENDED (2026-12-26 chaos run). An input box that comes back
+    // empty reads as submitted, and so does the bare screen of a CLI killed a moment before:
+    // the send answered "sent" for words no agent ever got.
+    if !from_steering && origin == SendOrigin::Owner && running_measured(name).await == Some(false)
+        && !jsonl_submission_since(name, &text, sent_at)
+    {
+        tracing::warn!(session = name, submission = ?first, measured = true, n_considered = 1, verdict = "send_met_a_dead_cli",
+            "the CLI had ended when the message was typed; the message is queued for its next start");
+        return queue_boot_prompt_with_id(state, name, &text, origin, queue_id).await;
+    }
     if generating {
         // Same safety net for a first-try mid-turn Confirmed (no retry needed
         // but the verdict is equally untrustworthy while the lane is active).
@@ -17244,6 +17320,15 @@ fn direct_draft_watches() -> &'static std::sync::Mutex<std::collections::HashSet
     static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
     W.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Is this composer text a message amux put there and still watches? A long paste is shown
+/// collapsed, so while one is watched the CLI's own marker for it counts too.
+fn direct_draft_held(name: &str, draft: &str) -> bool {
+    let draft: String = draft.split_whitespace().collect();
+    let lane = format!("{name}\u{0}");
+    direct_draft_watches().lock().is_ok_and(|w| w.iter().filter_map(|k| k.strip_prefix(&lane))
+        .any(|text| text == draft || draft.starts_with("[Pastedtext")))
 }
 
 /// Press Enter on a direct message amux pasted mid-turn, at the lane's next
@@ -17477,6 +17562,8 @@ fn spawn_direct_draft_idle_submit(name: &str, text: &str, sent_at: f64, grace_s:
         let started = now_f64();
         let deadline = started + 1800.0;
         let mut redelivered_at: Option<f64> = None;
+        // The last look found the message in the box: when the CLI ends, it ends with it.
+        let mut in_box = false;
         let verdict: &'static str = loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             if now_f64() > deadline {
@@ -17488,8 +17575,16 @@ fn spawn_direct_draft_idle_submit(name: &str, text: &str, sent_at: f64, grace_s:
             {
                 break "direct_draft_confirmed_by_transcript";
             }
-            if !is_running(&name).await {
-                break "direct_draft_lane_stopped";
+            match running_measured(&name).await {
+                Some(true) => {}
+                // Not known is not stopped.
+                None => continue,
+                Some(false) => {
+                    if in_box {
+                        super::request_keeper::draft_lost(&name, &text);
+                    }
+                    break "direct_draft_lane_stopped";
+                }
             }
             let send_lock = session_send_lock(&name);
             let _guard = send_lock.lock().await;
@@ -17509,8 +17604,10 @@ fn spawn_direct_draft_idle_submit(name: &str, text: &str, sent_at: f64, grace_s:
                     if !composer_holds_this_delivery(&draft, &text) {
                         break "direct_draft_changed_by_human";
                     }
+                    in_box = true;
                 }
                 ComposerState::Empty | ComposerState::Placeholder(_) => {
+                    in_box = false;
                     // Only this worker's own transcript can say a message is
                     // missing. With no bound conversation the path is a guess
                     // from the project folder, and in a shared folder that is
@@ -28942,6 +29039,8 @@ struct OrphanedSteeringClaim {
     sender: Option<String>,
 }
 
+const MAYBE_REPEAT: &str = "[amux: the server restarted while this was being sent, so you may have it already. If you do, ignore this copy.]";
+
 #[derive(Debug, PartialEq)]
 enum OrphanLanding {
     Landed,
@@ -28962,15 +29061,13 @@ fn landing_needle(text: &str, chars: usize) -> String {
 /// readable transcript (other providers, missing file).
 fn orphan_landing(session: &str, text: &str, queued_at: f64) -> OrphanLanding {
     let needle = landing_needle(text, 120);
-    if needle.len() < 8 {
-        return OrphanLanding::Unknown;
-    }
-    let Some(path) = session_jsonl_path(session) else { return OrphanLanding::Unknown };
-    let records = iter_jsonl_tail(&path, 8_000_000);
-    if records.is_empty() {
-        return OrphanLanding::Unknown;
-    }
-    if transcript_has_user_text(&records, &needle, queued_at - 60.0) {
+    // Too short to be told from other words ("ok", "go"), or a CLI with no Claude
+    // transcript: only the screen below can say, and it can only say "not here".
+    let records = if needle.len() < 8 { vec![] } else {
+        session_jsonl_path(session).map(|p| iter_jsonl_tail(&p, 8_000_000)).unwrap_or_default()
+    };
+    let read = !records.is_empty();
+    if read && transcript_has_user_text(&records, &needle, queued_at - 60.0) {
         return OrphanLanding::Landed;
     }
     // Pasted but not submitted: re-queueing would type it twice.
@@ -28983,9 +29080,14 @@ fn orphan_landing(session: &str, text: &str, queued_at: f64) -> OrphanLanding {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     match pane {
-        Some(p) if landing_needle(&p, usize::MAX).contains(&landing_needle(text, 40)) => OrphanLanding::Unknown,
-        Some(_) => OrphanLanding::Absent,
-        None => OrphanLanding::Unknown,
+        // Still in the input box: requeued, and the drain submits its own draft instead of
+        // typing it twice (`submit_own_steering_draft`).
+        Some(p) if composer_state(&p).typed().is_some_and(|d| composer_holds_this_delivery(d, text)) => OrphanLanding::Absent,
+        Some(p) if landing_needle(&p, usize::MAX).contains(&landing_needle(text, 40)) =>
+            // On the screen of a CLI with no transcript and out of the input box: it took it.
+            if read || needle.len() < 8 { OrphanLanding::Unknown } else { OrphanLanding::Landed },
+        Some(p) if read || !strip_ansi(&p).trim().is_empty() => OrphanLanding::Absent,
+        _ => OrphanLanding::Unknown,
     }
 }
 
@@ -29075,6 +29177,16 @@ pub fn reconcile_orphaned_steering_claims(conn: &rusqlite::Connection) -> rusqli
                 tracing::warn!(steer_id = %id, session = %session, verdict = "steering_orphan_requeued",
                     measured = true, n_considered = 1,
                     "restart-orphaned steering message is not in the worker's transcript or composer; re-queued for delivery");
+                continue;
+            }
+            // A person's request that may or may not have landed is sent again and says so: a
+            // repeat costs a line, a dropped request costs the work (at least once).
+            OrphanLanding::Unknown if now_f64() - queued_at <= super::request_keeper::KEEP_FOR_S && super::request_keeper::is_persons_request(guard.as_deref().unwrap_or(""), sender.as_deref().unwrap_or(""), text) => {
+                let again = if is_slash_command(text) || text.starts_with(MAYBE_REPEAT) { text.clone() } else { format!("{MAYBE_REPEAT}\n\n{text}") };
+                conn.execute("UPDATE steering_queue SET delivering_since=NULL, text=?2 WHERE id=?1", rusqlite::params![id, again])?;
+                tracing::warn!(steer_id = %id, session = %session, verdict = "steering_orphan_requeued_maybe_repeat",
+                    measured = false, n_considered = 1,
+                    "a restart cut off a person's request and nothing can say whether it arrived; sent again, marked as a possible repeat");
                 continue;
             }
             OrphanLanding::Unknown => {}
@@ -29368,6 +29480,12 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
     let lifecycle_reconcile = stored_live_subagent_lanes(state);
     // Once per sweep, not per lane: one machine, one signed-in account.
     let account_changed_at = observe_claude_account_change(now_i64());
+    // Workers something waits to be typed into: a startup selector there holds the owner's words.
+    let mail: std::collections::HashSet<String> = state.store.read_async(|c| {
+        let mut q = c.prepare("SELECT DISTINCT session FROM steering_queue WHERE delivering_since IS NULL")?;
+        let rows = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }).await.unwrap_or_default();
     for e in entries.flatten() {
         let path = e.path();
         if path.extension().and_then(|x| x.to_str()) != Some("env") {
@@ -29380,16 +29498,21 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         if cfg.get("CC_ARCHIVED") == Some("1") {
             continue;
         }
-        // ISOLATED (AMUX-3232): a raw agent gets no status scrape and no
-        // rate-limit auto-answer. amux does not press keys into a lane whose
-        // whole point is to run untouched. Same skip as archived.
-        if env_flag_on(cfg.get("CC_ISOLATED")) {
+        // ISOLATED (AMUX-3232): a raw agent gets no status scrape. What it does get is its
+        // owner's request carried past an infrastructure stop (owner, 2026-12-26: "it gets
+        // done no matter what. Scratch workers or named workers"): every Home terminal is
+        // isolated, and skipping them here left each one that met a usage limit, a 529 or an
+        // account switch stopped for good. Only the resume below and a selector standing
+        // between the owner's queued words and the CLI; AMUX_AUTO_RESUME=0 turns it off.
+        let raw = env_flag_on(cfg.get("CC_ISOLATED"));
+        if raw && (provider_of(&cfg) != "claude" || !auto_resume_enabled(name) || lane_is_paused(name)) {
             continue;
         }
         if !is_running(name).await {
             continue;
         }
-        if lifecycle_reconcile.contains(name) {
+        let answers = !raw || mail.contains(name);
+        if !raw && lifecycle_reconcile.contains(name) {
             let _ = reconcile_terminal_subagents(state, name).await;
         }
         let pane = tmux_capture_live_frame(name).await;
@@ -29403,7 +29526,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // transition, so skip this lane's remaining state derivation this tick.
         // With the policy `off` we fall through and the selector is stamped
         // input-required below, like any other picker.
-        if resume_mode_action() != "off" && is_resume_mode_prompt(&pane) {
+        if answers && resume_mode_action() != "off" && is_resume_mode_prompt(&pane) {
             let (key, choice) = resume_mode_answer(name);
             let (ok, msg) = send_keys_op(name, key).await;
             tracing::warn!(session = %name, ok, choice, detail = %msg,
@@ -29428,7 +29551,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // the lane's send lock (try_lock: a send in flight answers it itself),
         // since the answer is several keys long. Policy `off` falls through to
         // the input-required stamp below like any other picker.
-        if crate::api::account_switch::parse(&pane).is_some() {
+        if answers && crate::api::account_switch::parse(&pane).is_some() {
             let send_lock = session_send_lock(name);
             if let Ok(_guard) = send_lock.try_lock() {
                 if answer_account_switch_prompt(Some(state), name, &pane, "sweep").await == Some(true) {
@@ -29441,7 +29564,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // lane already approved every command, and this prompt auto-denies in
         // two minutes. Press 1 (Yes) and log the command. Non-yolo lanes and
         // every other prompt are untouched; AMUX_YOLO_AUTO_YES=0 turns it off.
-        if is_yolo_enabled(cfg.get_or("CC_FLAGS", ""), &cfg)
+        if !raw && is_yolo_enabled(cfg.get_or("CC_FLAGS", ""), &cfg)
             && crate::api::prompt_block::yolo_auto_yes_on(cfg.get("AMUX_YOLO_AUTO_YES"))
         {
             if let Some(command) = crate::api::prompt_block::yolo_auto_yes_command(&pane) {
@@ -29482,7 +29605,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // nobody needs to decide.
         let selector_now = !is_rate_limit_menu(&pane) && detect_claude_status(&pane) == "waiting";
         let selector_was = meta_i64(&load_meta(name), "input_required_since") > 0;
-        if selector_now != selector_was {
+        if !raw && selector_now != selector_was {
             update_meta(
                 name,
                 &[(
@@ -29538,7 +29661,8 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // him. Text typed while GENERATING is still exempt (the bar check). With
         // agents live but the parent idle, the same text unchanged for
         // AMUX_STUCK_COMPOSER_AGENTS_GRACE_S (default 600) counts as stuck.
-        let typed_raw = (!send_in_flight
+        let typed_raw = (!raw
+            && !send_in_flight
             && !is_rate_limit_menu(&pane)
             && !selector_now
             && !pane_bar_says_generating(&pane)
@@ -29949,7 +30073,8 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // Answer ONLY the interactive menu (a banner has no selector, and a stray
         // Enter into a working lane injects a newline). The presence-based clear
         // above handles everything else.
-        if menu && rate_limit_action() != "off" {
+        // On a raw terminal a person may be reading the menu: only once its reset has passed.
+        if menu && rate_limit_action() != "off" && (!raw || (reset > 0 && reset <= observed_now)) {
             let (ok, msg) = send_keys_op(name, "Enter").await;
             tracing::warn!(session = %name, ok, detail = %msg, "swept a rate-limit menu — answered 'stop and wait'");
         }
@@ -30026,6 +30151,11 @@ pub async fn steer_deliver_loop(state: AppState) {
                 crate::runtime_jobs::registry::ids::STEER_DELIVER,
             ),
             Err(e) => tracing::warn!(error = %e, "steering delivery tick panicked"),
+        }
+        // Its own task, like the tick above: a panic in it must not end delivery.
+        let st = state.clone();
+        if let Err(e) = crate::db::interactions::spawn(async move { super::request_keeper::tick(&st).await }).await {
+            tracing::warn!(error = %e, "request keeper tick panicked");
         }
         notify_held_wait_loops(&state).await;
         // Time-gated so the 5s steering cadence does not become a 5s fleet-wide
@@ -32959,6 +33089,7 @@ async fn post_dispatch(
                 tracing::info!(session = name, measured = true, n_considered = 1, verdict = "iterm2_stop_refused", "stop refused: the pane is the owner's own");
                 return jresp(StatusCode::CONFLICT, json!({"ok": false, "error": super::iterm2::NOT_OURS_TO_STOP}));
             }
+            super::request_keeper::note_stop_asked(name);
             let st2 = state.clone();
             let n = name.to_string();
             crate::db::interactions::spawn(async move {
@@ -34527,6 +34658,14 @@ pub(crate) fn send_origin_for(origin: &str, name: &str) -> SendOrigin {
     if origin.is_empty() || speaks_for_owner(origin) {
         return SendOrigin::Owner;
     }
+    // A worker's own words to itself are its own transport, isolated or not: `amux land
+    // --detach` reports a refused land this way, and refusing it as automation left every
+    // Home terminal waiting for a wake that had been thrown away (2026-12-26).
+    if origin == name && session_is_isolated(name) {
+        tracing::info!(session = name, verdict = "isolated_send_to_itself", measured = true, n_considered = 1,
+            "an isolated worker took a message from itself (a land's result, its own script)");
+        return SendOrigin::Owner;
+    }
     if origin != name && session_is_isolated(name) && bilateral_peers(origin, name) {
         tracing::info!(origin, target = name, verdict = "isolated_send_from_bilateral_peer", measured = true,
             n_considered = 1, "an isolated worker took a send from a lane both name in CC_PEERS (owner-configured pairing)");
@@ -34901,9 +35040,10 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         return refusal;
     }
     let msg_id: String = body_str(body, "msg_id").trim().chars().take(64).collect();
-    if let Some(response) = send_dedup_gate(state, name, &msg_id).await {
-        return response;
-    }
+    let maybe_repeat = match send_dedup_admit(state, name, &msg_id, &body_str(body, "text")).await {
+        Ok(maybe_repeat) => maybe_repeat,
+        Err(response) => return *response,
+    };
     send_dedup_note_text(state, name, &msg_id, &body_str(body, "text")).await;
     if text.trim().starts_with("/compact") {
         let n = name.to_string();
@@ -34944,6 +35084,9 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         text = no_board_re().replace(&text, "").trim().to_string();
     }
     let orig_text = text.clone();
+    if maybe_repeat && !is_slash_command(&text) {
+        text = format!("{MAYBE_REPEAT}\n\n{text}");
+    }
     let mut origin = String::new();
     // The Chat-tab companion that relayed the owner's words, when it did. The
     // send is delivered as the owner's (origin cleared below), but its row
@@ -35637,8 +35780,8 @@ async fn wake_with_message(state: &AppState, name: &str, headers: &HeaderMap, bo
         return None;
     }
     let msg_id: String = body_str(body, "msg_id").trim().chars().take(64).collect();
-    if let Some(repeat) = send_dedup_gate(state, name, &msg_id).await {
-        return Some(repeat);
+    if let Err(repeat) = send_dedup_admit(state, name, &msg_id, text).await {
+        return Some(*repeat);
     }
     cfg.remove("CC_ARCHIVED");
     if cfg.write(&env_path(name)).is_err() {
@@ -35654,10 +35797,10 @@ async fn wake_with_message(state: &AppState, name: &str, headers: &HeaderMap, bo
         cmd_hist_record_full(state, name, text, "user", &author, true, DeliveryMeta::direct()),
         start_until_tmux_answers("api-wake", state, name, text),
     );
-    let queued = if ok { true } else {
-        take_launch_prompt(name);
-        queue_boot_prompt(state, name, text, SendOrigin::Owner).await.0
-    };
+    // `ok` can also mean it was already up (a shutdown still finishing), and then nothing
+    // opened with the message: the prompt nobody took says so.
+    let ok = take_launch_prompt(name).is_empty() && ok;
+    let queued = ok || queue_boot_prompt(state, name, text, SendOrigin::Owner).await.0;
     tracing::info!(session = name, ok, queued, %detail, measured = true, n_considered = 1, verdict = "work_woken_with_message",
         "a message to a sleeping terminal opened it on that message");
     let id = send_response_id(name, &msg_id);
@@ -46949,6 +47092,30 @@ mod tests {
             },
             dir,
         )
+    }
+
+    /// A worker's own words to itself reach it, isolated or not: a refused detached land is
+    /// reported this way. A peer's still do not reach an isolated one.
+    #[test]
+    fn an_isolated_worker_takes_its_own_message_and_no_peers() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/scratch.env"), "CC_DIR=/tmp\nCC_ISOLATED=1\n").unwrap();
+        assert!(send_origin_for("scratch", "scratch") == SendOrigin::Owner);
+        assert!(send_origin_for("backend", "scratch") == SendOrigin::Automation);
+        assert!(is_owner_configured_guard("auto-resume:land:abc:1") && !is_owner_configured_guard("deploy-wake"));
+    }
+
+    /// Only amux's own held message holds back the next one; a person's draft never does.
+    #[test]
+    fn a_held_message_is_told_from_a_persons_draft() {
+        direct_draft_watches().lock().unwrap().insert("held-lane\u{0}fixthenavplease".into());
+        assert!(direct_draft_held("held-lane", "fix the nav please"));
+        assert!(direct_draft_held("held-lane", "[Pasted text #1 +12 lines]"));
+        assert!(!direct_draft_held("held-lane", "a thought of my own"));
+        assert!(!direct_draft_held("held", "fix the nav please"), "another worker's");
+        direct_draft_watches().lock().unwrap().remove("held-lane\u{0}fixthenavplease");
     }
 
     #[test]

@@ -86,6 +86,8 @@ Has a durable record and a surface of its own, and something that picks it up ag
 | `api/pages.rs schedule_ask_delivery` | undelivered asks stay in the page's folder until one goes |
 | `api/photos_import.rs launch` | the import's status file, read by the Photos page |
 | `api/recordings.rs retranscribe` | the recording's own file holds its transcript state, and the job retries it |
+| `api/request_keeper.rs resume_cut_off` | the worker's last hook event is the record; the next pass sees the turn is still cut off, and the message waits in steering_queue |
+| `api/request_keeper.rs start_for_waiting` | steering_queue holds the request; the next tick starts the worker again with a growing wait, and a fourth failed start shows on the worker |
 | `api/schedules.rs run_now` | the run is a row in schedule_runs with its outcome |
 | `api/session_verbs.rs pipe_reconcile_loop` | a registered runtime job |
 | `api/session_verbs.rs steer_deliver_loop` | the steering queue's own job |

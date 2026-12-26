@@ -9038,6 +9038,7 @@ ${BOLD}Boundaries and resources:${RESET}
   amux directive W --stdin [--from S] [--url U]  Interrupt W with an instruction it must answer (S must be in W's AMUX_DIRECTIVE_SENDERS)
   amux directive ack DIR-<id> "<what stopped, what still runs, first action>"
   amux directive ls [W] [--open]
+  amux unreleased [W]            Commits not on main, what stopped them, what is next
   amux requests [W|--all] [--open] The owner's requests to a worker: open, on main, live, or closed
   amux review <verb>             Ask for, give and see reviews of an exact version: request, waiting, approve, changes, status
   amux overlap [paths...]        Who else has unlanded work on these files, in any checkout; run it before you start
@@ -14110,6 +14111,36 @@ if rows:
 print("%s: %d of %d checkouts read, unlanded work of the last %g days%s." % (
     "No overlap" if not rows else "%d overlap%s" % (len(rows), "" if len(rows) == 1 else "s"), n - bad, n, a.days,
     "; %s NOT read (verdict=overlap_partial), so more may exist" % " and ".join(([str(bad)] if bad else []) + apart) if bad or apart else ""))
+PY
+}
+
+# cmd_unreleased: this worker's commits that are not on main, what stopped them and what
+# comes next. The same record the release keeper and Pipelines read.
+cmd_unreleased() {
+  case "${1:-}" in -h|--help) echo "Usage: amux unreleased [<worker>] [--json]   commits not on main, what stopped them, what is next"; return 0 ;; esac
+  local json=0 who="${AMUX_SESSION:-${AMUX_ISOLATED_WORKER:-}}" a
+  for a in "$@"; do case "$a" in --json) json=1 ;; *) who="$a" ;; esac; done
+  AMUX_API="$AMUX_API" JSON="$json" WHO="$who" python3 - <<'PY'
+import json, os, ssl, sys, time, urllib.parse, urllib.request
+ctx = ssl._create_unverified_context()
+url = os.environ["AMUX_API"].rstrip("/") + "/api/requests/unreleased?worker=" + urllib.parse.quote(os.environ["WHO"])
+try:
+    d = json.load(urllib.request.urlopen(url, context=ctx, timeout=20))
+except Exception as e:
+    sys.exit(f"amux unreleased: could not ask the server: {e}")
+if os.environ["JSON"] == "1":
+    print(json.dumps(d, indent=1)); sys.exit(0)
+if not d.get("measured"):
+    sys.exit("amux unreleased: not measured: " + str(d.get("why_unmeasured")))
+age = int((time.time() - d["measured_at"]) / 60)
+rows = d["unreleased"]
+print(f"{sum(len(r['commits']) for r in rows)} commit(s) not on main, read {age} min ago")
+for r in rows:
+    print(f"\n{r['worker']}  {r['repo']}\n  stopped by: {r['blocker']}\n  next: {r['next']}")
+    if r.get("checkout"):
+        print(f"  checkout: {r['checkout']}  uncommitted files: {'not read' if r['uncommitted'] is None else r['uncommitted']}")
+    for c in r["commits"]:
+        print(f"  {c['sha'][:9]} {c['subject']} {' '.join(c['requests'])}")
 PY
 }
 
@@ -21289,6 +21320,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     github)           shift; cmd_github "$@" ;;
     directive)        shift; cmd_directive "$@" ;;
     requests)         shift; cmd_requests "$@" ;;
+    unreleased)       shift; cmd_unreleased "$@" ;;
     overlap)          shift; cmd_overlap "$@" ;;
     review)           shift; cmd_review "$@" ;;
     velocity)         shift; cmd_velocity "$@" ;;

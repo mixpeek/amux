@@ -100,6 +100,7 @@ pub mod ids {
     pub const TASK_TITLES: &str = "task-titles";
     pub const DESC_REFRESH: &str = "desc-refresh";
     pub const REQUEST_ROLLUP: &str = "request-rollup";
+    pub const RELEASE_KEEPER: &str = "release-keeper";
     pub const EVENT_DISPATCH: &str = "event-dispatch";
     pub const EMAIL_EVENTS: &str = "email-events";
     pub const LINKEDIN_EVENTS: &str = "linkedin-events";
@@ -244,6 +245,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::TASK_TITLES,
     ids::DESC_REFRESH,
     ids::REQUEST_ROLLUP,
+    ids::RELEASE_KEEPER,
     ids::EVENT_DISPATCH,
     ids::EMAIL_EVENTS,
     ids::LINKEDIN_EVENTS,
@@ -1112,6 +1114,17 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/requests/rollup"),
+    },
+    Doc {
+        id: ids::RELEASE_KEEPER,
+        name: "Release keeper",
+        purpose: "Every 10 minutes reads git for commits a worker made that are not on main and that no land is carrying. A worker at rest with such work is told once what is left and what stopped its last land, and once more three hours later; then the blocker and the next action stay in Pipelines. It starts no land and edits no checkout.",
+        env: &[
+            EnvControl { var: "AMUX_RELEASE_KEEPER_EVERY_S", effect: "seconds between passes, default 600; 0 disables the keeper", off: Some("0") },
+            EnvControl { var: "AMUX_RELEASE_KEEPER_SETTLE_S", effect: "seconds a commit may wait before it counts as left, default 1200", off: None },
+        ],
+        pref: None,
+        detail: Some("/api/pipelines"),
     },
     Doc {
         id: ids::HOST_GUARD,

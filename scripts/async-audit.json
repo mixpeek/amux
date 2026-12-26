@@ -331,6 +331,14 @@
   "class": "awaited",
   "why": "reads git's two outputs while the caller waits"
  },
+ "api/request_keeper.rs resume_cut_off": {
+  "class": "own-record",
+  "why": "the worker's last hook event is the record; the next pass sees the turn is still cut off, and the message waits in steering_queue"
+ },
+ "api/request_keeper.rs start_for_waiting": {
+  "class": "own-record",
+  "why": "steering_queue holds the request; the next tick starts the worker again with a growing wait, and a fourth failed start shows on the worker"
+ },
  "api/request_log.rs count_within": {
   "class": "awaited",
   "why": "a timer for the query beside it"

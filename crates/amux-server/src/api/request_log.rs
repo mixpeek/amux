@@ -4178,6 +4178,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry { path: "/api/task-history/requests", methods: &["GET"] },
     RouteEntry { path: "/api/requests", methods: &["GET"] },
     RouteEntry { path: "/api/requests/rollup", methods: &["GET"] },
+    RouteEntry { path: "/api/requests/unreleased", methods: &["GET"] },
     RouteEntry { path: "/api/requests/{id}", methods: &["GET"] },
     // -- Converse tab: voice conversations with a worker (api/converse.rs)
     RouteEntry { path: "/api/converse/config", methods: &["GET"] },

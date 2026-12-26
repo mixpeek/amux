@@ -36,6 +36,9 @@ pub(crate) struct Asked {
     pub by: String,
     /// amux has a generated title for it.
     pub titled: bool,
+    /// Commits made for it that are not on main and not being landed: what stopped them and
+    /// what comes next (`release_keeper`).
+    pub held: Option<(String, String)>,
 }
 
 /// A card made from a message, as a task.
@@ -196,6 +199,10 @@ pub(crate) fn standing(a: &Asked, tasks: usize, made: &[(&Value, &str)]) -> (&'s
     if is("active") > 0 {
         return ("On its way", format!("{} on the way to production", changes(is("active"))));
     }
+    // Part of it can be live while the rest was left behind.
+    if let Some((blocker, next)) = &a.held {
+        return ("Stopped", format!("{blocker}. Next: {next}"));
+    }
     if is("live") > 0 {
         return ("Live", format!("{} live", changes(is("live"))));
     }
@@ -253,6 +260,21 @@ pub(crate) fn message_row(a: &Asked, tasks: Vec<Value>, made: &[(&Value, &str)],
         "releases": made.iter().take(12).map(|(r, how)| json!({"id": r["id"], "subject": r["subject"], "sha": r["sha"], "state": r["state"], "stage": r["stage"], "status": r["status"], "repo": r["repo"], "at": r["since"], "how": how})).collect::<Vec<_>>(),
         "n_releases": made.len(),
     })
+}
+
+/// These messages whatever their age, for work that was left behind.
+pub(crate) async fn asked_by_id(state: &AppState, ids: Vec<i64>, words: usize) -> anyhow::Result<Vec<Asked>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    state.store.read_async(move |c| {
+        let mut st = c.prepare(&format!("SELECT COALESCE(ts,0)/1000, COALESCE(session,''), substr(COALESCE(text,''),1,{words}) FROM cmd_history WHERE id=?1"))?;
+        let mut out = Vec::new();
+        for id in ids {
+            out.extend(st.query_map([id], |r| Ok(Asked { id, at: r.get(0)?, worker: r.get(1)?, text: r.get(2)?, by: "owner".into(), ..Default::default() }))?.collect::<Result<Vec<_>, _>>()?);
+        }
+        Ok(out)
+    }).await
 }
 
 /// The owner's messages since `from`, newest first, or `anyone`'s, each with its first `words` characters.
@@ -320,6 +342,9 @@ mod tests {
         let (up, live) = (release("a", "active", &[], ""), release("b", "live", &[], ""));
         assert_eq!(standing(&a, 1, &[(&live, "cited"), (&up, "cited")]).0, "On its way", "one of its changes is still moving");
         assert_eq!(standing(&a, 1, &[(&live, "cited")]).0, "Live");
+        let held = Asked { held: Some(("its last land stopped: a test failed".into(), "fix it".into())), ..a.clone() };
+        assert_eq!(standing(&held, 1, &[(&live, "cited")]), ("Stopped", "its last land stopped: a test failed. Next: fix it".to_string()), "what is left behind is not hidden by what went out");
+        assert_eq!(standing(&held, 1, &[(&up, "cited")]).0, "On its way");
     }
 
     #[test]

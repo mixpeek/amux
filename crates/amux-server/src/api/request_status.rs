@@ -32,6 +32,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/requests", get(list_for_card))
         .route("/api/requests/rollup", get(rollup_read))
+        .route("/api/requests/unreleased", get(unreleased))
         .route("/api/requests/{id}", get(one))
 }
 
@@ -242,6 +243,17 @@ struct Row {
 /// The answers for one message, kept 30 s: the card detail polls while open.
 static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<i64, (std::time::Instant, Value)>>> =
     std::sync::LazyLock::new(Default::default);
+
+/// `GET /api/requests/unreleased?worker=NAME`: commits of a worker's that are not on main,
+/// what stopped them and what comes next. A worker reads its own; `amux unreleased` prints it.
+async fn unreleased(headers: axum::http::HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let caller = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let worker = caller.or_else(|| q.get("worker").cloned()).filter(|w| !w.is_empty());
+    let r = tokio::task::spawn_blocking(|| crate::runtime_jobs::release_keeper::read(&super::session_verbs::home())).await.unwrap_or_default();
+    let rows: Vec<_> = r.workers.iter().filter(|u| worker.as_ref().is_none_or(|w| *w == u.worker)).collect();
+    Json(json!({"worker": worker, "unreleased": rows, "measured": r.measured, "measured_at": r.measured_at, "n_considered": r.n_considered,
+        "why_unmeasured": (!r.measured).then_some("no pass has finished since this server was installed (runtime job release-keeper)")})).into_response()
+}
 
 async fn one(State(state): State<AppState>, AxPath(raw): AxPath<String>) -> Response {
     let Some(id) = parse_id(&raw) else {

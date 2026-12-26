@@ -270,3 +270,31 @@ A registered checkout interrupted before acknowledgement resets in place on rest
 positive remote ancestry adopts a saved push before any reset or replay. Ordinary
 failed creation removes its own locked candidate. Stale cleanup is restricted to
 registered candidates in the same repository, preserving unrelated directories.
+
+## The owner's request, from the send to live
+
+Owner, 2026-12-26: "I issue a request, it gets done no matter what", through release.
+An accepted request is a durable row, and an attempt at it is a process that can end. One
+part of amux owns each gap between two attempts:
+
+| The attempt that ended | Who takes it up | Signal (`verdict=`) |
+|---|---|---|
+| The worker was stopped, or could not start | `request_keeper::start_for_waiting`, with a growing wait | `waiting_request_started_worker` |
+| The CLI died with the message in its input box | `request_keeper::requeue_lost_drafts` | `lost_draft_requeued` |
+| The CLI died inside its turn | `request_keeper::resume_cut_off`, three times an hour at most | `cut_off_turn_resumed` |
+| The CLI had died just before the message was typed | the send itself queues it | `send_met_a_dead_cli` |
+| A second message met one still held in the input box | it waits behind the first | `send_queued_behind_held_draft` |
+| The server died during a send | the retry is settled from the transcript and the screen | `interrupted_send_settled` |
+| The server died during a queued delivery | requeued; marked when it may be a repeat | `steering_orphan_requeued`, `steering_orphan_requeued_maybe_repeat` |
+| A usage limit, an API error, an account change | the rate-limit sweep, isolated workers included | `auto_resume_queued` |
+| Committed, and no land is carrying it | `release_keeper`, twice for one tip | `unreleased_pass`, `go_on_told` |
+
+Dead is not paused, stopped or archived: only a worker that went down by itself is brought
+back. A person's decision ends the chain: a pause, an archive, a stop after the request, or
+`amux requests close`. One exception: scratch terminals are set and forget, so an archived one
+with work that is not released is woken to land it. A request nobody can move stands as Stopped in Pipelines with what
+stopped it and what comes next.
+
+`e2e/chaos/request-durability.mjs` is the proof. It runs every kind of worker on every CLI
+through each row above, and reads the CLI's own log. `REQUEST_CELLS` and `REQUEST_FAULTS`
+run a part of it.

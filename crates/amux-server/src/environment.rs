@@ -199,6 +199,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_RATE_LIMIT_SWEEP_S", PO, "rate-limit sweep interval"),
     k("AMUX_RELEASE_PRIORITY", PO, "0 turns release priorities off: lands go in the order they arrived, no line is reordered and no build is asked for early (read live, by the land scripts too)"),
     k("AMUX_REPEAT_ASK_NOTE", PF, "note a repeated owner ask"),
+    k("AMUX_REQUEST_KEEPER", PO, "0 stops amux from starting a stopped worker that holds a person's request, and from taking up a turn its CLI died in"),
     k("AMUX_RESUME_MODE_ACTION", PO, "answer to the resume-mode prompt"),
     k("AMUX_RETIRE_IDLE_HOURS", SF, "hours a finished Intent worker sits idle before it is archived (unset or 0, the default: never; opt-in)"),
     k("AMUX_RMUX_MOVE_IDLE", PO, "1 moves idle workers out of the old tmux server, one at a time (they restart and resume)"),

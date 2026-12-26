@@ -122,10 +122,10 @@ Home list reads its step), and `n_landing` beside `n_considered` in
 - The resources boundary's refusal text ("Wait and retry") lives in the boundary
   guard, which this lane does not edit. It should name `amux land --detach` as
   the way to land without a local build. Filed as a frustration.
-- `finished` with unlanded commits that were never queued (a worker that
-  committed and never ran `amux land`) is not detected. The detached-land record
-  is the signal used here; a commit-on-main check per terminal needs the
-  terminal's checkout, which Work does not record.
+- Closed 2026-12-26: `finished` with unlanded commits that were never queued.
+  `runtime_jobs/release_keeper.rs` asks git which commits at the tip of any
+  checkout carry a worker's `Amux-Session` and are not on main, so no terminal
+  has to record its checkout. `amux unreleased` and Pipelines read the result.
 
 ## Stage 2: the land hand-off service (owner, 15:42, items 2 to 4)
 
