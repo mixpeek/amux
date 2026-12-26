@@ -868,6 +868,7 @@ async fn async_main() {
     });
     drop(runtime_jobs::host_guard::spawn());
     drop(runtime_jobs::worker_resources::spawn(state.clone()));
+    drop(api::network::spawn());
     drop(runtime_jobs::goal_keeper::spawn(state.clone()));
     drop(runtime_jobs::task_titles::spawn(state.clone()));
     // A change's priority reaches lands that join a queue after it was set.

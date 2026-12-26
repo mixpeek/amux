@@ -166,6 +166,7 @@ pub mod ids {
     pub const RECORDINGS_LIVE: &str = "recordings-live";
     pub const MODEL_CATALOG_REFRESH: &str = "model-catalog-refresh";
     pub const WORKER_RESOURCES: &str = "worker-resources";
+    pub const NETWORK_SENSE: &str = "network-sense";
     pub const CAPTURE_RECONCILE: &str = "capture-reconcile";
     pub const EMAIL_APPROVAL_DIGEST: &str = "email-approval-digest";
     pub const EMAIL_SCHEDULED_SEND: &str = "email-scheduled-send";
@@ -278,6 +279,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CONVERSE_RETENTION,
     ids::CONVERSE_SIDECARS,
     ids::WORKER_RESOURCES,
+    ids::NETWORK_SENSE,
     ids::MEMORY_DREAM,
     ids::VERSIONS_SWEEP,
 ];
@@ -1024,6 +1026,17 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/clipboard"),
+    },
+    Doc {
+        id: ids::NETWORK_SENSE,
+        name: "Network sensor",
+        purpose: "Looks at this machine's network once a minute (devices, latency, traffic by program and worker) and every ten minutes at open services, the firewall and the router, for the Networking and Security tabs. It uses no model and no administrator rights, and keeps its records in network.db.",
+        env: &[
+            EnvControl { var: "AMUX_NETWORK_SENSE_SECS", effect: "0 stops the sensor; both tabs then show their last readings as old", off: Some("0") },
+            EnvControl { var: "AMUX_NETWORK_PING_TARGET", effect: "the outside address latency is measured to (default 1.1.1.1)", off: None },
+        ],
+        pref: None,
+        detail: Some("/api/network"),
     },
     Doc {
         id: ids::WORKER_RESOURCES,

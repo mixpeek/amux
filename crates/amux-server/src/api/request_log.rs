@@ -2594,6 +2594,34 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "PUT"],
     },
     RouteEntry {
+        path: "/api/network",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/network/traffic",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/network/check",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/network/checks/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/network/devices/{id}",
+        methods: &["PATCH"],
+    },
+    RouteEntry {
+        path: "/api/network/findings/{id}",
+        methods: &["PATCH"],
+    },
+    RouteEntry {
+        path: "/api/security",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/boxes",
         methods: &["GET", "POST"],
     },

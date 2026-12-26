@@ -36,7 +36,7 @@ use std::sync::{Mutex, OnceLock};
 /// Every key this server publishes, for the docs and the lagged-client path:
 /// a client that missed keys is told all of them.
 pub const KEYS: &[&str] = &["outbound", "social", "calls", "schedules", "calendar", "journal", "crm", "email", "policies", "connectors",
-    "skills", "habits", "pages", "models", "dictation", "photos", "boxes", "bookings"];
+    "skills", "habits", "pages", "models", "dictation", "photos", "boxes", "bookings", "network"];
 
 /// The views a write to `table` changes. Empty for every table no view reads.
 ///
@@ -78,6 +78,7 @@ pub fn keys_for_route(path: &str) -> &'static [&'static str] {
         ("/api/dictation/snippets", &["dictation"]),
         ("/api/photos", &["photos"]),
         ("/api/boxes", &["boxes"]),
+        ("/api/network", &["network"]),
     ];
     // "/api/policy" is that route and what is under it, never "/api/policyholder".
     ROUTES

@@ -864,6 +864,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-email" onclick="switchView('email')"><span class="tab-ico" data-ic="inbox"></span><span class="tab-lbl">Email</span></button>
   <button id="tab-calls" title="Calls: phone someone for a worker, follow calls live, approve held ones, read transcripts" onclick="switchView('calls')"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span></button>
   <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico" data-ic="link"></span><span class="tab-lbl">Connectors</span></button>
+  <button id="tab-networking" title="Networking: what is on your network, how it is doing, and why it is slow" onclick="switchView('networking')"><span class="tab-ico" data-ic="network"></span><span class="tab-lbl">Networking</span></button>
+  <button id="tab-security" title="Security: what needs a look, what is exposed, and who can get in" onclick="switchView('security')"><span class="tab-ico" data-ic="shield-check"></span><span class="tab-lbl">Security</span></button>
   <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico" data-ic="lock"></span><span class="tab-lbl">Policies</span></button>
   <button id="tab-pipelines" title="Pipelines: every land, where it is, what it waits for and whose it is" onclick="switchView('pipelines')"><span class="tab-ico" data-ic="route"></span><span class="tab-lbl">Pipelines</span></button>
   <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico" data-ic="box"></span><span class="tab-lbl">Boxes</span></button>
@@ -1830,6 +1832,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
      it scrolls sideways on a phone. -->
 <div id="scheduling-view" class="craft-own" style="display:none;"><div id="scheduling-body" class="craft-body"></div></div>
 <div id="analytics-view" class="craft-own" style="display:none;"><div id="analytics-body" class="craft-body"></div></div>
+<div id="networking-view" class="craft-own" style="display:none;"><div id="networking-body" class="craft-body"></div></div>
+<div id="security-view" class="craft-own" style="display:none;"><div id="security-body" class="craft-body"></div></div>
 <div id="craft-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="craft-bar" id="craft-bar"></div>
   <div id="craft-body" class="craft-body"></div>

@@ -205,6 +205,27 @@ fn note_unreached(snapshots: &[WorkerSnapshot]) {
     }
 }
 
+/// Every process: its program's name and the worker it runs for ("" when none). Blocking.
+/// The Networking tab charges traffic and open ports to workers with it (api/network).
+pub(crate) fn process_owners() -> Option<HashMap<u32, (String, String)>> {
+    let read = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let ps = read("ps", &["-axo", "pid=,ppid=,rss=,time=,etime=,nice=,comm="])?;
+    let mut panes = read("tmux", &["list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]).map(|t| super::host_guard::parse_panes(&t)).unwrap_or_default();
+    let runners = runner_pids(&ps);
+    panes.extend(crate::tool_host::host_pids(&crate::config::amux_home(), |pid| runners.contains(&pid)));
+    Some(owners_in(&ps, &panes))
+}
+
+fn owners_in(ps: &str, panes: &HashMap<u32, String>) -> HashMap<u32, (String, String)> {
+    let rows: Vec<(u32, u32, String)> = ps.lines().filter_map(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let comm = w.get(6..)?.join(" ");
+        Some((w[0].parse().ok()?, w[1].parse().ok()?, comm.rsplit('/').next().unwrap_or("").trim_start_matches('-').to_string()))
+    }).collect();
+    let parents: HashMap<u32, u32> = rows.iter().map(|r| (r.0, r.1)).collect();
+    rows.into_iter().map(|(pid, _, name)| (pid, (name, find_owner(pid, panes, &parents).cloned().unwrap_or_default()))).collect()
+}
+
 /// Sample every worker's resource usage from ps + tmux pane mapping.
 pub fn sample_workers() -> Vec<WorkerSnapshot> {
     let ps_out = std::process::Command::new("ps")
@@ -490,6 +511,14 @@ mod tests {
         assert_eq!([say(true, Some(true)), say(true, Some(false))], [0, 1], "reached, then not again");
         assert_eq!([say(false, Some(false)), say(true, Some(false))], [0, 1], "lowered, then raised again");
         assert_eq!(say(false, Some(false)), 0, "a normal worker is not named");
+    }
+
+    #[test]
+    fn a_process_is_named_and_charged_to_the_worker_above_it() {
+        let ps = "  200     1  10 0:01.00 01:00 0 -zsh\n  201   200  10 0:01.00 01:00 0 /opt/my tools/node\n  400     1  10 0:01.00 01:00 0 /sbin/launchd\n";
+        let o = owners_in(ps, &HashMap::from([(200, "shop".to_string())]));
+        assert_eq!(o[&201], ("node".into(), "shop".into()));
+        assert_eq!(o[&400], ("launchd".into(), String::new()));
     }
 
     #[test]

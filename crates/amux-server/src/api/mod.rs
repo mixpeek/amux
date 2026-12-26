@@ -320,6 +320,7 @@ pub mod artifacts;
 pub mod worker_projection;
 pub mod settings;
 pub mod analytics;
+pub mod network;
 pub mod bookings;
 pub mod simple;
 pub mod skill_examples;
@@ -559,6 +560,7 @@ pub fn router_with_connector_transport(
         // Craft > Scheduling (guests at /pub/book) and the Analytics tab (events at /pub/t).
         .merge(bookings::routes())
         .merge(analytics::routes(crate::config::amux_home()))
+        .merge(network::routes())
         .merge(palette::routes())
         .merge(palette_history::routes())
         .merge(session_verbs::routes())
