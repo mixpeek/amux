@@ -72,7 +72,9 @@ class CargoReclaimTests(unittest.TestCase):
         scope.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n'); scope.chmod(0o755)
         cargo = bin_dir / 'cargo'
         cargo.write_text('#!/bin/sh\nif [ "$1" = clean ]; then rm "$CLEAN_MARKER"; exit 0; fi\nprintf "ready\\n"\nread -r release\n'); cargo.chmod(0o755)
-        env = {**os.environ, 'PATH':str(bin_dir)+':'+os.environ['PATH'], 'CARGO_TARGET_DIR':str(self.root), 'CLEAN_MARKER':str(self.marker), 'AMUX_HOME':str(self.base/'fixture-home'), 'AMUX_SESSION':'target-guard-fixture',
+        # A private HOME: with the real one this waits in the machine's build line, 12 min on 2026-12-26.
+        (self.base / 'home').mkdir()
+        env = {**os.environ, 'HOME':str(self.base/'home'), 'PATH':str(bin_dir)+':'+os.environ['PATH'], 'CARGO_TARGET_DIR':str(self.root), 'CLEAN_MARKER':str(self.marker), 'AMUX_HOME':str(self.base/'fixture-home'), 'AMUX_SESSION':'target-guard-fixture',
                # Two slots: this pins the cleanup LEASE, not the build throttle. On a
                # host under 16 GB safe-cargo.sh now allows one build at a time
                # (27d00777b), so the clean below queued behind the holder until the

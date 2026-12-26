@@ -110,8 +110,15 @@ class NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+
 class GitHub:
     tries, pause = 4, 3.0
+    connections, split_above = 8, 8 << 20
+    parts = 1                       # connections the last download used, for the log line
 
     def __init__(self, stop):
         self.stop, self.errors, self._token, self._until = stop, 0, None, 0
@@ -174,7 +181,61 @@ class GitHub:
                 return a
         return None
 
+    def download_parts(self, artifact, dest):
+        """The same bytes over several connections: 64 MB took 21 to 31 s over one and 14 over
+        eight. False on anything unexpected, and the plain download follows."""
+        size = artifact.get("size_in_bytes") or 0
+        if not self.split_above < size <= sum(CAPS.values()):
+            return False
+        req = urllib.request.Request(API + "/repos/%s/actions/artifacts/%d/zip" % (REPO, artifact["id"]),
+                                     headers={"User-Agent": "deploy-fetch"})
+        tok = self.token()
+        if tok:
+            req.add_header("Authorization", "Bearer " + tok)
+        try:
+            urllib.request.build_opener(NoRedirect).open(req, timeout=20).close()
+            return False
+        except urllib.error.HTTPError as e:
+            url = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
+        except (OSError, urllib.error.URLError):
+            url = None
+        if not url:
+            return False
+        n = self.connections
+        ok, step, fd = [False] * n, size // n + 1, os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+
+        def part(i):
+            at, end = i * step, min(size, (i + 1) * step)
+            try:                    # the storage gets the address only, never the token
+                q = urllib.request.Request(url, headers={"Range": "bytes=%d-%d" % (at, end - 1)})
+                with urllib.request.urlopen(q, timeout=20) as r:
+                    if r.status != 206 or r.headers.get("Content-Range") != "bytes %d-%d/%d" % (at, end - 1, size):
+                        return
+                    while at < end and not self.stop.is_set():
+                        b = r.read(min(1 << 20, end - at))
+                        if not b:
+                            return
+                        os.pwrite(fd, b, at)
+                        at += len(b)
+                ok[i] = at == end
+            except (OSError, ValueError):
+                pass
+        try:
+            ts = [threading.Thread(target=part, args=(i,), daemon=True) for i in range(n)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        finally:
+            os.close(fd)
+        if self.stop.is_set():
+            raise Unavailable("stopped")
+        self.parts = n if all(ok) else 1
+        return all(ok)
+
     def download(self, artifact, dest):
+        if self.download_parts(artifact, dest):
+            return
         for n in range(self.tries):
             try:
                 with self.open(API + "/repos/%s/actions/artifacts/%d/zip" % (REPO, artifact["id"])) as r, \
@@ -230,11 +291,51 @@ def verify_command(path, bundle, sha):
             "--deny-self-hosted-runners", "--format", "json"]
 
 
-def verify(path, bundle, sha):
+class Roots(threading.Thread):
+    """The keys `gh` checks an attestation against, asked for while the build is still running.
+
+    `gh attestation verify` downloads and checks them itself on every call: 20 to 26 s with that,
+    4 s with them at hand (2026-12-26). Same command, same source, fetched minutes at most before
+    they are used and never kept. Without them verify is asked the plain way."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.dir = tempfile.mkdtemp(prefix="amux-roots.")
+        self.path = None
+
+    def run(self):
+        try:
+            r = subprocess.run(["gh", "attestation", "trusted-root"], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=90)
+            if r.returncode == 0 and r.stdout.strip():
+                p = os.path.join(self.dir, "roots.jsonl")
+                with open(p, "wb") as f:
+                    f.write(r.stdout)
+                self.path = p
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def close(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def verify(path, bundle, sha, roots=None):
+    """With the roots at hand first. Whatever that does not pass is asked again the plain way, whose
+    answer is final, so roots that are missing or stale cost time and decide nothing."""
+    if roots:
+        try:
+            return verify_with(path, bundle, sha, ["--custom-trusted-root", roots])
+        except Refused as e:
+            if e.reason == "attestation_missing":
+                raise
+    verify_with(path, bundle, sha, [])
+
+
+def verify_with(path, bundle, sha, more):
     if not (os.path.isfile(bundle) and os.path.getsize(bundle)):
         raise Refused("attestation_missing", "no attestation beside the file")
     try:
-        r = subprocess.run(verify_command(path, bundle, sha), capture_output=True, text=True, timeout=180)
+        r = subprocess.run(verify_command(path, bundle, sha) + more, capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.SubprocessError) as e:
         raise Refused("verifier_unavailable", type(e).__name__)
     if r.returncode != 0:
@@ -299,7 +400,8 @@ class Hosted(threading.Thread):
         self.gh = gh or GitHub(self.stop)
         self.ready, self.reason, self.detail = False, "", ""
         self.sha, self.run_id, self.created = "", 0, 0.0
-        self.build_s = self.download_s = self.verify_s = None
+        self.build_s = self.download_s = self.verify_s = self.check_s = self.unpack_s = None
+        self.roots = None
         self.t0 = time.time()
         self.wait_s = None
 
@@ -314,9 +416,13 @@ class Hosted(threading.Thread):
         finally:
             if self.wait_s is None:
                 self.wait_s = time.time() - self.t0
+            if self.roots:
+                self.roots.close()
             self.over.set()
 
     def fetch(self):
+        self.roots = Roots()
+        self.roots.start()
         for sha in self.shas:       # a prebuild already downloaded it
             d = os.path.join(self.cache, sha)
             if os.path.isfile(os.path.join(d, FILE)):
@@ -343,8 +449,11 @@ class Hosted(threading.Thread):
     def accept(self, d, sha):
         t = time.time()
         try:
-            verify(os.path.join(d, FILE), os.path.join(d, BUNDLE), sha)
+            self.roots.join(95)
+            verify(os.path.join(d, FILE), os.path.join(d, BUNDLE), sha, self.roots.path)
+            self.check_s = time.time() - t
             unpack_binary(os.path.join(d, FILE), self.out)
+            self.unpack_s = time.time() - t - self.check_s
         except Refused:
             shutil.rmtree(d, ignore_errors=True)
             raise
@@ -473,11 +582,12 @@ def report(h, source, code, local_t0, t0, sha):
         say("WARN hosted server for %s refused: %s (%s); download deleted, compiled here instead "
             "verdict=deploy_hosted_refused" % (h.sha or sha, h.reason, h.detail))
     say("deploy source=%s sha=%s hosted_sha=%s build_s=%s wait_s=%s download_s=%s verify_s=%s verified=%s "
-        "local_started_after_s=%s hosted=%s github_errors=%d run=%d verdict=deploy_source"
+        "local_started_after_s=%s hosted=%s github_errors=%d run=%d check_s=%s unpack_s=%s connections=%d "
+        "verdict=deploy_source"
         % (source, sha, h.sha or "none", n(build), n(h.wait_s if h.wait_s is not None else now - h.t0),
            n(h.download_s), n(h.verify_s), "yes" if h.ready else "no",
            n(local_t0 - t0 if local_t0 else None), h.reason or ("ready" if h.ready else "still_building"),
-           getattr(h.gh, "errors", 0), h.run_id))
+           getattr(h.gh, "errors", 0), h.run_id, n(h.check_s), n(h.unpack_s), getattr(h.gh, "parts", 1)))
     if h.detail and h.reason and source != "hosted":
         say("deploy hosted detail: %s" % h.detail)
     return code

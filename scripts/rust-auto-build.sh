@@ -1022,76 +1022,17 @@ fi
   # running. This idle cleanup stays below that ceiling; the floor is
   # measured BEFORE clearing so the log line is honest.
   #
-  # ATE-92 supersedes AF-415: disk pressure never authorizes deleting a live
-  # build. Guard and mutate in ONE process, holding the shared lifetime lease
-  # and Cargo locks through cleanup. A failed probe is a deferral too.
-  reclaim_target() {
-    local root="$1" candidate="$2" result
-    # Existing deterministic test seam may force a refusal, never bypass a real
-    # process/lock check by setting the override empty.
-    RECLAIM_DEFERRED=1
-    # Test seam: a peer that "finishes" when the test deletes this file.
-    local peer_override="${AMUX_BUILD_PEER_PIDS_OVERRIDE:-}"
-    if [ -n "${AMUX_BUILD_PEER_PIDS_FILE:-}" ] && [ -s "$AMUX_BUILD_PEER_PIDS_FILE" ]; then
-      peer_override=$(cat "$AMUX_BUILD_PEER_PIDS_FILE")
-    fi
-    if [ -n "$peer_override" ]; then
-      [ "${RECLAIM_QUIET:-0}" = 1 ] || echo "== WARN cargo_reclaim_deferred DEFERRED: peer build(s) in flight (pid $peer_override); retry after builds finish."
-      return 0
-    fi
-    local guard_cmd=(python3 "$REPO/scripts/cargo-target-guard.py" clear --target "$root" --path "$candidate")
-    [ "${AMUX_RS_DISK_CLEAR_DRYRUN:-}" != 1 ] || guard_cmd+=(--dry-run)
-    RECLAIM_LAST=""
-    if result=$("${guard_cmd[@]}"); then
-      RECLAIM_DEFERRED=0
-      echo "== cargo_reclaim_result path=$candidate $result"
-    else
-      RECLAIM_LAST="$result"
-      [ "${RECLAIM_QUIET:-0}" = 1 ] || echo "== WARN cargo_reclaim_deferred DEFERRED path=$candidate $result; retry after builds finish."
-    fi
-  }
-  # One try per builder run lost every time on 2026-10-27: a lane ran cargo
-  # back to back, the debug lock was held at each 60s run, and debug/ grew to
-  # 64G while the Mac fell to 5.8G free. Retrying the same guarded clear every
-  # 2s found a gap within minutes. So while debug/ is over its cap, keep
-  # trying for a bounded window (it delays this run's build by at most that
-  # window, and only while the cache is oversized). The guard still decides:
-  # nothing is cleared while a build holds the target.
-  reclaim_debug_with_retries() { # <root> <path>
-    local tries=0 window=${AMUX_BUILD_RECLAIM_WINDOW_S:-45} poll=${AMUX_BUILD_RECLAIM_POLL_S:-2} started=$SECONDS
-    while :; do
-      tries=$((tries+1))
-      RECLAIM_QUIET=1 reclaim_target "$1" "$2"
-      [ "$RECLAIM_DEFERRED" = 1 ] || { echo "== cargo_reclaim_retry verdict=cleared attempts=$tries waited_s=$((SECONDS-started))"; return 0; }
-      [ "${AMUX_RS_DISK_CLEAR_DRYRUN:-}" != 1 ] || break
-      [ $((SECONDS-started)) -lt "$window" ] || break
-      sleep "$poll"
-    done
-    echo "== WARN cargo_reclaim_deferred DEFERRED path=$2 attempts=$tries waited_s=$((SECONDS-started)) verdict=cargo_reclaim_retry_exhausted last=${RECLAIM_LAST:-peer override}; the guard refused for the whole window, the next run retries."
-  }
-  # The cap must sit ABOVE one workspace test build (33-36G measured
-  # 2026-11-14). At 32 every builder run after a land gate cleared it, the
-  # next gate rebuilt all of it cold, and the host's free space swung ~35G per
-  # cycle, which the disk tick escalated three times as an 18-20G/h burn
-  # (RCAs 20261114-032649, -122821). 44 keeps the warm build and stays under
-  # the 64G AMUX_CARGO_MAX_TARGET_GB with deploy/ and release/ beside it.
-  # After the activation, not before the build (2026-12-25): sizing debug/ is a
-  # 4 s walk at load 113 and a refused clear retries for 45 s, all of it in front
-  # of a deploy it does nothing for. On low disk it still goes first: clearing it
-  # is what can spare the shared target below.
-  reclaim_oversized_debug() {
-    local dir="$HOME/.amux/rust-build-target/debug" gb
-    [ -d "$dir" ] || return 0
-    gb=$(du -sk "$dir" 2>/dev/null | awk '{print int($1/1048576)}')
-    if [ "${gb:-0}" -gt "${AMUX_BUILD_DEBUG_CLEAR_ABOVE_GB:-44}" ]; then
-      echo "== DEBUG ARTIFACTS: ${gb:-?}GB in $dir. Clearing eligible artifacts only after the Cargo safety guard permits it."
-      reclaim_debug_with_retries "$HOME/.amux/rust-build-target" "$dir"
-    fi
-  }
-  DEBUG_RECLAIM_DONE=0
+  # Not found, or broken: nothing is reclaimed on this run, and the build goes on.
+  _reclaim="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy-reclaim.sh"
+  if ! { bash -n "$_reclaim" 2>/dev/null && . "$_reclaim"; }; then
+    reclaim_target() { :; }; reclaim_oversized_debug() { :; }
+    echo "== WARN no usable deploy-reclaim.sh beside the builder; no cache is cleared verdict=deploy_reclaim_missing"
+  fi
   FREE_GB=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
   if [ "${AMUX_RS_DISK_CLEAR_ONLY:-}" = 1 ] || [ "${FREE_GB:-999}" -lt "${AMUX_BUILD_MIN_FREE_GB:-25}" ]; then
-    reclaim_oversized_debug; DEBUG_RECLAIM_DONE=1
+    # Short of space (a statfs, never a du): what no build reads goes first.
+    AMUX_PRUNE_ANY_AGE=1 bash "$REPO/scripts/prune-superseded-incremental.sh" "${AMUX_DEPLOY_TARGET_DIR:-$HOME/.amux/rust-build-target}/deploy/incremental" 0 2>&1 | sed 's/^/== before the build, disk short: /' || true
+    reclaim_oversized_debug
     FREE_GB=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
   fi
   if [ "${FREE_GB:-999}" -lt "${AMUX_BUILD_MIN_FREE_GB:-25}" ]; then
@@ -1363,13 +1304,6 @@ fi
   if [ "$BUILD_OK" = 1 ] && [ "$DEPLOY_ELAPSED" -gt "${AMUX_DEPLOY_SLOW_S:-180}" ]; then
     echo "== WARN deploy_build_slow elapsed_s=$DEPLOY_ELAPSED threshold_s=${AMUX_DEPLOY_SLOW_S:-180} jobs=$DEPLOY_JOBS incremental=1 (a cold cache or a dependency bump is expected to be slow once)"
   fi
-  # Disk RCA 20261011-112249: cargo never deletes an incremental tree whose
-  # fingerprint a profile or toolchain change superseded (four amux_server
-  # trees, 9 GB of them dead). Drop the trees of crates this build rewrote.
-  if [ "$BUILD_OK" = 1 ]; then
-    bash "$REPO/scripts/prune-superseded-incremental.sh" \
-      "$DEPLOY_TARGET/deploy/incremental" "$DEPLOY_T0" 2>&1 | sed 's/^/== /' || true
-  fi
   if [ "$BUILD_OK" = 1 ]; then
     tail -3 "$BUILD_OUT"
     # Build the complete replacement beside the live executable, including its
@@ -1381,7 +1315,10 @@ fi
     # EX_CONFIG until somebody manually re-registers the agent. From a phone the
     # symptom is simply that the canonical Tailscale URL stays offline.
     INSTALL_TMP="${INSTALL}.new.$$"
-    install -m 0755 "$BUILT_BIN" "$INSTALL_TMP"
+    _t_copy=$(date +%s)
+    # A clone where the disk can make one: this was one of three writes of 240 MB.
+    { [ "$(uname -s)" = Darwin ] && cp -c "$BUILT_BIN" "$INSTALL_TMP" 2>/dev/null && chmod 0755 "$INSTALL_TMP"; } || install -m 0755 "$BUILT_BIN" "$INSTALL_TMP"
+    _t_sign=$(date +%s)
     # STABLE CODE IDENTITY, or say why there is not one (AMUX-3527).
     #
     # cargo/rustc emit a LINKER-SIGNED ADHOC binary: `Signature=adhoc`,
@@ -1436,6 +1373,7 @@ fi
              "Create the identity (see AMUX-3527) or set AMUX_CODESIGN_IDENTITY."
       fi
     fi
+    _t_receipt=$(date +%s)
     PROV_JSON=$(python3 - "$INSTALL_TMP" "$PROV_JSON" "$head" <<'PYIDENTITY'
 import hashlib,json,sys
 with open(sys.argv[1], 'rb') as f:
@@ -1448,7 +1386,7 @@ PYIDENTITY
     # waiting for CI): keep what is live, so a build that installs but does not
     # come up healthy is put back below.
     if [ "${AMUX_ACTIVATION_ROLLBACK:-1}" = 1 ] && [ -f "$INSTALL" ]; then
-      cp -p "$INSTALL" "${INSTALL}.rollback" 2>/dev/null || rm -f "${INSTALL}.rollback"
+      { [ "$(uname -s)" = Darwin ] && cp -cp "$INSTALL" "${INSTALL}.rollback" 2>/dev/null; } || cp -p "$INSTALL" "${INSTALL}.rollback" 2>/dev/null || rm -f "${INSTALL}.rollback"
       if [ -f "${INSTALL}.identity.json" ]; then cp -p "${INSTALL}.identity.json" "${INSTALL}.identity.json.rollback"; else rm -f "${INSTALL}.identity.json.rollback"; fi
     fi
     # Publish identity before the executable. Readers require its hash to
@@ -1486,7 +1424,7 @@ PYIDENTITY
     # failure branch below it is left alone, so it keeps naming the last good
     # build — which is exactly what that branch says is still running.
     # Where the seconds of this deploy went, for the next person asking why it was slow.
-    echo "== deploy stages sha=$built_sha prepare_s=$DEPLOY_PREPARE_S build_s=$DEPLOY_ELAPSED install_s=$(( $(date +%s) - DEPLOY_T0 - DEPLOY_ELAPSED )) kind=${DEPLOY_KIND:-compiled} verdict=deploy_stages"
+    echo "== deploy stages sha=$built_sha prepare_s=$DEPLOY_PREPARE_S build_s=$DEPLOY_ELAPSED install_s=$(( $(date +%s) - DEPLOY_T0 - DEPLOY_ELAPSED )) copy_s=$(( _t_sign - _t_copy )) sign_s=$(( _t_receipt - _t_sign )) receipt_s=$(( $(date +%s) - _t_receipt )) kind=${DEPLOY_KIND:-compiled} verdict=deploy_stages"
     echo "== installation action=$install_action; running server will verify identity before adoption"
     if [ "${AMUX_ACTIVATION_ROLLBACK:-1}" = 1 ] && [ "$install_action" = replaced ] && [ -f "${INSTALL}.rollback" ]; then
       limit="${AMUX_ACTIVATION_HEALTH_S:-300}"; waited=0; healthy=0
@@ -1531,5 +1469,19 @@ PYIDENTITY
     # takes the fleet down (the AC-309 class: a bad save must not crash-loop
     # the server).
   fi
-  [ "$DEBUG_RECLAIM_DONE" = 1 ] || reclaim_oversized_debug
 } >> "$LOG" 2>&1
+
+# HOUSEKEEPING COMES AFTER THE DEPLOY, NEVER INSIDE IT (2026-12-26). 96c9494f0 was verified and
+# ready, and then 351 s of its 1,082 went by before it was live: the prune of old incremental
+# trees walked every file of 5.6 GB on a busy disk, in front of the signing. It now runs in a
+# process of its own, at background priority, with the build lock already given back.
+if [ "$BUILD_OK" = 1 ]; then
+  rm -rf "$LOCK"; LOCK_HELD=""
+  _keep="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy-housekeeping.sh"
+  if [ -f "$_keep" ]; then
+    _keep_copy=$(mktemp "${TMPDIR:-/tmp}/amux-housekeeping.XXXXXX") && cp "$_keep" "$_keep_copy" \
+      && AMUX_HOUSEKEEPING_SELF="$_keep_copy" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' \
+        bash "$_keep_copy" "$REPO" "$DEPLOY_TARGET" "$DEPLOY_T0" "$built_sha" "$LOG" "$LOCK" </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+  fi
+fi

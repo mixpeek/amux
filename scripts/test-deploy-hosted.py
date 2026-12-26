@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 import unittest
+import http.server
+import threading
 import zipfile
 from contextlib import redirect_stdout
 
@@ -154,7 +156,8 @@ class Race(unittest.TestCase):
 
     def test_no_attestation(self):
         self.refused(FakeGitHub({H.FILE: self.good[H.FILE]}), "attestation_missing")
-        self.assertFalse(os.path.exists(self.d + "/gh.args"))
+        args = self.d + "/gh.args"
+        self.assertNotIn("attestation verify", open(args).read() if os.path.exists(args) else "")
         self.refused(FakeGitHub({**self.good, H.BUNDLE: b""}), "attestation_missing")
 
     def test_gh_passing_the_wrong_thing_is_a_refusal(self):
@@ -192,7 +195,6 @@ class Race(unittest.TestCase):
         self.assertEqual(self.race(FakeGitHub(conclusion="failure"), "exit 10")[0], 1)
 
     def test_github_reads_are_bounded(self):
-        import threading
         gh = H.GitHub(threading.Event())
         gh.pause, gh.token = 0.01, lambda fresh=False: None
         real, H.API = H.API, "http://127.0.0.1:9"
@@ -202,6 +204,80 @@ class Race(unittest.TestCase):
         finally:
             H.API = real
         self.assertEqual((e.exception.reason, gh.errors), ("github_unreachable", 4))
+
+
+    def test_roots_that_do_not_pass_decide_nothing(self):
+        """Only the plain question can refuse, and only a real pass passes."""
+        with open(os.path.join(self.bin, "gh"), "w") as f:
+            f.write("#!/bin/sh\necho \"$@\" >> '%s/gh.args'\ncase \"$*\" in *custom-trusted-root*) exit 1;; esac\ncat '%s/answer'\n"
+                    % (self.d, self.bin))
+        rc, log, _ = self.race(FakeGitHub(self.good), "sleep 60", head_start=60)
+        self.assertEqual(rc, 10, log)
+        asked = [l for l in open(self.d + "/gh.args") if "attestation verify" in l]
+        self.assertEqual(["custom-trusted-root" in l for l in asked], [True, False])
+        self.assertTrue(all("--deny-self-hosted-runners" in l and SHA in l for l in asked))
+
+
+class Download(unittest.TestCase):
+    """Several connections give the same bytes, the storage never sees the token, and a storage
+    that will not serve parts is read the plain way."""
+
+    def fetch(self, ranges, lie=0):
+        data, seen = os.urandom(300000), []
+
+        class Server(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/repos/"):
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:%d/blob" % self.server.server_port)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                r = self.headers.get("Range")
+                seen.append((r, self.headers.get("Authorization")))
+                body = data
+                if r and ranges:
+                    a, b = map(int, r[6:].split("-"))
+                    body = data[a:b + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", "bytes %d-%d/%d" % (a, b, len(data) + lie))
+                else:
+                    self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError:
+                    pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        gh = H.GitHub(threading.Event())
+        gh.token, gh.split_above, gh.pause = (lambda fresh=False: "secret"), 1000, 0.01
+        real, H.API = H.API, "http://127.0.0.1:%d" % srv.server_port
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                gh.download({"id": 1, "size_in_bytes": len(data)}, d + "/z")
+                self.assertEqual(open(d + "/z", "rb").read(), data)
+        finally:
+            H.API = real
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual({a for _, a in seen}, {None}, "the storage was sent the token")
+        return gh.parts, [r for r, _ in seen]
+
+    def test_parts(self):
+        parts, asked = self.fetch(ranges=True)
+        self.assertEqual((parts, len(asked), None in asked), (8, 8, False))
+
+    def test_a_storage_without_parts(self):
+        parts, asked = self.fetch(ranges=False)
+        self.assertEqual((parts, asked[-1]), (1, None))
+
+    def test_a_size_that_does_not_match_is_not_put_together(self):
+        self.assertEqual(self.fetch(ranges=True, lie=5)[0], 1)
 
 
 class WhichCommit(unittest.TestCase):

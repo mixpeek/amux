@@ -206,6 +206,21 @@ class CargoBudgetTests(unittest.TestCase):
         self.assertEqual(rc, 75)
         self.assertIn('"reason": "disk_reserve"', log)
 
+    def test_a_deploy_build_is_never_sized_and_still_keeps_the_disk_reserve(self):
+        def walked(*_):
+            raise AssertionError('the shared target was walked during a deploy')
+        real, budget.disk_usage = budget.disk_usage, walked
+        try:
+            rc, text = self.run_budget('pass', sizes=False)
+            self.assertEqual(rc, 0)
+            done = json.loads(text.splitlines()[-1])
+            self.assertEqual(done['event'], 'cargo_budget_finished')
+            self.assertIn('disk_reserve', done['enforced'])
+            self.assertEqual((done['unenforced'], done['target_bytes']), (['target_size'], None))
+            self.assertEqual(self.run_budget('pass', sizes=False, min_free=1 << 60)[0], 75)
+        finally:
+            budget.disk_usage = real
+
     def test_fast_build_cannot_skip_final_disk_budget(self):
         artifact = self.target / 'fast-output'
         rc, log = self.run_budget(
@@ -562,7 +577,7 @@ class BuildRetryTests(unittest.TestCase):
                 self.assertEqual(marker.read_text(), 'warm cache')
 
     def test_failed_inputs_back_off_changed_inputs_retry_and_success_clears(self):
-        with tempfile.TemporaryDirectory(prefix='amux-retry-test.') as directory:
+        with tempfile.TemporaryDirectory(prefix='amux-retry-test.', ignore_cleanup_errors=True) as directory:
             base = Path(directory)
             repo = base / 'repo'
             repo.mkdir()

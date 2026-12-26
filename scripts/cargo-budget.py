@@ -129,6 +129,17 @@ def profile_dir(command):
     return 'debug'
 
 
+def free_only(targets):
+    """disk_usage's answer from a statfs alone: free space, and no sizes."""
+    free = None
+    for target in targets:
+        while not target.exists():
+            target = target.parent
+        available = shutil.disk_usage(target).free
+        free = available if free is None else min(free, available)
+    return 0, free, None, {}
+
+
 def disk_usage(targets, profile=None):
     """Free space, the total under `targets`, and the per-profile breakdown.
 
@@ -298,7 +309,12 @@ def first_to_go():
 
 
 def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
-              interval=2, disk_interval=30, profile=None):
+              interval=2, disk_interval=30, profile=None, sizes=True):
+    # sizes=False is the deploy build. Sizing the shared target is a walk of ~80 GB that ran
+    # before, during and after a compile the whole fleet waits for, and on a busy disk hit its
+    # limit and answered nothing (2026-12-26). Free space is still enforced, by statfs;
+    # deploy-housekeeping.sh sizes and trims the caches once the deploy is live.
+    usage = disk_usage if sizes else lambda targets, _: free_only(targets)
     started = time.monotonic()
     size = free = total = None
     profiles = {}
@@ -311,7 +327,7 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
         "someone else's test artifacts are too big" (AMUX-4945).
         """
         return max(profiles.items(), key=lambda kv: kv[1])[0] if profiles else None
-    unenforced = set()
+    unenforced = set() if sizes else {'target_size'}
     # A limit is ENFORCED only once a probe has actually returned a reading for
     # it. Absence of failure is not evidence of measurement: a short command can
     # finish with its single `ps` sample having timed out, which is below the
@@ -338,7 +354,7 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
                       'unmeasurable budget degrades to unenforced, never to a refusal')
 
     try:
-        size, free, total, profiles = disk_usage(targets, profile)
+        size, free, total, profiles = usage(targets, profile)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         lapse(error, ['target_size', 'disk_reserve'])
     else:
@@ -415,7 +431,7 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
                 if rss > max_rss:
                     reason = reason or 'memory'
                 if now >= next_disk:
-                    size, free, total, profiles = disk_usage(targets, profile)
+                    size, free, total, profiles = usage(targets, profile)
                     measured_limits.update(('target_size', 'disk_reserve'))
                     next_disk = now + disk_interval
                     if size > max_target or free < min_free:
@@ -445,7 +461,7 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
         # A short build may finish before the next periodic disk probe. Check
         # its final artifacts too, before the builder can install that result.
         try:
-            size, free, total, profiles = disk_usage(targets, profile)
+            size, free, total, profiles = usage(targets, profile)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             # THE WORST ONE, and it was `return 75`: the command had already
             # SUCCEEDED and its exit code was discarded because a `du` run after
@@ -472,7 +488,7 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
         emit('cargo_budget_finished',
              measured=considered > 0 and not unenforced, n_considered=considered,
              elapsed_s=round(time.monotonic() - started, 2), peak_rss_bytes=peak,
-             target_bytes=size, free_bytes=free, total_bytes=total, profile=profile,
+             target_bytes=size if sizes else None, free_bytes=free, total_bytes=total, profile=profile,
              enforced=['timeout'] + [l for l in PROBED_LIMITS
                                      if l in measured_limits and l not in unenforced],
              unenforced=sorted(unenforced), probe_failures=probe_failures,
@@ -518,7 +534,9 @@ def main():
     # Avoid double-counting a target nested inside another target.
     targets = [p for p in targets if not any(q in p.parents for q in targets)]
     try:
-        return supervise(command, targets, profile=profile_dir(command),
+        profile = profile_dir(command)
+        return supervise(command, targets, profile=profile,
+                         sizes=not (profile == 'deploy' and os.environ.get('AMUX_CARGO_DEPLOY_TURN') == '1'),
                          max_rss=positive('AMUX_CARGO_MAX_RSS_MB', 12288) * 1024**2,
                          max_seconds=positive('AMUX_CARGO_MAX_SECONDS', 3600),
                          # 64, not 40 (AF-983): the cleanup tick keeps the newest

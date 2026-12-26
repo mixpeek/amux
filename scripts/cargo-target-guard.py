@@ -352,14 +352,21 @@ def exclusive(targets, process_probe=active_processes):
             os.close(descriptor)
 
 
-def clear_preserving_locks(path, locks):
+def clear_preserving_locks(path, locks, aside=None):
+    """`aside`: a folder on the same disk. Whole directories are renamed into it, to be deleted
+    once the lease is given back: a build waits for that lease, and deleting 44 GB takes minutes."""
     if path in locks:
         return
     if any(path in lock.parents for lock in locks):
         for child in path.iterdir():
-            clear_preserving_locks(child, locks)
+            if child != aside:
+                clear_preserving_locks(child, locks, aside)
     elif path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
+        if aside is None:
+            shutil.rmtree(path)
+        else:
+            aside.mkdir(exist_ok=True)
+            path.rename(aside / str(len(list(aside.iterdir()))))
     else:
         path.unlink(missing_ok=True)
 
@@ -373,6 +380,7 @@ def mutate(action, path, destination, targets, protected=(), dry_run=False,
     # A quarantine batch may contain artifacts moved by an older, unsafe server.
     # Probe those staged executable paths too, while locking their original roots.
     guard = exclusive(touched, lambda roots: process_probe([*roots, path])) if touched else contextlib.nullcontext(([], 0))
+    aside = path.parent / ('.reclaimed.%d' % os.getpid()) if action == 'clear' else None
     with guard as (locks, considered):
         if action == 'move' and any(overlaps(path, lock) and (path == lock or path in lock.parents)
                                     for lock in locks):
@@ -385,15 +393,32 @@ def mutate(action, path, destination, targets, protected=(), dry_run=False,
             raise Deferred('Cargo target roots cannot rotate; select obsolete artifact subdirectories')
         if not dry_run:
             if action == 'clear':
-                clear_preserving_locks(path, locks)
+                clear_preserving_locks(path, locks, aside)
             elif action == 'move':
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 path.rename(destination)
             elif action == 'purge':
                 if path.exists():
                     clear_preserving_locks(path, locks)
-        return {'verdict': 'dry_run' if dry_run else 'reclaimed',
-                'measured': bool(touched), 'n_considered': considered}
+        result = {'verdict': 'dry_run' if dry_run else 'reclaimed',
+                  'measured': bool(touched), 'n_considered': considered}
+    # The lease is back. This one's, and any a killed run left behind.
+    if action == 'clear' and not dry_run:
+        for left in path.parent.glob('.reclaimed.*'):
+            pid = left.name.rsplit('.', 1)[-1]
+            if left == aside or not (pid.isdigit() and pid_alive(int(pid))):
+                shutil.rmtree(left, ignore_errors=True)
+    return result
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def main():

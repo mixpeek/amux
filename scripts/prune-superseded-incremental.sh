@@ -16,7 +16,9 @@
 # are never grouped.
 #
 # Usage: prune-superseded-incremental.sh <incremental_dir> <since_epoch>
-# Prints one verdict line: incremental_pruned / incremental_none.
+# Prints one verdict line: incremental_pruned / incremental_none / incremental_yielded.
+# AMUX_PRUNE_STOP_FOR=<dir>: stop before the next tree once that build lock exists.
+# AMUX_PRUNE_ANY_AGE=1: every crate, whether or not a build has just written it (disk short).
 set -euo pipefail
 DIR="${1:?incremental dir}"; SINCE="${2:?since epoch}"
 [ -d "$DIR" ] || { echo "incremental: $DIR missing (verdict=incremental_none)"; exit 0; }
@@ -46,16 +48,22 @@ for name in os.listdir(d):
     m = re.match(r'^(.*)-([0-9a-z]{10,})$', name)
     if m and os.path.isdir(p) and not m.group(1).startswith("build_script_"): groups.setdefault(m.group(1), []).append(p)
 n = freed = 0
+stop, any_age, yielded = os.environ.get("AMUX_PRUNE_STOP_FOR"), os.environ.get("AMUX_PRUNE_ANY_AGE") == "1", False
+if any_age: since = now
 for crate, dirs in groups.items():
+    if yielded or (stop and os.path.isdir(stop)): yielded = True; break
     age = {p: newest(p) for p in dirs}
-    if not any(t >= since for t in age.values()): continue
+    if not any_age and not any(t >= since for t in age.values()): continue
     keep = set(sorted(dirs, key=lambda p: age[p], reverse=True)[:2])
     for p in dirs:
         if p in keep or age[p] >= since or now - age[p] < idle_s: continue
+        if stop and os.path.isdir(stop): yielded = True; break
         b = size(p)
         shutil.rmtree(p, ignore_errors=True)
         if not os.path.exists(p): n += 1; freed += b
-if n:
+if yielded:
+    print(f"incremental: a build started, so {n} tree(s), {freed/2**30:.1f}G were pruned and the rest waits (verdict=incremental_yielded dir={d})")
+elif n:
     print(f"incremental: pruned {n} superseded tree(s), {freed/2**30:.1f}G (verdict=incremental_pruned dir={d})")
 else:
     print(f"incremental: nothing superseded (verdict=incremental_none dir={d})")
