@@ -960,7 +960,13 @@ pub(crate) async fn approve(State(state): State<AppState>, headers: HeaderMap, A
     // Approving the link approves exactly the amux access it asked for, which
     // the Apps tab showed beside the button.
     if !link.api_requested.is_empty() {
-        link.api_allow = std::mem::take(&mut link.api_requested);
+        let (allow, dropped) = grantable(std::mem::take(&mut link.api_requested));
+        if !dropped.is_empty() {
+            tracing::warn!(id = %id, by = %person, dropped = ?dropped, measured = true, n_considered = dropped.len(),
+                verdict = "published_app_api_rule_dropped",
+                "an app asked for amux access that no rule may grant now (filed before the rule check tightened); those rules were not granted");
+        }
+        link.api_allow = allow;
         tracing::warn!(id = %id, by = %person, allow = ?link.api_allow, measured = true, n_considered = 1,
             verdict = "published_app_api_granted", "a person approved an app's amux access");
     }
@@ -974,6 +980,22 @@ pub(crate) async fn approve(State(state): State<AppState>, headers: HeaderMap, A
     drop(_g);
     super::super::approval_cards::resolved("publish", &id, "approved", &person, None).await;
     Json(out).into_response()
+}
+
+/// The requested rules that still parse, and the ones that do not. A request
+/// filed before `parse_rule` tightened (Mythos 12-26 unit 7, finding 5) is
+/// stored as it was written, so approving it grants only what a rule may grant
+/// today.
+fn grantable(requested: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let (mut ok, mut dropped) = (Vec::new(), Vec::new());
+    for r in requested {
+        match super::super::app_identity::parse_rule(&r) {
+            Ok(rule) if !ok.contains(&rule) => ok.push(rule),
+            Ok(_) => {}
+            Err(_) => dropped.push(r),
+        }
+    }
+    (ok, dropped)
 }
 
 #[derive(Deserialize)]
@@ -1583,6 +1605,14 @@ pub(crate) async fn serve_page(link: &Link, base: &str, tail: &str, method: Meth
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approving_an_old_request_grants_only_rules_that_still_parse() {
+        let (ok, dropped) = super::grantable(vec![
+            "GET /api/board/**".into(), "* /api/*/**".into(), "get /api/board/**".into(), "POST /api/grants/x".into()]);
+        assert_eq!(ok, vec!["GET /api/board/**"]);
+        assert_eq!(dropped, vec!["* /api/*/**", "POST /api/grants/x"]);
+    }
+
 
     /// A shared file's short address: /f/<name> for a file, /f/<name>/ for a
     /// folder, and for an upload's folder before its first file creates it,
