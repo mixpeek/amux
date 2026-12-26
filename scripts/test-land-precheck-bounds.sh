@@ -97,7 +97,14 @@ echo lane > "$q/000000000001-1"; sleep 30 & other=$!; mv "$q/000000000001-1" "$q
 : > "$log"; t0=$(date +%s)
 AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" recheck
 ok "a waiter that becomes the head mid-wait stops waiting" '[ $(( $(date +%s) - t0 )) -le 8 ] && grep -q "stops waiting for a slot: this ticket now heads" "$log"'
-kill "$h5" "$other" 2>/dev/null; rm -f "$D/slot-1"; unset q tname
+lock="$TMP/land-x"; mkdir -p "$lock"; echo $$ > "$lock/pid"; rm -f "$q/$tname"; echo lane > "$q/000000000001-$h5"
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=60 _land_precheck_admit me "$log" waiting
+ok "a land that holds main runs at once, though its ticket is out of the queue" '[ $(( $(date +%s) - t0 )) -le 5 ] && [ -z "$_LAND_PC_SLOT" ] && grep -q "verdict=land_precheck_head_runs" "$log"'
+echo "$h5" > "$lock/pid"; : > "$log"
+AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=2 AMUX_LAND_PRECHECK_SLOTS=0 _land_precheck_admit me "$log" waiting
+ok "and one that another land holds main against waits" 'grep -q "verdict=land_precheck_mem_wait" "$log"'
+kill "$h5" "$other" 2>/dev/null; rm -f "$D/slot-1"; unset q tname lock
 
 echo "5d. an enqueue to a repository with no holder and an empty queue runs at once"
 export AMUX_LAND_PRECHECK_SLOTS=1

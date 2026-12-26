@@ -11865,6 +11865,11 @@ _land_pc_is_head() {
     for _t in "$_lk.q"/*; do [ ! -e "$_t" ] || return 1; done
     _land_pc_lead "$_lk"; return
   fi
+  # A land that holds main took its ticket out of the queue with the lock. Its precheck
+  # of a HEAD that moved stood in the slot line, behind lands that waited for that lock.
+  _t=""
+  [ -z "$_lk" ] || { read -r _t < "$_lk/pid"; } 2>/dev/null || true
+  [ "$_t" != "$$" ] || return 0
   [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
   [ "$(_land_queue_head "$q")" = "$tname" ]
 }
@@ -13948,7 +13953,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.90"
+LAND_BEHAVIOR_VERSION="2026-12-26.91"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
