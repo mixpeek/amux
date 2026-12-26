@@ -1391,7 +1391,9 @@ fn as_site_asset(path: &Path, mut r: Response) -> Response {
 
 /// The `/pub/` routes: an endpoint link is answered by endpoint_links.rs, every
 /// other kind by [`serve`]. Both are sandboxed and access-logged alike.
-pub(crate) async fn serve_routed(State(state): State<AppState>, method: Method, headers: HeaderMap, uri: Uri, body: Body) -> Response {
+pub(crate) async fn serve_routed(State(state): State<AppState>, peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>, method: Method, mut headers: HeaderMap, uri: Uri, body: Body) -> Response {
+    let from = crate::api::signatures::client_ip(&headers, &peer);
+    crate::api::page_gateway::stamp_ip(&mut headers, &from);
     match super::endpoint_links::try_serve(&state, &method, &headers, &uri, body).await {
         Ok(r) => {
             let r = sandbox_all(r);
@@ -1488,6 +1490,7 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
     let mut fwd = headers.clone();
     fwd.remove(header::COOKIE);
     fwd.remove(header::AUTHORIZATION);
+    fwd.remove(crate::api::page_gateway::IP_HEADER);
     let mut r = app_relay::relay(local, link.port, &format!("/pub/{id}"), &tail, method, &fwd, body).await;
     if from_sandbox {
         r.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("null"));

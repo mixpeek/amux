@@ -86209,6 +86209,10 @@ function _appsChips() {
   }
 }
 function _appsSetShow(k) { _appsShow = k; _appsChips(); }
+// A page built in Studio (apps-studio.js): named, started from a template, opened on its Design tab.
+async function _pagesBuild() {
+  try { await (await _appsUi()).create(_appManage); } catch (e) { showToast('Not created: ' + e.message); }
+}
 async function _pagesNew() {
   const ok = await showFormModal('New HTML app',
     '<label class="ui-field">Name<input id="pages-new-name" class="input" placeholder="e.g. lead-research" autocomplete="off" autocapitalize="off" spellcheck="false">'
@@ -86308,7 +86312,7 @@ async function _pagesVersions() {
   try { snaps = (await _pagesFetch('/' + encodeURIComponent(name) + '/snapshots')).snapshots || []; }
   catch (e) { showToast('Versions could not be read: ' + e.message); return; }
   const label = r => ({ 'before-asks': 'Before the worker answered', 'before-html-edit': 'Before an HTML edit',
-    'before-restore': 'Before a restore', manual: 'Saved by hand' }[r] || r);
+    'before-publish': 'Before Design published', 'before-restore': 'Before a restore', manual: 'Saved by hand' }[r] || r);
   const when = ts => { const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(ts); return m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : ts; };
   const body = '<p class="ui-help">amux saves the app\'s data and HTML before each delivery to its worker. Restoring saves the current state first, so a restore can be undone.</p>'
     + '<div class="ui-guide-row"><button class="btn" onclick="_pagesSnapshotNow()">Save a version now</button></div>'

@@ -1,16 +1,16 @@
 // Managing an HTML app: the APIs list and the per-app detail view (overview,
-// API, logs, metrics, database, users, versions, settings). One module draws
+// design (apps-studio.js), API with its gateway (api/page_gateway.rs), logs, metrics, database, users, versions, settings). One module draws
 // both places, the Apps tab and a worker's Apps tab, so they cannot drift.
 // Loaded by app.js _appsUi() and written against its globals.
 window.AmuxApps = (() => {
-  const TABS = [['overview', 'Overview'], ['api', 'API'], ['logs', 'Logs'], ['metrics', 'Metrics'],
+  const TABS = [['overview', 'Overview'], ['design', 'Design'], ['api', 'API'], ['logs', 'Logs'], ['metrics', 'Metrics'],
     ['database', 'Database'], ['users', 'Users'], ['versions', 'Versions'], ['settings', 'Settings']];
   const RANGES = [[1, 'Last hour'], [24, 'Last 24 hours'], [168, 'Last 7 days'], [720, 'Last 30 days']];
   const HIDDEN_TABLES = ['_amux_meta', 'sqlite_sequence'];
   // Kept by amux in every app's database, so the app's own tables come first.
   const AMUX_TABLES = ['_amux', 'api_calls', 'api_keys', 'asks', 'response_chunks', 'sessions', 'users'];
   const SECRET_COLUMNS = ['password_hash', 'key_hash'];
-  const HANDLERS = { worker: 'Worker answers', sql: 'SQL', auth: 'Sign-in' };
+  const HANDLERS = { worker: 'Worker answers', sql: 'SQL', auth: 'Sign-in', proxy: 'Another service' };
   const SIGN_IN = [['POST', '/auth/signup', 'Create an account'], ['POST', '/auth/login', 'Sign in'], ['GET', '/auth/me', 'Who is signed in'], ['GET', '/auth/amux', 'Sign in with an amux account']];
   const views = new Map();   // root element -> its state
 
@@ -134,13 +134,14 @@ window.AmuxApps = (() => {
     _syncUrlHash();
   }
   // The view was closed around it: forget it, without calling back.
-  function leave(root) { stopLive(root); views.delete(root); root.innerHTML = ''; }
+  function leave(root) { stopLive(root); const v = views.get(root); if (v && v.studio) v.studio.leave(); views.delete(root); root.innerHTML = ''; }
   function stopLive(root) { const v = views.get(root); if (v && v.timer) { clearInterval(v.timer); v.timer = 0; } }
 
   async function show(root, tab) {
     const v = views.get(root);
     if (!v) return;
     if (tab !== 'logs') { stopLive(root); v.live = false; }
+    if (v.studio) { v.studio.leave(); v.studio = null; }
     v.tab = tab;
     _syncUrlHash();
     const gen = ++v.gen, body = root.querySelector('[data-ax-body]');
@@ -158,7 +159,11 @@ window.AmuxApps = (() => {
       _navSoon();
       html = await draw[tab](v);
     } catch (e) { html = '<div class="ui-error">Could not be loaded: ' + esc(e.message) + '</div>'; }
-    if (views.get(root) === v && v.gen === gen) { body.innerHTML = html; watch(root); }
+    if (views.get(root) === v && v.gen === gen) {
+      body.innerHTML = html; watch(root);
+      const box = body.querySelector('[data-ax-studio]');
+      if (box) v.studio = window.AmuxStudio.mount(box, v.name);
+    }
   }
   const audience = l => !l ? 'Only you' : l.pending ? 'Waiting for your approval to be public' : 'Anyone with the link';
 
@@ -168,7 +173,61 @@ window.AmuxApps = (() => {
   const callsPath = (v, extra = '') => '/api/page-api/calls?page=' + enc(v.name) + '&limit=50&since_h=' + v.since + (v.method ? '&method=' + v.method : '')
     + (v.status ? '&status=' + v.status : '') + (v.q ? '&q=' + enc(v.q) : '') + extra;
 
+  // Studio loads the first time a Design tab opens.
+  let studioLoading = null;
+  function studio() {
+    if (window.AmuxStudio) return Promise.resolve(window.AmuxStudio);
+    return studioLoading = studioLoading || new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = '/apps-studio.js';
+      s.onload = () => resolve(window.AmuxStudio);
+      s.onerror = () => { studioLoading = null; s.remove(); reject(new Error('apps-studio.js did not load')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  // ── Gateway: policies on an API, and routes answered by another service ──
+  const routeName = r => r.method + ' ' + r.path;
+  const policy = (g, name) => g.catalog.find(c => c.name === name) || { title: name, fields: [] };
+  // Every policy with where it sits: `at` is '' for every route, or the route's place in the list.
+  const policies = r => (r.plugins || []).map((p, i) => ({ p, i, at: '' })).concat(...r.routes.map((x, n) => (x.plugins || []).map((p, i) => ({ p, i, at: n }))));
+  const scopeOf = (r, k, x) => (x.at === '' ? 'Every route' : routeName(r.routes[x.at])) + (x.p.key ? ', key ' + ((k.keys.find(y => y.id === x.p.key) || {}).name || x.p.key) : '');
+  function told(g, p) {
+    const c = p.config || {};
+    return policy(g, p.name).fields.map(f => {
+      const val = c[f.key];
+      if (val == null || val === '' || (Array.isArray(val) && !val.length)) return '';
+      const shown = f.type === 'select' ? (f.options.find(o => o[0] === val) || [0, val])[1] : f.type === 'bool' ? (val ? 'yes' : 'no') : f.key === 'add_headers' ? val.map(h => h.split(':')[0]).join(', ') : Array.isArray(val) ? val.join(', ') : val;
+      return f.label + ': ' + shown;
+    }).filter(Boolean).join(' · ') || 'As set by default';
+  }
+  function gateway(r, k, g) {
+    const c = g.counts, list = policies(r);
+    const did = [['rate-limiting', 'over the limit'], ['ip-restriction', 'from a blocked address'], ['request-termination', 'turned away'], ['cache-hit', 'answered from the cache'], ['upstream-failed', 'service did not answer'], ['misconfigured', 'policy unreadable']].filter(([n]) => c[n]);
+    return section('Policies', (list.length ? table(['Policy', 'Applies to', 'Settings', 'State', ''], list.map((x, n) => '<tr><td><b>' + esc(policy(g, x.p.name).title) + '</b></td><td>' + esc(scopeOf(r, k, x)) + '</td><td>' + esc(told(g, x.p)) + '</td><td>' + (x.p.enabled === false ? 'Off' : 'On') + '</td><td class="ax-end">'
+        + act('polflip', x.p.enabled === false ? 'Turn on' : 'Turn off', { arg: n, label: (x.p.enabled === false ? 'Turn on ' : 'Turn off ') + policy(g, x.p.name).title }) + act('poledit', 'Edit', { arg: n, label: 'Edit ' + policy(g, x.p.name).title }) + act('poldel', 'Remove', { cls: 'danger', arg: n, label: 'Remove ' + policy(g, x.p.name).title }) + '</td></tr>'))
+        : empty('No policies', 'Limit how often it is called, cache answers, block addresses, or change requests, for every route, one route or one key.'))
+      + (did.length ? '<p class="ui-help">Since the server started: ' + did.map(([n, l]) => c[n] + ' ' + l).join(' &middot; ') + '</p>' : ''), (g.cached ? act('uncache', 'Clear ' + g.cached + ' cached') : '') + act('poledit', 'Add policy', { arg: '' }))
+      + (g.targets.length ? section('Services behind it', table(['Route', 'Address', 'State'], g.targets.map(t => '<tr><td><code>' + esc(t.route) + '</code></td><td>' + esc(t.url) + '</td><td>' + (t.out_for_s ? '<span class="ax-code is-err">Left alone for ' + t.out_for_s + ' s</span>' : t.failures ? '<span class="ax-code is-warn">' + t.failures + ' failed in a row</span>' : '<span class="ax-code is-ok">In use</span>') + '</td></tr>'))) : '');
+  }
+  const loadApi = v => Promise.all([get('/api/page-api/' + enc(v.name) + '/routes'), get('/api/page-api/' + enc(v.name) + '/api-keys'), get('/api/page-api/' + enc(v.name) + '/gateway')]);
+  const saveApi = (v, r) => send('PUT', '/api/page-api/' + enc(v.name) + '/routes', { routes: r.routes, plugins: r.plugins || [] });
+  const lines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
+  const inForm = k => document.getElementById('modal-msg').querySelector('[data-gw="' + k + '"]');
+  const labeled = (label, inner, help) => '<label class="ui-field">' + label + inner + (help ? '<span class="ui-help">' + help + '</span>' : '') + '</label>';
+  function policyFields(g, name, c) {
+    const p = policy(g, name);
+    return '<p class="ui-help">' + esc(p.help) + '</p>' + p.fields.map(f => {
+      const val = c && f.key in c ? c[f.key] : c ? (f.type === 'number' ? null : f.default) : f.default, a = ' data-gw="f:' + f.key + '"';
+      if (f.type === 'bool') return '<label class="ax-check"><input type="checkbox"' + a + (val ? ' checked' : '') + '> ' + esc(f.label) + '</label>';
+      return labeled(esc(f.label), f.type === 'select' ? '<select class="input"' + a + '>' + options(f.options, val) + '</select>'
+        : f.type === 'list' ? '<textarea class="input" rows="2"' + a + '>' + esc((val || []).join('\n')) + '</textarea>'
+        : '<input class="input"' + (f.type === 'number' ? ' type="number" min="1"' : '') + a + ' value="' + esc(String(val == null ? '' : val)) + '">', esc(f.help));
+    }).join('');
+  }
+
   const draw = {
+    async design() { await studio(); return '<div data-ax-studio></div>'; },
     async link(v) {
       const l = _pubLinks.find(x => x.id === v.link), at = _pubAbs(_pubAddr(l));
       return section('Address', '<div class="ax-line"><code class="ax-grow">' + esc(at) + '</code>' + act('copy', 'Copy', { arg: at }) + '</div>'
@@ -192,14 +251,15 @@ window.AmuxApps = (() => {
         + '<p class="ui-help">HTML changed ' + ago(v.app.updated_at) + ' &middot; data changed ' + ago(v.app.data_updated_at) + '</p>';
     },
     async api(v) {
-      const [r, k] = await Promise.all([get('/api/page-api/' + enc(v.name) + '/routes'), get('/api/page-api/' + enc(v.name) + '/api-keys')]);
+      const [r, k, g] = await loadApi(v);
       const l = publicLink(v.name), base = l && !l.pending ? publicBase(l) : location.origin + '/pages/' + v.name + '/api';
       const who = x => x.user_auth ? 'Signed-in user' : x.auth_required ? 'API key' : 'Open';
       return section('Address', '<div class="ax-line"><code class="ax-grow">' + esc(base) + '</code>' + act('copy', 'Copy', { arg: base }) + '</div>'
           + (l && !l.pending ? '' : '<p class="ui-help">Only you can call it, signed in. Make the app public in Settings for outside callers.</p>'))
-        + section('Routes', r.routes.length ? table(['Method', 'Path', 'Answered by', 'Who can call it', 'What it does'], r.routes.map(x => '<tr><td><b>' + esc(x.method) + '</b></td><td><code>' + esc(x.path)
-          + '</code></td><td>' + esc(HANDLERS[x.handler] || x.handler) + '</td><td>' + who(x) + '</td><td>' + esc(x.description || '') + '</td></tr>'))
-          : empty('No API routes', 'Ask the worker to add some, or edit them here.'), act('routes', 'Edit routes') + (r.routes.length ? act('openapi', 'Copy OpenAPI') : ''))
+        + section('Routes', r.routes.length ? table(['Method', 'Path', 'Answered by', 'Who can call it', 'What it does', ''], r.routes.map((x, n) => '<tr><td><b>' + esc(x.method) + '</b></td><td><code>' + esc(x.path)
+          + '</code></td><td>' + esc(HANDLERS[x.handler] || x.handler) + '</td><td>' + who(x) + '</td><td>' + esc(x.description || '') + '</td><td class="ax-end">' + act('try', 'Try', { arg: n, label: 'Try ' + routeName(x) }) + act('route', 'Edit', { arg: n, label: 'Edit ' + routeName(x) }) + '</td></tr>'))
+          : empty('No API routes', 'Ask the worker to add some, or add one here: from the app\'s own data, or from another service.'), act('route', 'Add route', { arg: '' }) + act('routes', 'Edit as JSON') + (r.routes.length ? act('openapi', 'Copy OpenAPI') : ''))
+        + gateway(r, k, g)
         + section('API keys', k.keys.length ? table(['Name', 'Created', 'Last used', ''], k.keys.map(x => '<tr><td><b>' + esc(x.name) + '</b></td><td>' + ago(x.created_at) + '</td><td>' + ago(x.last_used_at) + '</td><td class="ax-end">'
           + (x.revoked_at ? '<span class="ui-help">Revoked ' + ago(x.revoked_at) + '</span>' : act('revoke', 'Revoke', { cls: 'danger', arg: x.id, label: 'Revoke ' + x.name })) + '</td></tr>'))
           : empty('No keys', 'A caller outside amux sends a key as Authorization: Bearer.'), act('newkey', 'Create key'));
@@ -212,7 +272,7 @@ window.AmuxApps = (() => {
         + '<select class="input" data-ax-set="method" aria-label="Method">' + options([['', 'Any method'], ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(x => [x, x])], v.method) + '</select>' + range(v)
         + '<button type="button" class="btn" data-ax="live" aria-pressed="' + v.live + '">Live</button></div>'
         + (d.calls.length ? table(CALL_HEADS, d.calls.map(callRow)) + (d.calls.length === 50 ? act('older', 'Load older') : '')
-          : empty('No requests match', 'Requests refused before they reach a route (no key, unknown path, rate limit) are not logged here.'));
+          : empty('No requests match', 'Requests refused before they reach a route (no key, unknown path, a policy) are not logged here.'));
     },
     async metrics(v) {
       const m = await get('/api/page-api/metrics?page=' + enc(v.name) + '&since_h=' + v.since), t = m.total;
@@ -251,7 +311,7 @@ window.AmuxApps = (() => {
     },
     async versions(v) {
       const d = await get('/api/pages/' + enc(v.name) + '/snapshots');
-      const why = { 'before-asks': 'Before the worker answered', 'before-html-edit': 'Before an HTML edit', 'before-restore': 'Before a restore', manual: 'Saved by hand' };
+      const why = { 'before-asks': 'Before the worker answered', 'before-html-edit': 'Before an HTML edit', 'before-publish': 'Before Design published', 'before-restore': 'Before a restore', manual: 'Saved by hand' };
       const at = ts => { const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(ts); return m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : ts; };
       return section('Versions', '<p class="ui-help">Restoring brings back the app\'s HTML and data. The current state is saved first, so a restore can be undone.</p>'
         + (d.snapshots.length ? table(['Saved', 'Why', ''], d.snapshots.map(s => '<tr><td>' + esc(at(s.ts)) + '</td><td>' + esc(why[s.reason] || s.reason) + '</td><td class="ax-end">' + act('restore', 'Restore', { arg: s.id }) + '</td></tr>')) : empty('No versions yet', 'amux saves one before each delivery to the worker.')), act('snapshot', 'Save a version now'));
@@ -309,7 +369,7 @@ window.AmuxApps = (() => {
       const block = (t, s) => '<div class="ui-help">' + t + '</div><pre>' + (s ? esc(pretty(s)) : 'empty or not kept') + '</pre>';
       const row = document.createElement('tr');
       row.className = 'ax-call';
-      row.innerHTML = '<td colspan="5"><div class="ui-help">' + esc(new Date(utc(c.created_at)).toLocaleString()) + ' &middot; answered by ' + esc(({ 'builtin:sql': 'SQL', 'builtin:auth': 'Sign-in' })[c.worker] || c.worker || '?')
+      row.innerHTML = '<td colspan="5"><div class="ui-help">' + esc(new Date(utc(c.created_at)).toLocaleString()) + ' &middot; answered by ' + esc(({ 'builtin:sql': 'SQL', 'builtin:auth': 'Sign-in', 'builtin:proxy': 'Another service' })[c.worker] || c.worker || '?')
         + (c.api_key_id ? ' &middot; key ' + esc(c.api_key_id) : '') + '</div>' + block('Request', c.request_body) + block('Response', c.response_body) + act('onlypath', 'Only this path', { arg: c.path }) + '</td>';
       if (el.isConnected && !(el.nextElementSibling && el.nextElementSibling.classList.contains('ax-call'))) el.after(row);
     },
@@ -338,10 +398,73 @@ window.AmuxApps = (() => {
     revoke: (v, id, el, root) => sure('Revoke this key? Anything using it stops working at once.', 'Revoke', () => send('DELETE', '/api/page-api/' + enc(v.name) + '/api-keys/' + enc(id)), 'Key revoked', root),
     async routes(v, arg, el, root) {
       const r = await get('/api/page-api/' + enc(v.name) + '/routes');
-      if (!await showFormModal('API routes', '<textarea id="ax-routes" class="input ax-sql" rows="16" spellcheck="false" aria-label="Routes as JSON">' + esc(JSON.stringify(r.routes, null, 2)) + '</textarea><p class="ui-help">Each route has a method, path and handler: worker, sql or auth.</p>')) return;
+      if (!await showFormModal('API routes', '<textarea id="ax-routes" class="input ax-sql" rows="16" spellcheck="false" aria-label="Routes as JSON">' + esc(JSON.stringify(r.routes, null, 2)) + '</textarea><p class="ui-help">Each route has a method, path and handler: worker, sql, auth or proxy.</p>')) return;
       await send('PUT', '/api/page-api/' + enc(v.name) + '/routes', { routes: JSON.parse(document.getElementById('ax-routes').value) });
       showToast('Routes saved'); return show(root, 'api');
     },
+    async route(v, arg, el, root) {
+      const [r] = await loadApi(v), old = arg === '' ? null : r.routes[+arg], x = old || { method: 'GET', path: '/', handler: 'proxy', auth_required: true };
+      const up = x.upstream || {}, inp = (k, val, more = '') => '<input class="input" data-gw="' + k + '" value="' + esc(String(val == null ? '' : val)) + '" autocomplete="off" autocapitalize="off" spellcheck="false"' + more + '>';
+      const done = showFormModal(old ? 'Edit route' : 'Add route', labeled('Method', '<select class="input" data-gw="method">' + options(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', '*'].map(m => [m, m === '*' ? 'Any' : m]), x.method) + '</select>')
+        + labeled('Path', inp('path', x.path), ':name matches one part, and a last * matches the rest.')
+        + labeled('Answered by', '<select class="input" data-gw="handler">' + options(Object.entries(HANDLERS), x.handler) + '</select>')
+        + '<div data-gw="for:proxy">' + labeled('Service addresses', '<textarea class="input" rows="3" data-gw="targets" spellcheck="false" placeholder="https://api.example.com/v1/:name">' + esc((up.targets || []).map(t => t.url + (t.weight != null ? ' ' + t.weight : '')).join('\n')) + '</textarea>', 'One per line. With several, calls are shared and a failing one is skipped; a number after the address is its share.')
+        + labeled('Seconds to wait', inp('timeout', up.timeout_secs, ' type="number" min="1" max="120"'), 'Empty means 30.') + labeled('Tries after a failure', inp('retries', up.retries, ' type="number" min="0" max="5"'), 'Empty means 2. A POST or PATCH that may have arrived is not sent again.') + '</div>'
+        + '<div data-gw="for:sql">' + labeled('SQL', '<textarea class="input ax-sql" rows="4" data-gw="sql" spellcheck="false">' + esc(x.sql_template || '') + '</textarea>', ':name takes the value from the path, the body or the query.') + '</div>'
+        + labeled('Who can call it', '<select class="input" data-gw="who">' + options([['key', 'Callers with an API key'], ['user', 'Signed-in users of the app'], ['open', 'Anyone']], x.user_auth ? 'user' : x.auth_required === false ? 'open' : 'key') + '</select>')
+        + labeled('What it does', inp('description', x.description)));
+      const swap = () => ['proxy', 'sql'].forEach(h => { inForm('for:' + h).hidden = inForm('handler').value !== h; });
+      inForm('handler').onchange = swap; swap();
+      if (!await done) return;
+      const val = k => inForm(k).value.trim(), who = val('who'), n = Object.assign({}, x, { method: val('method'), path: val('path'), handler: val('handler'), description: val('description') });
+      // Unchanged, what the route asked for stays: a route can need a key and a sign-in both.
+      if (!old || who !== (x.user_auth ? 'user' : x.auth_required === false ? 'open' : 'key')) Object.assign(n, { auth_required: who === 'key', user_auth: who === 'user' });
+      delete n.upstream;
+      if (n.handler === 'proxy') {
+        n.upstream = Object.assign({}, up, { targets: lines(val('targets')).map(l => { const [url, w] = l.split(/\s+/); return w === undefined ? { url } : { url, weight: +w }; }) });
+        for (const [k, f] of [['timeout_secs', 'timeout'], ['retries', 'retries']]) { if (val(f) === '') delete n.upstream[k]; else n.upstream[k] = +val(f); }
+      }
+      n.sql_template = n.handler === 'sql' ? val('sql') : null;
+      if (old) r.routes[+arg] = n; else r.routes.push(n);
+      await saveApi(v, r); showToast('Route saved'); return show(root, 'api');
+    },
+    async try(v, n) {
+      const r = (await get('/api/page-api/' + enc(v.name) + '/routes')).routes[+n], body = !['GET', 'DELETE'].includes(r.method);
+      const done = showFormModal('Try ' + routeName(r), labeled('Path and query', '<input class="input" data-gw="path" value="' + esc(r.path) + '" autocapitalize="off" spellcheck="false">', 'Put values in place of :name or *.')
+        + (body ? labeled('Body, as JSON', '<textarea class="input ax-sql" rows="4" data-gw="body" spellcheck="false">{}</textarea>') : '') + '<button type="button" class="btn primary" data-gw="go">Send</button><div data-gw="out" role="status"></div><p class="ui-help">Sent as you, so it needs no key. Limits and other policies apply.</p>', 'Close');
+      inForm('go').onclick = async () => {
+        const out = inForm('out'), t = performance.now(); out.textContent = 'Waiting…';
+        try {
+          const a = await fetch(API + '/pages/' + enc(v.name) + '/api/' + inForm('path').value.trim().replace(/^\//, ''), { method: r.method === '*' ? 'GET' : r.method, _skipOutbox: true, headers: _authHeaders({ 'Content-Type': 'application/json' }), body: body ? inForm('body').value : undefined });
+          let text = await a.text();
+          try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (_) { /* not JSON: shown as it came */ }
+          const heads = ['content-type', 'x-cache-status', 'ratelimit-limit', 'ratelimit-remaining', 'retry-after', 'x-request-id'].filter(h => a.headers.get(h)).map(h => h + ': ' + a.headers.get(h));
+          out.innerHTML = '<p>' + code(a.status) + ' <span class="ui-help">in ' + ms(Math.round(performance.now() - t)) + '</span></p><pre class="ax-out">' + esc(heads.join('\n') + '\n\n' + text.slice(0, 20000)) + '</pre>';
+        } catch (e) { out.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; }
+      };
+      await done;
+    },
+    async poledit(v, arg, el, root) {
+      const [r, k, g] = await loadApi(v), old = arg === '' ? null : policies(r)[+arg];
+      const done = showFormModal(old ? 'Edit policy' : 'Add policy', labeled('Policy', '<select class="input" data-gw="name"' + (old ? ' disabled' : '') + '>' + options(g.catalog.map(c => [c.name, c.title]), old && old.p.name) + '</select>')
+        + labeled('Applies to', '<select class="input" data-gw="at">' + options([['', 'Every route'], ...r.routes.map((x, n) => [n, routeName(x)])], old ? old.at : '') + '</select>', 'The most specific one wins: a key on a route, then a key, then a route, then every route.')
+        + labeled('Callers', '<select class="input" data-gw="key">' + options([['', 'Everyone'], ...k.keys.filter(x => !x.revoked_at).map(x => [x.id, 'Only the key ' + x.name])], (old && old.p.key) || '') + '</select>') + '<div data-gw="fields"></div>');
+      const fill = () => { inForm('fields').innerHTML = policyFields(g, inForm('name').value, old && old.p.config); };
+      inForm('name').onchange = fill; fill();
+      if (!await done) return;
+      const name = inForm('name').value, at = inForm('at').value, key = inForm('key').value, p = Object.assign({}, old ? old.p : {}, { name, config: {} });
+      for (const f of policy(g, name).fields) {
+        const i = inForm('f:' + f.key), val = f.type === 'bool' ? i.checked : f.type === 'list' ? lines(i.value) : f.type === 'number' ? (i.value === '' ? null : +i.value) : i.value.trim();
+        if (val !== null && !(Array.isArray(val) && !val.length)) p.config[f.key] = val;
+      }
+      delete p.key; if (key) p.key = key;
+      const list = n => { const o = n === '' ? r : r.routes[+n]; return o.plugins = o.plugins || []; };
+      if (old && String(old.at) === at) list(at)[old.i] = p; else { if (old) list(old.at).splice(old.i, 1); list(at).push(p); }
+      await saveApi(v, r); showToast('Policy saved'); return show(root, 'api');
+    },
+    async polflip(v, arg, el, root) { const [r] = await loadApi(v), x = policies(r)[+arg]; x.p.enabled = x.p.enabled === false; await saveApi(v, r); return show(root, 'api'); },
+    poldel: (v, arg, el, root) => sure('Remove this policy? It stops applying at once.', 'Remove', async () => { const [r] = await loadApi(v), x = policies(r)[+arg]; (x.at === '' ? r : r.routes[x.at]).plugins.splice(x.i, 1); await saveApi(v, r); }, 'Policy removed', root),
+    async uncache(v, arg, el, root) { await send('DELETE', '/api/page-api/' + enc(v.name) + '/gateway/cache'); showToast('Cached answers cleared'); return show(root, 'api'); },
     openapi: async v => _copyTextWithToast(JSON.stringify(await get('/api/page-api/' + enc(v.name) + '/openapi'), null, 2), 'OpenAPI copied'),
     async runsql(v, arg, el, root) {
       const q = root.querySelector('[data-ax-sql]').value.trim(), out = root.querySelector('[data-ax-sqlout]');
@@ -432,5 +555,7 @@ window.AmuxApps = (() => {
     const label = (v && v.name === name && v.app && v.app.title) || name.replace(/^@/, ''), t = TABS.find(x => x[0] === tab);
     return [{ label, sub: 'app=' + name + (tab ? '&tab=overview' : '') }].concat(t && tab !== 'overview' ? [{ label: t[1], sub }] : []);
   };
-  return { apis, open, leave, address, crumbs };
+  // Apps > Build a page (apps-studio.js).
+  const create = async open => (await studio()).create(open);
+  return { apis, open, leave, address, crumbs, create };
 })();

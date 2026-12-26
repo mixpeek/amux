@@ -369,7 +369,10 @@ async fn serve(links: &[Link], link: &Link, host: &str, req: Request) -> Respons
     match link.kind.as_str() {
         "app" => public_origin::relay(link, host, &tail, req).await,
         "page" => {
-            let (parts, body) = req.into_parts();
+            let (mut parts, body) = req.into_parts();
+            let peer = parts.extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().cloned().map(axum::Extension);
+            let from = crate::api::signatures::client_ip(&parts.headers, &peer);
+            crate::api::page_gateway::stamp_ip(&mut parts.headers, &from);
             let r = public_links::serve_page(link, &format!("https://{host}/"), &tail, parts.method, &parts.headers, body).await;
             plain(r, link)
         }

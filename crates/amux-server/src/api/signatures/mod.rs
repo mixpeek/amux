@@ -171,7 +171,7 @@ type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 /// The caller's address. Behind this machine's own reverse proxy it is the last one
 /// the proxy recorded: earlier ones are whatever the caller claimed.
-fn client_ip(headers: &HeaderMap, peer: &Peer) -> String {
+pub(crate) fn client_ip(headers: &HeaderMap, peer: &Peer) -> String {
     let peer = peer.as_ref().map(|Extension(ConnectInfo(a))| a.ip().to_canonical());
     if peer.is_none_or(|p| p.is_loopback()) {
         let last = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).rfind(|v| !v.is_empty());
