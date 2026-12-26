@@ -46,6 +46,12 @@
 #   scripts/mac-cleanup-tick.sh             # measure, act where warranted
 #   scripts/mac-cleanup-tick.sh --dry-run   # measure, act on nothing
 set -uo pipefail
+# Apple's curl asks the macOS certificate agent (trustevaluationagent) about a
+# certificate even with -k, and --max-time cannot interrupt that call. When the
+# agent wedged on 2026-12-25, the census curl in check_utilization hung and four
+# ticks in a row were killed at the scheduler's 600s limit (Mac self RCA
+# 20261226-041041). Every curl here talks to our own server with -k, so skip it.
+export OPENSSL_X509_TEA_DISABLE="${OPENSSL_X509_TEA_DISABLE:-1}"
 
 # launchd's PATH has no /usr/sbin, and sysctl/purge/vm_stat live there. Its
 # sibling mac-pressure-tripwire.sh reported measured=false for exactly this
@@ -419,7 +425,10 @@ VM_IDLE_MIN=${AMUX_CLEANUP_VM_IDLE_MIN:-60}
 VM_LOAD_CMD=${AMUX_CLEANUP_VM_LOAD_CMD:-colima ssh -p PROFILE -- cat /proc/loadavg /proc/uptime}
 # check_utilization: who is using the CPU (GET /api/resources), and when the CPU
 # is UTIL_ACT_SHARE busy, detached trees at UTIL_RENICE_MIN_PCT+ lowered to nice 10.
-UTIL_CMD=${AMUX_CLEANUP_UTIL_CMD:-curl -sk --max-time 20 -H X-Amux-Session:desktop $(amux url 2>/dev/null || echo https://localhost:8824)/api/resources}
+# A wall-clock bound as well (alarm kills the process): --max-time only bounds what
+# curl itself is waiting on, and a hang inside a system service outlived it.
+UTIL_LIMIT_S=${AMUX_CLEANUP_UTIL_LIMIT_S:-30}
+UTIL_CMD=${AMUX_CLEANUP_UTIL_CMD:-perl -e alarm(shift);exec(@ARGV) $UTIL_LIMIT_S curl -sk --max-time 20 -H X-Amux-Session:desktop $(amux url 2>/dev/null || echo https://localhost:8824)/api/resources}
 UTIL_ACT_SHARE=${AMUX_CLEANUP_UTIL_ACT_SHARE:-0.85}
 # The census sums per-process samples, so a job that starts a fresh short-lived
 # child every few seconds falls between them. RCA 20261024-170152: a lane's
@@ -2369,7 +2378,9 @@ UTIL_SUMMARY=""; UTIL_RENICED=0
 check_utilization() { # <dry:0|1>
   local DRY=${1:-0} json parsed busy cap total line root pct cmd pids p n_trees=0 n_pids=0 log="$STATE_DIR/util-renice.log"
   UTIL_SUMMARY=""; UTIL_RENICED=0
+  local t0=$SECONDS took
   json=$($UTIL_CMD 2>/dev/null) || json=""
+  took=$((SECONDS - t0))
   parsed=$(printf '%s' "$json" | python3 -c '
 import json, sys
 try: d = json.load(sys.stdin)
@@ -2386,7 +2397,7 @@ for o in m.get("top_unattributed") or []:
 ' 2>/dev/null)
   case "$parsed" in
     busy*) ;;
-    *) parsed=${parsed#unmeasured }; echo "mac-cleanup: utilization: unmeasured: ${parsed:-no reading} (verdict=util_unmeasured)"; return 0 ;;
+    *) parsed=${parsed#unmeasured }; echo "mac-cleanup: utilization: unmeasured: ${parsed:-no reading} after ${took}s (verdict=util_unmeasured took_s=$took)"; return 0 ;;
   esac
   read -r _ total cap _ _ <<< "$(printf '%s\n' "$parsed" | sed -n 1p)"
   UTIL_SUMMARY=$(printf '%s\n' "$parsed" | sed -n 's/^who //p')
@@ -5357,7 +5368,7 @@ ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 0)
 STATE="$STATE_DIR/state"
 prev_ts=$(state_get "$STATE" last_ts); prev_free=$(state_get "$STATE" last_disk_free_gb)
 prev_swt=$(state_get "$STATE" last_swap_total_mb || true)   # read before this run's state write below
-HISTORY_CMD=${AMUX_CLEANUP_HISTORY_CMD:-curl -sk --max-time 15 $(amux url 2>/dev/null || echo https://localhost:8824)/api/metrics/host/history?since_h=${BURN_NET_H:-8}}
+HISTORY_CMD=${AMUX_CLEANUP_HISTORY_CMD:-perl -e alarm(shift);exec(@ARGV) 25 curl -sk --max-time 15 $(amux url 2>/dev/null || echo https://localhost:8824)/api/metrics/host/history?since_h=${BURN_NET_H:-8}}
 read -r burn htf hist_n hist_span hist_run hist_net <<EOF
 $($HISTORY_CMD 2>/dev/null | burn_from_history "$BURN_MIN_GBH" "$(date +%s)" "$disk_now")
 EOF

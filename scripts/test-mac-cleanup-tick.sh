@@ -147,6 +147,20 @@ echo "6. the reboot line appears only when fseventsd is actually large"
 check "small fseventsd asks for no reboot" "no"  "$(needs_reboot 8 20 && echo yes || echo no)"
 check "large fseventsd asks for a reboot"  "yes" "$(needs_reboot 96 20 && echo yes || echo no)"
 
+# A wedged macOS certificate agent hung Apple's curl past --max-time and the
+# census call held four ticks to the scheduler's 600s kill (Mac self RCA
+# 20261226-041041). The tick skips the agent, bounds its own server calls by wall
+# time, and says how long a census that gave nothing took.
+lib() { env -u OPENSSL_X509_TEA_DISABLE -u AMUX_CLEANUP_UTIL_CMD -u AMUX_CLEANUP_HISTORY_CMD AMUX_CLEANUP_LIB_ONLY=1 bash -c "t=\$1; shift; . \"\$t\"; $2" _ "$TICK"; }
+check "the tick's curl skips the macOS certificate agent" 1 "$(lib x 'echo "$OPENSSL_X509_TEA_DISABLE"')"
+check "the census call has a wall-clock bound" "perl -e alarm(shift);exec(@ARGV) 30 curl" "$(lib x 'echo "$UTIL_CMD"' | cut -d' ' -f1-5)"
+t0=$SECONDS
+hung=$(AMUX_CLEANUP_UTIL_CMD='perl -e alarm(shift);exec(@ARGV) 1 sleep 30' AMUX_CLEANUP_LIB_ONLY=1 STATE_DIR="$FIX" bash -c 't=$1; shift; . "$t"; check_utilization 1' _ "$TICK" 2>&1 || true)
+case "$hung" in
+  *"verdict=util_unmeasured took_s="*) check "a hung census ends at its bound, not the scheduler's" 1 "$(( SECONDS - t0 < 10 ? 1 : 0 ))" ;;
+  *) echo "  FAIL a hung census gave no util_unmeasured line: $hung"; fails=$((fails+1)) ;;
+esac
+
 # Cells 7 and 8 drive the real script, whose probes are macOS-only (vm_stat,
 # kern.memorystatus_vm_pressure_level). On Linux the tick reports measured=false
 # and correctly refuses to act, so these cells would fail for a reason that is
