@@ -1,5 +1,83 @@
 [
   {
+    "hash": "28ef07e5dc84b631f59a8fa6c0e15b011fb0c5e7",
+    "short": "28ef07e5",
+    "title": "amux runs on Intel Macs again",
+    "date": "2026-12-26",
+    "type": "fix",
+    "tags": [
+      "mac",
+      "install",
+      "cli"
+    ],
+    "description": "On an Intel Mac the amux command stopped before it did anything, along with status reports and builds. It now checks which kind of Mac it is on first. Nothing changes on Apple silicon. Run the install command again to get the fix."
+  },
+  {
+    "hash": "567de3875e2905cd487643aad7913286d3b6df62",
+    "short": "567de387",
+    "title": "Use amux offline, and everything syncs later",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "offline",
+      "mobile",
+      "notes"
+    ],
+    "description": "Every screen now opens from what it last showed, so you can read, write notes, record and move cards with no connection. Your changes wait on the device and reach your server when it answers again, each one sent once. If someone else edited the same file meanwhile, both versions are kept."
+  },
+  {
+    "hash": "1ae5a332474afcad917d980feee87c9f5a324684",
+    "short": "1ae5a332",
+    "title": "Type straight into a worker's terminal",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "terminal",
+      "workers",
+      "dashboard"
+    ],
+    "description": "A worker's view can now show its real terminal as the input, so slash commands, file pickers, Tab and Esc work as they do in the agent's own CLI. Switch with the toolbar button on a computer or from the menu on a phone. The message box is still the default, and the choice is remembered on each device."
+  },
+  {
+    "hash": "55435ff8decb4c016f707245e715dcbaea14e4f7",
+    "short": "55435ff8",
+    "title": "Click a spike to see what caused it",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "metrics",
+      "monitoring",
+      "dashboard"
+    ],
+    "description": "The computer graphs share one time range, from three hours to a month. Click a spike, or drag across it, to see which programs and workers were running, what each one used and how that compares with the hour before. When free disk space falls steadily, amux also gives the date it would run out."
+  },
+  {
+    "hash": "9a1727a9e9440faaa06978ac677518ee2401ca51",
+    "short": "9a1727a9",
+    "title": "Switch between amux servers without a wait",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "servers",
+      "cloud",
+      "mac"
+    ],
+    "description": "If you use amux on your own machine and on amux Cloud, moving between them now answers on the press and signs you in only when it has to. Pick a server by number in the switcher, or from Cmd+K. In the Mac app each server keeps its own tab, so the page you left is still there."
+  },
+  {
+    "hash": "b718c9cc407d2a20feb23571c5884a31c53b3e8e",
+    "short": "b718c9cc",
+    "title": "See who opens the links you share",
+    "date": "2026-12-25",
+    "type": "feat",
+    "tags": [
+      "analytics",
+      "sharing",
+      "apps"
+    ],
+    "description": "Files, folders and apps you share from amux are counted from the first visit, with a switch to turn that off for any link. You can also add an outside site by its address, check that it is yours, and see its traffic before and after a release."
+  },
+  {
     "hash": "7454301b6199aa8d005aa671f60184429d6567db",
     "short": "7454301b",
     "title": "Signatures: send a PDF, collect signatures, get a sealed copy",

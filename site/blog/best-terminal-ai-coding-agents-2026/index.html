@@ -38,7 +38,7 @@
     "author":{"@type":"Organization","name":"amux","url":"https://amux.io"},
     "publisher":{"@type":"Organization","name":"amux","url":"https://amux.io","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}},
     "datePublished":"2026-05-11",
-    "dateModified":"2026-12-10",
+    "dateModified":"2026-12-26",
     "mainEntityOfPage":"https://amux.io/blog/best-terminal-ai-coding-agents-2026/"
   }</script>
   <script type="application/ld+json">{
@@ -166,20 +166,20 @@
       <h3>Quick picks</h3>
       <p><strong>Best overall:</strong> <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>: strongest model, deepest extensibility, built for agent fleets</p>
       <p><strong>Best free:</strong> <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>: included with every ChatGPT plan, Free included; OS-level sandboxing; Apache 2.0</p>
-      <p><strong>Best open source:</strong> <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>: about 230k GitHub stars, free models with no account, MIT license</p>
+      <p><strong>Best open source:</strong> <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>: about 236k GitHub stars, free models with no account, MIT license</p>
       <p><strong>Best for Google models:</strong> <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>: replaced Gemini CLI for individual accounts in June 2026, with a free tier</p>
       <p><strong>Best git integration:</strong> <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>: auto-commits every edit and keeps a repo map, though it has had no commits since May 2026</p>
       <p data-cta-loc="exp174-pick"><strong>Best for running several at once:</strong> <a href="/start/?source=best-terminal-ai-coding-agents-2026-pick">amux</a>: runs Claude Code, Codex, Gemini CLI and OpenCode side by side as workers on one board, from your browser or phone, self-hosted free or on an always-on <a href="/start/?source=best-terminal-ai-coding-agents-2026-pick">amux Cloud</a> server from $39/mo ($69 for a team)</p>
     </div>
 
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
-      <strong>What changed since August 2026</strong> (checked December 10, 2026; the tool sections below were written in August):
+      <strong>What changed since August 2026</strong> (checked December 26, 2026; the tool sections below were written in August):
       <ul style="margin:0.6rem 0 0;">
         <li><strong>Gemini CLI</strong> no longer has a free tier for individuals. On June 18, 2026 free and Google AI Pro/Ultra access moved to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> (<code>agy</code>, closed source); Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers (<a href="https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/" target="_blank" rel="noopener">Google&rsquo;s note</a>).</li>
         <li><strong>Amazon Q Developer CLI</strong> is now <a href="https://kiro.dev/docs/upgrade-guides/migrating-from-q/" target="_blank" rel="noopener">Kiro CLI</a>; <code>q</code> still runs, but new features ship only in Kiro. Kiro plans: Free (50 credits), Pro $20, Pro+ $40, Pro Max $100, Power $200.</li>
         <li><strong>Codex CLI</strong> is included on every ChatGPT plan, the free one too; Go is $8/mo. December releases added <code>codex --cloud</code> for cloud tasks.</li>
         <li><strong>Warp</strong> open-sourced its client (AGPL-3.0, about 66k stars). Plans: Free with no included agent credits, Build $20, Max $200, Business $50 per user.</li>
-        <li><strong>Goose</strong> moved to <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">aaif-goose/goose</a> under the Linux Foundation&rsquo;s Agentic AI Foundation (about 57k stars).</li>
+        <li><strong>Goose</strong> moved to <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">aaif-goose/goose</a> under the Linux Foundation&rsquo;s Agentic AI Foundation (about 58k stars).</li>
         <li><strong>Aider</strong> has had no commits since May 2026; its last release is 0.86.2 (February 2026).</li>
         <li><strong>New:</strong> <a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">Pi</a>, a minimal, extensible MIT-licensed coding agent (about 127k stars), and Factory&rsquo;s Droid CLI (Free with your own inference, Pro $20). Cursor&rsquo;s CLI now ships inside <strong>Grok Build</strong> after Cursor&rsquo;s rename on November 30.</li>
       </ul>
@@ -769,21 +769,22 @@
         <span>Source-available (MIT + Commons Clause)</span>
         <span><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a></span>
       </div>
-      <p>The terminal agents above are powerful individually. <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> makes them powerful <em>at scale</em>: spawn 10&ndash;50+ <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, or Antigravity CLI (agy) sessions, monitor them from a web dashboard or your phone, resume them after usage limits, and coordinate tasks through a shared board. <strong>315 GitHub stars</strong>, MIT + Commons Clause. One Rust binary. No Docker. No npm. Installs in one command.</p>
+      <p>Each agent above is one session in one terminal. <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> runs a team of them: Claude Code, Codex, Gemini CLI and OpenCode sessions as named workers on one shared board, which you watch and steer from a browser or your phone. It is one Rust binary plus SQLite, with about 600 GitHub stars.</p>
+      <p data-cta-loc="exp185-amux" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1rem 1.2rem;margin:1rem 0;"><strong>Two ways to run it:</strong> install it free on your own Mac or Linux box with the command below, or skip the setup with <a href="/start/?source=best-terminal-ai-coding-agents-2026-amux" style="color:var(--accent);font-weight:600;">amux Cloud</a>: your own server at <code>yourname.amux.io</code>, ready in about three minutes, so your terminal agents keep running when your laptop sleeps and you steer them from your phone. Solo is $39/mo; <a href="/start/?plan=team&amp;source=best-terminal-ai-coding-agents-2026-amux" style="color:var(--accent);">Team</a> is $69/mo for freelancers and agencies running agents on several client repos.</p>
       <ul style="margin:0.8rem 0 0;font-size:0.88rem;color:var(--dim);">
-        <li><strong>Mobile dashboard + PWA</strong> — manage your entire agent fleet from your phone; iOS app available</li>
-        <li><strong>Offline scrollback cache (v0.9.200)</strong> — every agent's output cached locally so you can review work during commutes, flights, or dead zones</li>
-        <li><strong>Voice dictation (v0.9.202)</strong> — dictate messages to agents using local Whisper (12× faster than cloud, works fully offline); persistent outbox so no audio is ever lost</li>
-        <li><strong>Recovery</strong> — holds delivery through usage limits and resumes at the provider's reset, brings every worker back in its own conversation after a macOS reboot, and flags stalled board work with an owner alert</li>
-        <li><strong>Built-in CRM, email, scheduler</strong> — beyond coding agents: run business operations from the same dashboard</li>
+        <li><strong>One board:</strong> workers claim cards themselves, and two never take the same one</li>
+        <li><strong>Usage limits:</strong> amux holds the work at a limit and continues at the provider&rsquo;s reset</li>
+        <li><strong>Phone:</strong> a native iPhone and iPad app shows each worker&rsquo;s live terminal and the cards that need you</li>
+        <li><strong>Schedules:</strong> start an agent every night, or only when a check finds something to do</li>
+        <li><strong>Beyond code:</strong> email, CRM and browser work from the same dashboard, with sends held for your approval</li>
       </ul>
     </div>
 
     <!-- EXP-014 GitHub CTA -->
     <div style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px">
-        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux — orchestrate your entire agent fleet from one dashboard (315 GitHub stars)</div>
-        <div style="color:var(--muted);font-size:.9rem">Self-hosted control plane for Claude Code, Codex CLI, and Antigravity CLI. Usage-limit resume, stall alerts, offline scrollback, voice dictation, mobile PWA, kanban, CRM — MIT + Commons Clause, single Rust binary.</div>
+        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux: run your whole team of terminal agents from one dashboard</div>
+        <div style="color:var(--muted);font-size:.9rem">Self-hosted control plane for Claude Code, Codex, Gemini CLI and OpenCode, with a shared board, usage-limit resume and an iPhone app. Source-available under MIT + Commons Clause, about 600 GitHub stars.</div>
       </div>
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
