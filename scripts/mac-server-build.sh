@@ -2,16 +2,56 @@
 # The steps of .github/workflows/mac-server.yml that are more than an action call.
 #
 #   mac-server-build.sh needed <sha>   did this push change what the server is built from?
+#   mac-server-build.sh last <branch>  the run that saved the newest build on that branch
 #   mac-server-build.sh unpack <dir>   reuse the last build in <dir>, if this workflow made it on main
 #   mac-server-build.sh build  <dir>   build the Mac server; <dir>/amux-server.zst and facts.json
 #   mac-server-build.sh pack   <dir>   this build, for the next run
 #
 # Runs on a GitHub-hosted arm64 Linux machine (the pins below are its wheels). No Apple SDK is used (scripts/mac-stubs).
 set -euo pipefail
-VERB="${1:?needed, unpack, build or pack}"; DIR="${2:?directory}"
+VERB="${1:?needed, last, unpack, build or pack}"; DIR="${2-}"
+[ -n "$DIR" ] || [ "$VERB" = needed ] || { echo "mac-server: $VERB needs a second argument" >&2; exit 2; }
 TARGET=aarch64-apple-darwin
 KEEP="target/$TARGET/deploy target/release target/deploy target/.rustc_info.json target/built-from"
 say() { echo "mac-server: $*"; }
+
+# cargo names a crate's files by a hash of its settings and never removes an old name's. One
+# change of names on 2026-12-26 doubled what every later run carried, 5.4 GB to 9.9 GB. Keep,
+# for each of our crates, the newest library and the newest program, and as many of its
+# incremental folders. Dropping too much costs one rebuild and nothing else.
+superseded_generations() {
+  python3 - target/*/deploy target/deploy <<'PY'
+import os, re, shutil, sys
+def size(p):
+    if not os.path.isdir(p): return os.lstat(p).st_size
+    return sum(os.lstat(os.path.join(d, f)).st_size for d, _, fs in os.walk(p) for f in fs)
+def newest(paths):
+    return max(os.lstat(q).st_mtime for p in paths for q in ([p] + ([os.path.join(p, x) for x in os.listdir(p)] if os.path.isdir(p) else [])))
+ours = {re.search(r'^name = "([^"]+)"', open(os.path.join("crates", d, "Cargo.toml")).read(), re.M).group(1).replace("-", "_")
+        for d in os.listdir("crates") if os.path.isfile(os.path.join("crates", d, "Cargo.toml"))}
+freed = 0
+for root in sys.argv[1:]:
+    deps, inc = os.path.join(root, "deps"), os.path.join(root, "incremental")
+    groups, kept = {}, {}
+    for f in os.listdir(deps) if os.path.isdir(deps) else []:
+        m = re.match(r"(?:lib)?(\w+)-([0-9a-f]{16})(?:\.|$)", f)
+        if m and m.group(1) in ours: groups.setdefault(m.groups(), []).append(os.path.join(deps, f))
+    kinds = {}
+    for (crate, h), files in groups.items():
+        kinds.setdefault((crate, any(f.endswith(".rlib") for f in files)), []).append((newest(files), files))
+    for (crate, _), gens in kinds.items():
+        gens.sort(reverse=True); kept[crate] = kept.get(crate, 0) + 1
+        for _, files in gens[1:]:
+            for f in files: freed += size(f); os.unlink(f)
+    folders = {}
+    for d in os.listdir(inc) if os.path.isdir(inc) else []:
+        c = d.rsplit("-", 1)[0]
+        if c in kept: folders.setdefault(c, []).append((newest([os.path.join(inc, d)]), os.path.join(inc, d)))
+    for c, ds in folders.items():
+        for _, d in sorted(ds, reverse=True)[kept[c]:]: freed += size(d); shutil.rmtree(d)
+print("mac-server: dropped %d MB of superseded generations verdict=mac_server_generations_dropped" % (freed >> 20))
+PY
+}
 
 case "$VERB" in
   needed)
@@ -33,6 +73,11 @@ print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].starts
     fi
     say "build=$answer: $why verdict=mac_server_needed_$answer"
     echo "build=$answer" >> "${GITHUB_OUTPUT:-/dev/stdout}" ;;
+  last)
+    # The branch narrows the search; `unpack` checks who really made it before using it.
+    run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mac-server-warm&per_page=30" --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$DIR\" and (.expired | not))] | sort_by(.created_at) | last | .workflow_run.id // empty" || true)
+    say "the last saved build is from run ${run:-none}"
+    echo "run=$run" >> "${GITHUB_OUTPUT:-/dev/stdout}" ;;
   unpack)
     if [ ! -s "$DIR/target.tar.zst" ]; then say "nothing to reuse; this build is cold verdict=mac_server_cold"; exit 0; fi
     t=$(date +%s)
@@ -98,6 +143,7 @@ PINS
     say "built in ${built}s, $(stat -c %s "$DIR/amux-server.zst") bytes to send verdict=mac_server_built" ;;
   pack)
     rm -rf -- "${DIR:?}"; mkdir -p "$DIR"
+    superseded_generations
     # Only the newest incremental tree of each crate: cargo keeps the superseded ones.
     for d in target/*/deploy/incremental/* target/deploy/incremental/*; do
       [ -d "$d" ] || continue
