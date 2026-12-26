@@ -1,0 +1,31 @@
+name: pipelines-wt
+on:
+  push:
+    branches: ['land-ci/pipelines-wt-*']
+permissions: { contents: read }
+jobs:
+  wt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '3' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo fallocate -l 16G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - run: bash scripts/test-worktree-reaper.sh
+      - uses: Swatinem/rust-cache@v2
+        if: always()
+        with: { save-if: false, shared-key: server-bin }
+      - run: cargo test -p amux-server --lib -- api::tiering api::worktrees runtime_jobs::registry
+        if: always()
+      - run: rustup component add clippy && cargo clippy -p amux-server --lib --tests -- -D warnings
+        if: always()
+      - run: cargo build -p amux-server
+        if: always()
+      - uses: actions/setup-node@v4
+        if: always()
+        with: { node-version: '22.23.5' }
+      - name: browser
+        if: always()
+        run: |
+          npm ci --ignore-scripts && npx playwright install --with-deps chromium && sudo apt-get install -y --no-install-recommends tmux lsof unzip rsync
+          AMUX_E2E_SERVER_BIN=$PWD/target/debug/amux-server AMUX_E2E_WORKING_TREE=1 npx playwright test --config e2e/playwright.config.ts --project=desktop --project=mobile --workers=2 disk-storage-tiers
