@@ -59,6 +59,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/{name}/artifact/bytes", get(artifact_bytes))
         .route("/{name}/snapshots", get(snapshots).post(snapshot_now))
         .route("/{name}/restore", post(restore))
+        .merge(super::page_studio::routes())
 }
 
 /// The standalone URL. Same auth as the dashboard shell: owner access (this
@@ -89,6 +90,7 @@ async fn page_api_handler(
     if let Some(r) = super::auth::published_app_refusal(&state, &headers, &method, &uri, peer.as_ref().map(|axum::Extension(c)| c.0)) {
         return r;
     }
+    let from = super::signatures::client_ip(&headers, &peer);
     // The page's own check. This route sits outside the API's auth, and a call
     // here counts as the owner's: with no check, anyone who could reach the
     // port ran the app's SQL and woke its worker. Outside callers use /pub/<id>/api.
@@ -109,7 +111,8 @@ async fn page_api_handler(
         .unwrap_or("owner")
         .to_string();
     let query = uri.query().unwrap_or("");
-    let headers = super::page_api::at_base(headers, "", "");
+    let mut headers = super::page_api::at_base(headers, "", "");
+    super::page_gateway::stamp_ip(&mut headers, &from);
     super::page_api::handle_api_request(
         &state, &name, &dir, &method, &api_path, query, &headers, &body, &caller, "",
     )
@@ -438,8 +441,9 @@ amux sends you a message naming new rows in the `asks` table. For each one:\n\n\
 The page re-renders by itself when page.db changes. amux snapshots page.db and index.html\n\
 before each delivery, so the owner can restore any earlier version.\n\n\
 Nothing a person outside the company reads is sent from a page without the owner's approval.\n\n\
-## This page\n\n{instructions}\n",
+{studio}## This page\n\n{instructions}\n",
         db = dir.join("page.db").display(),
+        studio = super::page_studio::contract(name),
         instructions = if instructions.trim().is_empty() {
             "No instructions yet. The owner will tell you what this page is for."
         } else {
@@ -909,6 +913,9 @@ pub(crate) fn take_snapshot(dir: &Path, reason: &str) -> Result<String, String> 
     if std::fs::copy(dir.join("routes.json"), out.join("routes.json")).is_err() {
         std::fs::write(out.join("routes.json"), r#"{"routes":[],"typed_params":true}"#).map_err(|e| e.to_string())?;
     }
+    if dir.join("studio.json").is_file() {
+        std::fs::copy(dir.join("studio.json"), out.join("studio.json")).map_err(|e| e.to_string())?;
+    }
     // Keep the newest SNAPSHOT_KEEP.
     if let Ok(rd) = std::fs::read_dir(&snaps) {
         let mut all: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -969,6 +976,7 @@ async fn restore(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Res
     if !src.is_dir() {
         return bad(StatusCode::NOT_FOUND, format!("no snapshot {id}"));
     }
+    let page = name.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<String, String> {
         let undo = take_snapshot(&dir, "before-restore")?;
         if src.join("page.db").is_file() {
@@ -993,6 +1001,13 @@ async fn restore(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Res
         if src.join("routes.json").is_file() {
             std::fs::copy(src.join("routes.json"), dir.join("routes.json")).map_err(|e| e.to_string())?;
         }
+        // The sections go with the HTML they made; `undo` holds the ones replaced.
+        if src.join("studio.json").is_file() {
+            std::fs::copy(src.join("studio.json"), dir.join("studio.json")).map_err(|e| e.to_string())?;
+        } else if dir.join("studio.json").is_file() {
+            std::fs::remove_file(dir.join("studio.json")).map_err(|e| e.to_string())?;
+        }
+        super::page_gateway::clear_cache(&page);
         Ok(undo)
     })
     .await;

@@ -241,6 +241,8 @@ pub(crate) mod pane_prompts;
 pub mod pages;
 mod page_admin;
 pub(crate) mod people;
+pub mod page_gateway;
+mod page_studio;
 pub mod page_api;
 mod page_files;
 mod page_parts;
@@ -736,6 +738,7 @@ pub fn router_with_connector_transport(
         .nest("/api/pages", pages::api_routes())
         .nest("/api/page-api", page_api::routes())
         .nest("/api/app-cicd", app_cicd::routes())
+        .merge(page_studio::kit_routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
         // Models: one inference API for Ollama on this server and on-device runners (models.rs).

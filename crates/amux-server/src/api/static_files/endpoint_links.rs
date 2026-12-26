@@ -749,7 +749,7 @@ mod tests {
         }
         let req = req.body(Body::from(body.to_string())).unwrap();
         let (parts, body) = req.into_parts();
-        let r = public_links::serve_routed(axum::extract::State(fx.state.clone()), parts.method, parts.headers, parts.uri, body).await;
+        let r = public_links::serve_routed(axum::extract::State(fx.state.clone()), None, parts.method, parts.headers, parts.uri, body).await;
         let status = r.status();
         let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))

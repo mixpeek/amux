@@ -139,7 +139,7 @@ fn ensure_api_tables(dir: &Path) -> rusqlite::Result<()> {
 
 /// The key table, with what a key is good for (`routes`, null: every route of the page) and until when
 /// (`expires_at`, null: no end), and the one record it is held to (`params`), on pages made before keys had them.
-fn ensure_key_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+pub(super) fn ensure_key_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute_batch(API_SCHEMA)?;
     let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('api_keys')")?;
     let have = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -179,7 +179,8 @@ pub struct RouteSpec {
     #[serde(default)]
     pub rate_limit_rpm: Option<u32>,
     /// Handler type: "worker" (default) sends to AI worker, "sql" executes a
-    /// template query directly, "auth" uses built-in user management.
+    /// template query directly, "auth" uses built-in user management, "proxy"
+    /// answers from the service in `upstream` (page_gateway.rs).
     #[serde(default = "default_handler")]
     pub handler: String,
     /// SQL template for handler="sql". Named params :user_id (from JWT),
@@ -197,6 +198,11 @@ pub struct RouteSpec {
     /// This route's own answer to the page's `typed_params`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_params: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<super::page_gateway::Upstream>,
+    /// Gateway policies of this route (page_gateway.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<super::page_gateway::Plugin>,
 }
 
 impl RouteSpec {
@@ -227,6 +233,9 @@ pub struct RoutesConfig {
     /// every value is text and a missing one is `''`, which older apps test for.
     #[serde(default)]
     pub typed_params: bool,
+    /// Gateway policies of every route (page_gateway.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<super::page_gateway::Plugin>,
 }
 
 impl RoutesConfig {
@@ -248,7 +257,7 @@ pub(crate) fn load_routes_pub(dir: &Path) -> Option<RoutesConfig> {
 }
 
 /// Match an incoming method+path against the declared routes. `:param`
-/// segments match any single path segment.
+/// segments match any single path segment, and a last `*` matches the rest.
 fn match_route<'a>(routes: &'a [RouteSpec], method: &str, path: &str) -> Option<&'a RouteSpec> {
     let path_segs: Vec<&str> = path.trim_matches('/').split('/').collect();
     for r in routes {
@@ -256,13 +265,14 @@ fn match_route<'a>(routes: &'a [RouteSpec], method: &str, path: &str) -> Option<
             continue;
         }
         let route_segs: Vec<&str> = r.path.trim_matches('/').split('/').collect();
-        if route_segs.len() != path_segs.len() {
+        let rest = route_segs.last() == Some(&"*");
+        if if rest { path_segs.len() + 1 < route_segs.len() } else { route_segs.len() != path_segs.len() } {
             continue;
         }
         let matched = route_segs
             .iter()
             .zip(path_segs.iter())
-            .all(|(r, p)| r.starts_with(':') || *r == *p);
+            .all(|(r, p)| r.starts_with(':') || (rest && *r == "*") || *r == *p);
         if matched {
             return Some(r);
         }
@@ -277,7 +287,7 @@ pub(super) fn declared(routes: &[RouteSpec], method: &str, path: &str) -> Option
 
 // ── API key management ──
 
-fn hash_key(key: &str) -> String {
+pub(super) fn hash_key(key: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(key.as_bytes()))
 }
@@ -1222,7 +1232,7 @@ fn check_rate_limit(page: &str, key_id: &str, limit_rpm: u32) -> bool {
 
 // ── RFC 7807 Problem Details error responses ──
 
-fn problem(status: StatusCode, title: &str, detail: impl Into<String>) -> Response {
+pub(super) fn problem(status: StatusCode, title: &str, detail: impl Into<String>) -> Response {
     let body = json!({
         "type": format!("https://amux.dev/problems/{}", title.to_lowercase().replace(' ', "-")),
         "title": title,
@@ -1385,7 +1395,7 @@ pub(crate) async fn handle_api_request(
     let started = Instant::now();
     let body_str = match std::str::from_utf8(body_bytes) {
         Ok(t) => t.to_string(),
-        Err(_) if route.handler == "upload" => String::new(),
+        Err(_) if matches!(route.handler.as_str(), "upload" | "proxy") => String::new(),
         // Read as text, a photo was stored as nothing and answered 200.
         Err(_) => return problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type", "this route takes text; send a file to a route with handler \"upload\""),
     };
@@ -1417,7 +1427,53 @@ pub(crate) async fn handle_api_request(
         );
     }
 
-    // ── Handler dispatch ──
+    // ── Gateway policies, then the handler ──
+    let who = super::page_gateway::Caller {
+        page: page_name,
+        key_id: api_key_id,
+        identity: format!("{caller}|{api_key_id}|{}", user_claims.as_ref().map(|c| format!("{}|{}", c.sub, c.role)).unwrap_or_default()),
+    };
+    let mut inbound = headers.clone();
+    if route.handler == "proxy" {
+        super::page_gateway::drop_credentials(&mut inbound);
+    }
+    let plan = super::page_gateway::plan(&routes_cfg, &route, api_key_id);
+    let pass = match super::page_gateway::admit(&plan, &route, &who, method, api_path, query, &inbound) {
+        Ok(p) => p,
+        Err(answer) => return *answer,
+    };
+    let call = Admitted { page_name, page_dir, method, api_path, query: &pass.query, headers: &pass.headers, body_bytes, caller, api_key_id, route: &route, cfg: &routes_cfg, path_params, pins, user_claims, started };
+    let answer = if route.handler == "proxy" {
+        let r = super::page_gateway::proxy(page_name, &route, method, api_path, &pass, body_bytes.to_vec().into(), api_key_id).await;
+        log_central(&state.store, page_name, method.as_str(), api_path, Some(r.status().as_u16()), caller, api_key_id, "builtin:proxy", &body_str, "", started.elapsed().as_millis() as u64);
+        r
+    } else {
+        dispatch(state, call, body_str).await
+    };
+    super::page_gateway::finish(page_name, answer, &pass).await
+}
+
+/// One admitted call, for its handler.
+struct Admitted<'a> {
+    page_name: &'a str,
+    page_dir: &'a Path,
+    method: &'a Method,
+    api_path: &'a str,
+    query: &'a str,
+    headers: &'a HeaderMap,
+    body_bytes: &'a [u8],
+    caller: &'a str,
+    api_key_id: &'a str,
+    route: &'a RouteSpec,
+    cfg: &'a RoutesConfig,
+    path_params: HashMap<String, String>,
+    pins: super::page_files::Pins,
+    user_claims: Option<JwtClaims>,
+    started: Instant,
+}
+
+async fn dispatch(state: &AppState, call: Admitted<'_>, body_str: String) -> Response {
+    let Admitted { page_name, page_dir, method, api_path, query, headers, body_bytes, caller, api_key_id, route, cfg: routes_cfg, path_params, pins, user_claims, started } = call;
     match route.handler.as_str() {
         "auth" if api_path.trim_matches('/') == "auth/amux" => {
             let resp = to_app_sign_in(query, headers);
@@ -1474,7 +1530,7 @@ pub(crate) async fn handle_api_request(
         for (k, v) in headers.iter() {
             if let Ok(s) = v.to_str() {
                 let key = k.as_str().to_lowercase();
-                if !["authorization", "cookie", "x-amux-app-token", BASE_HEADER].contains(&key.as_str()) {
+                if !["authorization", "cookie", "x-amux-app-token", BASE_HEADER, super::page_gateway::IP_HEADER].contains(&key.as_str()) {
                     m.insert(key, json!(s));
                 }
             }
@@ -1639,6 +1695,8 @@ pub fn routes() -> Router<AppState> {
         .route("/{name}/api-keys/{key_id}", axum::routing::delete(revoke_key))
         .route("/{name}/calls", get(list_calls))
         .route("/{name}/openapi", get(openapi_spec))
+        .route("/{name}/gateway", get(gateway_status))
+        .route("/{name}/gateway/cache", axum::routing::delete(gateway_clear))
         .merge(super::page_admin::routes())
         .merge(super::page_parts::routes())
 }
@@ -1651,14 +1709,7 @@ async fn openapi_spec(UrlPath(name): UrlPath<String>) -> Response {
     if !dir.join("index.html").is_file() {
         return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
     }
-    let cfg = load_routes(&dir).unwrap_or_else(|| RoutesConfig {
-        routes: vec![],
-        timeout_secs: None,
-        max_body_bytes: default_max_body(),
-        rate_limit_rpm: None,
-        cors_origins: vec![],
-        typed_params: false,
-    });
+    let cfg = load_routes(&dir).unwrap_or_else(empty_config);
     let spec = generate_openapi(&name, &cfg);
     (
         StatusCode::OK,
@@ -1782,6 +1833,7 @@ async fn get_routes(UrlPath(name): UrlPath<String>) -> Response {
             "max_body_bytes": cfg.max_body_bytes,
             "rate_limit_rpm": cfg.rate_limit_rpm,
             "cors_origins": cfg.cors_origins,
+            "plugins": cfg.plugins,
             "measured": true,
             "n_considered": cfg.routes.len(),
         }))
@@ -1823,10 +1875,10 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
                 format!("route path must start with /: {}", r.path),
             );
         }
-        if !["worker", "sql", "auth", "upload", "file"].contains(&r.handler.as_str()) {
+        if !["worker", "sql", "auth", "upload", "file", "proxy"].contains(&r.handler.as_str()) {
             return bad(
                 StatusCode::BAD_REQUEST,
-                format!("invalid handler {:?} for route {} (must be worker, sql, auth, upload or file)", r.handler, r.path),
+                format!("invalid handler {:?} for route {} (must be worker, sql, auth, upload, file or proxy)", r.handler, r.path),
             );
         }
         if r.handler == "sql" && r.sql_template.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
@@ -1855,7 +1907,15 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
         typed_params: kept("typed_params", json!(old.as_ref().is_some_and(|c| c.typed_params))).as_bool().unwrap_or(false),
         cors_origins: serde_json::from_value(kept("cors_origins", json!(old.as_ref().map(|c| c.cors_origins.clone()))))
             .unwrap_or_default(),
+        plugins: match serde_json::from_value(kept("plugins", json!(old.as_ref().map(|c| c.plugins.clone()).unwrap_or_default()))) {
+            Ok(p) => p,
+            Err(e) => return bad(StatusCode::BAD_REQUEST, format!("invalid plugins: {e}")),
+        },
     };
+    if let Err(e) = super::page_gateway::validate(&cfg.plugins, &cfg.routes) {
+        return bad(StatusCode::BAD_REQUEST, e);
+    }
+    super::page_gateway::clear_cache(&name);
     match std::fs::write(
         dir.join("routes.json"),
         serde_json::to_string_pretty(&cfg).unwrap_or_default(),
@@ -1863,6 +1923,35 @@ async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> 
         Ok(()) => Json(json!({ "ok": true, "routes": cfg.routes.len() })).into_response(),
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// GET /api/page-api/{name}/gateway: the policies there are, and what they did.
+async fn gateway_status(UrlPath(name): UrlPath<String>) -> Response {
+    match api_dir(&name) {
+        Ok(dir) => Json(super::page_gateway::status(&name, &load_routes(&dir).unwrap_or_else(empty_config))).into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn gateway_clear(UrlPath(name): UrlPath<String>) -> Response {
+    match api_dir(&name) {
+        Ok(_) => Json(json!({ "ok": true, "cleared": super::page_gateway::clear_cache(&name) })).into_response(),
+        Err(r) => *r,
+    }
+}
+
+fn api_dir(name: &str) -> Result<std::path::PathBuf, Box<Response>> {
+    let Some(dir) = pages::valid_name(name).then(|| pages::root().join(name)) else {
+        return Err(Box::new(bad(StatusCode::BAD_REQUEST, "invalid page name")));
+    };
+    if !dir.join("index.html").is_file() {
+        return Err(Box::new(bad(StatusCode::NOT_FOUND, format!("no page named {name}"))));
+    }
+    Ok(dir)
+}
+
+pub(super) fn empty_config() -> RoutesConfig {
+    RoutesConfig { routes: vec![], timeout_secs: None, max_body_bytes: default_max_body(), rate_limit_rpm: None, cors_origins: vec![], typed_params: false, plugins: vec![] }
 }
 
 async fn create_key(
@@ -2154,12 +2243,18 @@ pub(crate) fn authenticate_api_key(dir: &Path, headers: &HeaderMap, query: &str)
 
 pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String {
     let mut s = String::from("\n## API endpoints\n\n\
-        This page exposes API endpoints with five handler types:\n\n\
+        This page exposes API endpoints with six handler types:\n\n\
         - **worker**: requests are delivered to you for AI-powered processing\n\
         - **sql**: queries execute directly against page.db (no worker needed)\n\
         - **auth**: built-in user management (signup, login, JWT tokens)\n\
         - **upload**: keeps the request's bytes as a file (JPEG, PNG, WebP, HEIC or PDF)\n\
-        - **file**: gives one back; its path has `:id`\n\n\
+        - **file**: gives one back; its path has `:id`\n\
+        - **proxy**: answered by a service elsewhere, named in the route's `upstream`\n\n\
+        ### Gateway policies\n\n\
+        `plugins` in routes.json, for the whole app or in one route, limit, cache, block or\n\
+        change calls. `GET $AMUX_URL/api/page-api/<name>/gateway` lists every policy and its\n\
+        fields, and what each has done. Save with `PUT /api/page-api/<name>/routes`, which\n\
+        refuses a policy it cannot carry out.\n\n\
         ### Worker-handled routes\n\n\
         When you receive an API call message:\n\n\
         1. Read it: `sqlite3 -json page.db \"select * from api_calls where status='pending'\"`\n\
@@ -2226,6 +2321,7 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
             "auth" => " [auth]",
             "upload" => " [upload]",
             "file" => " [file]",
+            "proxy" => " [proxy]",
             _ => " [worker]",
         };
         s.push_str(&format!(

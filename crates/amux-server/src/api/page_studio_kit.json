@@ -1,0 +1,1584 @@
+{
+ "sections": [
+  {
+   "type": "hero",
+   "title": "Opening",
+   "group": "Basics",
+   "help": "The first thing people see.",
+   "fields": [
+    {
+     "key": "eyebrow",
+     "label": "Small line above",
+     "type": "text"
+    },
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "button",
+     "label": "Button",
+     "type": "text"
+    },
+    {
+     "key": "button_link",
+     "label": "Button goes to",
+     "type": "link"
+    },
+    {
+     "key": "button2",
+     "label": "Second button",
+     "type": "text"
+    },
+    {
+     "key": "button2_link",
+     "label": "Second button goes to",
+     "type": "link"
+    },
+    {
+     "key": "image",
+     "label": "Picture",
+     "type": "image"
+    },
+    {
+     "key": "alt",
+     "label": "Describe the picture",
+     "type": "text"
+    },
+    {
+     "key": "layout",
+     "label": "Layout",
+     "type": "select",
+     "options": [
+      [
+       "center",
+       "Centered"
+      ],
+      [
+       "split",
+       "Picture beside the text"
+      ]
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "Say what you do",
+    "text": "One or two plain sentences about who it is for and what they get.",
+    "button": "Get started",
+    "button_link": "#",
+    "layout": "center"
+   }
+  },
+  {
+   "type": "text",
+   "title": "Text",
+   "group": "Basics",
+   "help": "A heading and paragraphs.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "button",
+     "label": "Button",
+     "type": "text"
+    },
+    {
+     "key": "button_link",
+     "label": "Button goes to",
+     "type": "link"
+    }
+   ],
+   "defaults": {
+    "title": "About",
+    "text": "Write a few sentences here."
+   }
+  },
+  {
+   "type": "media",
+   "title": "Text and picture",
+   "group": "Basics",
+   "help": "A picture beside text.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "button",
+     "label": "Button",
+     "type": "text"
+    },
+    {
+     "key": "button_link",
+     "label": "Button goes to",
+     "type": "link"
+    },
+    {
+     "key": "image",
+     "label": "Picture",
+     "type": "image"
+    },
+    {
+     "key": "alt",
+     "label": "Describe the picture",
+     "type": "text"
+    },
+    {
+     "key": "side",
+     "label": "Picture on the",
+     "type": "select",
+     "options": [
+      [
+       "right",
+       "Right"
+      ],
+      [
+       "left",
+       "Left"
+      ]
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "How it works",
+    "text": "Explain one idea and show it.",
+    "side": "right"
+   }
+  },
+  {
+   "type": "cards",
+   "title": "Cards",
+   "group": "Basics",
+   "help": "A row of short points, services or links.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "columns",
+     "label": "Columns",
+     "type": "select",
+     "options": [
+      [
+       "2",
+       "2"
+      ],
+      [
+       "3",
+       "3"
+      ],
+      [
+       "4",
+       "4"
+      ]
+     ]
+    },
+    {
+     "key": "items",
+     "label": "Cards",
+     "type": "items",
+     "item": "Card",
+     "fields": [
+      {
+       "key": "image",
+       "label": "Picture",
+       "type": "image"
+      },
+      {
+       "key": "title",
+       "label": "Heading",
+       "type": "text"
+      },
+      {
+       "key": "text",
+       "label": "Text",
+       "type": "area"
+      },
+      {
+       "key": "link",
+       "label": "Goes to",
+       "type": "link"
+      }
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "What you get",
+    "columns": "3",
+    "items": [
+     {
+      "title": "First",
+      "text": "One sentence."
+     },
+     {
+      "title": "Second",
+      "text": "One sentence."
+     },
+     {
+      "title": "Third",
+      "text": "One sentence."
+     }
+    ]
+   }
+  },
+  {
+   "type": "gallery",
+   "title": "Gallery",
+   "group": "Basics",
+   "help": "A grid of pictures.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "columns",
+     "label": "Columns",
+     "type": "select",
+     "options": [
+      [
+       "2",
+       "2"
+      ],
+      [
+       "3",
+       "3"
+      ],
+      [
+       "4",
+       "4"
+      ]
+     ]
+    },
+    {
+     "key": "items",
+     "label": "Pictures",
+     "type": "items",
+     "item": "Picture",
+     "fields": [
+      {
+       "key": "image",
+       "label": "Picture",
+       "type": "image"
+      },
+      {
+       "key": "alt",
+       "label": "Describe the picture",
+       "type": "text"
+      }
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "Gallery",
+    "columns": "3",
+    "items": [
+     {},
+     {},
+     {}
+    ]
+   }
+  },
+  {
+   "type": "cta",
+   "title": "Call to action",
+   "group": "Basics",
+   "help": "One line and one button.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "button",
+     "label": "Button",
+     "type": "text"
+    },
+    {
+     "key": "button_link",
+     "label": "Button goes to",
+     "type": "link"
+    }
+   ],
+   "defaults": {
+    "title": "Ready to start?",
+    "text": "",
+    "button": "Get in touch",
+    "button_link": "#"
+   }
+  },
+  {
+   "type": "stats",
+   "title": "Numbers",
+   "group": "Proof",
+   "help": "A few figures, large.",
+   "fields": [
+    {
+     "key": "items",
+     "label": "Numbers",
+     "type": "items",
+     "item": "Number",
+     "fields": [
+      {
+       "key": "value",
+       "label": "Number",
+       "type": "text"
+      },
+      {
+       "key": "label",
+       "label": "What it counts",
+       "type": "text"
+      }
+     ]
+    }
+   ],
+   "defaults": {
+    "items": [
+     {
+      "value": "0",
+      "label": "Add a real number"
+     },
+     {
+      "value": "0",
+      "label": "Add a real number"
+     }
+    ]
+   }
+  },
+  {
+   "type": "quotes",
+   "title": "Quotes",
+   "group": "Proof",
+   "help": "What people said, with their names.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "items",
+     "label": "Quotes",
+     "type": "items",
+     "item": "Quote",
+     "fields": [
+      {
+       "key": "text",
+       "label": "Quote",
+       "type": "area"
+      },
+      {
+       "key": "name",
+       "label": "Name",
+       "type": "text"
+      },
+      {
+       "key": "role",
+       "label": "Role",
+       "type": "text"
+      },
+      {
+       "key": "image",
+       "label": "Picture",
+       "type": "image"
+      }
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "What people say",
+    "items": [
+     {
+      "text": "Add a real quote.",
+      "name": "Name",
+      "role": "Role"
+     }
+    ]
+   }
+  },
+  {
+   "type": "pricing",
+   "title": "Prices",
+   "group": "Proof",
+   "help": "Plans side by side.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "items",
+     "label": "Plans",
+     "type": "items",
+     "item": "Plan",
+     "fields": [
+      {
+       "key": "name",
+       "label": "Name",
+       "type": "text"
+      },
+      {
+       "key": "price",
+       "label": "Price",
+       "type": "text"
+      },
+      {
+       "key": "period",
+       "label": "Per",
+       "type": "text"
+      },
+      {
+       "key": "features",
+       "label": "What is included, one per line",
+       "type": "area"
+      },
+      {
+       "key": "button",
+       "label": "Button",
+       "type": "text"
+      },
+      {
+       "key": "button_link",
+       "label": "Button goes to",
+       "type": "link"
+      },
+      {
+       "key": "highlight",
+       "label": "Stand out",
+       "type": "bool"
+      }
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "Prices",
+    "items": [
+     {
+      "name": "Basic",
+      "price": "$0",
+      "period": "month",
+      "features": "First thing\nSecond thing",
+      "button": "Choose",
+      "button_link": "#"
+     },
+     {
+      "name": "Plus",
+      "price": "$20",
+      "period": "month",
+      "features": "Everything in Basic\nOne more thing",
+      "button": "Choose",
+      "button_link": "#",
+      "highlight": true
+     }
+    ]
+   }
+  },
+  {
+   "type": "faq",
+   "title": "Questions",
+   "group": "Proof",
+   "help": "Questions that open to their answers.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "items",
+     "label": "Questions",
+     "type": "items",
+     "item": "Question",
+     "fields": [
+      {
+       "key": "title",
+       "label": "Question",
+       "type": "text"
+      },
+      {
+       "key": "text",
+       "label": "Answer",
+       "type": "area"
+      }
+     ]
+    }
+   ],
+   "defaults": {
+    "title": "Questions",
+    "items": [
+     {
+      "title": "A question people ask",
+      "text": "A short answer."
+     }
+    ]
+   }
+  },
+  {
+   "type": "collection",
+   "title": "List from a table",
+   "group": "Data",
+   "help": "Repeats a card for every row of one of the app's tables, always current.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "table",
+     "label": "Table",
+     "type": "table"
+    },
+    {
+     "key": "map_title",
+     "label": "Heading shows",
+     "type": "column"
+    },
+    {
+     "key": "map_text",
+     "label": "Text shows",
+     "type": "column"
+    },
+    {
+     "key": "map_note",
+     "label": "Side note shows",
+     "type": "column"
+    },
+    {
+     "key": "map_image",
+     "label": "Picture comes from",
+     "type": "column"
+    },
+    {
+     "key": "map_link",
+     "label": "Link comes from",
+     "type": "column"
+    },
+    {
+     "key": "order",
+     "label": "Order by",
+     "type": "column"
+    },
+    {
+     "key": "descending",
+     "label": "Newest or largest first",
+     "type": "bool"
+    },
+    {
+     "key": "limit",
+     "label": "Most rows shown",
+     "type": "number"
+    },
+    {
+     "key": "columns",
+     "label": "Columns",
+     "type": "select",
+     "options": [
+      [
+       "2",
+       "2"
+      ],
+      [
+       "3",
+       "3"
+      ],
+      [
+       "4",
+       "4"
+      ]
+     ]
+    },
+    {
+     "key": "empty",
+     "label": "When there are none",
+     "type": "text"
+    }
+   ],
+   "defaults": {
+    "title": "Latest",
+    "table": "",
+    "columns": "3",
+    "limit": 50,
+    "descending": true,
+    "empty": "Nothing here yet."
+   }
+  },
+  {
+   "type": "form",
+   "title": "Form",
+   "group": "Data",
+   "help": "Each answer becomes a row in one of the app's tables.",
+   "fields": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "type": "text"
+    },
+    {
+     "key": "text",
+     "label": "Text",
+     "type": "area"
+    },
+    {
+     "key": "table",
+     "label": "Keep answers in the table",
+     "type": "newtable"
+    },
+    {
+     "key": "items",
+     "label": "Fields",
+     "type": "items",
+     "item": "Field",
+     "fields": [
+      {
+       "key": "label",
+       "label": "Label",
+       "type": "text"
+      },
+      {
+       "key": "name",
+       "label": "Column",
+       "type": "text"
+      },
+      {
+       "key": "kind",
+       "label": "Type",
+       "type": "select",
+       "options": [
+        [
+         "text",
+         "Short text"
+        ],
+        [
+         "email",
+         "Email"
+        ],
+        [
+         "tel",
+         "Phone"
+        ],
+        [
+         "number",
+         "Number"
+        ],
+        [
+         "date",
+         "Date"
+        ],
+        [
+         "area",
+         "Long text"
+        ]
+       ]
+      },
+      {
+       "key": "required",
+       "label": "Required",
+       "type": "bool"
+      }
+     ]
+    },
+    {
+     "key": "button",
+     "label": "Button",
+     "type": "text"
+    },
+    {
+     "key": "thanks",
+     "label": "After sending",
+     "type": "text"
+    }
+   ],
+   "defaults": {
+    "title": "Get in touch",
+    "text": "",
+    "table": "messages",
+    "button": "Send",
+    "thanks": "Thank you. We got it.",
+    "items": [
+     {
+      "label": "Name",
+      "name": "name",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "label": "Email",
+      "name": "email",
+      "kind": "email",
+      "required": true
+     },
+     {
+      "label": "Message",
+      "name": "message",
+      "kind": "area"
+     }
+    ]
+   }
+  },
+  {
+   "type": "embed",
+   "title": "Your own HTML",
+   "group": "Advanced",
+   "help": "HTML, CSS and JavaScript of your own, inside the page.",
+   "fields": [
+    {
+     "key": "html",
+     "label": "HTML",
+     "type": "code"
+    }
+   ],
+   "defaults": {
+    "html": "<p>Your HTML</p>"
+   }
+  },
+  {
+   "type": "spacer",
+   "title": "Space",
+   "group": "Advanced",
+   "help": "Empty room between two sections.",
+   "fields": [
+    {
+     "key": "size",
+     "label": "Height",
+     "type": "select",
+     "options": [
+      [
+       "s",
+       "Small"
+      ],
+      [
+       "m",
+       "Medium"
+      ],
+      [
+       "l",
+       "Large"
+      ]
+     ]
+    }
+   ],
+   "defaults": {
+    "size": "m"
+   }
+  }
+ ],
+ "style": [
+  {
+   "key": "background",
+   "label": "Background",
+   "type": "select",
+   "options": [
+    [
+     "none",
+     "Page color"
+    ],
+    [
+     "surface",
+     "Soft"
+    ],
+    [
+     "accent",
+     "Accent"
+    ],
+    [
+     "dark",
+     "Dark"
+    ],
+    [
+     "image",
+     "Picture"
+    ]
+   ]
+  },
+  {
+   "key": "image",
+   "label": "Background picture",
+   "type": "image"
+  },
+  {
+   "key": "padding",
+   "label": "Room above and below",
+   "type": "select",
+   "options": [
+    [
+     "m",
+     "Medium"
+    ],
+    [
+     "s",
+     "Small"
+    ],
+    [
+     "l",
+     "Large"
+    ],
+    [
+     "none",
+     "None"
+    ]
+   ]
+  },
+  {
+   "key": "align",
+   "label": "Text",
+   "type": "select",
+   "options": [
+    [
+     "",
+     "As designed"
+    ],
+    [
+     "left",
+     "Left"
+    ],
+    [
+     "center",
+     "Center"
+    ]
+   ]
+  },
+  {
+   "key": "hide",
+   "label": "Hide on",
+   "type": "select",
+   "options": [
+    [
+     "",
+     "Nowhere"
+    ],
+    [
+     "phone",
+     "Phones"
+    ],
+    [
+     "desktop",
+     "Computers"
+    ]
+   ]
+  },
+  {
+   "key": "anchor",
+   "label": "Name for links",
+   "type": "text"
+  }
+ ],
+ "themes": [
+  {
+   "name": "Plain",
+   "bg": "#ffffff",
+   "text": "#17181a",
+   "accent": "#1f5fd6",
+   "surface": "#f3f4f6",
+   "heading": "sans",
+   "body": "sans",
+   "radius": "8"
+  },
+  {
+   "name": "Ink",
+   "bg": "#101113",
+   "text": "#f2f2f0",
+   "accent": "#e8c15a",
+   "surface": "#1b1d21",
+   "heading": "serif",
+   "body": "sans",
+   "radius": "2"
+  },
+  {
+   "name": "Paper",
+   "bg": "#fbf8f1",
+   "text": "#2a2622",
+   "accent": "#9a3b26",
+   "surface": "#f1ebdd",
+   "heading": "serif",
+   "body": "serif",
+   "radius": "2"
+  },
+  {
+   "name": "Field",
+   "bg": "#f7faf6",
+   "text": "#17271c",
+   "accent": "#2c7a4b",
+   "surface": "#e6efe5",
+   "heading": "sans",
+   "body": "sans",
+   "radius": "12"
+  },
+  {
+   "name": "Sea",
+   "bg": "#f5fafc",
+   "text": "#0f2733",
+   "accent": "#0b7285",
+   "surface": "#e2eff4",
+   "heading": "rounded",
+   "body": "sans",
+   "radius": "16"
+  },
+  {
+   "name": "Press",
+   "bg": "#ffffff",
+   "text": "#000000",
+   "accent": "#c1121f",
+   "surface": "#f2f2f2",
+   "heading": "condensed",
+   "body": "sans",
+   "radius": "0"
+  }
+ ],
+ "fonts": [
+  [
+   "sans",
+   "Clean"
+  ],
+  [
+   "serif",
+   "Serif"
+  ],
+  [
+   "rounded",
+   "Rounded"
+  ],
+  [
+   "condensed",
+   "Condensed"
+  ],
+  [
+   "mono",
+   "Typewriter"
+  ]
+ ],
+ "templates": [
+  {
+   "id": "blank",
+   "title": "Blank",
+   "help": "One opening section.",
+   "doc": {
+    "theme": {
+     "bg": "#ffffff",
+     "text": "#17181a",
+     "accent": "#1f5fd6",
+     "surface": "#f3f4f6",
+     "heading": "sans",
+     "body": "sans",
+     "radius": "8"
+    },
+    "header": {
+     "show": false
+    },
+    "footer": {
+     "show": false
+    },
+    "pages": [
+     {
+      "title": "Home",
+      "slug": "home",
+      "sections": [
+       {
+        "type": "hero",
+        "props": {
+         "title": "Say what you do",
+         "text": "One or two plain sentences about who it is for and what they get.",
+         "button": "Get started",
+         "button_link": "#",
+         "layout": "center"
+        },
+        "style": {}
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "landing",
+   "title": "Product page",
+   "help": "Opening, points, questions and a contact form.",
+   "doc": {
+    "theme": {
+     "bg": "#ffffff",
+     "text": "#17181a",
+     "accent": "#1f5fd6",
+     "surface": "#f3f4f6",
+     "heading": "sans",
+     "body": "sans",
+     "radius": "8"
+    },
+    "header": {
+     "show": true,
+     "brand": "Your product"
+    },
+    "footer": {
+     "show": true,
+     "text": "Your company"
+    },
+    "pages": [
+     {
+      "title": "Home",
+      "slug": "home",
+      "sections": [
+       {
+        "type": "hero",
+        "props": {
+         "title": "Say what you do",
+         "text": "One or two plain sentences about who it is for and what they get.",
+         "button": "Get started",
+         "button_link": "#contact",
+         "layout": "center"
+        },
+        "style": {}
+       },
+       {
+        "type": "cards",
+        "props": {
+         "title": "What you get",
+         "columns": "3",
+         "items": [
+          {
+           "title": "First",
+           "text": "One sentence."
+          },
+          {
+           "title": "Second",
+           "text": "One sentence."
+          },
+          {
+           "title": "Third",
+           "text": "One sentence."
+          }
+         ]
+        },
+        "style": {
+         "background": "surface"
+        }
+       },
+       {
+        "type": "media",
+        "props": {
+         "title": "How it works",
+         "text": "Explain one idea and show it.",
+         "side": "right"
+        },
+        "style": {}
+       },
+       {
+        "type": "faq",
+        "props": {
+         "title": "Questions",
+         "items": [
+          {
+           "title": "A question people ask",
+           "text": "A short answer."
+          }
+         ]
+        },
+        "style": {}
+       },
+       {
+        "type": "form",
+        "props": {
+         "title": "Get in touch",
+         "text": "",
+         "table": "messages",
+         "button": "Send",
+         "thanks": "Thank you. We got it.",
+         "items": [
+          {
+           "label": "Name",
+           "name": "name",
+           "kind": "text",
+           "required": true
+          },
+          {
+           "label": "Email",
+           "name": "email",
+           "kind": "email",
+           "required": true
+          },
+          {
+           "label": "Message",
+           "name": "message",
+           "kind": "area"
+          }
+         ]
+        },
+        "style": {
+         "anchor": "contact",
+         "background": "surface"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "waitlist",
+   "title": "Waiting list",
+   "help": "One screen that collects email addresses.",
+   "doc": {
+    "theme": {
+     "bg": "#101113",
+     "text": "#f2f2f0",
+     "accent": "#e8c15a",
+     "surface": "#1b1d21",
+     "heading": "serif",
+     "body": "sans",
+     "radius": "2"
+    },
+    "header": {
+     "show": false
+    },
+    "footer": {
+     "show": false
+    },
+    "pages": [
+     {
+      "title": "Home",
+      "slug": "home",
+      "sections": [
+       {
+        "type": "hero",
+        "props": {
+         "title": "Something new is on the way",
+         "text": "Leave your email and we will write once, when it is ready.",
+         "button": "",
+         "button_link": "",
+         "layout": "center",
+         "eyebrow": "Coming soon"
+        },
+        "style": {
+         "padding": "l"
+        }
+       },
+       {
+        "type": "form",
+        "props": {
+         "title": "",
+         "text": "",
+         "table": "waitlist",
+         "button": "Join the list",
+         "thanks": "You are on the list.",
+         "items": [
+          {
+           "label": "Email",
+           "name": "email",
+           "kind": "email",
+           "required": true
+          }
+         ]
+        },
+        "style": {
+         "align": "center"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "portfolio",
+   "title": "Portfolio",
+   "help": "Work, about and contact on three pages.",
+   "doc": {
+    "theme": {
+     "bg": "#fbf8f1",
+     "text": "#2a2622",
+     "accent": "#9a3b26",
+     "surface": "#f1ebdd",
+     "heading": "serif",
+     "body": "serif",
+     "radius": "2"
+    },
+    "header": {
+     "show": true,
+     "brand": "Your name"
+    },
+    "footer": {
+     "show": true,
+     "text": ""
+    },
+    "pages": [
+     {
+      "title": "Work",
+      "slug": "home",
+      "sections": [
+       {
+        "type": "hero",
+        "props": {
+         "title": "Your name",
+         "text": "What you make, in one sentence.",
+         "button": "",
+         "button_link": "",
+         "layout": "center"
+        },
+        "style": {}
+       },
+       {
+        "type": "gallery",
+        "props": {
+         "title": "Selected work",
+         "columns": "2",
+         "items": [
+          {},
+          {},
+          {},
+          {}
+         ]
+        },
+        "style": {}
+       }
+      ]
+     },
+     {
+      "title": "About",
+      "slug": "about",
+      "sections": [
+       {
+        "type": "media",
+        "props": {
+         "title": "About",
+         "text": "Where you work, what you care about and what you have done.",
+         "side": "left"
+        },
+        "style": {}
+       }
+      ]
+     },
+     {
+      "title": "Contact",
+      "slug": "contact",
+      "sections": [
+       {
+        "type": "form",
+        "props": {
+         "title": "Say hello",
+         "text": "",
+         "table": "messages",
+         "button": "Send",
+         "thanks": "Thank you. We got it.",
+         "items": [
+          {
+           "label": "Name",
+           "name": "name",
+           "kind": "text",
+           "required": true
+          },
+          {
+           "label": "Email",
+           "name": "email",
+           "kind": "email",
+           "required": true
+          },
+          {
+           "label": "Message",
+           "name": "message",
+           "kind": "area"
+          }
+         ]
+        },
+        "style": {}
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "menu",
+   "title": "Menu",
+   "help": "A restaurant menu kept in a table, with opening hours.",
+   "tables": {
+    "menu": [
+     {
+      "name": "Tomato soup",
+      "description": "With bread",
+      "price": "$8",
+      "position": "1"
+     },
+     {
+      "name": "Roast chicken",
+      "description": "Potatoes and greens",
+      "price": "$19",
+      "position": "2"
+     },
+     {
+      "name": "Lemon tart",
+      "description": "Made here",
+      "price": "$9",
+      "position": "3"
+     }
+    ]
+   },
+   "doc": {
+    "theme": {
+     "bg": "#f7faf6",
+     "text": "#17271c",
+     "accent": "#2c7a4b",
+     "surface": "#e6efe5",
+     "heading": "sans",
+     "body": "sans",
+     "radius": "12"
+    },
+    "header": {
+     "show": true,
+     "brand": "Your restaurant"
+    },
+    "footer": {
+     "show": true,
+     "text": "Address and phone"
+    },
+    "pages": [
+     {
+      "title": "Home",
+      "slug": "home",
+      "sections": [
+       {
+        "type": "hero",
+        "props": {
+         "title": "Your restaurant",
+         "text": "What you cook and where you are.",
+         "button": "See the menu",
+         "button_link": "#menu",
+         "layout": "center"
+        },
+        "style": {}
+       },
+       {
+        "type": "collection",
+        "props": {
+         "title": "Menu",
+         "table": "menu",
+         "columns": "2",
+         "limit": 50,
+         "descending": false,
+         "empty": "Nothing here yet.",
+         "text": "",
+         "map_title": "name",
+         "map_text": "description",
+         "map_note": "price",
+         "order": "position"
+        },
+        "style": {
+         "anchor": "menu"
+        }
+       },
+       {
+        "type": "text",
+        "props": {
+         "title": "Open",
+         "text": "Tuesday to Saturday, 5 to 10 pm"
+        },
+        "style": {
+         "background": "surface"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "event",
+   "title": "Event",
+   "help": "When, where, the program and sign-ups.",
+   "doc": {
+    "theme": {
+     "bg": "#f5fafc",
+     "text": "#0f2733",
+     "accent": "#0b7285",
+     "surface": "#e2eff4",
+     "heading": "rounded",
+     "body": "sans",
+     "radius": "16"
+    },
+    "header": {
+     "show": true,
+     "brand": "Your event",
+     "button": "Sign up",
+     "button_link": "#signup"
+    },
+    "footer": {
+     "show": true,
+     "text": ""
+    },
+    "pages": [
+     {
+      "title": "Home",
+      "slug": "home",
+      "sections": [
+       {
+        "type": "hero",
+        "props": {
+         "title": "Your event",
+         "text": "Who it is for and what happens.",
+         "button": "Sign up",
+         "button_link": "#signup",
+         "layout": "center",
+         "eyebrow": "Date and place"
+        },
+        "style": {}
+       },
+       {
+        "type": "cards",
+        "props": {
+         "title": "Program",
+         "columns": "3",
+         "items": [
+          {
+           "title": "Morning",
+           "text": "What happens."
+          },
+          {
+           "title": "Afternoon",
+           "text": "What happens."
+          },
+          {
+           "title": "Evening",
+           "text": "What happens."
+          }
+         ]
+        },
+        "style": {}
+       },
+       {
+        "type": "form",
+        "props": {
+         "title": "Sign up",
+         "text": "",
+         "table": "signups",
+         "button": "Sign up",
+         "thanks": "You are signed up.",
+         "items": [
+          {
+           "label": "Name",
+           "name": "name",
+           "kind": "text",
+           "required": true
+          },
+          {
+           "label": "Email",
+           "name": "email",
+           "kind": "email",
+           "required": true
+          },
+          {
+           "label": "Message",
+           "name": "message",
+           "kind": "area"
+          }
+         ]
+        },
+        "style": {
+         "anchor": "signup",
+         "background": "surface"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "header": [
+  {
+   "key": "show",
+   "label": "Show the header",
+   "type": "bool"
+  },
+  {
+   "key": "brand",
+   "label": "Name",
+   "type": "text"
+  },
+  {
+   "key": "logo",
+   "label": "Logo",
+   "type": "image"
+  },
+  {
+   "key": "button",
+   "label": "Button",
+   "type": "text"
+  },
+  {
+   "key": "button_link",
+   "label": "Button goes to",
+   "type": "link"
+  }
+ ],
+ "footer": [
+  {
+   "key": "show",
+   "label": "Show the footer",
+   "type": "bool"
+  },
+  {
+   "key": "text",
+   "label": "Text",
+   "type": "area"
+  }
+ ],
+ "site": [
+  {
+   "key": "title",
+   "label": "Title in search and tabs",
+   "type": "text"
+  },
+  {
+   "key": "description",
+   "label": "Description in search and previews",
+   "type": "area"
+  },
+  {
+   "key": "image",
+   "label": "Preview picture address",
+   "type": "text"
+  }
+ ]
+}

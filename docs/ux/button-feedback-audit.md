@@ -2194,6 +2194,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Remove the  | `_obSetKind` | onclick |
 | app.js | Remove  | `_outcomeRemoveFile` | onclick |
 | app.js | ${parts.join( · )} | `_ownerReqShow` | onclick |
+| index.html | Build a page | `_pagesBuild` | onclick |
 | index.html | Ask a question about this worker | `_peekAskToggle` | onclick |
 | index.html | button | `_peekAskToggle` | onclick |
 | app.js | close | `_peekDeepClose` | onclick |
