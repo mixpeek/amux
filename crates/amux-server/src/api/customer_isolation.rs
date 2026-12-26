@@ -419,7 +419,16 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path, path_env: &s
 }
 
 pub fn plan(home: &Path, lane: &str, work_dir: &Path) -> Option<Plan> {
-    plan_in(home, lane, work_dir, &user_home(), &std::env::var("PATH").unwrap_or_default())
+    let mut p = plan_in(home, lane, work_dir, &user_home(), &std::env::var("PATH").unwrap_or_default())?;
+    if super::model_relay::on() {
+        without_sign_in(&mut p);
+    }
+    Some(p)
+}
+
+/// The agent CLI's login is the account's. A worker that reaches its model through the relay has no use for it.
+fn without_sign_in(p: &mut Plan) {
+    p.mounts.retain(|m| !m.path.ends_with("/.claude/.credentials.json"));
 }
 
 /// The bwrap arguments for `plan`. Order matters: the root goes in read-only,
@@ -531,14 +540,28 @@ pub fn wrap_with(
     if mode == Mode::Off {
         return (Ok(None), Outcome::Off, None);
     }
-    let Some(p) = plan_of() else {
+    let Some(mut p) = plan_of() else {
         return (Ok(None), Outcome::NotBoundary, None);
     };
     if mode == Mode::Report {
         return (Ok(None), Outcome::Reported { runner: rn.name().into() }, Some(p));
     }
     let q = super::session_verbs::sh_quote;
+    let relay = super::model_relay::wanted();
+    let inner = &if relay {
+        without_sign_in(&mut p);
+        format!("{}{inner}", super::model_relay::launch_prefix(lane))
+    } else {
+        inner.to_string()
+    };
     prepare(&p);
+    if relay {
+        if let Some(at) = key_traces(&p, super::model_relay::key_for(home, lane).as_deref()) {
+            counters::bump("refused_key_trace");
+            let msg = format!("refusing to start {lane}: {at} holds part of the model key, and a sealed worker could read it there. Take it out of that file.");
+            return (Err(msg), Outcome::Refused("a file it can read holds part of the model key".into()), Some(p));
+        }
+    }
     match rn {
         Runner::Bwrap => {
             for m in p.mounts.iter().filter(|m| m.kind == "tmp" || (m.kind == "rw" && !Path::new(&m.path).exists())) {
@@ -552,7 +575,7 @@ pub fn wrap_with(
             }
             let args: Vec<String> = bwrap_args(&p).iter().map(|s| q(s)).collect();
             // The names go before bwrap starts: with them only unset inside, its first process still showed them all.
-            let drop: String = secret_names(home, lane).iter().map(|k| format!("-u {} ", q(k))).collect();
+            let drop: String = secret_names(home, lane, relay).iter().map(|k| format!("-u {} ", q(k))).collect();
             let cmd = format!("env {drop}bwrap {} -- /bin/sh -c {}", args.join(" "), q(inner));
             (Ok(Some(cmd)), Outcome::Wrapped { runner: "bwrap".into() }, Some(p))
         }
@@ -560,7 +583,13 @@ pub fn wrap_with(
             if let Err(e) = std::fs::create_dir_all(private_tmp(home, &p.boundary, lane)) {
                 tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "the boundary's private tmp could not be created");
             }
-            let args: Vec<String> = docker_args(&p, image).iter().map(|s| q(s)).collect();
+            let mut args = docker_args(&p, image);
+            if relay {
+                while let Some(i) = args.windows(2).position(|w| w[0] == "-e" && super::model_relay::MODEL_KEYS.contains(&w[1].as_str())) {
+                    args.drain(i..i + 2);
+                }
+            }
+            let args: Vec<String> = args.iter().map(|s| q(s)).collect();
             let cmd = format!("docker {} /bin/sh -c {}", args.join(" "), q(inner));
             (Ok(Some(cmd)), Outcome::Wrapped { runner: "docker".into() }, Some(p))
         }
@@ -630,12 +659,45 @@ fn prepare(p: &Plan) {
     }
 }
 
+/// Claude Code keeps the end of each API key somebody approved in ~/.claude.json, and older ones kept a whole key there. A
+/// worker that never holds a key needs neither, so its own copy loses them. Then: whether any of the CLI's files this worker
+/// can read still holds the end of `key`, and which.
+fn key_traces(p: &Plan, key: Option<&str>) -> Option<String> {
+    let mut files: Vec<PathBuf> = vec![];
+    for m in &p.mounts {
+        let at = Path::new(m.origin());
+        if m.path.ends_with("/.claude.json") {
+            let read = std::fs::read_to_string(at).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            if let Some(mut v) = read {
+                let had = v.as_object_mut().map(|o| ["customApiKeyResponses", "primaryApiKey"].iter().filter(|k| o.remove(**k).is_some()).count()).unwrap_or(0);
+                // Only ever its own copy: `from` is set for it, and the owner's file is not touched.
+                if had > 0 && m.from.is_some() {
+                    if let Err(e) = std::fs::write(at, v.to_string()) {
+                        tracing::warn!(error = %e, verdict = "customer_isolation_mount_missing", "a worker's own copy could not be made");
+                    }
+                }
+            }
+            files.push(at.into());
+        } else if m.path.contains("/.claude/") && at.is_file() {
+            files.push(at.into());
+        } else if m.path.ends_with("/.claude") {
+            files.extend(std::fs::read_dir(at).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.is_file()));
+        }
+    }
+    let end = key.filter(|k| k.len() >= 24 && k.is_ascii()).map(|k| &k[k.len() - 16..])?;
+    files.into_iter().find(|f| std::fs::read(f).is_ok_and(|b| b.windows(end.len()).any(|w| w == end.as_bytes()))).map(|f| f.display().to_string())
+}
+
 /// Names in this server's environment that are not the worker's: its own keys, and the way to the system's
-/// sockets. A key the worker's own settings name stays, and so do the ones an agent CLI signs in with.
-fn secret_names(home: &Path, lane: &str) -> Vec<String> {
-    const CLI: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"];
+/// sockets. A key the worker's own settings name stays. What an agent CLI signs in with goes, wherever it is set, when the
+/// worker reaches its model through the relay (model_relay.rs), and stays when it does not.
+fn secret_names(home: &Path, lane: &str, relay: bool) -> Vec<String> {
+    use super::model_relay::MODEL_KEYS as CLI;
     let mut out: Vec<String> = ["AMUX_AUTH_TOKEN", "AMUX_TOKEN", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "INVOCATION_ID",
         "JOURNAL_STREAM", "MANAGERPID", "SYSTEMD_EXEC_PID", "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE"].iter().map(|s| s.to_string()).collect();
+    if relay {
+        out.extend(CLI.iter().map(|s| s.to_string()));
+    }
     let load = |p: &Path| super::session_verbs::EnvFile::load(p);
     let own: Vec<_> = crate::environment::scope_env_layers(home, lane).iter().map(|p| load(p)).collect();
     for k in load(&home.join("server.env")).keys() {
@@ -984,6 +1046,9 @@ pub fn report() -> Value {
         "counts": c,
         // A worker that can drop its name is not held to its list of routes.
         "git_sealed": git_sealed(&crate::config::amux_home()),
+        "workers_hold_no_model_key": super::model_relay::on(),
+        // False while the line above is true: sealed workers have no model.
+        "model_relay_listening": super::model_relay::listening(),
         "holds": mode() == Mode::Enforce && super::worker_identity::mode() == super::worker_identity::Mode::Enforce
             && super::loopback_trust::mode() == super::worker_identity::Mode::Enforce,
         "needs": ["AMUX_CUSTOMER_ISOLATION=enforce", "AMUX_WORKER_IDENTITY=enforce", "AMUX_LOOPBACK_TRUST=enforce"],
@@ -1099,6 +1164,34 @@ mod tests {
         }
     }
 
+    /// Security, 2026-12-26: the CLI's own state held the last characters of an approved key.
+    #[test]
+    fn a_sealed_workers_files_hold_no_part_of_the_key_and_no_list_of_approved_ones() {
+        let f = setup();
+        let key = "made-up-for-a-test-0123456789abcdefghijklmnop";
+        std::fs::write(f.home.join("server.env"), format!("ANTHROPIC_API_KEY={key}\n")).unwrap();
+        std::fs::create_dir_all(f.hd.join(".claude")).unwrap();
+        let owners = format!("{{\"customApiKeyResponses\":{{\"approved\":[\"{}\"]}},\"hasCompletedOnboarding\":true,\"primaryApiKey\":\"{key}\"}}", &key[key.len() - 20..]);
+        std::fs::write(f.hd.join(".claude.json"), &owners).unwrap();
+        let wd = f.hd.join("customers/contoso");
+        let start = || wrap_with(&f.home, "contoso", &wd, "claude", Mode::Enforce, &Runner::Bwrap, || plan_in(&f.home, "contoso", &wd, &f.hd, ""));
+        for again in 0..2 {
+            assert!(start().0.is_ok(), "{again}");
+            assert_eq!(std::fs::read_to_string(f.home.join("isolation/cli/contoso/claude.json")).unwrap(), "{\"hasCompletedOnboarding\":true}");
+        }
+        assert_eq!(std::fs::read_to_string(f.hd.join(".claude.json")).unwrap(), owners, "the owner's own file was changed");
+        // Anywhere else the CLI reads: the worker is not started, and the message names the file and not the key.
+        for file in [f.hd.join(".claude/settings.json"), f.home.join("isolation/cli/contoso/claude/notes.txt")] {
+            std::fs::write(&file, format!("{{\"env\":{{\"X\":\"{key}\"}}}}")).unwrap();
+            let (r, o, _) = start();
+            let said = r.unwrap_err();
+            assert!(said.contains(&*file.file_name().unwrap().to_string_lossy()) && !said.contains(&key[key.len() - 16..]), "{said}");
+            assert!(matches!(o, Outcome::Refused(_)));
+            std::fs::remove_file(&file).unwrap();
+        }
+        assert!(start().0.is_ok());
+    }
+
     /// `git status` this server ran in a worker's folder ran the program that folder's own settings name.
     #[test]
     fn git_in_a_sealed_workers_folder_is_found_however_it_is_named() {
@@ -1163,9 +1256,20 @@ mod tests {
         assert_eq!((r, o), (Ok(None), Outcome::Reported { runner: "bwrap".into() }));
         let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude --x", Mode::Enforce, &Runner::Bwrap, pl);
         let cmd = r.unwrap().unwrap();
-        assert!(cmd.starts_with("env -u ") && cmd.contains(" bwrap ") && cmd.ends_with("/bin/sh -c 'claude --x'"), "{cmd}");
+        assert!(cmd.starts_with("env -u ") && cmd.contains(" bwrap ") && cmd.ends_with("claude --x'"), "{cmd}");
         assert!(cmd.contains("-u DBUS_SESSION_BUS_ADDRESS ") && cmd.contains("--tmpfs /run"), "{cmd}");
         assert_eq!(o, Outcome::Wrapped { runner: "bwrap".into() });
+        // Its model through the relay, and nothing the account signs in with: not in its settings' environment either.
+        let sign_in = f.hd.join(".claude/.credentials.json");
+        std::fs::create_dir_all(sign_in.parent().unwrap()).unwrap();
+        std::fs::write(&sign_in, "{}").unwrap();
+        std::fs::write(f.home.join("amux.env"), "ANTHROPIC_API_KEY=sk-everyones\nOPENAI_API_KEY=sk-other\n").unwrap();
+        for rn in [Runner::Bwrap, Runner::Docker { image: "i".into() }] {
+            let cmd = wrap_with(&f.home, "contoso", &wd, "claude --x", Mode::Enforce, &rn, pl).0.unwrap().unwrap();
+            assert!(cmd.contains("export ANTHROPIC_BASE_URL=http://127.0.0.1:") && cmd.contains("/contoso ANTHROPIC_AUTH_TOKEN=\"$AMUX_WORKER_TOKEN\"; claude --x"), "{cmd}");
+            assert!(!cmd.contains(".credentials.json") && !cmd.contains("sk-") && !cmd.contains("-e' 'ANTHROPIC_API_KEY") && !cmd.contains("-e ANTHROPIC_API_KEY"), "{cmd}");
+        }
+        assert!(cmd.contains("-u ANTHROPIC_API_KEY ") && cmd.contains("-u CLAUDE_CODE_OAUTH_TOKEN ") && cmd.contains("-u OPENAI_API_KEY "), "{cmd}");
         let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude", Mode::Enforce,
             &Runner::Unavailable("bwrap is not installed".into()), pl);
         assert!(r.unwrap_err().contains("refusing to start contoso"));

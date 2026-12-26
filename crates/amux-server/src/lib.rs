@@ -1564,6 +1564,7 @@ async fn async_main() {
             }
         });
     }
+    api::model_relay::start();
     let acceptor = tls::RedirectingAcceptor::new(
         axum_server::tls_rustls::RustlsAcceptor::new(rustls_cfg),
         format!("localhost:{}", cfg.port),
