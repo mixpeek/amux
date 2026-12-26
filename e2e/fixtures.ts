@@ -143,6 +143,16 @@ function trackRoutes(owner: RouteOwner, label: string): RouteState {
       url,
       (route, request) => {
         stub.hits += 1;
+        // The page asks "has this changed?" with the tag it holds, and the server
+        // answers 304 with no body. A stub that fetches the real answer to edit it
+        // wants the answer, so its fetch drops the tag.
+        const real = route.fetch.bind(route);
+        route.fetch = async (o = {}) => {
+          const headers: Record<string, string> = { ...(o.headers || await request.allHeaders()) };
+          if (!Object.keys(headers).some(h => h.toLowerCase() === 'if-none-match')) return real(o);
+          for (const h of Object.keys(headers)) if (h.toLowerCase() === 'if-none-match') delete headers[h];
+          return real({ ...o, headers });
+        };
         return (handler as (r: typeof route, q: typeof request) => unknown)(route, request);
       },
       options,

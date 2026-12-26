@@ -7460,6 +7460,11 @@ function _withHeaders(init, more) {
   for (const [k, v] of Object.entries(more)) headers.set(k, v);
   return Object.assign({}, init, { headers });
 }
+// When the answer is the copy saved on this device, the time it was saved; 0 when it came
+// from amux. A screen with its own words for "out of date" asks this: a saved copy is a
+// 200, so without it the screen reads as current (2026-12-26: Files, an open file and
+// Usage all stopped saying they were offline).
+function _keptAt(r) { return r.headers.get('X-Amux-Cache') ? Number(r.headers.get('X-Amux-Cached-At')) || 1 : 0; }
 async function _readFetch(url, input, init, ask) {
   const over = AmuxState.overlay.overlaid(url.pathname);
   const waiting = () => over ? offlineQueue : [];
@@ -47349,7 +47354,7 @@ async function openFilePreview(path, options = {}) {
   // saved-offline sat on "Loading..." while the server was unreachable,
   // because a hung request never reached the cache in the catch below).
   const gen = ++_filePreviewGen;
-  let fresh = false, cachedShown = null;
+  let fresh = false, cachedShown = null, kept = null;
   // NOTHING LEAVES "Loading..." UP (owner, 2026-12-24 screenshot: a missing
   // file stayed on "Loading..." on a phone). Past the request's own timeout,
   // whatever is still pending (a hung IndexedDB read on iOS, a renderer that
@@ -47375,6 +47380,10 @@ async function openFilePreview(path, options = {}) {
     // than reporting it as an unreachable server.
     const data = await r.json().catch(() => ({ error: 'HTTP ' + r.status + ' with no readable answer' }));
     if (gen !== _filePreviewGen) return;   // another file was opened meanwhile
+    if (_keptAt(r) && !options.readOnly && !data.error) {
+      kept = { type: 'file', data, ts: _keptAt(r) };
+      throw new Error('amux did not answer');
+    }
     fresh = true;
     _fileFresh(null);
     if (data.error) {
@@ -47476,7 +47485,7 @@ async function openFilePreview(path, options = {}) {
     // Offline or unreachable: the saved copy, if any (it may already be shown).
     // Bounded: an iOS IndexedDB open that is blocked never settles.
     const cached = await Promise.race([_idb.getFile(path).catch(() => null),
-      new Promise(res => setTimeout(() => res(null), _FILE_VIEW_IDB_MS))]);
+      new Promise(res => setTimeout(() => res(null), _FILE_VIEW_IDB_MS))]) || kept;
     if (gen !== _filePreviewGen) return;
     if (cached && cached.type === 'file') { _fileShowCached(path, cached, true); return; }
     const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
@@ -49376,6 +49385,7 @@ async function _autoCacheDirFiles(path, entries) {
       if (existing && existing.type === 'file') continue;   // already cached
       const fr = await fetch(API + '/api/file?path=' + encodeURIComponent(ep));
       if (!fr.ok) continue;
+      if (_keptAt(fr)) break;   // out of reach: nothing new to save
       const fd = await fr.json();
       if (!fd.error && !fd.is_binary && !fd.is_video && !fd.is_audio && !fd.is_pdf && !fd.is_image) {
         _idb.setFile(ep, { type: 'file', data: fd }); n++;
@@ -49457,6 +49467,7 @@ async function loadFiles(path) {
     const data = await r.json();
     if (!current()) return;
     fresh = true;
+    if (_keptAt(r)) { _renderFilesEntries(body, path, data, _keptAt(r)); return; }
     if (data.error) {
       // Nothing at the path reads as a missing folder: "not a directory" for a
       // worker's folder that was never made sent the owner looking for a file.
@@ -49936,7 +49947,7 @@ async function _feToggleExpand(btn) {
   try {
     const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(dirPath) + (_filesShowHidden ? '&hidden=1' : ''));
     data = await r.json();
-    if (data && !data.error) { _idb.setFile(dirPath, { type: 'dir', data }); _autoCacheDirFiles(dirPath, data.entries); }
+    if (data && !data.error && !_keptAt(r)) { _idb.setFile(dirPath, { type: 'dir', data }); _autoCacheDirFiles(dirPath, data.entries); }
   } catch(e) {
     const cached = await _idb.getFile(dirPath);
     if (cached && cached.type === 'dir') data = cached.data;
@@ -53836,8 +53847,8 @@ async function loadExplore(path) {
     const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(path) + (_exploreShowHidden ? '&hidden=1' : ''));
     const data = await r.json();
     if (data.error) { body.innerHTML = `<div style="padding:var(--space-4);color:var(--dim)">${esc(data.error)}</div>`; return; }
-    _idb.setFile(path, { type: 'dir', data });
-    _renderExploreEntries(body, path, data, false);
+    if (!_keptAt(r)) _idb.setFile(path, { type: 'dir', data });
+    _renderExploreEntries(body, path, data, _keptAt(r));
   } catch(e) {
     const cached = await _idb.getFile(path);
     if (cached && cached.type === 'dir') {
@@ -64796,7 +64807,12 @@ function renderScheduler(opts) {
     if (!html) {
       html = `<div class="sx-empty sx-empty-small">No schedules match${searchQ ? ' &ldquo;' + esc(searchQ) + '&rdquo;' : ' these filters'}.</div>`;
     }
-    listEl.innerHTML = html;
+    // A live refresh that changed nothing here leaves the rows where they are, under a
+    // finger or a scroll. Anything else written to the list takes the first row away.
+    if (listEl._sxHtml !== html || listEl._sxFirst !== listEl.firstElementChild) {
+      listEl.innerHTML = html;
+      listEl._sxHtml = html; listEl._sxFirst = listEl.firstElementChild;
+    }
   }
 
   // ── Recent runs, fleet-wide (collapsible) ─────────────────────────────────
@@ -78100,6 +78116,10 @@ async function _usagePinToggle(btn) {
     btn.disabled = false;
   }
 }
+function _usageNotReached(el) {
+  if (!el.querySelector('.usage-connection-note')) el.insertAdjacentHTML('beforeend',
+    '<div class="usage-reset usage-connection-note" role="status">Showing the last reading · reconnecting automatically</div>');
+}
 async function loadUsage() {
   const el = document.getElementById('settings-usage-body');
   if (!el || _usageLoading) return;
@@ -78112,7 +78132,8 @@ async function loadUsage() {
       fetch(API + '/api/usage', {signal:AbortSignal.timeout(30000)}),
       fetch(API + '/api/usage/accounts/pin', {headers:_authHeaders(), signal:AbortSignal.timeout(10000)}).then(x => x.ok ? x.json() : null).catch(e => { console.warn('[usage] account pin not read', e); return null; }),
     ]);
-    if (!r.ok) throw new Error('Usage refresh failed');
+    // The reading on screen is as new as the copy saved here, or newer.
+    if (!r.ok || (_keptAt(r) && el.querySelector('.usage-provider'))) throw new Error('Usage refresh failed');
     const d = await r.json();
     _usagePinned = pin ? (pin.pinned || null) : undefined;
     // Old servers remain usable during a rolling deploy: synthesize their
@@ -78180,10 +78201,10 @@ async function loadUsage() {
         + (meta.length ? '<div class="usage-provider-meta">' + meta.map(bit => '<span>' + esc(bit) + '</span>').join('') + '</div>' : '')
         + '</div></details>';
     }).join('') + _usageHiddenProfiles(d);
+    if (_keptAt(r)) _usageNotReached(el);
   } catch (e) {
     if (!el.querySelector('.usage-provider')) el.textContent = 'Reconnecting to usage updates…';
-    else if (!el.querySelector('.usage-connection-note')) el.insertAdjacentHTML('beforeend',
-      '<div class="usage-reset usage-connection-note" role="status">Showing the last reading · reconnecting automatically</div>');
+    else _usageNotReached(el);
   } finally {
     _usageLoading = false;
     _usageRefreshTimer = setTimeout(() => {
@@ -106916,7 +106937,7 @@ async function _pipeAsk(p, extra) {
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
   // With amux out of reach a read is answered from this device (docs/design/offline.md), and it must not pass for now.
-  if (r.headers.get('X-Amux-Cache')) d.kept_at = Number(r.headers.get('X-Amux-Cached-At')) || 1;
+  if (_keptAt(r)) d.kept_at = _keptAt(r);
   return d;
 }
 async function _pipeLoad(kind) {

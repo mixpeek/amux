@@ -91,7 +91,8 @@ test('Open on a worker\'s box shows it in the Boxes view, and Stop asks and refr
       downs++;
       const f = path.join(s.dir, `${s.ids.live}.json`);
       fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), state: 'deleted' }));
-      return r.fulfill({ json: { ok: true, exit: 0, stdout: 'amux box receipt: stopped by the test\n' } });
+      // Stopping a box is a background job (docs/design: ops): the answer is the job, here already finished.
+      return r.fulfill({ json: { op: { id: 'op-' + s.ids.live, kind: 'box_down', title: 'Stop ' + s.ids.live, phase: 'applied', result: { receipt: 'amux box receipt: stopped by the test' }, created_at: Date.now(), updated_at: Date.now(), finished_at: Date.now() } } });
     });
     await page.route(/\/api\/boxes\/[^/]+\/ui$/, r => r.fulfill({ status: 424, json: { error: 'no tunnel in this test' } }));
     await page.goto('/');

@@ -85,6 +85,8 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     // A folder a run filled is a result, its summary leads, and a worker's scratch folder is not shown.
     expect(await page.evaluate(() => (window as any)._facMade([{ name: 'leads', dir: true, modified: 1000 }, { name: 'table.csv', modified: 1010 }, { name: 'summary.md', modified: 990 }, { name: 'state', dir: true, modified: 1020 }, { name: '.run', modified: 1030 }]).map((e: any) => e.name))).toEqual(['summary.md', 'table.csv', 'leads']);
     // A request that never answers ends in a message and a way to try again, never "Loading…" for good.
+    // With a copy saved on this device it opens from that; this is the device that has none.
+    await page.evaluate(() => (window as any).eval('_readCache.clear()'));
     await page.route('**/api/fs/list**', () => {});
     await page.evaluate(() => { const w = window as any; w.eval('_fac.loaded = false'); w.__t = window.AbortSignal.timeout; (window.AbortSignal as any).timeout = () => w.__t.call(window.AbortSignal, 300); w._facEnter(); });
     await expect(page.locator('#factories-view .ui-error')).toContainText('did not answer in time');
