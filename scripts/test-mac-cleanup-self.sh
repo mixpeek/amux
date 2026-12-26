@@ -153,6 +153,16 @@ done
 out=$(probe)
 check "a holder outside the schedule still counts"    yes "$(has "$out" '^self 2 fires of SCHED-T in 24h found another tick holding the lock')"
 check "and is not called covered"                     no  "$(has "$out" 'verdict=self_collision_covered')"
+# The same two fires, both started before the last self escalation, which answered them
+# (RCA self 20261226-102050: fires behind a hung tick re-escalated six hours later).
+mkdir -p "$FIX/state"; printf 'esc_self=%s\n' "$((NOW-600))" > "$FIX/state/state"
+out=$(probe)
+check "blocked fires before the escalation raise nothing" no "$(has "$out" '^self 2 fires of SCHED-T in 24h found another tick holding the lock')"
+check "it says so, with a verdict"                    yes "$(has "$out" 'all 2 fires that found another tick holding the lock in 24h predate the last self escalation.*verdict=self_collisions_already_escalated')"
+printf 'esc_self=%s\n' "$((NOW-5400))" > "$FIX/state/state"
+out=$(probe)
+check "a blocked fire after the escalation raises it" yes "$(has "$out" '^self 2 fires of SCHED-T in 24h found another tick holding the lock')"
+rm -f "$FIX/state/state"
 
 echo "5. the fallback's own log"
 newdb 1 <<<"600|ok|"; newlogs

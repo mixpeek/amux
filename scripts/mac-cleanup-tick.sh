@@ -2291,7 +2291,7 @@ self_coll_covered() { # <collision log> -> 0 if a tracked earlier run held the l
 }
 
 check_self_runs() {
-  local en rows st note ok=0 bad=0 streak=0 instreak=1 causes="" f line el slowest=0 slow_recent=0 slowest_age=0 fage n_logs=0 n_unfin=0 n_skip=0 n_skip_new=0 skip_esc=0 fstart=0 n_coll=0 n_coll_cov=0 bad_new=0 ran since fb sum
+  local en rows st note ok=0 bad=0 streak=0 instreak=1 causes="" f line el slowest=0 slow_recent=0 slowest_age=0 fage n_logs=0 n_unfin=0 n_skip=0 n_skip_new=0 skip_esc=0 fstart=0 n_coll=0 n_coll_new=0 cstart=0 n_coll_cov=0 bad_new=0 ran since fb sum
   if ! en=$(sqlite3 -readonly -cmd '.timeout 5000' "$SELF_DB" \
       "SELECT enabled FROM schedules WHERE id='$SELF_SCHED_ID' AND deleted IS NULL" 2>/dev/null); then
     echo "mac-cleanup: self: run history UNMEASURED ($SELF_DB unreadable), judged nothing about this check (verdict=self_unmeasured)"
@@ -2323,7 +2323,16 @@ check_self_runs() {
     # The scheduler records a fire that met a running tick as ok, and it did no work
     # (2026-10-15: 5 of 19 "ok" runs, each blocked by a duplicate fallback tick).
     if grep -aq '^mac-cleanup: previous tick still running' "$f" 2>/dev/null; then
-      if self_coll_covered "$f"; then n_coll_cov=$((n_coll_cov+1)); else n_coll=$((n_coll+1)); fi
+      if self_coll_covered "$f"; then n_coll_cov=$((n_coll_cov+1)); else
+        n_coll=$((n_coll+1))
+        # By when the fire STARTED (the log's name, in ms), as for skipped arms below: a fire
+        # that met a tick hung before the last self escalation was answered by it (Mac self
+        # RCA 20261226-102050: four 00:43-03:43 fires behind the 04:10-answered hung census
+        # re-escalated at 10:20 with six clean runs since).
+        cstart=$(basename "$f" .log); cstart=${cstart%???}
+        case "$cstart" in ''|*[!0-9]*) cstart=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0) ;; esac
+        [ "$cstart" -gt "$skip_esc" ] && n_coll_new=$((n_coll_new+1))
+      fi
       continue
     fi
     line=$(grep -a '^mac-cleanup: done ' "$f" 2>/dev/null | tail -1)
@@ -2373,7 +2382,11 @@ check_self_runs() {
     echo "mac-cleanup: self: all $n_skip runs that skipped arms in 24h predate the last self escalation, which already answered them; not raised again until a new one (verdict=self_skips_already_escalated)"
   fi
   [ "$n_coll_cov" -gt 0 ] && echo "mac-cleanup: self: $n_coll_cov fire(s) of $SELF_SCHED_ID met an earlier run of the same schedule still working (a manual run shortly before the cron fire); that run did the hour's check, so they are not lost work (verdict=self_collision_covered)"
-  [ "$n_coll" -ge "$SELF_COLLIDE_24H" ] && self_verdict "$n_coll fires of $SELF_SCHED_ID in 24h found another tick holding the lock and did no work (the scheduler records them as ok)"
+  if [ "$n_coll" -ge "$SELF_COLLIDE_24H" ] && [ "${n_coll_new:-0}" -gt 0 ]; then
+    self_verdict "$n_coll fires of $SELF_SCHED_ID in 24h found another tick holding the lock and did no work (the scheduler records them as ok)"
+  elif [ "$n_coll" -ge "$SELF_COLLIDE_24H" ]; then
+    echo "mac-cleanup: self: all $n_coll fires that found another tick holding the lock in 24h predate the last self escalation, which already answered them; not raised again until a new one (verdict=self_collisions_already_escalated)"
+  fi
   # Raised again only for a fallback run NEWER than the last self escalation.
   # Self RCA 20261018-165251: the same three runs (10-17 17:30 and 18:19, 10-18
   # 10:25), each already escalated with its fix landed, re-escalated at 16:52
