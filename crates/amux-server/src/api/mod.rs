@@ -248,6 +248,7 @@ pub(crate) mod pipelines_releases;
 pub(crate) mod pipelines_snapshot;
 pub(crate) mod pipelines_spend;
 pub(crate) mod pipelines_trail;
+pub(crate) mod pipelines_usage;
 pub mod box_ui;
 pub mod prefs;
 pub mod py_proxy;

@@ -85,6 +85,32 @@ pub(crate) struct Cost {
     pub measured: bool,
 }
 
+/// What one check cost, from its time on a GCP runner and that runner's rate. None when it did
+/// not run on one: a check here or on Hetzner has no cost of its own.
+pub(crate) fn check_usd(r: &Receipt, rates: &Value, runner: Option<&str>) -> Option<f64> {
+    let gke = match runner.map(data::place_of) {
+        Some("gke") => true,
+        Some("hetzner") => false,
+        _ => r.at >= GKE_FROM,
+    };
+    gke.then(|| r.pool_run_secs.map(|s| s as f64 / 3600.0 * rates["gke_usd_hour"]["value"].as_f64().unwrap_or(0.0))).flatten()
+}
+
+/// What a release has cost so far over every try, and how much of it went on tries that did not
+/// land. Lands that shared one check each carry its whole cost here, and the totals count it once.
+pub(crate) fn release_cost(tries: &[&Receipt], home: &Path, runner_of: &Value) -> Value {
+    let rates = rates(&load(home));
+    let each: Vec<(bool, f64)> = tries.iter().filter_map(|r| {
+        let runner = r.run_url.as_deref().and_then(data::run_id).and_then(|id| runner_of[id].as_str());
+        Some((r.pass, check_usd(r, &rates, runner)?))
+    }).collect();
+    if each.is_empty() {
+        return json!({"usd": Value::Null, "why": if tries.is_empty() { "cost not recorded: no try has finished" } else { "its checks ran on this machine or a flat-rate one, which have no cost of their own" }});
+    }
+    let sum = |f: &dyn Fn(bool) -> bool| cents(each.iter().filter(|e| f(e.0)).map(|e| e.1).sum());
+    json!({"usd": sum(&|_| true), "wasted_usd": sum(&|pass| !pass), "checks": each.len(), "basis": "estimated", "rate": rates["gke_usd_hour"]})
+}
+
 /// Every cost since `from`. `runner` names the runner of a run id, when GitHub has said.
 pub(crate) fn costs(receipts: &[Receipt], repo: &str, rates: &Value, runner: &dyn Fn(&str) -> Option<String>, from: i64, now: i64, midnights: &[i64]) -> Vec<Cost> {
     let rate = |k: &str| rates[k]["value"].as_f64().unwrap_or(0.0);
@@ -97,18 +123,13 @@ pub(crate) fn costs(receipts: &[Receipt], repo: &str, rates: &Value, runner: &dy
         }
         // Lands of one batch round share a run, which was paid for once.
         let run = r.run_url.as_deref().and_then(data::run_id);
-        let (Some(secs), Some(id)) = (r.pool_run_secs, run) else { continue };
+        let (Some(_), Some(id)) = (r.pool_run_secs, run) else { continue };
         if seen.contains(&id) {
             continue;
         }
         seen.push(id);
-        let gke = match runner(id).as_deref().map(data::place_of) {
-            Some("gke") => true,
-            Some("hetzner") => false,
-            _ => r.at >= GKE_FROM,
-        };
-        if gke {
-            out.push(cost(secs as f64 / 3600.0 * rate("gke_usd_hour"), "gke", "pool", false));
+        if let Some(usd) = check_usd(r, rates, runner(id).as_deref()) {
+            out.push(cost(usd, "gke", "pool", false));
         }
     }
     // Standing machines, by the share of each day they existed.
@@ -442,6 +463,11 @@ mod tests {
         let c = costs(&rows, "o/r", &default_rates(), &runner, GKE_FROM - 5 * 3600, after + 60, &[]);
         let gke: Vec<f64> = c.iter().filter(|c| c.location == "gke").map(|c| c.usd).collect();
         assert_eq!(gke, [0.17], "run 1 once, run 2 was on Hetzner, run 3 was before GKE");
+        let (mut pass, fail) = (r("e", "5", after, None), r("f", "6", after, None));
+        pass.pass = true;
+        let v = release_cost(&[&fail, &pass], Path::new("/nowhere"), &json!({}));
+        assert_eq!((v["usd"].clone(), v["wasted_usd"].clone(), v["checks"].clone()), (json!(0.34), json!(0.17), json!(2)), "a failed try is part of what a release cost");
+        assert_eq!(release_cost(&[], Path::new("/nowhere"), &json!({}))["usd"], Value::Null, "no try is not a free one");
         assert_eq!(c.iter().filter(|c| c.measured).map(|c| c.usd).collect::<Vec<_>>(), [1.5]);
         assert!(costs(&[], "o/r", &default_rates(), &runner, 0, after, &[GKE_FROM, GKE_FROM + DAY]).is_empty(), "no pool, no machines to pay for");
         let one = [r("z", "9", 0, None)];
