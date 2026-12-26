@@ -1496,6 +1496,20 @@ fn owner_words(c: &rusqlite::Connection, worker: &str, limit: i64) -> rusqlite::
     Ok(rows)
 }
 
+/// Remove the newest row (`rows` is newest first) of each waiting message. One
+/// each, so an earlier message with the same words stays. A row may hold only
+/// the head of the message, or its redacted form.
+fn drop_waiting<T>(rows: &mut Vec<T>, waiting: &[String], chat_text: impl Fn(&T) -> Option<&str>) {
+    for w in waiting {
+        let redacted = super::session_verbs::redact_secrets(w);
+        let head = |s: &str| s.trim().chars().take(200).collect::<String>();
+        let (raw, clean) = (head(w), head(&redacted));
+        if let Some(i) = rows.iter().position(|r| chat_text(r).map(head).is_some_and(|t| t == raw || t == clean)) {
+            rows.remove(i);
+        }
+    }
+}
+
 /// A `cmd_history.ts` as local time. Rows are written in milliseconds; a
 /// seconds value (older rows, fixtures) is accepted too. The recent log used
 /// to read milliseconds as seconds, which is out of range, so every line had
@@ -1602,8 +1616,13 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
         super::session_verbs::is_running(worker), board, activity, owner_said, last, git_facts::read(&dir), hub_fleet_section(state, worker),
     );
     let (board, last) = (board.ok(), last.unwrap_or_default());
-    let activity_log: Vec<(f64, String, String, String)> = activity.unwrap_or_default();
-    let owner_said = owner_said.unwrap_or_default();
+    let mut activity_log: Vec<(f64, String, String, String)> = activity.unwrap_or_default();
+    let mut owner_said = owner_said.unwrap_or_default();
+    // A message still waiting in this chat's queue gets its own turn next. Quoted
+    // here it was answered early, by the turn it waits behind.
+    let waiting: Vec<String> = self::lane(lane).queue.lock().unwrap().iter().map(|q| q.text.clone()).collect();
+    drop_waiting(&mut owner_said, &waiting, |r| (r.1 == "Chat tab").then_some(r.2.as_str()));
+    drop_waiting(&mut activity_log, &waiting, |r| (r.2 == "chat-companion").then_some(r.3.as_str()));
     let ((prompt_state, background), touched) = tokio::join!(
         background_context(state, worker, running, &last),
         touched_cards(state, worker, &last, &activity_log),
@@ -4175,6 +4194,18 @@ mod companion_tests {
         assert!(!resumed.contains("this is a new conversation"), "a resumed conversation already has its exchanges");
         assert!(resumed.contains(COMPANION_ACCURACY) && resumed.contains("[Chat tab] everything without HA"), "{resumed}");
         assert!(!fresh.contains('\u{2014}') && !COMPANION_ACCURACY.contains('\u{2014}'), "no em dashes");
+    }
+
+    #[test]
+    fn a_waiting_message_leaves_the_context_and_an_earlier_twin_stays() {
+        let row = |ts: i64, via: &'static str, t: &str| (ts, via, t.to_string());
+        let mut rows = vec![row(4, "terminal", "continue"), row(3, "Chat tab", "continue"), row(2, "Chat tab", "ship it"), row(1, "Chat tab", "continue")];
+        drop_waiting(&mut rows, &["continue".to_string()], |r| (r.1 == "Chat tab").then_some(r.2.as_str()));
+        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [4, 2, 1]);
+        let long = "x".repeat(500);
+        let mut cut = vec![row(1, "Chat tab", &long[..200])];
+        drop_waiting(&mut cut, &[long], |r| Some(r.2.as_str()));
+        assert!(cut.is_empty(), "the recent log holds only the head of a long message");
     }
 
     #[test]
