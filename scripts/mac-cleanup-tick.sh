@@ -3725,7 +3725,26 @@ for r in out[:3]:
 ' "$iv" "$a" "$b" "${OPEN_WRITERS_MIN_GBH:-1}" | { i=0; while IFS=$'\t' read -r rate gb pid cmd path; do
     tag=""; [ "$i" -eq 0 ] && tag=" (verdict=open_file_writer)"; i=$((i+1))
     echo "- open for write: $path growing ${rate}G/h (${gb}G now) by pid=$pid $cmd, lane: $(lane_for_pid "$pid" "$pmap")$tag"
+    stop_self_feeding "$pid" "$path"
   done; }
+}
+
+# A writer whose own arguments name the file it writes, with no parent left
+# (launchd adopted it), copies itself into itself until the disk is full and
+# nothing will ever read the result. Disk RCA 20261226-154946: a subagent's
+# `cat tasks/*.output > tasks/bxt07myqn.output` ran orphaned for 61 minutes
+# at 242G/h and reached 110G; this report named it and left it running.
+# Only that exact shape is stopped (the path as a whole argument, parent pid 1).
+stop_self_feeding() { # <pid> <path>
+  local pid=$1 path=$2 ppid cmdline
+  [ "${AMUX_CLEANUP_STOP_SELF_FEEDING:-1}" = 1 ] || return 0
+  ppid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') || return 0
+  [ "$ppid" = 1 ] || return 0
+  cmdline=$(ps -o command= -p "$pid" 2>/dev/null) || return 0
+  case " $cmdline " in *" $path "*) ;; *) return 0 ;; esac
+  kill -TERM "$pid" 2>/dev/null || return 0
+  sleep 2; kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
+  echo "- stopped pid=$pid: orphaned (parent launchd) and reading its own output $path, so it only copied itself (verdict=self_feeding_writer_stopped). The file is left for its owner to delete."
 }
 
 # Burn rate from the host-metrics history (5-minute samples), by least squares
