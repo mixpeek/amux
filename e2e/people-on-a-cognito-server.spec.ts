@@ -50,6 +50,7 @@ test('a person is added with a password shown once, and turned off again', async
   expect(asked[1]).toEqual(['/api/org/people', { email: 'new@broker.example', team_id: 't1', grant_host_access: false }]);
   await page.locator('#person-done').click();
   await expect(page.locator('#person-once')).toHaveCount(0);
+  await expect(list.locator('.person-row').first(), 'back in Settings, with the list').toBeVisible();
 });
 
 test('any other server keeps its invitations', async ({ page }) => {
