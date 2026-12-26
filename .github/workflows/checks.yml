@@ -968,6 +968,8 @@ jobs:
           bash scripts/test-land-regenerate-delete.sh
           bash scripts/test-grep-all-pipefail.sh
           bash scripts/test-land-regenerate-always.sh && bash scripts/test-land-regenerate-always.sh "" conflict && bash scripts/test-land-regenerate-always.sh "" failing && bash scripts/test-land-regenerate-always.sh "" worktree
+      - name: a light land on hosted machines passes only what ran, and falls back when it gets no answer
+        run: python3 scripts/test-land-light.py
       - name: land precheck verdict and attributed cancel (1/8)
         run: |
           set -uo pipefail

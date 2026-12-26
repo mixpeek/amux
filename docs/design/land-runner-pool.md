@@ -127,3 +127,37 @@ runners:
   with `provision.py down --approved MSG-166663`; `land-gate.log` has the
   `hetzner_runner_deregistered` and `hetzner_land_machine_deleted` lines.
 - `amux-land-state-2` starts empty, so the first check on `amux-land-2` builds cold.
+
+## Light lands on hosted machines (2026-12-26, MSG-166772)
+
+A light gate (`land_gate_weight.py`: no Rust test selected, no server to build) ran on the owner's Mac in
+one slot. `AMUX_LAND_GATE_LIGHT_HOSTED=1` sends its tests to `land-light.yml`: two jobs on GitHub's
+standard `ubuntu-24.04` machines, which are free for a public repository. Off by default.
+
+- **The same selection.** `scripts/land-runner/light.py` imports `land_gate.py` from the base commit and
+  calls its own legs. It only divides them: job a runs the checks, the harness guard and a share of the
+  script tests; job b runs the browser specs, the SPA suites and the rest of the script tests.
+- **What did not run is not a pass.** Each part reports what the gate selected and what it ran. The job
+  that ends last adds the reports up; a part that is missing, short, unmeasured or for another commit
+  makes the verdict `land_unmeasured`, and a lost job leaves no verdict at all.
+- **No answer means the old route.** The gate tests on the Mac as before, and logs
+  `verdict=land_light_check result=<why>`, when a job has not started 45 s after the dispatch
+  (`AMUX_LAND_GATE_LIGHT_START_S`), when nothing has come back in 900 s, or when the answer is not a
+  pass or a red. The run is cancelled.
+- **The browser tests' server** is the one `rust.yml` caches on main under `server-bin-<key>`: the exact
+  one for these Rust files, else main's newest. It serves the change's dashboard through
+  `AMUX_DASHBOARD_DIR`. Each run proves that first: it adds a random line to a copy of `app.css`, starts
+  the server on it and asks for the file.
+- **Trust.** The job's token reads the repository and nothing else. It runs on the land's own branch, and
+  GitHub keeps a branch's caches from main and from every other branch, so a land cannot leave anything
+  that a later run uses. A change to `land-light.yml` itself is tested on the Mac.
+
+Measured on 2026-12-26, tests only (the review runs beside them on the Mac in either route):
+
+| land | on the Mac | hosted, dispatch to verdict | what set the pace |
+|---|---|---|---|
+| 9ff99ae59, deploy scripts: 3 checks, 12 script tests, 5 specs | cut at 1,800 s, no answer | 143 s, 3 s of it queueing (run 51931969184) | test-land-gate-slots.sh, 97 s by itself |
+| 63297ee45, a chaos test: 5 specs | 165 s | 85 s, 5 s of it queueing (run 51930441172, all parts in one job) | the fetch and setup, 50 s |
+| dfa862912, one dashboard unit test: 300 of them, 5 specs | 96 s with its review, on a quiet Mac | job b 101 s, plus 166 s of queueing (run 51931202140) | the queue |
+
+The queue is the limit: the organisation runs 20 hosted jobs at once.

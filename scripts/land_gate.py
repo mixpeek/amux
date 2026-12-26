@@ -2124,6 +2124,110 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
     return last or {"verdict": "pool_unmeasured", "why": "no attempt ran"}
 
 
+# A LIGHT GATE ON GITHUB'S FREE MACHINES (owner, 2026-12-26, MSG-166772). A gate that compiles
+# nothing ran its browser and script tests on this Mac, one gate at a time: on 12-26 one had its push
+# checks cut at 1800 s that took a hosted machine 115 s. land-light.yml runs the same legs, chosen by the
+# same functions, on two hosted machines (scripts/land-runner/light.py). A pass or a red there stands.
+# Anything else is no answer, and this gate goes on as if the route did not exist: the setting off, a
+# push or dispatch refused, a job GitHub has not started after LIGHT_START_S, a job lost, a part unmeasured.
+# Log: verdict=land_light_check. Off unless AMUX_LAND_GATE_LIGHT_HOSTED=1 (Scope tab, or the environment).
+LIGHT_KEY = "AMUX_LAND_GATE_LIGHT_HOSTED"
+LIGHT_WORKFLOW = "land-light.yml"
+LIGHT_START_S = int(os.environ.get("AMUX_LAND_GATE_LIGHT_START_S", "45"))
+LIGHT_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_LIGHT_WAIT_S", "900"))
+LIGHT_POLL_S = 5
+
+
+def light_hosted(repo, tiers, files, owner=None):
+    """Whether this gate's tests go to land-light.yml."""
+    on = os.environ.get(LIGHT_KEY) or _env_value(os.path.join(SCOPE_HOME, "amux.env"), LIGHT_KEY) or ""
+    if on.strip().lower() not in ("1", "true", "yes", "on") or os.environ.get("AMUX_LAND_GATE_WEIGHT") != "light":
+        return False
+    why = ""
+    if any(in_tier(tiers, "owner", f) for f in files) and not owner_settled(owner):
+        why = "owner_tier"   # not approved: nothing of it runs elsewhere
+    elif ".github/workflows/" + LIGHT_WORKFLOW in files:
+        why = "changes_its_own_judge"   # GitHub reads the workflow from the change's branch
+    elif sh(["git", "-C", repo, "cat-file", "-e", "origin/main:.github/workflows/" + LIGHT_WORKFLOW]).returncode != 0:
+        why = "no_workflow"
+    if why:
+        log("verdict=land_light_skipped why=%s lane=%s" % (why, lane() or "human"))
+    return not why
+
+
+def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
+    """One land-light.yml check of base..composed: pool_pass, pool_fail, or pool_fallback (no answer)."""
+    slug, t0 = ci_slug(repo), clock()
+    lid = "%s-%d-light" % (composed[:12], os.getpid())
+    ref, run, over = "land-ci/" + lid, {}, False
+    out = {"via": "light", "pool_id": lid, "ci_commit": composed, "ci_base": base}
+
+    def done(verdict, result, why="", **kw):
+        out.update(kw, verdict=verdict, secs=round(clock() - t0), **({"why": why} if why else {}))
+        log("verdict=land_light_check result=%s id=%s run=%s secs=%d why=%s lane=%s" % (
+            result, lid, out.get("run_url") or "-", out["secs"], re.sub(r"\s+", "_", why)[:200] or "-", lane() or "human"))
+        if verdict == "pool_fallback":
+            print("land gate: GitHub's machines gave no answer (%s: %s); testing here" % (result, why), flush=True)
+        return out
+
+    def find():
+        runs = ask("workflows/%s/runs?event=workflow_dispatch&branch=%s&per_page=5" % (LIGHT_WORKFLOW, ref)).get("workflow_runs") or []
+        return next((r for r in runs if r.get("head_sha") == composed), {})
+
+    def ask(path):
+        rc, body, _ = ci_gh(["api", "repos/%s/actions/%s" % (slug, path)])
+        try:
+            return json.loads(body) if rc == 0 else {}
+        except ValueError:
+            return {}
+
+    if not slug:
+        return done("pool_fallback", "no_repo", "origin is not on GitHub")
+    ok, err = ci_push(repo, "%s:refs/heads/%s" % (composed, ref))
+    if not ok:
+        return done("pool_fallback", "push_failed", err)
+    slot_ci_wait(ref, True)   # nothing runs here while it waits, so the light line opens another slot
+    try:
+        rc, _, err = ci_gh(["workflow", "run", LIGHT_WORKFLOW, "--repo", slug, "--ref", ref,
+                            "-f", "id=" + lid, "-f", "base=" + base, "-f", "head=" + composed])
+        if rc != 0:
+            over = True
+            return done("pool_fallback", "dispatch_failed", err.strip()[-300:])
+        t_sub, started = clock(), False
+        while True:
+            run = (ask("runs/%s" % run["id"]) or run) if run.get("id") else find()
+            out["run_url"] = run.get("html_url") or ""
+            if run.get("status") == "completed":
+                over = True
+                break
+            if not started and run.get("id"):
+                jobs = ask("runs/%s/jobs?per_page=20" % run["id"]).get("jobs") or []
+                started = bool(jobs) and all(j.get("status") not in CI_QUEUED for j in jobs)
+            waited = clock() - t_sub
+            if not started and waited >= LIGHT_START_S:
+                return done("pool_fallback", "not_started", "a job had not started after %ds" % waited)
+            if waited >= LIGHT_WAIT_S:
+                return done("pool_fallback", "no_verdict", "no answer in %ds" % waited)
+            sleep(LIGHT_POLL_S)
+        v = pool_artifact(slug, run["id"])
+        if (v.get("base"), v.get("head")) != (base, composed):
+            return done("pool_fallback", "unmeasured", v.get("why") or "the verdict is for another change")
+        kept = {k: v[k] for k in ("blocked_by", "failing", "flaky", "inherited", "legs") if v.get(k) is not None}
+        if v.get("verdict") == "land_pass" and pool_legs_pass(v):
+            return done("pool_pass", "pass", **kept)
+        if v.get("verdict") == "land_fail":
+            return done("pool_fail", "fail", **kept)
+        return done("pool_fallback", "unmeasured", "; ".join(map(str, v.get("failing") or [])) or str(v.get("verdict")))
+    finally:
+        run = run if over or run.get("id") else find()   # it can be listed later than it was asked for
+        if not over and run.get("id"):
+            ci_gh(["run", "cancel", str(run["id"]), "--repo", slug])
+        slot_ci_wait(ref, False)
+        dropped, _ = ci_push(repo, ":refs/heads/%s" % ref)
+        if not dropped:
+            log("verdict=land_light_ref_drop_failed ref=%s" % ref)
+
+
 # Batching. The pool is one box running one check at a time, so lands that
 # wait in the CI line together are checked together: each gate files a
 # request, and whichever gate holds the queue lock stacks every waiting
@@ -3528,8 +3632,9 @@ def gate(a):
                 base_cache["t"] = bt
             return base_cache["t"]
 
+    light = not (skip or a.no_rust or a.no_e2e) and light_hosted(repo, tiers, files, legs["owner"])
     # The CI line compiles nothing here, so it does not wait for the host.
-    legs["load"] = ({"verdict": "load_skipped", "why": skip} if skip
+    legs["load"] = ({"verdict": "load_skipped", "why": skip or "its tests go to GitHub's machines"} if skip or light
                     else {"verdict": "load_ci_line", "pressure": "critical"} if ci_line() else wait_for_load())
     # Decided before the legs start, so the Rust leg asks CI for the e2e job too.
     e2e_ci = bool(not skip and not a.no_e2e and ci_line() and server_compiles(tree, main))
@@ -3584,7 +3689,11 @@ def gate(a):
                 side.setdefault(n, {"verdict": n + "_unmeasured", "detail": str(e)})
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
-    if not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):
+    if light:
+        pool = light_check(repo, main, composed)
+        if pool["verdict"] == "pool_fallback":
+            legs["light"] = {"verdict": "light_no_answer", "why": pool.get("why"), "run_url": pool.get("run_url")}
+    elif not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):
         pool = pool_leg(repo, main, composed)
     if pool["verdict"] != "pool_fallback":
         legs["pool"] = pool
@@ -3679,6 +3788,15 @@ def render(legs):
     if op:
         out.append("opportunity: %s %s" % (op["verdict"], op.get("why") or ""))
         out += ["  " + f for f in op.get("findings", [])]
+    pl = legs.get("pool") or legs.get("light") or {}
+    if pl:
+        out.append("%s: %s %s" % ("on GitHub's machines" if pl.get("via") == "light" or "light" in legs else "runner pool", pl["verdict"], pl.get("run_url") or ""))
+        out += ["  FAIL      " + str(x) for x in pl.get("failing") or []]
+        for k, l in sorted((pl.get("legs") or {}).items()):
+            if str(l.get("verdict") or "").endswith("_fail") and l.get("detail"):
+                out += ["  " + x for x in str(l["detail"]).splitlines()[-25:]]
+        if pl.get("why"):
+            out.append("  " + str(pl["why"])[-600:])
     ld = legs.get("load") or {}
     if ld.get("waited_s"):
         out.append("load: %s, %.2f per core, waited %ds" % (ld["verdict"], ld["per_core"], ld["waited_s"]))

@@ -1,0 +1,101 @@
+name: land-light
+run-name: land ${{ inputs.id }}
+# One land check that compiles nothing, on GitHub's own free machines (docs/design/land-runner-pool.md,
+# "Light lands on hosted machines"). `amux land` dispatches it when AMUX_LAND_GATE_LIGHT_HOSTED=1. It
+# answers; it never pushes.
+#
+# TRUST. The change's own code runs here, so:
+#  - The token reads the repository and nothing else, and no secret is named.
+#  - It runs on the change's own land-ci/<id> branch. GitHub keeps what a branch caches from every
+#    other branch, main included, so nothing saved here reaches a run on main or another land.
+#  - It reads main's server from the cache rust.yml saves on main, and saves no cache.
+#  - The gate and its driver come from the base commit, so a change cannot edit the script that judges it.
+#  - Never a self-hosted runner: those keep their disk between lands.
+#
+# Two jobs, and no third to add them up: a third would wait for a machine again. Each job reports its
+# parts; the one that ends last finds both reports and writes land-verdict. If a job is lost there is no
+# land-verdict, which the gate reads as no answer, never as a pass.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: 'The caller''s id for this check', required: true, type: string }
+      base: { description: 'The main commit the change is composed on', required: true, type: string }
+      head: { description: 'The composed commit; the dispatched ref must be at it', required: true, type: string }
+permissions:
+  contents: read
+jobs:
+  part:
+    name: part ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: a, parts: 'checks hooks.guard hooks.scripts:1/2' }
+          - { job: b, parts: 'e2e hooks.spa hooks.scripts:2/2' }
+    env:
+      LAND_ID: ${{ inputs.id }}
+      LAND_BASE: ${{ inputs.base }}
+      LAND_HEAD: ${{ inputs.head }}
+      LAND_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      LIGHT: scripts/land-runner/light.py
+    steps:
+      - name: Fetch the change, and the gate from its base
+        run: |
+          set -euo pipefail
+          [[ "$LAND_BASE $LAND_HEAD" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}$ ]] && [ "$LAND_HEAD" = "$GITHUB_SHA" ]
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" mirror="$HOME/land/mirror.git"
+          git init -q --bare "$mirror"
+          git -C "$mirror" fetch -q --no-tags --depth=4 "$url" "+$LAND_BASE:refs/heads/main" "+$LAND_HEAD:refs/heads/change"
+          mkdir "$RUNNER_TEMP/gate"
+          git -C "$mirror" archive "$LAND_BASE" scripts | tar -x -C "$RUNNER_TEMP/gate"
+          cd "$RUNNER_TEMP/gate"
+          python3 "$LIGHT" fetch --url "$url" --base "$LAND_BASE" --head "$LAND_HEAD"
+      - name: Which server main built for these Rust files
+        id: key
+        if: matrix.job == 'b'
+        run: cd "$RUNNER_TEMP/gate" && python3 "$LIGHT" key
+      # That exact one, else the newest main has: the owner's Mac used whichever server it was running.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: server
+        if: matrix.job == 'b'
+        with:
+          path: target/debug/amux-server
+          key: server-bin-${{ steps.key.outputs.key }}
+          restore-keys: server-bin-
+      - name: Run this job's parts
+        env:
+          LIGHT_SERVER_KEY: ${{ steps.server.outputs.cache-matched-key }}
+          PARTS: ${{ matrix.parts }}
+          JOB: ${{ matrix.job }}
+        run: |
+          if [ -f target/debug/amux-server ]; then
+            mkdir -p "$HOME/land/server" && mv target/debug/amux-server "$HOME/land/server/amux-server"
+          fi
+          cd "$RUNNER_TEMP/gate"
+          python3 "$LIGHT" run --id "$LAND_ID" --base "$LAND_BASE" --head "$LAND_HEAD" --job "$JOB" --parts "$PARTS" --out "$RUNNER_TEMP/parts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: land-part-${{ matrix.job }}
+          path: ${{ runner.temp }}/parts
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: land-part-*
+          path: ${{ runner.temp }}/all
+      - name: The last job writes the verdict
+        run: |
+          cd "$RUNNER_TEMP/gate"
+          python3 "$LIGHT" collect --id "$LAND_ID" --base "$LAND_BASE" --head "$LAND_HEAD" --jobs "${{ strategy.job-total }}" --dir "$RUNNER_TEMP/all" --out "$RUNNER_TEMP/land-verdict.json"
+      # Both jobs may find both reports. They write the same answer, so the second replaces the first.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: land-verdict
+          path: ${{ runner.temp }}/land-verdict.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
