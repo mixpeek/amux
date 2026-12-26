@@ -69,7 +69,10 @@ fn off_reason(worker: &str) -> Option<&'static str> {
     sv::session_is_isolated(worker).then_some("isolated")
 }
 
-/// How long one checkout's files are reused before they are read again.
+/// A checkout read this fast is read for every turn.
+const CHEAP_S: f64 = 2.0;
+
+/// How long a slow checkout's files are reused before they are read again.
 fn gap(took_s: f64, critical: bool) -> f64 {
     (took_s * if critical { 30.0 } else { 10.0 }).clamp(5.0, 900.0)
 }
@@ -107,17 +110,22 @@ fn permits() -> &'static tokio::sync::Semaphore {
     &P
 }
 
-/// The files of `root` at or after `asked`, or a recent enough reading.
-async fn world(root: &Path, store: ReplayStore, asked: f64) -> anyhow::Result<(Taken, bool)> {
+/// The files of `root` at or after `asked`. A slow checkout may answer with an
+/// earlier reading, but never one from before `changed`, the last moment a turn
+/// is known to have edited it: `None` says it is too soon to read again.
+async fn world(root: &Path, store: ReplayStore, asked: f64, changed: f64) -> anyhow::Result<Option<(Taken, bool)>> {
     let slot = slot(root);
     let mut last = slot.lock().await;
     let now = crate::config::now_f64();
     if let Some(t) = last.as_ref().filter(|t| t.epoch == EPOCH.load(Ordering::SeqCst)) {
-        let fresh = t.at >= asked;
-        if fresh || now - (t.at + t.took) < gap(t.took, crate::runtime_jobs::host_guard::critical_now().is_some()) {
+        let wait = t.took > CHEAP_S && now - (t.at + t.took) < gap(t.took, crate::runtime_jobs::host_guard::critical_now().is_some());
+        if t.at >= asked || wait && t.at >= changed {
             let mut t = t.clone();
             t.world.bytes_added = 0;
-            return Ok((t, true));
+            return Ok(Some((t, true)));
+        }
+        if wait {
+            return Ok(None);
         }
     }
     let _permit = permits().acquire().await?;
@@ -126,7 +134,7 @@ async fn world(root: &Path, store: ReplayStore, asked: f64) -> anyhow::Result<(T
     let world = tokio::task::spawn_blocking(move || store.capture(&r)).await??;
     let t = Taken { world, at, took: crate::config::now_f64() - at, epoch: EPOCH.load(Ordering::SeqCst) };
     *last = Some(t.clone());
-    Ok((t, false))
+    Ok(Some((t, false)))
 }
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
@@ -203,9 +211,18 @@ async fn write(state: &AppState, f: impl FnOnce(&Connection) -> rusqlite::Result
     r.is_ok()
 }
 
+#[derive(PartialEq)]
+enum Edge { Start, Stop, Session }
+
+/// When a turn last ended in this checkout, or for this worker (its row names no
+/// checkout until its files are read), as far as `at`. Files read before that lack what the turn did.
+fn last_change(c: &Connection, root: &Path, worker: &str, at: f64) -> rusqlite::Result<f64> {
+    c.query_row("SELECT COALESCE(MAX(ended_at),0) FROM turn_captures WHERE (repo_root=?1 OR worker=?2) AND ended_at<=?3",
+        params![root.to_string_lossy(), worker, at], |r| r.get(0))
+}
+
 /// A provider's turn edge. Returns at once; never delays or fails the caller.
 pub fn on_event(state: &AppState, worker: &str, event: &Value) {
-    enum Edge { Start, Stop, Session }
     let edge = match event["event"].as_str() {
         Some("UserPromptSubmit") => Edge::Start,
         Some("Stop" | "StopFailure") => Edge::Stop,
@@ -249,7 +266,7 @@ async fn started(state: &AppState, worker: &str, event: &Value) {
     if !write(state, move |c| open_row(c, &s)).await {
         return;
     }
-    let (st, taken, root, note) = files(&work_dir, at, asked).await;
+    let (st, taken, root, note) = files(state, worker, &work_dir, at, asked, Edge::Start).await;
     counters::bump(st);
     if matches!(st, "failed" | "store_full" | "disk_low") {
         tracing::warn!(session = %worker, turn = %id, detail = %note, verdict = %format!("turn_capture_{st}"), measured = true, n_considered = 1,
@@ -262,7 +279,7 @@ async fn started(state: &AppState, worker: &str, event: &Value) {
     write(state, move |c| set_world(c, &id, &root, st, taken.as_ref(), &note)).await;
 }
 
-async fn files(dir: &Path, at: f64, asked: f64) -> (&'static str, Option<Taken>, PathBuf, String) {
+async fn files(state: &AppState, worker: &str, dir: &Path, at: f64, asked: f64, edge: Edge) -> (&'static str, Option<Taken>, PathBuf, String) {
     let none = |st, note: String| (st, None, PathBuf::new(), note);
     if asked - at > LATE_S {
         return none("late", format!("the event arrived {:.0}s after the turn began", asked - at));
@@ -274,8 +291,12 @@ async fn files(dir: &Path, at: f64, asked: f64) -> (&'static str, Option<Taken>,
     if let Some(why) = no_room(store_used().await) {
         return (why, None, root, String::new());
     }
-    match world(&root, ReplayStore::at_home(), asked).await {
-        Ok((t, reused)) => (if reused { "reused" } else { "captured" }, Some(t), root, String::new()),
+    // The turn that just ended may have edited until `at`. A record that cannot
+    // be read rules reuse out.
+    let changed = if edge == Edge::Stop { at } else { state.store.read().ok().and_then(|c| last_change(&c, &root, worker, at).ok()).unwrap_or(at) };
+    match world(&root, ReplayStore::at_home(), asked, changed).await {
+        Ok(None) => ("too_soon", None, root, String::new()),
+        Ok(Some((t, reused))) => (if reused { "reused" } else { "captured" }, Some(t), root, String::new()),
         Err(e) => ("failed", None, root, e.to_string()),
     }
 }
@@ -290,7 +311,7 @@ async fn stopped(state: &AppState, worker: &str, event: &Value) {
     let Some((id, dir)) = open else { return };
     let i = id.clone();
     write(state, move |c| c.execute("UPDATE turn_captures SET ended_at=?2, end_reason='stop' WHERE id=?1", params![i, at]).map(drop)).await;
-    if let (_, Some(t), ..) = files(Path::new(&dir), at, asked).await {
+    if let (_, Some(t), ..) = files(state, worker, Path::new(&dir), at, asked, Edge::Stop).await {
         write(state, move |c| {
             c.execute("UPDATE turn_captures SET end_world=?2, end_world_at=?3, bytes_added=bytes_added+?4 WHERE id=?1",
                 params![id, t.world.id, t.at, t.world.bytes_added as i64]).map(drop)
@@ -323,7 +344,7 @@ const RESTORABLE: &str = "(world<>'' AND conversation<>'' AND mid_turn=0 AND ABS
 const WHY_NOT: &str = "CASE WHEN mid_turn=1 THEN 'message sent during a turn' WHEN conversation='' THEN 'no conversation id' \
     WHEN world_state='pending' THEN 'files not read yet, or the server restarted' WHEN world_state='not_git' THEN 'not a git checkout' \
     WHEN world_state='store_full' THEN 'the store is full' WHEN world_state='disk_low' THEN 'the disk is nearly full' \
-    WHEN world_state='late' THEN 'the start was reported too late' WHEN world='' THEN 'the files could not be read' \
+    WHEN world_state='too_soon' THEN 'a slow checkout, read too recently to read again' WHEN world_state='late' THEN 'the start was reported too late' WHEN world='' THEN 'the files could not be read' \
     ELSE 'files read more than 30s from the start' END";
 
 pub fn readiness(c: &Connection, since: f64, used: u64) -> rusqlite::Result<Value> {

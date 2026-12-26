@@ -41,7 +41,9 @@ outcome may not be theirs alone.
 
 Reading a large checkout takes seconds (14 on the mixpeek checkout at a load of 100), so one
 reading serves every worker in it, and the next waits ten times as long as the last one took,
-thirty while the host is critical.
+thirty while the host is critical. A reading from before a turn ended is never given to a later
+turn: that turn says `too_soon` and keeps no files. A checkout read in under two seconds is read
+for every start and end. (2026-12-25: 8 of the first 19 starts lacked the last turn's edits.)
 
 ## Opening one
 
