@@ -4063,6 +4063,54 @@ def render(legs):
     return "\n".join(out)
 
 
+def may_be_rendered(repo, conf, uncovered, cpids, cov):
+    """(each commit's patch-id without generated files, the commits a receipt covers that way)."""
+    ids = written_patch_ids(repo, uncovered, conf)
+    return ids, [c for c in uncovered if not ids[c] and not cpids[c].startswith("empty:") or ids[c] in cov]
+
+
+def receipt_wanted():
+    """Whether a push from here needs receipts: an agent's does, unless the check is off or skipped with a reason."""
+    if not lane() or os.environ.get("AMUX_LAND_GATE_REQUIRED", "1").strip().lower() in ("0", "false", "off", "no"):
+        return False
+    return not (os.environ.get("AMUX_SKIP_LAND_GATE", "").strip().lower() in ("1", "true", "yes", "on")
+                and os.environ.get("AMUX_SKIP_LAND_GATE_REASON", "").strip())
+
+
+def say_no_receipt(repo, uncovered, n, what="this push"):
+    sys.stderr.write("\nBLOCKED: %d of %d commit(s) in %s have no passing land-gate receipt:\n" % (len(uncovered), n, what))
+    for c in uncovered[:10]:
+        sys.stderr.write("  %s %s\n" % (c[:12], git(repo, "show", "-s", "--format=%s", c).strip()[:70]))
+    sys.stderr.write("\nRun the checks main runs, on origin/main plus your change, before it lands:\n"
+                     "  scripts/land_gate.py\n"
+                     "then push again. A rebase that applies cleanly keeps the receipt.\n"
+                     "Skip once, logged: AMUX_SKIP_LAND_GATE=1 AMUX_SKIP_LAND_GATE_REASON=\"<why>\" git push ...\n")
+
+
+def receipts(a):
+    """`--receipts REV --remote BASE`: whether the push hook would find a receipt for each commit of BASE..REV,
+    asked before a batch is built on them. The hook's own rule and words, by patch-id, so a clean replay does
+    not matter. A commit a render could settle is left to the hook, which renders. 3: one has none, and is
+    named on stdout. Never 1, which is also how Python ends when it breaks."""
+    repo = git(".", "rev-parse", "--show-toplevel", check=False).strip() or "."
+    if not receipt_wanted():
+        return 0
+    head = git(repo, "rev-parse", a.receipts + "^{commit}").strip()
+    base = git(repo, "merge-base", a.remote or "origin/main", head).strip()
+    cpids, cov = commit_patch_ids(repo, base, head), covered_commits()
+    uncovered = [c for c, pid in cpids.items() if pid not in cov]
+    if uncovered:
+        conf = regen_conf(repo, a.remote or "origin/main")
+        if conf["globs"]:
+            ok = may_be_rendered(repo, conf, uncovered, cpids, cov)[1]
+            uncovered = [c for c in uncovered if c not in ok]
+    if not uncovered:
+        return 0
+    say_no_receipt(repo, uncovered, len(cpids), "this land")
+    print("\n".join(uncovered))
+    return 3
+
+
 def covered_by_render(repo, base, local, uncovered, cpids, cov):
     """(still uncovered, cpids): commits a receipt covers once generated files are set aside. Such a
     commit was gated, then replayed over a conflict in those files, or it only renders them. It counts
@@ -4071,8 +4119,7 @@ def covered_by_render(repo, base, local, uncovered, cpids, cov):
     conf = regen_conf(repo, base)
     if not conf["globs"]:
         return uncovered, cpids
-    ids = written_patch_ids(repo, uncovered, conf)
-    ok = [c for c in uncovered if not ids[c] and not cpids[c].startswith("empty:") or ids[c] in cov]
+    ids, ok = may_be_rendered(repo, conf, uncovered, cpids, cov)
     if not ok or not any(pid in cov for pid in [*cpids.values(), *ids.values()]):
         return uncovered, cpids
     stale, why = stale_generated(repo, local, conf)
@@ -4148,14 +4195,7 @@ def pre_push(a):
         sys.stderr.write("amux pre-push: land gate skipped for %d commit(s): %s verdict=pre_push_receipt_skipped\n"
                          % (len(uncovered), reason))
         return rc
-    sys.stderr.write("\nBLOCKED: %d of %d commit(s) in this push have no passing land-gate receipt:\n" % (
-        len(uncovered), len(cpids)))
-    for c in uncovered[:10]:
-        sys.stderr.write("  %s %s\n" % (c[:12], git(repo, "show", "-s", "--format=%s", c).strip()[:70]))
-    sys.stderr.write("\nRun the checks main runs, on origin/main plus your change, before it lands:\n"
-                     "  scripts/land_gate.py\n"
-                     "then push again. A rebase that applies cleanly keeps the receipt.\n"
-                     "Skip once, logged: AMUX_SKIP_LAND_GATE=1 AMUX_SKIP_LAND_GATE_REASON=\"<why>\" git push ...\n")
+    say_no_receipt(repo, uncovered, len(cpids))
     log("verdict=pre_push_receipt_missing commits=%d uncovered=%d lane=%s" % (len(cpids), len(uncovered), lane()))
     return 1
 
@@ -4169,12 +4209,15 @@ def main():
     ap.add_argument("--model", default=os.environ.get("AMUX_LAND_REVIEW_MODEL", ""))
     ap.add_argument("--resolve", nargs=2, metavar=("ID", "REASON"))
     ap.add_argument("--pre-push", action="store_true")
+    ap.add_argument("--receipts", metavar="REV", help="only: does every commit of --remote..REV have a passing receipt")
     ap.add_argument("--local")
     ap.add_argument("--remote")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     if a.pre_push:
         return pre_push(a)
+    if a.receipts:
+        return receipts(a)
     if a.resolve:
         import land_review
         repo = git(".", "rev-parse", "--show-toplevel").strip()
