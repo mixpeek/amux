@@ -13504,6 +13504,8 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .pipe-rl-k, .pipe-rl-w, .pipe-rl-m { grid-column:1 / -1; min-width:0; } .pipe-rl-n, .pipe-rl-e { font-variant-numeric:tabular-nums; } .pipe-rl-e { text-align:right; }
 .pipe-lbl { color:var(--dim); }
 .pipe-who { display:inline-flex; align-items:center; gap:var(--space-1-5); min-height:44px; color:var(--accent); text-decoration:none; } .pipe-who .cv-av { flex:0 0 auto; width:20px; height:20px; font-size:var(--fs-xs); }
+.pipe-reach { display:flex; flex-wrap:wrap; gap:var(--space-1-5); margin-top:var(--space-1); }
+.pipe-reach-b { display:inline-flex; align-items:center; gap:var(--space-1); min-height:44px; padding:0 var(--space-2-5); font-size:var(--fs-md); }
 .pipe-rl-k, .pipe-track-full { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:var(--space-0-5); }
 .pipe-st { position:relative; display:flex; flex-direction:column; align-items:center; gap:var(--space-0-5); min-width:0; padding-top:var(--space-1-5); font-size:var(--fs-xs); color:var(--dim); text-align:center; overflow-wrap:normal; }
 .pipe-st i { position:absolute; top:0; left:0; right:0; height:3px; border-radius:var(--radius-xs); background:var(--border); }
@@ -13524,6 +13526,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .pipe-rl.stuck { box-shadow:inset 3px 0 0 var(--yellow); }
   .pipe-rl-head { display:grid; position:sticky; top:0; z-index:2; border-top:0; background:var(--bg); color:var(--dim); font-weight:600; font-size:var(--fs-sm); } .pipe-rl-head .pipe-rl-k span { text-align:center; white-space:nowrap; font-size:var(--fs-4xs); }
   .pipe-rl > div { grid-column:auto; grid-row:auto; } .pipe-lbl, .pipe-rl:not(.pipe-rl-head) .pipe-st em { display:none; }
+  .pipe-reach { gap:var(--space-1); } .pipe-reach-b { min-height:32px; min-width:32px; padding:0 var(--space-1-5); justify-content:center; } .pipe-reach-b span { display:none; }
   .pipe-rl-open { min-height:0; display:block; font-size:var(--fs-lg); } .pipe-rl-e { text-align:left; } .pipe-who { min-height:0; } .pipe-msg summary { min-height:0; padding:0; }
 }
 /* The overview: a phase is a tile, and every row opens the changes behind its number. */

@@ -7218,6 +7218,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pipeReach": {
+      "kind": "command._pipeReach",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pipeRender": {
       "kind": "command._pipeRender",
       "feedback_required": true,
