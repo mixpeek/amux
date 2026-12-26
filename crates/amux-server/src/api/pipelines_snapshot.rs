@@ -33,6 +33,16 @@ fn file(home: &Path, key: &str) -> PathBuf {
     home.join("pipelines").join(format!("last-{sum:016x}.json"))
 }
 
+/// An answer nobody has asked for again in 30 days goes, so the folder holds what is in use.
+fn drop_old(dir: &Path) {
+    let old = |e: &std::fs::DirEntry| e.metadata().ok().and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|a| a > Duration::from_secs(30 * 86400));
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("last-") && old(e)) {
+        if let Err(error) = std::fs::remove_file(e.path()) {
+            tracing::warn!(file = %e.path().display(), %error, measured = true, n_considered = 1, verdict = "pipelines_snapshot_left", "an old Pipelines answer could not be removed");
+        }
+    }
+}
+
 fn slot(home: &Path, key: &str, on_disk: bool) -> Arc<Slot> {
     let id = format!("{}|{key}", home.display());
     let Ok(mut all) = SLOTS.lock() else { return Arc::default() };
@@ -115,6 +125,7 @@ where
                 let f = file(&home, &key);
                 let tmp = f.with_extension("tmp");
                 let wrote = std::fs::create_dir_all(home.join("pipelines")).and_then(|()| std::fs::write(&tmp, json!({"key": key, "at": began, "answer": *v}).to_string())).and_then(|()| std::fs::rename(&tmp, &f));
+                drop_old(&home.join("pipelines"));
                 if let Err(e) = wrote {
                     tracing::warn!(error = %e, measured = false, n_considered = 1, verdict = "pipelines_snapshot_unkept", "the last Pipelines answer was not kept for after a restart");
                 }

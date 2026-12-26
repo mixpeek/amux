@@ -7470,6 +7470,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pipeFindDrop": {
+      "kind": "command._pipeFindDrop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pipeFindFocus": {
       "kind": "command._pipeFindFocus",
       "feedback_required": true,

@@ -1,5 +1,7 @@
 {
   "why": "Answered the same by scripts/release_priority.py and crates/amux-server/src/api/pipelines_priority.rs.",
+  "low_yields_s": 21600,
+  "workers": {"high": 21600, "normal": 0, "low": -3600, "background": -7200},
   "settings": {
     "MSG-1": {"state": "high", "at": 100, "by": "owner"},
     "MSG-2": {"state": "low", "at": 200, "by": "owner"},
