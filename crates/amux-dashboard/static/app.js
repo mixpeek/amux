@@ -58781,7 +58781,18 @@ const _NAV_PAGES = {
   draw: 'button[id^="draw-libtab-"]',
   logs: '.lf-btn[data-cat]',
 };
-const _navTree = { go: new Map(), sig: '', timer: 0, late: 0, built: 0, fold: null };
+const _navTree = { go: new Map(), sig: '', timer: 0, late: 0, built: 0, fold: null, beacons: 0 };
+// A page-tree failure reaches the server's client log (GET /api/client-debug), where a sweep looks,
+// not only this browser's console. At most 10 a page load, so a loop cannot flood the log.
+function _navTreeBeacon(verdict, detail) {
+  console.warn('[nav] ' + verdict, detail);
+  if (++_navTree.beacons > 10) return;
+  try {
+    fetch('/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ kind: 'nav-tree', verdict, measured: true, n_considered: 1, view: String(activeView || ''), ...detail }) })
+      .catch(err => console.warn('[nav] beacon not sent', err));
+  } catch (err) { console.warn('[nav] beacon not sent', err); }
+}
 function _navTreeFolds() {
   if (!_navTree.fold) { try { _navTree.fold = new Set(JSON.parse(localStorage.getItem('amux_nav_fold') || '[]')); } catch (e) { _navTree.fold = new Set(); } }
   return _navTree.fold;
@@ -58817,7 +58828,7 @@ function _navBtnNodes(root, sel, pre) {
 }
 function _navTreeModel() {
   let trail = [];
-  try { trail = _navTrail(); } catch (e) { trail = []; }
+  try { trail = _navTrail(); } catch (e) { trail = []; _navTreeBeacon('nav_tree_trail_failed', { error: String(e && e.message || e).slice(0, 200) }); }
   const crumb = (c, i) => ({ key: 'c' + i + ':' + c.part + ':' + c.label, label: c.label, go: () => _navOpen(c.place, 'tree') });
   // The trail's crumbs below a page, each under the one before it.
   const chain = parts => {
@@ -58907,7 +58918,13 @@ function _navTreeSync() {
   bar.classList.toggle('nav-moved', tab.id !== 'tab-' + activeView);
   if (!has) { if (branch) branch.remove(); _navTree.sig = ''; return; }
   if (!branch) { branch = document.createElement('div'); branch.id = 'nav-branch'; branch.className = 'nav-branch'; }
-  if (branch.previousElementSibling !== tab) tab.after(branch);
+  if (branch.previousElementSibling !== tab) {
+    // A tree already drawn for this tab that is no longer under it was moved by something else
+    // (the bar's re-order did this once): put it back, and say what it was found after.
+    if (branch.isConnected && branch.dataset.owner === m.owner)
+      _navTreeBeacon('nav_tree_displaced', { owner: tab.id, after: branch.previousElementSibling ? (branch.previousElementSibling.id || branch.previousElementSibling.className || branch.previousElementSibling.tagName) : '(first)' });
+    tab.after(branch);
+  }
   if (sig === _navTree.sig) return;
   _navTree.sig = sig; _navTree.go = new Map(); _navTree.built++;
   const label = _navTabLabel(m.owner);
@@ -58930,7 +58947,7 @@ function _navTreeClick(e) {
   const go = n && _navTree.go.get(n.dataset.nk);
   if (!go) return;
   e.stopPropagation();
-  try { go(); } catch (err) { console.warn('[nav] tree place did not open', n.dataset.nk, err); }
+  try { go(); } catch (err) { _navTreeBeacon('nav_tree_place_failed', { node: String(n.dataset.nk).slice(0, 120), error: String(err && err.message || err).slice(0, 200) }); }
   _navTreeSoon();
 }
 // Redrawn when the place changes (the trail's own render calls this) and after any click, since a

@@ -186,6 +186,22 @@ test('the side nav opens the page you are on into its sub-pages, and a caret fol
   await expect(page.locator('#nav-branch')).toBeHidden();
 });
 
+// Vision A4: a tree failure reaches the server's client log, where a sweep looks.
+test('a page tree moved away from its tab or unable to read the trail is reported to the client log', async ({ page }) => {
+  const sent: any[] = [];
+  await page.route('**/api/client-debug', r => { try { const b = JSON.parse(r.request().postData() || '{}'); if (b.kind === 'nav-tree') sent.push(b); } catch { /* not ours */ } return r.fulfill({ status: 200, body: '{}' }); });
+  await boot(page, 1440);
+  await page.evaluate(() => (window as any).switchView('board'));
+  await expect.poll(async () => (await branch(page))?.after).toBe('tab-board');
+  await page.evaluate(() => { const bar = document.querySelector('.tab-bar')!; bar.prepend(document.getElementById('nav-branch')!); (window as any)._navTreeSync(); });
+  await expect.poll(() => sent.map(b => b.verdict)).toContain('nav_tree_displaced');
+  expect(sent.find(b => b.verdict === 'nav_tree_displaced')).toMatchObject({ owner: 'tab-board', after: '(first)' });
+  expect((await branch(page))!.after).toBe('tab-board');
+  await page.evaluate(() => { (window as any)._navTrail = () => { throw new Error('boom'); }; (0, eval)("_navTree.sig = ''"); (window as any)._navTreeSync(); });
+  await expect.poll(() => sent.map(b => b.verdict)).toContain('nav_tree_trail_failed');
+  expect(sent.find(b => b.verdict === 'nav_tree_trail_failed').error).toBe('boom');
+});
+
 test('an open worker is a page of Workers in the side nav, with its tabs under it', async ({ page }) => {
   await boot(page, 1440);
   await page.evaluate(() => {

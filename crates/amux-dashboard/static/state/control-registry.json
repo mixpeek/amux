@@ -5832,6 +5832,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_navTreeBeacon": {
+      "kind": "command._navTreeBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_navTreeClick": {
       "kind": "command._navTreeClick",
       "feedback_required": true,
