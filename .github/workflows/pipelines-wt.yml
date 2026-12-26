@@ -1,0 +1,21 @@
+name: pipelines-wt
+on:
+  push:
+    branches: ['land-ci/pipelines-wt-*']
+permissions: { contents: read }
+jobs:
+  wt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '3' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo fallocate -l 16G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - run: bash scripts/test-worktree-reaper.sh
+      - uses: Swatinem/rust-cache@v2
+        if: always()
+        with: { save-if: false, shared-key: server-bin }
+      - run: cargo test -p amux-server --lib -- api::worktrees api::tiering
+        if: always()
+      - run: rustup component add clippy && cargo clippy -p amux-server --lib --tests -- -D warnings
+        if: always()
