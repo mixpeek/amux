@@ -30,14 +30,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
-def weight(files, repo, pressure=None):
+def weight(files, repo, pressure=None, owner=None):
+    """light, ci or build. `owner` is the gate's owner leg for these files: an approved change to the gate goes
+    to a runner like any other. Left out here, it waited in the build line for GitHub's whole rust run while
+    the gate itself would have used the pool (two lands, 2026-12-26)."""
     w = _weight(files, repo)
     if w != "build":
         return w
     import land_gate as g
     # AMUX_LAND_GATE_PRESSURE pins the reading (tests).
     level = pressure() if pressure else (os.environ.get("AMUX_LAND_GATE_PRESSURE") or g.memory_level())
-    g.owner_tier_mode(repo, files)
+    g.owner_tier_mode(repo, files, owner=owner)
     why = g.ci_rust_reason({"pressure": level}, None)
     if why:
         sys.stderr.write("amux land: this gate's Rust and e2e server tests run on CI and it compiles nothing here "
@@ -69,6 +72,7 @@ def main(argv):
         if argv[:1] == ["--files"]:
             # Also outside a git checkout: the push hook runs tests in a `git archive` copy.
             top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+            owner = None
             repo = top.stdout.strip() if top.returncode == 0 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             files = argv[1:]
         else:
@@ -84,7 +88,8 @@ def main(argv):
                 print("refused")
                 return
             files = [f for f in g.git(repo, "diff", "--name-only", base, "HEAD").splitlines() if f]
-        print(weight(files, repo))
+            owner = g.owner_leg(repo, base, "HEAD", g.load_tiers(repo)[0], request=False)   # asks nobody: the gate files the ask
+        print(weight(files, repo, owner=owner))
     except Exception as e:
         sys.stderr.write("amux land: could not tell whether this gate compiles, so it queues as one that does: "
                          "%s (verdict=land_gate_weight_unmeasured)\n" % e)

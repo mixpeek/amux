@@ -632,6 +632,27 @@ def rust_leg_goes_to_ci(tmp):
             check("ci mode: an ordinary change keeps always", lg.CI_RUST_MODE, "always")
             lg.owner_tier_mode(repo, ["crates/x.rs", "secret/k"], tiers)
             check("ci mode: an owner-tier file turns always into auto", lg.CI_RUST_MODE, "auto")
+            # The line a land waits in is chosen before the gate runs, by the same rule.
+            import importlib.util
+            sp = importlib.util.spec_from_file_location("lgw", os.path.join(os.path.dirname(os.path.abspath(lg.__file__)), "land_gate_weight.py"))
+            lgw = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(lgw)
+            was, tiers_was = sys.modules.get("land_gate"), lg.load_tiers
+            sys.modules["land_gate"], lg.load_tiers, lgw._weight = lg, lambda _repo: (tiers, "test"), lambda _files, _repo: "build"
+            weight_was = os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)   # the line is not chosen yet
+            try:
+                for said, line in (("owner_pending", "build"), ("owner_not_required", "ci"), ("owner_approved", "ci")):
+                    lg.CI_RUST_MODE = "always"
+                    check("ci line: a change to the gate whose owner leg says %s waits in the %s line" % (said, line),
+                          lgw.weight(["secret/k"], repo, pressure=lambda: "ok", owner={"verdict": said}), line)
+            finally:
+                if weight_was is not None:
+                    os.environ["AMUX_LAND_GATE_WEIGHT"] = weight_was
+                lg.load_tiers = tiers_was
+                if was is None:
+                    del sys.modules["land_gate"]
+                else:
+                    sys.modules["land_gate"] = was
         finally:
             lg.server_compiles = compiles
     finally:
