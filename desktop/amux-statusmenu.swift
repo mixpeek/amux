@@ -220,7 +220,11 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         qa.target = app
         add("New Window", #selector(AppDelegate.newWindow(_:)), key: "").target = app
         add("New Tab", #selector(AppDelegate.newTabAction(_:))).target = app
-        menu.addItem(app.newWorkerItem(source: "status_menu"))
+        if let wm = app.workerMenu {
+            let t = add("New Worker", nil)
+            t.isEnabled = true
+            t.submenu = wm.buildSubmenu(source: "status_menu")
+        }
         menu.addItem(.separator())
 
         let r = NativeRecorder.shared

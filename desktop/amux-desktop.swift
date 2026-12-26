@@ -1305,6 +1305,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     var controllers: [DashboardWindowController] = []
     var overlays: [OverlayController] = []
     var menuBar: AppStatusMenu?
+    var workerMenu: WorkerMenu?
     var pins: [[String: Any]] = []
     var pinsMenu = NSMenu(title: "Pins")
     var needsKeys: Set<String>? = nil
@@ -2223,6 +2224,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         guard config.menuBar ?? true else { dlog("verdict=status_menu_off"); return }
         menuBar = AppStatusMenu(app: self)
         menuBar?.setNeeds(count: lastNeedsCount, items: lastNeedsItems)
+        workerMenu = WorkerMenu(app: self)
         pollComputers()
     }
 
@@ -2751,7 +2753,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         let m = NSMenu()
         m.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "").target = self
         m.addItem(withTitle: "New Tab", action: #selector(newTabAction(_:)), keyEquivalent: "").target = self
-        m.addItem(newWorkerItem(source: "dock"))
+        if let wm = workerMenu {
+            let t = NSMenuItem(title: "New Worker", action: nil, keyEquivalent: "")
+            t.isEnabled = true
+            t.submenu = wm.buildSubmenu(source: "dock")
+            m.addItem(t)
+        }
         let p = NSMenuItem(title: "Pins", action: nil, keyEquivalent: "")
         let copy = NSMenu(title: "Pins")
         for it in pinsMenu.items { copy.addItem(it.copy() as! NSMenuItem) }
@@ -2839,7 +2846,12 @@ func buildMenuBar(_ d: AppDelegate) {
     add(file, "New Window", #selector(AppDelegate.newWindow(_:)), "n", target: d)
     add(file, "New Tab", #selector(AppDelegate.newTabAction(_:)), "t", target: d)
     add(file, "Open Current View in New Window", #selector(AppDelegate.openCurrentInNewWindow(_:)), "n", [.command, .shift], target: d)
-    file.addItem(d.newWorkerItem(source: "file"))
+    if let wm = d.workerMenu {
+        let ti = NSMenuItem(title: "New Worker", action: nil, keyEquivalent: "")
+        ti.isEnabled = true
+        ti.submenu = wm.buildSubmenu(source: "file_menu")
+        file.addItem(ti)
+    }
     file.addItem(.separator())
     add(file, "Connect to Server…", #selector(AppDelegate.showConnect(_:)), "k", [.command, .shift], target: d)
     file.addItem(.separator())

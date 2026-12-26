@@ -1167,7 +1167,7 @@ function _showUpgradeModal(d) {
   wrap.id = 'upgrade-modal';
   wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:color-mix(in srgb, color-mix(in srgb, var(--purple) 4%, var(--shade)) 88%, transparent);display:flex;align-items:center;justify-content:center;padding:max(var(--space-4),env(safe-area-inset-top)) var(--space-4) max(var(--space-4),env(safe-area-inset-bottom));';
   wrap.innerHTML =
-    '<div style="background:color-mix(in srgb, var(--purple) 7%, var(--bg));color:var(--text);border:1px solid color-mix(in srgb, var(--purple) 28%, var(--card));border-radius:var(--radius-3xl);max-width:440px;width:100%;padding:var(--space-6) var(--space-5);text-align:center;max-height:90dvh;overflow-y:auto;">' +
+    '<div style="background:color-mix(in srgb, var(--purple) 7%, var(--bg));color:var(--text);border:1px solid color-mix(in srgb, var(--purple) 28%, var(--card));border-radius:var(--radius-3xl);max-width:520px;width:100%;padding:var(--space-6) var(--space-5);text-align:center;max-height:90dvh;overflow-y:auto;">' +
       '<div style="font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-1-5);">' +
         (isBudget ? 'Your trial budget is used up' : 'Your trial has ended') + '</div>' +
       (isBudget && spent ? '<div style="color:var(--yellow);font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-2-5);">$' + spent + ' of $' + budget + ' used</div>' : '') +
@@ -70362,7 +70362,7 @@ async function _gateConfirm(item, targetStatusId) {
     const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const rows = gate.map((g,i) => '<label style="display:flex;gap:var(--space-2);align-items:flex-start;padding:var(--space-1-5) var(--space-1);cursor:pointer;font-size:var(--fs-xl);color:var(--text);"><input type="checkbox" class="_gate-chk" data-i="'+i+'" style="width:auto;margin-top:var(--space-0-5);accent-color:var(--accent);"><span>'+esc(g)+'</span></label>').join('');
     const box = document.createElement('div');
-    box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-4);max-width:440px;width:100%;box-shadow:var(--shadow-lg);';
+    box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-4);max-width:520px;width:100%;box-shadow:var(--shadow-lg);';
     box.className = 'amux-modal';   // dvh cap + sticky action row
     box.innerHTML = '<div style="font-weight:600;margin-bottom:var(--space-1);">Move to '+esc(label)+'</div>'
       + '<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-2-5);">Confirm this card meets the gate for '+esc(label)+':</div>'

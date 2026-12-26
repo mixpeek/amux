@@ -8058,7 +8058,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
   padding: max(var(--space-3), env(safe-area-inset-top, 0px)) max(var(--space-3), env(safe-area-inset-right, 0px)) max(var(--space-3), env(safe-area-inset-bottom, 0px)) max(var(--space-3), env(safe-area-inset-left, 0px));
 }
 #conn-hist-modal .conn-hist-box {
-  width: min(440px, 100%);
+  width: min(560px, 100%);
   max-height: calc(var(--dialog-viewport-height, 100dvh) - 40px);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
@@ -8327,7 +8327,7 @@ select.input { height:var(--control-height); }
 .ui-help { color:var(--dim); font-size:var(--fs-md); line-height:1.5; }
 /* Themes dialog (app.js openThemes): tokens only, like everything else. */
 
-.theme-dialog { width:min(720px, 100%); }
+.modal-overlay .theme-dialog { width:min(720px, 100%); max-width:720px; }
 .theme-list { display:flex; flex-direction:column; gap:var(--space-2); }
 .theme-list[hidden], .theme-editor[hidden] { display:none; }
 .theme-dialog.editing .theme-footer > .btn { display:none; }   /* the editor has its own Save and Cancel */
