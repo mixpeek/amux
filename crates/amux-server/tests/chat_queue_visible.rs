@@ -150,4 +150,24 @@ async fn a_message_queued_behind_a_chat_reply_is_listed_with_its_words_and_answe
     assert_eq!(replies.len(), 2, "{h}");
     assert!(replies[0].contains("ANSWER-A") && !replies[0].contains("ANSWER-B"), "{h}");
     assert!(replies[1].contains("ANSWER-B"), "the queued message got its own turn: {h}");
+
+    // Three at once: one is sent while the first one's prompt is built, one waits behind both. Each
+    // prompt holds its own question and the earlier ones, never one that still waits.
+    for (text, id) in [("third question, ANSWER-C", "msg-c"), ("fourth question, ANSWER-D", "msg-d"), ("fifth question, ANSWER-E", "msg-e")] {
+        let (st, r) = send(text, id).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+    }
+    let mut h = Value::Null;
+    let until = std::time::Instant::now() + PATIENCE;
+    while std::time::Instant::now() < until {
+        h = call(&app, "GET", "/api/sessions/code-lane@chat/chat", None).await.1;
+        if h["messages"].as_array().unwrap().len() >= 10 && h["busy"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let replies: Vec<&str> = h["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "assistant").filter_map(|m| m["text"].as_str()).collect();
+    assert_eq!(replies.len(), 5, "{h}");
+    let holds = |i: usize| ["ANSWER-C", "ANSWER-D", "ANSWER-E"].map(|a| replies[i].contains(a));
+    assert_eq!((holds(2), holds(3), holds(4)), ([true, false, false], [true, true, false], [true, true, true]), "{h}");
 }
