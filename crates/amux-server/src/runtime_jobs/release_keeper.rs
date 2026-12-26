@@ -19,12 +19,22 @@
 //! next action stand in Pipelines (`run/unreleased.json`, read by `pipelines_trail`) until
 //! the work is live or its requests are closed (`amux requests close`).
 //!
+//! SCRATCH TERMINALS END WHEN THEIR WORK IS PROVEN DONE (owner, 2026-12-26: "scratch workers
+//! continue to completion/release and if theyre verified done they shiould complete"). Being
+//! idle proves nothing, so an idle limit stays opt-in (owner, 2026-12-24). What proves it is
+//! the request ledger: every request live, answered or closed, nothing unlanded, queued or
+//! being landed, no question to the person and no step it said was next. Then it is shut
+//! down as always (its conversation stays, a message wakes it), with the evidence kept in
+//! its record. One at rest with a request still open is told which, twice at most.
+//! `AMUX_WORK_COMPLETE=0` (worker, group or global) keeps finished ones open.
+//!
 //! `AMUX_RELEASE_KEEPER_EVERY_S=0` turns the pass off, `AMUX_AUTO_RESUME=0` (worker, group or
 //! global) turns off only the message.
 
 use super::registry::ids;
 use super::{spawn_periodic, PeriodicTask};
 use crate::api::session_verbs as sv;
+use crate::api::sessions_legacy::WORK_REPO_KEY;
 use crate::api::AppState;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -41,6 +51,8 @@ const AGAIN_S: i64 = 3 * 3600;
 const TELL_MAX: u32 = 2;
 /// Workers told in one pass, so the first pass after a long gap does not start them all.
 const PER_PASS: usize = 3;
+/// Off with 0: a scratch terminal whose work is proven done stays open.
+pub(crate) const COMPLETE_KEY: &str = "AMUX_WORK_COMPLETE";
 const GIT_BUDGET: Duration = Duration::from_secs(60);
 
 /// One commit of a worker's that is not on main.
@@ -326,11 +338,122 @@ pub(crate) async fn pass(state: &AppState, home: &Path) -> Vec<String> {
             said.push(u.worker.clone());
         }
     }
+    for u in found.iter().filter(|u| crate::api::work::is_work(&u.worker)) {
+        let known = sv::meta_str(&sv::load_meta(&u.worker), WORK_REPO_KEY);
+        if known != u.repo {
+            sv::update_meta(&u.worker, &[(WORK_REPO_KEY, serde_json::json!(u.repo))]);
+        }
+    }
+    let unlanded: HashSet<String> = found.iter().map(|u| u.worker.clone()).collect();
+    said.extend(finish_scratch(state, home, &unlanded, PER_PASS - said.len().min(PER_PASS), now).await);
     let landing = found.iter().filter(|u| u.landing).count();
     tracing::info!(workers = found.len(), landing, told = ?said, repos = repos.len(), unread = repos.len() - read_ok, took_ms = started.elapsed().as_millis() as u64,
         measured = true, n_considered = found.iter().map(|u| u.commits.len()).sum::<usize>(), verdict = "unreleased_pass", "looked for commits that are not on main and not being landed");
     write(home, &Record { measured_at: now as i64, measured: true, n_considered: found.len(), workers: found });
     said
+}
+
+/// Where a scratch terminal at rest stands, from its requests as the ledger has them.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Standing {
+    /// Every request is live, answered or closed: (request, how it ended).
+    Done(Vec<(String, String)>),
+    /// Requests nothing has settled: (request, its words).
+    Open(Vec<(String, String)>),
+    /// On main and on its way to live, or the ledger could not be read.
+    Wait,
+}
+
+pub(crate) fn standing(ledger: &serde_json::Value) -> Standing {
+    let s = |r: &serde_json::Value, k: &str| r[k].as_str().unwrap_or("").to_string();
+    let rows: Vec<&serde_json::Value> = ledger["requests"].as_array().into_iter().flatten().collect();
+    if ledger["measured"] != true || rows.is_empty() {
+        return Standing::Wait;
+    }
+    let open: Vec<_> = rows.iter().filter(|r| r["status"] == "open").map(|r| (s(r, "id"), s(r, "text"))).collect();
+    if !open.is_empty() {
+        // Without git a landed request reads open too.
+        return if ledger["git_measured"] == true { Standing::Open(open) } else { Standing::Wait };
+    }
+    // Another repository's deploys are not recorded here: main is as far as anyone can see.
+    if ledger["deploys"] == true && rows.iter().any(|r| r["status"] == "on-main") {
+        return Standing::Wait;
+    }
+    Standing::Done(rows.iter().map(|r| (s(r, "id"), format!("{} {}", s(r, "status"), s(r, "evidence")).trim().to_string())).collect())
+}
+
+pub(crate) fn open_words(open: &[(String, String)], next: Option<&str>) -> String {
+    let list: Vec<String> = open.iter().take(10).map(|(id, text)| format!("- {id} \"{}\"", text.chars().take(120).collect::<String>())).collect();
+    let list = if list.is_empty() { String::new() } else { format!("\n\nNo commit on main cites these and they are not closed:\n\n{}", list.join("\n")) };
+    let next = next.map(|n| format!("\n\nYou said next: \"{n}\". Nothing of yours is running.")).unwrap_or_default();
+    format!("[amux] You are at rest and your work is not finished.{list}{next}\n\n\
+        `amux requests --open` and `amux unreleased` show what is current. A request that needed no commit is closed with what happened: \
+        `amux requests close MSG-<id> \"<result>\"`; one that landed without being cited: `amux requests close --sha <commit> MSG-<id> \"<result>\"`. \
+        If you need the owner, end on the question.")
+}
+
+const TOLD_OPEN_KEY: &str = "told_open";
+
+/// Shut down the scratch terminals that are proven done, and tell those that stopped short.
+async fn finish_scratch(state: &AppState, home: &Path, unlanded: &HashSet<String>, mut may_tell: usize, now: f64) -> Vec<String> {
+    let mut told = Vec::new();
+    for name in sv::all_lane_names() {
+        if !crate::api::work::is_work(&name) || unlanded.contains(&name) || landing(home, &name) || !at_rest(state, &name, now).await {
+            continue;
+        }
+        let events = state.store.read().ok().map(|c| crate::api::native_status::history(&c, &name)).unwrap_or_default();
+        let ended = crate::api::work::turn_ended_at(&events).unwrap_or(0.0);
+        if !crate::api::work_turn::read_turn(&name, "", ended).await {
+            continue;
+        }
+        let meta = sv::load_meta(&name);
+        let left = crate::api::work_turn::open_item(&meta, &events, true, now);
+        if left.as_ref().is_some_and(|l| l.source == "asked") {
+            continue; // the person's turn, and Home says so
+        }
+        let lane = name.clone();
+        let busy = state.store.read_async(move |c| {
+            let (cards, schedules, _) = super::board_drive::intent_worker_load(c, &lane)?;
+            let mail: i64 = c.query_row("SELECT COUNT(*) FROM steering_queue WHERE session=?1", [&lane], |r| r.get(0))?;
+            Ok(cards + schedules + mail)
+        }).await;
+        if !matches!(busy, Ok(0)) {
+            continue;
+        }
+        let Some(ledger) = crate::api::sessions_legacy::owner_requests_now(state.clone(), name.clone(), 7.0).await else { continue };
+        let next = left.map(|l| l.text);
+        match (standing(&ledger), &next) {
+            (Standing::Wait, None) => {}
+            (Standing::Done(how), None) => {
+                let on = crate::environment::resolve(crate::environment::Scope::Lane(&name), COMPLETE_KEY)
+                    .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+                if !on || sv::env_flag_on(sv::parse_env(&name).get("CC_PINNED")) {
+                    continue;
+                }
+                sv::update_meta(&name, &[("completed", serde_json::json!({"at": now as i64, "requests": how}))]);
+                let (ok, detail) = sv::archive_session(state, &name).await;
+                tracing::warn!(session = %name, ok, %detail, requests = ?how, measured = true, n_considered = how.len(), verdict = "scratch_worker_completed",
+                    "every request of a scratch terminal is live, answered or closed and nothing of it is left; it was shut down and a message wakes it");
+            }
+            (at, _) => {
+                let open = if let Standing::Open(open) = at { open } else { Vec::new() };
+                // Told once for each state of things, twice at most.
+                let what = format!("{:?}|{}", open.iter().map(|o| &o.0).collect::<Vec<_>>(), next.as_deref().unwrap_or(""));
+                let before = &meta.get(TOLD_OPEN_KEY).cloned().unwrap_or_default();
+                let n = if before["what"] == what.as_str() { before["n"].as_u64().unwrap_or(0) } else { 0 };
+                let waited = now as i64 - before["at"].as_i64().unwrap_or(0) >= AGAIN_S;
+                if may_tell == 0 || n >= u64::from(TELL_MAX) || (n > 0 && !waited) || !sv::auto_resume_enabled(&name) {
+                    continue;
+                }
+                if crate::api::request_keeper::go_on(state, &name, &format!("open:{}:{}", ended as i64, n + 1), &open_words(&open, next.as_deref()), ended).await {
+                    sv::update_meta(&name, &[(TOLD_OPEN_KEY, serde_json::json!({"what": what, "n": n + 1, "at": now as i64}))]);
+                    may_tell -= 1;
+                    told.push(name);
+                }
+            }
+        }
+    }
+    told
 }
 
 pub fn spawn(app: AppState) -> PeriodicTask {
@@ -400,5 +523,29 @@ mod tests {
     fn a_worktree_list_is_read() {
         let l = "worktree /r\nHEAD aaa\nbranch refs/heads/main\n\nworktree /r/.worktrees/x\nHEAD bbb\ndetached\n\n";
         assert_eq!(heads(l), [(PathBuf::from("/r"), "aaa".into()), (PathBuf::from("/r/.worktrees/x"), "bbb".to_string())]);
+    }
+
+    fn ledger(statuses: &[&str], deploys: bool, git: bool) -> serde_json::Value {
+        let rows: Vec<_> = statuses.iter().enumerate().map(|(i, s)| serde_json::json!({"id": format!("MSG-{i}"), "status": s, "evidence": "e", "text": "do it"})).collect();
+        serde_json::json!({"measured": true, "git_measured": git, "deploys": deploys, "requests": rows})
+    }
+
+    #[test]
+    fn a_scratch_terminal_is_done_only_on_proof() {
+        assert!(matches!(standing(&ledger(&["live", "answered", "closed"], true, true)), Standing::Done(h) if h.len() == 3));
+        assert!(matches!(standing(&ledger(&["live", "open"], true, true)), Standing::Open(o) if o.len() == 1), "one left is not done");
+        assert_eq!(standing(&ledger(&["on-main"], true, true)), Standing::Wait, "merged is not released");
+        assert!(matches!(standing(&ledger(&["on-main"], false, true)), Standing::Done(_)), "main is as far as this server can see");
+        assert_eq!(standing(&ledger(&["open"], true, false)), Standing::Wait, "git was not read, so open proves nothing");
+        assert_eq!(standing(&ledger(&[], true, true)), Standing::Wait, "a terminal nobody asked anything");
+        assert_eq!(standing(&serde_json::json!({"measured": false})), Standing::Wait);
+    }
+
+    #[test]
+    fn a_terminal_that_stopped_short_reads_which_request_and_which_step() {
+        let w = open_words(&[("MSG-7".into(), "fix the nav".into())], Some("Next I'll rerun the tests."));
+        for part in ["MSG-7 \"fix the nav\"", "You said next: \"Next I'll rerun the tests.\"", "amux requests close", "end on the question"] {
+            assert!(w.contains(part), "{part}: {w}");
+        }
     }
 }

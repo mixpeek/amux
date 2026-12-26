@@ -79,6 +79,12 @@ it can ask for itself (`amux unreleased`). A new way for a send to fail either s
 sender or leaves a queued row; `e2e/chaos/request-durability.mjs` holds every kind of worker
 to that.
 
+A scratch terminal ends when its work is proven done, never because it is idle: every request
+live, answered or closed, nothing unlanded, queued or landing, no question to the person and no
+step it said was next (`release_keeper::finish_scratch`). `AMUX_WORK_COMPLETE=0` keeps it open;
+an idle limit (`AMUX_WORK_IDLE_MINUTES`) stays opt-in. `e2e/chaos/release-durability.mjs` is
+the proof.
+
 ## Isolated workers (A9)
 
 Isolated means the worker cannot message other workers or be messaged by them, and gets direct

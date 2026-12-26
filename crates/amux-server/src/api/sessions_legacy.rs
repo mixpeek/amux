@@ -1158,8 +1158,22 @@ pub(crate) fn worker_repo(session: &str) -> Option<std::path::PathBuf> {
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let out = run_bounded_output(cmd, TASK_GIT_BUDGET, "task-repo")?;
     let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Some(std::path::PathBuf::from(if top.is_empty() { dir } else { top }))
+    if !top.is_empty() {
+        return Some(std::path::PathBuf::from(top));
+    }
+    // A scratch terminal's folder is no repository: its work is in a checkout inside it, or in
+    // a worktree elsewhere. Asked in its own folder, git had nothing to say and every request
+    // it had landed read "open" for good, so no scratch worker could be seen to finish.
+    let known = crate::api::session_verbs::meta_str(&crate::api::session_verbs::load_meta(session), WORK_REPO_KEY);
+    let inside = || std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).find(|p| p.join(".git").exists());
+    let served = || std::env::var("AMUX_REPO_DIR").ok().filter(|d| crate::api::work::is_work(session) && std::path::Path::new(d).join(".git").exists());
+    Some(if !known.is_empty() && std::path::Path::new(&known).is_dir() { known.into() }
+        else if let Some(p) = inside() { p }
+        else { served().map(std::path::PathBuf::from).unwrap_or_else(|| dir.into()) })
 }
+
+/// The repository a worker was last seen to commit in (`runtime_jobs::release_keeper`).
+pub(crate) const WORK_REPO_KEY: &str = "work_repo";
 
 /// GET /api/task-history/links?session=&ts=: what one task connects to beyond
 /// its messages and card. `commits`: the worker's commits on origin/main while

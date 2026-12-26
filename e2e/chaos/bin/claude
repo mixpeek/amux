@@ -136,7 +136,7 @@ def took(text):
         transcript("assistant", "API Error: 529 Overloaded", isApiErrorMessage=True, error="server_error")
         hook("StopFailure", error="server_error")
     elif time.time() >= busy_until:
-        transcript("assistant", "done")
+        transcript("assistant", "Which of the two do you want?" if "[ask]" in text else "done")
         hook("Stop")
 
 def env_hashes():

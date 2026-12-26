@@ -27,7 +27,7 @@ const brokenDir = fs.mkdtempSync('/tmp/amux-chaos-broken-');
 const amux = await startAmux({ binary: process.env.AMUX_CHAOS_BINARY, env: {
   RUST_LOG: 'info', AMUX_ISOLATED: '0', AMUX_RS_SCHEDULER: '0', AMUX_BOARD_DRIVE_SECS: '0', AMUX_AUTOFIX_SECS: '0',
   AMUX_MODEL_CATALOG_REFRESH_SECS: '0', AMUX_STORAGE_SWEEP_SECS: '86400', FAKE_CLAUDE_BROKEN_DIR: brokenDir, FAKE_CLAUDE_FULL: '1',
-  AMUX_RATE_LIMIT_SWEEP_S: '10', AMUX_RELEASE_KEEPER_EVERY_S: '10', AMUX_RELEASE_KEEPER_SETTLE_S: '6' } });
+  AMUX_RATE_LIMIT_SWEEP_S: '10', AMUX_RELEASE_KEEPER_EVERY_S: '0' } });
 const sleep = ms => new Promise(s => setTimeout(s, ms));
 const owner = () => ({ Authorization: 'Bearer ' + fs.readFileSync(path.join(amux.home, 'auth_token'), 'utf8').trim() });
 let ui = '';
@@ -153,57 +153,6 @@ async function refusedOrArrived(w, fault, s) {
   await arrived(w, fault, s);
 }
 
-/**
- * The tab cleanup of 2026-12-25: commits in a checkout of the terminal's own, more in its
- * working tree, two background jobs it was waiting for, a machine that went down. It came
- * back idle, in no queue. Each worker is told once what is left and what stopped it, the
- * request stands as stopped with its next step in Pipelines, and a worker whose work is on
- * main, is being landed, or whose request was closed hears nothing.
- */
-async function leftBehind() {
-  const mine = made.filter(w => !w.cell.startsWith('worktree'));
-  const cases = ['left', 'landed', 'closed', 'landing'];
-  // Some worker works in the repository: that is how amux knows of it.
-  await call('POST', '/api/sessions', { name: 'repo-keeper', dir: repo, start: false });
-  const all = mine.map((w, i) => ({ w, kind: i < 1 ? 'left' : i < 4 ? cases[i] : 'left' }));
-  for (const x of all) {
-    const s = await say(x.w, words(x.w, 'left-behind')); await within('taken', () => got(s.text) >= 1);
-    const rows = (await call('GET', `/api/history?session=${x.w.n}&limit=50`)).body;
-    x.msg = `MSG-${rows.find(r => r.text === s.text)?.id}`;
-    x.wt = path.join(amux.root, 'left', x.w.n); git(repo, 'worktree', 'add', '-q', '--detach', x.wt, 'origin/main');
-    fs.writeFileSync(path.join(x.wt, x.w.n + '.txt'), 'work'); git(x.wt, 'add', '.');
-    x.subject = `feat: work of ${x.w.n}`;
-    git(x.wt, 'commit', '-qm', `${x.subject}\n\nAmux-Request: ${x.msg}\nAmux-Session: ${x.w.n}`);
-    fs.writeFileSync(path.join(x.wt, 'a'), 'an edit that was never committed');
-    x.sha = git(x.wt, 'rev-parse', 'HEAD');
-    if (x.kind === 'landed') { git(repo, 'commit', '-q', '--allow-empty', '-m', x.subject); git(repo, 'push', '-q', 'origin', 'main'); }
-    if (x.kind === 'closed') fs.writeFileSync(path.join(amux.home, 'requests-closed.json'), JSON.stringify({ [x.msg.slice(4)]: { reason: 'not wanted' } }));
-    if (x.kind === 'landing') {
-      fs.mkdirSync(path.join(amux.home, 'land-pending'), { recursive: true });
-      fs.writeFileSync(path.join(amux.home, 'land-pending', 'k-1-' + x.w.n), [x.wt, '', '/q', `001-${process.pid}`, 'origin', 'main', '1', x.w.n].join('\n'));
-    }
-    if (x.kind === 'left') {
-      const logs = path.join(amux.home, 'logs', 'land'); fs.mkdirSync(logs, { recursive: true });
-      fs.writeFileSync(path.join(logs, `20261225T204200Z-${x.w.n}-detached.log`), 'amux land: the gate failed: route completeness, /api/slow is not registered\n');
-    }
-  }
-  // The machine went down with it all: every agent and the server.
-  for (const x of all) for (const e of live(x.w)) process.kill(e.pid, 'SIGKILL');
-  await amux.down(); await amux.up();
-  const told = x => amux.fakeLog().filter(e => (e.text || '').includes('is not released') && (e.text || '').includes(x.sha.slice(0, 9)));
-  for (const x of all.filter(x => x.kind === 'left')) await within('told', () => told(x).length >= 1);
-  await sleep(25000);
-  const page = (await call('GET', '/api/pipelines?parts=asked')).body?.asked?.rows || [];
-  for (const x of all) {
-    const t = told(x), row = page.find(r => r.id === x.msg);
-    if (x.kind !== 'left') { check(x.w.cell, `left-behind: ${x.kind}: not told`, t.length === 0, t); continue; }
-    check(x.w.cell, 'left-behind: told once, with what stopped it, the request and the uncommitted file',
-      t.length === 1 && ['/api/slow', x.msg, '1 changed file', 'amux unreleased'].every(p => t[0].text.includes(p)), { times: t.length, text: t[0]?.text });
-    check(x.w.cell, 'left-behind: Pipelines shows it stopped, why and what is next', row?.state === 'Stopped' && /\/api\/slow/.test(row.why) && /Next: /.test(row.why), row);
-    check(x.w.cell, 'left-behind: its checkout is untouched', git(x.wt, 'rev-parse', 'HEAD') === x.sha && fs.readFileSync(path.join(x.wt, 'a'), 'utf8').startsWith('an edit'));
-  }
-}
-
 // ── the workers ──
 const repo = path.join(amux.root, 'repo'); fs.mkdirSync(repo, { recursive: true });
 git(repo, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'a'), 'a'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'one');
@@ -246,8 +195,6 @@ try {
       fs.rmSync(flag(w), { force: true });
     }
   }));
-  // ── committed, and nobody is landing it (re-doing-z4uk, 2026-12-25) ──
-  if (only('REQUEST_FAULTS', 'left-behind')) await leftBehind();
   if (only('REQUEST_FAULTS', 'stays-down')) await staysDown();
   // ── the server's trouble, for every worker at once ──
   if (only('REQUEST_FAULTS', 'server-killed')) {

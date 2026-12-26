@@ -3640,7 +3640,7 @@ const RETIRE_IDLE_HOURS_DEFAULT: f64 = 0.0;
 /// files. Each decision logs intent_worker_retired / intent_worker_kept.
 /// An Intent worker's open work: (open cards, enabled schedules, newest
 /// message time in ms).
-fn intent_worker_load(conn: &Connection, lane: &str) -> anyhow::Result<(i64, i64, Option<i64>)> {
+pub(crate) fn intent_worker_load(conn: &Connection, lane: &str) -> anyhow::Result<(i64, i64, Option<i64>)> {
     let open: i64 = conn.query_row(
         "SELECT COUNT(*) FROM issues WHERE session=?1 AND deleted IS NULL AND COALESCE(archived,0)=0 \
          AND status IN ('todo','doing','needsyou','review')", [lane], |r| r.get(0))?;
