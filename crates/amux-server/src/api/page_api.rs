@@ -842,7 +842,7 @@ fn run_template(conn: &rusqlite::Connection, template: &str, params: &HashMap<St
         let changes = stmt.raw_execute()?;
         return Ok(json!({ "changes": changes, "last_insert_id": conn.last_insert_rowid() }));
     }
-    let cols: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    let cols: Vec<String> = stmt.column_names().map(String::from).collect();
     // A read gives JSON columns back as JSON; what a write returns is as stored.
     let parse = stmt.readonly();
     let mut data = Vec::new();
