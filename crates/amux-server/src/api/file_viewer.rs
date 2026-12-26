@@ -1377,6 +1377,16 @@ pub(crate) async fn serve_file(path: &Path, headers: &axum::http::HeaderMap) -> 
     }
 }
 
+/// A picture of a file the browser cannot draw, for a caller that has already
+/// decided the path may be served (artifact_address.rs).
+pub(crate) async fn serve_preview(path: &Path) -> Response {
+    let uri = format!("/api/file/preview-image?path={}", pct_encode_query(&path.to_string_lossy()));
+    match Request::builder().method(Method::GET).uri(uri).body(Body::empty()) {
+        Ok(req) => preview::image(req).await,
+        Err(_) => (StatusCode::BAD_REQUEST, "bad path").into_response(),
+    }
+}
+
 pub(crate) async fn raw(req: Request) -> Response {
     if req.method() != Method::GET {
         return not_found().await;

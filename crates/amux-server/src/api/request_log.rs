@@ -4116,6 +4116,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     // -- the documents every worker made, by deepest folder (artifacts::all_artifacts)
     RouteEntry { path: "/api/artifacts", methods: &["GET"] },
+    // -- what one artifact address names (artifact_address::resolve)
+    RouteEntry { path: "/api/artifacts/resolve", methods: &["GET"] },
     // -- every worker's tasks, oldest first (sessions_legacy::task_list, the Tasks tab)
     RouteEntry {
         path: "/api/task-history",
@@ -4936,6 +4938,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/pages/{name}/file",
         methods: &["GET"],
     },
+    RouteEntry { path: "/api/pages/{name}/artifact", methods: &["GET"] },
+    RouteEntry { path: "/api/pages/{name}/artifact/bytes", methods: &["GET"] },
     RouteEntry {
         path: "/api/pages/{name}/snapshots",
         methods: &["GET", "POST"],

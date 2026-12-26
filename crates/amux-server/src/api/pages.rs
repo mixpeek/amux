@@ -55,6 +55,8 @@ pub fn api_routes() -> Router<AppState> {
         .route("/{name}/ask", post(ask))
         .route("/{name}/version", get(version))
         .route("/{name}/file", get(file))
+        .route("/{name}/artifact", get(artifact))
+        .route("/{name}/artifact/bytes", get(artifact_bytes))
         .route("/{name}/snapshots", get(snapshots).post(snapshot_now))
         .route("/{name}/restore", post(restore))
 }
@@ -416,7 +418,12 @@ Add sign-in first when people have their own data. Then edit routes.json for any
   - `await amux.batch(sql)` runs several statements (schema, seed data).\n  \
   - `await amux.ask(text, data, kind)` adds a row to `asks` and wakes you.\n  \
   - `amux.on('change', fn)` fires when page.db changes, whoever wrote it.\n  \
-  - `await amux.file(path)` reads another file in this folder.\n\n\
+  - `await amux.file(path)` reads another file in this folder.\n  \
+  - `amux.artifact(element, address, {{mode: 'card' | 'view'}})` shows something made in amux, read-only,\n    \
+from anywhere: `file:/full/path.pdf` (documents, decks, sheets, images, video, sound, web pages and\n    \
+Craft projects), `signatures:<id>`, `scheduling:<id>` or `analytics:<id>`. List every address the\n    \
+page may show in `artifacts.json` in this folder, as a JSON array of strings; any other is refused.\n    \
+`GET /api/artifacts` lists what there is, with each one's `address`.\n\n\
 ## When you are woken\n\n\
 amux sends you a message naming new rows in the `asks` table. For each one:\n\n\
 1. Read it: `sqlite3 -json page.db \"select * from asks where status='new'\"`.\n\
@@ -839,6 +846,21 @@ async fn file(UrlPath(name): UrlPath<String>, Query(q): Query<FileQuery>) -> Res
             ([(header::CONTENT_TYPE, mime)], bytes).into_response()
         }
         Err(e) => bad(StatusCode::NOT_FOUND, e.to_string()),
+    }
+}
+
+/// What the page may show of an artifact, and its bytes (artifact_address.rs).
+async fn artifact(State(state): State<AppState>, UrlPath(name): UrlPath<String>, Query(q): Query<super::artifact_address::AddressQuery>) -> Response {
+    match existing(&name) {
+        Ok(dir) => super::artifact_address::page_describe(&state, &dir, &q.address).await,
+        Err(r) => *r,
+    }
+}
+
+async fn artifact_bytes(State(state): State<AppState>, UrlPath(name): UrlPath<String>, headers: HeaderMap, Query(q): Query<super::artifact_address::AddressQuery>) -> Response {
+    match existing(&name) {
+        Ok(dir) => super::artifact_address::page_bytes(&state, &dir, &q.address, &headers).await,
+        Err(r) => *r,
     }
 }
 

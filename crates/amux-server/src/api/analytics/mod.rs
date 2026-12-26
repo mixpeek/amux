@@ -299,6 +299,59 @@ async fn person_page(Extension(db): Extension<Db>, AxPath((p, id)): AxPath<(Stri
 struct Kind {
     kind: String,
 }
+fn artifact_row(id: &str, project: &str, kind: &str, updated: i64, body: &Value) -> Value {
+    let board = kind == "dashboard";
+    json!({"address": format!("analytics:{id}"), "kind": "chart", "name": body["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Untitled"),
+        "sub": if board { format!("dashboard, {} charts", body["tiles"].as_array().map_or(0, Vec::len)) } else { body["kind"].as_str().unwrap_or("insight").to_string() },
+        "modified": updated / 1000, "href": "/?via=link#view=analytics",
+        "open": {"app": "analytics", "project": project, "path": format!("{}/{id}", if board { "dashboards" } else { "insights" })}})
+}
+
+type Saved = (String, String, String, i64, Value);
+fn saved_rows(c: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<Saved>> {
+    c.prepare("SELECT id,project,kind,updated,body FROM saved WHERE kind IN ('insight','dashboard') AND (?1 IS NULL OR id=?1) ORDER BY updated DESC LIMIT 1000")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default())))?.collect()
+}
+
+/// Saved charts and dashboards as artifacts (artifact_address.rs).
+pub(crate) async fn artifacts() -> Res<Vec<Value>> {
+    let home = crate::config::amux_home();
+    if !home.join("analytics.db").exists() {
+        return Ok(vec![]);
+    }
+    blocking(move || Ok(saved_rows(&Db::new(&home).read()?, None)?.iter().map(|(i, p, k, u, b)| artifact_row(i, p, k, *u, b)).collect())).await
+}
+
+pub(crate) async fn artifact(id: String) -> Res<Value> {
+    let home = crate::config::amux_home();
+    let found = if home.join("analytics.db").exists() { blocking(move || one_artifact(&Db::new(&home).read()?, &id, now_ms())).await? } else { None };
+    found.ok_or_else(|| No::gone("That chart was deleted."))
+}
+
+/// One saved chart with its numbers as they are now.
+fn one_artifact(c: &Connection, id: &str, now: i64) -> rusqlite::Result<Option<Value>> {
+    let Some((id, project, kind, updated, body)) = saved_rows(c, Some(id))?.pop() else { return Ok(None) };
+    let mut v = artifact_row(&id, &project, &kind, updated, &body);
+    let mut facts: Vec<Value> = vec![];
+    if kind == "dashboard" {
+        for t in body["tiles"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            if let Some(s) = saved_rows(c, Some(t))?.pop() {
+                facts.push(json!(["Chart", s.4["name"]]));
+            }
+        }
+    } else if let (Ok(q), Some(tz)) = (serde_json::from_value::<query::Query>(body), zone(c, &project)?) {
+        let r = query::run(c, &project, tz, &q, now)?;
+        for s in r["series"].as_array().into_iter().flatten() {
+            if let (Some(n), Some(t)) = (s["name"].as_str(), s["total"].as_f64()) {
+                facts.push(json!([n, format!("{}", (t * 100.0).round() / 100.0)]));
+            }
+        }
+        v["series"] = r["series"].clone();
+    }
+    v["facts"] = json!(facts);
+    Ok(Some(v))
+}
+
 async fn saved(Extension(db): Extension<Db>, AxPath(p): AxPath<String>, Q(k): Q<Kind>) -> Res<Json<Value>> {
     blocking(move || {
         let c = db.read()?;

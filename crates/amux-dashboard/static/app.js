@@ -24030,17 +24030,11 @@ function _richSource(href) {
   const hit = _RICH_SOURCES.find(x => x[0].test(host));
   return hit ? { name: hit[1], icon: hit[2] ? '<img class="rich-src" src="' + hit[2] + '" alt="">' : _RICH_GITHUB } : null;
 }
-// What a person opens rather than reads in the answer: [extension, its name, icon].
-const _RICH_KINDS = [
-  [/^(docx?|odt|rtf)$/, 'Document', 'file-text'], [/^pdf$/, 'PDF', 'file-text'], [/^(pptx?|key|odp)$/, 'Slides', 'presentation'],
-  [/^(xlsx?|ods|csv|tsv)$/, 'Spreadsheet', 'table-2'], [/^(mp4|mov|webm|m4v)$/, 'Video', 'film'], [/^(mp3|m4a|wav|flac)$/, 'Audio', 'music'],
-  [/^(png|jpe?g|gif|webp|svg|heic|psd|ai|fig)$/, 'Image', 'image'], [/^html?$/, 'Web page', 'globe'], [/^(zip|dmg|epub)$/, 'File', 'archive'],
-];
 const _RICH_FILES_MAX = 4;
+// What a person opens rather than reads in the answer (artifact.js has the kinds).
 function _richKind(path) {
-  const ext = (/\.([a-z0-9]{1,5})$/i.exec(path) || [])[1];
-  const hit = ext && _RICH_KINDS.find(k => k[0].test(ext.toLowerCase()));
-  return hit ? { label: hit[1], icon: hit[2], ext: ext.toLowerCase() } : null;
+  const kind = window.AmuxArtifact && AmuxArtifact.kindOf(path), k = kind && AmuxArtifact.KINDS[kind];
+  return k && kind !== 'text' ? { label: k.label, icon: k.icon, ext: _toolExt(path).slice(1) } : null;
 }
 // The files an answer hands over, each once. A longer list is already a list to
 // click through, so it gets no cards.
@@ -42620,7 +42614,7 @@ function _craftRender() {
     for (const e of rows) box.appendChild(_feBuildRow(e, e.path.slice(0, e.path.lastIndexOf('/')) || '/', 0, '', opts));
   } else {
     box.innerHTML = rows.map(e => _craftCard(e, kinds.find(k => k.id === e.kind))).join('');
-    _artObservePdfs(box);
+    AmuxArtifact.watch(box);
   }
   body.appendChild(box);
   if (_craft.view === 'list') _fselApply();
@@ -42796,17 +42790,17 @@ function _craftHead(cur) {
     + esc(inner ? 'In ' + cur.name : cur.about + '.') + (cur.app.web ? '' : ' Making these here is not ready yet: amux is still building the editor. Files in this folder still open.') + '</div></div>';
   return el;
 }
+// The kinds a card draws; the rest get their app's own icon.
 function _craftArtKind(name) {
-  const e = _toolExt(name);
-  return ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.avif'].includes(e) ? 'image'
-    : ['.mp4', '.webm', '.mov', '.m4v'].includes(e) ? 'video' : e === '.pdf' ? 'pdf' : ['.html', '.htm'].includes(e) ? 'page' : '';
+  const k = AmuxArtifact.kindOf(name);
+  return ['image', 'video', 'pdf', 'page'].includes(k) ? k : '';
 }
 function _craftCard(e, kind) {
   const dir = e.type === 'dir', art = dir ? '' : _craftArtKind(e.name), ext = _toolExt(e.name);
   const own = !dir && kind && [...(kind.app.native || []), ...(kind.app.also || [])].includes(ext);
   const icon = dir ? 'folder' : own && kind ? kind.icon : art === 'image' ? 'image' : art === 'video' ? 'film' : art === 'pdf' ? 'newspaper' : 'file-text';
   const tone = dir ? 'accent' : own && kind ? kind.tone : art === 'image' ? 'cyan' : art === 'video' ? 'purple' : art === 'pdf' ? 'red' : 'dim';
-  const thumb = art ? _artThumbHtml({ kind: art, path: e.path, ext: ext.slice(1) }) : '<span class="craft-big craft-t-' + tone + '">' + _icon(icon) + '</span>';
+  const thumb = art ? AmuxArtifact.thumbHtml({ kind: art, src: AmuxArtifact.fileSrc(e.path), size: e.size, ext: ext.slice(1) }) : '<span class="craft-big craft-t-' + tone + '">' + _icon(icon) + '</span>';
   return '<article class="art-card craft-card" data-path="' + esc(e.path) + '" data-kind="' + esc(art || (dir ? 'dir' : 'file')) + '" data-size="' + (Number(e.size) || 0) + '">'
     + '<div class="craft-card-head">' + _craftIco(icon, tone, 'craft-ico-sm') + '<span class="craft-card-name">' + esc(e.name) + '</span>'
     + '<button type="button" class="craft-more" aria-label="Options for ' + esc(e.name) + '" title="Options" onclick="event.stopPropagation();_showFilesMenu(this.closest(\'.craft-card\').dataset.path,this,\'' + (dir ? 'dir' : 'file') + '\')">' + _icon('ellipsis') + '</button></div>'
@@ -85688,10 +85682,43 @@ let _sqlSchemaLoaded = false;
 // cards; a click opens the file in the file viewer (openFilePreview). An HTML
 // thumbnail is a sandbox="" frame: no script, an opaque origin, no pointer
 // events, so an artifact's own code never runs with the owner's session.
-const _ART_KINDS = [['all', 'All'], ['deck', 'Decks'], ['pdf', 'PDFs'], ['page', 'Pages'], ['doc', 'Docs'], ['image', 'Images'], ['video', 'Video']];
-const _ART_ICONS = { deck: (_icon('chart-column')), pdf: (_icon('file-text')), page: (_icon('globe')), doc: (_icon('notebook-pen')), sheet: (_icon('trending-up')), image: (_icon('image')), video: (_icon('clapperboard')) };
-// A spreadsheet sits under Docs: there is no Sheets chip.
-const _artChip = k => k === 'sheet' ? 'doc' : k;
+const _ART_KINDS = [['all', 'All'], ['deck', 'Decks'], ['pdf', 'PDFs'], ['page', 'Pages'], ['doc', 'Docs'], ['image', 'Images'], ['video', 'Video'], ['audio', 'Audio'], ['project', 'Projects'], ['app', 'From apps']];
+// Several kinds share a chip: a spreadsheet is under Docs, a booking page under From apps.
+const _artChip = k => k === 'sheet' ? 'doc' : k === 'photo' ? 'image' : ['signature', 'booking', 'chart'].includes(k) ? 'app' : k;
+// What artifact.js asks the dashboard for (docs/design/artifact-embeds.md).
+if (window.AmuxArtifact) AmuxArtifact.configure({
+  src: u => _authUrl(API + u), icon: n => _icon(n), pdfjs: () => _ensurePdfjs(), open: d => _artGo(d),
+  get: async address => {
+    const r = await fetch(API + '/api/artifacts/resolve?address=' + encodeURIComponent(address), { headers: _authHeaders() }), d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    return d;
+  },
+});
+// Go to where an artifact is worked on: its file, or its place in the app that keeps it.
+function _artGo(d) {
+  document.querySelectorAll('.modal-overlay [data-artifact-view]').forEach(e => e.closest('.modal-overlay').remove());
+  if (d.path) { openFilePreview(d.path); return; }
+  const o = d.open;
+  if (!o) return;
+  if (o.app === 'analytics') {
+    try { localStorage.setItem('amux_analytics_project', o.project); } catch (e) { console.warn('[artifacts] project not remembered', e); }
+    if (window.AmuxAnalytics) window.AmuxAnalytics.pick(o.project);
+    _analytics.path = o.path || '';
+    switchView('analytics');
+    return;
+  }
+  _craft.path = '';
+  window._viewParams = '#view=craft&open=' + o.app + (o.item ? '&item=' + o.item : '');
+  switchView('craft');
+}
+async function _artShow(address, name) {
+  try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); }
+  catch (e) { console.warn('[artifacts] verdict=viewer_not_loaded', e); showToast('This could not be opened. Try again.'); return; }
+  const box = document.createElement('div');
+  box.dataset.artifactView = '';
+  window.AmuxKit.dialog(name, box, { wide: true });
+  AmuxArtifact.mount(box, address, { mode: 'view' });
+}
 const _ART_RENDER_CAP = 400;
 const _art = {
   main: { rows: null, resp: null, err: '', kind: 'all', q: '', worker: '', gen: 0, retries: 0 },
@@ -85701,7 +85728,6 @@ function _artRoot(where) { return document.getElementById(where === 'main' ? 'ar
 function _artShown(where) {
   return where === 'main' ? activeView === 'artifacts' && !peekSession : !!peekSession && _peekTab === 'artifacts';
 }
-function _artRawUrl(p) { return _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(p)); }
 function _artBarHtml(where) {
   const chips = _ART_KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === 'all'}" onclick="_artSetKind('${where}','${k}')">${l}<span class="art-n"></span></button>`).join('');
   return `<div class="art-bar">`
@@ -85711,31 +85737,19 @@ function _artBarHtml(where) {
     + `<span class="art-count" role="status" aria-live="polite"></span></div>`
     + `<div class="art-scroll"><div class="art-grid"></div></div>`;
 }
-function _artThumbHtml(a) {
-  const icon = `<span class="art-ico" aria-hidden="true">${_ART_ICONS[a.kind] || _ART_ICONS.pdf}</span><span class="art-ext">${esc(String(a.ext || '').toUpperCase())}</span>`;
-  if (a.kind === 'image') return icon + `<img loading="lazy" decoding="async" alt="" src="${esc(_artRawUrl(a.path))}" onerror="this.remove()">`;
-  if (a.kind === 'video') return icon + `<video preload="metadata" muted playsinline tabindex="-1" aria-hidden="true" src="${esc(_artRawUrl(a.path))}#t=0.1"></video>`;
-  if (a.kind === 'page') {
-    const u = _htmlPreviewUrl(a.path);
-    // sandbox="" and NO allow-same-origin / allow-scripts: a still picture of the page.
-    if (u) return icon + `<iframe class="art-frame" sandbox="" loading="lazy" tabindex="-1" aria-hidden="true" referrerpolicy="no-referrer" title="" src="${esc(_authUrl(API + u))}"></iframe>`;
-  }
-  if (a.kind === 'pdf') return icon + '<canvas class="art-pdf" hidden></canvas>';
-  return icon;
-}
 function _artCardHtml(a, showWorker) {
   const ws = (a.workers || []).join(', ');
   const when = timeAgo(a.modified);
-  return `<article class="art-card" data-path="${esc(a.path)}" data-kind="${esc(a.kind)}" data-size="${Number(a.size) || 0}">`
-    + `<div class="art-thumb art-k-${esc(a.kind)}">${_artThumbHtml(a)}</div>`
+  return `<article class="art-card" data-path="${esc(a.path)}" data-address="${esc(a.address)}" data-kind="${esc(a.kind)}">`
+    + `<div class="art-thumb art-k-${esc(a.kind)}">${AmuxArtifact.thumbHtml(a.path ? { ...a, src: AmuxArtifact.fileSrc(a.path) } : a)}</div>`
     + `<div class="art-meta"><div class="art-name">${esc(a.name)}</div>`
-    + `<div class="art-sub">${showWorker && ws ? '<span class="art-w">' + esc(ws) + '</span> · ' : ''}edited ${esc(when)}</div></div>`
-    + `<button type="button" class="art-open" aria-label="Open ${esc(a.name)}" title="${esc(a.path)}" onclick="_artOpen(this)"></button>`
+    + `<div class="art-sub">${showWorker && ws ? '<span class="art-w">' + esc(ws) + '</span> · ' : ''}${a.sub ? esc(a.sub) + ' · ' : ''}edited ${esc(when)}</div></div>`
+    + `<button type="button" class="art-open" aria-label="Open ${esc(a.name)}" title="${esc(a.path || a.name)}" onclick="_artOpen(this)"></button>`
     + `</article>`;
 }
 function _artOpen(btn) {
-  const p = btn.closest('.art-card')?.dataset.path;
-  if (p) openFilePreview(p);
+  const c = btn.closest('.art-card');
+  if (c.dataset.path) openFilePreview(c.dataset.path); else _artShow(c.dataset.address, c.querySelector('.art-name').textContent);
 }
 function _artSetKind(where, k) { _art[where].kind = k; _artRender(where); }
 function _artSearch(where, q) { _art[where].q = q; _artRender(where); }
@@ -85743,7 +85757,7 @@ function _artSetWorker(w) { _art.main.worker = w; _artRender('main'); }
 function _artEmptyHtml(st, where) {
   const why = st.resp && st.resp.complete === false ? ' Still looking: ' + esc((st.resp.incomplete_because || []).join('; ')) + '.' : '';
   return `<div class="art-empty"><b>No artifacts ${where === 'main' ? 'yet' : 'from this worker yet'}.</b>`
-    + `<p>An artifact is a deck (pptx, key), PDF, HTML page, doc or sheet, image or video that a worker wrote,`
+    + `<p>An artifact is a deck, PDF, web page, doc or sheet, image, video, sound or Craft project that a worker wrote,`
     + ` or that changed in a worker's folder in the last ${Number(st.resp?.days) || 90} days. Notes (.md) and code are left out.`
     + ` Ask a worker for one, say "make a one-pager PDF", and it shows here.${why}</p></div>`;
 }
@@ -85760,7 +85774,7 @@ function _artRender(where) {
   root.querySelectorAll('.art-seg button').forEach(b => {
     const k = b.dataset.kind;
     b.setAttribute('aria-pressed', String(k === st.kind));
-    const n = k === 'all' ? rows.length : (byKind[k] || 0);
+    const n = k === 'all' ? rows.length - (byKind.project || 0) : (byKind[k] || 0);
     b.querySelector('.art-n').textContent = st.rows && n ? String(n) : '';
   });
   const sel = root.querySelector('.art-worker');
@@ -85779,17 +85793,20 @@ function _artRender(where) {
   else if (!st.rows) { key = 'loading'; html = '<div class="art-empty">Looking for artifacts&hellip;</div>'; count.textContent = ''; }
   else {
     const q = st.q.trim().toLowerCase();
-    const shown = rows.filter(a => (st.kind === 'all' || _artChip(a.kind) === st.kind)
+    // Project files are many and are the working copy, so All leaves them to
+    // their own chip. A search looks through them too.
+    const base = st.kind === 'all' && !q ? rows.filter(a => a.kind !== 'project') : rows;
+    const shown = base.filter(a => (st.kind === 'all' || _artChip(a.kind) === st.kind)
       && (!st.worker || (a.workers || []).includes(st.worker))
       && (!q || (a.name + ' ' + a.path + ' ' + (a.workers || []).join(' ')).toLowerCase().includes(q)));
     const partial = st.resp && st.resp.complete === false;
-    count.textContent = (shown.length === rows.length ? rows.length + (rows.length === 1 ? ' artifact' : ' artifacts') : shown.length + ' of ' + rows.length)
+    count.textContent = (shown.length === base.length ? base.length + (base.length === 1 ? ' artifact' : ' artifacts') : shown.length + ' of ' + base.length)
       + (partial ? ' · still looking' : '') + (st.resp?.truncated ? ' · newest ' + rows.length : '');
     count.title = partial ? (st.resp.incomplete_because || []).join('; ') : '';
     const list = shown.slice(0, _ART_RENDER_CAP);
-    key = 'rows:' + where + ':' + list.map(a => a.path + '@' + a.modified).join('|');
+    key = 'rows:' + where + ':' + list.map(a => a.address + '@' + a.modified).join('|');
     if (!rows.length) html = _artEmptyHtml(st, where);
-    else if (!shown.length) html = '<div class="art-empty">No artifacts match. Clear the search or pick All.</div>';
+    else if (!shown.length) html = '<div class="art-empty">No artifacts match. Clear the search or pick another type.</div>';
     else html = list.map(a => _artCardHtml(a, where === 'main' || (a.workers || []).length > 1)).join('')
       + (shown.length > list.length ? `<div class="art-empty">Showing the newest ${list.length} of ${shown.length}. Search to narrow.</div>` : '');
   }
@@ -85797,7 +85814,7 @@ function _artRender(where) {
   if (grid.dataset.key === key) return;
   grid.dataset.key = key;
   grid.innerHTML = html;
-  _artObservePdfs(grid);
+  AmuxArtifact.watch(grid);
 }
 async function _artLoad(where) {
   const st = _art[where];
@@ -85835,55 +85852,6 @@ async function _artLoad(where) {
     setTimeout(() => { if (_artShown(where) && (where === 'main' || peekSession === sess)) _artLoad(where); }, 1500);
   } else if (data.complete !== false) st.retries = 0;
 }
-// First pages of PDFs, drawn by the pdf.js the viewer already loads, only for
-// cards on screen and two at a time. A PDF that cannot be drawn keeps its icon.
-const _ART_PDF_MAX = 25 * 1024 * 1024;
-let _artPdfObs = null, _artPdfQueue = [], _artPdfBusy = 0, _artPdfFails = 0;
-function _artObservePdfs(grid) {
-  if (!('IntersectionObserver' in window)) return;
-  if (!_artPdfObs) _artPdfObs = new IntersectionObserver(entries => {
-    entries.forEach(e => {
-      if (!e.isIntersecting) return;
-      _artPdfObs.unobserve(e.target);
-      _artPdfQueue.push(e.target);
-    });
-    _artPdfPump();
-  }, { rootMargin: '200px' });
-  grid.querySelectorAll('.art-card[data-kind="pdf"]').forEach(c => {
-    if (Number(c.dataset.size) > 0 && Number(c.dataset.size) <= _ART_PDF_MAX) _artPdfObs.observe(c);
-  });
-}
-function _artPdfPump() {
-  while (_artPdfBusy < 2 && _artPdfQueue.length) {
-    const card = _artPdfQueue.shift();
-    if (!card.isConnected) continue;
-    _artPdfBusy++;
-    _artPdfThumb(card).catch(e => {
-      if (!_artPdfFails++) console.info('[artifacts] verdict=pdf_thumb_icon_kept', String(e && e.message || e));
-    }).finally(() => { _artPdfBusy--; _artPdfPump(); });
-  }
-}
-async function _artPdfThumb(card) {
-  const canvas = card.querySelector('canvas.art-pdf');
-  const box = card.querySelector('.art-thumb');
-  if (!canvas || !box) return;
-  const pdfjs = await _ensurePdfjs();
-  const doc = await pdfjs.getDocument({ url: _artRawUrl(card.dataset.path), disableAutoFetch: true }).promise;
-  try {
-    const page = await doc.getPage(1);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = box.clientWidth || 240;
-    const base = page.getViewport({ scale: 1 });
-    const vp = page.getViewport({ scale: (w / base.width) * dpr });
-    canvas.width = Math.ceil(vp.width);
-    canvas.height = Math.ceil(vp.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-    canvas.hidden = false;
-  } finally {
-    doc.destroy();
-  }
-}
-
 // ── Apps tab, internal id 'pages' (api/pages.rs, pages-host.js, docs/research/pages.md) ──
 // An HTML app whose backend is a worker and its own SQLite file. The page
 // runs in a sandboxed frame mounted by pages-host.js, the same host the

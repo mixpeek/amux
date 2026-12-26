@@ -485,6 +485,46 @@ fn check_type(t: &mut EventType) -> Res<()> {
 }
 
 /// Everything the Scheduling app shows, in one read.
+/// An event type or a poll as an artifact (artifact_address.rs).
+fn artifact_of((id, name, about): (&str, &str, &str), modified: i64, minutes: u32, state: &str, href: Option<String>, more: Vec<Value>) -> Value {
+    let mut facts = vec![json!(["Length", format!("{minutes} minutes")]), json!(["Status", state])];
+    if !about.is_empty() {
+        facts.push(json!(["About", about]));
+    }
+    facts.extend(more);
+    json!({"address": format!("scheduling:{id}"), "kind": "booking", "name": name, "sub": format!("{minutes} minutes, {state}"),
+        "modified": modified, "facts": facts, "href": href.unwrap_or_else(|| "/?via=link#view=craft&open=scheduling".into()), "open": {"app": "scheduling"}})
+}
+
+fn artifact_rows(c: &Connection, base: &str, id: Option<&str>) -> rusqlite::Result<Vec<Value>> {
+    let link = |on: bool, tail: String| (on && !base.is_empty()).then(|| format!("{base}/pub/book/{tail}"));
+    let mut out = Vec::new();
+    let mut q = c.prepare("SELECT updated_at,body FROM bk_types WHERE ?1 IS NULL OR id=?1 ORDER BY position LIMIT 500")?;
+    for r in q.query_map([id], |r| Ok((r.get::<_, i64>(0)?, parse::<EventType>(r.get(1)?)?)))? {
+        let (at, t) = r?;
+        let href = link(t.active, t.slug.clone());
+        let more = href.iter().map(|h| json!(["Link", h])).collect();
+        out.push(artifact_of((&t.id, &t.name, &t.about), at, t.rules.minutes, if t.active { "open for booking" } else { "off" }, href, more));
+    }
+    let mut q = c.prepare("SELECT updated_at,body FROM bk_polls WHERE ?1 IS NULL OR id=?1 ORDER BY updated_at DESC LIMIT 500")?;
+    for r in q.query_map([id], |r| Ok((r.get::<_, i64>(0)?, parse::<Poll>(r.get(1)?)?)))? {
+        let (at, p) = r?;
+        let n = votes(c, &p.id)?.len();
+        out.push(artifact_of((&p.id, &p.name, &p.about), at, p.minutes, if p.open { "voting open" } else { "voting closed" }, None, vec![json!(["Votes", n.to_string()])]));
+    }
+    Ok(out)
+}
+
+pub(crate) async fn artifacts(st: &AppState) -> Res<Vec<Value>> {
+    let base = base(&crate::config::amux_home());
+    read(st, move |c| artifact_rows(c, &base, None)).await
+}
+
+pub(crate) async fn artifact(st: &AppState, id: String) -> Res<Value> {
+    let base = base(&crate::config::amux_home());
+    read(st, move |c| artifact_rows(c, &base, Some(&id))).await?.pop().ok_or_else(|| No::gone("That booking page is gone."))
+}
+
 async fn overview(State(st): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let home = crate::config::amux_home();
     let accounts: Vec<Value> = super::connectors::google_calendar_accounts(&home).into_iter().map(|(a, ok)| json!({"account": a, "calendar": ok})).collect();

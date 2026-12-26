@@ -138,6 +138,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_artGo": {
+      "kind": "command._artGo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_artOpen": {
       "kind": "command._artOpen",
       "feedback_required": true,

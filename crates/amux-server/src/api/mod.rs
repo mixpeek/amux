@@ -295,6 +295,7 @@ pub(crate) mod owner_direction;
 mod peer_update;
 pub mod sessions_legacy;
 pub mod worker_files;
+pub mod artifact_address;
 pub mod artifacts;
 pub mod worker_projection;
 pub mod settings;
@@ -442,6 +443,7 @@ pub fn router_with_connector_transport(
         .route("/api/sessions/{name}/files-written", axum::routing::get(worker_files::files_written))
         .route("/api/sessions/{name}/artifacts", axum::routing::get(artifacts::worker_artifacts))
         .route("/api/artifacts", axum::routing::get(artifacts::all_artifacts))
+        .route("/api/artifacts/resolve", axum::routing::get(artifact_address::resolve))
         .route("/api/task-history", axum::routing::get(sessions_legacy::task_list))
         .route("/api/task-history/at", axum::routing::get(sessions_legacy::task_at_batch))
         .route("/api/task-history/links", axum::routing::get(sessions_legacy::task_links))

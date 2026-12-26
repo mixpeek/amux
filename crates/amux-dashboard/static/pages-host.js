@@ -3,8 +3,8 @@
 // Mounts one amux page in a sandboxed iframe and is its only way out. The
 // page's HTML runs with an opaque origin (no allow-same-origin), so its
 // scripts can read neither this document, amux's bearer, nor any amux API.
-// What it can do is post a message to this host, which relays four calls for
-// THIS page only: sql, batch, ask, file. Change detection polls the page's
+// What it can do is post a message to this host, which relays five calls for
+// THIS page only: sql, batch, ask, file and artifact. Change detection polls the page's
 // file signature, because the worker writes page.db with the sqlite3 CLI and
 // the server never sees those writes.
 //
@@ -43,8 +43,50 @@
       batch: function (sql) { return call('batch', { batch: sql }); },
       ask: function (text, data, kind) { return call('ask', { text: text, data: data == null ? null : data, kind: kind || 'ask' }); },
       file: function (path) { return call('file', { path: path }); },
+      // Show something made in amux, read-only, in `el` (docs/design/artifact-embeds.md).
+      // The viewer is amux's own artifact.js, loaded the first time it is used.
+      artifact: function (el, address, o) {
+        var view = null, gone = false;
+        var ready = viewer().then(function (A) { if (gone) return null; view = A.mount(el, address, o); return view.ready; });
+        return { ready: ready, destroy: function () { gone = true; if (view) view.destroy(); } };
+      },
       on: function (ev, fn) { (subs[ev] = subs[ev] || []).push(fn); },
     };
+    var loading = null;
+    function script(set) {
+      return new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.onload = resolve; s.onerror = function () { reject(new Error('a script did not load')); };
+        set(s); document.head.appendChild(s);
+        if (!s.src) resolve();
+      });
+    }
+    function viewer() {
+      return loading = loading || call('artifact_code', {}).then(function (code) {
+        return script(function (s) { s.textContent = code; });
+      }).then(function () {
+        var A = window.AmuxArtifact, lib = null, CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
+        A.configure({
+          // The bytes come with the answer: this page can load nothing from amux itself.
+          get: function (address) {
+            return call('artifact', { address: address }).then(function (d) {
+              if (!d.bytes) return d;
+              if (d.kind === 'page') { d.html = new TextDecoder().decode(d.bytes); d.src = 'inline'; }
+              else { d.src = URL.createObjectURL(new Blob([d.bytes], { type: d.type })); d.free = function () { URL.revokeObjectURL(d.src); }; }
+              d.bytes = null;
+              return d;
+            });
+          },
+          pdfjs: function () {
+            return lib = lib || script(function (s) { s.src = CDN + 'pdf.min.js'; }).then(function () {
+              window.pdfjsLib.GlobalWorkerOptions.workerSrc = CDN + 'pdf.worker.min.js';
+              return window.pdfjsLib;
+            });
+          },
+        });
+        return A;
+      }).catch(function (e) { loading = null; throw e; });
+    }
     // A srcdoc frame resolves "#section" against the HOST's URL, so a plain
     // in-page link navigated the frame to the host page instead of
     // scrolling. Same-page links scroll here (CSS scroll-behavior and
@@ -132,6 +174,21 @@
         if (m.op === 'sql') reply(await api('/sql', { method: 'POST', body: JSON.stringify({ sql: a.sql, params: a.params }) }));
         else if (m.op === 'batch') reply(await api('/sql', { method: 'POST', body: JSON.stringify({ batch: a.batch }) }));
         else if (m.op === 'ask') reply(await api('/ask', { method: 'POST', body: JSON.stringify({ text: a.text, data: a.data, kind: a.kind }) }));
+        else if (m.op === 'artifact_code') {
+          const r = await fetch('/artifact.js', { headers: headers() });
+          if (!r.ok) throw new Error('the viewer did not load (HTTP ' + r.status + ')');
+          reply(await r.text());
+        }
+        else if (m.op === 'artifact') {
+          const q = '?address=' + encodeURIComponent(String(a.address || '')), d = await api('/artifact' + q);
+          if (d.href) d.href = new URL(d.href, location.origin).href;
+          if (d.has_bytes) {
+            const r = await fetch(base + '/artifact/bytes' + q, { headers: headers() });
+            // No picture of this kind of file: the viewer says so.
+            if (r.ok) { d.type = r.headers.get('Content-Type') || ''; d.bytes = await r.arrayBuffer(); }
+          }
+          reply(d);
+        }
         else if (m.op === 'file') {
           const r = await fetch(base + '/file?path=' + encodeURIComponent(a.path || ''), { headers: headers() });
           if (!r.ok) throw new Error('HTTP ' + r.status);

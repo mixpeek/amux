@@ -255,6 +255,45 @@ pub fn routes(parts: Parts) -> Router<AppState> {
     Router::new().nest("/api/signatures", sender).merge(ceremony::routes()).layer(Extension(parts))
 }
 
+/// One document as an artifact (artifact_address.rs). People by name only: an app
+/// that shows it has no use for their addresses.
+fn artifact_of(d: &Doc) -> Value {
+    let signed = d.signers.iter().filter(|s| s.state == store::State::Signed).count();
+    let mut facts = vec![json!(["Status", d.status.name()])];
+    facts.extend(d.signers.iter().map(|s| json!([s.name, s.state])));
+    json!({
+        "address": format!("signatures:{}", d.id), "kind": "signature", "name": d.title, "modified": d.updated_at, "size": d.source_bytes,
+        "sub": format!("{}, {signed} of {} signed", d.status.name(), d.signers.len()), "facts": facts,
+        "src": format!("/api/signatures/{}/{}", d.id, if d.finished.is_some() { "finished" } else { "source" }),
+        "href": format!("/?via=link#view=craft&open=signatures&item={}", d.id), "open": {"app": "signatures", "item": d.id},
+    })
+}
+
+pub(crate) async fn artifacts(st: &AppState) -> Res<Vec<Value>> {
+    // Reading a document needs this amux's key, which is made on first use:
+    // not for someone who never opened Signatures.
+    if store::read(&st.store, |c| Ok(c.query_row("SELECT COUNT(*) FROM sig_docs", [], |r| r.get::<_, i64>(0))?)).await? == 0 {
+        return Ok(vec![]);
+    }
+    let k = Keys::load(&crate::config::amux_home()).map_err(No::internal)?;
+    let (docs, _) = store::read(&st.store, move |c| store::list(c, &k, 1000)).await?;
+    Ok(docs.iter().map(artifact_of).collect())
+}
+
+async fn artifact_doc(st: &AppState, id: String) -> Res<Doc> {
+    let k = Keys::load(&crate::config::amux_home()).map_err(No::internal)?;
+    store::read(&st.store, move |c| store::load(c, &k, &id)).await
+}
+
+pub(crate) async fn artifact(st: &AppState, id: String) -> Res<Value> {
+    Ok(artifact_of(&artifact_doc(st, id).await?))
+}
+
+pub(crate) async fn artifact_pdf(st: &AppState, id: String) -> Res<Vec<u8>> {
+    let d = artifact_doc(st, id).await?;
+    store::get_file(&crate::config::amux_home(), d.finished.as_ref().unwrap_or(&d.source))
+}
+
 fn view(d: &Doc) -> Value {
     let mut v = json!(d);
     if let Some(a) = v["signers"].as_array_mut() {

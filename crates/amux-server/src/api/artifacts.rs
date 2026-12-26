@@ -14,6 +14,9 @@
 //!   is the deepest one holding it (`owners`), so a worker at `/home/amux`
 //!   does not claim `/home/amux/customers/x/...` when worker x lives there.
 //!
+//! The list of every worker's adds what was made in Craft: files in each app's
+//! folder, and the records of the built-in apps (artifact_address.rs).
+//!
 //! The walk is bounded by depth, an entry cap and a time budget; a walk cut
 //! short says so (`complete: false`, `incomplete_because`) rather than
 //! returning a short list as if it were the whole one.
@@ -44,24 +47,8 @@ const WRITTEN_BUDGET_ALL: Duration = Duration::from_secs(4);
 const MAX_ROWS: usize = 2000;
 const DEFAULT_DAYS: u64 = 90;
 
-/// The kind of artifact a path is, by extension; `None` is not an artifact.
-pub(crate) fn artifact_kind(path: &str) -> Option<&'static str> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let (stem, ext) = name.rsplit_once('.')?;
-    if stem.is_empty() {
-        return None; // ".pdf" alone is a dotfile, not a document
-    }
-    Some(match ext.to_ascii_lowercase().as_str() {
-        "pptx" | "ppt" | "key" => "deck",
-        "pdf" => "pdf",
-        "html" | "htm" => "page",
-        "docx" | "doc" => "doc",
-        "xlsx" => "sheet",
-        "png" | "jpg" | "jpeg" | "gif" | "svg" => "image",
-        "mp4" | "mov" | "webm" => "video",
-        _ => return None,
-    })
-}
+/// The kind of artifact a path is; `None` is not one. The table is artifact.js's.
+pub(crate) use super::artifact_address::listed_kind as artifact_kind;
 
 fn skip_dir(name: &str) -> bool {
     name.starts_with('.') || SKIP_DIRS.contains(&name)
@@ -240,6 +227,7 @@ fn collect(
     convs: &BTreeMap<String, BTreeSet<String>>,
     days: u64,
     written_budget: Duration,
+    craft: bool,
 ) -> Collected {
     let folders = worker_folders();
     let since = SystemTime::now()
@@ -279,6 +267,19 @@ fn collect(
         row.folder = true;
         row.workers.extend(ws);
     }
+    // c. what people and workers made in the Craft apps, whose folders are nobody's
+    // workdir. Only for every worker's list: a file there names no worker.
+    if craft {
+        let mut found = Vec::new();
+        let taken: BTreeSet<PathBuf> = folders.iter().map(|(_, d)| d.clone()).collect();
+        for id in super::tools::shipped_ids() {
+            let dir = super::tools::craft_dir(&id);
+            walk(&dir.canonicalize().unwrap_or(dir), &taken, since, &mut budget, &mut found);
+        }
+        for f in found {
+            rows.entry(f.path.to_string_lossy().into_owned()).or_default().folder = true;
+        }
+    }
     let unmeasured = targets.iter().filter(|w| !folders.iter().any(|(f, _)| f == *w)).cloned().collect();
     Collected {
         rows,
@@ -293,7 +294,7 @@ fn collect(
     }
 }
 
-fn reply(scope: &str, days: u64, c: Collected) -> Value {
+fn reply(scope: &str, days: u64, c: Collected, records: Vec<Value>, unread: Vec<&'static str>) -> Value {
     let mut out: Vec<Value> = Vec::new();
     for (path, row) in &c.rows {
         let Some(kind) = artifact_kind(path) else { continue };
@@ -306,11 +307,17 @@ fn reply(scope: &str, days: u64, c: Collected) -> Value {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         let sources: Vec<&str> = [row.written.then_some("written"), row.folder.then_some("folder")].into_iter().flatten().collect();
         out.push(json!({
-            "path": path, "name": name, "ext": ext, "kind": kind, "size": md.len(), "modified": modified,
+            "address": super::artifact_address::file_address(path), "path": path, "name": name, "ext": ext, "kind": kind, "size": md.len(), "modified": modified,
             "workers": row.workers, "source": if row.written { "written" } else { "folder" }, "sources": sources,
             "exists": true,
         }));
     }
+    out.extend(records.into_iter().map(|mut r| {
+        for (k, v) in [("path", json!("")), ("ext", json!("")), ("workers", json!([])), ("source", json!("app"))] {
+            r[k] = v;
+        }
+        r
+    }));
     out.sort_by_key(|r| std::cmp::Reverse(r["modified"].as_u64().unwrap_or(0)));
     let total = out.len();
     let truncated = total > MAX_ROWS;
@@ -332,6 +339,7 @@ fn reply(scope: &str, days: u64, c: Collected) -> Value {
         "scope": scope,
         "measured": true,
         "n_considered": total,
+        "apps_unread": unread,
         "complete": complete,
         "incomplete_because": why,
         "truncated": truncated,
@@ -345,7 +353,7 @@ fn reply(scope: &str, days: u64, c: Collected) -> Value {
     })
 }
 
-async fn run(state: AppState, targets: Vec<String>, scope: String, days: u64, written_budget: Duration) -> Response {
+async fn run(state: AppState, targets: Vec<String>, scope: String, days: u64, written_budget: Duration, everyone: bool) -> Response {
     let wanted = targets.clone();
     let convs = state
         .store
@@ -368,17 +376,18 @@ async fn run(state: AppState, targets: Vec<String>, scope: String, days: u64, wr
         }
     };
     let home = super::settings::amux_home();
-    let Ok(c) = tokio::task::spawn_blocking(move || collect(&home, &targets, &convs, days, written_budget)).await else {
+    let (records, unread) = if everyone { super::artifact_address::records(&state).await } else { Default::default() };
+    let Ok(c) = tokio::task::spawn_blocking(move || collect(&home, &targets, &convs, days, written_budget, everyone)).await else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"scope": scope, "measured": false,
             "n_considered": 0, "why_unmeasured": "scan task failed"}))).into_response();
     };
-    Json(reply(&scope, days, c)).into_response()
+    Json(reply(&scope, days, c, records, unread)).into_response()
 }
 
 pub async fn all_artifacts(State(state): State<AppState>, Query(q): Query<ArtifactsQuery>) -> Response {
     let targets: Vec<String> = super::session_verbs::all_session_workdirs().into_keys().collect();
     let days = q.days.unwrap_or(DEFAULT_DAYS).clamp(1, 3650);
-    run(state, targets, "all".into(), days, WRITTEN_BUDGET_ALL).await
+    run(state, targets, "all".into(), days, WRITTEN_BUDGET_ALL, true).await
 }
 
 pub async fn worker_artifacts(State(state): State<AppState>, AxPath(name): AxPath<String>, Query(q): Query<ArtifactsQuery>) -> Response {
@@ -386,7 +395,7 @@ pub async fn worker_artifacts(State(state): State<AppState>, AxPath(name): AxPat
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad worker name"}))).into_response();
     }
     let days = q.days.unwrap_or(DEFAULT_DAYS).clamp(1, 3650);
-    run(state, vec![name.clone()], name, days, Duration::from_secs(4)).await
+    run(state, vec![name.clone()], name, days, Duration::from_secs(4), false).await
 }
 
 #[cfg(test)]
@@ -397,7 +406,8 @@ mod tests {
     fn only_artifact_extensions_are_artifacts() {
         for (p, k) in [("/w/deck.PPTX", "deck"), ("/w/a.key", "deck"), ("/w/one-pager.pdf", "pdf"), ("/w/deck/index.html", "page"),
             ("/w/x.htm", "page"), ("/w/brief.docx", "doc"), ("/w/model.xlsx", "sheet"), ("/w/shot.jpeg", "image"),
-            ("/w/logo.svg", "image"), ("/w/demo.mov", "video"), ("/w/demo.webm", "video")] {
+            ("/w/logo.svg", "image"), ("/w/demo.mov", "video"), ("/w/demo.webm", "video"),
+            ("/w/voice.wav", "audio"), ("/w/cut.filmcraft", "project"), ("/w/logo.psd", "project")] {
             assert_eq!(artifact_kind(p), Some(k), "{p}");
         }
         for p in ["/w/notes.md", "/w/data.csv", "/w/main.rs", "/w/Makefile", "/w/.pdf", "/w/archive.pdf.gz", "/w/x.json"] {

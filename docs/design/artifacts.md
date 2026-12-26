@@ -1,5 +1,7 @@
 # Artifacts
 
+What counts as an artifact, and the way one is shown anywhere: `docs/design/artifact-embeds.md`.
+
 ## The problem
 
 Doron, 2026-11-28:
@@ -18,9 +20,9 @@ that list misses.
 ## What the MVP does
 
 - **Server.** `GET /api/artifacts` (every worker) and `GET /api/sessions/{name}/artifacts`
-  (one worker), in `crates/amux-server/src/api/artifacts.rs`. An artifact is a file with one of
-  these extensions: pdf, html/htm, pptx/ppt/key, docx/doc, xlsx, png/jpg/jpeg/gif/svg,
-  mp4/mov/webm. Markdown and csv are left out as too noisy.
+  (one worker), in `crates/amux-server/src/api/artifacts.rs`. An artifact is a file with a
+  format in the kinds table (`static/artifact.js`), or a record of a built-in app. Markdown and csv
+  are left out as too noisy.
   Two sources, merged by path:
   - `written`: the worker's own Edit/Write calls, from the files-written index (reused, not
     re-parsed). A written file belongs to every worker that wrote it.
