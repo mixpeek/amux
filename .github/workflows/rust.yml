@@ -402,6 +402,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # The organisation runs 20 jobs at once, and GitHub has no priorities: a shard more here is a
+      # machine that a land or the deploy gate waits for (docs/design/cicd-two-minutes.md, 2026-12-26).
+      max-parallel: 4
       matrix:
         shard: ${{ fromJSON(needs.affected.outputs.rust_shards || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     steps:
@@ -692,6 +695,7 @@ jobs:
       AMUX_E2E_IOS_SPECS: ${{ needs.affected.outputs.ios_specs }}
     strategy:
       fail-fast: false
+      max-parallel: 4   # as test-shards
       matrix:
         shard: ${{ fromJSON(needs.affected.outputs.e2e_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]') }}
     steps:

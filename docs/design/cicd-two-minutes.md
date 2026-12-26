@@ -638,6 +638,36 @@ held slot had a live owner: nothing was orphaned. The eleven were all waiting on
 Signals: `land_pool_one id= result= waited_s= secs=`, `land_pool_claim_reclaimed`,
 `land_pool_run_cancelled`.
 
+## 2026-12-26: what the 20 hosted jobs are spent on
+
+The last 1,000 runs, 12-25 17:07Z to 12-26 09:56Z (16.8 h), jobs on GitHub's Linux machines only:
+15,528 job minutes, 15.4 machines busy on average, 18 or more of them 57% of the time. `gate` waited
+221 s at p50 and 818 s at p90.
+
+| who | job minutes | of it in cancelled runs |
+|---|---|---|
+| rust.yml on branches and pull requests (gates' offloads, trials) | 5,582 | 2,225 |
+| rust.yml on main, 16 runs that started | 2,951 | 0 |
+| checks.yml on main, 28 runs that started | 1,964 | 0 |
+| land-runner-image.yml on branches (trials) | 1,867 | 27 |
+| everything else | 3,164 | 158 |
+
+Main's cancelled runs (69 of rust, 52 of checks) never started, so they cost nothing: each was the one
+waiting, replaced by a newer push. A gap between main's runs would save little. What main does take is
+width: a rust or checks run asks for up to 16 machines at once.
+
+So the shards of a run now start 4 at a time (rust) and 7 at a time (checks). Every shard still runs, and
+no job or workflow name changes. ESTIMATE, from replaying those 16.8 h of jobs through 20 slots
+(the replay says 92 s for the wait at p50 as it ran):
+
+| replayed | a land's jobs start within 45 s | checks, push to verdict p50 | rust, push to verdict p50 |
+|---|---|---|---|
+| as it ran | 46% | 24 min | 61 min |
+| these limits | 59% | 21 min | 75 min |
+| these limits, without the trials and the gates' rust.yml offloads | 86% | 14 min | 61 min |
+
+A rust verdict every 30 minutes is out of reach at any width: its build job alone took 23 min at p50 (6 to 55).
+
 ## Metrics
 
 `scripts/cicd-audit.py` (every six hours, SCHED-4557) writes `~/.amux/cicd-audit/latest.json`. Its

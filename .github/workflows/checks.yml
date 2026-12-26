@@ -42,6 +42,8 @@ jobs:
       # 2026-12-23: 13 shards and 18 both finish in 247 s, the length of the longest
       # check (a land through the merge queue 2/2). Split that before adding shards.
       # `scripts/ci-checks.py plan N` prints each shard's estimate for any N.
+      # All 13 still run, 7 at a time, so a run leaves room for lands and the deploy gate.
+      max-parallel: 7
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
