@@ -32015,7 +32015,7 @@ function _schedSendLocal(ms) {
 async function _schedSendOpen() {
   const inp = document.getElementById('peek-cmd-input');
   const text = (inp?.value || '').trim();
-  if (!text) { showToast('Type the message to schedule first'); try { inp?.focus(); } catch (e) {} return; }
+  if (!text) { showToast('Type the message to schedule first'); inp?.focus(); return; }
   if (typeof peekFiles !== 'undefined' && peekFiles.length) { showToast('A scheduled send carries text only; remove the attachments first'); return; }
   const here = _schedSendTarget();
   const NEW = ':new';   // no worker name holds a colon
