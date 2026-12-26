@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """cloud/aws/server/people.py against a stand-in for Cognito and for amux. Run: python3 cloud/aws/test_people.py"""
-import importlib.util, json, os, re, shutil, socket, tempfile, threading, time, unittest
+import importlib.util, json, os, pwd, re, shutil, socket, tempfile, threading, time, unittest
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("people", Path(__file__).resolve().parent / "server/people.py")
@@ -8,14 +8,16 @@ P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
 
 
 class Cognito:
-    def __init__(self): self.u, self.calls = {}, []
+    def __init__(self): self.u, self.calls, self.mailed = {}, [], []
     def list_users(self, UserPoolId, Limit, PaginationToken="0"):
         k = sorted(self.u); i = int(PaginationToken); r = {"Users": [self.u[x] for x in k[i:i + 2]]}   # two a page: every page is read
         return {**r, "PaginationToken": str(i + 2)} if i + 2 < len(k) else r
     def add(self, name, email, status, enabled=True):
         self.u[name] = {"Username": name, "UserStatus": status, "Enabled": enabled, "Attributes": [{"Name": "email", "Value": email}]}
-    def admin_create_user(self, UserPoolId, Username, TemporaryPassword, MessageAction, UserAttributes):
-        assert MessageAction == "SUPPRESS" and len(TemporaryPassword) >= 14 and all(re.search(p, TemporaryPassword) for p in ("[a-z]", "[A-Z]", "[0-9]", "[^\\w]"))
+    def admin_create_user(self, UserPoolId, Username, TemporaryPassword, UserAttributes, MessageAction=None, DesiredDeliveryMediums=None):
+        assert (MessageAction, DesiredDeliveryMediums) in (("SUPPRESS", None), (None, ["EMAIL"]))   # shown once here, or mailed: never both
+        self.mailed += [(Username, TemporaryPassword)] if DesiredDeliveryMediums else []
+        assert len(TemporaryPassword) >= 14 and all(re.search(p, TemporaryPassword) for p in ("[a-z]", "[A-Z]", "[0-9]", "[^\\w]"))
         self.add(Username, Username, "FORCE_CHANGE_PASSWORD")
     def admin_enable_user(self, UserPoolId, Username): self.u[Username]["Enabled"] = True
     def admin_disable_user(self, UserPoolId, Username): self.u[Username]["Enabled"] = False
@@ -70,8 +72,18 @@ class Tests(unittest.TestCase):
 
     def test_a_lost_phone_means_a_new_password_and_a_new_authenticator(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); self.c.u["sam@broker.example"]["UserStatus"] = "CONFIRMED"; self.assertEqual(self.state("sam@broker.example"), "active")
-        self.assertEqual(len(self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})["one_time_password"]), 20)
+        r = self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"}); (who, pw), = self.c.mailed
+        self.assertEqual((r, who, len(pw)), ({"ok": True, "email": "sam@broker.example", "how": "emailed", "days": 3}, "sam@broker.example", 20))
+        self.assertNotIn(pw, json.dumps(r) + Path(P.FILE).read_text(), "whoever asked for the reset could sign in as them")
         self.assertEqual(self.c.calls, [("out", "sam@broker.example"), ("gone", "sam@broker.example")]); self.assertEqual(self.state("sam@broker.example"), "invited")
+
+    def test_signing_out_ends_all_of_one_persons_sign_ins_and_is_all_the_door_may_ask(self):
+        self.c.add("own", "boss@acme.example", "CONFIRMED"); self.c.add("Acme_1", "boss@acme.example", "EXTERNAL_PROVIDER"); self.c.add("x", "old@other.example", "CONFIRMED")
+        self.assertEqual(self.p.answer({"op": "signed_out", "email": "Boss@acme.example"}, P.DOOR_OPS), {"ok": True, "email": "boss@acme.example"})
+        self.assertEqual(sorted(self.c.calls), [("out", "Acme_1"), ("out", "own")]); self.assertTrue(all(u["Enabled"] for u in self.c.u.values()))
+        for d in ({"op": "off", "email": "old@other.example", "by": "x"}, {"op": "signed"}, {"op": "list"}):
+            with self.assertRaises(P.No): self.p.answer(d, P.DOOR_OPS)
+        self.no("unknown request", op="signed_out", email="old@other.example")
 
     def test_access_changes_and_someone_the_setup_added_comes_back_with_theirs(self):
         self.p.answer({"op": "off", "email": "old@other.example", "by": "boss"}); self.no("turn them on first", op="access", email="old@other.example", scope="global", by="boss")
@@ -120,7 +132,7 @@ class Tests(unittest.TestCase):
     def test_a_reset_that_stopped_half_way_can_be_made_again(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); real, self.c.admin_create_user = self.c.admin_create_user, lambda **k: (_ for _ in ()).throw(OSError("network"))
         with self.assertRaises(OSError): self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})
-        self.c.admin_create_user = real; self.assertEqual(self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})["how"], "password")
+        self.c.admin_create_user = real; self.assertEqual(self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})["how"], "emailed")
 
     def test_a_failed_add_can_be_made_again(self):
         real, self.c.admin_create_user = self.c.admin_create_user, lambda **k: (_ for _ in ()).throw(OSError("network"))
@@ -148,11 +160,32 @@ class Tests(unittest.TestCase):
         for i in range(5): self.p.answer({"op": "add", "email": "p%d@x.example" % i, "scope": "global", "by": "boss"})
         r = self.p.answer({"op": "list"}); self.assertEqual(len(r["people"]), 7); self.assertEqual([x["email"] for x in r["people"] if x["owner"]], ["boss@acme.example"])
 
+    def run_dir(self): (self.t / "run").mkdir(); return self.t / "run"
+    def test_each_socket_answers_what_its_caller_may_ask(self):
+        """The sockets as the service opens them, with each caller's own questions put to what it was opened with."""
+        me = pwd.getpwuid(os.getuid()).pw_name; self.c.add("own", "boss@acme.example", "CONFIRMED")
+        amux, door = P.open_doors(str(self.run_dir() / "sock"), me, me); self.addCleanup(amux[0].close); self.addCleanup(door[0].close)
+        self.assertEqual([os.stat(self.t / "run" / n).st_mode & 0o777 for n in ("sock", "door")], [0o660] * 2); self.assertEqual({amux[1], door[1]}, {os.getuid()})
+        out = {"op": "signed_out", "email": "boss@acme.example"}
+        self.assertTrue(self.p.answer(out, door[2])["ok"]); self.assertEqual(self.c.calls, [("out", "own")])
+        self.assertTrue(self.p.answer({"op": "list"}, amux[2])["ok"])
+        for d, ops in ((out, amux[2]), ({"op": "list"}, door[2])):
+            with self.assertRaises(P.No): self.p.answer(d, ops)
+
+    @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "Linux says who is calling")
+    def test_the_door_signs_somebody_out_over_its_socket(self):
+        me = pwd.getpwuid(os.getuid()).pw_name; self.c.add("own", "boss@acme.example", "CONFIRMED")
+        threading.Thread(target=P.serve, args=(self.p, *P.open_doors(str(self.run_dir() / "sock"), me, me)), daemon=True).start()
+        for name, want in (("door", True), ("sock", False)):
+            c = socket.socket(socket.AF_UNIX); c.connect(str(self.t / "run" / name)); c.settimeout(5); c.sendall(b'{"op":"signed_out","email":"boss@acme.example"}\n')
+            self.assertIs(json.loads(c.makefile("rb").readline())["ok"], want, name)
+        self.assertEqual(self.c.calls, [("out", "own")])
+
     @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "Linux says who is calling")
     def test_only_amux_is_answered(self):
         for uid, want in ((os.getuid(), True), (os.getuid() + 1, False)):
             path = str(self.t / ("s%d" % uid)); s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(2)
-            threading.Thread(target=P.serve, args=(self.p, s, uid), daemon=True).start()
+            threading.Thread(target=P.serve, args=(self.p, (s, uid, P.OPS)), daemon=True).start()
             c = socket.socket(socket.AF_UNIX); c.connect(path); c.sendall(b'{"op":"list"}\n'); c.settimeout(5)
             try: got = c.recv(9999)
             except ConnectionResetError: got = b""   # hung up on with the request unread: Linux says so with a reset

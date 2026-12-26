@@ -59,6 +59,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -1255,6 +1256,8 @@ then needs a listed address or your Allow again.</p><div>%(forget)s</div>
 # The mode is on when the config file exists, or when the unit says DOOR_MODE=alb: a config that is
 # then missing, unreadable or malformed refuses everyone. It never falls back to the password door.
 ALB_FILE = os.environ.get("DOOR_ALB", "/etc/amux-door/alb.json")
+ALB_OWN_USER = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")   # a person the pool itself holds
+PEOPLE_SOCK = os.environ.get("DOOR_PEOPLE", "/run/amux-people/door")   # cloud/aws/server/people.py
 ALB_REQUIRED = (os.environ.get("DOOR_MODE") or "").strip().lower() == "alb"
 # Where AWS publishes the keys. Nothing configures this: `region` and `kid` are matched whole before
 # they go in, so no setting and no token can point the door at another host.
@@ -1427,15 +1430,20 @@ def verify_alb(token, cfg, now=None):
         raise Refused("no email")
     if c.get("email_verified") is not True and c.get("email_verified") != "true":
         raise Refused("email is not verified")
-    if cfg.get("company"):
-        # Cognito names a person who came through a provider "<Provider>_<their id there>", and its own people by a random id.
-        name, domains = cfg["company"]
-        user = c.get("username")
-        if not isinstance(user, str) or not user:
-            raise Refused("no username, so not known who signed this person in")
-        if user.lower().startswith(name.lower() + "_") and email.lower().rsplit("@", 1)[1] not in domains:
+    # Who signed them in. Cognito names its own people by a random id, and a person who came through a provider
+    # "<Provider>_<their id there>". Whatever is neither its own nor the one company named here is refused, so a provider
+    # added to the pool and not to this file lets nobody in.
+    user = c.get("username")
+    if not isinstance(user, str) or not user:
+        raise Refused("no username, so not known who signed this person in")
+    own = bool(ALB_OWN_USER.fullmatch(user))
+    if not own:
+        name, domains = cfg.get("company") or ("", ())
+        if not name or not user.lower().startswith(name.lower() + "_"):
+            raise Refused("a sign-in this server does not know vouched for them")
+        if email.lower().rsplit("@", 1)[1] not in domains:
             raise Refused("the company's sign-in named an address outside its own domains")
-    return email.lower()
+    return email.lower(), own
 
 
 class Door(BaseHTTPRequestHandler):
@@ -1540,7 +1548,7 @@ class Door(BaseHTTPRequestHandler):
             given = self.headers.get_all(ALB_HEADER) or []
             if len(given) > 1:
                 raise Refused("more than one statement")
-            email = verify_alb(given[0].strip() if given else "", cfg)
+            email, own = verify_alb(given[0].strip() if given else "", cfg)
         except Exception as e:
             log(event="check", ip=ip, reason=str(e)[:120], verdict="door_alb_statement_refused")
             self.alb_refuse(401, "Sign in again", "Your sign-in could not be confirmed.", as_page)
@@ -1550,6 +1558,14 @@ class Door(BaseHTTPRequestHandler):
             self.alb_refuse(403, "Address not allowed", "This address is not on the server's allowlist.", as_page)
             return None
         if email in cfg["owners"]:
+            # An address is only what the company's provider says it is, and whoever runs that provider, or may edit their own
+            # entry there, could say the owner's. So the owner has an account here, with this server's second factor.
+            if not own:
+                log(event="check", user=email, ip=ip, verdict="door_alb_owner_through_company")
+                self.alb_refuse(403, "Use this server's own sign-in", "%s owns this server, and an owner signs in with the password and "
+                                "authenticator app they have here, not with the company's account. Sign out, then enter that password."
+                                % email, as_page)
+                return None
             if owner_proof():
                 return email, True, ""
             log(event="check", user=email, ip=ip, verdict="door_alb_owner_proof_missing")
@@ -1562,6 +1578,28 @@ class Door(BaseHTTPRequestHandler):
         self.alb_refuse(403, "No access to this server", "You are signed in as %s, which has no access here. "
                                                          "Ask the owner to add you." % email, as_page)
         return None
+
+    def alb_end_everywhere(self):
+        """Signing out ends what this person has open anywhere: a copy of their cookie is let in until its short token runs
+        out, 15 minutes at most, and no longer. The browser is signed out whether this works or not."""
+        if (self.headers.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site"):
+            return   # another page may send them here, and may not end their other sessions
+        try:
+            cfg, given = alb_config(), self.headers.get_all(ALB_HEADER) or []
+            if not self.from_load_balancer(cfg) or len(given) != 1:
+                return
+            email, _ = verify_alb(given[0].strip(), cfg)
+        except Exception:
+            return   # nobody was signed in here
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(5)
+                s.connect(PEOPLE_SOCK)
+                s.sendall(json.dumps({"op": "signed_out", "email": email}).encode() + b"\n")
+                ok = json.loads(s.makefile("rb").readline(4096) or b"{}").get("ok") is True
+        except (OSError, ValueError):
+            ok = False
+        log(event="logout", user=email, verdict="door_alb_signed_out" if ok else "door_alb_signed_out_here_only")
 
     def alb_get(self, path):
         if path == "/_door/health":
@@ -1576,6 +1614,7 @@ class Door(BaseHTTPRequestHandler):
             # Ending the load balancer's session is the target's job: expire its cookies, then end
             # Cognito's session too, or the next visit signs straight back in.
             gone = [("Set-Cookie", "AWSELBAuthSessionCookie-%d=; Path=/; Max-Age=0; HttpOnly; Secure" % i) for i in range(4)]
+            self.alb_end_everywhere()
             try:
                 to = alb_config()["logout_url"]
             except Exception:

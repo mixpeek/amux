@@ -99,7 +99,7 @@ Every command may be run again and goes on from where things stand. `account` an
 | `account` | Confirm AWS's email at each alert address | AWS wants the reader's consent |
 | first `server` | Hand the domain over: one NS record in the parent domain's DNS, with the four names it prints. Remove any other record of that name first | The parent domain is outside this account |
 | second `server` | Put in the two secrets. The server waits an hour for them | So no secret passes through Terraform |
-| second `server` | Create each person in Cognito. The email must match `owner_emails` or `members` | People are added on purpose, one at a time |
+| second `server` | Create each person in Cognito. The email must match `owner_emails` or `members`. Every owner needs an account here, also where the company has its own sign-in: the door never takes an owner from the company's provider | People are added on purpose, one at a time |
 
 Follow the first boot in CloudWatch. It ends with `verdict=aws_setup_done`:
 

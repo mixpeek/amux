@@ -20,6 +20,7 @@ LOGOUT = "https://example.auth.us-east-2.amazoncognito.com/logout?client_id=exam
 OWNER, MEMBER, REVOKED, STRANGER = "owner@example.com", "dana@example.com", "gone@example.com", "nobody@example.com"
 KID, KID2 = "5b7f1c1e-7c2b-4c5a-9f57-0a1b2c3d4e5f", "00000000-1111-2222-3333-444444444444"
 PROOF = "owner-proof-secret"
+OWN = "51cb05c0-d0c1-705a-faaa-13b1bc810609"   # how Cognito names a person of its own
 PEER, CIDRS = "10.9.1.7", ["10.9.1.0/24", "10.9.2.0/24"]   # the load balancer, and the subnets it may be in
 # The real door, with one thing changed from outside: where it looks for AWS's keys. The door itself has
 # no such setting (test_the_key_address_is_aws_and_nothing_sets_it). The Caddy test also widens the peers,
@@ -50,7 +51,7 @@ def b64(b, pad=True):
 def statement(key, claims=None, head=None, pad=True, drop=(), signer=None):
     now = int(time.time())
     h = {"alg": "ES256", "kid": KID, "signer": ARN, "iss": ISSUER, "client": CLIENT, "exp": now + 120, **(head or {})}
-    c = {"sub": "abc", "email": OWNER, "email_verified": "true", "username": "abc", "exp": now + 120, "iss": ISSUER, **(claims or {})}
+    c = {"sub": "abc", "email": OWNER, "email_verified": "true", "username": OWN, "exp": now + 120, "iss": ISSUER, **(claims or {})}
     for k in drop:
         h.pop(k, None), c.pop(k, None)
     msg = "%s.%s" % (b64(json.dumps(h).encode(), pad), b64(json.dumps(c).encode(), pad))
@@ -186,7 +187,7 @@ class Good(Base):
         self.assertEqual((status, h["X-Door-Person"], h.get("X-Amux-Member")), (200, MEMBER, None))
 
     def test_the_padding_is_really_there_and_the_key_is_fetched_once(self):
-        t = statement(self.key, {"username": "a"})
+        t = statement(self.key, {"name": "a"})
         self.assertTrue(any("=" in p for p in t.split(".")), "the load balancer pads; a test that never does proves nothing")
         self.keys.asked.clear()
         d = Door(self.keys.url, self.amux.url)
@@ -321,11 +322,52 @@ class Company(Base):
             for mail in ("owner@provider.example", "x@example.com.evil.test", "x@sub.example.com", "x@notexample.com"):
                 self.refused(statement(self.key, {"email": mail, "username": user}), reason="outside its own domains")
         # The same owner with an account of our own still comes in.
-        self.assertEqual(self.d.get(token=statement(self.key, {"email": "owner@provider.example", "username": "3f1c0b7e-aaaa"}))[0], 200)
+        self.assertEqual(self.d.get(token=statement(self.key, {"email": "owner@provider.example", "username": OWN}))[0], 200)
 
     def test_a_statement_that_does_not_say_who_signed_them_in(self):
         self.refused(statement(self.key, {"email": MEMBER}, drop=("username",)), reason="no username")
         self.refused(statement(self.key, {"email": MEMBER, "username": ["x"]}), reason="no username")
+
+    def test_the_owner_never_comes_in_through_the_company(self):
+        d = Door(self.keys.url, self.amux.url, dict(self.cfg, owners=["owner@example.com"]))
+        try:
+            status, h, body = d.get(token=statement(self.key, {"email": OWNER, "username": "Company_9f3"}), headers={"Accept": "text/html"})
+            self.assertEqual((status, h.get("X-Amux-Front-Door-Owner")), (403, None)); self.assertIn("not with the company", str(body))
+            self.assertIn("door_alb_owner_through_company", d.verdicts())
+            self.assertEqual(d.get(token=statement(self.key, {"email": OWNER}))[1]["X-Door-Person"], "owner")
+        finally:
+            d.stop()
+
+    def test_a_provider_this_server_was_not_told_about(self):
+        for user in ("Other_9f3", "Companyx_9f3", "abc", OWN.upper() + "_x", OWN + "\n", "Company"):
+            self.refused(statement(self.key, {"email": MEMBER, "username": user}), reason="does not know vouched")
+        d = Door(self.keys.url, self.amux.url)   # no company at all: the pool was changed and this file was not
+        try:
+            self.assertEqual(d.get(token=statement(self.key, {"email": MEMBER, "username": "Company_9f3"}))[0], 401)
+            self.assertEqual(d.get(token=statement(self.key, {"email": MEMBER}))[0], 200)
+        finally:
+            d.stop()
+
+    def test_signing_out_ends_every_sign_in_of_that_person(self):
+        asked, path = [], os.path.join(tempfile.mkdtemp(), "door")
+        s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(4)
+
+        def people():
+            while True:
+                c, _ = s.accept()
+                with c:
+                    asked.append(json.loads(c.makefile("rb").readline())); c.sendall(b'{"ok": true}\n')
+        threading.Thread(target=people, daemon=True).start()
+        d = Door(self.keys.url, self.amux.url, extra={"DOOR_PEOPLE": path}); gone = Door(self.keys.url, self.amux.url, extra={"DOOR_PEOPLE": path + "-none"})
+        try:
+            t = statement(self.key, {"email": MEMBER})
+            self.assertEqual(d.get("/_door/logout", token=t)[0], 302); self.assertEqual(asked, [{"op": "signed_out", "email": MEMBER}])
+            for kw in ({}, {"token": t[:-6] + "AAAA=="}, {"token": t, "headers": {"X-Amux-Peer": "127.0.0.1"}}, {"token": t, "headers": {"Sec-Fetch-Site": "cross-site"}}):
+                self.assertEqual(d.get("/_door/logout", **kw)[0], 302, kw)
+            self.assertEqual(len(asked), 1, "somebody who proved nothing, or another page, ended their sign-ins")
+            self.assertEqual(gone.get("/_door/logout", token=t)[0], 302); self.assertIn("door_alb_signed_out_here_only", gone.verdicts())
+        finally:
+            d.stop(); gone.stop()
 
     def test_an_unverified_company_address(self):
         self.refused(statement(self.key, {"email": MEMBER, "username": "Company_x", "email_verified": "false"}), reason="not verified")

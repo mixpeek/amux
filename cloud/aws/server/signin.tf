@@ -17,7 +17,15 @@ resource "aws_cognito_user_pool" "people" {
   username_configuration { case_sensitive = false }
   software_token_mfa_configuration { enabled = true } # the only second factor: no SMS, no email code
   sign_in_policy { allowed_first_auth_factors = ["PASSWORD"] }
-  admin_create_user_config { allow_admin_create_user_only = true }
+  admin_create_user_config {
+    allow_admin_create_user_only = true
+    # Sent when somebody's sign-in is made anew (people.py reset). Cognito puts the two in the braces in.
+    invite_message_template {
+      email_subject = "Your new sign-in for ${var.domain}"
+      email_message = "A new sign-in was made for you at https://${var.domain}, and your old password and authenticator app no longer work there.<br><br>Sign in as {username} with this password: {####}<br><br>It works once, for 3 days. You then choose your own password and set up your authenticator app. If you did not ask for this, tell the person who runs that server."
+      sms_message   = "Your username is {username} and your password is {####}"
+    }
+  }
   user_pool_add_ons { advanced_security_mode = "ENFORCED" }
   # An address changes only once its new owner has confirmed it: the email is who amux takes the person to be.
   user_attribute_update_settings { attributes_require_verification_before_update = ["email"] }

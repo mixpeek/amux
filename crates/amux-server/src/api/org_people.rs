@@ -135,5 +135,6 @@ mod tests {
         h.insert("x-amux-session", "some-worker".parse().unwrap());
         assert_eq!(list(h).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(change(Path(("a@b.example".into(), "delete".into())), HeaderMap::new()).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(change(Path(("a@b.example".into(), "signed_out".into())), HeaderMap::new()).await.status(), StatusCode::NOT_FOUND, "the door's own question");
     }
 }

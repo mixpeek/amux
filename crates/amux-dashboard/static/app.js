@@ -79435,10 +79435,11 @@ function openAddPerson(email) {
 // The password is in this answer and nowhere else.
 function _personAdded(modal, d) {
   const body = d.one_time_password
-    ? `<p class="person-sub">Give this password to ${esc(d.email)} yourself, by phone or in person if you can. It is shown once, works for ${Number(d.days) || 7} days and only for one sign-in.</p>
+    ? `<p class="person-sub">Give this password to ${esc(d.email)} yourself, by phone or in person if you can. It is shown once, works for ${Number(d.days) || 3} days and only for one sign-in.</p>
        <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
+    : d.how === 'emailed' ? `<p class="person-sub">${esc(d.email)} gets an email with a password that works once, for ${Number(d.days) || 3} days. Nobody here sees it. They choose their own when they sign in, and set up their authenticator app.</p>`
     : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
-  modal.firstElementChild.innerHTML = `<h3 class="ws-dialog-title">${d.one_time_password ? 'One-time password' : 'Person added'}</h3>${body}
+  modal.firstElementChild.innerHTML = `<h3 class="ws-dialog-title">${d.one_time_password ? 'One-time password' : d.how === 'emailed' ? 'New password sent' : 'Person added'}</h3>${body}
     <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;
   modal.querySelector('#person-copy')?.addEventListener('click', async e => {
     const i = modal.querySelector('#person-once'); i.select();
@@ -79450,7 +79451,7 @@ async function personDo(btn) {
   const email = btn.dataset.person, op = btn.dataset.op;
   if (op === 'access') { openAddPerson(email); return; }
   const ask = {off: [`Turn off ${email}? They are signed out everywhere now and can't sign in.`, 'Turn off'],
-    reset: [`Give ${email} a new one-time password? They are signed out, and set up their authenticator app again.`, 'New password']}[op];
+    reset: [`Email ${email} a new one-time password? They are signed out, and set up their authenticator app again.`, 'Send it']}[op];
   if (ask && !await showConfirm(ask[0], ask[1], op === 'off')) return;
   btn.disabled = true;
   const d = await _personAsk('/' + encodeURIComponent(email) + '/' + op);

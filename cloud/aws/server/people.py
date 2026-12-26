@@ -11,11 +11,16 @@ where /run is not there (customer_isolation.rs).
     {"op": "access", "email": ..., "scope": ..., "by": ...}
     {"op": "off" | "on" | "reset", "email": ..., "by": ...}
 
+The door has a socket of its own, /run/amux-people/door, and one thing it may ask there when somebody signs out:
+
+    {"op": "signed_out", "email": ...}
+
 - A person is added with a password that works once, shown to whoever added them. Their first sign-in makes them
   choose their own and set up an authenticator app. Nobody signs in without that second factor.
 - An address at the company's own domain gets no password: they sign in with their company's account.
 - `off` ends what they have open as well as stopping new sign-ins. `reset` is for a lost phone: a new one-time
-  password and a new authenticator.
+  password and a new authenticator. That password goes to the person's own mailbox and to nobody here: whoever asked
+  for it could otherwise sign in as them.
 - One of them may be the person at amux the customer agreed to let in (support.tf). They are marked as that, and turning
   them off also denies everything to the two AWS roles they have here, which stops a session they have open.
 - An owner is never changed here, and there is a limit on how many people one hour may bring.
@@ -75,6 +80,11 @@ def one_time():
     out = [secrets.choice(k) for k in kinds] + [secrets.choice("".join(kinds)) for _ in range(16)]
     secrets.SystemRandom().shuffle(out)
     return "".join(out)
+
+
+DAYS = 3   # how long that password works: temporary_password_validity_days in signin.tf
+OPS = ("list", "add", "access", "off", "on", "reset")   # what amux may ask
+DOOR_OPS = ("signed_out",)   # what the sign-in door may ask
 
 
 class People:
@@ -223,16 +233,17 @@ class People:
             raise
         self.save(e, scope=scope, by=by, at=int(time.time()), off=False, unfinished=[])
         say("person_added", email=e, scope=scope, by=by, how="password" if pw else "company")
-        return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": 7} if pw else {})}
+        return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": DAYS} if pw else {})}
 
-    def fresh(self, e, pw):
+    def fresh(self, e, pw, mail=False):
         """A sign-in made anew: a password that works once, and no authenticator. Cognito goes on asking for one that was
         ever confirmed, even with the setting for it off, so a lost phone can only be answered by a new sign-in. Who they
-        are here is their address, and that stays."""
+        are here is their address, and that stays. With `mail`, Cognito sends the password to that address."""
         for u in self.own(e):
             self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=u["Username"])
             self.c.admin_delete_user(UserPoolId=self.pool, Username=u["Username"])
-        self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, MessageAction="SUPPRESS",
+        how = {"DesiredDeliveryMediums": ["EMAIL"]} if mail else {"MessageAction": "SUPPRESS"}
+        self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, **how,
                                  UserAttributes=[{"Name": "email", "Value": e}, {"Name": "email_verified", "Value": "true"}])
 
     def end(self, e):
@@ -304,17 +315,25 @@ class People:
             raise No("amux makes the sign-in of its own support person, and resets it")
         if self.book()["people"].get(e, {}).get("off"):
             raise No("turn them on first")
-        pw = one_time()
-        self.fresh(e, pw)
-        say("person_reset", email=e, by=by)
-        return {"email": e, "how": "password", "one_time_password": pw, "days": 7}
+        self.fresh(e, one_time(), mail=True)
+        say("person_reset", email=e, by=by, password="sent to them")
+        return {"email": e, "how": "emailed", "days": DAYS}
 
-    def answer(self, d):
+    def signed_out(self, d):
+        """They signed out in one browser: end every other sign-in they have open. For owners too, and no change to anyone."""
+        e = str(d.get("email") or "").strip().lower()
+        us = self.users().get(e, []) if EMAIL.fullmatch(e) else []
+        for u in us:
+            self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=u["Username"])
+        say("person_signed_out", email=e, sign_ins=len(us))
+        return {"email": e}
+
+    def answer(self, d, ops=OPS):
         op = d.get("op") if isinstance(d, dict) else None
+        if op not in ops:
+            raise No("unknown request")
         if op == "list":
             return {"ok": True, **self.list()}
-        if op not in ("add", "access", "off", "on", "reset"):
-            raise No("unknown request")
         return {"ok": True, **getattr(self, op)(d)}
 
 
@@ -335,11 +354,12 @@ def http(method, path, body, headers):
     return int(code or 0), d if isinstance(d, (dict, list)) else {}
 
 
-def serve(people, sock, uid):
+def serve(people, *doors):
+    """Each of `doors` is (socket, the one uid answered there, what it may ask)."""
     import threading
     lock = threading.Lock()
 
-    def one(c):
+    def one(c, uid, ops):
         with c:
             c.settimeout(20)
             who = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
@@ -354,7 +374,7 @@ def serve(people, sock, uid):
                         break
                     data += got
                 with lock:
-                    out = people.answer(json.loads(data))
+                    out = people.answer(json.loads(data), ops)
             except No as e:
                 out = {"ok": False, "error": str(e)}
             except (OSError, ValueError, KeyError) as e:
@@ -375,35 +395,48 @@ def serve(people, sock, uid):
                 except Exception as e:   # noqa: BLE001 - said, and tried again
                     say("person_off_retry_failed", why=type(e).__name__)
     threading.Thread(target=again, daemon=True).start()
-    while True:
-        c, _ = sock.accept()
-        threading.Thread(target=one, args=(c,), daemon=True).start()
+
+    def listen(sock, uid, ops):
+        while True:
+            c, _ = sock.accept()
+            threading.Thread(target=one, args=(c, uid, ops), daemon=True).start()
+    for d in doors[1:]:
+        threading.Thread(target=listen, args=d, daemon=True).start()
+    listen(*doors[0])
+
+
+def open_doors(path, amux, door):
+    """The two sockets, as `serve` takes them: amux's, and beside it the sign-in door's, which may ask one thing."""
+    import pwd
+    out = []
+    for at, user, ops in ((path, amux, OPS), (os.path.join(os.path.dirname(path), "door"), door, DOOR_OPS)):
+        try:
+            os.unlink(at)
+        except FileNotFoundError:
+            pass
+        who, s = pwd.getpwnam(user), socket.socket(socket.AF_UNIX)
+        s.bind(at)
+        os.chown(at, 0 if os.geteuid() == 0 else -1, who.pw_gid)
+        os.chmod(at, 0o660)
+        s.listen(8)
+        out.append((s, who.pw_uid, ops))
+    return out
 
 
 def main():
     import boto3
-    import pwd
     with open(os.path.join(DOOR, "alb.json")) as f:
         issuer = json.load(f)["issuer"]
     pool, region = issuer.rsplit("/", 1)[1], issuer.split(".")[1]
-    uid = pwd.getpwnam(os.environ.get("AMUX_USER", "amux")).pw_uid
-    path = sys.argv[1]
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    s = socket.socket(socket.AF_UNIX)
-    s.bind(path)
-    os.chown(path, 0, pwd.getpwnam(os.environ.get("AMUX_USER", "amux")).pw_gid)
-    os.chmod(path, 0o660)
-    s.listen(8)
+
+    doors = open_doors(sys.argv[1], os.environ.get("AMUX_USER", "amux"), "amux-door")
     people = People(pool, boto3.client("cognito-idp", region_name=region), http, boto3.client("iam"), os.environ.get("PEOPLE_SUPPORT", ""))
     try:
         people.reconcile()
     except Exception as e:   # noqa: BLE001 - said, and the service still answers
         say("people_not_reconciled", why=type(e).__name__)
     say("people_ready", pool=pool)
-    serve(people, s, uid)
+    serve(people, *doors)
 
 
 if __name__ == "__main__":
