@@ -25,6 +25,9 @@ land-gate scratch) is seen, and decides one of:
                     --file-cards) so the work gets landed or discarded.
   keep_*            anything else, including every state that could not be read
                     (keep_unmeasured, with the reason).
+  keep_outside      it is not in a folder amux or its workers make (MANAGED). Kept
+                    whatever its state, and listed with the verdict it would have
+                    had, so its owner can remove it by hand.
   skip_*            a repo's main checkout, server-owned trees, a Claude session
                     scratchpad.
 
@@ -88,6 +91,13 @@ PROBE_TIMEOUT = float(os.environ.get("AMUX_REAPER_PROBE_TIMEOUT_S", "10"))   # o
 STUCK_S = float(os.environ.get("AMUX_REAPER_STUCK_S", str(READ_TIMEOUT + 30)))   # one checkout, before another takes its turn
 DEFAULT_IDLE_DAYS = 3.0
 MODES = ("off", "dry_run", "apply")
+# The only folders anything is removed from: what amux and its workers make. Under amux's home, and
+# under a repository's own top folder. The first live report (2026-12-26) held a checkout the Codex
+# app keeps in the owner's Documents, landed and clean, and it was never amux's to remove.
+MANAGED = ("tmp", "work")
+MANAGED_IN_REPO = (".worktrees", ".claude/worktrees")
+# Where the cold tier puts a folder it moved away. Only a link from a managed folder leads here.
+COLD_TIER = os.environ.get("AMUX_REAPER_COLD_TIER", "/Volumes/Bulk/amux/tier")
 RETIRED = "refs/amux/retired/"
 HISTORY_MAX = 500
 CARDS_PER_DAY = 10
@@ -123,6 +133,7 @@ WHY = {
     "keep_in_progress": "a rebase, merge or other git step is part way through",
     "keep_changed": "it changed while it was being judged",
     "keep_unmeasured": "something could not be read, so it is kept",
+    "keep_outside": "outside the folders amux manages",
     "keep_clone": "a full clone with its own history; never removed automatically",
     "prune_missing_dir": "the folder is already gone; only git's record is left",
     "skip_shared_checkout": "the repository's main checkout",
@@ -856,7 +867,33 @@ def hidden_edits(path):
     return changed if len(names) <= 200 else None
 
 
+def inside(p, folders):
+    return any(p.startswith(f.rstrip("/") + "/") for f in folders)
+
+
+def managed_folders(repo):
+    return [real(AMUX_HOME / m) for m in MANAGED] + [real(Path(repo) / m) for m in MANAGED_IN_REPO]
+
+
+def managed(path, repo):
+    """Whether amux may remove it: a checkout, or the link to one, that is in a managed folder,
+    and that leads into one or into the cold tier."""
+    folders, path = managed_folders(repo), os.path.normpath(path)
+    where = os.path.join(real(os.path.dirname(path)), os.path.basename(path))
+    return inside(where, folders) and inside(real(path), folders + [real(COLD_TIER)])
+
+
 def judge(e, ctx):
+    """The verdict on one checkout, and keep_outside in place of any that would act on one amux
+    does not manage. A record whose folder is gone is git's, and is pruned wherever it was."""
+    r = look(e, ctx)
+    if r["verdict"].startswith("skip_") or r["verdict"] == "prune_missing_dir" or r.get("volume") or managed(e["path"], e["repo"]):
+        return r
+    return {**r, "verdict": "keep_outside", "otherwise": r["verdict"],
+            "reason": f"outside the folders amux manages; otherwise: {r.get('reason') or WHY.get(r['verdict'], 'can be removed')}"}
+
+
+def look(e, ctx):
     path, now = e["path"], ctx["now"]
     # Before anything on it is looked at.
     vol = ctx["volumes"].blocked(path)
@@ -992,8 +1029,34 @@ def save_commit(top, sha, name, path, saved):
     return ref
 
 
+def named_only_here(gitdir):
+    """Every commit a checkout's own record names besides HEAD: its log, ORIG_HEAD and the like (what
+    a rebase or a reset left; the log can be empty, 2026-12-26), and refs of its own. FETCH_HEAD
+    names other people's branches. Raises OSError when one cannot be read."""
+    d, out = Path(gitdir), set()
+    log = d / "logs" / "HEAD"
+    if log.exists():
+        out |= {x for l in log.read_text(errors="replace").splitlines() for x in l.split(" ", 2)[:2]}
+    files = [p for p in d.glob("*_HEAD") if p.name != "FETCH_HEAD"] + [p for p in (d / "refs").rglob("*") if p.is_file()]
+    for p in files:
+        out |= set(p.read_text(errors="replace").split())
+    return {x for x in out if re.fullmatch(r"[0-9a-f]{40}", x) and x != "0" * 40}
+
+
+def record_of(top, path):
+    """Git's folder for a checkout that is gone itself, or None."""
+    rc, common = git(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    for f in Path(common.strip()).glob("worktrees/*/gitdir") if rc == 0 else ():
+        try:
+            if os.path.dirname(f.read_text().strip()) == path:
+                return str(f.parent)
+        except OSError:
+            continue
+    return None
+
+
 def save_everything(top, path, gitdir, head, up, saved):
-    """Refs for HEAD and for any commit only this worktree's own HEAD log reaches
+    """Refs for HEAD and for any commit only this worktree's own record names
     (an amended or checked-out-away commit), or None when one could not be kept."""
     name, refs = safe_name(path), []
     if git(top, "merge-base", "--is-ancestor", head, up)[0] != 0:
@@ -1002,12 +1065,10 @@ def save_everything(top, path, gitdir, head, up, saved):
             return None
         refs.append(ref)
     try:
-        lines = (Path(gitdir) / "logs" / "HEAD").read_text(errors="replace").splitlines()
-    except FileNotFoundError:
-        lines = []
+        named = named_only_here(gitdir)
     except OSError:
         return None
-    for sha in {l.split(" ", 2)[1] for l in lines if l.count(" ") >= 2} - {head, "0" * 40}:
+    for sha in sorted(named - {head}):
         if git(top, "cat-file", "-e", sha + "^{commit}")[0] != 0:
             continue   # git already dropped it
         rc, out = git(top, "for-each-ref", "--contains", sha, "--count=1", "--format=%(refname)", timeout=READ_TIMEOUT)
@@ -1051,13 +1112,17 @@ def move_back(top, held, path):
 
 
 def delete_held(top, held):
-    """Delete a checkout already in the trash, then git's record of it."""
-    root = real(trash_root())
-    if not real(held).startswith(root + "/"):
+    """Delete a checkout already in the trash, then git's record of it. One the cold tier moved
+    is a link, and only the link was moved to the trash: what it leads to goes first."""
+    root, at = real(trash_root()), real(held)
+    link = os.path.islink(held)
+    if not inside(at, managed_folders(top) + [real(COLD_TIER)] if link else [root]):
         return False
     try:
-        if bounded(["rm", "-rf", "--", held], REMOVE_TIMEOUT)[0] in (124, 127):
+        if bounded(["rm", "-rf", "--", at], REMOVE_TIMEOUT)[0] in (124, 127) or os.path.lexists(at):
             return False
+        if link:
+            os.unlink(held)
     except OSError:
         return False
     if os.path.lexists(held):
@@ -1267,6 +1332,8 @@ def cmd_list(a):
         print(f"  {b['count']:>4}  {gb(b['kb']):>9}  {v}: {b['why']}")
     for d in st.get("volumes_unreadable", []):
         print(f"{d['volume']} cannot be read now ({d['why']}), so its {d['worktrees']} checkouts are kept.")
+    for top, n in sorted(st.get("repos_unfinished", {}).items()):
+        print(f"Nothing is removed from {top} until {n} more of its checkouts have been judged.")
     left = st.get("left_out", {})
     if left.get("not_judged") or left.get("not_answering"):
         print(f"The last run left out {left.get('not_judged', 0)} for the next one, and {left.get('not_answering', 0)} did not answer.")
@@ -1477,7 +1544,7 @@ def run(args, typed, lock, now):
     volumes = Volumes()
     entries, unreadable, results = [], [], []
     # What the report says of this run, as far as it got.
-    at = {"phase": "starting", "listed": False, "over": 0, "mode": "dry_run", "setting": "unread", "reported": False}
+    at = {"phase": "starting", "listed": False, "over": 0, "mode": "dry_run", "setting": "unread", "reported": False, "unfinished": {}}
     guard = threading.RLock()
 
     def merged():
@@ -1523,7 +1590,7 @@ def run(args, typed, lock, now):
                    "saved": saved, "history": history[-HISTORY_MAX:], "entries": every, "totals": t, "why": WHY,
                    "last_run": int(now), "last_counts": counts, "last_judged": len(rows), "last_considered": len(entries),
                    "last_ended": ended, "last_phase": at["phase"], "last_secs": int(time.time() - now), "left_out": left, "volumes_unreadable": drives,
-                   "mode": at["mode"], "setting": at["setting"], "repos_unreadable": unreadable}
+                   "mode": at["mode"], "setting": at["setting"], "repos_unreadable": unreadable, "repos_unfinished": at["unfinished"]}
             try:
                 write_json(state_p, out)
                 # mac-cleanup-tick.sh's own worktree arm stands down while this is fresh.
@@ -1536,11 +1603,11 @@ def run(args, typed, lock, now):
             probe = lambda k: "measured" if at.get(k) is not None else "UNMEASURED"  # noqa: E731
             print("worktree-reaper: summary measured=%s mode=%s repos=%d n_considered=%d judged=%d over_budget=%d "
                   "removed=%d remove_failed=%d cards_filed=%d owners=%s in_use_probe=%s lands=%s settings=%s reclaimable=%d reclaimable_gb=%.1f "
-                  "ended=%s phase=%s not_answering=%d dead_volumes=%s counts=%s" % (
+                  "ended=%s phase=%s not_answering=%d dead_volumes=%s repos_unfinished=%d counts=%s" % (
                       "yes" if at["listed"] else "no", at["mode"], len({e["repo"] for e in entries}) + len(unreadable), len(entries), len(rows), not_judged,
                       counts.get("removed", 0), counts.get("remove_failed", 0), at.get("cards", 0),
                       probe("sessions"), probe("cwds"), probe("lands"), probe("settings"), t["reclaimable_count"], t["reclaimable_kb"] / 1048576,
-                      ended, at["phase"], left["not_answering"], ",".join("%s:%d" % (v["volume"], v["worktrees"]) for v in drives) or "none",
+                      ended, at["phase"], left["not_answering"], ",".join("%s:%d" % (v["volume"], v["worktrees"]) for v in drives) or "none", len(at["unfinished"]),
                       json.dumps(dict(sorted(counts.items())), separators=(",", ":"))))
 
     end_at_limit(args, lock, now, report)
@@ -1615,6 +1682,14 @@ def run(args, typed, lock, now):
             print("worktree-reaper: verdict=clone_scan_incomplete")
         results += [{"path": c, "repo": c, "verdict": "keep_clone", "judged_at": int(now)} for c in clones]
 
+    # Nothing goes from a repository until all of its checkouts have been judged, in this run or
+    # the one before: what was not reached may name, or need, what would be removed.
+    since, unfinished = state.get("last_run") or int(now), at["unfinished"]
+    for e in entries:
+        if judged_at.get(e["path"], 0) < since:
+            unfinished[e["repo"]] = unfinished.get(e["repo"], 0) + 1
+    for top, n in sorted(unfinished.items()):
+        print(f"worktree-reaper: verdict=repo_unfinished repo={top} not_judged={n}")
     at["phase"] = "removing"
     only = real(args.only_under) if args.only_under else ""
     removed = failed = cards = 0
@@ -1622,20 +1697,24 @@ def run(args, typed, lock, now):
         if STOP.is_set():
             park()
         v, path = r["verdict"], r["path"]
-        if v == "prune_missing_dir" and apply and not path.startswith("/Volumes/"):
+        if v == "prune_missing_dir" and apply and not path.startswith("/Volumes/") and r["repo"] not in unfinished:
             # One record at a time and its commits first: `git worktree prune` drops
             # every missing one at once, with whatever only its HEAD still named.
             e = by_path[path]
             up = upstream.get(r["repo"])
             if e["locked"] or os.path.lexists(path) or not up:
                 pass
-            elif git(r["repo"], "merge-base", "--is-ancestor", e["head"], up)[0] == 0 or save_commit(r["repo"], e["head"], safe_name(path), path, saved):
-                git(r["repo"], "worktree", "remove", "--force", path)
+            else:
+                record = record_of(r["repo"], path)
+                if record and save_everything(r["repo"], path, record, e["head"], up, saved) is not None:
+                    git(r["repo"], "worktree", "remove", "--force", path)
         if v == "remove":
             if not apply:
                 r["verdict"] = "would_remove"
             elif only and not (real(path) + "/").startswith(only.rstrip("/") + "/"):
                 r["verdict"] = "would_remove_outside_scope"
+            elif r["repo"] in unfinished:
+                r.update(verdict="remove_deferred", reason=f"{unfinished[r['repo']]} checkouts of its repository have not been judged yet")
             elif removed + failed >= args.max_remove or time.time() >= hard_deadline:
                 r["verdict"] = "remove_deferred"
                 judged_at.pop(path, None)
