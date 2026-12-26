@@ -19421,6 +19421,8 @@ async fn start_session_inner(
     // invariant also reads (RR-0043 / AMUX-3153). The arms below build from it
     // so the check and the launcher cannot disagree about what gets run.
     let base_bin = launch_base_binary(&provider);
+    // Runs in the launch line, ahead of Gemini, once per machine (mcp_inherit.rs).
+    let mut gemini_setup = String::new();
     let rules_opts = worker_rules_shell(name, &provider, isolated);
     // The CLI's own sandbox, written from the worker's capabilities (governance
     // PR 16, cli_sandbox.rs). Configuration, not a prompt, so isolated workers
@@ -19557,6 +19559,11 @@ async fn start_session_inner(
                 " --include-directories {}",
                 sh_quote(&uploads.to_string_lossy())
             );
+            let gemini_dir = gemini_trusted_folders_path().parent().map(Path::to_path_buf).unwrap_or_default();
+            if let Some((setup, servers)) = super::mcp_inherit::gemini_launch(name, &cfg, &gemini_dir, &work_dir) {
+                opts += &servers;
+                gemini_setup = setup;
+            }
             let session = gemini_session_flag(&mut meta, skip_conv_id);
             format!("{base_bin}{opts} {session}")
         }
@@ -20440,7 +20447,7 @@ async fn start_session_inner(
             return (false, why);
         }
     };
-    let cmd = provider_command_in_workspace(&work_dir, &inner, isolated.then_some(name));
+    let cmd = provider_command_in_workspace(&work_dir, &(gemini_setup + &inner), isolated.then_some(name));
     // Typed into a shell, a sealed worker's CLI closes that shell when it ends (see OneStep::sealed).
     let closes = if one_step || !super::customer_isolation::sealed(&home(), name) { "" } else { "; exit" };
     let cmd = cmd + closes;
