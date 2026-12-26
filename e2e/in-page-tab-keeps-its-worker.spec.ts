@@ -365,7 +365,7 @@ test('worker-view: a tab rebuilt after a restart shows its own tab of the worker
   await f2.evaluate(() => (window as any).openPeek('w-first'));
   await f2.evaluate(() => (window as any).setPeekTab('files'));
   await expect.poll(() => f2.evaluate('_peekTab')).toBe('files');
-  await expect.poll(() => page.evaluate((i: number) => localStorage.getItem('amux_chrome_tab_view:' + i), two), {timeout: 5000}).toBe('#peek=w-first&tab=files');
+  await expect.poll(() => page.evaluate((i: number) => localStorage.getItem('amux_chrome_tab_view:' + i), two), {timeout: 5000}).toMatch(/^#peek=w-first&tab=files(&at=|$)/);   // &at= is the folder it shows
   await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), one);
   await page.waitForTimeout(1200);
   // The server restarts: the page reloads, every tab is rebuilt.

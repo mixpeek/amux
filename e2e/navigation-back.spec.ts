@@ -271,6 +271,52 @@ test('a board card: its trail, ‹ closes it, the browser Back reopens nothing, 
   await expect.poll(() => page.evaluate(() => (window as any).eval('activeView'))).toBe('scheduler');
 });
 
+test('one press of ‹ closes a card opened from a link', async ({ page, request }) => {
+  await boot(page);
+  await settled(page);
+  const headers = await page.evaluate(() => ({ Authorization: 'Bearer ' + (window as any)._AMUX_AUTH_TOKEN }));
+  const made = await request.post('/api/board', { headers, data: { title: 'nav linked card', status: 'todo' } });
+  const id = (await made.json()).id;
+  await page.evaluate(i => { location.hash = '#issue=' + i; }, id);
+  await expect(page.locator('#bd-key')).toHaveText(id);
+  await settled(page);
+  await page.locator('#bd-back').click();
+  await expect(page.locator('#board-detail-overlay')).not.toHaveClass(/active/);
+  await expect.poll(() => page.evaluate(() => location.hash)).not.toContain('#issue=');
+  // And a second one after it: its Back lands on the first link's entry.
+  await page.evaluate(i => { location.hash = '#issue=' + i; }, id);
+  await expect(page.locator('#board-detail-overlay')).toHaveClass(/active/);
+  await settled(page);
+  await page.locator('#bd-back').click();
+  await expect(page.locator('#board-detail-overlay')).not.toHaveClass(/active/);
+});
+
+test('‹ on a card opened over a worker closes the card and keeps the worker', async ({ page, request }) => {
+  await boot(page, [{ name: 'nav-over', dir: '/tmp', running: true, status: 'idle', flags: '' }]);
+  await settled(page);
+  const headers = await page.evaluate(() => ({ Authorization: 'Bearer ' + (window as any)._AMUX_AUTH_TOKEN }));
+  const id = (await (await request.post('/api/board', { headers, data: { title: 'nav card over a worker', status: 'todo' } })).json()).id;
+  const over = async () => {
+    await expect(page.locator('#board-detail-overlay')).toHaveClass(/active/);
+    await settled(page);
+    expect(await page.evaluate(() => location.hash), 'the address stays the worker\'s').toContain('#peek=nav-over');
+  };
+  const worker = () => page.evaluate(() => (window as any).eval('peekSession'));
+  await page.evaluate(() => { _nav.inputAt = Date.now(); (window as any).openPeek('nav-over'); });
+  await settled(page);
+  await page.evaluate(i => { _nav.inputAt = Date.now(); (window as any).openBoardDetail(i); }, id);
+  await over();
+  await page.locator('#bd-back').click();
+  await expect(page.locator('#board-detail-overlay')).not.toHaveClass(/active/);
+  expect(await worker(), 'the worker is still open').toBe('nav-over');
+  // The browser's own Back, or a swipe, does the same.
+  await page.evaluate(i => { _nav.inputAt = Date.now(); (window as any).openBoardDetail(i); }, id);
+  await over();
+  await page.goBack();
+  await expect(page.locator('#board-detail-overlay')).not.toHaveClass(/active/);
+  expect(await worker()).toBe('nav-over');
+});
+
 test('Settings: each pane is a layer, Back walks the panes then closes Settings, and #settings= reopens a pane', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => (window as any).switchView('board'));
@@ -381,6 +427,8 @@ test('Social: a section is a layer, and Back returns to the calendar', async ({ 
     if (await side.count()) { await side.first().click(); return; }
     const sel = page.locator('#sq-sec-pick');
     await sel.click();
+    // A person's choice is input of its own; selectOption's change event is not a trusted one.
+    await page.evaluate(() => { _nav.inputAt = Date.now(); });
     await sel.selectOption(v);
   };
   await pick('review');
@@ -481,6 +529,43 @@ test('a dialog closes on Back and goes nowhere else; a dialog closed by its butt
   await settled(page);
   await browserBack(page);
   await expect.poll(() => page.evaluate(() => (window as any).eval('activeView'))).toBe('board');
+});
+
+// A link is a new entry, and it was read as the dialog's Back: the dialog closed
+// and the link opened nothing. Seen as a person's link that kept the open
+// sequence, and as cards that stayed shut right after a dialog.
+test('a link opened over a dialog, or just as one closes, opens its place; a reload just as one closes loads', async ({ page, browserName }) => {
+  await boot(page);
+  await settled(page);
+  const view = () => page.evaluate(() => (window as any).eval('activeView'));
+  const dialog = async () => {
+    page.evaluate(() => { (window as any).showConfirm('Navigate test?', 'OK'); });
+    await expect(page.locator('#modal-backdrop')).toHaveClass(/open/);
+    await page.waitForFunction(() => history.state && history.state.amuxModal === 1);
+  };
+  await dialog();
+  await page.evaluate(() => { location.hash = '#view=scheduler'; });
+  await expect.poll(view, { message: 'a link over an open dialog' }).toBe('scheduler');
+  if (await page.locator('#modal-backdrop.open').count()) await page.locator('#modal-btns .btn', { hasText: 'Cancel' }).click();
+  await settled(page);
+
+  // At once, as code that closes a dialog and opens a link does; and 65 ms later, just
+  // after the dialog's Back was sent. Safari drops a link in those few milliseconds itself.
+  for (const [ms, tab] of (browserName === 'webkit' ? [[0, 'board']] : [[0, 'board'], [65, 'scheduler']]) as [number, string][]) {
+    await dialog();
+    await page.evaluate(([ms, tab]) => new Promise<void>(done => {
+      (document.querySelector('#modal-btns .btn') as HTMLElement).click();
+      const go = () => { location.hash = '#view=' + tab; done(); };
+      if (ms) setTimeout(go, ms as number); else go();
+    }), [ms, tab] as const);
+    await expect.poll(view, { message: `a link ${ms} ms after a dialog closed` }).toBe(tab);
+    await settled(page);
+  }
+
+  await dialog();
+  await page.evaluate(() => { (window as any).__before = 1; (document.querySelector('#modal-btns .btn') as HTMLElement).click(); });
+  await page.reload();
+  expect(await page.evaluate(() => (window as any).__before), 'the page loaded again').toBeUndefined();
 });
 
 test('Apps: managing an app and its tabs are layers, Back walks them, and a reload keeps the tab', async ({ page, request }, info) => {
