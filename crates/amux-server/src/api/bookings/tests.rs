@@ -49,6 +49,19 @@ async fn a_guest_books_moves_and_cancels_and_the_time_follows() {
 }
 
 #[tokio::test]
+async fn the_page_promises_an_invitation_only_when_google_sends_one() {
+    let app = routes().with_state(test_state());
+    let slug = event(&app, json!({"place": "meet"})).await;
+    for (account, invite, want) in [("", true, false), ("me@example.com", false, false), ("me@example.com", true, true)] {
+        let set = json!({"name": "Me", "welcome": "", "account": account, "invite": invite, "check": []});
+        let (s, r) = call(&app, "PUT", "/api/bookings/settings", P, Some(set)).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        let (_, r) = call(&app, "GET", &format!("/pub/book/api/type/{slug}"), P, None).await;
+        assert_eq!(r["host"]["invites"], want, "{account} {invite}");
+    }
+}
+
+#[tokio::test]
 async fn many_guests_at_once_get_one_booking() {
     let app = routes().with_state(test_state());
     let slug = event(&app, json!({})).await;

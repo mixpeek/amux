@@ -87,3 +87,21 @@ test('hours change what can be booked, and a page that is off is closed', async 
   await expect(page.locator(`[data-type="${made.slug}"] [role=switch]`)).toHaveAttribute('aria-checked', 'false');
   expect((await page.request.get('/pub/book/api/type/' + made.slug)).status()).toBe(404);
 });
+
+test('with no calendar chosen, nobody is promised an invitation or a video link', async ({ page }, info) => {
+  await open(page);
+  const made = await page.evaluate(async (n: string) => (await (window as any).AmuxKit.call('/api/bookings/types', 'POST', { name: n, place: 'meet', active: true, notice: 0 })).type, 'Video ' + info.project.name + Date.now().toString(36));
+  const guest = await page.context().newPage();
+  await guest.goto(new URL('/pub/book/' + made.slug, page.url()).href);
+  await expect(guest.locator('h1')).toHaveText(made.name);
+  await expect(guest.locator('body')).toContainText('Google Meet');
+  await expect(guest.locator('body')).not.toContainText('invitation');
+  await pickFirst(guest);
+  await guest.locator('[name=name]').fill('Ada Guest');
+  await guest.locator('[name=email]').fill('ada@example.com');
+  await guest.getByRole('button', { name: 'Book it' }).click();
+  await expect(guest.locator('h1')).toHaveText("You're booked");
+  await expect(guest.locator('body')).toContainText('will send you the Google Meet link');
+  await open(page, 'meetings');
+  await expect(page.locator('[data-meeting]', { hasText: made.name })).toContainText('The guest got no invitation and no video link.');
+});

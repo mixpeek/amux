@@ -16,6 +16,9 @@ Calendly's job done inside amux.
 
 - **One booking per time.** Google is read first. The free times are then worked out again inside
   the database write that stores the booking, and amux has one writer.
+- **The page promises only what will happen.** It says an invitation is coming only
+  when a calendar is chosen and invitations are on. A meeting on no calendar says so
+  in Meetings, and can be put on one later.
 - **A calendar that cannot be read books nothing.** The page says to try again.
 - **A booking is kept even if Google refuses the event.** The meeting shows why, with a button to
   try again.

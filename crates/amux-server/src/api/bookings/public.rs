@@ -83,7 +83,8 @@ fn shown(t: &EventType) -> Value {
         "place_detail": if t.place == "place" { t.place_detail.as_str() } else { "" }, "questions": t.questions, "guests": t.guests, "seats": t.rules.seats, "then": t.then})
 }
 fn host(s: &Settings) -> Value {
-    json!({"name": s.name, "welcome": s.welcome})
+    // Whether Google writes to the guest. Without it the page must not promise an invitation.
+    json!({"name": s.name, "welcome": s.welcome, "invites": !s.account.is_empty() && s.invite})
 }
 
 async fn home(State(st): State<AppState>) -> Res<Json<Value>> {

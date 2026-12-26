@@ -29,11 +29,14 @@
   const hour = t => f(t, { hour: 'numeric', minute: '2-digit' });
   const long = (a, b) => f(a, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) + ', ' + hour(a) + ' to ' + hour(b);
   const mins = m => m % 60 ? (m > 60 ? Math.floor(m / 60) + ' hr ' : '') + (m % 60) + ' min' : m / 60 + ' hr';
-  const where = t => ({ meet: 'Google Meet, link in your invitation', phone: 'Phone call', link: 'Online, link in your invitation' })[t.place] || t.place_detail || 'In person';
+  const where = (t, host) => {
+    const online = { meet: 'Google Meet', link: 'Online' }[t.place];
+    return online ? online + (host.invites ? ', link in your invitation' : '') : t.place === 'phone' ? 'Phone call' : t.place_detail || 'In person';
+  };
 
   const side = (d, extra, back) => h('div', { className: 'side' }, back && h('button', { onclick: back, 'aria-label': 'Back' }, '←'),
     d.host.name && h('p', { className: 'dim' }, d.host.name), h('h1', {}, d.type.name),
-    h('ul', {}, h('li', {}, mins(d.type.minutes)), h('li', {}, where(d.type)), d.type.seats > 1 && h('li', {}, 'Group event'), extra),
+    h('ul', {}, h('li', {}, mins(d.type.minutes)), h('li', {}, where(d.type, d.host)), d.type.seats > 1 && h('li', {}, 'Group event'), extra),
     d.type.about && h('p', { className: 'about dim' }, d.type.about));
 
   // Pick a day, then a time. `done(at)` gets the start.
@@ -111,7 +114,7 @@
   function done(d, b, manage) {
     show(h('div', { className: 'card done' }, h('h1', {}, "You're booked"), h('p', {}, b.event + (d.host.name ? ' with ' + d.host.name : '')), h('p', { className: 'when' }, long(b.starts, b.ends)), h('p', { className: 'dim' }, tz.replace(/_/g, ' ')),
       b.meet && h('p', {}, h('a', { href: b.meet }, 'Google Meet link')), !b.meet && b.place_detail && h('p', {}, b.place_detail),
-      h('p', { className: 'dim' }, b.invited ? 'A calendar invitation is on its way to ' + b.email + '.' : 'Keep this page: it is your record of the booking.'),
+      h('p', { className: 'dim' }, b.invited && d.host.invites ? 'A calendar invitation is on its way to ' + b.email + '.' : (b.place === 'meet' && !b.meet ? (d.host.name || 'Your host') + ' will send you the Google Meet link. ' : '') + 'Keep this page: it is your record of the booking.'),
       h('p', {}, h('a', { href: manage }, 'Change or cancel'))));
   }
 
@@ -132,7 +135,7 @@
     const d = await api('home');
     document.title = d.host.name ? 'Book time with ' + d.host.name : 'Book a time';
     show(h('div', { className: 'list' }, h('div', {}, h('h1', {}, d.host.name || 'Book a time'), h('p', { className: 'dim about' }, d.host.welcome)),
-      d.types.length ? d.types.map(t => h('a', { className: 'card', href: '/pub/book/' + t.slug }, h('b', {}, t.name), h('div', { className: 'dim' }, mins(t.minutes) + ' · ' + where(t)))) : h('p', { className: 'dim' }, 'Nothing to book right now.')));
+      d.types.length ? d.types.map(t => h('a', { className: 'card', href: '/pub/book/' + t.slug }, h('b', {}, t.name), h('div', { className: 'dim' }, mins(t.minutes) + ' · ' + where(t, d.host)))) : h('p', { className: 'dim' }, 'Nothing to book right now.')));
   }
 
   async function poll(id) {
