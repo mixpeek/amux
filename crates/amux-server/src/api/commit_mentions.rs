@@ -147,12 +147,35 @@ fn ids_in_text(text: &str, known: &BTreeSet<&str>) -> BTreeSet<String> {
     found
 }
 
+/// What a scan reads: the checkout's HEAD and the remote's main line.
+///
+/// HEAD alone missed almost everything (2026-12-25). Workers land from their own
+/// worktrees, so nobody advances the shared checkout: it was 674 commits behind
+/// main, and capture-reconcile closed nothing while 22 open cards had a landed
+/// commit citing them. The remote-tracking ref is shared by every worktree of
+/// the repo, so each push refreshes it here.
+async fn scan_refs(repo: &str) -> Vec<&'static str> {
+    let mut refs = vec!["HEAD"];
+    for r in ["refs/remotes/origin/main", "refs/remotes/origin/master"] {
+        let known = git_output(repo, &["rev-parse", "--verify", "--quiet", r])
+            .await
+            .is_some_and(|o| o.status.success());
+        if known {
+            refs.push(r);
+            break;
+        }
+    }
+    refs
+}
+
 /// One bounded `git log` per repo. Returns (sha, subject, ids).
 async fn scan_repo(repo: &str, ids: &BTreeSet<&str>) -> (Vec<CommitHit>, bool) {
     let mut hits: Vec<CommitHit> = Vec::new();
     let fmt = format!("--format=%H{UNIT}%s{UNIT}%B{REC}");
     let max = format!("--max-count={MAX_SCANNED_COMMITS}");
-    let Some(out) = git_output(repo, &["log", "--no-merges", &max, &fmt]).await else {
+    let mut args = vec!["log", "--no-merges", &max, &fmt];
+    args.extend(scan_refs(repo).await);
+    let Some(out) = git_output(repo, &args).await else {
         return (hits, true);
     };
     if !out.status.success() {
@@ -440,6 +463,35 @@ mod tests {
 
     fn known<'a>(v: &'a [&'a str]) -> BTreeSet<&'a str> {
         v.iter().copied().collect()
+    }
+
+    // A worker lands from its own worktree, so the shared checkout's HEAD stays
+    // behind. The scan has to see what is on main, or finished cards never close.
+    #[tokio::test]
+    async fn a_commit_on_main_is_found_when_the_checkout_is_behind_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_str().unwrap().to_string();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(["-C", &repo, "-c", "user.name=t", "-c", "user.email=t@example.test"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "feat: x", "-m", "Amux-Request: MSG-7"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let k = known(&["MSG-7"]);
+        assert_eq!(scan_repo(&repo, &k).await.0.len(), 1, "HEAD and main agree: found once");
+        git(&["update-ref", "HEAD", &base]);
+        let (hits, _) = scan_repo(&repo, &k).await;
+        assert_eq!(hits.len(), 1, "the checkout is behind main: {hits:?}");
+        git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        assert!(scan_repo(&repo, &k).await.0.is_empty(), "no remote: HEAD alone still scans");
     }
 
     // The bug this guards is a filter that matches too much: without a boundary

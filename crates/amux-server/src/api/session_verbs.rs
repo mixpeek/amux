@@ -36074,10 +36074,39 @@ fn commit_task_refs(subject: &str) -> Vec<String> {
         .collect()
 }
 
+/// Message ids in a commit's `Amux-Request` trailer values, in order, once each.
+fn commit_request_ids(trailers: &str) -> Vec<i64> {
+    let mut seen = std::collections::HashSet::new();
+    trailers
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(|t| t.strip_prefix("MSG-")?.parse::<i64>().ok())
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
+/// The live cards those messages belong to (`cmd_history.card_id`).
+fn cards_for_requests(conn: &rusqlite::Connection, ids: &[i64]) -> rusqlite::Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "SELECT i.id FROM cmd_history h JOIN issues i ON i.id=h.card_id \
+         WHERE h.id=?1 AND i.deleted IS NULL AND COALESCE(i.archived,0)=0",
+    )?;
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        for card in st.query_map([id], |r| r.get::<_, String>(0))?.flatten() {
+            if !out.contains(&card) {
+                out.push(card);
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Default)]
 struct CommitArtifactScan {
     full_sha: Option<String>,
     subject: Option<String>,
+    /// Owner messages the commit cites in its `Amux-Request` trailer.
+    requests: Vec<i64>,
     files: Vec<String>,
     measured: bool,
     why_unmeasured: Option<&'static str>,
@@ -36139,6 +36168,15 @@ async fn read_commit_artifacts(dir: &str, sha: &str) -> CommitArtifactScan {
         full_sha.clone(),
     ])
     .await;
+    let requests = git(vec![
+        "show".into(),
+        "-s".into(),
+        "--format=%(trailers:key=Amux-Request,valueonly)".into(),
+        full_sha.clone(),
+    ])
+    .await
+    .map(|t| commit_request_ids(&t))
+    .unwrap_or_default();
     let files = git(vec![
         "diff-tree".into(),
         "--no-commit-id".into(),
@@ -36162,6 +36200,7 @@ async fn read_commit_artifacts(dir: &str, sha: &str) -> CommitArtifactScan {
         (Some(subject), Some(files)) => CommitArtifactScan {
             full_sha: Some(full_sha),
             subject: Some(subject),
+            requests,
             files,
             measured: true,
             why_unmeasured: None,
@@ -36224,6 +36263,7 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
     let subject_tasks = commit_task_refs(&authoritative_subject);
     let full_sha = scan.full_sha.clone().unwrap_or_else(|| sha.clone());
     let files = scan.files.clone();
+    let requests = scan.requests.clone();
     let scan_measured = scan.measured;
     let why_unmeasured = scan.why_unmeasured;
     let authoritative_subject_w = authoritative_subject.clone();
@@ -36241,7 +36281,7 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
         Unattached,
         Refused(StatusCode, Value),
         Attached {
-            task: String,
+            tasks: Vec<String>,
             source: &'static str,
             artifacts: Vec<crate::db::artifact_store::ArtifactRow>,
         },
@@ -36259,7 +36299,18 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
             )?;
             active.extend(stmt.query_map([&session], |r| r.get::<_, String>(0))?.flatten());
 
-            let (issue_id, source) = if !reported_task.is_empty() {
+            // NEVER A GUESS (owner, 2026-12-25). A commit that named nothing used to
+            // go to the worker's only in-flight card. Over 14 days that rule made 970
+            // of 980 links: 45 could be confirmed from the commit's own Amux-Request
+            // trailer and 528 cited a different message. One open card collected 594
+            // unrelated files. The trailer names the message, and the message names
+            // its card, so that is the link; without either the commit stays unlinked.
+            let cited = if reported_task.is_empty() && subject_tasks.is_empty() {
+                cards_for_requests(conn, &requests)?
+            } else {
+                Vec::new()
+            };
+            let (targets, source) = if !reported_task.is_empty() {
                 if !subject_tasks.is_empty() && !subject_tasks.contains(&reported_task) {
                     *outcome_w.lock().expect("commit-report outcome poisoned") = Some(
                         CommitReportOutcome::Refused(
@@ -36274,9 +36325,9 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
                     );
                     return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
                 }
-                (reported_task.clone(), "body")
+                (vec![reported_task.clone()], "body")
             } else if subject_tasks.len() == 1 {
-                (subject_tasks[0].clone(), "subject")
+                (vec![subject_tasks[0].clone()], "subject")
             } else if subject_tasks.len() > 1 {
                 *outcome_w.lock().expect("commit-report outcome poisoned") = Some(
                     CommitReportOutcome::Refused(
@@ -36290,9 +36341,9 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
                     ),
                 );
                 return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
-            } else if active.len() == 1 {
-                (active[0].clone(), "unique-in-flight")
-            } else if active.is_empty() {
+            } else if !cited.is_empty() {
+                (cited, "request")
+            } else if !requests.is_empty() || active.len() <= 1 {
                 *outcome_w.lock().expect("commit-report outcome poisoned") =
                     Some(CommitReportOutcome::Unattached);
                 return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
@@ -36311,62 +36362,67 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
                 );
                 return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
             };
-            let Some(task) = crate::db::board_store::get_issue(conn, &issue_id)? else {
-                *outcome_w.lock().expect("commit-report outcome poisoned") = Some(
-                    CommitReportOutcome::Refused(
-                        StatusCode::NOT_FOUND,
-                        json!({
-                            "error": "commit names a task that does not exist",
-                            "code": "commit_task_missing",
-                            "task_id": issue_id,
-                        }),
-                    ),
+            let mut events = Vec::new();
+            let mut captured = Vec::new();
+            for issue_id in &targets {
+                let Some(task) = crate::db::board_store::get_issue(conn, issue_id)? else {
+                    *outcome_w.lock().expect("commit-report outcome poisoned") = Some(
+                        CommitReportOutcome::Refused(
+                            StatusCode::NOT_FOUND,
+                            json!({
+                                "error": "commit names a task that does not exist",
+                                "code": "commit_task_missing",
+                                "task_id": issue_id,
+                            }),
+                        ),
+                    );
+                    return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
+                };
+                let ts = chrono::Local::now().format("%H:%M");
+                let capture_desc = format!(
+                    "automatically captured by commit-report from {session}; task selected by {source}"
                 );
-                return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
-            };
-            let ts = chrono::Local::now().format("%H:%M");
-            let capture_desc = format!(
-                "automatically captured by commit-report from {session}; task selected by {source}"
-            );
-            let refs = files_w
-                .iter()
-                .cloned()
-                .chain(std::iter::once(full_sha_w.clone()))
-                .collect::<Vec<_>>();
-            let artifacts = crate::db::artifact_store::insert_captured_refs(
-                conn,
-                &issue_id,
-                refs,
-                &capture_desc,
-                now_i64(),
-            )?;
-            let new_log = format!(
-                "{}\n`{ts}` commit {full_sha_w} — {authoritative_subject_w}{shape_note}",
-                task.log.as_deref().unwrap_or("").trim_end()
-            )
-                .trim()
-                .to_string();
-            conn.execute(
-                "UPDATE issues SET log=?, rev=COALESCE(rev,0)+1, updated=? WHERE id=?",
-                rusqlite::params![new_log, now_i64(), &issue_id],
-            )?;
-            let mut events = vec![crate::db::PendingEvent {
-                entity_type: amux_core::revision::EntityType::Other("issue".into()),
-                entity_id: issue_id.clone(),
-                mutation: amux_core::revision::MutationKind::Updated,
-                payload: None,
-            }];
-            events.extend(artifacts.iter().map(|artifact| crate::db::PendingEvent {
-                entity_type: amux_core::revision::EntityType::Other("artifact".into()),
-                entity_id: artifact.id.clone(),
-                mutation: amux_core::revision::MutationKind::Created,
-                payload: None,
-            }));
+                let refs = files_w
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(full_sha_w.clone()))
+                    .collect::<Vec<_>>();
+                let artifacts = crate::db::artifact_store::insert_captured_refs(
+                    conn,
+                    issue_id,
+                    refs,
+                    &capture_desc,
+                    now_i64(),
+                )?;
+                let new_log = format!(
+                    "{}\n`{ts}` commit {full_sha_w} — {authoritative_subject_w}{shape_note}",
+                    task.log.as_deref().unwrap_or("").trim_end()
+                )
+                    .trim()
+                    .to_string();
+                conn.execute(
+                    "UPDATE issues SET log=?, rev=COALESCE(rev,0)+1, updated=? WHERE id=?",
+                    rusqlite::params![new_log, now_i64(), issue_id],
+                )?;
+                events.push(crate::db::PendingEvent {
+                    entity_type: amux_core::revision::EntityType::Other("issue".into()),
+                    entity_id: issue_id.clone(),
+                    mutation: amux_core::revision::MutationKind::Updated,
+                    payload: None,
+                });
+                events.extend(artifacts.iter().map(|artifact| crate::db::PendingEvent {
+                    entity_type: amux_core::revision::EntityType::Other("artifact".into()),
+                    entity_id: artifact.id.clone(),
+                    mutation: amux_core::revision::MutationKind::Created,
+                    payload: None,
+                }));
+                captured.extend(artifacts);
+            }
             *outcome_w.lock().expect("commit-report outcome poisoned") = Some(
                 CommitReportOutcome::Attached {
-                    task: issue_id,
+                    tasks: targets,
                     source,
-                    artifacts,
+                    artifacts: captured,
                 },
             );
             Ok(crate::db::WriteOutcome {
@@ -36387,14 +36443,14 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
         .take();
     match result {
         Some(CommitReportOutcome::Attached {
-            task,
+            tasks,
             source,
             artifacts,
         }) => {
             tracing::info!(
                 marker = "commit_report_task_exact",
                 session = %name,
-                task = %task,
+                task = %tasks.join(","),
                 task_source = source,
                 sha = %full_sha,
                 artifacts_captured = artifacts.len(),
@@ -36404,7 +36460,8 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
             );
             j200(json!({
                 "ok": true,
-                "attached": task,
+                "attached": tasks.first(),
+                "attached_all": tasks,
                 "task_source": source,
                 "sha": full_sha,
                 "artifacts_captured": artifacts.len(),
@@ -36435,7 +36492,7 @@ pub(crate) async fn commit_report_verb(state: &AppState, name: &str, body: &Valu
                 marker = "commit_report_unattached",
                 session = %name,
                 sha = %full_sha,
-                "commit-report found no explicit task and no unique in-flight card"
+                "commit-report left the commit unlinked: it names no card and cites no message that has one"
             );
             j200(json!({
                 "ok": true,

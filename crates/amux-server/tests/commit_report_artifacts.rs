@@ -246,3 +246,60 @@ async fn no_explicit_task_with_multiple_current_cards_refuses_to_guess() {
         );
     }
 }
+
+/// Owner, 2026-12-25: one in-flight card had collected 594 files from its
+/// worker's other work, because an uncited commit went to the only open card.
+#[tokio::test]
+async fn a_commit_goes_to_the_card_of_the_message_it_cites_and_never_to_a_guess() {
+    let repo = init_repo();
+    let lane = "commit-by-request";
+    let app = app(lane, repo.path());
+    let asked = create_card(&app, lane, "the card the message made", "todo").await;
+    let only_open = create_card(&app, lane, "the only card in flight", "doing").await;
+    // Only the owner may add an owner row over the API, so the fixture writes it.
+    let db = rusqlite::Connection::open(home().join(format!("{lane}.sqlite"))).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    db.execute(
+        "INSERT INTO cmd_history (text, type, session, ts, origin, card_id) VALUES (?1, 'user', ?2, ?3, '', ?4)",
+        rusqlite::params!["please build the scheduler page", lane, 1_798_000_000_000_i64, asked],
+    )
+    .unwrap();
+    let msg = db.last_insert_rowid();
+
+    let commit = |file: &str, message: String| {
+        std::fs::write(repo.path().join(file), "x\n").unwrap();
+        git(repo.path(), &["add", file]);
+        git(repo.path(), &["commit", "-q", "-m", &message]);
+        git(repo.path(), &["rev-parse", "HEAD"])
+    };
+    let report = |sha: String| {
+        let (app, dir) = (app.clone(), repo.path().to_path_buf());
+        async move {
+            request(
+                &app,
+                "POST",
+                &format!("/api/sessions/{lane}/commit-report"),
+                Some(json!({"sha": sha, "subject": "x", "dir": dir})),
+                lane,
+            )
+            .await
+        }
+    };
+
+    let (st, r) = report(commit("a.txt", format!("feat: page\n\nAmux-Request: MSG-{msg}"))).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["attached"], json!(asked), "{r}");
+    assert_eq!(r["task_source"], json!("request"), "{r}");
+
+    // A message nobody carded, and no message at all: both stay unlinked.
+    for (file, body) in [
+        ("b.txt", "fix: other\n\nAmux-Request: MSG-999999".to_string()),
+        ("c.txt", "fix: cites nothing".to_string()),
+    ] {
+        let (st, r) = report(commit(file, body)).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(r["attached"], Value::Null, "{r}");
+    }
+    let (_, d) = request(&app, "GET", &format!("/api/board/{only_open}"), None, lane).await;
+    assert_eq!(d["artifacts"], json!([]), "the open card collected other work: {d}");
+}
