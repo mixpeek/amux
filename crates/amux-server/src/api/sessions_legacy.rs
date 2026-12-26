@@ -3343,10 +3343,12 @@ impl FleetSignals {
                     // Name each lane's background jobs, with their age: one more
                     // `ps`, and only for the Bash-tool shells found above.
                     let shells = claude_shell_pids(&pane_roots, out);
-                    let pids: Vec<&str> = shells.values().flatten().map(String::as_str).collect();
-                    if !pids.is_empty() {
+                    if shells.values().any(|pids| !pids.is_empty()) {
                         let mut c = std::process::Command::new("ps");
-                        c.args(["-o", "pid=,etime=,args=", "-p", &pids.join(",")])
+                        // The whole list, of which only the shells' rows are read: on macOS
+                        // `ps -p` with two or more pids costs 12 times as much (0.95 s of
+                        // CPU against 0.08 s, 2026-12-26).
+                        c.args(["-axo", "pid=,etime=,args="])
                             .stdout(std::process::Stdio::piped())
                             .stderr(std::process::Stdio::null());
                         if let Some(args_out) = run_bounded(c, probe_budget(), "ps/jobs") {

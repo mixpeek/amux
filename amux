@@ -11434,6 +11434,9 @@ _land_slot_live() { # <slot target>: 0 while the process it names runs
 # _LAND_SCAN to one " <name> <target> <live|gone|unread>" line per symlink.
 # "unread" is a live pid whose start time ps did not report because ps itself
 # did not run (this shell's own row is missing): nothing is reclaimed on that.
+# The ps lists EVERY process and awk keeps ours: on macOS `ps -p` with two or more
+# pids costs 12 times the full list (0.95 s of CPU against 0.08 s, 2,776 processes,
+# 2026-12-26), and 27 of them were running at any moment.
 _land_slot_scan() {
   local l name tgt pid st pids="$$" links="" rows nl=$'\n' got
   _LAND_SCAN=""
@@ -11445,7 +11448,7 @@ _land_slot_scan() {
   done <<< "$(exec ls -l "$1" 2>/dev/null)"
   [ -n "$links" ] || return 0
   rows="$nl"
-  while read -r pid st; do rows="$rows$pid ${st//[!0-9A-Za-z]/}$nl"; done <<< "$(exec ps -o pid=,lstart= -p "$pids" 2>/dev/null)"
+  while read -r pid st; do rows="$rows$pid ${st//[!0-9A-Za-z]/}$nl"; done <<< "$(ps -axo pid=,lstart= 2>/dev/null | awk -v w=",$pids," 'index(w, "," $1 ",")')"
   while read -r name tgt; do
     [ -n "$name" ] || continue
     pid="${tgt%%@*}"; st=""; got=live
@@ -15882,14 +15885,15 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     # sed for every other waiter on every poll, so N waiters started about 6 x N
     # x N processes per poll. The ticket files are read with builtins. This
     # shell's own pid is in the list: if its row is missing, ps did not run, and
-    # no ticket is judged gone on that.
+    # no ticket is judged gone on that. It lists every process, which on macOS
+    # costs a twelfth of `ps -p` with two or more pids (see _land_slot_scan).
     pids=$$
     for w in "$dir"/wait-*; do
       pid=""; [ ! -f "$w" ] || { read -r pid < "$w"; } 2>/dev/null || true
       case "$pid" in ''|*[!0-9]*) ;; *) pids="$pids,$pid" ;; esac
     done
     alive=""
-    [ "$full" = 0 ] || alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
+    [ "$full" = 0 ] || alive="$nl$(ps -axo pid=,lstart= 2>/dev/null | awk -v w=",$pids," 'index(w, "," $1 ",")' || true)$nl"
     while case "$alive" in *"$nl "*) true ;; *) false ;; esac; do alive="${alive//$nl /$nl}"; done
     for w in "$dir"/wait-*; do
       [ -f "$w" ] || continue

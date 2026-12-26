@@ -140,8 +140,8 @@ pub fn sample(procs: &[Proc], panes: &HashMap<u32, String>) -> Option<ProcessSta
 
 /// `comm` says "bash"; the script it runs is the useful name.
 fn name_scripts(sources: &mut [StartSource]) {
-    let pids: Vec<String> = sources.iter().map(|s| s.pid.to_string()).collect();
-    let Ok(out) = std::process::Command::new("ps").args(["-o", "pid=,command=", "-p", &pids.join(",")]).output() else { return };
+    // The whole list: on macOS `ps -p` with two or more pids costs 12 times as much (2026-12-26).
+    let Ok(out) = std::process::Command::new("ps").args(["-axo", "pid=,command="]).output() else { return };
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Some((pid, command)) = line.trim().split_once(' ') else { continue };
         if let Some(s) = sources.iter_mut().find(|s| pid.parse() == Ok(s.pid)) {
