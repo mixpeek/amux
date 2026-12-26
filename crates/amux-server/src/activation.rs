@@ -19,6 +19,27 @@ pub fn receipt_path(exe: &Path) -> PathBuf {
     ))
 }
 
+static COMPILED: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// The commit this binary was built from, when its builder said so (AMUX_SOURCE_COMMIT, read
+/// by main.rs). The library never reads it: a commit that changes no source must compile nothing.
+pub fn set_compiled(commit: Option<&str>) {
+    let sha = commit.map(str::trim).filter(|c| {
+        let hex = c.strip_suffix("-dirty").unwrap_or(c);
+        hex.len() >= 12 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    let _ = COMPILED.set(match sha {
+        Some(c) => (c.to_owned(), format!("{}{}", &c[..12], if c.ends_with("-dirty") { "-dirty" } else { "" })),
+        None => ("unknown".to_owned(), "unknown".to_owned()),
+    });
+}
+
+/// (full, short) of [`set_compiled`], or "unknown": a deployed server's commit is in its receipt.
+pub fn compiled() -> (&'static str, &'static str) {
+    let c = COMPILED.get_or_init(|| ("unknown".to_owned(), "unknown".to_owned()));
+    (&c.0, &c.1)
+}
+
 fn is_full_sha(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -29,7 +50,7 @@ pub struct Served {
     pub full: String,
     pub short: String,
     /// "receipt": the builder's receipt names these exact bytes. "compiled":
-    /// the stamp build.rs compiled in.
+    /// what the build named itself ([`compiled`]).
     pub source: &'static str,
     /// The dashboard snapshot the receipt names (`dashboard_dir`), served in
     /// place of the embedded copy. Only a receipt for these bytes names one.
@@ -72,7 +93,7 @@ pub fn served() -> &'static Served {
         // (a test, a hand build) must not pay for reading itself there.
         let running = if receipt.is_some() { crate::build_hash() } else { String::new() };
         let mut served = served_from(receipt.as_deref(), &running,
-            env!("AMUX_BUILD_COMMIT_FULL"), env!("AMUX_BUILD_COMMIT"));
+            compiled().0, compiled().1);
         // A receipt that names a dashboard snapshot claims its commit only if
         // the snapshot is what this process serves. Otherwise it serves the
         // embedded copy and says the compiled commit, so the builder sees the
@@ -86,12 +107,12 @@ pub fn served() -> &'static Served {
                     tracing::warn!(verdict = "dashboard_snapshot_refused", dir = %dir.display(), %error,
                         receipt_commit = %served.full, measured = true, n_considered = 1,
                         "the receipt's dashboard snapshot cannot be served; serving the embedded copy as the compiled commit");
-                    served = served_from(None, "", env!("AMUX_BUILD_COMMIT_FULL"), env!("AMUX_BUILD_COMMIT"));
+                    served = served_from(None, "", compiled().0, compiled().1);
                 }
             }
         }
         tracing::info!(verdict = "served_commit_measured", commit = %served.full, source = served.source,
-            build_commit = env!("AMUX_BUILD_COMMIT_FULL"), measured = true,
+            build_commit = compiled().0, measured = true,
             "this process serves this commit");
         served
     })
@@ -200,6 +221,34 @@ mod tests {
             "same bytes re-stamped for a later commit must exec");
         stamp("not-a-sha");
         assert_eq!(Candidate::read(&exe).unwrap().skip_reason(&old, &build), Some("same_binary"));
+    }
+
+    /// Equal source must be an equal program, so nothing cargo compiles into the library or its
+    /// tests may name the commit (2026-12-26: 131 s of compile for a docs commit).
+    #[test]
+    fn the_library_never_reads_the_commit() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = std::fs::read_to_string(dir.join("build_script.rs")).unwrap();
+        for word in ["rustc-env", "rev-parse", "Command::new"] {
+            assert!(!script.contains(word), "build_script.rs has {word}: its output is compiled into every target");
+        }
+        let (mut todo, mut found, mut read) = (vec![dir.join("src")], Vec::new(), 0);
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && p != dir.join("src/main.rs") && p != dir.join("src/activation.rs") {
+                    read += 1;
+                    let s = std::fs::read_to_string(&p).unwrap();
+                    if s.contains("env!(\"AMUX_SOURCE_COMMIT") || s.contains("env!(\"AMUX_BUILD_COMMIT") {
+                        found.push(p);
+                    }
+                }
+            }
+        }
+        assert!(read > 300, "read only {read} files");
+        assert!(found.is_empty(), "{found:?} compile the commit in; use activation::compiled()");
     }
 
     #[test]

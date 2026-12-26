@@ -456,7 +456,7 @@ fn insert(conn: &Connection, r: &Row) -> rusqlite::Result<usize> {
             r.content.proposal, r.final_text, r.captured,
             if r.content.context.is_null() { "{}".to_string() } else { r.content.context.to_string() },
             r.review.to_string(), r.prior, r#"["approve","edit","reject"]"#, r.standing,
-            provider_of(&r.model), r.model, r.conversation, r.attempt, env!("AMUX_BUILD_COMMIT"),
+            provider_of(&r.model), r.model, r.conversation, r.attempt, crate::activation::served().short,
             r.trace.as_ref().map(|t| &t.0), r.trace.as_ref().map(|t| &t.1),
             r.consent.0, r.consent.1, sha(r.content.proposal.trim()), r.content.proposed_at, r.at
         ],

@@ -77,7 +77,9 @@ class CargoWorktreeProvenance(unittest.TestCase):
                 self.assertIn(f'_of_{name}', r.stdout, f'checkout {name} did not embed its own migration')
                 self.assertNotIn('_of_' + ('b' if name == 'a' else 'a'), r.stdout, f'checkout {name} embedded the other migration')
 
-    def test_detached_worktree_reuses_build_and_tracks_commits(self):
+    def test_a_commit_that_changes_no_source_compiles_only_the_binarys_name(self):
+        """The build script stamped the commit, so each one compiled the library and its tests
+        again: 131 s for a docs commit (2026-12-26)."""
         with tempfile.TemporaryDirectory(prefix='amux-provenance-test-') as temp:
             root = Path(temp)
             repo = root / 'repo'
@@ -85,59 +87,55 @@ class CargoWorktreeProvenance(unittest.TestCase):
                        GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.test',
                        GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.test',
                        CARGO_BUILD_JOBS='2')
+            env.pop('AMUX_SOURCE_COMMIT', None)
 
             def run(args, cwd=repo):
                 return subprocess.run(args, cwd=cwd, env=env, text=True,
-                                      capture_output=True, check=True, timeout=120).stdout
+                                      capture_output=True, check=True, timeout=300).stdout
 
             subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], env=env, check=True)
             crate = repo / 'crates/probe'
             (crate / 'src').mkdir(parents=True)
-            (repo / 'Cargo.toml').write_text('[workspace]\nmembers=["crates/probe"]\nresolver="2"\n')
-            (repo / '.gitignore').write_text('Cargo.lock\n')
+            (repo / 'Cargo.toml').write_text('[workspace]\nmembers=["crates/probe"]\nresolver="2"\n[profile.deploy]\ninherits="release"\n')
+            (repo / '.gitignore').write_text('Cargo.lock\ntarget\n')
             (crate / 'Cargo.toml').write_text('[package]\nname="amux-provenance-probe"\nversion="0.0.0"\nedition="2021"\n')
-            (crate / 'src/lib.rs').write_text('pub const COMMIT: &str = env!("AMUX_BUILD_COMMIT_FULL");\n')
+            (crate / 'src/lib.rs').write_text('pub fn f() {}\n')
+            (crate / 'src/main.rs').write_text('fn main() { println!("{}", option_env!("AMUX_SOURCE_COMMIT").unwrap_or("unknown")); }\n')
             self.build_script(crate)
             run(['git', 'add', '.']); run(['git', 'commit', '-qm', 'base'])
             worktree = root / 'worktree'
             run(['git', 'worktree', 'add', '-q', '--detach', str(worktree), 'HEAD'])
 
-            def build():
-                output = run(['bash', str(REPO / 'scripts/safe-cargo.sh'), 'check',
-                              '-p', 'amux-provenance-probe', '--message-format=json'], worktree)
+            def head():
+                return run(['git', 'rev-parse', 'HEAD'], worktree).strip()
+
+            def build(*args):
+                """((library fresh, binary fresh), what the binary says, its bytes)"""
+                output = run(['bash', str(REPO / 'scripts/safe-cargo.sh'), 'build', '-p', 'amux-provenance-probe',
+                              '--message-format=json', *args], worktree)
                 events = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
-                artifacts = [e for e in events if e.get('reason') == 'compiler-artifact'
-                             and e['target']['kind'] == ['lib']]
-                self.assertEqual(len(artifacts), 1, output)
-                scripts = [e for e in events if e.get('reason') == 'build-script-executed']
-                self.assertEqual(len(scripts), 1, output)
-                return artifacts[0]['fresh'], dict(scripts[0]['env'])['AMUX_BUILD_COMMIT_FULL']
+                fresh = {e['target']['kind'][0]: e['fresh'] for e in events if e.get('reason') == 'compiler-artifact'}
+                exe = next(e['executable'] for e in events if e.get('executable'))
+                return (fresh['lib'], fresh['bin']), run([exe]).strip(), Path(exe).read_bytes()
 
-            first, sha = build()
-            self.assertFalse(first)
-            self.assertEqual(sha, run(['git', 'rev-parse', 'HEAD'], worktree).strip())
-            fresh, repeat_sha = build()
-            self.assertTrue(fresh, 'unchanged detached worktree rebuilt because of a missing Git watch path')
-            self.assertEqual(repeat_sha, sha)
-            # HEAD changes without touching crate bytes must still update identity.
-            run(['git', 'commit', '--allow-empty', '-qm', 'new identity'], worktree)
-            fresh, changed_sha = build()
-            self.assertFalse(fresh)
-            self.assertNotEqual(changed_sha, sha)
-            self.assertEqual(changed_sha, run(['git', 'rev-parse', 'HEAD'], worktree).strip())
-            self.assertTrue(build()[0], 'unchanged new commit rebuilt again')
-            # Packed branches have no loose ref file: tracking a nonexistent one
-            # would recreate the same rebuild loop outside detached worktrees.
-            run(['git', 'switch', '-qc', 'feature/provenance'], worktree)
-            run(['git', 'pack-refs', '--all', '--prune'], worktree)
-            build()
-            self.assertTrue(build()[0], 'packed branch rebuilt without changes')
-            run(['git', 'commit', '--allow-empty', '-qm', 'packed branch advanced'], worktree)
-            fresh, branch_sha = build()
-            self.assertFalse(fresh)
-            self.assertEqual(branch_sha, run(['git', 'rev-parse', 'HEAD'], worktree).strip())
-            self.assertTrue(build()[0])
+            fresh, said, _ = build()
+            self.assertEqual((fresh, said), ((False, False), head()))
+            self.assertEqual(build()[0], (True, True), 'an unchanged checkout was built again')
+            run(['git', 'commit', '--allow-empty', '-qm', 'docs only'], worktree)
+            fresh, said, _ = build()
+            self.assertEqual((fresh, said), ((True, False), head()), 'a commit compiled the library again, or the binary kept the old name')
+            (worktree / 'crates/probe/src/lib.rs').write_text('pub fn f() {}\npub fn g() {}\n')
+            self.assertEqual(build()[1], head() + '-dirty')
+            run(['git', 'commit', '-qam', 'source'], worktree)
 
+            # The builder's deploy build names nothing: the same source is the same bytes at any commit.
+            env['AMUX_CARGO_DEPLOY_TURN'] = '1'
+            _, said, first = build('--profile', 'deploy')
+            self.assertEqual(said, 'unknown')
+            run(['git', 'commit', '--allow-empty', '-qm', 'docs again'], worktree)
+            fresh, _, second = build('--profile', 'deploy')
+            self.assertEqual(fresh, (True, True), 'a commit with no source change compiled a deploy')
+            self.assertEqual(first, second)
 
 if __name__ == '__main__':
     unittest.main()
