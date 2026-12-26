@@ -85,7 +85,7 @@ test('one active worker marks exactly its claimed card as Working now', async ({
 
     await page.goto('/');
     await page.locator('#tab-board').click();
-    await page.locator('#board-search').fill(`worker:${worker}`);
+    await page.locator('#as-board').fill(`worker:${worker}`);
     await expect(page.locator('.board-card-live-label')).toHaveCount(1, { timeout: 15_000 });
     await expect(page.locator(`.board-card[data-id="${claimed}"] .board-card-live-label`)).toHaveText('Working now');
     for (const id of cards.filter(id => id !== claimed)) {

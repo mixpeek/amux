@@ -7,7 +7,7 @@ const sv=fs.readFileSync('crates/amux-server/src/api/session_verbs.rs','utf8');
 const bl=fs.readFileSync('crates/amux-server/src/api/board_lifecycle.rs','utf8');
 test('the worker Board tab has a config container and _peekBoardPolicySync renders all toggles',()=>{
  assert.match(html,/id="peek-board-config"/);
- assert.match(app,/function renderPeekIssues\(\) \{\n  _renderPeekIssuesBody\(\);\n  _peekBoardPolicySync\(\);/);
+ assert.match(app,/function renderPeekIssues\(\) \{\n  _peekIssuesInitSearch\(\);\n  _renderPeekIssuesBody\(\);\n  _peekBoardPolicySync\(\);/);
  assert.match(app,/_PEEK_BOARD_ALL_CONFIGS/);
  assert.match(app,/field: 'auto_drain_backlog'/);
  assert.match(app,/field: 'board_force_adherence'/);

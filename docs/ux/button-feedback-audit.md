@@ -160,6 +160,10 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Type | `_bwType` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + (o.worker_active ? | `_bwWatch` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Save | `_calEditorSave` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
+| app.js | … | `_calGoto` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | Next month | `_calMiniStep` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | Previous month | `_calMiniStep` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | ‹ Calendars | `_calSideRender` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Transfer to me | `_callsControl` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | … … | `_callsControl` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Approve | `_callsDecide` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -597,6 +601,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Move to\u2026 | `_fselMove` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Send to workers | `_fvAnnSend` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Delete | `_gcalDelete` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | Only | `_gcalOnly` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | ${l} | `_gcalRsvp` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | … | `_gmAct` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | … | `_gmAct` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -642,7 +647,6 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Back to the conversation | `_homeCloseDetails` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Details | `_homeDetails` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | home-dir | `_homeDirPick` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
-| index.html | Clear search | `_homeFindClear` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Actions | `_homeMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | New | `_homeNew` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + | `_homeOpenFromPeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1544,8 +1548,6 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | remove | `removeMember` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Remove attachment | `removePeekFile` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${_icon(x)} | `render` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | button | `renderBoard` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | button | `renderPeekIssues` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Reset | `resetBranding` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | … Reset | `resetGroupView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Reset counters | `resetTokenStats` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -1902,12 +1904,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | + Create | `_calEditorOpen` | onclick |
 | app.js | Duplicate | `_calEditorOpen` | onclick |
 | app.js | Edit | `_calEditorOpen` | onclick |
-| app.js | … | `_calGoto` | onclick |
-| app.js | Next month | `_calMiniStep` | onclick |
-| app.js | Previous month | `_calMiniStep` | onclick |
 | app.js | button | `_calOpenHit` | onclick |
 | app.js | Close | `_calPanelClose` | onclick |
-| app.js | ‹ Calendars | `_calSideRender` | onclick |
 | app.js | Close | `_callsClose` | onclick |
 | app.js | … | `_callsFilterSet` | onclick |
 | app.js | Copy code | `_chatCopy` | onclick |
@@ -2030,7 +2028,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Clear selection | `_fselClear` | onclick |
 | app.js | Remove this comment | `_fvAnnRemove` | onclick |
 | app.js | … ) + items.length +  comment…  … | `_fvAnnToggleList` | onclick |
-| app.js | Only | `_gcalOnly` | onclick |
 | index.html | div | `_gitDiffBack` | onclick |
 | app.js | … | `_gmBack` | onclick |
 | index.html | Compose (c) | `_gmCompose` | onclick |

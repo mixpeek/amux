@@ -63,10 +63,10 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
 
     // A search that leaves the open chat out of the rows keeps its header working.
     if (!phone) {
-      await page.locator('#home-find').fill('zebra');
+      await page.locator('#as-home').fill('zebra');
       await expect(page.locator('#home-list')).toContainText('Nothing matches');
       await expect(page.locator('#chatx-title')).toHaveText('what crates does the workspace have?');
-      await page.locator('#home-find').fill('');
+      await page.locator('#as-home').fill('');
     }
 
     // Rename, through the shared prompt.

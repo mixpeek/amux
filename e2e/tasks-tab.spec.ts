@@ -64,7 +64,7 @@ test('Tasks lists the tasks a worker took on, in order, and a task opens its car
   await page.locator('#tab-tasks').click();
   await expect(page.locator('#tasks-view')).toBeVisible();
   const fetched = page.waitForResponse(r => r.url().includes('/api/task-history?') && r.url().includes('q=' + nonce));
-  await page.locator('#tasks-search').fill(nonce);
+  await page.locator('#as-tasks').fill(nonce);
   await fetched;
 
   // The peer's task matches the nonce too (the timeline below needs its
@@ -125,7 +125,7 @@ test('Tasks lists the tasks a worker took on, in order, and a task opens its car
 
   // Search reaches the message text and shows where it hit; Names does not.
   const hit = page.waitForResponse(r => r.url().includes('/api/task-history?') && r.url().includes('in=all'));
-  await page.locator('#tasks-search').fill('during the second task ' + nonce);
+  await page.locator('#as-tasks').fill('during the second task ' + nonce);
   await hit;
   await expect(items).toHaveCount(1, { timeout: 15000 });
   await expect(items.nth(0).locator('.task-title')).toHaveText('Second task ' + nonce);
@@ -141,7 +141,7 @@ test('Tasks lists the tasks a worker took on, in order, and a task opens its car
 
   // Timeline: the worker's lane holds both tasks; a bar opens its task in the list.
   await page.locator('#tab-tasks').click();
-  await page.locator('#tasks-search').fill(nonce);
+  await page.locator('#as-tasks').fill(nonce);
   await page.locator('#tasks-mode button[data-mode="timeline"]').click();
   const lane = page.locator('#tasks-list .tl-row[data-lane="' + seed.worker + '"]');
   await expect(lane.locator('.tl-bar')).toHaveCount(2, { timeout: 15000 });
@@ -248,6 +248,6 @@ test("a worker's Tasks tab lists its tasks newest first, with links, never its m
   const box = await items.nth(0).locator('.task-row').boundingBox();
   expect(box!.height, 'a 44px touch row').toBeGreaterThanOrEqual(44);
   // Search here covers messages too.
-  await panel.locator('#peek-tasks-search').fill('reminder');
+  await panel.locator('#as-peek-tasks').fill('reminder');
   await expect.poll(() => urls.some(u => u.includes('q=reminder') && u.includes('in=all'))).toBe(true);
 });

@@ -138,9 +138,9 @@ test('the strip, filters and hotkey chip, and nothing overflows', async ({ page 
   await expect(page.locator(`.recorder-item[data-rec-id="${id}"]`)).toHaveCount(0);
   await page.locator('.rec-seg[data-f="meeting"]').click();
   await expect(page.locator(`.recorder-item[data-rec-id="${id}"]`)).toHaveCount(1);
-  await page.locator('#rec-search').fill('no such words anywhere');
+  await page.locator('#as-rec').fill('no such words anywhere');
   await expect(page.locator(`.recorder-item[data-rec-id="${id}"]`)).toHaveCount(0);
-  await page.locator('#rec-search').fill('');
+  await page.locator('#as-rec').fill('');
   await page.locator('.rec-seg[data-f="all"]').click();
   await expect(page.locator(`.recorder-item[data-rec-id="${id}"]`)).toHaveCount(1);
   const overflow = await page.locator('#record-view').evaluate((e) => e.scrollWidth - e.clientWidth);

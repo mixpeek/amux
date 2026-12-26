@@ -148,8 +148,8 @@ test('the Email tab reads, files, answers and composes mail the way Gmail does',
   expect(writes.at(-1)!.body.thread_id).toBeUndefined();
 
   // Search replaces the folder, with Gmail's syntax passed through.
-  await view.locator('#email-search').fill('from:ann has:attachment');
-  await view.locator('#email-search').press('Enter');
+  await view.locator('#as-email').fill('from:ann has:attachment');
+  await view.locator('#as-email').press('Enter');
   await expect.poll(() => lists.at(-1)).toContain('q=from%3Aann+has%3Aattachment');
   expect(lists.at(-1)).not.toContain('label=');
 });

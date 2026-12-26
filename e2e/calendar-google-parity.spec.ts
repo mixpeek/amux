@@ -65,8 +65,8 @@ test('the calendar reads, edits, answers, deletes and creates Google events the 
     await page.locator('body').press('d');
     await expect(page.locator('.fc-timeGridDay-view')).toBeVisible();
     // Search finds an event across accounts.
-    await side.locator('#cal-search').fill('dinner');
-    await side.locator('#cal-search').press('Enter');
+    await side.locator('#as-cal').fill('dinner');
+    await side.locator('#as-cal').press('Enter');
     await expect(page.locator('#cal-side .cal-result', { hasText: 'Dinner with Sam' })).toBeVisible();
     await page.locator('#cal-side').getByRole('button', { name: '‹ Calendars' }).click();
   }

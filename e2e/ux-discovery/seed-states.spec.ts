@@ -185,7 +185,7 @@ test.describe('populated installation', () => {
 
     expect(allIds).toContain('board-create-task');
     expect(allIds).toContain('board-filter-status');
-    expect(allIds).toContain('board-search');
+    expect(allIds).toContain('as-board');
     expect(allIds).toContain('schedule-daily-run');
     expect(allIds).toContain('schedule-create');
   });

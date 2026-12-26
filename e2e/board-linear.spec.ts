@@ -45,7 +45,7 @@ test('the first card is near the top, one control row, and unused columns fold i
   await page.evaluate(() => (window as any)._boardColSet('active', 'backlog', false));
   const parked = await mk(page, 'zzparkedneedle ' + Date.now(), { status: 'backlog' });
   await page.evaluate(() => (window as any).fetchBoard());
-  await page.locator('#board-search').fill('zzparkedneedle');
+  await page.locator('#as-board').fill('zzparkedneedle');
   await expect(page.locator(`#board-columns .board-card[data-id="${parked}"]`)).toBeAttached();
 });
 
@@ -91,8 +91,8 @@ test('keys: X selects the card under the pointer, S opens status, typing in a fi
   await page.keyboard.press('Escape');
   await expect(page.locator('#board-pick')).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.locator('#board-search').pressSequentially('sax');
-  await expect(page.locator('#board-search')).toHaveValue('sax');
+  await page.locator('#as-board').pressSequentially('sax');
+  await expect(page.locator('#as-board')).toHaveValue('sax');
   await expect(page.locator('#board-pick')).toHaveCount(0);
 });
 

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@tanstack/query-core": "5.102.8",
+    "espree": "^11.2.0",
     "lucide": "1.45.0",
     "xstate": "5.33.0"
   }

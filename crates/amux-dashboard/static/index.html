@@ -925,10 +925,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     </div>
     <div class="home-find-row">
-      <div class="search-wrap home-find-wrap">
-      <input type="search" id="home-find" class="home-find" placeholder="Search" aria-label="Search this list" autocomplete="off" oninput="_homeFind(this.value)">
-      <button type="button" class="search-clear" id="home-find-clear" aria-label="Clear search" title="Clear search" onclick="_homeFindClear()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-      </div>
+      <div id="home-search-slot" class="home-find-wrap"></div>
       <button type="button" id="home-new" class="home-new" aria-label="New" title="New" onclick="_homeNew()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
       <span id="home-engine-phone" class="chatx-engine"></span>
     </div>
@@ -1027,8 +1024,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="bf-chips" style="display:none;flex-wrap:wrap;gap:var(--space-1-5);"></div>
     <div class="board-search-wrap" style="flex:1;">
       <button class="btn" id="bf-add" onclick="_bfOpenMenu(event)" title="Add a filter" style="flex:0 0 auto;">+ Filter</button>
-      <input id="board-search" class="search-input" type="text" placeholder="Search or filter: is:rotting, status:doing, -worker:none" autocapitalize="off" autocorrect="off" spellcheck="false" oninput="boardSearchQuery=this.value;_boardActiveView='';_bfSyncHash();renderBoard()">
-      <button class="search-clear" onclick="document.getElementById('board-search').value='';boardSearchQuery='';_boardActiveView='';_bfSyncHash();renderBoard()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      <div id="board-search-slot" class="board-search-slot"></div>
     </div>
     <button class="btn" id="board-display-btn" data-repeatable aria-haspopup="true" aria-expanded="false" aria-controls="board-display" onclick="_boardDisplayToggle(this,'board-display')" title="Layout, order, saved views and export"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> <span id="board-layout-name">Board</span></button>
     <button class="btn primary board-new-btn" onclick="openBoardAdd('todo')"><span class="board-new-label">+ New issue</span><span class="board-new-icon">+</span></button>
@@ -1322,7 +1318,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="rec-title">Record</div>
         <div class="rec-sub ui-help">Capture conversations, get live transcripts, take notes, and send them to workers.</div>
       </div>
-      <input id="rec-search" class="input rec-search" type="search" placeholder="Search recordings" aria-label="Search recordings" oninput="_recSetQuery(this.value)">
+      <div id="rec-search-slot" class="rec-search"></div>
       <button id="rec-hotkey-chip" class="btn rec-hotkey" type="button" onclick="_recorderToggle()" title="Start or stop recording (change it in the Hotkeys tab)"><span id="rec-hotkey-combo">Alt+Shift+R</span> Start/Stop</button>
     </div>
     <!-- One strip (owner, 2026-12-23, MSG-164011). Record screen takes the
@@ -1694,10 +1690,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="gm-top email-head">
     <button class="btn gm-rail-btn" onclick="_gmRailToggle()" aria-label="Show folders" title="Folders"><svg class="ic" data-ic="menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
     <div id="email-subtabs" class="gm-acct"></div>
-    <form class="gm-search" onsubmit="event.preventDefault();_gmSearch(this.q.value)" role="search">
-      <span class="gm-search-ic" aria-hidden="true"><svg class="ic" data-ic="search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-      <input name="q" id="email-search" class="input" type="search" placeholder="Search mail" autocomplete="off" aria-label="Search mail">
-    </form>
+    <div id="email-search-slot"></div>
     <button class="btn email-about-btn" onclick="document.getElementById('email-view').classList.toggle('email-about-open')" aria-label="How Priority is ranked" title="How Priority is ranked">&#9432;</button>
   </div>
   <div class="gm-body">
@@ -1824,7 +1817,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </style>
   <div class="tasks-bar">
     <select id="tasks-worker" class="input tasks-worker" onchange="_tasksFilter('main')" aria-label="Filter by worker"><option value="">All workers</option></select>
-    <input id="tasks-search" class="input tasks-search" type="search" placeholder="Search tasks, cards and messages" aria-label="Search tasks" oninput="_tasksSearchInput('main')">
+    <div id="tasks-search-slot" class="tasks-search"></div>
     <span class="tasks-seg" id="tasks-in" role="group" aria-label="Search in"><button type="button" data-in="all" aria-pressed="true" onclick="_tasksSetSearchIn('main','all')" title="Task names, card ids and the messages each task received">Everything</button><button type="button" data-in="names" aria-pressed="false" onclick="_tasksSetSearchIn('main','names')" title="Task names only">Names</button></span>
     <span class="tasks-seg" id="tasks-mode" role="group" aria-label="View"><button type="button" data-mode="list" aria-pressed="true" onclick="_tasksSetMode('main','list')">List</button><button type="button" data-mode="timeline" aria-pressed="false" onclick="_tasksSetMode('main','timeline')" title="A lane per worker, a bar per task">Timeline</button></span>
     <select id="tasks-range" class="input" onchange="_tasksLoad('main')" aria-label="Timeline window" hidden><option value="6">Last 6h</option><option value="24" selected>Last 24h</option><option value="72">Last 3 days</option><option value="168">Last 7 days</option></select>
@@ -1848,7 +1841,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="crm-col">
     <div id="crm-head" class="crm-head"></div>
     <div id="crm-bar" class="crm-bar" role="toolbar" aria-label="CRM views and filters">
-      <input id="crm-q" class="input crm-q" type="search" placeholder="Search" aria-label="Search the CRM" oninput="_crmSearch(this.value)">
+      <div id="crm-search-slot" class="crm-q"></div>
       <div id="crm-chips" class="crm-chips"></div>
       <button class="btn primary crm-new" onclick="_crmNew()" aria-label="Add to the CRM">+ New</button>
     </div>
@@ -2033,7 +2026,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="lf-btn" data-cat="http" onclick="logsSetFilter(this,'http')">HTTP</button>
     </div>
     <div style="display:flex;gap:var(--space-1-5);align-items:center;">
-      <input id="logs-search" class="search-input input-sm" type="text" placeholder="Search..." style="width:140px;" oninput="logsSearchQuery=this.value;renderActivity()">
+      <div id="logs-search-slot" class="logs-search-slot"></div>
       <button class="btn btn-sm" title="Refresh" onclick="fetchLogs()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
       <button class="btn btn-sm" id="logs-export" title="Download what this tab shows" onclick="logsExport()">Export</button>
     </div>
@@ -2364,8 +2357,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="apps-bar">
       <div id="apps-chips" class="apps-chips" role="group" aria-label="Show"></div>
       <button id="pub-waiting" class="btn pub-waiting" hidden onclick="_pubJumpWaiting()"></button>
-      <input id="pages-search" class="input pages-search" type="search" placeholder="Search apps"
-        aria-label="Search apps" autocomplete="off" oninput="_pagesFilter(this.value)">
+      <div id="pages-search-slot" class="pages-search"></div>
     </div>
     <!-- One grid: apps waiting on you first, then every app, whatever its kind. The three lists
          keep their ids and are display:contents, so their cards are the grid's items. -->
@@ -4199,12 +4191,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn btn-sm" id="peek-board-more-btn" data-repeatable aria-haspopup="true" aria-expanded="false" aria-controls="peek-board-more" aria-label="More board actions" title="Export or clear this board" style="flex:0 0 auto;" onclick="_boardDisplayToggle(this,'peek-board-more')">&#x22EF;</button>
       <button id="piv-filter" class="btn pbt-compact btn-sm" onclick="_bfOpenMenu(event,'peek')" title="Add a filter" style="flex:0 0 auto;"><span class="pbt-text">+ Filter</span><span class="pbt-ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg></span></button>
       <span class="board-search-wrap" style="flex:1 1 160px;min-width:0;display:flex;position:relative;">
-        <input id="peek-issues-search" class="search-input" type="text" style="width:100%;min-width:0;"
-               placeholder="Search or filter: is:rotting, status:doing"
-               autocapitalize="off" autocorrect="off" spellcheck="false"
-               oninput="_peekIssuesQuery=this.value;_bfTarget='peek';_bfRenderChips();renderPeekIssues()">
-        <button class="search-clear"
-                onclick="document.getElementById('peek-issues-search').value='';_peekIssuesQuery='';_bfRenderChips();renderPeekIssues()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <div id="peek-issues-search-slot" class="peek-issues-search-slot"></div>
       </span>
       <button class="btn primary pbt-compact btn-sm" style="flex:0 0 auto;white-space:nowrap;" onclick="openBoardAdd('backlog')"><span class="pbt-text">+ New issue</span><span class="pbt-ico" aria-hidden="true">+</span></button>
     </div>
@@ -4257,7 +4244,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="peek-browser-panel" class="peek-tasks-panel bw-peek-home"></div>
   <div id="peek-tasks-panel" class="peek-tasks-panel tasks-scope row-note-host" style="padding:0;gap:0;flex-direction:column;">
     <div class="tasks-bar">
-      <input id="peek-tasks-search" class="input tasks-search" type="search" placeholder="Search this worker's tasks, cards and messages" aria-label="Search this worker's tasks" oninput="_tasksSearchInput('peek')">
+      <div id="peek-tasks-search-slot" class="tasks-search"></div>
       <span class="tasks-seg" id="peek-tasks-in" role="group" aria-label="Search in"><button type="button" data-in="all" aria-pressed="true" onclick="_tasksSetSearchIn('peek','all')" title="Task names, card ids and the messages each task received">Everything</button><button type="button" data-in="names" aria-pressed="false" onclick="_tasksSetSearchIn('peek','names')" title="Task names only">Names</button></span>
       <button type="button" class="btn" onclick="_tasksByWorker(peekSession)" title="This worker's tasks in the Tasks view, with its timeline">All tasks view</button>
       <span id="peek-tasks-count" class="tasks-count" role="status" aria-live="polite"></span>
@@ -4534,7 +4521,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="lf-btn active" id="plf-all" onclick="_peekLogsSetFilter('')">All</button>
       <button class="lf-btn" id="plf-err" onclick="_peekLogsSetFilter('errors')">Errors</button>
       <button class="lf-btn" id="plf-slow" onclick="_peekLogsSetFilter('slow')">Slow</button>
-      <input id="peek-logs-search" class="search-input input-sm" type="text" placeholder="Filter..." style="flex:1;min-width:60px;" oninput="_peekLogsSearchQ=this.value;_peekLogsRender()">
+      <div id="peek-logs-search-slot" class="peek-logs-search-slot"></div>
     </div>
     <div class="peek-tasks-list" id="peek-logs-list" style="padding:0;"></div>
   </div>

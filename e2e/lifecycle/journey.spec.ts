@@ -42,7 +42,7 @@ test('LC-BOARD: create through UI, inspect, reload, search and export exact new 
   await expect(page.locator('#bd-preview')).toContainText('preserve this exact note');
   await page.locator('#board-detail-overlay > .overlay-header').getByRole('button', { name: /Back/ }).click();
   await page.locator('#tab-board').click();
-  await page.locator('#board-search').fill(title);
+  await page.locator('#as-board').fill(title);
   await expect(page.locator('#board-columns')).toContainText(title);
   await checkpoint(page, info, '03-search-result');
   await page.locator('#board-display-btn').click();

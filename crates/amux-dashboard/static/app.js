@@ -16491,6 +16491,7 @@ async function _homeJson(path, opts) {
   } catch (_) { return { ok: false, status: 0, v: {} }; } finally { clearTimeout(t); }
 }
 async function _homeRefresh() {
+  _homeInitSearchBar();
   if (_home.mode === 'work') return _homeRenderWork();
   if (Date.now() - (_home.chatsAt || 0) > 6000) { _home.chatsAt = Date.now(); _chatxLoad().then(() => _chatxFetchCur()); }
   if (_home.pane === 'chat') {
@@ -16601,12 +16602,22 @@ function _homeFind(q) {
   _home.q = q.trim().toLowerCase();
   if (_home.mode === 'work') _homeRenderWork(); else _homeRenderList();
 }
+function _homeInitSearchBar() {
+  const slot = document.getElementById('home-search-slot');
+  if (!slot || slot.dataset.init) return;
+  slot.dataset.init = '1';
+  const sb = amuxSearch('home', {
+    placeholder: 'Search',
+    ariaLabel: 'Search this list',
+    onQuery: function(q) { _homeFind(q); },
+    debounceMs: 150,
+  });
+  slot.innerHTML = sb.renderBar();
+}
 function _homeFindClear() {
-  const f = document.getElementById('home-find');
-  if (!f) return;
-  f.value = '';
+  const sb = _amuxSearchBars['home'];
+  if (sb) { sb.setQuery(''); return; }
   _homeFind('');
-  f.focus();
 }
 function _homeNew() {
   if (_home.mode === 'work') { _home.starting = ''; _homeTerm(''); } else { _homeBack(); }
@@ -16735,7 +16746,7 @@ function _homeSetMode(m) {
   try { localStorage.setItem('amux_home_mode', _home.mode); } catch (e) { console.warn('[home] storage unwritable', e); }
   _homeCloseThread();
   _home.open = null; _home.detailsFor = null; _home.detail = null;
-  _home.q = ''; document.getElementById('home-find').value = '';
+  _home.q = ''; const _hSb = _amuxSearchBars['home']; if (_hSb) _hSb.setQuery('', true);
   document.getElementById('home-chat-body').innerHTML = '';
   _homeModePaint();
   _homeRefresh();
@@ -19599,7 +19610,7 @@ function _grpOpenBoard(g) {
   switchView('board');
   setTimeout(() => {
     boardSearchQuery = 'group:' + g;
-    const inp = document.getElementById('board-search');
+    const inp = document.getElementById('as-board');
     if (inp) inp.value = boardSearchQuery;
     _boardActiveView = '';
     _bfSyncHash(); renderBoard();
@@ -19664,7 +19675,7 @@ function _grpGoto(g, where) {
     switchView('board');
     setTimeout(() => {
       boardSearchQuery = label ? 'group:' + label : '';
-      const inp = document.getElementById('board-search');
+      const inp = document.getElementById('as-board');
       if (inp) inp.value = boardSearchQuery;
       _boardActiveView = '';
       _bfSyncHash(); renderBoard();
@@ -22629,7 +22640,18 @@ function togglePeekIssuesAll() {
 // No worker-activity box here (owner, 2026-12-25: "Get rid of this in the
 // board"): the page is already that worker's, its header says Working, and the
 // card it is on says Working now. The strip stays on the global board only.
+function _peekIssuesInitSearch() {
+  if (_amuxSearchBars['peek-issues']) return;
+  amuxSearch('peek-issues', {
+    placeholder: 'Search or filter: is:rotting, status:doing',
+    ariaLabel: 'Search or filter this worker\'s board',
+    onQuery(q) { _peekIssuesQuery = q; _bfTarget = 'peek'; _bfRenderChips(); renderPeekIssues(); },
+  });
+  const slot = document.getElementById('peek-issues-search-slot');
+  if (slot && !slot.querySelector('.search-wrap')) slot.innerHTML = _amuxSearchBars['peek-issues'].renderBar();
+}
 function renderPeekIssues() {
+  _peekIssuesInitSearch();
   _renderPeekIssuesBody();
   _peekBoardPolicySync();
 }
@@ -23123,7 +23145,18 @@ function _peekLogsSetFilter(f) {
   _peekLogsRender();
 }
 
+function _peekLogsInitSearch() {
+  if (_amuxSearchBars['peek-logs']) return;
+  amuxSearch('peek-logs', {
+    placeholder: 'Filter...',
+    ariaLabel: 'Filter request logs',
+    onQuery(q) { _peekLogsSearchQ = q; _peekLogsRender(); },
+  });
+  const slot = document.getElementById('peek-logs-search-slot');
+  if (slot && !slot.querySelector('.search-wrap')) slot.innerHTML = _amuxSearchBars['peek-logs'].renderBar();
+}
 function _peekLogsRender() {
+  _peekLogsInitSearch();
   const el = document.getElementById('peek-logs-list');
   if (!el) return;
   let evts = _peekLogsEvents.slice();
@@ -40693,7 +40726,7 @@ function amuxSearch(id, config) {
     sb.query = inp.value;
     const wrap = document.getElementById('as-wrap-' + id);
     if (wrap) wrap.classList.toggle('has-value', !!sb.query);
-    if (config.onQuery) config.onQuery(sb.query);
+    if (!config.enterToSearch && config.onQuery) config.onQuery(sb.query);
     sb._runFilterSearches();
   };
 
@@ -40749,11 +40782,19 @@ function amuxSearch(id, config) {
     inp.placeholder = active ? active.placeholder : (config.placeholder || 'Search...');
   };
 
+  sb._submit = function() {
+    if (config.onSubmit) config.onSubmit(sb.query);
+    else if (config.onQuery) config.onQuery(sb.query);
+  };
+
   sb.renderBar = function() {
-    return `<div class="search-wrap" id="as-wrap-${id}">
+    const cls = 'search-wrap' + (config.wrapClass ? ' ' + config.wrapClass : '');
+    const kd = config.enterToSearch ? ` onkeydown="if(event.key==='Enter'){event.preventDefault();_amuxSearchBars['${id}']._submit()}"` : '';
+    return `<div class="${cls}" id="as-wrap-${id}">
+      ${config.iconHtml || ''}
       <input class="search-input" id="as-${id}" type="text" placeholder="${esc(config.placeholder || 'Search...')}"
         autocomplete="off" autocorrect="off" spellcheck="false"
-        oninput="_amuxSearchBars['${id}'].onInput()"
+        oninput="_amuxSearchBars['${id}'].onInput()"${kd}
         aria-label="${esc(config.ariaLabel || config.placeholder || 'Search')}">
       <button class="search-clear" aria-label="Clear search" onclick="_amuxSearchBars['${id}'].clear()">
         ${_icon('x')}
@@ -51062,6 +51103,7 @@ function _gmFit() {
 window.addEventListener('resize', () => { if (activeView === 'email') _gmFit(); });
 async function _emailLoad() {
   _gmFit();
+  _emailInitSearch();
   const host = document.getElementById('email-list');
   if (!host) return;
   // Accounts come from the SAME place the Connectors tab reads, so a mailbox
@@ -51103,6 +51145,21 @@ async function _emailLoad() {
   return _gmLoadThreads();
 }
 
+function _emailInitSearch() {
+  const slot = document.getElementById('email-search-slot');
+  if (!slot || _amuxSearchBars['email']) return;
+  const sb = amuxSearch('email', {
+    placeholder: 'Search mail',
+    ariaLabel: 'Search mail',
+    enterToSearch: true,
+    wrapClass: 'gm-search',
+    iconHtml: '<span class="gm-search-ic" aria-hidden="true">' + _icon('search') + '</span>',
+    onSubmit: function(q) { _gmSearch(q); },
+    onQuery: function(q) { _gmSearch(q); },
+  });
+  slot.innerHTML = sb.renderBar();
+}
+
 function _emailRenderSubtabs() {
   const el = document.getElementById('email-subtabs');
   if (!el) return;
@@ -51123,7 +51180,8 @@ function _emailPick(a) {
 }
 function _emailFolderPick(f) {
   _emailFolder = f; _gm.q = '';
-  const s = document.getElementById('email-search'); if (s) s.value = '';
+  const sb = _amuxSearchBars['email'];
+  if (sb) sb.setQuery('', true);
   _gmResetPaging(); _gmRailToggle(false); _emailLoad();
 }
 function _gmResetPaging() {
@@ -51890,7 +51948,7 @@ function _gmKeydown(e) {
   let handled = true;
   switch (k) {
     case 'c': _gmCompose(); break;
-    case '/': { const s = document.getElementById('email-search'); if (s) s.focus(); break; }
+    case '/': { const s = document.getElementById('as-email'); if (s) s.focus(); break; }
     case 'g': _gm.gPending = true; setTimeout(() => { _gm.gPending = false; }, 1500); break;
     case 'j': if (!gmail) { handled = false; break; } if (_gm.open) _gmStep(1); else moveCursor(1); break;
     case 'k': if (!gmail) { handled = false; break; } if (_gm.open) _gmStep(-1); else moveCursor(-1); break;
@@ -58492,6 +58550,16 @@ let boardEditStatus = 'todo';
 let lastBoardJSON = '';
 let lastStatusesJSON = '';
 let boardSearchQuery = '';
+function _boardInitSearch() {
+  if (_amuxSearchBars['board']) return;
+  amuxSearch('board', {
+    placeholder: 'Search or filter: is:rotting, status:doing, -worker:none',
+    ariaLabel: 'Search or filter board',
+    onQuery(q) { boardSearchQuery = q; _boardActiveView = ''; _bfSyncHash(); renderBoard(); },
+  });
+  const slot = document.getElementById('board-search-slot');
+  if (slot && !slot.querySelector('.search-wrap')) slot.innerHTML = _amuxSearchBars['board'].renderBar();
+}
 // Restore a shared #bq= filter link before the first render (AMUX-2151).
 window.addEventListener('DOMContentLoaded', () => { try { _bfRestoreHash(); _bfRenderChips(); } catch(e) {} });
 let _boardDragId = null;
@@ -60661,6 +60729,17 @@ function _crmEditing() {
 }
 
 
+function _crmInitSearch() {
+  if (_amuxSearchBars['crm']) return;
+  amuxSearch('crm', {
+    placeholder: 'Search',
+    ariaLabel: 'Search the CRM',
+    onQuery(q) { _crmSearch(q); },
+    debounceMs: 250,
+  });
+  const slot = document.getElementById('crm-search-slot');
+  if (slot && !slot.querySelector('.search-wrap')) slot.innerHTML = _amuxSearchBars['crm'].renderBar();
+}
 function _crmSearch(v) {
   _crm.q = v.trim(); _crm.limit = _CRM_PAGE;
   clearTimeout(_crm.timer);
@@ -60791,6 +60870,7 @@ function _putKids(el, html) {
   el.replaceChildren(...kids.map(k => { const n = old.findIndex(o => o._src === k._src); return n < 0 ? k : old.splice(n, 1)[0]; }));
 }
 function _crmRender() {
+  _crmInitSearch();
   const chips = document.getElementById('crm-chips'), list = document.getElementById('crm-list'), note = document.getElementById('crm-note');
   if (!chips || !list) return;
   const nav = document.getElementById('crm-nav'), head = document.getElementById('crm-head');
@@ -60823,8 +60903,12 @@ function _crmRender() {
   if (_crm.view === 'deals') h += _CRM_STAGES.map(st => chip('stage', st, st, _crm.stage === st, (s.stages || {})[st] || null)).join('');
   _putKids(chips, h);
   note.textContent = _crm.err;
-  const q = document.getElementById('crm-q');
-  if (q) q.placeholder = 'Search ' + ((_CRM_VIEWS.find(x => x[0] === _crm.view) || [])[1] || '').toLowerCase();
+  const sb = _amuxSearchBars['crm'];
+  if (sb) {
+    const viewLabel = ((_CRM_VIEWS.find(x => x[0] === _crm.view) || [])[1] || '').toLowerCase();
+    sb.config.placeholder = 'Search ' + viewLabel;
+    sb._updatePlaceholder();
+  }
   _crmDetailIdle();
   const rows = _crm.data[_crm.view];
   const sel = (kind, id) => _crm.open && _crm.open.kind === kind && _crm.open.id === id ? ' on' : '';
@@ -64987,6 +65071,16 @@ let _logsFilter = '';
 let _logsSubtab = 'activity';
 let logsSearchQuery = '';
 let _logsTimer = null;
+function _logsInitSearch() {
+  if (_amuxSearchBars['logs']) return;
+  amuxSearch('logs', {
+    placeholder: 'Search...',
+    ariaLabel: 'Search activity logs',
+    onQuery(q) { logsSearchQuery = q; renderActivity(); },
+  });
+  const slot = document.getElementById('logs-search-slot');
+  if (slot && !slot.querySelector('.search-wrap')) slot.innerHTML = _amuxSearchBars['logs'].renderBar();
+}
 
 const _LOG_TYPE_CFG = {
   board:   {icon:(_icon('clipboard-list')), color:'color-mix(in srgb, var(--green) 66%, var(--shade))',        label:'Board'},
@@ -65149,6 +65243,7 @@ function _logsActivityVisible() {
 }
 
 function renderActivity() {
+  _logsInitSearch();
   const el = document.getElementById('logs-activity-body');
   if (!el) return;
   const evts = _logsActivityVisible();
@@ -68740,7 +68835,7 @@ function _bfRestoreHash() {
   try {
     if (location.hash.startsWith('#bq=')) {
       boardSearchQuery = decodeURIComponent(location.hash.slice(4));
-      const inp = document.getElementById('board-search');
+      const inp = document.getElementById('as-board');
       if (inp) inp.value = boardSearchQuery;
     }
   } catch (e) {}
@@ -68772,12 +68867,12 @@ function _bfRemoveTerm(idx) {
   const next = kept.join(' ');
   if (peek) {
     _peekIssuesQuery = next;
-    const pinp = document.getElementById('peek-issues-search');
+    const pinp = document.getElementById('as-peek-issues');
     if (pinp) pinp.value = next;
     _bfRenderChips(); renderPeekIssues();
   } else {
     boardSearchQuery = next;
-    const inp = document.getElementById('board-search');
+    const inp = document.getElementById('as-board');
     if (inp) inp.value = next;
     _bfSyncHash(); renderBoard();
   }
@@ -68788,13 +68883,13 @@ let _bfTarget = 'board';
 function _bfAppend(token) {
   if (_bfTarget === 'peek') {
     _peekIssuesQuery = ((_peekIssuesQuery || '').trim() + ' ' + token).trim();
-    const pinp = document.getElementById('peek-issues-search');
+    const pinp = document.getElementById('as-peek-issues');
     if (pinp) pinp.value = _peekIssuesQuery;
     _bfCloseMenu(); _bfRenderChips(); renderPeekIssues();
     return;
   }
   boardSearchQuery = ((boardSearchQuery || '').trim() + ' ' + token).trim();
-  const inp = document.getElementById('board-search');
+  const inp = document.getElementById('as-board');
   if (inp) inp.value = boardSearchQuery;
   _boardActiveView = '';
   _bfCloseMenu(); _bfSyncHash(); renderBoard();
@@ -69053,14 +69148,14 @@ function _boardViewsSave() {
 function _boardApplyView(id) {
   const v = _BOARD_BUILTIN_VIEWS.concat(_boardViews).find(x => x.id === id);
   _boardActiveView = (_boardActiveView === id) ? '' : id;   // tap again to clear
-  const box = document.getElementById('board-search');
+  const box = document.getElementById('as-board');
   const q = _boardActiveView ? (v ? v.q : '') : '';
   if (box) box.value = q;
   boardSearchQuery = q;
   renderBoard();
 }
 async function _boardSaveCurrentView() {
-  const q = ((document.getElementById('board-search') || {}).value || '').trim();
+  const q = ((document.getElementById('as-board') || {}).value || '').trim();
   if (!q) { showToast('Nothing to save — type a query first'); return; }
   // Not window.prompt(): a blocking dialog in a PWA is a dead end on iOS.
   const ok = await showFormModal('Save view',
@@ -69077,7 +69172,7 @@ function _boardDeleteView(id, ev) {
   if (ev) ev.stopPropagation();
   _boardViews = _boardViews.filter(v => v.id !== id);
   if (_boardActiveView === id) { _boardActiveView = ''; boardSearchQuery = '';
-    const b = document.getElementById('board-search'); if (b) b.value = ''; }
+    const b = document.getElementById('as-board'); if (b) b.value = ''; }
   _boardViewsSave().then(renderBoard);
 }
 // Live count per view, so a chip reads "Rotting 43" and you can see the shape
@@ -69702,7 +69797,7 @@ function _boardSetTab(tab) {
   _boardSelClear();
   boardOwnerFilter = t.owner;
   boardSearchQuery = t.q; _boardActiveView = '';
-  document.getElementById('board-search').value = t.q;
+  document.getElementById('as-board').value = t.q;
   _bfSyncHash(); renderBoard();
   const host = document.getElementById('board-columns');
   if (host) host.scrollLeft = 0;
@@ -70808,6 +70903,7 @@ function exportBoard(fmt) {
 }
 
 function renderBoard() {
+  _boardInitSearch();
   _boardEnsureFull();
   // Skip re-render while a drag is in progress — queue it for when drag ends
   if (document.body.classList.contains('board-dragging')) { _boardRenderPending = true; return; }
@@ -71051,7 +71147,7 @@ function _bfToggleToken(token) {
   const parts = (boardSearchQuery || '').trim().split(/\s+/).filter(Boolean);
   if (!parts.includes(token)) { _bfAppend(token); return; }
   boardSearchQuery = parts.filter(p => p !== token).join(' ');
-  const inp = document.getElementById('board-search');
+  const inp = document.getElementById('as-board');
   if (inp) inp.value = boardSearchQuery;
   _boardActiveView = '';
   _bfSyncHash(); renderBoard();
@@ -73952,11 +74048,19 @@ function _calSideRender() {
   document.getElementById('calendar-view')?.classList.toggle('cal-has-side', on);
   if (was !== on && _fcInstance) setTimeout(() => _fcInstance && _fcInstance.updateSize(), 0);
   if (!on) return;
-  const q = (document.getElementById('cal-search')?.value) || _calSearchQ || '';
+  if (!_amuxSearchBars['cal']) {
+    amuxSearch('cal', { placeholder: 'Search events', ariaLabel: 'Search events', onQuery() {} });
+  }
+  const calSb = _amuxSearchBars['cal'];
   side.innerHTML = '<button class="btn primary cal-create" onclick="_calEditorOpen({})">+ Create</button>'
     + _calMiniHtml()
-    + '<input class="input cal-search" id="cal-search" type="search" placeholder="Search events" aria-label="Search events" value="' + esc(q) + '" onkeydown="if(event.key===\'Enter\')_calSearch(this.value)">'
+    + '<div id="cal-search-slot">' + calSb.renderBar() + '</div>'
     + (_calSearchHits ? _calSearchHtml() : '<div class="cal-side-list">' + _calPanelHtml() + '</div>');
+  const _calInp = document.getElementById('as-cal');
+  if (_calInp) {
+    _calInp.value = _calSearchQ || '';
+    if (!_calInp._calBound) { _calInp._calBound = true; _calInp.addEventListener('keydown', e => { if (e.key === 'Enter') _calSearch(_calInp.value); }); }
+  }
 }
 let _calSearchQ = '', _calSearchHits = null;
 async function _calSearch(q) {
@@ -73979,7 +74083,7 @@ async function _calSearch(q) {
 }
 function _calSearchHtml() {
   if (_calSearchHits === 'loading') return '<p class="ui-help">Searching…</p>';
-  const back = '<button class="btn cal-search-back" onclick="_calSearchHits=null;_calSearchQ=\'\';_calSideRender()">‹ Calendars</button>';
+  const back = '<button class="btn cal-search-back" onclick="_calSearchHits=null;_calSearchQ=\'\';var _cs=_amuxSearchBars[\'cal\'];if(_cs)_cs.setQuery(\'\',true);_calSideRender()">‹ Calendars</button>';
   if (!_calSearchHits.length) return back + '<p class="ui-help">No events match.</p>';
   return back + '<ul class="cal-results">' + _calSearchHits.map(e => '<li><button class="cal-result" onclick="_calOpenHit(\'' + escJs(e.id) + '\',\'' + escJs(String(e.start_time || '')) + '\')"><b>'
     + esc(e.title) + '</b><span class="ui-help">' + esc(e.start_time ? new Date(e.start_time).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
@@ -74009,7 +74113,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'j' || k === 'n') _fcInstance.next();
   else if (k === 'k' || k === 'p') _fcInstance.prev();
   else if (k === 'c') _calEditorOpen({});
-  else if (k === '/') { const s = document.getElementById('cal-search'); if (!s) return; s.focus(); }
+  else if (k === '/') { const s = document.getElementById('as-cal'); if (!s) return; s.focus(); }
   else if (k === '?') showAlert('Calendar shortcuts\n\nc  create an event\nt  today\nj or n  next\nk or p  previous\nd  day   w  week   m  month   y  year\na  schedule   x  4 days\n/  search');
   else return;
   e.preventDefault();
@@ -87242,6 +87346,7 @@ function _tasksParams(sc, extra) {
 // first). A newer load supersedes an older one still in flight (seq).
 async function _tasksLoad(sc, toEnd) {
   sc = sc || 'main';
+  _tasksInitSearch(sc);
   const s = _tasksScopes[sc];
   if (sc === 'peek') {
     const w = (typeof peekSession !== 'undefined' && peekSession) || '';
@@ -87411,12 +87516,28 @@ function _tasksFilter(sc) {
   sc = sc || 'main';
   const s = _tasksScopes[sc];
   if (!s.fixed) s.worker = (_tasksEl(sc, 'worker') || {}).value || '';
-  s.q = ((_tasksEl(sc, 'search') || {}).value || '').trim();
+  const sbId = sc === 'main' ? 'tasks' : 'peek-tasks';
+  const sb = _amuxSearchBars[sbId];
+  s.q = sb ? sb.query.trim() : ((_tasksEl(sc, 'search') || {}).value || '').trim();
   s.open.clear();
   _tasksLoad(sc, true);
 }
 const _tasksSearchT = {};
 function _tasksSearchInput(sc) { clearTimeout(_tasksSearchT[sc]); _tasksSearchT[sc] = setTimeout(() => _tasksFilter(sc), 300); }
+function _tasksInitSearch(sc) {
+  sc = sc || 'main';
+  const s = _tasksScopes[sc];
+  const id = sc === 'main' ? 'tasks' : 'peek-tasks';
+  if (_amuxSearchBars[id]) return;
+  amuxSearch(id, {
+    placeholder: s.fixed ? "Search this worker's tasks, cards and messages" : 'Search tasks, cards and messages',
+    ariaLabel: 'Search tasks',
+    onQuery(q) { _tasksSearchInput(sc); },
+    debounceMs: 300,
+  });
+  const slot = document.getElementById(id + '-search-slot');
+  if (slot && !slot.querySelector('.search-wrap')) slot.innerHTML = _amuxSearchBars[id].renderBar();
+}
 // Search names only, or names, cards and messages (the default).
 // A .row-note panel (app.css) floats over the tab's content, so a click
 // elsewhere or Escape closes it, as any popover does.
@@ -87431,7 +87552,8 @@ function _tasksSetSearchIn(sc, where) {
   const s = _tasksScopes[sc];
   s.searchIn = where === 'names' ? 'names' : 'all';
   document.querySelectorAll('#' + s.prefix + 'in button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.in === s.searchIn)));
-  const inp = _tasksEl(sc, 'search');
+  const sbId = sc === 'main' ? 'tasks' : 'peek-tasks';
+  const inp = document.getElementById('as-' + sbId) || _tasksEl(sc, 'search');
   if (inp) inp.placeholder = s.searchIn === 'names' ? 'Search task names' : (s.fixed ? "Search this worker's tasks, cards and messages" : 'Search tasks, cards and messages');
   if (s.q) _tasksFilter(sc);
 }
@@ -87464,7 +87586,7 @@ async function _tasksReveal(session, ts) {
   s.worker = session; s.q = '';
   const sel = _tasksEl('main', 'worker');
   if (sel) { if (![...sel.options].some(o => o.value === session)) sel.add(new Option(session, session)); sel.value = session; }
-  const inp = _tasksEl('main', 'search'); if (inp) inp.value = '';
+  if (_amuxSearchBars['tasks']) _amuxSearchBars['tasks'].setQuery('', true); else { const inp = _tasksEl('main', 'search'); if (inp) inp.value = ''; }
   try {
     const d = await (await fetch(API + '/api/task-history?' + _tasksParams('main', { limit: 1, locate: ts }), { headers: _authHeaders() })).json();
     const idx = Number(d.locate_index || 0);
@@ -88209,6 +88331,7 @@ async function _screensEnter() {
 }
 function _screensLeave() { if (window.AmuxScreens) window.AmuxScreens.leave(); }
 async function _pagesEnter() {
+  _pagesInitSearch();
   const h = window._viewParams || location.hash;
   window._viewParams = null;
   const deep = /[#&](open|add-internal|app)=/.test(h);
@@ -88447,6 +88570,18 @@ function _pubPreviews(root) {
   _pubPreviewObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { _pubPreviewObs.unobserve(e.target); load(e.target); } }), { rootMargin: '200px' });
   boxes.forEach(b => _pubPreviewObs.observe(b));
 }
+// ── Pages/Apps search (using amuxSearch) ─────────────────────────────────────
+function _pagesInitSearch() {
+  if (_amuxSearchBars['pages']) return;
+  const slot = document.getElementById('pages-search-slot');
+  if (!slot) return;
+  const sb = amuxSearch('pages', {
+    placeholder: 'Search apps',
+    ariaLabel: 'Search apps',
+    onQuery: function(q) { _pagesFilter(q); },
+  });
+  slot.innerHTML = sb.renderBar();
+}
 // Search across pages, apps and files: hides what does not match.
 function _pagesFilter(q) {
   const t = String(q || '').trim().toLowerCase();
@@ -88639,8 +88774,8 @@ async function _pubList() {
   _pagesAudience();
   _appsChips();
   _pubPreviews(document.getElementById('pages-list-wrap'));
-  const q = document.getElementById('pages-search');
-  if (q && q.value) _pagesFilter(q.value);
+  const psb = _amuxSearchBars['pages'];
+  if (psb && psb.query) _pagesFilter(psb.query);
 }
 async function _pubNew(kind, prefill) {
   const titles = { internal: 'Add an app inside amux', app: 'Share an app', file: 'Share a file or folder' };
@@ -95325,6 +95460,18 @@ function _recSetFilter(f) {
   _recorderRender();
 }
 function _recSetQuery(q) { _recQuery = q || ''; _recorderRender(); }
+function _recInitSearchBar() {
+  const slot = document.getElementById('rec-search-slot');
+  if (!slot || slot.dataset.init) return;
+  slot.dataset.init = '1';
+  const sb = amuxSearch('rec', {
+    placeholder: 'Search recordings',
+    ariaLabel: 'Search recordings',
+    onQuery: function(q) { _recQuery = q || ''; _recorderRender(); },
+    debounceMs: 200,
+  });
+  slot.innerHTML = sb.renderBar();
+}
 function _recSetTab(t) {
   _recTab = t;
   document.querySelectorAll('#rec-detail .rec-tab').forEach(b => b.classList.toggle('active', b.dataset.t === t));
@@ -96060,6 +96207,7 @@ function _recorderTranscriptWords(row) {
 }
 
 async function _recorderRender() {
+  _recInitSearchBar();
   try { _recorderLocal = await _recorderList(); } catch (e) { _recorderLocal = []; }
   if (_nativeRecorderAvailable() && !_nativeRec) _nativeRecorderPost({op: 'status'});
   const on = !!_recorderLive || _nativeRecorderActive();
