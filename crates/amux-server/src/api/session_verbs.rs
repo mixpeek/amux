@@ -41220,10 +41220,20 @@ pub(crate) async fn config_patch(state: &AppState, name: &str, body: &Value) -> 
     // routine build reads them from the env file. Message reach is enforced
     // from the env file itself, never from this list.
     let tags_only = body.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "tags" || k == "tag_expires"));
-    if !tags_only {
+    if only_changes_the_model(body) {
+        // Nor does a model change: it decides nothing about who may see or reach
+        // a worker. Dropping the list made the page's next read wait for a full
+        // build, 12 to 54 s on a busy Mac and a 503 past 30 (2026-12-26).
+        crate::api::sessions_legacy::overlay_model(name);
+        crate::api::sessions_legacy::mark_sessions_list_stale();
+    } else if !tags_only {
         crate::api::sessions_legacy::invalidate_sessions_cache();
     }
     out
+}
+
+pub(crate) fn only_changes_the_model(body: &Value) -> bool {
+    body.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| matches!(k.as_str(), "provider" | "model" | "effort")))
 }
 
 /// A provider, worker-type or model change can stop and restart the worker,

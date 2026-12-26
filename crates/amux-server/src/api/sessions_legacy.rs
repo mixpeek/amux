@@ -5639,6 +5639,33 @@ pub fn overlay_session_fields(name: &str, fields: serde_json::Map<String, Value>
     }
 }
 
+/// A worker's model, effort or provider was set: lay what is stored now over the
+/// list being served. Read back, not taken from the request, so a change that was
+/// refused or only recorded for later shows as that.
+pub fn overlay_model(name: &str) {
+    let env = crate::config::parse_env_file(&amux_home().join("sessions").join(format!("{name}.env")));
+    if env.is_empty() { return }
+    overlay_session_fields(name, model_fields(&env, &load_meta(name)));
+}
+
+fn model_fields(env: &std::collections::BTreeMap<String, String>, meta: &Value) -> serde_json::Map<String, Value> {
+    let get = |k: &str| env.get(k).cloned().unwrap_or_default();
+    let provider = env.get("CC_PROVIDER").cloned().unwrap_or_else(|| "claude".into());
+    let mut f = serde_json::Map::new();
+    f.insert("flags".into(), json!(get("CC_FLAGS")));
+    f.insert("model".into(), json!(get("CC_MODEL")));
+    f.insert("model_change".into(), meta[crate::api::session_verbs::MODEL_CHANGE_KEY].clone());
+    // Unconfirmed, the row keeps what it was seen running: that is still true.
+    let running = confirmed_active_model(meta, &provider);
+    if !running.is_empty() {
+        f.insert("active_model".into(), json!(running));
+        f.insert("model_source".into(), json!("confirmed-switch"));
+        f.insert("model_confirmed_at".into(), meta["active_model_confirmed_at"].clone());
+    }
+    f.insert("provider".into(), json!(provider));
+    f
+}
+
 /// A worker's message queue changed: lay the queue as it is now over the list
 /// being served. Returns false when the queue could not be read, and then the
 /// list is dropped instead, so a reader never sees the queue from before.
@@ -13571,6 +13598,45 @@ mod config_overlay_tests {
         assert_eq!(v[0]["tags"], json!(["x"]));
         assert_eq!(v[0]["desc"], json!("d"));
         assert_eq!(v[1]["tags"], json!(["x"]));
+    }
+
+    /// A switched model shows in the list being served, which is no longer dropped for it:
+    /// every page waited for a full build and got a 503 (2026-12-26).
+    #[tokio::test]
+    async fn a_model_change_is_laid_over_the_served_list() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let lane = "overlay-model-lane";
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join(format!("sessions/{lane}.env")), "CC_DIR=\"/tmp\"\nCC_FLAGS=\"--model claude-haiku-5-5\"\n").unwrap();
+        let store = std::sync::Arc::new(crate::db::Store::open(&home.path().join("t.db")).unwrap());
+        let state = AppState { store: store.clone(), started: std::time::Instant::now(), build_hash: "test".into(),
+            auth_token: None, reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)) };
+        let out = crate::api::session_verbs::config_patch(&state, lane, &json!({"model": "claude-sonnet-5-6"})).await;
+        assert!(out.status().is_success(), "{}", out.status());
+        let f = config_overlays().lock().unwrap().get(lane).unwrap().1.clone();
+        let served = format!(r#"[{{"name":"{lane}","flags":"--model claude-haiku-5-5","active_model":"claude-haiku-5-5","desc":"d"}}]"#);
+        let rows: Vec<Value> = serde_json::from_str(&overlay_rows(&served, &[(lane.into(), f)]).unwrap()).unwrap();
+        assert!(rows[0]["flags"].as_str().unwrap().contains("claude-sonnet-5-6"), "{rows:?}");
+        assert_eq!(rows[0]["model_change"]["state"], json!("next_start"));
+        assert_eq!(rows[0]["active_model"], json!("claude-haiku-5-5"), "a stopped worker runs the new one at its next start");
+        assert_eq!(rows[0]["desc"], json!("d"));
+    }
+
+    #[test]
+    fn only_a_model_change_keeps_the_served_list() {
+        let keeps = crate::api::session_verbs::only_changes_the_model;
+        for b in [json!({"model": "x"}), json!({"effort": "max"}), json!({"provider": "codex", "model": "x"})] { assert!(keeps(&b), "{b}"); }
+        // Who may see or reach a worker: an old list must never answer for these.
+        for b in [json!({}), json!({"isolated": true}), json!({"model": "x", "tags": ["g"]}), json!({"rename": "y"})] { assert!(!keeps(&b), "{b}"); }
+    }
+
+    #[test]
+    fn a_confirmed_switch_shows_the_model_it_runs() {
+        let env = [("CC_PROVIDER".to_string(), "codex".to_string())].into();
+        let meta = json!({"active_model_confirmed":"gpt-6.3-astra","active_model_provider":"codex","active_model_confirmed_at":200,"last_started":190});
+        let f = model_fields(&env, &meta);
+        assert_eq!((&f["active_model"], &f["provider"]), (&json!("gpt-6.3-astra"), &json!("codex")));
     }
 
     /// A queued message reaches the list being served without a fleet build,
