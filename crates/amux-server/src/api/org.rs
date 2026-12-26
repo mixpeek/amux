@@ -586,6 +586,8 @@ struct MemberIdentity {
     admin: bool,
     auditor: bool,
     session: super::mfa::SessionFacts,
+    /// When this sign-in was last used, as saved (org_sessions.rs).
+    seen_at: Option<i64>,
 }
 
 impl MemberIdentity {
@@ -704,23 +706,27 @@ pub(crate) fn has_local_member_cookie(headers: &HeaderMap) -> bool {
 
 /// The member this session token belongs to now. `None`: removed, offboarded, expired or never valid.
 async fn lookup_member(state: &AppState, token: &str) -> Result<anyhow::Result<Option<MemberIdentity>>, tokio::task::JoinError> {
+    lookup_member_within(state, token, super::org_sessions::idle_secs()).await
+}
+
+/// `idle`: seconds a sign-in from an invite may go unused, 0 for no limit.
+async fn lookup_member_within(state: &AppState, token: &str, idle: i64) -> Result<anyhow::Result<Option<MemberIdentity>>, tokio::task::JoinError> {
     let (store, token) = (state.store.clone(), token.to_string());
     tokio::task::spawn_blocking(move || -> anyhow::Result<Option<MemberIdentity>> {
         let conn = store.read()?;
         Ok(conn.query_row(
-            "SELECT m.id, m.email, \
+            &format!("SELECT m.id, m.email, \
                     CASE WHEN t.id IS NOT NULL THEN t.scope_level \
                          WHEN COALESCE(m.team_id,'')='' THEN m.scope_level ELSE 'worker' END, \
                     CASE WHEN t.id IS NOT NULL THEN t.scope_name \
                          WHEN COALESCE(m.team_id,'')='' THEN m.scope_name ELSE '__invalid_team_scope__' END, \
                     COALESCE(t.id,''), COALESCE(t.name,''), COALESCE(m.role,'member'), \
                     COALESCE(i.via,'invite'), i.mfa_at IS NOT NULL, \
-                    EXISTS(SELECT 1 FROM mfa_factors f WHERE f.subject='member:'||m.email AND f.confirmed_at IS NOT NULL) \
+                    EXISTS(SELECT 1 FROM mfa_factors f WHERE f.subject='member:'||m.email AND f.confirmed_at IS NOT NULL), i.seen_at \
              FROM org_invites i JOIN org_members m ON m.id=i.used_by \
              LEFT JOIN org_teams t ON t.id=m.team_id \
-             WHERE i.token=?1 AND i.used_at IS NOT NULL \
-               AND (COALESCE(i.via,'invite')<>'sso' OR i.expires_at > ?2)",
-            rusqlite::params![&token, chrono::Utc::now().timestamp()],
+             WHERE i.token=?1 AND i.used_at IS NOT NULL AND {}", super::org_sessions::live_sql("?2", "?3")),
+            rusqlite::params![&token, chrono::Utc::now().timestamp(), idle],
             |row| {
                 let level: String = row.get(2)?;
                 let name: String = row.get(3)?;
@@ -745,6 +751,7 @@ async fn lookup_member(state: &AppState, token: &str) -> Result<anyhow::Result<O
                         mfa_ok: row.get(8)?,
                         enrolled: row.get(9)?,
                     },
+                    seen_at: row.get(10)?,
                 })
             },
         ).optional()?)
@@ -840,14 +847,19 @@ pub async fn local_member_identity(
     super::app_identity::resolve(req.headers_mut());
     req.headers_mut().remove("x-amux-user-id");
     req.headers_mut().remove("x-amux-user-email");
+    // A tailnet login proves the person on every request, so how long they were away ends nothing.
+    let mut idle = super::org_sessions::idle_secs();
     let token = match member_cookie(req.headers()).map(str::to_string) {
         Some(token) => token,
         None => match tailnet_member_token(&state, tailnet_request_facts(&req)).await {
-            Some(token) => token,
+            Some(token) => {
+                idle = 0;
+                token
+            }
             None => return next.run(req).await,
         },
     };
-    let identity = lookup_member(&state, &token).await;
+    let identity = lookup_member_within(&state, &token, idle).await;
     let member = match identity {
         Ok(Ok(Some(member))) => member,
         Ok(Ok(None)) => return match refuse_unverified_member(&state, req.method(), req.uri().path(), "no_such_member") {
@@ -876,6 +888,9 @@ pub async fn local_member_identity(
         tracing::info!(target: "amux::local_invite", verdict = "member_session_step_owed", member_id = %member.id,
             path = %req.uri().path(), "a member session owes a sign-in step");
         return refused;
+    }
+    if super::org_sessions::seen_is_old(member.seen_at, chrono::Utc::now().timestamp(), super::org_sessions::idle_secs()) {
+        super::org_sessions::seen(&state, &token).await;
     }
     req.headers_mut()
         .insert(VERIFIED_MEMBER_HEADER, HeaderValue::from_static("1"));
@@ -2986,6 +3001,28 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert_eq!(board_actor, "member:guest@example.com");
+
+        // Each request keeps the sign-in alive; one left unused past the limit is nobody's.
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let seen: Option<i64> = conn.query_row("SELECT seen_at FROM org_invites WHERE token=?1", [token], |r| r.get(0)).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        assert!(seen.is_some_and(|s| now - s < 60), "a request did not save that the sign-in was used: {seen:?}");
+        let state = AppState {
+            store: Arc::new(Store::open(&db).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let email = |m: Option<MemberIdentity>| m.map(|m| m.email);
+        let used = email(lookup_member_within(&state, token, 3600).await.unwrap().unwrap());
+        assert_eq!(used.as_deref(), Some("guest@example.com"));
+        conn.execute("UPDATE org_invites SET seen_at=?1 WHERE token=?2", rusqlite::params![now - 7200, token]).unwrap();
+        let unused = email(lookup_member_within(&state, token, 3600).await.unwrap().unwrap());
+        assert_eq!(unused, None, "a sign-in unused for longer than the limit still let its member in");
+        let no_limit = email(lookup_member_within(&state, token, 0).await.unwrap().unwrap());
+        assert_eq!(no_limit.as_deref(), Some("guest@example.com"), "with no limit it does not end by itself");
+        drop(conn);
 
         let member_id: String = rusqlite::Connection::open(&db)
             .unwrap()

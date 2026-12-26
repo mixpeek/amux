@@ -1395,6 +1395,7 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("_amux_ledger_anchor", "pruned_at", true),
     // 0164: api/mfa.rs, api/sso.rs and api/scim.rs write chrono::Utc::now().timestamp() epoch seconds.
     ("org_invites", "mfa_at", false),
+    ("org_invites", "seen_at", false),
     ("mfa_factors", "created_at", false),
     ("mfa_factors", "confirmed_at", false),
     ("mfa_factors", "locked_until", false),

@@ -25,6 +25,7 @@ const LINES: &[(&str, &str, &str)] = &[
     ("AMUX_MFA_STEP_UP", "enforce", "Risky changes ask for it again"),
     ("AMUX_LOOPBACK_TRUST", "enforce", "A program is not trusted for being on this machine"),
     ("AMUX_WORKER_IDENTITY", "enforce", "A worker proves which worker it is"),
+    ("AMUX_SESSION_HOURS", "336", "An invite sign-in ends after two weeks unused"),
 ];
 
 fn is_strict(v: Option<&str>) -> bool {
@@ -107,6 +108,15 @@ fn facts(state: &AppState) -> anyhow::Result<Facts> {
     })
 }
 
+/// Whether a line is as strict as strict asks. For a number of hours, fewer is stricter.
+fn holds(key: &str, now: Option<&str>, want: &str) -> bool {
+    if key == super::org_sessions::HOURS_ENV {
+        let hours = |v: &str| v.parse::<i64>().ok().filter(|h| *h > 0);
+        return now.and_then(hours).is_some_and(|n| hours(want).is_some_and(|w| n <= w));
+    }
+    now == Some(want)
+}
+
 fn posture(state: &AppState) -> anyhow::Result<Value> {
     let live = |k: &str| std::env::var(k).ok().map(|v| v.trim().trim_matches('"').to_ascii_lowercase()).filter(|v| !v.is_empty());
     let on = is_strict(live(ENV).as_deref());
@@ -115,13 +125,13 @@ fn posture(state: &AppState) -> anyhow::Result<Value> {
     let lines: Vec<Value> = LINES.iter().map(|(k, want, says)| {
         let now = live(k);
         let used = applies(k, &|x| live(x).is_some());
-        json!({ "setting": k, "says": says, "strict_value": want, "now": now, "used": used, "holds": used && now.as_deref() == Some(*want) })
+        json!({ "setting": k, "says": says, "strict_value": want, "now": now, "used": used, "holds": used && holds(k, now.as_deref(), want) })
     }).collect();
     let exceptions: Vec<&Value> = lines.iter().filter(|l| on && l["used"] == true && l["holds"] == false).collect();
     Ok(json!({
         "strict": on, "exceptions": exceptions, "lines": lines, "can_turn_on": stop.is_empty(), "stops": stop, "changes": tell,
         // Said here so that nobody reads "strict" as more than it is.
-        "not_covered": ["The owner's own access token still works.", "Sessions from an invite link last a year.", "A worker's credential lasts as long as the worker runs."],
+        "not_covered": ["The owner's own access token still works.", "A worker's credential lasts as long as the worker runs."],
         "measured": true, "n_considered": LINES.len(),
     }))
 }
@@ -212,6 +222,14 @@ mod tests {
         assert_eq!(f["AMUX_MFA_POLICY"], "required", "an empty line is unset");
         assert_eq!(f["AMUX_MFA_STEP_UP"], "report", "set by hand in the file");
         assert!(!f.contains_key("AMUX_WORKER_IDENTITY"), "set by hand in the process, which wins");
+    }
+
+    #[test]
+    fn a_shorter_sign_in_than_strict_asks_is_not_an_exception() {
+        let h = |v| holds("AMUX_SESSION_HOURS", v, "336");
+        assert!(h(Some("336")) && h(Some("12")));
+        assert!(!h(Some("8760")) && !h(Some("0")) && !h(Some("soon")) && !h(None));
+        assert!(holds("AMUX_MFA_POLICY", Some("required"), "required") && !holds("AMUX_MFA_POLICY", Some("off"), "required"));
     }
 
     #[test]

@@ -40,7 +40,7 @@ A regulated customer needs every one of the protections below, and today each is
 | A second factor for everyone, and again for risky actions | `AMUX_MFA_POLICY=required`, `AMUX_MFA_ENFORCE=enforce`, `AMUX_MFA_STEP_UP=enforce` | yes |
 | No trust because a program is on the same machine | `AMUX_LOOPBACK_TRUST=enforce` | yes |
 | A worker proves which worker it is | `AMUX_WORKER_IDENTITY=enforce` | yes |
-| Every session ends, and is renewed while it is used | `AMUX_SESSION_HOURS`, for invite sessions as well | company sign-in only |
+| Every session ends, and is renewed while it is used | `AMUX_SESSION_HOURS` for invites (336 unused hours), `AMUX_SSO_SESSION_HOURS` for company sign-in | yes |
 | A worker's credential ends by itself | a lifetime on the launch token, renewed while the worker runs | **no** |
 | The owner signs in like everyone else, and the long-lived owner token is off | `AMUX_OWNER_TOKEN=off` | **no** |
 | Someone turned off at the company is out at once | SCIM, and ending their open sessions with it | SCIM yes, through the sign-in door no |
@@ -60,7 +60,7 @@ A regulated customer needs every one of the protections below, and today each is
 5. SCIM and company sign-in through the sign-in door and the load balancer.
 6. The move between local and cloud.
 
-Built: step 1 (`AMUX_SECURITY`, `api/security_posture.rs`, Settings > Workspace access > Security). The rest is not.
+Built: step 1 (`AMUX_SECURITY`, `api/security_posture.rs`, Settings > Workspace access > Security) and step 2 (`AMUX_SESSION_HOURS`, `api/org_sessions.rs`). The rest is not.
 
 ## 5. How it is proved
 

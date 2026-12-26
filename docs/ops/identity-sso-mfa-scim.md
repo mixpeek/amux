@@ -20,6 +20,7 @@ Set in `server.env` (owner-only keys; a worker cannot set them):
 | `AMUX_OIDC_JIT_TEAM` | the team (id or name) such a person starts in; without it they start with no access |
 | `AMUX_OIDC_ALLOW_UNVERIFIED_EMAIL` | `1` for a provider that never sends `email_verified` (some Entra setups); reported in `/api/sso/status` |
 | `AMUX_SSO_SESSION_HOURS` | how long an SSO session lasts (12) |
+| `AMUX_SESSION_HOURS` | how long a sign-in from an invite link lasts while nobody uses it. Unset: it does not end by itself. Strict security sets 336 (two weeks). An open amux tab counts as use. Once it ends the person needs a new invite, or company sign-in |
 | `AMUX_SSO_REQUIRED` | `report` (default), `enforce` or `off` |
 
 Members sign in at `/sso/login`. What is checked: the authorization code flow with PKCE S256,

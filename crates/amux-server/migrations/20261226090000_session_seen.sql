@@ -1,0 +1,4 @@
+-- When a member's sign-in (a used org_invites row) last made a request, to the
+-- hour. A sign-in from an invite ends AMUX_SESSION_HOURS after it
+-- (api/org_sessions.rs). NULL: not seen since this column exists.
+-- ADDCOL: org_invites seen_at INTEGER
