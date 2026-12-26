@@ -254,12 +254,46 @@ class Wiring(unittest.TestCase):
         on = y[y.index("\non:"):y.index("\npermissions:")]
         self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["push"])
         self.assertIn("branches: [main]", on)
-        self.assertEqual(set(re.findall(r"runs-on: (.*)", y)), {"ubuntu-24.04-arm", "ubuntu-latest"})
+        self.assertEqual(set(re.findall(r"runs-on: (.*)", y)), {"ubuntu-24.04-arm"})
         self.assertIn("cancel-in-progress: false", y, "a busy main would stop every cold build")
         for use in re.findall(r"uses: (\S+)", y):
             self.assertRegex(use, r"@[0-9a-f]{40}$")
         self.assertNotIn("paths:", on, "a list kept here goes wrong with the next include; `needed` asks the compile")
         self.assertRegex(y, r"(?s)\n  build:\n    needs: decide\n    if: needs.decide.outputs.build == 'yes' &&")
+
+    def test_the_saved_build_takes_no_cache_and_carries_one_generation(self):
+        with open(os.path.join(ROOT, ".github/workflows/mac-server.yml")) as f:
+            self.assertNotIn("actions/cache", f.read(), "it filled the repository's caches and evicted everyone's")
+        with open(os.path.join(HERE, "mac-server-build.sh")) as f:
+            fn = re.search(r"(?ms)^superseded_generations\(\) \{.*?^\}", f.read()).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            def put(path, age):
+                p = os.path.join(d, path)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w") as f:
+                    f.write("x")
+                for q in (p, os.path.dirname(p), os.path.dirname(os.path.dirname(p))):
+                    os.utime(q, (1e9 - age, 1e9 - age))
+            for c in ("amux-server", "amux-core"):
+                put("crates/%s/Cargo.toml" % c, 0)
+                with open(os.path.join(d, "crates/%s/Cargo.toml" % c), "w") as f:
+                    f.write('[package]\nname = "%s"\n' % c)
+            deps, inc = "target/mac/deploy/deps/", "target/mac/deploy/incremental/"
+            new, old = "a" * 16, "b" * 16
+            keep = [deps + "libamux_server-%s.rlib" % new, deps + "amux_server-%s.d" % new, deps + "amux_server-%s" % ("c" * 16),
+                    deps + "libamux_core-%s.rlib" % old, deps + "libserde-%s.rlib" % old, deps + "libserde-%s.rlib" % new,
+                    inc + "amux_server-1/s-x/f", inc + "amux_server-2/s-x/f", inc + "amux_core-9/s-x/f"]
+            drop = [deps + "libamux_server-%s.rlib" % old, deps + "libamux_server-%s.rmeta" % old, deps + "amux_server-%s" % ("d" * 16),
+                    inc + "amux_server-3/s-x/f", inc + "amux_server-4/s-x/f"]
+            for p in keep:
+                put(p, 10)
+            for p in drop:
+                put(p, 900)
+            r = subprocess.run(["bash", "-c", "set -e; %s\nsuperseded_generations" % fn], cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("verdict=mac_server_generations_dropped", r.stdout)
+            self.assertEqual([p for p in keep if not os.path.exists(os.path.join(d, p))], [])
+            self.assertEqual([p for p in drop if os.path.exists(os.path.join(d, p))], [])
 
     def test_a_push_builds_exactly_when_the_compile_reads_what_it_changed(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
@@ -302,6 +336,7 @@ class Wiring(unittest.TestCase):
             self.assertEqual(push("skills/b.md", "3\n"), "yes", "a new include is known at once, with no list to edit")
             self.assertEqual(push("skills/a.md", "3\n"), "no")
             self.assertEqual(needed("0" * 40), "yes", "a push whose start is unknown is built")
+            self.assertEqual(needed(""), "yes", "nor is one that names none left out")
             self.assertEqual(push("crates/s/src/m.rs", "const B: &str = include_str!(NAME);\n"), "yes")
             self.assertEqual(push("docs/x.md", "y\n"), "yes", "a list that cannot be read is built")
 

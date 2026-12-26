@@ -8,7 +8,8 @@ name: mac-server
 #  - It runs on a push to main and on nothing else, on GitHub's own machine. Never move it
 #    to a land runner: those compile unlanded changes on volumes that persist.
 #  - What it reuses between runs is attested by this same workflow and checked before it is
-#    unpacked. Any job on main may write a cache under any key, so a key proves nothing.
+#    unpacked: a name proves nothing. It is an artifact, not a cache: at 3.35 GB a build it
+#    filled the repository's 10 GB of caches and evicted what every land borrows (2026-12-26).
 #  - The tools it downloads and the actions it runs are pinned by hash.
 #
 # No Apple SDK: the two files in scripts/mac-stubs hold function names written by hand.
@@ -51,6 +52,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read      # to find and fetch the last build
       id-token: write
       attestations: write
     env:
@@ -66,12 +68,8 @@ jobs:
           filter: blob:none
       - name: Start
         run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
-      - name: Restore the last build
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/warm
-          key: mac-server-${{ github.sha }}
-          restore-keys: mac-server-
+      - name: Fetch the last build
+        run: scripts/mac-server-build.sh fetch "$RUNNER_TEMP/warm" main
       - name: Unpack it, if this workflow made it on main
         run: scripts/mac-server-build.sh unpack "$RUNNER_TEMP/warm"
       - name: Build
@@ -104,15 +102,17 @@ jobs:
         env:
           BUNDLE: ${{ steps.warm.outputs.bundle-path }}
         run: cp "$BUNDLE" "$RUNNER_TEMP/warm/attestation.jsonl"
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          name: mac-server-warm
           path: ${{ runner.temp }}/warm
-          key: mac-server-${{ github.sha }}
-  # The repository's caches share 10 GB with every other workflow, oldest out first, so only
-  # the newest of these is kept. Its own job: the build holds no right to delete anything.
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+  # Only the newest saved build is wanted. Its own job: the build holds no right to delete.
   prune:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
       actions: write
@@ -120,7 +120,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=mac-server-&ref=refs/heads/main&sort=created_at&direction=desc&per_page=100" \
-            --jq '.actions_caches[1:][] | .id' | while read -r id; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "deleted cache $id"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mac-server-warm&per_page=100" \
+            --jq '[.artifacts[] | select(.workflow_run.head_branch == "main")] | sort_by(.created_at) | reverse | .[1:][] | select(.expired | not) | .id' \
+            | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "deleted saved build $id"
           done

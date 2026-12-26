@@ -2,16 +2,56 @@
 # The steps of .github/workflows/mac-server.yml that are more than an action call.
 #
 #   mac-server-build.sh needed <sha>   did this push change what the server is built from?
+#   mac-server-build.sh fetch <dir> <branch>  the newest saved build on that branch, into <dir>
 #   mac-server-build.sh unpack <dir>   reuse the last build in <dir>, if this workflow made it on main
 #   mac-server-build.sh build  <dir>   build the Mac server; <dir>/amux-server.zst and facts.json
 #   mac-server-build.sh pack   <dir>   this build, for the next run
 #
 # Runs on a GitHub-hosted arm64 Linux machine (the pins below are its wheels). No Apple SDK is used (scripts/mac-stubs).
 set -euo pipefail
-VERB="${1:?needed, unpack, build or pack}"; DIR="${2:?directory}"
+VERB="${1:?needed, fetch, unpack, build or pack}"; DIR="${2-}"
+[ -n "$DIR" ] || [ "$VERB" = needed ] || { echo "mac-server: $VERB needs a second argument" >&2; exit 2; }
 TARGET=aarch64-apple-darwin
 KEEP="target/$TARGET/deploy target/release target/deploy target/.rustc_info.json target/built-from"
 say() { echo "mac-server: $*"; }
+
+# cargo names a crate's files by a hash of its settings and never removes an old name's. One
+# change of names on 2026-12-26 doubled what every later run carried, 5.4 GB to 9.9 GB. Keep,
+# for each of our crates, the newest library and the newest program, and as many of its
+# incremental folders. Dropping too much costs one rebuild and nothing else.
+superseded_generations() {
+  python3 - target/*/deploy target/deploy <<'PY'
+import os, re, shutil, sys
+def size(p):
+    if not os.path.isdir(p): return os.lstat(p).st_size
+    return sum(os.lstat(os.path.join(d, f)).st_size for d, _, fs in os.walk(p) for f in fs)
+def newest(paths):
+    return max(os.lstat(q).st_mtime for p in paths for q in ([p] + ([os.path.join(p, x) for x in os.listdir(p)] if os.path.isdir(p) else [])))
+ours = {re.search(r'^name = "([^"]+)"', open(os.path.join("crates", d, "Cargo.toml")).read(), re.M).group(1).replace("-", "_")
+        for d in os.listdir("crates") if os.path.isfile(os.path.join("crates", d, "Cargo.toml"))}
+freed = 0
+for root in sys.argv[1:]:
+    deps, inc = os.path.join(root, "deps"), os.path.join(root, "incremental")
+    groups, kept = {}, {}
+    for f in os.listdir(deps) if os.path.isdir(deps) else []:
+        m = re.match(r"(?:lib)?(\w+)-([0-9a-f]{16})(?:\.|$)", f)
+        if m and m.group(1) in ours: groups.setdefault(m.groups(), []).append(os.path.join(deps, f))
+    kinds = {}
+    for (crate, h), files in groups.items():
+        kinds.setdefault((crate, any(f.endswith(".rlib") for f in files)), []).append((newest(files), files))
+    for (crate, _), gens in kinds.items():
+        gens.sort(reverse=True); kept[crate] = kept.get(crate, 0) + 1
+        for _, files in gens[1:]:
+            for f in files: freed += size(f); os.unlink(f)
+    folders = {}
+    for d in os.listdir(inc) if os.path.isdir(inc) else []:
+        c = d.rsplit("-", 1)[0]
+        if c in kept: folders.setdefault(c, []).append((newest([os.path.join(inc, d)]), os.path.join(inc, d)))
+    for c, ds in folders.items():
+        for _, d in sorted(ds, reverse=True)[kept[c]:]: freed += size(d); shutil.rmtree(d)
+print("mac-server: dropped %d MB of superseded generations verdict=mac_server_generations_dropped" % (freed >> 20))
+PY
+}
 
 case "$VERB" in
   needed)
@@ -33,6 +73,24 @@ print("\n".join(sorted({i["path"] for i in d["includes"] if not i["path"].starts
     fi
     say "build=$answer: $why verdict=mac_server_needed_$answer"
     echo "build=$answer" >> "${GITHUB_OUTPUT:-/dev/stdout}" ;;
+  fetch)
+    # The newest saved build on the branch. The branch narrows the search; `unpack` checks who
+    # really made it before using it. Eight connections: one took 51 to 95 s for 1.9 GB, eight 16 s.
+    # Without it this build is cold, not failed.
+    t=$(date +%s); branch="${3:?branch}"; mkdir -p "$DIR"; api="repos/$GITHUB_REPOSITORY/actions/artifacts"
+    id=$(gh api "$api?name=mac-server-warm&per_page=30" --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$branch\" and (.expired | not))] | sort_by(.created_at) | last | .id // empty" || true)
+    [ -n "$id" ] || { say "no saved build on $branch verdict=mac_server_fetch_none"; exit 0; }
+    url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/$api/$id/zip" || true)
+    size=$(curl -s -r 0-0 -D - -o /dev/null "$url" | tr -d '\r' | sed -nE 's/^[Cc]ontent-[Rr]ange:.*\///p' || true)
+    if [[ "$size" =~ ^[0-9]+$ ]]; then
+      part=$(( size / 8 + 1 ))
+      for i in 0 1 2 3 4 5 6 7; do curl -sf --retry 3 --max-time 300 -r "$(( i * part ))-$(( (i + 1) * part - 1 ))" -o "$DIR.part$i" "$url" & done; wait
+      cat "$DIR".part? > "$DIR.zip" 2>/dev/null || true; rm -f -- "$DIR".part?
+      if [ "$(stat -c %s "$DIR.zip")" = "$size" ] && unzip -q "$DIR.zip" -d "$DIR"; then
+        rm -f -- "$DIR.zip"; say "fetched saved build $id, $size bytes in $(( $(date +%s) - t ))s verdict=mac_server_fetched"; exit 0
+      fi
+    fi
+    rm -rf -- "${DIR:?}" "$DIR.zip"; say "WARN saved build $id could not be fetched; building cold verdict=mac_server_fetch_failed" ;;
   unpack)
     if [ ! -s "$DIR/target.tar.zst" ]; then say "nothing to reuse; this build is cold verdict=mac_server_cold"; exit 0; fi
     t=$(date +%s)
@@ -98,6 +156,7 @@ PINS
     say "built in ${built}s, $(stat -c %s "$DIR/amux-server.zst") bytes to send verdict=mac_server_built" ;;
   pack)
     rm -rf -- "${DIR:?}"; mkdir -p "$DIR"
+    superseded_generations
     # Only the newest incremental tree of each crate: cargo keeps the superseded ones.
     for d in target/*/deploy/incremental/* target/deploy/incremental/*; do
       [ -d "$d" ] || continue
