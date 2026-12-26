@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# A finished prebuild goes live before a newer commit is compiled (2026-12-26: 7 of 11
+# finished builds in 48 h were thrown away for a newer tip). The shipped launcher, builder and
+# prebuild, in a scratch HOME with its own repository, a server that reports what is
+# installed, and a compiler that, like cargo, does nothing for a source it has built.
+set -euo pipefail
+unset AMUX_DEPLOY_TARGET_DIR AMUX_URL AMUX_REMOTE_BUILD_HOST
+for v in $(compgen -v AMUX_ | grep -E '^AMUX_(CI|RS|DEPLOY|ACTIVATION|AUTHORITY|PREBUILD|BUILD)_' || true); do unset "$v"; done
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d); fails=0; HP=""
+cleanup() { [ -z "$HP" ] || { kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null; } || true; if [ "$fails" = 0 ]; then rm -rf "${TMP:?}"; else echo "kept $TMP"; tail -30 "$TMP/log" 2>/dev/null | cut -c1-220; fi; }
+trap cleanup EXIT
+ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export HOME="$TMP/home"; REPO="$TMP/repo"; INSTALL="$TMP/bin/server"
+mkdir -p "$HOME/.cargo/bin" "$HOME/.amux" "$TMP/bin" "$REPO/crates" "$REPO/scripts"
+printf '#!/bin/sh\nexit 1\n' > "$HOME/.cargo/bin/security"; chmod +x "$HOME/.cargo/bin/security"
+git init -q -b main "$REPO"
+cp "$ROOT"/scripts/{rust-auto-build.sh,rust-prebuild.sh,deploy-hosted-setting.sh} "$REPO/scripts/"
+cat > "$REPO/scripts/safe-cargo.sh" <<'EOF'
+#!/bin/bash
+d="$CARGO_TARGET_DIR/deploy"; mkdir -p "$d"; src=$(cat crates/*.rs)
+[ "$(cat "$d/src" 2>/dev/null)" = "$src" ] && exit 0
+echo "$(git rev-parse HEAD)" >> "$COMPILES"; printf '%s' "$src" > "$d/src"
+printf '#!/bin/sh\necho "%s"\n' "$(tail -1 crates/a.rs)" > "$d/amux-server"; chmod +x "$d/amux-server"
+EOF
+chmod +x "$REPO"/scripts/*.sh; printf '[workspace]\n' > "$REPO/Cargo.toml"
+commit() { # <file> <text>: a commit on main, now what origin/main names; prints it
+  printf '%s\n' "$2" > "$REPO/$1"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "$2"
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD; git -C "$REPO" rev-parse HEAD; }
+mkdir -p "$REPO/docs"
+# The server: what the receipt beside the installed binary names, or $TMP/stuck.
+PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 - "$PORT" "$INSTALL.identity.json" "$TMP/stuck" <<'PY' &
+import http.server, json, os, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        try: c = open(sys.argv[3]).read().strip() if os.path.exists(sys.argv[3]) else json.load(open(sys.argv[2]))["sha"]
+        except (OSError, ValueError): c = ""
+        b = json.dumps({"status": "ok", "commit": c[:12], "commit_full": c}).encode()
+        self.send_response(200); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+HP=$!
+printf '#!/bin/bash\nawk -v s="$1" '"'"'$1==s {v=$2} END{print v ? v : "green"}'"'"' "%s"\n' "$TMP/verdicts" > "$TMP/verdict"; chmod +x "$TMP/verdict"; : > "$TMP/verdicts"
+export COMPILES="$TMP/compiles"; : > "$COMPILES"
+E=(AMUX_SERVER_ENV=/dev/null AMUX_RS_INSTALL="$INSTALL" AMUX_RS_BUILD_STAMP="$TMP/stamp" AMUX_RS_BUILD_LOG="$TMP/log" AMUX_AUTHORITY_LOG="$TMP/log"
+   AMUX_RS_BUILD_LOCK="$TMP/lock" AMUX_RS_BUILD_PROVENANCE="$TMP/prov" AMUX_DEPLOY_SRC="$TMP/src" AMUX_DEPLOY_TARGET_DIR="$TMP/target"
+   AMUX_AUTHORITY_REPO="$REPO" AMUX_AUTHORITY_WORKTREE="$TMP/work" AMUX_RS_ACTIVATION_REF=origin/main AMUX_AUTHORITY_FETCH=0 AMUX_AUTHORITY_SELF_HEAL=0
+   AMUX_CI_VERDICT_CMD="$TMP/verdict" AMUX_CI_PUSHED_AT_DIR="$TMP/pushed" AMUX_ACTIVATION_GATE_STATE="$TMP/gate.json" AMUX_DEPLOY_LOCAL_GATE=0
+   AMUX_RS_HEALTH_URL="http://127.0.0.1:$PORT/health" AMUX_RS_RUNS_URL="http://127.0.0.1:$PORT/runs" AMUX_BUILD_MIN_FREE_GB=0 AMUX_BUILD_DEBUG_MAX_GB=999999
+   AMUX_RS_SHELL_DEFER_MAX_S=0 AMUX_RS_BUILD_COOLDOWN=0 AMUX_ACTIVATION_HEALTH_S=4 AMUX_DEPLOY_MIN_BIN_BYTES=0 AMUX_BUILD_HEARTBEAT_S=1
+   AMUX_DEPLOY_LATENCY_LOG="$TMP/latency")
+launch() { env "${E[@]}" "$@" bash "$ROOT/scripts/rust-auto-build-authority.sh" >> "$TMP/out" 2>&1 || true; }
+prebuild() { env "${E[@]}" bash "$ROOT/scripts/rust-prebuild.sh" "$REPO" "$1"; }
+live() { curl -s "http://127.0.0.1:$PORT/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit_full"])'; }
+healthy() { grep -a 'ACTIVATION HEALTHY' "$TMP/log" | sed 's/.*sha=\([0-9a-f]*\).*/\1/' | tr '\n' ' '; }
+
+for _ in $(seq 50); do curl -s "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break; sleep 0.1; done
+mkdir -p "$TMP/pushed"; M=$(commit crates/a.rs "// one"); launch
+[ "$(live)" = "$M" ] || bad "the first deploy: $(live)"
+
+# 1. A's build finishes; B, which changes the server again, is main's tip by then.
+A=$(commit crates/a.rs "// two"); prebuild "$A"; B=$(commit crates/a.rs "// three"); : > "$COMPILES"; : > "$TMP/log"
+echo $(( $(date +%s) - 900 )) > "$TMP/pushed/$A"
+launch
+[ "$(healthy)" = "$A $B " ] && ok "the finished build goes live first, then the newest commit" || bad "went live: $(healthy)"
+[ "$(cat "$COMPILES")" = "$B" ] && ok "nothing is compiled again for the finished one" || bad "compiled: $(cat "$COMPILES")"
+grep -Eq "PREBUILT $A is live push_to_live_s=9[0-9][0-9] counted from the push verdict=deploy_from_prebuild" "$TMP/log" && ok "and the log says so, with push_to_live_s" || bad "no deploy_from_prebuild line"
+[ "$("$INSTALL")" = "// three" ] && [ "$(live)" = "$B" ] || bad "the newest is not live at the end"
+
+# 2. The newest is only a restamp past the build: straight to it, one restart.
+A=$(commit crates/a.rs "// four"); prebuild "$A"; B=$(commit docs/x.md "docs"); : > "$COMPILES"; : > "$TMP/log"; launch
+[ "$(healthy)" = "$B " ] && [ ! -s "$COMPILES" ] && ok "a tip with no other source goes live directly, compiling nothing" || bad "restamp tip: live $(healthy) compiled $(cat "$COMPILES")"
+
+# 3. Red, unmerged or older than the live server: never installed.
+A=$(commit crates/a.rs "// red"); prebuild "$A"; echo "$A red" >> "$TMP/verdicts"; B=$(commit crates/a.rs "// five"); : > "$TMP/log"; launch
+[ "$(healthy)" = "$B " ] && ok "a finished build whose checks failed is not installed" || bad "red: $(healthy)"
+git -C "$REPO" checkout -q --detach; printf '// side\n' > "$REPO/crates/a.rs"; git -C "$REPO" commit -qam side; X=$(git -C "$REPO" rev-parse HEAD); git -C "$REPO" checkout -q main
+prebuild "$X"; B=$(commit crates/a.rs "// six"); : > "$TMP/log"; launch
+[ "$(healthy)" = "$B " ] && ok "nor one that is not on main" || bad "off main: $(healthy)"
+echo "$A" > "$HOME/.amux/prebuild-done"; rm -f "$HOME/.amux/prebuild-done.deployed"; git -C "$TMP/src" checkout -q --detach "$A"; echo "$A green" >> "$TMP/verdicts"; B=$(commit crates/a.rs "// seven"); : > "$TMP/log"; launch
+[ "$(healthy)" = "$B " ] && ok "nor one the live server already contains" || bad "older: $(healthy)"
+
+# 4. A build folder that has moved on, and the switch off: today's path.
+A=$(commit crates/a.rs "// eight"); prebuild "$A"; B=$(commit crates/a.rs "// nine"); git -C "$TMP/src" checkout -q --detach "$B"; : > "$TMP/log"; launch
+[ "$(healthy)" = "$B " ] && ok "a build folder that has moved on is not trusted" || bad "moved folder: $(healthy)"
+A=$(commit crates/a.rs "// ten"); prebuild "$A"; B=$(commit crates/a.rs "// eleven"); : > "$TMP/log"; launch AMUX_DEPLOY_FROM_PREBUILD=0
+[ "$(healthy)" = "$B " ] && ok "AMUX_DEPLOY_FROM_PREBUILD=0 turns it off" || bad "off: $(healthy)"
+
+# 5. It installs but never comes up: rolled back, tried once, and the newest still gets its turn.
+A=$(commit crates/a.rs "// twelve"); prebuild "$A"; live > "$TMP/stuck.new"; B=$(commit crates/a.rs "// thirteen"); mv "$TMP/stuck.new" "$TMP/stuck"; : > "$TMP/log"; launch
+grep -q "ACTIVATION ROLLED BACK sha=$A" "$TMP/log" && grep -q "PREBUILT $A did not go live .*verdict=deploy_from_prebuild_failed" "$TMP/log" && ok "an unhealthy one is rolled back and named" || bad "no rollback of $A"
+grep -q "ACTIVATION ROLLED BACK sha=$B" "$TMP/log" && ok "and the newest is tried after it" || bad "the newest never got its turn"
+rm -f "$TMP/stuck"; : > "$TMP/log"; launch; launch
+[ "$(grep -c deploy_from_prebuild_started "$TMP/log")" = 0 ] && ok "a finished build is tried once: at most one restart each" || bad "tried again"
+[ "$fails" = 0 ] && echo "test-deploy-from-prebuild: passed"
+exit "$fails"
