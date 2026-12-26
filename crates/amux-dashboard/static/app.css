@@ -12370,16 +12370,20 @@ body.intent-simple { --chrome-tab-h: 0px; }
 }
 .home-row-snip.needs { color: color-mix(in srgb, var(--yellow) 75%, var(--text)); }
 .home-row-snip.working { color: var(--dim); }
-.home-dot { display: inline-block; vertical-align: 1px; margin-right: var(--space-1-5); width: 7px; height: 7px; border-radius: var(--radius-round); background: var(--accent); }
-.home-dot.needs { background: var(--yellow); }
-.home-dot.working { background: var(--green); animation: home-pulse 1.4s ease-in-out infinite; }
+.stand-dot { display: inline-block; vertical-align: 1px; margin-right: var(--space-1-5); width: 7px; height: 7px; border-radius: var(--radius-round); background: var(--accent); }
+.stand-dot.needs { background: var(--yellow); }
+.stand-dot.working { background: var(--green); animation: home-pulse 1.4s ease-in-out infinite; }
 @keyframes home-pulse { 50% { opacity: .35; } }
 /* Work on its way to main: three steps, filled as each is passed. */
-.home-steps { display: inline-flex; gap: var(--space-0-5); vertical-align: 2px; margin-right: var(--space-1-5); }
-.home-steps i { width: 9px; height: 5px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--dim) 35%, transparent); }
-.home-steps i.done, .home-steps i.now { background: var(--green); }
-.home-steps i.now { animation: home-pulse 1.4s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .home-dot.working, .home-steps i.now { animation: none; } }
+.stage-strip { display: inline-flex; gap: var(--space-0-5); vertical-align: 2px; margin-right: var(--space-1-5); }
+.stage-strip i { width: 9px; height: 5px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--dim) 35%, transparent); }
+.stage-strip i.done, .stage-strip i.now { background: var(--green); }
+.stage-strip i.now { animation: home-pulse 1.4s ease-in-out infinite; }
+/* The same marks beside a worker's status pill. A phone's title row keeps the strip; its words are in the label. */
+.worker-journey { display: inline-flex; align-items: center; font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; }
+#peek-session-status .worker-journey { margin-left: var(--space-1-5); }
+@media (max-width: 600px) { #peek-session-status .worker-journey > span:last-child { display: none; } }
+@media (prefers-reduced-motion: reduce) { .stand-dot.working, .stage-strip i.now { animation: none; } }
 .home-greet { font-size: var(--fs-4xl); font-weight: 600; margin: 0; line-height: 1.2; }
 /* On the list the greeting and the ask box scroll away with the sections. */
 .home-top { display: flex; flex-wrap: wrap; row-gap: var(--space-1); align-items: center; justify-content: flex-end; flex: none; padding: var(--space-2) var(--space-3) 0; }

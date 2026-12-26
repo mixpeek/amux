@@ -58,7 +58,7 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
 
     // The reply is done: its row stops showing busy and shows the reply's words.
     const row = page.locator(`#home-list .home-row[data-chat="${chatId}"]`);
-    await expect(row.locator('.home-dot.working')).toHaveCount(0, { timeout: 15_000 });
+    await expect(row.locator('.stand-dot.working')).toHaveCount(0, { timeout: 15_000 });
     await expect(row.locator('.home-row-snip')).toHaveText(/^Workspace crates/);
 
     // A search that leaves the open chat out of the rows keeps its header working.

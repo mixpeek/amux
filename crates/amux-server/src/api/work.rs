@@ -579,14 +579,22 @@ fn worker_status(status: &str, background: bool) -> Option<&'static str> {
 /// line 1 and removes it when the land ends, landed or refused. A file whose
 /// pid is gone is a land that died, so it is not counted.
 pub(crate) fn landing_count(home: &std::path::Path, name: &str) -> usize {
-    let Ok(rd) = std::fs::read_dir(home.join("locks").join("detached")) else { return 0 };
-    rd.flatten()
-        .filter(|e| {
-            let Some(pid) = e.file_name().to_str().and_then(|f| f.parse::<i32>().ok()) else { return false };
-            let lane = std::fs::read_to_string(e.path()).ok().and_then(|t| t.lines().next().map(|l| l.trim().to_string()));
-            lane.as_deref() == Some(name) && crate::runtime_jobs::shell_detached::pid_alive(pid)
-        })
-        .count()
+    landing_counts(home).get(name).copied().unwrap_or(0)
+}
+
+/// [`landing_count`] for every worker at once: the worker list asks for all of them, and one
+/// folder read answers them where one each would read it as many times as there are workers.
+pub(crate) fn landing_counts(home: &std::path::Path) -> std::collections::HashMap<String, usize> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(rd) = std::fs::read_dir(home.join("locks").join("detached")) else { return out };
+    for e in rd.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|f| f.parse::<i32>().ok()) else { continue };
+        let Some(lane) = std::fs::read_to_string(e.path()).ok().and_then(|t| t.lines().next().map(|l| l.trim().to_string())) else { continue };
+        if !lane.is_empty() && crate::runtime_jobs::shell_detached::pid_alive(pid) {
+            *out.entry(lane).or_insert(0) += 1;
+        }
+    }
+    out
 }
 
 /// Where this terminal's land is on its way to main, for the row's progress

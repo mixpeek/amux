@@ -7628,6 +7628,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         return vec![];
     };
     let mut out = vec![];
+    let landings = crate::api::work::landing_counts(&home);
     for e in entries.flatten() {
         let path = e.path();
         if path.extension().and_then(|x| x.to_str()) != Some("env") {
@@ -8018,14 +8019,14 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
                 env.get("CC_CREATOR").map(|v| v.as_str()).unwrap_or(""), env.get("CC_SPAWNED_BY").map(|v| v.as_str()).unwrap_or(""));
             row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
             row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
+            // Its detached lands in flight, and the step they are on. Every worker has this
+            // (owner, 2026-12-26), so an idle one whose change is merging says so.
+            let landing = landings.get(name.as_str()).copied().unwrap_or(0);
+            row["landing"] = json!(landing);
+            if landing > 0 {
+                row["landing_step"] = crate::api::work::landing_step(&crate::config::amux_home(), &name);
+            }
             if row["work"] == json!(true) {
-                // Its detached lands in flight, and the step they are on: Home shows
-                // the progress mark, not "Finished".
-                let landing = crate::api::work::landing_count(&crate::config::amux_home(), &name);
-                row["landing"] = json!(landing);
-                if landing > 0 {
-                    row["landing_step"] = crate::api::work::landing_step(&crate::config::amux_home(), &name);
-                }
                 // Minutes idle before it closes, where a limit is set; 0 never does.
                 row["work_idle_minutes"] = json!(crate::api::work::idle_minutes(&name));
             }

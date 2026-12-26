@@ -162,6 +162,7 @@ layout comparison across themes.
 | Input/select/textarea | `.input`, `.ui-field`, `.ui-help` | Persistent label, consistent border/height/type size; native mobile selectors. |
 | Invalid field | `aria-invalid="true"`, `.ui-error` | Explain the correction beside the field; connect it with `aria-describedby`. |
 | Status | `.status-badge.active/.waiting/.idle` | Shared semantic treatment with a readable label. A worker shows one of five states from `_workerState`, never a raw status: `docs/reference/worker-states.md`. |
+| Where a worker stands | `_standDotHtml(kind)`, `_stageStripHtml(steps, n)`, `_workerJourneyHtml(s)` | The dot says what it is doing; the strip says how far its work has got, for any number of steps. Home rows, worker cards and the worker-details header all draw these. |
 | Icon control | Existing glyph + accessible button label | Keep 🔔 and ⚙ in the toolbar. At least 44×44 pixels on mobile. |
 | Confirmation | `showConfirm` / `showAlert` / `showPrompt` | Use the established helpers; surface the outcome and preserve an unsent draft on cancellation. |
 | Standard dialog | `.modal-overlay > .modal` | Heading and Close, scrollable `.modal-body`, reachable `.modal-footer`. |

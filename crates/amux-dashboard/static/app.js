@@ -4236,7 +4236,7 @@ function openStyleGuide() {
       <section class="ui-guide-section"><h4>Color and surfaces</h4><div class="ui-guide-grid">${THEME_TOKENS.map(t=>t[1].slice(2)).map(token=>`<div class="ui-guide-swatch"><i style="background:var(--${token})" aria-hidden="true"></i><code>--${token}</code></div>`).join('')}</div><p class="ui-help">Use surface and text tokens in both themes. Pair accent fills with <code>--on-accent</code>. Status colors always have a text label.</p></section>
       <section class="ui-guide-section"><h4>Actions</h4><div class="ui-guide-row"><button id="ui-guide-primary" class="btn primary" onclick="_uiGuideAction(this)">Primary action</button><button class="btn" onclick="_uiGuideAction(this)">Secondary action</button><button class="btn danger" onclick="_uiGuideAction(this)">Destructive example</button><button class="btn" disabled>Unavailable</button><button class="btn" aria-busy="true" disabled>Working…</button></div><div class="ui-guide-row"><button class="btn" role="switch" aria-checked="true" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'));this.textContent=this.getAttribute('aria-checked') === 'true' ? 'On' : 'Off'">On</button><button class="btn" role="switch" aria-checked="false" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'));this.textContent=this.getAttribute('aria-checked') === 'true' ? 'On' : 'Off'">Off</button><button class="btn" role="switch" aria-checked="mixed">Partly on</button><span class="ui-help">A setting that is on or off is a switch: <code>.btn role="switch"</code> with <code>aria-checked</code>.</span></div><p class="ui-help">Use one primary action per group. Destructive actions keep a clear label and require confirmation when they affect real data. Examples here change no account or worker data.</p><output id="ui-guide-feedback" class="ui-help" role="status" aria-live="polite">Try an action to preview feedback.</output></section>
       <section class="ui-guide-section"><h4>Fields and validation</h4><div class="ui-guide-grid"><label class="ui-field">Name<input class="input" placeholder="Example name" autocomplete="off"><span class="ui-help">A label stays visible after typing.</span></label><label class="ui-field">Choice<select class="input"><option>First option</option><option>Second option</option></select><span class="ui-help">Use the native picker on mobile.</span></label><label class="ui-field">Invalid example<input class="input" value="Example" aria-invalid="true" aria-describedby="ui-guide-error"><span id="ui-guide-error" class="ui-error">Explain what to change, beside the field.</span></label><label class="ui-field">Notes<textarea class="input" rows="3" placeholder="An example draft"></textarea><span class="ui-help">Long content scrolls without hiding actions.</span></label></div></section>
-      <section class="ui-guide-section"><h4>Icons and status</h4><div class="ui-guide-row"><button class="settings-btn" aria-label="Example settings" onclick="_uiGuideAction(this)">${_icon('settings')}</button><button class="btn" aria-label="Example notifications" onclick="_uiGuideAction(this)">${_icon('bell')}</button><span class="status-badge active">Working</span><span class="status-badge idle">Idle</span><span class="ui-help"><span style="color:var(--red)">18</span> limited</span></div><p class="ui-help">Keep the original toolbar symbols. Icon-only controls need an accessible label and a 44-pixel touch target. The compact mobile header uses a, a live dot, and counts.</p></section>
+      <section class="ui-guide-section"><h4>Icons and status</h4><div class="ui-guide-row"><button class="settings-btn" aria-label="Example settings" onclick="_uiGuideAction(this)">${_icon('settings')}</button><button class="btn" aria-label="Example notifications" onclick="_uiGuideAction(this)">${_icon('bell')}</button><span class="status-badge active">Working</span><span class="status-badge idle">Idle</span><span class="worker-journey">${_standDotHtml('working')}<span>Working since 5:50 PM</span></span><span class="worker-journey">${_landStepHtml(2)}<span>Merging</span></span><span class="ui-help"><span style="color:var(--red)">18</span> limited</span></div><p class="ui-help">Keep the original toolbar symbols. Icon-only controls need an accessible label and a 44-pixel touch target. The compact mobile header uses a, a live dot, and counts.</p></section>
       <section class="ui-guide-section"><h4>Dialogs and menus</h4><div class="ui-guide-rule">Use a heading, an obvious Close control, a scrolling body, and an action row that stays reachable above the keyboard. Menus anchor to their trigger and fit inside the viewport.</div><div class="ui-guide-row"><button class="btn" onclick="_uiGuideDialog()">Try confirmation dialog</button><code>.modal-overlay → .modal → .modal-header / .modal-body / .modal-footer</code></div></section>
       <section class="ui-guide-section"><h4>Spacing and interaction</h4><div class="ui-guide-rule">Spacing: 4, 8, 12, 16, 24 pixels. Controls: 8-pixel corners. Dialogs: 12-pixel corners. Controls grow to at least 44 pixels on phones. Inputs use 16-pixel text on phones. Focus is visible; loading and disabled states explain why an action is unavailable.</div><p class="ui-help">Specialized editors, terminal output, maps, and media keep their own content layout. Their surrounding controls follow these same rules.</p></section>
     </div><footer class="modal-footer"><span class="ui-help">Shared styles · live components</span><button class="btn" onclick="closeStyleGuide()">Close</button></footer>
@@ -10464,9 +10464,12 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
     + esc('Inferred from the screen: no report from the worker or structured probe decided this status, so amux read its pane. The next report replaces it.') + '">inferred</span>';
   if (s.running && (tele.health === 'degraded' || tele.health === 'missing')) badge += '<span class="status-badge telemetry-warn" title="'
     + esc('Status channel ' + tele.health + ': ' + (tele.reason || '') + ' The status shown is ' + (s.status_authority || 'inferred') + '.') + ('">' + _icon('triangle-alert', 'ic-warn') + ' telemetry</span>');
+  // What it is doing, then how far its work has got: an idle worker whose change
+  // is in the merge line is not simply idle.
+  const journey = _workerJourneyHtml(s);
   // The worker-details header makes the pill itself the entry to this
   // evidence (updatePeekStatus), so it asks for no change here.
-  if (opts && opts.inspect === false) return badge;
+  if (opts && opts.inspect === false) return badge + journey;
   // THE PILL IS THE BUTTON (owner, 2026-09-27: "make the status indicator
   // pill thing what u click to show what the (i) shows and remove the (i)
   // button"). A plain pill becomes a button that opens the status detail,
@@ -10475,7 +10478,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   return badge.replace(/^<span class="status-badge([^"]*)"([^>]*)>([\s\S]*?)<\/span>/, (m, cls, attrs, inner) =>
     '<button type="button" class="status-badge' + cls + '"' + (/\btitle=/.test(attrs) ? attrs : attrs + ' title="Show status detail"')
     + ' aria-label="' + esc(s.name) + ' status: ' + esc(inner.replace(/<[^>]*>/g, '')) + '. Show detail"'
-    + ' onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">' + inner + '</button>');
+    + ' onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">' + inner + '</button>') + journey;
 }
 
 function updatePeekStatus() {
@@ -16705,10 +16708,30 @@ function _landStep(s) {
   const text = n === 2 ? 'Merging' : n === 1 ? (p > 1 ? 'In line to merge, ' + (p - 1) + ' ahead' : 'Next to merge') : 'Running checks';
   return { n, text: text + (s.landing > 1 ? ' · ' + s.landing + ' changes' : '') };
 }
-function _landStepHtml(n) {
-  const label = 'Step ' + (n + 1) + ' of 3: checks, line, merge';
-  return '<span class="home-steps" role="img" aria-label="' + label + '" title="' + label + '">'
-    + _LAND_STEPS.map((_, i) => '<i' + (i < n ? ' class="done"' : i === n ? ' class="now"' : '') + '></i>').join('') + '</span>';
+// WHERE A WORKER STANDS, drawn one way on every surface (owner, 2026-12-26: "there
+// should be a reusable component that we can use for this across any worker"): the
+// Home rows, the worker card and the worker-details header. A dot says what the
+// worker is doing; a strip says how far its work has got. `steps` are the stages'
+// names, any number of them, and `n` is the one it is on (steps.length: all done).
+const _STAGE_STRIP_MAX = 8;
+function _stageStripHtml(steps, n) {
+  const all = steps.length, label = n >= all ? 'All ' + all + ' steps done: ' + steps.join(', ') : 'Step ' + (n + 1) + ' of ' + all + ': ' + steps.join(', ');
+  // Past eight, a window of eight that holds the current one; the label has them all.
+  const from = Math.max(0, Math.min(n - _STAGE_STRIP_MAX + 2, all - _STAGE_STRIP_MAX));
+  return '<span class="stage-strip" role="img" aria-label="' + esc(label) + '" title="' + esc(label) + '">'
+    + steps.slice(from, from + _STAGE_STRIP_MAX).map((_, i) => '<i' + (from + i < n ? ' class="done"' : from + i === n ? ' class="now"' : '') + '></i>').join('') + '</span>';
+}
+function _standDotHtml(kind) {
+  const label = { needs: 'Needs you', working: 'Working' }[kind] || 'New';
+  return '<span class="stand-dot' + (kind === 'needs' || kind === 'working' ? ' ' + kind : '') + '" role="img" aria-label="' + label + '"></span>';
+}
+const _LAND_STEP_NAMES = ['checks', 'line', 'merge'];
+function _landStepHtml(n) { return _stageStripHtml(_LAND_STEP_NAMES, n); }
+// A worker's work on its way to main, for the card and the details header; '' when none is.
+function _workerJourneyHtml(s) {
+  if (!(s.landing > 0)) return '';
+  const land = _landStep(s);
+  return '<span class="worker-journey">' + _landStepHtml(land.n) + '<span>' + esc(land.text) + '</span></span>';
 }
 function _homeGroupedHtml(items, allKey, redraw) {
   // A name on every row only when more than one person starts things here; the
@@ -16733,7 +16756,7 @@ function _homeGroupedHtml(items, allKey, redraw) {
       + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + (x.pinned ? '<span class="pin-icon">' + _icon('pin') + '</span> ' : '') + esc(x.title) + '</span>'
       + (x.at && !x.working && !x.noWhen ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
-      + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : x.step != null ? _landStepHtml(x.step) : '')
+      + (x.needs || x.working || x.unseen ? _standDotHtml(x.needs ? 'needs' : x.working ? 'working' : '') : x.step != null ? _landStepHtml(x.step) : '')
       + (several && _madeByText(x.by) ? '<span class="home-row-by">' + esc(x.by.human_name || x.by.text) + '</span> · ' : '') + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
   }).join('');
   return '<div class="home-lines">' + rows + '</div>' + (more ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey

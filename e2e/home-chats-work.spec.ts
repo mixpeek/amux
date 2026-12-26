@@ -619,10 +619,10 @@ test('work on its way to main shows its step, not the word Landing', async ({ pa
   ] as const) {
     await land(step);
     await expect(row.locator('.home-row-snip')).toHaveText(words);
-    await expect(row.locator('.home-steps i')).toHaveCount(3);
-    await expect(row.locator('.home-steps i.done')).toHaveCount(done);
-    await expect(row.locator('.home-steps i.now')).toHaveCount(1);
-    await expect(row.locator('.home-steps')).toHaveAttribute('aria-label', 'Step ' + (done + 1) + ' of 3: checks, line, merge');
+    await expect(row.locator('.stage-strip i')).toHaveCount(3);
+    await expect(row.locator('.stage-strip i.done')).toHaveCount(done);
+    await expect(row.locator('.stage-strip i.now')).toHaveCount(1);
+    await expect(row.locator('.stage-strip')).toHaveAttribute('aria-label', 'Step ' + (done + 1) + ' of 3: checks, line, merge');
     expect((await row.boundingBox())!.height, 'the mark adds no height').toBe(height);
     await page.screenshot({ path: info.outputPath('land-' + done + '.png') });
   }
@@ -632,7 +632,7 @@ test('work on its way to main shows its step, not the word Landing', async ({ pa
   await expect(row, 'a server that names no step').toContainText('Running checks');
   await land(null, 0);
   await expect(row).toContainText(/^.*Done .* · closed/);
-  await expect(row.locator('.home-steps')).toHaveCount(0);
+  await expect(row.locator('.stage-strip')).toHaveCount(0);
 });
 
 test('a terminal marked shut down but still running reads as running', async ({ page }) => {
