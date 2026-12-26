@@ -55,6 +55,12 @@ def sel(files):
     return set(g.rust_filter(files, pkgs, tree)[0].split(" | "))
 
 
+# 0. any source change runs the check for dead public functions (2026-12-26: it was left to CI as slow, and main went red)
+write("crates/srv/tests/dead_pub_api.rs", "fn t() {}\n")
+s = sel(["crates/srv/src/api/cli.rs"])
+check("(package(=amux-server) & binary(=dead_pub_api))" in s, "a source change runs dead_pub_api: %s" % sorted(s))
+check("(package(=amux-server) & binary(=unrelated))" not in s, "and still not a test that names none of it")
+
 # 1. a fixture
 s = sel(["crates/srv/tests/fixtures/data.json"])
 check("(package(=amux-server) & binary(=golden))" in s, "a fixture runs the test file that names it: %s" % sorted(s))
