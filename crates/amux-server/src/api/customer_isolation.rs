@@ -254,8 +254,11 @@ fn expand(hd: &Path, raw: &str) -> PathBuf {
     super::capabilities::normalize(&p)
 }
 
+/// `s` as the name of a folder. Two that would come out the same do not: one boundary would have the other's.
 pub(crate) fn safe_name(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+    use sha2::Digest;
+    let plain: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if plain == s { plain } else { format!("{plain}-{}", &hex::encode(sha2::Sha256::digest(s.as_bytes()))[..12]) }
 }
 
 /// The folder that is `/tmp` inside the boundary.
@@ -273,7 +276,7 @@ fn path_mounts(path_env: &str, roots: &[&Path]) -> Vec<PathBuf> {
         if d.as_os_str().is_empty() || !d.is_dir() {
             continue;
         }
-        if under(&d) && !out.contains(&d) {
+        if under(&d) && !out.contains(&d) && !roots.iter().any(|r| r.starts_with(&d)) {
             out.push(d.clone());
         }
         for bin in ["claude", "codex", "gemini", "amux", "node", "python3"] {
@@ -284,7 +287,9 @@ fn path_mounts(path_env: &str, roots: &[&Path]) -> Vec<PathBuf> {
                     // and, for node installs, its prefix with lib/.
                     let top = if parent.ends_with("bin") { parent.parent().unwrap_or(parent) } else { parent };
                     let top = top.to_path_buf();
-                    if under(&top) && !out.contains(&top) {
+                    // Never a home, or a folder a home is in: a program at ~/bin would have shown all of it.
+                    let top = if roots.iter().any(|r| r.starts_with(&top)) { parent.to_path_buf() } else { top };
+                    if under(&top) && !out.contains(&top) && !roots.iter().any(|r| r.starts_with(&top)) {
                         out.push(top);
                     }
                 }
@@ -470,7 +475,7 @@ pub fn bwrap_args(plan: &Plan) -> Vec<String> {
 pub fn docker_args(plan: &Plan, image: &str) -> Vec<String> {
     // `-it` is docker's stdin plus tty, written as one flag: a bare quoted -t reads
     // as a tmux target to tests/tmux_target_audit.rs.
-    let mut a: Vec<String> = ["run", "--rm", "-it", "--network", "host"].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["run", "--rm", "-it", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "2048", "--network", "host"].iter().map(|s| s.to_string()).collect();
     #[cfg(unix)]
     {
         a.extend(["--user".into(), format!("{}:{}", nix_uid(), nix_gid())]);
@@ -593,7 +598,8 @@ pub fn wrap_with(
             let args: Vec<String> = bwrap_args(&p).into_iter().chain(own_net).map(|s| q(&s)).collect();
             // The names go before bwrap starts: with them only unset inside, its first process still showed them all.
             let drop: String = secret_names(home, lane, relay).iter().map(|k| format!("-u {} ", q(k))).collect();
-            let cmd = format!("env {drop}bwrap {} -- {}{}/bin/sh -c {}", args.join(" "), enter.join(" "), if enter.is_empty() { "" } else { " " }, q(inner));
+            // And of the rest, only what is on the list: a name nobody thought of stays out.
+            let cmd = format!("env {} {drop}bwrap {} -- {}{}/bin/sh -c {}", only_these(&passed_names(home, lane)), args.join(" "), enter.join(" "), if enter.is_empty() { "" } else { " " }, q(inner));
             (Ok(Some(cmd)), Outcome::Wrapped { runner: "bwrap".into() }, Some(p))
         }
         Runner::Docker { image } => {
@@ -726,6 +732,33 @@ fn secret_names(home: &Path, lane: &str, relay: bool) -> Vec<String> {
     out
 }
 
+/// What of this server's environment a sealed worker gets, as an extended regular expression over whole names: a terminal's own,
+/// who the worker is and how it reaches amux, the way out, and how its agent CLI, git and reports are set up.
+const PASSED: &str = "PATH|HOME|USER|LOGNAME|SHELL|PWD|TMPDIR|LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLORTERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|COLUMNS|LINES|EDITOR|VISUAL|PAGER|\
+(HTTP|HTTPS|NO|ALL)_PROXY|(http|https|no|all)_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|\
+AMUX_SESSION|AMUX_WORKER|AMUX_WORKER_TOKEN|AMUX_URL|AMUX_HOME|AMUX_ISOLATED_WORKER|AMUX_STATUS_[A-Z_]+|\
+(CC|CLAUDE|ANTHROPIC|OTEL|GIT|DISABLE)_[A-Z0-9_]+|IS_SANDBOX";
+
+/// PASSED, and what the owner set for this worker, its groups or everyone, by name.
+fn passed_names(home: &Path, lane: &str) -> String {
+    let mut out = PASSED.to_string();
+    for f in crate::environment::scope_env_layers(home, lane).iter().map(|p| super::session_verbs::EnvFile::load(p)) {
+        for k in f.keys() {
+            if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                out.push('|');
+                out.push_str(&k);
+            }
+        }
+    }
+    out
+}
+
+/// `-u NAME` for each name in the environment this runs in that is not one of `names`. Asked there, since the shell that starts a
+/// worker adds to what this server has. A line inside a value can look like a name: unsetting one that is not there does nothing.
+fn only_these(names: &str) -> String {
+    format!("$(env | sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' | grep -vxE {} | sed 's/^/-u /')", super::session_verbs::sh_quote(names))
+}
+
 /// Whether `lane` runs sealed: inside a boundary that is enforced.
 pub fn sealed(home: &Path, lane: &str) -> bool {
     mode() == Mode::Enforce && boundary_for(home, lane).is_some()
@@ -753,7 +786,25 @@ pub fn take_copy(home: &Path, lane: &str, raw: &str) -> Result<PathBuf, String> 
         .map(|d| expand(&user_home(), d.trim().trim_matches('"')));
     let p = work.and_then(|w| plan(home, lane, &w)).ok_or("this worker has no folder of its own")?;
     // Beside the home's other folders and not in a hidden one: what is offered from there may be shown.
-    copy_for(&p, &expand(&user_home(), raw), &user_home().join("amux-sent").join(safe_name(lane)))
+    let raw = raw.trim();
+    let named = raw.strip_prefix("~/").map(|rest| user_home().join(rest)).unwrap_or_else(|| PathBuf::from(raw));
+    copy_for(&p, &as_written(&named), &user_home().join("amux-sent").join(safe_name(lane)))
+}
+
+/// `p` with `.` and `..` folded and nothing looked up. `capabilities::normalize` follows links on the way, so a link in the
+/// path would be gone before anything here could refuse it.
+fn as_written(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn copy_for(p: &Plan, path: &Path, to: &Path) -> Result<PathBuf, String> {
@@ -1356,6 +1407,37 @@ mod tests {
         assert_eq!(whose(&plain, &["status"], &none), None);
     }
 
+    /// Security, 2026-12-26: the environment went through but for the names somebody had thought of.
+    #[test]
+    fn a_name_nobody_thought_of_does_not_reach_a_sealed_worker() {
+        let f = setup();
+        std::fs::write(f.home.join("sessions/contoso.env"), "CC_DIR=/x\nTHEIR_OWN=1\n").unwrap();
+        let out = std::process::Command::new("/bin/sh").arg("-c").arg(format!("env {} env", only_these(&passed_names(&f.home, "contoso"))))
+            .env_clear().envs([("PATH", "/usr/bin:/bin"), ("HOME", "/h"), ("AMUX_SESSION", "contoso"), ("THEIR_OWN", "1"), ("LC_ALL", "C"), ("ANTHROPIC_BASE_URL", "u"),
+                ("AMUX_LOOPBACK_TRUST", "enforce"), ("SOME_NEW_THING", "a\nPATH=/evil\nHOME"), ("AMUX_SESSION_X", "1"), ("XPATH", "1"), ("GH_PAT", "1")]).output().unwrap();
+        let got = String::from_utf8(out.stdout).unwrap();
+        let names: std::collections::BTreeSet<&str> = got.lines().filter_map(|l| l.split_once('=')).map(|(k, _)| k).filter(|k| !["PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"].contains(k)).collect();
+        assert_eq!(names.into_iter().collect::<Vec<_>>(), ["AMUX_SESSION", "ANTHROPIC_BASE_URL", "HOME", "LC_ALL", "PATH", "THEIR_OWN"], "{got}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(got.contains("PATH=/usr/bin:/bin"));
+    }
+
+    /// Security, 2026-12-26: a program two folders below a home had the whole home mounted.
+    #[test]
+    fn a_program_near_a_home_does_not_show_the_home() {
+        let f = setup();
+        let (hd, home) = (std::fs::canonicalize(&f.hd).unwrap(), std::fs::canonicalize(&f.home).unwrap());
+        for d in [hd.join("bin"), home.join("bin"), hd.join(".local/share/node/bin")] {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("node"), "").unwrap();
+        }
+        let path = std::env::join_paths([hd.join("bin"), home.join("bin"), hd.join(".local/share/node/bin"), hd.clone()]).unwrap();
+        let got = path_mounts(path.to_str().unwrap(), &[&hd, &home]);
+        assert!(got.contains(&hd.join("bin")) && got.contains(&home.join("bin")) && got.contains(&hd.join(".local/share/node")), "{got:?}");
+        assert!(!got.iter().any(|m| hd.starts_with(m) || home.starts_with(m)), "{got:?}");
+        assert_eq!(safe_name("a-b_1"), "a-b_1");
+        assert_ne!(safe_name("a b"), safe_name("a/b"));
+    }
+
     /// Security's recipe, 2026-12-26: a `.git` file or an argument that names a folder which is not the worker's.
     #[test]
     fn git_is_given_no_folder_because_a_file_or_an_argument_names_it() {
@@ -1426,7 +1508,7 @@ mod tests {
         std::fs::write(own.join("out/ok.txt"), "x").unwrap();
         for (at, why) in [(own.join("out/report.pdf"), "link"), (own.join("dir/amux.db"), "link"), (own.join("even-its-own/ok.txt"), "link"), (own.join("out"), "not a file"),
             (own.join("out/../../fabrikam/x"), "not in a folder"), (home.join("amux.db"), "not in a folder"), ("/etc/hosts".into(), "not in a folder"), (own.join("none"), "No such file"), (own.clone(), "folder")] {
-            let said = copy_for(&p, &super::super::capabilities::normalize(&at), &sent).unwrap_err();
+            let said = copy_for(&p, &as_written(&at), &sent).unwrap_err();
             assert!(said.contains(why), "{}: {said}", at.display());
         }
     }
@@ -1470,7 +1552,7 @@ mod tests {
         assert_eq!((r, o), (Ok(None), Outcome::Reported { runner: "bwrap".into() }));
         let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude --x", Mode::Enforce, &Runner::Bwrap, pl);
         let cmd = r.unwrap().unwrap();
-        assert!(cmd.starts_with("env -u ") && cmd.contains(" bwrap ") && cmd.ends_with("claude --x'"), "{cmd}");
+        assert!(cmd.starts_with("env $(env | sed ") && cmd.contains(" -u AMUX_AUTH_TOKEN ") && cmd.contains(" bwrap ") && cmd.ends_with("claude --x'"), "{cmd}");
         assert!(cmd.contains("-u DBUS_SESSION_BUS_ADDRESS ") && cmd.contains("--tmpfs /run"), "{cmd}");
         assert!(cmd.contains(" --unshare-net -- /bin/sh -c "), "outside the server there is no way out at all: {cmd}");
         assert_eq!(o, Outcome::Wrapped { runner: "bwrap".into() });
