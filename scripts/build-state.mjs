@@ -47,9 +47,11 @@ const registry={command_handlers:controls,
   coverage_scope:'Static call graph of named functions. Dynamic event listeners and computed dispatch require browser observation.'};
 const json=JSON.stringify(registry,null,2)+'\n';
 if(process.argv.includes('--check')) {
-  if(fs.readFileSync(dir+'/control-registry.json','utf8')!==json) throw new Error('Interaction registry is stale: npm run build:state');
+  const stale=[];
+  if(fs.readFileSync(dir+'/control-registry.json','utf8')!==json) stale.push('Interaction registry is stale: npm run build:state');
   const built=await build({entryPoints:[dir+'/kernel.mjs'],bundle:true,minify:true,format:'iife',write:false,outfile:dir+'/kernel.js'});
-  if(!fs.readFileSync(dir+'/kernel.js').equals(Buffer.from(built.outputFiles[0].contents))) throw new Error('State bundle is stale: npm run build:state');
+  if(!fs.readFileSync(dir+'/kernel.js').equals(Buffer.from(built.outputFiles[0].contents))) stale.push('State bundle is stale: npm run build:state');
+  if(stale.length) { console.error(stale.join('\n')); process.exit(1); }
 } else {
   fs.writeFileSync(dir+'/control-registry.json',json);
   await build({entryPoints:[dir+'/kernel.mjs'],bundle:true,minify:true,format:'iife',outfile:dir+'/kernel.js'});

@@ -532,12 +532,51 @@ def _spa_touched(path):
             or (path.startswith("e2e/") and path.endswith(".test.mjs")))
 
 
-def _spa_failures(sha, node_modules):
-    """Run the suites on `sha`'s tree. Returns (tests, failing names) or None
+# The spa-lint.sh steps that read files outside the dashboard, and those files. A change to
+# nothing else runs these steps alone: the async audit reads the server's Rust, and until
+# 2026-12-26 a Rust change that it refuses landed and reddened main.
+_SPA_STEP_READS = {
+    "async-audit": lambda p: p.startswith("crates/amux-server/src/") and p.endswith(".rs")
+    or p in ("scripts/async-audit.mjs", "scripts/async-audit.json", "docs/ux/async-actions-audit.md"),
+    "components": lambda p: p in ("scripts/lint-components.mjs", "scripts/component-debt.json"),
+}
+_SPA_FINDING = re.compile(r"^spa-lint finding: (.+)$", re.M)   # shown as "scripts/spa-lint.sh <step>: ..."
+# A red spa-lint.sh from before it named its findings: there is nothing to compare with.
+_SPA_UNNAMED = "scripts/spa-lint.sh: "
+
+
+def _spa_scope(touched):
+    """What a push has to run: (spa-lint steps, node suites too), or None for nothing. No steps
+    named means every one."""
+    if any(_spa_touched(p) for p in touched):
+        return (), True
+    steps = tuple(s for s, reads in sorted(_SPA_STEP_READS.items()) if any(reads(p) for p in touched))
+    return (steps, False) if steps else None
+
+
+def _spa_findings(text):
+    """{name: the line as printed} for each finding. The name leaves line numbers out, which move
+    with every edit above them, and numbers a repeat, so a second of a kind main has once is new."""
+    out, seen = {}, {}
+    for f in ("scripts/spa-lint.sh " + f for f in _SPA_FINDING.findall(text)):
+        name = re.sub(r":\d+(?::\d+)?\b", ":*", f)
+        seen[name] = seen.get(name, 0) + 1
+        out["%s%s" % (name, " (%d)" % seen[name] if seen[name] > 1 else "")] = f
+    return out
+
+
+def _spa_failures(sha, node_modules, scope=((), True)):
+    """Run the suites on `sha`'s tree. Returns (tests, {failing name: what to show}) or None
     when the run could not be measured."""
+    steps, suites_too = scope
     tmp = tempfile.mkdtemp(prefix="amux-spa-gate-")
     try:
-        arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -x -C "$2"', "-", sha, tmp],
+        # The whole tree is 330 MB; the lone steps read these folders, the ones this commit has.
+        folders = [] if suites_too else subprocess.run(
+            ["git", "ls-tree", "-d", "--name-only", sha, "--", "scripts", "docs/ux", "crates/amux-server/src",
+             "crates/amux-dashboard/static"], capture_output=True, text=True, timeout=30).stdout.split()
+        arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'sha="$1" to="$2"; shift 2; git archive "$sha" "$@" | tar -x -C "$to"',
+                               "-", sha, tmp, *folders],
                               capture_output=True, text=True, timeout=_COPY_TIMEOUT_S)
         if arch.returncode != 0:
             _SPA_UNREAD["why"] = "git archive failed: " + (arch.stderr.strip().splitlines() or ["?"])[-1][:160]
@@ -548,12 +587,13 @@ def _spa_failures(sha, node_modules):
                   if os.path.exists(os.path.join(tmp, s))]
         suites += sorted(os.path.relpath(p, tmp)
                          for p in glob.glob(os.path.join(tmp, "e2e", "*.test.mjs")))
-        tests, names = 0, set()
+        suites = suites if suites_too else []
+        tests, names = 0, {}
         # spa-gates' first step. It regenerates and checks the SPA's generated
         # files, then runs eslint; a failure counts as one named test.
         if os.path.exists(os.path.join(tmp, "scripts", "spa-lint.sh")):
             try:
-                lint = subprocess.run(["bash", "scripts/spa-lint.sh"], cwd=tmp, capture_output=True,
+                lint = subprocess.run(["bash", "scripts/spa-lint.sh", *steps], cwd=tmp, capture_output=True,
                                       text=True, timeout=_SPA_GATE_TIMEOUT_S)
             except subprocess.TimeoutExpired:
                 # Its own verdict naming the limit, then the same outcome as
@@ -567,7 +607,8 @@ def _spa_failures(sha, node_modules):
             if lint.returncode != 0:
                 said = [l.strip() for l in (lint.stdout + lint.stderr).splitlines()
                         if re.search(r"stale|error|✖", l)]
-                names.add("scripts/spa-lint.sh: " + (said[0] if said else "exit %d" % lint.returncode))
+                whole = _SPA_UNNAMED + (said[0] if said else "exit %d" % lint.returncode)
+                names.update(_spa_findings(lint.stdout) or {whole: whole})
         if suites:
             # TAP, asked for by name: the counts below are read from TAP lines,
             # and node's default reporter depends on the version and on whether
@@ -585,8 +626,8 @@ def _spa_failures(sha, node_modules):
                 _SPA_UNREAD["why"] = "node --test exited %d without a named failure" % r.returncode
                 return None
             tests += int(m.group(1))
-            names |= run_names
-        return tests, sorted(names)
+            names.update((n, n) for n in run_names)
+        return tests, names
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -996,7 +1037,8 @@ def _spa_gates(refs):
         _audit("spa_gates", "verdict=spa_gates_skipped")
         return 0
     for local, remote, touched in refs:
-        if not any(_spa_touched(p) for p in touched):
+        scope = _spa_scope(touched)
+        if not scope:
             continue
         root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
                               text=True, timeout=10).stdout.strip()
@@ -1013,7 +1055,7 @@ def _spa_gates(refs):
             _audit("spa_gates", "verdict=spa_gates_unmeasured sha=%s" % short)
             continue
         t0 = datetime.datetime.now()
-        got = _spa_failures(local, nm)
+        got = _spa_failures(local, nm, scope)
         secs = (datetime.datetime.now() - t0).total_seconds()
         if got is None:
             sys.stderr.write("amux pre-push: SPA gates on %s could not be read (%s); CI's spa-gates "
@@ -1026,9 +1068,11 @@ def _spa_gates(refs):
             base = remote if remote != ZERO else subprocess.run(
                 ["git", "rev-parse", "-q", "--verify", "origin/main"], capture_output=True,
                 text=True, timeout=10).stdout.strip()
-            was = _spa_failures(base, nm) if base else None
+            was = _spa_failures(base, nm, scope) if base else None
             if was is not None:
-                inherited = [n for n in failing if n in was[1]]
+                # Finding by finding: main being red for one excuses that one alone.
+                unnamed = any(n.startswith(_SPA_UNNAMED) for n in was[1])
+                inherited = [n for n in failing if n in was[1] or unnamed and n.startswith("scripts/spa-lint.sh")]
         mine = [n for n in failing if n not in inherited]
         verdict = "spa_gates_fail" if mine else "spa_gates_pass"
         sys.stderr.write("amux pre-push: SPA gates on %s: %d tests, %d failing from this push, "
@@ -1040,9 +1084,11 @@ def _spa_gates(refs):
             sys.stderr.write("\nBLOCKED: this push fails the dashboard suites rust.yml's "
                              "spa-gates job runs:\n")
             for n in mine[:20]:
-                sys.stderr.write("  not ok - %s\n" % n)
+                sys.stderr.write("  not ok - %s\n" % failing[n])
+            if len(mine) > 20:
+                sys.stderr.write("  and %d more\n" % (len(mine) - 20))
             sys.stderr.write(
-                "\nReproduce on your commit: node --test tests/dashboard-outage-recovery.mjs "
+                "\nReproduce on your commit: bash scripts/spa-lint.sh; node --test tests/dashboard-outage-recovery.mjs "
                 "e2e/*.test.mjs\nOverride for this push, if you are deliberately landing it red:\n"
                 "  AMUX_SKIP_SPA_GATES=1 git push ...\n")
             return 1

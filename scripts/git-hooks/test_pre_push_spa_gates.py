@@ -192,6 +192,45 @@ def main():
         check("fixing it lets the push through",
               git(work, "push", "origin", "main").returncode, 0)
 
+        # Finding by finding (2026-12-26): main red for one thing excuses that one alone. A
+        # stand-in lint in the real one's format, one finding a line of findings.txt.
+        write(work, "scripts/spa-lint.sh", '#!/usr/bin/env bash\nset -uo pipefail\ncd "$(dirname "$0")/.."\n'
+              'echo "steps: $*" >> "$HOME/steps.log"\n'
+              'if [ -s crates/amux-dashboard/findings.txt ]; then sed "s/^/spa-lint finding: /" crates/amux-dashboard/findings.txt; exit 1; fi\n')
+        found = "crates/amux-dashboard/findings.txt"
+        write(work, found, "")
+        commit(work, "the lint names its findings", "scripts", "crates")
+        check("a lint that names its findings and has none is allowed", git(work, "push", "origin", "main").returncode, 0)
+        write(work, found, "components: app.js:10 <button> uses \"x\"\n")
+        commit(work, "main goes red for one", "crates")
+        git(work, "push", "origin", "main", env={"AMUX_SKIP_SPA_GATES": "1"})
+        write(work, found, "components: app.js:99 <button> uses \"x\"\n")
+        commit(work, "moves its line", "crates")
+        r = git(work, "push", "origin", "main")
+        check("a finding main has, on another line, is inherited", (r.returncode, "0 failing from this push, 2 already failing" in r.stderr), (0, True))
+        write(work, found, "components: app.js:99 <button> uses \"x\"\nasync-audit: api/new.rs:5 (go) is not listed\n")
+        commit(work, "adds a second, of a later step", "crates")
+        r = git(work, "push", "origin", "main")
+        told = r.stderr.split("BLOCKED")[-1]
+        check("one main does not have is refused while main is red", r.returncode != 0, True)
+        check("  it is named with its line, and main's is not", ("api/new.rs:5 (go)" in told, "uses \"x\"" in told), (True, False))
+        write(work, found, "components: app.js:99 <button> uses \"x\"\ncomponents: app.js:120 <button> uses \"x\"\n")
+        commit(work, "a second of the same kind", "crates")
+        r = git(work, "push", "origin", "main")
+        check("so is a second of a kind main has once", (r.returncode != 0, "app.js:120" in r.stderr.split("BLOCKED")[-1]), (True, True))
+        write(work, found, "")
+        commit(work, "fixes them all", "crates")
+        check("fixing them lets the push through", git(work, "push", "origin", "main").returncode, 0)
+        # A Rust change runs the one step that reads Rust, and no page suite.
+        write(work, "crates/amux-server/src/api/x.rs", "fn x() {}\n")
+        commit(work, "server: a Rust file", "crates")
+        r = git(work, "push", "origin", "main")
+        ran = open(os.path.join(work, "steps.log")).read().splitlines()[-1]
+        check("a Rust change runs the async audit alone", (r.returncode, ran, "1 tests" in r.stderr), (0, "steps: async-audit", True))
+        write(work, "scripts/spa-lint.sh", SPA_LINT)
+        commit(work, "fixture: the old lint again", "scripts")
+        git(work, "push", "origin", "main")
+
         # AF-1922: spa-lint's limit is the push-hook budget, not a fixed 180 s.
         # The fixture lint sleeps 4 s; a 2 s budget must stop it and say so by
         # name, and a 180 s cap would have let it pass.
