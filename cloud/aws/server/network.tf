@@ -65,6 +65,9 @@ resource "aws_route_table" "public" {
     cidr_block = "0.0.0.0/0"
     gateway_id = aws_internet_gateway.main.id
   }
+  # GuardDuty adds routes of its own here for its agent, any day after the build (seen 12-26). Without this the next
+  # update takes them out again. verify.py S1 reads the routes that are really there.
+  lifecycle { ignore_changes = [route] }
   tags = { Name = "${var.name}-public" }
 }
 
@@ -80,6 +83,7 @@ resource "aws_route_table" "private" {
     cidr_block     = "0.0.0.0/0"
     nat_gateway_id = aws_nat_gateway.main.id
   }
+  lifecycle { ignore_changes = [route] }
   tags = { Name = "${var.name}-private" }
 }
 

@@ -222,6 +222,11 @@ class Verify(unittest.TestCase):
 
 
 class GuardDutyLeaves(unittest.TestCase):
+    def test_an_update_leaves_the_routes_it_added(self):
+        text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "server", "network.tf")).read()
+        tables = [b.split("\n}\n")[0] for b in text.split('resource "aws_route_table" ')[1:]]
+        self.assertEqual([("ignore_changes = [route]" in b) for b in tables], [True, True])
+
     def test_its_endpoint_and_group_go_before_the_network(self):
         did = []
         class Ec2:
