@@ -306,9 +306,6 @@ AMUX_OWNER_EMAIL=you@yourdomain.com
 amux alert "Billing module throws TypeError on upgrade path" "blocking the payment-v2 PR"</code></pre>
     <p>Push notification and iMessage both fire. You wake up to alerts for things that matter, not to a dashboard you have to check. This changes overnight runs from "hope nothing breaks" to "get paged if something does."</p>
 
-    <h3>Computed files (.mdai): agents share knowledge automatically</h3>
-    <p>Most overnight failures happen when agents work in isolation and produce conflicting assumptions. Computed files let you define DAG relationships between project files: one agent produces a summary or analysis, other agents read it as their input. The freshness graph propagates automatically — when an upstream file changes, its dependents are flagged stale and can be recomputed on the next run. The canonical example for indie hackers: a market-research agent produces a <code>research.mdai</code> competitive summary; your feature-planning agent reads it as context before opening tasks. No manual copy-paste between sessions.</p>
-
     <h3>Files tab: browse and edit your project from anywhere</h3>
     <p>The dashboard now includes an OS-style file manager: browse your project directory, open files with syntax highlighting, and edit directly from the web UI or iOS app. For indie hackers traveling or working from a phone, this means you can review what an agent wrote, make a quick correction, and send a follow-up message — without opening a laptop or SSHing into anything.</p>
 

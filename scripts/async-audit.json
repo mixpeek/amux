@@ -223,19 +223,7 @@
   "class": "housekeeping",
   "why": "names places on the map; asked again when shown"
  },
- "api/mdai.rs complete_measured": {
-  "class": "awaited",
-  "why": "the model call the run waits for"
- },
- "api/mdai.rs resume_interrupted": {
-  "class": "operation",
-  "why": "notebook.run, resumed after a restart"
- },
- "api/mdai.rs spawn_run": {
-  "class": "operation",
-  "why": "notebook.run"
- },
- "api/mdai/warm_helper.rs prepare": {
+ "api/model_helper/warm_helper.rs prepare": {
   "class": "housekeeping",
   "why": "warms a helper for the next call"
  },

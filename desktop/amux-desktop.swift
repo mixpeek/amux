@@ -401,10 +401,6 @@ let viewHashBody = """
       p = p || fo.dataset.path || '';
       if (p.startsWith('/')) return '#path=' + encodeURIComponent(p);
     }
-    const mo = document.getElementById('mdai-overlay');
-    if (mo && mo.classList.contains('active')) {
-      try { if (typeof _mdaiCur !== 'undefined' && _mdaiCur && _mdaiCur.abs) return '#path=' + encodeURIComponent(_mdaiCur.abs); } catch (e) {}
-    }
     if (typeof activeView !== 'undefined' && activeView) {
       try { if (activeView === 'files' && _filesPath && _filesPath !== '/') return '#path=' + encodeURIComponent(_filesPath); } catch (e) {}
       try { if (activeView === 'browser' && _bwSession) return '#browser=' + encodeURIComponent(_bwSession); } catch (e) {}
@@ -434,10 +430,6 @@ let windowLabelJS = """
         try { if (typeof _fileData !== 'undefined' && _fileData && _fileData.path) p = _fileData.path; } catch (e) {}
         const n = base(p || fo.dataset.path);
         if (n) return n;
-      }
-      const mo = document.getElementById('mdai-overlay');
-      if (mo && mo.classList.contains('active')) {
-        try { if (typeof _mdaiCur !== 'undefined' && _mdaiCur && _mdaiCur.abs) return base(_mdaiCur.abs); } catch (e) {}
       }
       const peek = document.getElementById('peek-overlay');
       if (peek && peek.classList.contains('active') && typeof peekSession !== 'undefined' && peekSession) return peekSession;

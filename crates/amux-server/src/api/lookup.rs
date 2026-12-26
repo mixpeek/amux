@@ -377,7 +377,7 @@ fn helper_cli_command(cli: &str, prompt: &str, model: &str) -> std::process::Com
     // sees two empty buffers, falsely reporting "exited without output".
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    cmd.current_dir(super::mdai::helper_cwd());
+    cmd.current_dir(super::model_helper::helper_cwd());
     cmd
 }
 
@@ -826,7 +826,7 @@ mod tests {
                 ""
             ]
         );
-        assert_eq!(cmd.get_current_dir(), Some(crate::api::mdai::helper_cwd().as_path()));
+        assert_eq!(cmd.get_current_dir(), Some(crate::api::model_helper::helper_cwd().as_path()));
 
         // A custom helper may not speak Claude's flags; it still gets only the
         // self-contained prompt and configured model.

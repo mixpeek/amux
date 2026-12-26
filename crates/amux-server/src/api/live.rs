@@ -36,7 +36,7 @@ use std::sync::{Mutex, OnceLock};
 /// Every key this server publishes, for the docs and the lagged-client path:
 /// a client that missed keys is told all of them.
 pub const KEYS: &[&str] = &["outbound", "social", "calls", "schedules", "calendar", "journal", "crm", "email", "policies", "connectors",
-    "skills", "habits", "mdai", "pages", "models", "dictation", "photos", "boxes", "bookings"];
+    "skills", "habits", "pages", "models", "dictation", "photos", "boxes", "bookings"];
 
 /// The views a write to `table` changes. Empty for every table no view reads.
 ///
@@ -71,7 +71,6 @@ pub fn keys_for_route(path: &str) -> &'static [&'static str] {
         ("/api/connectors", &["connectors"]),
         ("/api/habits", &["habits"]),
         ("/api/skills", &["skills"]),
-        ("/api/mdai", &["mdai"]),
         ("/api/page-links", &["pages"]),
         ("/api/inference/", &["models"]),
         ("/api/dictation/dict", &["dictation"]),
@@ -211,7 +210,7 @@ mod tests {
         assert_eq!(keys_for_route("/api/gmail/threads/modify"), ["email"]);
         assert!(keys_for_route("/api/policyholder").is_empty());
         assert!(keys_for_route("/api/board").is_empty(), "the board has its own events");
-        for p in ["/api/gmail/x", "/api/policy", "/api/connectors", "/api/habits", "/api/skills", "/api/mdai", "/api/page-links", "/api/inference/x", "/api/dictation/dict", "/api/photos", "/api/boxes"] {
+        for p in ["/api/gmail/x", "/api/policy", "/api/connectors", "/api/habits", "/api/skills", "/api/page-links", "/api/inference/x", "/api/dictation/dict", "/api/photos", "/api/boxes"] {
             let keys = keys_for_route(p);
             assert!(!keys.is_empty() && keys.iter().all(|k| KEYS.contains(k)), "{p}");
         }

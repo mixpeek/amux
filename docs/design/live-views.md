@@ -170,7 +170,6 @@ after it.
 | Scratchpad / clipboard | clipboard history | 3 s timer | unchanged | clipboard state event exists; the timer already covers it |
 | Record | recordings | recorder timers while recording | unchanged | files |
 | **Dictation** | dictionary, transcription config | on open | **live: `dictation`** | its own routes |
-| **MDAI** | .mdai files and runs | on open; 4 s while a node runs | **live: `mdai`**, asked every 15 s on the list page | files in the MDAI folder |
 | **Apps (pages)** | published apps | on open | **live: `pages`**, asked every 60 s on the list | page-links routes |
 | **Artifacts** | files workers produced | on open | **live: asked every 60 s** (30 s in a worker) | worker output folders on disk |
 | Photos | the photo library | on open | unchanged, on open | the filesystem |

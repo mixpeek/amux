@@ -89,7 +89,6 @@
   "amux-cloud opens a Cloud instance's workers over SSH as its amux user, messages byte for byte": 0.8,
   "an archive move is a MOVE, not a deletion, across both files": 0.0,
   "an in-place edit of an append-only file is caught": 0.2,
-  "an mdai run never enters the offline outbox (AF-371)": 0.1,
   "an orphaned sqlite .backup of an amux db is stopped, and nothing else (DESKT-94)": 2.1,
   "attachment metadata cannot manufacture cross-repo instructions (AF-888)": 0.1,
   "board archive --archive-outcome sends the field and composes with --authorized-by": 1.0,

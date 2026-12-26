@@ -1,5 +1,5 @@
-// The file viewer (shared by Files, Scratchpad, the peek's file split and
-// MDAI) must reach the end of a long file at a zoomed-in level, and render
+// The file viewer (shared by Files, Scratchpad, and the peek's file
+// split) must reach the end of a long file at a zoomed-in level, and render
 // markdown as a compact note rather than with a blank line between every block
 // (owner, 2026-10-20: "when i zoom in slightly and scroll to the bottom i cant
 // see"; "make the preview mode cleaner", with Obsidian as the goal).

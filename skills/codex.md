@@ -37,8 +37,8 @@ $CS watch <thread> --until-idle --duration 900   # NDJSON: item and status event
 $CS export [<thread>...] [--recent 5] [--exclude REGEX] [--out FILE]   # markdown transcripts
 ```
 
-`export --out` replaces the file atomically, so a fetch-only `.mdai` can show it
-with no model call: `fetch: https://localhost:8824/api/file/raw?path=<FILE>`.
+`export --out` replaces the file atomically, so the file can stay
+open in the dashboard's Files tab and is always whole.
 
 `<thread>` is a UUID, an exact name, or a fragment that fits one name. Exit 2 means
 no match or several; `candidates` lists them.

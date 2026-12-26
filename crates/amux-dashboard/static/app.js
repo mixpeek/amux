@@ -4301,8 +4301,8 @@ function _uiComponentCheck(root = document) {
 // one backdrop, box, title, Close and button row (app.css, DIALOGS), whichever
 // helper or markup made it. New ones are .modal-overlay > .modal or a showX helper;
 // scripts/lint-components.mjs refuses an overlay that styles itself.
-const _DIALOG_PLACES = '#psf-body,#file-overlay,#mdai-overlay,#board-detail-overlay,#video-overlay';
-const _DIALOG_MODALS = '.modal-overlay,.modal-backdrop,.edit-overlay,.queue-overlay,.board-edit-overlay,.map-modal,#conn-hist-modal,.chip-picker-overlay,.tts-overlay,.focus-overlay,.conn-picker-overlay,.mdai-picker-overlay';
+const _DIALOG_PLACES = '#psf-body,#file-overlay,#board-detail-overlay,#video-overlay';
+const _DIALOG_MODALS = '.modal-overlay,.modal-backdrop,.edit-overlay,.queue-overlay,.board-edit-overlay,.map-modal,#conn-hist-modal,.chip-picker-overlay,.tts-overlay,.focus-overlay,.conn-picker-overlay';
 const _dialogSelector = _DIALOG_PLACES + ',' + _DIALOG_MODALS;
 // No Close of its own: the command palette, the upgrade gate (deliberately not
 // dismissable) and the shared confirm, whose answers are its buttons.
@@ -4549,9 +4549,9 @@ function _dialogReachCheck(root) {
     }, 350);
   };
   new MutationObserver(records => {
-    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('.amux-dialog-box,[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body,#boxes-body') :
+    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('.amux-dialog-box,[data-component="board-list"],#peek-issues-list,#file-body,#psf-body,#boxes-body') :
       r.target.matches?.(_dialogSelector) && !r.target.classList.contains('amux-dialog-viewport'))) refresh();
-    else if (records.some(r => r.type === 'attributes' && (r.target === document.body || r.target.matches?.(_dialogSelector + ',#file-body,#mdai-body')))) {
+    else if (records.some(r => r.type === 'attributes' && (r.target === document.body || r.target.matches?.(_dialogSelector + ',#file-body')))) {
       clearTimeout(timer); timer = setTimeout(refresh, 50);
     }
   }).observe(document.body, {childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
@@ -7121,32 +7121,9 @@ const _origFetch = window.fetch.bind(window);
 // Never queue interactive/ephemeral endpoints: telemetry, speed tests, live
 // terminal keystrokes, uploads (bodies too big for localStorage), login and
 // tunnel flows, and request/response helpers whose answer the UI needs NOW.
-// `mdai/run` (spelled `files/mdai/run` until the engine moved to /api/mdai;
-// both spellings stay listed) joined this list for BOTH of the reasons the comment above
-// gives, and it is the clearest case of each (AF-371).
-//
-// ANSWER NEEDED NOW: an mdai run's whole product is the output the panel is
-// about to render. A synthetic 202 hands the panel `{ok:true,queued:true}`,
-// which has no output in it, and the run silently never happened.
-//
-// TOO EXPENSIVE TO REPLAY: a run is a chain of model calls, measured at 82-127s
-// on Priorities.mdai. Replaying it from the outbox hours later spends that again
-// on a question nobody is still asking, against sources that have since moved.
-// It is not idempotent in cost even where it is in effect.
-//
-// This is reachable on the ORDINARY path here, not on a real outage: the
-// auto-builder restarts the server on every commit, so any run straddling a
-// deploy has its fetch fail, get queued, and report success. The owner saw the two
-// halves separately — "mdai files are stuck at running", and a banner reading
-// `Syncing 0/1 · POST /api/files/mdai/run` that never cleared.
-//
-// `files/mdai/chat` joined for both reasons too (2026-10-18). A chat edit is a
-// model call measured at 17-18s, past the 15s mutation bound, so the page
-// aborted it, said "The server could not be reached" while the server went on
-// to APPLY the edit, and the outbox then replayed the same message, which the
-// server refused as stale. One message, two model calls, and an error for the
-// one that worked (Workstream Resumption.mdai, the owner's screenshot).
-// `connectors/<id>/(auth|token|test)` joined for the same ANSWER-NEEDED-NOW
+// A paid model run is both: its whole product is the answer the page is about
+// to render, and a replay hours later pays for it again (AF-371).
+// `connectors/<id>/(auth|token|test)` joined for the ANSWER-NEEDED-NOW
 // reason (2026-10-10): a Google reconnect pressed while the server restarted
 // got the synthetic 202, which has no authorize_url, so the button said
 // "Could not start the grant: unknown", and the queued POST would later
@@ -7168,7 +7145,7 @@ const _origFetch = window.fetch.bind(window);
 // it is dropped, not queued. Queued, three visits sat in the outbox beside a
 // person's real edits and sends, and LC-OFFLINE-ROUNDTRIP counted 8 held
 // operations where it made 5 (AF-1392, red on every scheduled run since 278d16114).
-// `inference/` joined 2026-12-16 for both of the mdai reasons. A model run is
+// `inference/` joined 2026-12-16 for both reasons. A model run is
 // an answer needed now, and its first run on a device downloads the model, so
 // it outlives the 15 s mutation bound. The page aborted it, queued it, and
 // handed the Models tab the synthetic {ok:true,queued:true}, which it drew as
@@ -7195,6 +7172,8 @@ const _OUTBOX_NOW = /\/api\/(?:recordings\/(?:sessions|upload)(?:[\/?#]|$)|vault
 // The routes that answer now (also dropped if an older build queued them, see
 // _OUTBOX_ANSWER_NOW below) are written once and both lists are built from them,
 // so a route added to one cannot be missing from the other (A10).
+// `mdai/` names an API that is gone (2026-12-26): a run or chat still queued on a
+// device is dropped at load by _OUTBOX_ANSWER_NOW instead of replaying into a 404.
 const _OUTBOX_ANSWER_NOW_ROUTES = String.raw`inference\/|boxes(?:[\/?#]|$)|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|email\/(?:approve|reject)\/|sessions\/[^/?#]+\/delete(?:[?#]|$)`;
 const _OUTBOX_SKIP = new RegExp(String.raw`\/api\/(?:` + _OUTBOX_ANSWER_NOW_ROUTES + String.raw`|ops\/|palette\/(?:visit|history\/import)(?:[?#]|$)|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/|replay\/)`);
 const _OUTBOX_METHODS = { POST: 1, PATCH: 1, PUT: 1, DELETE: 1 };
@@ -7221,11 +7200,9 @@ function _outboxAccepted(url, init) {
                       { status: 202, headers: { 'Content-Type': 'application/json',
                                                 'X-Amux-Outbox': 'queued' } });
 }
-// An mdai run or chat queued before it joined the skip list above stays in the
-// outbox, and the replay can never succeed: a chat comes back 409 (the first
-// copy already changed the node) and sits under Pending operations for good
-// (The owner's screenshot, 2026-10-18). Its change either landed or is one press
-// away, so the entries are dropped once at load, and the count is reported.
+// A model run or chat queued before it joined the skip list above stays in the
+// outbox, and its replay can never succeed, so it is dropped once at load, and
+// the count is reported (the owner's screenshot, 2026-10-18).
 // A worker delete queued before it joined the skip list is dropped the same
 // way: replayed days later it would remove a worker nobody is looking at, and
 // the person who pressed it has already seen the worker come back.
@@ -13251,7 +13228,7 @@ document.addEventListener('click', e => {
 // script, so the DOM is ready here; the fallback covers the impossible-empty case.
 // Retired top-level views: orchestration is legacy history. Neither markup nor
 // saved tab order/visibility may recreate a nav button for them.
-const RETIRED_TABS = new Set(['orchestrations', 'chat']);
+const RETIRED_TABS = new Set(['orchestrations', 'chat', 'mdai']);
 document.querySelectorAll('.tab-bar button[id^="tab-"]').forEach(b => { if (RETIRED_TABS.has(b.id.slice(4))) b.remove(); });
 const ALL_TABS = (function _discoverNavTabs() {
   // Board is HIDEABLE again (owner, 2026-09-26: "board should be hidable"),
@@ -26180,8 +26157,9 @@ function _savePeekState() {
 // kept as an alias, because worker messages already carry those links.
 function _viewHashName(view) { return view === 'pages' ? 'apps' : view; }
 // Ideas and Goals were tabs until 2026-11-14; they are sections of Chat now,
-// so an old #view=ideas or #view=goals opens Chat.
-function _viewFromHashName(v) { return v === 'apps' ? 'pages' : (v === 'ideas' || v === 'goals') ? 'home' : v; }
+// so an old #view=ideas or #view=goals opens Chat. MDAI is gone (owner, 2026-12-26):
+// its documents are Markdown files, so an old #view=mdai opens Files.
+function _viewFromHashName(v) { return v === 'apps' ? 'pages' : (v === 'ideas' || v === 'goals') ? 'home' : v === 'mdai' ? 'files' : v; }
 
 function _syncUrlHash() {
   if (window._peekSplitChild || window._peekEmbed) return;
@@ -27272,7 +27250,6 @@ async function _psfLoad(dirPath) {
 async function _psfViewFile(filePath) {
   const generation = ++_psfLoadGeneration;
   _psfLastData = null;
-  if (/\.mdai$/i.test(filePath || '')) { openMdaiNode(filePath); return; }
   if (/\.(xlsx|xls|ods)$/i.test(filePath || '')) { _openXlsxPreview(filePath); return; }
   const body = document.getElementById('psf-body');
   body.classList.add('psf-file-view');
@@ -28577,9 +28554,9 @@ async function _openPathFromOutput(p) {
   // over the tailnet. Open the viewer now; openFilePreview fills it in.
   const _t0 = (typeof performance !== 'undefined') ? performance.now() : Date.now();
   const _rawName = String(p || '').replace(/:\d+$/, '');
-  // .mdai and spreadsheets open in their own viewers, so they get no early file overlay.
+  // Spreadsheets open in their own viewer, so they get no early file overlay.
   if (/\.[A-Za-z0-9]{1,8}$/.test(_rawName.slice(_rawName.lastIndexOf('/') + 1))
-      && !/\.(mdai|xlsx|xls|ods)$/i.test(_rawName)) {
+      && !/\.(xlsx|xls|ods)$/i.test(_rawName)) {
     const ov = document.getElementById('file-overlay');
     const ti = document.getElementById('file-title');
     const bo = document.getElementById('file-body');
@@ -31551,8 +31528,6 @@ const _DETAIL_HEADS = {
     title: () => (boardDetailId ? _navCardLabel(boardDetailId) : '') },
   file: { root: '#file-overlay', after: '.file-overlay-header', close: () => dismissFilePreview(),
     title: r => r.querySelector('#file-title').textContent },
-  mdai: { root: '#mdai-overlay', after: '.mdai-tabs', close: () => closeMdaiNode(),
-    title: r => r.querySelector('#mdai-title').textContent },
   schedule: { root: '#sched-detail .sx-detail', after: '.sx-tabs', close: () => closeSchedDetail(),
     title: r => r.querySelector('#sched-detail-title').textContent },
   recording: { root: '#record-view', after: '.rec-tabs', close: () => _recBack(),
@@ -33433,7 +33408,7 @@ function _atPlaceSlash(inp, dd) {
 // 2026-12-22: "the skills dropdown should appear across all inputs"). Wired on first focus, so a
 // dialog drawn later has it too. Notes, code and file editors are not prompts: / is only text there.
 const _SLASH_BOXES = '#peek-input-fs-ta, #cv-input, #cv-thread-input, #create-prompt, #sched-command, #steer-edit-input, #ni-reply, #bd-answer-text, .mtc-ask,'
-  + ' #outcome-text, #work-note, #custom-chip-prompt, #fow-text, #mdai-chat-input, #chatx-push-note, #crm-ask-t, #sm-new, #wfw-answer, #focus-ans';
+  + ' #outcome-text, #work-note, #custom-chip-prompt, #fow-text, #chatx-push-note, #crm-ask-t, #sm-new, #wfw-answer, #focus-ans';
 document.addEventListener('focusin', e => {
   const t = e.target;
   if (!t || t.tagName !== 'TEXTAREA' || !t.matches(_SLASH_BOXES)) return;
@@ -47225,9 +47200,6 @@ async function _cacheStreamedImage(path, data) {
 }
 // The "Opened" column: tell the server this file was opened, then refresh the
 // cell in any listing showing it, so the time is right without a reload.
-// The last record still in flight: a list reloaded right after closing a file
-// waits for it, or it sorts by the time before this open (closeMdaiNode).
-let _feOpenRecording = null;
 // Which worker a file is being opened from, for the composer's # list: the
 // open peek's worker, else a worker card the owner pressed in the last 15s
 // (a link in its output, or its context menu), else the worker whose Files
@@ -47248,7 +47220,7 @@ function _fileOpenWorker() {
 function _feRecordOpen(path) {
   if (!path) return;
   _filesRecentAdd(path, 'file', _fileOpenWorker());
-  return _feOpenRecording = fetch(API + '/api/fs/opened', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  return fetch(API + '/api/fs/opened', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path }), keepalive: true })
     .then(r => r.ok ? r.json() : null)
     .then(d => {
@@ -47313,18 +47285,12 @@ function _fileHashSync(path) {
 }
 async function openFilePreview(path, options = {}) {
   if (options.readOnly && !/\.(md|json|txt|png|webm)$/i.test(path)) return;
-  if (!/\.mdai$/i.test(path || '') || options.raw) _feRecordOpen(path);
+  _feRecordOpen(path);
   if (!options.readOnly) _navVisit('file', path, String(path || '').split('/').pop());
   // Quick view holds for the file it was chosen on until another file opens;
   // coming back to that file opens it in its app again.
   if (_fileQuickView && _fileQuickView !== path) _fileQuickView = '';
   if (_fileAppView && _fileAppView !== path) _fileAppView = '';
-  // .mdai files open in the dedicated MDAI viewer (owner, AMUX-3317): it shows
-  // the node's metadata (model / date / cached), lets you scroll the run
-  // versions, and RUNS THE CHAIN on open — none of which the generic file body
-  // does. Route before touching the file-overlay DOM so a .mdai opened from the
-  // file browser or a file link lands in the right viewer.
-  if (!options.raw && /\.mdai$/i.test(path || '')) { openMdaiNode(path); return; }
   // A drawing opens in the Draw tab, where it is editable and autosaves.
   if (!options.raw && !options.readOnly && /\.excalidraw$/i.test(path || '')) { _drawOpenPath(path); return; }
   // Spreadsheets render as tables, not a download (AMUX-3343).
@@ -48160,7 +48126,7 @@ function _fdShowText(path, gen, body, fromRich) {
       return;
     }
     const ext = (path.split('/').pop().split('.').pop() || '').toLowerCase();
-    const data = { path, content: res.text, is_markdown: /^(md|markdown|mdx)$/.test(ext), is_csv: /^(csv|tsv)$/.test(ext) };
+    const data = { path, content: res.text, is_markdown: /^(md|markdown|mdx|mdai)$/.test(ext), is_csv: /^(csv|tsv)$/.test(ext) };
     const box = document.createElement('div');
     box.className = 'file-overlay-body file-raw fe-drawer-text';
     box.textContent = res.text;
@@ -48632,10 +48598,6 @@ let _exploreShowHidden = true;
 let _exploreLastData = null;  // last loaded dir data (for search re-filter)
 let _filesLastData = null;    // last loaded dir data for Files tab
 let _filesSort = { col: 'modified', dir: -1 }; // default: newest first (The owner 2026-08-20); dirs still lead
-// The MDAI list keeps its own sort, most recently opened first (owner,
-// 2026-10-16: "make that the default for the mdai file list view").
-let _mdaiSort = { col: 'opened', dir: -1 };
-
 // One comparator for every file table. Folders lead; a file never opened has
 // no "Opened" time and sorts after every opened one in either direction.
 function _feCompare(a, b, sort) {
@@ -48666,17 +48628,11 @@ function _filesSetSort(col) {
     _renderFilesEntries(document.getElementById('files-body'), path, data, cacheTs);
   }
 }
-function _mdaiSetSort(col) {
-  _feNextSort(_mdaiSort, col);
-  if (document.getElementById('mdai-fe-body')) _mdaiRenderList();
-}
-
 function _filesUpdateSortHeaders() {
-  document.querySelectorAll('#fe-col-headers [data-sort-col], #mdai-view [data-sort-col]').forEach(el => {
-    const sort = el.closest('#mdai-view') ? _mdaiSort : _filesSort;
-    const arrow = sort.dir === 1 ? '↑' : '↓';
+  document.querySelectorAll('#fe-col-headers [data-sort-col]').forEach(el => {
+    const arrow = _filesSort.dir === 1 ? '↑' : '↓';
     const col = el.dataset.sortCol;
-    const sorted = sort.col === col;
+    const sorted = _filesSort.col === col;
     el.classList.toggle('sorted', sorted);
     const existing = el.querySelector('.fe-sort-arrow');
     if (existing) existing.remove();
@@ -48701,18 +48657,12 @@ function _fileTypeIcon(name, type) {
   const CODE = new Set(['js','ts','jsx','tsx','py','go','rs','java','c','cpp','h','cs','rb','php','swift','sh','bash','zsh','fish']);
   const DATA = new Set(['json','yaml','yml','toml','xml','csv','sql','graphql']);
   const IMG  = new Set(['png','jpg','jpeg','gif','svg','webp','ico','bmp','avif']);
-  const MD   = new Set(['md','markdown','mdx','rst']);
+  const MD   = new Set(['md','markdown','mdx','rst','mdai']);
   const TEXT = new Set(['txt','log','env','ini','cfg','conf']);
   const ARCH = new Set(['zip','tar','gz','bz2','xz','7z','rar']);
   const DOC  = new Set(['pdf','doc','docx','xls','xlsx','ppt','pptx']);
   let color = 'var(--dim)', opacity = '0.55', glyph = '';
-  if (ext === 'mdai') {
-    // Computed markdown DAG node (.mdai). A distinct four-point "spark" glyph in
-    // computed-node purple, set apart from a plain .md so a node reads as a node
-    // at a glance in the directory listing and everywhere _fileTypeIcon is reused.
-    color = 'color-mix(in srgb, var(--purple) 71%, var(--on-solid))'; opacity = '0.92';
-    glyph = `<path d="M6.5 6.1 7.28 7.92 9.1 8.7 7.28 9.48 6.5 11.3 5.72 9.48 3.9 8.7 5.72 7.92Z" fill="${color}"/>`;
-  } else if (CODE.has(ext)) {
+  if (CODE.has(ext)) {
     color = 'var(--accent)'; opacity = '0.85';
     glyph = `<path d="M4.7 8 3.4 9.4l1.3 1.4M8.3 8l1.3 1.4-1.3 1.4M7 7.7 6.1 11.1" stroke="${color}" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
   } else if (DATA.has(ext)) {
@@ -49531,7 +49481,7 @@ function _feHighlight(name, q) {
   return esc(name).replace(re, m => `<mark style="background:color-mix(in srgb, color-mix(in srgb, var(--purple) 85%, var(--bg)) 25%, transparent);color:inherit;border-radius:var(--radius-xs);">${m}</mark>`);
 }
 // The parts of a directory listing every file view shares: the Files tab, the
-// Split view's file panel and the MDAI tab all render a folder through these
+// Split view's file panel and Home's file folders all render a folder through these
 // and _feBuildRow, so a folder looks and behaves the same wherever it appears
 // (owner, 2026-10-16: "this should be the same file directory / file view as
 // any other file view"). Add a hook here rather than a parallel listing.
@@ -50834,65 +50784,6 @@ async function _scratchpadNewFolder() {
   }
 }
 
-// ═══════ MDAI: computed markdown DAG nodes (.mdai) ═══════
-// A .mdai file is a computed markdown node: YAML frontmatter `sources` is a list
-// of {path, prompt} edges, the body is the synthesis instruction, and opening it
-// runs the upstream chain (POST /run, cached when inputs are unchanged) to produce
-// an output. This UI is a GLOBAL-only top-bar tab (it lives in ALL_TABS + switchView,
-// never in the per-worker peek overlay), plus a node overlay for open/run/history/
-// edit, a Connect picker, and a New-.mdai scaffold. Client only; the engine is Rust.
-let _mdaiCur = null;      // { abs, rel, model, sources:[{path,prompt}], body, content, parseOk }
-let _mdaiHist = [];       // run history for the open node, newest-first
-let _mdaiHistIdx = 0;     // which history entry is shown (0 = newest)
-let _mdaiRunError = null; // last run error (string) or null
-let _mdaiRunCycle = null; // cycle chain array from a cycle error, or null
-let _mdaiLastRun = null;  // last successful RunResult (for the upstream-node chain note)
-
-// Resolve an mdai path to the absolute filesystem path the Files API expects. The
-// /api/mdai list returns root-relative paths (relative to AMUX_FILES_ROOT,
-// i.e. $HOME); the Files browser hands us absolute paths. Both are accepted by the
-// mdai run/history/connect endpoints, but /api/file needs the absolute form.
-function _mdaiAbs(p) {
-  if (!p) return p;
-  if (p.charAt(0) === '/') return p;
-  // List paths are relative to the .mdai SCAN ROOT (_AMUX_MDAI_ROOT), which is
-  // $HOME unless a `mdai_root` pref points into a sub-vault (e.g. ~/.amux/local).
-  // Joining onto $HOME there produced /Users/x/Foo.mdai for a file that actually
-  // lives at /Users/x/.amux/local/Foo.mdai, so every open hit "no such path"
-  // (AMUX-4477). Prefer the real scan root; fall back to $HOME when unset.
-  const root = ((window._AMUX_MDAI_ROOT || window._AMUX_HOME || '')).replace(/\/+$/, '');
-  return (root || '') + '/' + p.replace(/^\/+/, '');
-}
-// Root-relative path (under the files root, $HOME) for the upload endpoint, which
-// is how a .mdai file is WRITTEN: PUT /api/file refuses the .mdai extension (its
-// WRITABLE_EXTS allowlist has no .mdai), while POST /api/files/upload takes any
-// type but requires a path relative to the root. Returns null for a path outside
-// the root. The engine only sees .mdai files under $HOME anyway, so that is the
-// honest "cannot write here" answer rather than a silent failure.
-function _mdaiRootRel(abs) {
-  const home = (window._AMUX_HOME || '').replace(/\/+$/, '');
-  if (!abs) return null;
-  if (home && abs === home) return null;                 // the root dir itself is not a file
-  if (home && abs.indexOf(home + '/') === 0) return abs.slice(home.length + 1);
-  if (!home && abs.charAt(0) === '/') return abs.slice(1);
-  return null;
-}
-// Path of absFile relative to baseDir (both absolute). Used to write a portable
-// edge into a target's frontmatter (the engine resolves a source relative to the
-// containing .mdai file's directory).
-function _mdaiRelPath(absFile, baseDir) {
-  const a = String(absFile || '').split('/').filter(Boolean);
-  const b = String(baseDir || '').split('/').filter(Boolean);
-  let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i++;
-  const up = b.length - i;
-  const parts = [];
-  for (let k = 0; k < up; k++) parts.push('..');
-  for (let k = i; k < a.length; k++) parts.push(a[k]);
-  return parts.join('/') || '.';
-}
-// ── The MDAI tab (global list of every .mdai node) ──
-let _mdaiRootPath;   // cached mdai_root pref (the local.amux folder), '' if unset
 // ===== Connectors (integrations) tab =====
 // Renders GET /api/connectors: one card per provider with a status badge, the
 // env-key fields to paste (values POST to /credentials -> ~/.amux/server.env,
@@ -53064,1524 +52955,6 @@ async function _connectorTest(id, btn) {
   }
 }
 
-// ── MDAI pages: list, create, details (edit / preview / sources / runs / settings) ──
-// A .mdai is a computed markdown node: YAML frontmatter (`model`, `sources`,
-// `fetch`) plus a synthesis instruction. The server runs it (POST /run) and
-// keeps every run, including failures, with tokens and cost when the provider
-// reported them (mdai_runs). GET /graph says what a node reads and which nodes
-// read it.
-let _mdaiListData = null;      // last GET /api/mdai payload
-let _mdaiTab = 'preview';      // details tab: edit | preview | sources | runs | settings
-let _mdaiGraph = null;         // GET /graph for the open node
-let _mdaiShown = null;         // the run whose output Preview shows {id, ts, output, model, cached, status, error}
-let _mdaiDraft = null;         // unsaved Edit-tab text, or null when clean
-let _mdaiRunning = false;
-
-function _mdaiQ(s) { return JSON.stringify(String(s)).replace(/"/g, '&quot;'); }
-function _mdaiDur(ms) { return ms == null ? '' : (ms < 1000 ? ms + 'ms' : (ms / 1000).toFixed(1) + 's'); }
-function _mdaiTok(n) { return n == null ? '—' : (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'K' : String(n)); }
-function _mdaiCost(c) { return c == null ? '—' : (c < 0.01 ? '$' + c.toFixed(4) : '$' + c.toFixed(2)); }
-function _mdaiAmuxLabel(p) {
-  const m = String(p).match(/^amux:([a-z_]+)(?:\?(.*))?$/);
-  if (!m) return p;
-  const q = new URLSearchParams(m[2] || '');
-  const days = q.get('days'), lim = q.get('limit') || q.get('count'), off = q.get('offset'), kb = q.get('kb');
-  const win = days ? (/^(all|none|0)$/.test(days) ? 'All time' : 'Last ' + days + ' days') : (lim || off ? 'All time' : 'Last 14 days');
-  return win + (lim ? ' · newest ' + lim : '') + (off && off !== '0' ? ' · skip ' + off : '') + (kb ? ' · ' + kb + ' KB' : '');
-}
-// Run ids are global across nodes; people count a node's own runs.
-function _mdaiRunNo(run) {
-  const i = _mdaiHist.indexOf(run);
-  return i < 0 ? '' : String(Math.max(1, (_mdaiCur && _mdaiCur.runsTotal || _mdaiHist.length) - i));
-}
-
-// ---- Shared helpers -----------------------------------------------------------
-// The server owns the .mdai format (GET/PUT /api/mdai/doc): it parses with
-// the engine's own parser and writes one canonical layout, keeping keys this
-// page does not know. So every field below is a form control, and nothing here
-// parses YAML.
-let _mdaiListFilter = '';
-let _mdaiActive = null;        // GET /active snapshot for the open node
-let _mdaiPollT = null;
-let _mdaiStarting = false;     // a Run click is in flight (double-click guard)
-let _mdaiEditMode = 'write';   // Edit tab: write | preview | raw
-let _mdaiBodyDraft = null;     // unsaved instruction text, or null when clean
-let _mdaiSrcEd = {};           // source editor state per form prefix
-let _mdaiFormErr = null;       // {field, msg} from the last refused save
-let _mdaiPendingDoc = null;    // the doc a refused save tried to write: the form keeps showing it
-let _mdaiPendingName = null;   // the file name a refused save tried to rename to
-
-function _mdaiStatusInfo(status, cached, err) {
-  if (status === 'running') return { cls: 'run', label: 'Running' };
-  if (status === 'timeout') return { cls: 'bad', label: 'Timed out' };
-  if (status === 'cancelled') return { cls: 'warn', label: 'Cancelled' };
-  if (status === 'error') return { cls: 'bad', label: 'Failed' };
-  if (status === 'ok') return { cls: 'ok', label: cached ? 'Completed (cached)' : 'Completed' };
-  return { cls: 'none', label: 'Not run yet' };
-}
-function _mdaiElapsed(ms) {
-  if (ms == null) return '';
-  const s = Math.max(0, Math.round(ms / 1000));
-  return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
-}
-function _mdaiModelOptions(cur) {
-  const known = ['haiku', 'sonnet', 'opus'];
-  const custom = cur && !known.includes(cur);
-  return '<option value=""' + (cur ? '' : ' selected') + '>Default</option>'
-    + known.map(k => '<option value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + k + '</option>').join('')
-    + '<option value="__custom"' + (custom ? ' selected' : '') + '>Other model id…</option>';
-}
-function _mdaiModelPick(sel, inputId) {
-  const inp = document.getElementById(inputId);
-  if (inp) { inp.style.display = sel.value === '__custom' ? '' : 'none'; if (sel.value === '__custom') inp.focus(); }
-}
-function _mdaiModelRead(selId, inputId) {
-  const sel = document.getElementById(selId), inp = document.getElementById(inputId);
-  if (!sel) return null;
-  if (sel.value === '__custom') return (inp && inp.value.trim()) || null;
-  return sel.value || null;
-}
-function _mdaiFieldErr(field) {
-  return _mdaiFormErr && _mdaiFormErr.field === field ? '<div class="mdai-bad mdai-field-err" role="alert">' + esc(_mdaiFormErr.msg) + '</div>' : '';
-}
-async function _mdaiJson(url, method, body) {
-  const r = await fetch(API + url, { method, headers: _authHeaders({ 'Content-Type': 'application/json' }), body: body == null ? undefined : JSON.stringify(body) });
-  const d = await r.json().catch(() => ({}));
-  return { r, d };
-}
-
-// ---- Source editor (Create page and Sources tab) --------------------------------
-// One row per source. An amux message source is edited as its bounds (window,
-// limit, offset), never as a query string; a file, folder or node as a path.
-function _mdaiMsgParse(path) {
-  const m = String(path || '').match(/^amux:messages(?:\?(.*))?$/);
-  if (!m) return null;
-  const q = new URLSearchParams(m[1] || '');
-  const limit = q.get('limit') || q.get('count') || '', offset = q.get('offset') || '', kb = q.get('kb') || '';
-  let days = q.get('days');
-  if (days == null) days = (limit || offset) ? 'all' : '14';
-  if (/^(none|0)$/.test(days)) days = 'all';
-  return { days, limit, offset, kb, q: q.get('q') || '', session: q.get('session') || '' };
-}
-function _mdaiMsgPath(b) {
-  const q = ['days=' + (b.days || '14')];
-  if (b.limit) q.push('limit=' + b.limit);
-  if (b.offset && String(b.offset) !== '0') q.push('offset=' + b.offset);
-  if (b.kb) q.push('kb=' + b.kb);
-  // Words to match (q) and one worker (session); a chat edit can add these.
-  if (b.q) q.push('q=' + encodeURIComponent(b.q).replace(/%7C/gi, '|'));
-  if (b.session) q.push('session=' + encodeURIComponent(b.session));
-  return 'amux:messages?' + q.join('&');
-}
-function _mdaiSrcKind(path) {
-  if (/^amux:/.test(path || '')) return 'messages';
-  if (/\.mdai$/i.test(path || '')) return 'mdai';
-  return 'path';
-}
-function _mdaiSrcInit(prefix, sources) {
-  _mdaiSrcEd[prefix] = (sources || []).map(s => ({ kind: _mdaiSrcKind(s.path), path: s.path || '', prompt: s.prompt || '' }));
-}
-function _mdaiSrcSync(prefix) {
-  const list = _mdaiSrcEd[prefix] || [];
-  list.forEach((s, i) => {
-    const g = id => document.getElementById(prefix + '-' + id + '-' + i);
-    if (!g('prompt')) return;
-    s.prompt = g('prompt').value;
-    if (s.kind === 'messages') {
-      s.path = _mdaiMsgPath({ days: g('days').value, limit: g('limit').value.trim(), offset: g('offset').value.trim(), kb: g('kb').value.trim(), q: g('q') ? g('q').value.trim() : '', session: g('session') ? g('session').value.trim() : '' });
-    } else s.path = g('path').value.trim();
-  });
-  return list;
-}
-function _mdaiSrcAdd(prefix, kind) {
-  _mdaiSrcSync(prefix);
-  const s = { kind, path: kind === 'messages' ? 'amux:messages?days=30' : '', prompt: '' };
-  (_mdaiSrcEd[prefix] = _mdaiSrcEd[prefix] || []).push(s);
-  _mdaiSrcRender(prefix);
-  const i = _mdaiSrcEd[prefix].length - 1;
-  setTimeout(() => { const el = document.getElementById(prefix + '-' + (kind === 'messages' ? 'days' : 'path') + '-' + i); if (el) el.focus(); }, 0);
-}
-function _mdaiSrcRemove(prefix, i) {
-  _mdaiSrcSync(prefix);
-  (_mdaiSrcEd[prefix] || []).splice(i, 1);
-  _mdaiSrcRender(prefix);
-}
-function _mdaiSrcRender(prefix) {
-  const host = document.getElementById(prefix + '-sources');
-  if (host) host.innerHTML = _mdaiSrcHtml(prefix);
-}
-function _mdaiSrcHtml(prefix) {
-  const list = _mdaiSrcEd[prefix] || [];
-  const edges = prefix === 'src' ? ((_mdaiGraph && _mdaiGraph.sources) || []) : [];
-  const nodes = ((_mdaiListData && _mdaiListData.files) || []).filter(f => !_mdaiCur || _mdaiAbs(f.path) !== _mdaiCur.abs);
-  const dl = '<datalist id="' + prefix + '-mdai-list">' + nodes.map(f => '<option value="' + esc(f.path) + '">').join('') + '</datalist>';
-  const rows = list.map((s, i) => {
-    const id = n => prefix + '-' + n + '-' + i;
-    const e = edges[i] && edges[i].raw === s.path ? edges[i] : null;
-    const label = s.kind === 'messages' ? 'amux message history' : s.kind === 'mdai' ? 'Another .mdai node' : 'File or folder';
-    let fields = '';
-    if (s.kind === 'messages') {
-      const b = _mdaiMsgParse(s.path) || { days: '30', limit: '', offset: '', kb: '', q: '', session: '' };
-      const dayOpt = (v, t) => '<option value="' + v + '"' + (String(b.days) === v ? ' selected' : '') + '>' + t + '</option>';
-      const known = ['7', '14', '30', '90', 'all'];
-      fields = '<div class="mdai-msg-bounds">'
-        + '<label class="mdai-lbl">Window<select class="input" id="' + id('days') + '">' + dayOpt('7', 'Last 7 days') + dayOpt('14', 'Last 14 days') + dayOpt('30', 'Last 30 days') + dayOpt('90', 'Last 90 days') + dayOpt('all', 'All time')
-        + (known.includes(String(b.days)) ? '' : dayOpt(String(b.days), 'Last ' + esc(b.days) + ' days')) + '</select></label>'
-        + '<label class="mdai-lbl">Newest messages<input class="input" type="number" min="1" max="4000" inputmode="numeric" id="' + id('limit') + '" value="' + esc(b.limit) + '" placeholder="4000 (max)"></label>'
-        + '<label class="mdai-lbl">Skip newest<input class="input" type="number" min="0" max="20000" inputmode="numeric" id="' + id('offset') + '" value="' + esc(b.offset) + '" placeholder="0"></label>'
-        + '<label class="mdai-lbl">Max size (KB)<input class="input" type="number" min="1" max="600" inputmode="numeric" id="' + id('kb') + '" value="' + esc(b.kb) + '" placeholder="120"></label>'
-        + '<label class="mdai-lbl">Only messages with<input class="input" id="' + id('q') + '" value="' + esc(b.q || '') + '" placeholder="any word, e.g. lifecycle|restart" autocomplete="off"></label>'
-        + '<label class="mdai-lbl">Only worker<input class="input" id="' + id('session') + '" value="' + esc(b.session || '') + '" placeholder="any worker" autocomplete="off"></label></div>'
-        + '<div class="mdai-hint">Your own messages across every worker, newest kept first. At most 4000 messages and the size above (default 120 KB, up to 600 KB) reach the model; anything older is cut and the prompt says so. Skip newest pages back through older history.</div>';
-    } else {
-      fields = '<label class="mdai-lbl">Path<input class="input" id="' + id('path') + '" value="' + esc(s.path) + '" placeholder="' + (s.kind === 'mdai' ? 'other.mdai' : 'notes/ or plan.md') + '"' + (s.kind === 'mdai' ? ' list="' + prefix + '-mdai-list"' : '') + ' autocomplete="off"></label>'
-        + '<div class="mdai-hint">Relative to this node\'s folder.' + (e && e.kind === 'missing' ? ' <span class="mdai-bad">Not found.</span>' : '') + '</div>';
-    }
-    return '<div class="mdai-src" data-kind="' + s.kind + '"><div class="mdai-src-h"><span class="mdai-src-ico">' + _mdaiSrcIcon(s.kind === 'messages' ? 'amux' : s.kind === 'mdai' ? 'mdai' : 'file') + '</span>'
-      + '<span class="mdai-src-kind">' + (i + 1) + '. ' + label + '</span>'
-      + (e && e.kind === 'mdai' ? '<button type="button" class="btn" onclick="openMdaiNode(' + _mdaiQ(e.path) + ')">Open</button>' : '')
-      + '<button type="button" class="btn" onclick="_mdaiSrcRemove(' + _mdaiQ(prefix) + ',' + i + ')" aria-label="Remove source ' + (i + 1) + '">Remove</button></div>'
-      + fields
-      + '<label class="mdai-lbl">Edge prompt<span class="mdai-hint">How the model should use this source. Empty uses the default.</span><textarea class="input" rows="2" id="' + id('prompt') + '">' + esc(s.prompt) + '</textarea></label></div>';
-  }).join('');
-  return (list.length ? rows : '<div class="mdai-src-none">No sources yet. The model will only see the instruction.</div>')
-    + '<div class="mdai-add-row">'
-    + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'messages\')">+ amux message history</button>'
-    + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'path\')">+ File or folder</button>'
-    + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'mdai\')">+ Another .mdai</button></div>' + dl;
-}
-
-// ---- List page --------------------------------------------------------------------
-function _mdaiRoot() { return (window._AMUX_MDAI_ROOT || window._AMUX_HOME || '/').replace(/\/+$/, '') || '/'; }
-async function _mdaiTabLoad() {
-  const body = document.getElementById('mdai-list');
-  if (!body) return;
-  _mdaiShowPage('list');
-  if (!_mdaiListData) body.innerHTML = '<div class="mdai-empty">Loading…</div>';
-  try {
-    const r = await fetch(API + '/api/mdai', { signal: AbortSignal.timeout(15000) });
-    const d = await r.json();
-    if (!r.ok || d.error) { body.innerHTML = '<div class="mdai-empty">' + esc(d.error || ('HTTP ' + r.status)) + '</div>'; return; }
-    _mdaiListData = d;
-    _mdaiRenderList();
-    // A node running somewhere keeps the list live until it finishes.
-    clearTimeout(_mdaiListPollT);
-    if ((d.files || []).some(f => f.running) && activeView === 'mdai') _mdaiListPollT = setTimeout(() => { if (activeView === 'mdai' && !_mdaiCur) _mdaiTabLoad(); }, 4000);
-  } catch (e) {
-    body.innerHTML = '<div class="mdai-empty">Could not load the MDAI list. <button class="btn" onclick="_mdaiTabLoad()">Retry</button></div>';
-  }
-}
-let _mdaiListPollT = null;
-function _mdaiShowPage(which) {
-  const L = document.getElementById('mdai-list-page'), C = document.getElementById('mdai-create-page');
-  if (L) L.style.display = which === 'list' ? 'flex' : 'none';
-  if (C) C.style.display = which === 'create' ? '' : 'none';
-}
-function _mdaiListSearch(v) { _mdaiListFilter = v || ''; _mdaiRenderList(); }
-// The list is a directory view of the MDAI folder, the same rows and columns
-// as the Files tab (owner, 2026-10-15: "mdai list should just be file view like
-// other file viewers"). Only folders that hold a .mdai somewhere below them and
-// the .mdai files themselves are shown, since the folder also holds unrelated
-// files. Folders open in place; a .mdai opens its node page exactly as it does
-// from Files (openFilePreview routes .mdai to openMdaiNode).
-let _mdaiDir = '';             // folder shown, relative to the MDAI root ('' = root)
-let _mdaiDirGen = 0;
-function _mdaiOpenDir(rel) { _mdaiDir = (rel || '').replace(/^\/+|\/+$/g, ''); _mdaiRenderList(); }
-// A breadcrumb segment: inside the MDAI folder it stays in this view; above it,
-// the folder opens in the Files tab like any other path.
-function _mdaiCrumb(abs) {
-  const root = _mdaiRoot();
-  if (abs === root || abs.startsWith(root + '/')) _mdaiOpenDir(abs.slice(root.length));
-  else openExplore(abs);
-}
-async function _mdaiRenderList() {
-  const body = document.getElementById('mdai-list');
-  if (!body || !_mdaiListData) return;
-  const gen = ++_mdaiDirGen;
-  const all = _mdaiListData.files || [];
-  const cnt = document.getElementById('mdai-count');
-  if (cnt) cnt.textContent = all.length + (all.length === 1 ? ' node' : ' nodes');
-  if (!all.length) {
-    body.innerHTML = '<div class="mdai-empty"><div class="mdai-empty-title">No MDAI nodes yet</div><div>An MDAI node reads sources (your amux message history, files, other nodes) and a model writes the document its instruction asks for.</div>'
-      + '<button class="btn primary" onclick="_mdaiCreatePage()">New MDAI</button></div>';
-    return;
-  }
-  const root = _mdaiRoot(), rel = _mdaiDir, abs = rel ? root + '/' + rel : root;
-  // Folders worth showing: every directory prefix of a node path under `rel`.
-  const prefix = rel ? rel + '/' : '';
-  const dirsWithNodes = new Set(), nodeNames = new Set();
-  for (const f of all) {
-    if (!f.path.startsWith(prefix)) continue;
-    const rest = f.path.slice(prefix.length);
-    const i = rest.indexOf('/');
-    if (i < 0) nodeNames.add(rest); else dirsWithNodes.add(rest.slice(0, i));
-  }
-  let entries;
-  try {
-    const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(abs), { signal: AbortSignal.timeout(8000) });
-    const d = await r.json();
-    if (d.error) throw new Error(d.error);
-    entries = (d.entries || []).filter(e => e.type === 'dir' ? dirsWithNodes.has(e.name) : nodeNames.has(e.name));
-  } catch (e) {
-    if (gen !== _mdaiDirGen) return;
-    // The listing failed: still show what the node scan knows, without sizes.
-    entries = [...dirsWithNodes].map(name => ({ name, type: 'dir' })).concat([...nodeNames].map(name => ({ name, type: 'file' })));
-  }
-  if (gen !== _mdaiDirGen) return;
-  const q = _mdaiListFilter.trim().toLowerCase();
-  if (q) entries = entries.filter(e => e.name.toLowerCase().includes(q));
-  entries = _filesSortEntries(entries, _mdaiSort);
-  // The Files tab's own pieces: breadcrumb, sortable headers, parent row, empty
-  // line and status bar (_feCrumbsHtml, _feParentRow, _feEmptyRow, _feStatusText).
-  const parts = rel ? rel.split('/') : [];
-  const hdr = (col, label) => '<div class="fe-col-hdr" data-sort-col="' + col + '" onclick="_mdaiSetSort(\'' + col + '\')">' + label + '</div>';
-  body.innerHTML = '<div id="mdai-breadcrumb" class="fe-breadcrumb">' + _feCrumbsHtml(abs, '_mdaiCrumb') + '</div>'
-    + '<div class="fe-scroll"><div class="fe-col-headers" style="display:grid">' + hdr('name', 'Name') + hdr('size', 'Size') + hdr('modified', 'Modified') + hdr('opened', 'Opened') + '<div class="fe-col-hdr-actions"></div></div>'
-    + '<div id="mdai-fe-body"></div></div>'
-    + '<div id="mdai-fe-status" class="fe-status">' + esc(_feStatusText(entries, q)) + '</div>'
-    + (_mdaiListData.truncated ? '<div class="mdai-hint">The folder scan was cut short, so this list may be incomplete.</div>' : '');
-  _filesUpdateSortHeaders();
-  const list = document.getElementById('mdai-fe-body');
-  if (rel && !q) list.appendChild(_feParentRow(() => _mdaiOpenDir(parts.slice(0, -1).join('/'))));
-  if (!entries.length) {
-    list.appendChild(_feEmptyRow(q ? 'No node matches "' + q + '" in this folder.' : 'No MDAI nodes in this folder.'));
-    return;
-  }
-  for (const entry of entries) {
-    const row = _feBuildRow(entry, abs, 0, q);
-    if (entry.type === 'dir') {
-      // Folders navigate inside the MDAI view; no inline expand here.
-      row.querySelector('.fe-expand')?.replaceWith(Object.assign(document.createElement('span'), { className: 'fe-expand-spacer' }));
-      const to = (rel ? rel + '/' : '') + entry.name;
-      row.onclick = () => _mdaiOpenDir(to);
-    }
-    list.appendChild(row);
-  }
-}
-// ---- Create page ------------------------------------------------------------------
-function _mdaiCreatePage(opts) {
-  opts = opts || {};
-  if (typeof activeView !== 'undefined' && activeView !== 'mdai') switchView('mdai');
-  _mdaiShowPage('create');
-  const root = _mdaiRoot();
-  const f = id => document.getElementById(id);
-  f('mdai-new-name').value = opts.name || '';
-  const dir = opts.dir || '';
-  f('mdai-new-folder').value = dir && dir.indexOf(root + '/') === 0 ? dir.slice(root.length + 1) : '';
-  f('mdai-new-root').textContent = root + '/';
-  f('mdai-new-title').value = '';
-  f('mdai-new-model').innerHTML = _mdaiModelOptions('');
-  f('mdai-new-model-custom').value = ''; f('mdai-new-model-custom').style.display = 'none';
-  f('mdai-new-refresh').checked = false;
-  f('mdai-new-timeout').value = '';
-  f('mdai-new-body').value = opts.body || '';
-  f('mdai-new-error').textContent = '';
-  _mdaiNewBodyMode('write');
-  _mdaiSrcInit('new', opts.sources || []);
-  _mdaiSrcRender('new');
-  setTimeout(() => f('mdai-new-name').focus(), 30);
-  if (!_mdaiListData) fetch(API + '/api/mdai').then(r => r.json()).then(d => { _mdaiListData = d; _mdaiSrcSync('new'); _mdaiSrcRender('new'); }).catch(() => {});
-}
-function _mdaiNewBodyMode(mode) {
-  const ta = document.getElementById('mdai-new-body'), pv = document.getElementById('mdai-new-preview');
-  document.querySelectorAll('#mdai-create-page .mdai-seg button').forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
-  if (!ta || !pv) return;
-  ta.style.display = mode === 'write' ? '' : 'none';
-  pv.style.display = mode === 'preview' ? '' : 'none';
-  if (mode === 'preview') pv.innerHTML = ta.value.trim() ? renderMarkdown(ta.value, '') : '<div class="mdai-dim">Nothing written yet.</div>';
-}
-function _mdaiCreateCancel() { _mdaiShowPage('list'); _mdaiTabLoad(); }
-async function _mdaiCreateSubmit(run) {
-  const f = id => document.getElementById(id), errEl = f('mdai-new-error'), btns = document.querySelectorAll('#mdai-create-page .mdai-create-go');
-  errEl.textContent = '';
-  let name = f('mdai-new-name').value.trim();
-  if (!name) { errEl.textContent = 'Give the node a name.'; f('mdai-new-name').focus(); return; }
-  if (!/\.mdai$/i.test(name)) name += '.mdai';
-  if (/[\/\0]/.test(name) || /^\./.test(name)) { errEl.textContent = 'A name cannot contain "/" or start with ".".'; return; }
-  const folder = f('mdai-new-folder').value.trim().replace(/^\/+|\/+$/g, '');
-  if (folder.split('/').some(s => s === '..')) { errEl.textContent = 'The folder must stay inside ' + f('mdai-new-root').textContent; return; }
-  const body = f('mdai-new-body').value;
-  if (!body.trim()) { errEl.textContent = 'Write the instruction: what should the model produce from the sources?'; _mdaiNewBodyMode('write'); f('mdai-new-body').focus(); return; }
-  const timeout = f('mdai-new-timeout').value.trim();
-  const doc = {
-    title: f('mdai-new-title').value.trim() || null,
-    model: _mdaiModelRead('mdai-new-model', 'mdai-new-model-custom'),
-    refresh: f('mdai-new-refresh').checked ? 'open' : 'manual',
-    timeout_s: timeout ? Number(timeout) : null,
-    sources: _mdaiSrcSync('new').map(s => ({ path: s.path, prompt: s.prompt })),
-    fetch: null, body,
-  };
-  const path = (folder ? folder + '/' : '') + name;
-  btns.forEach(b => b.disabled = true);
-  try {
-    const { r, d } = await _mdaiJson('/api/mdai/doc', 'PUT', { path, doc, create: true });
-    if (_isLocallyQueued(r)) { errEl.textContent = 'The server could not be reached, so the node was not created.'; return; }
-    if (!r.ok || d.error) { errEl.textContent = (d && d.error) || ('Could not create the node (HTTP ' + r.status + ').'); return; }
-    showToast('Created ' + name);
-    _mdaiListData = null;
-    _mdaiShowPage('list');
-    _mdaiTabLoad();
-    await openMdaiNode(d.abs, { autorun: false, tab: run ? 'preview' : 'edit' });
-    if (run) _mdaiRun({ show: true });
-  } catch (e) {
-    errEl.textContent = online ? ('Could not create the node: ' + (e.message || e)) : 'Offline: the node was not created.';
-  } finally { btns.forEach(b => b.disabled = false); }
-}
-// Kept for the Files toolbar, menu and connect picker: the create page when it
-// can be shown, a quick prompt when a caller needs the path back.
-async function _mdaiNewFile(dirOrOpts) {
-  let dir = null, silent = false, noOpen = false;
-  if (typeof dirOrOpts === 'string') dir = dirOrOpts;
-  else if (dirOrOpts) { dir = dirOrOpts.dir || null; silent = !!dirOrOpts.silent; noOpen = !!dirOrOpts.noOpen; }
-  if (!noOpen) { _mdaiCreatePage({ dir: dir || ((activeView === 'files' && _filesPath && !_exploreSession) ? _filesPath : null) }); return null; }
-  if (!dir) dir = _mdaiRoot();
-  const raw = (await showPrompt('New .mdai node name (e.g. weekly-brief.mdai):', '', 'node.mdai', { trim: false }));
-  if (!raw || !raw.trim()) return null;
-  let fname = raw.trim();
-  if (!/\.mdai$/i.test(fname)) fname += '.mdai';
-  if (/[\/\0]/.test(fname)) { showToast('Invalid file name'); return null; }
-  const base = fname.replace(/\.mdai$/i, '');
-  const { r, d } = await _mdaiJson('/api/mdai/doc', 'PUT', { path: dir.replace(/\/+$/, '') + '/' + fname, create: true,
-    doc: { sources: [], refresh: 'manual', body: '# ' + base + '\n\nDescribe what this node should synthesize from its connected sources.\n' } }).catch(() => ({ r: null, d: {} }));
-  if (!r || !r.ok || d.error) { showToast((d && d.error) || 'Could not create node'); return null; }
-  if (!silent) showToast('Created ' + fname);
-  return d.path;
-}
-
-// ---- Details ------------------------------------------------------------------------
-async function openMdaiNode(path, opts) {
-  opts = opts || {};
-  const abs = _mdaiAbs(path);
-  _feRecordOpen(abs);
-  _mdaiStopPoll();
-  _mdaiCur = { abs, rel: (path && path.charAt(0) !== '/') ? path : null, doc: null, model: null, sources: [], body: '', content: '', parseOk: true, mtime: null };
-  _mdaiHist = []; _mdaiHistIdx = 0; _mdaiRunError = null; _mdaiRunCycle = null; _mdaiLastRun = null;
-  _mdaiShown = null; _mdaiGraph = null; _mdaiDraft = null; _mdaiBodyDraft = null; _mdaiActive = null; _mdaiFormErr = null; _mdaiPendingDoc = null; _mdaiPendingName = null;
-  _mdaiChat = []; _mdaiChatBusy = false; _mdaiChatPending = null; _mdaiChatErr = null; _mdaiChatLoadErr = null;
-  _mdaiEditMode = opts.raw ? 'raw' : 'write';
-  _mdaiTab = opts.tab || 'preview';
-  document.getElementById('mdai-title').textContent = abs.split('/').pop();
-  const sub = document.getElementById('mdai-subpath');
-  if (sub) { sub.textContent = abs.slice(0, abs.lastIndexOf('/')) || '/'; sub.title = abs; }
-  document.getElementById('mdai-body').innerHTML = '<div class="mdai-empty">Loading node…</div>';
-  document.getElementById('mdai-side').innerHTML = '';
-  document.getElementById('mdai-overlay').classList.add('active');
-  const node = _mdaiCur;
-  await _mdaiLoadDoc();
-  if (_mdaiCur !== node) return;
-  if (!_mdaiListData) fetch(API + '/api/mdai').then(r => r.json()).then(d => { _mdaiListData = d; }).catch(() => {});
-  await Promise.all([_mdaiLoadHistory(), _mdaiLoadGraph(), _mdaiLoadActive(), _mdaiLoadChat()]);
-  if (_mdaiCur !== node) return;
-  if (_mdaiHist.length && !_mdaiShown) await _mdaiShowRun(_mdaiHist.find(h => h.status === 'ok') || _mdaiHist[0], true);
-  _mdaiRender();
-  if (_mdaiActive && _mdaiActive.running) { _mdaiPoll(node); return; }
-  // Opening shows the last result, then refreshes behind it (owner, 2026-08-22),
-  // unless the node says `refresh: manual`. The server runs one chain per node,
-  // so opening a node that is already running joins that run.
-  const doc = _mdaiCur.doc;
-  if (opts.autorun !== false && doc && doc.refresh !== 'manual' && !_mdaiRunError && !_mdaiCur.readOnly) _mdaiRun();
-}
-async function _mdaiLoadDoc() {
-  const node = _mdaiCur;
-  try {
-    const r = await fetch(API + '/api/mdai/doc?path=' + encodeURIComponent(node.abs));
-    const d = await r.json().catch(() => ({}));
-    if (_mdaiCur !== node) return;
-    if (!r.ok || d.error) { _mdaiRunError = d.error || ('Could not read the node (HTTP ' + r.status + ')'); return; }
-    _mdaiApplyDoc(d);
-  } catch (e) { _mdaiRunError = 'Could not read the node'; }
-}
-function _mdaiApplyDoc(d) {
-  const c = _mdaiCur;
-  c.abs = d.abs || c.abs; c.rel = d.path || c.rel; c.mtime = d.mtime_ms; c.content = d.raw || '';
-  c.doc = d.doc || null; c.parseError = d.parse_error || null; c.parseOk = !!d.doc;
-  c.readOnly = d.read_only || null;
-  c.model = c.doc ? c.doc.model : null;
-  c.sources = c.doc ? c.doc.sources : [];
-  c.body = c.doc ? c.doc.body : '';
-  document.getElementById('mdai-title').textContent = c.abs.split('/').pop();
-  const sub = document.getElementById('mdai-subpath');
-  if (sub) { sub.textContent = c.abs.slice(0, c.abs.lastIndexOf('/')) || '/'; sub.title = c.abs; }
-  if (!c.doc && _mdaiEditMode !== 'raw') _mdaiEditMode = 'raw';
-}
-function _mdaiApplyContent(text) { if (_mdaiCur) _mdaiCur.content = text; }
-async function closeMdaiNode() {
-  if (_mdaiDirty() && !(await showConfirm('Discard unsaved changes to this node?', 'Discard', true))) return;
-  _mdaiStopPoll();
-  document.getElementById('mdai-overlay').classList.remove('active');
-  _mdaiCur = null; _mdaiHist = []; _mdaiLastRun = null; _mdaiShown = null; _mdaiDraft = null; _mdaiBodyDraft = null; _mdaiActive = null;
-  _mdaiChat = []; _mdaiChatBusy = false; _mdaiChatPending = null; _mdaiChatErr = null;
-  // Escape right after opening reloaded the list before the open was recorded,
-  // so the node just opened did not lead it (mdai-pages "last opened" red CI).
-  // Bounded: a record that never answers delays the list by 3s at most.
-  if (activeView === 'mdai') {
-    _mdaiListData = null;
-    const rec = _feOpenRecording;
-    if (!rec) { _mdaiTabLoad(); return; }
-    let t; Promise.race([rec.catch(() => {}), new Promise(r => { t = setTimeout(r, 3000); })])
-      .finally(() => { clearTimeout(t); if (activeView === 'mdai' && !_mdaiCur) _mdaiTabLoad(); });
-  }
-}
-async function _mdaiLoadHistory() {
-  if (!_mdaiCur) return;
-  try {
-    const r = await fetch(API + '/api/mdai/history?lite=1&limit=100&path=' + encodeURIComponent(_mdaiCur.abs));
-    const d = await r.json();
-    _mdaiHist = (d && d.runs) || [];
-    _mdaiCur.runsTotal = (d && d.total) || _mdaiHist.length;
-  } catch (e) { _mdaiHist = []; }
-  _mdaiHistIdx = 0;
-}
-async function _mdaiLoadGraph() {
-  if (!_mdaiCur) return;
-  try {
-    const r = await fetch(API + '/api/mdai/graph?path=' + encodeURIComponent(_mdaiCur.abs));
-    const d = await r.json();
-    _mdaiGraph = r.ok && !d.error ? d : { error: d.error || ('HTTP ' + r.status) };
-  } catch (e) { _mdaiGraph = { error: 'unreachable' }; }
-}
-async function _mdaiLoadActive() {
-  if (!_mdaiCur) return;
-  try {
-    const r = await fetch(API + '/api/mdai/active?path=' + encodeURIComponent(_mdaiCur.abs));
-    _mdaiActive = r.ok ? await r.json() : null;
-  } catch (e) { _mdaiActive = null; }
-  _mdaiRunning = !!(_mdaiActive && _mdaiActive.running);
-}
-// Load one run's output (history rows are listed without it).
-async function _mdaiShowRun(run, quiet) {
-  if (!_mdaiCur || !run) return;
-  if (run.output == null) {
-    try {
-      const r = await fetch(API + '/api/mdai/history?limit=1&id=' + run.id + '&path=' + encodeURIComponent(_mdaiCur.abs));
-      const d = await r.json();
-      const full = (d.runs || [])[0];
-      if (full) run.output = full.output;
-    } catch (e) {}
-  }
-  _mdaiShown = run;
-  _mdaiHistIdx = Math.max(0, _mdaiHist.indexOf(run));
-  if (!quiet) { _mdaiTab = 'preview'; _mdaiRender(); }
-}
-// Start a run. The server runs it detached and one per node: this request
-// returns at once (wait:false), a second click or a second tab JOINS the same
-// run, and the page follows it through GET /active, so a reload mid-run finds
-// it again instead of losing it.
-async function _mdaiRun(opts) {
-  opts = opts || {};
-  if (!_mdaiCur || _mdaiRunning || _mdaiStarting) return;
-  // Claimed BEFORE the save: a double-click used to reach here twice while the
-  // first click was still saving the draft, and both clicks then started a run.
-  _mdaiStarting = true;
-  const rb = document.getElementById('mdai-run-btn'); if (rb) rb.disabled = true;
-  if (_mdaiDirty() && !(await _mdaiSave())) { _mdaiStarting = false; _mdaiRenderRunState(); return; }
-  const node = _mdaiCur;
-  _mdaiRunning = true;
-  if (opts.show) _mdaiTab = 'preview';
-  _mdaiRunError = null; _mdaiRunCycle = null;
-  _mdaiRender();
-  try {
-    const r = await fetch(API + '/api/mdai/run', {
-      method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ path: node.abs, wait: false }) });
-    const d = await r.json().catch(() => ({}));
-    if (_mdaiCur !== node) return;
-    // A locally queued 202 is not a run (AF-371): say so instead of "running".
-    if (_isLocallyQueued(r)) {
-      _mdaiRunning = false;
-      _mdaiRunError = 'The server could not be reached, so this run was never sent. Nothing was queued: replaying a model chain later would spend it on a question you may no longer be asking. Retry when amux is back.';
-    } else if (!r.ok || d.error) {
-      _mdaiRunning = false;
-      _mdaiRunError = d.error || ('HTTP ' + r.status); _mdaiRunCycle = d.cycle || null;
-    } else {
-      _mdaiActive = d.run || { running: true };
-      if (d.joined) showToast('Already running: following that run');
-      if (_mdaiCancelPending) {
-        _mdaiCancelPending = false;
-        fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
-          body: JSON.stringify({ kind: 'mdai-cancel-deferred', verdict: 'sent_after_start', measured: true, n_considered: 1, ver: APP_VER }) }).catch(() => {});
-        _mdaiCancelSend();
-      }
-      _mdaiPoll(node);
-    }
-  } catch (e) {
-    _mdaiRunning = false;
-    _mdaiRunError = (e && e.message) || 'run failed';
-  } finally { _mdaiStarting = false; _mdaiCancelPending = false; }
-  if (_mdaiCur === node) _mdaiRender();
-}
-function _mdaiStopPoll() { clearTimeout(_mdaiPollT); _mdaiPollT = null; }
-async function _mdaiPoll(node) {
-  _mdaiStopPoll();
-  if (!node || _mdaiCur !== node) return;
-  await _mdaiLoadActive();
-  if (_mdaiCur !== node) return;
-  if (_mdaiActive && _mdaiActive.running) {
-    _mdaiRenderRunState();
-    if (_mdaiTab === 'runs') _mdaiRender();
-    _mdaiPollT = setTimeout(() => _mdaiPoll(node), 1500);
-    return;
-  }
-  // Finished: the outcome is the server's, whichever tab or client started it.
-  const last = _mdaiActive && _mdaiActive.last;
-  _mdaiRunning = false;
-  // A cancel is not a failure: the run row says Cancelled, so no red banner.
-  _mdaiRunError = last && !last.ok && last.status !== 409 ? (last.error || 'The run failed (HTTP ' + last.status + ')') : null;
-  _mdaiRunCycle = last && last.cycle ? last.cycle : null;
-  await _mdaiLoadHistory();
-  if (_mdaiCur !== node) return;
-  if (_mdaiHist[0]) await _mdaiShowRun(_mdaiHist[0], true);
-  _mdaiRender();
-  if (activeView === 'mdai') { _mdaiListData = null; }
-  try { window._clientDebug && window._clientDebug('mdai-run', { ok: !_mdaiRunError, measured: true }); } catch (e) {}
-}
-let _mdaiCancelPending = false;
-async function _mdaiCancel() {
-  if (!_mdaiCur || !_mdaiRunning) return;
-  if (!(await showConfirm('Stop this run? The model call in progress is stopped and the run is recorded as cancelled.', 'Stop run', true))) return;
-  // Stop shows the moment Run is clicked, before the server has the run. A
-  // cancel sent then found "nothing is running" and the run went ahead, so
-  // it waits for the start to land and is sent from there.
-  if (_mdaiStarting) {
-    _mdaiCancelPending = true;
-    showToast('Stopping…');
-    return;
-  }
-  await _mdaiCancelSend();
-}
-async function _mdaiCancelSend() {
-  const { r, d } = await _mdaiJson('/api/mdai/cancel', 'POST', { path: _mdaiCur.abs }).catch(() => ({ r: null, d: {} }));
-  if (!r || !r.ok) { showToast((d && d.error) || 'Could not stop the run'); return; }
-  showToast('Stopping…');
-  if (_mdaiActive) _mdaiActive.cancel_requested = true;
-  _mdaiRenderRunState();
-}
-function _mdaiHistNav(delta) {
-  if (!_mdaiHist.length) return;
-  const n = Math.max(0, Math.min(_mdaiHist.length - 1, _mdaiHistIdx + delta));
-  if (n !== _mdaiHistIdx) _mdaiShowRun(_mdaiHist[n]);
-}
-// Save a structured change. `patch` is merged over the current doc; the server
-// validates, writes the canonical file and answers with what it now holds.
-// ONE SAVE AT A TIME. A save's request is built from _mdaiCur (the doc and its
-// mtime), which only the previous save's response brings up to date. A second
-// save started while the first was in flight was built from the stale doc: the
-// server refused it as changed on disk, and had it not, it would have put back
-// what the first save removed. Each save waits for the one before it.
-let _mdaiSaveChain = Promise.resolve();
-function _mdaiSerial(fn) {
-  const p = _mdaiSaveChain.then(fn, fn);
-  _mdaiSaveChain = p.catch(() => {});
-  return p;
-}
-function _mdaiSaveDoc(patch, extra) { return _mdaiSerial(() => _mdaiSaveDocNow(patch, extra)); }
-async function _mdaiSaveDocNow(patch, extra) {
-  if (!_mdaiCur || !_mdaiCur.doc) { showToast('Fix the file in Edit → Raw file first; it does not parse'); return false; }
-  const doc = Object.assign({}, _mdaiCur.doc, patch || {});
-  const req = Object.assign({ path: _mdaiCur.abs, doc, base_mtime_ms: _mdaiCur.mtime }, extra || {});
-  // A refused save must not throw away what was typed: the form re-renders
-  // from this until a save lands or the tab changes.
-  _mdaiPendingDoc = doc; _mdaiPendingName = extra && extra.rename_to || null;
-  const ok = await _mdaiPutDoc(req);
-  if (ok) { _mdaiPendingDoc = null; _mdaiPendingName = null; }
-  return ok;
-}
-async function _mdaiPutDoc(req) {
-  _mdaiFormErr = null;
-  if (_mdaiKeptEdits.length) {
-    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
-      body: JSON.stringify({ kind: 'mdai-render-kept-edit', verdict: 'owner_edit_kept', fields: [...new Set(_mdaiKeptEdits)].join(','), measured: true, n_considered: _mdaiKeptEdits.length, ver: APP_VER }) }).catch(() => {});
-    _mdaiKeptEdits = [];
-  }
-  if (_mdaiCur && _mdaiCur.readOnly) { showToast(_mdaiCur.readOnly); return false; }
-  // The drafts as this save began. The file on disk changes before this
-  // response arrives, so the owner can already be typing the next change; a
-  // draft that moved while the save was in flight is not the one it saved.
-  const draft0 = _mdaiDraft, body0 = _mdaiBodyDraft;
-  // The same holds for form fields: one cleared or retyped while this save is
-  // in flight can look untouched against the value it was drawn with, and the
-  // save's own render would then put the saved value back over it.
-  const fields0 = _mdaiFieldValues();
-  try {
-    const { r, d } = await _mdaiJson('/api/mdai/doc', 'PUT', req);
-    if (_isLocallyQueued(r)) { showToast('Offline: not saved'); return false; }
-    if (!r.ok || d.error) {
-      _mdaiFormErr = { field: d.field || 'doc', msg: d.error || ('HTTP ' + r.status) };
-      showToast(d.error || 'Could not save the node');
-      _mdaiRender();
-      return false;
-    }
-    _mdaiApplyDoc(d);
-    _mdaiInflightEdits = Object.entries(_mdaiFieldValues()).filter(([id, v]) => id in fields0 && fields0[id] !== v)
-      .map(([id, cur]) => ({ id, cur, sent: fields0[id] }));
-    if (_mdaiDraft === draft0) _mdaiDraft = null; else _mdaiKeptEdits.push('raw-draft-in-flight');
-    if (_mdaiBodyDraft === body0) _mdaiBodyDraft = null; else _mdaiKeptEdits.push('body-draft-in-flight');
-    // The graph reload lands after the save's own render, possibly while the
-    // owner is typing the next change; _mdaiRender keeps that typing.
-    _mdaiLoadGraph().then(() => { if (_mdaiCur) _mdaiRender(); });
-    return true;
-  } catch (e) { showToast('Could not save the node'); return false; }
-}
-function _mdaiDirty() {
-  if (!_mdaiCur) return false;
-  return (_mdaiDraft !== null && _mdaiDraft !== _mdaiCur.content) || (_mdaiBodyDraft !== null && _mdaiBodyDraft !== _mdaiCur.body);
-}
-async function _mdaiSave() {
-  if (!_mdaiCur) return false;
-  _mdaiCaptureDrafts();   // the text on screen is what the owner means to save
-  const btn = document.getElementById('mdai-save-btn');
-  if (btn) btn.disabled = true;
-  let ok = true;
-  if (_mdaiDraft !== null && _mdaiDraft !== _mdaiCur.content) ok = await _mdaiSerial(() => _mdaiPutDoc({ path: _mdaiCur.abs, raw: _mdaiDraft, base_mtime_ms: _mdaiCur.mtime }));
-  else if (_mdaiBodyDraft !== null && _mdaiBodyDraft !== _mdaiCur.body) ok = await _mdaiSaveDoc({ body: _mdaiBodyDraft });
-  if (btn) btn.disabled = false;
-  if (ok) showToast('Saved');
-  _mdaiRender();
-  return ok;
-}
-// Edit tab. Write: the instruction. Preview: it rendered. Raw file: the whole
-// file with line numbers (kept as #mdai-body-ta; the raw-view e2e addresses it).
-function _mdaiEditInput(ta) {
-  _mdaiDraft = ta.value;
-  _mdaiGutter(ta);
-  _mdaiSyncDirty();
-}
-function _mdaiBodyInput(ta) { _mdaiBodyDraft = ta.value; _mdaiSyncDirty(); }
-function _mdaiSetEditMode(m) {
-  _mdaiCaptureDrafts();
-  if (m === 'raw' && _mdaiBodyDraft !== null && _mdaiBodyDraft !== _mdaiCur.body) { showToast('Save the instruction first, then edit the raw file'); return; }
-  if (m !== 'raw' && _mdaiDraft !== null && _mdaiDraft !== _mdaiCur.content) { showToast('Save the raw file first'); return; }
-  if (m !== 'raw' && !_mdaiCur.doc) { showToast('This file does not parse; fix it in Raw file'); return; }
-  _mdaiEditMode = m; _mdaiRender();
-}
-function _mdaiCaptureDrafts() {
-  const ta = document.getElementById('mdai-body-ta'); if (ta) _mdaiDraft = ta.value;
-  const ib = document.getElementById('mdai-instr-ta'); if (ib) _mdaiBodyDraft = ib.value;
-}
-// The editor wraps long lines (the instruction is prose), so a line number has
-// to sit beside the first row of its line and leave the wrapped rows blank. A
-// hidden mirror with the textarea's exact width and font measures each line.
-function _mdaiGutter(ta) {
-  const g = document.getElementById('mdai-gutter');
-  if (!g) return;
-  const lines = ta.value.split('\n');
-  const width = ta.clientWidth;
-  const key = width + ':' + ta.value.length + ':' + lines.length;
-  if (g.dataset.key !== key) {
-    g.dataset.key = key;
-    let mirror = document.getElementById('mdai-gutter-mirror');
-    if (!mirror) { mirror = document.createElement('div'); mirror.id = 'mdai-gutter-mirror'; mirror.className = 'mdai-code mdai-mirror'; document.body.appendChild(mirror); }
-    const cs = getComputedStyle(ta);
-    mirror.style.width = (width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) + 'px';
-    mirror.style.font = cs.font; mirror.style.lineHeight = cs.lineHeight; mirror.style.tabSize = cs.tabSize;
-    mirror.innerHTML = lines.map(l => '<div>' + (l ? esc(l) : '&#8203;') + '</div>').join('');
-    const hs = Array.from(mirror.children, d => d.getBoundingClientRect().height);
-    g.innerHTML = hs.map((h, i) => '<div style="height:' + h + 'px">' + (i + 1) + '</div>').join('');
-  }
-  g.scrollTop = ta.scrollTop;
-}
-function _mdaiSyncDirty() {
-  const dirty = _mdaiDirty();
-  const btn = document.getElementById('mdai-save-btn');
-  if (btn) { btn.textContent = dirty ? 'Save' : 'Saved'; btn.classList.toggle('primary', !!dirty); btn.classList.toggle('mdai-clean', !dirty); }
-  const b = document.getElementById('mdai-dirty');
-  if (b) b.style.display = dirty ? '' : 'none';
-}
-function _mdaiEditKey(e) {
-  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); _mdaiSave(); }
-  if (e.key === 'Tab' && !e.shiftKey) {
-    e.preventDefault();
-    const ta = e.target, s = ta.selectionStart;
-    ta.setRangeText('  ', s, ta.selectionEnd, 'end');
-    if (ta.id === 'mdai-body-ta') _mdaiEditInput(ta); else _mdaiBodyInput(ta);
-  }
-}
-// Sources tab: every source, and the optional API call, edited as fields.
-function _mdaiFetchRead() {
-  const g = id => document.getElementById('mdai-fetch-' + id);
-  if (!g('url')) return _mdaiCur.doc ? _mdaiCur.doc.fetch : null;
-  const url = g('url').value.trim();
-  if (!url) return null;
-  const headers = {};
-  g('headers').value.split('\n').map(l => l.trim()).filter(Boolean).forEach(l => {
-    const i = l.indexOf(':'); if (i > 0) headers[l.slice(0, i).trim()] = l.slice(i + 1).trim();
-  });
-  return { url, method: g('method').value, headers, body: g('body').value, connector: g('connector').value.trim(), select: g('select').value.trim() };
-}
-async function _mdaiSaveSources() {
-  if (!_mdaiCur) return;
-  const sources = _mdaiSrcSync('src').map(s => ({ path: s.path, prompt: s.prompt }));
-  const btn = document.getElementById('mdai-src-save');
-  if (btn) btn.disabled = true;
-  const ok = await _mdaiSaveDoc({ sources, fetch: _mdaiFetchRead() });
-  if (btn) btn.disabled = false;
-  if (ok) { showToast('Sources saved'); _mdaiSrcInit('src', _mdaiCur.sources); _mdaiRender(); }
-}
-// Settings tab: title, file name, model, refresh on open, timeout.
-async function _mdaiSaveSettings() {
-  if (!_mdaiCur) return;
-  const g = id => document.getElementById(id);
-  const t = g('mdai-set-timeout').value.trim();
-  const patch = {
-    title: g('mdai-set-title').value.trim() || null,
-    model: _mdaiModelRead('mdai-set-model', 'mdai-set-model-custom'),
-    refresh: g('mdai-set-refresh').checked ? 'open' : 'manual',
-    timeout_s: t ? Number(t) : null,
-  };
-  const cur = _mdaiCur.abs.split('/').pop();
-  let name = g('mdai-set-name').value.trim();
-  if (name && !/\.mdai$/i.test(name)) name += '.mdai';
-  const extra = name && name !== cur ? { rename_to: name } : null;
-  if (extra && _mdaiRunning) { showToast('Rename after the run finishes'); return; }
-  const btn = g('mdai-set-save');
-  if (btn) btn.disabled = true;
-  const ok = await _mdaiSaveDoc(patch, extra);
-  if (btn) btn.disabled = false;
-  if (ok) {
-    showToast(extra ? 'Saved and renamed to ' + name : 'Settings saved');
-    if (extra) { await _mdaiLoadHistory(); _mdaiListData = null; }
-    _mdaiRender();
-  }
-}
-// Kept for callers of the old one-control setter.
-async function _mdaiSetModel(v) {
-  if (!_mdaiCur) return;
-  if (await _mdaiSaveDoc({ model: v || null })) { showToast(v ? 'Model set to ' + v : 'Using the default model'); _mdaiRender(); }
-}
-async function _mdaiDelete() {
-  if (!_mdaiCur) return;
-  const name = _mdaiCur.abs.split('/').pop();
-  const users = (_mdaiGraph && _mdaiGraph.used_by) || [];
-  if (!(await showConfirm('Delete ' + name + '?' + (_mdaiRunning ? ' Its run in progress is stopped first.' : '') + (users.length ? ' ' + users.length + ' node(s) read it and will fail until you reconnect them.' : '') + ' Its run history stays in the database.', 'Delete', true))) return;
-  try {
-    if (_mdaiRunning) await _mdaiJson('/api/mdai/cancel', 'POST', { path: _mdaiCur.abs }).catch(() => null);
-    const r = await fetch(API + '/api/fs/delete', { method: 'DELETE', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ path: _mdaiCur.abs }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) { showToast('Delete failed: ' + (d.error || r.status)); return; }
-    showToast('Deleted ' + name);
-    _mdaiDraft = null; _mdaiBodyDraft = null; _mdaiListData = null;
-    closeMdaiNode();
-  } catch (e) { showToast('Delete failed: ' + e.message); }
-}
-function _mdaiSetTab(t) {
-  if (_mdaiTab === 'edit') _mdaiCaptureDrafts();
-  if (_mdaiTab === 'sources' && t !== 'sources') _mdaiSrcSync('src');
-  if (t === 'sources' && _mdaiCur && (!_mdaiSrcEd.src || _mdaiSrcEd.srcFor !== _mdaiCur.abs + ':' + _mdaiCur.mtime)) {
-    _mdaiSrcInit('src', _mdaiCur.sources); _mdaiSrcEd.srcFor = _mdaiCur.abs + ':' + _mdaiCur.mtime;
-  }
-  _mdaiFormErr = null; _mdaiPendingDoc = null; _mdaiPendingName = null;
-  _mdaiTab = t; _mdaiRender();
-}
-// The old bottom tabs were Diagram and List (the editor); callers and the
-// raw-view e2e still name them. 'list' is the whole-file editor, 'diagram' the preview.
-function _mdaiSetBottomTab(t) { if (t === 'list') _mdaiEditMode = 'raw'; _mdaiSetTab(t === 'list' ? 'edit' : 'preview'); }
-function _mdaiRunMenu(btn) {
-  document.querySelectorAll('.explore-menu-popup').forEach(el => el.remove());
-  const popup = document.createElement('div');
-  popup.className = 'explore-menu-popup';
-  const item = (label, fn) => { const b = document.createElement('button'); b.className = 'explore-menu-item'; b.textContent = label; b.onclick = () => { popup.remove(); fn(); }; popup.appendChild(b); };
-  if (_mdaiRunning) item('Stop this run', _mdaiCancel);
-  else item('Run now', () => _mdaiRun({ show: true }));
-  item('Show latest output', () => { if (_mdaiHist[0]) _mdaiShowRun(_mdaiHist[0]); else showToast('Not run yet'); });
-  item('All runs', () => _mdaiSetTab('runs'));
-  document.body.appendChild(popup);
-  const r = _cssRect(btn);
-  popup.style.position = 'fixed'; popup.style.zIndex = '400';
-  popup.style.top = (r.bottom + 4) + 'px'; popup.style.right = Math.max(8, innerWidth / _uiZoomFactor() - r.right) + 'px';
-  setTimeout(() => { const close = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('click', close); } }; document.addEventListener('click', close); }, 0);
-}
-// The header chips, the Run button and the running banner: cheap to redraw
-// every poll, so the elapsed time ticks without re-rendering a form mid-edit.
-function _mdaiRenderRunState() {
-  if (!_mdaiCur) return;
-  const latest = _mdaiHist[0] || null;
-  const badges = document.getElementById('mdai-badges');
-  const a = _mdaiActive && _mdaiActive.running ? _mdaiActive : null;
-  if (badges) {
-    const model = (_mdaiGraph && _mdaiGraph.model) || _mdaiCur.model || '';
-    let h = '';
-    if (_mdaiRunning) h += '<span class="mdai-pill run">running…' + (a ? ' ' + _mdaiElapsed(a.elapsed_ms) : '') + '</span>';
-    else if (latest) { const st = _mdaiStatusInfo(latest.status, latest.cached); h += '<span class="mdai-pill ' + (st.cls === 'ok' ? (latest.cached ? '' : 'ok') : st.cls) + '">' + esc(latest.status === 'ok' ? (latest.cached ? 'cached' : 'fresh') : st.label.toLowerCase()) + '</span>'; }
-    if (model) h += '<span class="mdai-pill model">' + esc(model) + '</span>';
-    if (latest) h += '<span class="mdai-dim">' + timeAgo(latest.ts) + '</span>';
-    h += '<span class="mdai-pill warn" id="mdai-dirty" style="display:none">unsaved</span>';
-    badges.innerHTML = h;
-  }
-  const runBtn = document.getElementById('mdai-run-btn');
-  if (runBtn) {
-    runBtn.disabled = _mdaiRunning || _mdaiStarting;
-    runBtn.innerHTML = _mdaiRunning ? '<span class="mdai-spin"></span><span class="mdai-run-lbl">Running…</span>' : _icon('play') + '<span class="mdai-run-lbl"> Run</span>';
-    runBtn.setAttribute('aria-label', _mdaiRunning ? 'Running' : 'Run');
-  }
-  const banner = document.getElementById('mdai-runbanner');
-  if (banner) banner.outerHTML = _mdaiBannerHtml();
-  _mdaiSyncDirty();
-}
-function _mdaiBannerHtml() {
-  if (!_mdaiRunning) return '<div id="mdai-runbanner" hidden></div>';
-  const a = _mdaiActive && _mdaiActive.running ? _mdaiActive : null;
-  const p = a && a.progress || {};
-  let what = 'Starting…';
-  if (p.node) what = (p.call_elapsed_ms ? 'Writing ' : 'Reading ') + esc(p.node) + (p.model && p.call_elapsed_ms ? ' on ' + esc(p.model) + ' (' + _mdaiElapsed(p.call_elapsed_ms) + ')' : '');
-  const done = p.nodes_done ? ' · ' + p.nodes_done + ' node' + (p.nodes_done === 1 ? '' : 's') + ' done' : '';
-  return '<div id="mdai-runbanner" class="mdai-runbanner" role="status"><span class="mdai-spin"></span><span class="mdai-rb-txt"><b>Running ' + (a ? _mdaiElapsed(a.elapsed_ms) : '') + '</b> · ' + what + done
-    + (a && a.cancel_requested ? ' · <b>stopping…</b>' : '') + '</span>'
-    // data-repeatable (here and on #mdai-run-btn): the run owns its own guard
-    // (server single-flight, Run disabled while running). The shared press
-    // lock kept Run "busy" on the 202 of a run that was then stopped, and on a
-    // slow iOS runner swallowed the next Run as a double press
-    // (press_double_suppressed; mdai-pages.spec.ts provider-failure step).
-    + '<button class="btn" id="mdai-stop-btn" data-repeatable onclick="_mdaiCancel()"' + (a && a.cancel_requested ? ' disabled' : '') + '>Stop</button></div>';
-}
-function _mdaiRender() {
-  if (!_mdaiCur) return;
-  const el = document.getElementById('mdai-body');
-  if (!el) return;
-  document.querySelectorAll('#mdai-overlay .mdai-tab').forEach(b => {
-    const on = b.dataset.tab === _mdaiTab; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
-    if (b.dataset.tab === 'runs') b.querySelector('.mdai-tab-n').textContent = _mdaiCur.runsTotal ? String(_mdaiCur.runsTotal) : '';
-    if (b.dataset.tab === 'chat') b.querySelector('.mdai-tab-n').textContent = _mdaiChat.length ? String(_mdaiChat.length) : '';
-    if (b.dataset.tab === 'sources') { const n = (_mdaiCur.sources || []).length + (_mdaiCur.doc && _mdaiCur.doc.fetch ? 1 : 0); b.querySelector('.mdai-tab-n').textContent = n ? String(n) : ''; }
-  });
-  let html = _mdaiBannerHtml();
-  // On Preview the failed run itself is shown with its reason; one red box, not two.
-  const shownFail = _mdaiTab === 'preview' && _mdaiShown && _mdaiShown === _mdaiHist[0] && _mdaiShown.status !== 'ok';
-  if (_mdaiRunError && !shownFail) {
-    html += '<div class="mdai-err" role="alert"><b>Run failed.</b> ' + esc(_mdaiRunError)
-      + (_mdaiRunCycle && _mdaiRunCycle.length ? '<div class="mdai-err-cycle">Cycle: ' + _mdaiRunCycle.map(esc).join(' → ') + '</div>' : '') + '</div>';
-  }
-  if (_mdaiCur.readOnly) html += '<div class="mdai-note mdai-ro">' + esc(_mdaiCur.readOnly) + '</div>';
-  if (_mdaiCur.parseError && _mdaiTab !== 'edit') html += '<div class="mdai-err"><b>This file does not parse.</b> ' + esc(_mdaiCur.parseError) + ' Fix it in Edit → Raw file.</div>';
-  if (_mdaiTab === 'edit') html += _mdaiEditHtml();
-  else if (_mdaiTab === 'sources') html += _mdaiSourcesHtml();
-  else if (_mdaiTab === 'runs') html += _mdaiRunsHtml();
-  else if (_mdaiTab === 'settings') html += _mdaiSettingsHtml();
-  else if (_mdaiTab === 'chat') html += _mdaiChatHtml();
-  else html += _mdaiPreviewHtml();
-  const kept = _mdaiTypedFields(el);
-  el.innerHTML = html;
-  _mdaiRestoreTyped(el, kept);
-  _mdaiRestoreInflight(el);
-  el.dataset.tab = _mdaiTab;
-  if (_mdaiTab === 'edit') { const ta = document.getElementById('mdai-body-ta'); if (ta) _mdaiGutter(ta); }
-  _mdaiRenderRunState();
-  _mdaiRenderSide();
-  _mdaiChatSyncBar();
-  if (_mdaiTab === 'chat') { const log = document.getElementById('mdai-chat-log'); if (log && log.lastElementChild) log.lastElementChild.scrollIntoView({ block: 'nearest' }); }
-}
-// A render rebuilds the form from the saved node, and renders arrive from
-// saves, graph reloads and run polls at any moment. A field the owner has
-// changed since it was drawn keeps the change when the value it was drawn
-// from is unchanged; a field whose saved value moved shows the new one.
-function _mdaiFieldState(f) {
-  if (f.type === 'checkbox' || f.type === 'radio') return { cur: String(f.checked), base: String(f.defaultChecked) };
-  if (f.tagName === 'SELECT') {
-    const d = Array.from(f.options).find(o => o.defaultSelected) || f.options[0];
-    return { cur: f.value, base: d ? d.value : '' };
-  }
-  return { cur: f.value, base: f.defaultValue };
-}
-let _mdaiKeptEdits = [];   // field ids a render kept; reported with the next save
-// Fields changed while a save was in flight, kept by the next render when the
-// value it draws is the one that save sent.
-let _mdaiInflightEdits = [];
-function _mdaiFieldValues() {
-  const out = {};
-  const root = document.getElementById('mdai-body');
-  if (root) root.querySelectorAll('input[id], textarea[id], select[id]').forEach(f => { out[f.id] = _mdaiFieldState(f).cur; });
-  return out;
-}
-function _mdaiRestoreInflight(root) {
-  const edits = _mdaiInflightEdits;
-  _mdaiInflightEdits = [];
-  edits.forEach(k => {
-    const f = document.getElementById(k.id);
-    if (!f || !root.contains(f) || _mdaiFieldState(f).cur !== k.sent) return;
-    if (f.type === 'checkbox' || f.type === 'radio') f.checked = k.cur === 'true'; else f.value = k.cur;
-    _mdaiKeptEdits.push(k.id + ':in-flight');
-  });
-}
-function _mdaiTypedFields(root) {
-  const kept = [];
-  root.querySelectorAll('input[id], textarea[id], select[id]').forEach(f => {
-    const st = _mdaiFieldState(f);
-    if (st.cur !== st.base) kept.push({ id: f.id, cur: st.cur, base: st.base, focused: document.activeElement === f });
-  });
-  return kept;
-}
-function _mdaiRestoreTyped(root, kept) {
-  kept.forEach(k => {
-    const f = document.getElementById(k.id);
-    if (!f || !root.contains(f) || _mdaiFieldState(f).base !== k.base) return;
-    if (f.type === 'checkbox' || f.type === 'radio') f.checked = k.cur === 'true'; else f.value = k.cur;
-    // A model picker set to "Other model id…" shows its custom field.
-    const custom = f.tagName === 'SELECT' && document.getElementById(f.id + '-custom');
-    if (custom) custom.style.display = f.value === '__custom' ? '' : 'none';
-    if (k.focused) { try { f.focus({ preventScroll: true }); } catch (e) {} }
-    _mdaiKeptEdits.push(k.id);
-  });
-}
-function _mdaiEditHtml() {
-  const seg = (m, label) => '<button type="button" data-mode="' + m + '" class="' + (_mdaiEditMode === m ? 'active' : '') + '" aria-pressed="' + (_mdaiEditMode === m) + '" onclick="_mdaiSetEditMode(\'' + m + '\')">' + label + '</button>';
-  let h = '<div class="mdai-seg" role="group" aria-label="Edit mode">' + seg('write', 'Write') + seg('preview', 'Preview') + seg('raw', 'Raw file') + '</div>';
-  const kb = (navigator.platform && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') + '+S saves.';
-  if (_mdaiEditMode === 'raw') {
-    const text = _mdaiDraft !== null ? _mdaiDraft : _mdaiCur.content;
-    return h + '<div class="mdai-editor"><div class="mdai-gutter" id="mdai-gutter" aria-hidden="true"></div>'
-      + '<textarea id="mdai-body-ta" class="mdai-code" spellcheck="false" aria-label="' + esc(_mdaiCur.abs.split('/').pop()) + ' source"'
-      + ' oninput="_mdaiEditInput(this)" onscroll="_mdaiGutter(this)" onkeydown="_mdaiEditKey(event)">' + esc(text) + '</textarea></div>'
-      + _mdaiFieldErr('raw') + '<div class="mdai-hint">The whole file: frontmatter between <code>---</code> lines, then the instruction. The server checks it parses before saving. ' + kb + '</div>';
-  }
-  const body = _mdaiBodyDraft !== null ? _mdaiBodyDraft : (_mdaiCur.body || '');
-  if (_mdaiEditMode === 'preview') {
-    return h + '<div class="mdai-output md-content mdai-instr-preview">' + (body.trim() ? renderMarkdown(body, _mdaiCur.abs) : '<div class="mdai-dim">No instruction yet.</div>') + '</div>';
-  }
-  return h + '<div class="mdai-editor"><textarea id="mdai-instr-ta" class="mdai-code" spellcheck="true" aria-label="Instruction"'
-    + ' placeholder="What should the model write from the sources?" oninput="_mdaiBodyInput(this)" onkeydown="_mdaiEditKey(event)">' + esc(body) + '</textarea></div>'
-    + _mdaiFieldErr('body') + '<div class="mdai-hint">The instruction the model follows, in Markdown. Sources and settings have their own tabs. ' + kb + '</div>';
-}
-function _mdaiPreviewHtml() {
-  const run = _mdaiShown;
-  if (_mdaiRunning && !run) return '<div class="mdai-empty">The first output appears here when the run finishes.</div>';
-  if (!run) return '<div class="mdai-empty"><div class="mdai-empty-title">Not run yet</div><div>Run it to see what the model writes from these sources.</div>'
-    + '<button class="btn primary" onclick="_mdaiRun({show:true})"' + (_mdaiCur.doc ? '' : ' disabled') + '>' + _icon('play') + ' Run</button></div>';
-  const i = _mdaiHist.indexOf(run);
-  const st = _mdaiStatusInfo(run.status, run.cached);
-  let h = '<div class="mdai-prev-head"><span class="mdai-dot ' + st.cls + '"></span><span>Run ' + _mdaiRunNo(run) + ' · ' + timeAgo(run.ts)
-    + (run.model ? ' · ' + esc(run.model) : '') + (run.dur_ms ? ' · ' + _mdaiDur(run.dur_ms) : '') + (run.cached ? ' · cached' : '')
-    + (run.tokens_in != null ? ' · ' + _mdaiTok(run.tokens_in) + ' in / ' + _mdaiTok(run.tokens_out) + ' out' : '') + '</span>'
-    + '<span class="mdai-prev-nav"><button class="btn" ' + (i >= _mdaiHist.length - 1 || i < 0 ? 'disabled' : '') + ' onclick="_mdaiHistNav(1)" aria-label="Older run">‹<span class="mdai-nav-lbl"> Older</span></button>'
-    + '<button class="btn" ' + (i <= 0 ? 'disabled' : '') + ' onclick="_mdaiHistNav(-1)" aria-label="Newer run"><span class="mdai-nav-lbl">Newer </span>›</button></span></div>';
-  if (run.status !== 'ok') h += '<div class="mdai-err"><b>' + esc(st.label) + '.</b> ' + esc(run.error || '') + '</div>';
-  else h += '<div class="mdai-output md-content">' + renderMarkdown(run.output || '', _mdaiCur.abs) + '</div>';
-  return h;
-}
-// ---- Chat: change the node by telling it what you want ---------------------------
-// POST /api/mdai/chat hands the model this file, the latest output and the
-// message; the server validates and writes the revised node and answers with the
-// file before and after. The page shows the exchange with the changed lines, then
-// starts a run through the ordinary run flow so the output catches up.
-let _mdaiChat = [];          // turns for the open node, oldest first
-let _mdaiChatBusy = false;   // a message is with the model
-let _mdaiChatPending = null; // the message being worked on (shown while busy)
-let _mdaiChatErr = null;     // last failure, shown in the Chat tab
-let _mdaiChatLoadErr = null; // the history could not be read
-function _mdaiChatAutoRun() { try { return localStorage.getItem('mdai-chat-autorun') !== '0'; } catch (e) { return true; } }
-function _mdaiChatSetAutoRun(on) { try { localStorage.setItem('mdai-chat-autorun', on ? '1' : '0'); } catch (e) {} }
-async function _mdaiLoadChat() {
-  const node = _mdaiCur;
-  if (!node) return;
-  _mdaiChatLoadErr = null;
-  try {
-    const r = await fetch(API + '/api/mdai/chat?path=' + encodeURIComponent(node.abs));
-    const d = await r.json().catch(() => ({}));
-    if (_mdaiCur !== node) return;
-    if (!r.ok || d.error) { _mdaiChat = []; _mdaiChatLoadErr = d.error || ('HTTP ' + r.status); return; }
-    _mdaiChat = d.turns || [];
-    if (d.unreadable) _mdaiChatLoadErr = d.unreadable + ' earlier message(s) could not be read and are not shown.';
-  } catch (e) { if (_mdaiCur === node) { _mdaiChat = []; _mdaiChatLoadErr = 'Could not load the chat history.'; } }
-}
-function _mdaiChatGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; }
-function _mdaiChatKey(e) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); _mdaiChatSend(); }
-}
-function _mdaiChatSyncBar() {
-  const bar = document.getElementById('mdai-chatbar');
-  if (!bar) return;
-  const ro = !_mdaiCur || !!_mdaiCur.readOnly || !_mdaiCur.doc;
-  bar.hidden = !_mdaiCur || !!_mdaiCur.readOnly;
-  bar.dataset.tab = _mdaiTab;
-  const ta = document.getElementById('mdai-chat-input'), b = document.getElementById('mdai-chat-send');
-  if (ta) { ta.disabled = ro; ta.placeholder = _mdaiCur && !_mdaiCur.doc ? 'Fix the file in Edit, Raw file first' : 'Ask for a change, e.g. add a column for lifecycle work'; }
-  if (b) { b.disabled = ro || _mdaiChatBusy; b.textContent = _mdaiChatBusy ? 'Working…' : 'Send'; }
-}
-async function _mdaiChatSend(text) {
-  if (!_mdaiCur || _mdaiChatBusy) return;
-  const ta = document.getElementById('mdai-chat-input');
-  const msg = (text != null ? String(text) : (ta ? ta.value : '')).trim();
-  if (!msg) { if (ta) ta.focus(); return; }
-  if (_mdaiCur.readOnly) { showToast(_mdaiCur.readOnly); return; }
-  // Unsaved typing would be overwritten by the edit, so it is saved first.
-  if (_mdaiDirty() && !(await _mdaiSave())) return;
-  const node = _mdaiCur;
-  _mdaiChatBusy = true; _mdaiChatPending = msg; _mdaiChatErr = null;
-  if (ta) { ta.value = ''; _mdaiChatGrow(ta); }
-  if (_mdaiTab === 'edit') _mdaiCaptureDrafts();
-  _mdaiTab = 'chat';
-  _mdaiRender();
-  let ok = false, changed = false;
-  try {
-    const { r, d } = await _mdaiJson('/api/mdai/chat', 'POST', { path: node.abs, message: msg, base_mtime_ms: node.mtime });
-    if (_mdaiCur !== node) return;
-    if (_isLocallyQueued(r)) {
-      _mdaiChatErr = 'The server could not be reached, so the message was not sent. Nothing changed.';
-    } else if (!r.ok || d.error) {
-      _mdaiChatErr = d.error || ('The edit failed (HTTP ' + r.status + ')');
-      if (d.turn) _mdaiChat.push(d.turn);
-    } else {
-      ok = true; changed = !!d.changed;
-      _mdaiChat.push(d.turn);
-      if (d.doc) _mdaiApplyDoc(d.doc);
-      _mdaiLoadGraph().then(() => { if (_mdaiCur === node) _mdaiRender(); });
-    }
-  } catch (e) {
-    if (_mdaiCur === node) _mdaiChatErr = 'The edit failed: ' + ((e && e.message) || 'network error');
-  } finally {
-    if (_mdaiCur === node) { _mdaiChatBusy = false; _mdaiChatPending = null; }
-  }
-  if (_mdaiCur !== node) return;
-  // A failed edit keeps what was typed, so it can be sent again.
-  if (!ok && ta && !ta.value) { ta.value = msg; _mdaiChatGrow(ta); }
-  if (_mdaiChatErr) showToast(_mdaiChatErr);
-  try { window._clientDebug && window._clientDebug('mdai-chat', { ok, changed, verdict: ok ? (changed ? 'applied' : 'no_change') : 'failed', measured: true, n_considered: 1 }); } catch (e) {}
-  _mdaiRender();
-  if (ok && changed && _mdaiChatAutoRun() && !_mdaiRunning) _mdaiRun();
-}
-async function _mdaiChatUndo(i) {
-  const t = _mdaiChat[i];
-  if (!_mdaiCur || !t || !t.changed || t.truncated || t.undone) return;
-  if (!(await showConfirm('Put the node back to how it was before this change?'))) return;
-  const ok = await _mdaiSerial(() => _mdaiPutDoc({ path: _mdaiCur.abs, raw: t.before, base_mtime_ms: _mdaiCur.mtime }));
-  if (!ok) return;
-  t.undone = true;
-  showToast('Change undone. Run again to refresh the output.');
-  _mdaiRender();
-}
-// Line diff (longest common subsequence). Files here are a few hundred lines;
-// past the cap the turn says the diff is too large instead of freezing the page.
-function _mdaiLineDiff(a, b) {
-  const A = String(a || '').split('\n'), B = String(b || '').split('\n');
-  if (A.length * B.length > 4000000) return null;
-  const n = A.length, m = B.length;
-  const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  const out = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (A[i] === B[j]) { out.push({ t: ' ', s: A[i] }); i++; j++; }
-    else if (L[i + 1][j] >= L[i][j + 1]) out.push({ t: '-', s: A[i++] });
-    else out.push({ t: '+', s: B[j++] });
-  }
-  while (i < n) out.push({ t: '-', s: A[i++] });
-  while (j < m) out.push({ t: '+', s: B[j++] });
-  return out;
-}
-function _mdaiDiffHtml(before, after) {
-  const ops = _mdaiLineDiff(before, after);
-  if (!ops) return '<div class="mdai-dim">The file is too large to show line by line.</div>';
-  const keep = new Array(ops.length).fill(false);
-  ops.forEach((o, k) => { if (o.t !== ' ') for (let x = Math.max(0, k - 2); x <= Math.min(ops.length - 1, k + 2); x++) keep[x] = true; });
-  let h = '', gap = false, add = 0, del = 0;
-  ops.forEach((o, k) => {
-    if (o.t === '+') add++; else if (o.t === '-') del++;
-    if (!keep[k]) { gap = true; return; }
-    if (gap && h) h += '<div class="mdai-diff-gap">⋯</div>';
-    gap = false;
-    h += '<div class="mdai-diff-l ' + (o.t === '+' ? 'add' : o.t === '-' ? 'del' : 'ctx') + '"><span aria-hidden="true">' + (o.t === ' ' ? '' : o.t) + '</span>' + (esc(o.s) || '&#8203;') + '</div>';
-  });
-  return { html: '<div class="mdai-diff mdai-code" role="region" aria-label="Changed lines">' + h + '</div>', add, del };
-}
-// The chat's own bubble (_chatBubble): one look for every conversation in amux.
-function _mdaiBubble(role, html, meta, cls) { return _chatBubble(role, html, meta, 'mdai-msg ' + (role === 'user' ? 'me' : 'ai') + (cls ? ' ' + cls : '')); }
-function _mdaiChatHtml() {
-  let h = '<div class="mdai-chat chat-log" id="mdai-chat-log" aria-live="polite">';
-  if (_mdaiChatLoadErr) h += '<div class="mdai-err" role="alert">' + esc(_mdaiChatLoadErr) + '</div>';
-  if (!_mdaiChat.length && !_mdaiChatBusy) {
-    h += '<div class="mdai-empty"><div class="mdai-empty-title">Talk to this node</div><div>Say what you want the output to show. The model rewrites the instruction (and adds a source if it needs one), you see the changed lines, and the node runs again.</div>'
-      + '<button type="button" class="btn" onclick="_mdaiChatExample()">Try: look at the messages about lifecycle work and include that in the table</button></div>';
-  }
-  const lastApplied = (() => { for (let k = _mdaiChat.length - 1; k >= 0; k--) if (_mdaiChat[k].changed) return k; return -1; })();
-  _mdaiChat.forEach((t, i) => {
-    h += _mdaiBubble('user', esc(t.message || ''), t.ts ? timeAgo(Math.floor(t.ts / 1000)) : '');
-    if (t.error) {
-      h += _mdaiBubble('assistant', '<span class="chat-error" role="alert"><b>Not changed.</b> ' + esc(t.error) + '</span>', '', 'is-error');
-      return;
-    }
-    const d = t.changed && !t.truncated ? _mdaiDiffHtml(t.before, t.after) : null;
-    const what = [t.body_changed ? 'instruction' : '', t.sources_changed ? 'sources' : ''].filter(Boolean).join(' and ');
-    h += _mdaiBubble('assistant', _chatMarkdown(t.reply || '')
-      + '<div class="mdai-msg-meta">'
-      + (t.changed ? '<span class="mdai-pill ok">' + (t.undone ? 'undone' : 'changed ' + esc(what || 'file')) + '</span>' : '<span class="mdai-pill">no change</span>')
-      + (d && d.html ? ' <span class="mdai-dim">+' + d.add + ' / -' + d.del + ' lines</span>' : '')
-      + (t.model ? ' <span class="mdai-dim">' + esc(t.model) + '</span>' : '') + (t.dur_ms ? ' <span class="mdai-dim">' + _mdaiDur(t.dur_ms) + '</span>' : '') + '</div>'
-      + (d ? (d.html ? '<details class="mdai-diff-wrap"' + (i === lastApplied ? ' open' : '') + '><summary>Changed lines</summary>' + d.html + '</details>' : d) : '')
-      + (t.changed && t.truncated ? '<div class="mdai-dim">This file is too large to keep a copy for the diff or undo.</div>' : '')
-      + (i === lastApplied && !t.undone ? '<div class="mdai-row-end mdai-chat-acts">'
-        + '<button type="button" class="btn" onclick="_mdaiSetTab(\'preview\')">See output</button>'
-        + (_mdaiRunning ? '' : '<button type="button" class="btn" onclick="_mdaiRun({show:true})">Run again</button>')
-        + (t.truncated ? '' : '<button type="button" class="btn" onclick="_mdaiChatUndo(' + i + ')">Undo</button>') + '</div>' : ''), '');
-  });
-  if (_mdaiChatBusy) {
-    h += _mdaiBubble('user', esc(_mdaiChatPending || ''), '')
-      + _mdaiBubble('assistant', '<span class="mdai-chat-wait" role="status"><span class="mdai-spin"></span> Rewriting the node. This can take a minute.</span>', '');
-  }
-  if (_mdaiChatErr && !(_mdaiChat.length && _mdaiChat[_mdaiChat.length - 1].error === _mdaiChatErr)) h += '<div class="mdai-err" role="alert">' + esc(_mdaiChatErr) + '</div>';
-  h += '</div><label class="mdai-check mdai-chat-opt"><input type="checkbox" id="mdai-chat-autorun"' + (_mdaiChatAutoRun() ? ' checked' : '') + ' onchange="_mdaiChatSetAutoRun(this.checked)"> Run the node after each change</label>';
-  return h;
-}
-function _mdaiChatExample() {
-  const ta = document.getElementById('mdai-chat-input');
-  if (!ta) return;
-  ta.value = 'look at the messages responsible for lifecycle work, and include that in the table';
-  _mdaiChatGrow(ta); ta.focus();
-}
-function _mdaiSrcIcon(kind) { return { amux: (_icon('message-circle')), mdai: _icon('layers'), folder: (_icon('folder')), file: (_icon('file-text')), url: (_icon('globe')), missing: (_icon('triangle-alert', 'ic-warn')) }[kind] || (_icon('file-text')); }
-function _mdaiSourcesHtml() {
-  if (!_mdaiCur.doc) return '<div class="mdai-empty">Sources are editable once the file parses.</div>';
-  if (!_mdaiSrcEd.src || _mdaiSrcEd.srcFor !== _mdaiCur.abs + ':' + _mdaiCur.mtime) { _mdaiSrcInit('src', _mdaiCur.sources); _mdaiSrcEd.srcFor = _mdaiCur.abs + ':' + _mdaiCur.mtime; }
-  const f = (_mdaiPendingDoc || _mdaiCur.doc).fetch || {};
-  const hdrs = Object.entries(f.headers || {}).map(([k, v]) => k + ': ' + v).join('\n');
-  const meth = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].map(m => '<option' + ((f.method || 'GET') === m ? ' selected' : '') + '>' + m + '</option>').join('');
-  return '<div class="mdai-sec-intro">Each source is read on every run and handed to the model with its edge prompt.</div>'
-    + _mdaiFieldErr('sources')
-    + '<div id="src-sources" class="mdai-src-list">' + _mdaiSrcHtml('src') + '</div>'
-    + '<details class="mdai-src mdai-fetch"' + (f.url ? ' open' : '') + '><summary class="mdai-src-kind">' + _mdaiSrcIcon('url') + ' API call (fetch)' + (f.url ? '' : ' <span class="mdai-dim">optional</span>') + '</summary>'
-    + '<div class="mdai-hint">Calls an HTTP API on every run. With an instruction, the response joins the sources; with no instruction, the response is the output and no model is called.</div>'
-    + '<div class="mdai-fetch-grid"><label class="mdai-lbl">Method<select class="input" id="mdai-fetch-method">' + meth + '</select></label>'
-    + '<label class="mdai-lbl mdai-grow2">URL<input class="input" id="mdai-fetch-url" value="' + esc(f.url || '') + '" placeholder="https://api.example.com/items" autocomplete="off"></label></div>'
-    + _mdaiFieldErr('fetch.url') + _mdaiFieldErr('fetch.method')
-    + '<label class="mdai-lbl">Headers<span class="mdai-hint">One per line, <code>Name: value</code>. Credentials go in a connector, not here.</span><textarea class="input mdai-code" rows="2" id="mdai-fetch-headers">' + esc(hdrs) + '</textarea></label>'
-    + _mdaiFieldErr('fetch.headers')
-    + '<label class="mdai-lbl">Request body<textarea class="input mdai-code" rows="2" id="mdai-fetch-body">' + esc(f.body || '') + '</textarea></label>'
-    + '<div class="mdai-fetch-grid"><label class="mdai-lbl">Connector<input class="input" id="mdai-fetch-connector" value="' + esc(f.connector || '') + '" placeholder="e.g. linear" autocomplete="off"></label>'
-    + '<label class="mdai-lbl">Select (JSON path)<input class="input" id="mdai-fetch-select" value="' + esc(f.select || '') + '" placeholder="data.items" autocomplete="off"></label></div></details>'
-    + '<div class="mdai-row-end"><button class="btn primary" id="mdai-src-save" onclick="_mdaiSaveSources()">Save sources</button></div>';
-}
-function _mdaiRunsHtml() {
-  const a = _mdaiRunning && _mdaiActive && _mdaiActive.running ? _mdaiActive : null;
-  if (!_mdaiHist.length && !a) return '<div class="mdai-empty">No runs yet.</div>';
-  const more = (_mdaiCur.runsTotal || 0) > _mdaiHist.length ? '<div class="mdai-hint">Showing the latest ' + _mdaiHist.length + ' of ' + _mdaiCur.runsTotal + ' runs.</div>' : '';
-  const live = a ? '<div class="mdai-run mdai-run-live" role="row"><span>' + ((_mdaiCur.runsTotal || 0) + 1) + '</span><span data-l="When">now</span><span data-l="Status"><span class="mdai-dot run"></span>Running</span>'
-    + _mdaiCell('Model', esc((a.progress && a.progress.model) || _mdaiCur.model || '')) + _mdaiCell('Time', _mdaiElapsed(a.elapsed_ms)) + _mdaiCell('In', '—') + _mdaiCell('Out', '—') + _mdaiCell('Cost', '—') + '</div>' : '';
-  return '<div class="mdai-runs" role="table"><div class="mdai-run mdai-run-h" role="row"><span>Run</span><span>When</span><span>Status</span><span>Model</span><span>Time</span><span>In</span><span>Out</span><span>Cost</span></div>'
-    + live + _mdaiHist.map((r, i) => {
-      const st = _mdaiStatusInfo(r.status, r.cached);
-      const why = r.status !== 'ok' && r.error ? ' title="' + esc(r.error) + '"' : '';
-      return '<div class="mdai-run' + (_mdaiShown === r ? ' sel' : '') + '" role="row" tabindex="0"' + why + ' onclick="_mdaiShowRun(_mdaiHist[' + i + '])" onkeydown="if(event.key===\'Enter\')_mdaiShowRun(_mdaiHist[' + i + '])">'
-        + '<span>' + _mdaiRunNo(r) + '</span><span data-l="When">' + timeAgo(r.ts) + '</span><span data-l="Status"><span class="mdai-dot ' + st.cls + '"></span>' + st.label + '</span>'
-        + _mdaiCell('Model', esc(r.model || '')) + _mdaiCell('Time', _mdaiDur(r.dur_ms) || '—')
-        + _mdaiCell('In', _mdaiTok(r.tokens_in)) + _mdaiCell('Out', _mdaiTok(r.tokens_out)) + _mdaiCell('Cost', _mdaiCost(r.cost_usd)) + '</div>';
-    }).join('') + '</div>' + more
-    + '<div class="mdai-hint">Click a run to read its full output. Tokens and cost are what the provider reported; a call that was stopped (timed out or cancelled) reported none, so it shows —.</div>';
-}
-// A run-table cell; an empty value ('—' or nothing) is marked so a phone can
-// leave it out instead of spending a line on "Cost: —".
-function _mdaiCell(label, html) {
-  const empty = !html || html === '—';
-  return '<span data-l="' + label + '"' + (empty ? ' class="mdai-v-empty"' : '') + '>' + (html || '—') + '</span>';
-}
-function _mdaiSettingsHtml() {
-  const d = _mdaiCur.doc ? (_mdaiPendingDoc || _mdaiCur.doc) : null;
-  if (!d) return '<div class="mdai-empty">Settings are editable once the file parses.</div>'
-    + '<div class="mdai-row-end"><button class="btn danger" onclick="_mdaiDelete()">Delete node</button></div>';
-  const m = d.model || '';
-  const known = ['', 'haiku', 'sonnet', 'opus'];
-  const resolved = (_mdaiGraph && _mdaiGraph.model) || '';
-  const extra = Object.keys(d.extra || {});
-  return '<div class="mdai-settings">'
-    + '<label class="mdai-lbl">Title<span class="mdai-hint">Shown in the list. Empty uses the instruction\'s first line.</span><input class="input" id="mdai-set-title" value="' + esc(d.title || '') + '" maxlength="200"></label>' + _mdaiFieldErr('title')
-    + '<label class="mdai-lbl">File name<input class="input" id="mdai-set-name" value="' + esc(_mdaiPendingName || _mdaiCur.abs.split('/').pop()) + '" autocomplete="off"></label>' + _mdaiFieldErr('name')
-    + '<label class="mdai-lbl">Model<select class="input" id="mdai-set-model" onchange="_mdaiModelPick(this,\'mdai-set-model-custom\')">' + _mdaiModelOptions(m).replace('>Default<', '>Default' + (resolved && !m ? ' (' + esc(resolved) + ')' : '') + '<') + '</select>'
-    + '<input class="input" id="mdai-set-model-custom" placeholder="model id, e.g. claude-sonnet-4-6" value="' + esc(known.includes(m) ? '' : m) + '"' + (known.includes(m) ? ' style="display:none"' : '') + ' autocomplete="off"></label>' + _mdaiFieldErr('model')
-    + '<label class="mdai-check"><input type="checkbox" id="mdai-set-refresh"' + (d.refresh === 'manual' ? '' : ' checked') + '> Run when its page is opened<span class="mdai-hint">Off: it runs only when you press Run. A node over a large source can cost dollars per run.</span></label>' + _mdaiFieldErr('refresh')
-    + '<label class="mdai-lbl">Timeout per model call (seconds)<span class="mdai-hint">Default 900. 30 to 3600. A call that runs longer is stopped and the run says it timed out.</span><input class="input" type="number" min="30" max="3600" inputmode="numeric" id="mdai-set-timeout" value="' + (d.timeout_s == null ? '' : d.timeout_s) + '" placeholder="900"></label>' + _mdaiFieldErr('timeout_s')
-    + '<div class="mdai-row-end"><button class="btn primary" id="mdai-set-save" onclick="_mdaiSaveSettings()">Save settings</button></div>'
-    + '<div class="mdai-kv"><span>Location</span><code>' + esc(_mdaiCur.abs) + '</code></div>'
-    + '<div class="mdai-kv"><span>Runs</span><span>' + (_mdaiCur.runsTotal || 0) + '</span></div>'
-    + (extra.length ? '<div class="mdai-kv"><span>Other keys</span><span>' + extra.map(k => '<code>' + esc(k) + '</code>').join(' ') + ' <span class="mdai-dim">(kept as they are; edit in Raw file)</span></span></div>' : '')
-    + '<div class="mdai-row-end"><button class="btn" onclick="_mdaiOpenRaw()">Open raw .mdai file</button>'
-    + '<button class="btn danger" onclick="_mdaiDelete()">Delete node</button></div></div>';
-}
-// Below 900px there is no room for a second column: the graph and run cards go
-// at the end of the Preview tab, inside #mdai-body, so that stays the one
-// scroll container (a separate scroller below it pushed the editor off a short
-// screen; e2e file-view-bottom at 1280x350 and 667x375).
-const _mdaiNarrowMq = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
-function _mdaiNarrow() { return !!(_mdaiNarrowMq && _mdaiNarrowMq.matches); }
-if (_mdaiNarrowMq && _mdaiNarrowMq.addEventListener) _mdaiNarrowMq.addEventListener('change', () => { if (_mdaiCur) _mdaiRender(); });
-function _mdaiRenderSide() {
-  const col = document.getElementById('mdai-side');
-  if (!col || !_mdaiCur) return;
-  const narrow = _mdaiNarrow();
-  col.style.display = narrow ? 'none' : '';
-  let side = col;
-  if (narrow) {
-    col.innerHTML = '';
-    const body = document.getElementById('mdai-body');
-    side = body && _mdaiTab === 'preview' ? (body.querySelector('.mdai-side-inline') || body.appendChild(Object.assign(document.createElement('div'), { className: 'mdai-side-inline' }))) : null;
-    if (!side) return;
-  }
-  const g = _mdaiGraph || {};
-  const name = _mdaiCur.abs.split('/').pop();
-  const model = g.model || _mdaiCur.model || 'default';
-  const srcs = g.sources || [];
-  const users = g.used_by || [];
-  const card = (ico, title, sub, path) => '<div class="mdai-gnode' + (path ? ' link' : '') + '" title="' + esc(path || title) + '"' + (path ? ' role="button" tabindex="0" data-path="' + esc(path) + '" onclick="openMdaiNode(this.dataset.path)"' : '') + '>'
-    + '<span class="mdai-gico">' + ico + '</span><span><span class="mdai-gtitle">' + esc(title) + '</span><span class="mdai-gsub">' + esc(sub) + '</span></span></div>';
-  let h = '<section class="mdai-card"><div class="mdai-card-h">Node graph</div>';
-  if (g.error) h += '<div class="mdai-dim">Graph unavailable: ' + esc(g.error) + '</div>';
-  else {
-    h += '<div class="mdai-graph">';
-    if (srcs.length) h += '<div class="mdai-grow">' + srcs.map(s => card(_mdaiSrcIcon(s.kind), s.kind === 'amux' ? s.path.split('?')[0] : s.path.split('/').pop(),
-      s.kind === 'amux' ? _mdaiAmuxLabel(s.path) : s.kind === 'missing' ? 'not found' : s.kind, s.kind === 'mdai' ? s.path : null)).join('') + '</div><div class="mdai-arrow">' + _icon('arrow-down') + '</div>';
-    h += '<div class="mdai-grow">' + card('&#9672;', name, 'Synthesis (' + model + ')', null).replace('mdai-gnode', 'mdai-gnode self') + '</div>';
-    if (users.length) h += '<div class="mdai-arrow">' + _icon('arrow-down') + '</div><div class="mdai-grow">' + users.map(u => card(_icon('layers'), u.split('/').pop(), 'uses this', u)).join('') + '</div>';
-    if (g.truncated) h += '<div class="mdai-dim">Scan cut short: "uses this" may be incomplete.</div>';
-    h += '</div>';
-  }
-  h += '</section>';
-  const last = _mdaiHist[0];
-  h += '<section class="mdai-card"><div class="mdai-card-h">Last run<button class="mdai-link" onclick="_mdaiSetTab(\'runs\')">View all runs →</button></div>';
-  if (!last) h += '<div class="mdai-dim">Not run yet.</div>';
-  else {
-    const st = _mdaiStatusInfo(last.status, last.cached);
-    h += '<div class="mdai-last ' + st.cls + '"><b>' + esc(st.label) + '</b>'
-      + '<span>' + timeAgo(last.ts) + (last.dur_ms ? ' · ' + _mdaiDur(last.dur_ms) : '') + ' · ' + esc(last.model || '') + (last.cached ? ' · cached' : '') + '</span></div>'
-      // Nothing reported (the raw API path): no row of three dashes.
-      + (last.tokens_in == null && last.tokens_out == null && last.cost_usd == null ? ''
-        : '<div class="mdai-stats"><div><span>Input</span><b>' + _mdaiTok(last.tokens_in) + (last.tokens_in != null ? ' tokens' : '') + '</b></div>'
-        + '<div><span>Output</span><b>' + _mdaiTok(last.tokens_out) + (last.tokens_out != null ? ' tokens' : '') + '</b></div>'
-        + '<div><span>Cost</span><b>' + _mdaiCost(last.cost_usd) + '</b></div></div>')
-      + '<div class="mdai-row-end"><button class="btn" onclick="_mdaiShowRun(_mdaiHist[0])">View output</button>'
-      + '<button class="btn" ' + (_mdaiRunning ? 'disabled' : '') + ' onclick="_mdaiRun({show:true})">' + _icon('play') + ' Run again</button></div>';
-  }
-  h += '</section>';
-  if (_mdaiHist.length) {
-    h += '<section class="mdai-card"><div class="mdai-card-h">Recent runs<button class="mdai-link" onclick="_mdaiSetTab(\'runs\')">View all →</button></div>'
-      + _mdaiHist.slice(0, 5).map((r, i) => { const st = _mdaiStatusInfo(r.status, r.cached); return '<div class="mdai-rrow" role="button" tabindex="0" onclick="_mdaiShowRun(_mdaiHist[' + i + '])"><span class="mdai-dot ' + st.cls + '"></span><span>' + timeAgo(r.ts) + '</span><span class="' + (st.cls === 'bad' ? 'mdai-bad' : '') + '">' + esc(st.label) + '</span><span>' + (_mdaiDur(r.dur_ms) || '') + '</span></div>'; }).join('')
-      + '</section>';
-  }
-  side.innerHTML = h;
-}
-
-
-
-// Ellipsis menu on the MDAI viewer: copy / export / read aloud the currently
-// shown version (owner, AMUX-3320). Read-aloud reuses _ttsSpeak.
-//
-// "Copy" puts the RENDERED output on the clipboard as text/html with the markdown
-// as text/plain, so pasting into Docs, Mail or Notion keeps headings, lists and
-// tables while a terminal or editor still gets markdown. The export items write
-// the same rendered HTML as a standalone page (owner, 2026-09-26: "copy/export
-// the rendered mdai contents").
-function _mdaiCurrentText() {
-  const cur = _mdaiShown;
-  return (cur && cur.status !== 'error' && cur.output) ? cur.output : '';
-}
-// The rendered HTML of the shown version: the on-screen output when it is there,
-// else the same renderMarkdown call _mdaiRender makes.
-function _mdaiCurrentHtml() {
-  const shown = document.querySelector('#mdai-body .mdai-output');
-  const text = _mdaiCurrentText();
-  if (!text) return '';
-  if (shown && shown.innerHTML.trim()) return shown.innerHTML;
-  return renderMarkdown(text, _mdaiCur ? _mdaiCur.abs : '');
-}
-function _mdaiBaseName() {
-  const title = (document.getElementById('mdai-title') || {}).textContent || 'mdai';
-  return title.replace(/\.mdai$/i, '') || 'mdai';
-}
-// A self-contained page: print-friendly light styles, no dashboard CSS needed.
-function _mdaiStandaloneHtml() {
-  const cur = _mdaiShown;
-  const when = (cur && cur.ts) ? new Date(cur.ts * (cur.ts < 1e12 ? 1000 : 1)).toLocaleString() : '';
-  const name = _mdaiBaseName();
-  return '<!doctype html><html><head><meta charset="utf-8">'
-    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<title>' + esc(name) + '</title><style>'
-    + 'body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--border);max-width:820px;margin:var(--space-8) auto;padding:0 var(--space-5);}'
-    + 'h1,h2,h3,h4{line-height:1.25;margin:1.4em 0 .5em}h1{font-size:1.7em}h2{font-size:1.35em}h3{font-size:1.12em}'
-    + 'table{border-collapse:collapse;margin:var(--space-3) 0}th,td{border:1px solid color-mix(in srgb, var(--text) 75%, var(--dim));padding:var(--space-1-5) var(--space-2-5);text-align:left;vertical-align:top}th{background:color-mix(in srgb, var(--term-text) 18%, var(--on-solid))}'
-    + 'code{font-family:var(--font-mono);font-size:.88em;background:color-mix(in srgb, var(--term-text) 18%, var(--on-solid));padding:1px var(--space-1);border-radius:var(--radius-sm)}'
-    + 'pre{background:color-mix(in srgb, var(--term-text) 18%, var(--on-solid));padding:var(--space-3);border-radius:var(--radius-md);overflow:auto}pre code{background:none;padding:0}'
-    + 'blockquote{border-left:3px solid color-mix(in srgb, var(--text) 75%, var(--dim));margin:0;padding:0 var(--space-3);color:color-mix(in srgb, var(--card) 64%, var(--term-text))}a{color:var(--accent)}img{max-width:100%}'
-    + '.mdai-export-meta{color:color-mix(in srgb, var(--card) 64%, var(--term-text));font-size:var(--fs-sm);border-bottom:1px solid color-mix(in srgb, var(--text) 75%, var(--dim));padding-bottom:var(--space-2);margin-bottom:var(--space-4)}'
-    + '@media print{body{margin:0;max-width:none}}'
-    + '</style></head><body>'
-    + '<div class="mdai-export-meta">' + esc(name) + '.mdai' + (when ? ' &middot; ' + esc(when) : '') + (cur && cur.model ? ' &middot; ' + esc(cur.model) : '') + '</div>'
-    + _mdaiCurrentHtml()
-    + '</body></html>';
-}
-function _mdaiCopyRendered() {
-  const text = _mdaiCurrentText();
-  if (!text) { showToast('Nothing to copy — run the node first'); return; }
-  const html = _mdaiCurrentHtml();
-  // ClipboardItem must be built inside the click gesture (Safari), so no await first.
-  if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
-    const item = new ClipboardItem({
-      'text/html': new Blob([html], { type: 'text/html' }),
-      'text/plain': new Blob([text], { type: 'text/plain' })
-    });
-    navigator.clipboard.write([item]).then(() => showToast('Copied (formatted)'),
-      () => navigator.clipboard.writeText(text).then(() => showToast('Copied as markdown'), () => showToast('Copy failed')));
-    return;
-  }
-  navigator.clipboard.writeText(text).then(() => showToast('Copied as markdown'), () => showToast('Copy failed'));
-}
-function _mdaiSaveBlob(content, type, name) {
-  const blob = new Blob([content], { type });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  showToast('Downloaded ' + name);
-}
-// Print in a hidden iframe so the browser's "Save as PDF" gets the clean page,
-// not the dashboard. An iframe avoids the popup blocker window.open would hit.
-function _mdaiPrint() {
-  if (!_mdaiCurrentText()) { showToast('Nothing to export — run the node first'); return; }
-  const f = document.createElement('iframe');
-  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-  document.body.appendChild(f);
-  const d = f.contentWindow.document;
-  d.open(); d.write(_mdaiStandaloneHtml()); d.close();
-  setTimeout(() => {
-    try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { showToast('Print failed'); }
-    setTimeout(() => f.remove(), 60000);
-  }, 250);
-}
-// iOS/Android share sheet with the rendered page as a file (Files, Mail, AirDrop).
-async function _mdaiShare() {
-  if (!_mdaiCurrentText()) { showToast('Nothing to share — run the node first'); return; }
-  const file = new File([_mdaiStandaloneHtml()], _mdaiBaseName() + '.html', { type: 'text/html' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: _mdaiBaseName() });
-    else await navigator.share({ title: _mdaiBaseName(), text: _mdaiCurrentText() });
-  } catch (e) { if (!e || e.name !== 'AbortError') showToast('Share failed'); }
-}
-function _mdaiMenu(btn) {
-  document.querySelectorAll('.explore-menu-popup').forEach(el => el.remove());
-  const text = _mdaiCurrentText();
-  const popup = document.createElement('div');
-  popup.className = 'explore-menu-popup';
-  const item = (label, fn) => {
-    const b = document.createElement('button');
-    b.className = 'explore-menu-item';
-    b.textContent = label;
-    b.onclick = () => { popup.remove(); fn(); };
-    popup.appendChild(b);
-  };
-  item('Copy', _mdaiCopyRendered);
-  item('Copy as markdown', () => {
-    if (!text) { showToast('Nothing to copy — run the node first'); return; }
-    navigator.clipboard.writeText(text).then(() => showToast('Copied'), () => showToast('Copy failed'));
-  });
-  item('Download .md', () => _mdaiDownload(text));
-  item('Download .html', () => {
-    if (!text) { showToast('Nothing to download — run the node first'); return; }
-    _mdaiSaveBlob(_mdaiStandaloneHtml(), 'text/html', _mdaiBaseName() + '.html');
-  });
-  item('Print / Save as PDF', _mdaiPrint);
-  if (navigator.share) item('Share…', _mdaiShare);
-  item('Read aloud', () => {
-    if (!text) { showToast('Nothing to read — run the node first'); return; }
-    _ttsSpeak(text);
-  });
-  item('Open raw .mdai file', _mdaiOpenRaw);
-  document.body.appendChild(popup);
-  const r = _cssRect(btn), z = _uiZoomFactor();
-  const vh = (window.visualViewport?.height || innerHeight) / z, vw = innerWidth / z;
-  const naturalHeight = popup.offsetHeight;
-  popup.style.maxHeight = Math.max(0, vh - 16) + 'px';
-  popup.style.overflowY = 'auto';
-  popup.style.position = 'fixed';
-  popup.style.top = Math.max(8, Math.min(r.bottom + 4, vh - popup.offsetHeight - 8)) + 'px';
-  popup.style.right = Math.max(8, vw - r.right) + 'px';
-  popup.style.zIndex = '400';
-  if (r.bottom + 4 + naturalHeight > vh - 8) {
-    fetch('/api/client-debug', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({kind:'file-menu-layout',verdict:'clamped',measured:true,n:1,ver:APP_VER})}).catch(() => {});
-  }
-  setTimeout(() => {
-    const close = (e) => {
-      if (!popup.contains(e.target) && e.target !== btn) {
-        popup.remove();
-        document.removeEventListener('click', close);
-      }
-    };
-    document.addEventListener('click', close);
-  }, 0);
-}
-function _mdaiDownload(text) {
-  if (!text) { showToast('Nothing to download — run the node first'); return; }
-  _mdaiSaveBlob(text, 'text/markdown', _mdaiBaseName() + '.md');
-}
-function _mdaiOpenRaw() {
-  if (!_mdaiCur) return;
-  const abs = _mdaiCur.abs;
-  // closeMdaiNode asks first when the node has unsaved edits; open the raw
-  // view after that answer, as the native confirm() it replaced did.
-  return Promise.resolve(closeMdaiNode()).then(() => openFilePreview(abs, {raw:true})).then(() => {
-    fetch('/api/client-debug', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({kind:'mdai-raw-view',verdict:_fileData?.content != null && _fileViewMode === 'raw' ? 'opened' : 'unavailable',measured:true,n:1,ver:APP_VER})}).catch(() => {});
-  });
-}
-
-
-
-
-// ── Connect picker: make a file/folder a source of a chosen .mdai node ──
-async function _mdaiConnectPicker(sourceAbs) {
-  document.querySelectorAll('.mdai-picker-overlay').forEach(e => e.remove());
-  const ov = document.createElement('div');
-  ov.className = 'mdai-picker-overlay';
-  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  const srcName = (sourceAbs || '').split('/').pop();
-  ov.innerHTML = '<div class="mdai-picker">'
-    + '<div class="mdai-picker-h"><span>Connect <b>' + esc(srcName) + '</b> into a .mdai node</span>'
-    + ('<button class="modal-close" aria-label="Close" onclick="this.closest(\'.mdai-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
-    + '<div class="mdai-picker-list" id="mdai-picker-list"><div style="padding:var(--space-4);color:var(--dim);font-size:var(--fs-lg);">Loading nodes…</div></div>'
-    + '<div class="mdai-picker-foot"><button class="fe-tb-btn" id="mdai-picker-new">New .mdai to connect into</button></div>'
-    + '</div>';
-  document.body.appendChild(ov);
-  document.getElementById('mdai-picker-new').onclick = async () => {
-    ov.remove();
-    const t = await _mdaiNewFile({ silent: true, noOpen: true });
-    if (t) _mdaiDoConnect(sourceAbs, t);
-  };
-  try {
-    const r = await fetch(API + '/api/mdai');
-    const d = await r.json();
-    const files = (d && d.files) || [];
-    const listEl = document.getElementById('mdai-picker-list');
-    if (!files.length) {
-      listEl.innerHTML = '<div style="padding:var(--space-4);color:var(--dim);font-size:var(--fs-lg);">No .mdai nodes yet. Create one below to connect into.</div>';
-      return;
-    }
-    listEl.innerHTML = files.map(f => {
-      const name = (f.path || '').split('/').pop();
-      const title = f.title && f.title.trim() ? f.title.trim() : name;
-      return '<button class="mdai-picker-item" onclick="_mdaiDoConnect(' + JSON.stringify(sourceAbs).replace(/"/g, '&quot;') + ',' + JSON.stringify(f.path).replace(/"/g, '&quot;') + ')">'
-        + '<span class="mdai-row-icon">' + _fileTypeIcon(name, 'file') + '</span>'
-        + '<span class="mdai-picker-item-main"><span class="mdai-picker-item-title">' + esc(title) + '</span>'
-        + '<span class="mdai-picker-item-path">' + esc(f.path) + '</span></span></button>';
-    }).join('');
-  } catch (e) {
-    const listEl = document.getElementById('mdai-picker-list');
-    if (listEl) listEl.innerHTML = '<div style="padding:var(--space-4);color:var(--dim);font-size:var(--fs-lg);">Could not load .mdai nodes.</div>';
-  }
-}
-async function _mdaiDoConnect(sourceAbs, targetRel) {
-  document.querySelectorAll('.mdai-picker-overlay').forEach(e => e.remove());
-  const targetAbs = _mdaiAbs(targetRel);
-  const targetDir = targetAbs.slice(0, targetAbs.lastIndexOf('/')) || '/';
-  const sourceForEdge = _mdaiRelPath(sourceAbs, targetDir);   // portable, resolved from the node's dir
-  try {
-    const r = await fetch(API + '/api/mdai/connect', {
-      method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ source: sourceForEdge, target: targetRel })
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || d.error) { showToast('Connect failed: ' + ((d && d.error) || ('HTTP ' + r.status))); return; }
-    showToast('Connected ' + (sourceAbs.split('/').pop()) + ' \u2192 ' + (targetAbs.split('/').pop()));
-    // Open the node so the default edge prompt is right there to edit; do not
-    // auto-run (a fresh edge is likely one of several the user is about to add).
-    openMdaiNode(targetRel, { autorun: false });
-  } catch (e) { showToast('Connect failed'); }
-}
-
-
 function triggerFilesUpload() {
   const inp = document.getElementById('files-upload-input');
   inp.value = '';
@@ -54603,7 +52976,7 @@ async function handleFilesUpload(files) {
 
 // ═══════ OFFLINE FILE CACHE ═══════
 const _CACHEABLE_TEXT_EXTS = new Set([
-  '.md','.markdown','.mdx','.txt','.py','.js','.ts','.jsx','.tsx','.mjs','.cjs',
+  '.md','.markdown','.mdx','.mdai','.txt','.py','.js','.ts','.jsx','.tsx','.mjs','.cjs',
   '.html','.htm','.css','.json','.yaml','.yml','.toml','.sh','.bash','.zsh',
   '.env','.gitignore','.gitattributes','.go','.rs','.java','.rb','.php','.swift',
   '.kt','.c','.cpp','.h','.cs','.sql','.graphql','.proto','.tf','.xml','.csv',
@@ -55056,12 +53429,11 @@ function _showExploreMenu(path, btn, type) {
   const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
   document.addEventListener('pointerdown', dismiss, true);
 }
-// The row menu is shared by every directory view (Files, Scratchpad, MDAI);
+// The row menu is shared by every directory view (Files, Scratchpad, Craft);
 // after a rename or delete, reload the one the row came from. It used to
 // reload Files only, so the other two kept showing the old name.
 function _fileViewRefresh() {
   if (activeView === 'scratchpad' && typeof _scratchpadLoad === 'function') _scratchpadLoad();
-  else if (activeView === 'mdai') { _mdaiListData = null; _mdaiTabLoad(); }
   else if (activeView === 'craft') _craftLoad();
   else loadFiles(_filesPath);
 }
@@ -55095,14 +53467,6 @@ function _showFilesMenu(path, btn, type, opts) {
   linkItem.onclick = () => { popup.remove(); _copyFileDeeplink(path); };
   popup.appendChild(linkItem);
   _filesPinItems(popup, path, type);
-  // Connect to a .mdai node: make THIS file/folder a source of a chosen computed
-  // node. Picks from the GLOBAL list of .mdai files (GET /api/mdai) and POSTs
-  // /connect; the target gets a default edge prompt, editable in the node view after.
-  const connItem = document.createElement('button');
-  connItem.className = 'explore-menu-item';
-  connItem.textContent = 'Connect to .mdai…';
-  connItem.onclick = () => { popup.remove(); _mdaiConnectPicker(path); };
-  popup.appendChild(connItem);
   // Pin as floating overlay (files only)
   if (type !== 'dir' && type !== 'directory') {
     const pinItem = document.createElement('button');
@@ -57245,20 +55609,6 @@ document.addEventListener('keydown', (e) => {
       if (!typing && _fnavStep(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
     }
     return;
-  }
-
-  // The MDAI view: Escape goes back, as it does from any file (owner,
-  // 2026-10-16). A node page closes to the list through closeMdaiNode, which
-  // asks before dropping unsaved edits; the New MDAI page cancels. A source
-  // picker opened over the node closes first.
-  if (e.key === 'Escape' && !e.defaultPrevented) {
-    const picker = document.querySelector('.mdai-picker-overlay');
-    const node = document.getElementById('mdai-overlay');
-    const create = document.getElementById('mdai-create-page');
-    if (picker) { e.preventDefault(); picker.remove(); return; }
-    if (node && node.classList.contains('active')) { e.preventDefault(); closeMdaiNode(); return; }
-    if (typeof activeView !== 'undefined' && activeView === 'mdai' && create && create.style.display !== 'none'
-        && create.offsetParent !== null) { e.preventDefault(); _mdaiCreateCancel(); return; }
   }
 
   if (document.getElementById('grid-view').classList.contains('active')) {
@@ -60005,7 +58355,7 @@ function switchView(view) {
   const _svViews = [
     ['session', 'sessions', ''], ['board', 'board', ''], ['groups', 'groups', ''],
     ['calendar', 'calendar', 'flex'], ['scheduler', 'scheduler', ''],
-    ['files', 'files', 'flex'], ['scratchpad', 'scratchpad', 'flex'], ['record', 'record', 'flex'], ['models', 'models', 'flex'], ['bluetooth', 'bluetooth', 'flex'], ['screens', 'screens', 'flex'], ['mdai', 'mdai', 'flex'],
+    ['files', 'files', 'flex'], ['scratchpad', 'scratchpad', 'flex'], ['record', 'record', 'flex'], ['models', 'models', 'flex'], ['bluetooth', 'bluetooth', 'flex'], ['screens', 'screens', 'flex'],
     ['logs', 'logs', 'flex'], ['messages', 'messages', 'flex'], ['skills', 'skills', 'flex'],
     ['sql', 'sql', 'flex'], ['map', 'map', 'flex'], ['metrics', 'metrics', 'flex'],
     ['cost', 'cost', 'flex'], ['disk', 'disk', 'flex'], ['torrents', 'torrents', 'flex'], ['terminal', 'terminal', 'flex'],
@@ -60070,7 +58420,6 @@ function switchView(view) {
   if (view === 'models') _mdlInit();
   if (view === 'bluetooth') _btInit(); else if (typeof _btLeave === 'function') _btLeave();
   if (view === 'screens') _screensEnter(); else _screensLeave();
-  if (view === 'mdai') _mdaiTabLoad();
   if (view === 'email') _emailLoad();
 
   if (view === 'calls') _callsLoad(); else if (typeof _callsClose === 'function' && _callsOpenId) _callsClose();
@@ -65150,6 +63499,16 @@ async function fetchLogs() {
   } catch(e) {}
 }
 
+// Hand text to the browser as a file download.
+function _saveBlob(content, type, name) {
+  const blob = new Blob([content], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  showToast('Downloaded ' + name);
+}
 // Export what the open Logs tab shows. Raw Logs re-reads the server's largest
 // tail (5,000 lines) so the file is more than the 300 on screen; the line
 // filter still applies.
@@ -65163,12 +63522,12 @@ async function logsExport() {
     } catch (e) {}
     const filt = (document.getElementById('raw-filter')?.value || '').toLowerCase();
     const out = lines.map(_stripAnsi).filter(l => !filt || l.toLowerCase().includes(filt));
-    _mdaiSaveBlob(out.join('\n') + '\n', 'text/plain;charset=utf-8', 'amux-logs-' + day + '.log');
+    _saveBlob(out.join('\n') + '\n', 'text/plain;charset=utf-8', 'amux-logs-' + day + '.log');
   } else if (_logsSubtab === 'activity') {
-    _mdaiSaveBlob(JSON.stringify(_logsActivityVisible(), null, 2), 'application/json', 'amux-activity-' + day + '.json');
+    _saveBlob(JSON.stringify(_logsActivityVisible(), null, 2), 'application/json', 'amux-activity-' + day + '.json');
   } else {
     const el = document.getElementById('logs-' + _logsSubtab + '-body');
-    _mdaiSaveBlob((el?.innerText || '') + '\n', 'text/plain;charset=utf-8', 'amux-' + _logsSubtab + '-' + day + '.txt');
+    _saveBlob((el?.innerText || '') + '\n', 'text/plain;charset=utf-8', 'amux-' + _logsSubtab + '-' + day + '.txt');
   }
 }
 
@@ -67505,7 +65864,7 @@ async function _fetchBoardOnce() {
 // MERMAID IN MARKDOWN (owner, 2026-10-20: a "Course map" flowchart showed as
 // its source: "this should render"). marked emits ```mermaid fences as
 // <pre><code class="language-mermaid">; one observer finds them wherever
-// markdown is rendered (file viewer, scratchpad, chat, MDAI, cards), loads
+// markdown is rendered (file viewer, scratchpad, chat, cards), loads
 // Mermaid once, from the CDN the other libraries use, only when a page has a
 // diagram, and swaps in the SVG. Until then, offline, or on a diagram that
 // does not parse, the source stays visible; a parse error says why.
@@ -76434,8 +74793,6 @@ _liveView('artifacts', { every: 60000, active: () => _artShown('main'), reads: (
   load: () => _liveViewKeepScroll(['artifacts-view'], () => _artLoad('main')) });
 _liveView('peek-artifacts', { every: 30000, root: 'peek-artifacts-panel', active: () => _artShown('peek'),
   reads: () => ['/api/sessions/' + encodeURIComponent(peekSession) + '/artifacts'], load: () => _artLoad('peek') });
-_liveView('mdai', { keys: ['mdai'], every: 15000, active: () => activeView === 'mdai' && !_mdaiCur && !!_mdaiListData && document.getElementById('mdai-create-page')?.style.display === 'none',
-  reads: () => ['/api/mdai'], load: () => _liveViewKeepScroll(['mdai-list'], () => _mdaiTabLoad()) });
 _liveView('pages', { keys: ['pages'], every: 60000, active: () => activeView === 'pages' && !_pagesCur && !_navSubs.pages.get(), reads: () => ['/api/page-links'], load: () => _pubList() });
 // Records kept in files: the write itself says so, and a slow look covers an edit made by hand.
 _liveView('connectors', { keys: ['connectors'], every: 60000, busy: () => !!_connOpenId, reads: () => ['/api/connectors', '/api/connectors/accounts'],
@@ -105726,7 +104083,7 @@ const _HK_ACTIONS = {
 const _HK_BUILTIN = [
   { combo: 'Mod+K', label: 'Search', desc: 'Open search from anywhere' },
   { combo: 'Mod+Enter', label: 'Send', desc: 'Send what you typed to the worker' },
-  { combo: 'Mod+S', label: 'Save', desc: 'Save in an editor (files, MDAI, card detail)' },
+  { combo: 'Mod+S', label: 'Save', desc: 'Save in an editor (files, card detail)' },
   { combo: 'Mod+=', label: 'Zoom in', desc: 'Make the page larger' },
   { combo: 'Mod+-', label: 'Zoom out', desc: 'Make the page smaller' },
   { combo: 'Mod+0', label: 'Reset zoom', desc: 'Back to 100%' },
@@ -112794,7 +111151,7 @@ async function _vhRestore(i) {
 // ── Background operations (docs/design/background-operations.md) ──
 //
 // Work that goes on after the press that started it: app installs, model
-// downloads, boxes, worker starts, notebook runs, moves. The server runs and
+// downloads, boxes, worker starts, folder moves. The server runs and
 // retries it (api/ops.rs) and says every change in the `ops:all` room; the rows,
 // the bell and any data-op element are drawn by state/ops.mjs. To add one, start
 // it with runOp() and put data-op="<kind>:<key>" where it should show. Never a

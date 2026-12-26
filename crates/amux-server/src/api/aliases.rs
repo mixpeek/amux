@@ -30,10 +30,6 @@ use serde_json::{Map, Value};
 const ROUTE_ALIASES: &[(&str, &str)] = &[
     ("/api/sessions", "/api/workers"),
     ("/api/issues", "/api/tasks"),
-    // The .mdai engine moved out from under the Files namespace (primitive
-    // integrity audit P1): it is its own family, and `/api/files` is now only
-    // the legacy browse adapter onto `/api/fs`.
-    ("/api/files/mdai", "/api/mdai"),
 ];
 
 /// The alias table, for the legacy-route counter's drift test.

@@ -153,12 +153,9 @@ async fn route_table_matches_the_real_router_both_directions() {
             String::from_utf8_lossy(&out.stdout).lines().count()
         );
     }
-    // AF-129, the named wedge: mdai_root() falls back to $HOME, so the fired
-    // GET /api/files/mdai walked the developer's ENTIRE home tree — unbounded
-    // in time on a real machine (one slow or kernel-blocking directory and
-    // the gate hangs; CI's tiny $HOME is why CI stayed green). mdai.rs says
-    // "tests pin a temp root" — this test constructs the full router and
-    // fires real GETs, so it is exactly such a test and must pin it too.
+    // AF-129: the files root falls back to $HOME, and a fired GET that walks it
+    // would read the developer's whole home folder, unbounded in time. This test
+    // builds the full router and fires real GETs, so it pins a temp root.
     std::env::set_var("AMUX_FILES_ROOT", home.path());
 
     let dir = tempfile::tempdir().unwrap();

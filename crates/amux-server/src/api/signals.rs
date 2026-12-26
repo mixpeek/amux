@@ -1636,7 +1636,7 @@ async fn judge(sub: &LiveSub, ev: &Value, now: i64) -> String {
         return "judge_no:no_model".into();
     };
     let prompt = super::session_verbs::redact_prompt_secrets(&super::event_subs::judge_prompt(&sub.criteria, ev));
-    let model = super::mdai::resolve_model(None);
+    let model = super::model_helper::resolve_model(None);
     match tokio::task::spawn_blocking(move || client.complete(&model, &prompt)).await {
         Ok(Ok(out)) if super::event_subs::judge_says_yes(&out) => "judge_yes".into(),
         Ok(Ok(_)) => "judge_no".into(),

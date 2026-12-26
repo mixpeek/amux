@@ -9880,7 +9880,7 @@ pub(crate) async fn name_for_task(text: &str, wait: Duration) -> Option<String> 
     }
     let client = super::board_intake::model_client()?;
     let text: String = redact_prompt_secrets(text).chars().take(2000).collect();
-    let model = super::mdai::resolve_model(None);
+    let model = super::model_helper::resolve_model(None);
     let started = std::time::Instant::now();
     let asked = tokio::task::spawn_blocking(move || {
         let first = client.complete(&model, &task_name_prompt(&text, None)).ok()?;
@@ -9930,7 +9930,7 @@ pub(crate) async fn generate_task_title(session: &str, input: TitleInput<'_>) ->
         TitleInput::RecentActivity(a) => (task_title_activity_prompt(&previous, a), "recent_activity"),
     };
     let started = std::time::Instant::now();
-    let model = super::mdai::resolve_model(None);
+    let model = super::model_helper::resolve_model(None);
     let raw = tokio::task::spawn_blocking(move || client.complete(&model, &prompt)).await;
     let ms = started.elapsed().as_millis() as u64;
     match raw.map_err(|e| e.to_string()).and_then(|r| r) {
@@ -66260,9 +66260,9 @@ fn claude_subscription_token_saved() -> bool {
 /// True when this host's Claude is signed in to a subscription: a `claude auth
 /// login` account in ~/.claude.json, or a token the dashboard saved. The same
 /// rule a worker launch uses to drop ANTHROPIC_API_KEY, shared so the server's
-/// own Claude calls (mdai runs, helper answers) agree with the workers. On the
+/// own Claude calls (helper answers) agree with the workers. On the
 /// sandbox (2026-10-24) a workspace key past its spend limit kept failing every
-/// .mdai run while the signed-in subscription had usage left.
+/// helper call while the signed-in subscription had usage left.
 pub(crate) fn claude_subscription_signed_in() -> bool {
     std::fs::read_to_string(PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".claude.json"))
         .ok()

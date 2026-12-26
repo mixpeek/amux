@@ -2,7 +2,7 @@
  "_": "Control families that existed on 2026-12-22. New markup uses .btn, .input, .modal, .card-menu; do not add a name here to get past the check.",
  "inline": {
   "index.html": 16,
-  "app.js": 21
+  "app.js": 18
  },
  "families": [
   "ab-btn",
@@ -184,11 +184,6 @@
   "map-sort-select",
   "map-tab",
   "map-tag-chip",
-  "mdai-code",
-  "mdai-link",
-  "mdai-picker-item",
-  "mdai-picker-overlay",
-  "mdai-tab",
   "mdx-commit-main",
   "mdx-copy-as",
   "mdx-icon",

@@ -7,7 +7,7 @@
 //!   exact, so it is always included.
 //! - **inferred**: realistic arguments need judgment (what does a good
 //!   `/pr-merge` argument look like?), so the meta-task model
-//!   (`mdai::resolve_model(None)`, i.e. `AMUX_HELPER_MODEL`) is asked once per
+//!   (`model_helper::resolve_model(None)`, i.e. `AMUX_HELPER_MODEL`) is asked once per
 //!   VERSION of the file. The answer is cached under
 //!   `<amux_home>/skill-examples/<name>.json` keyed by the content's sha256,
 //!   so an edit regenerates and an unchanged skill never costs a second call.
@@ -16,7 +16,7 @@
 //! `why_unmeasured`, WARN `verdict=skill_examples_unavailable`), never cached,
 //! and the written examples still render.
 
-use super::mdai::ModelClient;
+use super::model_helper::ModelClient;
 use super::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -184,8 +184,8 @@ pub(crate) fn prewarm(name: String, content: String) {
         let _guard = GENERATING.lock().await;
         let n2 = name.clone();
         let res = tokio::task::spawn_blocking(move || {
-            let model = super::mdai::resolve_model(None);
-            let client = super::mdai::best_model();
+            let model = super::model_helper::resolve_model(None);
+            let client = super::model_helper::best_model();
             inferred_examples(&crate::config::amux_home(), client.as_ref(), &model, &n2, &content)
         })
         .await;
@@ -238,8 +238,8 @@ pub(crate) fn spawn_warmer(state: AppState) {
                 let _guard = GENERATING.lock().await;
                 let (n2, c2) = (name.clone(), content);
                 let res = tokio::task::spawn_blocking(move || {
-                    let model = super::mdai::resolve_model(None);
-                    let client = super::mdai::best_model();
+                    let model = super::model_helper::resolve_model(None);
+                    let client = super::model_helper::best_model();
                     inferred_examples(&crate::config::amux_home(), client.as_ref(), &model, &n2, &c2)
                 })
                 .await;
@@ -275,8 +275,8 @@ pub(super) async fn get_examples(
     let _guard = GENERATING.lock().await;
     let (n2, c2) = (name.clone(), content.clone());
     let inferred = tokio::task::spawn_blocking(move || {
-        let model = super::mdai::resolve_model(None);
-        let client = super::mdai::best_model();
+        let model = super::model_helper::resolve_model(None);
+        let client = super::model_helper::best_model();
         inferred_examples(&crate::config::amux_home(), client.as_ref(), &model, &n2, &c2)
     })
     .await

@@ -462,33 +462,6 @@ curl -sk $AMUX_URL/api/browser/agent/status</code></pre>
       <li><strong>Dry run:</strong> resolve the action plan and preview what the automation would do without executing side-effectful steps</li>
     </ul>
 
-    <h2>Computed file flows with .mdai — automation outputs as a knowledge graph</h2>
-    <p>Browser automations extract data. Coding agents consume it. The bridge between them used to be manual — paste the output, write the prompt, hand it off. August 2026 ships a better model: <strong>.mdai computed files</strong>, which define a DAG where agent outputs are consumed automatically by downstream agents.</p>
-
-    <p>A <code>.mdai</code> file declares its dependencies and how to produce its output:</p>
-
-    <pre style="background:var(--surface-2);padding:1rem;border-radius:6px;overflow-x:auto"><code># competitor-pricing-analysis.mdai
-depends_on:
-  - competitor-pricing-raw.md      # produced by your browser automation
-  - internal-pricing.md            # your current pricing sheet
-
-produce: |
-  Compare competitor pricing against internal-pricing.md.
-  Identify our three most under-priced tiers.
-  Output a table: tier | our price | competitor price | gap.</code></pre>
-
-    <p>When <code>competitor-pricing-raw.md</code> is updated by a scheduled browser automation, the DAG resolver sees the dependency changed and queues the analysis agent automatically. No manual trigger, no copy-paste, no pipeline glue code to maintain.</p>
-
-    <p>Three patterns this unlocks:</p>
-
-    <ul>
-      <li><strong>Automation → analysis → action:</strong> a browser agent scrapes data → a .mdai node analyzes it → a coding agent files a board task or drafts a PR</li>
-      <li><strong>Shared knowledge base:</strong> multiple automations write to different raw files; a single .mdai synthesis node reads all of them and keeps a consolidated view current</li>
-      <li><strong>Cache-aware reruns:</strong> if neither dependency changed since the last run, the computed file is not recomputed — the analysis is always fresh but never redundant</li>
-    </ul>
-
-    <p>The result is a knowledge graph that grows as your automations run. The files tab shows the DAG topology; click any node to see when it last computed, what it consumed, and what the output was.</p>
-
     <h2>The road ahead: dedicated Automations tab</h2>
     <p>Today's amux automation stack — browser agent API + scheduler + saved profiles + board integration — enables all the patterns above. The next step, currently in design, is a dedicated <strong>Automations tab</strong> in the dashboard where you can:</p>
     <ul>

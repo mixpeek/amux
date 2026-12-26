@@ -898,38 +898,6 @@ fn key_name_owner(home: &std::path::Path, id: &str, name: &str) -> Option<String
     env_val(&parse_env_file(&home.join("server.env")), name).map(|_| "a value already in server.env".into())
 }
 
-/// Whether a page may send connector `id`'s key to `url` (mdai `fetch:`): the
-/// connector's own site only, so naming a connector never sends its key to an
-/// address the page's author picked.
-pub fn key_may_go_to(home: &std::path::Path, id: &str, url: &str) -> Result<(), String> {
-    let Some(d) = def_of(home, id) else { return Ok(()) }; // reported by the caller
-    if !d.may_send() {
-        return Err(d.send_refused()["error"].as_str().unwrap_or("not approved").to_string());
-    }
-    let host = |u: &str| reqwest::Url::parse(u).ok().filter(|u| u.scheme() == "https" || is_loopback(u))
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
-    // The last two labels: api.slack.com and slack.com are one site, and every
-    // Google API is under googleapis.com.
-    let site = |h: String| if h.parse::<std::net::IpAddr>().is_ok() { h } else {
-        let l: Vec<&str> = h.rsplit('.').take(2).collect(); l.into_iter().rev().collect::<Vec<_>>().join(".")
-    };
-    let want = host(&d.test_url);
-    let got = host(url);
-    let ok = match (&want, &got) {
-        (Some(w), Some(g)) => w == g || (d.builtin && site(w.clone()) == site(g.clone())),
-        _ => false,
-    };
-    if ok { return Ok(()); }
-    tracing::warn!(connector = %id, host = %got.clone().unwrap_or_default(), measured = true, n_considered = 1,
-        verdict = "connector_key_wrong_site", "a page asked to send a connector's key to a site that is not the connector's; not sent");
-    Err(format!("connector '{id}' belongs to {}, so its key is not sent to {}",
-        want.unwrap_or_else(|| "no declared address".into()), got.unwrap_or_else(|| "that address".into())))
-}
-
-fn is_loopback(u: &reqwest::Url) -> bool {
-    matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-}
-
 /// Every connector, builtin first then declared. THE one place the two sources
 /// are joined.
 fn defs(home: &std::path::Path) -> Vec<Def> {
@@ -941,15 +909,6 @@ fn defs(home: &std::path::Path) -> Vec<Def> {
 /// Resolve one connector from either source.
 fn def_of(home: &std::path::Path, id: &str) -> Option<Def> {
     defs(home).into_iter().find(|d| d.id == id)
-}
-
-/// The env-var NAMES a connector declares, builtin or declared (AMUX-3994).
-///
-/// Exported so the `.mdai` engine can resolve a `connector:`-backed fetch
-/// without duplicating the registry or reading credentials itself: mdai asks
-/// for the NAMES, then reads the value from server.env like everything else.
-pub fn env_keys_for(home: &std::path::Path, id: &str) -> Option<Vec<String>> {
-    def_of(home, id).map(|d| d.env_keys)
 }
 
 /// A connector id must be safe to use as a path component (the token store is
@@ -5180,22 +5139,6 @@ mod declared_connector_tests {
         member.insert(crate::api::org::MEMBER_SCOPE_NAME_HEADER, "alpha".parse().unwrap());
         assert!(!owner_request(&member, "t"), "a member of one group");
         assert_eq!(check_with(&HeaderMap::new(), "t", Mode::Enforce, true), Verdict::Refused, "no proof is not the owner");
-    }
-
-    #[test]
-    fn a_page_sends_a_connectors_key_only_to_that_connectors_site() {
-        let h = home();
-        let mut c = declared("ACME_API_KEY", "https://api.acme.test/me");
-        save_custom(h.path(), std::slice::from_ref(&c)).unwrap();
-        assert!(key_may_go_to(h.path(), "acme", "https://api.acme.test/x").is_err(), "not agreed yet");
-        c.approved_sends = Def::from(&c).sends();
-        save_custom(h.path(), &[c]).unwrap();
-        for (id, url, ok) in [("acme", "https://api.acme.test/other", true), ("acme", "https://acme.test/", false),
-                              ("acme", "http://api.acme.test/", false), ("granola", "https://public-api.granola.ai/v1/x", true),
-                              ("granola", "https://granola.ai.evil.example/", false), ("slack", "https://slack.com/api/x", true),
-                              ("slack", "https://notslack.com/api/x", false)] {
-            assert_eq!(key_may_go_to(h.path(), id, url).is_ok(), ok, "{id} {url}");
-        }
     }
 
     /// The store holds NAMES ONLY. If a credential value ever reaches it, this

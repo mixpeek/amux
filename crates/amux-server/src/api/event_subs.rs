@@ -18,7 +18,7 @@
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use super::mdai::ModelClient;
+use super::model_helper::ModelClient;
 use super::AppState;
 
 /// Columns 0157 adds, also added here when missing, so a store that runs only
@@ -726,7 +726,7 @@ fn filter_fields(f: &Value, out: &mut Vec<String>) {
 
 pub(crate) async fn compile(client: Arc<dyn ModelClient>, criteria: String, catalog: Value) -> Result<Compiled, String> {
     let prompt = super::session_verbs::redact_prompt_secrets(&compile_prompt(&criteria, &catalog));
-    let model = super::mdai::resolve_model(None);
+    let model = super::model_helper::resolve_model(None);
     let out = tokio::task::spawn_blocking(move || client.complete(&model, &prompt))
         .await
         .map_err(|e| e.to_string())??;

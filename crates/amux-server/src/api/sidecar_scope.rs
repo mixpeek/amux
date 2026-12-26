@@ -84,7 +84,7 @@ pub(crate) fn judge(method: &Method, path: &str, query: &str, worker: &str, root
             if mine(name) || matches!(seg(3), "send" | "steer") { Ruling::Allow } else { other(name) }
         }
         family if NEVER.contains(&family) => Ruling::Refuse(format!("a sidecar of {worker} reads only {worker}, and /api/{family} reads every worker")),
-        "file" | "files" | "fs" | "file-pins" | "ls" | "autocomplete" | "mdai" => {
+        "file" | "files" | "fs" | "file-pins" | "ls" | "autocomplete" => {
             let mut paths: Vec<String> = params.iter().filter(|(k, _)| matches!(k.as_str(), "path" | "dir" | "file" | "root" | "cwd")).map(|(_, v)| v.clone()).collect();
             if seg(2) == "raw-path" {
                 paths.push(format!("/{}", segs[3..].join("/")));

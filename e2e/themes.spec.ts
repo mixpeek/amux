@@ -36,7 +36,7 @@ test.afterEach(async ({ page }) => {
 });
 
 const VIEWS = ['sessions', 'board', 'tasks', 'groups', 'calendar', 'scheduler', 'files', 'scratchpad',
-  'mdai', 'pages', 'email', 'connectors', 'vault', 'logs', 'messages'];
+  'pages', 'email', 'connectors', 'vault', 'logs', 'messages'];
 
 async function boot(page: Page, hash = '#view=sessions') {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));

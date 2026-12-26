@@ -815,7 +815,7 @@ fn inject_bootstrap(
          window._AMUX_POSTHOG_KEY={};window._AMUX_POSTHOG_HOST={};window._AMUX_USER_EMAIL={};\
          window._AMUX_USER_ID={};window._AMUX_UI_TOKEN={};window._AMUX_DEFAULT_MODEL={};\
          window._AMUX_LEGACY_PORT={};window._AMUX_CANONICAL_PORT={};\
-         window._AMUX_AUTH_WITHHELD={};window._AMUX_MDAI_ROOT={};window._AMUX_DATA_DIR={};</script>\n",
+         window._AMUX_AUTH_WITHHELD={};window._AMUX_DATA_DIR={};</script>\n",
         jstr(&mine(ical_subscribe_url())),
         jstr(&auth),
         jstr(&home),
@@ -837,10 +837,6 @@ fn inject_bootstrap(
         legacy.unwrap_or(0),
         crate::legacy_port::canonical_port(),
         auth_withheld,
-        // The `.mdai` scan root, so the client joins list paths onto the right
-        // root instead of $HOME when a `mdai_root` pref points elsewhere
-        // (AMUX-4477).
-        jstr(&paths(crate::api::mdai::mdai_root_str())),
         // The amux data directory (AMUX_HOME, default ~/.amux). The Draw tab
         // keeps its shared library and recent-drawings list under `draw/`
         // here, so they follow the server rather than one browser.
@@ -1166,14 +1162,14 @@ mod tests {
         let member = inject_bootstrap(html, &state(Some("tok123")), None, false, true);
         assert!(owner.contains("owner-test@example.invalid"), "{owner}");
         let owners_only = ["_AMUX_S3_ICAL_URL", "_AMUX_USER_EMAIL", "_AMUX_USER_ID"];
-        let folders = ["_AMUX_HOME", "_AMUX_MDAI_ROOT", "_AMUX_DATA_DIR"];
+        let folders = ["_AMUX_HOME", "_AMUX_DATA_DIR"];
         for key in owners_only.iter().chain(&folders) {
             assert!(anon.contains(&format!("window.{key}=\"\";")), "anonymous gets {key}: {anon}");
         }
         for key in owners_only {
             assert!(member.contains(&format!("window.{key}=\"\";")), "a member gets {key}: {member}");
         }
-        for key in ["_AMUX_MDAI_ROOT", "_AMUX_DATA_DIR"] {
+        for key in ["_AMUX_HOME", "_AMUX_DATA_DIR"] {
             assert!(!member.contains(&format!("window.{key}=\"\";")), "a member's views need {key}: {member}");
         }
         assert!(anon.contains("window._AMUX_UI_TOKEN=\"\";"), "{anon}");

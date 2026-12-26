@@ -99,19 +99,16 @@ async fn legacy_files_spellings_answer_what_the_canonical_routes_answer() {
     }
     assert!(h_old.get("content-disposition").unwrap().to_str().unwrap().starts_with("attachment"));
 
-    // 3. mdai: /api/files/mdai/* rewrites to /api/mdai/* (aliases.rs).
-    let (s_old, b_old, h_old) = call(&app, "GET", "/api/files/mdai", None, vec![]).await;
-    let (s_new, b_new, h_new) = call(&app, "GET", "/api/mdai", None, vec![]).await;
-    assert_eq!((s_old, s_new), (200, 200), "{}", String::from_utf8_lossy(&b_old));
-    assert_eq!(json(&b_old), json(&b_new), "the legacy mdai list must be the /api/mdai list");
-    assert!(String::from_utf8_lossy(&b_new).contains("Node.mdai"), "the probe must see the seeded node: {}", String::from_utf8_lossy(&b_new));
-    assert_eq!(h_old.get("deprecated").map(|v| v.to_str().unwrap()), Some("true"));
-    assert!(h_new.get("deprecated").is_none(), "the canonical spelling is not deprecated");
-    let doc_q = format!("path={}", enc(&root_path.join("docs/Node.mdai").to_string_lossy()));
-    let (s_old, b_old, _) = call(&app, "GET", &format!("/api/files/mdai/doc?{doc_q}"), None, vec![]).await;
-    let (s_new, b_new, _) = call(&app, "GET", &format!("/api/mdai/doc?{doc_q}"), None, vec![]).await;
-    assert_eq!((s_old, s_new), (200, 200), "{}", String::from_utf8_lossy(&b_old));
-    assert_eq!(json(&b_old), json(&b_new));
+    // 3. The .mdai engine is gone; the documents are Markdown text files that
+    //    open and list like any other.
+    for p in ["/api/mdai", "/api/files/mdai", "/api/mdai/run"] {
+        let (s, b, _) = call(&app, "GET", p, None, vec![]).await;
+        assert_eq!(s, 404, "{p}: {}", String::from_utf8_lossy(&b));
+    }
+    let (s, b, _) = call(&app, "GET", &format!("/api/file?path={}", enc(&root_path.join("docs/Node.mdai").to_string_lossy())), None, vec![]).await;
+    assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
+    assert_eq!(json(&b)["content"], "---\nmodel: none\n---\nhello\n");
+    assert_eq!(json(&b)["is_markdown"], true);
 
     // 4. Raw-body upload writes through the chunked path's writer and keeps
     //    its contract: replace in place, answer {ok, path, size}.
@@ -155,7 +152,7 @@ async fn legacy_files_spellings_answer_what_the_canonical_routes_answer() {
     let v = json(&b);
     assert_eq!(v["measured"], true, "{v}");
     let legacy: Vec<&str> = v["routes"].as_array().unwrap().iter().map(|r| r["legacy"].as_str().unwrap()).collect();
-    for p in ["/api/files", "/api/files/download", "/api/files/upload", "/api/fs/upload", "/api/files/mdai"] {
+    for p in ["/api/files", "/api/files/download", "/api/files/upload", "/api/fs/upload"] {
         assert!(legacy.contains(&p), "{p} is not counted: {legacy:?}");
     }
     assert!(v["routes"].as_array().unwrap().iter().all(|r| r["verdict"].is_string()));

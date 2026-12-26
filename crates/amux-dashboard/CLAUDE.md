@@ -19,7 +19,7 @@ Before building a view, find the one amux already has for that job and render th
 folder is the file view (`_feCrumbsHtml`, `_feBuildRow`, `_feParentRow`, `_feEmptyRow`,
 `_feStatusText`), a prompt is `showConfirm` / `showPrompt`, a dialog is
 `.modal-overlay > .modal`. If it lacks a hook you need (a root, an open callback, a filter),
-add the hook to the shared one. Specimen, 2026-10-16: the MDAI tab grew its own folder table,
+add the hook to the shared one. Specimen, 2026-10-16: the MDAI tab (since removed) grew its own folder table,
 breadcrumb and "Folder" line beside the Files tab, and the owner asked for it to be "the same file
 directory / file view as any other file view". Catalogue: `docs/ui-style-guide.md`.
 

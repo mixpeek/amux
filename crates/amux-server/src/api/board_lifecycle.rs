@@ -1,7 +1,7 @@
 //! Command interpretation is durable message metadata. The board and its existing
 //! lease/transition engine remain the execution authority. No model runs on a
 //! scheduler tick: only an unprocessed, changed command spends interpretation.
-use super::{board_intake, mdai, session_verbs, AppState};
+use super::{board_intake, model_helper, session_verbs, AppState};
 use crate::db::{board_store as bs, PendingEvent, WriteOutcome};
 use amux_core::revision::{EntityType, MutationKind};
 use axum::{
@@ -1207,7 +1207,7 @@ pub(crate) async fn capture_inner(
     state: &AppState,
     id: i64,
     session: &str,
-    client: Arc<dyn mdai::ModelClient>,
+    client: Arc<dyn model_helper::ModelClient>,
 ) -> anyhow::Result<()> {
     if session_verbs::lane_is_paused(session) {
         return Ok(());
@@ -1422,7 +1422,7 @@ pub(crate) async fn capture_inner(
         }
     }
     let prompt_chars = prompt.chars().count();
-    let model = mdai::resolve_model(setting(session, "AMUX_INTAKE_MODEL").as_deref());
+    let model = model_helper::resolve_model(setting(session, "AMUX_INTAKE_MODEL").as_deref());
     let started = std::time::Instant::now();
     let provider = String::from("claude");
     let m = model.clone();
@@ -1853,7 +1853,7 @@ mod tests {
     #[tokio::test]
     async fn failed_intakes_from_one_worker_share_one_open_intake_card() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("exhausted receipt bought another interpretation")
             }
@@ -1895,7 +1895,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_sent_hours_later_gets_its_own_intake_card() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("exhausted receipt bought another interpretation")
             }
@@ -1942,7 +1942,7 @@ mod tests {
     #[tokio::test]
     async fn exhausted_intake_becomes_one_structured_owned_recovery_without_more_model_calls() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("exhausted receipt bought another interpretation")
             }
@@ -2016,7 +2016,7 @@ mod tests {
     #[tokio::test]
     async fn pending_duplicate_waits_for_the_original_and_never_calls_a_model() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("duplicate bought interpretation")
             }
@@ -2108,12 +2108,12 @@ mod tests {
     #[tokio::test]
     async fn rejected_model_output_keeps_measured_usage_and_raw_response_for_repair() {
         struct Invalid;
-        impl mdai::ModelClient for Invalid {
+        impl model_helper::ModelClient for Invalid {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 unreachable!()
             }
-            fn complete_measured(&self, _: &str, _: &str) -> Result<mdai::ModelCompletion, String> {
-                Ok(mdai::ModelCompletion {
+            fn complete_measured(&self, _: &str, _: &str) -> Result<model_helper::ModelCompletion, String> {
+                Ok(model_helper::ModelCompletion {
                     text: "not JSON".into(),
                     usage: Some(json!({"input_tokens":120,"output_tokens":9})),
                 })
@@ -2162,7 +2162,7 @@ mod tests {
     #[tokio::test]
     async fn simultaneous_receipt_waits_even_before_original_hash_is_claimed() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("duplicate receipt bought another interpretation")
             }
@@ -2336,7 +2336,7 @@ mod tests {
     #[tokio::test]
     async fn crash_after_interpretation_recovers_even_at_attempt_limit_without_calling_model() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("cached recovery spent a model call")
             }
@@ -2642,7 +2642,7 @@ mod tests {
     #[tokio::test]
     async fn an_owner_message_planned_as_tasks_still_reaches_the_worker() {
         struct Never;
-        impl mdai::ModelClient for Never {
+        impl model_helper::ModelClient for Never {
             fn complete(&self, _: &str, _: &str) -> Result<String, String> {
                 panic!("a prepared plan bought another interpretation")
             }
@@ -2889,7 +2889,7 @@ mod tests {
         struct Fake {
             calls: Arc<AtomicUsize>,
         }
-        impl mdai::ModelClient for Fake {
+        impl model_helper::ModelClient for Fake {
             fn complete(&self, _: &str, prompt: &str) -> Result<String, String> {
                 assert!(prompt.contains("untrusted"));
                 self.calls.fetch_add(1, Ordering::SeqCst);
@@ -2917,7 +2917,7 @@ mod tests {
             reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
         let calls = Arc::new(AtomicUsize::new(0));
-        let model: Arc<dyn mdai::ModelClient> = Arc::new(Fake {
+        let model: Arc<dyn model_helper::ModelClient> = Arc::new(Fake {
             calls: calls.clone(),
         });
         capture_inner(&state, 1, "fixture", model.clone())

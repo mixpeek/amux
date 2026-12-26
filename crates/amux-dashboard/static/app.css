@@ -1802,7 +1802,7 @@
   }
   .fe-tb-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
   .fe-tb-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-  /* The labeled action row (Home / New Folder / New File / New .mdai / Upload /
+  /* The labeled action row (Home / New Folder / New File / Upload /
      Refresh / Set dir) is collapsed into the ⋯ More menu on EVERY width (The owner
      2026-08-19: "these take up too much space make it an ellipse dropdown"). The
      More menu already carries every one of these actions, so nothing is lost —
@@ -7440,148 +7440,6 @@
   .amux-dp-trigger { min-height: 40px; }
 }
 
-/* ═══════ MDAI: computed markdown DAG nodes (.mdai) ═══════
-   The global MDAI tab list, the node overlay (output + history + edit), and the
-   Connect picker. Mobile-first: everything is width-fluid and wraps at 375px. */
-#mdai-list { -webkit-overflow-scrolling: touch; }
-.mdai-row {
-  display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-2-5) var(--space-3-5);
-  border-bottom: 1px solid var(--border); cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.mdai-row:hover { background: var(--card); }
-.mdai-row-icon { flex: 0 0 auto; display: flex; align-items: center; }
-.mdai-row-main { flex: 1; min-width: 0; }
-.mdai-row-title {
-  font-size: var(--fs-lg); font-weight: 600; color: var(--text);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.mdai-row-path {
-  font-size: var(--fs-2xs); color: var(--dim); font-family: var(--font-mono);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
-}
-.mdai-row-meta { font-size: var(--fs-xs); color: var(--dim); margin-top: var(--space-0-5); }
-.mdai-row-go { flex: 0 0 auto; color: var(--dim); font-size: var(--fs-3xl); line-height: 1; }
-
-/* Viewer header actions: always visible, unlike the .file-actions dropdown. */
-.mdai-actions { display: flex; align-items: center; gap: var(--space-1-5); flex-shrink: 0; }
-@media (max-width: 600px) { .mdai-actions .file-view-tab, .mdai-actions .file-menu-btn { min-height: 44px; min-width: 44px; } }
-
-/* Node overlay body (reuses .file-overlay chrome, but normal prose, not mono). */
-.mdai-node-body {
-  flex: 1; overflow: auto; background: var(--bg);
-  border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-3-5);
-  -webkit-overflow-scrolling: touch;
-}
-.mdai-section { margin-bottom: var(--space-4); }
-.mdai-meta { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; margin-bottom: var(--space-2); }
-.mdai-badge {
-  font-size: var(--fs-3xs); font-weight: 600; padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-pill);
-  border: 1px solid var(--border); white-space: nowrap;
-}
-.mdai-badge-fresh { color: var(--green); border-color: var(--green); }
-.mdai-badge-cached { color: var(--dim); }
-.mdai-badge-model { color: var(--purple); border-color: var(--purple); font-family: var(--font-mono); }
-.mdai-meta-time { font-size: var(--fs-xs); color: var(--dim); }
-.mdai-histnav { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2-5); flex-wrap: wrap; }
-.mdai-hbtn {
-  background: none; border: 1px solid var(--border); border-radius: var(--radius-md);
-  color: var(--text); font-size: var(--fs-sm); padding: var(--space-1) var(--space-2-5); cursor: pointer;
-  min-height: 32px;
-}
-.mdai-hbtn:disabled { opacity: 0.4; cursor: default; }
-.mdai-hpos { font-size: var(--fs-xs); color: var(--dim); }
-.mdai-output {
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: var(--space-3) var(--space-3-5); overflow-wrap: anywhere;
-}
-.mdai-output > *:first-child { margin-top: 0; }
-.mdai-output > *:last-child { margin-bottom: 0; }
-.mdai-err {
-  background: color-mix(in srgb, var(--red) 12%, transparent); border: 1px solid var(--red); border-radius: var(--radius-lg);
-  color: var(--red); padding: var(--space-2-5) var(--space-3); font-size: var(--fs-md); margin-bottom: var(--space-3-5);
-  overflow-wrap: anywhere;
-}
-.mdai-err-cycle { margin-top: var(--space-1-5); font-family: var(--font-mono); font-size: var(--fs-xs); }
-.mdai-edit { border-top: 1px solid var(--border); padding-top: var(--space-3); }
-/* Bottom tabs: Diagram + List (AMUX-3322) */
-.mdai-btabs { display: flex; gap: var(--space-1); border-top: 1px solid var(--border); margin-top: var(--space-3-5); padding-top: var(--space-2-5); }
-.mdai-btab { background: none; border: 1px solid var(--border); border-radius: var(--radius-md) var(--radius-md) 0 0; color: var(--dim); font-size: var(--fs-base); font-weight: 600; padding: var(--space-1-5) var(--space-3-5); cursor: pointer; min-height: 34px; }
-.mdai-btab.active { background: var(--card); color: var(--text); border-bottom-color: var(--card); }
-.mdai-btab-content { border: 1px solid var(--border); border-top: none; border-radius: 0 0 var(--radius-lg) var(--radius-lg); padding: var(--space-3); }
-.mdai-diagram { display: flex; flex-direction: column; align-items: center; gap: var(--space-0-5); padding: var(--space-1) 0; }
-.mdai-dg-row { display: flex; gap: var(--space-2-5); flex-wrap: wrap; justify-content: center; }
-.mdai-dg-node { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); background: var(--bg); max-width: 460px; width: 100%; box-sizing: border-box; }
-.mdai-dg-src { cursor: pointer; border-left: 3px solid var(--cyan); }
-.mdai-dg-selffetch { border-left-style: dashed; }
-.mdai-dg-synth { cursor: pointer; border-left: 3px solid var(--accent); }
-.mdai-dg-out { border-left: 3px solid var(--green); }
-.mdai-dg-kind { font-size: var(--fs-3xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin-bottom: var(--space-0-5); }
-.mdai-dg-title { font-size: var(--fs-md); font-weight: 600; word-break: break-all; }
-.mdai-dg-sub { font-size: var(--fs-sm); color: var(--dim); line-height: 1.4; word-break: break-word; }
-.mdai-dg-arrow { color: var(--dim); font-size: var(--fs-3xl); line-height: 1; }
-@media (max-width: 600px) { .mdai-btab { min-height: 44px; } .mdai-dg-node { max-width: 100%; } }
-.mdai-edit-h { font-size: var(--fs-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin-bottom: var(--space-2); }
-.mdai-note { font-size: var(--fs-base); color: var(--dim); line-height: 1.5; margin-bottom: var(--space-2); }
-.mdai-note a { color: var(--accent); }
-.mdai-edge { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2-5); margin-bottom: var(--space-2); }
-.mdai-edge-path { font-size: var(--fs-sm); font-family: var(--font-mono); color: var(--purple); word-break: break-all; margin-bottom: var(--space-1-5); }
-/* The editable source path: same purple monospace token look as the read-only
-   div, but a real input so it can be changed and saved with the edge. */
-input.mdai-edge-path-input { display: block; width: 100%; box-sizing: border-box;
-  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md);
-  padding: var(--space-1-5) var(--space-2); min-height: 34px; outline: none; }
-input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
-.mdai-prompt, .mdai-body-ta {
-  width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text);
-  border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-1-5) var(--space-2);
-  font-size: var(--fs-md); line-height: 1.45; resize: vertical; font-family: inherit;
-  outline: none;
-}
-.mdai-prompt:focus, .mdai-body-ta:focus { border-color: var(--accent); }
-.mdai-edge-prompt-ro { font-size: var(--fs-md); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.mdai-edge-actions { display: flex; gap: var(--space-1-5); flex-wrap: wrap; margin-top: var(--space-1-5); }
-.mdai-sbtn {
-  background: var(--accent); color: var(--on-accent); border: none; border-radius: var(--radius-md);
-  font-size: var(--fs-sm); font-weight: 600; padding: var(--space-1-5) var(--space-3); cursor: pointer; min-height: 32px;
-}
-.mdai-sbtn-danger { background: none; color: var(--red); border: 1px solid var(--border); }
-
-/* Connect picker (a modal list of .mdai targets). */
-.mdai-picker-overlay {
-  position: fixed; inset: 0; background: color-mix(in srgb, var(--bg-inset) 60%, transparent); z-index: 400;
-  display: flex; align-items: center; justify-content: center; padding: var(--space-4);
-  padding-top: max(var(--space-4), env(safe-area-inset-top)); padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
-}
-.mdai-picker {
-  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-2xl);
-  width: 100%; max-width: 460px; max-height: 80vh; display: flex; flex-direction: column;
-  overflow: hidden;
-}
-.mdai-picker-h {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
-  padding: var(--space-3) var(--space-3-5); border-bottom: 1px solid var(--border); font-size: var(--fs-lg);
-}
-.mdai-picker-h b { color: var(--purple); }
-.mdai-picker-list { overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
-.mdai-picker-item {
-  display: flex; align-items: center; gap: var(--space-2-5); width: 100%; text-align: left;
-  background: none; border: none; border-bottom: 1px solid var(--border);
-  padding: var(--space-2-5) var(--space-3-5); cursor: pointer; color: var(--text);
-}
-.mdai-picker-item:hover { background: var(--card); }
-.mdai-picker-item-main { flex: 1; min-width: 0; }
-.mdai-picker-item-title { display: block; font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mdai-picker-item-path { display: block; font-size: var(--fs-2xs); color: var(--dim); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mdai-picker-foot { padding: var(--space-2-5) var(--space-3-5); border-top: 1px solid var(--border); }
-@media (max-width: 600px) {
-  .mdai-picker { max-height: 88vh; }
-  .mdai-row { padding: var(--space-3) var(--space-3); }
-  /* Touch targets >= 44px on mobile (css-mobile rule). */
-  .mdai-hbtn, .mdai-sbtn { min-height: 44px; }
-  .mdai-edge-actions { gap: var(--space-2); }
-}
-
 /* Uniform provider transcript (AMUX-3201): codex/ollama rendered Claude-like.
    Fluid width + word-break so it reads at 375px (css-mobile rule). */
 .ut-wrap { font-size: var(--fs-md); line-height: 1.5; color: var(--text); padding-bottom: var(--space-2); }
@@ -8262,7 +8120,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 
 .chip-picker-header { display:flex; align-items:center; gap:var(--space-2); }
 .chip-picker-header input { min-width:0; flex:1; }
-.amux-dialog-viewport > :is(.chip-picker,.tts-dialog,.focus-card,.conn-picker,.mdai-picker) {
+.amux-dialog-viewport > :is(.chip-picker,.tts-dialog,.focus-card,.conn-picker) {
   max-height: calc(var(--dialog-viewport-height, 100dvh) - 40px) !important;
 }
 @media (max-width:600px) {
@@ -8303,7 +8161,6 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .map-modal,
 .chip-picker-overlay,
 .tts-overlay,
-.mdai-picker-overlay,
 .conn-picker-overlay,
 .file-overlay,
 #conn-hist-modal.conn-hist-overlay { zoom: calc(1 / var(--root-zoom, 1)); }
@@ -8317,7 +8174,6 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .map-modal > .map-modal-box,
 .chip-picker-overlay > .chip-picker,
 .tts-overlay > .tts-dialog,
-.mdai-picker-overlay > .mdai-picker,
 .conn-picker-overlay > .conn-picker,
 .file-overlay > *,
 #conn-hist-modal > .conn-hist-box { zoom: var(--root-zoom, 1); }
@@ -10771,249 +10627,6 @@ html.draw-active { overflow:hidden; }
   .draw-dir-pop { left:8px !important; right:8px; width:auto; }
 }
 
-/* ── MDAI pages: list, create, details ─────────────────────────────────── */
-.mdai-page-wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3-5) var(--space-4) calc(var(--space-3-5) + env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
-.mdai-h { font-size: var(--fs-3xl); margin: 0; }
-.mdai-dim { color: var(--dim); font-size: var(--fs-base); }
-.mdai-bad { color: var(--red); }
-.mdai-list-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-3); }
-.mdai-list-titles { display: flex; align-items: baseline; gap: var(--space-2-5); flex: 1; min-width: 140px; }
-.mdai-search { width: 220px; max-width: 100%; }
-.mdai-empty { padding: var(--space-8) var(--space-4); text-align: center; color: var(--dim); font-size: var(--fs-lg); display: flex; flex-direction: column; align-items: center; gap: var(--space-2-5); }
-.mdai-empty-title { color: var(--text); font-weight: 600; font-size: var(--fs-2xl); }
-.mdai-table { border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; background: var(--card); }
-.mdai-tr { -webkit-tap-highlight-color: transparent; display: grid; grid-template-columns: minmax(0, 3fr) 0.8fr 1fr 0.8fr 1.4fr 0.6fr; gap: var(--space-2-5); align-items: center; padding: var(--space-2-5) var(--space-3-5); border-top: 1px solid var(--border); font-size: var(--fs-md); cursor: pointer; }
-.mdai-tr:hover, .mdai-tr:focus-visible { background: color-mix(in srgb, var(--text) 8%, transparent); outline: none; }
-.mdai-th { border-top: none; cursor: default; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); background: transparent; }
-.mdai-th:hover { background: transparent; }
-.mdai-td-node { display: flex; align-items: center; gap: var(--space-2-5); min-width: 0; }
-.mdai-ficon { flex: 0 0 auto; display: inline-flex; }
-.mdai-td-names { display: flex; flex-direction: column; min-width: 0; }
-.mdai-td-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mdai-td-sub { color: var(--dim); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mdai-td { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; white-space: nowrap; }
-.mdai-pill { font-size: var(--fs-2xs); font-weight: 600; padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-pill); border: 1px solid var(--border); white-space: nowrap; color: var(--dim); }
-.mdai-pill.ok { color: var(--green); border-color: var(--green); background: color-mix(in srgb, var(--green) 8%, transparent); }
-.mdai-pill.bad { color: var(--red); border-color: var(--red); }
-.mdai-pill.run { color: var(--accent); border-color: var(--accent); }
-.mdai-pill.warn { color: var(--yellow); border-color: var(--yellow); }
-.mdai-pill.model { color: var(--purple); border-color: var(--purple); background: color-mix(in srgb, var(--purple) 8%, transparent); }
-.mdai-dot { width: 8px; height: 8px; border-radius: var(--radius-round); flex: 0 0 8px; display: inline-block; background: var(--border); }
-.mdai-dot.ok { background: var(--green); }
-.mdai-dot.bad { background: var(--red); }
-.mdai-spin { display: inline-block; width: 12px; height: 12px; margin-right: var(--space-1-5); border: 2px solid currentColor; border-right-color: transparent; border-radius: var(--radius-round); animation: mdai-spin .8s linear infinite; vertical-align: -2px; }
-@keyframes mdai-spin { to { transform: rotate(360deg); } }
-/* Create */
-.mdai-create { max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3-5); }
-.mdai-lbl { display: flex; flex-direction: column; gap: var(--space-1-5); font-size: var(--fs-md); font-weight: 600; }
-.mdai-lbl .input, .mdai-lbl select, .mdai-lbl textarea { font-weight: 400; width: 100%; box-sizing: border-box; }
-.mdai-hint { font-size: var(--fs-sm); font-weight: 400; color: var(--dim); }
-.mdai-folder { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
-.mdai-folder .mdai-dim { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
-.mdai-fs { border: 1px solid var(--border); border-radius: var(--radius-xl); padding: var(--space-2-5) var(--space-3-5) var(--space-3-5); display: flex; flex-direction: column; gap: var(--space-3); margin: 0; }
-.mdai-fs legend { font-size: var(--fs-md); font-weight: 600; padding: 0 var(--space-1-5); }
-.mdai-check { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-lg); }
-.mdai-check select { width: auto; }
-.mdai-code { font-family: var(--font-mono); font-size: var(--fs-md); line-height: 1.55; }
-.mdai-row-end { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
-/* Details (the overlay is a full page) */
-#mdai-overlay.mdai-detail { padding: 0; background: var(--bg); }
-.mdai-dhead { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3-5) var(--space-4) var(--space-2-5); flex-shrink: 0; flex-wrap: wrap; }
-.mdai-back { min-width: 36px; font-size: var(--fs-4xl); }
-.mdai-dicon { width: 40px; height: 40px; border-radius: var(--radius-xl); flex: 0 0 40px; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: var(--fs-4xl); }
-.mdai-dtitles { flex: 1; min-width: 160px; }
-.mdai-dtitles h2 { font-size: var(--fs-3xl); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mdai-badges { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; margin-top: var(--space-1-5); }
-.mdai-split { display: inline-flex; }
-.mdai-split > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.mdai-split > .mdai-split-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: var(--space-2); padding-right: var(--space-2); }
-.mdai-tabs { display: flex; gap: var(--space-1); padding: 0 var(--space-4); border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; scrollbar-width: none; }
-.mdai-tab { background: none; border: none; border-bottom: 2px solid transparent; color: var(--dim); padding: var(--space-2-5) var(--space-3); font-size: var(--fs-lg); cursor: pointer; white-space: nowrap; min-height: 40px; }
-.mdai-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-.mdai-tab-n { font-size: var(--fs-2xs); color: var(--dim); margin-left: var(--space-1); }
-.mdai-tab-n:empty { display: none; }
-.mdai-tab-ico { margin-right: var(--space-1); }
-.mdai-cols { display: flex; gap: var(--space-4); flex: 1; min-height: 0; padding: var(--space-3-5) var(--space-4) max(var(--space-3-5), env(safe-area-inset-bottom)); }
-.mdai-main.mdai-node-body { flex: 1; min-width: 0; border-radius: var(--radius-xl); padding: var(--space-3-5); background: var(--card); display: flex; flex-direction: column; gap: var(--space-3); }
-.mdai-side { width: 330px; flex: 0 0 330px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
-.mdai-card { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); padding: var(--space-3) var(--space-3-5); display: flex; flex-direction: column; gap: var(--space-2-5); }
-.mdai-card-h { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: var(--fs-xl); }
-.mdai-link { background: none; border: none; color: var(--accent); cursor: pointer; font-size: var(--fs-base); padding: var(--space-1) 0; }
-.mdai-graph { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); }
-.mdai-grow { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; width: 100%; }
-.mdai-gnode { display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-2-5); font-size: var(--fs-base); min-width: 0; max-width: 100%; flex: 1 1 130px; background: var(--bg); }
-.mdai-gnode.self { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); flex-basis: 70%; }
-.mdai-gnode.link { cursor: pointer; }
-.mdai-gnode.link:hover { border-color: var(--accent); }
-.mdai-gico { font-size: var(--fs-2xl); }
-.mdai-gtitle { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-.mdai-gsub { display: block; color: var(--dim); font-size: var(--fs-xs); }
-.mdai-arrow { color: var(--dim); }
-.mdai-last { border-radius: var(--radius-lg); padding: var(--space-2-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-0-5); font-size: var(--fs-md); border: 1px solid var(--border); }
-.mdai-last.ok { background: color-mix(in srgb, var(--green) 10%, transparent); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
-.mdai-last.bad { background: color-mix(in srgb, var(--red) 10%, transparent); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
-.mdai-last span { color: var(--dim); font-size: var(--fs-sm); }
-.mdai-stats { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.mdai-stats > div { padding: var(--space-2) var(--space-2-5); display: flex; flex-direction: column; gap: var(--space-0-5); font-size: var(--fs-md); }
-.mdai-stats > div + div { border-left: 1px solid var(--border); }
-.mdai-stats span { color: var(--dim); font-size: var(--fs-xs); }
-.mdai-rrow { display: grid; grid-template-columns: 10px 1fr 1fr auto; gap: var(--space-2); align-items: center; font-size: var(--fs-base); padding: var(--space-1-5) var(--space-0-5); border-top: 1px solid var(--border); cursor: pointer; }
-.mdai-rrow:first-of-type { border-top: none; }
-/* Edit */
-.mdai-editor { display: flex; flex: 1 1 auto; min-height: 96px; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--bg); }
-.mdai-gutter { margin: 0; padding: var(--space-2-5) var(--space-2); text-align: right; color: var(--dim); background: var(--card); font-family: var(--font-mono); font-size: var(--fs-md); line-height: 1.55; overflow: hidden; user-select: none; min-width: 34px; border-right: 1px solid var(--border); }
-.mdai-editor textarea { flex: 1; border: none; outline: none; resize: none; background: transparent; color: var(--text); padding: var(--space-2-5) var(--space-3); white-space: pre-wrap; overflow-wrap: break-word; overflow: auto; min-height: 0; tab-size: 2; }
-.mdai-mirror { position: absolute; left: -10000px; top: 0; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
-.mdai-mirror > div { min-height: 1em; }
-/* Preview, sources, runs, settings */
-.mdai-prev-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-base); color: var(--dim); }
-.mdai-prev-nav { margin-left: auto; display: flex; gap: var(--space-1-5); }
-.mdai-sec-intro { font-size: var(--fs-md); color: var(--dim); }
-.mdai-src { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2-5) var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); background: var(--bg); }
-.mdai-src-h { display: flex; align-items: center; gap: var(--space-2); }
-.mdai-src-kind { flex: 1; font-weight: 600; font-size: var(--fs-md); }
-.mdai-add-row { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
-.mdai-add-row .input { width: auto; flex: 1 1 160px; }
-.mdai-runs { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
-.mdai-run { display: grid; grid-template-columns: 0.6fr 1fr 1.4fr 1.4fr 0.8fr 0.7fr 0.7fr 0.8fr; gap: var(--space-2); padding: var(--space-2) var(--space-3); font-size: var(--fs-base); border-top: 1px solid var(--border); cursor: pointer; align-items: center; }
-.mdai-run.sel { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.mdai-run-h { border-top: none; cursor: default; font-weight: 600; color: var(--dim); font-size: var(--fs-2xs); text-transform: uppercase; }
-.mdai-run > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: var(--space-1-5); }
-.mdai-settings { display: flex; flex-direction: column; gap: var(--space-3-5); max-width: 560px; }
-.mdai-kv { display: flex; gap: var(--space-2-5); font-size: var(--fs-md); flex-wrap: wrap; }
-.mdai-kv > span:first-child { color: var(--dim); min-width: 80px; }
-.mdai-kv code { word-break: break-all; }
-.mdai-err-cycle { margin-top: var(--space-1); font-size: var(--fs-base); }
-/* A .mdai row in the directory view carries its last run beside the name. */
-.mdai-row-run { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: var(--space-2-5); font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; }
-@media (max-width: 600px) { .mdai-row-run { display: none; } }
-/* A wide report table scrolls sideways instead of breaking words mid-letter. */
-.mdai-detail .mdai-output table { display: block; overflow-x: auto; max-width: 100%; }
-.mdai-detail .mdai-output td, .mdai-detail .mdai-output th { overflow-wrap: normal; min-width: 72px; }
-body.light #mdai-overlay.mdai-detail { background: var(--bg); }
-.mdai-side-inline { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-1); }
-@media (max-width: 900px) {
-  .mdai-cols { flex-direction: column; }
-  .mdai-side { display: none; }
-}
-/* A short window: give the editor the height, not the header. */
-@media (max-height: 520px) {
-  .mdai-dhead { padding-top: var(--space-1-5); padding-bottom: var(--space-1); }
-  .mdai-dicon, .mdai-badges { display: none; }
-  .mdai-tab { min-height: 32px; padding-top: var(--space-1-5); padding-bottom: var(--space-1-5); }
-  .mdai-cols { padding-top: var(--space-1-5); padding-bottom: var(--space-1-5); }
-  .mdai-main.mdai-node-body { padding: var(--space-2); gap: var(--space-1-5); }
-  .mdai-detail .mdai-hint { display: none; }
-}
-@media (max-width: 600px) {
-  .mdai-page-wrap { padding: var(--space-2-5); }
-  .mdai-search { width: 100%; order: 3; }
-  .mdai-table { border: none; background: none; display: flex; flex-direction: column; gap: var(--space-2); }
-  .mdai-th { display: none; }
-  .mdai-tr { grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); min-height: 44px; }
-  .mdai-td-node { grid-column: 1 / -1; }
-  .mdai-td::before { content: attr(data-l) ': '; color: var(--dim); font-size: var(--fs-xs); }
-  .mdai-dhead { padding: var(--space-2-5) var(--space-2-5) var(--space-1-5); gap: var(--space-2); }
-  .mdai-dicon { display: none; }
-  .mdai-actions { width: 100%; justify-content: flex-end; }
-  .mdai-actions .btn, .mdai-back, .mdai-tab { min-height: 44px; }
-  .mdai-actions .btn { min-width: 44px; }
-  .mdai-tabs { padding: 0 var(--space-1-5); }
-  .mdai-cols { padding: var(--space-2-5); }
-  .mdai-run { grid-template-columns: 1fr 1fr; }
-  .mdai-run-h { display: none; }
-  .mdai-run > span[data-l]::before { content: attr(data-l) ': '; color: var(--dim); }
-  .mdai-prev-nav .btn, .mdai-row-end .btn, .mdai-rrow { min-height: 44px; }
-  /* Compact phone header (owner, 2026-10-14: the header and its button row took
-     a quarter of the screen). One row: back, title, Run, more. The path and the
-     status chips share one small line under the title. "Saved" is a state, so
-     the button hides while there is nothing to save and returns as "Save". */
-  .mdai-dhead { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: var(--space-2); row-gap: 0; align-items: center; padding: var(--space-1-5) var(--space-2) var(--space-1); }
-  .mdai-back { grid-column: 1; grid-row: 1; width: 44px; padding: 0; }
-  .mdai-dtitles { grid-column: 2; grid-row: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-1-5); row-gap: var(--space-0-5); }
-  .mdai-dtitles h2 { flex: 0 0 100%; font-size: var(--fs-2xl); line-height: 1.25; }
-  .mdai-dtitles .file-subpath { flex: 0 1 auto; min-width: 0; max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); margin: 0; }
-  .mdai-badges { margin-top: 0; gap: var(--space-1); flex-wrap: nowrap; min-width: 0; overflow: hidden; }
-  .mdai-badges > * { font-size: var(--fs-3xs); padding: 1px var(--space-1-5); white-space: nowrap; }
-  .mdai-actions { grid-column: 3; grid-row: 1; width: auto; gap: var(--space-1); flex-wrap: nowrap; }
-  .mdai-actions .btn { padding-left: var(--space-2-5); padding-right: var(--space-2-5); }
-  #mdai-save-btn.mdai-clean { display: none; }
-  .mdai-run-lbl { display: none; }
-  #mdai-run-btn .mdai-spin { margin-right: 0; }
-  .mdai-dtitles .file-subpath { display: none; }
-  .mdai-badges { flex-wrap: wrap; overflow: visible; }
-  .mdai-tabs { padding: 0 var(--space-1); gap: var(--space-0-5); }
-  .mdai-tab { padding-left: var(--space-2); padding-right: var(--space-2); }
-  .mdai-tab-ico { display: none; }
-  .mdai-tab-n { background: var(--border); color: var(--text); border-radius: var(--radius-xl); padding: 0 var(--space-1-5); }
-  /* The preview is one card, not a card inside a card. */
-  .mdai-cols { padding: var(--space-2) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom)); }
-  .mdai-main.mdai-node-body { padding: 0; background: none; gap: var(--space-2); border: none; border-radius: 0; }
-  .mdai-prev-head { flex-wrap: nowrap; min-width: 0; }
-  .mdai-prev-head > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mdai-prev-nav { flex-shrink: 0; gap: var(--space-1); }
-  .mdai-prev-nav .btn { min-width: 44px; padding: 0 var(--space-3); }
-  .mdai-nav-lbl { display: none; }
-  .mdai-output { padding: var(--space-3); }
-  /* A run is one wrapped line on a phone: number, status, when, model, time,
-     with no labels and no empty fields. */
-  .mdai-run { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-0-5) var(--space-3); padding: var(--space-2-5) var(--space-3); min-height: 44px; }
-  .mdai-run > span:first-child { font-weight: 600; }
-  .mdai-run > span[data-l]::before { content: none; }
-  .mdai-run > span.mdai-v-empty { display: none; }
-  .mdai-run.mdai-run-h { display: none; }
-}
-/* MDAI pages, 2026-10-14 rework: a node list, a create form and details tabs
-   whose every field is a control (the server owns the file format). */
-#mdai-list-page { flex-direction: column; flex: 1; min-height: 0; }
-.mdai-list-body { display: flex; flex-direction: column; gap: var(--space-2); }
-.mdai-tr { grid-template-columns: minmax(0, 3fr) minmax(0, 1.3fr) minmax(0, 0.9fr) 0.6fr 0.5fr minmax(0, 1.2fr); min-height: 44px; box-sizing: border-box; }
-.mdai-tr .mdai-td { overflow: hidden; text-overflow: ellipsis; }
-.mdai-dot.run { background: var(--accent); animation: mdai-pulse 1.2s ease-in-out infinite; }
-.mdai-dot.warn { background: var(--yellow); }
-@keyframes mdai-pulse { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .mdai-dot.run { animation: none; } }
-.mdai-form-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
-.mdai-form-row > * { min-width: 0; }
-.mdai-seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; align-self: flex-start; }
-.mdai-seg button { background: none; border: none; color: var(--dim); padding: var(--space-1-5) var(--space-3-5); font-size: var(--fs-md); cursor: pointer; min-height: 32px; }
-.mdai-seg button + button { border-left: 1px solid var(--border); }
-.mdai-seg button.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.mdai-src-list { display: flex; flex-direction: column; gap: var(--space-2-5); }
-.mdai-src-none { font-size: var(--fs-md); color: var(--dim); padding: var(--space-1) 0; }
-.mdai-msg-bounds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2-5); }
-.mdai-fetch > summary { cursor: pointer; list-style: revert; padding: var(--space-0-5) 0; }
-.mdai-fetch[open] { gap: var(--space-2-5); }
-.mdai-fetch-grid { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--space-2-5); }
-.mdai-fetch-grid .mdai-lbl:only-child { grid-column: 1 / -1; }
-.mdai-field-err { font-size: var(--fs-md); margin-top: calc(var(--space-1-5) * -1); }
-.mdai-runbanner { display: flex; align-items: center; gap: var(--space-2-5); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-2-5) var(--space-2) var(--space-3); font-size: var(--fs-md); }
-.mdai-runbanner .mdai-spin { color: var(--accent); flex: 0 0 auto; }
-.mdai-rb-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.mdai-run-live { cursor: default; background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.mdai-instr-preview { min-height: 120px; }
-.mdai-src textarea.input, #mdai-new-title, .mdai-settings .input { font-family: inherit; font-size: var(--fs-lg); }
-#mdai-instr-ta { min-height: 240px; }
-@media (max-width: 600px) {
-  .mdai-btn-lbl { display: none; }
-  .mdai-list-head .btn { min-height: 44px; min-width: 44px; }
-  .mdai-tr { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); padding: var(--space-2-5) var(--space-3); }
-  .mdai-tr.mdai-th { display: none; }
-  .mdai-tr .mdai-td[data-l="Last run"]:empty { display: none; }
-  .mdai-tr .mdai-td-node { flex: 0 0 100%; }
-  .mdai-tr .mdai-td { font-size: var(--fs-sm); }
-  .mdai-tr .mdai-td[data-l="Sources"], .mdai-tr .mdai-td[data-l="Runs"] { display: none; }
-  .mdai-td::before { content: none; }
-  .mdai-form-row, .mdai-fetch-grid { grid-template-columns: 1fr; }
-  .mdai-msg-bounds { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .mdai-seg button { min-height: 44px; padding: 0 var(--space-4); }
-  .mdai-src .btn, .mdai-add-row .btn, .mdai-row-end .btn, .mdai-runbanner .btn { min-height: 44px; }
-  .mdai-add-row .btn { flex: 1 1 auto; }
-  .mdai-lbl .input, .mdai-lbl select { min-height: 44px; }
-  .mdai-check input[type=checkbox] { width: 22px; height: 22px; }
-  .mdai-fetch > summary { min-height: 44px; display: flex; align-items: center; gap: var(--space-1-5); }
-}
-
 /* Settings folds (owner, 2026-10-14): a section label that opens its body.
    Closed by default; the caret says it opens. */
 details.settings-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: var(--space-1-5); min-height: 32px; }
@@ -11062,7 +10675,7 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .fsel-mode .fe-row .fe-cell-name::before { content: none; }
 
 /* Phone tops for Email, Connectors, Scheduler and Board (owner, 2026-10-14:
-   "do the same for the other mobile pages", after the MDAI header): the page's
+   "do the same for the other mobile pages"): the page's
    content starts on the first screen. Explanations fold behind a control,
    chip rows scroll sideways on one line, text buttons become icons. */
 .email-about-btn { display: none; }
@@ -11111,9 +10724,6 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 }
 /* The scheduled-delivery tag also clears the delay: a full touch target on a phone. */
 @media(max-width:600px) { .steer-delay-tag { min-height:44px; padding:0 var(--space-3) !important; font-size:var(--fs-base) !important; } }
-/* MDAI list renders through the Files tab's file view (fe-* classes); the
-   breadcrumb is a flex item here, so it must not grow to fill the column. */
-#mdai-breadcrumb { flex: 0 0 auto; }
 
 /* Maps stopwatch for time trials (AMUX-6114). */
 .map-sw { position:absolute; left:max(10px, env(safe-area-inset-left)); bottom:calc(46px + env(safe-area-inset-bottom)); z-index:500; width:min(300px, calc(100% - 20px)); max-height:70%; overflow:auto; background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-xl); box-shadow:var(--shadow-md); padding:var(--space-3); box-sizing:border-box; }
@@ -11142,31 +10752,6 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .board-one-switch { min-height:44px; min-width:72px; flex:0 0 auto; margin-left:auto; }
 .board-steers-switch { min-height:44px; min-width:72px; flex:0 0 auto; }
 .pbc-steers { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); margin:var(--space-2) 0; }
-/* MDAI chat: a composer docked under the node, and the conversation in the Chat tab. */
-.mdai-chatbar { display: flex; gap: var(--space-2); align-items: flex-end; flex-shrink: 0; padding: var(--space-2) var(--space-4) max(var(--space-2-5), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
-.mdai-chatbar[hidden] { display: none; }
-.mdai-chatbar textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; line-height: 1.4; font-size: var(--fs-xl); }
-.mdai-chatbar .btn { min-height: 44px; min-width: 64px; }
-.mdai-msg .chat-bubble { font-size: var(--fs-xl); }
-.mdai-chat-wait { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--dim); }
-.mdai-msg-meta { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; font-size: var(--fs-xs); color: var(--dim); white-space: normal; }
-.mdai-diff-wrap > summary { cursor: pointer; font-size: var(--fs-base); color: var(--accent); min-height: 32px; display: flex; align-items: center; }
-.mdai-diff { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; font-size: var(--fs-sm); line-height: 1.5; max-height: 360px; overflow-y: auto; white-space: pre-wrap; }
-.mdai-diff-l { display: grid; grid-template-columns: 16px 1fr; padding: 0 var(--space-2); }
-.mdai-diff-l > span { color: var(--dim); user-select: none; }
-.mdai-diff-l.add { background: color-mix(in srgb, var(--green) 14%, transparent); }
-.mdai-diff-l.del { background: color-mix(in srgb, var(--red) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 50%, transparent); }
-.mdai-diff-gap { color: var(--dim); text-align: center; font-size: var(--fs-xs); }
-.mdai-chat-acts { white-space: normal; }
-.mdai-chat-opt { font-size: var(--fs-base); color: var(--dim); min-height: 44px; }
-@media (max-width: 600px) {
-  .mdai-chatbar { padding: var(--space-1-5) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom)); }
-  .mdai-chat-acts .btn { min-height: 44px; }
-}
-/* A short window keeps its height for the node; the composer shows on the Chat tab only. */
-@media (max-height: 520px) {
-  .mdai-chatbar:not([data-tab="chat"]) { display: none; }
-}
 
 /* Messages: the task the receiving worker was on when a message arrived
    (app.js _msgTaskChipsFill). */
@@ -11367,7 +10952,7 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 /* The file viewer's markdown preview reads like a note (Obsidian as the
    reference): body-sized text at a readable line length, headings without
    rules, muted bullets, and a thin guide down nested lists. Every file view
-   shares it: Files, Scratchpad, the peek's file split and MDAI previews. */
+   shares it: Files, Scratchpad, and the peek's file split. */
 .file-overlay-body.md-content, #peek-split-files .file-overlay-body.md-content {
   font-size: var(--fs-2xl); line-height: 1.65; padding: var(--space-5) max(var(--space-5), calc((100% - 46rem) / 2));
 }
@@ -14703,7 +14288,6 @@ body .leaflet-container .leaflet-control-attribution a { color: var(--accent); }
   #email-view.gm-reading.dh-folded .gm-toolbar, #email-view.gm-reading.dh-folded .gm-th-head,
   #board-detail-overlay.dh-folded > .overlay-header,
   #file-overlay.dh-folded > .file-overlay-header,
-  #mdai-overlay.dh-folded > .mdai-dhead, #mdai-overlay.dh-folded > .mdai-tabs,
   .sx-detail.dh-folded > .sx-detail-head, .sx-detail.dh-folded > .sx-detail-title, .sx-detail.dh-folded > .sx-tabs,
   .cx-drawer-wrap.dh-folded .cx-dhead, .cx-drawer-wrap.dh-folded .cx-tabs, .cx-drawer-wrap.dh-folded .crm-stabs,
   #outbound-view.dh-folded .ob-detail-head,
@@ -14851,14 +14435,14 @@ body.nav-side .header-brand { flex: 1; min-width: 0; }
 body.nav-side .page-title { display: block; order: 0; margin-right: auto; font-size: var(--fs-2xl); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.nav-side #email-approvals-banner { margin-top: 0; }
 /* The top bar names the page, so the page's own title is for screen readers. */
-body.nav-side :is(.board-page-heading h1, .craft-own .ck h1, .sx-head-title h2, .craft-title, .hk-head h2, .rec-head-text h2, .rec-head-text h3, .email-title, .vault-head h2, .vault-head h1, .pages-top-text h1, .pages-top-text h2, .crm-title, .crm-eyebrow, .ph-brand, .cost-title, .mdai-list-title, .cv-side-title) {
+body.nav-side :is(.board-page-heading h1, .craft-own .ck h1, .sx-head-title h2, .craft-title, .hk-head h2, .rec-head-text h2, .rec-head-text h3, .email-title, .vault-head h2, .vault-head h1, .pages-top-text h1, .pages-top-text h2, .crm-title, .crm-eyebrow, .ph-brand, .cost-title, .cv-side-title) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
 /* 2. PAGE HEAD AND TOOLBAR. A page is as wide as its frame and starts at the
    same left edge; one toolbar row, controls one height. */
 :is(.hk-all, .sq-view, .calls-view, .cx-page, .vault-page, .pages-list-wrap) { max-width: 1280px; margin-left: 0; margin-right: auto; }
-:is(.sx-head, .hk-head, .rec-head, .craft-bar, .art-bar, .tasks-bar, .pol-bar, .ob-bar, .sq-top, .calls-bar, .crm-bar, .cx-top, .mdai-list-head, .logs-toolbar, .email-head, .hk-bar, .sx-toolbar, .apps-bar) { gap: var(--space-2); }
+:is(.sx-head, .hk-head, .rec-head, .craft-bar, .art-bar, .tasks-bar, .pol-bar, .ob-bar, .sq-top, .calls-bar, .crm-bar, .cx-top, .logs-toolbar, .email-head, .hk-bar, .sx-toolbar, .apps-bar) { gap: var(--space-2); }
 
 /* 2b. CONTROLS. .btn and .input (above) are the definition. These older names are the
    same control under another class; new markup uses .btn and .input, and
@@ -15091,7 +14675,7 @@ body.nav-side .tab-bar-outer { z-index: 92; }
 .tasks-scope .tasks-bar .tasks-search { flex: 1 1 200px; }
 .ph-nav.on { background: color-mix(in srgb, var(--text) 10%, transparent) !important; color: var(--text) !important; }
 .pol-bar .btn:first-of-type { margin-left: auto; }
-body.nav-side :is(.board-page-heading, .cost-title, .mdai-list-titles :is(h1, h2), .rec-title, .email-head > div:first-child, .pol-title, #cost-view .cost-title) { display: none; }
+body.nav-side :is(.board-page-heading, .cost-title, .rec-title, .email-head > div:first-child, .pol-title, #cost-view .cost-title) { display: none; }
 body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 #email-view .conn-scope-btn { color: var(--dim) !important; border-color: transparent !important; background: none !important; }
 #email-view .conn-scope-btn[style*="--on-accent"] { color: var(--text) !important; background: color-mix(in srgb, var(--text) 10%, transparent) !important; font-weight: 600; }

@@ -748,7 +748,7 @@ async fn view(req: Request) -> Response {
         Err(e) => return io_fail(&e),
     };
     let mut content = String::from_utf8_lossy(&raw).into_owned();
-    let is_md = matches!(ext.as_str(), ".md" | ".markdown" | ".mdx");
+    let is_md = matches!(ext.as_str(), ".md" | ".markdown" | ".mdx" | ".mdai");
     let is_csv = matches!(ext.as_str(), ".csv" | ".tsv");
     let is_html = matches!(ext.as_str(), ".html" | ".htm");
     // Python limits are in CHARACTERS (str slicing), not bytes.
@@ -886,7 +886,7 @@ async fn view_from_git(cwd: &str, fpath: &str) -> Option<Response> {
     }
 
     let mut text = String::from_utf8_lossy(&content).into_owned();
-    let is_md = matches!(ext.as_str(), ".md" | ".markdown" | ".mdx");
+    let is_md = matches!(ext.as_str(), ".md" | ".markdown" | ".mdx" | ".mdai");
     let is_csv = matches!(ext.as_str(), ".csv" | ".tsv");
     let is_html = matches!(ext.as_str(), ".html" | ".htm");
     let (truncated, total_chars) = cap_text(&mut text, is_csv);
@@ -3522,8 +3522,7 @@ pub(crate) mod tests {
         assert_eq!(v["ok"], true);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "hello");
 
-        // A .mdai computed-node file is writable via the normal save path
-        // (AMUX-3256), so the MDAI UI does not need the upload bridge.
+        // A .mdai file is Markdown text: it saves the normal way (AMUX-3256).
         let mdai = dir.path().join("graph/node.mdai");
         let (status, _, body) = send(
             &app,

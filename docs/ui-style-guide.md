@@ -167,7 +167,7 @@ layout comparison across themes.
 | Standard dialog | `.modal-overlay > .modal` | Heading and Close, scrollable `.modal-body`, reachable `.modal-footer`. |
 | Flat dialog | `.modal-overlay > .modal.amux-modal`, buttons in `.amux-modal-foot` | A title (`h3`), fields and a button row, with no header band. |
 | Menu | Existing menu/trigger pair | Anchor to the trigger, fit the viewport, and remain dismissible. |
-| Folder listing | `_feCrumbsHtml`, `_feBuildRow`, `_feParentRow`, `_feEmptyRow`, `_feStatusText`; `.fe-breadcrumb`, `.fe-scroll`, `.fe-col-headers`, `.fe-status` | Every folder view (Files, the Split file panel, MDAI) renders through these, so rows, icons, sort, parent row and status match. Pass `openDir`/`openFile` to `_feBuildRow` for view-specific opening; never build a second table. |
+| Folder listing | `_feCrumbsHtml`, `_feBuildRow`, `_feParentRow`, `_feEmptyRow`, `_feStatusText`; `.fe-breadcrumb`, `.fe-scroll`, `.fe-col-headers`, `.fe-status` | Every folder view (Files, the Split file panel, Home) renders through these, so rows, icons, sort, parent row and status match. Pass `openDir`/`openFile` to `_feBuildRow` for view-specific opening; never build a second table. |
 
 A screen or pane that is loading shows the amux loader, `_amuxLoader()` in `app.js` (`sm` 18px beside text, default 28px for a pane, `lg` 40px for a whole screen), with a few words that say what is loading. A button or a row keeps its small spinner.
 

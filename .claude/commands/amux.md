@@ -506,7 +506,7 @@ curl -sk -X DELETE $AMUX_URL/api/journal/media/MEDIA_ID     # hard delete (file 
 
 Browse with `/api/fs` (absolute paths, deny-set checked) and fetch bytes with
 `/api/file/raw`. Upload with the chunked `/api/upload` protocol, which streams,
-resumes and never overwrites. The `.mdai` engine lives at `/api/mdai`.
+resumes and never overwrites.
 
 ```bash
 curl -sk "$AMUX_URL/api/fs/list?path=$HOME/some/dir"
@@ -524,8 +524,7 @@ curl -sk -X POST "$AMUX_URL/api/upload/$id/finish?dir=$HOME/some/dir&name=local.
 Retired spellings still answer and are counted (`GET /api/debug/legacy-routes`
 says who still calls them): `/api/files?path=` (= `/api/fs/list`),
 `/api/files/download` (= `/api/file/raw?download=1`), `/api/files/upload` and
-`/api/fs/upload` (written by the chunked path's writer), `/api/files/mdai/*`
-(= `/api/mdai/*`). Do not write new callers against them.
+`/api/fs/upload` (written by the chunked path's writer). Do not write new callers against them.
 
 ---
 

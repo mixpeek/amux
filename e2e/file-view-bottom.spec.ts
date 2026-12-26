@@ -318,29 +318,22 @@ test('PDF CDN fallback notice and full download remain reachable in a short wind
   }finally { await cleanup('remove temp folder', () => rm(dir,{recursive:true,force:true})); }
 });
 
-test('computed Markdown node editor and raw view fit with its full instruction retained',async({page})=>{
-  let runs=0;
-  await page.route('**/api/mdai/run',r=>{runs++;return r.fulfill({status:503,json:{error:'Raw viewing must never run a model'}});});
-  allowUnusedRoute(page,'**/api/mdai/run'); // Expected zero: raw viewing must not execute a node.
+// MDAI is gone (owner, 2026-12-26). Its documents stay on disk and open as the
+// Markdown files they are, and an old link to the tab opens Files.
+test('a .mdai document opens in the file viewer as Markdown, and an old MDAI link opens Files',async({page})=>{
   const dir=await mkdtemp(join(tmpdir(),'amux-node-view-'));
   try{
-    const file=join(dir,'node.mdai');await writeFile(file,longText);await page.goto('/');
+    const file=join(dir,'node.mdai');await writeFile(file,'# Weekly brief\n\n'+longText);
+    await page.goto('/#view=mdai');
+    await expect(page.locator('#files-view')).toBeVisible();
+    await expect(page.locator('#tab-mdai')).toHaveCount(0);
     for(const size of sizes){
       await page.setViewportSize(size);
-      await page.evaluate(p=>(window as any).openMdaiNode(p,{autorun:false}),file);
-      await fits(page,'#mdai-body');
-      await page.evaluate(()=>(window as any)._mdaiSetBottomTab('list'));
-      await expect(page.locator('#mdai-body-ta')).toHaveValue(longText);
-      await page.locator('#mdai-body').evaluate(el=>{el.scrollTop=el.scrollHeight;});
-      await fits(page,'#mdai-body-ta');
-      await page.locator('#mdai-menu-btn').click();
-      await fits(page,'.explore-menu-popup');
-      await page.getByRole('button',{name:'Open raw .mdai file',exact:true}).click();
+      await page.evaluate(p=>(window as any).openFilePreview(p),file);
+      await expect(page.locator('#file-body h1')).toHaveText('Weekly brief');
       await expect(page.locator('#file-body')).toContainText(end);await fits(page);await finalLine(page);
       await page.locator('#file-overlay button[onclick="dismissFilePreview()"]').click();
     }
-    expect(runs).toBe(0);
-    await expect.poll(()=>page.evaluate(async()=>{const r=await (await fetch('/api/client-debug?kind=mdai-raw-view')).json();return r.beacons.some((b:any)=>b.body.verdict==='opened');})).toBe(true);
   }finally { await cleanup('remove temp folder', () => rm(dir,{recursive:true,force:true})); }
 });
 

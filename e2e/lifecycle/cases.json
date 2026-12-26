@@ -464,7 +464,7 @@
   {
     "id": "LC-48",
     "surface": "Auxiliary tabs and empty capabilities",
-    "actions": "Inspect MDAI, Proxies, Skills, Database, Torrents, journal/habits where enabled; use their creation/edit/cancel controls on test fixtures.",
+    "actions": "Inspect Proxies, Skills, Database, Torrents, journal/habits where enabled; use their creation/edit/cancel controls on test fixtures.",
     "expected": "Each advertised control works or explains its prerequisite; missing capabilities are recorded, not silently skipped.",
     "sources": [
       "e2e/lifecycle/journey.spec.ts"
@@ -753,13 +753,13 @@
   {
     "id": "LC-HELPER-FAILURE",
     "surface": "Semantic helper failure and recovery",
-    "actions": "In an isolated subprocess fixture make the configured helper exit nonzero with quota text on stdout, diagnostic stderr, empty output, and JSON-shaped stdout; also exercise timeout and successful JSON. Then restore an available real helper and resend a paraphrase through the actual composer. The subprocess matrix is automated in mdai::tests::helper_failure; real model recovery remains a separate live prerequisite. Exercise large simultaneous prompt/output traffic, stdout and stderr above pipe capacity, unread stdin, inherited output handles, early quota exit, output retention limits and a peer process that must survive cleanup.",
+    "actions": "In an isolated subprocess fixture make the configured helper exit nonzero with quota text on stdout, diagnostic stderr, empty output, and JSON-shaped stdout; also exercise timeout and successful JSON. Then restore an available real helper and resend a paraphrase through the actual composer. The subprocess matrix is automated in model_helper::tests::helper_failure; real model recovery remains a separate live prerequisite. Exercise large simultaneous prompt/output traffic, stdout and stderr above pipe capacity, unread stdin, inherited output handles, early quota exit, output retention limits and a peer process that must survive cleanup.",
     "expected": "Unsuccessful classifier processes never count as measured decisions or bad-JSON model answers. Bounded diagnostics identify exit/timeout and provider availability. Requests and original IDs remain attributable; the documented fallback is visible. Recovery produces a measured semantic append/update with all source links. Failed helper calls do not silently claim deduplication. One deadline covers input, output, child completion and inherited pipe EOF. No partial prompt or truncated output counts as success. Configurable combined stdout/stderr retention is enforced explicitly; timed-out helper groups stop and direct children are reaped.",
     "sources": [
-      "crates/amux-server/src/api/mdai.rs",
+      "crates/amux-server/src/api/model_helper.rs",
       "crates/amux-server/src/api/board_intake.rs",
       "e2e/lifecycle/live-semantic-messages.spec.ts",
-      "crates/amux-server/src/api/mdai/helper_io.rs"
+      "crates/amux-server/src/api/model_helper/helper_io.rs"
     ]
   },
   {
@@ -771,7 +771,7 @@
       "e2e/lifecycle/sonnet-queue.ts",
       "e2e/lifecycle/live-coordination.spec.ts",
       "crates/amux-server/src/api/board_intake.rs",
-      "crates/amux-server/src/api/mdai.rs"
+      "crates/amux-server/src/api/model_helper.rs"
     ]
   },
   {

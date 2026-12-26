@@ -228,7 +228,7 @@ async fn tick(app: crate::api::AppState) {
         sv::update_meta(&c.name, &[("desc_checked_ts", json!(now))]);
         let p = prompt(&c.name, &c.desc, &lines);
         let p = sv::redact_prompt_secrets(&p);
-        let model = crate::api::mdai::resolve_model(None);
+        let model = crate::api::model_helper::resolve_model(None);
         let cl = client.clone();
         let out = tokio::task::spawn_blocking(move || cl.complete(&model, &p)).await;
         let out = match out.map_err(|e| e.to_string()).and_then(|r| r) {

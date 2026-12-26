@@ -1166,7 +1166,7 @@ const ERROR_BODY_DECODE_LIMIT: u64 = 1 << 20;
 
 /// Minimal %XX decoder for path segments (session names arrive encoded from
 /// the SPA). Invalid escapes pass through untouched.
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -3742,42 +3742,6 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/debug/legacy-routes",
         methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/mdai",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/mdai/run",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/mdai/history",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/mdai/graph",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/mdai/chat",
-        methods: &["GET", "POST"],
-    },
-    RouteEntry {
-        path: "/api/mdai/connect",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/mdai/active",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/mdai/cancel",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/mdai/doc",
-        methods: &["GET", "PUT"],
     },
     RouteEntry {
         path: "/api/fs/mkdir",

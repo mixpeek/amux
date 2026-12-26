@@ -472,11 +472,11 @@ Supporting coverage: `e2e/golden.spec.ts`, `e2e/conn-history-classify.spec.ts`.
 
 ### LC-43 — Service worker and PWA
 
-Install/open PWA, offline launch, cached-version upgrade, failure bar dismissal, save below banner.
+Install/open PWA, offline launch, cached-version upgrade, offline-mode-off marker on the connection badge, modal actions uncovered.
 
 Pass requires: Upgrade does not lose drafts; failure explains offline limits; Save stays tappable on phone.
 
-Supporting coverage: `e2e/sw-fail-bar.spec.ts`.
+Supporting coverage: `e2e/sw-offline-notice.spec.ts`.
 
 ### LC-44 — Settings appearance and device
 
@@ -512,7 +512,7 @@ Supporting coverage: `e2e/lifecycle/journey.spec.ts`.
 
 ### LC-48 — Auxiliary tabs and empty capabilities
 
-Inspect MDAI, Proxies, Skills, Database, Torrents, journal/habits where enabled; use their creation/edit/cancel controls on test fixtures.
+Inspect Proxies, Skills, Database, Torrents, journal/habits where enabled; use their creation/edit/cancel controls on test fixtures.
 
 Pass requires: Each advertised control works or explains its prerequisite; missing capabilities are recorded, not silently skipped.
 
@@ -728,21 +728,11 @@ Supporting coverage: `e2e/lifecycle/blocked-outbox.spec.ts`, `tests/dashboard-ou
 
 ### LC-HELPER-FAILURE — Semantic helper failure and recovery
 
-In an isolated subprocess fixture make the configured helper exit nonzero with quota text on stdout, diagnostic stderr, empty output, and JSON-shaped stdout; also exercise timeout and successful JSON. Then restore an available real helper and resend a paraphrase through the actual composer. The subprocess matrix is automated in mdai::tests::helper_failure; real model recovery remains a separate live prerequisite.
+In an isolated subprocess fixture make the configured helper exit nonzero with quota text on stdout, diagnostic stderr, empty output, and JSON-shaped stdout; also exercise timeout and successful JSON. Then restore an available real helper and resend a paraphrase through the actual composer. The subprocess matrix is automated in model_helper::tests::helper_failure; real model recovery remains a separate live prerequisite. Exercise large simultaneous prompt/output traffic, stdout and stderr above pipe capacity, unread stdin, inherited output handles, early quota exit, output retention limits and a peer process that must survive cleanup.
 
-Pass requires: Unsuccessful classifier processes never count as measured decisions or bad-JSON model answers. Bounded diagnostics identify exit/timeout and provider availability. Requests and original IDs remain attributable; the documented fallback is visible. Recovery produces a measured semantic append/update with all source links. Failed helper calls do not silently claim deduplication.
+Pass requires: Unsuccessful classifier processes never count as measured decisions or bad-JSON model answers. Bounded diagnostics identify exit/timeout and provider availability. Requests and original IDs remain attributable; the documented fallback is visible. Recovery produces a measured semantic append/update with all source links. Failed helper calls do not silently claim deduplication. One deadline covers input, output, child completion and inherited pipe EOF. No partial prompt or truncated output counts as success. Configurable combined stdout/stderr retention is enforced explicitly; timed-out helper groups stop and direct children are reaped.
 
-Supporting coverage: `crates/amux-server/src/api/mdai.rs`, `crates/amux-server/src/api/board_intake.rs`, `e2e/lifecycle/live-semantic-messages.spec.ts`.
-
-The pipe-I/O regression matrix also exercises two MiB prompts, simultaneous input
-and output, 512 KiB each on stdout/stderr, unread stdin, and descendants retaining
-pipes after their parent exits. Require one deadline for the whole exchange,
-explicit output-limit failure, preserved quota diagnostics after early input
-closure, and a live unrelated peer after cleanup. `AMUX_HELPER_OUTPUT_MAX_BYTES`
-sets the combined stdout/stderr retention budget (positive bytes, default 8 MiB).
-Over-budget output fails instead of becoming a truncated model decision. Helper
-process groups are isolated at spawn; timeout cleanup cannot target the server's
-or a worker's process group. No reader or writer thread outlives the call.
+Supporting coverage: `crates/amux-server/src/api/model_helper.rs`, `crates/amux-server/src/api/board_intake.rs`, `e2e/lifecycle/live-semantic-messages.spec.ts`, `crates/amux-server/src/api/model_helper/helper_io.rs`.
 
 ### LC-TOKEN-EFFICIENCY — Measured tokens per completed outcome
 
@@ -750,13 +740,13 @@ Run matched scratch workloads before and after an optimization with the same pro
 
 Pass requires: Compare tokens per independently verified outcome, not per message. Quality, semantic target selection, source links and peer review stay equal. Missing provider counters are UNMEASURED, never zero. Duplicate acknowledgement turns cease; claimed savings have baseline and candidate evidence with model/settings and commit identities.
 
-Supporting coverage: `e2e/lifecycle/sonnet-queue.ts`, `e2e/lifecycle/live-coordination.spec.ts`, `crates/amux-server/src/api/board_intake.rs`, `crates/amux-server/src/api/mdai.rs`.
+Supporting coverage: `e2e/lifecycle/sonnet-queue.ts`, `e2e/lifecycle/live-coordination.spec.ts`, `crates/amux-server/src/api/board_intake.rs`, `crates/amux-server/src/api/model_helper.rs`.
 
 ### LC-SYNC-PROGRESS — Offline reconnect receipts
 
 Persist three edits offline. Reconnect and pause each transport step; acknowledge the first, conflict the second and acknowledge the third. Review the retained failure, retry it explicitly and reload. Also return uncertain native message submission.
 
-Pass requires: Only acknowledged operations receive checkmarks. Running and failed rows remain distinct; failed results stay visible for review. Uncertain message text, attachment references and client identity remain durable without a false synced receipt. Earlier acknowledged rows remain visible across retries; a removed operation is skipped without a success checkmark.
+Pass requires: Only acknowledged operations receive checkmarks. Running and failed rows remain distinct; failed results stay visible for review. Uncertain message text, attachment references and client identity remain durable without a false synced receipt. Earlier acknowledged rows remain visible across retries; a removed operation is skipped without a success checkmark. Detailed sync errors and retry/discard actions belong in the connection/sync modal, not an expanded worker-list panel. Operation labels describe the board edit or worker message without exposing raw HTTP methods/API paths. Include pending file uploads in any total that claims to cover all pending work. This visual requirement remains failed in the September 13 rerun (LW-12); transport assertions alone do not cover it.
 
 Supporting coverage: `e2e/lifecycle/sync-progress.spec.ts`, `tests/dashboard-outage-recovery.mjs`.
 
@@ -830,7 +820,7 @@ Run normal, failing, memory-heavy, hung, and disk-growing Cargo fixtures; verify
 
 Pass requires: Bounded parallelism, sampled RSS/time/disk limits, visible budget receipts, no active-artifact deletion, changed source retries immediately, and ordinary Cargo exit codes survive. Unchanged builds stay fresh; HEAD or branch advances update the embedded commit. Git watch paths must work when .git is a file.
 
-Supporting coverage: `scripts/test-cargo-budget.py`, `scripts/test-cargo-target-guard.py`, `scripts/test-build-disk-clear.sh`, `crates/amux-server/src/cargo_target_guard.rs`, `scripts/test-cargo-worktree-provenance.py`, `crates/amux-server/build.rs`.
+Supporting coverage: `scripts/test-cargo-budget.py`, `scripts/test-cargo-target-guard.py`, `scripts/test-build-disk-clear.sh`, `crates/amux-server/src/cargo_target_guard.rs`, `scripts/test-cargo-worktree-provenance.py`, `crates/amux-server/build_script.rs`.
 
 ### LC-AUTOMATIC-HOUSEKEEPING — Recurring memory and disk retention
 
@@ -844,7 +834,7 @@ Supporting coverage: `crates/amux-server/src/runtime_jobs/log_retention.rs`, `cr
 
 Run LC-ISOLATED-NATIVE for Claude Sonnet and Gemini: create a raw worker through the UI, queue an owner file assignment, and observe automatic native pickup, real output and absent harness environment. Guided continuation: send a follow-up while busy, disconnect/reconnect, inspect source-message board capture, output/evidence links, and owner-controlled completion. Seed backlog/todo and inspect board-drive diagnostics and delivery refusals. Toggle isolation off and restart, then exercise normal automatic backlog-to-Verified and peer review.
 
-Pass requires: Raw spawn has no injected amux harness/hooks/MCP. Owner messages and files remain usable and are counted delivered only with native submission evidence; with its Board switch off (the default) owner messages remain verbatim transport/history only and must never create, link, or update board tasks, including pending-intake recovery; with it on they enter board intake as any worker's do, and no card note is typed into or out of the worker (`e2e/isolated-board.spec.ts`). Peer delivery stays refused. Automatic task drain must never be certified from selection or a mocked fleet: wake, enqueue, pickup and evidenced terminal state must all agree. Current isolated board selection versus wake/delivery policy conflict is an open failure, not a passing exemption. Normal mode after restart must restore ordinary lifecycle behavior without duplicate messages or lost evidence.
+Pass requires: Raw spawn has no injected amux harness/hooks/MCP. Owner messages and files remain usable and are counted delivered only with native submission evidence; owner work can still be linked on the board. Peer delivery stays refused. Automatic task drain must never be certified from selection or a mocked fleet: wake, enqueue, pickup and evidenced terminal state must all agree. Current isolated board selection versus wake/delivery policy conflict is an open failure, not a passing exemption. Normal mode after restart must restore ordinary lifecycle behavior without duplicate messages or lost evidence.
 
 Supporting coverage: `e2e/lifecycle/live-isolated.spec.ts`, `e2e/isolated-worker.spec.ts`, `e2e/lifecycle/live-steering-pickup.spec.ts`, `e2e/lifecycle/live-complex-verified.spec.ts`, `crates/amux-server/src/runtime_jobs/board_drive.rs`, `crates/amux-server/src/api/session_verbs.rs`.
 
@@ -855,6 +845,14 @@ Warm the real service worker and complete task snapshots. Disable browser networ
 Pass requires: All seven operations survive the offline reload. Each receives a checkmark only after its own acknowledgement; all seven reach server state exactly as submitted. Offline retries never cover the editor with spurious failures. Complete cached cards remain editable with their original revision; incomplete snapshots and explicit server refusals do not authorize writes. A queued server message is not claimed as native worker consumption. Controlled conflict, ambiguous receipt and body timeout cases remain part of LC-SYNC-PROGRESS.
 
 Supporting coverage: `e2e/lifecycle/offline-roundtrip.spec.ts`, `e2e/lifecycle/offline-fixtures.ts`, `tests/dashboard-outage-recovery.mjs`.
+
+### LC-MEMORY-ATTRIBUTION — Compressed-memory pressure diagnostics
+
+Run the native memory snapshot under the scheduled-job environment and replay a host specimen with large compressed consumers, a spaced process name, malformed/truncated output, and failed measurement. Inspect the live pressure log before selecting any cleanup target.
+
+Pass requires: On macOS, rank by top MEM with CMPRS alongside it, preserving process IDs. Do not mistake tiny resident size for a small footprint. Emit measured, n_considered, metric and failure reason. Linux explicitly labels RSS-only measurements. Diagnostics never authorize killing foreign applications; preserve run-owned terminal evidence before releasing disposable workers.
+
+Supporting coverage: `crates/amux-server/src/runtime_jobs/memory_consumers.rs`, `crates/amux-server/src/runtime_jobs/mac_health.rs`.
 
 ## End-state and cleanup record
 

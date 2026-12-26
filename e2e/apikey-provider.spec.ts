@@ -54,8 +54,8 @@ test('a pasted API key is saved under its own provider, and an unknown one is re
     await expect(page.locator('#apikey-setup-modal')).toBeVisible();
   } finally {
     // The Anthropic key goes back to the one every test server starts with
-    // (playwright.config.ts): with none, mdai-pages later on the same server
-    // fell through to a `claude` program CI does not have.
+    // (playwright.config.ts): with none, a later spec on the same server
+    // that asks a model fell through to a `claude` program CI does not have.
     await cleanup('put the keys back', () => request.patch('/api/settings/env', { headers, data: { ...clear, ANTHROPIC_API_KEY: E2E_ANTHROPIC_KEY } }), info);
   }
 });

@@ -438,7 +438,7 @@ fn routes_with_probes(probes: UsageProbes) -> Router<AppState> {
         .route("/attribution", axum::routing::get(get_attribution))
         // Sessions amux did not start (opt-in pref `outside_sessions`).
         .route("/outside", axum::routing::get(super::outside_sessions::list))
-        // AMUX-4584: the same numbers as markdown, deterministic, for MDAI.
+        // AMUX-4584: the same numbers as markdown, deterministic.
         .route("/report.md", axum::routing::get(get_usage_report_md))
         // Per-account Claude usage history for the account rotator (0129).
         .route("/accounts", axum::routing::get(super::usage_accounts::get_accounts))
@@ -1520,7 +1520,7 @@ pub(crate) fn attribution(conn: &rusqlite::Connection, hours: i64) -> anyhow::Re
 //
 // Deterministic by construction: SQL over token_ledger plus the same prompt
 // attribution join /api/usage/attribution uses, rendered with format!. No model
-// call, so an MDAI file that `fetch:`es this URL renders the same bytes for the
+// call, so a page that reads this URL gets the same bytes for the
 // same ledger (ethos rule 2: compute what you can compute).
 //
 // Every table states the population it was computed over and is sorted by cost,

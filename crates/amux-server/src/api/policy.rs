@@ -255,7 +255,7 @@ fn file_target(uri: &axum::http::Uri, body: Option<&[u8]>) -> Option<String> {
         q.split('&')
             .filter_map(|kv| kv.split_once('='))
             .find(|(k, _)| *k == "path" || *k == "dest")
-            .map(|(_, v)| super::mdai::percent_decode(&v.replace('+', " ")))
+            .map(|(_, v)| super::request_log::percent_decode(&v.replace('+', " ")))
     });
     let from_body = || {
         body.and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())

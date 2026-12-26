@@ -1214,7 +1214,7 @@ def cmd_export(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
     tmp.write_text(doc, encoding="utf-8")
-    os.replace(tmp, out)              # readers (an open MDAI tab) never see half a file
+    os.replace(tmp, out)              # readers never see half a file
     return emit(envelope("export", ok=True, measured=True, path=str(out), bytes=len(doc.encode()),
                          threads=summary))
 

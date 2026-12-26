@@ -49,12 +49,6 @@ pub struct LegacyRoute {
 /// listed here fails `every_route_alias_is_counted` below.
 pub const LEGACY_ROUTES: &[LegacyRoute] = &[
     LegacyRoute {
-        legacy: "/api/files/mdai",
-        canonical: "/api/mdai",
-        shape: Shape::Prefix,
-        how: "URI rewrite before routing (aliases.rs)",
-    },
-    LegacyRoute {
         legacy: "/api/issues",
         canonical: "/api/tasks",
         shape: Shape::Prefix,
@@ -138,7 +132,7 @@ fn path_matches(r: &LegacyRoute) -> (String, Vec<String>) {
 ///
 /// The family column is indexed with ts, so each count scans one family's
 /// window rather than the whole log. Prefix routes must not double-count an
-/// exact sibling: `/api/files` is Exact, so `/api/files/mdai/run` is never
+/// exact sibling: `/api/files` is Exact, so `/api/files/download` is never
 /// counted as a `/api/files` listing.
 pub fn window_counts(conn: &rusqlite::Connection, since_ts: f64) -> rusqlite::Result<(Vec<Value>, u64)> {
     let mut rows = Vec::new();
@@ -272,26 +266,26 @@ mod tests {
     fn window_counts_each_spelling_and_only_its_own() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../../migrations/0010_request_log.sql")).unwrap();
-        log(&conn, "/api/files/mdai/run", 100.0, "lane-a");
-        log(&conn, "/api/files/mdai", 101.0, "lane-a");
+        log(&conn, "/api/issues/A-1", 100.0, "lane-a");
+        log(&conn, "/api/issues", 101.0, "lane-a");
         log(&conn, "/api/files", 102.0, "lane-b");
         log(&conn, "/api/fs/upload", 103.0, "");
         log(&conn, "/api/fs/list", 104.0, "lane-c"); // canonical: never counted
-        log(&conn, "/api/mdai/run", 105.0, "lane-c"); // canonical: never counted
-        log(&conn, "/api/files/mdaix", 106.0, "lane-c"); // near miss of the prefix
-        log(&conn, "/api/files/mdai/old", 1.0, "lane-z"); // outside the window
+        log(&conn, "/api/tasks/A-1", 105.0, "lane-c"); // canonical: never counted
+        log(&conn, "/api/issuesx", 106.0, "lane-c"); // near miss of the prefix
+        log(&conn, "/api/issues/old", 1.0, "lane-z"); // outside the window
         let (rows, total) = window_counts(&conn, 50.0).unwrap();
         let hits = |legacy: &str| {
             rows.iter().find(|r| r["legacy"] == legacy).unwrap()["hits"].as_i64().unwrap()
         };
-        assert_eq!(hits("/api/files/mdai"), 2);
-        assert_eq!(hits("/api/files"), 1, "exact: mdai paths are not listings");
+        assert_eq!(hits("/api/issues"), 2);
+        assert_eq!(hits("/api/files"), 1, "exact: only the listing itself");
         assert_eq!(hits("/api/fs/upload"), 1);
         assert_eq!(hits("/api/files/upload"), 0);
         assert_eq!(total, 4);
-        let mdai = rows.iter().find(|r| r["legacy"] == "/api/files/mdai").unwrap();
-        assert_eq!(mdai["verdict"], "in_use");
-        assert_eq!(mdai["top_callers"][0]["caller"], "lane-a");
+        let issues = rows.iter().find(|r| r["legacy"] == "/api/issues").unwrap();
+        assert_eq!(issues["verdict"], "in_use");
+        assert_eq!(issues["top_callers"][0]["caller"], "lane-a");
         let up = rows.iter().find(|r| r["legacy"] == "/api/files/upload").unwrap();
         assert_eq!(up["verdict"], "unused_in_window");
     }

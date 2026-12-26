@@ -9,7 +9,7 @@
 //! - [`start`] runs a kind from [`KINDS`]: a durable row, bounded retries with
 //!   backoff, a time limit, cancel, and recovery after a restart.
 //! - [`report`] is for a subsystem that already has a durable job of its own
-//!   (a notebook run, a folder move): it says where the job is, and the same
+//!   (a disk scan, a folder move): it says where the job is, and the same
 //!   row, room and panel show it.
 //! - Every change goes to the `ops:all` room (api/rt.rs), so each open page and
 //!   device sees it at once. `GET /api/ops` is the state a page joins with.
@@ -93,7 +93,6 @@ pub static KINDS: &[Kind] = &[
     Kind { id: "worker.start", attempts: 1, limit: Duration::from_secs(600), restart: Restart::Reported,
         run: Some(super::session_verbs::run_start_op), caution: "" },
     reported("worker.stop", Restart::Fail),
-    reported("notebook.run", Restart::Reported),
     reported("storage.scan", Restart::Fail),
     reported("storage.move", Restart::Reported),
     reported("media.prepare", Restart::Fail),

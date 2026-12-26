@@ -207,11 +207,11 @@ pub mod location;
 pub mod bluetooth;
 pub mod screens;
 pub mod map;
+pub mod model_helper;
 pub mod models;
 pub mod map_store;
 pub mod mcp;
 mod mcp_inherit;
-pub mod mdai;
 pub mod legacy_routes;
 pub mod measured;
 pub mod decision_digest;
@@ -609,10 +609,6 @@ pub fn router_with_connector_transport(
         // download and raw-body upload are thin adapters onto /api/fs,
         // /api/file/raw and the chunked upload's writer (api/files.rs).
         .nest("/api/files", files::routes())
-        // The .mdai computed-file engine (AMUX-3240): run a node's upstream DAG,
-        // list nodes, browse run history, connect an edge. Its own family; the
-        // old /api/files/mdai/* spelling rewrites here (aliases.rs).
-        .nest("/api/mdai", mdai::routes())
         // Who still calls a retired spelling, from the request log's raw paths
         // (api/legacy_routes.rs). Protected: it names caller sessions.
         .route(

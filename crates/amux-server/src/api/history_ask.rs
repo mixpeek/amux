@@ -24,7 +24,7 @@ use axum::{extract::State, http::StatusCode, response::IntoResponse, response::R
 use serde::Deserialize;
 use serde_json::json;
 
-use super::mdai::ModelClient;
+use super::model_helper::ModelClient;
 use crate::api::AppState;
 
 /// The corpus cap. Wide enough for a real question, bounded so one ask cannot
@@ -57,7 +57,7 @@ fn reply(status: StatusCode, body: serde_json::Value) -> Response {
 /// Wire the production model. Same shape as board_intake: tests inject their
 /// own client instead of launching a real one.
 pub fn initialize() {
-    let _ = MODEL.set(Arc::new(super::mdai::ReadOnlyCliModel));
+    let _ = MODEL.set(Arc::new(super::model_helper::ReadOnlyCliModel));
 }
 
 #[cfg(test)]
@@ -75,7 +75,7 @@ fn client() -> Arc<dyn ModelClient> {
     MODEL
         .get()
         .cloned()
-        .unwrap_or_else(|| Arc::new(super::mdai::ReadOnlyCliModel))
+        .unwrap_or_else(|| Arc::new(super::model_helper::ReadOnlyCliModel))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -417,7 +417,7 @@ pub async fn ask(State(state): State<AppState>, Json(body): Json<AskBody>) -> Re
         &question, &scope, days, &corpus, included, available, &thread,
     )
     .replacen("\nQUESTION: ", &format!("{}\nQUESTION: ", matches_note(&matches, &picked)), 1);
-    let model = super::mdai::resolve_model(None);
+    let model = super::model_helper::resolve_model(None);
     let started = std::time::Instant::now();
     // ONE retry, and the caller owns it deliberately. The read-only client
     // answers from a helper started before the call and returns a failure on

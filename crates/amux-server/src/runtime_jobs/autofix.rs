@@ -163,20 +163,13 @@ fn latency_min_samples() -> i64 {
     env_i64("AMUX_AUTOFIX_LATENCY_MIN_SAMPLES", 30).max(5)
 }
 /// Endpoints whose DESIGN includes a long blocking call, with their design
-/// budget (AMUX-3485). POST /api/mdai/run is a model synthesis whose
-/// accepted duration is ~100s for a large node (AF-142 — measured, judged,
-/// and recommended for acceptance); its per-node budget is MODEL_TIMEOUT_S
-/// (150s). A 10s outlier threshold under a 150s design budget files a card
-/// per legitimate run — the threshold-below-baseline defect, per-endpoint,
-/// and with occurrence-identity signatures that is a NEW card every time.
-/// The outlier still fires ABOVE the design budget, where it means the
-/// endpoint's own timeout failed to bound the call — the one latency story
+/// budget (AMUX-3485). A 10s outlier threshold under a longer design budget
+/// files a card per legitimate call: the threshold-below-baseline defect,
+/// per-endpoint, and with occurrence-identity signatures that is a NEW card
+/// every time. The outlier still fires ABOVE the design budget, where it means
+/// the endpoint's own timeout failed to bound the call, the one latency story
 /// on these routes that IS wrong.
 const LONG_BY_DESIGN: &[(&str, f64)] = &[
-    ("/api/mdai/run", 150_000.0),
-    // The legacy spelling (aliases.rs) reaches the same handler, and the
-    // request log records the RAW path, so it keeps the same budget.
-    ("/api/files/mdai/run", 150_000.0),
     // GET /api/sessions/{name}/peek (AF-1167). The full peek (history) reads
     // the pane with a 10s capture-pane bound, then geometry and the transcript,
     // and the dashboard gives it 15s before aborting (`refreshPeek`). So 15s
@@ -15750,7 +15743,7 @@ mod tests {
     }
 
     /// AMUX-3485 both directions: a run INSIDE an endpoint's design budget
-    /// (the mdai synthesis, ~100s accepted under AF-142, node timeout 150s)
+    /// (a batch of browser steps, bounded at 240s by the route itself)
     /// files nothing — a card per legitimate run is the threshold-below-
     /// baseline defect per-endpoint; a run PAST the design budget still
     /// files, because that means the endpoint's own timeout failed to bound
@@ -15963,8 +15956,8 @@ mod tests {
             Row {
                 ts: now - 500.0,
                 method: "POST",
-                path: "/api/mdai/run",
-                family: "/api/mdai",
+                path: "/api/browser/routing/batch",
+                family: "/api/browser",
                 status: 200,
                 body: "",
                 worker: "",
@@ -15975,27 +15968,27 @@ mod tests {
         let (f, _) = detect_latency(&st.store.read().unwrap(), now);
         assert!(
             !f.iter()
-                .any(|x| x.signature.contains("/api/mdai/run")),
-            "a synthesis inside its 150s design budget is designed behavior: {f:?}"
+                .any(|x| x.signature.contains("/api/browser/routing/batch")),
+            "a batch inside its 240s design budget is designed behavior: {f:?}"
         );
         log_row(
             &st,
             Row {
                 ts: now - 100.0,
                 method: "POST",
-                path: "/api/mdai/run",
-                family: "/api/mdai",
+                path: "/api/browser/routing/batch",
+                family: "/api/browser",
                 status: 200,
                 body: "",
                 worker: "",
                 ua: "curl/8",
-                ms: 200_000.0,
+                ms: 300_000.0,
             },
         );
         let (f2, _) = detect_latency(&st.store.read().unwrap(), now + 1.0);
         assert!(
             f2.iter()
-                .any(|x| x.signature.contains("/api/mdai/run")),
+                .any(|x| x.signature.contains("/api/browser/routing/batch")),
             "past the design budget the endpoint's own timeout failed — that must file: {f2:?}"
         );
     }

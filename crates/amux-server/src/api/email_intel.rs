@@ -26,7 +26,7 @@
 //!
 //! # Which model
 //!
-//! `mdai::resolve_model(None)`, which is `AMUX_HELPER_MODEL` — the "Meta-task
+//! `model_helper::resolve_model(None)`, which is `AMUX_HELPER_MODEL` — the "Meta-task
 //! model" in Settings, the same knob that already drives Look Up, orchestrate
 //! routing and worker summaries. Named there once, read here; no literal is
 //! spelled at the call site, so the tier improves when the setting does (ethos
@@ -662,7 +662,7 @@ async fn refresh_now() -> Response {
 
 /// Read the corpus, ask the meta model once, store the answer.
 ///
-/// Blocking on purpose: the model client is `reqwest::blocking`, matching mdai.
+/// Blocking on purpose: the model client is blocking.
 pub fn recompute_themes(home: &Path) -> Result<Themes, String> {
     let corpus = human_corpus(home, CORPUS_LIMIT)?;
     if corpus.len() < 5 {
@@ -680,8 +680,8 @@ pub fn recompute_themes(home: &Path) -> Result<Themes, String> {
         let _ = save_themes(home, &t);
         return Ok(t);
     }
-    let model = super::mdai::resolve_model(None);
-    let client = super::mdai::best_model();
+    let model = super::model_helper::resolve_model(None);
+    let client = super::model_helper::best_model();
     let (signal, n_judged) = annotation_signal(home);
     let prompt = format!("{}{}", theme_prompt(&corpus), signal);
     let out = client

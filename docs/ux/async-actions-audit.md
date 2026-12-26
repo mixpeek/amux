@@ -10,8 +10,6 @@ Runs or reports through api/ops.rs: progress, retry and failure in Notifications
 | Where | What |
 | --- | --- |
 | `api/file_viewer.rs prepare` | media.prepare |
-| `api/mdai.rs resume_interrupted` | notebook.run, resumed after a restart |
-| `api/mdai.rs spawn_run` | notebook.run |
 | `api/notetaker.rs send` | notetaker.call |
 | `api/ops.rs launch` | the runner itself |
 | `api/reclaim.rs begin_scan` | storage.scan |
@@ -42,7 +40,6 @@ The request, or the work above it, waits for this and carries its result.
 | `api/dictation.rs spawn_worker` | drains the speech helper's log |
 | `api/dictation_clean.rs ask_model` | the take waits for it, up to its budget |
 | `api/file_viewer.rs do_prepare` | reads the encoder's error text for media.prepare |
-| `api/mdai.rs complete_measured` | the model call the run waits for |
 | `api/pipelines_snapshot.rs answer_within` | works out the page's answer; a reader waits a moment for it, else gets the last one with its age |
 | `api/reclaim.rs measure_folder` | reads the folder's sizes for the answer, inside its time budget |
 | `api/reclaim.rs spawn` | the scan reads directories through it |
@@ -141,7 +138,7 @@ Nobody asked for it or waits for it. It repeats by itself or is cosmetic, and lo
 | `api/land_red.rs maybe_tick` | a periodic check of main |
 | `api/location.rs ingest_visits` | matches map pins to visits |
 | `api/location.rs spawn_area_names` | names places on the map; asked again when shown |
-| `api/mdai/warm_helper.rs prepare` | warms a helper for the next call |
+| `api/model_helper/warm_helper.rs prepare` | warms a helper for the next call |
 | `api/native_status.rs post` | end of turn work |
 | `api/outbound.rs pace_gate` | writes a time on the row |
 | `api/page_api.rs log_central` | writes the call log |

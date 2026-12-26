@@ -1,7 +1,7 @@
 //! Semantic intake shared by explicit board creation and delivered prompts.
 //! Model judgment happens outside SQLite's writer. Only the caller's open work
 //! can be amended; source text, provenance and the existing work graph survive.
-use super::mdai::ModelClient;
+use super::model_helper::ModelClient;
 use crate::db::{board_store as bs, Store};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -22,7 +22,7 @@ pub fn initialize() {
     {
         return;
     }
-    let _ = MODEL.set(Arc::new(super::mdai::ReadOnlyCliModel));
+    let _ = MODEL.set(Arc::new(super::model_helper::ReadOnlyCliModel));
 }
 
 pub(crate) fn model_client() -> Option<Arc<dyn ModelClient>> {
@@ -444,7 +444,7 @@ pub async fn plan(
             false,
         ));
     };
-    let model = super::mdai::resolve_model(None);
+    let model = super::model_helper::resolve_model(None);
     let (t, d, rows) = (
         title.to_string(),
         description.to_string(),

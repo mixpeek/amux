@@ -103,7 +103,7 @@ async fn after_a_restart_each_kind_does_what_it_says() {
     };
     put("again", "test.op");
     put("box", "box.up");
-    put("run", "notebook.run");
+    put("run", "storage.move");
     let st = state(&store);
     assert_eq!(recover(&st).await.unwrap(), (1, 2));
     let op = until(&st, "again", "the end", |o| !is_live(o)).await;
@@ -122,14 +122,14 @@ async fn a_reported_job_has_one_row_and_its_end_settles_the_press() {
         c.execute("INSERT INTO _amux_interactions (id,command_kind,method,path,actor,target_kind,target_id,phase,created_at,updated_at) VALUES ('int_1','k','POST','/p','owner','x','y','running',1,1)", [])?;
         Ok(WriteOutcome { applied: false, events: vec![] })
     }).unwrap();
-    let say = |now| interactions::CURRENT.scope("int_1".into(), report_soon(&st.store, "notebook.run", "n.mdai", "Run n", "", now));
+    let say = |now| interactions::CURRENT.scope("int_1".into(), report_soon(&st.store, "storage.move", "n", "Move n", "", now));
     say(Now::Running { done: Some(1), total: Some(3), note: "x" }).await;
     say(Now::Running { done: Some(2), total: Some(3), note: "y" }).await;
     say(Now::Failed("no model")).await;
     let c = store.read().unwrap();
-    let rows = latest(&c, "notebook.run").unwrap();
+    let rows = latest(&c, "storage.move").unwrap();
     let n: i64 = c.query_row("SELECT COUNT(*) FROM _amux_ops", [], |r| r.get(0)).unwrap();
-    assert_eq!((n, &rows["n.mdai"]["phase"], &rows["n.mdai"]["can_retry"]), (1, &json!("failed"), &json!(false)));
+    assert_eq!((n, &rows["n"]["phase"], &rows["n"]["can_retry"]), (1, &json!("failed"), &json!(false)));
     let phase: String = c.query_row("SELECT phase FROM _amux_interactions WHERE id='int_1'", [], |r| r.get(0)).unwrap();
     assert_eq!(phase, "failed");
 }

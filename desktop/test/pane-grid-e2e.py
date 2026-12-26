@@ -554,7 +554,7 @@ try:
 finally:
     app.stop()
 
-print("19. an open file, drawing or MDAI node stays open across a relaunch (owner, 2026-10-25)")
+print("19. an open file or drawing stays open across a relaunch (owner, 2026-10-25)")
 FILES = os.path.join(os.path.expanduser("~"), ".amux", "tmp", "pane-grid-e2e-files")
 os.makedirs(FILES, exist_ok=True)
 md = os.path.join(FILES, "notes-file.md")
