@@ -1243,6 +1243,12 @@ pub fn rotate_session_logs(logs_dir: &Path) -> (usize, u64) {
 // databases must not be rewritten merely because an age threshold elapsed.
 const AUTO_VACUUM_MAX_DB_BYTES: u64 = 64 * 1024 * 1024;
 
+/// A rewrite must have something to give back: at least this share of the file
+/// is empty pages. The size limit alone let a raised `AMUX_VACUUM_MAX_DB_BYTES`
+/// rewrite a 6.8 GB database that had next to nothing free, and every write
+/// waited 102 s for it (2026-12-26). Fewer free pages are reused in place.
+const VACUUM_MIN_FREE_PERCENT: i64 = 20;
+
 /// Truncate the WAL on EVERY tick, independent of VACUUM (AMUX-4811).
 ///
 /// The only `wal_checkpoint(TRUNCATE)` used to live inside `maybe_vacuum`,
@@ -1334,6 +1340,25 @@ async fn maybe_vacuum_bounded(store: &crate::db::SharedStore, home: &Path, max_b
             .map(|d| d.as_secs())
             .unwrap_or(0);
         if age < min_interval {
+            return false;
+        }
+    }
+    let pages = store
+        .read_async(|c| {
+            let of = |pragma: &str| c.query_row(pragma, [], |r| r.get::<_, i64>(0));
+            Ok((of("PRAGMA main.page_count")?, of("PRAGMA main.freelist_count")?))
+        })
+        .await;
+    match pages {
+        Ok((total, free)) if free * 100 >= total * VACUUM_MIN_FREE_PERCENT => {}
+        Ok((total, free)) => {
+            tracing::info!(db_bytes, free_pages = free, min_free_percent = VACUUM_MIN_FREE_PERCENT, measured = true, n_considered = total,
+                verdict = "storage_vacuum_little_to_free", "full rewrite skipped: it would hold every write and give little space back");
+            return false;
+        }
+        Err(error) => {
+            tracing::warn!(%error, measured = false, n_considered = 1, verdict = "storage_vacuum_free_unavailable",
+                "automatic vacuum deferred; free space in the database is unknown");
             return false;
         }
     }
@@ -2626,6 +2651,32 @@ mod tests {
         assert_eq!(store.read().unwrap().query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)).unwrap(), "ok");
         assert!(!maybe_vacuum_bounded(&store, &home.path().join("missing"), u64::MAX).await,
             "unknown size must not authorize an unbounded rewrite");
+    }
+
+    #[tokio::test]
+    async fn a_full_rewrite_runs_only_when_a_fifth_of_the_file_is_empty() {
+        let home = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(crate::db::Store::open(&home.path().join("amux.db")).unwrap());
+        let sql = |q: &'static str| {
+            let store = store.clone();
+            async move {
+                store.write_async(move |c| {
+                    c.execute_batch(q)?;
+                    Ok(crate::db::WriteOutcome { applied: false, events: vec![] })
+                }).await.unwrap();
+            }
+        };
+        let free = || store.read().unwrap().query_row("PRAGMA main.freelist_count", [], |r| r.get::<_, i64>(0)).unwrap();
+        sql("CREATE TABLE filler (b BLOB); \
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) \
+             INSERT INTO filler SELECT zeroblob(8000) FROM n;").await;
+        assert!(!maybe_vacuum_bounded(&store, home.path(), u64::MAX).await, "a full file is left alone");
+        assert!(!home.path().join(".last-vacuum").exists(), "a skipped rewrite is not recorded as one");
+
+        sql("DROP TABLE filler;").await;
+        assert!(free() > 5000);
+        assert!(maybe_vacuum_bounded(&store, home.path(), u64::MAX).await, "a mostly empty file is shrunk");
+        assert_eq!(free(), 0);
     }
 
     /// The test above proves SQLITE's rule. It does NOT prove this module obeys
