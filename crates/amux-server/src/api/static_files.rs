@@ -424,6 +424,7 @@ mod clear_sw_landing_tests {
 
 pub(crate) mod app_ports;
 pub(crate) mod app_relay;
+pub mod viewer_sign;
 pub(crate) mod apps_origin;
 pub(crate) mod counted;
 pub(crate) mod domains;

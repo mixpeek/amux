@@ -46,7 +46,7 @@ pub(crate) fn on() -> bool {
     wanted() && customer_isolation::mode() == customer_isolation::Mode::Enforce
 }
 
-fn port() -> u16 {
+pub(crate) fn port() -> u16 {
     crate::environment::process(PORT_ENV).and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| crate::config::canonical_port().saturating_add(100))
 }
 

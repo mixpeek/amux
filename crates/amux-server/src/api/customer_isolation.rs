@@ -254,7 +254,7 @@ fn expand(hd: &Path, raw: &str) -> PathBuf {
     super::capabilities::normalize(&p)
 }
 
-fn safe_name(s: &str) -> String {
+pub(crate) fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
@@ -573,10 +573,27 @@ pub fn wrap_with(
                     }
                 }
             }
-            let args: Vec<String> = bwrap_args(&p).iter().map(|s| q(s)).collect();
+            // A network of its own (sealed_net.rs). Git and anything else run from outside this server get one with no way out.
+            let mut enter: Vec<String> = vec![];
+            let mut own_net = vec![];
+            if super::sealed_net::wanted() {
+                own_net.push("--unshare-net".to_string());
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    let ready = super::sealed_net::serve(home, lane).and_then(|()| std::env::current_exe().map_err(|e| e.to_string()));
+                    let exe = match ready {
+                        Ok(exe) => exe,
+                        Err(why) => return (Err(refusal_message(lane, &p.boundary.layer, &why)), Outcome::Refused(why), Some(p)),
+                    };
+                    enter = super::sealed_net::enter(&exe).iter().map(|s| q(s)).collect();
+                    let folder = super::sealed_net::folder(home, lane).to_string_lossy().into_owned();
+                    p.mounts.push(Mount { kind: "ro", path: super::sealed_net::INSIDE.into(), source: "this worker's ways out: amux, its model, the proxy".into(), from: Some(folder) });
+                    p.mounts.push(Mount { kind: "ro", path: exe.to_string_lossy().into_owned(), source: "amux's own program, which carries them".into(), from: None });
+                }
+            }
+            let args: Vec<String> = bwrap_args(&p).into_iter().chain(own_net).map(|s| q(&s)).collect();
             // The names go before bwrap starts: with them only unset inside, its first process still showed them all.
             let drop: String = secret_names(home, lane, relay).iter().map(|k| format!("-u {} ", q(k))).collect();
-            let cmd = format!("env {drop}bwrap {} -- /bin/sh -c {}", args.join(" "), q(inner));
+            let cmd = format!("env {drop}bwrap {} -- {}{}/bin/sh -c {}", args.join(" "), enter.join(" "), if enter.is_empty() { "" } else { " " }, q(inner));
             (Ok(Some(cmd)), Outcome::Wrapped { runner: "bwrap".into() }, Some(p))
         }
         Runner::Docker { image } => {
@@ -725,12 +742,76 @@ pub fn unsealed_refusal(lane: &str, what: &str) -> Option<String> {
     Some(format!("{lane} is inside a customer boundary, and {what} cannot be started inside one yet"))
 }
 
-/// Whether `lane` can see `raw` from inside its boundary. The server reads no other file for it.
-pub fn visible(home: &Path, lane: &str, raw: &str) -> bool {
+/// The most one file handed over by a sealed worker may hold: an email's attachments are smaller than this.
+const COPY_MAX: u64 = 64 * 1024 * 1024;
+
+/// This server's own copy of a file `lane` names in a request, taken now. Whoever approves the request and whatever is sent
+/// later get these bytes: the worker cannot change them, and a link it made leads nowhere (security, 2026-12-26: a link named
+/// report.pdf had the server read its database for a worker).
+pub fn take_copy(home: &Path, lane: &str, raw: &str) -> Result<PathBuf, String> {
     let work = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{lane}.env"))).get("CC_DIR")
         .map(|d| expand(&user_home(), d.trim().trim_matches('"')));
-    let Some(p) = work.and_then(|w| plan(home, lane, &w)) else { return false };
-    seen(&p, &expand(&user_home(), raw))
+    let p = work.and_then(|w| plan(home, lane, &w)).ok_or("this worker has no folder of its own")?;
+    // Beside the home's other folders and not in a hidden one: what is offered from there may be shown.
+    copy_for(&p, &expand(&user_home(), raw), &user_home().join("amux-sent").join(safe_name(lane)))
+}
+
+fn copy_for(p: &Plan, path: &Path, to: &Path) -> Result<PathBuf, String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    if !seen(p, path) {
+        return Err("it is not in a folder this worker has".into());
+    }
+    let name = path.file_name().ok_or("it is not a file")?;
+    let f = open_plainly(p, path)?;
+    let m = f.metadata().map_err(|e| e.to_string())?;
+    if !m.is_file() {
+        return Err("it is not a file (a folder cannot be handed over from inside a boundary)".into());
+    }
+    if m.len() > COPY_MAX {
+        return Err(format!("it is larger than {} MB", COPY_MAX >> 20));
+    }
+    let dir = to.join(ulid::Ulid::new().to_string());
+    let made = std::fs::create_dir_all(&dir).and_then(|()| {
+        let out = dir.join(name);
+        let mut w = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o400).open(&out)?;
+        // It may grow while it is read: never past the limit.
+        let n = std::io::copy(&mut f.take(COPY_MAX + 1), &mut w)?;
+        w.flush()?;
+        if n > COPY_MAX { Err(std::io::Error::other("it grew past the limit while it was read")) } else { Ok(out) }
+    });
+    made.map_err(|e| format!("it could not be copied: {e}"))
+}
+
+/// Open `path` for reading, one folder at a time from the outermost folder this worker was given, never through a link.
+fn open_plainly(p: &Plan, path: &Path) -> Result<std::fs::File, String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let root = p.mounts.iter().filter(|m| (m.kind == "rw" || m.kind == "ro") && m.from.is_none() && path.starts_with(&m.path))
+        .min_by_key(|m| Path::new(&m.path).components().count()).ok_or("it is not in a folder this worker has")?;
+    let rest = path.strip_prefix(&root.path).map_err(|e| e.to_string())?;
+    let mut parts = Vec::new();
+    for c in rest.components() {
+        match c {
+            std::path::Component::Normal(n) => parts.push(std::ffi::CString::new(n.as_bytes()).map_err(|_| "it has a name no file can have")?),
+            _ => return Err("its path is not a plain one".into()),
+        }
+    }
+    let last = parts.len().checked_sub(1).ok_or("it is a folder")?;
+    let mut at: OwnedFd = std::fs::File::open(&root.path).map_err(|e| e.to_string())?.into();
+    for (i, n) in parts.iter().enumerate() {
+        // O_NONBLOCK: a pipe with nobody writing would hold this request for ever.
+        let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | if i == last { libc::O_NONBLOCK } else { libc::O_DIRECTORY };
+        // SAFETY: `at` is an open folder, `n` a NUL-terminated name, and the result is checked before it is owned.
+        let fd = unsafe { libc::openat(at.as_raw_fd(), n.as_ptr(), flags) };
+        if fd < 0 {
+            let e = std::io::Error::last_os_error();
+            return Err(if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) { "a link is in its path".into() } else { e.to_string() });
+        }
+        // SAFETY: `fd` was just opened here and nothing else owns it.
+        at = unsafe { OwnedFd::from_raw_fd(fd) };
+    }
+    Ok(at.into())
 }
 
 fn seen(p: &Plan, path: &Path) -> bool {
@@ -738,8 +819,9 @@ fn seen(p: &Plan, path: &Path) -> bool {
     if ["/tmp", "/private/tmp", "/proc", "/dev"].iter().any(|t| path.starts_with(t)) && !p.mounts.iter().any(|m| m.kind == "rw" && path.starts_with(&m.path)) {
         return false;
     }
+    // In a folder it was given. What the whole machine shows (the system's own files) is not the worker's to hand over.
     p.mounts.iter().filter(|m| m.kind != "tmp" && path.starts_with(&m.path)).max_by_key(|m| Path::new(&m.path).components().count())
-        .is_none_or(|m| m.kind != "hide" && m.from.is_none())
+        .is_some_and(|m| m.kind != "hide" && m.from.is_none())
 }
 
 // ── Git ─────────────────────────────────────────────────────────────────────
@@ -798,12 +880,12 @@ fn git_places(cwd: &Path, args: &[String], env: &dyn Fn(&str) -> Option<String>)
     at.extend(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"].iter().filter_map(|k| env(k)).map(|v| cwd.join(v)));
     let mut out: Vec<PathBuf> = Vec::new();
     for p in at {
-        let p = std::fs::canonicalize(&p).unwrap_or_else(|_| super::capabilities::normalize(&p));
+        let p = really(&p);
         // A worktree's `.git` is a file naming the repository, which can be in a worker's folder when the worktree is not.
         for d in p.ancestors() {
             if let Ok(s) = std::fs::read_to_string(d.join(".git")) {
                 if let Some(g) = s.lines().find_map(|l| l.strip_prefix("gitdir:")) {
-                    out.push(super::capabilities::normalize(&d.join(g.trim())));
+                    out.push(really(&d.join(g.trim())));
                 }
             }
             if d.join(".git").exists() {
@@ -813,6 +895,56 @@ fn git_places(cwd: &Path, args: &[String], env: &dyn Fn(&str) -> Option<String>)
         out.push(p);
     }
     out
+}
+
+/// Where `p` is once every link in it is followed, as git will. What is not there yet is under the last folder that is.
+fn really(p: &Path) -> PathBuf {
+    let p = super::capabilities::normalize(p);
+    let mut missing = vec![];
+    let mut at = p.as_path();
+    loop {
+        if let Ok(r) = std::fs::canonicalize(at) {
+            return missing.iter().rev().fold(r, |r, n| r.join(n));
+        }
+        // A link to nothing is not a folder that is missing: what it names can appear later.
+        if std::fs::symlink_metadata(at).is_ok() {
+            return PathBuf::from("/dev/null/a-link-to-nothing");
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(up), Some(n)) => {
+                missing.push(n);
+                at = up;
+            }
+            _ => return p.clone(),
+        }
+    }
+}
+
+/// The checkout this server made for `lane`, from its own record (fanout_workspace.rs, in a folder no sandbox shows). One that
+/// is a link now, or has one in its path, is not the one that was made: a worker can write where some of them are.
+fn own_checkout(home: &Path, lane: &str) -> Option<PathBuf> {
+    let made = PathBuf::from(crate::fanout_workspace::load(home, lane)?.path);
+    (made.is_absolute() && made == super::capabilities::normalize(&made) && really(&made) == made).then_some(made)
+}
+
+/// What git in `lane`'s boundary needs beyond the lane's own plan, or why it may not run. A repository's files and git's
+/// arguments name places; neither decides what is opened (security, 2026-12-26).
+fn git_mounts(home: &Path, lane: &str, p: &Plan, places: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let has: Vec<PathBuf> = p.mounts.iter().filter(|m| (m.kind == "rw" || m.kind == "ro") && m.from.is_none()).map(|m| really(Path::new(&m.path))).collect();
+    let made = own_checkout(home, lane);
+    let mut add: Vec<PathBuf> = vec![];
+    for x in places {
+        if has.iter().any(|m| x.starts_with(m)) {
+            continue;
+        }
+        let Some(one) = made.as_ref().filter(|m| x.starts_with(m)) else {
+            return Err(format!("{} is not this worker's", x.display()));
+        };
+        if one.is_dir() && !add.contains(one) {
+            add.push(one.clone());
+        }
+    }
+    Ok(add)
 }
 
 /// The sealed worker that can write one of `places`, if any.
@@ -859,13 +991,19 @@ pub fn main_if_called() -> Option<i32> {
     let q = super::session_verbs::sh_quote;
     let line = std::iter::once(q(&git.to_string_lossy())).chain(args.iter().map(|a| q(a))).collect::<Vec<_>>().join(" ");
     // The probe is not repeated for every git command; a runner that is missing fails here, closed.
-    let (cmd, _, _) = wrap_with(&home, &lane, &cwd, &format!("exec {line}"), Mode::Enforce, &Runner::Bwrap, || {
-        let mut p = plan_in(&home, &lane, &cwd, &user_home(), &path)?;
-        // Where the command works, when that is not the worker's own folder (a worktree this server keeps).
-        p.mounts.extend(places.iter().filter(|x| x.is_dir() && **x != user_home() && !home.starts_with(x)).map(|x| Mount {
-            kind: "rw", path: x.to_string_lossy().into_owned(), source: "the repository this git command is about".into(), from: None }));
-        Some(p)
-    });
+    let own = super::session_verbs::EnvFile::load(&home.join("sessions").join(format!("{lane}.env"))).get("CC_DIR").map(|d| expand(&user_home(), d.trim().trim_matches('"')));
+    let made = own.and_then(|own| plan_in(&home, &lane, &own, &user_home(), &path)).ok_or_else(|| "it has no folder of its own".to_string())
+        .and_then(|p| git_mounts(&home, &lane, &p, &places).map(|add| (p, add)));
+    let (mut p, add) = match made {
+        Ok(x) => x,
+        Err(why) => {
+            eprintln!("verdict=customer_isolation_git_refused git in {lane}'s folder was not run: {why}");
+            return Some(126);
+        }
+    };
+    p.mounts.extend(add.into_iter().map(|x| Mount { kind: "rw", path: x.to_string_lossy().into_owned(), source: "the checkout this server keeps for it".into(), from: None }));
+    p.work_dir = really(&cwd).to_string_lossy().into_owned();
+    let (cmd, _, _) = wrap_with(&home, &lane, &cwd, &format!("exec {line}"), Mode::Enforce, &Runner::Bwrap, || Some(p));
     let Ok(Some(cmd)) = cmd else {
         eprintln!("git in {lane}'s folder was not run: it is inside a customer boundary that could not be entered");
         return Some(126);
@@ -1049,6 +1187,7 @@ pub fn report() -> Value {
         "workers_hold_no_model_key": super::model_relay::on(),
         // False while the line above is true: sealed workers have no model.
         "model_relay_listening": super::model_relay::listening(),
+        "workers_have_a_network_of_their_own": mode() == Mode::Enforce && super::sealed_net::wanted() && matches!(runner(), Runner::Bwrap),
         "holds": mode() == Mode::Enforce && super::worker_identity::mode() == super::worker_identity::Mode::Enforce
             && super::loopback_trust::mode() == super::worker_identity::Mode::Enforce,
         "needs": ["AMUX_CUSTOMER_ISOLATION=enforce", "AMUX_WORKER_IDENTITY=enforce", "AMUX_LOOPBACK_TRUST=enforce"],
@@ -1217,6 +1356,81 @@ mod tests {
         assert_eq!(whose(&plain, &["status"], &none), None);
     }
 
+    /// Security's recipe, 2026-12-26: a `.git` file or an argument that names a folder which is not the worker's.
+    #[test]
+    fn git_is_given_no_folder_because_a_file_or_an_argument_names_it() {
+        let f = setup();
+        let hd = std::fs::canonicalize(&f.hd).unwrap();
+        let home = std::fs::canonicalize(&f.home).unwrap();
+        let (own, other) = (hd.join("customers/contoso"), hd.join("customers/fabrikam"));
+        for d in [own.join("repo"), other.join("repo/.git"), home.join("sessions"), home.join("worktrees/w"), home.join("worktrees/x")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let p = plan_in(&home, "contoso", &own, &hd, "").unwrap();
+        let git = |cwd: &Path, args: &[&str]| git_mounts(&home, "contoso", &p, &git_places(cwd, &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &|_| None));
+        let dot = own.join("repo/.git");
+        std::fs::create_dir_all(&dot).unwrap();
+        assert_eq!(git(&own.join("repo"), &["status"]), Ok(vec![]), "its own repository needs nothing more");
+        // A checkout counts by this server's record of making it for this worker, not by where it is.
+        let record = |lane: &str, at: &Path| {
+            std::fs::create_dir_all(home.join("workspaces")).unwrap();
+            let w = crate::fanout_workspace::Workspace { repo: String::new(), path: at.to_string_lossy().into_owned(), branch: String::new(), base: String::new() };
+            std::fs::write(home.join("workspaces").join(format!("{lane}.json")), serde_json::to_vec(&w).unwrap()).unwrap();
+        };
+        assert!(git(&home.join("worktrees/w"), &["status"]).is_err(), "nobody made that one for it");
+        record("contoso", &home.join("worktrees/w"));
+        record("fabrikam", &home.join("worktrees/x"));
+        assert_eq!(git(&home.join("worktrees/w"), &["status"]), Ok(vec![home.join("worktrees/w")]));
+        assert!(git(&home.join("worktrees/x"), &["status"]).is_err(), "another worker's checkout");
+        assert!(git(&own.join("repo"), &["-C", &home.join("worktrees/x").to_string_lossy(), "status"]).is_err());
+        assert!(git(&own.join("repo"), &["clone", &other.join("repo").to_string_lossy()]).is_err());
+        assert!(git(&own.join("repo"), &["-C", &home.join("sessions").to_string_lossy(), "status"]).is_err());
+        assert!(git(&own.join("repo"), &["-C", &home.join("worktrees").to_string_lossy(), "status"]).is_err());
+        std::fs::remove_dir(&dot).unwrap();
+        // Named plainly, and through a link whose own path looks like the worker's.
+        std::os::unix::fs::symlink(home.join("sessions"), own.join("looks-mine")).unwrap();
+        std::os::unix::fs::symlink(hd.join("not-there-yet"), own.join("later")).unwrap();
+        for at in [other.join("repo/.git"), home.join("sessions"), own.join("looks-mine"), own.join("later"), own.join("later/x"), "/run".into(), home.join("worktrees"), home.join("worktrees/x")] {
+            std::fs::write(&dot, format!("gitdir: {}\n", at.display())).unwrap();
+            assert!(git(&own.join("repo"), &["status"]).is_err(), "{}", at.display());
+        }
+        // Its own checkout, in a folder it can write, swapped for a link after it was made.
+        std::fs::remove_file(&dot).unwrap();
+        let mine = own.join(".worktrees/contoso");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.join("sessions"), &mine).unwrap();
+        record("contoso", &mine);
+        assert!(git(&mine, &["status"]).is_err(), "the recorded path leads somewhere else now");
+        assert_eq!(own_checkout(&home, "contoso"), None);
+    }
+
+    /// Security's test, 2026-12-26: a link called report.pdf, and a file changed after it was approved.
+    #[test]
+    fn a_file_a_worker_hands_over_is_copied_then_and_a_link_is_refused() {
+        let f = setup();
+        let hd = std::fs::canonicalize(&f.hd).unwrap();
+        let home = std::fs::canonicalize(&f.home).unwrap();
+        let own = hd.join("customers/contoso");
+        std::fs::create_dir_all(own.join("out")).unwrap();
+        let p = plan_in(&home, "contoso", &own, &hd, "").unwrap();
+        let sent = hd.join("amux-sent/contoso");
+        std::fs::write(home.join("amux.db"), "the server's").unwrap();
+        std::fs::write(own.join("out/report.pdf"), "as approved").unwrap();
+        let got = copy_for(&p, &own.join("out/report.pdf"), &sent).unwrap();
+        std::fs::remove_file(own.join("out/report.pdf")).unwrap();
+        std::os::unix::fs::symlink(home.join("amux.db"), own.join("out/report.pdf")).unwrap();
+        assert_eq!((std::fs::read_to_string(&got).unwrap().as_str(), got.file_name().unwrap().to_str().unwrap()), ("as approved", "report.pdf"));
+        assert!(got.starts_with(&sent) && !seen(&p, &got), "its worker cannot name the copy");
+        std::os::unix::fs::symlink(&home, own.join("dir")).unwrap();
+        std::os::unix::fs::symlink(own.join("out"), own.join("even-its-own")).unwrap();
+        std::fs::write(own.join("out/ok.txt"), "x").unwrap();
+        for (at, why) in [(own.join("out/report.pdf"), "link"), (own.join("dir/amux.db"), "link"), (own.join("even-its-own/ok.txt"), "link"), (own.join("out"), "not a file"),
+            (own.join("out/../../fabrikam/x"), "not in a folder"), (home.join("amux.db"), "not in a folder"), ("/etc/hosts".into(), "not in a folder"), (own.join("none"), "No such file"), (own.clone(), "folder")] {
+            let said = copy_for(&p, &super::super::capabilities::normalize(&at), &sent).unwrap_err();
+            assert!(said.contains(why), "{}: {said}", at.display());
+        }
+    }
+
     #[test]
     fn a_folder_grant_is_mounted_and_two_boundaries_get_different_tmps() {
         let f = setup();
@@ -1258,6 +1472,7 @@ mod tests {
         let cmd = r.unwrap().unwrap();
         assert!(cmd.starts_with("env -u ") && cmd.contains(" bwrap ") && cmd.ends_with("claude --x'"), "{cmd}");
         assert!(cmd.contains("-u DBUS_SESSION_BUS_ADDRESS ") && cmd.contains("--tmpfs /run"), "{cmd}");
+        assert!(cmd.contains(" --unshare-net -- /bin/sh -c "), "outside the server there is no way out at all: {cmd}");
         assert_eq!(o, Outcome::Wrapped { runner: "bwrap".into() });
         // Its model through the relay, and nothing the account signs in with: not in its settings' environment either.
         let sign_in = f.hd.join(".claude/.credentials.json");
@@ -1274,6 +1489,23 @@ mod tests {
             &Runner::Unavailable("bwrap is not installed".into()), pl);
         assert!(r.unwrap_err().contains("refusing to start contoso"));
         assert!(matches!(o, Outcome::Refused(_)));
+    }
+
+    /// Security, 2026-12-26: a sealed worker called the customer's app on loopback and said it was the owner.
+    #[tokio::test]
+    async fn a_sealed_worker_has_a_network_of_its_own_with_its_own_sockets_and_nobody_elses() {
+        let f = setup();
+        let start = |lane: &str| wrap_with(&f.home, lane, &f.hd.join("customers/contoso"), "claude", Mode::Enforce, &Runner::Bwrap,
+            || plan_in(&f.home, "contoso", &f.hd.join("customers/contoso"), &f.hd, ""));
+        let (r, _, p) = start("contoso");
+        let (cmd, p) = (r.unwrap().unwrap(), p.unwrap());
+        assert!(cmd.contains(" --unshare-net -- ") && cmd.contains(" sealed-net /run/amux-net ") && cmd.contains(" -- /bin/sh -c "), "{cmd}");
+        let own = super::super::sealed_net::folder(&f.home, "contoso");
+        assert!(own.join("api").exists() && own.join("model").exists() && own.join("proxy").exists());
+        let at: Vec<_> = p.mounts.iter().filter(|m| m.origin().contains("/net/") || m.path == "/run/amux-net").collect();
+        assert!(at.len() == 1 && at[0].kind == "ro" && at[0].origin() == own.to_string_lossy(), "{at:?}");
+        let other = start("fabrikam").0.unwrap().unwrap();
+        assert!(!other.contains(&*own.to_string_lossy()) && other.contains("/net/fabrikam"), "{other}");
     }
 
     #[test]
