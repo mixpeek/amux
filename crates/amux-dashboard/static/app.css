@@ -3700,7 +3700,18 @@
        worker's card above the peek header). Content position is unchanged:
        before, top:inset + padding 6px = inset+6; now top:0 + padding-top
        inset+6 = inset+6. The opaque var(--bg) now covers the carve. */
-    #peek-overlay { padding: var(--space-1-5); top: 0; padding-top: calc(var(--space-1-5) + env(safe-area-inset-top, 0px)); }
+    /* The status bar's inset already sits below the clock, so the header starts
+       AT the inset on a notched phone and 6px down on a flat one, not 6px below
+       the inset (owner, 2026-12-26: an empty band between the clock and the
+       worker header). */
+    #peek-overlay { padding: var(--space-1-5); top: 0; padding-top: max(var(--space-1-5), env(safe-area-inset-top, 0px)); }
+    /* The Back button keeps its 44px tap target but no longer sets the title
+       row's height: -6px above and below makes it count as 32px in the row, the
+       extra reaching into the inset above and the gap below (the row clips only
+       sideways, index.html). Before, the 44px row left 12px of nothing above
+       the 21px badges, and with the padding above that was the band
+       peek-inset-report measured (title_row.top - env_top). */
+    #peek-title-row > .nav-back-btn { margin-block: calc(-1 * var(--space-1-5)); }
     #peek-overlay .overlay-header { padding-bottom: 0 !important; gap: var(--space-0-5) !important; margin-bottom: var(--space-0-5); }
     /* The task row is SHOWN on a phone now, compact and wrapping (owner,
        2026-10-16: "make sure i can see the full task name of a worker on the

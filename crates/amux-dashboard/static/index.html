@@ -3791,7 +3791,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Peek overlay -->
 <div id="peek-overlay" class="overlay" hidden inert aria-hidden="true">
   <div class="overlay-header" style="flex-direction:column;gap:var(--space-1);padding-bottom:var(--space-1-5);">
-    <div id="peek-title-row" style="display:flex;align-items:center;justify-content:center;gap:var(--space-2);min-width:0;width:100%;overflow:hidden;">
+    <div id="peek-title-row" style="display:flex;align-items:center;justify-content:center;gap:var(--space-2);min-width:0;width:100%;overflow-x:clip;overflow-y:visible;">
       <!-- `flex: 0 1 auto` — SHRINK BUT DO NOT GROW, plus min-width:0.
            min-width:0 is what makes the ellipsis fire at all: a flex item will
            not shrink below its content width without it, so the name did not

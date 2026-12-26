@@ -27609,9 +27609,17 @@ function _vvTick() {
 }
 // Mark Safari-in-a-tab on iPhone (not the installed PWA) so CSS can keep
 // bottom controls clear of Safari's tap-stealing toolbar zone.
+// The iOS app (ios/AmuxApp, a WKWebView) is NOT Safari: it has an iPhone user
+// agent and no navigator.standalone, so it was marked as a Safari tab and the
+// composer padded max(32px, the full 34px inset) under Send. That was the empty
+// band below the composer the owner reported on 2026-12-22 and again on
+// 2026-12-26: the 20px rule from 242c70347 never applied in the app. The app
+// adds "AmuxApp/<build>" to its user agent (WebView.swift) and has no Safari
+// toolbar to clear. _peekInsetReport sends safari_tab so this shows in the log.
 (function() {
   try {
-    if (/iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone) {
+    if (/iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone
+        && !/\bAmuxApp\b/.test(navigator.userAgent)) {
       const apply = () => document.body && document.body.classList.add('safari-tab');
       if (document.body) apply(); else document.addEventListener('DOMContentLoaded', apply);
     }
@@ -57526,6 +57534,13 @@ function _peekInsetReport(reason) {
       tabs: box(overlay && overlay.querySelector('.peek-tabs')),
       body_el: box(document.getElementById('peek-body')),
       composer: box(document.getElementById('peek-cmd-input')),
+      // The two rules the 2026-12-26 bands came from: the composer bar's bottom
+      // padding (body.safari-tab raised it to the full inset in the iOS app) and
+      // the title row's height (the 44px Back button set it).
+      cmd_bar: box(overlay && overlay.querySelector('.peek-cmd-bar')),
+      title_row: box(document.getElementById('peek-title-row')),
+      safari_tab: !!(document.body && document.body.classList.contains('safari-tab')),
+      in_app: /\bAmuxApp\b/.test(navigator.userAgent || ''),
       // THE NUMBER THE REPORT EXISTS FOR: how much empty space sits between the
       // carve and the first thing a reader sees.
       gap_above_header: (() => {
