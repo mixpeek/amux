@@ -11,7 +11,7 @@ follows its group or the global setting again.
 
 ## Where to set it
 
-- **Metrics > Resources:** every running worker's row has its priority and where it comes
+- **Metrics > Workers:** every running worker's row has its priority and where it comes
   from. High workers are listed first.
 - **The worker's ⋯ menu:** Priority.
 - **The worker's Configurations > Resources:** Priority.
@@ -26,6 +26,8 @@ change it", 2 hours, or the next 8 AM on the device you set it from.
 | CPU (`tool_host.rs`) | nice 0 | nice 10 with utility QoS; nice 15 on the efficiency cores | they always run, slower |
 | The build line (`safe-cargo.sh`) | goes next, ahead of land gates | yield to anyone better who is waiting | each build yields 30 min at most |
 | The land gate line (`amux land`) | ahead of every gate that came in the last 6 h | gates that come up to 1 h (Low) or 2 h (Background) later may pass | once a gate has waited longer than that gap, nothing passes it |
+| The line for main (`amux land`, any repository) | as if it came 6 h earlier; an approved `--priority` gate fix still goes first | as if it came 1 h (Low) or 2 h (Background) later | after a real wait of 4 h any ticket moves up |
+| Model turns (`runtime_jobs/turn_pace.rs`) | never slowed | a wait after each tool call: 10 s (Low), 30 s (Background), never over 60 s. Automated messages and other workers' messages arrive together, every 5 min or every 15 min, never longer | Low and Normal only while a starred worker works; the owner's messages never wait |
 | The runner pool's next round (`land_gate.py`) | leads the round | the same rule | the same rule |
 
 Every reorder says who passed whom and why: `verdict=cargo_yields_to_priority`,
@@ -35,13 +37,49 @@ Every reorder says who passed whom and why: `verdict=cargo_yields_to_priority`,
 - The deploy build has a turn of its own and is not affected.
 - A Low worker's land gate builds as Normal. It already holds one of the machine's few
   gate slots, and slowing it there would hold up the gates behind it.
-- Not reordered: the precheck line and the queue for main itself, which has its own
-  `--priority`.
+- Not reordered: the precheck line.
 - `AMUX_CARGO_PRIORITY=0` on a build, or `AMUX_LAND_GATE_PRIORITY=0` on a land, opts that
   one out.
 
 The server reads the setting in `tool_host::priority_setting`. The scripts read it in
 `scripts/worker_priority.py`. Both are tested against `scripts/worker-priority-cases.json`.
+
+## Starred workers and the rest
+
+Owner, 2026-12-25: prioritize some workers, and the others give way by themselves, without
+each new worker taking a slice from the starred ones. So there are two pools. Starred workers
+(`high`) are guaranteed `AMUX_STAR_SHARE` percent (60); everyone else, however many, divides
+the rest, and has all of it while no starred worker is working
+(`runtime_jobs/star_share.rs`).
+
+| Resource | What the share does |
+|---|---|
+| Tokens | The whole is what is left of the accounts' weekly allowance. Others slow further as it nears what the starred workers need until the accounts reset, at most the share |
+| CPU | macOS has no percentage. While a starred worker waits for a core, others' commands run on the slow cores, and go back 10 minutes after it last waited. Builds, land gates and pushes stay, since others queue behind them |
+| Memory | Not split. Slowing a worker gives none back, and nothing is stopped for it |
+| Disk | Speed follows the slow cores. Space keeps its limit per worker: a full disk stops the starred ones too |
+
+Set in Metrics > Workers: the star on a row, the share above the table, and a row opens to that
+worker's settings. "Reset all" clears `RESET_KEYS` at every scope through `PUT /api/scope`, so each
+write is checked and in the ledger. `AMUX_STAR_SHARE=0` turns the split off; `AMUX_STAR_CORES=0`
+turns off the core half. Log: `star_share_tokens`, `star_share_cores_given`,
+`star_share_cores_returned`.
+
+## Turns
+
+Tokens are spent per step: every tool call sends the whole context again. So there are two
+savings. Held messages arrive in one turn instead of one turn each, which spends less. The
+wait after each step only spreads the same work over more time.
+
+- Not held: the owner's messages and answers, a High worker's messages, a resume after a usage
+  limit, a compaction. The list of what can wait is `HELD_GUARDS`.
+- For 10 minutes after the owner writes to a worker, its steps are not slowed.
+- The step wait is a Claude hook (`scripts/hooks/turn-pace.sh`). Codex and Gemini workers get
+  the message half only. An isolated worker's steps are not slowed.
+- `AMUX_TURN_PACE=0` turns it off, `AMUX_TURN_PACE_STEP_S` and `AMUX_TURN_PACE_EVERY_S` change the
+  numbers, each for a worker, a group or everyone.
+- Log: `turn_pace_changed`, `turn_pace_released`, `land_line_priority`.
+- It does not reserve usage: the account's limit is still shared by every worker on it.
 
 ## When it does not reach a worker
 

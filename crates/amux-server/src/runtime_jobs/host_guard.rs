@@ -1273,6 +1273,7 @@ async fn tick() {
                 let m = memory_holders_tick(&procs, &panes, std::process::id());
                 let starts = super::process_starts::sample(&procs, &panes);
                 let prof = super::host_profile::sample(&procs, &panes);
+                super::star_share::cores(&procs, &panes, &prof.workers);
                 (rw, Some(u), m, res, starts, Some(prof))
             }
             None => ((vec![], 0), None, None, None, None, None),

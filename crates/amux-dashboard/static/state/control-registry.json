@@ -8796,6 +8796,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scopeEnvPut": {
+      "kind": "command._scopeEnvPut",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scopeLoad": {
       "kind": "command._scopeLoad",
       "feedback_required": true,
@@ -9224,6 +9230,12 @@
     },
     "_standingApprovalRevoke": {
       "kind": "command._standingApprovalRevoke",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_starShareSet": {
+      "kind": "command._starShareSet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -10646,6 +10658,12 @@
     },
     "_workerPriorityPick": {
       "kind": "command._workerPriorityPick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workerResetAll": {
+      "kind": "command._workerResetAll",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

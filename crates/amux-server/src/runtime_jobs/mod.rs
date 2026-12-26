@@ -123,6 +123,7 @@ pub mod group_expiry;
 pub mod schedule_check;
 pub mod schedule_lifecycle;
 pub mod episodes;
+pub mod star_share;
 pub mod status_history;
 pub mod storage;
 pub mod trace_archive;
@@ -132,6 +133,7 @@ pub mod tools_sync;
 pub mod telegram_poll;
 pub mod token_ledger;
 pub mod tunnel;
+pub mod turn_pace;
 pub mod worker_resources;
 
 pub use scheduler::{

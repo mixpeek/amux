@@ -375,6 +375,12 @@ async fn tick(state: AppState) {
     if snapshots.is_empty() {
         return;
     }
+    *last_tick().lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), snapshots.clone()));
+
+    let (st, names) = (state.clone(), snapshots.iter().map(|s| s.session.clone()).collect::<Vec<_>>());
+    if let Err(error) = tokio::task::spawn_blocking(move || super::turn_pace::refresh(&st, &names)).await {
+        tracing::warn!(job = JOB, %error, verdict = "turn_pace_refresh_failed", "the last turn pace stays in force");
+    }
 
     let max_rss = global_max_rss_mb();
     for s in &snapshots {
@@ -415,9 +421,22 @@ pub fn spawn(state: AppState) -> super::PeriodicTask {
     })
 }
 
-/// Live snapshot for the API.
+/// The last tick's sample and when it was taken.
+type LastTick = std::sync::Mutex<Option<(std::time::Instant, Vec<WorkerSnapshot>)>>;
+
+fn last_tick() -> &'static LastTick {
+    static L: LastTick = LastTick::new(None);
+    &L
+}
+
+/// The tick's sample when it is current, else a new one, which starts two `ps`
+/// and a tmux and made each open of the page wait about a second.
 pub fn latest() -> Vec<WorkerSnapshot> {
-    sample_workers()
+    let held = last_tick().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match held {
+        Some((at, s)) if at.elapsed().as_secs() <= tick_secs() + 15 => s,
+        _ => sample_workers(),
+    }
 }
 
 /// The concurrent-worker cap, for board_drive and the API.

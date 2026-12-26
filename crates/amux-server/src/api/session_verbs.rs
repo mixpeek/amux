@@ -15528,7 +15528,8 @@ pub(crate) async fn deliver_automated(
 
     // Age 0: a fire is new, so it is never overdue yet — the deadline belongs to
     // the steering loop, which re-evaluates it every tick with the real age.
-    let decision = steer_delivery_for(state, name, 0.0).await;
+    let held = crate::runtime_jobs::turn_pace::hold(name, guard, "");
+    let decision = if held.is_some() { SteerDelivery::Hold } else { steer_delivery_for(state, name, 0.0).await };
     if decision == SteerDelivery::AtBoundary {
         // `from_steering = true` makes the callee REFUSE rather than type into a
         // turn that started between the gate and the send. A lost race then
@@ -15558,6 +15559,7 @@ pub(crate) async fn deliver_automated(
         let mut queue_id = None;
         let (ok, msg) = send_text_inner(state, name, text, mode, &mut queue_id).await;
         if ok {
+            crate::runtime_jobs::turn_pace::delivered(name, guard, "");
             return classify(ok, msg);
         }
         tracing::info!(
@@ -15573,7 +15575,10 @@ pub(crate) async fn deliver_automated(
     // "queued" would be the exact false belief this whole path exists to stop.
     match steer_enqueue(state, name, text, guard, "").await {
         Ok(queue_id) => AutoDelivery {
-            message: format!("queued (steering) — delivers to '{name}' at its next turn boundary"),
+            message: match held {
+                Some(why) => format!("queued (steering) for '{name}': {why}"),
+                None => format!("queued (steering) — delivers to '{name}' at its next turn boundary"),
+            },
             submitted: None,
             submission: "deferred",
             queue_id: Some(queue_id),
@@ -27466,6 +27471,13 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
         if delivered_lanes.contains(&session) {
             continue; // this lane already got its one delivery this tick
         }
+        // A lower-priority worker's automated and peer messages wait and go out
+        // together (runtime_jobs/turn_pace.rs). `continue` before the lane is
+        // marked, so the owner's message behind this one still goes now.
+        if crate::runtime_jobs::turn_pace::hold(&session, &guard, &sender).is_some() {
+            skip(&session, &id, crate::runtime_jobs::turn_pace::HELD_REASON);
+            continue;
+        }
         // VOID A STALE AUTO-PICKUP (AMUX-3052) before any per-lane gating, so a
         // pickup for a card that was closed after the claim is dropped even if
         // the lane is momentarily unreachable. The claim is an atomic CAS on
@@ -27759,7 +27771,12 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
             }
         }
         let age = now_f64() - due_at;
-        let decision = steer_delivery_for(state, &session, age).await;
+        // The rest of a slowed worker's batch joins the turn its first message
+        // started, by the same paste an overdue message uses. Claude only: a
+        // paste interrupts other providers (steer_background_ceiling).
+        let joins = crate::runtime_jobs::turn_pace::joins_batch(&session, &guard, &sender, queued_at)
+            && provider_of(&parse_env(&session)) == "claude";
+        let decision = steer_delivery_for(state, &session, if joins { age.max(steer_max_age_s()) } else { age }).await;
         let mid_turn = match decision {
             SteerDelivery::Hold => {
                 let reason = if age >= steer_max_age_s() {
@@ -27839,6 +27856,7 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
             }
             continue; // NEXT ROW for this lane, not the next lane
         }
+        crate::runtime_jobs::turn_pace::delivered(&session, &guard, &sender);
         // Logged only once the send was accepted, so the line means what it
         // says (#567): it used to fire before the send, and a row refused on
         // every pass logged "delivered" 366 times in 80 minutes.
@@ -28064,13 +28082,13 @@ fn stall_log_first_this_bucket(key: &str, bucket: i64) -> bool {
 /// lane whose recorded skip reason changed inside one hour bucket produced no
 /// new warning — the key did not include the value the human actually reads,
 /// which made a change in it invisible by construction.
-/// A queue held by design rather than stalled: a rate limit, or a pause the
-/// owner set (the sender was already told "queued while paused" at send time).
+/// A queue held by design rather than stalled: a rate limit, a lower priority
+/// (runtime_jobs/turn_pace.rs), or a pause the owner set (the sender was already told "queued while paused" at send time).
 /// 2026-10-06: ten paused lanes logged "STALLED" 8 times an hour each, which
 /// made the hourly delivery count, the instrument that finds real stalls,
 /// read as a fleet-wide fault.
 fn is_designed_hold(cond: &str) -> bool {
-    matches!(cond, "rate-limited" | "paused")
+    matches!(cond, "rate-limited" | "paused" | "low-priority")
 }
 
 fn stall_dedupe_key(session: &str, cond: &str, last_skip: &str) -> String {
@@ -28138,6 +28156,8 @@ async fn warn_on_stalled_lanes(state: &AppState) {
         }
         let cond = blocked.unwrap_or(if draft_hold {
             "composer-draft"
+        } else if reason == crate::runtime_jobs::turn_pace::HELD_REASON {
+            "low-priority"
         } else if is_rate_limit_hold(&reason) {
             // The send path's own usage-limit hold: a designed wait, the same
             // condition the queue gate names, not a stall.
@@ -28620,18 +28640,18 @@ pub async fn steer_deliver_for_session(state: &AppState, session: &str) -> bool 
     // whole queue, which is how amux-rust accumulated 10 messages over 229
     // minutes while this function ran on every idle report and did nothing.
     // A scheduled row waits for its time (STEER_DUE_AT_SQL), boundary or not.
-    let rows: Vec<(String, String, f64, f64)> = state
+    let rows: Vec<(String, String, f64, f64, String, String)> = state
         .store
         .read()
         .ok()
         .and_then(|conn| {
             conn.prepare(&format!(
-                "SELECT id, text, {STEER_DUE_AT_SQL}, COALESCE(deliver_at,0) \
+                "SELECT id, text, {STEER_DUE_AT_SQL}, COALESCE(deliver_at,0), COALESCE(guard,''), COALESCE(sender,'') \
                  FROM steering_queue WHERE session=?1 AND delivering_since IS NULL \
                  AND COALESCE(deliver_at,0) <= ?2 ORDER BY queued_at ASC",
             ))
             .and_then(|mut st| {
-                st.query_map(rusqlite::params![&session_s, now_f64()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                st.query_map(rusqlite::params![&session_s, now_f64()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
                     .map(|it| it.flatten().collect::<Vec<_>>())
             })
             .ok()
@@ -28661,7 +28681,11 @@ pub async fn steer_deliver_for_session(state: &AppState, session: &str) -> bool 
     let mut text = String::new();
     let mut sent = None;
     let mut was_mid_turn = false;
-    for (rid, rtext, queued_at, deliver_at) in rows {
+    for (rid, rtext, queued_at, deliver_at, rguard, rsender) in rows {
+        if crate::runtime_jobs::turn_pace::hold(session, &rguard, &rsender).is_some() {
+            skip(session, &rid, crate::runtime_jobs::turn_pace::HELD_REASON);
+            continue;
+        }
         if deliver_at > 0.0 && first_in_window("steer_scheduled_due", &rid, 3600.0) {
             tracing::info!(session, delivery_id = %rid, measured = true, n_considered = 1,
                 late_s = (now_f64() - deliver_at) as i64, mid_turn = false,
@@ -28681,6 +28705,7 @@ pub async fn steer_deliver_for_session(state: &AppState, session: &str) -> bool 
             continue;
         };
         if ok {
+            crate::runtime_jobs::turn_pace::delivered(session, &rguard, &rsender);
             id = rid;
             text = rtext;
             was_mid_turn = mid;
@@ -35040,10 +35065,26 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         }
     } else {
         let peer = if !origin.is_empty() && origin != name && !speaks_for_owner(&origin) { origin.clone() } else { String::new() };
-        let (result, parked_id) =
-            PEER_SENDER.scope(peer, send_text_with_queue_id(state, name, &text, defer_busy, send_origin)).await;
-        queue_id = parked_id;
-        result
+        // A stopped worker is started by the send itself, so only a running one waits.
+        let held = if peer.is_empty() || text.trim_start().starts_with('/') { None }
+            else { crate::runtime_jobs::turn_pace::hold(name, "", &peer) };
+        if let (Some(why), true) = (held, is_running(name).await) {
+            match steer_enqueue(state, name, &text, "deferred-automation", &peer).await {
+                Ok(id) => {
+                    queue_id = Some(id);
+                    (true, format!("queued (steering): {why}"))
+                }
+                Err(reason) => (false, block_reason_refused(reason, name)),
+            }
+        } else {
+            let (result, parked_id) =
+                PEER_SENDER.scope(peer.clone(), send_text_with_queue_id(state, name, &text, defer_busy, send_origin)).await;
+            queue_id = parked_id;
+            if result.0 && queue_id.is_none() {
+                crate::runtime_jobs::turn_pace::delivered(name, "", &peer);
+            }
+            result
+        }
     };
     let no_effect = ok && msg == "no suggestion found";
     // The cmd_history row this send recorded, returned as `history_id` so a

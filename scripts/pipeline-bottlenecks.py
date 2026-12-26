@@ -900,6 +900,10 @@ def main():
                 arrived = int(now // 1e9 * 1e9 + int(t[3:12]))
             else:
                 arrived = int(t[:12])
+                # Line 8 is a worker priority's head start: the name is that much early.
+                with open(os.path.join(qd, t), errors="replace") as f:
+                    head = (f.read().split("\n") + [""] * 8)[7]
+                arrived += int(head) if head.lstrip("-").isdigit() else 0
             waits.append((now - arrived) / 60)
             # Stale = the ticket records an older LAND_BEHAVIOR_VERSION than
             # the installed CLI. Install time moved on every install, lint-only

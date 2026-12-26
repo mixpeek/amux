@@ -51,7 +51,7 @@ const CLAUDE_HOOK_EVENTS: &[&str] = &[
 ];
 
 /// `shlex.quote`, so the command is byte-identical to what install.sh writes.
-fn sh_word(s: &str) -> String {
+pub(crate) fn sh_word(s: &str) -> String {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b)) {
         s.to_string()
     } else {
@@ -125,12 +125,18 @@ pub(crate) fn ensure_claude_hooks(settings: &Path, script: &Path) -> std::io::Re
         }
         slot.as_array_mut().expect("array").push(group);
     }
+    write_settings(settings, &data)?;
+    Ok(true)
+}
+
+/// Replace Claude's settings file in one step, keeping its mode.
+fn write_settings(settings: &Path, data: &Value) -> std::io::Result<()> {
     if let Some(dir) = settings.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = settings.with_extension(format!("status-hook-{}.tmp", ulid::Ulid::new()));
+    let tmp = settings.with_extension(format!("amux-{}.tmp", ulid::Ulid::new()));
     let result = (|| {
-        std::fs::write(&tmp, serde_json::to_string_pretty(&data).unwrap_or_default() + "\n")?;
+        std::fs::write(&tmp, serde_json::to_string_pretty(data).unwrap_or_default() + "\n")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -142,8 +148,7 @@ pub(crate) fn ensure_claude_hooks(settings: &Path, script: &Path) -> std::io::Re
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    result?;
-    Ok(true)
+    result
 }
 
 /// The tools amux denies every Claude on the host. The Artifact tool publishes to
@@ -180,24 +185,7 @@ pub(crate) fn ensure_claude_denies(settings: &Path) -> std::io::Result<bool> {
             data["permissions"]["deny"].as_array_mut().expect("array").push(json!(t));
         }
     }
-    if let Some(dir) = settings.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = settings.with_extension(format!("deny-{}.tmp", ulid::Ulid::new()));
-    let result = (|| {
-        std::fs::write(&tmp, serde_json::to_string_pretty(&data).unwrap_or_default() + "\n")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(settings).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600);
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
-        }
-        std::fs::rename(&tmp, settings)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result?;
+    write_settings(settings, &data)?;
     Ok(true)
 }
 
@@ -218,6 +206,19 @@ pub(crate) fn ensure_claude_hooks_here() {
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, measured = false, n_considered = 1, verdict = "claude_status_hooks_install_failed",
             settings = %settings.display(), "could not register the status observer; Claude workers will read unknown"),
+    }
+    let paced = std::fs::read_to_string(&settings).and_then(|t| serde_json::from_str::<Value>(&t).map_err(std::io::Error::from))
+        .and_then(|mut data| {
+            let changed = crate::runtime_jobs::turn_pace::register(&mut data, &home);
+            if changed { write_settings(&settings, &data)?; }
+            Ok(changed)
+        });
+    match paced {
+        Ok(true) => tracing::info!(measured = true, n_considered = 1, verdict = "claude_turn_pace_hook_installed",
+            settings = %settings.display(), "lower-priority workers now wait between steps"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, measured = false, n_considered = 1, verdict = "claude_turn_pace_hook_install_failed",
+            settings = %settings.display(), "could not register the turn pace hook; lower-priority workers are not slowed between steps"),
     }
     match ensure_claude_denies(&settings) {
         Ok(true) => tracing::warn!(measured = true, n_considered = 1, verdict = "claude_tool_denies_installed",

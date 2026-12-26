@@ -965,6 +965,11 @@ async fn async_main() {
         tracing::warn!(%error, measured = false, n_considered = 1, verdict = "native_status_observer_startup_install_failed",
             "passive observer could not be installed at startup; status_history's tick will retry");
     }
+    // Before the hook is registered, so no worker is pointed at a missing file.
+    if let Err(error) = runtime_jobs::turn_pace::install(&config::amux_home()) {
+        tracing::warn!(%error, measured = false, n_considered = 1, verdict = "turn_pace_install_failed",
+            "the turn pace hook and land's priority reader could not be written");
+    }
     api::native_status::ensure_claude_hooks_here();
     // AMUX-3761: a durable record of WHICH RULE decided each lane's status,
     // so "was that badge accurate?" is answerable after the screenshot arrives.

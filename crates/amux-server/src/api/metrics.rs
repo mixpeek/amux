@@ -726,41 +726,21 @@ fn descendants_of(root: u64, children: &std::collections::HashMap<u64, Vec<u64>>
     out
 }
 
+/// Each worker terminal's first pane pid, from ONE tmux call. A call per worker
+/// took 0.4 s each at load 100, so 61 of them were most of the 8 to 10 s the
+/// Metrics page took to open (owner, 2026-12-25: "it takes forever to load").
 fn tmux_session_pids() -> std::collections::HashMap<String, u64> {
+    pane_pids(&cmd_output("tmux", &["list-panes", "-a", "-F", "#{session_name} #{window_active} #{pane_pid}"]).unwrap_or_default())
+}
+
+/// The first pane of each amux session's active window. Pure.
+fn pane_pids(text: &str) -> std::collections::HashMap<String, u64> {
     let mut map = std::collections::HashMap::new();
-    let Some(out) = cmd_output(
-        "tmux",
-        &["list-sessions", "-F", "#{session_name} #{session_id}"],
-    ) else {
-        return map;
-    };
-    for line in out.lines() {
-        let name = line.split_whitespace().next().unwrap_or("").to_string();
-        if !name.starts_with("amux-") {
-            continue;
-        }
-        // Get pane PID for this session.
-        //
-        // pane_target(), not a hand-spelled `={name}`: this is a PANE-level
-        // command, and the helper's trailing colon is load-bearing — `={name}`
-        // names the session, `={name}:` names its ACTIVE WINDOW. Without it
-        // `list-panes` can report a different window's pane, so the pid we
-        // cache here would belong to the wrong process.
-        //
-        // Caught by tests/tmux_target_audit.rs, which exists precisely because
-        // a non-exact or wrong-level `-t` lands in a sibling session's pane
-        // whenever the exact session is briefly absent.
-        // Bound as `pt` rather than inlined: the audit matches the -t argument
-        // TEXTUALLY against the sanctioned binding names, so an inline call —
-        // even the correct one — reads as hand-spelled. Keeping the convention
-        // is what lets a grep-shaped check stay reliable.
-        let pt = crate::backend::tmux::pane_target(&name);
-        if let Some(pane_out) = cmd_output("tmux", &["list-panes", "-t", &pt, "-F", "#{pane_pid}"])
-        {
-            if let Some(pid_s) = pane_out.lines().next() {
-                if let Ok(pid) = pid_s.trim().parse::<u64>() {
-                    map.insert(name, pid);
-                }
+    for line in text.lines() {
+        let mut f = line.split_whitespace();
+        if let (Some(name), Some("1"), Some(Ok(pid))) = (f.next(), f.next(), f.next().map(str::parse)) {
+            if name.starts_with("amux-") {
+                map.entry(name.to_string()).or_insert(pid);
             }
         }
     }
@@ -777,14 +757,57 @@ fn collect_server_metrics(started: std::time::Instant) -> serde_json::Value {
     })
 }
 
-async fn metrics(State(state): State<AppState>) -> Response {
+#[derive(serde::Deserialize)]
+struct MetricsQuery {
+    #[serde(default)]
+    view: String,
+}
+
+/// GET /api/metrics. `?view=page` leaves out the table counts and the route
+/// counters, which the Metrics page does not show and which read every row of
+/// tables that only grow.
+async fn metrics(State(state): State<AppState>, axum::extract::Query(q): axum::extract::Query<MetricsQuery>) -> Response {
+    let (began, page) = (std::time::Instant::now(), q.view == "page");
+    // Independent readings, each mostly waiting for a program: at the same time.
+    let started = state.started;
+    let (counts, sys, sess, srv) = tokio::join!(
+        tokio::task::spawn_blocking(move || if page { Ok(json!({})) } else { store_counts(&state) }),
+        tokio::task::spawn_blocking(collect_system_metrics),
+        tokio::task::spawn_blocking(collect_session_metrics),
+        tokio::task::spawn_blocking(move || collect_server_metrics(started)),
+    );
+    let mut body = match counts {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => return (StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response(),
+    };
+    match (sys, sess, srv) {
+        (Ok(sys), Ok(sess), Ok(srv)) => {
+            body["system"] = sys;
+            body["sessions"] = json!(sess);
+            body["server"] = srv;
+        }
+        _ => tracing::warn!(measured = false, n_considered = 0, verdict = "metrics_collect_failed", "a system metrics reading panicked"),
+    }
+    if !page {
+        body["routes"] = crate::api::route_metrics::snapshot();
+    }
+    let ms = began.elapsed().as_millis() as u64;
+    if page && ms > 3000 {
+        tracing::warn!(ms, measured = true, n_considered = 1, verdict = "metrics_page_slow", "the Metrics page waited {ms} ms for its readings");
+    }
+    Json(body).into_response()
+}
+
+/// What the store holds, for the full payload. Blocking.
+fn store_counts(state: &AppState) -> Result<serde_json::Value, String> {
     let conn = match state.store.read() {
         Ok(c) => c,
-        Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response(),
+        Err(e) => return Err(e.to_string()),
     };
     // -1 = "query failed", never silently 0: a metric that cannot be read
     // must not report an empty queue (ethos rule 7).
-    let mut body = json!({
+    Ok(json!({
         "rev": state.store.current_rev().map(|r| r.0).unwrap_or(0),
         "uptime_s": state.started.elapsed().as_secs(),
         "workers": {
@@ -808,29 +831,7 @@ async fn metrics(State(state): State<AppState>) -> Response {
         "leases": board_leases_json(&conn),
         "turns_recorded": count(&conn, "SELECT COUNT(*) FROM _amux_turns"),
         "events_journal": count(&conn, "SELECT COUNT(*) FROM _amux_state_events"),
-    });
-    // System/session/server metrics — shell commands run off the runtime
-    let started = state.started;
-    match tokio::task::spawn_blocking(move || {
-        (
-            collect_system_metrics(),
-            collect_session_metrics(),
-            collect_server_metrics(started),
-        )
-    })
-    .await
-    {
-        Ok((sys, sess, srv)) => {
-            body["system"] = sys;
-            body["sessions"] = json!(sess);
-            body["server"] = srv;
-        }
-        Err(e) => {
-            tracing::warn!("system metrics collection failed: {e}");
-        }
-    }
-    body["routes"] = crate::api::route_metrics::snapshot();
-    Json(body).into_response()
+    }))
 }
 
 /// Board lease counts for a metrics payload, with `measured` so a failed read
@@ -1064,7 +1065,7 @@ async fn worker_resources(
 /// sampled on demand from ps. No history, just what each worker is using
 /// right now.
 async fn worker_resources_live() -> Response {
-    let (snapshots, mut priorities) = tokio::task::spawn_blocking(|| {
+    let (snapshots, mut priorities, star) = tokio::task::spawn_blocking(|| {
         let snapshots = crate::runtime_jobs::worker_resources::latest();
         let (home, at) = (crate::config::amux_home(), chrono::Utc::now().timestamp());
         let priorities: std::collections::HashMap<String, serde_json::Value> = snapshots
@@ -1074,7 +1075,7 @@ async fn worker_resources_live() -> Response {
                 (s.session.clone(), priority_fields(&home, &s.session, at, in_force))
             })
             .collect();
-        (snapshots, priorities)
+        (snapshots, priorities, crate::runtime_jobs::star_share::describe())
     })
     .await
     .unwrap_or_default();
@@ -1103,6 +1104,7 @@ async fn worker_resources_live() -> Response {
         "worker_count": n,
         "max_concurrent_active": max_conc_val,
         "workers": workers,
+        "star": star,
     }))
     .into_response()
 }
@@ -1119,7 +1121,7 @@ fn priority_fields(home: &std::path::Path, worker: &str, at: i64, in_force: Opti
         None => Some("Not measured: only macOS gives a worker its own share."),
     };
     json!({ "priority": s.priority, "priority_from": s.from, "priority_until": s.until,
-            "priority_in_force": in_force, "priority_in_force_why": why })
+            "priority_in_force": in_force, "priority_in_force_why": why, "turns": crate::runtime_jobs::turn_pace::describe(worker) })
 }
 
 #[derive(serde::Deserialize)]
@@ -1332,6 +1334,28 @@ mod tests {
         for (q, code) in [("no-such-worker", 200), ("..%2Fx", 400), ("", 400)] {
             let req = Request::builder().uri(format!("/api/metrics/workers/priority?worker={q}")).body(Body::empty()).unwrap();
             assert_eq!(app.clone().oneshot(req).await.unwrap().status().as_u16(), code, "worker={q}");
+        }
+    }
+
+    #[test]
+    fn one_tmux_listing_gives_each_worker_its_first_active_pane() {
+        let got = super::pane_pids("amux-a 0 5\namux-a 1 10\namux-a 1 11\nother 1 20\namux-b-c 1 30\namux-d 1 x\n");
+        assert_eq!(got, [("amux-a".to_string(), 10), ("amux-b-c".to_string(), 30)].into());
+    }
+
+    #[tokio::test]
+    async fn the_page_view_leaves_out_what_the_page_does_not_show() {
+        let (app, _store, _dir) = app();
+        for (uri, full) in [("/api/metrics", true), ("/api/metrics?view=page", false)] {
+            let res = app.clone().oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status(), axum::http::StatusCode::OK, "{uri}");
+            let v: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+            for k in ["system", "sessions", "server"] {
+                assert!(!v[k].is_null(), "{uri}: {k}");
+            }
+            for k in ["queues", "events_journal", "routes"] {
+                assert_eq!(!v[k].is_null(), full, "{uri}: {k}");
+            }
         }
     }
 

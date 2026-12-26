@@ -19919,8 +19919,80 @@ function _workerPrimaryConfigurationsHTML(name) {
 // Read from GET /api/resources, written at the worker's own scope, so a group or global
 // value is what a worker follows until it is given its own here.
 const _workerResources = {};   // name -> the worker block of /api/resources
+// STARRED WORKERS AND THE REST (owner, 2026-12-25; runtime_jobs/star_share.rs).
+// Starred is the High priority. One block and one row detail, drawn on
+// Metrics > Workers, so there is one place a priority is changed from.
+const _workerOpen = new Set();
+function _starControlsHTML() {
+  const st = (_resourcesLive || {}).star;
+  if (!st) return '';
+  const n = st.starred.length, k = st.tokens || {}, c = st.cores || {}, doing = [];
+  if (!st.share_percent) doing.push('The split is off.');
+  else if (!n) doing.push('No worker is starred, so all share equally.');
+  else {
+    doing.push(st.starred.join(', ') + (n === 1 ? ' is' : ' are') + ' starred.');
+    if (k.starred_percent_24h != null) doing.push((n === 1 ? 'It' : 'They') + ' used ' + k.starred_percent_24h + '% of the tokens spent in the last day.');
+    if (c.moved) doing.push(c.moved + ' commands of other workers are on the slow cores for now.');
+    if (k.tight) doing.push('Little weekly allowance is left, so other workers are slowed more.');
+  }
+  return '<div class="star-split"><div class="star-split-row"><label class="star-split-share">Starred workers get at least'
+    + ' <input id="star-share" class="input input-sm" type="number" inputmode="numeric" min="0" max="90" step="5" value="' + st.share_percent + '" aria-label="Percent guaranteed to starred workers" onchange="_starShareSet(this)"> %</label>'
+    + '<button class="btn" onclick="_workerResetAll()"' + (st.overrides.length ? '' : ' disabled') + '>Reset all</button></div>'
+    + '<div class="ui-help">' + esc(doing.join(' ')) + ' Every other worker shares the rest, and all of it while no starred worker is working.</div></div>';
+}
+function _starButtonHTML(name, on) {
+  return '<button class="btn icon star-btn' + (on ? ' on' : '') + '" aria-pressed="' + !!on + '" aria-label="' + (on ? 'Unstar ' : 'Star ') + esc(name) + '" title="' + (on ? 'Starred: gets part of the guaranteed share' : 'Star: give it part of the guaranteed share')
+    + '" onclick="event.stopPropagation();_workerResourceSet(\'' + escJs(name) + '\',\'AMUX_WORKER_PRIORITY\',' + (on ? 'null' : '\'high\'') + ')">' + _icon('star', on ? 'ic-fill' : '') + '</button>';
+}
+// Two presses, side by side: the arrow opens the row's settings, the name opens the
+// worker (owner, 2026-12-26: "i wanna b able to click and open these workers").
+function _workerOpenButtonHTML(name) {
+  const open = _workerOpen.has(name);
+  return '<button class="btn btn-text res-toggle" aria-expanded="' + open + '" aria-label="Settings of ' + esc(name) + '" title="' + (open ? 'Close' : 'Open') + ' its settings" onclick="event.stopPropagation();_workerOpenToggle(\'' + escJs(name) + '\')">' + _icon(open ? 'chevron-down' : 'chevron-right') + '</button>'
+    + '<button class="btn btn-text res-open" onclick="openPeek(\'' + escJs(name) + '\')" title="Open ' + esc(name) + '">' + esc(name) + '</button>';
+}
+function _workerDetailRowHTML(name, cols) {
+  if (!_workerOpen.has(name)) return '';
+  return '<tr class="res-detail-row" data-worker-detail="' + esc(name) + '"><td colspan="' + cols + '"><div class="res-detail" data-worker-resources="' + esc(name) + '">' + _workerResourcesHTML(name) + '</div></td></tr>';
+}
+function _workerOpenToggle(name) {
+  if (_workerOpen.has(name)) _workerOpen.delete(name);
+  else { _workerOpen.add(name); _workerResourcesLoad(name); }
+  _workerTablesDraw();
+}
+function _workerTablesDraw() {
+  if (document.activeElement?.id === 'star-share') return;   // not while it is being typed in
+  if (_metricsMode === 'resources') _resourcesRender();
+}
+// One audited write per scope, the same call every other control here makes.
+async function _scopeEnvPut(level, name, value) {
+  const r = await fetch(API + '/api/scope', { method: 'PUT', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ level, name, capability: 'env', value }), _skipOutbox: true, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+}
+async function _starShareSet(el) {
+  const n = Math.round(Number(el.value));
+  if (el.value.trim() === '' || !(n >= 0 && n <= 90)) { showToast('Enter a percent from 0 to 90', 'error'); el.value = _resourcesLive.star.share_percent; return; }
+  try { await _scopeEnvPut('global', '', { AMUX_STAR_SHARE: String(n) }); showToast(n ? 'Starred workers get at least ' + n + '%' : 'The split is off'); }
+  catch (e) { showToast('Not saved: ' + (e.message || e), 'error'); }
+  el.blur();
+  await _resourcesLiveLoad();
+}
+async function _workerResetAll() {
+  const all = ((_resourcesLive || {}).star || {}).overrides || [];
+  const n = k => all.filter(o => o.level === k).length;
+  const some = [n('worker') && n('worker') + ' worker' + (n('worker') === 1 ? '' : 's'), n('group') && n('group') + ' group' + (n('group') === 1 ? '' : 's'), n('global') && 'the settings for everyone'].filter(Boolean).join(' and ');
+  if (!await showConfirm('Reset priority and resources for everyone?\n\nThis clears every star, priority, core limit, memory limit and speed setting on ' + some + '. Every worker is then equal, and the starred share goes back to 60%.\n\nThis cannot be undone.', 'Reset all', true)) return;
+  let failed = 0;
+  for (const o of all) {
+    try { await _scopeEnvPut(o.level, o.name, Object.fromEntries(Object.keys(o.values).map(k => [k, null]))); } catch (e) { failed++; }
+  }
+  showToast(failed ? failed + ' of ' + all.length + ' not reset; try again' : 'Reset. Every worker is equal', failed ? 'error' : undefined);
+  await _resourcesLiveLoad();
+  _workerOpen.forEach(w => _workerResourcesLoad(w));
+}
 const _WORKER_PRIORITIES = [
-  { id: 'high', label: 'High', note: 'Goes ahead of other workers for the CPU, builds and landing.' },
+  { id: 'high', label: 'High', note: 'Starred. Goes ahead of other workers, and shares the guaranteed part.' },
   { id: 'normal', label: 'Normal', note: 'Shares the CPU equally with other workers.' },
   { id: 'low', label: 'Low', note: 'Gives way when other workers are busy.' },
   { id: 'background', label: 'Background', note: 'Only the slower cores, and slower disk use.' },
@@ -19955,6 +20027,16 @@ async function _workerPriorityPick(name) {
   const level = document.getElementById('wprio-level').value;
   await _workerResourceSet(name, 'AMUX_WORKER_PRIORITY', level || null, document.getElementById('wprio-until').value);
 }
+// How a priority slows a worker's token use (runtime_jobs/turn_pace.rs).
+function _workerTurnsText(t) {
+  if (!t) return 'Not read';
+  return !t.slowed ? 'Full speed' : t.slowed_now ? 'Slowed now' : t.only_while_high_works ? 'Slowed while a starred worker works' : 'Slowed';
+}
+function _workerTurnsNote(t) {
+  if (!t || !t.slowed) return 'Starred workers are never slowed.';
+  const every = t.every_s >= 60 ? Math.round(t.every_s / 60) + ' min' : t.every_s + ' s';
+  return 'Waits ' + t.step_s + ' s after each step. Automatic messages and other workers\u2019 messages arrive together, every ' + every + '. Yours always go straight through.';
+}
 function _workerResourcesHTML(name) {
   const d = _workerResources[name];
   if (!d) return '<div class="worker-config-row"><div class="worker-config-copy"><div class="worker-config-note">Loading\u2026</div></div></div>';
@@ -19973,6 +20055,7 @@ function _workerResourcesHTML(name) {
     _workerConfigurationRow('resource_now', 'Right now', now, w && w.wanted_cores >= 0.2 ? 'Waiting for a CPU ' + Math.round(w.waiting_percent) + '% of the time.' : '', ''),
     _workerConfigurationRow('resource_priority', 'Priority', _workerPriorityText(p.priority, until.priority_until), [prio.note, src('priority'), _workerPriorityUnreached(until)].filter(Boolean).join(' '),
       prioButtons + ' <button class="btn worker-config-btn" onclick="event.stopPropagation();_workerPriorityPick(\'' + q + '\')">End time</button>' + reset('priority', 'AMUX_WORKER_PRIORITY')),
+    _workerConfigurationRow('resource_turns', 'Model turns', _workerTurnsText(p.turns), _workerTurnsNote(p.turns), ''),
     _workerConfigurationRow('resource_cpus', 'Cores per command', p.cpus_in_force ? String(p.cpus_in_force) : 'No limit',
       ['How many cores a build or test run is told to use.', src('cpus')].filter(Boolean).join(' '),
       '<button class="btn worker-config-btn" onclick="event.stopPropagation();_workerResourceEdit(\'' + q + '\',\'cpus\')">Edit</button>' + reset('cpus', 'AMUX_WORKER_CPUS')),
@@ -19998,7 +20081,7 @@ async function _workerResourcesLoad(name) {
     const prio = pr && pr.ok ? await pr.json().catch(() => null) : null;
     if (prio && d.profile) {
       d.priority = prio;
-      d.profile = { ...d.profile, priority: prio.priority, from: { ...(d.profile.from || {}), priority: prio.priority_from } };
+      d.profile = { ...d.profile, priority: prio.priority, turns: prio.turns, from: { ...(d.profile.from || {}), priority: prio.priority_from } };
     }
     _workerResources[name] = d;
   } catch (e) {
@@ -82124,7 +82207,7 @@ function _metricsExtrasInit() {
 }
 async function _metricsServerLoad() {
   const el = document.getElementById('metrics-server');
-  const d = await fetch(API + '/api/metrics').then(r => r.ok ? r.json() : null).catch(() => null);
+  const d = await fetch(API + '/api/metrics?view=page').then(r => r.ok ? r.json() : null).catch(() => null);
   const v = d && d.server;
   if (el) el.textContent = v && v.pid ? 'Process ' + v.pid + ', up ' + _metricsFormatUptime(v.uptime_seconds || 0) + ', ' + v.thread_count + ' threads.' : 'The server details did not load.';
 }
@@ -82292,7 +82375,7 @@ function _resourcesLoad() {
 }
 function _resourcesLiveLoad() {
   return fetch(API + '/api/metrics/workers/live').then(r => r.ok ? r.json() : null).then(d => {
-    if (d) { _resourcesLive = d; _resourcesRender(); }
+    if (d) { _resourcesLive = d; _workerTablesDraw(); }
   }).catch(() => {});
 }
 
@@ -82316,6 +82399,7 @@ function _resourcesRender() {
       [1, 6, 24, 72, 168].map(v => `<option value="${v}"${v === _resourcesHours ? ' selected' : ''}>${span(v)}</option>`).join('')}</select></label>
       <button class="btn" onclick="_resourcesLoad()">${_icon('refresh-cw')} Refresh</button></div></div>`;
 
+  h += _starControlsHTML();
   if (!workers.length) {
     el.innerHTML = h + '<div class="metrics-loading">No workers are running. This is read every 30 seconds.</div>';
     return;
@@ -82331,12 +82415,13 @@ function _resourcesRender() {
   workers.forEach(w => {
     const isOver = limitKb && w.rss_kb > limitKb, unreached = _workerPriorityUnreached(w), p = peaks.get(w.session);
     h += `<tr data-resource-worker="${esc(w.session)}"${unreached ? '' : ' class="res-line"'}>
-      <td class="res-worker" title="${esc(w.session)}"><button class="btn btn-text res-open" onclick="openPeek('${escJs(w.session)}')" title="Open ${esc(w.session)}">${esc(w.session)}</button></td>
+      <td class="res-worker" title="${esc(w.session)}"><div class="res-name">${_starButtonHTML(w.session, w.priority === 'high')}${_workerOpenButtonHTML(w.session)}</div></td>
       <td class="res-priority"><button class="btn" aria-label="Priority of ${esc(w.session)}: ${esc(_workerPriorityText(w.priority, w.priority_until))}" onclick="_workerPriorityPick('${escJs(w.session)}')">${esc(_workerPriorityText(w.priority, w.priority_until))}</button>
         <div class="res-from">${esc(w.priority_from ? 'From ' + w.priority_from : 'Default')}</div></td>
       <td class="res-mem${isOver ? ' over' : ''}">${gb(w.rss_kb)}<div class="metrics-gauge"><div class="metrics-gauge-fill" style="width:${(w.rss_kb / maxRss * 100).toFixed(1)}%;background:${isOver ? 'var(--red)' : 'var(--accent)'};"></div></div></td>
       <td class="num">${cores(w.cpu_pct)}</td><td class="num">${p ? gb(p.peak_rss_kb || 0) : '—'}</td><td class="num">${p ? cores(p.peak_cpu_pct || 0) : '—'}</td><td class="num">${w.n_procs}</td></tr>`;
     if (unreached) h += '<tr data-priority-unreached="' + esc(w.session) + '" class="res-line"><td colspan="7"><div class="res-note">' + esc(unreached) + '</div></td></tr>';
+    h += _workerDetailRowHTML(w.session, 7);
   });
   h += '</tbody></table></div>';
 

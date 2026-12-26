@@ -5551,6 +5551,15 @@
   .worker-config-btn { font-size:var(--fs-2xs); min-height:32px; padding:var(--space-1) var(--space-2); }
   /* Metrics > Resources: the worker and its priority stay in view on a phone; the rest scrolls. */
   .res-line { border-bottom:1px solid var(--border); }
+  .star-split { margin:0 0 var(--space-3); padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-md); }
+  .star-split-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-2); margin-bottom:var(--space-2); }
+  .star-split-share { font-size:var(--fs-md); font-weight:500; }
+  .star-split-share .input { width:60px; }
+  .res-name { display:flex; align-items:center; gap:var(--space-1); min-width:0; }
+  .star-btn { color:var(--dim); flex:none; }
+  .star-btn.on { color:var(--yellow); }
+  .btn.res-toggle { flex:none; min-width:0; padding:var(--space-1); color:var(--dim); }
+  .res-detail { position:sticky; left:0; max-width:min(860px, calc(100vw - var(--space-12))); padding:var(--space-2) var(--space-3) var(--space-3); white-space:normal; }
   .wprio-gap { margin-top:var(--space-3); }
   .res-worker { padding:var(--space-1) var(--space-2); font-weight:500; white-space:nowrap; }
   .res-priority { padding:var(--space-1) var(--space-2); }
@@ -5558,7 +5567,15 @@
   .res-from { color:var(--dim); font-size:var(--fs-xs); margin-top:var(--space-0-5); white-space:nowrap; }
   .res-note { color:var(--dim); font-size:var(--fs-sm); padding:0 var(--space-2) var(--space-2); max-width:calc(100vw - var(--space-12)); }
   @media (max-width: 600px) {
-    .res-worker { max-width:36vw; overflow:hidden; text-overflow:ellipsis; }
+    .res-toggle, .star-btn, .star-split .btn, .star-split .input { min-height:44px; }
+    .star-btn { min-width:44px; }
+    /* Two names that start alike must not be cut to the same word. */
+    .res-name .res-open { white-space:normal; overflow-wrap:break-word; min-width:8em; max-width:11em; text-align:left; }
+    .star-split-share { white-space:nowrap; }
+    .star-split { padding:var(--space-2); }
+    /* The page's own margins, the table's box and its cell, on both tables. */
+    .res-detail { box-sizing:border-box; width:calc(100vw - 92px); max-width:none; padding-left:0; padding-right:0; }
+    .res-detail .worker-config-row, .res-detail .worker-config-actions { flex-wrap:wrap; }
     .res-priority { max-width:46vw; }
     .res-priority .btn { min-height:44px; max-width:100%; white-space:normal; }
     .res-from { overflow:hidden; text-overflow:ellipsis; }
@@ -7011,7 +7028,7 @@
     .dsk-an-head h2 { font-size: var(--fs-md); }
     #host-time .art-seg button { padding: 0 var(--space-2); }
     .ht-moment .metrics-table :is(td, th) { padding-left: var(--space-1-5); padding-right: var(--space-1-5); }
-    .ht-moment .res-worker { max-width: 30vw; }
+    .ht-moment .res-worker { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
     .ht-new { display: block; }
     #reclaim-content .dsk-an-head .art-seg button { padding: 0 var(--space-2); }
     #dsk-head .metrics-hdr { flex-wrap: nowrap; margin-bottom: var(--space-2); }

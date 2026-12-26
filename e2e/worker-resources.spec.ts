@@ -12,7 +12,8 @@ const share = (name: string, cores: number, wanted: number) => ({ name, cores, w
 const UNREACHED = 'Not reaching this worker yet. It started before amux could give it its own share; restart it when it has a break.';
 const priorityOf = (own: Record<string, string>) => ({ measured: true, n_considered: 1, priority: own.AMUX_WORKER_PRIORITY || 'low',
   priority_from: own.AMUX_WORKER_PRIORITY ? 'worker' : 'group team', priority_until: Number(own.AMUX_WORKER_PRIORITY_UNTIL) || null,
-  priority_in_force: false, priority_in_force_why: UNREACHED });
+  priority_in_force: false, priority_in_force_why: UNREACHED,
+  turns: own.AMUX_WORKER_PRIORITY === 'high' ? { slowed: false, slowed_now: false } : { slowed: true, slowed_now: false, only_while_high_works: true, step_s: 10, every_s: 900 } });
 
 async function open(page: import('@playwright/test').Page) {
   const own: Record<string, string> = {};
@@ -48,9 +49,13 @@ test('a worker\'s resources are read, set and reset in its Configurations tab', 
   await expect(row('resource_priority')).toContainText('From group team.');
   await expect(row('resource_priority').getByRole('button', { name: 'Low', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(row('resource_priority').getByRole('button', { name: 'Reset' })).toHaveCount(0);
+  await expect(row('resource_turns')).toContainText('Slowed while a starred worker works');
+  await expect(row('resource_turns')).toContainText('Waits 10 s after each step.');
+  await expect(row('resource_turns')).toContainText('every 15 min. Yours always go straight through.');
 
   await row('resource_priority').getByRole('button', { name: 'High', exact: true }).click();
-  await expect(row('resource_priority')).toContainText('Goes ahead of other workers for the CPU, builds and landing. Set for this worker. ' + UNREACHED);
+  await expect(row('resource_turns')).toContainText('Full speed');
+  await expect(row('resource_priority')).toContainText('Starred. Goes ahead of other workers, and shares the guaranteed part. Set for this worker. ' + UNREACHED);
   expect(writes.at(-1)).toEqual({ level: 'worker', name: NAME, capability: 'env', value: { AMUX_WORKER_PRIORITY: 'high', AMUX_WORKER_PRIORITY_UNTIL: null } });
   await row('resource_priority').getByRole('button', { name: 'End time' }).click();
   await page.locator('#wprio-until').selectOption({ label: '2 hours' });
@@ -167,4 +172,77 @@ test('the Host page says who waits for the CPU, and draws the day', async ({ pag
   squeezed = null;
   await page.evaluate(() => (window as any)._hostLoad());
   await expect(host.locator('[data-host-squeezed]')).toHaveCount(0);
+});
+
+// The table is drawn again when a reading arrives, and a box read in that moment is null.
+async function boxOf(l: import('@playwright/test').Locator) {
+  let box: { x: number; y: number; width: number; height: number } | null = null;
+  await expect.poll(async () => (box = await l.boundingBox())).not.toBeNull();
+  return box!;
+}
+
+test('Metrics > Workers: a row opens to its settings, a star and the share are set there, and Reset all clears every scope', async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  const own: Record<string, Record<string, string>> = { global: { AMUX_WORKER_PRIORITY: 'low' }, [NAME]: {}, other: { AMUX_WORKER_CPUS: '2' } };
+  const writes: any[] = [];
+  const starred = () => Object.keys(own).filter(w => own[w].AMUX_WORKER_PRIORITY === 'high');
+  await page.route('**/api/metrics/workers?*', r => r.fulfill({ json: { measured: true, workers: [] } }));
+  await page.route('**/api/metrics/workers/live', r => r.fulfill({ json: { measured: true, n_considered: 2, total_rss_mb: 1, total_cpu_pct: 1,
+    workers: [NAME, 'other'].map(session => ({ session, rss_kb: 1000, cpu_pct: 1, n_procs: 1, n_threads: 0, priority: starred().includes(session) ? 'high' : 'low', priority_from: 'global', priority_until: null, priority_in_force: true })),
+    star: { share_percent: Number(own.global.AMUX_STAR_SHARE || 60), starred: starred(), cores: { supported: true, moved: 0, waiting_cores: 0 }, tokens: { measured: true, starred_percent_24h: 8.3, tight: 0 },
+      overrides: Object.entries(own).filter(([, v]) => Object.keys(v).length).map(([k, values]) => ({ level: k === 'global' ? 'global' : 'worker', name: k === 'global' ? '' : k, values })) } } }));
+  await page.route('**/api/metrics/workers/priority?*', r => r.fulfill({ json: { priority: 'low', priority_from: 'global' } }));
+  await page.route('**/api/resources?*', r => r.fulfill({ json: { worker: { name: NAME, measured: true, cpu_percent: 1, rss_mb: 1, profile: { priority: 'low', from: {}, cpus_in_force: 7 } } } }));
+  await page.route('**/api/scope', async r => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    const b = r.request().postDataJSON();
+    writes.push(b);
+    const at = own[b.level === 'global' ? 'global' : b.name];
+    for (const [k, v] of Object.entries(b.value)) { if (v === null) delete at[k]; else at[k] = String(v); }
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._metricsSetMode === 'function');
+  await page.evaluate(() => { const el = document.getElementById('resources-content')!; document.body.prepend(el); (window as any)._metricsSetMode('resources'); });
+  const view = page.locator('#resources-content');
+  const width = page.viewportSize()!.width;
+
+  // A name is read, not cut to its first letters or stacked one per line.
+  const name = (await boxOf(view.getByRole('button', { name: NAME, exact: true })));
+  expect(name.height).toBeLessThanOrEqual(66);
+  expect(name.width).toBeGreaterThan(100);
+  // Closed until asked for; open, it is the settings a worker's own page has.
+  await expect(view.locator('[data-worker-detail]')).toHaveCount(0);
+  await view.getByRole('button', { name: 'Settings of ' + NAME }).click();
+  const detail = view.locator('[data-worker-detail="' + NAME + '"]');
+  await expect(detail.locator('[data-worker-config="resource_cpus"]')).toContainText('7');
+  const box = (await boxOf(detail.locator('[data-worker-resources]')));
+  expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+  await expect(view.locator('[data-resource-worker="' + NAME + '"] .res-open')).toHaveText(NAME);   // the name still opens the worker
+  await view.getByRole('button', { name: 'Settings of ' + NAME }).click();
+  await expect(view.locator('[data-worker-detail]')).toHaveCount(0);
+
+  await expect(view.locator('.star-split')).toContainText('No worker is starred');
+  await view.getByRole('button', { name: 'Star ' + NAME }).click();
+  await expect(view.locator('.star-split')).toContainText(NAME + ' is starred. It used 8.3% of the tokens spent in the last day.');
+  expect(writes.at(-1)).toEqual({ level: 'worker', name: NAME, capability: 'env', value: { AMUX_WORKER_PRIORITY: 'high', AMUX_WORKER_PRIORITY_UNTIL: null } });
+
+  await view.locator('#star-share').fill('70');
+  await view.locator('#star-share').press('Tab');
+  await expect.poll(() => writes.at(-1)).toEqual({ level: 'global', name: '', capability: 'env', value: { AMUX_STAR_SHARE: '70' } });
+  await expect(view.locator('#star-share')).toHaveValue('70');
+
+  for (const b of await view.locator('.star-split .btn, .star-btn').all()) {
+    const r = (await boxOf(b));
+    expect(r.x + r.width).toBeLessThanOrEqual(width + 1);
+    if (info.project.name !== 'desktop') expect(r.height).toBeGreaterThanOrEqual(43);
+  }
+
+  await view.getByRole('button', { name: 'Reset all' }).click();
+  await expect(appDialog(page)).toContainText('on 2 workers and the settings for everyone');
+  await appDialog(page).getByRole('button', { name: 'Reset all' }).click();
+  await expect(view.locator('.star-split')).toContainText('No worker is starred');
+  expect(own).toEqual({ global: {}, [NAME]: {}, other: {} });
+  await expect(view.locator('#star-share')).toHaveValue('60');
+  await expect(view.getByRole('button', { name: 'Reset all' })).toBeDisabled();
 });

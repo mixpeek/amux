@@ -12963,7 +12963,12 @@ _land_status() {
     local tag="" since_t
     [ "${t:0:3}" = "000" ] && tag="priority "
     since_t=$((10#${t%%-*}))
-    [ "$tag" = "priority " ] && since_t=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${t:3:9} ))
+    if [ "$tag" = "priority " ]; then since_t=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${t:3:9} ))
+    else
+      # Line 8 is a worker priority's head start: the name is that much early.
+      local ph; ph="$(sed -n 8p "$q/$t" 2>/dev/null || true)"
+      case "${ph#-}" in ''|0|*[!0-9]*) ;; *) since_t=$(( since_t + ph )); if [ "$ph" -gt 0 ]; then tag="high-priority worker "; else tag="low-priority worker "; fi ;; esac
+    fi
     # A ticket moved by --to-head carries no arrival time in its name ("waiting
     # 13183349 min", 2026-10-03); its file's mtime is the best record left.
     if [ "${t%%-*}" = 000000000000 ]; then
@@ -18316,7 +18321,7 @@ p.communicate(msg.encode())
   # "$lock.q"; only the oldest live ticket may take the lock. A ticket whose pid
   # is gone is removed by whoever sees it. A holder that takes a waiter into its
   # batch writes the outcome to "$lock.r/<ticket>".
-  local _place_arr="" _place_held=""
+  local _place_arr="" _place_held="" _place_head=""
   local q="$lock.q" rdir="$lock.r" tname waited=0 announced=0 head pos t res batchable="$batch" anon_refused=0 _vchk="" _newv="" _cur_head="" _last_hkey="" _last_pos="" _last_report=0
   mkdir -p "$q" "$rdir"
   # This land's record (_land_pending_note): handed over by --recover or a
@@ -18327,10 +18332,22 @@ p.communicate(msg.encode())
   # 12-digit zero-padded epoch (0017...). A priority ticket is "000" plus the
   # epoch's last 9 digits, which sorts ahead of every ordinary one and keeps
   # priority tickets in arrival order among themselves.
+  # WORKER PRIORITY (owner, 2026-12-25: "should work for how it uses ci queued
+  # based on priority"): an ordinary ticket is its arrival time minus the
+  # worker's head start (scripts/worker_priority.py, which the server keeps at
+  # ~/.amux/bin so a land in any repository reads it). It stays in the ordinary
+  # range, so an approved --priority gate fix still goes first, and aging below
+  # counts from the real arrival. AMUX_LAND_WORKER_PRIORITY=0 keeps plain order.
+  local _prio_head=0 _prio_name=normal _prio_who="" _prio_py="${CC_HOME:-$HOME/.amux}/bin/worker_priority.py"
+  if [ "${AMUX_LAND_WORKER_PRIORITY:-1}" != 0 ] && [ -f "$_prio_py" ]; then
+    read -r _prio_name _prio_head _prio_who <<< "$(python3 "$_prio_py" "$me" 2>/dev/null || true)" || true
+    case "${_prio_head#-}" in ''|*[!0-9]*) _prio_name=normal _prio_head=0 ;; esac
+  fi
   if [ "$priority" = 1 ]; then
+    _prio_head=0
     tname="000$(printf '%09d' $(( $(date +%s) % 1000000000 )))-$$"
   else
-    tname="$(printf '%012d' "$(date +%s)")-$$"
+    local _ra; _ra="$(date +%s)"
     # RESUME (mixpeek-override, 2026-10-03): a long stack that conflicted with
     # origin at its turn after an 80-95 min wait went to the BACK on its
     # re-enqueue and repeated (templates three times, data once). A conflict
@@ -18339,13 +18356,17 @@ p.communicate(msg.encode())
     local _rs="$q/.resume-$me"
     if [ -f "$_rs" ] && [ "$(sed -n 2p "$_rs" 2>/dev/null)" = "$common" ] \
        && [ $(( $(date +%s) - $(sed -n 3p "$_rs" 2>/dev/null || echo 0) )) -le "${AMUX_LAND_RESUME_S:-1800}" ]; then
-      local _ra; _ra="$(sed -n 1p "$_rs")"
-      if [ -n "$_ra" ] && [ "$_ra" -lt "$(date +%s)" ] 2>/dev/null; then
-        tname="$(printf '%012d' "$_ra")-$$"
+      local _rv; _rv="$(sed -n 1p "$_rs")"
+      if [ -n "$_rv" ] && [ "$_rv" -lt "$_ra" ] 2>/dev/null; then
+        _ra="$_rv"
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "resumed its queue place from $(date -u -r "$_ra" +%H:%MZ 2>/dev/null || echo "$_ra") after a conflict stop and rebase [$key]" >> "$log"
       fi
     fi
     rm -f -- "$_rs"
+    tname="$(printf '%012d' $(( _ra - _prio_head )))-$$"
+    if [ "$_prio_head" != 0 ] && [ -z "${AMUX_LAND_ADOPT:-}" ]; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$_prio_name priority: queued as if it came $(( ${_prio_head#-} / 60 )) min $([ "$_prio_head" -gt 0 ] && echo earlier || echo later) (verdict=land_line_priority priority=$_prio_name head_start_s=$_prio_head) [$key]" >> "$log"
+    fi
   fi
   # _land_heal_core_worktree <phase>: something inside a land hold writes
   # core.worktree=<the holder's own worktree> into the SHARED .git/config
@@ -18391,6 +18412,7 @@ p.communicate(msg.encode())
   _land_mark_resume() {
     local _arr
     case "$tname" in 000000000000-*) _arr="$(date +%s)" ;; 000*) _arr=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${tname:3:9} )) ;; *) _arr=$((10#${tname%%-*})) ;; esac
+    case "$tname" in 000*) ;; *) _arr=$(( _arr + _prio_head )) ;; esac   # the real arrival: the next land adds its own head start
     printf '%s\n%s\n%s\n' "$_arr" "$common" "$(date +%s)" > "$q/.resume-$me" 2>/dev/null || true
   }
   # A ticket that follows HEAD names the newest HEAD the land precheck passed
@@ -18400,7 +18422,8 @@ p.communicate(msg.encode())
   # 8-lane batch (mixpeek-dev, 2026-11-24). _land_recheck_head moves _tk_ok.
   # Line 7: what the land precheck left unjudged in the commit line 2 names,
   # empty when it judged everything (_land_queue_head).
-  _land_ticket_to() { _LT_TICKET="${_LT_TICKET:-$(date +%s)}"; printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" "${AMUX_LAND_UNJUDGED:-}" > "$1"; }
+  # Line 8: the head start in seconds its name carries (WORKER PRIORITY above).
+  _land_ticket_to() { _LT_TICKET="${_LT_TICKET:-$(date +%s)}"; printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" "${AMUX_LAND_UNJUDGED:-}" "$_prio_head" > "$1"; }
   _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; _land_pending_note; }
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     # --adopt: take over an old-code waiter's ticket, keeping its NAME (its
@@ -18427,6 +18450,9 @@ p.communicate(msg.encode())
   # unjudged, and the ticket is what every other waiter reads.
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     AMUX_LAND_UNJUDGED="$(sed -n 7p "${q:?}/${tname:?}" 2>/dev/null || true)"; export AMUX_LAND_UNJUDGED
+    # The head start in its NAME, not the one the worker has now.
+    _prio_head="$(sed -n 8p "${q:?}/${tname:?}" 2>/dev/null || true)"
+    case "${_prio_head#-}" in ''|*[!0-9]*) _prio_head=0 ;; esac
   fi
   if [ -z "$land_sha" ]; then
     # Adopted or self-upgraded: the ticket already names the checked commit.
@@ -18830,7 +18856,7 @@ p.communicate(msg.encode())
       demoted="$(printf '%012d' "$_arr")-$$"
       if mv -- "${q:?}/${tname:?}" "${q:?}/${demoted:?}" 2>/dev/null; then
         _land_log "demoted by $(cat "${q:?}/.demote-$$" 2>/dev/null || echo ?): ticket back in ordinary order at its arrival time"
-        tname="$demoted"
+        tname="$demoted"; _prio_head=0
         # The demote sticks: every re-exec (self-upgrade on a new install, a
         # lost lock) replays orig_args, and --priority came back each time
         # (templates' pid 83291 re-queued with priority three times after two
@@ -18888,6 +18914,8 @@ p.communicate(msg.encode())
     # arrives in that time goes first and nothing after it does. Order only: every guard still runs.
     # A ticket in a running holder's batch keeps its name until that batch ends: the push hook
     # reads consent from the ticket by name, and the holder reports to it and removes it by name.
+    # A place set on one change outranks its worker's head start (WORKER PRIORITY); normal gives
+    # the head start back.
     if [ -e "${q:?}/.place-$$" ] && _land_inbatch_other "$q" "$tname"; then
       [ "${_place_held:-}" = "$tname" ] || _land_log "release priority waits: ticket ${tname} is in a batch that is landing now (verdict=land_queue_priority_in_batch)"
       _place_held="$tname"
@@ -18909,8 +18937,9 @@ p.communicate(msg.encode())
           000000000000-*) _place_arr="$(date +%s)" ;;
           0000*) _place_arr=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${tname:4:8} * 10 )) ;;
           000*) _place_arr=$(( $(date +%s) / 1000000000 * 1000000000 + 10#${tname:3:9} )) ;;
-          *) _place_arr=$(( 10#${tname%%-*} )) ;;
+          *) _place_arr=$(( 10#${tname%%-*} + _prio_head )) ;;
         esac
+        _place_head="$_prio_head"
         # A low ticket is named six hours late; a waiter that replaced itself reads that name.
         [ "$_place_arr" -le "$(date +%s)" ] || _place_arr=$(( _place_arr - 21600 ))
       fi
@@ -18918,21 +18947,23 @@ p.communicate(msg.encode())
         first) _pn="0000$(printf '%08d' $(( _place_arr % 1000000000 / 10 )))-$$" ;;
         high) _pn="000$(printf '%09d' $(( _place_arr % 1000000000 )))-$$" ;;
         low) _pn="$(printf '%012d' $(( _place_arr + 21600 )))-$$" ;;
-        normal) _pn="$(printf '%012d' "$_place_arr")-$$" ;;
+        normal) _pn="$(printf '%012d' $(( _place_arr - _place_head )))-$$" ;;
         *) _pn="$tname" ;;
       esac
       if [ "$_pn" != "$tname" ] && mv -- "${q:?}/${tname:?}" "${q:?}/${_pn:?}" 2>/dev/null; then
         _land_log "release priority $_pw set by $(sed -n 2p "${q:?}/.place-$$" 2>/dev/null): ticket ${tname} is now ${_pn} (verdict=land_queue_priority state=$_pw)"
         tname="$_pn"; _demoted_self=1
+        _prio_head=0; [ "$_pw" != normal ] || _prio_head="$_place_head"
+        awk -v h="$_prio_head" 'NR==8{$0=h} 1' "${q:?}/${tname:?}" > "${q:?}/.line8-$$" && mv -- "${q:?}/.line8-$$" "${q:?}/${tname:?}" || rm -f -- "${q:?}/.line8-$$"
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
         trap "_land_pending_exit \$?; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
         head="$(_land_queue_head "$q")"
       fi
       rm -f -- "${q:?}/.place-$$"
     fi
-    if [ "${_demoted_self:-0}" != 1 ] && [ "${tname:0:3}" != "000" ] && [ $(( _now - 10#${tname%%-*} )) -gt "$_age_s" ]; then
+    if [ "${_demoted_self:-0}" != 1 ] && [ "${tname:0:3}" != "000" ] && [ $(( _now - 10#${tname%%-*} - _prio_head )) -gt "$_age_s" ]; then
       local aged
-      aged="000$(printf '%09d' $(( 10#${tname%%-*} % 1000000000 )))-$$"
+      aged="000$(printf '%09d' $(( (10#${tname%%-*} + _prio_head) % 1000000000 )))-$$"
       if mv -- "${q:?}/${tname:?}" "${q:?}/${aged:?}" 2>/dev/null; then
         _land_log "waited past ${_age_s}s; ticket aged into the priority order at its arrival time"
         tname="$aged"
