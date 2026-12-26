@@ -27,7 +27,10 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
   fs.writeFileSync(path.join(deckDir, 'deck.html'), '<h1>the deck</h1>');
   fs.writeFileSync(path.join(deckDir, 'build_deck.py'), 'print(1)');
   fs.writeFileSync(path.join(deckDir, 'notes.txt'), 'plain notes\n');
-  const tag = testInfo.project.name;
+  // Six apps and files, each made and removed in the UI: over 30 s on a busy machine. Cut off there, it left its app
+  // behind, and the retry found two of the same name and could not pass (2026-12-26, three landings refused).
+  test.setTimeout(90_000);
+  const tag = testInfo.project.name + (testInfo.retry || testInfo.repeatEachIndex ? `-r${testInfo.retry}${testInfo.repeatEachIndex}` : '');
   const modalBtn = (name: string) => page.locator('#modal-btns').getByRole('button', { name });
   const base = () => new URL(page.url()).origin;
   const anon = await playwright.request.newContext({ ignoreHTTPSErrors: true });
