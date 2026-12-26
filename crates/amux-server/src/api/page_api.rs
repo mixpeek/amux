@@ -2279,8 +2279,8 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
         Routes with `handler: \"sql\"` execute their `sql_template` directly against page.db.\n\
         Named params (`:user_id`, `:title`, etc.) bind from JWT claims, path params,\n\
         request body and query string, in that order of precedence: a path param beats\n\
-        the body, the body beats the query. `:user_id`, `:user_email` and `:user_role`\n\
-        come only from the signed-in user's JWT; the body or query cannot set them.\n\
+        the body, the body beats the query. `:user_id`, `:person_id`, `:user_email` and\n\
+        `:user_role` come only from the signed-in user's JWT; the body or query cannot set them.\n\
         No worker delivery needed.\n\
         Set `typed_params: true` beside `routes` in a new app: JSON numbers bind as numbers and\n\
         a missing value is NULL. Without it every value is text and a missing one is `''`.\n\n\
@@ -2296,7 +2296,11 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
         another value is refused. Put it after `#` in the link and send it as the Bearer key.\n\
         Revoke it like any key.\n\n\
         ### Auth routes\n\n\
-        Built-in user management. Users table created automatically.\n\
+        Lead with \"Sign in with amux\" (`/auth/amux`): one person then has the same `person_id`\n\
+        in every app, and no password to make. Key data shared between apps on `:person_id`; it\n\
+        is empty for someone who signed up with a password. Offer signup and login as well only\n\
+        when people with no amux account use the app.\n\n\
+        Users table created automatically.\n\
         - POST /auth/signup: { email, password, name } -> { token, user }\n\
         - POST /auth/login: { email, password } -> { token, user }\n\
         - GET /auth/me: (JWT required) -> { user }\n\
