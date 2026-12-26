@@ -120,6 +120,8 @@ case "$1" in
        elif [[ "$3" == GET && "$4" == /api/board/* ]]; then
          [[ "$4" == /api/board/AMUX-404 ]] && { printf '{"error":"not found"}\n404'; exit 0; }; printf '{"id":"x"}\n200'
        elif [[ "$3" == PATCH && "$4" == /api/board/* ]]; then printf '{"ok":true}\n200'
+       elif [[ "$3" == GET && "$4" == /api/schedules ]]; then
+         printf '[{"id":"SCHED-77","command":"env AMUX_BOX_DIR=/x python3 /b.py reap box-gone-1"},{"id":"SCHED-78","command":"python3 /b.py reap box-other-2"}]\n200'
        elif [[ "$3" == POST ]]; then printf '{"id":"SCHED-9"}\n201'
        elif [[ "$4" == /api/prefs ]]; then printf '{"helper_model":"sonnet","commit_nudge:w1:7":"state"}\n200'
        else printf '{}\n200'; fi ;;
@@ -262,6 +264,10 @@ ok "labels: owner, cost-center, end-date, cost per day" '[[ "$C" == *owner=bench
 ok "runs as its own service account" 'grep -q "iam service-accounts create amux-" "$T/log" && [[ "$C" == *--service-account=amux-* ]]'
 ok "holds only the named grants" '[[ $(grep -c "add-iam-policy-binding" "$T/log") == 2 ]] && grep -q "buckets add-iam-policy-binding gs://b1 .*roles/storage.objectViewer" "$T/log" && grep -q "repositories add-iam-policy-binding r1 --location=us-east1 .*roles/artifactregistry.writer" "$T/log"'
 ok "a shell reaper schedule is created for the owner, through the CLI" 'L=$(grep "^api POST /api/schedules" "$T/log"); [[ "$L" == *\"kind\":\ \"shell\"* && "$L" == *\"session\":\ \"bench-lane\"* && "$L" == *"reap $ID"* ]]'
+ok "the reaper names the box folder it was made with, since the scheduler runs it with the server's env" \
+  'L=$(grep "^api POST /api/schedules" "$T/log" | tail -1); [[ "$L" == *"env AMUX_BOX_DIR="* ]]'
+ok "a reap of a box with no record exits 0, says so, and removes only that box's reaper" \
+  ': > "$T/log"; python3 "$BOX" reap box-gone-1 > "$T/out" 2>&1 && grep -q "verdict=box_record_missing id=box-gone-1" "$T/out" && grep -q "^api DELETE /api/schedules/SCHED-77" "$T/log" && ! grep -q "SCHED-78" "$T/log"'
 ok "standard on request" 'up --standard; grep "instances create" "$T/log" | grep -q -- "--provisioning-model=STANDARD"'
 
 # 3. Reap while busy: nothing removed.
@@ -667,9 +673,14 @@ W = "WARNING: This command is using service account impersonation. All API calls
 print("deny=" + m.gcloud_error(W + "ERROR: (gcloud.compute.instances.create) Required 'compute.instances.create' permission for 'projects/x'"))
 print("other=" + m.gcloud_error(W + "ERROR: (gcloud.compute.instances.create) Quota 'CPUS' exceeded"))
 print("plain=" + m.gcloud_error("something else\n  broke"))
+import os
+os.environ["AMUX_BOX_IMPERSONATE"] = "prov@p.iam.gserviceaccount.com"
+g = m.Gcloud(); g.project, g.account = "proj-x", "ops@p.iam.gserviceaccount.com"
+print("who=" + g.identity())
 PYEOF
 ok "a refused create names the permission, not the impersonation warning" 'grep -q "^deny=(a role is missing, or an IAM deny policy.*compute.instances.create" "$T/out" && ! grep -q "WARNING" "$T/out"'
 ok "another refusal is shown as gcloud said it" 'grep -q "^other=ERROR: .*Quota .CPUS. exceeded" "$T/out"'
+ok "a refusal names the account it ran as and the project" 'grep -q "^who=\[ran impersonating prov@p.iam.gserviceaccount.com from ops@p.iam.gserviceaccount.com in project proj-x" "$T/out"'
 ok "an error with no ERROR line is kept whole" 'grep -q "^plain=something else broke$" "$T/out"'
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
