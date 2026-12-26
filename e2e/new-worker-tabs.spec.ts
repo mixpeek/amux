@@ -1,11 +1,11 @@
-// Owner, 2026-12-25: "When creating a new worker, in the ui we should have two
-// options as a tab, old view + plan it view". Both dialogs carry one tab row.
+// Owner, 2026-12-25: "for the new worker button it should be 3 tabs at the top":
+// Describe, Guided and Manual. All three dialogs carry one tab row.
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 
 declare const _navModal: { pushed: boolean };
 
-const FORM = '#create-overlay.active', PLAN = '#modal-backdrop.open';
+const FORM = '#create-overlay.active', PLAN = '#modal-backdrop.open', GUIDE = '#wfw-overlay.active';
 const tab = (page: Page, root: string, name: string) => page.locator(`${root} [data-nw-tab="${name}"]`);
 
 async function boot(page: Page) {
@@ -18,16 +18,16 @@ async function openFromMenu(page: Page) {
   await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
 }
 
-test('New worker has a Full form tab and a Plan it tab, and switching keeps what was typed', async ({ page }) => {
+test('New worker has Describe, Guided and Manual tabs, and switching keeps what was typed', async ({ page }) => {
   await boot(page);
   await openFromMenu(page);
   await expect(page.locator('#outcome-text')).toBeVisible();
   await expect(tab(page, PLAN, 'plan')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator(`${PLAN} [role="tab"]`)).toHaveText(['Full form', 'Plan it']);
+  await expect(page.locator(`${PLAN} [role="tab"]`)).toHaveText(['Describe', 'Guided', 'Manual']);
   await page.locator('#outcome-text').fill('Fix the login page');
   const planRow = (await tab(page, PLAN, 'form').boundingBox())!;
   await page.screenshot({ path: test.info().outputPath('tab-plan.png') });
-  // With its settings open, Plan it is taller than the window; its box still ends inside it.
+  // With its settings open, Describe is taller than the window; its box still ends inside it.
   await page.locator('.outcome-settings > summary').click();
   const box = (await page.locator(`${PLAN} .modal-box`).boundingBox())!;
   expect(box.y + box.height, 'the box ends on screen').toBeLessThanOrEqual(page.viewportSize()!.height);
@@ -75,15 +75,15 @@ test('the + menu opens the tab picked last, and a closed form starts fresh', asy
   await page.reload();
   await page.waitForFunction(() => typeof (window as any).openNewWorker === 'function');
   await openFromMenu(page);
-  await expect(page.locator(FORM), 'Full form was picked last').toBeVisible();
+  await expect(page.locator(FORM), 'Manual was picked last').toBeVisible();
   await expect(page.locator('#create-name')).toHaveValue('');
   await page.locator('#create-name').fill('left-behind');
 
-  // Cancelled from Plan it: the form it was opened from is not kept either.
+  // Cancelled from Describe: the form it was opened from is not kept either.
   await tab(page, FORM, 'plan').click();
   await page.locator('#modal-btns .btn', { hasText: 'Cancel' }).click();
   await openFromMenu(page);
-  await expect(page.locator('#outcome-text'), 'Plan it was picked last').toBeVisible();
+  await expect(page.locator('#outcome-text'), 'Describe was picked last').toBeVisible();
   await tab(page, PLAN, 'form').click();
   await expect(page.locator('#create-name')).toHaveValue('');
 });
@@ -145,4 +145,59 @@ test('text cleared in one tab stays cleared in the other, and an untouched form 
   await page.evaluate(() => (window as any).openCreate());
   await tab(page, FORM, 'plan').click();
   await expect(page.locator('#outcome-text')).toHaveValue('Keep me');
+});
+
+test('Guided is the same dialog: one tab row, and its first answer is the same text', async ({ page }) => {
+  await boot(page);
+  await openFromMenu(page);
+  await page.locator('#outcome-text').fill('Match payments to invoices');
+  const planRow = (await tab(page, PLAN, 'guide').boundingBox())!;
+  await tab(page, PLAN, 'guide').click();
+  await expect(page.locator(GUIDE)).toBeVisible();
+  await expect(page.locator(PLAN)).toHaveCount(0);
+  await expect(page.locator(`${GUIDE} h3`)).toHaveText('New worker');
+  await expect(tab(page, GUIDE, 'guide')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#wfw-answer')).toHaveValue('Match payments to invoices');
+  const guideRow = (await tab(page, GUIDE, 'guide').boundingBox())!;
+  if (page.viewportSize()!.width > 600) {
+    expect(Math.abs(guideRow.y - planRow.y), 'the tab row stays put').toBeLessThan(4);
+    expect(Math.abs(guideRow.x - planRow.x)).toBeLessThan(4);
+  }
+  await page.screenshot({ path: test.info().outputPath('tab-guided.png') });
+
+  // Edited here, it reaches Manual; and Manual's other fields survive a look at Guided.
+  await page.locator('#wfw-answer').fill('Match payments weekly');
+  await tab(page, GUIDE, 'form').click();
+  await expect(page.locator('#create-prompt')).toHaveValue('Match payments weekly');
+  await page.locator('#create-name').fill('payments');
+  await tab(page, FORM, 'guide').click();
+  await expect(page.locator('#wfw-answer')).toHaveValue('Match payments weekly');
+  await tab(page, GUIDE, 'plan').click();
+  await expect(page.locator('#outcome-text')).toHaveValue('Match payments weekly');
+  await expect(page.locator(GUIDE)).toHaveCount(0);
+  await tab(page, PLAN, 'form').click();
+  await expect(page.locator('#create-name')).toHaveValue('payments');
+
+  // Picked last, the + menu opens it.
+  await tab(page, FORM, 'guide').click();
+  await page.locator(`${GUIDE} .edit-actions .btn`, { hasText: 'Cancel' }).click();
+  await openFromMenu(page);
+  await expect(page.locator(GUIDE)).toBeVisible();
+});
+
+test('a brief planned from Guided is not replaced by its first answer, nor a draft by an empty one', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => { localStorage.setItem('amux_outcome_draft', 'Kept draft'); (window as any).openWorkflowWizard(); });
+  await tab(page, GUIDE, 'plan').click();
+  await expect(page.locator('#outcome-text')).toHaveValue('Kept draft');
+  await page.locator('#modal-btns .btn', { hasText: 'Cancel' }).click();
+  await page.evaluate(() => {
+    localStorage.setItem('amux-workflow-wizard', JSON.stringify({ step: 0, answers: { outcome: 'Short answer' }, chips: {}, name: '' }));
+    (window as any).openWorkflowWizard(); (window as any)._wfwCreateWorker();
+  });
+  await expect(page.locator('#outcome-text')).toHaveValue(/# Workflow[\s\S]*Short answer/);
+  await tab(page, PLAN, 'guide').click();
+  await expect(page.locator('#wfw-answer')).toHaveValue('Short answer');
+  await tab(page, GUIDE, 'plan').click();
+  await expect(page.locator('#outcome-text')).toHaveValue(/# Workflow/);
 });

@@ -125,10 +125,11 @@ test('a theme reaches every surface: no element keeps its old color under a prob
     ['settings', async () => { await page.evaluate(() => (window as any).switchView('sessions')); await openAppearance(page); }],
     ['themes', async () => { await page.evaluate(() => (window as any).openThemes()); }],
     ['style guide', async () => { await page.evaluate(() => (window as any).openStyleGuide()); }],
+    ['board card', async () => { await page.evaluate(() => (window as any).openBoardAdd('todo')); }],
   ];
   for (const [name, open] of surfaces) {
     await page.keyboard.press('Escape').catch(() => {});
-    await page.evaluate(() => { (window as any).closeThemes?.(); (window as any).closeStyleGuide?.(); (window as any).closeSettings?.(); });
+    await page.evaluate(() => { (window as any).closeThemes?.(); (window as any).closeStyleGuide?.(); (window as any).closeSettings?.(); (window as any).closeBoardEdit?.(); });
     await open();
     await page.waitForTimeout(700);
     const before = await colors(page);
@@ -145,7 +146,9 @@ test('a theme reaches every surface: no element keeps its old color under a prob
       }
     }
   }
-  expect(colored).toBeGreaterThan(1500);   // the probe really ran over a full UI
+  // The probe really ran over a full UI: 1366 on a phone (2026-12-26). It read 2135
+  // while the closed board card, clear but not hidden, was counted on every view.
+  expect(colored).toBeGreaterThan(1200);
   expect([...new Set(stuck)], `${stuck.length} of ${colored} colors ignored the theme`).toEqual([]);
 });
 

@@ -2211,7 +2211,7 @@ fn connection_history_modal_uses_the_mobile_dialog_shell() {
         "modal.className = 'conn-hist-overlay'",
         "class=\"conn-hist-box\" role=\"dialog\" aria-modal=\"true\"",
         "aria-labelledby=\"conn-modal-title\"",
-        "class=\"btn conn-hist-close\"",
+        "class=\"modal-close conn-hist-close\"",
     ] {
         assert!(
             js.contains(needle),

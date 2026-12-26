@@ -117,12 +117,12 @@
 .sig-history li { display: grid; gap: var(--space-0-5); overflow-wrap: anywhere; }
 
 /* dialogs of this view */
-.sig-sheet { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-dialog); background: var(--card); color: var(--text); box-shadow: var(--shadow-xl); }
+.sig-sheet { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-dialog); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xl); }
 .sig-sheet::backdrop, .sig-menu::backdrop { background: color-mix(in srgb, var(--shade) 55%, transparent); }
 .sig-menu::backdrop { background: transparent; }
 .sig-sheet > * + * { margin-top: var(--space-4); }
 .sig-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.sig-sheet h2 { margin: 0; font-size: var(--fs-3xl); font-weight: 600; }
+.sig-sheet h2 { margin: 0; font-size: var(--fs-2xl); font-weight: 600; }
 .sig-sheet h3 { margin-bottom: 0; font-size: var(--fs-base); font-weight: 600; }
 .sig-sheet .craft-dim { color: var(--dim); font-size: var(--fs-md); }
 .sig-more summary { cursor: pointer; font-weight: 600; min-height: 40px; display: flex; align-items: center; }

@@ -172,10 +172,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   No model connected yet, so workers cannot run. <a href="#" id="no-apikey-connect" onclick="event.preventDefault();document.getElementById('no-apikey-banner').style.display='none';document.getElementById('apikey-setup-modal').style.display='flex'" style="color:var(--yellow);font-weight:600;text-decoration:underline;">Connect a model</a>
 </div>
 <!-- API key setup modal — shown on cloud when no user key is configured (dismissible) -->
-<div id="apikey-setup-modal" style="display:none;position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 75%, transparent);z-index:9999;align-items:center;justify-content:center;">
-  <div style="background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 80%, var(--on-solid));border-radius:var(--radius-2xl);padding:var(--space-8);max-width:440px;width:90%;box-shadow:var(--shadow-xl);position:relative;color:var(--dim);">
-    <button class="btn btn-text" onclick="document.getElementById('apikey-setup-modal').style.display='none'" style="position:absolute;top:12px;right:14px;" title="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-    <div style="font-size:var(--fs-5xl);font-weight:600;margin-bottom:var(--space-2);color:var(--on-solid);">Get started</div>
+<div id="apikey-setup-modal" class="modal-overlay" style="display:none;">
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="apikey-setup-title">
+    <header class="modal-header"><h3 id="apikey-setup-title">Get started</h3><button type="button" class="modal-close" onclick="document.getElementById('apikey-setup-modal').style.display='none'" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></header>
+    <div class="modal-body">
     <div style="font-size:var(--fs-lg);color:var(--dim);margin-bottom:var(--space-4);line-height:1.5;">
       Sign in with the plan you already pay for. Your sign-in stays on this server.
     </div>
@@ -184,7 +184,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn" id="model-login-codex" onclick="modelLogin('codex')" style="justify-content:center;">Sign in with ChatGPT</button>
       <button class="btn" id="model-login-gemini" onclick="modelLogin('gemini')" style="justify-content:center;">Sign in with Google (Gemini)</button>
     </div>
-    <div id="model-login-panel" style="display:none;margin-bottom:var(--space-3-5);padding:var(--space-3);border:1px solid color-mix(in srgb, var(--shade) 80%, var(--on-solid));border-radius:var(--radius-lg);" aria-live="polite">
+    <div id="model-login-panel" style="display:none;margin-bottom:var(--space-3-5);padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-lg);" aria-live="polite">
       <div id="model-login-status" style="font-size:var(--fs-lg);color:var(--dim);margin-bottom:var(--space-2-5);"></div>
       <a id="model-login-link" class="btn primary" target="_blank" rel="noopener" style="display:none;min-height:44px;justify-content:center;margin-bottom:var(--space-2-5);">Open the sign-in page</a>
       <div id="model-login-code-wrap" style="display:none;margin-bottom:var(--space-2-5);">
@@ -201,9 +201,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn" onclick="modelLoginCancel()" style="margin-top:var(--space-1-5);">Choose another way</button>
     </div>
     <div style="display:flex;align-items:center;gap:var(--space-2-5);margin-bottom:var(--space-4);">
-      <div style="flex:1;height:1px;background:color-mix(in srgb, var(--shade) 80%, var(--on-solid));"></div>
-      <span style="font-size:var(--fs-sm);color:color-mix(in srgb, var(--dim) 76%, var(--term-text));">or use an API key</span>
-      <div style="flex:1;height:1px;background:color-mix(in srgb, var(--shade) 80%, var(--on-solid));"></div>
+      <div style="flex:1;height:1px;background:var(--border);"></div>
+      <span style="font-size:var(--fs-sm);color:var(--dim);">or use an API key</span>
+      <div style="flex:1;height:1px;background:var(--border);"></div>
     </div>
     <input class="input" id="apikey-setup-input" type="password" placeholder="sk-ant-…, sk-… or AIza…" aria-label="Anthropic, OpenAI or Gemini API key" autocomplete="off" spellcheck="false"
       style="width:100%;margin-bottom:var(--space-2);"
@@ -214,10 +214,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       Save API key
     </button>
     <div style="text-align:center;margin-top:var(--space-2);">
-      <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:color-mix(in srgb, var(--purple) 82%, var(--text));font-size:var(--fs-base);">Get a key at console.anthropic.com &rarr;</a>
+      <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:var(--accent);font-size:var(--fs-base);">Get a key at console.anthropic.com &rarr;</a>
     </div>
     <div style="text-align:center;margin-top:var(--space-2);font-size:var(--fs-base);color:var(--dim);">You can change this later in Settings</div>
-  </div>
+    </div>
+  </section>
 </div>
 <div id="org-banner" style="display:none;background:var(--card);border-bottom:1px solid var(--border);color:var(--text);padding:var(--space-1-5) var(--space-4);text-align:center;font-size:var(--fs-md);z-index:90;position:relative;display:none;">
   <span id="org-banner-text"></span>
@@ -2215,7 +2216,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Map: Add/Edit Pin Modal -->
 <div class="map-modal" id="map-pin-modal" onclick="if(event.target===this)_mapClosePinModal()">
   <div class="map-modal-box">
-    <div class="map-modal-title" id="map-pin-modal-title">Add Pin</div>
+    <h3 class="map-modal-title" id="map-pin-modal-title">Add Pin</h3>
     <input id="map-pin-name" class="map-modal-input" placeholder="Name *" autocomplete="off">
     <textarea id="map-pin-desc" class="map-modal-textarea" placeholder="Short description (optional)" rows="2"></textarea>
     <div class="map-modal-label">Notes</div>
@@ -2246,16 +2247,16 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="map-pin-history" id="map-pin-history" hidden></div>
     <div class="map-modal-actions">
-      <button class="btn" onclick="_mapSavePin()">Save</button>
       <button class="btn" onclick="_mapClosePinModal()">Cancel</button>
-      <button class="btn map-btn-danger" id="map-pin-delete-btn" onclick="_mapDeletePin()" style="display:none;margin-left:auto;">Delete</button>
+      <button class="btn primary" onclick="_mapSavePin()">Save</button>
+      <button class="btn map-btn-danger" id="map-pin-delete-btn" onclick="_mapDeletePin()" style="display:none;margin-right:auto;order:-1;">Delete</button>
     </div>
   </div>
 </div>
 <!-- Map: Add/Edit Tag Modal -->
 <div class="map-modal" id="map-tag-modal" onclick="if(event.target===this)_mapCloseTagModal()">
   <div class="map-modal-box">
-    <div class="map-modal-title" id="map-tag-modal-title">New Group</div>
+    <h3 class="map-modal-title" id="map-tag-modal-title">New Group</h3>
     <input id="map-tag-name" class="map-modal-input" placeholder="Group name *" autocomplete="off">
     <div class="map-tag-color-row">
       <label>Color:</label>
@@ -2269,9 +2270,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="map-modal-hint">Categories such as Cuisine or Vibe: a filter matches any group within a category and every category at once.</div>
     <div class="map-modal-actions">
-      <button class="btn" onclick="_mapSaveTag()">Save</button>
       <button class="btn" onclick="_mapCloseTagModal()">Cancel</button>
-      <button class="btn map-btn-danger" id="map-tag-delete-btn" onclick="_mapDeleteTag()" style="display:none;margin-left:auto;">Delete</button>
+      <button class="btn primary" onclick="_mapSaveTag()">Save</button>
+      <button class="btn map-btn-danger" id="map-tag-delete-btn" onclick="_mapDeleteTag()" style="display:none;margin-right:auto;order:-1;">Delete</button>
     </div>
   </div>
 </div>
@@ -2279,7 +2280,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Map: possible duplicate pins -->
 <div class="map-modal" id="map-dup-modal" onclick="if(event.target===this)_mapCloseModal('map-dup-modal')">
   <div class="map-modal-box">
-    <div class="map-modal-title">Possible duplicates</div>
+    <h3 class="map-modal-title">Possible duplicates</h3>
     <div id="map-dup-list" class="map-dup-list"></div>
     <div class="map-modal-actions"><button type="button" class="btn" onclick="_mapCloseModal('map-dup-modal')">Close</button></div>
   </div>
@@ -2287,7 +2288,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Map: save the current filter as a list -->
 <div class="map-modal" id="map-list-modal" onclick="if(event.target===this)_mapCloseModal('map-list-modal')">
   <div class="map-modal-box">
-    <div class="map-modal-title">Save list</div>
+    <h3 class="map-modal-title">Save list</h3>
     <input id="map-list-name" class="map-modal-input" placeholder="List name, e.g. Coffee to try" autocomplete="off" onkeydown="if(event.key==='Enter')_mapSaveList()">
     <div class="map-modal-hint" id="map-list-summary"></div>
     <div class="map-modal-actions">
@@ -3551,6 +3552,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Board card "add" small modal -->
 <div id="board-edit-overlay" class="board-edit-overlay" onclick="if(event.target===this)closeBoardEdit()">
   <div class="board-edit-box">
+    <h3>Board card</h3>
     <div class="field-group">
       <label class="field-label">Title</label>
       <input id="be-title" type="text" placeholder="What needs to be done?" autocomplete="off"
@@ -3590,8 +3592,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <textarea id="be-gate" rows="3" placeholder="One criterion per line. Leave blank to use the status's default gate." style="resize:vertical;"></textarea>
     </div>
     <div class="board-edit-actions">
-      <button class="be-cancel" onclick="closeBoardEdit()">Cancel</button>
-      <button class="be-save" onclick="saveBoardEdit()">Save</button>
+      <button class="btn be-cancel" onclick="closeBoardEdit()">Cancel</button>
+      <button class="btn primary be-save" onclick="saveBoardEdit()">Save</button>
     </div>
   </div>
 </div>
@@ -3693,7 +3695,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="edit-box">
     <h3>New worker</h3>
     <div id="create-tabs"></div>
-    <div class="field-optional" style="margin-bottom:var(--space-2);">Not sure what to write? <button type="button" class="btn" id="create-open-wizard" onclick="openWorkflowWizard()">Use the workflow wizard</button></div>
     <div class="field-group">
       <label class="field-label">Name</label>
       <input id="create-name" type="text" placeholder="my-project" autocomplete="off" autocorrect="off"
@@ -3808,7 +3809,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 <div id="wfw-overlay" class="edit-overlay" onclick="if(event.target===this)closeWorkflowWizard()">
-  <div class="edit-box" id="wfw-box" role="dialog" aria-labelledby="wfw-q">
+  <div class="edit-box" id="wfw-box" role="dialog" aria-labelledby="wfw-title">
+    <h3 id="wfw-title">New worker</h3>
+    <div id="wfw-tabs"></div>
     <div id="wfw-body"></div>
   </div>
 </div>
@@ -4716,18 +4719,18 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="notif-banners" class="notif-banners"></div>
 
 <!-- Cmd history modal -->
-<div id="cmd-history-modal" class="overlay" style="z-index:210;" onclick="if(event.target===this)closeCmdHistoryModal()">
-  <div style="display:flex;flex-direction:column;height:100%;max-width:680px;margin:0 auto;width:100%;">
-    <div class="overlay-header">
-      <h2><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 10"/></svg> Message history</h2>
-      <button class="btn" onclick="closeCmdHistoryModal()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+<div id="cmd-history-modal" class="modal-overlay" style="z-index:210;" onclick="if(event.target===this)closeCmdHistoryModal()">
+  <div class="modal modal-tall" role="dialog" aria-modal="true" style="max-width:680px;">
+    <div class="modal-header">
+      <h3><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 10"/></svg> Message history</h3>
+      <button type="button" class="modal-close" onclick="closeCmdHistoryModal()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div style="display:flex;gap:var(--space-2);margin-bottom:var(--space-2-5);">
       <input class="input" type="search" id="cmd-history-search" placeholder="Search past messages..."
         oninput="_renderCmdHistoryList()"
         style="flex:1;min-width:0;">
       <select class="input" id="cmd-history-session-filter" onchange="_cmdHistRows=null;_cmdHistCounts=null;_renderCmdHistoryList();_cmdHistFetch()" title="Filter by worker"
-        style="flex-shrink:0;max-width:200px;">
+        style="flex:0 1 auto;width:auto;min-width:0;max-width:40%;">
         <option value="">All workers</option>
       </select>
     </div>
@@ -4741,11 +4744,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 
 <!-- Filters modal (session list) -->
-<div id="filters-modal" class="overlay" style="z-index:210;" onclick="if(event.target===this)closeFiltersModal()">
-  <div style="display:flex;flex-direction:column;height:100%;max-width:520px;margin:0 auto;width:100%;">
-    <div class="overlay-header">
-      <h2>&#x2263; Filters</h2>
-      <button class="btn" onclick="closeFiltersModal()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+<div id="filters-modal" class="modal-overlay" style="z-index:210;" onclick="if(event.target===this)closeFiltersModal()">
+  <div class="modal modal-tall" role="dialog" aria-modal="true" style="max-width:520px;">
+    <div class="modal-header">
+      <h3>Filters</h3>
+      <button type="button" class="modal-close" onclick="closeFiltersModal()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;">
       <div class="filter-section">
@@ -4782,11 +4785,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 
 <!-- Saved messages modal (same overlay style as message history) -->
-<div id="saved-messages-modal" class="overlay" style="z-index:210;" onclick="if(event.target===this)_closeSavedMessages()">
-  <div style="display:flex;flex-direction:column;height:100%;max-width:680px;margin:0 auto;width:100%;">
-    <div class="overlay-header">
-      <h2 id="sm-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Saved messages</h2>
-      <button class="btn" onclick="_closeSavedMessages()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+<div id="saved-messages-modal" class="modal-overlay" style="z-index:210;" onclick="if(event.target===this)_closeSavedMessages()">
+  <div class="modal modal-tall" role="dialog" aria-modal="true" style="max-width:680px;">
+    <div class="modal-header">
+      <h3 id="sm-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Saved messages</h3>
+      <button type="button" class="modal-close" onclick="_closeSavedMessages()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div style="display:flex;gap:var(--space-2);margin-bottom:var(--space-2);align-items:stretch;">
       <textarea class="input" id="sm-new" rows="2" placeholder="Save a message to send later&#8230;"
@@ -4810,14 +4813,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
      a real editor here for the first time; before, the panel said "edited where
      it lives" and offered nothing. -->
 <div id="scope-edit-backdrop" class="modal-backdrop" onclick="if(event.target===this)_scopeEditClose()">
-  <div class="modal-box" style="max-width:820px;width:94vw;height:78vh;display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3-5);">
+  <div class="modal-box" style="max-width:820px;height:78vh;gap:var(--space-2);">
     <div style="display:flex;align-items:center;gap:var(--space-2-5);flex-wrap:wrap;flex-shrink:0;">
-      <span id="scope-edit-title" style="font-weight:600;font-size:var(--fs-2xl);color:var(--text);"></span>
+      <h3 id="scope-edit-title" class="amux-dialog-title"></h3>
       <span id="scope-edit-src" style="font-size:var(--fs-xs);color:var(--dim);"></span>
       <span style="margin-left:auto;display:flex;gap:var(--space-1-5);">
         <button class="btn btn-sm" id="scope-edit-preview-btn" onclick="_scopeEditPreview()">Preview</button>
         <button class="btn primary btn-sm" onclick="_scopeEditSave()">Save</button>
-        <button class="btn btn-sm" onclick="_scopeEditClose()">Close</button>
+        <button type="button" class="modal-close" onclick="_scopeEditClose()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </span>
     </div>
     <div id="scope-edit-hint" style="font-size:var(--fs-2xs);color:var(--dim);flex-shrink:0;"></div>
@@ -4837,24 +4840,24 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 
 <!-- Bulk actions modal -->
 <div id="bulk-actions-overlay" class="modal-backdrop" onclick="if(event.target===this)closeBulkActions()">
-  <div class="modal-box" style="max-width:480px;text-align:left;">
+  <div class="modal-box">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--space-4);">
-      <div style="font-size:var(--fs-3xl);font-weight:600;">Bulk Actions</div>
-      <button class="btn" onclick="closeBulkActions()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      <h3 class="amux-dialog-title">Bulk actions</h3>
+      <button type="button" class="modal-close" onclick="closeBulkActions()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div id="bulk-actions-body"></div>
   </div>
 </div>
 
 <!-- Skill editor modal -->
-<div id="skill-edit-modal" class="overlay" style="z-index:210;" onclick="if(event.target===this)closeSkillEdit()">
-  <div style="display:flex;flex-direction:column;height:100%;max-width:700px;margin:0 auto;width:100%;">
-    <div class="overlay-header">
-      <h2 id="skill-edit-title">New skill</h2>
+<div id="skill-edit-modal" class="modal-overlay" style="z-index:210;" onclick="if(event.target===this)closeSkillEdit()">
+  <div class="modal modal-tall" role="dialog" aria-modal="true" style="max-width:700px;">
+    <div class="modal-header">
+      <h3 id="skill-edit-title">New skill</h3>
       <div style="display:flex;gap:var(--space-2);">
         <button class="btn danger" id="skill-delete-btn" onclick="deleteSkill()" style="display:none;">Delete</button>
         <button class="btn primary" onclick="saveSkill()">Save</button>
-        <button class="btn" onclick="closeSkillEdit()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button type="button" class="modal-close" onclick="closeSkillEdit()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
     </div>
     <div style="display:flex;gap:var(--space-2);margin-bottom:var(--space-2-5);">

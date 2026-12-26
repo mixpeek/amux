@@ -62,7 +62,7 @@ async function describe(page: Page, text: string) {
   await page.locator('#add-menu .card-menu-item', { hasText: 'New worker' }).click();
   await expect(page.locator('#outcome-text')).toBeVisible();
   // The other ways in live inside the same flow.
-  await expect(page.locator('#outcome-guided')).toBeVisible();
+  await expect(page.locator('#modal-msg [data-nw-tab="guide"]')).toBeVisible();
   await expect(page.locator('#modal-msg [data-nw-tab="form"]')).toBeVisible();
   await page.locator('#outcome-text').fill(text);
   await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();

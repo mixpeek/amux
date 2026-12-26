@@ -48,7 +48,7 @@ for (const modelFamily of ['sonnet', 'haiku']) {
       await page.waitForFunction(() => typeof (window as any).fetchSessions === 'function');
       await page.click('#add-btn');
       await page.locator('text=New worker').first().click();
-      // New worker opens on Plan it; the Full form tab is one tap away.
+      // New worker opens on Describe; the Manual tab is one tap away.
       await page.locator('#modal-msg [data-nw-tab="form"]').click();
       await page.waitForSelector('#create-name', { state: 'visible' });
       await expect.poll(async () => page.evaluate(

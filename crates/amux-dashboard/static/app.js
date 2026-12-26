@@ -1174,24 +1174,24 @@ function _showUpgradeModal(d) {
   const budget = (d.budget_usd != null) ? Number(d.budget_usd).toFixed(2) : null;
   const wrap = document.createElement('div');
   wrap.id = 'upgrade-modal';
-  wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:color-mix(in srgb, color-mix(in srgb, var(--purple) 4%, var(--shade)) 88%, transparent);display:flex;align-items:center;justify-content:center;padding:max(var(--space-4),env(safe-area-inset-top)) var(--space-4) max(var(--space-4),env(safe-area-inset-bottom));';
+  wrap.className = 'modal-overlay active';
   wrap.innerHTML =
-    '<div style="background:color-mix(in srgb, var(--purple) 7%, var(--bg));color:var(--text);border:1px solid color-mix(in srgb, var(--purple) 28%, var(--card));border-radius:var(--radius-3xl);max-width:520px;width:100%;padding:var(--space-6) var(--space-5);text-align:center;max-height:90dvh;overflow-y:auto;">' +
-      '<div style="font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-1-5);">' +
-        (isBudget ? 'Your trial budget is used up' : 'Your trial has ended') + '</div>' +
+    '<div class="modal amux-modal" style="max-width:520px;">' +
+      '<h3>' +
+        (isBudget ? 'Your trial budget is used up' : 'Your trial has ended') + '</h3>' +
       (isBudget && spent ? '<div style="color:var(--yellow);font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-2-5);">$' + spent + ' of $' + budget + ' used</div>' : '') +
       '<div style="color:var(--dim);font-size:var(--fs-lg);margin-bottom:var(--space-4);line-height:1.5;">Your workspace and workers are safe. Upgrade to keep your agents running.</div>' +
-      '<div style="background:color-mix(in srgb, var(--purple) 12%, var(--bg));border:1px solid color-mix(in srgb, var(--purple) 17%, var(--card));border-radius:var(--radius-xl);padding:var(--space-3-5) var(--space-4);text-align:left;margin-bottom:var(--space-4);">' +
-        '<div style="color:color-mix(in srgb, var(--purple) 47%, var(--text));font-size:var(--fs-md);font-weight:600;margin-bottom:var(--space-2);">What you get when you upgrade</div>' +
+      '<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-xl);padding:var(--space-3-5) var(--space-4);text-align:left;margin-bottom:var(--space-4);">' +
+        '<div style="color:var(--text);font-size:var(--fs-md);font-weight:600;margin-bottom:var(--space-2);">What you get when you upgrade</div>' +
         ['Your workers made production-grade, with our team onboarding you',
          'A dedicated, isolated machine for your workloads',
          'Support and maintenance from the amux team',
          'Ongoing workflow creation, tuning, and teaching'].map(f =>
           ('<div style="color:var(--dim);font-size:var(--fs-md);padding:var(--space-0-5) 0 var(--space-0-5) var(--space-5);position:relative;"><span style="position:absolute;left:2px;color:var(--green);font-weight:600;">' + _icon('check') + '</span>') + f + '</div>').join('') +
       '</div>' +
-      '<div style="font-size:var(--fs-3xl);font-weight:600;color:color-mix(in srgb, var(--purple) 47%, var(--text));margin-bottom:var(--space-0-5);">$5,000/month</div>' +
+      '<div style="font-size:var(--fs-3xl);font-weight:600;color:var(--text);margin-bottom:var(--space-0-5);">$5,000/month</div>' +
       '<div style="color:var(--dim);font-size:var(--fs-sm);margin-bottom:var(--space-3-5);">amux Platform · includes implementation &amp; enablement</div>' +
-      '<button class="btn" onclick="_upgradeCheckout(\'platform\')" style="display:block;width:100%;margin-bottom:var(--space-2);">Talk to us &amp; get started</button>' +
+      '<button class="btn primary" onclick="_upgradeCheckout(\'platform\')" style="display:block;width:100%;margin-bottom:var(--space-2);">Talk to us &amp; get started</button>' +
       '<div id="upgrade-modal-err" style="color:var(--red);font-size:var(--fs-md);min-height:1.1em;"></div>' +
     '</div>';
   document.body.appendChild(wrap);
@@ -2664,7 +2664,7 @@ function showConnHistory() {
   modal.onclick = e => { if (e.target === modal) modal.remove(); };
   modal.innerHTML = '<div class="conn-hist-box" role="dialog" aria-modal="true" aria-labelledby="conn-modal-title" onclick="event.stopPropagation()">'
     + '<div class="conn-hist-head"><b id="conn-modal-title" class="conn-hist-title">Connection</b>'
-    + '<span id="conn-modal-status" class="conn-hist-status" style="color:' + stateColor + ';">' + stateLabel + ('</span><button class="btn conn-hist-close" id="conn-modal-close" aria-label="Close connection history" onclick="this.closest(\'#conn-hist-modal\').remove()">' + _icon('x') + '</button></div>')
+    + '<span id="conn-modal-status" class="conn-hist-status" style="color:' + stateColor + ';">' + stateLabel + ('</span><button class="modal-close conn-hist-close" id="conn-modal-close" aria-label="Close connection history" onclick="this.closest(\'#conn-hist-modal\').remove()">' + _icon('x') + '</button></div>')
     + '<div class="conn-hist-subtitle">Connection interruptions on this device (this browser)</div>'
     + _pingWidgetHtml() + _swOfflineNoticeHtml() + '<div id="conn-modal-read-notice">' + _sessionReadNotice() + '</div><div id="conn-modal-write-notice">' + _localWriteNotice() + '</div>' + rows + blipHtml + pendingHtml + clearHtml + '</div>';
   document.body.appendChild(modal);
@@ -4271,7 +4271,36 @@ function _uiComponentCheck(root = document) {
 
 // AF-749: measure open dialogs against the keyboard-visible viewport. Keep
 // diagnostics free of dialog text (worker messages and credentials live here).
-const _dialogSelector = '#psf-body,.amux-dialog-backdrop,.amux-workspace-dialog,#cmd-history-modal,#filters-modal,#saved-messages-modal,#skill-edit-modal,#file-overlay,#mdai-overlay,#board-detail-overlay,#apikey-setup-modal,#upgrade-modal,#video-overlay,.modal-backdrop,.edit-overlay,.queue-overlay,.board-edit-overlay,.map-modal,.modal-overlay,#conn-hist-modal,#team-scope-modal,#jrnl-config-overlay,#peek-lookup-modal,[data-ical-modal],.chip-picker-overlay,.tts-overlay,.focus-overlay,.conn-picker-overlay,.mdai-picker-overlay';
+// THE STANDARD DIALOG (owner, 2026-12-25: "we should have a standardized modal").
+// Places are full-screen views with their own header. Everything else is a dialog:
+// one backdrop, box, title, Close and button row (app.css, DIALOGS), whichever
+// helper or markup made it. New ones are .modal-overlay > .modal or a showX helper;
+// scripts/lint-components.mjs refuses an overlay that styles itself.
+const _DIALOG_PLACES = '#psf-body,#file-overlay,#mdai-overlay,#board-detail-overlay,#video-overlay';
+const _DIALOG_MODALS = '.modal-overlay,.modal-backdrop,.edit-overlay,.queue-overlay,.board-edit-overlay,.map-modal,#conn-hist-modal,.chip-picker-overlay,.tts-overlay,.focus-overlay,.conn-picker-overlay,.mdai-picker-overlay';
+const _dialogSelector = _DIALOG_PLACES + ',' + _DIALOG_MODALS;
+// No Close of its own: the command palette, the upgrade gate (deliberately not
+// dismissable) and the shared confirm, whose answers are its buttons.
+const _DIALOG_NO_CLOSE = '.cmdk-overlay,#upgrade-modal,#modal-backdrop';
+function _dialogFrame(root) {
+  if (!root.matches(_DIALOG_MODALS)) return;
+  const box = root.firstElementChild;
+  if (!box) return;
+  // Only when missing: classList.add of a class already there still notifies the
+  // observer that calls this, which would run it every 50ms while a dialog is open.
+  if (!root.classList.contains('amux-dialog')) root.classList.add('amux-dialog');
+  if (!box.classList.contains('amux-dialog-box')) box.classList.add('amux-dialog-box');
+  if (!box.hasAttribute('role')) { box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); }
+  box.querySelectorAll('.modal-close').forEach(b => { if (!b.firstElementChild) b.innerHTML = _icon('x'); });
+  if (root.matches(_DIALOG_NO_CLOSE) || box.querySelector('.modal-close, .ck-dialog-top button')) return;
+  const x = document.createElement('button');
+  x.type = 'button'; x.className = 'modal-close amux-dialog-x';
+  x.setAttribute('aria-label', 'Dismiss');
+  x.innerHTML = _icon('x');
+  // The dialog's own Cancel, else its backdrop click: both run its cleanup.
+  x.onclick = () => { const c = _dialogCancelBtn(root); if (c) c.click(); else root.click(); };
+  box.appendChild(x);
+}
 function _modalLayoutCheck() {
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop || 0, height = viewport?.height || innerHeight;
@@ -4301,7 +4330,7 @@ function _modalLayoutCheck() {
       const cover = document.elementFromPoint(h.left + h.width/2, h.top + Math.min(2,h.height/2));
       if (cover?.closest('.chrome-tabs-bar')) clipped.push((root.id || root.classList[0]) + ':behind-tab-bar');
     }
-    const surface = box.matches('.conn-picker') || root.matches('#team-scope-modal,#jrnl-config-overlay,.amux-workspace-dialog,#upgrade-modal') ? getComputedStyle(box) : null;
+    const surface = root.classList.contains('amux-dialog') ? getComputedStyle(box) : null;
     if (surface) {
       const rgb = _cssColorChannels;
       const bg = rgb(surface.backgroundColor), fg = rgb(surface.color);
@@ -4312,6 +4341,13 @@ function _modalLayoutCheck() {
       else if (bg.length >= 3 && fg.length >= 3) {
         const a = lum(bg), b = lum(fg);
         if ((Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05) < 4.5) clipped.push((root.id || root.classList[0]) + ':low-contrast');
+        // The sign-in window's title was white on a light box (2026-12-25) while
+        // the box itself read fine, so the title is measured on its own.
+        const title = box.querySelector('h2,h3');
+        if (title && title.getClientRects().length) {
+          const t = lum(rgb(getComputedStyle(title).color));
+          if ((Math.max(a,t) + 0.05) / (Math.min(a,t) + 0.05) < 4.5) clipped.push((root.id || root.classList[0]) + ':title-low-contrast');
+        }
       }
     }
     const dismiss = root.id === 'video-overlay' ? '.vp-heading button[onclick="_closeVideo()"]'
@@ -4468,7 +4504,7 @@ function _dialogReachCheck(root) {
       document.documentElement.style.setProperty('--dialog-viewport-height', (vv?.height || innerHeight) + 'px');
       document.documentElement.style.setProperty('--dialog-viewport-top', (vv?.offsetTop || 0) + 'px');
     }
-    document.querySelectorAll(_dialogSelector).forEach(root => { if (root.id !== 'psf-body' && !root.classList.contains('amux-dialog-viewport')) root.classList.add('amux-dialog-viewport'); });
+    document.querySelectorAll(_dialogSelector).forEach(root => { if (root.id !== 'psf-body' && !root.classList.contains('amux-dialog-viewport')) root.classList.add('amux-dialog-viewport'); _dialogFrame(root); });
     clearTimeout(timer);
     timer = setTimeout(() => {
       const result = _modalLayoutCheck(), signature = result.clipped.join(',');
@@ -4488,7 +4524,7 @@ function _dialogReachCheck(root) {
     }, 350);
   };
   new MutationObserver(records => {
-    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body,#boxes-body') :
+    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('.amux-dialog-box,[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body,#boxes-body') :
       r.target.matches?.(_dialogSelector) && !r.target.classList.contains('amux-dialog-viewport'))) refresh();
     else if (records.some(r => r.type === 'attributes' && (r.target === document.body || r.target.matches?.(_dialogSelector + ',#file-body,#mdai-body')))) {
       clearTimeout(timer); timer = setTimeout(refresh, 50);
@@ -4551,12 +4587,16 @@ function showAlert(msg) {
     document.getElementById('modal-backdrop').classList.add('open');
   });
 }
+function _modalHead(title) {
+  return '<div class="amux-dialog-head"><h3 class="amux-dialog-title">' + esc(title) + '</h3>'
+    + '<button type="button" class="modal-close" aria-label="Dismiss" onclick="_modalClose(false)">' + _icon('x') + '</button></div>';
+}
 // A titled, read-only modal on the same chrome: OK closes it.
 function showAlertHtml(title, innerHTML) {
   return new Promise(resolve => {
     _modalResolve = resolve;
     document.getElementById('modal-msg').innerHTML =
-      '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-3);">' + esc(title) + '</div>' + innerHTML;
+      _modalHead(title) + innerHTML;
     document.getElementById('modal-btns').innerHTML = '<button class="btn primary" onclick="_modalClose(true)">OK</button>';
     document.getElementById('modal-backdrop').classList.add('open');
   });
@@ -4567,10 +4607,10 @@ function showFormModal(title, innerHTML, confirmLabel = 'Save') {
   return new Promise(resolve => {
     _modalResolve = resolve;
     document.getElementById('modal-msg').innerHTML =
-      '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-3);white-space:pre-line;">' + esc(title) + '</div>' + innerHTML;
+      _modalHead(title) + innerHTML;
     document.getElementById('modal-btns').innerHTML =
       `<button class="btn primary" onclick="_modalClose(true)">${esc(confirmLabel)}</button>` +
-      `<button class="btn" onclick="_modalClose(false)">Cancel</button>`;
+      (/^close$/i.test(confirmLabel) ? '' : `<button class="btn" onclick="_modalClose(false)">Cancel</button>`);
     // A form scrolls as one page, its buttons after the last field, so a
     // phone keeps the whole height for the form (owner, 2026-11-22). A
     // confirm or alert keeps its buttons pinned below a scrolling message.
@@ -10001,7 +10041,7 @@ async function _openWorkQueue(name) {
   dialog.className = 'work-queue-dialog';
   dialog.setAttribute('aria-labelledby', 'work-queue-title');
   dialog.innerHTML = '<div class="work-queue-header"><h2 id="work-queue-title">'
-    + esc(name) + ' · Task queue</h2><button type="button" class="btn" data-queue-close aria-label="Close task queue">Close</button></div>'
+    + esc(name) + ' · Task queue</h2><button type="button" class="modal-close" data-queue-close aria-label="Close task queue">' + _icon('x') + '</button></div>'
     + '<div class="work-queue-body" aria-live="polite">Loading task queue…</div>';
   document.body.appendChild(dialog);
   dialog.querySelector('[data-queue-close]').onclick = () => dialog.close();
@@ -10194,7 +10234,7 @@ async function _openStatusDetail(name) {
   dialog.id = 'status-detail-dialog';
   dialog.className = 'work-queue-dialog';
   dialog.innerHTML = '<div class="work-queue-header"><h2>' + esc(name) + ' · Status detail</h2>'
-    + '<button type="button" class="btn" data-close aria-label="Close">Close</button></div>'
+    + '<button type="button" class="modal-close" data-close aria-label="Close">' + _icon('x') + '</button></div>'
     + '<div class="work-queue-body" aria-live="polite">Loading…</div>';
   document.body.appendChild(dialog);
   dialog.querySelector('[data-close]').onclick = () => dialog.close();
@@ -15575,32 +15615,64 @@ function _outcomeClearForm() {
   t?.focus();
   showToast('Cleared');
 }
-// ── New worker's two tabs (owner, 2026-12-25: "we should have two options as a
-// tab, old view + plan it view") ──
-// Full form is openCreate's dialog and Plan it is openOutcome's; both carry this
-// row under the same title. The + menu opens the tab last picked on this device.
+// ── New worker's three tabs (owner, 2026-12-25: "it should be 3 tabs at the top") ──
+// Three ways to make a worker, three dialogs under one title and one tab row:
+//   Describe  say what you want, review the plan        openOutcome
+//   Guided    answer one plain question at a time       openWorkflowWizard
+//   Manual    start from scratch and set every option   openCreate
+// The + menu opens the tab last picked on this device, Describe at first.
 const _NW_TAB_KEY = 'amux_new_worker_tab';
+const _NW_TABS = [['plan', 'Describe', 'Say what you want and review the plan'],
+                  ['guide', 'Guided', 'Answer a few plain questions'],
+                  ['form', 'Manual', 'Start from scratch and set every option']];
 let _nwFormKept = false;   // the form was left through its tab: show it as it was
 let _nwFormLinked = false; // the form was reached through its tab, so an empty prompt is a cleared one
+let _nwText = '';          // the text the tabs share, as Guided was entered with it
+let _nwOutcome = null;     // Guided's first answer at that moment; null: it is not the shared text
 function _nwTabsHtml(on) {
   return '<div class="apps-kinds nw-tabs" role="tablist" aria-label="How to make the worker">'
-    + [['form', 'Full form'], ['plan', 'Plan it']].map(([k, l]) => '<button type="button" role="tab" id="nw-tab-' + on + '-' + k + '" data-nw-tab="' + k
+    + _NW_TABS.map(([k, l, tip]) => '<button type="button" role="tab" id="nw-tab-' + on + '-' + k + '" data-nw-tab="' + k + '" title="' + tip
       + '" aria-selected="' + (k === on) + '" class="' + (k === on ? 'active' : '') + '"' + (k === on ? '' : ' onclick="_nwTab(\'' + k + '\')"') + '>' + l + '</button>').join('')
     + '</div>';
 }
 function openNewWorker() {
-  return localStorage.getItem(_NW_TAB_KEY) === 'form' ? openCreate() : openOutcome();
+  const last = localStorage.getItem(_NW_TAB_KEY);
+  return last === 'form' ? openCreate() : last === 'guide' ? openWorkflowWizard() : openOutcome();
 }
-// Switch tabs. The prompt and the description are one text, so it goes along;
-// every other field waits in its own tab.
+// Switch tabs. The description, Guided's first answer and the form's prompt are
+// one text, so it goes along; every other field waits in its own tab.
 function _nwTab(tab) {
   localStorage.setItem(_NW_TAB_KEY, tab);
   if (typeof amuxTrack === 'function') amuxTrack('new_worker_tab', { tab, measured: true, n_considered: 1 });
-  if (tab === 'form') return _outcomeLeave(_nwShowForm);
-  const text = document.getElementById('create-prompt').value.trim();
+  if (document.getElementById('create-overlay').classList.contains('active')) {
+    const text = document.getElementById('create-prompt').value.trim(), cleared = !text && _nwFormLinked;
+    _nwFormKept = true;
+    if (tab === 'plan') {
+      _nwDraft(text, cleared);
+      return openOutcome(true);
+    }
+    _createHide();
+    return _nwShowGuide(text || cleared ? text : localStorage.getItem('amux_outcome_draft') || '');
+  }
+  if (document.getElementById('wfw-overlay').classList.contains('active')) {
+    _wfwCapture();
+    // Only an edit here changes the shared text: Describe may hold a whole brief.
+    const answer = String(_wfw.answers.outcome || '').trim(), edited = _nwOutcome === null ? !!answer : answer !== _nwOutcome;
+    const text = edited ? answer : _nwText;
+    if (tab === 'plan') {
+      _nwDraft(text, true);
+      return openOutcome(_nwFormKept);   // it hides Guided once it is ready to show
+    }
+    _wfwHide();
+    _nwShowForm();
+    document.getElementById('create-prompt').value = text;
+    return;
+  }
+  return _outcomeLeave(tab === 'form' ? _nwShowForm : _nwShowGuide);
+}
+function _nwDraft(text, clear) {
   if (text) localStorage.setItem('amux_outcome_draft', text);
-  else if (_nwFormLinked) localStorage.removeItem('amux_outcome_draft');
-  return openOutcome(true);
+  else if (clear) localStorage.removeItem('amux_outcome_draft');
 }
 function _nwShowForm() {
   if (_nwFormKept) {
@@ -15608,6 +15680,15 @@ function _nwShowForm() {
     document.getElementById('create-name').focus({ preventScroll: true });
   } else openCreate();
   _nwFormLinked = true;
+}
+// Guided, with the shared text as its first answer unless that answer is its own.
+function _nwShowGuide(text) {
+  const synced = _nwOutcome;
+  _wfwShow();
+  const cur = String(_wfw.answers.outcome || '').trim();
+  if (!cur || cur === synced) { _wfw.answers.outcome = text; _wfwSave(); _wfwRender(); }
+  _nwText = text;
+  _nwOutcome = String(_wfw.answers.outcome || '').trim();
 }
 async function openOutcome(keepForm = false) {
   _nwFormKept = keepForm === true;
@@ -15625,9 +15706,6 @@ async function openOutcome(keepForm = false) {
     <textarea id="outcome-text" class="input outcome-text" rows="4"
       placeholder="e.g. Add a dark mode toggle to settings and ship it"
       onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();_modalClose(true)}">${esc(draft)}</textarea>
-    <div class="outcome-alt">
-      <button type="button" class="btn" id="outcome-guided" onclick="_outcomeLeave(openWorkflowWizard)">Answer a few questions instead</button>
-    </div>
     <div class="outcome-files">
       <button type="button" class="btn" title="Or paste an image (Ctrl/Cmd+V)" onclick="document.getElementById('outcome-file').click()">${_icon('paperclip')} Attach a recording or files</button>
       <input type="file" id="outcome-file" multiple hidden onchange="_outcomeAttach(this.files);this.value=''">
@@ -15665,14 +15743,13 @@ async function openOutcome(keepForm = false) {
       <label class="outcome-field" id="outcome-preset-name-field" hidden>Preset name (optional)<input id="outcome-preset-name" class="input" placeholder="Named from the folder and group"></label>
     </details>
   </div>`;
-  _createHide();   // the other tab stays up until this one is ready to show
+  _createHide(); _wfwHide();   // the other tab stays up until this one is ready to show
   const shown = showFormModal('New worker', _nwTabsHtml('plan') + html, 'Plan it');
-  const title = document.querySelector('#modal-msg > div');
+  const title = document.querySelector('#modal-msg > .amux-dialog-head');
   if (title) {
     title.classList.add('outcome-title');
-    title.insertAdjacentHTML('beforeend', '<button type="button" class="btn outcome-clear" id="outcome-clear" onclick="_outcomeClearForm()"'
-      + ' title="Clear every field: description, attachments, preset (None) and groups" aria-label="Clear all fields">'
-      + ('<span aria-hidden="true">' + _icon('x') + '</span> Clear</button>'));
+    title.querySelector('.modal-close').insertAdjacentHTML('beforebegin', '<button type="button" class="btn outcome-clear" id="outcome-clear" onclick="_outcomeClearForm()"'
+      + ' title="Clear every field: description, attachments, preset (None) and groups" aria-label="Clear all fields">Clear</button>');
   }
   document.querySelectorAll('#modal-msg .oc-combo-list').forEach(l => l.addEventListener('mousedown', _ocComboMouse));
   document.getElementById('outcome-preset').value = last;
@@ -15906,17 +15983,13 @@ async function _outcomeStart(text, cfg, files) {
 // creates nothing). The plan renders in the shared dialog (showFormModal), and
 // Apply makes each piece through the endpoint that already makes it.
 let _wsCurrent = null;
-// Leave the Plan it tab for one of the other ways in (the guided questions or
-// the Full form tab), carrying what was typed so far.
+// Leave the Describe tab for Guided or Manual, carrying what was typed so far.
 function _outcomeLeave(fn) {
   const text = (document.getElementById('outcome-text')?.value || '').trim();
   _modalClose(false);
   setTimeout(() => {
-    fn();
+    fn(text);
     if (fn === _nwShowForm) document.getElementById('create-prompt').value = text;
-    if (fn === openWorkflowWizard && text && _wfw && !String(_wfw.answers.outcome || '').trim()) {
-      _wfw.answers.outcome = text; _wfwSave(); _wfwRender();
-    }
   }, 0);
 }
 async function _wsPlan(text) {
@@ -21591,13 +21664,13 @@ async function _steeringSetDelay(msgId, delaySecs) {
 }
 function _steeringDelayPrompt(msgId) {
   const bg = document.createElement('div');
-  bg.className = 'amux-dialog-backdrop';
-  bg.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 50%, transparent);z-index:400;display:flex;align-items:center;justify-content:center;';
+  bg.className = 'modal-overlay active amux-dialog-backdrop';
   const box = document.createElement('div');
-  box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-5);max-width:340px;width:90%;box-shadow:var(--shadow-lg);';
+  box.className = 'modal amux-modal';
+  box.style.maxWidth = '340px';
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', 'Delay delivery');
-  box.innerHTML = `<div style="font-weight:600;margin-bottom:var(--space-3);">Delay delivery</div>
+  box.innerHTML = `<h3>Delay delivery</h3>
     <div style="display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-2);font-size:var(--fs-lg);">
       <label for="steer-dp-val" style="color:var(--dim);white-space:nowrap;">Deliver in</label>
       <input class="input" id="steer-dp-val" type="number" min="1" step="1" inputmode="numeric" value="2" style="width:64px;text-align:center;">
@@ -21607,7 +21680,7 @@ function _steeringDelayPrompt(msgId) {
       </select>
     </div>
     <div id="steer-dp-when" style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-4);"></div>
-    <div style="display:flex;gap:var(--space-2);justify-content:flex-end;">
+    <div class="amux-modal-foot">
       <button class="btn" id="steer-dp-cancel">Cancel</button>
       <button class="btn primary" id="steer-dp-set">Set delay</button>
     </div>`;
@@ -32802,14 +32875,14 @@ async function _submitSuggestion(name, isPeek, fallbackKeys) {
 function _showSteerPrompt(text) {
   return new Promise(resolve => {
     const bg = document.createElement('div');
-    bg.className = 'amux-dialog-backdrop';
-    bg.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 50%, transparent);z-index:400;display:flex;align-items:center;justify-content:center;';
+    bg.className = 'modal-overlay active amux-dialog-backdrop';
     const box = document.createElement('div');
-    box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-5);max-width:400px;width:90%;box-shadow:var(--shadow-lg);max-height:min(90dvh,calc(100dvh - 24px));overflow-y:auto;overscroll-behavior:contain;';
-    box.innerHTML = `<div style="font-weight:600;margin-bottom:var(--space-2);">Worker is working</div>
+    box.className = 'modal amux-modal';
+    box.style.maxWidth = '400px';
+    box.innerHTML = `<h3>Worker is working</h3>
       <div style="font-size:var(--fs-lg);color:var(--dim);margin-bottom:var(--space-3);">This worker is actively running. How should your message be delivered?</div>
       <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-2) var(--space-2-5);font-size:var(--fs-md);margin-bottom:var(--space-4);max-height:60px;overflow:hidden;word-break:break-word;">${text.length > 120 ? text.slice(0,120) + '...' : text}</div>
-      <div style="display:flex;gap:var(--space-2);justify-content:flex-end;">
+      <div class="amux-modal-foot">
         <button class="btn" id="steer-cancel">Cancel</button>
         <button class="btn" id="steer-send-now">Send now</button>
         <button class="btn primary" id="steer-queue">Queue for next turn</button>
@@ -34414,7 +34487,7 @@ function openChipPicker() {
   const existingIds = new Set(existing.map(c => c.id));
   let html = '<div class="chip-picker-overlay" onclick="if(event.target===this)closeChipPicker()">'
     + '<div class="chip-picker">'
-    + ('<div class="chip-picker-header"><input id="chip-picker-search" placeholder="Search commands..." oninput="filterChipPicker()"><button class="btn" onclick="closeChipPicker()" aria-label="Close command picker">' + _icon('x') + '</button></div>')
+    + ('<div class="chip-picker-header"><input id="chip-picker-search" placeholder="Search commands..." oninput="filterChipPicker()"><button class="modal-close" onclick="closeChipPicker()" aria-label="Close command picker">' + _icon('x') + '</button></div>')
     + '<div class="chip-picker-body" id="chip-picker-body">'
     + '<div class="chip-picker-section">Custom</div>'
     + '<div class="chip-picker-item" data-search="create custom new" onclick="openCustomChipForm()" style="color:var(--accent);font-weight:600;">'
@@ -35256,7 +35329,7 @@ function openTTS(prefillText) {
   div.innerHTML = '<div class="tts-overlay" onclick="if(event.target===this)closeTTS()">'
     + '<div class="tts-dialog">'
     + '<div class="tts-header"><h3>Text to Speech</h3>'
-    + '<button class="btn btn-text" onclick="closeTTS()">&times;</button></div>'
+    + '<button class="modal-close" aria-label="Close" onclick="closeTTS()">' + _icon('x') + '</button></div>'
     + '<div class="tts-body">'
     + '<textarea id="tts-text" placeholder="Enter text to speak...">' + (prefillText ? esc(prefillText) : '') + '</textarea>'
     + '<select id="tts-voice"><option value="">Loading voices...</option></select>'
@@ -35264,8 +35337,8 @@ function openTTS(prefillText) {
     + '</div>'
     + '<div class="tts-footer">'
     + '<div id="tts-status" style="flex:1;font-size:var(--fs-md);color:var(--dim);"></div>'
-    + '<button class="tts-btn tts-btn-secondary" onclick="closeTTS()">Cancel</button>'
-    + ('<button class="tts-btn tts-btn-primary" id="tts-generate-btn" onclick="generateTTS()">' + _icon('volume-2') + ' Generate</button>')
+    + '<button class="btn" onclick="closeTTS()">Cancel</button>'
+    + ('<button class="btn primary" id="tts-generate-btn" onclick="generateTTS()">' + _icon('volume-2') + ' Generate</button>')
     + '</div></div></div>';
   document.body.appendChild(div);
   _ttsLoadVoices();
@@ -36954,10 +37027,10 @@ function _msgContextOpen(enc) {
   const o = document.createElement('div');
   // `amux-dialog-backdrop` so this inherits the shared viewport treatment,
   // including the safe-area top clamp, rather than growing a private copy.
-  o.className = 'amux-dialog-backdrop msg-ctx-overlay';
+  o.className = 'modal-overlay active amux-dialog-backdrop msg-ctx-overlay';
   o.onclick = (ev) => { if (ev.target === o) o.remove(); };
-  o.innerHTML = `<div class="msg-ctx-box" onclick="event.stopPropagation()">`
-    + `<div class="msg-ctx-title">Message context</div>${body}`
+  o.innerHTML = `<div class="modal amux-modal msg-ctx-box" onclick="event.stopPropagation()">`
+    + `<h3>Message context</h3>${body}`
     + `<button class="btn msg-ctx-close" onclick="this.closest('.msg-ctx-overlay').remove()">Close</button>`
     + `</div>`;
   document.body.appendChild(o);
@@ -52536,7 +52609,7 @@ async function _connScopePicker(id, level, enabled) {
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
   ov.innerHTML = '<div class="conn-picker">'
     + '<div class="conn-picker-h"><span>' + (enabled ? 'Enable' : 'Disable') + ' <b>' + esc(id) + '</b> for a ' + esc(level) + '</span>'
-    + ('<button class="conn-picker-x" onclick="this.closest(\'.conn-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
+    + ('<button class="modal-close" aria-label="Close" onclick="this.closest(\'.conn-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
     + '<input class="conn-picker-search" type="text" placeholder="Search ' + esc(level) + 's…" autocomplete="off">'
     + '<div class="conn-picker-list"></div></div>';
   document.body.appendChild(ov);
@@ -54079,7 +54152,7 @@ async function _mdaiConnectPicker(sourceAbs) {
   const srcName = (sourceAbs || '').split('/').pop();
   ov.innerHTML = '<div class="mdai-picker">'
     + '<div class="mdai-picker-h"><span>Connect <b>' + esc(srcName) + '</b> into a .mdai node</span>'
-    + ('<button class="mdai-picker-x" onclick="this.closest(\'.mdai-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
+    + ('<button class="modal-close" aria-label="Close" onclick="this.closest(\'.mdai-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
     + '<div class="mdai-picker-list" id="mdai-picker-list"><div style="padding:var(--space-4);color:var(--dim);font-size:var(--fs-lg);">Loading nodes…</div></div>'
     + '<div class="mdai-picker-foot"><button class="fe-tb-btn" id="mdai-picker-new">New .mdai to connect into</button></div>'
     + '</div>';
@@ -55560,15 +55633,24 @@ function _wfwBrief(answers, chips) {
   return parts.join('\n').trim() + '\n';
 }
 
-function openWorkflowWizard() {
-  if (typeof closeCreate === 'function') closeCreate();
+function _wfwShow() {
   _wfw = _wfwLoad();
+  document.getElementById('wfw-tabs').innerHTML = _nwTabsHtml('guide');
   document.getElementById('wfw-overlay').classList.add('active');
   _wfwRender();
 }
+function _wfwHide() { document.getElementById('wfw-overlay').classList.remove('active'); }
+function openWorkflowWizard() {
+  closeCreate();
+  _wfwShow();
+  // Its answer is not the shared text yet: leaving for another tab carries it there.
+  _nwText = localStorage.getItem('amux_outcome_draft') || '';
+  _nwOutcome = null;
+}
 function closeWorkflowWizard() {
   if (_wfw) _wfwCapture();
-  document.getElementById('wfw-overlay').classList.remove('active');
+  _wfwHide();
+  _nwFormKept = false;
 }
 
 // Read the visible step's fields into the draft before moving away from it.
@@ -55589,7 +55671,7 @@ function _wfwRender() {
     const name = _wfw.name || _wfwSlug(_wfw.answers.outcome);
     body.innerHTML =
       '<div class="field-optional" id="wfw-progress">Review</div>'
-      + '<h3 id="wfw-q">Here is your workflow</h3>'
+      + '<h4 id="wfw-q">Here is your workflow</h4>'
       + '<div class="field-optional">Read it through. Go back to change an answer, or plan the workers, schedules and cards for it.</div>'
       + '<pre id="wfw-brief" class="wfw-brief">'
       + esc(brief) + '</pre>'
@@ -55612,7 +55694,7 @@ function _wfwRender() {
     + '</div>' : '';
   body.innerHTML =
     '<div class="field-optional" id="wfw-progress">Step ' + (_wfw.step + 1) + ' of ' + n + '</div>'
-    + '<h3 id="wfw-q">' + esc(s.q) + '</h3>'
+    + '<h4 id="wfw-q">' + esc(s.q) + '</h4>'
     + '<div class="field-optional wfw-help">' + esc(s.help) + '</div>'
     + chips
     + '<textarea id="wfw-answer" class="wfw-answer" rows="5" placeholder="' + esc('For example: ' + s.ex) + '"'
@@ -55691,7 +55773,7 @@ function _wfwCreateWorker() {
   _wfwCapture();
   const name = _wfwSlug(_wfw.name) || _wfwSlug(_wfw.answers.outcome) || 'workflow';
   const brief = _wfwBrief(_wfw.answers, _wfw.chips) + '\nCall the main worker ' + name + '.\n';
-  document.getElementById('wfw-overlay').classList.remove('active');
+  _nwOutcome = null;   // the description is now the whole brief, not this answer
   try { localStorage.setItem('amux_outcome_draft', brief); } catch (e) { console.warn('amux: workflow brief not kept for the plan', e); }
   openOutcome();
   if (typeof amuxTrack === 'function') amuxTrack('workflow_wizard_handoff', { answered: _WFW_STEPS.filter(s => String(_wfw.answers[s.id] || '').trim() || (_wfw.chips[s.id] || []).length).length,
@@ -56542,8 +56624,8 @@ function _peekShowLookupModal(query, result, loading) {
   if (!modal) {
     modal = document.createElement('div');
     modal.id = 'peek-lookup-modal';
-    modal.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 70%, transparent);z-index:10001;display:flex;align-items:center;justify-content:center;padding:var(--space-5);';
-    modal.innerHTML = ('<div style="background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-2xl);max-width:560px;width:100%;max-height:80dvh;overflow:auto;padding:var(--space-5);box-shadow:var(--shadow-xl);color:var(--dim);position:relative;"><button class="btn btn-text" id="peek-lookup-close" style="position:absolute;top:10px;right:12px;">' + _icon('x') + '</button><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Looking up</div><div id="peek-lookup-query" style="font-family:var(--font-mono);font-size:var(--fs-lg);background:color-mix(in srgb, var(--text) 7%, var(--shade));padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);margin-bottom:var(--space-3-5);word-break:break-word;max-height:120px;overflow:auto;"></div><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Explanation</div><div id="peek-lookup-result" style="font-size:var(--fs-xl);line-height:1.55;white-space:pre-wrap;"></div></div>');
+    modal.className = 'modal-overlay';
+    modal.innerHTML = ('<div class="modal amux-modal" style="max-width:560px;"><h3>Look up</h3><button class="modal-close amux-dialog-x" id="peek-lookup-close" aria-label="Close">' + _icon('x') + '</button><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Looking up</div><div id="peek-lookup-query" style="font-family:var(--font-mono);font-size:var(--fs-lg);background:var(--card);padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);margin-bottom:var(--space-3-5);word-break:break-word;max-height:120px;overflow:auto;"></div><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Explanation</div><div id="peek-lookup-result" style="font-size:var(--fs-xl);line-height:1.55;white-space:pre-wrap;"></div></div>');
     document.body.appendChild(modal);
     modal.querySelector('#peek-lookup-close').onclick = () => { modal.style.display = 'none'; };
     modal.addEventListener('click', (e) => { if (e.target === modal) modal.style.display = 'none'; });
@@ -57057,13 +57139,20 @@ function _topModal(forBack) {
   return best;
 }
 // Close it the way its own Cancel does (see the Escape note below).
-function _topModalClose(best) {
+function _dialogCancelBtn(root) {
   const CANCEL = /^(cancel|close|dismiss|not now|later)$/i;
-  const btn = Array.prototype.slice.call(best.querySelectorAll('button, .btn')).find((b) => {
+  return Array.prototype.slice.call(root.querySelectorAll('button, .btn')).find((b) => {
+    if (b.classList.contains('amux-dialog-x')) return false;   // it asks this function
+    // Drawn, not only styled: About's first Cancel sits in its closed Add server
+    // form, so Escape pressed that one and About stayed open.
+    if (!b.getClientRects().length) return false;
     const cs = getComputedStyle(b);
     return cs.display !== 'none' && cs.visibility !== 'hidden' &&
            (CANCEL.test((b.textContent || '').trim()) || CANCEL.test((b.getAttribute('aria-label') || '').trim()));
   });
+}
+function _topModalClose(best) {
+  const btn = _dialogCancelBtn(best) || best.querySelector('.amux-dialog-x');
   if (btn) { btn.click(); return; }
   if (best.classList.contains('active')) { best.classList.remove('active'); return; }
   if (best.classList.contains('open')) { best.classList.remove('open'); return; }
@@ -68441,7 +68530,7 @@ function _focusRender() {
   const sess = item.session ? '<span class="focus-sess" onclick="_focusClose();openPeek(\'' + escJs(item.session) + '\',{query:\'' + escJs(item.id) + '\'})" title="Open the worker">' + esc(item.session) + ' ' + _icon('external-link') + '</span>' : '';
   ov.querySelector('.focus-head').innerHTML =
     '<span class="focus-progress">' + (_focusIdx + 1) + ' / ' + _focusList.length + ' blocked on you</span>'
-    + ('<button class="focus-x" onclick="_focusClose()" title="Close (Esc)">' + _icon('x') + '</button>');
+    + ('<button class="modal-close" aria-label="Close" onclick="_focusClose()" title="Close (Esc)">' + _icon('x') + '</button>');
   ov.querySelector('.focus-body').innerHTML =
     '<div class="focus-idrow"><span class="focus-id" onclick="_focusClose();openBoardDetail(\'' + escJs(item.id) + '\')">' + esc(item.id) + '</span>'
     + '<span class="status-badge" style="background:' + sty.bg + ';color:' + sty.color + ';border:1px solid ' + sty.border + ';">' + esc(item.status || 'todo') + '</span>' + sess + '</div>'
@@ -72572,14 +72661,13 @@ async function _gateConfirm(item, targetStatusId) {
   return new Promise(resolve => {
     const label = ((typeof boardStatuses !== 'undefined' ? boardStatuses : []).find(x => x.id === targetStatusId) || {}).label || targetStatusId;
     const bg = document.createElement('div');
-    bg.className = 'amux-dialog-backdrop';
-    bg.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 50%, transparent);z-index:2000;display:flex;align-items:center;justify-content:center;padding:var(--space-4);';
+    bg.className = 'modal-overlay active amux-dialog-backdrop';
     const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const rows = gate.map((g,i) => '<label style="display:flex;gap:var(--space-2);align-items:flex-start;padding:var(--space-1-5) var(--space-1);cursor:pointer;font-size:var(--fs-xl);color:var(--text);"><input type="checkbox" class="_gate-chk" data-i="'+i+'" style="width:auto;margin-top:var(--space-0-5);accent-color:var(--accent);"><span>'+esc(g)+'</span></label>').join('');
     const box = document.createElement('div');
-    box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-4);max-width:520px;width:100%;box-shadow:var(--shadow-lg);';
-    box.className = 'amux-modal';   // dvh cap + sticky action row
-    box.innerHTML = '<div style="font-weight:600;margin-bottom:var(--space-1);">Move to '+esc(label)+'</div>'
+    box.className = 'modal amux-modal';
+    box.style.maxWidth = '520px';
+    box.innerHTML = '<h3>Move to '+esc(label)+'</h3>'
       + '<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-2-5);">Confirm this card meets the gate for '+esc(label)+':</div>'
       // Say which layer set these criteria, and say it LOUDLY when we could not
       // reach the server and are showing the local fallback — that fallback is
@@ -72625,12 +72713,11 @@ function editStatusGate(statusId) {
   const cur = (s && Array.isArray(s.gate)) ? s.gate : [];
   const esc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const bg = document.createElement('div');
-  bg.className = 'amux-dialog-backdrop';
-  bg.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 50%, transparent);z-index:2000;display:flex;align-items:center;justify-content:center;padding:var(--space-4);';
+  bg.className = 'modal-overlay active amux-dialog-backdrop';
   const box = document.createElement('div');
-  box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-4);max-width:460px;width:100%;box-shadow:var(--shadow-lg);';
-  box.className = 'amux-modal';   // dvh cap + sticky action row
-  box.innerHTML = '<div style="font-weight:600;margin-bottom:var(--space-1);">Gate checklist — '+esc(label)+'</div>'
+  box.className = 'modal amux-modal';
+  box.style.maxWidth = '460px';
+  box.innerHTML = '<h3>Gate checklist: '+esc(label)+'</h3>'
     + '<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-2-5);">One criterion per line. Shown as a confirm checklist when a card is moved into '+esc(label)+'. Individual cards can override this default.</div>'
     + '<textarea class="input" id="_gate-edit-ta" style="width:100%;min-height:150px;resize:vertical;"></textarea>'
     + '<div class="amux-modal-foot" style="display:flex;gap:var(--space-2);justify-content:flex-end;margin-top:var(--space-3-5);"><button class="btn" id="_gate-edit-cancel">Cancel</button><button class="btn primary" id="_gate-edit-save">Save</button></div>';
@@ -72667,12 +72754,11 @@ function editSessionGate(worker, statusId) {
   const cur = hasOverride ? sessionGates[worker][statusId] : _statusGateDefault(statusId);
   const esc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const bg = document.createElement('div');
-  bg.className = 'amux-dialog-backdrop';
-  bg.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 50%, transparent);z-index:2000;display:flex;align-items:center;justify-content:center;padding:var(--space-4);';
+  bg.className = 'modal-overlay active amux-dialog-backdrop';
   const box = document.createElement('div');
-  box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-4);max-width:460px;width:100%;box-shadow:var(--shadow-lg);';
-  box.className = 'amux-modal';   // dvh cap + sticky action row
-  box.innerHTML = '<div style="font-weight:600;margin-bottom:var(--space-1);">Worker gate — '+esc(label)+'</div>'
+  box.className = 'modal amux-modal';
+  box.style.maxWidth = '460px';
+  box.innerHTML = '<h3>Worker gate: '+esc(label)+'</h3>'
     + '<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-1);">For worker <b>'+esc(worker)+'</b> only. Overrides the global default gate for '+esc(label)+' on this worker\'s cards.</div>'
     + '<div style="font-size:var(--fs-sm);color:var(--dim);margin-bottom:var(--space-2-5);">One criterion per line. '+(hasOverride ? 'This worker has a custom gate.' : 'Currently inheriting the global default (shown below to tweak).')+'</div>'
     + '<textarea class="input" id="_sgate-edit-ta" style="width:100%;min-height:150px;resize:vertical;"></textarea>'
@@ -73881,11 +73967,10 @@ function _renderIcalBody(box) {
 }
 function showIcalInfo() {
   const modal = document.createElement('div');
-  modal.style.cssText = 'position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb, var(--shade) 55%, transparent);';
+  modal.className = 'modal-overlay active';
   const box = document.createElement('div');
   box.setAttribute('data-ical-box', '1');
-  box.className = 'amux-modal';
-  box.style.cssText = 'background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:1.4rem;max-width:440px;width:90%;box-shadow:var(--shadow-lg);--modal-pad:1.4rem;';
+  box.className = 'modal amux-modal';
   box.innerHTML = '<p role="status" style="color:var(--dim);font-size:var(--fs-lg);margin:0;">Loading…</p>'
     + '<div class="amux-modal-foot"><button class="btn" onclick="this.closest(\'[data-ical-modal]\').remove()">Close</button></div>';
   modal.setAttribute('data-ical-modal', '1');
@@ -79706,14 +79791,14 @@ function _personTeams() { return _workspaceTeams.filter(t => t.scope_level === '
 function openAddPerson(email) {
   closeSettings();
   const teams = _personTeams(), domains = (_people && _people.company_domains) || [];
-  const modal = _workspaceAccessModal(`<h3 class="ws-dialog-title">${email ? 'Change access' : 'Add a person'}</h3>
+  const modal = _workspaceAccessModal(`<h3>${email ? 'Change access' : 'Add a person'}</h3>
     <p class="person-sub">${email ? esc(email) : 'They sign in with a password you give them once, choose their own, and set up an authenticator app.' + (domains.length ? ' People at ' + esc(domains.join(', ')) + ' use their company account.' : '')}</p>
     ${email ? '' : '<label class="person-sub" for="person-email">Email</label><input class="input" id="person-email" type="email" autocomplete="off" placeholder="person@example.com">'}
     <label class="person-sub" for="person-team">Access</label>
     <select class="input" id="person-team"><option value="" disabled selected>Choose a team</option>${teams.map(t => `<option value="${esc(t.id)}">${esc(t.name)}: ${esc(_workspaceTeamScope(t))}</option>`).join('')}</select>
     ${_hostAccessBoxHtml()}
     <div id="team-scope-error" class="person-error" role="alert"></div>
-    <div class="person-foot"><button class="btn" data-modal-cancel>Cancel</button><button class="btn primary" id="person-save">${email ? 'Save' : 'Add'}</button></div>`);
+    <div class="amux-modal-foot"><button class="btn" data-modal-cancel>Cancel</button><button class="btn primary" id="person-save">${email ? 'Save' : 'Add'}</button></div>`);
   const team = modal.querySelector('#person-team'), save = modal.querySelector('#person-save');
   const ack = _wireHostAccess(modal, () => _teamIsGlobal(team.value), team);
   modal.querySelector('#person-email')?.focus();
@@ -79735,8 +79820,8 @@ function _personAdded(modal, d) {
        <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
     : d.how === 'emailed' ? `<p class="person-sub">${esc(d.email)} gets an email with a password that works once, for ${Number(d.days) || 3} days. Nobody here sees it. They choose their own when they sign in, and set up their authenticator app.</p>`
     : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
-  modal.firstElementChild.innerHTML = `<h3 class="ws-dialog-title">${d.one_time_password ? 'One-time password' : d.how === 'emailed' ? 'New password sent' : 'Person added'}</h3>${body}
-    <p class="person-sub">They open ${esc(location.origin)}</p><div class="person-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;
+  modal.firstElementChild.innerHTML = `<h3>${d.one_time_password ? 'One-time password' : d.how === 'emailed' ? 'New password sent' : 'Person added'}</h3>${body}
+    <p class="person-sub">They open ${esc(location.origin)}</p><div class="amux-modal-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;
   modal.querySelector('#person-copy')?.addEventListener('click', async e => {
     const i = modal.querySelector('#person-once'); i.select();
     e.target.textContent = await navigator.clipboard.writeText(i.value).then(() => 'Copied', () => 'Select and copy');
@@ -79849,7 +79934,7 @@ async function openTeamInvite() {
     <select class="input" id="invite-team-id" style="width:100%;"><option value="" disabled selected>Choose a team</option>${_workspaceTeamOptions('')}</select>
     ${_hostAccessBoxHtml()}
     <div id="team-scope-error" style="color:var(--red);font-size:var(--fs-sm);margin-top:var(--space-2-5);"></div>
-    <div style="display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-4);"><button class="btn" data-modal-cancel>Cancel</button><button id="team-scope-submit" class="btn primary">Create invite</button></div>`);
+    <div class="amux-modal-foot"><button class="btn" data-modal-cancel>Cancel</button><button id="team-scope-submit" class="btn primary">Create invite</button></div>`);
   const submit = modal.querySelector('#team-scope-submit');
   const teamSel = modal.querySelector('#invite-team-id');
   const hostAck = _wireHostAccess(modal, () => _teamIsGlobal(teamSel.value), teamSel);
@@ -79882,9 +79967,8 @@ async function openTeamInvite() {
 
 function _workspaceAccessModal(html) {
   const modal = document.createElement('div');
-  modal.className = 'amux-workspace-dialog';
-  modal.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 70%, transparent);display:flex;align-items:center;justify-content:center;z-index:9999;padding:var(--space-3);';
-  modal.innerHTML = `<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-6);max-width:500px;width:100%;box-sizing:border-box;max-height:calc(100dvh - 24px);overflow:auto;">${html}</div>`;
+  modal.className = 'modal-overlay active amux-workspace-dialog';
+  modal.innerHTML = `<div class="modal amux-modal" style="max-width:500px;">${html}</div>`;
   document.body.appendChild(modal);
   modal.addEventListener('click', event => { if (event.target === modal) modal.remove(); });
   modal.querySelector('[data-modal-cancel]')?.addEventListener('click', () => modal.remove());
@@ -79937,9 +80021,9 @@ function _teamScopeTargets(level, current) {
 function _teamScopeDialog(title, email, level, name, submitLabel, hideEmail) {
   const modal = document.createElement('div');
   modal.id = 'team-scope-modal';
-  modal.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 70%, transparent);display:flex;align-items:center;justify-content:center;z-index:9999;';
-  modal.innerHTML = `<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-6);max-width:480px;width:90%;box-sizing:border-box;max-height:min(90dvh,calc(100dvh - 24px));overflow-y:auto;overscroll-behavior:contain;">
-    <h3 style="margin:0 0 var(--space-2);font-size:var(--fs-2xl);">${esc(title)}</h3>
+  modal.className = 'modal-overlay active';
+  modal.innerHTML = `<div class="modal amux-modal" style="max-width:480px;">
+    <h3>${esc(title)}</h3>
     ${hideEmail ? '' : email ? `<p style="color:var(--dim);font-size:var(--fs-md);margin:0 0 var(--space-3-5);">${esc(email)}</p>` : `<label style="display:block;color:var(--dim);font-size:var(--fs-xs);margin-bottom:var(--space-1);">Email (optional)</label><input class="input" id="team-invite-email" type="email" placeholder="person@example.com" style="width:100%;margin-bottom:var(--space-3);">`}
     <label style="display:block;color:var(--dim);font-size:var(--fs-xs);margin-bottom:var(--space-1);">Access level</label>
     <select class="input" id="team-scope-level" style="width:100%;">
@@ -79948,7 +80032,7 @@ function _teamScopeDialog(title, email, level, name, submitLabel, hideEmail) {
     ${_hostAccessBoxHtml()}
     <div id="team-scope-target-wrap" style="margin-top:var(--space-3);display:none;"><label style="display:block;color:var(--dim);font-size:var(--fs-xs);margin-bottom:var(--space-1);">Target</label><select class="input" id="team-scope-name" style="width:100%;"></select></div>
     <div id="team-scope-error" style="color:var(--red);font-size:var(--fs-sm);margin-top:var(--space-2-5);"></div>
-    <div style="display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-4);">
+    <div class="amux-modal-foot">
       <button id="team-scope-cancel" class="btn">Cancel</button>
       <button id="team-scope-submit" class="btn primary">${esc(submitLabel)}</button>
     </div>
@@ -80003,7 +80087,7 @@ async function openMemberScope(id, email, teamId) {
     <select class="input" id="member-team-id" style="width:100%;">${_workspaceTeamOptions(teamId)}</select>
     ${_hostAccessBoxHtml()}
     <div id="team-scope-error" style="color:var(--red);font-size:var(--fs-sm);margin-top:var(--space-2-5);"></div>
-    <div style="display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-4);"><button class="btn" data-modal-cancel>Cancel</button><button id="team-scope-submit" class="btn primary">Save team</button></div>`);
+    <div class="amux-modal-foot"><button class="btn" data-modal-cancel>Cancel</button><button id="team-scope-submit" class="btn primary">Save team</button></div>`);
   const submit = modal.querySelector('#team-scope-submit');
   const memberSel = modal.querySelector('#member-team-id');
   const memberAck = _wireHostAccess(modal, () => _teamIsGlobal(memberSel.value), memberSel);
@@ -92599,9 +92683,9 @@ function _jrnlRenderMap() {
 function _jrnlShowConfig() {
   const overlay = document.createElement('div');
   overlay.id = 'jrnl-config-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 70%, transparent);z-index:10000;display:flex;align-items:center;justify-content:center;';
-  overlay.innerHTML = '<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);padding:var(--space-6);width:400px;max-width:90vw;max-height:min(90dvh,calc(100dvh - 24px));overflow-y:auto;overscroll-behavior:contain;">' +
-    '<h3 style="margin:0 0 var(--space-4);font-size:var(--fs-2xl);">Journal Prompts</h3>' +
+  overlay.className = 'modal-overlay active';
+  overlay.innerHTML = '<div class="modal amux-modal">' +
+    '<h3>Journal prompts</h3>' +
     '<p style="font-size:var(--fs-sm);color:var(--dim);margin:0 0 var(--space-3);">Configure up to 3 optional prompts shown when creating entries.</p>' +
     '<label style="font-size:var(--fs-xs);color:var(--dim);">Prompt 1</label>' +
     '<input class="input" type="text" id="jrnl-cfg-p1" value="' + esc(_jrnlConfig.prompt1 || '') + '" placeholder="e.g. What are you grateful for?" style="width:100%;margin:var(--space-1) 0 var(--space-2-5);">' +
@@ -92609,7 +92693,7 @@ function _jrnlShowConfig() {
     '<input class="input" type="text" id="jrnl-cfg-p2" value="' + esc(_jrnlConfig.prompt2 || '') + '" placeholder="e.g. How are you feeling?" style="width:100%;margin:var(--space-1) 0 var(--space-2-5);">' +
     '<label style="font-size:var(--fs-xs);color:var(--dim);">Prompt 3</label>' +
     '<input class="input" type="text" id="jrnl-cfg-p3" value="' + esc(_jrnlConfig.prompt3 || '') + '" placeholder="e.g. What did you learn today?" style="width:100%;margin:var(--space-1) 0 var(--space-2-5);">' +
-    '<div style="display:flex;gap:var(--space-2);justify-content:flex-end;margin-top:var(--space-4);">' +
+    '<div class="amux-modal-foot">' +
     '<button class="btn" onclick="document.getElementById(\'jrnl-config-overlay\').remove()">Cancel</button>' +
     '<button class="btn primary" onclick="_jrnlSaveConfig()">Save</button>' +
     '</div></div>';
@@ -95918,14 +96002,11 @@ async function _filePinOverlay(path) {
 function _showPinGroupPicker(fp, groups, groupKeys) {
   document.querySelectorAll('.pin-group-picker').forEach(e => e.remove());
   const overlay = document.createElement('div');
-  overlay.className = 'pin-group-picker';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:90000;background:color-mix(in srgb, var(--shade) 50%, transparent);display:flex;align-items:center;justify-content:center;';
+  overlay.className = 'modal-overlay active pin-group-picker';
   overlay.onclick = e => { if (e.target === overlay) overlay.remove(); };
 
   const fname = fp.split('/').pop();
-  let html = '<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);'
-    + 'padding:var(--space-5);max-width:380px;width:90%;max-height:70vh;overflow-y:auto;color:var(--text);">'
-    + '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-3);">Pin: ' + esc(fname) + '</div>';
+  let html = '<div class="modal amux-modal" style="max-width:380px;"><h3>Pin: ' + esc(fname) + '</h3>';
 
   // "New pin" option
   html += '<button class="pin-group-opt" data-action="new" style="display:flex;align-items:center;gap:var(--space-2);'

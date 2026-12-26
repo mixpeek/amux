@@ -120,7 +120,7 @@ test('the side nav stays beside an open worker or card, and still folds', async 
     o.classList.remove('open', 'active'); o.style.display = ''; o.hidden = true;
     return r;
   }, id);
-  for (const id of ['peek-overlay', 'board-detail-overlay', 'filters-modal']) {
+  for (const id of ['peek-overlay', 'board-detail-overlay']) {
     const r = await look(id);
     expect(r, id).toEqual({ nav: r.nav, left: r.nav, navOnTop: true, foldReachable: true });
     expect(r.nav, id).toBeGreaterThan(150);

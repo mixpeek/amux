@@ -554,8 +554,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Next in folder | `_fnavStep` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Previous in folder | `_fnavStep` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … Answer | `_focusAnswer` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
+| app.js | Close | `_focusClose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Done | `_focusClose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | … | `_focusClose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_focusClose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … … | `_focusClose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … Approve | `_focusDecide` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
@@ -1740,6 +1740,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `` | onclick |
 | app.js | Close | `` | onclick |
 | app.js | Close | `` | onclick |
+| app.js | Close | `` | onclick |
+| app.js | Close | `` | onclick |
 | app.js | Close connection history | `` | onclick |
 | app.js | Close tab list | `` | onclick |
 | app.js | Commit  | `` | onclick |
@@ -1781,8 +1783,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | label | `` | onclick |
 | app.js | p.remove())&gt;${_icon(x)} | `` | onclick |
 | app.js | p.remove())&gt;Close | `` | onclick |
-| app.js | … | `` | onclick |
-| app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
@@ -1888,7 +1888,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Remove template | `_clearTemplate` | onclick |
 | index.html | Done | `_closePeekFilters` | onclick |
 | app.js | + | `_closePeekMore` | onclick |
-| index.html | button | `_closeSavedMessages` | onclick |
+| index.html | Close | `_closeSavedMessages` | onclick |
 | index.html | saved-messages-modal | `_closeSavedMessages` | onclick |
 | app.js | .edit-actions,:scope &gt; .board-edit-actions,:scop | `_closeVideo` | onclick |
 | index.html | Close video | `_closeVideo` | onclick |
@@ -2126,6 +2126,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `_modalClose` | onclick |
 | app.js | Close | `_modalClose` | onclick |
 | app.js | Close | `_modalClose` | onclick |
+| app.js | Dismiss | `_modalClose` | onclick |
 | app.js | Mention | `_modalClose` | onclick |
 | app.js | OK | `_modalClose` | onclick |
 | app.js | OK | `_modalClose` | onclick |
@@ -2160,7 +2161,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | All channels | `_obSetChannel` | onclick |
 | app.js | button | `_obSetChannel` | onclick |
 | app.js | Remove the  | `_obSetKind` | onclick |
-| app.js | Answer a few questions instead | `_outcomeLeave` | onclick |
 | app.js | Remove  | `_outcomeRemoveFile` | onclick |
 | app.js | ${parts.join( · )} | `_ownerReqShow` | onclick |
 | index.html | Ask a question about this worker | `_peekAskToggle` | onclick |
@@ -2377,13 +2377,13 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | div | `closeAddMenu` | onclick |
 | index.html | Cancel | `closeBoardEdit` | onclick |
 | index.html | board-edit-overlay | `closeBoardEdit` | onclick |
+| index.html | Close | `closeBulkActions` | onclick |
 | index.html | bulk-actions-overlay | `closeBulkActions` | onclick |
-| index.html | button | `closeBulkActions` | onclick |
 | app.js | + | `closeChipPicker` | onclick |
 | app.js | .edit-actions,:scope &gt; .board-edit-actions,:scop | `closeChipPicker` | onclick |
 | app.js | Cancel | `closeChipPicker` | onclick |
 | app.js | Close command picker | `closeChipPicker` | onclick |
-| index.html | button | `closeCmdHistoryModal` | onclick |
+| index.html | Close | `closeCmdHistoryModal` | onclick |
 | index.html | cmd-history-modal | `closeCmdHistoryModal` | onclick |
 | index.html | Cancel | `closeConnect` | onclick |
 | index.html | connect-overlay | `closeConnect` | onclick |
@@ -2396,8 +2396,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | edit-overlay | `closeEdit` | onclick |
 | app.js | Cancel | `closeEventModal` | onclick |
 | app.js | × | `closeEventModal` | onclick |
+| index.html | Close | `closeFiltersModal` | onclick |
 | index.html | Done | `closeFiltersModal` | onclick |
-| index.html | button | `closeFiltersModal` | onclick |
 | index.html | filters-modal | `closeFiltersModal` | onclick |
 | app.js | Close | `closeGcalEventModal` | onclick |
 | app.js | × | `closeGcalEventModal` | onclick |
@@ -2419,13 +2419,13 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Your view… | `closeSettings` | onclick |
 | index.html | button | `closeSettings` | onclick |
 | index.html | span | `closeSettings` | onclick |
-| index.html | button | `closeSkillEdit` | onclick |
+| index.html | Close | `closeSkillEdit` | onclick |
 | index.html | skill-edit-modal | `closeSkillEdit` | onclick |
 | app.js | Close | `closeStyleGuide` | onclick |
 | app.js | Close style guide | `closeStyleGuide` | onclick |
 | app.js | + | `closeTTS` | onclick |
 | app.js | Cancel | `closeTTS` | onclick |
-| app.js | button | `closeTTS` | onclick |
+| app.js | Close | `closeTTS` | onclick |
 | app.js | Close themes | `closeThemes` | onclick |
 | app.js | Cancel | `closeWorkflowWizard` | onclick |
 | index.html | wfw-overlay | `closeWorkflowWizard` | onclick |
@@ -2474,7 +2474,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Style guide | `openStyleGuide` | onclick |
 | index.html | Themes… | `openThemes` | onclick |
 | app.js | All shown | `openVisibleWorkerActions` | onclick |
-| index.html | Use the workflow wizard | `openWorkflowWizard` | onclick |
 | app.js | + ( | `peek-action:chat-toggle` | data-peek-action |
 | app.js | + ( | `peek-action:file-browser` | data-peek-action |
 | app.js | peek-input-mode-item | `peek-action:input-mode` | data-peek-action |

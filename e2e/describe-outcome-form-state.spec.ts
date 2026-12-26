@@ -57,7 +57,7 @@ test('closing Describe what you want keeps its defaults and constraints, and Cle
   await boot(page, creates);
   await open(page);
 
-  // The Clear button sits on the title row, with an icon.
+  // The Clear button sits on the title row, beside the dialog's Close.
   const clear = page.locator('#outcome-clear');
   await expect(clear).toBeVisible();
   await expect(clear).toHaveText('Clear');

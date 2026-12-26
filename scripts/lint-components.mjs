@@ -7,13 +7,15 @@
 //      (size, colour, border, padding, font). Layout (width, flex, margin) is fine.
 //   2. a button or field with a class outside the known families. Use .btn
 //      (.primary, .danger, .btn-sm, .btn-text) or .input (.input-sm).
-//   3. an overlay built by hand instead of .modal-overlay > .modal or a showX helper.
+//   3. an overlay built by hand instead of .modal-overlay > .modal or a showX helper,
+//      by its class or by an inline position:fixed;inset:0.
 // Runtime-computed looks that exist today are counted in scripts/component-debt.json;
 // the count may fall and never rise. `--update` lowers it.
 import fs from 'node:fs';
 const S = process.env.AMUX_STATIC || 'crates/amux-dashboard/static/', DEBT = 'scripts/component-debt.json';
 const LOOK = /(?:^|;)\s*(padding(?:-\w+)?|font-size|font-weight|font-family|border(?:-(?:radius|color))?|background(?:-color)?|color|min-height|height)\s*:/;
 const known = new Set(JSON.parse(fs.readFileSync(DEBT, 'utf8')).families), hard = [], debt = {};
+const FULLSCREEN = /js-fallback|video-overlay|teleprompter-overlay|pointer-events:none|cursor:pointer/;
 let n = 0;
 for (const f of ['index.html', 'app.js']) {
   const t = fs.readFileSync(S + f, 'utf8');
@@ -31,8 +33,16 @@ for (const f of ['index.html', 'app.js']) {
     }
     if (first && /^[a-z][\w-]*$/.test(first) && !known.has(first)) hard.push(`${at} <${tag}> uses "${first}", which is not a known control. Use ${tag === 'button' ? '.btn (.primary .danger .btn-sm .btn-text)' : '.input (.input-sm)'}`);
   }
+  // An overlay styled in place is how "Get started" kept its own lavender box and a
+  // white title in the light theme (2026-12-25). FULLSCREEN is what fills the screen
+  // and is not a dialog: the boot fallback, video, teleprompter, inset debug, a photo.
+  for (const m of t.matchAll(/<div\b[^>]*style="[^"]*position:\s*fixed;\s*inset:\s*0[^"]*"|cssText\s*=\s*'position:\s*fixed;\s*inset:\s*0[^\n]*/g)) {
+    n++;
+    if (!FULLSCREEN.test(m[0])) hard.push(`${f}:${line(m.index)} styles its own full-screen overlay. Use .modal-overlay > .modal, or a showX helper`);
+  }
   for (const m of t.matchAll(/className\s*=\s*'([^']*\b[\w-]*(?:overlay|backdrop|popover|popup|modal)\b[^']*)'/g)) {
     const c = m[1].trim().split(/\s+/)[0]; n++;
+    if (c === 'modal') continue;   // the standard box, inside its .modal-overlay
     if (!known.has(c)) hard.push(`${f}:${line(m.index)} builds its own popup "${c}". Use .modal-overlay > .modal, showConfirm/showPrompt, or .card-menu`);
   }
 }

@@ -165,10 +165,24 @@ layout comparison across themes.
 | Icon control | Existing glyph + accessible button label | Keep 🔔 and ⚙ in the toolbar. At least 44×44 pixels on mobile. |
 | Confirmation | `showConfirm` / `showAlert` / `showPrompt` | Use the established helpers; surface the outcome and preserve an unsent draft on cancellation. |
 | Standard dialog | `.modal-overlay > .modal` | Heading and Close, scrollable `.modal-body`, reachable `.modal-footer`. |
+| Flat dialog | `.modal-overlay > .modal.amux-modal`, buttons in `.amux-modal-foot` | A title (`h3`), fields and a button row, with no header band. |
 | Menu | Existing menu/trigger pair | Anchor to the trigger, fit the viewport, and remain dismissible. |
 | Folder listing | `_feCrumbsHtml`, `_feBuildRow`, `_feParentRow`, `_feEmptyRow`, `_feStatusText`; `.fe-breadcrumb`, `.fe-scroll`, `.fe-col-headers`, `.fe-status` | Every folder view (Files, the Split file panel, MDAI) renders through these, so rows, icons, sort, parent row and status match. Pass `openDir`/`openFile` to `_feBuildRow` for view-specific opening; never build a second table. |
 
 A screen or pane that is loading shows the amux loader, `_amuxLoader()` in `app.js` (`sm` 18px beside text, default 28px for a pane, `lg` 40px for a whole screen), with a few words that say what is loading. A button or a row keeps its small spinner.
+
+### One dialog
+
+`_dialogFrame` in `app.js` puts `.amux-dialog` on every dialog's backdrop and `.amux-dialog-box` on its box,
+and adds a Close when the markup has none. `app.css` (DIALOGS AND MENUS) draws the backdrop, ground, border,
+corner, title, Close and button row from those two classes and nowhere else. A dialog sets its width and its
+contents. The button row is right-aligned with the main action last; a confirm has no Close, its buttons are
+the answers. Full-screen places (a file, a card, a node, a video) are listed in `_DIALOG_PLACES` and side
+drawers are `.cx-drawer`; both keep their own header.
+
+`scripts/lint-components.mjs` refuses an overlay that styles itself, `_modalLayoutCheck()` reports a title that
+cannot be read on its box, and `e2e/standard-dialog.spec.ts` opens every dialog in light and dark. Add a new
+dialog to that list.
 
 Terminal output, source editors, maps, and media have specialized content layouts.
 Their surrounding buttons, labels, menus and dialogs follow this contract. Terminal
