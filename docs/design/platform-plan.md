@@ -117,6 +117,10 @@ Counted on origin/main, 2026-12-26, in `crates/amux-server/src` unless named (te
 | The dashboard is one script | `app.js` is 6.5 MB of source | One module per surface, loaded when opened, on the same public API apps use | `app.js` as one file | 4, then each surface |
 | Very large server modules | `session_verbs.rs` 3.2 MB, `board.rs` 1.1 MB | Split along the seams above, never on its own | The parts each step retires | with each step |
 
+**Features stop having their own AI.** In `amux-server/src`, 22 files match a direct model call or the
+helper-model setting (a text match, so an upper bound). Each is sorted: judgment goes to a worker, what can
+be computed is computed, and what is left is named with its reason.
+
 **Built-in features become apps.** The board, CRM, files and Craft use the same tables, grants and API a
 user's app gets. If the CRM needs a private door, the platform is missing something. The CRM goes first.
 
@@ -139,6 +143,32 @@ microVMs; the plain JavaScript dashboard against a component framework.
 
 **Still asks first:** switching the live data over, since it can overwrite production data, and any
 file another worker has open with unlanded changes. Old data is kept until the owner agrees to remove it.
+
+## Workers as the unit of intelligence
+
+Vision A24. A worker today is one long-running process that a person talks to. For apps, sheets and APIs to
+be built on workers, a worker splits in two:
+
+| Part | What it is |
+|---|---|
+| **Definition** | Instructions, skills, tools, model choice, what it has learned, and its tests. An artifact: id, versions, grants, lineage, forks |
+| **Run** | One use of a definition, for one person and one app, with only their rights. It starts when asked, ends when done, and costs nothing between |
+
+- **Used by name.** An app, a sheet formula, a CRM field, an API route or another worker names the
+  definition and a channel: `stable` follows improvements, a pinned version does not.
+- **One improvement, everywhere.** A new version runs the tests of every app that uses it, starts with a
+  small share of uses, and goes on or back by those apps' own results.
+- **Learning flows up with consent.** A run's outcome improves the definition inside its workspace.
+  Nothing leaves the workspace unless its owner publishes it, and private content is never part of that.
+- **Where it lands.** The definition as an artifact: step 2. Runs inside the app runner: step 5. Release by
+  channel: step 6. Runs on any machine: step 7. Improvement from use: step 9.
+
+**Score:** the share of model calls that go through a worker, the time and cost of one run, memory held by
+idle definitions (target: none), and the lift one better definition gives across all its users. **Test:**
+improve one worker used by three apps. All three get better on their own tests with no change to their
+code. Then ship a worse version: it stops at the small share, and none of the three stays worse.
+
+`mixpeek-security` has not reviewed this section. It is reviewed before step 2 touches worker definitions.
 
 ## Security conditions
 
