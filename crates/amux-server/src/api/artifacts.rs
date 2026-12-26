@@ -29,6 +29,7 @@ use axum::extract::{Path as AxPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -42,6 +43,7 @@ const MAX_DEPTH: usize = 6;
 /// Directory entries one request may look at, across every folder it walks.
 const ENTRY_CAP: usize = 200_000;
 const FOLDER_BUDGET: Duration = Duration::from_secs(3);
+const CRAFT_BUDGET: Duration = Duration::from_secs(2);
 /// Transcript indexing budget shared by every worker in the all-workers reply.
 const WRITTEN_BUDGET_ALL: Duration = Duration::from_secs(4);
 const MAX_ROWS: usize = 2000;
@@ -255,6 +257,9 @@ fn collect(
     // b. what sits in the target workers' folders.
     let roots: Vec<PathBuf> = folders.iter().filter(|(w, _)| targets.contains(w)).map(|(_, d)| d.clone()).collect();
     let mut budget = Budget::new(FOLDER_BUDGET, ENTRY_CAP);
+    // Its own budget: hundreds of worker folders spent the shared one first, and on a busy
+    // Mac the list never showed a Craft file (2026-12-26).
+    let mut craft_budget = Budget::new(CRAFT_BUDGET, ENTRY_CAP);
     let mut folder_rows = BTreeMap::new();
     let (entries, depth_cut, nested) = collect_folders(&folders, &roots, since, &mut budget, &mut folder_rows);
     for (path, fr) in folder_rows {
@@ -274,7 +279,7 @@ fn collect(
         let taken: BTreeSet<PathBuf> = folders.iter().map(|(_, d)| d.clone()).collect();
         for id in super::tools::shipped_ids() {
             let dir = super::tools::craft_dir(&id);
-            walk(&dir.canonicalize().unwrap_or(dir), &taken, since, &mut budget, &mut found);
+            walk(&dir.canonicalize().unwrap_or(dir), &taken, since, &mut craft_budget, &mut found);
         }
         for f in found {
             rows.entry(f.path.to_string_lossy().into_owned()).or_default().folder = true;
@@ -284,8 +289,8 @@ fn collect(
     Collected {
         rows,
         folder_entries: entries,
-        folder_complete: budget.why.is_none(),
-        folder_why: budget.why,
+        folder_complete: budget.why.is_none() && craft_budget.why.is_none(),
+        folder_why: budget.why.or(craft_budget.why),
         depth_cut,
         nested_repos: nested,
         roots: roots.len(),
@@ -353,21 +358,36 @@ fn reply(scope: &str, days: u64, c: Collected, records: Vec<Value>, unread: Vec<
     })
 }
 
+/// Each wanted worker's conversations. The ledger has millions of rows, and a DISTINCT over it
+/// read every one of them on each request (over 30 s cold on this Mac, 2026-12-26). One worker
+/// is an index lookup. For everyone, this steps from one conversation to the next in the
+/// message index, so a conversation two worker names shared counts for one of them.
+fn conversations(c: &rusqlite::Connection, wanted: &[String], everyone: bool) -> rusqlite::Result<BTreeMap<String, BTreeSet<String>>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    if !everyone {
+        let mut st = c.prepare("SELECT DISTINCT conversation FROM token_ledger WHERE session = ?1")?;
+        for w in wanted {
+            let found = st.query_map([w], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            out.insert(w.clone(), found);
+        }
+        return Ok(out);
+    }
+    let mut next = c.prepare(
+        "SELECT session, conversation FROM token_ledger WHERE message_id IS NOT NULL AND conversation > ?1 ORDER BY conversation LIMIT 1",
+    )?;
+    let mut at = String::new();
+    while let Some((s, conv)) = next.query_row([&at], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()? {
+        at.clone_from(&conv);
+        if wanted.contains(&s) {
+            out.entry(s).or_default().insert(conv);
+        }
+    }
+    Ok(out)
+}
+
 async fn run(state: AppState, targets: Vec<String>, scope: String, days: u64, written_budget: Duration, everyone: bool) -> Response {
     let wanted = targets.clone();
-    let convs = state
-        .store
-        .read_async(move |c| {
-            let mut st = c.prepare("SELECT DISTINCT session, conversation FROM token_ledger")?;
-            let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            for (s, conv) in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.flatten() {
-                if wanted.contains(&s) {
-                    out.entry(s).or_default().insert(conv);
-                }
-            }
-            Ok(out)
-        })
-        .await;
+    let convs = state.store.read_async(move |c| Ok(conversations(c, &wanted, everyone)?)).await;
     let convs = match convs {
         Ok(c) => c,
         Err(e) => {
@@ -401,6 +421,27 @@ pub async fn worker_artifacts(State(state): State<AppState>, AxPath(name): AxPat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workers_conversations_are_found_without_reading_every_turn() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE token_ledger (id INTEGER PRIMARY KEY, ts INTEGER, session TEXT NOT NULL, conversation TEXT NOT NULL, message_id TEXT);
+             CREATE INDEX s ON token_ledger(session, ts DESC);
+             CREATE UNIQUE INDEX idx_token_ledger_message ON token_ledger(conversation, message_id) WHERE message_id IS NOT NULL;
+             INSERT INTO token_ledger (ts, session, conversation, message_id) VALUES
+               (1,'a','c1','m1'), (2,'a','c1','m2'), (3,'b','c2','m1'), (4,'a','c3','m1'), (5,'gone','c4','m1');",
+        )
+        .unwrap();
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let all = conversations(&c, &["a".into(), "b".into()], true).unwrap();
+        assert_eq!(all, [("a".to_string(), set(&["c1", "c3"])), ("b".to_string(), set(&["c2"]))].into_iter().collect());
+        assert_eq!(conversations(&c, &["a".into()], false).unwrap()["a"], set(&["c1", "c3"]));
+        let plan: String = c
+            .query_row("EXPLAIN QUERY PLAN SELECT session, conversation FROM token_ledger WHERE message_id IS NOT NULL AND conversation > 'c1' ORDER BY conversation LIMIT 1", [], |r| r.get(3))
+            .unwrap();
+        assert!(plan.starts_with("SEARCH") && plan.contains("idx_token_ledger_message"), "{plan}");
+    }
 
     #[test]
     fn only_artifact_extensions_are_artifacts() {
