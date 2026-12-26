@@ -1,40 +1,83 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  speed:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions: { contents: read, actions: read }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - uses: actions/download-artifact@v4
+        with: { run-id: 51979564206, github-token: '${{ github.token }}', merge-multiple: true }
+      - run: |
+          chmod +x server-*; sudo apt-get install -yq tmux >/dev/null
+          cat > speed.py <<'PY'
+          """speed.py A B: two servers, one machine, the same data; A twice, so the noise is in the answer"""
+          import http.client, json, os, random, shutil, sqlite3, ssl, statistics as st, subprocess, sys, time, urllib.request, collections
+          R=os.path.expanduser("~/speed"); shutil.rmtree(R,ignore_errors=True); os.makedirs(R); PORT=9911
+          ctx=ssl._create_unverified_context(); random.seed(7)
+          N=60; WD=R+"/work"; os.makedirs(WD)
+          def start(bin,home):
+              env={"PATH":os.environ["PATH"],"HOME":home+"/h","AMUX_HOME":home,"AMUX_RS_PORT":str(PORT),"CLAUDE_CONFIG_DIR":home+"/cc","AMUX_OLLAMA_URL":"http://127.0.0.1:9","AMUX_VAULT_KEYSTORE":"file","AMUX_START_MEM_GATE":"0","AMUX_CRM_MX_CHECK":"0"}
+              os.makedirs(home+"/h",exist_ok=True); t=time.perf_counter()
+              p=subprocess.Popen([bin],env=env,cwd=WD,stdout=open(R+"/server.log","a"),stderr=subprocess.STDOUT)
+              while True:
+                  try:
+                      c=http.client.HTTPSConnection("127.0.0.1",PORT,context=ctx,timeout=30); c.request("GET","/health"); r=c.getresponse(); r.read()
+                      if r.status==200: return p,time.perf_counter()-t
+                  except OSError: pass
+                  if p.poll() is not None or time.perf_counter()-t>90: print(open(R+"/server.log").read()[-3000:]); sys.exit("RESULT no start")
+                  time.sleep(0.002)
+          def stop(p): p.terminate(); p.wait(30)
+          cpu=lambda p: sum(map(int,open("/proc/%d/stat"%p.pid).read().rsplit(")",1)[1].split()[11:13]))/os.sysconf("SC_CLK_TCK")
+          A,B=map(os.path.abspath,sys.argv[1:3])
+          base=R+"/base"; os.makedirs(base); p,_=start(A,base); time.sleep(5); stop(p)
+          words="deploy board worker session timeout review branch message latency owner queue retry index".split(); text=lambda n:" ".join(random.choice(words) for _ in range(n))
+          os.makedirs(base+"/sessions",exist_ok=True); os.makedirs(base+"/logs",exist_ok=True)
+          proj=base+"/cc/projects/"+"".join(c if c.isalnum() else "-" for c in os.path.realpath(WD)); os.makedirs(proj)
+          for i in range(N):
+              n="w%03d"%i; conv="0b6f2a8e-0000-4f00-9a00-%012d"%i
+              open(base+"/sessions/%s.env"%n,"w").write('CC_DIR="%s"\nCC_DESC="%s"\n'%(WD,text(5)))
+              json.dump({"cc_conversation_id":conv,"cc_config_dir":base+"/cc"},open(base+"/sessions/%s.meta.json"%n,"w"))
+              with open(proj+"/%s.jsonl"%conv,"w") as f:
+                  for k in range(1500):
+                      f.write(json.dumps({"type":"assistant","timestamp":"2026-12-26T10:%02d:%02d.000Z"%(k//60%60,k%60),"sessionId":conv,"message":{"role":"assistant","content":[{"type":"text","text":text(300)},{"type":"tool_use","id":"t%d"%k,"name":"Edit","input":{"file_path":WD+"/f%d.rs"%(k%200),"old_string":text(100),"new_string":text(100)}}]}})+"\n")
+              with open(base+"/logs/%s.log"%n,"w") as f:
+                  for k in range(12000 if i<4 else 300): f.write("\x1b[3%dm%s\x1b[0m \x1b[1m%s\x1b[22m\r\n"%(k%8,text(8),text(4)))
+          db=sqlite3.connect(base+"/amux.db"); now=int(time.time())
+          for i in range(6000):
+              db.execute("INSERT INTO issues(id,title,desc,status,session,creator,created,updated,log) VALUES(?,?,?,?,?,?,?,?,?)",("SP-%d"%i,text(9),text(250),["todo","doing","done","backlog","verified"][i%5],"w%03d"%(i%N),"w000",now-i*60,now-i*30,"[]"))
+          db.commit(); db.close()
+          hot=[("health","/health",400),("sessions","/api/sessions",60),("board","/api/board",30),("board_all_full","/api/board?all=1&slim=0",6),("board_search","/api/board?match=deploy+latency",20),("peek_log","/api/sessions/w001/peek?lines=5000",20)]
+          out=collections.defaultdict(lambda: collections.defaultdict(list)); sizes={}
+          def round_(tag,bin):
+              home=R+"/run"; shutil.rmtree(home,ignore_errors=True); shutil.copytree(base,home)
+              for i in range(N):
+                  m=home+"/sessions/w%03d.meta.json"%i; d=json.load(open(m)); d["cc_config_dir"]=home+"/cc"; json.dump(d,open(m,"w"))
+              subprocess.run("cat %s/run/amux.db %s/run/cc/projects/*/* %s >/dev/null"%(R,R,bin),shell=True); os.sync()
+              p,t=start(bin,home); out["startup"][tag].append(t*1000); out["startup_cpu"][tag].append(cpu(p)*1000); time.sleep(8)
+              c=http.client.HTTPSConnection("127.0.0.1",PORT,context=ctx,timeout=120)
+              def get(path):
+                  s=time.perf_counter(); c.request("GET",path); r=c.getresponse(); b=r.read(); e=(time.perf_counter()-s)*1000
+                  if r.status!=200: raise SystemExit("RESULT %s answered %d %s"%(path,r.status,b[:200]))
+                  return e,len(b)
+              c0=cpu(p); ts=[]
+              for i in range(N):      # every worker's 7 MB transcript, read for the first time
+                  e,z=get("/api/sessions/w%03d/files-written"%i); ts.append(e); sizes["transcript"]=z
+              out["transcript"][tag].append(st.median(ts))
+              for n,path,k in hot:
+                  for _ in range(3): get(path)
+                  x=[get(path) for _ in range(k)]; out[n][tag].append(st.median(e for e,_ in x)); sizes[n]=x[-1][1]
+              out["cpu_of_all_requests"][tag].append((cpu(p)-c0)*1000); stop(p)
+          end=time.time()+float(os.environ.get("MINUTES","60"))*60; n=0
+          while time.time()<end and n<30:
+              o=[("A",A),("B",B),("A2",A)]; random.shuffle(o)
+              for tag,b in o: round_(tag,b)
+              n+=1
+          print("RESULT rounds=%d A=%s B=%s sizes=%s"%(n,sys.argv[1],sys.argv[2],dict(sizes)))
+          def ci(a,b):
+              r=[y/x for x,y in zip(a,b)]; m=sorted(st.median(random.choices(r,k=len(r))) for _ in range(4000)); return st.median(r),m[100],m[3900]
+          for k,v in out.items():
+              print("RESULT %-20s A %9.2f ms  B %9.2f  B/A %.3f [%.3f %.3f]   same binary twice %.3f [%.3f %.3f]"%((k,st.median(v["A"]),st.median(v["B"]))+ci(v["A"],v["B"])+ci(v["A"],v["A2"])))
+          PY
+          MINUTES=75 python3 -u speed.py server-256 server-4096
