@@ -425,5 +425,56 @@ for _ in $(seq 60); do [ "$(st 'd["last_run"]')" != "$before" ] && break; sleep 
 check "a closed pipe does not end the run before its report" yes "$([ "$(st 'd["last_run"]')" != "$before" ] && echo yes || echo no)"
 unset AMUX_REAPER_PROBE_TIMEOUT_S AMUX_REAPER_TEST_MOUNTS
 
+echo "[26] the limit as the server meets it: the run leads its own process group"
+# The server starts a run with process_group(0) and reads its output through a pipe. An rm that never
+# ends stands in for a removal the drive holds up; it has a child of its own.
+git clone -q "$T/origin.git" "$T/repo2" 2>/dev/null; R2="$T/repo2"
+mkdir -p "$R2/.git/hooks"; cp "$HOOK" "$R2/.git/hooks/post-checkout"
+for n in lead1 lead2 lead3; do git -C "$R2" worktree add -q --detach "$W/$n" origin/main >/dev/null 2>&1; age "$W/$n"; done
+mkdir -p "$T/bin"
+printf '#!/bin/sh\necho $$ >> "%s/rm.pids"\nsleep 600 &\necho $! >> "%s/rm.pids"\nwait\necho late >> "%s/rm.late"\n' "$T" "$T" "$T" > "$T/bin/rm"; chmod +x "$T/bin/rm"
+echo '{"mode":"apply","idle_days":3}' > "$T/settings.json"; echo '[]' > "$T/none.json"
+lead() { python3 - "$@" <<'PY'
+import subprocess, sys, time
+limit = float(sys.argv[1]); cmd = sys.argv[2:]
+p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+try:
+    out, _ = p.communicate(timeout=limit)
+    print(out); print("LEADER ended", p.returncode)
+except subprocess.TimeoutExpired:
+    print("LEADER still running")
+    import os, signal
+    os.killpg(p.pid, signal.SIGKILL)
+PY
+}
+RUN2=(python3 "$REAPER" --apply --repo "$R2" --sessions-json "$T/none.json" --cwds-json "$T/none.json" --settings-json "$T/settings.json" --lands-json "$T/lands.json" --state "$T/state2.json" --grace-h 1)
+st2() { python3 -c 'import json,sys
+d=json.load(open(sys.argv[1])); print(eval(sys.argv[2],{"d":d,"sum":sum,"len":len}))' "$T/state2.json" "$1"; }
+gone() { local p; for p in $(cat "$T/rm.pids"); do kill -0 "$p" 2>/dev/null && { echo "$p alive"; return; }; done; echo gone; }
+PATH="$T/bin:$PATH" lead 150 "${RUN2[@]}" --limit-s 40 > "$T/lead.txt"
+check "it ended by itself, at its limit" 1 "$(grep -c 'LEADER ended' "$T/lead.txt")"
+check "with no error of its own" 0 "$(grep -c 'Traceback\|Error' "$T/lead.txt" || true)"
+check "a removal was under way" 2 "$(wc -l < "$T/rm.pids" | tr -d ' ')"
+check "the child and what the child started are gone" gone "$(gone)"
+check "the report is written, and says where it was cut" "limit removing" "$(st2 'd["last_ended"]+" "+d["last_phase"]')"
+check "it never says the cut one was removed" 0 "$(st2 'd["last_counts"].get("removed",0)')"
+held=$(ls "$T/amux/worktree-trash" | grep -c '^lead.*[0-9]$' || true); left=$(ls -d "$W"/lead* | wc -l | tr -d ' ')
+sleep 4
+check "nothing is removed after the limit" "1 2" "$held $left"
+check "and still nothing a little later" "$held $left" "$(ls "$T/amux/worktree-trash" | grep -c '^lead.*[0-9]$' || true) $(ls -d "$W"/lead* | wc -l | tr -d ' ')"
+check "the removal it cut did not go on either" no "$([ -e "$T/rm.late" ] && echo yes || echo no)"
+lead 150 "${RUN2[@]}" > "$T/lead.txt"
+check "the lock went with it: the next run finishes all three" 1 "$(grep -c 'verdict=interrupted_finished' "$T/lead.txt")"
+check "none is left" "0 0" "$(ls "$T/amux/worktree-trash" | grep -c lead || true) $(ls -d "$W"/lead* 2>/dev/null | wc -l | tr -d ' ')"
+
+echo "[27] the lock while a run past its limit cannot be ended"
+python3 -c 'import fcntl,json,os,sys,time
+f=open(sys.argv[1],"a+"); fcntl.flock(f,fcntl.LOCK_EX); f.truncate(0); f.write(json.dumps({"pid":os.getpid(),"started":time.time()-9000,"limit_s":10})); f.flush(); time.sleep(300)' "$T/state2.json.lock" & P6=$!
+sleep 1; git -C "$R2" worktree add -q --detach "$W/lead4" origin/main >/dev/null 2>&1; age "$W/lead4"
+lead 60 "${RUN2[@]}" > "$T/lead.txt"
+check "the next one starts nothing beside it, and says how long it has run" 1 "$(grep -c "already_running .*pid=$P6 running_s=90" "$T/lead.txt")"
+check "and removes nothing" yes "$([ -d "$W/lead4" ] && echo yes || echo no)"
+kill $P6; wait $P6 2>/dev/null || true
+
 echo
 if [ "$fails" = 0 ]; then echo "worktree-reaper suite: PASS"; else echo "worktree-reaper suite: FAIL ($fails)"; exit 1; fi
