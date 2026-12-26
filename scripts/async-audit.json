@@ -103,6 +103,22 @@
   "class": "own-record",
   "why": "the chat queue is on disk and the chat shows it"
  },
+ "api/chat_worker/background.rs spawn": {
+  "class": "own-record",
+  "why": "what a chat's provider says after its turn ended: the job is stored with the chat, each later reply is recorded there, and a restart follows it again"
+ },
+ "api/chat_worker/git_facts.rs refresh": {
+  "class": "awaited",
+  "why": "reads a checkout's git state for a chat turn, which waits a moment for it and else uses the last answer"
+ },
+ "api/chat_worker/warm.rs ask": {
+  "class": "housekeeping",
+  "why": "boots a chat's provider while its message is typed; if that fails it logs chat_warm_failed and the turn boots its own"
+ },
+ "api/chat_worker/warm.rs boot": {
+  "class": "housekeeping",
+  "why": "ends a booted provider nobody used, and logs chat_warm_dropped"
+ },
  "api/contract.rs launch_review": {
   "class": "awaited",
   "why": "reaps the reviewer when it exits; its verdict is read from files"
@@ -270,6 +286,26 @@
  "api/pipelines_data.rs history": {
   "class": "housekeeping",
   "why": "reads the landed history again behind a reader"
+ },
+ "api/pipelines_data.rs refresh_history": {
+  "class": "housekeeping",
+  "why": "works out patch ids for new commits, for later answers"
+ },
+ "api/pipelines_priority.rs put": {
+  "class": "housekeeping",
+  "why": "moves lands in line now instead of at the next 10 s sweep; the setting itself is saved and answered first"
+ },
+ "api/pipelines_priority.rs spawn": {
+  "class": "housekeeping",
+  "why": "every 10 s, tells lands already in line the priority set on their change; not in the system job registry yet"
+ },
+ "api/pipelines_search.rs get": {
+  "class": "housekeeping",
+  "why": "reads the search index again behind a reader; until the first one is built the answer says so"
+ },
+ "api/pipelines_snapshot.rs answer_within": {
+  "class": "awaited",
+  "why": "works out the page's answer; a reader waits a moment for it, else gets the last one with its age"
  },
  "api/reclaim.rs begin_scan": {
   "class": "operation",
