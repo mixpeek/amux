@@ -1,0 +1,22 @@
+What you get,Self-hosted,amux Cloud
+Price,Free,From $39 a month
+"Agents, board, schedules, apps and connectors",Included,Included
+Where it runs,Your Mac or Linux machine,"Your own server, run by us"
+Server size,The machine you have,"4 to 16 vCPU, 8 to 32 GB RAM"
+While your laptop sleeps,Needs a machine that stays on,Keeps working
+Address,Set up Tailscale or Cloudflare,"yourname.amux.io, with HTTPS"
+Sign-in,"Access token, invites or company sign-in","Email and password, or invites"
+Teammates,Unlimited,"Unlimited, same price"
+Workspaces,"One per server, switch in the app","One per server, switch in the app"
+Updates,"Automatic, or turn them off",Automatic
+Backups,You set them up,"Daily, last 7 kept"
+AI models,Your own account or API key,Your own account or API key
+Extra machines on demand (amux box),"On your GCP, AWS, Modal or Kubernetes","On your GCP, AWS, Modal or Kubernetes"
+"Apps with their own database, API and sign-in",Included,Included
+App releases with automatic rollback,Included,Included
+Replay of a worker's past turns,Included,Included
+Audit trail of who did what,Included,Included
+Training data from your work (RL),"Recorded on your machine, yours to export","Recorded on your server, yours to export"
+iMessage and control of Mac apps,On a Mac,Not available
+Speech to text,On your machine or a cloud model,A cloud model
+Where your data lives,On your machine,"On your server, in Germany or Finland"

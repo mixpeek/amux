@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { pages, problems, fix, expectedHeader, CANONICAL, BOOK_A_CALL } from '../scripts/site-header.mjs';
 import './site-scenes.test.mjs'; // the interactive figure on every page; CI runs this file
 import './site-mini.test.mjs'; // the small working amux in the homepage hero
+import './site-tables.test.mjs'; // one table on the homepage, /cloud/, /start/ and in the README
 
 const SITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'site');
 

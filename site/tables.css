@@ -1,0 +1,14 @@
+/* The self-hosted and Cloud table (scripts/site-tables.mjs). Colors and type come from stage.css. */
+table.cmp { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0; overflow: visible; }
+.cmp th:first-child { width: 36%; }
+.cmp tbody th { text-align: left; vertical-align: top; font: 500 15px/1.5 var(--sans); color: var(--fg); padding: 14px 16px 14px 0; border-bottom: 1px solid var(--line); }
+.cmp thead th { text-align: left; }
+.cmp thead th:last-child { color: var(--accent); }
+.cmp td { vertical-align: top; line-height: 1.5; color: var(--fg-dim); overflow-wrap: anywhere; }
+.cmp td:last-child { color: var(--fg); padding-right: 0; }
+.cmp tbody tr:last-child :is(th, td) { border-bottom: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .cmp th:first-child { width: 31%; }
+  .cmp tbody th, .cmp td { font-size: 14px; padding: 12px 8px 12px 0; }
+  .cmp td:last-child { padding-right: 0; }
+}
