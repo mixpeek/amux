@@ -288,7 +288,8 @@ pub fn wakeup_pending(transcript: impl std::io::BufRead, started: f64, now: f64)
 
 /// Measure one worker. `None`: it has no process to stop.
 fn measure(conn: &rusqlite::Connection, signals: &FleetSignals, name: &str) -> Option<Candidate> {
-    if !signals.worker_running(name) || sv::worker_has_own_runtime(name) {
+    // Shell commands have no agent turn boundary. Silence is not proof of idleness.
+    if !signals.worker_running(name) || sv::worker_has_own_runtime(name) || crate::api::worker_exec::is_shell(name) {
         return None;
     }
     let cfg = sv::parse_env(name);

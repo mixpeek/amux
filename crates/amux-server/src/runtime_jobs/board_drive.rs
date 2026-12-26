@@ -3778,7 +3778,8 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             continue;
         }
         if fleet.is_running(name).await {
-            if !fleet.at_boundary(name).await {
+            // A quiet shell can have a foreground command or background jobs.
+            if env.get("CC_WORKER_TYPE").is_some_and(|t| t == "shell") || !fleet.at_boundary(name).await {
                 continue;
             }
             if fleet.any_background_work(name) {

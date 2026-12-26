@@ -1336,7 +1336,7 @@ function _lastSeen(s) {
 
 // Work's terminal between "send" and its CLI: not running yet, not shut down, nothing said it failed.
 // Only for a while: a terminal that died or lost its machine read "Starting" for good.
-function _workStarting(s) { const at = Math.max(Number(s.last_activity || 0), Number((s.created_by || {}).at || 0)) * 1000; return !!(s.work && !s.running && !s.archived && !s.start_error && (s.pending === 'starting' || !at || Date.now() - at < 180000)); }
+function _workStarting(s) { const at = Math.max(Number(s.last_activity || 0), Number((s.created_by || {}).at || 0)) * 1000; return !!(s.worker_type !== 'shell' && s.work && !s.running && !s.archived && !s.start_error && (s.pending === 'starting' || !at || Date.now() - at < 180000)); }
 function _workerStatus(s) {
   const g = (key, group) => ({ key, group: group || key });
   if (_workerLifecyclePendingLabel(s)) return g('pending', 'starting');
@@ -3983,8 +3983,8 @@ function saveDrafts() {
   if (typeof _idb !== 'undefined') _idb.set('drafts', drafts);
 }
 
-function addDraft(name, dir, prompt, tags) {
-  drafts.push({ name, dir: dir || '', prompt: prompt || '', tags: tags || [], creator: _getDeviceName(), created_at: Date.now(), syncing: false });
+function addDraft(name, dir, prompt, tags, options) {
+  drafts.push({ ...options, name, dir: dir || '', prompt: prompt || '', tags: tags || [], creator: _getDeviceName(), created_at: Date.now(), syncing: false });
   saveDrafts();
 }
 
@@ -6428,11 +6428,11 @@ async function _syncOneDraft(draft) {
   if (!draft.synced_create) {
     const created = await _boundedMutationFetch(API + '/api/sessions', {
       method:'POST', headers:_authHeaders({'Content-Type':'application/json'}),
-      body:JSON.stringify(Object.assign({name:draft.name, dir:draft.dir, start:false}, draft.tags?.length ? {tags:draft.tags} : {})),
+      body:JSON.stringify(Object.assign({name:draft.name, dir:draft.dir, start:false}, draft.worker_type === 'shell' ? {worker_type:'shell', worktree:draft.worktree} : {}, draft.tags?.length ? {tags:draft.tags} : {})),
     });
     if (!created.ok) throw new Error('Create worker: ' + await _apiErrText(created));
     draft.synced_create = true; saveDrafts();
-    await _applyYoloDefault(draft.name);
+    if (draft.worker_type !== 'shell') await _applyYoloDefault(draft.name);
   }
   if (!draft.synced_start) {
     const started = await _boundedMutationFetch(root + '/start', {method:'POST', headers:_authHeaders()});
@@ -10537,6 +10537,7 @@ function updatePeekStatus() {
   const mb = document.getElementById('peek-model-badge');
   if (mb) {
     const _eff = sessionProvider(s) === 'claude' ? flagValue((s && s.flags) || '', '--effort') : '';
+    mb.hidden = s?.worker_type === 'shell';
     mb.textContent = sessionConfiguredModel(s) + (_eff ? ' · ' + _eff : '');
   }
 }
@@ -10562,6 +10563,7 @@ function flagValue(flags, flag) {
 }
 
 function providerLabel(provider) {
+  if (provider === 'shell') return 'Plain shell';
   if (provider === 'codex') return 'Codex';
   if (provider === 'gemini') return 'Gemini';
   if (provider === 'ollama') return 'Ollama';
@@ -10573,6 +10575,7 @@ function providerLabel(provider) {
 }
 
 function sessionProvider(s) {
+  if (s && s.worker_type === 'shell') return 'shell';
   const p = ((s && s.provider) || 'claude').toLowerCase();
   // A provider missing from this list does not render as itself — it renders as
   // CLAUDE, silently, because the fallback is a value rather than a failure. A
@@ -10583,6 +10586,7 @@ function sessionProvider(s) {
 }
 
 function providerDefaultModel(provider) {
+  if (provider === 'shell') return '';
   if (provider === 'codex') return 'gpt-6-luna';
   if (provider === 'gemini') return 'auto';
   if (provider === 'ollama') return 'qwen3.8:27b';
@@ -10595,6 +10599,7 @@ function providerDefaultModel(provider) {
 }
 
 function sessionConfiguredModel(s) {
+  if (s && s.worker_type === 'shell') return '';
   const provider = sessionProvider(s);
   return flagValue((s && s.flags) || '', '--model') || (s && s.active_model) || (s && s.model) || providerDefaultModel(provider);
 }
@@ -11142,7 +11147,7 @@ function _workerActionDefinitions(s) {
     { separator: true },
     { key: 'delete', icon: (_icon('x')), label: 'Delete', danger: true,
       run: "deleteSession('" + name + "')" },
-  ].filter(Boolean);
+  ].filter(action => action && (s.worker_type !== 'shell' || !['provider', 'model', 'effort', 'yolo', 'isolated', 'task-queue', 'read-latest', 'duplicate', 'new-conversation'].includes(action.key)));
 }
 
 function _renderWorkerActionMenu(s, surface) {
@@ -12116,7 +12121,7 @@ function _renderSessionCard(s) {
       ${_goalTile(s.goal)}
       ${s.worker_type && s.worker_type !== 'coding' ? `<span class="badge worker-type ${esc(s.worker_type)}" title="${esc(_workerTypeInfo(s.worker_type).label)} worker: ${esc(_workerTypeInfo(s.worker_type).description || '')}">${esc(_workerTypeInfo(s.worker_type).label.toLowerCase())}</span>` : ''}
       ${s.backend === 'herdr' ? `<span class="badge herdr card-more" title="Hosted on herdr">herdr</span>` : ''}
-      ${provider && provider !== 'claude' ? `<span class="badge provider ${provider}" onclick="event.stopPropagation();editField('${s.name}','provider','${escJs(provider)}')" title="Change provider">${pLabel}</span>` : ''}
+      ${provider && provider !== 'claude' && provider !== 'shell' ? `<span class="badge provider ${provider}" onclick="event.stopPropagation();editField('${s.name}','provider','${escJs(provider)}')" title="Change provider">${pLabel}</span>` : ''}
       ${s.worktree_active ? '<span class="badge worktree card-more" title="Running in an isolated git worktree">worktree</span>' : ''}
       ${s.ephemeral ? `<span class="badge ephemeral card-more" title="Ephemeral fan-out worker${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}">eph${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}</span>` : ''}
       ${effort ? `<span class="badge effort card-more" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
@@ -12128,7 +12133,7 @@ function _renderSessionCard(s) {
       ${s.preview_lines && s.preview_lines.length ? `<div class="card-preview-lines" onclick="event.stopPropagation();openPeek('${s.name}')" style="cursor:pointer;"><div class="card-preview-rows">${s.preview_lines.map(l => '<div>' + rewriteLocalhostUrls(esc(l)) + '</div>').join('')}</div></div>`
         : s.running ? `<div class="card-preview-lines card-preview-pending" onclick="event.stopPropagation();openPeek('${s.name}')" title="Open ${esc(s.name)}">No output yet · open</div>` : ''}
       <div class="card-stats" id="stats-${s.name}"></div>
-      ${s.running ? `
+      ${s.running && s.worker_type !== 'shell' ? `
       <div class="chips" id="card-chips-${s.name}"></div>
       <div class="peek-attach-bar card-attach-bar${(_cardFiles[s.name]||[]).length ? ' has-files' : ''}" id="card-attach-${s.name}">${_renderCardFileChips(s.name)}</div>
       <div class="send-row" style="position:relative;" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="cardDrop('${s.name}',event)" title="Drag files here to attach">
@@ -13876,7 +13881,8 @@ function _applyPeekTabVisibility() {
       // A type with no worktree has no Worktree tab to show.
       // A chat worker's first tab is already its chat, so the companion Chat tab
       // would be a second "Chat" beside it (owner screenshot, 2026-11-20).
-      const typeHides = (t.id === 'git' && _peekType.worktree === 'unsupported')
+      const typeHides = (_peekType.id === 'shell' && ['chat', 'messages', 'sidecars', 'scheduler', 'steering'].includes(t.id))
+        || (t.id === 'git' && _peekType.worktree === 'unsupported')
         || (t.id === 'chat' && _primaryRenderer === 'chat')
         // The mirror image: only a chat worker has a separate Terminal tab;
         // a coding worker's first tab already is its terminal.
@@ -13885,7 +13891,7 @@ function _applyPeekTabVisibility() {
       // Schedules are shown for isolated workers too: a schedule is owner
       // configuration and delivers into them (owner, 2026-09-26).
       // A Work terminal has no board, schedules or settings: only what every terminal has, always, and no tab list.
-      el.style.display = _isWork ? (_WORK_TABS.includes(t.id) ? '' : 'none') : !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
+      el.style.display = _isWork ? (_WORK_TABS.includes(t.id) && !typeHides ? '' : 'none') : !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
     }
   });
   if (custBtn) custBtn.style.display = _isWork ? 'none' : '';
@@ -16564,12 +16570,15 @@ function _homePaint() {
   _homeComposerBorrow();   // the box follows the open chat's draft
   const view = document.getElementById('home-view'), thread = _home.mode === 'chats' && !!_chatx.open, chat = !thread && !!(_home.open || _home.detailsFor || (_home.sending && _home.mode === 'chats'));
   const term = _home.mode === 'work' && !!_home.term, starting = _workStartPane();
+  const shell = _home.mode === 'work' && !!_home.shell;
+  document.getElementById('home-composer-slot').hidden = shell;
+  document.getElementById('home-open-shell').hidden = !shell || starting || term;
   view.classList.toggle('work', _home.mode === 'work');
   view.classList.toggle('open', chat || term || thread || starting);
   view.classList.toggle('thread', thread);
   view.classList.toggle('term', term);
   document.getElementById('home-term').hidden = !term;
-  document.getElementById('home-greet').textContent = _home.mode === 'work' ? 'What needs doing?' : 'What should we work on?';
+  document.getElementById('home-greet').textContent = shell ? 'Open a terminal without an AI agent' : _home.mode === 'work' ? 'What needs doing?' : 'What should we work on?';
   document.querySelectorAll('#home-list .home-row').forEach(r => {
     const on = _home.mode === 'work' ? (r.dataset.start ? r.dataset.start === _home.starting && !_home.term : r.dataset.work === _home.term) : thread ? r.dataset.chat === _chatx.open : r.dataset.outcome === _home.open;
     r.parentElement.classList.toggle('on', on);
@@ -17015,7 +17024,7 @@ function _workActions(s) {
     s.running && !s.archived ? { key: 'work-end', icon: _icon('circle-stop'), label: 'End now', run: "_workEnd('" + n + "')" } : null,
     // The server refuses to delete a pinned worker, as on the Workers list.
     s.pinned ? null : { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, run: "_workDelete('" + n + "')" },
-  ].filter(Boolean);
+  ].filter(action => action && (s.worker_type !== 'shell' || !['model', 'provider', 'work-export'].includes(action.key)));
 }
 // THE MODEL PICKER beside Send. For a chat that is open it changes that chat; with
 // none open it is what the next chat or terminal starts on, kept on this device
@@ -17073,18 +17082,26 @@ async function _homeEnginePaint() {
   let models = [];
   try { models = (await _loadModelCatalog()).filter(m => m.worker_selectable && (mode === 'work' || m.provider === 'claude' || m.provider === 'codex')); } catch (e) { console.warn('[home] model list unavailable', e); }
   if (_home.mode !== mode) return;
-  const c = open ? _chatxCur() : null, cur = c ? (c.model_is_default ? '' : c.provider + '|' + c.model) : open ? '' : _homeEngine();
+  const shell = mode === 'work' && _workerTypes.some(t => t.id === 'shell');
+  sel.setAttribute('aria-label', sel.title = shell ? 'Model or plain shell' : 'Model');
+  const c = open ? _chatxCur() : null, cur = shell && _home.shell ? 'shell' : c ? (c.model_is_default ? '' : c.provider + '|' + c.model) : open ? '' : _homeEngine();
   const by = {};
   for (const m of models) (by[m.provider] = by[m.provider] || []).push(m.id);
-  const dflt = c && c.model_is_default ? 'Default · ' + c.model : 'Default model', key = mode + cur + models.length + dflt;
+  const dflt = c && c.model_is_default ? 'Default · ' + c.model : 'Default model', key = mode + cur + models.length + dflt + shell;
   if (sel._key === key) { sel.value = cur; return; }
   sel._key = key;
-  sel.innerHTML = '<option value="">' + esc(dflt) + '</option>' + Object.keys(by).map(p => '<optgroup label="' + esc(_PROVIDER_LABELS[p] || p) + '">'
+  sel.innerHTML = '<option value="">' + esc(dflt) + '</option>'
+    + (shell ? '<option value="shell">Plain shell</option>' : '') + Object.keys(by).map(p => '<optgroup label="' + esc(_PROVIDER_LABELS[p] || p) + '">'
     + by[p].slice().sort().reverse().map(id => '<option value="' + esc(p + '|' + id) + '">' + esc(id) + '</option>').join('') + '</optgroup>').join('')
-    + (cur && !models.some(m => m.provider + '|' + m.id === cur) ? '<option value="' + esc(cur) + '">' + esc(cur.split('|').pop()) + '</option>' : '');
+    + (cur && cur !== 'shell' && !models.some(m => m.provider + '|' + m.id === cur) ? '<option value="' + esc(cur) + '">' + esc(cur.split('|').pop()) + '</option>' : '');
   sel.value = cur;
 }
 async function _homeEngineSet(v) {
+  // A shell is a one-off choice. Keep both the task draft and the saved agent.
+  if (_home.mode === 'work') {
+    _home.shell = v === 'shell';
+    if (_home.shell) { _homePaint(); return; }
+  }
   const c = _home.mode === 'chats' && _chatx.open ? _chatxCur() : null;
   if (c) {
     const [provider, model] = v ? v.split('|') : [c.provider, ''];
@@ -17093,6 +17110,7 @@ async function _homeEngineSet(v) {
     return _homeEnginePaint();
   }
   try { if (v) localStorage.setItem(_HOME_ENGINE_KEY[_home.mode], v); else localStorage.removeItem(_HOME_ENGINE_KEY[_home.mode]); } catch (e) { console.warn('[home] storage unwritable', e); }
+  if (_home.mode === 'work') _homePaint();
 }
 // A start the server accepted puts its folder at the top of the recent list.
 function _homeDirUsed(dir) { if (dir) try { _addRecentDir(dir); } catch (e) { console.warn('[home] recent folders not saved', e); } }
@@ -17169,8 +17187,8 @@ async function _workEnd(name) {
 const _WORK_STARTS = 'amux_work_starts';
 function _workStarts() { try { return JSON.parse(localStorage.getItem(_WORK_STARTS) || '[]'); } catch (e) { return []; } }
 function _workStartsSave(list) { try { localStorage.setItem(_WORK_STARTS, JSON.stringify(list)); } catch (e) { console.warn('[home] a starting terminal is not kept for a reload', e); } }
-function _workStart(text) {
-  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine: _homeEngineParts(), ..._homeDirParts() };
+function _workStart(text, engine = _homeEngineParts()) {
+  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine, ..._homeDirParts() };
   // Its own copy of the worker's repo is a folder already; the picked one is for the rest.
   // A pick made at the top of a wide window does not follow onto a phone, where the picker is not shown.
   const worker = document.getElementById('home-track').classList.contains('home-track-off') ? '' : document.getElementById('work-for').value;
@@ -17192,7 +17210,7 @@ async function _workStartRun(st) {
     let r = null, v = {};
     try {
       r = await fetch(API + '/api/work', { method: 'POST', _skipOutbox: true, signal: ctl.signal, headers: _authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id, worker: st.worker, checkout: st.checkout, ...(st.engine || {}), ...(st.dir ? { dir: st.dir } : {}) }) });
+        body: JSON.stringify({ text: st.text, yolo: st.engine?.worker_type !== 'shell' && _yoloDefault, request_id: st.id, worker: st.worker, checkout: st.checkout, ...(st.engine || {}), ...(st.dir ? { dir: st.dir } : {}) }) });
       v = await r.json().catch(() => ({}));
     } catch (e) { console.warn('[home] starting a terminal: no answer yet', e); } finally { clearTimeout(t); }
     if (!_workStarts().some(x => x.id === st.id)) return;   // cancelled
@@ -17215,7 +17233,8 @@ async function _workStartRun(st) {
   _workStartsSave(_workStarts().filter(x => x.id !== st.id));
   delete _workStartLive[st.id];
   _workRows();
-  _home.pend[name] = { at: Date.now(), row: { name, work: true, work_title: title, pending: st.text ? 'working' : '', running: true, last_activity: Date.now() / 1000 } };
+  if (st.engine?.worker_type === 'shell' && _home.starting === st.id) _home.shell = false;
+  _home.pend[name] = { at: Date.now(), row: { name, worker_type: st.engine?.worker_type, work: true, work_title: title, pending: st.text ? 'working' : '', running: true, last_activity: Date.now() / 1000 } };
   if (_home.starting === st.id) { _home.starting = ''; if (activeView === 'home' && _home.mode === 'work') _workOpen(name); }
   _homeRenderWork();
   fetchSessions();
@@ -17535,7 +17554,7 @@ async function _homeSend() {
   const i = _homeInput();
   if (!i) return;
   const key = _composerDock.key, files = peekFiles, work = _home.mode === 'work';
-  if (_home.sending || _blockedByAttachment(files)) return;
+  if ((work && _home.shell) || _home.sending || _blockedByAttachment(files)) return;
   const text = [(i.value || '').trim(), ...files.filter(f => f.path).map(f => '@' + f.path)].filter(Boolean).join(' ');
   if (!text && !work) return;
   _home.sending = true;
@@ -18518,6 +18537,7 @@ let _sendingTimer = null;
 function _workAsleep(name) { const r = (sessions || []).find(s => s.name === name); return !!(r && r.work && !r.running && r.status !== 'starting'); }
 function _workAsleepText(name) {
   const r = (sessions || []).find(s => s.name === name) || {};
+  if (r.worker_type === 'shell') return r.start_error || 'The shell is closed.';
   return _workStarting(r) ? 'Starting…' : r.start_error && !r.archived ? 'Did not start: ' + r.start_error + '. Send a message to try again.' : 'Shut down while idle. Send a message to carry on.';
 }
 // A message to a Work terminal that shut down starts it again first, which takes
@@ -20213,18 +20233,20 @@ function _workerPrimaryConfigurationsHTML(name) {
     _workerConfigurationRow('groups', 'Groups', (s.tags || []).join(', '), 'Controls membership, inherited configuration, and default message reach.', edit('tags', (s.tags || []).join(', '))),
   ];
   const wtype = _workerTypeInfo(s.worker_type);
-  const typeButtons = _workerTypes.map(t => '<button class="btn' + (t.id === wtype.id ? ' primary' : '') + '"'
+  const shell = wtype.id === 'shell';
+  const typeButtons = _workerTypes.filter(t => t.id !== 'shell').map(t => '<button class="btn' + (t.id === wtype.id ? ' primary' : '') + '"'
     + ' style="font-size:var(--fs-2xs);min-height:32px;padding:var(--space-1) var(--space-2);" title="' + esc(t.description || '') + '"'
     + (t.id === wtype.id ? ' aria-pressed="true"' : ' aria-pressed="false"')
     + ' onclick="event.stopPropagation();_workerTypeSet(\'' + q + '\',\'' + escJs(t.id) + '\')">' + esc(t.label) + '</button>').join(' ');
   const runtime = [
+    shell ? _workerConfigurationRow('worker_type', 'Worker type', wtype.label, wtype.description, '') :
     _workerConfigurationRow('worker_type', 'Worker type', wtype.label, 'Selects how turns run and how output is shown. Board, messages, groups, schedules and memory are unchanged; a running worker restarts on the new type.', typeButtons),
     _workerConfigurationRow('directory', 'Working directory', s.worktree_active && s.worktree_path ? s.worktree_path + ' (worktree)' : (s.dir || ''), 'Changing it restarts a running worker in the new directory.', edit('dir', s.dir || '')),
     (s.worktree_active || s.worktree === '1') ? _workerWorktreeRow(s, q) : '',
     wtype.worktree === 'unsupported' ? '' : _workerConfigurationRow('branch', 'Git branch', s.branch || '', 'Blank follows the detected branch; “none” explicitly uses the main checkout.', edit('branch', s.branch || '')),
-    _workerConfigurationRow('provider', 'Model provider', providerLabel(provider), s.isolated ? 'Changes the CLI provider without injecting harness context.' : 'Provider swaps preserve durable board state and restart only when required.', edit('provider', provider)),
-    _workerConfigurationRow('model', 'Model version', model || 'Provider default', s.isolated ? 'Uses the native CLI conversation; no board context is added on restart.' : 'A supported live switch keeps the conversation; restart fallback rehydrates from board state.', edit('model', model || '', provider)),
-    _workerConfigurationRow('effort', 'Reasoning effort', effort || 'Provider default', provider === 'claude' ? 'Can be changed independently or together with the model.' : 'Configured by this provider’s CLI flags.', provider === 'claude' ? edit('effort', effort || '', provider) : ''),
+    shell ? '' : _workerConfigurationRow('provider', 'Model provider', providerLabel(provider), s.isolated ? 'Changes the CLI provider without injecting harness context.' : 'Provider swaps preserve durable board state and restart only when required.', edit('provider', provider)),
+    shell ? '' : _workerConfigurationRow('model', 'Model version', model || 'Provider default', s.isolated ? 'Uses the native CLI conversation; no board context is added on restart.' : 'A supported live switch keeps the conversation; restart fallback rehydrates from board state.', edit('model', model || '', provider)),
+    shell ? '' : _workerConfigurationRow('effort', 'Reasoning effort', effort || 'Provider default', provider === 'claude' ? 'Can be changed independently or together with the model.' : 'Configured by this provider’s CLI flags.', provider === 'claude' ? edit('effort', effort || '', provider) : ''),
     s.isolated ? '' : _workerConfigurationRow('mcp', 'Browser tooling', s.mcp === 'chrome' ? 'Chrome enabled' : 'Disabled', 'Applied on the next worker start.', edit('mcp', s.mcp || '')),
   ];
   const permissions = [
@@ -20242,12 +20264,12 @@ function _workerPrimaryConfigurationsHTML(name) {
   return '<div class="worker-config-intro">Every durable worker setting, grouped by what it changes. Lifecycle commands remain in the worker menu.</div>'
     + '<div class="worker-config-grid">'
     + _workerConfigurationSection('identity', 'Identity & organization', 'How this worker is named, described, and grouped.', identity)
-    + _workerConfigurationSection('runtime', 'Runtime & model', 'Where it runs and which model/tooling it uses.', runtime)
+    + _workerConfigurationSection('runtime', shell ? 'Terminal' : 'Runtime & model', shell ? 'Where the shell starts.' : 'Where it runs and which model/tooling it uses.', runtime)
     + _workerConfigurationSection('environment', 'Environment', 'KEY=VALUE pairs merged from worker, group and global levels. A worker key wins on a clash. Startup-only values apply on restart.', ['<div data-worker-env="' + esc(name) + '">' + _workerEnvHTML(name) + '</div>'])
     + _workerConfigurationSection('resources', 'Resources', 'How much of this computer its commands may use. A change applies to the next command it runs; no restart.', ['<div data-worker-resources="' + esc(name) + '">' + _workerResourcesHTML(name) + '</div>'])
-    + _workerConfigurationSection('needs-input-auto', 'Automatic approval', 'Which of this worker\u2019s asks are approved for you as they arrive.', ['<div data-ni-auto-worker="' + esc(name) + '">Loading\u2026</div>'])
+    + (shell ? '' : _workerConfigurationSection('needs-input-auto', 'Automatic approval', 'Which of this worker\u2019s asks are approved for you as they arrive.', ['<div data-ni-auto-worker="' + esc(name) + '">Loading\u2026</div>'])
     + _workerConfigurationSection('permissions', 'Permissions & communication', s.isolated ? 'Native CLI tool permissions and isolation.' : 'Standing authority for tools, peers, and external email.', permissions)
-    + _workerConfigurationSection('advanced', 'Display & advanced', 'Presentation preference.', advanced)
+    ) + _workerConfigurationSection('advanced', 'Display & advanced', 'Presentation preference.', advanced)
     + '</div>';
 }
 
@@ -24046,7 +24068,12 @@ let _workerTypes = [
    description:'Conversational agent with a persistent chat. No terminal or worktree.'},
 ];
 fetch(API + '/api/worker-types').then(r => r.ok ? r.json() : null)
-  .then(d => { if (d && Array.isArray(d.types) && d.types.length) _workerTypes = d.types; })
+  .then(d => {
+    if (!d || !Array.isArray(d.types) || !d.types.length) return;
+    _workerTypes = d.types;
+    if (document.getElementById('create-overlay')?.classList.contains('active')) _renderCreateTypeRow();
+    if (activeView === 'home') _homeEnginePaint();
+  })
   .catch(() => {});
 function _workerTypeInfo(id) {
   return _workerTypes.find(t => t.id === (id || 'coding')) || _workerTypes[0];
@@ -24179,14 +24206,34 @@ async function _chatCacheGet(name) {
 // lets go of the worker's width when the socket ends.
 const _WT_KEY = 'amux_worker_input';   // 'terminal', or absent for the message box
 const _wt = { name: null, term: null, fit: null, search: null, out: null, send: null, ro: null, ws: null, id: null,
-  gen: 0, state: '', ctrl: false, fails: 0, timer: 0, sizeTimer: 0, triedAt: 0 };
+  gen: 0, state: '', ctrl: false, fails: 0, timer: 0, sizeTimer: 0, triedAt: 0, early: '', earlyAt: 0 };
+// Keys typed while the terminal is still opening wait for it, as a native one's do.
+// Not for long: an old Enter or `y` must not answer a question nobody has seen.
+const _WT_EARLY_MS = 10000;
+function _wtType(d) {
+  if (_wt.id) { _wt.send(d); return; }
+  if (_wt.state !== 'opening' && _wt.state !== 'waiting') return;
+  if (!_wt.early) _wt.earlyAt = Date.now();
+  _wt.early += d;
+}
+function _wtTypeEarly() {
+  const d = _wt.early, late = Date.now() - _wt.earlyAt > _WT_EARLY_MS;
+  _wt.early = '';
+  if (!d) return;
+  if (!late) { _wt.send(d); return; }
+  _termBeacon('early-keys-dropped', { verdict: 'terminal_early_keys_dropped', session: _wt.name });
+  showToast('The terminal took a while to connect, so what you typed was not sent');
+}
 
+function _wtShell() {
+  return !!peekSession && sessions.some(s => s.name === peekSession && s.worker_type === 'shell');
+}
 function _wtOn() {
   try { return localStorage.getItem(_WT_KEY) === 'terminal'; } catch (e) { _termQuiet('local storage unavailable', e); return false; }
 }
 // The worker whose terminal should be on screen as a terminal now, or null.
 function _wtTarget() {
-  if (!peekSession || !_wtOn() || (_peekTab !== 'terminal' && _peekTab !== 'cli')) return null;
+  if (!peekSession || (!_wtOn() && !_wtShell()) || (_peekTab !== 'terminal' && _peekTab !== 'cli')) return null;
   return _peekShowsTerminal(peekSession) ? peekSession : null;
 }
 function _wtShown() { return !!_wt.name && _wt.name === _wtTarget(); }
@@ -24201,7 +24248,7 @@ function _wtSet(on) {
   if (!on && window.matchMedia('(hover: hover) and (pointer: fine)').matches) document.getElementById('peek-cmd-input')?.focus({ preventScroll: true });
 }
 function _wtMenuItem(s) {
-  if (!s || !_peekShowsTerminal(s.name)) return '';
+  if (!s || s.worker_type === 'shell' || !_peekShowsTerminal(s.name)) return '';
   return '<div class="peek-more-item" id="peek-input-mode-item" data-peek-action="input-mode" role="menuitem" '
     + 'onclick="event.stopPropagation();_closePeekMore();_wtToggle()"><span class="mi">' + _icon(_wtOn() ? 'message-square' : 'terminal') + '</span>'
     + (_wtOn() ? 'Use the message box' : 'Type in terminal') + '</div>';
@@ -24216,7 +24263,7 @@ function _wtSync() {
   if (ov) { if (want) ov.dataset.input = 'terminal'; else delete ov.dataset.input; }
   const btn = document.getElementById('peek-input-mode-btn');
   if (btn) {
-    btn.hidden = !peekSession || (_peekTab !== 'terminal' && _peekTab !== 'cli') || !_peekShowsTerminal(peekSession);
+    btn.hidden = !peekSession || _wtShell() || (_peekTab !== 'terminal' && _peekTab !== 'cli') || !_peekShowsTerminal(peekSession);
     btn.setAttribute('aria-pressed', String(!!want));
     btn.title = want ? 'Typing goes straight to the terminal. Switch to the message box' : 'Type straight into the terminal';
     btn.setAttribute('aria-label', 'Type in terminal');
@@ -24253,7 +24300,7 @@ function _wtMake(host) {
   term.attachCustomKeyEventHandler(_wtKeyHandler);
   term.onData(d => {
     if (_wt.ctrl && d.length === 1) { d = _termCtrlByte(d); _wtCtrl(false); }
-    if (_wt.id) _wt.send(d);
+    _wtType(d);
   });
   term.onResize(({ cols, rows }) => { clearTimeout(_wt.sizeTimer); _wt.sizeTimer = setTimeout(() => _wtSize(cols, rows), 150); });
   let t = 0;
@@ -24299,6 +24346,7 @@ async function _wtOpen() {
     return _wtEnded(d.reason || 'refused', d.error);
   }
   _wt.id = d.id;
+  _wtTypeEarly();
   _wtStream(d.id, gen);
 }
 function _wtRelease(id) {
@@ -24355,20 +24403,23 @@ function _wtStream(id, gen) {
 function _wtEnded(reason, error) {
   _wt.gen++; clearTimeout(_wt.timer);
   const ws = _wt.ws; _wt.ws = null; if (ws) ws.close();
-  _wt.id = null; _wt.state = 'ended';
+  _wt.id = null; _wt.state = 'ended'; _wt.early = '';
   _termBeacon('worker-terminal-ended', { verdict: 'worker_terminal_' + reason, session: _wt.name });
   _wtDispose();
   const s = sessions.find(x => x.name === _wt.name), running = !!(s && s.running), host = document.getElementById('peek-term');
   const cli = _peekTab === 'cli';
   const text = reason !== 'exited' && reason !== 'not_running' ? 'The terminal did not open: ' + (error || reason)
+    : _wtShell() ? (s?.start_failure?.message || 'The shell is closed.')
     : cli ? (_peekCli.msg || 'The terminal is closed.')
     : running ? 'This worker is running, but not in a terminal amux can open here.' : 'This worker is stopped.';
   _wtStatus('');
   if (host) host.innerHTML = '<div class="peek-cli-closed" role="status"><p>' + esc(text) + '</p>'
-    + (cli ? '<button class="btn primary" onclick="_peekCliOpen(true)">Open terminal</button>'
+    + (_wtShell() ? (s?.archived ? '<button class="btn primary" onclick="wakeSession(peekSession)">Wake shell</button>'
+      : '<button class="btn primary" onclick="doStart(peekSession)">Start shell</button>')
+      : cli ? '<button class="btn primary" onclick="_peekCliOpen(true)">Open terminal</button>'
       : running ? '<button class="btn primary" onclick="_wtOpen()">Try again</button>'
       : '<button class="btn primary" onclick="doStart(peekSession)">Start worker</button>')
-    + '<button class="btn" onclick="_wtSet(false)">Use the message box</button></div>';
+    + (_wtShell() ? '' : '<button class="btn" onclick="_wtSet(false)">Use the message box</button>') + '</div>';
 }
 function _wtDispose() {
   if (_wt.ro) _wt.ro.disconnect();
@@ -24382,7 +24433,7 @@ function _wtClose() {
   if (!_wt.name) return;
   _wt.gen++; clearTimeout(_wt.timer);
   const ws = _wt.ws, id = _wt.id;
-  Object.assign(_wt, { ws: null, id: null, name: null, state: '', fails: 0 });
+  Object.assign(_wt, { ws: null, id: null, name: null, state: '', fails: 0, early: '' });
   if (ws) ws.close();
   if (id) _wtRelease(id);
   _wtDispose();
@@ -24407,7 +24458,7 @@ function _wtTick() {
 // worker view's Find. The rest is what every amux terminal does.
 function _wtKeyHandler(e) {
   if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); if (_wt.id) _wt.send('\n'); }
+    if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); _wtType('\n'); }
     return false;
   }
   return _xtermKeys(e, _wt.term, { find: () => togglePeekFind(true), font: _wtFont });
@@ -24430,7 +24481,7 @@ function _wtKey(name) {
     let seq = _termKeySeq(name, _wt.term);
     if (_wt.ctrl && seq.length === 1) seq = _termCtrlByte(seq);
     _wtCtrl(false);
-    if (_wt.id) _wt.send(seq);
+    _wtType(seq);
   }
   // Under a finger an arrow must not raise the keyboard; one that is up stays up.
   if (_termKeyByMouse) _wt.term.focus();
@@ -25823,7 +25874,8 @@ function _selectWorkerType(id) {
     const b = document.getElementById('create-provider-' + p);
     if (b) { b.disabled = !allowed(p); b.style.opacity = allowed(p) ? '' : '0.4'; }
   });
-  if (!allowed(_createProvider)) _selectProvider('claude');
+  if (id === 'shell') _selectProvider('shell');
+  else if (_createProvider === 'shell' || !allowed(_createProvider)) _selectProvider('claude');
   else _selectProvider(_createProvider);   // re-applies the provider's field visibility
   const noWorktree = t.worktree === 'unsupported';
   if (noWorktree) {
@@ -54404,7 +54456,11 @@ function _selectProvider(p) {
   const _typeHasWorktree = _workerTypeInfo(_createWorkerType).worktree !== 'unsupported';
   document.getElementById('create-branch-enabled').closest('.field-group').style.display = _typeHasWorktree ? '' : 'none';
   document.getElementById('create-worktree-field').style.display = _createDirIsGit && _typeHasWorktree ? '' : 'none';
-  document.getElementById('create-template-field').style.display = '';
+  const shell = p === 'shell';
+  for (const id of ['create-provider-claude', 'create-model', 'create-template-field', 'create-prompt', 'create-isolated']) {
+    document.getElementById(id).closest('.field-group').style.display = shell ? 'none' : '';
+  }
+  if (shell) return;
   // Every provider uses the same model surface. Blank delegates to that CLI's
   // own default; custom keeps tomorrow's model usable before this catalog is
   // refreshed.
@@ -54976,7 +55032,8 @@ async function submitCreate() {
   const dir = document.getElementById('create-dir').value.trim();
   const typedPrompt = document.getElementById('create-prompt').value.trim();
   // Use typed prompt, fall back to template's initial_prompt if field is empty
-  const prompt = typedPrompt || (_selectedTemplate && _selectedTemplate.initial_prompt ? _selectedTemplate.initial_prompt : '');
+  const shell = _createWorkerType === 'shell';
+  const prompt = shell ? '' : typedPrompt || (_selectedTemplate && _selectedTemplate.initial_prompt ? _selectedTemplate.initial_prompt : '');
   const branchEnabled = document.getElementById('create-branch-enabled').checked;
   const branch = branchEnabled ? document.getElementById('create-branch').value.trim() : '';
   const worktreeEnabled = document.getElementById('create-worktree-enabled').checked && _createDirIsGit;
@@ -54987,7 +55044,7 @@ async function submitCreate() {
   if (!online) {
     // Offline: save as draft, will sync when connected
     closeCreate();
-    addDraft(name, dir, prompt, _groups);
+    addDraft(name, dir, prompt, _groups, shell ? {worker_type:'shell', worktree:worktreeEnabled} : {});
     showToast('Saved draft — will sync when online');
     render();
     return;
@@ -55000,7 +55057,7 @@ async function submitCreate() {
   const createBody = { name, dir, creator: _getDeviceName() };
   if (prompt) createBody.prompt = prompt;
   const _yoloOn = !!_yoloDefault;
-  if (_yoloOn) createBody.yolo = true;
+  if (_yoloOn && !shell) createBody.yolo = true;
   // Absent = coding, exactly what older clients send.
   if (_createWorkerType !== 'coding') createBody.worker_type = _createWorkerType;
   const _createType = _workerTypeInfo(_createWorkerType);
@@ -55010,7 +55067,7 @@ async function submitCreate() {
   const _model = _modelSel && _modelSel.value === '__custom__'
     ? ((_modelCustom && _modelCustom.value) || '').trim()
     : ((_modelSel && _modelSel.value) || '').trim();
-  if (_model) createBody.model = _model;
+  if (_model && !shell) createBody.model = _model;
   if (worktreeEnabled) {
     createBody.worktree = true;
     const wtProfile = document.getElementById('create-worktree-profile')?.value || '';
@@ -55027,7 +55084,7 @@ async function submitCreate() {
   // CC_ISOLATED=1 and absence already means "not isolated" to every reader, so
   // an explicit false would be a second spelling of the default.
   const _isoEl = document.getElementById('create-isolated');
-  if (_isoEl && _isoEl.checked) createBody.isolated = true;
+  if (shell || (_isoEl && _isoEl.checked)) createBody.isolated = true;
   let r;
   try {
     r = await fetch(API + '/api/sessions', {
@@ -55071,7 +55128,7 @@ async function submitCreate() {
   if (r && r.ok) {
     if (dir) _addRecentDir(dir);
     // Apply template if selected (creates dirs + writes CLAUDE.md before session starts)
-    if (_selectedTemplate && dir && _createType.renderer === 'terminal') {
+    if (!shell && _selectedTemplate && dir && _createType.renderer === 'terminal') {
       await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/apply-template', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ template_id: _selectedTemplate.id, dir }),

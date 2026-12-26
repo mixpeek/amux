@@ -940,6 +940,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        all type into the same input. -->
   <div id="home-composer" class="home-composer">
     <div id="home-composer-slot" class="home-composer-slot"></div>
+    <button type="button" class="btn primary" id="home-open-shell" hidden onclick="_workStart('', {worker_type:'shell', provider:'shell'})">Open shell</button>
     <div class="home-track home-track-off" id="home-track" hidden>
       <label>Track under <select class="input" id="work-for" onfocus="_homeTrackCheck(this)" onchange="_homeTrackPick(this.value)"><option value="">no worker</option></select></label>
       <label id="work-in-wrap" hidden>in <select class="input" id="work-in"><option value="copy">its own copy of the repo</option><option value="scratch">a scratch folder</option></select></label>

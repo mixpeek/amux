@@ -3696,7 +3696,9 @@ impl FleetSignals {
         }
         // Primary: the pane scrape says an agent is the foreground command (or, via
         // the pgrep rescue, a child of a foreground shell).
-        if !self.shell_only.contains(tmux_name) {
+        if !self.shell_only.contains(tmux_name)
+            || tmux_name.strip_prefix("amux-").is_some_and(super::worker_exec::is_shell)
+        {
             return true;
         }
         // A successful process-tree probe plus an empty shell is positive
@@ -7121,14 +7123,29 @@ pub async fn create_session_legacy(
     // checked HERE, before anything is written, so an impossible combination
     // (a chat worker in a worktree, a provider its adapter cannot drive) is a
     // 400 naming the reason, not a worker that fails at its first turn.
-    let worker_type = match amux_core::worker_type::WorkerTypeId::parse(&s("worker_type")) {
+    use amux_core::worker_type::WorkerTypeId;
+    let mut kind = s("worker_type");
+    if kind.is_empty() && s("provider").eq_ignore_ascii_case(WorkerTypeId::SHELL) {
+        kind = WorkerTypeId::SHELL.into();
+    }
+    let worker_type = match WorkerTypeId::parse(&kind) {
         Ok(t) => t,
         Err(e) => {
             return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
         }
     };
     let descriptor = worker_type.descriptor();
+    let shell = worker_type.as_str() == WorkerTypeId::SHELL;
+    if shell {
+        if headers.contains_key("x-amux-session") {
+            return (StatusCode::FORBIDDEN, Json(json!({"error":"Open a plain shell from the dashboard"}))).into_response();
+        }
+        if ["prompt", "model", "flags", "iterm2_session_id"].iter().any(|k| !s(k).is_empty()) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"A plain shell starts without an agent, model, flags or prompt"}))).into_response();
+        }
+    }
     let requested_provider = match s("provider") {
+        p if shell && (p.is_empty() || p.eq_ignore_ascii_case(WorkerTypeId::SHELL)) => WorkerTypeId::SHELL.into(),
         p if p.is_empty() => "claude".to_string(),
         p => p,
     };
@@ -7181,14 +7198,7 @@ pub async fn create_session_legacy(
             return (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response();
         }
     }
-    let provider = {
-        let p = s("provider");
-        if p.is_empty() {
-            "claude".to_string()
-        } else {
-            p
-        }
-    };
+    let provider = requested_provider;
     // Provider-shaped model -> env wiring, factored into worker_model_env so the
     // rule is unit-tested (ethos rule 7) instead of re-derived here, and cannot
     // silently drift from the ollama start path that reads it. In short: agent
@@ -7232,7 +7242,7 @@ pub async fn create_session_legacy(
     // YOLO AT CREATE TIME. The dashboard previously configured YOLO by
     // PATCHing the env AFTER create and BEFORE start. With autostart the two
     // are one call, so the flag must go into the env file that create writes.
-    let yolo = body
+    let yolo = !shell && body
         .get("yolo")
         .map(crate::api::py_truthy)
         .unwrap_or(false);
@@ -7269,7 +7279,7 @@ pub async fn create_session_legacy(
     // Written only when true: absent means "not isolated", which is what every
     // reader already assumes (`env_flag_on(cfg.get("CC_ISOLATED"))`), so an
     // explicit CC_ISOLATED=0 would add a second spelling of the default.
-    if body
+    if shell || body
         .get("isolated")
         .map(crate::api::py_truthy)
         .unwrap_or(false)
@@ -7278,7 +7288,7 @@ pub async fn create_session_legacy(
     }
     // Chat is on unless asked otherwise (`chat_on`); `chat: false` creates a
     // worker with it off.
-    if body.get("chat").is_some_and(|v| !crate::api::py_truthy(v)) {
+    if shell || body.get("chat").is_some_and(|v| !crate::api::py_truthy(v)) {
         pairs.push(("AMUX_CHAT_COMPANION", "0".to_string()));
     }
     // WORKTREE AT CREATE TIME (AMUX-4911). `worktree: false` is the dialog's
@@ -7291,7 +7301,7 @@ pub async fn create_session_legacy(
         if !worktree_profile.is_empty() {
             pairs.push(("CC_WORKTREE_PROFILE", worktree_profile.clone()));
         }
-    } else if body.get("worktree").and_then(serde_json::Value::as_bool) == Some(false) {
+    } else if shell || body.get("worktree").and_then(serde_json::Value::as_bool) == Some(false) {
         pairs.push(("CC_WORKTREE", "0".to_string()));
     }
     // ACCEPT tags AS AN ARRAY, which is what the dashboard and API send

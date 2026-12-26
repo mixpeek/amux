@@ -764,7 +764,7 @@ need_herdr() {
 # made by `amux start` for workers whose server-side start was then refused,
 # and never used or removed).
 server_owns_start() { # <provider> <CC_EPHEMERAL>
-  case "$1" in codex|ollama|gemini|muse|opencode) return 0 ;; esac
+  case "$1" in codex|ollama|gemini|muse|opencode|shell) return 0 ;; esac
   [[ "${2:-}" == "1" ]]
 }
 
@@ -1418,7 +1418,7 @@ cmd_start() {
   # the server ends the agent and keeps the pane. Reporting that as "already
   # running" made a stopped worker impossible to start from the CLI until its
   # session was killed by hand. Replace the empty session and launch.
-  if ! $dry_run && is_running "$name"; then
+  if ! $dry_run && [[ "${CC_PROVIDER:-}" != shell ]] && is_running "$name"; then
     local _pane_rc=0
     pane_agent_state "$name" || _pane_rc=$?
     if [[ "$_pane_rc" == 1 ]]; then

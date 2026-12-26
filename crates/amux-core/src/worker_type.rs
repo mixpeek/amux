@@ -9,6 +9,7 @@
 //! Worker -> WorkerType -> Execution Adapter -> Output Renderer
 //! coding -> terminal session (tmux/herdr) -> terminal / peek
 //! chat   -> headless provider turns        -> chat transcript
+//! shell  -> interactive shell              -> terminal
 //! ```
 //!
 //! The id is an OPEN string (Invariant 8, same shape as `BackendId`): a new
@@ -27,6 +28,7 @@ pub struct WorkerTypeId(pub String);
 impl WorkerTypeId {
     pub const CODING: &'static str = "coding";
     pub const CHAT: &'static str = "chat";
+    pub const SHELL: &'static str = "shell";
 
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
@@ -108,6 +110,10 @@ pub struct WorkerTypeDescriptor {
 
 impl WorkerTypeDescriptor {
     pub fn supports_provider(&self, provider: &str) -> bool {
+        // A plain shell must never be selected by a change of agent provider.
+        if provider.eq_ignore_ascii_case(WorkerTypeId::SHELL) {
+            return self.id == WorkerTypeId::SHELL;
+        }
         self.providers.is_empty() || self.providers.contains(&provider)
     }
 
@@ -149,6 +155,16 @@ pub static REGISTRY: &[WorkerTypeDescriptor] = &[
         renderer: "chat",
         providers: &["claude", "codex"],
     },
+    WorkerTypeDescriptor {
+        id: WorkerTypeId::SHELL,
+        label: "Plain shell",
+        description: "An interactive terminal in your chosen folder. No AI agent.",
+        terminal: Requirement::Required,
+        worktree: Requirement::Optional,
+        project_dir: Requirement::Optional,
+        renderer: "terminal",
+        providers: &[WorkerTypeId::SHELL],
+    },
 ];
 
 pub fn descriptor(id: &str) -> Option<&'static WorkerTypeDescriptor> {
@@ -188,6 +204,10 @@ mod tests {
         assert!(chat.validate("claude", true).unwrap_err().contains("worktree"));
         assert!(chat.validate("ollama", false).unwrap_err().contains("providers"));
         assert!(chat.validate("codex", false).is_ok());
+        let shell = descriptor("shell").unwrap();
+        assert!(shell.validate("shell", true).is_ok());
+        assert!(shell.validate("claude", false).is_err());
+        assert!(coding.validate("shell", false).is_err());
     }
 
     #[test]

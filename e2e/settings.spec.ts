@@ -509,6 +509,7 @@ test('settings_connections_add_remove', async ({ page }, testInfo) => {
 
 // Owner, 2026-12-26: "Allow me to change a workspace display name".
 test('settings_connections_rename', async ({ page }, testInfo) => {
+  test.setTimeout(90_000);   // two page loads: 14 s on a quiet machine, past 30 s on a busy runner
   await page.addInitScript(() => {
     if (localStorage.getItem('amux_connections')) return;
     localStorage.setItem('amux_connections', JSON.stringify([

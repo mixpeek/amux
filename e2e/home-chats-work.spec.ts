@@ -716,7 +716,7 @@ test('the model picker chooses what a new terminal and a new chat start on', asy
   await page.route(/\/api\/work$/, r => { if (r.request().method() === 'POST') { work = r.request().postDataJSON(); return r.fulfill({ status: 400, json: { error: 'stop here' } }); } return r.fulfill({ json: { work: [] } }); });
   await boot(page, 'work');
   const pick = page.locator('#home-engine');
-  await expect(pick.locator('option')).toHaveCount(4);
+  await expect(pick.locator('option'), 'three models, the default and a plain shell').toHaveCount(5);
   await pick.selectOption('gemini|gemini-4-pro');
   await page.locator('#home-composer #peek-cmd-input').fill('look at this');
   await page.locator('#home-composer .send-split-main').click();

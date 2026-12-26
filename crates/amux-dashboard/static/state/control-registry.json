@@ -10680,6 +10680,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wtTypeEarly": {
+      "kind": "command._wtTypeEarly",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_xlNormalizeComments": {
       "kind": "command._xlNormalizeComments",
       "feedback_required": true,

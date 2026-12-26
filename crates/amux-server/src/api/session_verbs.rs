@@ -1373,6 +1373,10 @@ pub(crate) fn cross_group_allow_resolution_in(
 }
 
 pub(crate) fn provider_of(cfg: &EnvFile) -> String {
+    // A shell is its own worker type, never a provider an agent may swap to.
+    if cfg.get("CC_WORKER_TYPE") == Some(amux_core::worker_type::WorkerTypeId::SHELL) {
+        return "shell".into();
+    }
     let p = cfg.get_or("CC_PROVIDER", "claude").trim().to_lowercase();
     if SESSION_PROVIDERS.contains(&p.as_str()) && !p.is_empty() {
         p
@@ -1835,6 +1839,7 @@ async fn tmux_alt_screen(name: &str) -> bool {
 }
 
 pub(crate) async fn send_key(name: &str, key: &str) {
+    if super::worker_exec::is_shell(name) { return; }
     let pt = pt(name);
     let _ = tmux(&["send-keys", "-t", &pt, key]).await;
 }
@@ -1867,6 +1872,7 @@ pub(crate) fn pane_text(text: &str) -> std::borrow::Cow<'_, str> {
 }
 pub(crate) async fn send_literal(name: &str, text: &str) -> Result<(), String> {
     let text = &*pane_text(text);
+    if super::worker_exec::is_shell(name) { return Err(super::worker_exec::SHELL_INPUT.into()); }
     let pt = pt(name);
     match tmux(&["send-keys", "-t", &pt, "-l", text]).await {
         Some(o) if o.status.success() => Ok(()),
@@ -7564,6 +7570,7 @@ fn is_yolo_enabled(flags: &str, cfg: &EnvFile) -> bool {
 
 pub(crate) fn default_model_for_provider(provider: &str) -> String {
     match provider {
+        "shell" => String::new(),
         // The owner's own Codex config decides first (long-form-videos,
         // 2026-11-02): a pinned gpt-5.5 overrode `model = ...` in
         // ~/.codex/config.toml, and a ChatGPT login refuses gpt-5.5, so a
@@ -7774,6 +7781,7 @@ fn startup_profile_command(home_dir: &std::path::Path, work_dir: &str) -> String
 
 pub fn launch_base_binary(provider: &str) -> &'static str {
     match provider {
+        "shell" => "shell",
         // ollama runs codex under the hood (`--oss --local-provider ollama`).
         "codex" | "ollama" => "codex",
         "muse" => "muse",
@@ -12708,6 +12716,9 @@ async fn running_measured_body(name: &str) -> Option<bool> {
     }
     if backend_of_cfg(&cfg) == "herdr" {
         return Some(herdr_agent_running(name).await);
+    }
+    if provider_of(&cfg) == "shell" {
+        return chat_terminal_alive(name).await;
     }
     let tmux_sess = tmux_name(name);
     // A pane that just answered with its screen has a session.
@@ -17676,6 +17687,7 @@ const ALLOWED_TMUX_KEYS: [&str; 48] = [
 const ALLOWED_TMUX_CHAR_KEYS: [&str; 8] = ["y", "n", "q", "x", "r", "1", "2", "3"];
 
 async fn send_keys_op(name: &str, keys: &str) -> (bool, String) {
+    if super::worker_exec::is_shell(name) { return (false, super::worker_exec::SHELL_INPUT.into()); }
     if !is_running(name).await {
         return (false, "not running".into());
     }
@@ -19488,6 +19500,32 @@ async fn start_session_inner(
         }
     }
 
+    // A shell shares worker locks, pause, restart and workspace resolution.
+    // Stop here, before provider trust, credentials, prompts or UI detection.
+    if provider_of(&cfg) == "shell" {
+        if launch_superseded(name) {
+            return (false, LAUNCH_SUPERSEDED.into());
+        }
+        if let Err(e) = spawn_worker_shell(name, &work_dir, true).await {
+            return (false, e);
+        }
+        if chat_terminal_alive(name).await != Some(true) {
+            return (false, "Could not confirm the shell started".into());
+        }
+        let count = meta_i64(&pending_meta, "start_count");
+        update_meta(name, &[
+            ("boot_readiness_pending", json!(false)), ("last_started", json!(now_i64())),
+            ("start_count", json!(count + 1)), ("launched_provider", json!("shell")),
+            ("cc_cwd", json!(work_dir)), ("start_failure", Value::Null), ("start_error", Value::Null),
+        ]);
+        emit_event(state, name, "session.started", Some(json!({"caller": caller, "provider": "shell"})),
+            Some(format!("session-started:{name}:{}", ulid::Ulid::new())), "start_session").await;
+        super::sessions_legacy::invalidate_sessions_runtime_cache();
+        tracing::info!(session = name, caller, measured = true, n_considered = 1,
+            verdict = "shell_worker_started", "interactive shell opened in the worker's terminal");
+        return (true, "started".into());
+    }
+
     // AC-346: seed per-directory folder-trust so the claude about to launch in
     // work_dir does not stop at the first-run "trust this folder?" dialog. Runs
     // BEFORE the pane starts claude; strictly fail-open (see seed_dir_trust).
@@ -21177,6 +21215,17 @@ async fn codex_os_sandbox_probe(bin: &str) -> &'static str {
 /// `boundaries.toml` to isolated workers under `apply_to_isolated` (refusals
 /// only, no routing).
 pub(crate) const ISOLATED_IDENTITY_ENV: &str = "AMUX_ISOLATED_WORKER";
+/// Starts a plain shell: `$1` its identity, `$2` the program, the rest its Scope files.
+/// `command .` keeps a broken line in one of them from ending the shell before it opens.
+const PLAIN_SHELL_START: &str = r#"id=$1 sh=$2; shift 2
+set -a; for f in "$@"; do command . "$f" 2>/dev/null; done; set +a
+for v in $(env | grep -oE '^(CC|AMUX)_[A-Za-z0-9_]*=|^TMUX_SESSION_NAME='); do unset "${v%=}"; done
+export "$id" COLORTERM=truecolor; unset id f v
+exec "$sh" -i"#;
+const ISOLATED_ROUTING_KEYS: &[&str] = &[
+    "AMUX_SESSION", "AMUX_WORKER", "AMUX_URL", "AMUX_API", "AMUX_API_URL", "AMUX_HOME",
+    "CC_HOME", "TMUX_SESSION_NAME", "AMUX_AUTH_TOKEN", "AMUX_TOKEN",
+];
 
 fn provider_command_in_workspace(work_dir: &str, command: &str, isolated_as: Option<&str>) -> String {
     // Not adding routing variables is insufficient: tmux and login profiles
@@ -21185,9 +21234,8 @@ fn provider_command_in_workspace(work_dir: &str, command: &str, isolated_as: Opt
     // resumed launches alike. Provider authentication remains untouched.
     let scrub = match isolated_as {
         Some(name) => format!(
-            "unset AMUX_SESSION AMUX_WORKER AMUX_URL AMUX_API AMUX_API_URL AMUX_HOME CC_HOME TMUX_SESSION_NAME AMUX_AUTH_TOKEN AMUX_TOKEN; \
-             export {ISOLATED_IDENTITY_ENV}={}; ",
-            sh_quote(name)
+            "unset {}; export {ISOLATED_IDENTITY_ENV}={}; ",
+            ISOLATED_ROUTING_KEYS.join(" "), sh_quote(name)
         ),
         None => String::new(),
     };
@@ -22164,24 +22212,8 @@ pub(crate) async fn chat_terminal_spawn(
     secrets: &[(String, String)],
     launch: &str,
 ) -> Result<(), String> {
-    crate::backend::tmux_health::spawn_allowed_here()?;
-    let create_server = crate::backend::tmux_health::may_create_server().await?;
-    let (sess, cols, rows, shell) = (tmux_name(name), tmux_cols(), tmux_rows(), user_shell());
-    let mut args: Vec<&str> = vec![
-        "new-session", "-d", "-s", &sess, "-n", name, "-c", work_dir, "-x", &cols, "-y", &rows,
-    ];
-    if !create_server {
-        args.insert(0, "-N");
-    }
-    args.push(&shell);
-    match run_cmd("tmux", &args, Duration::from_secs(10)).await {
-        Some(o) if o.status.success() => {}
-        Some(o) => return Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-        None => return Err("tmux not found or timed out".into()),
-    }
+    spawn_worker_shell(name, work_dir, false).await?;
     let stq = st(name);
-    let _ = tmux(&["set-option", "-t", &stq, "allow-rename", "off"]).await;
-    let _ = tmux(&["set-window-option", "-t", &stq, "automatic-rename", "off"]).await;
     let mut handed: Vec<String> = Vec::new();
     for (key, value) in secrets {
         if tmux(&["set-environment", "-t", &stq, key, value]).await.is_some_and(|o| o.status.success()) {
@@ -22197,6 +22229,43 @@ pub(crate) async fn chat_terminal_spawn(
     if let Err(e) = startup_shell_command(name, &line, true, deadline).await {
         kill_tmux_session(name).await;
         return Err(e);
+    }
+    Ok(())
+}
+
+/// Start the interactive shell, shared by chat's terminal and plain shell workers.
+async fn spawn_worker_shell(name: &str, work_dir: &str, plain: bool) -> Result<(), String> {
+    crate::backend::tmux_health::spawn_allowed_here()?;
+    let create_server = crate::backend::tmux_health::may_create_server().await?;
+    let (sess, cols, rows, shell) = (tmux_name(name), tmux_cols(), tmux_rows(), user_shell());
+    let mut args: Vec<&str> = vec![
+        "new-session", "-d", "-s", &sess, "-n", name, "-c", work_dir, "-x", &cols, "-y", &rows,
+    ];
+    if !create_server {
+        args.insert(0, "-N");
+    }
+    // Pass argv directly. No text is ever pasted into a plain shell on startup.
+    let identity = format!("{ISOLATED_IDENTITY_ENV}={name}");
+    let layers: Vec<String> = scope_env_layers(&home(), name).iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    if plain {
+        // The keys the owner set for it in Scope, as an agent gets them, then none of
+        // amux's own. Files are named here, never a value: arguments are public.
+        args.extend(["/bin/sh", "-c", PLAIN_SHELL_START, "amux-shell", identity.as_str(), &shell]);
+        args.extend(layers.iter().map(String::as_str));
+    } else {
+        args.push(&shell);
+    }
+    match run_cmd("tmux", &args, Duration::from_secs(10)).await {
+        Some(o) if o.status.success() => {}
+        Some(o) => return Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        None => return Err("tmux not found or timed out".into()),
+    }
+    let stq = st(name);
+    let _ = tmux(&["set-option", "-t", &stq, "allow-rename", "off"]).await;
+    let _ = tmux(&["set-window-option", "-t", &stq, "automatic-rename", "off"]).await;
+    if plain {
+        let ptq = pt(name);
+        let _ = tmux(&["set-option", "-w", "-t", &ptq, "remain-on-exit", "off"]).await;
     }
     Ok(())
 }
@@ -34971,7 +35040,17 @@ fn goal_length_refusal(name: &str, text: &str) -> Option<Response> {
         "error": format!("this /goal is {got} characters; Claude Code takes at most {max}. Shorten it by {} or point it at a file.", got - max)})))
 }
 
+fn shell_input_refusal(name: &str) -> Option<Response> {
+    if !valid_session_name(name) || !super::worker_exec::is_shell(name) {
+        return None;
+    }
+    tracing::warn!(session = name, measured = true, n_considered = 1, verdict = "shell_worker_input_refused",
+        "plain shells take input only through terminal attachment");
+    Some(jresp(StatusCode::CONFLICT, json!({"error":super::worker_exec::SHELL_INPUT,"code":"shell_terminal_only"})))
+}
+
 pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap, body: &Value) -> Response {
+    if let Some(r) = shell_input_refusal(name) { return r; }
     if let Some(refusal) = probe_refusal(state, name, headers, &body_str(body, "text")).await {
         return refusal;
     }
@@ -35987,6 +36066,7 @@ pub(crate) async fn resize_verb(name: &str, body: &Value) -> Response {
 /// menu_still_open, cancelled), the worker's `status` and `resumed` say what
 /// actually happened, since tmux accepting keys proves nothing about the TUI.
 pub(crate) async fn answer_verb(name: &str, body: &Value) -> Response {
+    if let Some(r) = shell_input_refusal(name) { return r; }
     let read = |raw: &str| crate::api::pending_question::parse_screen(&crate::api::sessions_legacy::strip_ansi(raw));
     let before = tmux_capture_live_frame(name).await;
     let Some(q) = read(&before) else {
@@ -36073,6 +36153,7 @@ pub(crate) async fn answer_verb(name: &str, body: &Value) -> Response {
 /// route and the legacy `/api/sessions/{name}/keys` spelling run ONE
 /// implementation instead of a route alias and a re-implementation (AF-288).
 pub(crate) async fn keys_verb(name: &str, body: &Value) -> Response {
+    if let Some(r) = shell_input_refusal(name) { return r; }
     let keys = body_str(body, "keys");
     if keys.is_empty() {
         return jresp(StatusCode::BAD_REQUEST, json!({"error": "missing 'keys'"}));
@@ -41583,6 +41664,11 @@ async fn config_patch_with_liveness(
     }
     let f = env_path(name);
     let mut cfg = parse_env(name);
+
+    if provider_of(&cfg) == "shell" && ["worker_type", "provider", "model", "effort", "toggle_yolo", "isolated", "new_conversation"]
+        .iter().any(|k| body.get(*k).is_some()) {
+        return jresp(StatusCode::BAD_REQUEST, json!({"error":"Plain shells have no agent settings. Create a separate worker for an agent."}));
+    }
 
     // Fan-out integration configuration is durable and takes effect at the
     // next boundary; changing it never restarts a worker or weakens its gates.
@@ -63146,6 +63232,7 @@ mod refusal_status_tests {
             // failure, not a successful or safely refused stop receipt.
             "worker is still running; herdr hard-kill is unavailable",
             "could not confirm the worker process stopped",
+            "Could not confirm the shell started",
         ];
         let mut found = 0usize;
         let mut match_patterns = 0usize;

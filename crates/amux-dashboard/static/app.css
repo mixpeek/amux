@@ -12262,6 +12262,8 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .composer-docked .chips, .composer-docked .send-split-arrow, .composer-docked [data-needs-worker] { display: none !important; }
 .composer-docked .send-split-main { border-radius: var(--radius-lg); padding-right: var(--space-3); }
 .home-composer-slot { display: flex; }
+.home-composer-slot[hidden], #home-open-shell[hidden] { display: none; }
+#home-open-shell { width: 100%; min-height: 44px; }
 .composer-docked .send-input::placeholder { white-space: nowrap; }
 .home-composer-slot > .peek-cmd-row { flex: 1; min-width: 0; }
 .home-trust:empty { display: none; }

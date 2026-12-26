@@ -328,16 +328,26 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
         },
         other => return refuse(StatusCode::BAD_REQUEST, format!("checkout is \"scratch\" or \"copy\", not \"{other}\"")),
     };
+    let shell = body["worker_type"].as_str() == Some("shell");
     // Not said: the owner's "new workers start in YOLO" setting, as the dashboard sends it.
-    // The Mac app's Scratch > in iTerm starts one without saying.
+    // The Mac app's Scratch > in iTerm starts one without saying. A plain shell has no
+    // agent to give it to.
     let yolo = match body["yolo"].as_bool() {
+        _ if shell => false,
         Some(y) => y,
         None => state.store.read_async(|c| Ok(super::prefs::yolo_default(c))).await.unwrap_or_else(|error| {
             tracing::warn!(%error, measured = false, n_considered = 0, verdict = "work_yolo_default_unread", "the YOLO default could not be read; the terminal starts without it");
             false
         }),
     };
-    launch(state, headers, Launch { text, title: None, request, worker, picked, repo, yolo, engine: Engine::from_body(&body), expire }).await
+    let mut engine = Engine::from_body(&body);
+    if shell {
+        if !engine.provider.is_empty() && engine.provider != "shell" {
+            return refuse(StatusCode::BAD_REQUEST, "A plain shell has no agent provider");
+        }
+        engine.provider = "shell".into();
+    }
+    launch(state, headers, Launch { text, title: None, request, worker, picked, repo, yolo, engine, expire }).await
 }
 
 /// The answer to a start whose first answer was lost.
@@ -381,12 +391,14 @@ pub(crate) async fn launch(state: AppState, headers: HeaderMap, l: Launch) -> Re
     // words of "Can u go thru all the wt- folders" (owner, 2026-12-22).
     // The words name it at once and the model's name follows: waiting for the
     // model cost 2.4 s before anything had started.
+    let shell = engine.provider == "shell";
     let title = named.clone().unwrap_or_else(|| title_of(&text));
-    let base = if text.is_empty() { "terminal".to_string() } else { slug_of(&title) };
+    let base = if shell { "shell".to_string() } else if text.is_empty() { "terminal".to_string() } else { slug_of(&title) };
     // The id, folder and tmux session are never reused: a short code follows the words
     // ("speech-to-7k2f"), so an old terminal's folder, conversation or history is never
     // taken for a new one's (owner, 2026-12-22). The title shows without it.
     let name = outcome_plan::unique(&format!("{base}-{}", short_code()), &taken);
+    let title = if shell { format!("Plain shell · {}", name.trim_start_matches("shell-")) } else { title };
     let in_picked = picked.is_some();
     let dir = picked.unwrap_or_else(|| scratch_dir(&name).to_string_lossy().into_owned());
     let mut create = create_body(&name, &title, &text, yolo, &dir, &engine);
@@ -403,7 +415,7 @@ pub(crate) async fn launch(state: AppState, headers: HeaderMap, l: Launch) -> Re
     if !made.status().is_success() {
         return made;
     }
-    if named.is_none() {
+    if named.is_none() && !shell {
         name_later(&name, &text);
     }
     if !request.is_empty() {
@@ -641,12 +653,15 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
     let heard = event.map_or(started, |e| e.1.max(started));
     let stopped = running == Some(false) && crate::config::now_f64() - heard > START_GRACE_S;
     // Only Claude Code sends the lifecycle events that say a new one is up.
-    let claude = sv::provider_of(env) == "claude";
+    let provider = sv::provider_of(env);
+    let meta = sv::load_meta(name);
     let status = match event {
         _ if asleep => "finished",
+        _ if provider == "shell" && running == Some(true) => seen.unwrap_or("ready"),
+        _ if provider == "shell" && running == Some(false) && sv::meta_i64(&meta, "last_started") > 0 => "finished",
         _ if stopped => "stopped",
         Some(e) => seen.unwrap_or(e.0),
-        None if claude => "starting",
+        None if provider == "claude" => "starting",
         None => seen.unwrap_or("starting"),
     };
     let landing = landing_count(&crate::config::amux_home(), name);
@@ -661,7 +676,7 @@ fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::
         "expire_minutes": idle_minutes(name), "landing_step": (landing > 0).then(|| landing_step(&crate::config::amux_home(), name)),
         "waiting_on": open.map(|o| json!({"why": o.source, "text": o.text, "since": o.since})),
         "started_by": env.get("CC_SPAWNED_BY"),
-        "created_by": super::attribution::made_by(sv::load_meta(name).get("created_by").unwrap_or(&Value::Null),
+        "created_by": super::attribution::made_by(meta.get("created_by").unwrap_or(&Value::Null),
             env.get("CC_CREATOR").unwrap_or(""), env.get("CC_SPAWNED_BY").unwrap_or("")), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
 }
 
@@ -751,14 +766,18 @@ async fn promote(State(state): State<AppState>, headers: HeaderMap, Path(name): 
     if !is_work(&name) {
         return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
     }
-    let cleared = sv::config_patch(&state, &name, &json!({"isolated": false})).await;
-    if !cleared.status().is_success() {
-        return cleared;
+    // A promoted shell keeps the live terminal, including its current directory and jobs.
+    let shell = super::worker_exec::is_shell(&name);
+    if !shell {
+        let cleared = sv::config_patch(&state, &name, &json!({"isolated": false})).await;
+        if !cleared.status().is_success() {
+            return cleared;
+        }
     }
     if let Err(e) = sv::work_to_worker(&name) {
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
-    let applied = sv::apply_promotion(&state, &name).await;
+    let applied = if shell { "kept" } else { sv::apply_promotion(&state, &name).await };
     tracing::info!(session = %name, applied, measured = true, n_considered = 1, verdict = "work_promoted",
         "a Work terminal became a worker");
     Json(json!({"ok": true, "name": name, "applied": applied, "message": match applied {

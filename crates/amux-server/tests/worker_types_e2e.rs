@@ -120,7 +120,7 @@ async fn coding_and_chat_workers_share_every_generic_operation() {
     let (st, types) = call(&app, "GET", "/api/worker-types", None).await;
     assert_eq!(st, StatusCode::OK);
     let ids: Vec<&str> = types["types"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["coding", "chat"]);
+    assert_eq!(ids, ["coding", "chat", "shell"]);
     assert_eq!(types["default"], "coding");
 
     // --- create: same endpoint, same fields, type is the only difference --
@@ -282,6 +282,11 @@ async fn coding_and_chat_workers_share_every_generic_operation() {
     let (st, w) = call(&app, "POST", "/api/workers", Some(json!({"display_name":"store-code"}))).await;
     assert_eq!(st, StatusCode::CREATED, "{w}");
     assert_eq!(w["worker_type"], "coding");
+    let (st, w) = call(&app, "POST", "/api/workers",
+        Some(json!({"display_name":"store-shell","worker_type":"shell"}))).await;
+    assert_eq!(st, StatusCode::CREATED, "{w}");
+    assert_eq!(w["worker_type"], "shell");
+    assert_eq!(w["provider"], "shell");
     let (st, e) = call(&app, "POST", "/api/workers",
         Some(json!({"display_name":"store-bad","worker_type":"chat","provider":"ollama"}))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{e}");

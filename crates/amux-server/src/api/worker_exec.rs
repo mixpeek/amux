@@ -65,21 +65,39 @@ pub(crate) trait ExecutionAdapter: Send + Sync {
     }
 }
 
-/// The coding worker: the terminal pipeline, untouched.
-struct TerminalAdapter;
+/// Both types own a normal terminal. The shell has no agent inside it.
+struct TerminalAdapter(&'static str);
+
+pub(crate) fn is_shell(name: &str) -> bool {
+    worker_type_of(name).as_str() == WorkerTypeId::SHELL
+}
+
+pub(crate) const SHELL_INPUT: &str = "Open this shell in the Terminal tab to type into it directly";
 
 #[async_trait::async_trait]
 impl ExecutionAdapter for TerminalAdapter {
     fn worker_type(&self) -> &'static str {
-        WorkerTypeId::CODING
+        self.0
     }
     async fn start(&self, _: &AppState, _: &str) -> Dispatch<(bool, String)> {
         Dispatch::Terminal
     }
-    async fn stop(&self, _: &str) -> Dispatch<(bool, String)> {
-        Dispatch::Terminal
+    async fn stop(&self, name: &str) -> Dispatch<(bool, String)> {
+        if self.0 != WorkerTypeId::SHELL {
+            return Dispatch::Terminal;
+        }
+        // Never type an agent's /exit command into the user's shell.
+        super::session_verbs::chat_terminal_kill(name).await;
+        Dispatch::Handled(match super::session_verbs::chat_terminal_alive(name).await {
+            Some(false) => (true, "stopped".into()),
+            _ => (false, "Could not confirm that the shell closed".into()),
+        })
     }
     async fn deliver(&self, _: &AppState, _: &str, _: &str, _: SendOrigin) -> Dispatch<(bool, String)> {
+        if self.0 == WorkerTypeId::SHELL {
+            // Includes schedules, steering and board dispatch, even on a restored queue.
+            return Dispatch::Handled((false, SHELL_INPUT.into()));
+        }
         Dispatch::Terminal
     }
     fn running(&self, _: &str) -> Dispatch<bool> {
@@ -90,13 +108,14 @@ impl ExecutionAdapter for TerminalAdapter {
     }
 }
 
-static TERMINAL: TerminalAdapter = TerminalAdapter;
+static TERMINAL: TerminalAdapter = TerminalAdapter(WorkerTypeId::CODING);
+static SHELL: TerminalAdapter = TerminalAdapter(WorkerTypeId::SHELL);
 static CHAT: super::chat_worker::ChatAdapter = super::chat_worker::ChatAdapter;
 
 /// One adapter per registered worker type. `ADAPTERS[0]` serves any id
 /// without an adapter, which `WorkerTypeId::descriptor` already maps to
 /// coding behaviour.
-static ADAPTERS: &[&dyn ExecutionAdapter] = &[&TERMINAL, &CHAT];
+static ADAPTERS: &[&dyn ExecutionAdapter] = &[&TERMINAL, &CHAT, &SHELL];
 
 pub(crate) fn adapter_for(worker_type: &WorkerTypeId) -> &'static dyn ExecutionAdapter {
     let id = worker_type.descriptor().id;

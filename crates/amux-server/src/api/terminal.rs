@@ -211,13 +211,17 @@ fn def_rows() -> u16 {
     30
 }
 
-async fn create(body: Option<Json<CreateBody>>) -> Response {
+async fn create(headers: axum::http::HeaderMap, body: Option<Json<CreateBody>>) -> Response {
     let CreateBody { cols, rows, worker } = body.map(|Json(b)| b).unwrap_or(CreateBody {
         cols: def_cols(),
         rows: def_rows(),
         worker: None,
     });
     if let Some(worker) = worker {
+        if headers.contains_key("x-amux-session") && super::session_verbs::valid_session_name(&worker)
+            && super::worker_exec::is_shell(&worker) {
+            return (StatusCode::FORBIDDEN, Json(json!({"error":super::worker_exec::SHELL_INPUT}))).into_response();
+        }
         return create_attached(worker, cols, rows).await;
     }
     let res = tokio::task::spawn_blocking(move || spawn_pty(cols, rows)).await;

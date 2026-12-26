@@ -556,7 +556,7 @@ pub struct CreateWorkerBody {
     pub permissions: Option<Vec<String>>,
     #[serde(default)]
     pub group: Option<String>,
-    /// ACW-2: `coding` (default) or `chat`; see `amux_core::worker_type`.
+    /// ACW-2: `coding` (default), `chat` or `shell`; see `amux_core::worker_type`.
     #[serde(default)]
     pub worker_type: Option<String>,
 }
@@ -704,7 +704,9 @@ async fn create_worker_inner(
             )
         }
     };
-    let provider = body.provider.unwrap_or_else(|| "claude".into());
+    let provider = body.provider.unwrap_or_else(|| {
+        if worker_type.as_str() == WorkerTypeId::SHELL { WorkerTypeId::SHELL.into() } else { "claude".into() }
+    });
     if let Err(e) = worker_type.descriptor().validate(&provider, false) {
         return err(
             StatusCode::BAD_REQUEST,
