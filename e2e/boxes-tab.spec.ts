@@ -453,6 +453,26 @@ test('Open shows the box\'s own amux inside the Boxes tab, only for the owner, a
 
 // New box (docs/design/amux-box-screen.md, section 3): the shared modal with goal, done-when,
 // size, capacity, ends after, Bring and owner; a live price; Start sends `amux box up`'s flags.
+test('New box opened before the list arrives still offers the places', async ({ page }) => {
+  let arrive = () => {};
+  const arrived = new Promise<void>(done => { arrive = done; });
+  await page.route(/\/api\/boxes(\?|$)/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    await arrived;
+    const answer = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...answer, places: [{ name: 'acme', provider: 'aws', title: 'Acme' }] } });
+  });
+  await boot(page);
+  await openTab(page);
+  await page.locator('#boxes-list-bar').getByRole('button', { name: '+ New box' }).click();
+  const modal = page.locator('#modal-backdrop.open');
+  await expect(modal).toContainText('New box');
+  await expect(modal.getByLabel('Runs in')).toHaveCount(0);
+  arrive();
+  await expect(modal.getByLabel('Runs in').locator('option')).toHaveText(['As set for the owner', 'Acme · AWS']);
+  await modal.getByLabel('Runs in').selectOption('acme');
+});
+
 test('New box prices as you choose and Start sends the box\'s goal, size, capacity and what it brings', async ({ page }, info) => {
   test.setTimeout(90_000); // one long form, priced after each change
   const home = String(info.project.metadata?.home || '');

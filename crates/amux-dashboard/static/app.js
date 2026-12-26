@@ -109396,6 +109396,7 @@ async function _boxLoad() {
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
     if (seq !== _box.seq) return; // a filter change overtook this poll
     _box.data = d; _box.error = '';
+    _boxPlaceFill();
   } catch (e) {
     if (seq !== _box.seq) return;
     _interactionDiagnostic({ verdict: 'boxes_load_failed', measured: false, n_considered: 0 });
@@ -109985,6 +109986,12 @@ function _boxPlaceField() {
     + '</select></label>';
 }
 
+// The form can open before the list of places has arrived: it is added when it does.
+function _boxPlaceFill() {
+  const el = document.getElementById('box-f-where');
+  if (el && !el.firstChild) { el.innerHTML = _boxPlaceField(); el.hidden = !el.firstChild; }
+}
+
 async function _boxNew(worker) {
   const owner = worker || _box.worker;
   const workers = (sessions || []).map(s => s.name).sort();
@@ -110006,13 +110013,14 @@ async function _boxNew(worker) {
     + '<button type="button" class="btn pol-mini" onclick="_boxBringAdd(\'github\')">+ GitHub access</button></div>'
     + (local ? '' : '<div class="pol-why" id="box-f-nofolder">Folders come from the disk of the machine running amux, so + Folder is offered only when you use amux on that machine.</div>')
     + '<div id="box-f-bring"></div></div>'
-    + _boxPlaceField()
+    + '<div id="box-f-where" hidden></div>'
     + '<label class="pol-field"><span>Owner</span><select class="input" id="box-f-owner" onchange="_boxFormChanged()">'
     + workers.map(w => '<option' + (w === owner ? ' selected' : '') + '>' + esc(w) + '</option>').join('') + '</select></label>'
     + '<div class="box-price" id="box-f-price" role="status">Pricing…</div>'
     + '<div class="pol-why">Private (no public IP), its own service account with only these grants, and it ends at the time above even if amux is down.</div>'
     + '</div>';
   const shown = showFormModal('New box', html, 'Start box');
+  _boxPlaceFill();
   _boxFormChanged();
   if (!(await shown)) return;
   const v = _boxFormVals();
