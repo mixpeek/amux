@@ -15123,7 +15123,42 @@ function _outcomeClearForm() {
   t?.focus();
   showToast('Cleared');
 }
-async function openOutcome() {
+// ── New worker's two tabs (owner, 2026-12-25: "we should have two options as a
+// tab, old view + plan it view") ──
+// Full form is openCreate's dialog and Plan it is openOutcome's; both carry this
+// row under the same title. The + menu opens the tab last picked on this device.
+const _NW_TAB_KEY = 'amux_new_worker_tab';
+let _nwFormKept = false;   // the form was left through its tab: show it as it was
+let _nwFormLinked = false; // the form was reached through its tab, so an empty prompt is a cleared one
+function _nwTabsHtml(on) {
+  return '<div class="apps-kinds nw-tabs" role="tablist" aria-label="How to make the worker">'
+    + [['form', 'Full form'], ['plan', 'Plan it']].map(([k, l]) => '<button type="button" role="tab" id="nw-tab-' + on + '-' + k + '" data-nw-tab="' + k
+      + '" aria-selected="' + (k === on) + '" class="' + (k === on ? 'active' : '') + '"' + (k === on ? '' : ' onclick="_nwTab(\'' + k + '\')"') + '>' + l + '</button>').join('')
+    + '</div>';
+}
+function openNewWorker() {
+  return localStorage.getItem(_NW_TAB_KEY) === 'form' ? openCreate() : openOutcome();
+}
+// Switch tabs. The prompt and the description are one text, so it goes along;
+// every other field waits in its own tab.
+function _nwTab(tab) {
+  localStorage.setItem(_NW_TAB_KEY, tab);
+  if (typeof amuxTrack === 'function') amuxTrack('new_worker_tab', { tab, measured: true, n_considered: 1 });
+  if (tab === 'form') return _outcomeLeave(_nwShowForm);
+  const text = document.getElementById('create-prompt').value.trim();
+  if (text) localStorage.setItem('amux_outcome_draft', text);
+  else if (_nwFormLinked) localStorage.removeItem('amux_outcome_draft');
+  return openOutcome(true);
+}
+function _nwShowForm() {
+  if (_nwFormKept) {
+    document.getElementById('create-overlay').classList.add('active');
+    document.getElementById('create-name').focus({ preventScroll: true });
+  } else openCreate();
+  _nwFormLinked = true;
+}
+async function openOutcome(keepForm = false) {
+  _nwFormKept = keepForm === true;
   // Presets first: carrying old defaults over also sets the preset to open on.
   const providersLoad = _ocProviders();
   _outcomePresetList = await _outcomePresets();
@@ -15140,7 +15175,6 @@ async function openOutcome() {
       onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();_modalClose(true)}">${esc(draft)}</textarea>
     <div class="outcome-alt">
       <button type="button" class="btn" id="outcome-guided" onclick="_outcomeLeave(openWorkflowWizard)">Answer a few questions instead</button>
-      <button type="button" class="btn" id="outcome-full-form" onclick="_outcomeLeave(openCreate)">Set every option yourself</button>
     </div>
     <div class="outcome-files">
       <button type="button" class="btn" title="Or paste an image (Ctrl/Cmd+V)" onclick="document.getElementById('outcome-file').click()">${_icon('paperclip')} Attach a recording or files</button>
@@ -15179,7 +15213,8 @@ async function openOutcome() {
       <label class="outcome-field" id="outcome-preset-name-field" hidden>Preset name (optional)<input id="outcome-preset-name" class="input" placeholder="Named from the folder and group"></label>
     </details>
   </div>`;
-  const shown = showFormModal('New worker: describe what you want', html, 'Plan it');
+  _createHide();   // the other tab stays up until this one is ready to show
+  const shown = showFormModal('New worker', _nwTabsHtml('plan') + html, 'Plan it');
   const title = document.querySelector('#modal-msg > div');
   if (title) {
     title.classList.add('outcome-title');
@@ -15419,14 +15454,14 @@ async function _outcomeStart(text, cfg, files) {
 // creates nothing). The plan renders in the shared dialog (showFormModal), and
 // Apply makes each piece through the endpoint that already makes it.
 let _wsCurrent = null;
-// Leave the describe dialog for one of the other ways in (the guided questions
-// or the full form), carrying what was typed so far.
+// Leave the Plan it tab for one of the other ways in (the guided questions or
+// the Full form tab), carrying what was typed so far.
 function _outcomeLeave(fn) {
   const text = (document.getElementById('outcome-text')?.value || '').trim();
   _modalClose(false);
   setTimeout(() => {
     fn();
-    if (fn === openCreate && text) document.getElementById('create-prompt').value = text;
+    if (fn === _nwShowForm) document.getElementById('create-prompt').value = text;
     if (fn === openWorkflowWizard && text && _wfw && !String(_wfw.answers.outcome || '').trim()) {
       _wfw.answers.outcome = text; _wfwSave(); _wfwRender();
     }
@@ -53728,6 +53763,8 @@ function _createGroupsFrom(raw) {
   return [...new Set(String(raw || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean))];
 }
 function openCreate() {
+  _nwFormKept = _nwFormLinked = false;
+  document.getElementById('create-tabs').innerHTML = _nwTabsHtml('form');
   _createProvider = 'claude';
   _createWorkerType = 'coding';
   document.getElementById('create-provider-claude').classList.add('selected');
@@ -53791,9 +53828,13 @@ function openCreate() {
     document.getElementById('create-name').focus({ preventScroll: true });
   }, 100);
 }
-function closeCreate() {
+function _createHide() {
   document.getElementById('create-overlay').classList.remove('active');
   document.getElementById('ac-list').classList.remove('open');
+}
+function closeCreate() {
+  _createHide();
+  _nwFormKept = false;
 }
 
 // ── Workflow wizard (#457, Doron) ──
@@ -78634,7 +78675,7 @@ async function _handleDeeplink(hash) {
   // #new=work | #new=worker: the Mac app's New Worker menu (File, the Dock and
   // the menu bar item; owner, 2026-12-24). work is Home > Work with its box
   // focused, for one task with an end (POST /api/work). worker is the + menu's
-  // New worker dialog (openOutcome), for a permanent worker (POST /api/sessions).
+  // New worker dialog (openNewWorker), for a permanent worker (POST /api/sessions).
   if (hash && hash.startsWith('#new=')) {
     const kind = hash.slice(5).split('&')[0];
     // Opened once: a reload of the page lands where it was, not in the dialog again.
@@ -78649,7 +78690,7 @@ async function _handleDeeplink(hash) {
         if (document.getElementById('peek-overlay')?.classList.contains('active')) closePeek();
         if (document.getElementById('board-detail-overlay')?.classList.contains('active')) closeBoardDetail();
         if (kind === 'work') { switchView('home'); _homeSetMode('work'); _homeTerm(''); _homeInput()?.focus(); }
-        else openOutcome();
+        else openNewWorker();
         amuxTrack('deeplink_new', {verdict: 'opened', kind, measured: true, n_considered: attempt + 1});
         return;
       }
@@ -101311,7 +101352,7 @@ const _CMDK_WEIGHT = { worker: 220, group: 200, view: 160, action: 140, card: 60
 
 function _cmdkActions() {
   return [
-    { title: 'New worker', sub: 'Describe what you want; amux plans the workers, schedules and cards', run: () => openOutcome() },
+    { title: 'New worker (plan it)', sub: 'Describe what you want; amux plans the workers, schedules and cards', run: () => openOutcome() },
     { title: 'New worker (full form)', sub: 'Create or connect, every option', run: () => openCreate() },
     { title: 'New workflow (guided)', sub: 'Answer a few plain questions, then plan it', run: () => openWorkflowWizard() },
     { title: 'New card', sub: 'Add a card to the board', run: () => { switchView('board'); openBoardAdd(); } },

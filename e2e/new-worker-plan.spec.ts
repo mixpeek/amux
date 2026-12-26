@@ -5,7 +5,7 @@
 // the plan renders in the shared dialog, and Apply makes each piece through
 // the endpoint that already makes it. The planner is stubbed here and every
 // write is answered by the page, so nothing real is created.
-import { test, expect } from './fixtures';
+import { test, expect, allowUnusedRoute } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const PLAN = {
@@ -63,7 +63,7 @@ async function describe(page: Page, text: string) {
   await expect(page.locator('#outcome-text')).toBeVisible();
   // The other ways in live inside the same flow.
   await expect(page.locator('#outcome-guided')).toBeVisible();
-  await expect(page.locator('#outcome-full-form')).toBeVisible();
+  await expect(page.locator('#modal-msg [data-nw-tab="form"]')).toBeVisible();
   await page.locator('#outcome-text').fill(text);
   await page.locator('#modal-btns .btn.primary', { hasText: 'Plan it' }).click();
 }
@@ -111,6 +111,8 @@ test('New worker opens the describe flow, renders the plan and Apply calls each 
 test('a plan of one plain worker opens in the full form, and an ask asks before planning again', async ({ page }) => {
   const one = { ...PLAN, workers: [PLAN.workers[0]], groups: [], schedules: [], cards: [], held_for_owner: [] };
   const { calls } = await boot(page, one);
+  // Neither path here applies a plan: these stubs only keep a mistake from writing.
+  for (const never of [/\/api\/work$/, /\/api\/board$/, /\/api\/scope$/]) allowUnusedRoute(page, never);
   await describe(page, 'One worker for prospect research');
   await page.locator('#ws-full-form').click();
   await expect(page.locator('#create-overlay')).toHaveClass(/active/);

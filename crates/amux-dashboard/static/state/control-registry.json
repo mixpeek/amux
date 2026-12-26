@@ -5838,6 +5838,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_nwShowForm": {
+      "kind": "command._nwShowForm",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_nwTab": {
+      "kind": "command._nwTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obBulk": {
       "kind": "command._obBulk",
       "feedback_required": true,
@@ -11060,6 +11072,12 @@
     },
     "openMemberScope": {
       "kind": "command.openMemberScope",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "openNewWorker": {
+      "kind": "command.openNewWorker",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

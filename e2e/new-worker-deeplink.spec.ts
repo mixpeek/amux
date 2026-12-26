@@ -28,7 +28,7 @@ test('#new=worker opens the New worker dialog over the view you are in', async (
   await expect(page.locator('#board-view')).toBeVisible();
   // As the Mac app calls it: a second pick of the same kind is no hashchange.
   await page.evaluate(() => (window as any)._handleDeeplink('#new=worker'));
-  await expect(page.locator('#modal-backdrop.open #modal-msg')).toContainText('New worker: describe what you want');
+  await expect(page.locator('#modal-backdrop.open #modal-msg')).toContainText('New worker');
   await expect(page.locator('#outcome-text')).toBeVisible();
   expect(await page.evaluate(() => location.hash), 'the view underneath keeps its address').toContain('view=board');
   await page.locator('#modal-btns .btn', { hasText: 'Cancel' }).click();

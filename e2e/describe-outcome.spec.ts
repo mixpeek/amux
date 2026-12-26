@@ -65,6 +65,9 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   // for the outbox); e2e/new-worker-plan.spec.ts covers the plan.
   await page.route('**/api/workspace/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no planner in this spec"}' }));
   allowUnusedRoute(page, '**/api/workspace/plan');   // only a start with no attachments asks the planner
+  // A start with no directory asks the intent router first. Unstubbed, that was a
+  // real helper call of 1.8 to 5.3 s against this spec's 5 s polls (2026-12-25).
+  await page.route('**/api/intent/plan', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no router in this spec"}' }));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
 

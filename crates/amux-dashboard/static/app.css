@@ -15164,6 +15164,19 @@ body.nav-side :is(.rec-head, .email-head) { align-items: center; }
 #file-overlay.under-peek-tabs { --peek-tabs-scale: var(--root-zoom, 1); padding-top: var(--space-3); }
 #file-overlay.under-peek-tabs.active::before { top: var(--peek-tabs-top); }
 
+/* New worker's two tabs are two dialogs: one width, and one top edge on a
+   desktop, so the row stays under the pointer when the tab changes. */
+.nw-tabs { margin-bottom: var(--space-3); }
+#create-overlay > .edit-box { max-width: min(720px, calc(100vw - 24px)); }
+#create-overlay h3 { margin-bottom: var(--space-3); }
+@media (min-width: 601px) {
+  #create-overlay.active, .modal-backdrop.open:has(.nw-tabs) { align-items: flex-start; padding-top: 4dvh; }
+  /* Only one title row holds a button (Clear); both are as tall as a control. */
+  #create-overlay h3, .outcome-title:has(+ .nw-tabs) { display: flex; align-items: center; min-height: var(--control-height); }
+  /* 100% is the overlay below the app's tab strip, so the buttons stay on screen.
+     The shared .amux-dialog-viewport height is !important and assumes a centred box. */
+  #create-overlay > .edit-box, .modal-backdrop:has(.nw-tabs) > .modal-box { max-height: min(88dvh, 100%) !important; }
+}
 /* New worker: describe, then review the plan (docs/spec/workspace-organization.md). */
 .outcome-alt { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
 .ws-plan { display: flex; flex-direction: column; gap: var(--space-3); max-width: 100%; }
