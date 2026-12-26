@@ -25,11 +25,14 @@ def ask(sha):
     try:
         e = json.loads(r.stdout).get("e2e") or {}
     except ValueError:
-        raise RuntimeError("no verdict: " + (r.stderr or r.stdout)[-200:])
+        raise RuntimeError("no verdict: " + (r.stderr or r.stdout)[:500])
     return {"run": bool(e.get("run")), "full": bool(e.get("full")), "specs": list(e.get("specs") or [])[:60]}
 
 
 git("worktree", "add", "-q", "-f", "--detach", TREE, "HEAD")
+n = run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+print("npm", n.returncode, n.stderr[-200:])
+os.symlink(os.path.join(REPO, "node_modules"), os.path.join(TREE, "node_modules"))
 today = git("rev-parse", "HEAD").strip()
 os.environ.pop("GITHUB_OUTPUT", None)
 out = []
@@ -44,7 +47,7 @@ for line in open(LIST):
                     git("checkout", "-q", today, "--", "scripts", cwd=TREE)
                 rec[which][s] = ask(s)
             except Exception as e:
-                rec["errors"].append("%s %s %s" % (which, s[:9], str(e)[:200]))
+                rec["errors"].append("%s %s %s" % (which, s[:9], str(e)[:500]))
         git("reset", "-q", "--hard", s, cwd=TREE)
     rec["files"] = {s: git("diff-tree", "--no-commit-id", "--name-only", "-r", s).split("\n")[:12] for s in shas}
     out.append(rec)
