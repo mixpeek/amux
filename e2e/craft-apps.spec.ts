@@ -51,7 +51,9 @@ test('the Apps view lists every app with Install, and Blender with the other 3D 
   await expect(card.locator('.btn.primary')).toContainText('Install');
   await expect(page.locator('.craft-apps .craft-group', { has: card }).locator('h2')).toHaveText('3D and technical');
   await expect(card).toContainText('desktop app');
-  await expect(page.locator('.craft-app')).toHaveCount((d.tools as any[]).filter(t => t.registered !== false).length + 2);   // and the two that are part of amux
+  // Every registry app, and the ones that are part of amux; by name, so a miss says which.
+  const listed = [...(d.tools as any[]).filter(t => t.registered !== false).map(t => t.id), 'signatures', 'draw', 'scheduling'].sort();
+  await expect.poll(() => page.locator('.craft-app').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.app).sort())).toEqual(listed);
   await expect(page.locator('.craft-app[data-app="signatures"]')).toContainText('Part of amux');
 });
 
