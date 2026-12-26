@@ -295,10 +295,6 @@
   "class": "housekeeping",
   "why": "moves lands in line now instead of at the next 10 s sweep; the setting itself is saved and answered first"
  },
- "api/pipelines_priority.rs spawn": {
-  "class": "housekeeping",
-  "why": "every 10 s, tells lands already in line the priority set on their change; not in the system job registry yet"
- },
  "api/pipelines_search.rs get": {
   "class": "housekeeping",
   "why": "reads the search index again behind a reader; until the first one is built the answer says so"

@@ -570,6 +570,20 @@ pub(crate) fn parse_deploys(text: &str) -> Vec<Deploy> {
         .collect()
 }
 
+/// What a deploy that compiles usually takes, push to live, over the last 7 days, and the range
+/// of the last four. The audit's median mixes in restamps, which compile nothing: 69 s against
+/// 490 s on 2026-12-26, so a build 20 minutes in was measured against 4. None under 5 of them.
+pub(crate) fn compiled_usual(deploys: &[Deploy], now: i64) -> Option<Value> {
+    let took: Vec<i64> = deploys.iter().filter(|d| d.kind == "compiled" && now - d.at < 7 * 86400).filter_map(|d| d.from_push_s).collect();
+    if took.len() < 5 {
+        return None;
+    }
+    let last = &took[took.len() - 4..];
+    let mut all = took.clone();
+    all.sort_unstable();
+    Some(serde_json::json!({"p50": all[all.len() / 2], "n": all.len(), "what": "a deploy that compiles", "recent": [last.iter().min(), last.iter().max()]}))
+}
+
 /// When each commit went live, beside `marks`. A deploy carries every commit up to its own.
 /// Commits at or before the first recorded deploy were live already, at a time nobody wrote
 /// down: `Live::Before`.

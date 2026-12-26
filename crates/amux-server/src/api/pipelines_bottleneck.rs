@@ -132,16 +132,16 @@ fn gate_lines(e: &Evidence, lands: &[Active]) -> Vec<Found> {
         // The CI line's slots belong to lands that are themselves waiting for a runner.
         let parked = if l.name == "CI line" { lands.iter().filter(|a| a.stage == "pool").count().min(l.busy) } else { 0 };
         let cause = if parked * 2 > l.busy && parked > 0 {
-            Some(format!("{parked} of its {} slots are held by lands that wait for the runner pool", l.busy))
+            Some(if l.busy == 1 { "its one slot is held by a land that waits for the runner pool".into() } else { format!("{parked} of its {} slots are held by lands that wait for the runner pool", l.busy) })
         } else if l.busy > 0 {
-            Some(format!("its {} slots are all in use", l.busy))
+            Some(if l.busy == 1 { "its one slot is in use".into() } else { format!("its {} slots are all in use", l.busy) })
         } else {
             None
         };
         Some(Found {
             stage: "queued", kind: "limit",
             sentence: format!("{} in the {}: {}.", if waiting.len() == 1 { "1 change waits".into() } else { format!("{} changes wait", waiting.len()) }, l.name, cause.clone().unwrap_or_else(|| "cause not established".into())),
-            evidence: vec![format!("{} slots in use, {} waiting", l.busy, l.waiting), clears(waiting.len(), e).unwrap_or_else(|| "no rate to project from".into())],
+            evidence: vec![format!("{} slot{} in use, {} waiting", l.busy, if l.busy == 1 { "" } else { "s" }, l.waiting), clears(waiting.len(), e).unwrap_or_else(|| "no rate to project from".into())],
             clears: if parked * 2 > l.busy && parked > 0 { "a slot frees when one of those checks is answered, so free runners clear it".into() } else { "a slot frees when a gate ends".into() },
             cause, since: waiting.iter().map(|a| a.since).min(), lost_s: waiting.iter().map(|a| e.now - a.since).sum(), waiting: waiting.len(), holder: None, ids: waiting.iter().map(|a| a.id.clone()).collect(),
         })
@@ -288,6 +288,8 @@ mod tests {
         lands.push(land("q", "queued", 80, Wait::Line { place: 1, of: 1, line: "CI line" }));
         let v = run(Some(&lands), |e| e.lines = &[LineUse { name: "CI line", busy: 4, waiting: 1 }]);
         assert_eq!(say(&v), "1 change waits in the CI line: 3 of its 4 slots are held by lands that wait for the runner pool.");
+        let one = run(Some(&[land("a", "queued", 80, Wait::Line { place: 1, of: 2, line: "light line" }), land("b", "queued", 80, Wait::Line { place: 2, of: 2, line: "light line" })]), |e| e.lines = &[LineUse { name: "light line", busy: 1, waiting: 2 }]);
+        assert_eq!(say(&one), "2 changes wait in the light line: its one slot is in use.");
     }
 
     #[test]
