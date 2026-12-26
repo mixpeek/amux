@@ -106953,7 +106953,7 @@ function _pipeEnter(kind) {
   if (kind === 'main' && !p.data) {
     if (!_pipeSub(p)) _pipeRestore(p, localStorage.getItem('amux_pipelines') || '');
     // The last answer, so the view opens with something to read; its age is on it.
-    try { const c = JSON.parse(localStorage.getItem('amux_pipelines_last') || 'null'); if (c && c.sub === _pipeSub(p)) { p.data = c.data; p.at = c.at; p.list = c.list || ''; } } catch (e) { console.warn('[pipelines] the kept answer did not parse', e); }
+    try { const c = JSON.parse(localStorage.getItem('amux_pipelines_last') || 'null'); if (c && c.sub === _pipeSub(p)) { p.data = c.data; p.dataSub = c.sub; p.at = c.at; p.list = c.list || ''; } } catch (e) { console.warn('[pipelines] the kept answer did not parse', e); }
   }
   _pipeFrame(p);
   _pipeRender(p);
@@ -107071,6 +107071,8 @@ async function _pipeAsk(p, extra) {
   const r = await fetch(API + '/api/pipelines?' + q);
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  // With amux out of reach a read is answered from this device (docs/design/offline.md), and it must not pass for now.
+  if (r.headers.get('X-Amux-Cache')) d.kept_at = Number(r.headers.get('X-Amux-Cached-At')) || 1;
   return d;
 }
 async function _pipeLoad(kind) {
@@ -107079,7 +107081,12 @@ async function _pipeLoad(kind) {
     const list = ['upcoming', 'released'].includes(p.tab) ? p.tab : '';
     const d = await _pipeAsk(p, Object.assign({ compact: '1', parts: list === 'released' ? 'lands' : list ? 'bottleneck,lands' : 'bottleneck,overview,lands', limit: p.limit, by: p.by }, list && !p.state ? { state: list } : {}, p.sort && (list || p.tab === 'lands') ? { sort: p.sort } : {}));
     if (seq !== p.seq) return; // a filter change overtook this poll
-    p.data = d; p.list = list; p.at = Date.now() - (d.age_s || 0) * 1000; p.error = '';
+    if (d.kept_at) {
+      // What is on screen is as new or newer, when it answers the same question.
+      if (!p.data || p.dataSub !== sub) Object.assign(p, { data: d, dataSub: sub, list, at: d.kept_at - (d.age_s || 0) * 1000 });
+      throw new Error('amux did not answer');
+    }
+    p.data = d; p.dataSub = sub; p.list = list; p.at = Date.now() - (d.age_s || 0) * 1000; p.error = '';
     // The server gave its last answer and is reading a new one: ask for that soon.
     p.reading = !!d.refreshing;
     if (p.reading) setTimeout(() => { if (seq === p.seq && _pipeShown(p) && !document.hidden) _pipeLoad(kind); }, 3000);
@@ -107272,7 +107279,7 @@ function _pipeBarHtml(p, r) {
 const _pipeTitle = r => r.subject || (r.sha ? 'Commit ' + r.sha.slice(0, 9) : r.dir ? 'Land from ' + r.dir.split('/').slice(-2).join('/') : 'Land by ' + (r.worker || 'someone') + ', commit not recorded');
 const _pipeBadge = r => { const b = _PIPE_BADGE[r.state] || ['waiting', _PIPE_STAGES[r.stage] || r.stage]; return '<span class="status-badge ' + b[0] + '">' + esc(b[1]) + '</span>'; };
 const _pipeTime = r => (r.state === 'active' ? _pipeDur(r.elapsed_s) + ' in this stage' : r.state === 'live' && r.total_s ? _pipeDur(r.total_s) + ', ' + _pipeWhen(r.since) : _pipeWhen(r.since));
-const _pipeWhy = r => [r.late ? _pipeDur(r.late.by_s) + ' over the usual ' + _pipeDur(r.late.usual_s) + ' for ' + r.late.step : '', r.waiting_for ? (r.state === 'active' ? (['On track', 'Running late'].includes(r.status) ? 'Now: ' : 'Waiting for ') : '') + r.waiting_for : '', r.tries > 1 ? _pipeN(r.tries, 'try', 'tries') : '', r.since_then || ''].filter(Boolean).join(' · ');
+const _pipeWhy = r => [r.late ? _pipeDur(r.late.by_s) + ' over the usual ' + _pipeDur(r.late.usual_s) + ' for ' + r.late.step + (r.late.recent_s ? ', though the last 4 took ' + _pipeDur(r.late.recent_s[0]) + ' to ' + _pipeDur(r.late.recent_s[1]) : '') : '', r.waiting_for ? (r.state === 'active' ? (['On track', 'Running late'].includes(r.status) ? 'Now: ' : 'Waiting for ') : '') + r.waiting_for : '', r.tries > 1 ? _pipeN(r.tries, 'try', 'tries') : '', r.since_then || ''].filter(Boolean).join(' · ');
 function _pipeRow(p, r) {
   const who = r.worker || (r.author ? r.author : 'No worker named'), places = [...new Set(r.stages.filter(s => s.where).map(s => s.where))];
   const why = _pipeWhy(r);
@@ -107438,7 +107445,7 @@ function _pipeTrail(r, full) {
 // One box over every change of a year, every land, App release and message. What it finds is
 // grouped by where it sits. The words and the chips are one text, so a typed filter and a picked
 // one are the same thing, and all of it is in the address.
-const _PIPE_FIND_KEYS = ['stage', 'worker', 'group', 'repo', 'by', 'reviewer', 'priority', 'where', 'since', 'before', 'older', 'is', 'app', 'pr', 'file', 'check', 'error', 'msg', 'sha'];
+const _PIPE_FIND_KEYS = ['in', 'stage', 'worker', 'group', 'repo', 'by', 'reviewer', 'priority', 'where', 'since', 'before', 'older', 'is', 'app', 'pr', 'file', 'check', 'error', 'msg', 'sha'];
 // Worker, group, repository and place are the page's own filters, picked beside its sections.
 const _PIPE_FIND_CHIPS = {
   stage: ['Stage', [['waiting', 'Waiting for its turn'], ['asked', 'Asked, not started'], ['working', 'In progress'], ['queued', 'In line'], ['checks', 'Being checked'], ['review', 'In review'], ['main', 'Merging'], ['deploy', 'Deploying'], ['live', 'Live'], ['stopped', 'Stopped']]],
@@ -107447,6 +107454,7 @@ const _PIPE_FIND_CHIPS = {
   where: ['Checked on', [['gke', 'GCP'], ['github', 'GitHub'], ['hetzner', 'Hetzner'], ['local', 'This machine']]],
   since: ['Time', [['today', 'Today'], ['24h', 'Past 24 hours'], ['7d', 'Past week'], ['30d', 'Past 30 days']]],
   older: ['Waiting longer than', [['30m', '30 minutes'], ['2h', '2 hours'], ['1d', '1 day']]],
+  in: ['Matched in', [['title', 'Title'], ['message', 'Your message'], ['worker', 'Worker'], ['file', 'File path only'], ['other', 'Id, check or other']]],
   is: ['Only', [['stuck', 'Stuck'], ['failed', 'Failed'], ['waiting-on-me', 'Waiting on me']]],
 };
 const _PIPE_FIND_TOK = new RegExp('(^|\\s)(' + _PIPE_FIND_KEYS.join('|') + '):("[^"]*"|\\S+)', 'gi');
@@ -107569,7 +107577,7 @@ function _pipeFindChips(p) {
   const people = { worker: p.kind === 'peek' ? [] : (sessions || []).map(s => s.name).sort(), group: [...new Set((sessions || []).flatMap(s => (s.tags || []).map(t => String(t).toLowerCase())))].sort(), repo: p.data?.repos || [], by: f.by || [], reviewer: f.reviewer || [] };
   const word = (k, v) => (_PIPE_FIND_CHIPS[k]?.[1]?.find(o => o[0] === v) || [v, v])[1];
   return '<div class="cv-sq-chips pipe-find-chips" role="toolbar" aria-label="Filters">' + on.map(([k, v]) => '<button type="button" class="cv-sq-chip on" data-k="' + esc(k) + '" aria-label="Remove the filter ' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + '" onclick="_pipeFindTok(\'' + p.kind + '\',this.dataset.k,\'\')">' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + ' ×</button>').join('')
-    + Object.entries(_PIPE_FIND_CHIPS).filter(([k]) => !on.some(o => o[0] === k) && !['worker', 'group', 'repo', 'where'].includes(k)).map(([k, [name, opts]]) => {
+    + Object.entries(_PIPE_FIND_CHIPS).filter(([k]) => !on.some(o => o[0] === k) && !['in', 'worker', 'group', 'repo', 'where'].includes(k)).map(([k, [name, opts]]) => {
       const rows = opts || (people[k] || []).map(x => [x, x]);
       return rows.length ? '<select class="input pipe-filter" aria-label="Filter by ' + esc(name.toLowerCase()) + '" onchange="_pipeFindTok(\'' + p.kind + '\',\'' + k + '\',this.value)"><option value="">' + esc(name) + '</option>' + rows.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + '</option>').join('') + '</select>' : '';
     }).join('') + '</div>';
@@ -107582,7 +107590,8 @@ function _pipeHit(p, h, words) {
   const name = msg ? '<button type="button" class="btn btn-text pipe-hit-open" onclick="_pipeFindUsed(_pipe.' + p.kind + ');_pipeGo(\'message\',\'' + escJs(h.id) + '\')"><span>' + mark(text) + '</span></button>'
     : h.kind === 'app' ? '<a class="pipe-hit-open" href="#view=apps"><span>' + mark(text) + '</span></a>'
     : '<a class="pipe-hit-open pipe-rl-open" href="' + esc(_pipeHref(p, h)) + '" onclick="event.preventDefault();_pipeFindUsed(_pipe.' + p.kind + ');_pipeOpen(\'' + p.kind + '\',this.closest(\'.pipe-hit\'))"><span>' + mark(text) + '</span></a>';
-  const asked = !msg && h.messages[0] ? h.messages[0] : null, own = h.matched.map(m => '<span class="pipe-hit-why"><small>' + esc(m.in) + '</small> ' + mark(m.text) + '</span>').join('');
+  const asked = !msg && h.messages[0] ? h.messages[0] : null, on = [...new Set(h.matched.filter(m => !m.text).map(m => m.in))],
+    own = (on.length ? '<span class="pipe-hit-why"><small>Matched the ' + esc(on.join(' and ')) + '</small></span>' : '') + h.matched.filter(m => m.text).map(m => '<span class="pipe-hit-why"><small>' + esc(m.in) + '</small> ' + mark(m.text) + '</span>').join('');
   return '<article class="pipe-hit' + (h.stuck ? ' stuck' : '') + '" data-land="' + esc(h.id) + '"><div class="pipe-hit-at"><span class="status-badge ' + (_PIPE_SIT[h.stage] || 'idle') + '">' + esc(_pipeSits(h)) + '</span>' + _pipePrio(p, h) + '</div>' + name
     + '<div class="pipe-rl-k">' + _pipeTrack(h) + _pipeGaps(h) + '</div><div class="pipe-meta">' + (h.worker ? _pipeWho(h) : '') + '<span class="pipe-dim">' + mark([msg ? h.id : '', h.app, h.repo, h.sha ? h.sha.slice(0, 9) : ''].filter(Boolean).join(' · ')) + '</span></div>'
     + (asked && !h.matched.some(m => m.in === 'your message') ? '<span class="pipe-hit-why"><small>' + esc(asked.id) + '</small> ' + esc(_pipeClean(String(asked.text || '').replace(/^\[\d+:\d+ [AP]M\] /, ''), 120)) + '</span>' : '') + own + '</article>';
@@ -107648,12 +107657,15 @@ function _pipeFindRender(p) {
   }
   const notes = [...(d.errors || []), ...(d.unknown || []).map(u => u + ' is not a filter here, so it was left out')].map(t => '<div class="pipe-why" role="alert">' + esc(t) + '.</div>').join('');
   const head = '<div class="pipe-relbar"><h3 role="status" aria-live="polite">' + (search ? (d.total === 1 ? '1 result' : d.total.toLocaleString() + ' results') : { upcoming: 'Upcoming releases', released: 'Released', lands: 'Changes' }[p.tab] + ' <span class="pol-count">' + d.total.toLocaleString() + '</span>') + '</h3>' + _pipeOrder(p) + (!search ? '</div>' : '<button type="button" class="btn" aria-pressed="' + saved.includes(q) + '" onclick="_pipeFindSave(\'' + p.kind + '\')">' + (saved.includes(q) ? 'Saved' : 'Save this search') + '</button></div>');
+  // What the words matched, each count a tap that lists exactly those.
+  const way = [...(p.q || '').matchAll(_PIPE_FIND_TOK)].find(m => m[2].toLowerCase() === 'in')?.[3] || '', how = d.ways || [];
+  const ways = search && (how.length || way) ? '<div class="pipe-by pipe-ways" role="group" aria-label="What the words matched"><span class="pipe-dim">Matched in</span>' + how.map(w => '<button type="button" class="btn" aria-pressed="' + (way === w.in) + '" onclick="_pipeFindTok(\'' + p.kind + '\',\'in\',\'' + (way === w.in ? '' : w.in) + '\')">' + esc(w.name) + ' <span class="pol-count">' + w.n.toLocaleString() + '</span></button>').join('') + '</div>' : '';
   if (!d.total) {
     const c = d.closest, m = c?.rows?.[0];
-    return chips + notes + head + '<div class="pol-empty"><b>No change found.</b> ' + (m?.kind === 'message' ? 'Your message ' + esc(m.id) + ' mentions it: ' + esc(_pipeSits(m)) + '.' : m ? 'The closest is below.' : 'Nothing close to it either.') + (c?.left_out?.length ? ' Left out: ' + esc(c.left_out.join(', ')) + '.' : '') + '</div>'
+    return chips + notes + head + ways + '<div class="pol-empty"><b>No change found.</b> ' + (m?.kind === 'message' ? 'Your message ' + esc(m.id) + ' mentions it: ' + esc(_pipeSits(m)) + '.' : m ? 'The closest is below.' : 'Nothing close to it either.') + (c?.left_out?.length ? ' Left out: ' + esc(c.left_out.join(', ')) + '.' : '') + '</div>'
       + (m ? '<div class="pipe-hits">' + c.rows.map(h => _pipeHit(p, h, words)).join('') + '</div>' : '') + '<div class="pol-why">' + esc(_pipeSearched(d)) + '</div>';
   }
-  return chips + notes + head + d.groups.map(g => '<section class="pipe-hit-g" data-stage="' + esc(g.stage) + '"><h3>' + esc(g.label) + ' <span class="pol-count">' + g.n + '</span></h3><div class="pipe-hits">' + g.rows.map(h => _pipeHit(p, h, words)).join('') + '</div>'
+  return chips + notes + head + ways + d.groups.map(g => '<section class="pipe-hit-g" data-stage="' + esc(g.stage) + '"><h3>' + esc(g.label) + ' <span class="pol-count">' + g.n + '</span></h3><div class="pipe-hits">' + g.rows.map(h => _pipeHit(p, h, words)).join('') + '</div>'
     + (g.n > g.rows.length || p.stage === g.stage ? '<div class="pipe-more"><button type="button" class="btn" data-g="' + esc(g.stage) + '" onclick="_pipeFindStage(\'' + p.kind + '\',this.dataset.g)">' + (p.stage === g.stage ? 'Show fewer' : 'Show ' + (g.n > 100 ? 'the first 100 of ' : 'all ') + g.n) + '</button></div>' : '') + '</section>').join('') + (d.n_groups > d.groups.length ? '<div class="pol-why">The first ' + d.groups.length + ' of ' + d.n_groups + ' groups.</div>' : '') + '<div class="pol-why">' + esc(_pipeSearched(d)) + '</div>';
 }
 // From Cmd-K, or anywhere else that knows only the id.

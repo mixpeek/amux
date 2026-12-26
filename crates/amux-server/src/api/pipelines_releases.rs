@@ -51,7 +51,11 @@ pub(crate) fn late(row: &Value, audit: &Value, ours: bool) -> Value {
         // A push has no median of its own; under a minute is what one takes.
         let m = if k == "line_wait.main-lease" { 60 } else { audit["metrics"][k]["p50"].as_f64()? as i64 };
         let by = row["elapsed_s"].as_i64()? - m;
-        (by > 60 && by * 2 > m).then(|| json!({"by_s": by, "usual_s": m, "step": what}))
+        let mut late = json!({"by_s": by, "usual_s": m, "step": audit["metrics"][k]["what"].as_str().unwrap_or(what)});
+        if audit["metrics"][k]["recent"].is_array() {
+            late["recent_s"] = audit["metrics"][k]["recent"].clone();
+        }
+        (by > 60 && by * 2 > m).then_some(late)
     });
     found.unwrap_or(Value::Null)
 }
@@ -256,6 +260,23 @@ mod tests {
         let mut r = row(5580);
         r["late"] = late(&r, &audit, true);
         assert_eq!((status(&r, false, false), status(&r, false, true)), ("Running late", "Waiting"));
+    }
+
+    #[test]
+    fn a_deploy_is_measured_against_deploys_that_compile() {
+        let now = 1_000_000_000;
+        let d = |ago: i64, s: i64, kind: &str| super::super::pipelines_data::Deploy { sha: String::new(), at: now - ago, from_push_s: Some(s), kind: kind.into() };
+        let mut all: Vec<_> = (0..9).map(|i| d(9000 - i, 70, "restamp")).collect();
+        all.extend([d(8 * 86400, 9000, "compiled"), d(800, 480, "compiled"), d(700, 500, "compiled"), d(600, 1440, "compiled")]);
+        let usual = super::super::pipelines_data::compiled_usual;
+        assert!(usual(&all, now).is_none(), "three in the week are too few to call usual");
+        all.extend([d(500, 1980, "compiled"), d(400, 1500, "compiled")]);
+        let m = usual(&all, now).unwrap();
+        assert_eq!((&m["p50"], &m["n"], &m["recent"]), (&json!(1440), &json!(5), &json!([500, 1980])), "restamps and last week are left out");
+        let audit = json!({"metrics": {"main_to_live": m}});
+        let row = |s: i64| json!({"state": "active", "stage": "build", "elapsed_s": s});
+        assert_eq!(late(&row(805), &audit, true), Value::Null, "13 minutes into a build is not late");
+        assert_eq!(late(&row(3000), &audit, true), json!({"by_s": 1560, "usual_s": 1440, "step": "a deploy that compiles", "recent_s": [500, 1980]}));
     }
 
     #[test]
