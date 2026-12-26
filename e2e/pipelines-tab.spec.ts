@@ -231,7 +231,7 @@ test('Pipelines shows every land with who, where, what it waits for and when, fo
     // A tap on a phase lists the changes behind its number.
     await phase('Deploying').click();
     await expect(body.locator('.pipe-row')).toHaveCount(1, { timeout: 20_000 });
-    await body.getByRole('button', { name: 'Show every phase' }).click();
+    await body.getByRole('button', { name: /^Remove the filter Phase/ }).click();
     await expect(live.locator('.status-badge')).toHaveText('Live', { timeout: 30_000 });
     await expect(live).toContainText(s.mine);
     // The time to scale: waiting apart from work, with the target on it.
@@ -404,4 +404,142 @@ test('filters picked quickly in a sheet stay picked', async ({ page }, info) => 
     if (!got.includes('state=' + a) || !got.includes('=' + b)) bad.push(`${i}: want ${a} ${b}, got ${got}`);
   }
   expect(bad).toEqual([]);
+});
+
+// "Where is X right now?" (MSG-167484, MSG-167493): search, filters and moving about are one system.
+test('Pipelines finds anything by what is remembered of it, and every step has a way back', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const home = JSON.parse(process.env.AMUX_E2E_HOMES || '{}')[info.project.name];
+  const s = seed(home, `${info.project.name}-s${Math.random().toString(36).slice(2, 7)}`.toLowerCase());
+  const phone = info.project.name !== 'desktop';
+  const shot = (name: string) => page.screenshot({ path: info.outputPath(name + '.png') });
+  try {
+    await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+    await page.goto('/#view=pipelines');
+    const view = page.locator('#pipelines-view'), body = page.locator('#pipelines-body'), box = body.getByRole('combobox', { name: 'Search pipelines' });
+    // The heading of whichever list is on screen.
+    const title = body.locator('.pipe-relbar h3:visible').first();
+    await expect(title).toContainText('Upcoming releases', { timeout: 60_000 });
+
+    // The strip: a count is a tap from the rows it counts.
+    const strip = body.locator('.pipe-strip');
+    await expect(strip.locator('.btn')).toHaveCount(7, { timeout: 60_000 });
+    const asked = strip.locator('.btn', { hasText: /Asked$/ });
+    const n = Number((await asked.locator('b').textContent())!.replace(/\D/g, ''));
+    await asked.click();
+    await expect(asked).toHaveAttribute('aria-pressed', 'true');
+    await expect(body.locator('.pipe-hit-g:visible')).toHaveCount(1, { timeout: 30_000 });
+    await expect(body.locator('.pipe-hit-g .pol-count')).toHaveText(String(n));
+    await shot('search-strip');
+    await asked.click();
+    await expect(title).toContainText('Upcoming releases');
+
+    // One tap on a phone, "/" on a desktop.
+    if (phone) { await expect(box).toBeHidden(); await view.getByRole('button', { name: 'Search pipelines' }).click(); } else await page.keyboard.press('/');
+    await expect(box).toBeFocused();
+    await expect(body.locator('.pipe-find-start')).toContainText('Failed today', { timeout: 30_000 });
+    const hit = (text: string) => body.locator('.pipe-hit', { hasText: text });
+    const ask = async (q: string) => { await box.fill(q); await expect.poll(() => page.evaluate(() => { const p = (0, eval)('_pipe').main; return p.found?.q; }), { timeout: 30_000 }).toBe(q); };
+
+    // His own words, a message id, a sha before and after the rebase, a file, a worker.
+    await ask(`this one live ${s.mine}`);
+    await expect(hit('fix: this one is live').locator('.pipe-hit-at')).toContainText(/^Live since /);
+    for (const q of [`MSG-900011 ${s.mine}`, s.live.slice(0, 8), s.live]) { await ask(q); await expect(hit('fix: this one is live'), q).toHaveCount(1); }
+    await expect(body.locator('.pipe-hit:visible mark').first()).toBeVisible();
+    await ask(`start the next ${s.mine}`);
+    await expect(hit('start the next thing').locator('.pipe-hit-at')).toContainText('Asked, not started');
+    await ask(`worker:${s.mine}`);
+    const groups = await body.locator('.pipe-hit-g:visible').evaluateAll(g => g.map(e => Number(e.querySelector('.pol-count')!.textContent)));
+    const total = Number((await title.textContent())!.replace(/\D/g, ''));
+    expect(groups.reduce((a, b) => a + b, 0), 'the groups add up').toBe(total);
+    await shot('search-worker');
+
+    // Nothing found says what was looked through, and what is closest.
+    await ask(`start the next zebra ${s.mine}`);
+    await expect(body.locator('.pol-empty:visible')).toContainText('No change found.');
+    await expect(body.locator('.pol-empty:visible')).toContainText('MSG-900013 mentions it');
+    await expect(body.locator('.pol-why:visible').last()).toContainText('changes back to');
+    await shot('search-none');
+
+    // The search is the address: it opens a release, crumbs and Back return to the same results.
+    await ask(`busy day ${s.slug}`);
+    await expect(hit('feat: busy day')).toHaveCount(6);
+    const address = await page.evaluate(() => decodeURIComponent(decodeURIComponent(location.href)));
+    expect(address).toContain('q=busy+day');
+    await hit('feat: busy day 3').locator('.pipe-hit-open').click();
+    const pg = body.locator('[data-part="page"]');
+    await expect(pg.locator('h2')).toHaveText('feat: busy day 3', { timeout: 30_000 });
+    await expect(pg.locator('.pipe-crumbs')).toContainText('Search: busy day');
+    await expect(pg.locator('.pipe-steps-nav')).toContainText('of 6');
+    const at = Number((await pg.locator('.pipe-steps-nav span').textContent())!.split(' ')[0]);
+    await pg.locator('.pipe-steps-nav').getByRole('button', { name: at < 6 ? 'Next' : 'Previous' }).click();
+    await expect(pg.locator('h2')).not.toHaveText('feat: busy day 3');
+    await pg.getByRole('button', { name: /^Commit: / }).click();
+    await expect(pg.locator('.pipe-trail li[data-step="commit"]')).toBeFocused();
+    await expect(pg.locator('.pipe-gaps, .pipe-trail li.gap').first()).toContainText(/not recorded/i);
+    await shot('search-page');
+    await page.waitForTimeout(500);
+    await page.goBack();
+    await expect(hit('feat: busy day'), 'one Back is the results').toHaveCount(6, { timeout: 30_000 });
+    await page.reload();
+    await expect(hit('feat: busy day'), 'and a reload keeps them').toHaveCount(6, { timeout: 60_000 });
+
+    // A picked filter and a typed one are the same thing, and one Clear takes them all off.
+    await body.getByLabel('Filter by stage').selectOption('live');
+    await expect.poll(() => page.evaluate(() => (0, eval)('_pipe').main.q)).toContain('stage:live');
+    await body.getByRole('button', { name: 'Remove the filter Stage: Live' }).click();
+    await expect.poll(() => page.evaluate(() => (0, eval)('_pipe').main.q)).not.toContain('stage:');
+    await body.locator('.pipe-find').getByRole('button', { name: 'Clear' }).click();
+    await expect(title).toContainText('Upcoming releases', { timeout: 30_000 });
+
+    // Any list can be grouped, and a section a filter cannot reach says so.
+    await view.getByRole('tab', { name: 'Released' }).click();
+    await page.evaluate(slug => (window as any)._pipeSet('main', 'repo', slug), s.slug);
+    await body.getByLabel('Group', { exact: true }).selectOption('worker');
+    await expect(body.locator('.pipe-hit-g h3:visible').first()).toContainText('pw-', { timeout: 30_000 });
+    await expect(body.locator('.pipe-active')).toContainText('Repository: ' + s.slug);
+    await shot('released-by-worker');
+    await view.getByRole('tab', { name: 'Spend' }).click();
+    await expect(body.locator('[data-part="active"]')).toContainText('cannot narrow this section');
+    await view.getByRole('tab', { name: 'Released' }).click();
+    await body.getByLabel('Group', { exact: true }).selectOption('');
+    await expect(body.locator('.pipe-rl[data-land^="commit/"]:visible').first()).toBeVisible({ timeout: 30_000 });
+
+    // The keys.
+    if (!phone) {
+      await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+      await page.keyboard.press('j'); await page.keyboard.press('j');
+      const second = await page.evaluate(() => document.activeElement?.textContent);
+      await page.keyboard.press('Enter');
+      await expect(pg.locator('h2')).toHaveText(second!, { timeout: 30_000 });
+      await page.waitForTimeout(500);
+      await page.keyboard.press('Escape');
+      await expect(pg.locator('h2')).toBeHidden({ timeout: 10_000 });
+      await page.keyboard.press('?');
+      await expect(page.locator('#pipe-keys')).toContainText('Next and previous');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#pipe-keys')).toHaveCount(0);
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.locator('#cmdk-input').fill('this one is live');
+      await expect(page.locator('#cmdk-overlay')).toContainText('Live since', { timeout: 30_000 });
+      await page.keyboard.press('Escape');
+    }
+
+    // It fits a phone, and everything is a finger wide.
+    await page.evaluate(() => (window as any)._pipeFindGo('main', 'busy day'));
+    await expect(hit('feat: busy day').first()).toBeVisible({ timeout: 30_000 });
+    for (const [w, h] of phone ? [[360, 740], [390, 844]] : [[1440, 900], [768, 1024]]) {
+      await page.setViewportSize({ width: w, height: h });
+      const fit = await page.evaluate(() => {
+        const b = document.getElementById('pipelines-body')!;
+        const small = [...b.querySelectorAll<HTMLElement>('button, .pipe-hit-open, select, input')].filter(e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.height < 43.5; }).map(e => e.className);
+        return { side: Math.max(document.documentElement.scrollWidth - innerWidth, b.scrollWidth - b.clientWidth), small, issues: (window as any)._uiComponentCheck(b).issues };
+      });
+      expect(fit.side, `${w}x${h}`).toBeLessThanOrEqual(1);
+      if (phone) { expect(fit.small, `${w}: 44 px targets`).toEqual([]); expect(fit.issues).toEqual([]); }
+      await shot(`search-${w}`);
+    }
+  } finally {
+    for (const f of s.files) fs.rmSync(f, { recursive: true, force: true });
+  }
 });

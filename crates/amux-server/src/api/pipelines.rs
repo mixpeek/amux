@@ -45,19 +45,20 @@ use super::{pipelines_bottleneck as bottleneck, pipelines_changes as changes, pi
 
 const STAGES: [&str; 7] = ["queued", "gate", "pool", "review", "push", "build", "live"];
 /// Where a stage can have run. `local` is the machine this server is on.
-const PLACES: [&str; 5] = ["local", "gke", "github", "hetzner", "unknown"];
+pub(crate) const PLACES: [&str; 5] = ["local", "gke", "github", "hetzner", "unknown"];
 const PARTS: [&str; 12] = ["asked", "usage", "bottleneck", "overview", "lands", "calendar", "capacity", "workflows", "reconciliation", "releases", "audit", "spend"];
 /// A land this long in one stage is called out as stuck.
 const STUCK_S: i64 = 1800;
 /// The owner's target for a land, from its start to live.
 const TARGET_S: i64 = 120;
-const RECEIPT_DAYS: i64 = 30;
+pub(crate) const RECEIPT_DAYS: i64 = 30;
 const RELEASES: usize = 40;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/pipelines", axum::routing::get(list))
         .route("/api/pipelines/budgets", axum::routing::get(spend::list_budgets).put(spend::put_budget))
+        .route("/api/pipelines/search", axum::routing::get(super::pipelines_search::get))
         .route("/api/pipelines/priority", axum::routing::get(priority::list).put(priority::put))
 }
 
@@ -66,7 +67,7 @@ pub fn routes() -> Router<AppState> {
 // ---------------------------------------------------------------------------
 
 /// Whose lands this caller may see.
-struct Viewer {
+pub(crate) struct Viewer {
     scope: Option<super::org::MemberScope>,
     /// A worker calling as itself.
     peer: Option<String>,
@@ -74,12 +75,23 @@ struct Viewer {
 }
 
 impl Viewer {
-    fn of(headers: &HeaderMap) -> Self {
+    /// The owner, or the server reading for itself.
+    pub(crate) fn everyone() -> Self {
+        Self { scope: None, peer: None, isolated: false }
+    }
+    #[cfg(test)]
+    pub(crate) fn worker(name: &str, isolated: bool) -> Self {
+        Self { scope: None, peer: Some(name.to_string()), isolated }
+    }
+    pub(crate) fn is_owner(&self) -> bool {
+        self.scope.is_none() && self.peer.is_none()
+    }
+    pub(crate) fn of(headers: &HeaderMap) -> Self {
         let peer = super::sessions_legacy::caller_is_peer(headers).then(|| super::session_verbs::hdr_worker(headers)).filter(|w| !w.is_empty());
         let isolated = peer.as_deref().is_some_and(super::session_verbs::session_is_isolated);
         Self { scope: super::org::local_member_scope(headers).filter(|s| !s.is_global()), peer, isolated }
     }
-    fn sees(&self, workers: &Workers, name: &str) -> bool {
+    pub(crate) fn sees(&self, workers: &Workers, name: &str) -> bool {
         let now = workers.current(name);
         if let Some(s) = &self.scope {
             return !name.is_empty() && s.allows_worker(now);
@@ -92,7 +104,7 @@ impl Viewer {
     }
     /// Runner capacity and workflow runs belong to no worker, so they are for a viewer of the
     /// whole workspace.
-    fn whole(&self) -> bool {
+    pub(crate) fn whole(&self) -> bool {
         self.scope.is_none() && !self.isolated
     }
 }
@@ -130,7 +142,7 @@ impl Filter {
         };
         let state = get("state");
         if let Some(s) = state.as_deref() {
-            if !STAGES.contains(&s) && !["upcoming", "released", "active", "failed", "landed", "finished"].contains(&s) {
+            if !STAGES.contains(&s) && !["upcoming", "released", "active", "open", "failed", "landed", "finished"].contains(&s) {
                 return Err(format!("state is one of upcoming, released, active, finished, failed, landed, {}; got {s:?}", STAGES.join(", ")));
             }
         }
@@ -152,8 +164,8 @@ impl Filter {
             return Err(format!("phase is one of {}; got {:?}", changes::PHASES.join(", "), phase.unwrap_or_default()));
         }
         let sort = get("sort");
-        if sort.as_deref().is_some_and(|s| !["nearest", "waiting", "worker"].contains(&s)) {
-            return Err(format!("sort is nearest, waiting or worker; got {:?}", sort.unwrap_or_default()));
+        if sort.as_deref().is_some_and(|s| !["nearest", "waiting", "worker", "newest", "priority"].contains(&s)) {
+            return Err(format!("sort is nearest, waiting, newest, priority or worker; got {:?}", sort.unwrap_or_default()));
         }
         Ok(Self {
             place,
@@ -197,6 +209,7 @@ impl Filter {
             Some("released") => matches!(state, "landed" | "live"),
             Some("finished") => state != "active",
             Some("active") => state == "active",
+            Some("open") => matches!(state, "active" | "failed"),
             Some("landed") => matches!(state, "landed" | "live"),
             Some("failed") => state == "failed",
             Some("live") => state == "live",
@@ -316,6 +329,8 @@ fn active_row(cx: &Ctx, a: &Active, repo: Option<&Repo>, commit: Option<&Commit>
         "dir": a.dir, "idle": a.wait.idle(), "committed_at": commit.map(|c| c.ts),
         "since": a.since, "started": a.started, "elapsed_s": (cx.now - a.since).max(0), "total_s": (cx.now - a.started).max(0),
         "waiting_for": a.wait.say(&|w| cx.who(w)),
+        // The same with nobody named, for the search index, which every viewer shares.
+        "waiting_plain": a.wait.say(&|_| "another worker".into()),
         "stages": locate(stages, &Ran { pool_runner: a.runner.as_deref(), pool_work: a.wait.idle().then_some(0), tests_on_ci: false, deploy: None }), "run_url": a.run_url, "receipt": Value::Null,
         "landed_at": Value::Null, "live_at": Value::Null,
     })
@@ -384,9 +399,11 @@ fn landed_row(cx: &Ctx, j: &Joins, repo: &Repo, c: &Commit, live: Option<Live>) 
     let secs = |k: &str| t.and_then(|r| r.kv.get(k)).and_then(|v| v.parse::<i64>().ok());
     let sum = |ks: &[&str]| ks.iter().filter_map(|k| secs(k)).reduce(|a, b| a + b);
     // The gate judged this subject for this worker shortly before the commit landed.
-    let receipt = (!c.subject.is_empty()).then(|| j.receipts.iter().find(|r| {
-        r.pass && r.subject == c.subject && cx.workers.current(&r.worker) == cx.workers.current(&c.worker) && r.at <= c.ts + 3600 && c.ts - r.at < 2 * 86400
-    })).flatten();
+    // By patch first, which a rebase and a land of several commits both keep; then by title.
+    let near = |r: &&Receipt| r.pass && r.at <= c.ts + 3600 && c.ts - r.at < 2 * 86400;
+    let patch = data::patch_of(&c.sha);
+    let receipt = patch.as_ref().and_then(|p| j.receipts.iter().filter(near).find(|r| r.patches.contains(p)))
+        .or_else(|| j.receipts.iter().filter(near).find(|r| !c.subject.is_empty() && r.subject == c.subject && cx.workers.current(&r.worker) == cx.workers.current(&c.worker)));
     let known = |name: &str, at: Option<i64>, s: Option<i64>| stage(name, if s.is_some() { "done" } else { "unmeasured" }, at, s);
     let has_live = live.is_some();
     let stages = vec![
@@ -470,7 +487,7 @@ fn failed_row(cx: &Ctx, j: &Joins, f: &Failure, commit: Option<&Commit>, tries: 
 // The calendar
 // ---------------------------------------------------------------------------
 
-fn midnight(d: chrono::NaiveDate) -> i64 {
+pub(crate) fn midnight(d: chrono::NaiveDate) -> i64 {
     use chrono::TimeZone;
     let t = d.and_hms_opt(0, 0, 0).unwrap_or_default();
     // A zone that skips midnight on a clock change starts that day an hour later.
@@ -806,6 +823,18 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query
     super::pipelines_snapshot::answer(&crate::config::amux_home(), key, on_disk, read(state, viewer, filter)).await.map_or_else(|e| *e, |v| Json(v).into_response())
 }
 
+/// Every land in flight or stopped, for the search index. None when it could not be read.
+pub(crate) async fn open_rows(state: AppState) -> Option<Vec<Value>> {
+    let ask = HashMap::from([("state".to_string(), "open".to_string()), ("parts".into(), "lands".into())]);
+    let mut filter = Filter::of(&ask).ok()?;
+    filter.limit = 5000;
+    let mut v = read(state, Viewer::everyone(), filter).await.ok()?;
+    match v["lands"].take() {
+        Value::Array(rows) => Some(rows),
+        _ => None,
+    }
+}
+
 /// What the endpoint says, read now.
 async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, Box<Response>> {
     let home = crate::config::amux_home();
@@ -851,6 +880,11 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
                 Vec::new()
             }),
         };
+        let mut rows = rows;
+        // A search finds changes older than the list; the page of one reads just that commit.
+        if let Some(sha) = filter.land.as_deref().and_then(|l| l.strip_prefix("commit/")).filter(|s| !rows.iter().any(|c| c.sha == *s)) {
+            rows.extend(data::commits_by_sha(r, &[sha.to_string()]).await.remove(sha));
+        }
         commits.push((r.clone(), rows.into_iter().filter(|c| cx.wants(&c.worker)).collect()));
     }
 
@@ -984,6 +1018,12 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
         "failed_today": rows.iter().filter(|r| r["state"] == json!("failed") && r["since"].as_i64().is_some_and(|t| t >= today_from)).count(),
     });
     let from_messages = if filter.part("asked") { asked_report(&cx, &state, &rows).await } else { Value::Null };
+    // What the bottleneck counts, by name, so its number opens the rows behind it.
+    let named: HashMap<String, Value> = if filter.part("bottleneck") {
+        rows.iter().filter(|r| r["state"] == json!("active")).filter_map(|r| Some((r["id"].as_str()?.to_string(), json!({"id": r["id"], "subject": r["subject"], "worker": r["worker"], "repo": r["repo"], "sha": r["sha"], "dir": r["dir"], "elapsed_s": r["elapsed_s"]})))).collect()
+    } else {
+        HashMap::new()
+    };
     // The first screen's numbers are of everything in view; only the list is narrowed.
     rows.retain(|r| filter.wants_state(r) && filter.wants_place(r) && filter.wants_change(r));
     let found = rows.len();
@@ -994,6 +1034,14 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     match filter.sort.as_deref().or((filter.state.as_deref() == Some("upcoming")).then_some("nearest")) {
         Some("nearest") => rows.sort_by_key(|r| (std::cmp::Reverse(releases_view::nearness(r)), r["since"].as_i64())),
         Some("waiting") => rows.sort_by_key(|r| (r["state"] == json!("failed"), std::cmp::Reverse(r["elapsed_s"].as_i64()))),
+        Some("newest") => rows.sort_by_key(|r| std::cmp::Reverse(r["landed_at"].as_i64().max(r["since"].as_i64()))),
+        Some("priority") => {
+            let set = priority::read(&home);
+            rows.sort_by_key(|r| {
+                let keys = r["requests"].as_array().into_iter().flatten().chain([&r["patch_id"]]).filter_map(Value::as_str);
+                (std::cmp::Reverse(priority::of(&set, keys).and_then(|(_, v)| priority::head_start(v["state"].as_str()?)).unwrap_or(0)), std::cmp::Reverse(releases_view::nearness(r)), r["since"].as_i64())
+            });
+        }
         Some("worker") => rows.sort_by_key(|r| (r["worker"].as_str().unwrap_or("~").to_string(), std::cmp::Reverse(releases_view::nearness(r)))),
         _ => {}
     }
@@ -1077,6 +1125,10 @@ async fn read(state: AppState, viewer: Viewer, filter: Filter) -> Result<Value, 
     });
     if filter.part("bottleneck") {
         out["bottleneck"] = bottleneck_now(&cx, &files, &gh, &live, repos, gate.as_ref(), &audit);
+        for f in out["bottleneck"]["found"].as_array_mut().into_iter().flatten() {
+            let of: Vec<Value> = f["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|id| named.get(id).cloned().unwrap_or_else(|| json!({"id": id}))).collect();
+            f["changes"] = json!(of);
+        }
     }
     if filter.part("overview") {
         let picked: Vec<&Repo> = repos.iter().filter(|r| filter.wants_repo(r)).map(|r| r.as_ref()).collect();
@@ -1136,6 +1188,7 @@ fn spend_report(cx: &Ctx, files: &Files, repos: &[Arc<Repo>], gh: &Value, today:
         private: github_rows(gh, "runs").iter().filter_map(|(_, v)| v["private"].as_bool()).reduce(|a, b| a || b),
         landed_7d: gated.iter().map(|r| r.marks.iter().filter(|m| m.ts >= week).count()).sum(),
         failed_7d: gated.iter().map(|r| failures(&files.logs, r).filter(|f| f.ts >= week).count()).sum(),
+        day: cx.filter.day.map(|d| (midnight(d), midnight(d + chrono::Duration::days(1)))),
     })
 }
 
@@ -1166,7 +1219,7 @@ fn runners_taken(claims: usize, gh: &Value, gated: &[&str]) -> usize {
 /// Every message the owner sent in the last days, each with what it produced.
 async fn asked_report(cx: &Ctx<'_>, state: &AppState, rows: &[Value]) -> Value {
     let from = cx.now - trail::ASKED_DAYS * 86400;
-    let mut asks = match trail::asked(state, from, 1500).await {
+    let mut asks = match trail::asked(state, from, 1500, 200, false).await {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "pipelines_asked_unread", "the owner's messages could not be read");
@@ -1260,7 +1313,7 @@ fn bottleneck_now(cx: &Ctx, files: &Files, gh: &Value, live: &HashMap<String, Ve
     })
 }
 
-fn stuck(row: &Value) -> bool {
+pub(crate) fn stuck(row: &Value) -> bool {
     row["state"] == json!("active") && row["elapsed_s"].as_i64().is_some_and(|s| s >= STUCK_S)
 }
 
@@ -1270,7 +1323,7 @@ fn slim(row: &mut Value) {
         .map(|s| json!({"name": s["name"], "state": s["state"], "secs": s["secs"], "wait_s": s["wait_s"], "where": s["where"]})).collect();
     row["stages"] = json!(stages);
     if let Some(o) = row.as_object_mut() {
-        for k in ["receipt", "run_url", "source", "kind", "reviews_recorded", "idle"] {
+        for k in ["waiting_plain", "receipt", "run_url", "source", "kind", "reviews_recorded", "idle"] {
             o.remove(k);
         }
     }
