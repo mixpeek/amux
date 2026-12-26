@@ -57,6 +57,13 @@ const FILE: usize = 13;
 /// Matched in a message that was sent to another worker.
 const ELSEWHERE: usize = 14;
 
+/// How a thing matched, for `in:` and for the counts beside the results: what a person wrote or a
+/// worker's name says more than a path every commit in a folder shares ("homepage", 2026-12-26).
+const WAYS: [(&str, &str); 5] = [("title", "Title"), ("message", "Your message"), ("worker", "Worker"), ("file", "File path only"), ("other", "Id, check or other")];
+fn way(part: usize) -> usize {
+    match part { 0 => 0, 2 | 3 | ELSEWHERE => 1, 4 => 2, FILE => 3, _ => 4 }
+}
+
 /// One thing that can be found.
 #[derive(Default)]
 pub(crate) struct Doc {
@@ -546,7 +553,8 @@ fn current(home: &Path) -> Option<Arc<Index>> {
 // ---------------------------------------------------------------------------
 
 /// The forms a filter is typed in, with what each narrows.
-const KEYS: [(&str, &str); 20] = [
+const KEYS: [(&str, &str); 21] = [
+    ("in", "what the words matched: title, message, worker, file or other"),
     ("landed", "on main since: today, 24h, 7d"),
     ("stage", "where it sits"), ("worker", "the worker"), ("group", "a group"), ("repo", "a repository"), ("by", "who asked"), ("reviewer", "who reviewed"), ("priority", "first, high, normal or low"),
     ("where", "where its checks ran"), ("since", "from a time: today, 24h, 7d or 2026-12-01"), ("before", "up to a time"), ("older", "in one place longer than: 30m, 6h, 2d"), ("is", "stuck, failed or waiting-on-me"),
@@ -583,7 +591,7 @@ pub(crate) fn parse_ask(q: &str) -> Ask {
                     out.filters.push((k.to_string(), v.trim().to_string()));
                 }
             }
-            Some((k, v)) if !v.is_empty() && !v.starts_with('/') && k.len() > 2 && k.bytes().all(|b| b.is_ascii_alphabetic()) && ["from", "in", "after", "status", "state", "author", "branch", "test"].contains(&k) => out.unknown.push(t.clone()),
+            Some((k, v)) if !v.is_empty() && !v.starts_with('/') && k.len() > 2 && k.bytes().all(|b| b.is_ascii_alphabetic()) && ["from", "after", "status", "state", "author", "branch", "test"].contains(&k) => out.unknown.push(t.clone()),
             _ => out.words.push(t),
         }
     }
@@ -651,6 +659,8 @@ fn passes(d: &Doc, k: &str, v: &str, x: &Look) -> Result<bool, String> {
         "check" => d.part(9).contains(v),
         "error" => d.part(10).contains(v),
         "msg" => d.part(1).split(' ').any(|m| m.strip_prefix("msg-") == Some(v.trim_start_matches("msg-"))),
+        // Which part the words matched is known where they are looked for (`search`).
+        "in" => if WAYS.iter().any(|(w, _)| *w == v) { true } else { return bad("the parts are title, message, worker, file and other") },
         "sha" => d.part(1).split(' ').any(|s| s.trim_start_matches("commit/").starts_with(v)),
         _ => true,
     })
@@ -674,7 +684,7 @@ fn hit(d: &Doc, w: &Word, end: usize) -> Option<(i32, usize)> {
     let part = d.part_at(m.start());
     let b = d.text.as_bytes();
     let (starts, ends) = (m.start() == 0 || !b[m.start() - 1].is_ascii_alphanumeric(), m.end() >= b.len() || !b[m.end()].is_ascii_alphanumeric());
-    let weight = [60, 90, 40, 45, 50, 30, 30, 50, 60, 35, 35, 50, 25, 15, 12][part.min(ELSEWHERE)];
+    let weight = [60, 90, 55, 50, 52, 30, 30, 50, 60, 35, 35, 50, 25, 15, 12][part.min(ELSEWHERE)];
     Some((weight + i32::from(starts) * 15 + i32::from(starts && ends) * 25, part))
 }
 
@@ -683,7 +693,8 @@ fn hit(d: &Doc, w: &Word, end: usize) -> Option<(i32, usize)> {
 fn snippet(d: &Doc, x: &Index, w: &Word, part: usize, whole: bool) -> Option<Value> {
     let kept: String;
     let whole: &str = match part {
-        0 | 4 | 5 | 6 => return None,
+        // On the row already, so its name is enough.
+        0 | 4 | 5 | 6 => return Some(json!({"in": PARTS[part].1, "text": ""})),
         2 | ELSEWHERE => { kept = d.keys.iter().filter_map(|k| x.said.get(k)).filter(|s| whole || s.worker == d.worker).map(|s| s.text.as_str()).find(|t| t.to_ascii_lowercase().contains(&w.text))?.to_string(); &kept }
         _ => d.part(part),
     };
@@ -786,13 +797,22 @@ pub(crate) fn search(x: &Index, who: &Who, q: &str, fixed: &[(String, String)], 
     let mut keep = |d: &Doc, f: &[(String, String)]| f.iter().all(|(k, v)| passes(d, k, v, &look).unwrap_or_else(|e| { if !errors.contains(&e) { errors.push(e); } false }));
     // Words first when there are any: they cut the most.
     let mut found: Vec<(i32, &Doc)> = Vec::new();
+    // Counted before `in:` narrows, so each count is what choosing it would list.
+    let mut ways = [0usize; WAYS.len()];
+    let only: Vec<&str> = ask.filters.iter().filter(|(k, _)| k == "in").map(|(_, v)| v.as_str()).collect();
     let empty = words.is_empty() && ask.filters.is_empty() && how.base.is_empty();
     if !empty {
         for d in &mine {
-            let score = words.iter().try_fold(0, |sum, w| hit(d, w, end(d)).map(|h| sum + h.0));
-            if let Some(score) = score.filter(|_| keep(d, &filters)) {
-                found.push((score, d));
+            // The least telling word decides how it matched: two words, one only in a path, is a path.
+            let score = words.iter().try_fold((0, i32::MAX, 0), |(sum, low, part), w| hit(d, w, end(d)).map(|h| if h.0 < low { (sum + h.0, h.0, h.1) } else { (sum + h.0, low, part) }));
+            let Some((score, _, part)) = score.filter(|_| keep(d, &filters)) else { continue };
+            if !words.is_empty() {
+                ways[way(part)] += 1;
+                if only.iter().any(|v| *v != WAYS[way(part)].0) {
+                    continue;
+                }
             }
+            found.push((score, d));
         }
     }
     // Best match first; between equals, what waits longest, then the newest of what is done.
@@ -810,6 +830,7 @@ pub(crate) fn search(x: &Index, who: &Who, q: &str, fixed: &[(String, String)], 
     let mut out = json!({
         "measured": true, "n_considered": mine.len(), "q": q, "total": found.len(), "searched": searched, "words": ask.words, "unknown": ask.unknown, "errors": errors,
         "suggest": suggest(q, &mine, who),
+        "ways": WAYS.iter().zip(ways).filter(|(_, n)| *n > 0).map(|((k, name), n)| json!({"in": k, "name": name, "n": n})).collect::<Vec<_>>(),
     });
     // The strip counts the same things the search behind each count lists.
     let held = settle(fixed.to_vec(), now);
@@ -1161,6 +1182,30 @@ mod tests {
         assert_eq!(ask_as(&x, &me, "kanban worker:mobile-app")["closest"]["left_out"], json!(["worker:mobile-app"]));
         assert_eq!(ask_as(&x, &me, "zebra")["closest"], Value::Null);
         assert!(ask_as(&x, &me, "older:soon")["errors"][0].as_str().is_some_and(|e| e.contains("30m")));
+    }
+
+    #[test]
+    fn a_result_says_what_it_matched_and_can_be_narrowed_to_it() {
+        let (x, me) = (sample(), Viewer::everyone());
+        let ways = |v: &Value| v["ways"].as_array().into_iter().flatten().map(|w| (w["in"].as_str().unwrap_or("").to_string(), w["n"].as_u64().unwrap_or(0))).collect::<Vec<_>>();
+        // "board" is in one title and its message's card; "notes" only in a path; "cloud" is a worker.
+        let v = ask_as(&x, &me, "board");
+        assert_eq!(v["groups"][0]["rows"][0]["matched"][0], json!({"in": "title", "text": ""}));
+        assert_eq!(ways(&ask_as(&x, &me, "index.html")), [("file".to_string(), 1)]);
+        let all = ask_as(&x, &me, "cloud");
+        assert!(ways(&all).iter().any(|w| w.0 == "worker"), "{:?}", ways(&all));
+        for (k, n) in ways(&all) {
+            let one = ask_as(&x, &me, &format!("cloud in:{k}"));
+            assert_eq!(one["total"], json!(n), "in:{k} lists what its count says");
+            assert_eq!(ways(&one), ways(&all), "and the other counts stay");
+        }
+        assert_eq!(ways(&all).iter().map(|w| w.1).sum::<u64>(), all["total"].as_u64().unwrap_or(0), "the counts add up");
+        // Two words, one of them only in a path: found by a path.
+        assert_eq!(ways(&ask_as(&x, &me, "sheet index.html")), [("file".to_string(), 1)]);
+        assert!(ask_as(&x, &me, "cloud in:nowhere")["errors"][0].as_str().unwrap_or("").contains("the parts are title"));
+        // A title, a message and a worker lead a path, whatever is newer.
+        let score = |q: &str, id: &str| { let w = Word { text: q.into(), find: regex::Regex::new(q).unwrap() }; x.docs.iter().find(|d| d.id.contains(id)).and_then(|d| hit(d, &w, d.text.len())).map_or(0, |h| h.0 / 20) };
+        assert!(score("sheet", "abc2").min(score("kanban", "abc1")).min(score("cloud", "abc1")) > score("index", "abc2"));
     }
 
     #[test]

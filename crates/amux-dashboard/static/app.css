@@ -13638,6 +13638,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .pipe-phase.bad b { color:var(--red); } .pipe-phase.none { color:var(--dim); }
 .pipe-wait-row.btn { display:flex; justify-content:flex-start; gap:var(--space-3); width:100%; height:auto; min-height:44px; padding:var(--space-2) 0; border:0; border-top:1px solid var(--border); border-radius:0; background:none; color:var(--text); font-size:var(--fs-md); font-weight:400; text-align:left; white-space:normal; }
 .pipe-wait-row > span:last-child, .pipe-line > span:last-child:not(.pipe-grow) { text-align:right; }
+.pipe-ways { align-items:center; } .pipe-ways > span:first-child { flex:0 0 auto; }
 .pipe-by { display:flex; gap:var(--space-1); overflow-x:auto; padding-bottom:var(--space-1); }
 .pipe-by .btn { flex:0 0 auto; min-height:44px; border-color:transparent; background:none; color:var(--dim); } .pipe-by .btn[aria-pressed="true"] { background:var(--bg-inset); color:var(--text); font-weight:600; }
 .pipe-review { display:inline-flex; flex-wrap:wrap; align-items:center; gap:0 var(--space-1); font-size:var(--fs-md); } .pipe-review.old { color:var(--dim); }
