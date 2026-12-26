@@ -142,7 +142,8 @@ file another worker has open with unlanded changes. Old data is kept until the o
 
 ## Security conditions
 
-From `mixpeek-security`'s review of this plan, 2026-12-26. All were accepted. Each is part of its step's
+From `mixpeek-security`'s review of this plan, 2026-12-26. All were accepted, and it confirmed the text the
+same day, which released its two holds. Each is part of its step's
 finish line, and each is a test, not a promise.
 
 | Step | Verdict | Conditions |
@@ -150,17 +151,17 @@ finish line, and each is a test, not a promise.
 | 0 | Approved | "Attack tests that cannot pass by accident", below |
 | 1 | Approved with conditions | "One door", below |
 | 2 | Approved with conditions | "Retiring an old check", below. The land waits for the blind test of the held branch |
-| 3 | Approved to build | Moving a built-in feature or live data is **held** until the review confirms the never-move list and the app-table rule below |
+| 3 | Approved to build | Built-in features may move under the never-move list and the app-table rule below. A live-data switch still needs the owner's yes |
 | 4 | Approved with a condition | Craft has its own origin before rooms go live. Room messages are checked against a schema, capped in size and never HTML |
 | 5 | Approved to build | The credential proxy and the escape suite are reviewed before live |
 | 6 | Approved with a condition | Previews follow "Copies of real data", below |
-| 7 | **Held** | Until the review confirms the offline token rules below |
+| 7 | Approved with conditions | "Offline tokens", below |
 | 8 | Approved with a condition | Exported media names the workspace. People's names are off unless the owner turns them on; worker names and internal ids stay out |
 | 9 | Approved with a condition | Replay data stays in the workspace and drops message bodies unless the owner allows them. A proposed fork never widens a grant |
 
 **One door (1).** The server strips every identity header from an incoming request and adds back only what
 it proved. The proven-caller type has no public constructor and cannot be read from a request body. CI
-counts direct header reads, and the count may only fall. A request that proves nothing is anonymous and
+counts direct header reads, and identity headers that internal callers set. Neither count may rise. A request that proves nothing is anonymous and
 gets health alone; before the door ships, every internal caller that needs a token is listed and given
 one. The cloud gateway's word on who a person is must be a signed statement, checked on every request,
 and refused when it cannot be checked.
@@ -169,9 +170,10 @@ and refused when it cannot be checked.
 logs disagreements, without data; then both must allow, and a refusal by either wins; then the old check
 is deleted, after a week of real traffic with no disagreement. First, a table here names each of the 24
 families, its extra conditions and the named, tested rule that replaces each. **That table is not written
-yet, and no family moves before it is.**
+yet. No family moves, and phase one does not start, before `mixpeek-security` has reviewed it.**
 
-**Never moves into a table a grant can reach (3):** vault values and keys; owner proof; worker, session
+**Never moves into a table a grant can reach (3):** vault values and keys; the key that signs
+ledger checkpoints, which stays in a key service and off the disk; owner proof; worker, session
 and access tokens; mail and connector tokens; payment and card data; held outbound messages and approval
 records; the boundary registry and guard settings; and the ledger, where no grant can change or delete a
 row, the owner's included. They stay in server-only stores that no grant type can name. The CRM starts
@@ -182,7 +184,8 @@ default. The migration prints grants before and after for each table, and a test
 of the same owner is refused.
 
 **Forks (3).** A fork keeps its link to the source and is read through both: the holder's rights now and the
-source's row, column and history rules. Losing the source ends the fork's view of those rows.
+source's row, column and history rules. Losing the source ends the fork's view of those rows. An
+export of a fork, or a copy made from it, passes the same check.
 
 **Copies of real data (every replacement, 6).** The new path never writes to production. One switch cuts
 every outside effect (messages, webhooks, payments, schedules, worker wakes), with a test that a send
