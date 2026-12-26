@@ -94,14 +94,16 @@ context, change permissions, send prompts, or trigger boards. Preserve owner inp
 receipts and message history. Explicit owner queuing is transport only. Isolation overrides
 stale worker metadata; a restarted raw CLI must not inherit harness routing.
 
-Four owner-configured exceptions reach isolated workers: their schedules, the goal keeper
+Five owner-configured exceptions reach isolated workers: their schedules, the goal keeper
 continuing an owner-set Claude Code `/goal` that is not met (`AMUX_GOAL_CONTINUE=0` opts out),
+the one resume a worker gets when a restart cut off its turn or killed the background tasks it
+was waiting on (`api/restart_resume.rs`, owner MSG-167612, `AMUX_RESTART_RESUME=0` opts out),
 and the worker boundaries in `boundaries.toml` (payments, email, credentials, resources, the
 subagent cap), whose guard refuses the same tool calls for isolated workers
 (`apply_to_isolated = false` opts out). The guard knows an isolated worker by
 `AMUX_ISOLATED_WORKER`. A refusal injects no prompt and routes nothing.
 
-The fourth is the continuation of the owner's own request (guard `auto-resume:`; owner,
+The fifth is the continuation of the owner's own request (guard `auto-resume:`; owner,
 2026-12-26: "it gets done no matter what. Scratch workers or named workers"): after a usage
 limit, an API error, an account change, a CLI that died inside its turn, or commits left off
 main. `AMUX_AUTO_RESUME=0` turns it off at any scope. A worker's message to itself is its own

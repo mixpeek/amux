@@ -239,6 +239,13 @@ async fn tell_cut_off(state: &crate::api::AppState) {
         let was = c.then;
         let to = then(c, booted, now, hosts(&format!("amux-{}", c.name)), last);
         if to == was { continue }
+        // The start already told it, with what it lost (`restart_resume`): one message.
+        if to == Then::Told && crate::api::restart_resume::spoke_since(state, &c.name, booted as f64).await {
+            c.then = to;
+            tracing::info!(session = %c.name, measured = true, n_considered = 1, verdict = "cut_off_told_by_restart_resume",
+                "a worker the restart cut off was already told by its start; no second message");
+            continue;
+        }
         if to == Then::Told {
             let clock = |t: i64| chrono::DateTime::from_timestamp(t, 0).map_or(String::new(), |d| d.with_timezone(&chrono::Local).format("%H:%M").to_string());
             let text = format!("The machine restarted at {} and cut off your turn; your last action was at {}. A command, a commit or a push from just before may be half done: check, then go on from there. If nothing was left to do, say so in one line.", clock(booted), clock(c.at));

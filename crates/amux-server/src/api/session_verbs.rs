@@ -15523,9 +15523,16 @@ pub(crate) fn is_schedule_guard(guard: &str) -> bool {
 /// `signals::OWN_SEND_GUARD`); a peer's subscription stays automation. So does
 /// the continuation of the owner's own request after an infrastructure stop
 /// (`auto-resume:`, owner 2026-12-26: "it gets done no matter what. Scratch workers
-/// or named workers"); `AMUX_AUTO_RESUME=0` turns that off at any scope.
+/// or named workers"); `AMUX_AUTO_RESUME=0` turns that off at any scope. So does
+/// the one resume a worker gets when a restart cut off its work (owner,
+/// MSG-167612: "these should all resume automatically", said of an isolated
+/// worker; `restart_resume`).
 pub(crate) fn is_owner_configured_guard(guard: &str) -> bool {
-    is_schedule_guard(guard) || guard.starts_with("goal:") || guard.starts_with("auto-resume:") || guard == super::signals::OWN_SEND_GUARD
+    is_schedule_guard(guard)
+        || guard.starts_with("goal:")
+        || guard.starts_with("auto-resume:")
+        || guard == super::signals::OWN_SEND_GUARD
+        || guard.starts_with(super::restart_resume::GUARD_PREFIX)
 }
 
 pub(crate) async fn deliver_automated(
@@ -18971,13 +18978,15 @@ async fn start_session_inner(
         return (false, "invalid session name".into());
     }
     let caller = START_CALLER.try_with(|c| *c).unwrap_or("unattributed");
-    if AUTOMATED_START_CALLERS.contains(&caller)
-        && state
-            .store
-            .read()
-            .ok()
-            .is_some_and(|conn| crate::runtime_jobs::board_drive::owner_stopped(&conn, name))
-    {
+    // Read before this start records session.started, which clears it: the
+    // restart resume must not restart a turn the owner stopped on purpose.
+    let launch_at = now_f64();
+    let owner_stopped_at_start = state
+        .store
+        .read()
+        .ok()
+        .is_some_and(|conn| crate::runtime_jobs::board_drive::owner_stopped(&conn, name));
+    if AUTOMATED_START_CALLERS.contains(&caller) && owner_stopped_at_start {
         tracing::info!(session = name, caller, measured = true, n_considered = 1,
             verdict = "owner_stop_held",
             "automated start refused: the owner stopped this worker and nobody has started it since");
@@ -19490,6 +19499,9 @@ async fn start_session_inner(
     // lookup Python layers on top needs its session-name index, which is a
     // coexistence gap — a stale UUID still falls back to a fresh --name start.
     let mut session_flag = String::new();
+    // The transcript a resumed Claude conversation continues, read after the
+    // launch by `restart_resume` (records it wrote before `launch_at`).
+    let mut restart_transcript: Option<PathBuf> = None;
     if !skip_conv_id && provider == "claude" {
         let mut conv_id = meta_str(&meta, "cc_conversation_id");
         let mut resumable = false;
@@ -19512,6 +19524,9 @@ async fn start_session_inner(
             resumable = resumable_conversation(name, &projects, &work_dir, &conv_id);
         }
         session_flag = claude_session_flag(name, &conv_id, resumable);
+        if session_flag.contains("--resume") {
+            restart_transcript = find_conversation_jsonl(&projects, &conv_id);
+        }
         let lost = if theirs.is_some() && !resumable { Some("conversation_of_another_worker") }
             else { conversation_lost_reason(&conv_id, resumable, meta_i64(&meta, "start_count")) };
         note_conversation_lost(name, &mut meta, lost);
@@ -20982,13 +20997,33 @@ async fn start_session_inner(
             "started, but durable resume context is unresolved".into(),
         );
     };
+    let mut board_resume_queued = false;
     if let Some(context) =
         context.filter(|_| !isolated)
     {
-        if let Err(error) = enqueue_generation_resume(state, &context, generation, &reason).await {
-            tracing::warn!(session = name, %error, generation, verdict = "swap_resume_enqueue_failed",
-                "worker started; recovery remains pending for the next board-drive retry");
+        match enqueue_generation_resume(state, &context, generation, &reason).await {
+            Ok(_) => board_resume_queued = true,
+            Err(error) => tracing::warn!(session = name, %error, generation, verdict = "swap_resume_enqueue_failed",
+                "worker started; recovery remains pending for the next board-drive retry"),
         }
+    }
+    // A resumed conversation whose last turn was cut off, or was waiting on
+    // background tasks the dead CLI took with it, gets one resume prompt
+    // (MSG-167612). Every resumed start logs its verdict.
+    if session_flag.contains("--resume") {
+        super::restart_resume::after_start(
+            state,
+            name,
+            restart_transcript.as_deref(),
+            super::restart_resume::StartFacts {
+                owner_stopped: owner_stopped_at_start,
+                board_resume_queued,
+                carries_message: !launch_prompt.is_empty() || caller == "send-boot",
+                launch_at,
+                ..Default::default()
+            },
+        )
+        .await;
     }
     // Standing instruction re-send (py:24833). Board digest briefing: gap.
     let instr = meta_str(&load_meta(name), "instructions")

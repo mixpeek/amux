@@ -115,10 +115,16 @@ pub(crate) fn live_background_tasks(records: &[Value], now: f64) -> Vec<String> 
         } else {
             None
         };
+        // One envelope can end several tasks: after a restart Claude Code
+        // writes a single `stopped` notification listing every orphaned
+        // task id (MSG-167612). Reading only the first id left the rest live
+        // forever.
         for b in body.iter().flat_map(|b| block.find_iter(b)) {
             let b = b.as_str();
-            if let (Some(id), true) = (id_of.captures(b).and_then(|c| c.get(1)), terminal.is_match(b)) {
-                live.remove(id.as_str());
+            if terminal.is_match(b) {
+                for id in id_of.captures_iter(b).filter_map(|c| c.get(1)) {
+                    live.remove(id.as_str());
+                }
             }
         }
     }
@@ -368,6 +374,15 @@ mod tests {
         let done = json!({"type":"queue-operation","operation":"enqueue","content":
             "<task-notification>\n<task-id>bny98r9qg</task-id>\n<status>completed</status>\n</task-notification>"});
         assert!(live_background_tasks(&[bash, done], now).is_empty());
+    }
+
+    #[test]
+    fn one_stopped_notification_ends_every_task_it_lists() {
+        let a = json!({"type":"user","timestamp":"2026-12-26T07:00:00Z","toolUseResult":{"backgroundTaskId":"btbqzqtd0"}});
+        let b = json!({"type":"user","timestamp":"2026-12-26T07:01:00Z","toolUseResult":{"backgroundTaskId":"b4d4840vi"}});
+        let orphan = json!({"type":"queue-operation","operation":"enqueue","content":
+            "<task-notification>\n<task-id>btbqzqtd0</task-id>\n<task-id>b4d4840vi</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>\n<summary>2 background shell command tasks didn't finish before the previous session ended.</summary>\n</task-notification>"});
+        assert!(live_background_tasks(&[a, b, orphan], 1_798_270_000.0).is_empty());
     }
 
     #[test]
