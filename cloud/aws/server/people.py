@@ -227,13 +227,13 @@ class People:
             self.member(e, scope)
             if e.split("@")[1] not in self.config()[1]:
                 pw = one_time()
-                self.fresh(e, pw)
-        except Exception:   # nobody saw a password, so nobody was added: the same request can be made again
+                self.fresh(e, pw, mail=True)   # Cognito sends it to them: whoever adds a person never sees their password
+        except Exception:   # no email went, so nobody was added: the same request can be made again
             self.door({k: v for k, v in self.tokens().items() if k != e})
             raise
         self.save(e, scope=scope, by=by, at=int(time.time()), off=False, unfinished=[])
-        say("person_added", email=e, scope=scope, by=by, how="password" if pw else "company")
-        return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": self.days} if pw else {})}
+        say("person_added", email=e, scope=scope, by=by, how="emailed" if pw else "company")
+        return {"email": e, "how": "emailed" if pw else "company", **({"days": self.days} if pw else {})}
 
     def fresh(self, e, pw, mail=False):
         """A sign-in made anew: a password that works once, and no authenticator. Cognito goes on asking for one that was

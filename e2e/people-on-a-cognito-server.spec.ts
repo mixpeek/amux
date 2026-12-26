@@ -1,7 +1,6 @@
 import { test, expect, allowUnusedRoute } from './fixtures';
 
 // Team settings on a server whose sign-in is its cloud's: api/org_people.rs and cloud/aws/server/people.py.
-const PW = 'aB3-aB3-aB3-aB3-aB3-';
 const people = [
   { email: 'boss@acme.example', owner: true, scope: '', how: 'company', state: 'active', added_by: '', added_at: 0 },
   { email: 'dana@broker.example', owner: false, scope: 'group:ops', how: 'password', state: 'invited', added_by: 'Boss', added_at: 1 },
@@ -16,7 +15,7 @@ async function open(page: any, answer: any) {
   await page.route('**/api/org/people**', (r: any) => {
     if (r.request().method() === 'GET') return r.fulfill({ json: answer });
     asked.push([decodeURIComponent(new URL(r.request().url()).pathname), r.request().postDataJSON()]);
-    return r.fulfill({ json: { ok: true, email: 'new@broker.example', how: 'password', one_time_password: PW, days: 5 } });
+    return r.fulfill({ json: { ok: true, email: 'new@broker.example', how: 'emailed', days: 5 } });
   });
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
@@ -25,7 +24,7 @@ async function open(page: any, answer: any) {
   return asked;
 }
 
-test('a person is added with a password shown once, and turned off again', async ({ page }) => {
+test('a person is invited by email, and turned off again', async ({ page }) => {
   const asked = await open(page, { ok: true, people, company_domains: ['acme.example'] });
   const list = page.locator('#settings-members-list');
   await expect(list.locator('.person-row')).toHaveCount(3);
@@ -49,11 +48,12 @@ test('a person is added with a password shown once, and turned off again', async
   await expect(page.locator('#team-scope-error')).toHaveText('Choose a team');
   await page.locator('#person-team').selectOption('t1');
   await page.locator('#person-save').click();
-  await expect(page.locator('#person-once')).toHaveValue(PW);
+  await expect(page.locator('.amux-workspace-dialog')).toContainText('Invite sent');
+  await expect(page.locator('.amux-workspace-dialog'), 'whoever invites never sees a password').toContainText('Nobody here sees it');
   await expect(page.locator('.amux-workspace-dialog'), 'the server says how long, not the page').toContainText('within 5 days');
   expect(asked[1]).toEqual(['/api/org/people', { email: 'new@broker.example', team_id: 't1', grant_host_access: false }]);
   await page.locator('#person-done').click();
-  await expect(page.locator('#person-once')).toHaveCount(0);
+  await expect(page.locator('.amux-workspace-dialog')).toHaveCount(0);
   await expect(list.locator('.person-row').first(), 'back in Settings, with the list').toBeVisible();
 });
 

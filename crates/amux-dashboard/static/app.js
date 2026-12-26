@@ -80658,19 +80658,12 @@ function openAddPerson(email) {
 }
 // How long it works is the server's to say; one that does not say it is not guessed for.
 function _personDays(d) { const n = Number(d.days); return n > 0 ? ', within ' + n + (n === 1 ? ' day' : ' days') : ''; }
-// The password is in this answer and nowhere else.
 function _personAdded(modal, d) {
-  const body = d.one_time_password
-    ? `<p class="person-sub">Give this password to ${esc(d.email)} yourself, by phone or in person if you can. It is shown once and works for one sign-in${_personDays(d)}.</p>
-       <div class="person-foot"><input class="input person-once" id="person-once" readonly value="${esc(d.one_time_password)}" aria-label="One-time password"><button class="btn primary" id="person-copy">Copy</button></div>`
-    : d.how === 'emailed' ? `<p class="person-sub">${esc(d.email)} gets an email with a password that works once${_personDays(d)}. Nobody here sees it. They choose their own when they sign in, and set up their authenticator app.</p>`
-    : `<p class="person-sub">${esc(d.email)} can sign in now with their company account.</p>`;
-  modal.firstElementChild.innerHTML = `<h3>${d.one_time_password ? 'One-time password' : d.how === 'emailed' ? 'New password sent' : 'Person added'}</h3>${body}
+  const body = d.how === 'emailed'
+    ? `<p class="person-sub">${esc(d.email)} gets an email with the link and a password that works once${_personDays(d)}. Nobody here sees it. They choose their own when they sign in, and set up an authenticator app.</p>`
+    : `<p class="person-sub">${esc(d.email)} can sign in now with their company account. Send them the address below: no email goes out.</p>`;
+  modal.firstElementChild.innerHTML = `<h3>${d.how !== 'emailed' ? 'Person added' : d.again ? 'New password sent' : 'Invite sent'}</h3>${body}
     <p class="person-sub">They open ${esc(location.origin)}</p><div class="amux-modal-foot"><button class="btn" id="person-done" onclick="_personDone(this)">Done</button></div>`;
-  modal.querySelector('#person-copy')?.addEventListener('click', async e => {
-    const i = modal.querySelector('#person-once'); i.select();
-    e.target.textContent = await navigator.clipboard.writeText(i.value).then(() => 'Copied', () => 'Select and copy');
-  });
 }
 function _personDone(btn) { btn.closest('.amux-workspace-dialog').remove(); toggleSettings(); loadTeamSection(); }
 async function personDo(btn) {
@@ -80683,7 +80676,7 @@ async function personDo(btn) {
   const d = await _personAsk('/' + encodeURIComponent(email) + '/' + op);
   btn.disabled = false;
   if (d.error) { showToast(d.error); return; }
-  if (op === 'reset') { closeSettings(); _personAdded(_workspaceAccessModal('<div></div>'), d); return; }
+  if (op === 'reset') { closeSettings(); _personAdded(_workspaceAccessModal('<div></div>'), {...d, again: true}); return; }
   showToast(op === 'off' ? email + ' is turned off' : email + ' is turned on');
   loadTeamSection();
 }

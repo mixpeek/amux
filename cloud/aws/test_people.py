@@ -50,16 +50,18 @@ class Tests(unittest.TestCase):
     def door(self): return dict(x.split() for x in (self.t / "door/members").read_text().splitlines())
     def state(self, e): return next(x for x in self.p.answer({"op": "list"})["people"] if x["email"] == e)["state"]
 
-    def test_a_person_with_a_password_is_added_once_and_shown_it_once(self):
+    def test_a_person_with_a_password_is_added_once_and_emailed_it(self):
+        sent = []; real = self.c.admin_create_user; self.c.admin_create_user = lambda **k: (sent.append(k), real(**k))[1]
         r = self.p.answer({"op": "add", "email": " Sam@Broker.example ", "scope": "group:ops", "by": "boss"})
-        pw = r["one_time_password"]; self.assertEqual((r["email"], len(pw), r["how"]), ("sam@broker.example", 20, "password"))
+        self.assertEqual(r, {"ok": True, "email": "sam@broker.example", "how": "emailed", "days": self.p.days} if "ok" in r else {"email": "sam@broker.example", "how": "emailed", "days": self.p.days})
+        pw = sent[0]["TemporaryPassword"]; self.assertEqual((len(sent), len(pw), sent[0]["DesiredDeliveryMediums"], "MessageAction" in sent[0]), (1, 20, ["EMAIL"], False)); self.assertNotIn(pw, repr(r))
         self.assertIn("sam@broker.example", self.door()); self.assertIn("old@other.example", self.door()); self.assertEqual(self.state("sam@broker.example"), "invited")
         self.assertNotIn(pw, Path(P.FILE).read_text()); self.assertEqual(os.stat(P.FILE).st_mode & 0o777, 0o600)
         self.no("here already", op="add", email="sam@broker.example", scope="global", by="boss")
 
     def test_a_colleague_at_the_company_gets_no_password(self):
         r = self.p.answer({"op": "add", "email": "pat@acme.example", "scope": "global", "by": "boss"})
-        self.assertEqual((r["how"], "one_time_password" in r, self.c.u), ("company", False, {}))
+        self.assertEqual((r["how"], "days" in r, self.c.u), ("company", False, {}))
         self.no("their company resets it", op="reset", email="pat@acme.example", by="boss")
 
     def test_turning_someone_off_ends_what_they_have_open_everywhere(self):
@@ -72,7 +74,7 @@ class Tests(unittest.TestCase):
 
     def test_a_lost_phone_means_a_new_password_and_a_new_authenticator(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); self.c.u["sam@broker.example"]["UserStatus"] = "CONFIRMED"; self.assertEqual(self.state("sam@broker.example"), "active")
-        r = self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"}); (who, pw), = self.c.mailed
+        r = self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"}); _, (who, pw) = self.c.mailed   # the invite, then this
         self.assertEqual((r, who, len(pw)), ({"ok": True, "email": "sam@broker.example", "how": "emailed", "days": 3}, "sam@broker.example", 20))
         self.assertNotIn(pw, json.dumps(r) + Path(P.FILE).read_text(), "whoever asked for the reset could sign in as them")
         self.assertEqual(self.c.calls, [("out", "sam@broker.example"), ("gone", "sam@broker.example")]); self.assertEqual(self.state("sam@broker.example"), "invited")
@@ -138,7 +140,7 @@ class Tests(unittest.TestCase):
         real, self.c.admin_create_user = self.c.admin_create_user, lambda **k: (_ for _ in ()).throw(OSError("network"))
         with self.assertRaises(OSError): self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"})
         self.assertNotIn("sam@broker.example", self.door()); self.c.admin_create_user = real
-        self.assertEqual(len(self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"})["one_time_password"]), 20)
+        self.assertEqual(self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"})["how"], "emailed")
 
     def test_after_a_restore_whoever_cognito_has_off_is_off(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); self.c.add("old", "old@other.example", "CONFIRMED", enabled=False)

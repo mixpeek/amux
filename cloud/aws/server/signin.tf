@@ -21,10 +21,10 @@ resource "aws_cognito_user_pool" "people" {
   sign_in_policy { allowed_first_auth_factors = ["PASSWORD"] }
   admin_create_user_config {
     allow_admin_create_user_only = true
-    # Sent when somebody's sign-in is made anew (people.py reset). Cognito puts the two in the braces in.
+    # Sent when a person is added and when their sign-in is made anew (people.py). Cognito puts the two in the braces in.
     invite_message_template {
-      email_subject = "Your new sign-in for ${var.domain}"
-      email_message = "A new sign-in was made for you at https://${var.domain}, and your old password and authenticator app no longer work there.<br><br>Sign in as {username} with this password: {####}<br><br>It works once, for ${local.password_days} days. You then choose your own password and set up your authenticator app. If you did not ask for this, tell the person who runs that server."
+      email_subject = "Your sign-in for ${var.domain}"
+      email_message = replace(templatefile("${path.module}/invite.html.tftpl", { domain = var.domain, days = local.password_days }), "\n", "")
       sms_message   = "Your username is {username} and your password is {####}"
     }
   }
@@ -162,7 +162,23 @@ locals {
 }
 
 resource "aws_cognito_managed_login_branding" "people" {
-  user_pool_id                = aws_cognito_user_pool.people.id
-  client_id                   = local.client_id
-  use_cognito_provided_values = true # with no style at all the page answers an error
+  user_pool_id = aws_cognito_user_pool.people.id
+  client_id    = local.client_id
+  # amux's own sign-in page (cloud/desktop/door.py draws the same one): made by signin-look/make.py.
+  settings = file("${path.module}/signin-look/look.json")
+  dynamic "asset" {
+    for_each = { LIGHT = "logo-light.svg", DARK = "logo-dark.svg" }
+    content {
+      category   = "FORM_LOGO"
+      color_mode = asset.key
+      extension  = "SVG"
+      bytes      = filebase64("${path.module}/signin-look/${asset.value}")
+    }
+  }
+  asset {
+    category   = "FAVICON_SVG"
+    color_mode = "DYNAMIC"
+    extension  = "SVG"
+    bytes      = filebase64("${path.module}/signin-look/favicon.svg")
+  }
 }
