@@ -12815,6 +12815,10 @@ html.boot-peek-pending #session-view, html.boot-peek-pending .tab-bar-outer, htm
    its conversation instead (_homeHeldDraftHtml). */
 body.intent-simple .header-row, body.intent-simple #no-apikey-banner, body.intent-simple #chrome-tabs-bar,
 body.intent-simple #email-approvals-banner { display: none !important; }
+/* Settings lives in the header, so the header is there for as long as Settings is open. */
+body.intent-simple .header-row:has(#settings-menu.open) { display: flex !important; }
+.view-me { border-top: 1px solid var(--border); padding-top: var(--space-2-5); }
+.ws-me-line { min-width: 0; overflow-wrap: anywhere; }
 body.intent-simple .tab-bar > button:not(#tab-sessions):not(#tab-everything):not(.tab-shown):not(.active) { display: none !important; }
 body:not(.intent-simple) #tab-everything { display: none; }
 body.intent-simple .tab-customize-wrap { display: none !important; }

@@ -9708,6 +9708,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_viewSettings": {
+      "kind": "command._viewSettings",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_viewToggle": {
       "kind": "command._viewToggle",
       "feedback_required": true,

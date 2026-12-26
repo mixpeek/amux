@@ -62,6 +62,16 @@ test('a new person meets Workers and More, and adds tabs one at a time', async (
     expect(bar && bar.height).toBeLessThanOrEqual(56);
   }
 
+  // The short view has no header and no side nav: who is signed in, Settings and signing out are in More.
+  await page.locator('#tab-everything').click();
+  await expect(dialog.locator('.view-me')).toContainText(/owner|member/i);
+  await expect(dialog.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#settings-team-section')).toBeVisible();
+  await page.evaluate(() => (window as any).closeSettings());
+  await expect(page.locator('.header-row')).toBeHidden();
+
   // Everything: simple mode ends, and stays ended.
   await page.locator('#tab-everything').click();
   await page.locator('.view-preset[data-preset="everything"]').click();

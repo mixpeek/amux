@@ -15812,7 +15812,18 @@ function _viewRender() {
     <h4>In your bar</h4><div class="view-chips">${VIEW_TABS.filter(id => document.getElementById('tab-' + id)).map(chip).join('')}</div>
     ${all ? '<p class="ui-help">Every tab is showing. Pick Results or Builder to choose your own.</p>' : `<details class="view-more"><summary>${rest.length} more, for advanced use</summary><div class="view-chips">${rest.map(chip).join('')}</div></details>`}
     <div class="view-foot">${_view.darkMode ? `<div class="view-look" role="radiogroup" aria-label="Look"><button class="view-chip" role="radio" aria-checked="${light}" onclick="_viewLook(true)">Light</button><button class="view-chip" role="radio" aria-checked="${!light}" onclick="_viewLook(false)">Dark</button></div>` : '<span></span>'}
-      <button class="btn" onclick="_viewYaml()">Edit as YAML</button></div>`;
+      <button class="btn" onclick="_viewYaml()">Edit as YAML</button></div>
+    ${_viewMeHtml()}`;
+}
+// The short view draws no header and no side nav, so this is where a person sees who they are, opens Settings and signs out.
+function _viewMeHtml() {
+  const [who, role] = _wsWho();
+  return `<div class="view-foot view-me"><div class="ws-me-line"><b>${esc(who)}</b> <span class="ui-help">${esc(role)}</span></div><span class="fac-btns"><button class="btn" onclick="_viewSettings()">Settings</button><button class="btn" onclick="_connectionSignOut()">Sign out</button></span></div>`;
+}
+function _viewSettings() {
+  _moreClose();
+  if (!document.getElementById('settings-menu').classList.contains('open')) toggleSettings();
+  _settingsTab('account');
 }
 async function _viewPreset(k) {
   const p = VIEW_PRESETS[k];

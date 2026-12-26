@@ -9,7 +9,7 @@ if [[ "$(id -u)" != 0 || ! -e /.dockerenv ]]; then echo "not run: needs root in 
 for c in ufw iptables ip squid python3 setpriv; do command -v $c >/dev/null || { echo "not run: $c is missing in the container"; exit 2; }; done
 HERE="$(cd "$(dirname "$0")" && pwd)"; SUT=/root/egress.sh; cp "${1:-$HERE/egress.sh}" $SUT
 S=/usr/local/sbin; T=/srv/t; mkdir -p $T /etc/amux; chmod 755 $T
-id amux >/dev/null 2>&1 || useradd -m amux; id amux-door >/dev/null 2>&1 || useradd -r amux-door
+id amux >/dev/null 2>&1 || useradd -m amux; id amux-door >/dev/null 2>&1 || useradd -r amux-door; id caddy >/dev/null 2>&1 || useradd -r caddy
 cannot() { echo "CANNOT JUDGE: $*"; exit 2; }
 
 ip link set lo up
@@ -127,7 +127,10 @@ ok "a worker's name lookup" '! as amux -c "import socket; socket.getaddrinfo(\"s
 sleep 0.4; ok "a worker's packet left the machine, or its question did" '[[ ! -s $T/left && ! -s $T/asked ]]'
 got=$(as amux $T/connect.py 127.0.0.1 9999); ok "a worker cannot reach this machine's own services" '[[ "$got" == "open HELLO" ]]'
 got=$(as amux $T/connect.py 127.0.0.1 8890); ok "a worker reaches the sign-in door, which believes its caller" '[[ "$got" == refused* ]]'
-got=$(as nobody $T/connect.py 127.0.0.1 8890); ok "Caddy cannot reach the sign-in door" '[[ "$got" == "open HELLO" ]]'
+got=$(as nobody $T/connect.py 127.0.0.1 8890); ok "an app with a user of its own reaches the sign-in door" '[[ "$got" == refused* ]]'
+got=$(as nobody $T/connect.py 127.0.0.1 9999); ok "and that user reaches nothing else on this machine" '[[ "$got" == open* ]]'
+got=$(python3 $T/connect.py 127.0.0.1 8890 2>&1); ok "root, who checks it is up, cannot reach the sign-in door" '[[ "$got" == "open HELLO" ]]'
+got=$(as caddy $T/connect.py 127.0.0.1 8890); ok "Caddy cannot reach the sign-in door" '[[ "$got" == "open HELLO" ]]'
 
 # 3. Everyone else: only what they need.
 leaves() { : > $T/left; as "$@" >/dev/null; sleep 0.3; }

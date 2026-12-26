@@ -103,9 +103,10 @@ mapfile -t NS < <(awk '$1=="nameserver" && $2 ~ /^[0-9.]+$/ && $2 !~ /^127\./ {p
 # ── The firewall, in ufw's own files so it holds from boot ──
 uid() { id -u "$1" 2>/dev/null; }
 WORKERS=$(uid "$USER_NAME") || die "no user $USER_NAME"
-changed=$(python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "$(uid amux-m365)" "${NS[@]}" <<'PY'
+uid caddy >/dev/null || die "no user caddy: the door would answer nobody"
+changed=$(python3 - "$WORKERS" "$(uid proxy)" "$(uid amux-door)" "$(uid _apt)" "$(uid amux-m365)" "$(uid caddy)" "${NS[@]}" <<'PY'
 import os, re, sys
-workers, proxy, door, apt, m365, ns = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
+workers, proxy, door, apt, m365, caddy, ns = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7:]
 PRIVATE4 = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"]
 PRIVATE6 = ["::1/128", "64:ff9b::/96", "fc00::/7", "fe80::/10", "ff00::/8"]
 def rules(chain, private, v4):
@@ -113,7 +114,9 @@ def rules(chain, private, v4):
     # Port 53 on this machine too: whatever answers there would look the name up for them.
     out = [a + "-m owner --uid-owner %s -p %s --dport 53 -j REJECT" % (workers, p) for p in ("udp", "tcp")]
     # The door believes what Caddy says about where a request came from, so nothing a worker runs may talk to it.
-    out.append(a + "-p tcp --dport 8890 -m owner --uid-owner %s -j REJECT" % workers)
+    # Nor may anything else here that is not Caddy or root: an app may have a user of its own.
+    out += [a + "-p tcp --dport 8890 -m owner --uid-owner %s -j ACCEPT" % who for who in filter(None, ("0", door, caddy))]
+    out.append(a + "-p tcp --dport 8890 -j REJECT")
     out += [a + '! -o lo -m owner --uid-owner %s -m limit --limit 30/min -j LOG --log-prefix "[AMUX EGRESS] " --log-uid' % workers,
             a + "! -o lo -m owner --uid-owner %s -j REJECT" % workers]
     for who in filter(None, (proxy, door, m365)):
