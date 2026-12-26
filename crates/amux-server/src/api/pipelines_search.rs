@@ -1021,6 +1021,7 @@ mod tests {
             receipts: vec![tried, refused], runner_of: json!({"51875333627": "amux-land-2-x-runner-y"}), open,
             asked: vec![card, asked(8, NOW - 900, "mobile-app", "the back swipe should close it", "t-8"), asked(9, NOW - 91 * 86400, "secret", "hidden words", ""), asked(10, NOW - 60, "cloud", "add mobile push notifications", ""), asked(11, NOW - 200 * 86400, "cloud", "an ancient mobile idea", "")],
             apps: vec![json!({"id": "r1", "app": "invoice-maker", "repo": "/r", "sha": "f".repeat(40), "subject": "Bigger totals", "requested_by": "worker:cloud", "request": "", "state": "live", "stage": "health", "error": "", "created_at": NOW - 500, "finished_at": NOW - 400})],
+            patches: HashMap::new(),
         })
     }
     fn ask_as(x: &Index, viewer: &Viewer, q: &str) -> Value {

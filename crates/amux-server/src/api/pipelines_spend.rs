@@ -439,7 +439,7 @@ mod tests {
         Clock { now: 40 * DAY, today: 39 * DAY + DAY / 2, yesterday: 38 * DAY + DAY / 2, month: 30 * DAY, next_month: 60 * DAY }
     }
     fn cost(at: i64, usd: f64) -> Cost {
-        Cost { at, usd, location: "review", stage: "review", worker: "w".into(), repo: "o/r".into(), measured: true }
+        Cost { at, usd, location: "review", stage: "review", worker: "w".into(), repo: "o/r".into(), measured: true, what: String::new(), sha: String::new() }
     }
 
     #[test]
