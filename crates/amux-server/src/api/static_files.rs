@@ -952,10 +952,7 @@ fn encoded(path: &str, content: std::borrow::Cow<'static, [u8]>, encoding: Encod
         }
         Encoding::Brotli => {
             let mut out = Vec::new();
-            let mut params = brotli::enc::BrotliEncoderParams::default();
-            params.quality = 7;
-            params.lgwin = 22;
-            params.size_hint = plain.len();
+            let params = brotli::enc::BrotliEncoderParams { quality: 7, lgwin: 22, size_hint: plain.len(), ..Default::default() };
             brotli::BrotliCompress(&mut &plain[..], &mut out, &params).ok().map(|_| Bytes::from(out))
         }
     };

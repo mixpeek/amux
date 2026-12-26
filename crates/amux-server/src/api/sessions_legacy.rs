@@ -6439,7 +6439,9 @@ fn sessions_delta(base: &str, etag: &str, body: &str) -> Option<String> {
     use serde_json::value::RawValue;
     use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, LazyLock, Mutex};
-    static BASES: LazyLock<Mutex<VecDeque<(String, Arc<RowIndex>)>>> = LazyLock::new(Default::default);
+    /// Recent lists, each under its ETag, oldest first.
+    type Bases = VecDeque<(String, Arc<RowIndex>)>;
+    static BASES: LazyLock<Mutex<Bases>> = LazyLock::new(Default::default);
     #[derive(serde::Deserialize)]
     struct Named {
         name: String,

@@ -165,7 +165,14 @@ mod tests {
     fn comments_go_and_every_line_stays_where_it_was() {
         let src = "a = 1; // one\n/* two\n three */ b = a /* x */ + 2;\n// four\nc = `// kept\n /* kept */`;\n";
         let out = slim(src);
-        assert_eq!(out, "a = 1; \n\n b = a  + 2;\n \nc = `// kept\n /* kept */`;\n".replace("; \n\n", "; \n\n"));
+        assert_eq!(out, "a = 1; \n\n b = a  + 2;\n \nc = `// kept\n /* kept */`;\n");
+        // Code is on the line it was written on: equal line counts alone would
+        // hide one line lost before it and one gained after.
+        for code in ["a = 1;", "b = a", "+ 2;", "c = `// kept", "/* kept */`;"] {
+            let at = |s: &str| s.lines().position(|l| l.contains(code));
+            assert!(at(src).is_some(), "{code} is in the source");
+            assert_eq!(at(&out), at(src), "{code} moved");
+        }
         assert_eq!(out.matches('\n').count(), src.matches('\n').count());
     }
 
