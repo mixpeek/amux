@@ -52,6 +52,7 @@ async fn a_folder_on_its_own_domain_is_a_website_and_shows_nothing_else() {
     let mut l = link("site", "file", root.to_str().unwrap());
     l.domains = vec![on("site.example", "active", true)];
     l.locked = true;
+    l.uncounted = true;
     save(dir.path(), &[l.clone()]);
 
     let (s, h, b) = get("site.example", "/").await;
@@ -72,6 +73,32 @@ async fn a_folder_on_its_own_domain_is_a_website_and_shows_nothing_else() {
     l.locked = false;
     save(dir.path(), &[l]);
     assert!(get("site.example", "/").await.1.get(header::CONTENT_SECURITY_POLICY).is_none(), "an ordinary site may load what it likes");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the AMUX_HOME guard must span the requests
+async fn a_site_on_its_own_domain_is_counted_from_its_own_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let _g = test_env::set_home(dir.path());
+    let base = tempfile::Builder::new().prefix("sitetest-").tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let root = base.path().canonicalize().unwrap();
+    std::fs::write(root.join("index.html"), "<body>home</body>").unwrap();
+    std::fs::write(root.join("a.css"), "x{}").unwrap();
+    let mut l = link("counted-site", "file", root.to_str().unwrap());
+    l.domains = vec![on("site.example", "active", true)];
+    l.locked = true;
+    save(dir.path(), &[l.clone()]);
+
+    let (s, h, b) = get("site.example", "/").await;
+    assert!(s == StatusCode::OK && b.starts_with("<body>home<script async src=\"/_amux/t/a.js\"") && b.ends_with("</script></body>"), "{s} {b}");
+    assert!(h.get(header::CONTENT_LENGTH).is_none_or(|n| n.to_str().unwrap() == b.len().to_string()), "the length is the page's as sent");
+    let (s, h, _) = get("site.example", "/_amux/t/a.js").await;
+    assert!(s == StatusCode::OK && h[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/javascript"), "a locked site can load it: it is its own file");
+    assert_eq!(get("site.example", "/a.css").await.2, "x{}");
+    l.uncounted = true;
+    save(dir.path(), &[l]);
+    assert_eq!(get("site.example", "/").await.2, "<body>home</body>");
+    assert_eq!(get("site.example", "/_amux/t/a.js").await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

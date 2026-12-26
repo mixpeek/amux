@@ -170,12 +170,17 @@ pub fn events(v: Value, now: i64) -> Res<(String, Vec<Event>)> {
 async fn capture(Extension(db): Extension<Db>, h: HeaderMap, body: Bytes) -> Response {
     let r = async {
         let (key, list) = events(decode(&body)?, now_ms())?;
+        let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
         let bot = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(is_bot);
         blocking(move || {
             let Some(p) = store::project_by_key(&db.read()?, &key)? else {
                 tracing::warn!(verdict = "analytics_unknown_key", measured = true, n_considered = list.len(), "events for a project key amux does not have");
                 return Ok(Err(No(StatusCode::UNAUTHORIZED, "key", "amux has no project with this key.".into())));
             };
+            if super::sites::refuses(&super::project_body(&db.read()?, &p)?.unwrap_or_default(), origin.as_deref()) {
+                tracing::info!(project = %p, origin = origin.as_deref().unwrap_or(""), verdict = "analytics_other_site", measured = true, n_considered = list.len(), "events from a page that is not on this project's site were refused");
+                return Ok(Err(No(StatusCode::FORBIDDEN, "other_site", "This key belongs to another website.".into())));
+            }
             if !bot {
                 db.write(|c| store::add(c, &p, &list))?;
                 super::prune(&db, &p);

@@ -2029,6 +2029,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["PUT", "DELETE"],
     },
     RouteEntry {
+        path: "/api/analytics/sites",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/analytics/release",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/analytics/{p}/verify",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/analytics/{p}/sql",
         methods: &["POST"],
     },

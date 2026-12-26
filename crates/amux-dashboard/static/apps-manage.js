@@ -69,6 +69,7 @@ window.AmuxApps = (() => {
       + '<form class="ax-line" data-ax-form="domadd"><input class="input ax-grow" name="host" placeholder="' + esc(d.suffix ? 'name.' + d.suffix + ' or app.example.com' : 'app.example.com') + '" aria-label="Domain" autocapitalize="none" autocomplete="off" spellcheck="false" inputmode="url">'
         + '<button type="submit" class="btn primary">Add domain</button></form>'
       + '<p class="ui-help">' + (d.suffix ? 'A name ending in .' + esc(d.suffix) + ' needs nothing else from you. ' : '') + 'Use a domain you own by adding the one DNS record shown here.</p>'
+      + (l.kind === 'file' || l.kind === 'app' ? '<div class="ax-line"><span class="ax-grow">' + check('analytics', l.analytics, 'Count visits in Analytics, with no cookies') + '</span>' + (l.analytics ? act('analytics', 'Open analytics', { arg: l.analytics_app }) : '') + '</div>' : '')
       + check('domains_only', d.domains_only, 'Send people who open the amux link to the domain', !live)
       + (folder ? check('locked', l.locked, 'Keep search engines and outside content out of this site')
         + (ends.length ? '<label class="ui-field">Visits and questions go to<select class="input" data-ax-site="visitors">' + options([['', 'Nobody'], ...ends.map(e => [e.id, (e.title || e.id) + ' (' + ((e.endpoint || {}).worker || '') + ')'])], l.visitors) + '</select></label>' : '') : ''));
@@ -320,7 +321,7 @@ window.AmuxApps = (() => {
     launch: v => { if (v.link) { window.open(_pubAbs(_pubAddr(_pubLinks.find(l => l.id === v.link))), '_blank', 'noopener'); return; } if (peekSession) { closePeek(); switchView('pages'); } _pagesOpen(v.name); },
     worker: v => (sessions || []).some(s => s.name === v.app.worker) ? openPeek(v.app.worker) : showToast('No worker named ' + v.app.worker),
     copy: (v, arg) => _copyTextWithToast(arg, 'Copied'),
-    analytics: v => _analyticsForApp(v.name),
+    analytics: (v, arg) => _analyticsForApp(arg || v.name),
     async addpart(v, part, el, root) {
       const d = await send('POST', '/api/page-api/' + enc(v.name) + '/parts', { part });
       showToast('Added: ' + d.routes.length + ' API routes'); return show(root, 'overview');

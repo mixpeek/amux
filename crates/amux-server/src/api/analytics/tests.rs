@@ -168,3 +168,63 @@ async fn events_arrive_with_a_key_and_nothing_reads_back() {
     }
     assert_eq!(call(&app, "POST", &path, w, ask("SELECT 1")).await.0, StatusCode::FORBIDDEN);
 }
+
+#[test]
+fn a_site_is_a_name_and_only_its_own_pages_are_on_it() {
+    use sites::{host_of, refuses, same_site};
+    assert_eq!(host_of(" https://www.Example.com/shop?x ").as_deref(), Some("www.example.com"));
+    assert_eq!(host_of("example.com").as_deref(), Some("example.com"));
+    for bad in ["", "localhost", "127.0.0.1", "https://[::1]/", "ftp://example.com", "https://me@example.com", "https://example.com:8443", "2130706433"] {
+        assert_eq!(host_of(bad), None, "{bad}");
+    }
+    for on in ["https://example.com", "https://www.example.com", "https://shop.example.com"] {
+        assert!(same_site("www.example.com", on), "{on}");
+    }
+    for off in ["https://badexample.com", "https://example.com.evil.io", "null", "http://localhost:3000"] {
+        assert!(!same_site("example.com", off), "{off}");
+    }
+    let b = json!({"site": "example.com"});
+    assert!(!refuses(&b, Some("https://evil.io")), "until it is proven, a test page may send");
+    let b = json!({"site": "example.com", "verified": 1});
+    assert!(refuses(&b, Some("https://evil.io")) && !refuses(&b, Some("https://example.com")) && !refuses(&b, None));
+    assert!(!refuses(&json!({}), Some("https://evil.io")), "a project with no site is as before");
+}
+
+#[test]
+fn a_release_is_compared_with_the_same_length_of_time() {
+    let at = t("2027-01-10T12:00:00Z");
+    let (_d, db) = with(&[
+        ("z", "old", at - 9 * 86_400_000, json!({})),
+        ("w", "$pageview", at - 7 * 86_400_000 + 1000, json!({})),
+        ("a", "$pageview", at - 40 * 60_000, json!({})), // outside a window that has run 30 minutes
+        ("a", "$pageview", at - 10 * 60_000, json!({})),
+        ("b", "$pageview", at - 1, json!({})),
+        ("a", "$pageview", at, json!({})),
+        ("a", "signed_up", at + 60_000, json!({})),
+    ]);
+    let c = db.read().unwrap();
+    let v = sites::around(&c, "p", at, 60, at + 30 * 60_000).unwrap();
+    assert_eq!((&v["complete"], &v["covered_minutes"]), (&json!(false), &json!(30.0)));
+    let got = |k: &str| [v[k]["events"].clone(), v[k]["views"].clone(), v[k]["visitors"].clone(), v[k]["errors"].clone()];
+    assert_eq!(got("before"), [json!(2), json!(2), json!(2), json!(null)]);
+    assert_eq!(got("after"), [json!(2), json!(1), json!(1), json!(null)]);
+    assert_eq!(v["week_before"]["views"], json!(1));
+    let v = sites::around(&c, "p", at - 5 * 86_400_000, 60, at).unwrap();
+    assert_eq!((&v["complete"], &v["after"]["events"], &v["week_before"]["measured"]), (&json!(true), &json!(0), &json!(false)), "not counting yet is not zero");
+}
+
+/// The route census test reads one-file modules, so it cannot see this one's.
+#[test]
+fn every_analytics_route_is_in_the_route_table() {
+    let mounted: Vec<String> = [("/api/analytics", include_str!("mod.rs")), ("/api/analytics", include_str!("sites.rs")), ("", include_str!("intake.rs"))]
+        .iter()
+        .flat_map(|(at, src)| src.split(".route(\"").skip(1).map(move |r| match (*at, r.split('"').next().unwrap()) {
+            ("", path) => path.to_string(),
+            (at, "/") => at.to_string(),
+            (at, path) => format!("{at}{path}"),
+        }))
+        .collect();
+    assert!(mounted.len() > 15, "{mounted:?}");
+    let missing: Vec<_> = mounted.iter().filter(|m| !crate::api::request_log::ROUTE_TABLE.iter().any(|r| r.path == m.as_str())).collect();
+    assert!(missing.is_empty(), "add to ROUTE_TABLE: {missing:?}");
+}

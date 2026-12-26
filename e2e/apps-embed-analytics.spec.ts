@@ -1,6 +1,9 @@
 // An app on another website, and counted without anyone setting it up
 // (docs/design/apps-platform.md). The other website is a real server on localhost.
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { test, expect } from './fixtures';
 import { cleanup } from './teardown';
@@ -68,5 +71,45 @@ test('an app is embedded where it is allowed, and its visits are in the Analytic
     await cleanup('close the visitor', () => ctx.close());
     if (id) await cleanup('turn off fixture link', () => request.delete(`/api/page-links/${id}`, { headers: auth }));
     await cleanup('trash fixture app', () => request.delete(`/api/pages/${name}`, { headers: auth }));
+  }
+});
+
+test('a shared folder is counted from the start, and a person can turn it off', async ({ page, request, browser }, info) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const dir = fs.mkdtempSync(path.join(os.homedir(), 'countedlink-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Menu</title><body><h1>Menu</h1></body>');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'plain');
+  const title = `Menu ${info.project.name} ${Date.now() % 100000}`;
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0 Safari/537.36' });
+  let id = '';
+  try {
+    const l = await (await request.post('/api/page-links', { headers: auth, data: { kind: 'file', path: dir, title } })).json();
+    const link = l.link || l; id = link.id;
+    const person = (method: string, tail: string, body?: object) => page.evaluate(([m, t, b]) =>
+      (window as any)._pubAsPerson('change this', () => (window as any)._pubFetch(t, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined })), [method, `/${id}${tail}`, body] as const);
+    if (link.pending) await person('POST', '/approve');
+    const guest = await ctx.newPage();
+    const sent = guest.waitForResponse(r => r.url().includes(`/pub/${id}/_amux/t/batch/`) && r.status() === 200);
+    await guest.goto(new URL(`/pub/${id}/`, page.url()).href); await sent;
+    await expect(guest.locator('h1')).toHaveText('Menu');
+    expect(await (await request.get(`/pub/${id}/notes.txt`)).text(), 'only pages are touched').toBe('plain');
+    const projects = (await (await request.get('/api/analytics', { headers: auth })).json()).projects;
+    const mine = projects.find((p: any) => p.app === `link:${id}`);
+    expect(mine?.name).toBe(title);
+    expect(mine.last).toBeTruthy();
+    // What a release looks like from here: this visit is after it, and nothing was counted before.
+    const around = await (await request.get(`/api/analytics/release?key=${mine.key}&at=${Math.floor(Date.now() / 1000) - 60}`, { headers: auth })).json();
+    expect(around.after.measured === false || around.after.views >= 1, JSON.stringify(around)).toBe(true);
+    expect(around.before.measured).toBe(false);
+
+    await person('PATCH', '', { analytics: false });
+    expect(await (await request.get(`/pub/${id}/`)).text()).not.toContain('_amux/t/a.js');
+  } finally {
+    await cleanup('close the guest', () => ctx.close());
+    if (id) await cleanup('turn off fixture link', () => request.delete(`/api/page-links/${id}`, { headers: auth }));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

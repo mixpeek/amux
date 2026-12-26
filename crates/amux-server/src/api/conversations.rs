@@ -2984,7 +2984,7 @@ pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {
 /// The one address a preview fetch may connect to for `host`, or None when
 /// any of its addresses is not public. The fetch is pinned to it, so a second
 /// DNS answer cannot swap in a private address (rebinding).
-fn public_addr(host: &str, port: u16) -> Option<std::net::SocketAddr> {
+pub(crate) fn public_addr(host: &str, port: u16) -> Option<std::net::SocketAddr> {
     use std::net::ToSocketAddrs;
     let addrs: Vec<_> = (host.trim_start_matches('[').trim_end_matches(']'), port).to_socket_addrs().ok()?.collect();
     (!addrs.is_empty() && addrs.iter().all(|a| public_ip(a.ip()))).then(|| addrs[0])

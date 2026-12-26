@@ -87,3 +87,17 @@ test('a site sends events and the owner reads them, saves a funnel and flips a f
   await ctx.close();
   shop.close();
 });
+
+test('a website is connected by its address, and is not confirmed until it carries the snippet', async ({ page }, info) => {
+  await open(page, 'setup');
+  // example.invalid is reserved: it never has an address, so nothing outside is asked.
+  const site = `s${Date.now().toString(36)}-${info.project.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.example.invalid`;
+  const made = await page.evaluate(async (s: string) => (await (window as any).AmuxKit.call('/api/analytics/sites', 'POST', { site: 'https://' + s + '/shop', repo: 'acme/shop' })).project, site);
+  expect([made.site, made.repo]).toEqual([site, 'acme/shop']);
+  await page.evaluate((id: string) => { localStorage.setItem('amux_analytics_project', id); (window as any).AmuxAnalytics.pick(id); }, made.id);
+  await open(page, 'setup');
+  await expect(page.locator('.ck h2', { hasText: site })).toBeVisible();
+  await page.getByRole('button', { name: 'Check my site' }).click();
+  await expect(page.getByText('could not be checked')).toBeVisible();
+  await expect(page.getByText('Not confirmed yet')).toBeVisible();
+});

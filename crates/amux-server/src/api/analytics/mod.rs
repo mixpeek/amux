@@ -13,6 +13,7 @@ mod flags;
 mod intake;
 pub(crate) use intake::at_app;
 pub mod query;
+mod sites;
 pub mod store;
 
 use super::AppState;
@@ -96,7 +97,8 @@ pub fn routes(home: std::path::PathBuf) -> Router<AppState> {
         .route("/{p}/people/{id}", get(person_page))
         .route("/{p}/saved", get(saved).post(save_new))
         .route("/{p}/saved/{id}", put(save_old).delete(drop_saved))
-        .route("/{p}/sql", post(sql));
+        .route("/{p}/sql", post(sql))
+        .merge(sites::routes());
     Router::new().nest("/api/analytics", inside).merge(intake::routes()).layer(Extension(Db::new(&home)))
 }
 

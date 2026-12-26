@@ -384,10 +384,14 @@ async fn serve(links: &[Link], link: &Link, host: &str, req: Request) -> Respons
         }
         _ => {
             let (parts, body) = req.into_parts();
+            if let Some(sub) = super::counted::sub(&tail) {
+                return plain(super::counted::intake(link, &parts.method, sub, &parts.headers, body).await, link);
+            }
             if parts.uri.path().starts_with("/_amux/") {
                 return plain(visitors(links, link, host, &parts.method, &parts.headers, parts.uri.path(), body).await, link);
             }
-            plain(site(link, &parts.method, &parts.headers, &tail).await, link)
+            let r = site(link, &parts.method, &parts.headers, &tail).await;
+            plain(super::counted::page(link, "/", &parts.method, r).await, link)
         }
     }
 }

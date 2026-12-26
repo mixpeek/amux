@@ -180,6 +180,10 @@ pub(crate) async fn relay(link: &Link, public_host: &str, tail: &str, req: Reque
     if public_links::refused_port(link.port).is_some() {
         return public_links::not_found();
     }
+    if let Some(sub) = super::counted::sub(tail) {
+        let (parts, body) = req.into_parts();
+        return super::counted::intake(link, &parts.method, sub, &parts.headers, body).await;
+    }
     let Some(local) = app_relay::local_listener(link.port).await else {
         tracing::warn!(id = %link.id, port = link.port, measured = true, n_considered = 1, verdict = "public_link_nothing_listening",
             "public app opened on its own origin while nothing listens on its port");
@@ -191,7 +195,8 @@ pub(crate) async fn relay(link: &Link, public_host: &str, tail: &str, req: Reque
     }
     let method = req.method().clone();
     let headers = req.headers().clone();
-    let r = app_relay::relay_as(local, link.port, "", tail, method, &headers, req.into_body(), Some(public_host)).await;
+    let r = app_relay::relay_as(local, link.port, "", tail, method.clone(), &headers, req.into_body(), Some(public_host)).await;
+    let r = super::counted::page(link, "/", &method, r).await;
     with_host_only_cookies(r, &link.id)
 }
 

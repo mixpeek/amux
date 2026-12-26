@@ -116,6 +116,9 @@ pub(crate) struct Link {
     /// The endpoint link whose worker gets this site's visitor events and questions.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visitors: String,
+    /// Its visits are not counted in Analytics (counted.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncounted: bool,
 }
 
 impl Link {
@@ -484,6 +487,7 @@ fn link_json(home: &Path, l: &Link) -> Value {
         "origin_url": origin_url,
         "domains": l.domains, "domains_requested": l.domains_requested, "domains_only": l.domains_only,
         "locked": l.locked, "visitors": l.visitors,
+        "analytics": !l.uncounted, "analytics_app": super::counted::project(l),
         // An endpoint's worker and capabilities, never its key.
         "endpoint": endpoint.then(|| json!({ "worker": l.worker_of(), "caps": l.endpoint_caps,
             "key": !l.endpoint_key_sha256.is_empty() })),
@@ -825,7 +829,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
         endpoint_caps: endpoint.as_ref().map(|(_, c)| c.clone()).unwrap_or_default(),
         endpoint_key_sha256: endpoint_key.as_ref().map(|(_, h)| h.clone()).unwrap_or_default(),
         domains: Vec::new(), domains_requested, domains_only: false,
-        locked: body.locked, visitors: body.visitors.clone(),
+        locked: body.locked, visitors: body.visitors.clone(), uncounted: false,
     };
     let home = crate::config::amux_home();
     {
@@ -1099,10 +1103,13 @@ pub(crate) struct RenameBody {
     locked: Option<bool>,
     #[serde(default)]
     visitors: Option<String>,
+    #[serde(default)]
+    analytics: Option<bool>,
 }
 
 /// `PATCH /api/page-links/<id>` with any of `domains_only`, `locked` and
-/// `visitors`: how the app behaves on its own domain (domains.rs).
+/// `visitors`: how the app behaves on its own domain (domains.rs). And
+/// `analytics`: whether its visits are counted (counted.rs).
 fn set_site(home: &Path, id: &str, person: &str, b: &RenameBody) -> Response {
     let done = update(home, |links| {
         if let Some(why) = b.visitors.as_deref().and_then(|v| visitors_refused(links, v, None)) {
@@ -1114,12 +1121,13 @@ fn set_site(home: &Path, id: &str, person: &str, b: &RenameBody) -> Response {
         }
         if let Some(v) = b.domains_only { l.domains_only = v; }
         if let Some(v) = b.locked { l.locked = v; }
+        if let Some(v) = b.analytics { l.uncounted = !v; }
         if let Some(v) = &b.visitors { l.visitors = v.clone(); }
         Ok(link_json(home, l))
     });
     match done {
         Ok(v) => {
-            tracing::warn!(id, by = person, domains_only = ?b.domains_only, locked = ?b.locked, visitors = ?b.visitors, measured = true, n_considered = 1,
+            tracing::warn!(id, by = person, domains_only = ?b.domains_only, locked = ?b.locked, visitors = ?b.visitors, analytics = ?b.analytics, measured = true, n_considered = 1,
                 verdict = "app_site_settings", "how an app behaves on its domain was changed");
             Json(v).into_response()
         }
@@ -1190,7 +1198,7 @@ pub(crate) async fn rename(State(state): State<AppState>, headers: HeaderMap, Ax
     if let Some(w) = body.worker.as_deref() {
         return assign_worker(&home, &id, &person, w);
     }
-    if body.domains_only.is_some() || body.locked.is_some() || body.visitors.is_some() {
+    if body.domains_only.is_some() || body.locked.is_some() || body.visitors.is_some() || body.analytics.is_some() {
         return set_site(&home, &id, &person, &body);
     }
     let Some(new) = body.id.as_deref() else { return bad(StatusCode::BAD_REQUEST, "send {\"id\": \"<new name>\"} or {\"worker\": \"<name>\"}") };
@@ -1472,8 +1480,13 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
     if let Some(to) = super::domains::live_url(&link).filter(|_| link.domains_only) {
         return axum::response::Redirect::temporary(&format!("{to}{}", tail.trim_start_matches('/'))).into_response();
     }
+    if let Some(sub) = super::counted::sub(&tail).filter(|_| link.kind != "page") {
+        return super::counted::intake(&link, &method, sub, &headers, body).await;
+    }
+    let base = format!("/pub/{}/", link.id);
     if link.kind == "file" {
-        return serve_link_file(&link, uri.path(), &tail, &method, &headers).await;
+        let r = serve_link_file(&link, uri.path(), &tail, &method, &headers).await;
+        return super::counted::page(&link, &base, &method, r).await;
     }
     if link.kind == "page" {
         return serve_page(&link, &format!("/pub/{}/", link.id), &tail, method, &headers, body).await;
@@ -1514,7 +1527,8 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
     let mut fwd = headers.clone();
     fwd.remove(header::COOKIE);
     fwd.remove(header::AUTHORIZATION);
-    let mut r = app_relay::relay(local, link.port, &format!("/pub/{id}"), &tail, method, &fwd, body).await;
+    let mut r = app_relay::relay(local, link.port, &format!("/pub/{id}"), &tail, method.clone(), &fwd, body).await;
+    r = super::counted::page(&link, &base, &method, r).await;
     if from_sandbox {
         r.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("null"));
     }

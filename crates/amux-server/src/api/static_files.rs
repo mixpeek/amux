@@ -418,6 +418,7 @@ mod clear_sw_landing_tests {
 pub(crate) mod app_ports;
 pub(crate) mod app_relay;
 pub(crate) mod apps_origin;
+pub(crate) mod counted;
 pub(crate) mod domains;
 pub(crate) mod endpoint_links;
 pub(crate) mod public_links;

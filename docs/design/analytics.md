@@ -24,8 +24,33 @@ Every HTML app has a project of its own, made when Analytics is opened or the ap
 (`analytics_app_added`). Its public page gets the script as `amuxAnalytics`, because `window.amux` is
 the app's own database there: `amuxAnalytics.capture('photo_sent')`. Events go to the app's own
 address, `<app>/_amux/t/`, so they arrive on its domain and through a server's sign-in, and only for
-that app's key. Views inside amux are not counted. An app's Settings turns counting off. An app that
-runs its own server (`amux publish <port>`) adds the script itself.
+that app's key. Views inside amux are not counted. An app's Settings turns counting off.
+
+## Connecting a website
+
+A project can name its website (`POST /api/analytics/sites`: `site`, and optionally `name` and
+`repo`). "Check my site" reads the home page and looks for this project's own key in the snippet, or
+in `/.well-known/amux-site.txt` when a tag manager adds the snippet later. Once it is found, events
+from other websites' pages are refused (`analytics_other_site`). Events with no `Origin`, from a
+server or an app, are still taken, so this does not stop somebody who forges the header. The repo is
+kept for the pipeline; analytics does not read it.
+
+## Around a release
+
+`GET /api/analytics/release?key=<project key>&at=<time>&minutes=60` gives events, views and visitors
+`after` a release, the same length of time `before` it, and `week_before`. While the window is open
+(`complete: false`) all three are cut to the time that has passed. `measured: false` means nothing
+was being counted yet. `errors` is null unless the project reports `$exception`.
+
+## Shared links are counted too
+
+A shared file or folder, and an app that runs its own server (`amux publish <port>`), get the same
+script in every whole HTML page they send, in a project named `link:<first name>`, so a rename keeps
+the numbers. Left alone: HTML fragments, pages over 4 MB, compressed answers and a page that already
+has the script. A person turns it off in Apps, or with `{"analytics": false}` on the link.
+
+Under `/pub/<id>/` a page has no storage (its origin is opaque), so somebody who comes back counts as
+a new visitor there. On a domain or origin of its own, they count as the same one.
 
 ## Rules
 
