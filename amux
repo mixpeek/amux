@@ -11395,6 +11395,15 @@ _land_slot_scan() {
 #  3. AMUX_LAND_PRECHECK_MAX_RSS_MB (default 16384, 0 off): a precheck whose
 #     process group passes it is stopped and the ticket is left unjudged
 #     (land_precheck_rss_stopped), so a recheck judges it later.
+#  4. A precheck that only waits for a remote run gives its slot up (mixpeek-cicd,
+#     2026-12-26: 28 lands waited a median 93 min for 3 slots). A precheck that
+#     holds a slot finds a path in AMUX_LAND_PC_SLOT_RELEASE that does not exist
+#     yet; when it creates that file the slot is free within a second
+#     (land_precheck_slot_released) and it runs on without one. It then has
+#     AMUX_LAND_PRECHECK_RELEASED_MAX_S (default 2700) more, after which it is
+#     stopped and its ticket left unjudged (land_precheck_released_bound). Bound 3
+#     still applies, and the slot is not given back. With no slot held the
+#     variable is unset.
 # The holder's batch precheck runs while it holds main, so it takes no slot
 # and waits on no memory (that would stall the whole queue); bound 3 applies.
 _land_guard_level() { # ok | strained | critical | unknown, from the installed guard
@@ -11641,6 +11650,8 @@ _land_pc_wait_drop() {
 }
 _land_precheck_release() {
   _land_pc_wait_drop
+  [ -z "${_LAND_PC_REL:-}" ] || rm -rf -- "${_LAND_PC_REL:?}"
+  _LAND_PC_REL=""
   if [ -n "${_LAND_PC_LEAD:-}" ]; then
     case "$(readlink "$_LAND_PC_LEAD" 2>/dev/null)" in "$$"|"$$"@*) rm -f -- "$_LAND_PC_LEAD" ;; esac
     _LAND_PC_LEAD=""
@@ -11737,11 +11748,17 @@ _land_precheck() {
     return 0
   fi
   t0=$(date +%s); rc=0
-  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
+  _LAND_PC_REL=""
+  [ -z "${_LAND_PC_SLOT:-}" ] || _LAND_PC_REL="$(mktemp -d "${TMPDIR:-/tmp}/amux-pc-slot.XXXXXX" 2>/dev/null)" || _LAND_PC_REL=""
+  out="$(cd "$top" && AMUX_LAND_PC_SLOT_RELEASE="${_LAND_PC_REL:+$_LAND_PC_REL/release}" \
+    _AMUX_PC_SLOT="${_LAND_PC_REL:+$_LAND_PC_SLOT}" _AMUX_PC_OWNER="$(readlink "${_LAND_PC_SLOT:-/dev/null}" 2>/dev/null)" _AMUX_PC_SAY="$log" _AMUX_PC_WHO="$me" _AMUX_PC_PHASE="$phase" _AMUX_PC_T0="$t0" \
+    AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
   _land_precheck_release
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
-  if printf '%s\n' "$out" | _grep_all -q 'verdict=land_precheck_rss_stopped'; then
-    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$(printf '%s\n' "$out" | _grep_all -m1 'verdict=land_precheck_rss_stopped' | sed 's/^amux land: //')" >> "$log"
+  # A plain grep for the line: _grep_all prints nothing, so until 2026-12-26 a
+  # memory stop reached land.log as a line with no words.
+  if printf '%s\n' "$out" | _grep_all -qE 'verdict=land_precheck_(rss_stopped|released_bound)'; then
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$(printf '%s\n' "$out" | grep -a -m1 -E 'verdict=land_precheck_(rss_stopped|released_bound)' | sed 's/^amux land: //')" >> "$log"
   fi
   full="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-precheck.log"
   mkdir -p "${full%/*}"; printf '%s\n' "$out" > "$full"
@@ -11824,29 +11841,54 @@ _land_inflight_fixes() {
 # TERM until 12-04, before mixpeek's lane_check.sh trap could remove its 3 GB
 # checkout on a loaded Mac: 14 orphans held 27 GB (desktop disk RCA
 # 20261204-102408, mixpeek-cicd's diagnosis).
-_LAND_PC_TIMEOUT_PL='my $t = shift; my $pid = fork;
+# _AMUX_PC_SLOT names the slot link the caller holds (PRECHECK BOUNDS 4). The
+# watcher takes the _AMUX_PC_* names out of the environment before the check
+# starts, so an amux nested inside a check cannot free the outer slot, and a check
+# with no slot never sees AMUX_LAND_PC_SLOT_RELEASE. $free runs from the loop and
+# from the alarm: a release made just before the budget ends still counts.
+_LAND_PC_TIMEOUT_PL='my $t = shift;
+my ($slot, $own, $say, $who, $ph, $t0) = map { my $v = delete $ENV{"_AMUX_PC_$_"}; defined $v ? $v : "" } qw(SLOT OWNER SAY WHO PHASE T0);
+delete $ENV{AMUX_LAND_PC_SLOT_RELEASE} if $slot eq "";
+my $rel = $ENV{AMUX_LAND_PC_SLOT_RELEASE}; $rel = "" unless defined $rel;
+my $more = $ENV{AMUX_LAND_PRECHECK_RELEASED_MAX_S}; $more = 2700 unless defined $more && $more =~ /^\d+$/ && $more > 0;
+my $freed = 0;
+my $free = sub {
+  return 0 if $freed || $rel eq "" || !-e $rel;
+  alarm 0; if ($freed) { alarm $more; return 1 }
+  $freed = 1; alarm $more;
+  my $l = readlink $slot; unlink $slot if defined $l && $l eq $own;
+  my $held = time - $t0; my ($s, $m, $h, $d, $mo, $y) = gmtime;
+  my $msg = "$ph precheck released its slot after ${held}s and runs on without one, for ${more}s at most (verdict=land_precheck_slot_released lane=$who held_s=$held)";
+  if (open my $f, ">>", $say) { printf $f "%04d-%02d-%02dT%02d:%02d:%02dZ %s %s\n", $y + 1900, $mo + 1, $d, $h, $m, $s, $who, $msg; close $f }
+  print STDERR "amux land: $msg\n"; return 1 };
+my $pid = fork;
 die "fork: $!" unless defined $pid;
 if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
 $SIG{ALRM} = sub {
+  return if $free->();
   my $g = $ENV{AMUX_LAND_PC_KILL_GRACE_S}; $g = 30 unless defined $g && $g =~ /^\d+$/;
-  print STDERR "amux land: the precheck passed its ${t}s budget; TERM to its process group, KILL after up to ${g}s (verdict=land_precheck_budget_term grace_s=$g)\n";
+  print STDERR $freed ? "amux land: the precheck ran ${more}s past the release of its slot; stopped it, and the ticket is left unjudged for a recheck (verdict=land_precheck_released_bound max_s=$more)\n"
+    : "amux land: the precheck passed its ${t}s budget; TERM to its process group, KILL after up to ${g}s (verdict=land_precheck_budget_term grace_s=$g)\n";
   kill "TERM", -$pid;
   for (1 .. $g) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
   if (kill 0, -$pid) { print STDERR "amux land: the precheck group outlived its ${g}s grace; KILL (verdict=land_precheck_budget_kill)\n"; kill "KILL", -$pid }
-  waitpid($pid, 0); exit 142 };
+  waitpid($pid, 0); exit($freed ? 145 : 142) };
 alarm $t;
 my $p = $ENV{AMUX_LAND_PROGRESS_FILE};
 my $cap = $ENV{AMUX_LAND_PRECHECK_MAX_RSS_MB}; $cap = 16384 unless defined $cap && $cap =~ /^\d+$/;
 my $every = $ENV{AMUX_LAND_PRECHECK_RSS_POLL_S}; $every = 5 unless defined $every && $every =~ /^\d+$/ && $every > 0;
+my $due = 0;
 while (1) { my $r = waitpid($pid, 1); last if $r == $pid || $r == -1; utime(undef, undef, $p) if $p;
-  if ($cap > 0) { my $kb = 0;
+  $free->();
+  my $nap = $rel ne "" && !$freed ? 1 : $every;
+  if ($cap > 0 && $due <= 0) { $due = $every; my $kb = 0;
     for (`ps -axo pgid=,rss= 2>/dev/null`) { my ($g, $k) = split; $kb += $k if defined $k && $g == $pid }
     if ($kb > $cap * 1024) { alarm 0; my $mb = int($kb / 1024);
       print STDERR "amux land: the precheck group used ${mb} MB, over AMUX_LAND_PRECHECK_MAX_RSS_MB=$cap; stopped it, and the ticket is left unjudged for a recheck (verdict=land_precheck_rss_stopped rss_mb=$mb cap_mb=$cap)\n";
       my $g = $ENV{AMUX_LAND_PC_KILL_GRACE_S}; $g = 30 unless defined $g && $g =~ /^\d+$/;
       kill "TERM", -$pid; for (1 .. $g) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
       kill "KILL", -$pid if kill 0, -$pid; waitpid($pid, 0); exit 144 } }
-  sleep $every }
+  $due -= $nap; sleep $nap }
 alarm 0;
 exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));'
 
@@ -11969,8 +12011,9 @@ _land_precheck_verdict() {
     0) if printf '%s\n' "$out" | _grep_all -qiE '^land-precheck: .*nothing checked'; then echo unmeasured; else echo pass; fi; return ;;
   esac
   if [ "$killed" = 1 ]; then
-      # Stopped for its memory: never judged, whatever a leg printed before.
-      if printf '%s\n' "$out" | _grep_all -q 'verdict=land_precheck_rss_stopped'; then echo unmeasured; return; fi
+      # Stopped for its memory, or for its time after it gave its slot up: never
+      # judged, whatever a leg printed before.
+      if printf '%s\n' "$out" | _grep_all -qE 'verdict=land_precheck_(rss_stopped|released_bound)'; then echo unmeasured; return; fi
       # UNMEASURED before "passed": the check's own kill line reads "UNMEASURED:
       # stopped by SIGTERM after 419s ... (the legs before it passed)", and the
       # pass test matched it, so killed checks were logged as passes and their
@@ -13432,7 +13475,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.87"
+LAND_BEHAVIOR_VERSION="2026-12-26.88"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
