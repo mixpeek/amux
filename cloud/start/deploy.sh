@@ -15,6 +15,7 @@
 # the Stripe webhook signing secret per mode and the test mode's key. Gmail as hello@amux.io comes
 # from ~/.amux/gmail-tokens. No secret is printed.
 set -euo pipefail
+# New orders: live is closed unless this runs with SALES=on. Closed since 2026-12-26, while new servers move to another host.
 MODE="${1:?usage: deploy.sh live|test|live-prepare}"
 PREPARE=; [[ "$MODE" == live-prepare ]] && { PREPARE=1; MODE=live; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -148,6 +149,7 @@ if os.environ.get("RATE_KV_ID"):
     b.append({"type": "kv_namespace", "name": "RATE_KV", "namespace_id": os.environ["RATE_KV_ID"]})
 b.append({"type": "plain_text", "name": "NUDGES", "text": "on" if os.environ.get("NUDGES") == "on" else "off"})
 b += [{"type": "plain_text", "name": "ADMIN_EMAILS", "text": os.environ.get("ADMIN_EMAILS") or "hello@amux.io"},
+      {"type": "plain_text", "name": "SALES", "text": "on" if mode == "test" or os.environ.get("SALES") == "on" else "off"},   # live sells only when the deploy says SALES=on
       {"type": "plain_text", "name": "PROMO_CODES", "text": "on" if os.environ.get("PROMO_CODES") == "on" else "off"},
       {"type": "durable_object_namespace", "name": "ONCE", "class_name": "Once"}]
 accounts = os.environ.get("ACCOUNT_D1", "")

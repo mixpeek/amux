@@ -108,6 +108,20 @@ async function gone(f) {
 }
 
 const plans = env => JSON.parse(env.PLANS).plans;
+const LOCATIONS = ['fsn1', 'nbg1', 'hel1'];
+
+// Whether Hetzner has a server of this plan's size to sell now. On 2026-12-26 it had none of the three sizes in any of
+// the three places, and checkout would have taken the money. An answer that cannot be read does not stop a sale: the order
+// is then retried every minute, as before.
+async function inStock(env, plan) {
+  try {
+    const t = (await hetzner(env, 'GET', `/server_types?name=${plan.server_type}`)).server_types?.[0];
+    const at = (t?.locations || []).filter(l => LOCATIONS.includes(l.name) && 'available' in l);
+    if (at.length) return at.some(l => l.available);
+  } catch (e) { log('stock.unread', { type: plan.server_type, measured: false, error: String(e).slice(0, 160) }); return true; }
+  log('stock.unread', { type: plan.server_type, measured: false, error: 'no location says' });
+  return true;
+}
 const host = slug => `${slug}.${DOMAIN}`;
 const log = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
@@ -466,7 +480,7 @@ async function provision(env, { sub, meta, email }) {
   // Hetzner sometimes has no capacity for a type in a location (412 resource_unavailable, seen
   // 2026-10-17 for cx43 in all three at once). Try each; if all refuse, throw, and the cron
   // retries every minute until one has room, emailing the operator if it takes over 10 minutes.
-  for (const location of ['fsn1', 'nbg1', 'hel1']) {
+  for (const location of LOCATIONS) {
     try {
       srv = await create(location);
       break;
@@ -1158,6 +1172,15 @@ async function route(req, env, ctx) {
       return json({ error: mine
         ? `You already paid for ${host(slug)}. It is being set up; the "ready" email goes to ${email}.`
         : 'That name is taken.' }, 409, cors(req));
+    }
+    // Off while new servers move to another host (owner, 2026-12-26). Everything a customer already has keeps working.
+    if (env.SALES === 'off') {
+      log('checkout.paused', { slug, plan: plan.id });
+      return json({ error: "New amux Cloud servers are paused for a short time, so we haven't charged you. You can run amux on your own machine for free today.", code: 'paused' }, 503, cors(req));
+    }
+    if (!(await inStock(env, plan))) {
+      log('checkout.sold_out', { slug, plan: plan.id, type: plan.server_type, measured: true });
+      return json({ error: `We have no ${plan.name || plan.id} servers free right now, so we haven't charged you. Try another size, or try again later.`, code: 'sold_out' }, 503, cors(req));
     }
     const price = (await stripe(env, 'GET', '/prices', { lookup_keys: [plan.stripe_lookup_key], active: 'true' })).data[0];
     const signupIp = req.headers.get('cf-connecting-ip') || '';

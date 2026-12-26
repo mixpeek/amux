@@ -44,6 +44,10 @@ function world() {
         const sel = (u.searchParams.get('label_selector') || '').split(',').filter(Boolean).map(x => x.split('='));
         return ok({ servers: w.servers.filter(s => sel.every(([k, v]) => s.labels[k] === v)) });
       }
+      if (p === '/v1/server_types') {
+        if (w.faults.stockRead) return Response.json({ error: { code: 'unavailable' } }, { status: 503 });
+        return ok({ server_types: [{ name: u.searchParams.get('name'), locations: w.stock || ['fsn1', 'nbg1', 'hel1'].map(name => ({ name, available: true })) }] });
+      }
       if (p === '/v1/servers' && m === 'POST') {
         if (w.faults.capacity) { w.faults.capacity--; return Response.json({ error: { code: 'resource_unavailable', message: 'error during placement' } }, { status: 412 }); }
         if (w.servers.some(s => s.name === body.name)) return Response.json({ error: { code: 'uniqueness_error', message: 'name' } }, { status: 409 });
@@ -297,6 +301,26 @@ await test('C15-3 a paid name gets no second checkout before its server exists',
   eq(w.sessions.length, 0, 'no checkout opened');
   w.subs.sub_paidname.status = 'canceled';   // deleted account: the name is free again
   eq((await api(w, '/api/checkout', b, { 'x-test-key': 'k' })).status, 200, 'resubscribe');
+});
+
+await test('paused sales open no checkout, and a server already paid for is still made', async () => {
+  const w = world(); w.env.SALES = 'off';
+  const r = await api(w, '/api/checkout', { plan: 'team', slug: 'paused', email: 'hello+paused@amux.io', pw_hash: 'scrypt$' + 'A'.repeat(24) + '$' + 'B'.repeat(44) }, { 'x-test-key': 'k' });
+  eq(r.status, 503, 'status'); eq((await r.json()).code, 'paused', 'code'); eq(w.sessions.length, 0, 'no checkout opened');
+  eq((await api(w, '/api/slug?name=whatever')).status, 200, 'the rest answers');
+});
+
+await test('a size Hetzner cannot sell takes no money, and one it can sells', async () => {
+  const b = { plan: 'team', slug: 'nostock', email: 'hello+nostock@amux.io', pw_hash: 'scrypt$' + 'A'.repeat(24) + '$' + 'B'.repeat(44) };
+  const at = (...on) => ['fsn1', 'nbg1', 'hel1', 'sin'].map(name => ({ name, available: on.includes(name) }));
+  const w = world(); const go = () => api(w, '/api/checkout', b, { 'x-test-key': 'k' });
+  w.stock = at('sin');   // only somewhere we do not make servers
+  const r = await go(), d = await r.json();
+  eq(r.status, 503, 'status'); eq(d.code, 'sold_out', 'code'); eq(/haven't charged/.test(d.error), true, 'says no charge');
+  eq(w.sessions.length, 0, 'no checkout opened');
+  w.stock = at('hel1'); eq((await go()).status, 200, 'one place is enough');
+  for (const s of [[], [{ name: 'fsn1' }]]) { w.stock = s; eq((await go()).status, 200, 'an answer that says nothing does not stop a sale'); }
+  w.faults.stockRead = 1; eq((await go()).status, 200, 'nor does one that cannot be read');
 });
 
 await test('checkout collects no tax (no EU VAT)', async () => {
