@@ -20,7 +20,7 @@ async function openCraft(page: any, info: any, files: Record<string, string> = {
   }
   await page.goto('/');
   await page.evaluate(() => (window as any).switchView('craft'));
-  await expect(page.locator('#craft-body .craft-kind')).toHaveCount(8);   // four seeded, and Signatures, Draw, Scheduling and Analytics, which are part of amux
+  await expect(page.locator('#craft-body .craft-kind')).toHaveCount(7);   // four seeded, and Signatures, Draw and Scheduling, which are part of amux
   return craft('figcraft');
 }
 // An app's own format opens in its app. On a phone the built-in viewer comes
@@ -40,7 +40,7 @@ const card = (page: any, name: string) => page.locator('#craft-files .craft-card
 test('home offers kinds of asset with an icon and a description, never an app', async ({ page }, info) => {
   await openCraft(page, info, { 'home-landing.figcraft': 'a', 'home-deep/inside.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>' });
   const tiles = page.locator('#craft-body .craft-kind');
-  await expect(tiles.locator('b')).toHaveText(['Slides', 'Signatures', 'Draw', 'Apps and websites', 'Logos and illustrations', 'Music', 'Scheduling', 'Analytics']);
+  await expect(tiles.locator('b')).toHaveText(['Slides', 'Signatures', 'Draw', 'Apps and websites', 'Logos and illustrations', 'Music', 'Scheduling']);
   for (const t of await tiles.all()) {
     await expect(t.locator('.craft-ico svg')).toHaveCount(1);
     await expect(t.locator('.craft-kind-text .craft-dim')).not.toHaveText('');
@@ -205,6 +205,32 @@ test('Draw has no tab, and a link to it or a reload on it still opens it', async
   // From a link, Back lands on the drawings rather than Craft's home.
   await page.locator('#draw-back').click();
   await expect(page.locator('#craft-body h1')).toContainText('Draw');
+});
+
+test('Scheduling and Analytics are tabs too, with an address, and leave Craft as it was', async ({ page }, info) => {
+  await openCraft(page, info);
+  await kind(page, 'Draw').click();
+  for (const [id, name] of [['scheduling', 'Scheduling'], ['analytics', 'Analytics']]) {
+    expect(await page.evaluate((x: string) => (window as any).eval(`ALL_TABS.some(t => t.id === '${x}')`), id)).toBe(true);
+    await page.evaluate((x: string) => document.getElementById('tab-' + x)!.click(), id);
+    await expect(page.locator(`#${id}-view .ck h1`)).toHaveText(name, { timeout: 15000 });
+    await expect(page.locator('#tab-' + id)).toHaveClass(/active/);
+    await expect(page.locator('#craft-view')).toBeHidden();
+    // A section is in the address, and a reload stays on it. (Analytics has none before its first project.)
+    if (id === 'scheduling') {
+      const tab = page.locator(`#${id}-view .ck-tabs button`).nth(1);
+      await tab.click();
+      await expect.poll(() => page.evaluate(() => location.hash)).toMatch(new RegExp('^#view=' + id + '&at='));
+      await page.reload();
+      await expect(tab).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing pushes the page sideways').toBe(true);
+    await page.screenshot({ path: info.outputPath(id + '-tab.png') });
+  }
+  // Craft still offers Scheduling, and draws its own copy.
+  await page.evaluate(() => { (window as any).switchView('craft'); (window as any)._craftGo('scheduling'); });
+  await expect(page.locator('#craft-view .ck h1')).toHaveText('Scheduling');
+  await expect(page.locator('#craft-view .ck')).toHaveCount(1);
 });
 
 test('Draw lists the folder the owner keeps drawings in, before Draw was ever opened', async ({ page }, info) => {

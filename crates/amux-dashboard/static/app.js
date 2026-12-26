@@ -15804,7 +15804,7 @@ const VIEW_PRESETS = {
   builder: { label: 'Builder', about: 'Also the apps, schedules and messages behind the work', home: 'sessions', tabs: ['sessions', 'board', 'pages', 'files', 'scheduler', 'messages'] },
   everything: { label: 'Everything', about: 'Every tab, for running amux itself', home: '', tabs: 'all' },
 };
-const VIEW_TABS = ['sessions', 'board', 'pages', 'analytics', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home', 'factories'];
+const VIEW_TABS = ['sessions', 'board', 'pages', 'analytics', 'scheduling', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home', 'factories'];
 let _view = { home: '', darkMode: true, loaded: false, picked: null };
 function _viewFromPrefs(p) {
   _view.home = p.view_home || '';
@@ -42483,18 +42483,47 @@ async function _craftBuiltin(id) {
   const body = document.getElementById('craft-body'), bar = document.getElementById('craft-bar'), k = _CRAFT_KINDS.find(x => x.id === id), gen = ++_craft.gen;
   _craft.barKey = '';
   bar.innerHTML = '<button type="button" class="btn craft-icon-btn" aria-label="Back" title="Back" onclick="_craftGo(\'\')">' + _icon('arrow-left') + '</button>' + _craftIco(k.icon, k.tone, 'craft-ico-sm') + '<span class="craft-title">' + esc(k.name) + '</span>';
+  await _craftOwnMount(id, body, _craft.path, () => gen === _craft.gen && _craft.kind === id, path => { _craft.path = path; }, '_craftBuiltin');
+}
+// `live` says the person is still there once the files have loaded; `retry` names the function
+// the Try again button calls.
+async function _craftOwnMount(id, body, path, live, moved, retry) {
   body.innerHTML = '<div class="craft-note">Loading…</div>';
   try { await Promise.all([_craftFile('craft-kit.css'), _craftFile('craft-kit.js')]); await _craftFile(id + '.js'); }
   catch (e) {
     console.warn('[craft] verdict=builtin_not_loaded', id, e);
-    if (gen === _craft.gen) body.innerHTML = '<div class="craft-note">' + esc(k.name) + ' could not load. <button type="button" class="btn" onclick="_craftBuiltin(\'' + id + '\')">Try again</button></div>';
+    if (live()) body.innerHTML = '<div class="craft-note">' + esc(_CRAFT_KINDS.find(x => x.id === id).name) + ' could not load. <button type="button" class="btn" onclick="' + retry + '(\'' + id + '\')">Try again</button></div>';
     return;
   }
-  if (gen !== _craft.gen || _craft.kind !== id) return;   // left while it loaded
+  if (!live()) return;   // left while it loaded
   const root = _ckRoot();
   body.replaceChildren(root);
-  window[_CRAFT_BUILTIN[id]].mount(root, _craft.path, path => { _craft.path = path; if (typeof _navSoon === 'function') _navSoon(); });
+  window[_CRAFT_BUILTIN[id]].mount(root, path, p => { moved(p); if (typeof _navSoon === 'function') _navSoon(); });
 }
+// Scheduling is also a tab of its own (owner, 2026-12-25). It has its own view,
+// so opening it never touches what is open in Craft. The app draws in one place at a time: Craft
+// draws it again when the person goes back there.
+const _craftOwnAt = { scheduling: '' };
+let _craftOwnGen = 0;
+function _craftOwnTab(id, path) {
+  if (path !== undefined) _craftOwnAt[id] = path;
+  const gen = ++_craftOwnGen;
+  _craftBuiltinLeave();
+  if (_craft.kind === id) document.getElementById('craft-body').replaceChildren();
+  return _craftOwnMount(id, document.getElementById(id + '-body'), _craftOwnAt[id], () => gen === _craftOwnGen && activeView === id, p => { _craftOwnAt[id] = p; }, '_craftOwnTab');
+}
+function _craftOwnLeave() {
+  _craftOwnGen++;
+  for (const id of Object.keys(_craftOwnAt)) {
+    const body = document.getElementById(id + '-body');
+    if (body && body.firstChild) { if (window[_CRAFT_BUILTIN[id]]) window[_CRAFT_BUILTIN[id]].leave(); body.replaceChildren(); }
+  }
+}
+const _craftOwnSub = id => ({
+  get: () => _craftOwnAt[id],
+  set: s => _craftOwnTab(id, s || ''),
+  crumbs: s => { const app = window[_CRAFT_BUILTIN[id]], label = s && app ? app.crumb(s) : ''; return label ? [{ label, sub: s }] : []; },
+});
 // The one way to move: '' is home, a kind id its folder, a path a folder inside it.
 function _craftGo(kind, path) {
   if (_craft.kind === 'signatures' && kind !== 'signatures' && window.AmuxSignatures) window.AmuxSignatures.leave();
@@ -58368,6 +58397,7 @@ function switchView(view) {
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['pipelines', 'pipelines', 'flex'], ['craft', 'craft', 'flex'], ['analytics', 'analytics', 'flex'],
+    ['scheduling', 'scheduling', 'flex'],
     ['factories', 'factories', 'flex'],
   ];
   _pageTitleSync(view);
@@ -58439,8 +58469,10 @@ function switchView(view) {
   if (view === 'policies') _polLoad();
   if (view === 'boxes') _boxEnter(); else if (typeof _boxLeave === 'function') _boxLeave();
   if (view === 'pipelines') _pipeEnter('main'); else if (typeof _pipeLeave === 'function') _pipeLeave('main');
+  _craftOwnLeave();
   if (view === 'craft') _craftEnter();
   if (view === 'analytics') _analyticsEnter(); else if (window.AmuxAnalytics) window.AmuxAnalytics.leave();
+  if (view === 'scheduling') _craftOwnTab(view);
   if (view === 'photos') _photosEnter(); else if (typeof _photosLeave === 'function') _photosLeave();
   if (view !== 'map' && typeof _mapMeStop === 'function') _mapMeStop();   // live location only while the map is open
   else if (typeof _connOpenId !== 'undefined' && _connOpenId) _connClose();
@@ -78898,6 +78930,7 @@ const _navSubs = {
       return out;
     },
   },
+  scheduling: _craftOwnSub('scheduling'),
   // Filters and the open section: in the address, and no crumb, because they are not a page.
   pipelines: { get: () => _pipeSub(_pipe.main), set: q => _pipeNavSet('main', q), crumbs: q => _pipeCrumbs(q) },
   'peek:pipelines': { get: () => _pipeSub(_pipe.peek), set: q => _pipeNavSet('peek', q), crumbs: q => _pipeCrumbs(q) },

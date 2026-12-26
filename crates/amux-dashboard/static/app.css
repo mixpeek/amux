@@ -13871,25 +13871,26 @@ span.box-grants { padding-left:var(--space-2); }
 
 /* Craft tab (app.js _craft*): one row of controls that scrolls sideways on a phone,
    a tile per kind of asset, and file cards built on the Artifacts card. */
+.craft-own { flex-direction:column;flex:1;min-height:0; }
 #craft-view .craft-bar { display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);border-bottom:1px solid var(--border);flex:0 0 auto;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none; }
 #craft-view .craft-bar::-webkit-scrollbar { display:none; }
 #craft-view .craft-bar > * { flex-shrink:0; }
 #craft-view .craft-title { font-weight:600;font-size:var(--fs-lg); }
-#craft-view .craft-gap { flex:1 1 0; }
+:is(#craft-view, .craft-own) .craft-gap { flex:1 1 0; }
 #craft-view .craft-bar .btn { display:inline-flex;align-items:center;justify-content:center;gap:var(--space-1-5);white-space:nowrap;min-height:40px; }
-#craft-view .craft-icon-btn { min-width:40px;padding:0; }
+:is(#craft-view, .craft-own) .craft-icon-btn { min-width:40px;padding:0; }
 #craft-view .craft-new { border-radius:var(--radius-pill); }
 #craft-view .craft-q { width:13rem; }
 #craft-view .craft-name { width:auto;flex:1 1 10rem;min-width:8rem;max-width:26rem; }
 #craft-view .craft-name:read-only { border-color:transparent;background:transparent;font-weight:600; }
 #craft-view .craft-bar .art-seg button { min-height:38px;min-width:40px;padding:0 var(--space-2-5);display:inline-flex;align-items:center;justify-content:center; }
-#craft-view .craft-body { position:relative;flex:1;min-height:0;padding:var(--space-5);padding-bottom:max(var(--space-5), env(safe-area-inset-bottom)); }
+:is(#craft-view, .craft-own) .craft-body { position:relative;flex:1;min-height:0;padding:var(--space-5);padding-bottom:max(var(--space-5), env(safe-area-inset-bottom)); }
 #craft-view.craft-editing { height:max(360px, calc(100dvh - var(--craft-top, 160px)));flex:0 0 auto !important; }
 #craft-view .craft-body.file-tool { display:flex;flex-direction:column;padding:0;overflow:hidden; }
 #craft-view .craft-h1 { font-size:var(--fs-4xl);font-weight:600;margin:0;line-height:1.25; }
 #craft-view .craft-count { font-size:var(--fs-base);font-weight:400;color:var(--dim);margin-left:var(--space-1-5);white-space:nowrap; }
-#craft-view .craft-dim { color:var(--dim);font-size:var(--fs-md); }
-#craft-view .craft-note { color:var(--dim);padding:var(--space-5);text-align:center;grid-column:1 / -1; }
+:is(#craft-view, .craft-own) .craft-dim { color:var(--dim);font-size:var(--fs-md); }
+:is(#craft-view, .craft-own) .craft-note { color:var(--dim);padding:var(--space-5);text-align:center;grid-column:1 / -1; }
 #craft-view .fe-empty { grid-column:1 / -1; }
 #craft-view .craft-group h2, #craft-view .craft-files-head h2 { font-size:var(--fs-base);font-weight:600;margin:0; }
 #craft-view .craft-group { margin-top:var(--space-5); }
@@ -13974,7 +13975,7 @@ span.box-grants { padding-left:var(--space-2); }
   #craft-view .craft-bar .btn, #craft-view .craft-bar .input { min-height:44px; }
   #craft-view .craft-icon-btn, #craft-view .craft-bar .art-seg button { min-width:44px;min-height:44px; }
   #craft-view .craft-q { width:10rem; }
-  #craft-view .craft-body { padding:var(--space-3); }
+  :is(#craft-view, .craft-own) .craft-body { padding:var(--space-3); }
   #craft-view .craft-tiles { grid-template-columns:1fr;gap:var(--space-2); }
   #craft-view .craft-kind { min-height:64px;padding:var(--space-2) var(--space-3); }
   #craft-view .craft-add-btn { min-height:44px; }
@@ -14763,7 +14764,7 @@ body.nav-side .header-brand { flex: 1; min-width: 0; }
 body.nav-side .page-title { display: block; order: 0; margin-right: auto; font-size: var(--fs-2xl); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.nav-side #email-approvals-banner { margin-top: 0; }
 /* The top bar names the page, so the page's own title is for screen readers. */
-body.nav-side :is(.board-page-heading h1, .sx-head-title h2, .craft-title, .hk-head h2, .rec-head-text h2, .rec-head-text h3, .email-title, .vault-head h2, .vault-head h1, .pages-top-text h1, .pages-top-text h2, .crm-title, .crm-eyebrow, .ph-brand, .cost-title, .mdai-list-title, .cv-side-title) {
+body.nav-side :is(.board-page-heading h1, .craft-own .ck h1, .sx-head-title h2, .craft-title, .hk-head h2, .rec-head-text h2, .rec-head-text h3, .email-title, .vault-head h2, .vault-head h1, .pages-top-text h1, .pages-top-text h2, .crm-title, .crm-eyebrow, .ph-brand, .cost-title, .mdai-list-title, .cv-side-title) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 

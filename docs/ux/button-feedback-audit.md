@@ -1615,6 +1615,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Outputs: the decks, PDFs, pages and images your  | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Pipelines: every land, where it is, what it wait | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Policies: what workers, groups and apps may do,  | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Scheduling: pages where people book time with yo | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Social: the post queue by day, posting slots per | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Your factories: each does one job for you on a r | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | tab-board | `switchView` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1747,6 +1748,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Select row | `` | onclick |
 | app.js | Send | `` | onclick |
 | app.js | Show every detail | `` | onclick |
+| app.js | Try again | `` | onclick |
 | app.js | View on Google Maps … | `` | onclick |
 | app.js | a | `` | onclick |
 | app.js | appr-sched- | `` | onclick |
@@ -1900,7 +1902,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Copy id  | `_copyTextWithToast` | onclick |
 | app.js | JSON | `_copyTextWithToast` | onclick |
 | app.js | Link | `_copyTextWithToast` | onclick |
-| app.js | Try again | `_craftBuiltin` | onclick |
 | app.js | Close | `_crmClose` | onclick |
 | app.js | Close | `_crmClose` | onclick |
 | app.js | Close | `_crmClose` | onclick |
