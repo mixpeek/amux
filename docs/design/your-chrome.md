@@ -25,13 +25,13 @@ with no public address needs one the laptop can reach, and Tailscale is the easi
 3. A worker that needs a site only Ann is signed in to asks: "Open github.com in your Chrome?" Allow once, always
    for this site, or no.
 4. The page opens in Ann's amux tab group. She can watch, take over by clicking in it, or press Stop.
-5. When she closes the laptop, the worker is told. It waits, or goes on in the server's browser, as she chose.
+5. When she closes the laptop, the worker goes on in the server's browser, on the same address.
 
 ## What was compared
 
 | Way | Sign-ins, passkeys, home address | Laptop closed | What it exposes | Verdict |
 |---|---|---|---|---|
-| **A. Extension connects out** (recommended) | All work, it is their Chrome | Stops, and says so | Only tabs in the amux group, on allowed sites | Build |
+| **A. Extension connects out** (recommended) | All work, it is their Chrome | Goes on in the server's browser | Only tabs in the amux group, on allowed sites | Build |
 | **B. Live view of the server's browser** (built: `browser_live.rs`) | Sign in once on the server | Goes on | Nothing on the laptop | Keep, as the default |
 | **C. Copy sign-ins to the server** (built for one machine: `browser_login_sync.rs`) | Cookies only. Fails where a site ties the session to a device | Goes on | Live sign-ins leave the laptop | Offer per site, with a yes |
 | **D. Chrome's own remote debugging, through a tunnel** (`amux cdp relay` does it on one Mac) | All work | Stops | Every tab, cookie and saved session in the profile | Use to try the idea, do not ship |
@@ -71,7 +71,7 @@ address, so that everything above it needs no change. The linked browser is a se
 extension at the far end in place of the service. A profile that lives there is marked in its folder, as a hosted one
 is.
 
-**Checked: the extension can carry what amux sends.** Of the 43 DevTools commands and events in our browser code, the
+**Checked: the extension can carry what amux sends.** Of the 44 DevTools commands and events in our browser code, the
 page ones (`Runtime`, `Input`, `Page`, `Emulation`, `DOM`) are in the set Chrome allows an extension. Fourteen are about
 tabs and windows (`Target.*`, `Browser.*`) and are answered with `chrome.tabs` and `chrome.windows`. Three read or
 write cookies, and the extension refuses those.
@@ -121,8 +121,19 @@ A worker's start picks in this order, and a person or a scope can name one:
 3. Hyperbrowser, where it is the choice, for a site nobody is signed in to.
 4. The server's own browser.
 
-If the laptop goes away in the middle of a step, the step is reported as "not known whether it happened" and is never
-run again by itself. That rule is in the route driver already.
+## When the laptop closes
+
+The owner, 2026-12-26: "server should continue, if a clients browser closes thats the point". So the work moves to
+the server's browser by itself and goes on there, sending and changing things included, under the same outbound hold
+as always.
+
+- **The page opens again at its last address.** What was typed and not sent is lost with the tab, so the worker is told,
+  reads the page and fills it in again.
+- **A step that was under way is never run again by itself.** It may have happened: the worker is told that, and looks
+  before it acts. That rule is in the route driver already.
+- **A site only the person is signed in to** opens signed out on the server. The worker uses that site's sign-in if the
+  person allowed a copy, and otherwise goes on with the rest and keeps that one part for when the laptop is back.
+- **When the laptop is back** the page stays where it is. The person can press "Continue in my Chrome".
 
 ## Passkeys on the server's browser
 
@@ -143,18 +154,20 @@ Each step is useful alone and has a test that can fail.
    refusals for each one, and never learns the address of a tab outside the group.
 4. **Handoff.** "Continue in my Chrome" opens the same address there. "Send to amux" opens it on the server, and offers to copy
    that one site's sign-in, with a yes each time. *Passes when* a half-filled form is never submitted by a handoff.
-5. **When the laptop sleeps.** Wait, or go on in the server's browser, chosen per person. *Passes when* closing the lid in the middle of a
-   click produces no second click.
-6. **Give it to people.** Chrome Web Store, and company policy install for a team.
+5. **When the laptop closes.** The work goes on in the server's browser. *Passes when* closing the lid in the middle of a
+   three-page task still finishes it, and closing it in the middle of a click produces no second click.
+6. **Give it to people.** In the Chrome Web Store as "amux", published by Mixpeek, and by company policy for a team. The
+   same day, link it from the README (Apps) and the amux.io homepage. The links go in once the listing answers, never before.
 7. **Later.** Passkeys for the server's browser; video in place of pictures for the live view on slow links.
 
 Step 2 waits for the Hyperbrowser plug-in to land, since it is built from it.
 
-## Needs the owner
+## Decided by the owner (2026-12-26)
 
-- **Publishing.** The Web Store needs a developer account and a public listing in Mixpeek's name. Until then it loads by hand.
-- **Default when the laptop closes.** Suggested: go on in the server's browser for reading, and wait for anything that would
-  send, buy or change something.
+- When the laptop closes, the server goes on.
+- The listing is named amux, under Mixpeek's name, and is linked from the README and the homepage.
+
+Still needs the owner: the Web Store developer account (its sign-up, fee and terms), and pressing Publish on the listing.
 
 ## Sources
 
