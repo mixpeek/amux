@@ -1981,17 +1981,33 @@ def pool_artifact(slug, run_id):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def pool_reason(repo, tiers, files):
-    """"" when this gate keeps its CI legs, else why the pool decides."""
+def owner_settled(owner):
+    """Whether this gate's own owner leg is answered: approved, or not required at this scope."""
+    return (owner or {}).get("verdict") in ("owner_approved", "owner_not_required")
+
+
+def pool_reason(repo, tiers, files, owner=None):
+    """"" when this gate keeps its CI legs, else why the pool decides. An [owner] change goes to the
+    pool once `owner`, this gate's own owner leg, is settled. Kept local whatever the answer, every
+    change to the gate itself waited on this Mac: its push-hook checks timed out three times at
+    1800 s on 2026-12-25 where a runner took 66 to 112 s on the same commit."""
     if POOL_MODE in ("off", "0", "false", "no") or not ci_line():
         return ""
-    if any(in_tier(tiers, "owner", f) for f in files):
+    if any(in_tier(tiers, "owner", f) for f in files) and not owner_settled(owner):
         log("verdict=land_pool_skipped why=owner_tier lane=%s" % (lane() or "human"))
-        return ""   # the pool refuses owner-tier changes; they stay local
+        return ""   # not approved: nothing of it runs elsewhere
     if sh(["git", "-C", repo, "cat-file", "-e", "origin/main:.github/workflows/%s" % POOL_WORKFLOW]).returncode != 0:
         log("verdict=land_pool_skipped why=no_workflow workflow=%s lane=%s" % (POOL_WORKFLOW, lane() or "human"))
         return ""
     return "ci_line"
+
+
+def pool_legs_pass(v):
+    """Whether every leg a runner measures passed or had nothing to do. A leg that is absent did not run."""
+    good = {"rust": ("rust_pass", "rust_not_affected", "rust_none"), "e2e": ("e2e_pass", "e2e_none", "e2e_not_affected"),
+            "checks": ("checks_pass", "checks_none"), "push_hooks": ("push_hooks_pass",)}
+    legs = v.get("legs") or {}
+    return all((legs.get(k) or {}).get("verdict") in ok for k, ok in good.items())
 
 
 def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
@@ -2050,11 +2066,15 @@ def pool_check(repo, base, composed, sleep=time.sleep, clock=time.time):
         out.update({k: v.get(k) for k in ("blocked_by", "failing", "flaky", "inherited", "run_url", "legs") if v.get(k) is not None})
         if v.get("verdict") == "land_pass":
             return done("pool_pass", "pass")
+        if v.get("blocked_by") == ["owner"] and pool_legs_pass(v):
+            # A runner cannot ask this server who approved what. pool_reason let the change in because
+            # this gate's owner leg is settled, and that leg still blocks the land by itself.
+            return done("pool_pass", "pass_owner_judged_here")
         if v.get("verdict") == "land_fail":
             return done("pool_fail", "fail")
         last = done("pool_unmeasured", "unmeasured", why=v.get("why") or "the pool answered land_unmeasured")
         if "owner" in (v.get("blocked_by") or []):
-            return last   # the pool never takes an owner-tier change; resubmitting cannot help
+            return last   # resubmitting cannot help
     return last or {"verdict": "pool_unmeasured", "why": "no attempt ran"}
 
 
@@ -2454,15 +2474,15 @@ def ci_line():
     return os.environ.get("AMUX_LAND_GATE_WEIGHT") == "ci" and CI_RUST_MODE not in ("off", "0", "false", "no")
 
 
-def owner_tier_mode(repo, files, tiers=None):
-    """The pool refuses [owner] files, and rust.yml, the other way to CI, cannot
+def owner_tier_mode(repo, files, tiers=None, owner=None):
+    """The pool refuses unapproved [owner] files, and rust.yml, the other way to CI, cannot
     pass while main is red. So `always` reads as auto for them: they build here
     unless the host is critical."""
     global CI_RUST_MODE
     if CI_RUST_MODE != "always":
         return
     tiers = tiers if tiers is not None else load_tiers(repo)[0]
-    if any(in_tier(tiers, "owner", f) for f in files):
+    if any(in_tier(tiers, "owner", f) for f in files) and not owner_settled(owner):
         CI_RUST_MODE = "auto"
         log("verdict=land_ci_always_waived why=owner_tier lane=%s" % (lane() or "human"))
 
@@ -3405,7 +3425,7 @@ def gate(a):
     tree_name = claim_tree(lane())
     tree = gate_tree(tree_name)
     composed = compose(repo, tree, base, head, main)
-    owner_tier_mode(repo, files, tiers)
+    owner_tier_mode(repo, files, tiers, legs["owner"])
     if not skip and not a.no_rust and not a.no_e2e:
         join_ci_line(tree, main, files, os.environ.get("AMUX_LAND_GATE_PRESSURE") or memory_level())
     dep_variant_target(tree_name, files)
@@ -3484,7 +3504,7 @@ def gate(a):
                 side.setdefault(n, {"verdict": n + "_unmeasured", "detail": str(e)})
     t_legs = time.time()
     pool = {"verdict": "pool_fallback"}
-    if not skip and not a.no_rust and pool_reason(repo, tiers, files):
+    if not skip and not a.no_rust and pool_reason(repo, tiers, files, legs["owner"]):
         pool = pool_leg(repo, main, composed)
     if pool["verdict"] != "pool_fallback":
         legs["pool"] = pool
