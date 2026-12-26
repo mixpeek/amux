@@ -252,7 +252,9 @@ pub fn install_program(home: &Path) -> std::io::Result<PathBuf> {
         return Ok(runner);
     }
     install_runner(&exe, &runner)?;
-    Ok(runner)
+    // Terminals and tool hosts are what macOS holds a worker's permissions
+    // against. Run from Amux.app, they are shown as "Amux" (mac_app.rs).
+    Ok(crate::mac_app::program_for(home, &runner).unwrap_or(runner))
 }
 
 /// Whether `exe` is a cargo build output (tests run from `target/<profile>/deps`)

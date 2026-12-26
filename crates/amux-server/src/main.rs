@@ -35,5 +35,8 @@ fn main() {
     if let Some(code) = amux_server::api::reclaim::proc::main_if_called() {
         std::process::exit(code);
     }
+    if let Some(code) = amux_server::mac_app::main_if_called().or_else(amux_server::mac_app::refuse_server_in_bundle) {
+        std::process::exit(code);
+    }
     amux_server::run();
 }

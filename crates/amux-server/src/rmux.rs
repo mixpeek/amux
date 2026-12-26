@@ -72,7 +72,8 @@ pub fn link(dir: &Path, program: &Path) -> std::io::Result<()> {
 }
 
 pub fn program(home: &Path) -> PathBuf {
-    home.join("bin").join(crate::tool_host::RUNNER)
+    let bare = home.join("bin").join(crate::tool_host::RUNNER);
+    crate::mac_app::current_program(home, &bare).unwrap_or(bare)
 }
 
 fn dir() -> PathBuf {

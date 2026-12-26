@@ -1128,6 +1128,9 @@ extension AppDelegate {
         let after: () -> Void = { [weak self] in self?.settingsChanged() }
         switch action {
         case "state": break
+        // The page measures again when its window comes back to the front
+        // (back from System Settings): so does every permission row here.
+        case "refresh": MacPermissions.refresh(); return
         case "open": openLayout(named: name)
         case "update", "save": saveLayout(named: name) { after() }; return
         case "delete": deleteLayout(named: name)

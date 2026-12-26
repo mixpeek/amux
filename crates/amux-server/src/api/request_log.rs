@@ -3707,6 +3707,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/computer/mac/control",
         methods: &["GET", "POST"],
     },
+    RouteEntry {
+        path: "/api/mac-permissions",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/mac-permissions/request",
+        methods: &["POST"],
+    },
     // -- file viewer / files / fs
     RouteEntry {
         path: "/api/file",

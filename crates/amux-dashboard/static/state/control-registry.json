@@ -5052,6 +5052,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_macPermTurn": {
+      "kind": "command._macPermTurn",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_macSettingsOpen": {
       "kind": "command._macSettingsOpen",
       "feedback_required": true,

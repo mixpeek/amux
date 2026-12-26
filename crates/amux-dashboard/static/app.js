@@ -75657,6 +75657,78 @@ function _macWsMenu(e, name) {
     { key: 'delete', icon: _icon('trash-2'), label: 'Delete', go: send('delete') },
   ], 'mac-workspace');
 }
+// ── Permissions: one switch per macOS permission, showing what macOS has
+// granted now (owner, 2026-12-26: "consolidate macOS permissions into amux
+// Settings", "it should just be Amux"). Workers run from Amux.app, so every
+// prompt and System Settings row names Amux; the server measures its grants
+// through that app (GET /api/mac-permissions, mac_app.rs) and asks for one
+// with POST /api/mac-permissions/request. Full Disk Access has no prompt in
+// macOS: its switch opens that list with Amux.app shown beside it to drag in.
+// Back in this window, every row is measured again.
+let _macPerms = null, _macPermsAt = 0, _macPermsBusy = false;
+function _macPermRow(kind, id, name, help, state, note, onTurn) {
+  const on = state === 'granted';
+  const label = on ? 'Granted' : state === 'not_granted' ? 'Not granted' : 'Unknown';
+  return '<div class="settings-row mac-set-row" data-permission="' + esc(id || '') + '" data-perm-kind="' + esc(kind) + '">'
+    + '<label class="mac-set-label" for="mac-perm-' + esc(kind + '-' + id) + '"><b>' + esc(name || '') + '</b>'
+    + '<span class="ui-help">' + esc(help || '') + '</span>'
+    + '<span class="ui-help mac-perm-state" data-state="' + esc(state) + '">' + esc(label + (note ? ': ' + note : '')) + '</span></label>'
+    + '<label class="theme-toggle" title="' + esc(on ? 'Turning it off opens System Settings, where macOS removes it' : 'Ask macOS for it') + '">'
+    + '<input type="checkbox" id="mac-perm-' + esc(kind + '-' + id) + '"' + (on ? ' checked' : '') + ' onchange="' + esc(onTurn) + '">'
+    + '<span class="theme-track"><span class="theme-thumb"></span></span></label></div>';
+}
+function _macPermsWorkersHtml() {
+  const d = _macPerms;
+  // The section around this carries the title.
+  const head = '';
+  if (!d) return head + '<p class="ui-help">Asking macOS what Amux may use…</p>';
+  if (d.error) return head + '<p class="ui-error" role="alert">' + esc(d.error) + '</p>';
+  if (d.supported === false) return head + '<p class="ui-help">' + esc(d.why || 'This server is not on a Mac.') + '</p>';
+  const app = d.app || {};
+  const who = app.in_use
+    ? 'macOS shows these as <b>Amux</b>' + (app.grants_survive_rebuilds ? '' : ' (signed ad hoc, so a rebuild makes macOS ask again)') + '. Workers started before this run as amux-tool-runner until they restart.'
+    : 'macOS shows these as <b>' + esc(app.name || 'amux-tool-runner') + '</b>: ' + esc(app.why || '') + '.';
+  const rows = (d.permissions || []).map(p => _macPermRow('workers', p.id, p.name, p.for, p.state,
+    p.state === 'granted' ? '' : (p.why || ''),
+    "_macPermTurn('" + escJs(p.id) + "',this.checked)")).join('');
+  return head + '<p class="ui-help">' + who + (d.measured ? '' : ' Not measured: ' + esc(d.why || 'unknown') + '.') + '</p>' + rows;
+}
+function _macPermsDraw() {
+  const box = document.getElementById('mac-perms-workers');
+  if (box) box.innerHTML = _macPermsWorkersHtml();
+}
+async function _macPermsLoad(force) {
+  if (_macPermsBusy || (!force && Date.now() - _macPermsAt < 3000)) return;
+  _macPermsBusy = true;
+  try {
+    const r = await fetch(API + '/api/mac-permissions', { headers: _authHeaders(), signal: AbortSignal.timeout(30000) });
+    const d = await r.json().catch(() => null);
+    _macPerms = r.ok && d ? d : { error: 'Permissions: ' + ((d && (d.error || d.message)) || ('HTTP ' + r.status)) };
+  } catch (e) { _macPerms = { error: 'Permissions: amux is unreachable' }; }
+  _macPermsBusy = false;
+  _macPermsAt = Date.now();
+  _macPermsDraw();
+}
+async function _macPermTurn(id, on) {
+  let out = {};
+  try {
+    const r = await fetch(API + '/api/mac-permissions/request', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ id, settings: !on }), _skipOutbox: true, signal: AbortSignal.timeout(20000) });
+    out = await r.json().catch(() => ({}));
+    if (!r.ok) showToast('macOS was not asked: ' + (out.message || out.error || ('HTTP ' + r.status)), 'error');
+    else showToast(out.how === 'settings' ? (on ? 'System Settings is open: turn on Amux there (drag Amux from the Finder window into the list if it is not there).' : 'System Settings is open: turn Amux off there.') : 'macOS is asking: answer its prompt for Amux.');
+  } catch (e) { showToast('macOS was not asked: amux is unreachable', 'error'); }
+  // The switch shows what macOS says, never what was clicked.
+  _macPermsDraw();
+  [2000, 6000, 15000].forEach(ms => setTimeout(() => _macPermsLoad(true), ms));
+}
+// Coming back from System Settings: measure again, the app's rows and these.
+window.addEventListener('focus', () => {
+  const panel = document.querySelector('.settings-tab-panel.active[data-stab="mac"]');
+  if (!panel) return;
+  _macPermsLoad(true);
+  _macSettingsSend('refresh');
+});
 let _macSettingsDraws = 0;
 function _macSettingsRender() {
   const host = document.getElementById('mac-settings');
@@ -75715,7 +75787,8 @@ function _macSettingsRender() {
         'It runs in the background: your pointer and keyboard stay yours. Each worker may use only the apps you approve for it (AMUX_MAC_APPS in its Scope tab). Terminals, password managers and System Settings stay off limits.')
       + (s.toggles && s.toggles.screens !== undefined ? _macToggleRow('screens', 'Share this Mac',
         'Use it from your other devices, in the Screens tab. Now: ' + (s.screensNow || 'unknown') + '.', 'Only you can open it, and the menu bar says when it is being viewed.') : ''))
-    + sec('Permissions', perms || '<div class="settings-row"><p class="ui-help">No permissions to show.</p></div>', 'What macOS lets amux do. Turning one on asks you to confirm in macOS, where the app is listed as Amux. Turning one off takes it back.')
+    + sec('Workers on this Mac', '<div id="mac-perms-workers">' + _macPermsWorkersHtml() + '</div>', 'What macOS lets workers do. They run from the Amux bundle, so each grant is listed as Amux.')
+    + sec('Permissions', perms || '<div class="settings-row"><p class="ui-help">No permissions to show.</p></div>', 'What macOS lets the amux app do (computer use, dictation, Quick Ask). Turning one on asks you to confirm in macOS, where the app is listed as Amux. Turning one off takes it back.')
     + sec('App', '<div class="settings-row mac-set-row settings-wrap-row"><div class="mac-set-label"><b>Version</b><span class="ui-help">' + esc(u.built || 'unknown') + '</span><span class="ui-help" id="mac-upd-status" data-state="' + esc(u.state || '') + '">'
       + esc(u.detail || 'Check whether a newer build is out.') + '</span></div><span class="settings-actions">'
       + (u.canInstall ? '<button class="btn primary" id="mac-upd-install" onclick="_macSettingsSend(\'update-install\')"' + (u.busy ? ' disabled' : '') + '>Update and Relaunch</button>' : '')
@@ -75823,7 +75896,7 @@ function _settingsTab(name) {
   if (name === 'integrations') setTimeout(() => { _chatgptAppLoad(); }, 0);
   if (name === 'domains') _domainsPanel(document.getElementById('settings-domains'));
   if (name === 'device') { const a = document.getElementById('settings-iphone-app'); if (a) a.hidden = !_appBridgeHere(); }
-  if (name === 'mac') { _macSettingsTabSync(); _macSettingsRender(); _macSettingsSend('state'); }
+  if (name === 'mac') { _macSettingsTabSync(); _macSettingsRender(); _macSettingsSend('state'); _macPermsLoad(); }
   const menu = document.getElementById('settings-menu');
   if (!menu) return;
   menu.querySelectorAll('.settings-tab-btn').forEach(b =>

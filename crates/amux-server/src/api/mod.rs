@@ -300,6 +300,7 @@ pub mod reviews_import;
 pub mod saved_messages;
 pub mod schedules;
 pub mod scope;
+pub mod mac_permissions;
 pub mod screen;
 pub mod search;
 pub mod self_update;
@@ -604,6 +605,9 @@ pub fn router_with_connector_transport(
         // manually-added System Settings entry — see screen.rs header for why.
         // Loopback-only; the fleet's remote/tunnel-facing paths don't reach it.
         .nest("/api/screen", screen::routes())
+        // macOS permissions for Amux, measured, and asked for from Settings
+        // (api/mac_permissions.rs, mac_app.rs).
+        .nest("/api/mac-permissions", mac_permissions::routes())
         // File VIEWER family — NATIVE (AMUX-2598): payload + raw range
         // streaming + vtt + ffmpeg prepare/transcode with durable job state
         // (api/file_viewer.rs; was PROXIED_FAMILIES' /api/file namespace row).

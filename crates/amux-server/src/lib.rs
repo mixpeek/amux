@@ -133,6 +133,7 @@ pub mod rmux;
 #[cfg(unix)]
 pub mod tool_host;
 pub(crate) mod macos_privacy;
+pub mod mac_app;
 pub mod tls;
 
 use std::sync::Arc;

@@ -93,6 +93,9 @@ script message handlers (`amuxPane`, `amuxMenu`, `amuxWindowLabel`, `amuxNotify`
   off; a quiet test copy never registers it). Settings > Permissions is an on/off switch per
   macOS permission (`amux-permissions.swift`): off is `tccutil reset` for this app's bundle id alone,
   on asks macOS and follows the owner's click in System Settings (`permissions-e2e.py`, on stand-ins).
+  Beside those rows, Workers on this Mac lists what macOS granted the bundle workers run from
+  (`~/.amux/bin/Amux.app`, named Amux; server `mac_app.rs`, `GET /api/mac-permissions`), measured
+  again when the window comes back to the front.
   `agent-view-e2e.py` proves them; `amux://test/quickask` drives Quick Ask.
 - Settings is one place, in its own window: amux > Settings… (⌘,), the Dock menu and the menu
   bar item open the Settings window (`SettingsWindowController`, apart from every amux window),
