@@ -11508,6 +11508,7 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .reclaim-safe-card { display: flex; flex-direction: column; gap: var(--space-2); }
 .reclaim-safe-head { font-weight: 600; font-size: var(--fs-lg); }
 .reclaim-safe-text { font-size: var(--fs-sm); color: var(--dim); line-height: 1.5; flex: 1; }
+.tier-unreadable { color:var(--red); overflow-wrap:anywhere; }
 .reclaim-safe-card .btn, .reclaim-actions-row .btn { min-height: 44px; }
 .reclaim-host-note { font-size: var(--fs-base); color: var(--dim); margin-top: var(--space-2); }
 .reclaim-host-out { font-size: var(--fs-xs); white-space: pre-wrap; overflow-x: auto; background: var(--card); border-radius: var(--radius-md); padding: var(--space-2); margin-top: var(--space-1-5); max-height: 260px; }

@@ -1175,8 +1175,11 @@ fn cold_read_blocked(limit: Duration, pending: &'static AtomicBool, read: impl F
         }
     });
     match rx.recv_timeout(limit) {
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => Some(e.to_string()),
-        Ok(_) => None,
+        Ok(Ok(())) => None,
+        // A folder that is not there is the mount check's to report. Any other error is a drive
+        // that cannot be read: an interrupted open passed for a healthy one on 2026-12-26.
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(Err(e)) => Some(e.to_string()),
         Err(_) => Some(format!("a read did not return within {}s", limit.as_secs())),
     }
 }
@@ -1187,17 +1190,59 @@ fn cold_read_blocked(limit: Duration, pending: &'static AtomicBool, read: impl F
 /// every reader of a tiered folder hung).
 static COLD_BLOCKED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// Open one file at or under `root`. Listing is not enough: after the restart of
+/// 2026-12-26 every folder on the drive listed and every open() in it blocked, and each
+/// tick took the drive for healthy. Opened and never read, because a read is what
+/// brings a folder back. One file nobody may read is passed over; five are not.
+fn open_one_file(root: &Path, open: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let (mut dirs, mut seen, mut refused) = (std::collections::VecDeque::from([root.to_path_buf()]), 0, 0);
+    while let Some(dir) = dirs.pop_front() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if dir == root => return Err(e),
+            Err(_) => continue,
+        };
+        for entry in entries.flatten().take(200) {
+            seen += 1;
+            if seen > 2000 {
+                return Ok(());
+            }
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => dirs.push_back(entry.path()),
+                Ok(t) if t.is_file() => match open(&entry.path()) {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        refused += 1;
+                        if refused >= 5 || e.kind() != std::io::ErrorKind::PermissionDenied {
+                            return Err(e);
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn cold_root_blocked(cold_root: &Path) -> Option<String> {
     static PENDING: AtomicBool = AtomicBool::new(false);
     if cold_root.as_os_str().is_empty() {
         return None;
     }
     let root = cold_root.to_path_buf();
-    let why = tokio::task::spawn_blocking(move || cold_read_blocked(COLD_READ_LIMIT, &PENDING, move || std::fs::read_dir(&root).map(|_| ())))
+    let why = tokio::task::spawn_blocking(move || cold_read_blocked(COLD_READ_LIMIT, &PENDING, move || open_one_file(&root, &|p| std::fs::File::open(p).map(drop))))
         .await
         .unwrap_or(None);
-    if let Ok(mut last) = COLD_BLOCKED.lock() {
-        last.clone_from(&why);
+    let before = COLD_BLOCKED.lock().ok().and_then(|mut last| std::mem::replace(&mut *last, why.clone()));
+    // Once when it stops and once when it is back; the Disk page shows it in between.
+    match (&before, &why) {
+        (None, Some(w)) => tracing::warn!(cold_root = %cold_root.display(), why = %w, measured = true, n_considered = 1, verdict = "tier_cold_root_blocked",
+            "tiering: the cold drive is mounted and its files cannot be opened, so nothing moves until they can"),
+        (Some(_), None) => tracing::info!(cold_root = %cold_root.display(), measured = true, n_considered = 1, verdict = "tier_cold_root_readable",
+            "tiering: files on the cold drive can be opened again"),
+        _ => {}
     }
     why
 }
@@ -1205,11 +1250,11 @@ async fn cold_root_blocked(cold_root: &Path) -> Option<String> {
 /// What to tell the owner about a blocked read. A refused read is a macOS
 /// permission; a read that never returns is the drive itself.
 fn cold_read_hung(why: &str) -> bool {
-    why.contains("did not return") || why.contains("has not returned")
+    !(why.contains("not permitted") || why.contains("ermission denied"))
 }
 fn cold_blocked_note(cold_root: &Path, why: &str) -> String {
     if cold_read_hung(why) {
-        format!("cannot read {}: {why}. The drive is not answering: every folder on it hangs whoever reads it. Unplug it and plug it back in, or restart it", cold_root.display())
+        format!("cannot read {}: {why}. The drive is not answering: every folder on it hangs whoever reads it. If macOS is asking a permission question on this Mac's screen, answer it. Otherwise unplug it and plug it back in, or restart it", cold_root.display())
     } else {
         format!("cannot read {}: {why}. In System Settings, Privacy & Security, give amux-server-rs Full Disk Access", cold_root.display())
     }
@@ -1664,8 +1709,11 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     }
     let owners = reclaim_owner::Owners::probe().await;
     if let Some(why) = cold_root_blocked(&cold_root).await {
-        tracing::warn!(cold_root = %cold_root.display(), why = %why, verdict = "tier_cold_root_blocked", "tiering: cannot read the cold drive, so nothing moves this tick");
         rep.notes.push(cold_blocked_note(&cold_root, &why));
+        let saved = rep.clone();
+        if let Err(e) = update(|c| c.last_tick = Some(saved)) {
+            tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not save tick report");
+        }
         return Some(rep);
     }
     reap_orphans(&cfg, &cold_root, &mut rep).await;
@@ -2067,7 +2115,9 @@ async fn status() -> Response {
             // The last tick's read of the drive, split by cause so the remedy is the right one:
             // a hang needs a replug, a refusal needs Full Disk Access. Null when it read fine.
             "not_answering": cold_last.clone().filter(|w| cold_read_hung(w)),
-            "read_refused": cold_last.filter(|w| !cold_read_hung(w)),
+            "read_refused": cold_last.clone().filter(|w| !cold_read_hung(w)),
+            // The same answer in words, for the Disk page.
+            "cannot_read": cold_last.map(|w| cold_blocked_note(&cold, &w)),
             "free": free, "total": total,
             "same_disk_as_mac": available && dev.is_some() && dev == home_dev,
         })
@@ -2609,10 +2659,11 @@ mod tests {
         let root = Path::new("/Volumes/Bulk/amux/tier");
         let hung = super::cold_blocked_note(root, "a read did not return within 10s");
         assert!(hung.contains("not answering") && !hung.contains("Full Disk Access"), "{hung}");
-        assert!(super::cold_blocked_note(root, "an earlier read has not returned").contains("Unplug"));
+        assert!(super::cold_blocked_note(root, "an earlier read has not returned").contains("unplug"));
         assert!(super::cold_blocked_note(root, "Operation not permitted (os error 1)").contains("Full Disk Access"));
         // The status fields split the same way: a refusal is never reported as a drive that is not answering.
         assert!(super::cold_read_hung("a read did not return within 10s"));
+        assert!(super::cold_read_hung("Interrupted system call (os error 4)"), "open() on that drive ends this way too");
         assert!(!super::cold_read_hung("Operation not permitted (os error 1)"));
     }
 
@@ -3109,6 +3160,38 @@ mod tests {
         assert!(!is_rsync_for(pid, ds).unwrap(), "the leftover rsync is gone");
         assert_eq!(stop_op_orphan("/x", &o), Ok(()), "a pid already gone is fine");
         drop(held.try_wait());
+    }
+
+    #[test]
+    fn a_drive_that_lists_but_cannot_open_a_file_is_not_healthy() {
+        use std::io::{Error, ErrorKind};
+        let d = tempfile::tempdir().unwrap();
+        let ok = |_: &Path| Ok(());
+        assert!(open_one_file(d.path(), &|_| panic!("nothing to open")).is_ok(), "an empty drive reads fine");
+        assert!(open_one_file(&d.path().join("gone"), &ok).is_err_and(|e| e.kind() == ErrorKind::NotFound));
+        std::fs::create_dir_all(d.path().join("a/b")).unwrap();
+        for i in 0..6 {
+            std::fs::write(d.path().join(format!("a/b/f{i}")), "x").unwrap();
+        }
+        assert!(open_one_file(d.path(), &ok).is_ok());
+        assert!(open_one_file(d.path(), &|_| Err(Error::from_raw_os_error(libc::EINTR))).is_err());
+        // One file nobody may read says nothing about the drive; five in a row do.
+        for (upto, fine) in [(1, true), (5, false)] {
+            let n = std::cell::Cell::new(0);
+            let res = open_one_file(d.path(), &|_| {
+                n.set(n.get() + 1);
+                if n.get() <= upto { Err(ErrorKind::PermissionDenied.into()) } else { Ok(()) }
+            });
+            assert_eq!(res.is_ok(), fine, "{upto} refused");
+        }
+        // And an open that blocks is named, as the whole check runs it.
+        static PENDING: AtomicBool = AtomicBool::new(false);
+        let (root, (release, held)) = (d.path().to_path_buf(), std::sync::mpsc::channel::<()>());
+        let why = cold_read_blocked(Duration::from_millis(100), &PENDING, move || open_one_file(&root, &|_| { held.recv().ok(); Ok(()) }));
+        assert!(why.is_some_and(|w| w.contains("did not return")));
+        drop(release);
+        static OTHER: AtomicBool = AtomicBool::new(false);
+        assert!(cold_read_blocked(Duration::from_secs(5), &OTHER, || Err(Error::from_raw_os_error(libc::EINTR))).is_some(), "an interrupted open is not a healthy drive");
     }
 
     #[test]
