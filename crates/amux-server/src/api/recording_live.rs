@@ -267,7 +267,9 @@ pub(crate) fn transcribe_clip(eng: &ClipEngine, input: &Path, from_s: f64, for_s
             recordings::run_bounded(&tr.bin, &w, Duration::from_secs(300))?;
             let raw = std::fs::read(work.join("clip.json")).map_err(|e| format!("whisper-cli wrote no JSON: {e}"))?;
             let v: Value = serde_json::from_slice(&raw).map_err(|e| format!("whisper-cli JSON is unreadable: {e}"))?;
-            Ok(recordings::parse_whisper_json(&v))
+            let mut said = recordings::parse_whisper_json(&v);
+            said.retain(|s| !only_tags(&s.text));
+            Ok(said)
         }
         ClipEngine::Cloud { chain, vocab, .. } => {
             let mp3 = work.join("clip.mp3");
@@ -290,9 +292,34 @@ pub(crate) fn transcribe_clip(eng: &ClipEngine, input: &Path, from_s: f64, for_s
                 text = ask("").map(|h| h.text.trim().to_string()).unwrap_or_default();
                 if only_vocab(&text, vocab) && text.split_whitespace().count() >= 4 { text.clear(); }
             }
-            Ok(if text.is_empty() { vec![] } else { vec![Segment { from_ms: 0, to_ms: dur_ms, text }] })
+            Ok(if text.is_empty() || only_tags(&text) { vec![] } else { vec![Segment { from_ms: 0, to_ms: dur_ms, text }] })
         }
     }
+}
+
+/// The text names a sound and says nothing: `<noise>`, `[BLANK_AUDIO]`,
+/// `(music)`. Gemini's `<noise>` was filed as a line of a meeting (2026-12-26).
+/// A tag inside a sentence leaves the sentence alone.
+fn only_tags(text: &str) -> bool {
+    let mut close: Option<char> = None;
+    let mut tags = 0;
+    for c in text.chars() {
+        if let Some(e) = close {
+            if c == e {
+                close = None;
+                tags += 1;
+            }
+            continue;
+        }
+        close = match c {
+            '<' => Some('>'),
+            '[' => Some(']'),
+            '(' => Some(')'),
+            c if c.is_alphanumeric() => return false,
+            _ => None,
+        };
+    }
+    tags > 0 && close.is_none()
 }
 
 /// Every word of the text is in the vocabulary prompt, so it may be the prompt
@@ -1553,6 +1580,16 @@ mod tests {
         assert!(!only_vocab("Mixpeek runs the batch on MVS for Kubernetes.", vocab), "a sentence about them");
         assert!(only_vocab("mixpeek", vocab), "one name alone is asked again too");
         assert!(!only_vocab("", vocab));
+    }
+
+    #[test]
+    fn the_name_of_a_sound_is_not_a_line() {
+        for t in ["<noise>", "[BLANK_AUDIO]", " (music) ", "<noise> [cough]."] {
+            assert!(only_tags(t), "{t}");
+        }
+        for t in ["", "...", "Yeah. <noise>", "[laughs] I get it", "a < b", "<noise", "42"] {
+            assert!(!only_tags(t), "{t}");
+        }
     }
 
     #[test]

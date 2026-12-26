@@ -269,7 +269,8 @@ answered two 10 s windows of a 2:30 recording with nothing. Now:
   microphone, labelled You.
 - An engine that answers with the vocabulary it was given is asked again without
   it, and that answer is never a line. One name alone counts too: it is a line only
-  if it is heard without being suggested.
+  if it is heard without being suggested. An answer that only names a sound
+  (`<noise>`, `[BLANK_AUDIO]`) is no words.
 - Where the app has no recognizer it sends 4 s pieces and the server looks every
   2 s. The finished words of such a track are made again from whole clips, six at
   a time on a cloud engine, and the live words stay on the page until then.
