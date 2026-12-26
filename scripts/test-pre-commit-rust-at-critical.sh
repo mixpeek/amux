@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pre-commit: on a critical host a Rust commit does not wait for the workspace
-# lint run; it logs verdict=precommit_rust_deferred_critical and the land gate
+# Pre-commit: on a critical host, or behind a long build line, a Rust commit does not
+# wait for the workspace lint run; it logs verdict=precommit_rust_deferred_critical and the land gate
 # and CI judge it. On a calm host, or with AMUX_PRECOMMIT_RUST_AT_CRITICAL=run,
 # the Rust check still starts. Runs the real hook in a scratch repo.
 #   scripts/test-pre-commit-rust-at-critical.sh
@@ -32,6 +32,21 @@ grep -q 'Checking Rust' <<<"$out" && ok "calm: the Rust check starts" || bad "ca
 
 out=$(AMUX_PRECOMMIT_PRESSURE=critical AMUX_PRECOMMIT_RUST_AT_CRITICAL=run run)
 grep -q 'Checking Rust' <<<"$out" && ok "critical with =run: the Rust check starts" || bad "=run: $(tail -5 <<<"$out")"
+
+# Builds already waiting for a turn, as scripts/safe-cargo.sh marks them.
+line="$TMP/home/.amux/cargo-throttle"; mkdir -p "$line"
+sleep 120 & w1=$!; sleep 120 & w2=$!; sleep 0 & gone=$!; wait "$gone"
+touch "$line/prio-waiting-3-$w1" "$line/prio-waiting-3-$gone"
+out=$(AMUX_PRECOMMIT_PRESSURE=ok run)
+grep -q 'Checking Rust' <<<"$out" && ok "one live waiter and a dead one's marker: the Rust check starts" || bad "short line: $(tail -5 <<<"$out")"
+touch "$line/prio-waiting-2-$w2"
+out=$(AMUX_PRECOMMIT_PRESSURE=ok run)
+{ grep -q '2 builds already wait.*verdict=precommit_rust_deferred_build_line' <<<"$out" && ! grep -q 'Checking Rust' <<<"$out" \
+  && grep -q 'verdict=precommit_rust_deferred_build_line .*waiting=2' "$TMP/home/.amux/logs/precommit.log"; } \
+  && ok "two live waiters: the check is deferred, said and logged" || bad "long line: $(tail -5 <<<"$out")"
+out=$(AMUX_PRECOMMIT_PRESSURE=ok AMUX_PRECOMMIT_RUST_AT_CRITICAL=run run)
+grep -q 'Checking Rust' <<<"$out" && ok "a long line with =run: the Rust check starts" || bad "line =run: $(tail -5 <<<"$out")"
+kill "$w1" "$w2" 2>/dev/null
 
 git reset -q && echo "x" > notes.md && git add notes.md
 out=$(AMUX_PRECOMMIT_PRESSURE=critical run)

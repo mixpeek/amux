@@ -553,6 +553,19 @@ except Exception:
   echo "amux: the host is critical, so this commit's cargo clippy is left to the land gate and CI, which block the land on it (verdict=precommit_rust_deferred_critical). AMUX_PRECOMMIT_RUST_AT_CRITICAL=run runs it here." >&2
   mkdir -p "$HOME/.amux/logs" 2>/dev/null && printf '%s verdict=precommit_rust_deferred_critical session=%s files=%s\n' \
     "$(date -u +%FT%TZ)" "${AMUX_SESSION:-?}" "$(echo "$STAGED" | grep -cE '^(crates/.*\.rs|Cargo\.(toml|lock))$')" >> "$HOME/.amux/logs/precommit.log" 2>/dev/null || true
+# NOR BEHIND A LONG BUILD LINE (owner, 2026-12-26: "remove all blockers"). That
+# morning the host read strained, not critical, and nine workers' commits sat 40 min
+# to 4 h here behind two build turns, for the lints the land gate runs again.
+# With this many builds already waiting the commit takes the same deferral.
+# Only live waiters count: a killed build leaves its marker.
+elif echo "$STAGED" | grep -qE '^(crates/.*\.rs|Cargo\.(toml|lock))$' \
+     && [ "${AMUX_PRECOMMIT_RUST_AT_CRITICAL:-defer}" != run ] \
+     && _line=$(for m in "$HOME/.amux/cargo-throttle"/prio-waiting-*; do
+                  [ -e "$m" ] && kill -0 "${m##*-}" 2>/dev/null && echo x; done | wc -l | tr -d ' ') \
+     && [ "$_line" -ge "${AMUX_PRECOMMIT_BUILD_LINE_MAX:-2}" ]; then
+  echo "amux: $_line builds already wait for a turn on this machine, so this commit's cargo clippy is left to the land gate and CI, which block the land on it (verdict=precommit_rust_deferred_build_line). AMUX_PRECOMMIT_RUST_AT_CRITICAL=run runs it here." >&2
+  mkdir -p "$HOME/.amux/logs" 2>/dev/null && printf '%s verdict=precommit_rust_deferred_build_line session=%s waiting=%s files=%s\n' \
+    "$(date -u +%FT%TZ)" "${AMUX_SESSION:-?}" "$_line" "$(echo "$STAGED" | grep -cE '^(crates/.*\.rs|Cargo\.(toml|lock))$')" >> "$HOME/.amux/logs/precommit.log" 2>/dev/null || true
 elif echo "$STAGED" | grep -qE '^(crates/.*\.rs|Cargo\.(toml|lock))$'; then
   # ONE SHARED TARGET DIR — and until now this hook was the single biggest
   # violator of the rule CLAUDE.md states for everyone else.
