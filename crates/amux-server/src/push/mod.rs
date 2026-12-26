@@ -40,6 +40,8 @@ use sha2::Sha256;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+pub mod decision;
+
 // ---- base64url (no padding) ----------------------------------------------
 
 pub fn b64url(data: &[u8]) -> String {
@@ -301,6 +303,8 @@ static PRESENCE: LazyLock<std::sync::Mutex<std::collections::HashMap<String, Pre
 /// because the device was in front, and how many were sent.
 static SKIPPED_FOREGROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Pushes the owner's notification settings kept quiet (push/decision.rs).
+static SUPPRESSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Why this push should not go to `endpoint`, or None to send it. Pure over
 /// the presence map so the expiry is testable without a clock.
@@ -441,14 +445,28 @@ pub async fn send_all(
     tag: &str,
     url: &str,
 ) -> Vec<Value> {
-    send_to(state, None, title, body, session, tag, url).await
+    send_to(state, None, decision::Kind::for_tag(tag), title, body, session, tag, url).await
+}
+
+/// `send_all` for a caller that knows what the push is about better than its
+/// tag says (a Messages post from the events bot, say).
+pub async fn send_all_kind(
+    state: &AppState,
+    kind: decision::Kind,
+    title: &str,
+    body: &str,
+    session: &str,
+    tag: &str,
+    url: &str,
+) -> Vec<Value> {
+    send_to(state, None, kind, title, body, session, tag, url).await
 }
 
 /// `send_all`, but only to one person's devices (`person:<email>` or
 /// `person:owner`). A subscription with no person yet (registered before
 /// `push_subscriptions.person`) counts as the owner's.
 pub async fn send_to_person(state: &AppState, person: &str, title: &str, body: &str, tag: &str, url: &str) -> Vec<Value> {
-    send_to(state, Some(person.to_string()), title, body, "", tag, url).await
+    send_to(state, Some(person.to_string()), decision::Kind::for_tag(tag), title, body, "", tag, url).await
 }
 
 /// The SQL that picks the subscriptions for `person` (None: all of them).
@@ -464,12 +482,23 @@ pub(crate) fn subscriptions_sql(person: Option<&str>) -> &'static str {
 async fn send_to(
     state: &AppState,
     person: Option<String>,
+    kind: decision::Kind,
     title: &str,
     body: &str,
     session: &str,
     tag: &str,
     url: &str,
 ) -> Vec<Value> {
+    // ONE decision for every push: the owner's Settings choices, then the
+    // kind's default (push/decision.rs). A quiet one is logged and sent nowhere.
+    let kinds = state.store.read().map(|c| decision::owner_kinds(&c)).unwrap_or_default();
+    let verdict = decision::decide(kind, &kinds);
+    if !verdict.send {
+        SUPPRESSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(tag, kind = ?kind, reason = verdict.reason, verdict = "push_suppressed", measured = true,
+            n_considered = 1, "web push not sent: the owner's notification settings keep this kind quiet");
+        return vec![json!({ "host": "", "status": 0, "skipped": verdict.reason, "detail": "push_suppressed" })];
+    }
     let content = json!({
         "title": title, "body": body, "session": session, "tag": tag, "url": url,
     });
@@ -525,6 +554,8 @@ async fn send_to(
             continue;
         }
         SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(host = %host, tag, kind = ?kind, reason = verdict.reason, verdict = "push_sent", measured = true,
+            n_considered = 1, "web push sent to one device");
         // One token per device: each fetches once.
         let payload = serde_json::to_vec(&json!({ "v": 2, "id": stash_notification(content.clone()).unwrap_or_default() }))
             .expect("payload serialize");
@@ -760,6 +791,7 @@ async fn subscriptions(State(state): State<AppState>) -> Response {
                     "ttl_s": PRESENCE_TTL.as_secs(),
                     "sent": SENT.load(std::sync::atomic::Ordering::Relaxed),
                     "skipped_foreground": SKIPPED_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed),
+                    "suppressed_by_setting": SUPPRESSED.load(std::sync::atomic::Ordering::Relaxed),
                 },
             }))
             .into_response()

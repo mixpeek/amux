@@ -7695,6 +7695,11 @@ function _notifDesktopPrefs() {
 function _notifInOlderApp() {
   try { return !_notifDesktopPrefs() && !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxNotify); } catch (e) { return false; }
 }
+// The iOS app has amuxNotify and no amuxNotifyPrefs too, so it reads as an
+// older Mac app above, but it has no switch of its own: this page's switch is
+// the only one it has (owner, 2026-12-26: "i changed my apps notifications in
+// settings it wasn't respected"; Messages notified with the switch off).
+function _notifInIosApp() { return / AmuxApp\//.test(navigator.userAgent || ''); }
 // The app answers a get with this, and calls it in every window when the
 // switch changes anywhere (a page, the menu, the app's Settings).
 function _notifDesktopState(on) {
@@ -7722,7 +7727,13 @@ const _NOTIF_KINDS = [
   { key: 'stopped',     label: 'Stopped' },
   { key: 'started',     label: 'Started working', off: true },
   { key: 'activity',    label: 'Gets an automatic action (schedule, compaction, restart)' },
+  { key: 'voice',       label: 'Says something on a voice call (Converse)', off: true },
+  { key: 'events',      label: 'Posts for an event subscription (amux events)', off: true },
 ];
+// The server keeps the same choices (pref notif_kinds) and asks them before
+// any push or Messages notification (push/decision.rs), so a choice made on
+// one device holds for the server's pushes and the other apps too.
+const _NOTIF_KINDS_PREF = 'notif_kinds';
 let _notifKindPrefs = {};
 try { _notifKindPrefs = JSON.parse(localStorage.getItem('amux_notif_kinds') || '{}') || {}; } catch (e) { _notifKindPrefs = {}; }
 function _notifKindOn(kind) {
@@ -7734,9 +7745,24 @@ function _notifKindOn(kind) {
 function _notifSetKind(kind, on) {
   _notifKindPrefs[kind] = !!on;
   localStorage.setItem('amux_notif_kinds', JSON.stringify(_notifKindPrefs));
+  fetch(API + '/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: _NOTIF_KINDS_PREF, value: JSON.stringify(_notifKindPrefs) }) })
+    .catch(e => console.warn('amux: notification kinds not saved on the server', e));
   const k = _NOTIF_KINDS.find(x => x.key === kind);
   showToast((k ? k.label : kind) + ': ' + (on ? 'notify' : 'muted'));
 }
+// The server's copy wins over this device's: it is what the pushes obey.
+async function _notifLoadKinds() {
+  try {
+    const d = await (await fetch(API + '/api/prefs?key=' + _NOTIF_KINDS_PREF)).json();
+    const v = d && d.value ? JSON.parse(d.value) : null;
+    if (!v || typeof v !== 'object') return;
+    _notifKindPrefs = Object.assign({}, _notifKindPrefs, v);
+    localStorage.setItem('amux_notif_kinds', JSON.stringify(_notifKindPrefs));
+    _notifRenderKinds();
+  } catch (e) { console.warn('amux: notification kinds not read from the server', e); }
+}
+setTimeout(_notifLoadKinds, 2500);
 function _notifRenderKinds() {
   const box = document.getElementById('notif-kinds-list');
   if (!box) return;
@@ -97606,25 +97632,49 @@ async function _cvMaybeNotify(ev) {
   if (_cvNotified.has(ev.id)) return;
   // The device switch covers Messages too. An older Mac app has its own
   // switch and no way to tell the page, so it decides there.
-  if (!_notifInOlderApp() && !amuxNotifyAllowed('native')) return;
+  if ((_notifInIosApp() || !_notifInOlderApp()) && !amuxNotifyAllowed('native')) return;
   const looking = !document.hidden && _cvViewOn() && _cv.sel === ev.conv && (!ev.parent_id || (_cv.thread && _cv.thread.root === ev.parent_id));
   if (looking) return;
   let p = null;
   try {
-    const q = ev.parent_id ? '?thread=' + ev.parent_id + '&after=' + (ev.id - 1) : '?after=' + (ev.id - 1) + '&limit=1';
+    // notify=1: for the owner the server answers whether this post notifies
+    // (conversations.rs owner_post_decision), the same answer its web push uses.
+    const q = (ev.parent_id ? '?thread=' + ev.parent_id + '&after=' + (ev.id - 1) : '?after=' + (ev.id - 1) + '&limit=1') + '&notify=1';
     const d = await (await fetch(API + '/api/conversations/' + encodeURIComponent(ev.conv) + '/posts' + q)).json();
     p = (d.posts || []).find(x => x.id === ev.id);
   } catch (e) { return; }
   if (!p || p.author_key === _cvMeKey()) return;
-  const me = _cvMeKey();
-  const mentioned = (p.mentions || []).includes(me);
-  const addressed = mentioned || /^(w|p|d|m):/.test(ev.conv) || !!ev.parent_id;
-  if (!_cvWants(ev.conv, addressed, mentioned)) return;
+  const decided = _cvNotifyDecision(p, ev);
   _cvNotified.add(ev.id);
+  if (!decided.send) {
+    if (decided.reason !== 'not_addressed') _cvNotifyVerdict('push_suppressed', decided);
+    return;
+  }
+  _cvNotifyVerdict('push_sent', decided);
   const title = (p.author_name || 'Someone') + (ev.parent_id ? ' replied in ' : ' in ') + _cvFindName(ev.conv);
   const body = String(p.body || '').replace(/\s+/g, ' ').slice(0, 180) || 'New message';
   const url = '#messages=' + ev.conv + '&post=' + (ev.parent_id || ev.id);
+  // "Only when amux is in the background": in front, the in-app pop-up is the
+  // notification, in the iOS app as in a browser.
+  if (_notifBgOnly && _amuxInFront()) { _notifShowBanner(_icon('message-square'), title, body, '', ''); return; }
   _cvNotifyShow(title, body, url, 'conv-' + ev.conv);
+}
+// Whether a post notifies this device. The owner gets the server's decision
+// (owner_notify); anyone else the page's own rule over their settings.
+function _cvNotifyDecision(p, ev) {
+  const n = p.owner_notify;
+  if (n && typeof n.send === 'boolean') return { send: n.send, reason: n.reason || '', kind: n.kind || 'message', by: 'server' };
+  const me = _cvMeKey();
+  const mentioned = (p.mentions || []).includes(me);
+  const addressed = mentioned || /^(w|p|d|m):/.test(ev.conv) || !!ev.parent_id;
+  if (!addressed) return { send: false, reason: 'not_addressed', kind: 'message', by: 'page' };
+  return _cvWants(ev.conv, addressed, mentioned) ? { send: true, reason: 'addressed', kind: 'message', by: 'page' }
+    : { send: false, reason: 'conversation_setting', kind: 'message', by: 'page' };
+}
+// One beacon per Messages notification sent or held back, so a device
+// notification the owner did not want can be traced to its decision (A4).
+function _cvNotifyVerdict(verdict, d) {
+  try { _interactionDiagnostic({ kind: 'notification', verdict, notification_kind: 'message:' + d.kind, reason: d.reason, by: d.by, measured: true, n_considered: 1 }); } catch (e) { console.warn('amux: ' + verdict + ' diagnostic failed', e); }
 }
 
 // The tab badge stays current in every view, not only while Messages is open.

@@ -43,7 +43,7 @@ test('settings: background-only is on by default, started is muted by default, b
   await expect(page.locator('#notif-device-bgonly-cb')).toBeChecked();
   const started = page.locator('#notif-kinds-list input[data-notif-kind="started"]');
   const stopped = page.locator('#notif-kinds-list input[data-notif-kind="stopped"]');
-  await expect(page.locator('#notif-kinds-list input')).toHaveCount(7);
+  await expect(page.locator('#notif-kinds-list input')).toHaveCount(9);
   await expect(started).not.toBeChecked();
   await expect(stopped).toBeChecked();
 
@@ -213,7 +213,7 @@ test('inside the iOS app: the switches shape the pop-ups, and no presence or bri
   await page.evaluate(() => document.body.classList.remove('intent-simple'));
 
   await openNotifSettings(page);
-  await expect(page.locator('#notif-kinds-list input')).toHaveCount(7);
+  await expect(page.locator('#notif-kinds-list input')).toHaveCount(9);
   await page.evaluate(() => (window as any).toggleSettings());
 
   await fire(page, 'w-a', 'started');          // muted by default

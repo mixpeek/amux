@@ -1217,6 +1217,17 @@ fn post_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     }))
 }
 
+/// Each post's `owner_notify`: {send, reason, kind} from `owner_post_decision`.
+fn add_owner_notify(conn: &rusqlite::Connection, conv: &Conv, rows: &mut [Value]) {
+    for row in rows.iter_mut() {
+        let mentions: Vec<String> = row["mentions"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let (kind, d) = owner_post_decision(conn, conv, row["author_key"].as_str().unwrap_or(""), row["author_name"].as_str().unwrap_or(""),
+            &mentions, row["parent_id"].as_i64());
+        row["owner_notify"] = json!({"send": d.send, "reason": d.reason, "kind": kind.key().unwrap_or("message")});
+    }
+}
+
 /// Reply counts, the last reply's time and up to three repliers, for the
 /// top-level posts shown (Slack's "3 replies" line under a post).
 fn add_thread_summaries(conn: &rusqlite::Connection, rows: &mut [Value]) {
@@ -1307,6 +1318,11 @@ async fn posts(
         .unwrap_or_default();
     if thread.is_none() {
         add_thread_summaries(&conn, &mut rows);
+    }
+    // `notify=1` (app.js _cvMaybeNotify): the owner's page asks whether each
+    // post should notify this device, and gets the server's own answer.
+    if q.contains_key("notify") && me.key() == "person:owner" {
+        add_owner_notify(&conn, &conv, &mut rows);
     }
     let has_more = rows.first().and_then(|r| r["id"].as_i64()).is_some_and(|first| {
         conn.query_row("SELECT 1 FROM conversation_posts WHERE conv=?1 AND id<?2 AND (parent_id IS NULL OR broadcast=1) LIMIT 1",
@@ -2738,16 +2754,65 @@ pub(crate) async fn converse_log_post(state: &AppState, log: &ConverseLog, autho
     }
 }
 
-/// Web push to the owner's subscribed devices (`push::send_all`); the Mac
-/// and iOS apps notify natively from the live event (amuxNotify bridge).
+/// A line of a voice call's log is written as "<worker> (voice)"
+/// (converse_log.rs `put`; `converse_log_find` reads the same convention).
+fn is_voice_log(author_name: &str) -> bool {
+    author_name.ends_with(" (voice)")
+}
+
+/// What kind of notification a post would be (push/decision.rs).
+fn post_kind(author_key: &str, author_name: &str) -> crate::push::decision::Kind {
+    use crate::push::decision::Kind;
+    if author_key == EVENTS_AUTHOR {
+        Kind::Events
+    } else if author_key.starts_with("worker:") && is_voice_log(author_name) {
+        Kind::Voice
+    } else {
+        Kind::Message
+    }
+}
+
+/// Should this post notify the owner's devices, and why? ONE decision, read by
+/// the web push (`notify_owner`) and by the page's own notification (app.js
+/// `_cvMaybeNotify`, through `GET .../posts?notify=1`), so the iOS and Mac apps
+/// answer exactly what the server would. Addressed to the owner
+/// (`notifies_owner`), then the conversation's own settings and
+/// do-not-disturb (`collab::wants_notification`), then the owner's
+/// notification kinds (`push::decision::decide`), where a voice call's lines
+/// and the events bot's posts are quiet unless turned on.
+pub(crate) fn owner_post_decision(conn: &rusqlite::Connection, conv: &Conv, author_key: &str, author_name: &str,
+    mentions: &[String], parent: Option<i64>) -> (crate::push::decision::Kind, crate::push::decision::Decision) {
+    use crate::push::decision::{self, Decision};
+    let kind = post_kind(author_key, author_name);
+    if author_key == "person:owner" {
+        return (kind, Decision::quiet("own_post"));
+    }
+    if !notifies_owner(conn, conv, author_key, mentions, parent) {
+        return (kind, Decision::quiet("not_addressed"));
+    }
+    let mentioned = mentions.iter().any(|m| m == "person:owner");
+    if !collab::wants_notification(conn, "person:owner", &conv.key(), true, mentioned) {
+        return (kind, Decision::quiet("conversation_setting"));
+    }
+    (kind, decision::decide(kind, &decision::owner_kinds(conn)))
+}
+
+/// Web push to the owner's subscribed devices (`push::send_all_kind`); the Mac
+/// and iOS apps notify natively from the live event (amuxNotify bridge), asking
+/// the same `owner_post_decision` first.
 #[allow(clippy::too_many_arguments)]
 async fn notify_owner(state: &AppState, conv: &Conv, author_key: &str, author_name: &str, body: &str, id: i64,
     parent: Option<i64>, mentions: &[String]) {
-    let mentioned = mentions.iter().any(|m| m == "person:owner");
-    // Their own settings for this conversation, and do-not-disturb, decide last.
-    let yes = author_key != "person:owner" && state.store.read().map(|c| collab::wants_notification(&c, "person:owner", &conv.key(),
-        notifies_owner(&c, conv, author_key, mentions, parent), mentioned)).unwrap_or(false);
-    if !yes {
+    let Ok((kind, d)) = state.store.read().map(|c| owner_post_decision(&c, conv, author_key, author_name, mentions, parent)) else {
+        return;
+    };
+    if !d.send {
+        // Channel chatter is the common case and says nothing; a post that was
+        // addressed to the owner and still held back is logged.
+        if d.reason != "not_addressed" && d.reason != "own_post" {
+            tracing::info!(conv = %conv.key(), post = id, kind = ?kind, reason = d.reason, measured = true, n_considered = 1,
+                verdict = "push_suppressed", "Messages: a post addressed to the owner was kept quiet by their settings");
+        }
         return;
     }
     let place = match conv {
@@ -2762,7 +2827,7 @@ async fn notify_owner(state: &AppState, conv: &Conv, author_key: &str, author_na
     let title = if parent.is_some() { format!("{author_name} replied in {place}") } else { format!("{author_name} in {place}") };
     let snippet: String = body.chars().take(180).collect();
     let url = format!("/#messages={}&post={}", conv.key(), parent.unwrap_or(id));
-    let sent = crate::push::send_all(state, &title, &snippet, "", &format!("conv-{}", conv.key()), &url).await;
+    let sent = crate::push::send_all_kind(state, kind, &title, &snippet, "", &format!("conv-{}", conv.key()), &url).await;
     tracing::info!(conv = %conv.key(), post = id, devices = sent.len(), measured = true, n_considered = 1,
         verdict = "conversation_owner_notified", "Messages: the owner was notified of a post addressed to them");
 }
@@ -3583,6 +3648,38 @@ pub(crate) mod tests {
         assert!(notifies_owner(&c, &conv, "worker:family", &[], None), "her helper's answer reaches her");
         assert!(!notifies_owner(&c, &conv, super::super::intent_record::AUTHOR, &[], None),
             "where a request went is a record, not news");
+    }
+
+    #[test]
+    fn a_voice_call_and_the_events_bot_are_quiet_by_default_and_a_person_is_not() {
+        // Owner, 2026-12-26: a notification for every Converse turn, for every
+        // voice call, and for "amux events replied in #general".
+        let c = crate::db::migrate::test_memdb();
+        let dm = Conv::Direct("concierge".into(), "owner".into());
+        let general = Conv::Group(GENERAL.into());
+        let decide = |conv: &Conv, key: &str, name: &str, mentions: &[String]| owner_post_decision(&c, conv, key, name, mentions, None).1;
+        let owner = vec!["person:owner".to_string()];
+        // A voice call's lines (the root "Voice call with ..." and each turn) are quiet.
+        let voice = decide(&dm, "worker:concierge", "concierge (voice)", &[]);
+        assert_eq!((voice.send, voice.reason), (false, "routine_kind"));
+        // The events bot, even when it mentions the owner, is quiet.
+        let ev = decide(&general, EVENTS_AUTHOR, "amux events", &owner);
+        assert_eq!((ev.send, ev.reason), (false, "routine_kind"));
+        // A worker writing to the owner, and a mention, still notify.
+        assert!(decide(&dm, "worker:concierge", "concierge", &[]).send);
+        assert!(decide(&general, "person:doron@z.com", "Doron", &owner).send);
+        // Channel chatter, and the owner's own post, never did.
+        assert_eq!(decide(&general, "person:doron@z.com", "Doron", &[]).reason, "not_addressed");
+        assert_eq!(decide(&dm, "person:owner", "owner", &[]).reason, "own_post");
+        // The owner's Settings choice turns a routine kind on, and off again.
+        c.execute("INSERT INTO prefs (key, value) VALUES ('notif_kinds', '{\"voice\":true,\"events\":true}')", []).unwrap();
+        assert!(decide(&dm, "worker:concierge", "concierge (voice)", &[]).send);
+        assert!(decide(&general, EVENTS_AUTHOR, "amux events", &owner).send);
+        c.execute("UPDATE prefs SET value='{\"voice\":false}' WHERE key='notif_kinds'", []).unwrap();
+        assert_eq!(decide(&dm, "worker:concierge", "concierge (voice)", &[]).reason, "owner_setting");
+        // A conversation set to "nothing" is quiet whatever the kind.
+        c.execute("INSERT INTO conversation_prefs (reader, conv, notify, updated_at) VALUES ('person:owner', ?1, 'none', 0)", [dm.key()]).unwrap();
+        assert_eq!(decide(&dm, "worker:concierge", "concierge", &[]).reason, "conversation_setting");
     }
 
     #[test]

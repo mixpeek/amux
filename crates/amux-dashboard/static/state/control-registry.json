@@ -2238,6 +2238,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_cvNotifyVerdict": {
+      "kind": "command._cvNotifyVerdict",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cvOnInput": {
       "kind": "command._cvOnInput",
       "feedback_required": true,
@@ -6020,6 +6026,12 @@
     },
     "_notifSendTest": {
       "kind": "command._notifSendTest",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_notifSetKind": {
+      "kind": "command._notifSetKind",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
