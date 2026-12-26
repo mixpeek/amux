@@ -398,7 +398,9 @@ def _harness_guard(sha):
     (rc, output), or None when it could not run."""
     tmp = tempfile.mkdtemp(prefix="amux-harness-guard-")
     try:
-        arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -x -C "$2"', "-", sha, tmp],
+        # scripts/ alone: it is all the guard reads. The whole tree, 330 MB twice a push, took
+        # over 4 minutes on a saturated disk on 2026-12-25.
+        arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" scripts | tar -x -C "$2"', "-", sha, tmp],
                               capture_output=True, text=True, timeout=_COPY_TIMEOUT_S)
         guard = os.path.join(tmp, "scripts", "test-harness-guard.sh")
         if arch.returncode != 0 or not os.path.exists(guard):
