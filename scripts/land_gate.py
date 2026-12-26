@@ -1947,19 +1947,28 @@ def ci_poll_all(clock=time.time):
             slug, wf)])
         calls += 1
         try:
-            runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else []
+            runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else None
         except ValueError:
-            runs = []
+            runs = None
         for o in (o for o in outs if o["slug"] == slug and (o.get("workflow") or CI_RUST_WORKFLOW) == wf):
             # The exact sha the gate pushed: the run's tree is the composed tree.
             # A pool run is matched by its run name, "land <id>" (land.yml's run-name).
-            run = next((r for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True)
+            was = _ci_read(os.path.join(d, "state", _ci_key(o["ref"]) + ".json")) or {}
+            # GitHub not answering says nothing new: what is known of the run stays.
+            run = was.get("run") if runs is None else next((r for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True)
                         if r.get("head_sha") == o["sha"] and (not o.get("name") or o["name"] in (
                             r.get("display_title"), r.get("name")))), None)
-            jobs_list, verdict = [], None
+            jobs_list, verdict, fetch = was.get("jobs") or [] if runs is None else [], None, {}
             if run is not None and o.get("name") and run.get("status") == "completed":
-                verdict = pool_artifact(slug, run.get("id"))
-                calls += 1
+                same = (was.get("run") or {}).get("id") == run.get("id")
+                verdict, fetch = (was.get("verdict"), was.get("fetch") or {}) if same else (None, {})
+                if not verdict:
+                    # One try a poll: this poller serves every gate, so it waits for no one's file.
+                    verdict, what, detail = artifact_try(slug, run.get("id"))
+                    calls += 1
+                    why = "" if verdict else artifact_again(run.get("id"), fetch, what, detail, clock())
+                    if why:
+                        verdict = {"verdict": "land_unmeasured", "why": why}
             elif run is not None and not o.get("name") and run.get("status") not in CI_QUEUED:
                 rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (slug, run.get("id"))])
                 calls += 1
@@ -1969,7 +1978,7 @@ def ci_poll_all(clock=time.time):
                     jobs_list = []
             tmp = os.path.join(d, "state", ".%s.%d" % (_ci_key(o["ref"]), os.getpid()))
             with open(tmp, "w") as f:
-                json.dump({"run": run, "jobs": jobs_list, "verdict": verdict, "at": clock()}, f)
+                json.dump({"run": run, "jobs": jobs_list, "verdict": verdict, "fetch": fetch, "at": clock()}, f)
             os.replace(tmp, os.path.join(d, "state", _ci_key(o["ref"]) + ".json"))
     log("verdict=land_ci_poll outstanding=%d calls=%d dropped_dead=%d lane=%s" % (len(outs), calls, dropped, lane() or "human"))
 
@@ -2023,17 +2032,70 @@ POOL_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_POOL_WAIT_S", str(2 * 3600)))
 POOL_RESUBMITS = int(os.environ.get("AMUX_LAND_GATE_POOL_RESUBMITS", "2"))
 
 
-def pool_artifact(slug, run_id):
-    """Download a finished pool run's land-verdict.json; None when absent."""
+# A FINISHED ANSWER IS NOT DROPPED FOR A SLOW DOWNLOAD. On 2026-12-26 a hosted run passed a land in 13 min,
+# one download failed on this Mac at load 180, and the gate said the run had no verdict and started over.
+# A failed fetch is tried again for ARTIFACT_WAIT_S. Only a list from GitHub that names no such file ends it
+# sooner, after ARTIFACT_MISSING_S: a file can be listed a little after its run ends, and a run that was
+# cancelled never had one. Log: verdict=land_verdict_fetch, with what failed.
+ARTIFACT_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_VERDICT_WAIT_S", "600"))
+ARTIFACT_MISSING_S = 120
+
+
+def artifact_try(slug, run_id):
+    """One fetch of a finished run's land-verdict.json: (verdict, "", "") or (None, what failed, details). What
+    failed is timeout, listing, missing, download or unreadable."""
     d = tempfile.mkdtemp(prefix="land-verdict-")
     try:
-        rc, _, _ = ci_gh(["run", "download", str(run_id), "--repo", slug, "-n", "land-verdict", "-D", d])
-        if rc != 0:
-            return {"verdict": "land_unmeasured", "why": "no land-verdict artifact on run %s" % run_id}
-        return _ci_read(os.path.join(d, "land-verdict.json")) or {
-            "verdict": "land_unmeasured", "why": "land-verdict.json unreadable on run %s" % run_id}
+        rc, _, err = ci_gh(["run", "download", str(run_id), "--repo", slug, "-n", "land-verdict", "-D", d])
+        if rc == 0:
+            v = _ci_read(os.path.join(d, "land-verdict.json"))
+            return (v, "", "") if v else (None, "unreadable", "land-verdict.json is empty or not JSON")
+        if "timed out" in err:
+            return None, "timeout", err.strip()[-200:]
+        rc, body, lerr = ci_gh(["api", "repos/%s/actions/runs/%s/artifacts?per_page=100" % (slug, run_id)])
+        try:
+            names = [a.get("name") for a in json.loads(body)["artifacts"]] if rc == 0 else None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            names = None
+        if names is None:
+            return None, "listing", (lerr or err).strip()[-200:]
+        if "land-verdict" not in names:
+            return None, "missing", "GitHub lists %d other artifact(s)" % len(names)
+        return None, "download", err.strip()[-200:]
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def artifact_again(run_id, seen, what, detail, now):
+    """Note a failed fetch in `seen`. "" to try again, else why this run reads unmeasured."""
+    seen.setdefault("since", now)
+    seen["tries"] = seen.get("tries", 0) + 1
+    if what == "missing":
+        seen.setdefault("missing_since", now)
+    else:
+        seen.pop("missing_since", None)
+    secs = now - seen["since"]
+    over = secs >= ARTIFACT_WAIT_S or (what == "missing" and now - seen["missing_since"] >= ARTIFACT_MISSING_S)
+    log("verdict=land_verdict_fetch result=%s what=%s run=%s try=%d secs=%d why=%s lane=%s" % (
+        "gave_up" if over else "retry", what, run_id, seen["tries"], secs, re.sub(r"\s+", "_", detail)[:200] or "-", lane() or "human"))
+    return "the verdict of run %s could not be fetched in %d tries over %ds: %s (%s)" % (
+        run_id, seen["tries"], secs, what, detail) if over else ""
+
+
+def pool_artifact(slug, run_id, sleep=time.sleep, clock=time.time):
+    """A finished run's land-verdict.json, asked for until it is here or artifact_again gives up."""
+    seen = {}
+    while True:
+        v, what, detail = artifact_try(slug, run_id)
+        if v:
+            if seen:
+                log("verdict=land_verdict_fetch result=got run=%s try=%d secs=%d lane=%s" % (
+                    run_id, seen["tries"] + 1, clock() - seen["since"], lane() or "human"))
+            return v
+        why = artifact_again(run_id, seen, what, detail, clock())
+        if why:
+            return {"verdict": "land_unmeasured", "why": why}
+        sleep(min(30, 5 * seen["tries"]))
 
 
 def owner_settled(owner):
@@ -2409,7 +2471,7 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
             if waited - (queued if patient else 0) >= wait_s:
                 return done("pool_fallback", "no_verdict", "no answer in %ds" % waited)
             sleep(LIGHT_POLL_S)
-        v = pool_artifact(slug, run["id"])
+        v = pool_artifact(slug, run["id"], sleep, clock)
         if (v.get("base"), v.get("head")) != (base, composed):
             return done("pool_fallback", "unmeasured", v.get("why") or "the verdict is for another change")
         kept = {k: v[k] for k in ("blocked_by", "failing", "flaky", "inherited", "legs") if v.get(k) is not None}

@@ -261,6 +261,88 @@ class Check(unittest.TestCase):
         self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", g.LIGHT_WAIT_S, 1))
 
 
+class Fetch(unittest.TestCase):
+    """A finished run's verdict is asked for until it is here (2026-12-26: one failed download threw a pass away)."""
+    DOWN = (1, "", "TLS handshake timeout")
+    SLOW = (1, "", "Command '['gh', 'run']' timed out after 120 seconds")
+    NAMES = {"here": '{"artifacts": [{"name": "land-verdict"}]}', "none": '{"artifacts": [{"name": "land-part-a"}]}'}
+
+    def github(self, downloads, listing="here", status="completed"):
+        """Answers each download from `downloads`, the last one for ever; "ok" delivers the file."""
+        left, calls = list(downloads), []
+
+        def gh(args):
+            calls.append(args)
+            if args[:2] == ["run", "download"]:
+                a = left.pop(0) if len(left) > 1 else left[0]
+                if a in ("ok", "empty"):
+                    with open(os.path.join(args[args.index("-D") + 1], "land-verdict.json"), "w") as f:
+                        f.write(json.dumps(verdict(whole())) if a == "ok" else "")
+                    return 0, "", ""
+                return a
+            if "/artifacts" in args[1]:
+                return (0, self.NAMES[listing], "") if listing in self.NAMES else (1, "", "no route to host")
+            if "/workflows/" in args[1]:
+                return self.DOWN if status is None else (0, json.dumps({"workflow_runs": [
+                    {"id": 7, "head_sha": HEAD, "display_title": "land x", "status": status, "html_url": "u"}]}), "")
+            return 0, "{}", ""
+        for k, f in {"ci_gh": gh, "LOG": os.path.join(tempfile.mkdtemp(), "log")}.items():
+            self.addCleanup(setattr, g, k, getattr(g, k))
+            setattr(g, k, f)
+        return calls
+
+    def fetch(self, *a, **k):
+        calls, now = self.github(*a, **k), [0.0]
+        v = g.pool_artifact("o/r", 7, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        with open(g.LOG) if os.path.exists(g.LOG) else open(os.devnull) as f:
+            return v, now[0], f.read(), calls
+
+    def test_a_late_file_is_waited_for(self):
+        v, t, said, _ = self.fetch(["ok"])
+        self.assertEqual((v["verdict"], t, said), ("land_pass", 0, ""), "the first try costs nothing more")
+        v, t, said, _ = self.fetch([self.DOWN, self.SLOW, (1, "", "EOF"), "empty", "ok"])
+        self.assertEqual(v["verdict"], "land_pass")
+        self.assertEqual(re.findall(r"result=(\w+) (?:what=(\w+))?", said),
+                         [("retry", "download"), ("retry", "timeout"), ("retry", "download"), ("retry", "unreadable"), ("got", "")])
+
+    def test_it_ends_and_says_what_failed(self):
+        for down, listing, what, least, most in ((self.SLOW, "here", "timeout", 600, 640), (self.DOWN, "here", "download", 600, 640),
+                                                 (self.DOWN, "down", "listing", 600, 640), (self.DOWN, "none", "missing", 120, 160)):
+            v, t, said, _ = self.fetch([down], listing)
+            self.assertEqual(v["verdict"], "land_unmeasured")
+            self.assertIn(": %s (" % what, v["why"])
+            self.assertTrue(least <= t <= most, (what, t))
+            self.assertIn("result=gave_up what=%s run=7" % what, said)
+
+    def poll(self, state=None, **k):
+        d = tempfile.mkdtemp()
+        for sub in ("out", "state", "tick"):
+            os.makedirs(os.path.join(d, sub))
+        self.addCleanup(setattr, g, "ci_poll_dir", g.ci_poll_dir)
+        g.ci_poll_dir = lambda: d
+        g._write_json(os.path.join(d, "out", g._ci_key("land-ci/x") + ".json"),
+                      {"ref": "land-ci/x", "slug": "o/r", "sha": HEAD, "workflow": "land.yml", "name": "land x", "pid": os.getpid()})
+        return lambda t: (g.ci_poll_all(clock=lambda: t), g._ci_read(os.path.join(d, "state", g._ci_key("land-ci/x") + ".json")))[1]
+
+    def test_the_pools_poller_tries_once_a_poll_and_goes_on(self):
+        poll, calls = self.poll(), self.github([self.DOWN, self.SLOW, "ok"])
+        self.assertIsNone(poll(0)["verdict"])
+        self.assertIsNone(poll(60)["verdict"], "no answer yet, which a gate waits through")
+        self.assertEqual(poll(120)["verdict"]["verdict"], "land_pass")
+        n = len(calls)
+        self.assertEqual(poll(180)["verdict"]["verdict"], "land_pass")
+        self.assertEqual(len(calls) - n, 1, "what is here is not fetched again")
+        self.github([self.DOWN], status=None)
+        self.assertEqual(poll(240)["verdict"]["verdict"], "land_pass", "nor lost when GitHub stops answering")
+
+    def test_the_poller_ends_too(self):
+        poll = self.poll()
+        self.github([self.DOWN])
+        got = [poll(t)["verdict"] for t in range(0, 661, 60)]
+        self.assertEqual([bool(v) for v in got], [False] * 10 + [True, True])
+        self.assertEqual(got[-1]["verdict"], "land_unmeasured")
+
+
 class Critical(unittest.TestCase):
     """Where a light gate goes when it may not test here, and what counts as critical."""
 
