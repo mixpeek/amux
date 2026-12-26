@@ -72,12 +72,15 @@ with tempfile.TemporaryDirectory() as d:
               "%s picks the Rust test" % name)
     check(open(g.LOG).read().count("verdict=land_gate_tree_unsparsed") == 2, "each is logged")
     check(not os.path.exists(os.path.join(lane, "crates")) and g.is_sparse(lane), "the lane's own checkout stays sparse")
-    try:
-        g.crate_pkgs(lane)
-        raised = False
-    except RuntimeError:
-        raised = True
-    check(raised, "no crates in a sparse tree is an error, never 'no Rust test affected'")
+    git(lane, "sparse-checkout", "set", "--no-cone", "/*", "!/e2e/")
+    check(os.path.exists(os.path.join(lane, "crates")), "control: now only e2e/ is left out")
+    for name, pick in (("Rust", lambda: g.crate_pkgs(lane)), ("browser", lambda: g.affected(lane, "HEAD"))):
+        try:
+            pick()
+            raised = False
+        except RuntimeError:
+            raised = True
+        check(raised, "picking %s tests in a sparse tree is an error, never 'not affected'" % name)
 
 print("land gate sparse: %d failed" % fails)
 sys.exit(1 if fails else 0)

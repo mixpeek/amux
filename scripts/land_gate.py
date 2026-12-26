@@ -532,6 +532,13 @@ def is_sparse(tree):
     return sh(["git", "-C", tree, "config", "--type=bool", "--get", "core.sparseCheckout"]).stdout.strip() == "true"
 
 
+def need_whole(tree):
+    """An error where files are left out: a leg that picks tests by reading the tree would find fewer, or
+    none, and none reads as "not affected", which is a pass."""
+    if is_sparse(tree):
+        raise RuntimeError("%s is a sparse checkout, so the tests a change affects cannot be picked in it" % tree)
+
+
 def checkout(repo, tree, ref):
     if not os.path.isdir(os.path.join(tree, ".git")) and not os.path.isfile(os.path.join(tree, ".git")):
         os.makedirs(os.path.dirname(tree), exist_ok=True)
@@ -686,14 +693,12 @@ def link_node_modules(repo, tree):
 # ---------- rust ----------
 
 def crate_pkgs(tree):
+    need_whole(tree)
     out = {}
     for toml in glob.glob(os.path.join(tree, "crates", "*", "Cargo.toml")):
         m = re.search(r'^name\s*=\s*"([^"]+)"', open(toml).read(), re.M)
         if m:
             out[os.path.basename(os.path.dirname(toml))] = m.group(1)
-    if not out and is_sparse(tree):
-        # No crate would read as "no Rust test is affected", which is a pass.
-        raise RuntimeError("%s is a sparse checkout without crates/, so its Rust tests cannot be picked" % tree)
     return out
 
 
@@ -3205,6 +3210,7 @@ def ci_e2e_verdict(ci, pending):
 
 
 def affected(tree, base):
+    need_whole(tree)
     r = sh(["node", "scripts/ci-affected.mjs", "--event", "pull_request", "--base", base, "--head", "HEAD"],
            cwd=tree, timeout=180)
     try:
