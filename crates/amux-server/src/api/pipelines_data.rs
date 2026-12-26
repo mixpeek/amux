@@ -396,7 +396,44 @@ pub(crate) async fn history(home: &Path, workers: &Workers, landed_keys: HashSet
 static PATCHES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
 pub(crate) fn patch_of(sha: &str) -> Option<String> {
-    PATCHES.lock().ok()?.get(sha).cloned()
+    PATCHES.lock().ok()?.get(sha).filter(|p| !p.is_empty()).cloned()
+}
+
+/// `(commit, git patch-id --stable)` for commits of one repository, the id the land gate's receipts
+/// use. A commit that changes nothing has none and is left out. Err is what git said.
+pub(crate) fn patch_ids(dir: &str, shas: &[String]) -> Result<Vec<(String, String)>, String> {
+    use std::process::{Command, Stdio};
+    let said = |what: &str, o: &std::process::Output| {
+        let why = String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("").chars().take(200).collect::<String>();
+        format!("{what} ended with {}: {why}", o.status)
+    };
+    let mut log = Command::new("git").args(["-C", dir, "log", "--no-walk=unsorted", "-p", "--format=commit %H"]).args(shas).arg("--")
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("git log did not start: {e}"))?;
+    let from = log.stdout.take().ok_or("git log gave nothing to read")?;
+    let ids = Command::new("git").args(["-C", dir, "patch-id", "--stable"]).stdin(from).output().map_err(|e| format!("git patch-id did not start: {e}"))?;
+    let log = log.wait_with_output().map_err(|e| format!("git log was not waited for: {e}"))?;
+    for (what, o) in [("git log", &log), ("git patch-id", &ids)] {
+        if !o.status.success() {
+            return Err(said(what, o));
+        }
+    }
+    Ok(String::from_utf8_lossy(&ids.stdout).lines().filter_map(|l| l.split_once(' ').map(|(p, s)| (s.trim().to_string(), p.to_string()))).collect())
+}
+
+/// Whether to say something again about `key`: once in `every_s` seconds. A fault met on every
+/// pass is one line an hour, not one a pass. Holds 500 keys and then starts over.
+pub(crate) fn say_again(key: &str, every_s: i64) -> bool {
+    static SAID: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Default::default);
+    let now = crate::config::now_f64() as i64;
+    let Ok(mut m) = SAID.lock() else { return true };
+    if m.get(key).is_some_and(|at| now - at < every_s) {
+        return false;
+    }
+    if m.len() >= 500 {
+        m.clear();
+    }
+    m.insert(key.to_string(), now);
+    true
 }
 
 /// Learn the patch-ids of a gated repository's recent commits, 40 at a time, behind the answers.
@@ -418,21 +455,27 @@ async fn learn_patches(home: PathBuf, repos: Vec<Arc<Repo>>) {
     let mut learned = 0;
     for r in repos.iter().filter(|r| r.has_gate) {
         wanted.extend(r.recent.iter().map(|c| c.sha.clone()));
-        let ask: Vec<String> = r.recent.iter().map(|c| c.sha.clone()).filter(|s| patch_of(s).is_none()).collect();
+        let known: HashSet<String> = PATCHES.lock().map(|m| r.recent.iter().filter(|c| m.contains_key(&c.sha)).map(|c| c.sha.clone()).collect()).unwrap_or_default();
+        let ask: Vec<String> = r.recent.iter().map(|c| c.sha.clone()).filter(|s| !known.contains(s)).collect();
         for some in ask.chunks(40) {
             let (dir, some) = (r.git_dir.clone(), some.to_vec());
-            let got = tokio::task::spawn_blocking(move || {
-                use std::process::{Command, Stdio};
-                let mut log = Command::new("git").args(["-C", &dir, "log", "--no-walk=unsorted", "-p", "--format=commit %H"]).args(&some).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-                let out = Command::new("git").args(["-C", &dir, "patch-id", "--stable"]).stdin(log.stdout.take()?).stderr(Stdio::null()).output().ok()?;
-                log.wait().ok()?;
-                Some(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_once(' ').map(|(p, s)| (s.trim().to_string(), p.to_string()))).collect::<Vec<_>>())
-            }).await.ok().flatten().unwrap_or_default();
-            if got.is_empty() {
-                break;
-            }
-            learned += got.len();
+            let asked = some.clone();
+            let got = tokio::task::spawn_blocking(move || patch_ids(&dir, &some)).await.unwrap_or_else(|e| Err(format!("the read ended early: {e}")));
+            let got = match got {
+                Ok(g) => g,
+                Err(e) => {
+                    // Without them its commits are matched to their checks by title, which finds few.
+                    if say_again(&format!("patches {}", r.git_dir), 3600) {
+                        tracing::warn!(repo = %r.name, asked = asked.len(), error = %e, measured = false, n_considered = asked.len(), verdict = "pipelines_patches_failed",
+                            "commits could not be matched to their checks by patch; said once an hour for a repository");
+                    }
+                    break;
+                }
+            };
+            learned += asked.len();
             if let Ok(mut m) = PATCHES.lock() {
+                // One with no patch (a merge) is remembered as that, so it is not asked for again.
+                m.extend(asked.into_iter().map(|s| (s, String::new())));
                 m.extend(got);
             }
         }
