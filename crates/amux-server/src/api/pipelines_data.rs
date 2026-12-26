@@ -623,6 +623,8 @@ pub(crate) struct Receipt {
     pub run_url: Option<String>,
     /// The tests and checks that stopped it, as the pool named them.
     pub failing: Vec<String>,
+    /// What each sampled leg used (api/pipelines_usage.rs).
+    pub usage: Vec<(String, Value)>,
 }
 
 pub(crate) fn parse_receipt(v: &Value) -> Option<Receipt> {
@@ -650,6 +652,7 @@ pub(crate) fn parse_receipt(v: &Value) -> Option<Receipt> {
         },
         review_findings: legs["review"]["blocking"].as_array().map_or(0, Vec::len),
         tests_on_ci: ["rust", "e2e"].iter().any(|l| legs[*l]["via"].as_str() == Some("ci")),
+        usage: super::pipelines_usage::of_receipt(legs),
         failing: ["pool", "rust", "e2e", "checks"].iter().filter_map(|l| legs[*l]["failing"].as_array()).flatten()
             .filter_map(|x| x.as_str().map(|s| s.chars().take(300).collect())).take(50).collect(),
         run_url: ["pool", "rust", "e2e"].iter().find_map(|l| legs[*l]["run_url"].as_str()).filter(|u| u.starts_with("https://")).map(str::to_string),

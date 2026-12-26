@@ -104985,7 +104985,7 @@ const _PIPE_STAGES = { queued: 'Queue', gate: 'Gate', pool: 'Runner pool', revie
 const _PIPE_STATES = [['', 'Any state'], ['active', 'In flight'], ['queued', 'Queued'], ['gate', 'In the gate'], ['pool', 'On the pool'], ['review', 'In review'], ['push', 'Merging'], ['build', 'Building'], ['live', 'Live'], ['landed', 'Landed'], ['failed', 'Failed']];
 const _PIPE_PLACES = [['', 'Ran anywhere'], ['local', 'This machine'], ['gke', 'GCP'], ['github', 'GitHub'], ['hetzner', 'Hetzner'], ['unknown', 'Unknown']];
 const _PIPE_TABS = [['upcoming', 'Upcoming'], ['released', 'Released'], ['asked', 'By message'], ['overview', 'Overview'], ['lands', 'Changes'], ['speed', 'Speed'], ['spend', 'Spend'], ['system', 'System']];
-const _PIPE_PARTS = { asked: 'asked', cal: 'calendar', speed: 'audit,calendar', spend: 'spend', system: 'capacity,workflows,reconciliation,releases' };
+const _PIPE_PARTS = { asked: 'asked', cal: 'calendar', speed: 'audit,calendar', spend: 'spend', system: 'capacity,usage,workflows,reconciliation,releases' };
 const _PIPE_KEYS = ['worker', 'group', 'repo', 'state', 'where', 'day', 'phase', 'waiting_on'];
 const _PIPE_PAGE = 30;
 const _pipeNew = kind => ({ kind, tab: 'upcoming', sort: '', at0: 0, page: '', title: '', from: null, by: kind === 'peek' ? 'repo' : 'group', worker: '', group: '', repo: '', state: '', where: '', day: '', phase: '', waiting_on: '', limit: _PIPE_PAGE, data: null, at: 0, error: '', parts: {}, timer: null, seq: 0, calX: null, near: null });
@@ -105404,6 +105404,30 @@ function _pipeUse(s) {
   const gib = mb => (mb / 1024).toFixed(mb < 10240 ? 1 : 0);
   return [u.cores_avg !== null && u.cores_limit ? 'uses ' + Number(u.cores_avg).toFixed(1) + ' of ' + u.cores_limit + ' cores' : '', u.mem_peak_mb && u.mem_limit_mb ? 'peaked at ' + gib(u.mem_peak_mb) + ' of ' + gib(u.mem_limit_mb) + ' GiB' : ''].filter(Boolean).join(', ');
 }
+const _pipeGib = mb => (mb / 1024).toFixed(mb < 10240 ? 1 : 0);
+// One measure over a step's life, against its limit. Two measures are two charts, never two
+// scales on one. A tap or focus on the line reads the value there.
+function _pipeLine(samples, at, limit, unit, name) {
+  const W = 600, H = 90, t0 = samples[0][0], t1 = Math.max(t0 + 1, samples[samples.length - 1][0]), top = Math.max(limit || 0, ...samples.map(s => s[at])) || 1;
+  const x = t => (t - t0) / (t1 - t0) * W, y = v => H - v / top * (H - 6), step = Math.max(1, Math.ceil(samples.length / 60));
+  const marks = samples.filter((_, i) => i % step === 0).map((s, i, all) => { const from = x(s[0]), to = all[i + 1] ? x(all[i + 1][0]) : W, tip = esc(_pipeDur(s[0] - t0) + ' in: ' + unit(s[at])); return '<rect class="hit" x="' + from.toFixed(1) + '" y="0" width="' + Math.max(1, to - from).toFixed(1) + '" height="' + H + '" data-tip="' + tip + '"/>'; }).join('');
+  return '<div class="pipe-use"><div class="pipe-meta"><b>' + name + '</b><span>peak ' + esc(unit(Math.max(...samples.map(s => s[at])))) + (limit ? ' of ' + esc(unit(limit)) : '') + '</span></div><svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" tabindex="0" aria-label="' + esc(name + ' over ' + _pipeDur(t1 - t0)) + '" data-tip="' + esc(name + ', ' + _pipeDur(t1 - t0)) + '">'
+    + (limit ? '<rect class="goal" x="0" y="' + y(limit).toFixed(1) + '" width="' + W + '" height="1.5"/>' : '') + '<polyline points="' + samples.map(s => x(s[0]).toFixed(1) + ',' + y(s[at]).toFixed(1)).join(' ') + '"/>' + marks + '</svg></div>';
+}
+function _pipeUsage(x) {
+  const last = (x.attempts || []).filter(a => a.usage?.length).pop();
+  if (!last) return '<div class="pol-empty">Not recorded: no finished try of this release was sampled.</div>';
+  return '<div class="pol-why">The try that ended ' + esc(_pipeWhen(last.at)) + '. Legs that overlap share one machine, so each shows the whole machine while it ran.</div>' + last.usage.map(({ leg, usage: u }) => {
+    const idle = u.cores_limit - u.cores_avg, s = (u.samples || []).filter(v => Array.isArray(v) && v.length >= 3);
+    return '<h3 class="pipe-h3">' + esc(leg.replace(/_/g, ' ')) + '</h3><div class="pol-why">' + esc(['uses ' + u.cores_avg.toFixed(1) + ' of ' + u.cores_limit + ' cores on average, ' + idle.toFixed(1) + ' idle', 'busiest 5% of the time ' + u.cores_p95 + ' cores', 'memory peaked at ' + _pipeGib(u.mem_peak_mb) + ' of ' + _pipeGib(u.mem_limit_mb) + ' GiB', 'read ' + _pipeGib(u.disk_read_mb) + ' and wrote ' + _pipeGib(u.disk_write_mb) + ' GiB', [u.where, u.host].filter(Boolean).join(' '), 'network not recorded'].join('. ')) + '.</div>'
+      + (s.length > 1 ? _pipeLine(s, 1, u.cores_limit, v => Number(v).toFixed(1) + ' cores', 'Cores') + _pipeLine(s, 2, u.mem_limit_mb, v => _pipeGib(v) + ' GiB', 'Memory') : '');
+  }).join('');
+}
+function _pipeUseRollup(u) {
+  if (!u.measured) return _pipeSec('Resource use', '<div class="pol-empty">Not measured: ' + esc(u.why_unmeasured) + '.</div>');
+  const row = x => '<div class="pipe-line"><span class="pipe-grow"><b>' + esc(x.name.replace(/_/g, ' ')) + '</b> <span class="pipe-dim">' + esc(_pipeN(x.n, 'run') + ', ' + _pipeDur(x.secs)) + '</span><br><span class="pipe-dim">' + esc(x.cores_avg.toFixed(1) + ' of ' + x.cores_limit.toFixed(0) + ' cores, memory peak ' + _pipeGib(x.mem_peak_mb) + ' of ' + _pipeGib(x.mem_limit_mb) + ' GiB') + '</span></span><span>' + esc(x.size) + '</span></div>';
+  return _pipeSec('Resource use', '<div class="pol-why">' + esc(u.recorded + ' of ' + u.n_considered + ' gate runs in 7 days were sampled: ' + u.covers) + '.</div><h3>By step</h3>' + u.by_step.map(row).join('') + '<h3 class="pipe-h3">By location</h3>' + u.by_location.map(row).join('') + '<h3 class="pipe-h3">By worker</h3>' + u.by_worker.map(row).join(''));
+}
 const _pipeCard = (title, body, open) => '<details class="pol-sec pipe-part"' + (open ? ' open' : '') + '><summary><h3>' + title + '</h3></summary>' + body + '</details>';
 const _pipeAct = (what, id, text) => '<button type="button" class="btn btn-text pipe-act" onclick="_pipeGo(\'' + what + '\',\'' + escJs(id) + '\')">' + esc(text) + '</button>';
 const _pipeOutLink = (url, text) => '<a class="pipe-act" href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + '</a>';
@@ -105432,11 +105456,12 @@ function _pipePage(p, r, full) {
   const workers = [...new Set([r.worker, ...(r.reviews || []).filter(v => v.reviewer.kind === 'worker').map(v => v.reviewer.name), ...(x.related?.waits_for || []).map(o => o.worker)].filter(Boolean))];
   return '<div class="pipe-page-top"><h2>' + esc(_pipeTitle(r)) + '</h2><div class="pipe-meta">' + _pipeStatus(r) + '<span class="pipe-time">' + esc(_pipeTime(r)) + '</span>' + (r.repo ? '<span>' + esc(r.repo) + '</span>' : '') + '</div>'
     + (_pipeWhy(r) ? '<div class="pipe-why">' + esc(_pipeWhy(r)) + '</div>' : '') + '<div class="pipe-track-full">' + _pipeTrack(r) + '</div>'
-    + facts([['Total', esc(r.total_s === null || r.total_s === undefined ? 'not measured' : _pipeDur(r.total_s) + (r.state === 'active' ? ' so far' : ''))], ['To live', r.state === 'active' ? esc(_pipeEta(r, true)) : ''], ['Worker', r.worker ? _pipeWho(r) : esc(r.author || 'not named')], ['Groups', esc((r.groups || []).join(', '))], ['Tries', r.tries > 1 ? String(r.tries) : '']])
+    + facts([['Total', esc(r.total_s === null || r.total_s === undefined ? 'not measured' : _pipeDur(r.total_s) + (r.state === 'active' ? ' so far' : ''))], ['To live', r.state === 'active' ? esc(_pipeEta(r, true)) : ''], ['Worker', r.worker ? _pipeWho(r) : esc(r.author || 'not named')], ['Groups', esc((r.groups || []).join(', '))], ['Tries', r.tries > 1 ? String(r.tries) : ''], ['Cloud cost', _pipeCost(r, true)]])
     + _pipeOut() + '</div>'
     + _pipeCard('From message to live', _pipeTrail(r, full), true)
     + _pipeCard('Timeline', _pipeBarHtml(p, r) + '<ol class="pipe-steps">' + r.stages.map(s => '<li class="' + esc(s.state) + '"><span class="pipe-step-n">' + esc(_PIPE_STAGES[s.name] || s.name) + '</span>' + (_pipePlace(p, s) || '<span></span>') + '<span class="pipe-step-t">' + esc(say(s)) + '</span><span class="pipe-dim">' + esc([times(s), full ? _pipeUse(s) : ''].filter(Boolean).join('. ')) + '</span></li>').join('') + '</ol>'
-      + (full ? '<h3 class="pipe-h3">Tries</h3>' + (x.attempts?.length ? x.attempts.map(a => '<div class="pipe-line"><span class="status-badge ' + (a.pass ? 'active">Passed' : 'blocked">Stopped') + '</span><span class="pipe-grow">' + esc(_pipeWhen(a.at)) + ', ' + esc(_pipeDur(a.secs)) + (a.blocked_by?.length ? ', by ' + esc(a.blocked_by.join(' and ')) : '') + '<br><span class="pipe-dim">version ' + esc(String(a.version).slice(0, 9)) + '</span></span>' + (a.run_url ? _pipeOutLink(a.run_url, 'Run') : '') + '</div>').join('') : '<div class="pol-empty">' + esc(x.attempts_why || 'Not recorded.') + '.</div>') + '<div class="pol-why">Cost per step is not recorded yet.</div>' : ''), true)
+      + (full ? '<h3 class="pipe-h3">Tries</h3>' + (x.attempts?.length ? x.attempts.map(a => '<div class="pipe-line"><span class="status-badge ' + (a.pass ? 'active">Passed' : 'blocked">Stopped') + '</span><span class="pipe-grow">' + esc(_pipeWhen(a.at)) + ', ' + esc(_pipeDur(a.secs)) + (a.blocked_by?.length ? ', by ' + esc(a.blocked_by.join(' and ')) : '') + '<br><span class="pipe-dim">version ' + esc(String(a.version).slice(0, 9)) + '</span></span>' + (a.run_url ? _pipeOutLink(a.run_url, 'Run') : '') + '</div>').join('') : '<div class="pol-empty">' + esc(x.attempts_why || 'Not recorded.') + '.</div>') + '' : ''), true)
+    + part('Resource use', _pipeUsage(x))
     + part('Commit and files', c.measured ? '<div class="pipe-acts">' + (r.commit_url ? _pipeOutLink(r.commit_url, 'Diff on GitHub') : '<span class="pipe-dim">Not on GitHub until it lands.</span>') + '</div><pre class="pipe-commit">' + esc(c.message) + '</pre>' + c.files.map(f => '<div class="pipe-line"><span class="pipe-grow pipe-mono">' + esc(f.path) + '</span><span class="pipe-dim">' + (f.added === null ? 'binary' : '+' + f.added + ' -' + f.removed) + '</span></div>').join('') + (c.n_files > c.files.length ? '<div class="pol-why">And ' + (c.n_files - c.files.length) + ' more files.</div>' : '') : '<div class="pol-empty">Not recorded: ' + esc(c.why_unmeasured || 'no commit') + '.</div>')
     + part('Reviews and approvals', _pipeReviews(r, true))
     + part('Check results', fails.length ? '<div class="pol-why">Failed on some try, the last ' + esc(_pipeWhen(late.at)) + '. ' + esc(x.logs_why || '') + '.</div>' + fails.map(f => '<div class="pipe-line pipe-mono">' + esc(f) + '</div>').join('') : '<div class="pol-empty">' + (x.attempts?.length ? 'No failing test is recorded.' : 'Not recorded: no receipt names this change.') + '</div>')
@@ -105545,6 +105570,13 @@ function _pipeNeck(p, b) {
       + more.map(f => '<div class="pipe-line">' + esc(f.sentence) + '</div>').join('') + '<div class="pol-why">Looked at: ' + esc((b.looked_at || []).join(', ')) + '. Not looked at: ' + esc((b.not_looked_at || []).join(', ')) + '.</div>'
       + (top?.holder && top.holder !== 'another worker' ? _pipeAct('worker', top.holder, 'Open ' + top.holder) : '') + '</details>' : '') + '</section>';
 }
+// Cloud cost of every try. Null says why, and is never drawn as $0.
+function _pipeCost(r, long) {
+  const c = r.cost;
+  if (!c) return '';
+  if (c.usd === null) return long ? esc(c.why) : '';
+  return esc(_pipeUsd(c.usd) + (c.wasted_usd ? ', ' + _pipeUsd(c.wasted_usd) + ' on tries that did not land' : '') + (long ? '. Estimated: ' + _pipeN(c.checks, 'check') + ' at $' + c.rate.value + ' an hour, ' + c.rate.source + ', as of ' + c.rate.as_of : ''));
+}
 function _pipeSort(kind, v) { const p = _pipe[kind]; p.sort = v; return _pipeChanged(p); }
 // The release's own address, with the list it was opened from, so the app's link handler and a new
 // tab both open the same page with the same crumbs.
@@ -105560,7 +105592,7 @@ function _pipeRelease(p, r, together) {
     + '<span class="pipe-dim">' + esc([r.repo || (r.dir ? 'repository not recorded' : ''), r.sha ? r.sha.slice(0, 9) : ''].filter(Boolean).join(' ')) + (together ? ' · goes live with ' + _pipeN(together, 'other') : '') + (r.tries > 1 ? ' · ' + _pipeN(r.tries, 'try', 'tries') : '') + '</span>'
     + (up && why ? '<span class="pipe-why">' + esc(why) + '</span>' : '') + '</div>'
     + '<div class="pipe-rl-s">' + _pipeStatus(r) + '</div><div class="pipe-rl-k">' + _pipeTrack(r) + '</div>'
-    + '<div class="pipe-rl-n"><span class="pipe-lbl">Total </span>' + (r.total_s === null || r.total_s === undefined ? '<span class="pipe-dim" title="not measured">?</span>' : esc(_pipeShort(r.total_s))) + '</div>'
+    + '<div class="pipe-rl-n"><span class="pipe-lbl">Total </span>' + (r.total_s === null || r.total_s === undefined ? '<span class="pipe-dim" title="not measured">?</span>' : esc(_pipeShort(r.total_s))) + (r.cost?.usd ? ' <span class="pipe-dim" title="' + _pipeCost(r, true) + '">' + esc(_pipeUsd(r.cost.usd)) + '</span>' : '') + '</div>'
     + '<div class="pipe-rl-e" title="' + esc(up ? _pipeEta(r, true) : '') + '">' + (up ? '<span class="pipe-lbl">To live </span>' + esc(_pipeEta(r)) : esc(_pipeWhen(r.live_at || r.landed_at))) + '</div>'
     + '<div class="pipe-rl-w">' + _pipeWho(r) + '</div><div class="pipe-rl-m">' + _pipeMessages(r) + '</div></article>';
 }
@@ -105819,7 +105851,7 @@ function _pipeReleases(r) {
 }
 function _pipeSystem(d) {
   const un = d.sources.filter(s => !s.measured), rec = d.reconciliation;
-  return _pipeCapacity(d.capacity) + _pipeWorkflows(d.workflows)
+  return _pipeCapacity(d.capacity) + _pipeUseRollup(d.usage) + _pipeWorkflows(d.workflows)
     + _pipeSec('Infrastructure reconciliation', rec.runs?.length ? rec.runs.slice(0, 10).map(_pipeRunLine).join('') : _pipeNone(rec, 'reconcile runs'), rec.runs?.length || undefined) + _pipeReleases(d.releases)
     + (d.leftovers?.length ? _pipeSec('Leftover records', '<div class="pol-why">Their process is gone, so they are counted nowhere.</div>' + d.leftovers.slice(0, 20).map(x => '<div class="pipe-line"><span class="pipe-grow pipe-mono">~/.amux/locks/' + esc(x.record) + '</span><span class="pipe-dim">' + esc([x.worker, timeAgo(x.at)].join(', ')) + '</span></div>').join(''), d.leftovers.length) : '')
     + _pipeSec('What was read', '<div class="pol-why">' + (un.length ? un.length + ' of ' + d.sources.length + ' records could not be read.' : 'All ' + d.sources.length + ' records were read.') + '</div>'
