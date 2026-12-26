@@ -47,6 +47,7 @@ if [ ! -s "$T/fn.sh" ]; then
   bad "install_hook_from_head not found in install.sh — did it get renamed?"
   echo "  $pass passed, $fail failed"; exit 1
 fi
+detail() { echo "$*"; }   # install.sh sends this line to its log
 SCRIPT_DIR="$W"; . "$T/fn.sh"
 install_hook_from_head scripts/git-hooks/hook.py "$T/installed" >"$T/out" 2>&1
 

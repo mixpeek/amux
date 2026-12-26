@@ -46,6 +46,7 @@ git -C "$REPO" add -A >/dev/null; git -C "$REPO" commit -qm "hook"
 
 run_install() {
   SCRIPT_DIR="$REPO" bash -c "
+    detail() { echo \"\$*\"; }
     $FN
     install_hook_from_head scripts/hooks/h.sh '$1'
   " 2>&1

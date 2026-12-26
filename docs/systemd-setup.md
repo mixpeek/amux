@@ -18,26 +18,25 @@ amux on Linux runs as a **user-level systemd service** — no sudo required, and
 ### 1. Install amux
 
 ```bash
-cd /path/to/amux
-./install.sh
+curl -fsSL https://amux.io/install.sh | bash     # or ./install.sh in a checkout
 ```
 
-On systemd-based Linux, this automatically:
+On systemd-based Linux, this:
 - Creates service files in `~/.config/systemd/user/`
-- Runs `systemctl --user daemon-reload`
-- Prints next steps
+- Enables and starts `amux-server`, the updater (`amux-builder.timer`) and
+  `amux-worker-start`, which brings your workers back after a restart
+- Waits for the server to answer and prints your next steps
 
-### 2. Enable and Start Services
+Set `AMUX_NO_BUILDER=1` to leave the updater off, or `AMUX_NO_SERVICE=1` to install the
+files and start nothing. In a shell with no systemd user session (a container, `sudo su`),
+the installer runs the server in the background and says so.
+
+### 2. Keep it running when you log out
+
+User services stop at logout and do not start at boot unless lingering is on:
 
 ```bash
-# Enable server to start on login
-systemctl --user enable amux-server
-
-# Enable builder timer to watch for code changes
-systemctl --user enable amux-builder.timer
-
-# Start the server now
-systemctl --user start amux-server
+sudo loginctl enable-linger $(id -un)
 ```
 
 ### 3. Verify It's Running

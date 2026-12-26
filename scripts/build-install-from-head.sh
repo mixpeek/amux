@@ -64,12 +64,17 @@ git -C "$source_repo" worktree add --detach "$snapshot" "$source_commit"
 # This fixed ASCII /tmp prefix also keeps commas out of rustc's --emit grammar.
 compiler_root="$(mktemp -d /tmp/amux-install-link.XXXXXX)"
 stage=build
+# The SAME profile and incremental setting the auto-builder deploys with
+# (rust-auto-build.sh). This was --release: thin LTO, so slower to build, and its
+# output was no use to the builder, which compiled every crate a second time on the
+# first update after an install.
 for entry in 'amux-server:amux-server' 'amux-cli:amux-rs'; do
   package="${entry%%:*}"
   binary="${entry#*:}"
   (cd "$snapshot" && CARGO_TARGET_DIR="$target_dir" \
     CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-${AMUX_CARGO_JOBS:-2}}" \
-    ./scripts/safe-cargo.sh rustc --release --locked --package "$package" --bin "$binary" \
+    CARGO_INCREMENTAL=1 \
+    ./scripts/safe-cargo.sh rustc --profile deploy --locked --package "$package" --bin "$binary" \
     -- "--emit=link=$compiler_root/$binary")
   [[ -x "$compiler_root/$binary" ]]
 done

@@ -26,7 +26,7 @@ if ! grep -q 'AMUX_REPO_DIR' "$T/fn.sh"; then
 fi
 check "install.sh calls record_repo_dir with its own checkout" \
   grep -qE '^record_repo_dir "\$AMUX_HOME/server.env" "\$SCRIPT_DIR"$' "$ROOT/install.sh"
-run_fn() { ( say() { echo "$*"; }; . "$T/fn.sh"; record_repo_dir "$1" "$2" ); }
+run_fn() { ( say() { echo "$*"; }; detail() { say "$@"; }; . "$T/fn.sh"; record_repo_dir "$1" "$2" ); }
 
 # Absent file: created private, with the key.
 run_fn "$T/a/server.env" /src/amux >/dev/null

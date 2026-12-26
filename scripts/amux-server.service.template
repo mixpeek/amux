@@ -14,6 +14,9 @@ Type=simple
 EnvironmentFile=-$AMUX_HOME/server.env
 Environment="AMUX_RS_PORT=$PORT"
 Environment="AMUX_HOME=$AMUX_HOME"
+# A user unit gets systemd's own short PATH, which has neither the amux CLI nor
+# an agent CLI installed in ~/.local/bin (Claude Code's default place).
+Environment="PATH=$BIN_DIR:$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="CARGO_TARGET_DIR=$HOME/.amux/rust-build-target"
 WorkingDirectory=$AMUX_HOME
 # The tmux server that hosts every worker session is spawned here
@@ -21,7 +24,10 @@ WorkingDirectory=$AMUX_HOME
 # start rather than being created ad hoc later by whichever code path
 # first calls `tmux new-session`. Idempotent (has-session check) so a
 # restart never double-creates it.
-ExecStartPre=/bin/sh -c '/usr/bin/tmux has-session -t amux-init 2>/dev/null || /usr/bin/tmux new-session -d -s amux-init -c $SCRIPT_DIR'
+# Workers run in amux's own terminals now (docs/design/rmux.md), so a machine
+# without tmux is normal: an unconditional line here kept the server from ever
+# starting on one. A machine that has tmux keeps the session above.
+ExecStartPre=/bin/sh -c 'if [ -x /usr/bin/tmux ]; then /usr/bin/tmux has-session -t amux-init 2>/dev/null || /usr/bin/tmux new-session -d -s amux-init -c $SCRIPT_DIR; fi'
 ExecStart=$BIN_DIR/amux-server-rs
 Restart=always
 RestartSec=5

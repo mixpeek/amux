@@ -63,8 +63,9 @@ lane_files=("$SESSIONS_DIR"/*.env)
 shopt -u nullglob
 
 if [ ${#lane_files[@]} -eq 0 ]; then
-    echo "$(date): ERROR: no lane files found in $SESSIONS_DIR — nothing to start" >> "$LOG_FILE"
-    exit 1
+    # A new install has no workers yet, which is not a failed unit.
+    echo "$(date): no workers registered in $SESSIONS_DIR; nothing to start" >> "$LOG_FILE"
+    exit 0
 fi
 
 started=0

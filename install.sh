@@ -4,14 +4,18 @@
 #   ./install.sh
 #
 # What it does, in order:
-#   1. checks prerequisites (rust toolchain; herdr is optional) —
-#      prompts before installing anything, never silently
-#   2. compile Rust binaries from a pinned commit into private verified artifacts
+#   1. checks git and python3 and asks before installing anything. Questions go to
+#      the terminal, so they also work under `curl … | bash`
+#   2. downloads the server and CLI that CI built for this platform and verifies them
+#      (scripts/amux-prebuilt.sh). With local commits, on a source install, or where no
+#      build is published, compiles this checkout's commit instead, after asking for a
+#      C compiler and Rust
 #   3. installs the server, Rust CLI and validated Bash CLI into ~/.local/bin
 #   4. writes + loads the launchd agents (macOS): com.amux.server-rs on
 #      port 8824, and com.amux.server-rs-builder (auto-rebuild on new
-#      commits). On other platforms it installs the binaries and prints an
-#      honest "run it like this" instead of pretending to manage a service.
+#      commits). On Linux: the same as systemd user units, enabled and started.
+#      With no usable service manager it starts the server in the background and
+#      says that nothing will start it again after a reboot.
 #   5. creates ~/.amux (the server mints its DB, TLS material and auth token
 #      there on first boot), waits for /health, prints the dashboard URL.
 #
@@ -31,6 +35,12 @@
 #   AMUX_LAUNCHD_LABEL  launchd label             (default: com.amux.server-rs)
 #   AMUX_LAUNCHD_DIR    plist dir                 (default: ~/Library/LaunchAgents)
 #   AMUX_NO_BUILDER=1   skip the auto-rebuild agent
+#   AMUX_BUILD_FROM_SOURCE=1  compile here even when a build can be downloaded
+#   AMUX_YES=1          answer yes to every question (unattended installs)
+#   AMUX_NO_MODIFY_PATH=1  do not add the binary dir to your shell's startup file
+#   AMUX_NO_SERVICE=1   install files only: no service is written or started
+#   AMUX_INSTALL_VERBOSE=1  print every step (all of them are always in
+#                       $AMUX_HOME/logs/install.log)
 set -euo pipefail
 
 BOLD=$'\033[1m' DIM=$'\033[2m' GREEN=$'\033[32m' YELLOW=$'\033[33m' RED=$'\033[31m' RESET=$'\033[0m'
@@ -65,6 +75,40 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$SHARED_TARGET_DIR}"
 case "$TARGET_DIR" in /*) ;; *) TARGET_DIR="$SCRIPT_DIR/$TARGET_DIR" ;; esac
 OS="$(uname -s)"
 
+# Every step goes to the log; the screen gets the ones a person acts on.
+INSTALL_LOG="$AMUX_HOME/logs/install.log"
+mkdir -p "$AMUX_HOME/logs"
+log_line() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$INSTALL_LOG" 2>/dev/null || true; }
+detail() {
+  log_line "$*"
+  [[ "${AMUX_INSTALL_VERBOSE:-}" != 1 ]] || say "$*"
+}
+# Run a step whose own output is a log: kept in the log, shown only when it fails.
+quietly() {
+  local out rc=0
+  out="$("$@" 2>&1)" || rc=$?
+  [[ -z "$out" ]] || log_line "$out"
+  [[ "$rc" == 0 ]] || { printf '%s\n' "$out" >&2; return "$rc"; }
+}
+# A stopped install leaves its reason where support looks for it.
+fail() { log_line "WARN verdict=install_stopped reason=$1"; shift; die "$@"; }
+
+# QUESTIONS GO TO THE TERMINAL, NOT STDIN. The homepage command is
+# `curl … | bash`, so stdin is the script and `[[ -t 0 ]]` is false for every
+# person who runs it: until 2026-12-25 nobody without Rust could install, because
+# the prompt was skipped and the installer died. No terminal at all (CI, a
+# script) answers no unless AMUX_YES=1.
+can_ask() { { [[ -t 1 || -t 2 ]] && : < /dev/tty > /dev/tty; } 2>/dev/null; }
+ask() { # <question>; default yes
+  local reply=""
+  if [[ "${AMUX_YES:-}" == 1 ]]; then log_line "asked: $1 -> yes (AMUX_YES)"; return 0; fi
+  can_ask || { log_line "asked: $1 -> no (no terminal)"; return 1; }
+  printf '  %s [Y/n] ' "$1" > /dev/tty
+  read -r reply < /dev/tty || reply=n
+  log_line "asked: $1 -> ${reply:-y}"
+  case "$reply" in ''|y|Y|yes|Yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
 echo "${BOLD}amux installer${RESET} (Rust server, port $PORT)"
 echo ""
 
@@ -72,30 +116,120 @@ echo ""
 # rustup puts cargo in ~/.cargo/bin, which a fresh shell may not have yet.
 export PATH="$HOME/.cargo/bin:$PATH"
 
-if ! command -v cargo >/dev/null 2>&1; then
-  warn "rust toolchain not found (cargo)."
-  echo "  amux's server and CLI are Rust; the standard toolchain installer is rustup:"
-  echo "      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
-  if [[ -t 0 ]]; then
-    read -r -p "  Install rustup now? [y/N] " reply
-    if [[ "$reply" == "y" || "$reply" == "Y" ]]; then
-      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-      export PATH="$HOME/.cargo/bin:$PATH"
-      command -v cargo >/dev/null 2>&1 || die "rustup finished but cargo still not found — open a new shell and re-run ./install.sh"
+# A compile takes minutes, so everything that can stop the install is checked first.
+if [[ "$OS" == Darwin ]]; then
+  # /usr/bin/git, cc and python3 exist on every Mac but only open a dialog until
+  # the Command Line Tools are installed, so ask xcode-select, not `command -v`.
+  if ! xcode-select -p >/dev/null 2>&1; then
+    warn "Apple's Command Line Tools are not installed (git, a compiler and python3)."
+    if ask "Open Apple's installer for them now?"; then xcode-select --install >/dev/null 2>&1 || true; fi
+    fail no_command_line_tools "When Apple's installer finishes, run this installer again (to open it yourself: xcode-select --install)"
+  fi
+else
+  # need_packages [compiler]: git, curl and python3 always; a C compiler only to build.
+  need_packages() {
+  local missing=() tool pkg_cmd
+  [[ "${1:-}" != compiler ]] || command -v cc >/dev/null 2>&1 || missing+=("a C compiler")
+  for tool in git curl python3; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+  if (( ${#missing[@]} )); then
+    warn "missing: ${missing[*]}"
+    SUDO=""; [[ "$(id -u)" == 0 ]] || SUDO="sudo "
+    if command -v apt-get >/dev/null 2>&1; then
+      pkg_cmd="${SUDO}apt-get update && ${SUDO}apt-get install -y build-essential git curl python3"
+    elif command -v dnf >/dev/null 2>&1; then
+      pkg_cmd="${SUDO}dnf install -y gcc gcc-c++ make git curl python3"
+    elif command -v pacman >/dev/null 2>&1; then
+      pkg_cmd="${SUDO}pacman -S --needed --noconfirm base-devel git curl python"
+    elif command -v zypper >/dev/null 2>&1; then
+      pkg_cmd="${SUDO}zypper install -y gcc gcc-c++ make git curl python3"
     else
-      die "cargo is required. Install rust, then re-run ./install.sh"
+      fail missing_packages "install a C compiler, git, curl and python3 with your package manager, then run this installer again"
     fi
+    echo "      $pkg_cmd"
+    ask "Run that now?" || fail missing_packages "run the command above, then run this installer again"
+    if can_ask; then bash -c "$pkg_cmd" < /dev/tty; else bash -c "$pkg_cmd" < /dev/null; fi \
+      || fail package_install_failed "that command failed; fix what it reports, then run this installer again"
+  fi
+  }
+  need_packages
+fi
+
+# Something else on the port would only show up as a failed health check after
+# the build. An amux already there is an upgrade.
+port_body="$(curl -sk --max-time 3 "https://localhost:$PORT/health" 2>/dev/null)" || port_body=""
+if [[ "$port_body" != *'"status"'* ]] && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+  warn "something that is not a healthy amux is using port $PORT. If it is not amux,"
+  warn "stop it, or install on another port with AMUX_RS_PORT=8825."
+  log_line "WARN verdict=install_port_busy port=$PORT"
+fi
+
+FIRST_INSTALL=1; [[ ! -e "$BIN_DIR/amux-server-rs" ]] || FIRST_INSTALL=0
+
+# THE BUILD CI ALREADY MADE, when it is what this checkout would build. Compiling the
+# server takes 7 to 11 GB of memory, which most laptops do not have to spare.
+# Only a new install, or one that began this way: a source install stays one. Local
+# commits or edits are someone's own amux, so those are always compiled.
+PREBUILT_MARK="$AMUX_HOME/install-prebuilt"
+prebuilt_wanted() {
+  [[ "${AMUX_BUILD_FROM_SOURCE:-}" != 1 && -f "$SCRIPT_DIR/scripts/amux-prebuilt.sh" ]] || return 1
+  [[ "$FIRST_INSTALL" == 1 || -f "$PREBUILT_MARK" ]] || return 1
+  git -C "$SCRIPT_DIR" merge-base --is-ancestor HEAD origin/main 2>/dev/null || return 1
+  [[ -z "$(git -C "$SCRIPT_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ]]
+}
+mkdir -p "$BIN_DIR"
+INSTALL_ARTIFACT_DIR="$(mktemp -d "$BIN_DIR/.amux-rust-install.XXXXXX")"
+cleanup_install_artifacts() { rm -rf -- "$INSTALL_ARTIFACT_DIR"; }
+trap cleanup_install_artifacts EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+PREBUILT_COMMIT=""
+if prebuilt_wanted; then
+  echo "Downloading the amux server for this machine …"
+  if PREBUILT_COMMIT="$("$SCRIPT_DIR/scripts/amux-prebuilt.sh" fetch "$INSTALL_ARTIFACT_DIR" 2>>"$INSTALL_LOG")"; then
+    python3 "$SCRIPT_DIR/scripts/install-artifact-manifest.py" record "$INSTALL_ARTIFACT_DIR" "$PREBUILT_COMMIT" 2>>"$INSTALL_LOG"
+    say "downloaded and verified the build of ${PREBUILT_COMMIT:0:9}"
   else
-    die "cargo is required and this shell is non-interactive — install rust (rustup), then re-run ./install.sh"
+    PREBUILT_COMMIT=""
+    warn "no ready-made build for this machine, so amux is compiled here ($(tail -1 "$INSTALL_LOG" | sed 's/^amux-prebuilt: //; s/ verdict=.*//'))"
   fi
 fi
-say "rust toolchain: $(cargo --version)"
 
-if command -v herdr >/dev/null 2>&1; then
-  say "herdr: found (optional backend for headless workers)"
-else
-  echo "  herdr: not found — optional. amux hosts workers in its own terminals;"
-  echo "         install herdr later and set AMUX_HERDR_SESSION=1 per worker to use it."
+if [[ -z "$PREBUILT_COMMIT" ]]; then
+[[ "$OS" == Darwin ]] || need_packages compiler
+free_mb="$(df -Pm "$AMUX_HOME" 2>/dev/null | awk 'NR==2 {print $4}')" || free_mb=""
+case "$free_mb" in ''|*[!0-9]*) ;; *)
+  if (( free_mb < 10240 )) && [[ ! -d "$TARGET_DIR/deploy" ]]; then
+    warn "only $((free_mb / 1024)) GB free. The build needs about 5 GB, and Rust about 1 GB."
+    log_line "WARN verdict=install_low_disk free_mb=$free_mb"
+  fi ;;
+esac
+
+if ! command -v cargo >/dev/null 2>&1; then
+  warn "Rust is not installed. amux is built from source with it."
+  echo "      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+  ask "Install Rust now with that (the official rustup installer)?" \
+    || fail no_rust "Rust is required. Install it with the command above, then run this installer again (AMUX_YES=1 installs it without asking)"
+  # The version this checkout pins, as the default: the stock installer would
+  # download the newest stable as well and never use it.
+  rust_channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$SCRIPT_DIR/rust-toolchain.toml" 2>/dev/null)" || rust_channel=""
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain "${rust_channel:-stable}" \
+    || fail rustup_failed "the Rust installer failed; fix what it reports, then run this installer again"
+  command -v cargo >/dev/null 2>&1 || fail no_cargo "Rust was installed but cargo was not found in ~/.cargo/bin; open a new terminal and run this installer again"
+fi
+# From the checkout, so rustup fetches the pinned version here, with its own progress.
+rust_version="$(cd "$SCRIPT_DIR" && cargo --version)" \
+  || fail toolchain_failed "could not prepare the Rust toolchain; fix what it reports, then run this installer again"
+say "prerequisites: $rust_version, compiler, git, python3"
+if [[ "$OS" == Darwin ]]; then mem_mb=$(( $(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))
+else mem_mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"; fi
+if (( mem_mb > 0 && mem_mb < 15000 )); then
+  warn "this machine has $((mem_mb / 1024)) GB of memory and compiling amux takes up to 11 GB, so it may be stopped."
+  warn "Close other programs first. If it fails: AMUX_CARGO_JOBS=1, or amux Cloud (https://amux.io/start/)."
+  log_line "WARN verdict=install_low_memory mem_mb=$mem_mb"
+fi
+if command -v herdr >/dev/null 2>&1; then detail "herdr: found (optional backend for headless workers)"; fi
+
 fi
 
 # ── 2. Build ────────────────────────────────────────────────────────────────
@@ -113,7 +247,7 @@ fi
 # changes is only the case that had no answer before: a bare `cargo test` in
 # the checkout with nothing set.
 if [[ -n "${AMUX_NO_CARGO_CONFIG:-}" ]]; then
-  say "cargo config: skipped (AMUX_NO_CARGO_CONFIG set)"
+  detail "cargo config: skipped (AMUX_NO_CARGO_CONFIG set)"
 else
   mkdir -p "$SCRIPT_DIR/.cargo"
   cat > "$SCRIPT_DIR/.cargo/config.toml" <<EOF
@@ -155,7 +289,7 @@ EOF
   # nobody else pays for it.
   if [[ -n "${AMUX_CARGO_JOBS:-}" ]]; then
     printf 'jobs = %s\n' "$AMUX_CARGO_JOBS" >> "$SCRIPT_DIR/.cargo/config.toml"
-    say "cargo config: jobs capped at $AMUX_CARGO_JOBS (AMUX_CARGO_JOBS set)"
+    detail "cargo config: jobs capped at $AMUX_CARGO_JOBS (AMUX_CARGO_JOBS set)"
   fi
   # Test threads: a test binary runs one thread per core unless
   # RUST_TEST_THREADS says otherwise, and `-j` caps compile jobs only. On a Mac
@@ -169,7 +303,7 @@ EOF
   test_threads="${AMUX_TEST_THREADS:-4}"
   if [[ "$test_threads" != 0 ]]; then
     shared_block+=$'\n[env]\n'"RUST_TEST_THREADS = \"$test_threads\""$'\n'
-    say "cargo config: tests run at most $test_threads threads (AMUX_TEST_THREADS=0 to lift)"
+    detail "cargo config: tests run at most $test_threads threads (AMUX_TEST_THREADS=0 to lift)"
   fi
   # Dev-profile debug info: on macOS the dev profile's split-debuginfo is
   # "unpacked", so rustc keeps every codegen unit's .rcgu.o beside each test
@@ -184,7 +318,7 @@ EOF
   if [[ "$cargo_debug" != keep ]]; then
     case "$cargo_debug" in 0|1|2|true|false) ;; *) cargo_debug="\"$cargo_debug\"" ;; esac
     shared_block+=$'\n[profile.dev]\n'"debug = $cargo_debug"$'\n'
-    say "cargo config: dev builds use debug = $cargo_debug (AMUX_CARGO_DEBUG=keep for cargo's default)"
+    detail "cargo config: dev builds use debug = $cargo_debug (AMUX_CARGO_DEBUG=keep for cargo's default)"
   fi
   home_cargo="$AMUX_HOME/.cargo/config.toml"
   if [[ -n "$shared_block" ]]; then
@@ -194,24 +328,37 @@ EOF
   elif [[ -f "$home_cargo" ]] && head -1 "$home_cargo" | grep -q '^# GENERATED by amux install.sh'; then
     # Nothing left to set: an earlier install's file would keep its settings.
     rm -f -- "$home_cargo"
-    say "cargo config: removed the generated $home_cargo"
+    detail "cargo config: removed the generated $home_cargo"
   fi
-  say "cargo config: builds in this checkout target $SHARED_TARGET_DIR"
+  detail "cargo config: builds in this checkout target $SHARED_TARGET_DIR"
 fi
 
-echo ""
-echo "Building committed Rust server + CLI with private publication artifacts …"
-# The dependencies still share TARGET_DIR. Final compiler outputs and the
-# publication candidates belong only to this invocation, never release/.
-mkdir -p "$BIN_DIR"
-INSTALL_ARTIFACT_DIR="$(mktemp -d "$BIN_DIR/.amux-rust-install.XXXXXX")"
-cleanup_install_artifacts() { rm -rf -- "$INSTALL_ARTIFACT_DIR"; }
-trap cleanup_install_artifacts EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-"$SCRIPT_DIR/scripts/build-install-from-head.sh" "$SCRIPT_DIR" "$TARGET_DIR" "$INSTALL_ARTIFACT_DIR"
-python3 "$SCRIPT_DIR/scripts/install-artifact-manifest.py" verify "$INSTALL_ARTIFACT_DIR" "$INSTALL_ARTIFACT_DIR/manifest.json"
-say "built server + CLI from pinned source"
+# HOW MANY COMPILES AT ONCE. Two is right on a machine whose cores belong to
+# running workers, and was the default here for everyone, so a first install on an
+# idle laptop used two cores for its whole build. With no server installed yet
+# nothing is competing: use the cores, bounded by memory (4 GB per compile: at 2 GB each a
+# 12 GB machine ran out during the server crate).
+if [[ -z "$PREBUILT_COMMIT" && -z "${CARGO_BUILD_JOBS:-}${AMUX_CARGO_JOBS:-}" && "$FIRST_INSTALL" == 1 ]]; then
+  cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+  jobs=$(( ${mem_mb:-0} / 4096 ))
+  (( jobs <= cores )) || jobs=$cores
+  (( jobs >= 1 )) || jobs=1
+  export CARGO_BUILD_JOBS="$jobs"
+  detail "first build: $jobs jobs (cores=$cores memory_mb=$mem_mb)"
+fi
+
+if [[ -z "$PREBUILT_COMMIT" ]]; then
+  echo ""
+  if [[ -d "$TARGET_DIR/deploy" ]]; then echo "Building the server and CLI …"
+  else echo "Building the server and CLI. The first build compiles everything: often 10 to 20 minutes …"; fi
+  build_started=$SECONDS
+  # The dependencies still share TARGET_DIR. Final compiler outputs and the
+  # publication candidates belong only to this invocation, never release/.
+  "$SCRIPT_DIR/scripts/build-install-from-head.sh" "$SCRIPT_DIR" "$TARGET_DIR" "$INSTALL_ARTIFACT_DIR" \
+    || fail build_failed "the build failed. The reason is above; the steps are in $INSTALL_LOG and $AMUX_HOME/logs/server-install.log"
+  say "built the server and CLI in $(( (SECONDS - build_started) / 60 ))m $(( (SECONDS - build_started) % 60 ))s"
+fi
+quietly python3 "$SCRIPT_DIR/scripts/install-artifact-manifest.py" verify "$INSTALL_ARTIFACT_DIR" "$INSTALL_ARTIFACT_DIR/manifest.json"
 
 # ── 3. Install binaries ─────────────────────────────────────────────────────
 # Prepare and verify BOTH replacements before changing either live path. The
@@ -219,14 +366,40 @@ say "built server + CLI from pinned source"
 mkdir "$INSTALL_ARTIFACT_DIR/publish"
 install -m 0755 "$INSTALL_ARTIFACT_DIR/amux-server" "$INSTALL_ARTIFACT_DIR/publish/amux-server"
 install -m 0755 "$INSTALL_ARTIFACT_DIR/amux-rs" "$INSTALL_ARTIFACT_DIR/publish/amux-rs"
-python3 "$SCRIPT_DIR/scripts/install-artifact-manifest.py" publish "$INSTALL_ARTIFACT_DIR/publish" "$INSTALL_ARTIFACT_DIR/manifest.json" "$BIN_DIR"
-say "installed $BIN_DIR/amux-server-rs"
-say "installed $BIN_DIR/amux-rs"
-"$SCRIPT_DIR/scripts/install-cli.sh" "$BIN_DIR"
+quietly python3 "$SCRIPT_DIR/scripts/install-artifact-manifest.py" publish "$INSTALL_ARTIFACT_DIR/publish" "$INSTALL_ARTIFACT_DIR/manifest.json" "$BIN_DIR"
+detail "installed $BIN_DIR/amux-server-rs"
+if [[ -n "$PREBUILT_COMMIT" ]]; then printf '%s\n' "$PREBUILT_COMMIT" > "$PREBUILT_MARK"; else rm -f -- "$PREBUILT_MARK"; fi
+detail "installed $BIN_DIR/amux-rs"
+quietly "$SCRIPT_DIR/scripts/install-cli.sh" "$BIN_DIR"
+say "installed amux in $BIN_DIR"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) warn "$BIN_DIR is not on your PATH — add it to use amux-rs directly" ;;
+  *) NEEDS_PATH=1 ;;
 esac
+
+# `amux` has to work in the next terminal the person opens. One marked line in
+# the startup file their shell reads; never written twice.
+add_to_path() { # <bin dir>
+  local dir="$1" file line
+  case "$(basename "${SHELL:-}")" in
+    zsh)  file="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"$dir:\$PATH\"" ;;
+    bash) file="$HOME/.bashrc"; line="export PATH=\"$dir:\$PATH\""
+          # Terminal on a Mac opens login shells, which do not read .bashrc.
+          [[ "$OS" != Darwin ]] || file="$HOME/.bash_profile" ;;
+    fish) file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/amux.fish"; line="fish_add_path \"$dir\"" ;;
+    *)    return 1 ;;
+  esac
+  if [[ -f "$file" ]] && grep -qF "$line" "$file"; then PATH_FILE="$file"; return 0; fi
+  mkdir -p "$(dirname "$file")" && printf '\n# added by the amux installer\n%s\n' "$line" >> "$file" || return 1
+  PATH_FILE="$file"
+}
+if [[ "${NEEDS_PATH:-}" == 1 ]]; then
+  if [[ "${AMUX_NO_MODIFY_PATH:-}" != 1 ]] && add_to_path "$BIN_DIR"; then
+    say "added $BIN_DIR to your PATH in $PATH_FILE"
+  else
+    warn "$BIN_DIR is not on your PATH. Add it to use the amux command."
+  fi
+fi
 
 # ── 4. Data dir — created, never clobbered ──────────────────────────────────
 # The server mints everything else itself on first boot: SQLite DB
@@ -253,7 +426,7 @@ record_repo_dir() { # <server.env> <checkout>
   [[ -e "$f" ]] || ( umask 077; : > "$f" )
   if [[ -s "$f" && -n "$(tail -c 1 "$f")" ]]; then printf '\n' >> "$f"; fi
   printf 'AMUX_REPO_DIR=%s\n' "$dir" >> "$f"
-  say "recorded AMUX_REPO_DIR=$dir in $f (the checkout Pull from remote and the deploy status read)"
+  detail "recorded AMUX_REPO_DIR=$dir in $f (the checkout Pull from remote and the deploy status read)"
 }
 record_repo_dir "$AMUX_HOME/server.env" "$SCRIPT_DIR"
 
@@ -266,7 +439,7 @@ record_repo_dir "$AMUX_HOME/server.env" "$SCRIPT_DIR"
 if [[ -d "$SCRIPT_DIR/templates" ]]; then
   mkdir -p "$AMUX_HOME/templates"
   cp -R "$SCRIPT_DIR/templates/." "$AMUX_HOME/templates/"
-  say "templates: $AMUX_HOME/templates ($(find "$AMUX_HOME/templates" -name template.json | wc -l | tr -d ' ') available)"
+  detail "templates: $AMUX_HOME/templates ($(find "$AMUX_HOME/templates" -name template.json | wc -l | tr -d ' ') available)"
 fi
 
 # INSTALL A HOOK FROM THE COMMITTED BLOB, NOT THE WORKING TREE (AMUX-3682).
@@ -346,7 +519,7 @@ install_hook_from_head() {
       chmod 0755 "$_stage"
       mv -f "$_stage" "$dest"
     fi
-    echo "  installed $rel from $src_ref"
+    detail "installed $rel from $src_ref"
     if [[ "$src_ref" == "HEAD" ]]; then
       echo "  NOTE: origin/main has no $rel (or no origin) — installed from HEAD,"
       echo "        which on a graft-push checkout can lag origin by any amount."
@@ -405,7 +578,7 @@ if [[ -f "$SCRIPT_DIR/scripts/git-hooks/git-shared-guard.py" ]]; then
   chmod +x "$AMUX_HOME/hooks/git-shared-guard.py"
   _guard_sha="$(shasum -a 256 "$AMUX_HOME/hooks/git-shared-guard.py" | cut -d' ' -f1)"
   rm -f "${AMUX_HOME:?}/hooks/git-shared-guard.py.sha256"
-  say "git guard: $AMUX_HOME/hooks/git-shared-guard.py (sha ${_guard_sha:0:12})"
+  detail "git guard: $AMUX_HOME/hooks/git-shared-guard.py (sha ${_guard_sha:0:12})"
 fi
 
 # Post-push verify (MC-1203). ~/.claude/settings.json runs
@@ -419,7 +592,7 @@ if [[ -f "$SCRIPT_DIR/scripts/git-hooks/post-push-verify.py" ]]; then
   mkdir -p "$AMUX_HOME/hooks"
   install_hook_from_head scripts/git-hooks/post-push-verify.py "$AMUX_HOME/hooks/post-push-verify.py"
   chmod +x "$AMUX_HOME/hooks/post-push-verify.py"
-  say "post-push verify: $AMUX_HOME/hooks/post-push-verify.py"
+  detail "post-push verify: $AMUX_HOME/hooks/post-push-verify.py"
 fi
 
 # Cheap-model read router. Full Read/cat/less/more calls over the configurable
@@ -432,7 +605,7 @@ if [[ -f "$SCRIPT_DIR/scripts/hooks/large-read-guard.py" ]]; then
   chmod +x "$AMUX_HOME/hooks/large-read-guard.py"
   _read_guard_sha="$(shasum -a 256 "$AMUX_HOME/hooks/large-read-guard.py" | cut -d' ' -f1)"
   rm -f "${AMUX_HOME:?}/hooks/large-read-guard.py.sha256"
-  say "read router: $AMUX_HOME/hooks/large-read-guard.py (sha ${_read_guard_sha:0:12})"
+  detail "read router: $AMUX_HOME/hooks/large-read-guard.py (sha ${_read_guard_sha:0:12})"
 fi
 
 # AskUserQuestion goal guard (AMUX-5234). While a /goal is active the question
@@ -442,7 +615,7 @@ if [[ -f "$SCRIPT_DIR/scripts/hooks/ask-guard.py" ]]; then
   mkdir -p "$AMUX_HOME/hooks"
   install_hook_from_head scripts/hooks/ask-guard.py "$AMUX_HOME/hooks/ask-guard.py"
   chmod +x "$AMUX_HOME/hooks/ask-guard.py"
-  say "ask guard: $AMUX_HOME/hooks/ask-guard.py"
+  detail "ask guard: $AMUX_HOME/hooks/ask-guard.py"
 fi
 
 # Worker boundaries (boundaries.toml): one registry, one PreToolUse guard. The
@@ -461,7 +634,7 @@ if [[ -f "$SCRIPT_DIR/scripts/hooks/boundary-guard.py" && -f "$SCRIPT_DIR/bounda
     chmod +x "$AMUX_HOME/hooks/tenant-gate.sh"
   fi
   rm -f "${AMUX_HOME:?}/hooks/mail-app-guard.py"
-  say "boundary guard: $AMUX_HOME/hooks/boundary-guard.py ($(grep -c '^\[\[boundary\]\]' "$AMUX_HOME/hooks/boundaries.toml") boundaries)"
+  detail "boundary guard: $AMUX_HOME/hooks/boundary-guard.py ($(grep -c '^\[\[boundary\]\]' "$AMUX_HOME/hooks/boundaries.toml") boundaries)"
 fi
 
 # State-report hook (AMUX-2936), installed from the repo for the same reason as
@@ -483,7 +656,7 @@ if [[ -f "$SCRIPT_DIR/scripts/hooks/hook-report.sh" ]]; then
   chmod +x "$AMUX_HOME/hook-report.sh"
   _rep_sha="$(shasum -a 256 "$AMUX_HOME/hook-report.sh" | cut -d' ' -f1)"
   rm -f "${AMUX_HOME:?}/hook-report.sh.sha256"
-  say "report hook: $AMUX_HOME/hook-report.sh (sha ${_rep_sha:0:12})"
+  detail "report hook: $AMUX_HOME/hook-report.sh (sha ${_rep_sha:0:12})"
 
   # Copying a hook that settings.json never invokes is an inert installation.
   # Wire the real lifecycle: prompt -> active, tool -> heartbeat, stop -> idle,
@@ -492,17 +665,17 @@ if [[ -f "$SCRIPT_DIR/scripts/hooks/hook-report.sh" ]]; then
   # real Claude settings. AMUX_CLAUDE_SETTINGS is the explicit test/custom escape.
   if [[ "$AMUX_HOME" == "$HOME/.amux" || -n "${AMUX_CLAUDE_SETTINGS:-}" ]]; then
     _claude_settings="${AMUX_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
-    if /usr/bin/python3 "$SCRIPT_DIR/scripts/hooks/install-claude-status-hooks.py" \
+    if quietly /usr/bin/python3 "$SCRIPT_DIR/scripts/hooks/install-claude-status-hooks.py" \
       --settings "$_claude_settings" --hook-path '$HOME/.amux/hook-report.sh' \
       --read-guard-path '$HOME/.amux/hooks/large-read-guard.py' \
       --ask-guard-path '$HOME/.amux/hooks/ask-guard.py' \
       --boundary-guard-path '$HOME/.amux/hooks/boundary-guard.py'; then
-      say "Claude status, read-routing and boundary hooks: $_claude_settings"
+      say "connected to Claude Code (hooks in $_claude_settings), so workers report their status"
     else
       warn "could not wire Claude status hooks; the report-hook invariant will remain unhealthy"
     fi
   else
-    say "Claude status hooks: skipped for non-default AMUX_HOME"
+    detail "Claude status hooks: skipped for non-default AMUX_HOME"
   fi
 fi
 
@@ -513,7 +686,7 @@ if [[ "$AMUX_HOME" == "$HOME/.amux" ]]; then
   for _provider in claude codex gemini; do
     _settings="$HOME/.$_provider/settings.json"
     [[ "$_provider" == codex ]] && _settings="${CODEX_HOME:-$HOME/.codex}/hooks.json"
-    /usr/bin/python3 "$SCRIPT_DIR/scripts/hooks/install-native-status-hooks.py" \
+    quietly /usr/bin/python3 "$SCRIPT_DIR/scripts/hooks/install-native-status-hooks.py" \
       --provider "$_provider" --settings "$_settings" --script "$AMUX_HOME/native-status.py" \
       || warn "could not install $_provider passive status observer"
   done
@@ -537,59 +710,162 @@ if [[ "$AMUX_HOME" == "$HOME/.amux" && -x "$AMUX_HOME/github-app/get-token.sh" ]
 fi
 
 # ── 5. Service ──────────────────────────────────────────────────────────────
+# Wait for the server that was just started. $1: how to read its log.
+wait_healthy() {
+  local _ body=""
+  echo ""
+  echo "Waiting for the server on https://localhost:$PORT …"
+  for _ in $(seq 1 60); do
+    if body=$(curl -sk --max-time 2 "https://localhost:$PORT/health" 2>/dev/null) \
+       && [[ "$body" == *'"status":"ok"'* ]]; then
+      log_line "verdict=install_healthy $(echo "$body" | tr -d '\n' | cut -c1-200)"
+      say "server is up"
+      return 0
+    fi
+    sleep 1
+  done
+  fail server_not_healthy "the server did not answer https://localhost:$PORT/health within 60s. Its log: $1"
+}
+
+# The Mac app: the dashboard in its own window, with no certificate warning. Fetched
+# with curl, so macOS does not quarantine it (the app is not notarized, and a copy
+# downloaded in a browser is blocked until System Settings > Privacy & Security).
+install_mac_app() {
+  local tmp dest=/Applications
+  [[ -w "$dest" ]] || { dest="$HOME/Applications"; mkdir -p "$dest" || return 1; }
+  tmp="$(mktemp -d)" || return 1
+  if curl -fL --progress-bar "https://github.com/mixpeek/amux/releases/download/desktop-latest/Amux-macOS.zip" -o "$tmp/amux.zip" \
+     && ditto -x -k "$tmp/amux.zip" "$tmp/app" && codesign --verify --deep "$tmp/app/Amux.app" 2>/dev/null \
+     && ditto "$tmp/app/Amux.app" "$dest/Amux.app"; then
+    rm -rf -- "${tmp:?}"
+    say "installed $dest/Amux.app"
+    log_line "verdict=mac_app_installed dest=$dest"
+    open "$dest/Amux.app" >/dev/null 2>&1 || true
+    return 0
+  fi
+  rm -rf -- "${tmp:?}"
+  log_line "WARN verdict=mac_app_install_failed"
+  return 1
+}
+
+# The last screen: what to do now, in order. An agent CLI is the one thing amux
+# cannot work without and this installer does not provide.
+finish_screen() {
+  local cli found="" url="https://localhost:$PORT"
+  for cli in claude codex gemini opencode; do
+    ! PATH="$BIN_DIR:$PATH" command -v "$cli" >/dev/null 2>&1 || found="$found $cli"
+  done
+  echo ""
+  echo "${BOLD}amux is running.${RESET}"
+  [[ -z "${BOOT_NOTE:-}" ]] || warn "$BOOT_NOTE"
+  echo ""
+  echo "${BOLD}Next${RESET}"
+  if [[ -z "$found" ]]; then
+    echo "  1. Install an agent CLI and sign in. None was found. For Claude Code:"
+    echo "       curl -fsSL https://claude.ai/install.sh | bash     then run: claude"
+  else
+    echo "  1. Agent CLI found:$found. If you have not signed in to it yet, run it once."
+  fi
+  echo "  2. Open ${BOLD}$url${RESET}"
+  echo "       Your browser warns once, because the certificate is made on this machine."
+  if [[ "${NEEDS_PATH:-}" == 1 && -n "${PATH_FILE:-}" ]]; then
+    echo "  3. Start a worker in one of your projects (in a new terminal, so amux is on your PATH):"
+  else
+    echo "  3. Start a worker in one of your projects:"
+  fi
+  echo "       amux register myproject --dir ~/path/to/project"
+  echo "       amux start myproject"
+  echo ""
+  echo "${DIM}  Logs       $1"
+  echo "  Data       $AMUX_HOME"
+  echo "  Uninstall  $SCRIPT_DIR/uninstall.sh (keeps your data)"
+  echo "  Guide      https://amux.io/guides/getting-started/"
+  echo "  Phone      https://github.com/mixpeek/amux/tree/main/docs/remote-access"
+  echo "  24/7       amux Cloud runs it for you: https://amux.io/start/ (amux export moves this install)${RESET}"
+  # Only on a first install, and only when a person is there to see it.
+  if [[ "$OS" == Darwin && "$FIRST_INSTALL" == 1 && "$LABEL" == com.amux.server-rs && "${AMUX_YES:-}" != 1 ]] && can_ask; then
+    echo ""
+    if [[ -d /Applications/Amux.app || -d "$HOME/Applications/Amux.app" ]]; then
+      if ask "Open the amux app now?"; then open -a Amux >/dev/null 2>&1 || open "$url" >/dev/null 2>&1 || true; fi
+    elif ask "Install the amux Mac app too (28 MB) and open it?"; then
+      install_mac_app || { warn "the Mac app was not installed; opening the dashboard in your browser"; open "$url" >/dev/null 2>&1 || true; }
+    elif ask "Open the dashboard in your browser now?"; then
+      open "$url" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+if [[ "${AMUX_NO_SERVICE:-}" == 1 ]]; then
+  say "installed. No service was written or started (AMUX_NO_SERVICE=1)."
+  echo "  Run it: AMUX_RS_PORT=$PORT $BIN_DIR/amux-server-rs"
+  exit 0
+fi
+
+# No service manager (a container, WSL without systemd, a root shell with no user
+# session): run it in the background rather than leave a finished install idle.
+start_unmanaged() { # <reason> <note>
+  local log="$AMUX_HOME/logs/server-rs.log"
+  if curl -sk --max-time 2 "https://localhost:$PORT/health" >/dev/null 2>&1; then
+    warn "a server is already running on port $PORT; stop it and start it again to use the new build"
+  else
+    AMUX_RS_PORT="$PORT" AMUX_HOME="$AMUX_HOME" PATH="$BIN_DIR:$PATH"       nohup "$BIN_DIR/amux-server-rs" >> "$log" 2>&1 < /dev/null &
+    disown 2>/dev/null || true
+  fi
+  log_line "WARN verdict=install_unmanaged_service reason=$1"
+  wait_healthy "$log"
+  BOOT_NOTE="$2 Start it again after a reboot with: AMUX_RS_PORT=$PORT $BIN_DIR/amux-server-rs"
+  finish_screen "$log"
+  exit 0
+}
+
 if [[ "$OS" == "Linux" ]] && command -v systemctl &>/dev/null; then
-  # envsubst ships in gettext-base (Debian/Ubuntu) / gettext (Fedora), not
-  # always present on a minimal install — checked explicitly (review
-  # @esteininger, PR #166) alongside the other tool checks above (cargo,
-  # tmux, herdr) instead of letting it fail inside the `|| die` below with
-  # a message that names the template, not the missing package.
-  command -v envsubst >/dev/null 2>&1 || die "envsubst required (apt install gettext-base / dnf install gettext)"
+  # `systemctl` exists in shells that cannot reach a user manager (sudo su, a
+  # container). Ask it before writing units nothing will ever run.
+  : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"; export XDG_RUNTIME_DIR
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    start_unmanaged no_user_systemd "This shell has no systemd user session, so amux runs without a service."
+  fi
 
   # Create systemd user services from templates.
   SYSTEMD_DIR="$HOME/.config/systemd/user"
   mkdir -p "$SYSTEMD_DIR"
+  chmod +x "$SCRIPT_DIR/scripts/amux-playwright-mcp.sh" "$SCRIPT_DIR/scripts/amux-start-worker.sh"
 
-  # Substitute variables in service templates and write to systemd directory.
-  # Export variables so envsubst can find them.
-  export BIN_DIR PORT AMUX_HOME SCRIPT_DIR
+  # Fills the installer's own variables and leaves every other $ alone. This was
+  # envsubst, which a minimal Debian or Fedora does not have, and its absence was
+  # only found after the whole build.
+  render_unit() { # <template> <destination>
+    BIN_DIR="$BIN_DIR" PORT="$PORT" AMUX_HOME="$AMUX_HOME" SCRIPT_DIR="$SCRIPT_DIR" python3 -c '
+import os, re, sys
+text = open(sys.argv[1]).read()
+text = re.sub(r"\$(BIN_DIR|PORT|AMUX_HOME|SCRIPT_DIR|HOME)\b", lambda m: os.environ[m.group(1)], text)
+open(sys.argv[2], "w").write(text)' "$SCRIPT_DIR/scripts/$1" "$SYSTEMD_DIR/$2" \
+      || fail unit_write_failed "could not write $SYSTEMD_DIR/$2"
+    detail "systemd unit: $SYSTEMD_DIR/$2"
+  }
+  render_unit amux-server.service.template amux-server.service
+  render_unit amux-builder.service.template amux-builder.service
+  render_unit amux-builder.timer.template amux-builder.timer
+  # The virtual display and the browser lanes that use it. Written, not enabled:
+  # they need Xvfb and friends (docs/systemd-setup.md).
+  render_unit amux-xvfb.service.template amux-xvfb.service
+  render_unit 'amux-playwright-mcp@.service.template' 'amux-playwright-mcp@.service'
+  # Brings every registered worker back after a reboot (AMUX-49).
+  render_unit amux-worker-start.service.template amux-worker-start.service
 
-  envsubst < "$SCRIPT_DIR/scripts/amux-server.service.template" \
-    > "$SYSTEMD_DIR/amux-server.service" || die "failed to create amux-server.service"
-
-  envsubst < "$SCRIPT_DIR/scripts/amux-builder.service.template" \
-    > "$SYSTEMD_DIR/amux-builder.service" || die "failed to create amux-builder.service"
-
-  envsubst < "$SCRIPT_DIR/scripts/amux-builder.timer.template" \
-    > "$SYSTEMD_DIR/amux-builder.timer" || die "failed to create amux-builder.timer"
-
-  # Xvfb: the virtual display every playwright-mcp lane launches Chromium
-  # against. No variables to fill (fixed ExecStart), but still routed
-  # through the template convention for consistency and so a fresh install
-  # gets it automatically instead of Xvfb being a silent prerequisite nobody
-  # wrote down (FRONT-4, 2026-08-31 — it had NO supervision anywhere before
-  # this, not a unit, not a cron, nothing; "something restarts it" turned out
-  # to mean nothing did, reliably).
-  envsubst < "$SCRIPT_DIR/scripts/amux-xvfb.service.template" \
-    > "$SYSTEMD_DIR/amux-xvfb.service" || die "failed to create amux-xvfb.service"
-
-  # playwright-mcp: a template unit (%i = "<lane>-<port>"), one instance per
-  # browser-automation lane. envsubst only needs to fill $SCRIPT_DIR here —
-  # the wrapper script (amux-playwright-mcp.sh) resolves %i into a port and
-  # a per-lane profile dir at run time.
-  envsubst '$SCRIPT_DIR' < "$SCRIPT_DIR/scripts/amux-playwright-mcp@.service.template" \
-    > "$SYSTEMD_DIR/amux-playwright-mcp@.service" || die "failed to create amux-playwright-mcp@.service"
-  chmod +x "$SCRIPT_DIR/scripts/amux-playwright-mcp.sh"
-
-  # worker-start: brings every registered lane back after a reboot, not just
-  # one hardcoded lane (AMUX-49, 2026-08-31) -- ExecStart points straight at
-  # the repo copy (ships on save, same convention as the playwright wrapper
-  # above), no separate ~/.local/bin copy to fall out of sync.
-  envsubst '$BIN_DIR $SCRIPT_DIR' < "$SCRIPT_DIR/scripts/amux-worker-start.service.template" \
-    > "$SYSTEMD_DIR/amux-worker-start.service" || die "failed to create amux-worker-start.service"
-  chmod +x "$SCRIPT_DIR/scripts/amux-start-worker.sh"
+  # An install that downloaded its server updates by downloading too, never by compiling.
+  if [[ -n "$PREBUILT_COMMIT" ]]; then
+    mkdir -p "$AMUX_HOME/bin" "$SYSTEMD_DIR/amux-builder.service.d"
+    install -m 0755 "$SCRIPT_DIR/scripts/amux-prebuilt.sh" "$AMUX_HOME/bin/amux-prebuilt"
+    printf '[Service]\nExecStart=\nExecStart=%s update %s\nEnvironment="AMUX_CI_VERDICT_CMD=%s"\nEnvironment="AMUX_DEPLOY_PREBUILT_DIR=%s"\nEnvironment="AMUX_DEPLOY_PREBUILD=0"\nEnvironment="AMUX_HOME=%s"\n' \
+      "$AMUX_HOME/bin/amux-prebuilt" "$SCRIPT_DIR/scripts/rust-auto-build-authority.sh" \
+      "$AMUX_HOME/bin/amux-prebuilt" "$AMUX_HOME/prebuilt" "$AMUX_HOME" > "$SYSTEMD_DIR/amux-builder.service.d/prebuilt.conf"
+  else
+    rm -f "$SYSTEMD_DIR/amux-builder.service.d/prebuilt.conf"
+  fi
 
   # Reload systemd to recognize the new units.
-  systemctl --user daemon-reload || die "systemctl daemon-reload failed"
+  systemctl --user daemon-reload || fail systemd_reload_failed "systemctl --user daemon-reload failed"
 
   # A systemd USER unit does not start at boot, and stops at logout, unless
   # lingering is enabled for the user. Every unit this installer just wrote is
@@ -621,61 +897,32 @@ if [[ "$OS" == "Linux" ]] && command -v systemctl &>/dev/null; then
     printf '%s\n' "which needs root and is not what these templates are for (issue #92)."
     return 1
   }
-  if ! linger_advice; then LINGER_OFF=1; else LINGER_OFF=0; fi
+  linger_note="$(linger_advice)" && LINGER_OFF=0 || LINGER_OFF=1
 
-  say "systemd user services created:"
-  say "  $SYSTEMD_DIR/amux-server.service"
-  say "  $SYSTEMD_DIR/amux-builder.service"
-  say "  $SYSTEMD_DIR/amux-builder.timer"
-  say "  $SYSTEMD_DIR/amux-xvfb.service (virtual desktop: Xvfb + VNC + openbox, for headed browser automation and human viewing)"
-  say "  $SYSTEMD_DIR/amux-playwright-mcp@.service (template — one instance per lane)"
-  say "  $SYSTEMD_DIR/amux-worker-start.service (starts every registered lane on boot)"
-  echo ""
-  say "Next: enable and start the services"
-  echo "  ${DIM}systemctl --user enable amux-server${RESET}"
-  echo "  ${DIM}systemctl --user enable amux-builder.timer${RESET}"
-  echo "  ${DIM}systemctl --user enable amux-worker-start${RESET}"
-  echo "  ${DIM}systemctl --user start amux-server${RESET}"
-  echo ""
-  say "Playwright MCP lanes (edit ports/lanes to match your fleet):"
-  echo "  ${DIM}systemctl --user enable --now amux-xvfb${RESET}"
-  echo "  ${DIM}for i in frontstage-8931 synthesia-8932 backstage-8933 amux-8934 infra-8935; do${RESET}"
-  echo "  ${DIM}  systemctl --user enable --now amux-playwright-mcp@\$i.service${RESET}"
-  echo "  ${DIM}done${RESET}"
-  echo ""
-  say "View logs: ${DIM}journalctl --user -u amux-server -f${RESET}"
-  echo ""
-  echo "Then: dashboard at ${BOLD}https://localhost:$PORT${RESET} · token in $AMUX_HOME/auth_token"
-  echo ""
-  if [ "${LINGER_OFF:-0}" = "1" ]; then
-    warn "lingering is OFF — re-read the LINGER note above before rebooting"
+  # Start it, as the macOS half does. This path used to print the commands and
+  # exit, so the one-line install ended with no server and no dashboard.
+  systemctl --user enable amux-server amux-worker-start >/dev/null 2>&1 \
+    || warn "could not enable amux at login: systemctl --user enable amux-server"
+  systemctl --user restart amux-server \
+    || fail service_start_failed "the amux service did not start: journalctl --user -u amux-server -n 50"
+  if [[ "${AMUX_NO_BUILDER:-}" != 1 ]]; then
+    systemctl --user enable --now amux-builder.timer >/dev/null 2>&1 \
+      || warn "automatic updates are off: systemctl --user enable --now amux-builder.timer failed"
   fi
-  say "See docs/systemd-setup.md for full documentation"
-  echo ""
-  # Deliberate, not incidental (review @esteininger, PR #166): this path
-  # never starts the server — it prints the enable/start commands above and
-  # exits — so there is nothing running yet to wait on. The macOS path
-  # below this one DOES start the service and polls /health before
-  # declaring success; saying so here keeps the two honest with each other
-  # instead of leaving Linux users to notice the asymmetry on their own.
-  say "Unlike the macOS path, this installer does not start the service or"
-  say "verify /health on Linux — run the two 'systemctl --user' commands"
-  say "above, then check https://localhost:$PORT/health yourself."
+  say "service: amux-server (systemd user unit)"
+  wait_healthy "journalctl --user -u amux-server -n 50"
+
+  if [[ "$LINGER_OFF" == 1 ]]; then
+    log_line "$linger_note"
+    BOOT_NOTE="amux stops when you log out and does not start at boot. To change that: sudo loginctl enable-linger $(id -un)"
+  fi
+  finish_screen "journalctl --user -u amux-server -f"
   exit 0
 fi
 
 # Non-systemd Linux or unsupported OS.
 if [[ "$OS" != "Darwin" ]]; then
-  warn "$OS: systemd not detected. No service manager configured."
-  echo ""
-  echo "Run the server in the foreground:"
-  echo "    AMUX_RS_PORT=$PORT $BIN_DIR/amux-server-rs"
-  echo ""
-  echo "Or wrap it in a systemd user unit (~/.config/systemd/user/amux.service):"
-  echo "    See docs/systemd-setup.md for template"
-  echo ""
-  echo "Then: dashboard at ${BOLD}https://localhost:$PORT${RESET} · token in $AMUX_HOME/auth_token"
-  exit 0
+  start_unmanaged no_systemd "This machine has no systemd, so amux runs without a service (docs/systemd-setup.md)."
 fi
 
 mkdir -p "$PLIST_DIR"
@@ -755,14 +1002,7 @@ PLIST
 
 # (Re)load: bootout is a no-op complaint when the label isn't loaded yet.
 launchctl_reload_agent "$LABEL" "$SERVER_PLIST"
-say "launchd agent loaded: $LABEL"
-say "  NOTE (AEAB-28/AF-656): this agent has no LimitLoadToSessionType, so it"
-say "  loads at GUI LOGIN, not at boot — an unattended reboot leaves the"
-say "  server itself down, not just the fleet (see the fleet-start note below"
-say "  for the same property on the workers). LimitLoadToSessionType=Background"
-say "  starts it at boot instead, but the login keychain is still locked at"
-say "  that point, so provider-credential lookups can fail in a way that reads"
-say "  as a broken lane. Not set here — your call, not this installer's."
+say "service: $LABEL (starts when you log in)"
 
 if [[ "${AMUX_NO_BUILDER:-}" != "1" ]]; then
   BUILDER_LABEL="$LABEL-builder"
@@ -773,6 +1013,20 @@ if [[ "${AMUX_NO_BUILDER:-}" != "1" ]]; then
   AUTHORITY_BUILDER="$AMUX_HOME/bin/amux-build-authority"
   mkdir -p "$(dirname "$AUTHORITY_BUILDER")"
   install -m 0755 "$SCRIPT_DIR/scripts/rust-auto-build-authority.sh" "$AUTHORITY_BUILDER"
+  # An install that downloaded its server updates by downloading too, never by compiling.
+  # The published build changes a few times an hour, so it also looks less often.
+  builder_env="" builder_every=5 builder_args="<string>$AUTHORITY_BUILDER</string>"
+  if [[ -n "$PREBUILT_COMMIT" ]]; then
+    install -m 0755 "$SCRIPT_DIR/scripts/amux-prebuilt.sh" "$AMUX_HOME/bin/amux-prebuilt"
+    builder_every=300
+    builder_args="<string>$AMUX_HOME/bin/amux-prebuilt</string><string>update</string><string>$AUTHORITY_BUILDER</string>"
+    builder_env="
+    <key>AMUX_CI_VERDICT_CMD</key><string>$AMUX_HOME/bin/amux-prebuilt</string>
+    <key>AMUX_DEPLOY_PREBUILT_DIR</key><string>$AMUX_HOME/prebuilt</string>
+    <key>AMUX_DEPLOY_PREBUILD</key><string>0</string>
+    <key>AMUX_AUTHORITY_LINGER_S</key><string>0</string>
+    <key>AMUX_HOME</key><string>$AMUX_HOME</string>"
+  fi
   cat > "$BUILDER_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -780,13 +1034,13 @@ if [[ "${AMUX_NO_BUILDER:-}" != "1" ]]; then
 <dict>
   <key>Label</key><string>$BUILDER_LABEL</string>
   <key>ProgramArguments</key>
-  <array><string>$AUTHORITY_BUILDER</string></array>
+  <array>$builder_args</array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>AMUX_AUTHORITY_REPO</key><string>$SCRIPT_DIR</string>
-    <key>AMUX_RS_ACTIVATION_REF</key><string>origin/main</string>
+    <key>AMUX_RS_ACTIVATION_REF</key><string>origin/main</string>$builder_env
   </dict>
-  <key>StartInterval</key><integer>5</integer>
+  <key>StartInterval</key><integer>$builder_every</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$AMUX_HOME/logs/rust-auto-build.log</string>
   <key>StandardErrorPath</key><string>$AMUX_HOME/logs/rust-auto-build.log</string>
@@ -794,7 +1048,7 @@ if [[ "${AMUX_NO_BUILDER:-}" != "1" ]]; then
 </plist>
 PLIST
   launchctl_reload_agent "$BUILDER_LABEL" "$BUILDER_PLIST"
-  say "launchd agent loaded: $BUILDER_LABEL (activates only detached origin/main)"
+  detail "launchd agent loaded: $BUILDER_LABEL (activates only detached origin/main)"
 fi
 
 # ── Fleet cold-start ────────────────────────────────────────────────────────
@@ -815,7 +1069,9 @@ fi
 # deliberately owns liveness for the server alone. Set AMUX_NO_FLEET_START=1 to
 # skip installing it.
 if [[ "${AMUX_NO_FLEET_START:-}" != "1" ]]; then
+  # A second install (its own label) must not take over the first one's agent.
   FLEET_LABEL="com.amux.fleet-start"
+  [[ "$LABEL" == com.amux.server-rs ]] || FLEET_LABEL="$LABEL-fleet-start"
   FLEET_PLIST="$PLIST_DIR/$FLEET_LABEL.plist"
   cat > "$FLEET_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -841,7 +1097,7 @@ if [[ "${AMUX_NO_FLEET_START:-}" != "1" ]]; then
 </plist>
 PLIST
   launchctl_reload_agent "$FLEET_LABEL" "$FLEET_PLIST"
-  say "launchd agent loaded: $FLEET_LABEL (starts every non-archived worker at login; log: $AMUX_HOME/logs/fleet-boot.log)"
+  detail "launchd agent loaded: $FLEET_LABEL (starts every non-archived worker at login; log: $AMUX_HOME/logs/fleet-boot.log)"
   # AF-498: say what "at login" EXCLUDES. A LaunchAgent loads when a human logs
   # into the GUI, so an UNATTENDED reboot — an OS auto-update at 2am is the
   # specimen — brings the machine back with the whole fleet down and starts
@@ -851,37 +1107,9 @@ PLIST
   # be discovered. Automatic login is the fix and it is a MACHINE setting with a
   # real trade-off (an unattended Mac boots to an unlocked desktop), so it is
   # named as the human's choice, not turned on.
-  say "  NOTE: launchd agents load at GUI LOGIN, not at boot. After an unattended"
-  say "  reboot (an overnight OS update) the fleet stays down until you log in."
-  say "  fleet-boot logs the size of that window every time it runs. To close it,"
-  say "  enable automatic login in System Settings > Users & Groups — your call:"
-  say "  it means this Mac boots to an unlocked desktop."
+  BOOT_NOTE="After a restart, amux and your workers start when you log in to this Mac, not before."
 fi
 
-# ── 6. Wait for /health ─────────────────────────────────────────────────────
-echo ""
-echo "Waiting for the server on https://localhost:$PORT …"
-healthy=""
-for _ in $(seq 1 30); do
-  if body=$(curl -sk --max-time 2 "https://localhost:$PORT/health" 2>/dev/null) \
-     && [[ "$body" == *'"status":"ok"'* ]]; then
-    healthy=1
-    break
-  fi
-  sleep 1
-done
-if [[ -z "$healthy" ]]; then
-  die "server did not answer /health within 30s — check $AMUX_HOME/logs/server-rs.log"
-fi
-say "server is up: $(echo "$body" | tr -d '\n' | cut -c1-120)"
-
-echo ""
-echo "${BOLD}Done.${RESET}"
-echo "  Dashboard   https://localhost:$PORT   (self-signed cert — your browser will warn once)"
-echo "  Auth token  $AMUX_HOME/auth_token    (the dashboard + amux-rs read this automatically on this machine)"
-echo "  CLI         amux-rs --url https://localhost:$PORT health"
-echo "  Logs        $AMUX_HOME/logs/server-rs.log"
-echo "  Uninstall   ./uninstall.sh   (removes binaries + agents; never touches $AMUX_HOME data)"
-echo ""
-echo "Want it running 24/7 at yourname.amux.io? Get amux Cloud at https://amux.io/start/ and"
-echo "move this install with: amux export, then amux import <file> --to https://<you>.amux.io"
+# ── 6. Wait for /health, then say what to do next ───────────────────────────
+wait_healthy "$AMUX_HOME/logs/server-rs.log"
+finish_screen "$AMUX_HOME/logs/server-rs.log"

@@ -17,7 +17,7 @@ sed -n '/^if \[\[ -n "\${AMUX_NO_CARGO_CONFIG:-}" \]\]; then/,/^fi$/p' install.s
 run_block() { # extra env assignments... (KEEP_HOME=1 keeps the last run's amux home)
   rm -rf "$T/checkout"; [ "${KEEP_HOME:-0}" = 1 ] || rm -rf "$T/home"; mkdir -p "$T/checkout" "$T/home"
   env "$@" SCRIPT_DIR="$T/checkout" AMUX_HOME="$T/home" SHARED_TARGET_DIR="$T/target" \
-    bash -c 'say() { :; }; set -euo pipefail; source "$0"' "$T/block.sh"
+    bash -c 'say() { :; }; detail() { :; }; set -euo pipefail; source "$0"' "$T/block.sh"
 }
 run_block
 check "the checkout's config caps test threads" "$(grep -c '^RUST_TEST_THREADS = "4"$' "$T/checkout/.cargo/config.toml")" 1

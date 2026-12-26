@@ -37,6 +37,22 @@ install where nobody lands work still follows main. A failed fetch logs
 (never over an existing value); the server accepts only a checkout holding
 `crates/amux-server/Cargo.toml` there (`verdict=repo_dir_not_amux` when it passes one over).
 
+## Installing
+
+`site/install.sh` (served as amux.io/install.sh) gets the source without its history's files or
+`site/`, then runs `install.sh`. It arrives on stdin, so a question reads `/dev/tty`, never
+`[[ -t 0 ]]`. Everything it does is in `~/.amux/logs/install.log`; a stopped install logs
+`verdict=install_stopped reason=`. `scripts/test-install-onboarding.py` covers both files.
+
+Compiling amux-server takes 7 to 11 GB of memory, so a new install downloads it:
+`.github/workflows/server-binaries.yml` builds each main commit whose `checks` passed, for Mac
+and Linux on both chips, publishes it to the `server-latest` release and then runs the one-line
+install on clean machines. `amux-prebuilt.sh` fetches and verifies it. Such an install is marked
+by `~/.amux/install-prebuilt` and updates the same way: its timer runs `amux-prebuilt update`,
+which starts the launcher only when a new build is published, and `AMUX_CI_VERDICT_CMD` lets the
+launcher pick only that commit. A source install, or a checkout with commits of its own, compiles
+as before (`AMUX_BUILD_FROM_SOURCE=1` asks for that).
+
 ## Hooks
 
 Claude Code tool-event hooks need a `matcher` (regex): `"*"` is invalid, use `".*"`. Verify a

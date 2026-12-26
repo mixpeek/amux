@@ -1,0 +1,155 @@
+# The server and CLI for people installing amux, so nobody has to compile them.
+#
+# Compiling amux-server takes 7 to 11 GB of memory, so a 12 GB machine was killed eight
+# minutes into the one-line install (2026-12-25). Each main commit whose `checks` passed is
+# built here for four platforms and published to the `server-latest` release: archives named
+# by commit first, then manifest.json, so a reader never sees a manifest whose files are
+# missing. scripts/amux-prebuilt.sh reads it. Then the one-line install itself is run on
+# clean machines against what was published.
+name: server binaries
+
+on:
+  workflow_run:
+    workflows: [checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# A build that started finishes; of those waiting, only the newest is kept.
+concurrency:
+  group: server-binaries
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04, not latest: a build runs on its own glibc or newer (2.35: Debian 12, Ubuntu 22.04).
+          - { target: linux-x86_64, runner: ubuntu-22.04 }
+          - { target: linux-arm64, runner: ubuntu-22.04-arm }
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: server-binaries-${{ matrix.target }}
+      - name: Build
+        env:
+          AMUX_SOURCE_COMMIT: ${{ env.SHA }}
+          CARGO_BUILD_JOBS: 2
+          CARGO_INCREMENTAL: 0
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          set -euo pipefail
+          cargo build --profile deploy --locked -p amux-server --bin amux-server
+          cargo build --profile deploy --locked -p amux-cli --bin amux-rs
+      - name: It starts and answers /health
+        run: |
+          set -euo pipefail
+          export AMUX_HOME="$RUNNER_TEMP/amux-home" AMUX_RS_PORT=9824
+          mkdir -p "$AMUX_HOME"
+          target/deploy/amux-server > server.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -sk --max-time 2 https://localhost:9824/health | grep -q '"status":"ok"' && { echo healthy; exit 0; }
+            sleep 1
+          done
+          tail -50 server.log; exit 1
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          tar -czf "out/amux-${SHA:0:12}-${{ matrix.target }}.tar.gz" -C target/deploy amux-server amux-rs
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.target }}
+          path: out/*.tar.gz
+          retention-days: 3
+
+  publish:
+    needs: build
+    # One platform that failed keeps nobody else from updating.
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+          merge-multiple: true
+      - name: Publish the archives, then the manifest
+        run: |
+          set -euo pipefail
+          cd in
+          python3 - <<'PY'
+          import glob, hashlib, json, os, re, time
+          files = {}
+          for p in sorted(glob.glob('*.tar.gz')):
+              t = re.fullmatch(r'amux-[0-9a-f]{12}-([a-z0-9]+-[a-z0-9_]+)\.tar\.gz', p).group(1)
+              b = open(p, 'rb').read()
+              files[t] = {'name': p, 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}
+          assert files, 'no platform built'
+          json.dump({'commit': os.environ['SHA'], 'built_at': int(time.time()), 'files': files}, open('manifest.json', 'w'), indent=1)
+          PY
+          cat manifest.json
+          notes='The amux server and CLI that the installer downloads (curl -fsSL https://amux.io/install.sh | bash). Rebuilt from each main commit that passed CI.'
+          gh release view server-latest >/dev/null 2>&1 \
+            || gh release create server-latest --latest=false --target "$SHA" --title 'amux server builds' --notes "$notes"
+          gh release upload server-latest *.tar.gz --clobber
+          gh release upload server-latest manifest.json --clobber
+          # Keep the archives of the newest three commits: a download may be under way.
+          gh release view server-latest --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[].name' \
+            | { grep '\.tar\.gz$' || true; } > all.txt
+          sed -E 's/^amux-([0-9a-f]{12})-.*/\1/' all.txt | awk '!seen[$0]++' | tail -n +4 | while read -r old; do
+            { grep "^amux-$old-" all.txt || true; } | while read -r a; do gh release delete-asset server-latest "$a" --yes; done
+          done
+
+  # The homepage command, on machines that have never seen amux.
+  install:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: One-line install without Rust
+        run: |
+          set -euo pipefail
+          rm -rf ~/.cargo ~/.rustup
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/$SHA/site/install.sh" | AMUX_YES=1 bash
+          curl -skf https://localhost:8824/health
+          ~/.local/bin/amux --version
+          [ ! -e ~/.cargo ] || { echo '::error::the install compiled instead of downloading'; exit 1; }
+      - name: Register and list a worker
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p ~/project
+          amux register first --dir ~/project
+          amux workers | grep first
+      - name: Logs
+        if: failure()
+        run: tail -n 60 ~/.amux/logs/install.log ~/.amux/logs/server-rs.log || true

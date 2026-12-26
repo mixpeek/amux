@@ -886,6 +886,8 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/test-self-hosted-updates.sh
+      - name: the one-line install asks its questions, survives a cut download and starts the server (curl | bash)
+        run: python3 scripts/test-install-onboarding.py
       - name: a large read is routed to the delegate, an image never is
         run: |
           set -uo pipefail
