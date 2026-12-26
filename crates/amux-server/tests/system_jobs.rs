@@ -45,6 +45,11 @@ const ALLOWED_BARE_SPAWNS: &[(&str, &str)] = &[
          nothing to schedule. Its bind failure is logged as apps_origin_bind_failed",
     ),
     (
+        "api::craft_router()",
+        "the Craft apps' HTTP listener, the same class as the apps origin's: bound once at \
+         boot. Its failure is logged as craft_origin_down and GET /api/tools says so",
+    ),
+    (
         "_amux_conversations",
         "StoreConversationSink::save — a fire-and-forget DB write, not a loop",
     ),

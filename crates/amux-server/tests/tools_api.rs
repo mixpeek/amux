@@ -82,10 +82,10 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     let web_url = fig["web_url"].as_str().expect("an installed browser build has an address").to_string();
     assert_eq!(web_url, "https://mac.example.ts.net:8925/figcraft/", "an origin of its own, not the dashboard's 8824 nor the apps' 8825");
     // One fixed apps address (amux Cloud): no Craft address until one is named, and never the same one.
-    for (craft_at, want) in [(None, Value::Null), (Some("https://amux.example.com:8443"), Value::Null), (Some("https://craft.example.com"), json!("https://craft.example.com/figcraft/"))] {
+    for (craft_at, want) in [(None, Value::Null), (Some("https://amux.example.com:8443"), Value::Null), (Some("https://Mac.Example.ts.net:8824"), Value::Null), (Some("https://craft.example.com"), json!("https://craft.example.com/figcraft/"))] {
         std::env::set_var("AMUX_APPS_URL", "https://amux.example.com:8443");
         if let Some(u) = craft_at { std::env::set_var("AMUX_CRAFT_URL", u); }
-        let (_, _, body) = get(&app, "/api/tools").await;
+        let (_, _, body) = get(&app, "https://MAC.example.ts.net:8824/api/tools").await;
         let v: Value = serde_json::from_str(&body).unwrap();
         let fig = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "figcraft").unwrap();
         assert_eq!(fig["web_url"], want, "{craft_at:?}");

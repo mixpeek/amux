@@ -116,7 +116,7 @@ pub(crate) static CRAFT_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic:
 pub(crate) fn craft_url(headers: &HeaderMap, uri: &Uri) -> Result<String, &'static str> {
     let apps = named_origin("AMUX_APPS_URL");
     if let Some(u) = named_origin("AMUX_CRAFT_URL") {
-        let taken = apps.as_deref() == Some(u.as_str()) || dashboard_origins(headers, uri).contains(&u);
+        let taken = apps.as_deref() == Some(u.as_str()) || dashboard_origins(headers, uri).iter().any(|d| d.eq_ignore_ascii_case(&u));
         return if taken { Err("AMUX_CRAFT_URL is an address amux already uses; Craft apps need one of their own") } else { Ok(u) };
     }
     if apps.is_some() {
