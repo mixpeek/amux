@@ -60701,14 +60701,13 @@ function _crmGridPick(v) {
 }
 function _crmGridBar() {
   const g = _crmGrid, opt = (v, l) => '<option value="' + esc(v) + '"' + (g.pick === v ? ' selected' : '') + '>' + esc(l) + '</option>';
-  const n = (_crmFilterRows() || { rows: [1] }).rows.length, view = g.views.find(v => v.id === g.pick);
+  const n = (_crmFilterRows() || { rows: [1] }).rows.length;
   const btn = (p, label) => '<button class="cx-filter' + (g.panel === p ? ' on' : '') + '" aria-expanded="' + (g.panel === p) + '" data-p="' + p + '" onclick="_crmGridPanel(this.dataset.p)">' + esc(label) + '</button>';
   return '<select class="input crm-status" aria-label="List or view" onchange="_crmGridPick(this.value)"><optgroup label="Everything">' + Object.entries(_CRM_OBJECTS).map(([k, l]) => opt(k, 'All ' + l.toLowerCase())).join('') + '</optgroup>'
     + (g.lists.length ? '<optgroup label="Lists">' + g.lists.map(l => opt(l.id, l.name + ' (' + l.entries + ')')).join('') + '</optgroup>' : '')
     + (g.views.length ? '<optgroup label="Saved views">' + g.views.map(v => opt(v.id, v.name)).join('') + '</optgroup>' : '') + opt('new-list', '+ New list') + '</select>'
     + ['table', 'kanban'].map(l => '<button class="cx-filter' + (g.layout === l ? ' on' : '') + '" aria-pressed="' + (g.layout === l) + '" data-l="' + l + '" onclick="_crmGridLayout(this.dataset.l)">' + (l === 'table' ? 'Table' : 'Board') + '</button>').join('')
-    + btn('filter', 'Filter' + (n ? ' (' + n + ')' : '')) + btn('columns', 'Fields') + btn('more', 'More')
-    + (g.dirty ? '<button class="cx-filter on" onclick="_crmGridSave(' + (view ? 'true' : 'false') + ')">' + (view ? 'Save view' : 'Save as view') + '</button>' : '');
+    + btn('filter', 'Filter' + (n ? ' (' + n + ')' : '')) + btn('columns', 'Fields') + btn('more', 'More');
 }
 function _crmGridPanel(p) { _crmGrid.panel = _crmGrid.panel === p ? '' : p; _crmRender(); }
 function _crmGridChanged(reload) { _crmGrid.dirty = true; if (reload) _crmLoad(); else _crmRender(); }
@@ -60819,7 +60818,10 @@ function _crmGridHtml() {
   const g = _crmGrid, d = g.data;
   let h = g.panel ? '<div class="crm-panel">' + (g.panel === 'filter' ? _crmFilterHtml() : g.panel === 'columns' ? _crmColumnsHtml() : _crmMoreHtml()) + '</div>' : '';
   if (!d) return h + '<div class="crm-empty">' + (_crm.err ? '' : 'Loading') + '</div>';
-  h += '<div class="crm-meta">' + esc(d.total + (d.total === d.n_considered ? '' : ' of ' + d.n_considered)) + '</div>';
+  // Save sits beside the count: in the bar it was pushed off the edge at 1280px and on a phone.
+  const view = g.views.some(v => v.id === g.pick);
+  h += '<div class="crm-line"><span class="crm-meta">' + esc(d.total + (d.total === d.n_considered ? '' : ' of ' + d.n_considered) + ' ' + _CRM_OBJECTS[_crmGridObject()].toLowerCase()) + '</span>'
+    + (g.dirty ? '<button class="btn btn-sm" onclick="_crmGridSave(' + view + ')">' + (view ? 'Save view' : 'Save as view') + '</button>' : '') + '</div>';
   if (!d.total) return h + '<div class="crm-empty">' + (g.pick.startsWith('LIST-') && !d.n_considered ? 'This list is empty. Open a person, company or deal and add it, or add a whole view from More.' : 'Nothing matches.') + '</div>';
   if (g.layout === 'kanban' && _crmAttr(g.q.group_by)) return h + _crmBoardHtml(d);
   const cols = (g.q.columns || []).map(_crmAttr).filter(Boolean), s = (g.q.sorts || [])[0], k = _crmKind(), calc = d.calculations || {};
@@ -60899,7 +60901,7 @@ function _crmRecordHtml(r, object, lists) {
   const can = (lists || []).filter(l => l.object === object && !r.lists.some(x => x.list_id === l.id));
   h += '<div class="cx-sec">Lists</div>' + r.lists.map(l => '<section class="crm-card"><div class="crm-line"><button class="crm-link crm-name" data-id="' + esc(l.list_id) + '" onclick="_crmGoList(this.dataset.id)">' + esc(l.list) + '</button><button class="cx-x" aria-label="Take out of ' + esc(l.list) + '" data-id="' + esc(l.entry_id) + '" onclick="_crmUnlist(this.dataset.id)">' + _icon('x') + '</button></div>'
     + (l.attributes.length ? '<dl class="crm-kv">' + l.attributes.map(a => _crmValueInput(a, l.entry_id)).join('') + '</dl>' : '') + '</section>').join('')
-    + (can.length ? '<div class="crm-form-row crm-form"><select id="crm-addlist" class="input" aria-label="List to add to">' + can.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select><button class="btn" data-id="' + esc(r.id) + '" onclick="_crmToList(this.dataset.id)">Add to list</button></div>' : r.lists.length ? '' : '<div class="crm-meta">In no list. Make one under Lists.</div>');
+    + (can.length ? '<div class="crm-form-row crm-form"><select id="crm-addlist" class="input" aria-label="List to add to">' + can.map(l => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</select><button class="btn" data-id="' + esc(r.id) + '" onclick="_crmToList(this.dataset.id)">Put in list</button></div>' : r.lists.length ? '' : '<div class="crm-meta">In no list. Make one under Lists.</div>');
   return h;
 }
 function _crmGoList(id) { _crmClose(); _crmGrid.pick = id; _crmGrid.q = null; _crmGrid.data = null; _crmSet('view', 'lists'); }
@@ -61900,12 +61902,12 @@ function _crmSeqStepCard(s) {
 function _crmSeqPersonHtml(p, prog) {
   const ids = _crmSeqPeople(prog).map(x => x.contact_id), at = ids.indexOf(p.contact_id);
   const nav = (d, label, icon) => '<button class="cx-x" aria-label="' + label + '" data-id="' + esc(ids[at + d] || '') + '"' + (at >= 0 && ids[at + d] ? '' : ' disabled') + ' onclick="_crmSeqWho(this.dataset.id)">' + _icon(icon) + '</button>';
-  const g = { replied: 'cx-ok', active: 'cx-warn' }[p.enrollment] || 'cx-idle';
+  const held = p.enrollment === 'active' && p.paused_until, g = held ? 'cx-idle' : { replied: 'cx-ok', active: 'cx-warn' }[p.enrollment] || 'cx-idle';
   return '<div class="cx-drawer" role="dialog" aria-label="' + esc((p.name || 'Person') + ' in ' + p.sequence_name) + '"><div class="cx-dhead">'
     + '<button class="cx-x" aria-label="Back to the sequence" onclick="_crmSeqWho(\'\')">' + _icon('chevron-left') + '</button>'
     + '<div class="crm-main"><div class="crm-name crm-dname">' + esc(p.name || p.email || p.contact_id) + '</div><div class="crm-meta">' + esc((at >= 0 ? (at + 1) + ' of ' + ids.length + ' in ' : 'In ') + p.sequence_name) + '</div></div>'
     + nav(-1, 'Previous person', 'chevron-up') + nav(1, 'Next person', 'chevron-down') + '</div><div class="cx-dbody">'
-    + '<div class="crm-line crm-swho"><span class="cx-pill ' + g + '">' + esc(p.enrollment || 'not enrolled') + '</span><span class="crm-meta crm-wrap">' + esc([p.role, p.company, p.email].filter(Boolean).join(' · ')) + '</span>'
+    + '<div class="crm-line crm-swho"><span class="cx-pill ' + g + '">' + esc(held ? 'paused' : p.enrollment || 'not enrolled') + '</span><span class="crm-meta crm-wrap">' + esc([p.role, p.company, p.email].filter(Boolean).join(' · ')) + '</span>'
     + '<button class="btn" data-id="' + esc(p.contact_id) + '" onclick="_crmOpen(\'person\',this.dataset.id)">Open record</button></div>'
     + (p.enrollment === 'active' ? '<div class="crm-line crm-swho">' + (p.paused_until ? '<span class="crm-stl-warn crm-wrap">' + esc(_crmPausedText(p)) + '</span>' : '') + '<button class="btn" data-s="' + esc(p.sequence) + '" data-id="' + esc(p.contact_id) + '" onclick="_crmPausePerson(this.dataset.s,this.dataset.id,' + (p.paused_until ? 'false' : 'true') + ')">' + (p.paused_until ? 'Resume' : 'Pause them') + '</button></div>' : '')
     + '<ol class="crm-stls">' + (p.steps || []).map(_crmSeqStepCard).join('') + '</ol></div></div>';
@@ -61975,7 +61977,7 @@ function _crmSequenceHtml(q, pool, prog, res) {
     const first = String(s.template || '').split('\n').filter(Boolean).slice(0, 2).join(' / ');
     let r = '<li class="crm-sstep' + (open ? ' open' : '') + '"><div class="crm-sstep-row" role="button" tabindex="0" data-i="' + i + '" onclick="_crmSeqToggle(+this.dataset.i)">'
       + '<span class="crm-sstep-n">' + (i + 1) + '</span><span class="crm-sstep-ico crm-ico-' + esc(s.channel) + '" aria-hidden="true">' + (_CRM_STEP_ICON[s.channel] || '&#8226;') + '</span>'
-      + '<div class="crm-main"><div class="crm-line"><span class="crm-name">' + esc(k[2]) + '</span><span class="cx-pill cx-idle">' + esc(when) + '</span></div>'
+      + '<div class="crm-main"><div class="crm-line"><span class="crm-name">' + esc(k[2]) + '</span><span class="cx-pill cx-idle">' + esc(when) + '</span>' + ((s.variants || []).length ? '<span class="cx-pill cx-idle">' + (s.variants.length + 1) + ' texts</span>' : '') + '</div>'
       + '<div class="crm-meta crm-wrap">' + esc(first || (['like', 'follow'].includes(s.action) ? 'No text' : 'Written by ' + (s.assignee || q.assignee || 'the worker') + ' for each person')) + '</div>'
       + (s.channel === 'email' && pl.length ? '<div class="crm-meta crm-wrap">From: rotates across ' + esc(pl.join(', ')) + '</div>' : '') + '</div></div>';
     if (open) {
@@ -62031,7 +62033,7 @@ function _crmSeqAudienceHtml(q) {
     + ['A', 'B', 'C', 'D'].map(x => '<label class="crm-opt"><input type="checkbox" class="crm-seq-grade" value="' + x + '"' + (aud.grades.includes(x) ? ' checked' : '') + ' onchange="_crmSeqAud()"> ICP ' + x + '</label>').join('')
     + '<input id="crm-seq-limit" class="input" type="number" min="1" value="' + esc(String(aud.limit)) + '" aria-label="How many to enroll" oninput="_crmSeqAud()">'
     + '<button class="btn primary" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id)">Enroll</button></div>'
-    + ((_crm.seqFrom || []).length ? '<div class="crm-form-row crm-form"><select id="crm-seq-from" class="input" aria-label="List or view to enroll from">' + _crm.seqFrom.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</select><button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id,document.getElementById(\'crm-seq-from\').value)">Enroll from it</button></div>' : '')
+    + ((_crm.seqFrom || []).length ? '<div class="crm-form-row crm-form"><select id="crm-seq-from" class="input" aria-label="List or view to enroll from">' + _crm.seqFrom.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</select><button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id,document.getElementById(\'crm-seq-from\').value)">Preview and add</button></div>' : '')
     + '<div class="crm-meta crm-wrap">People start at the first step they can be reached on. Nobody gets an outward touch without your approval, and nobody who opted out, bounced or is do-not-contact is enrolled.</div>';
 }
 

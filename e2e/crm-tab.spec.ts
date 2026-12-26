@@ -100,9 +100,10 @@ test('a person is added, graded, linked to a company with lookalikes, a deal and
   await page.locator('#crm-drawer .cx-x').click();
   await expect(page.locator('#crm-list .crm-stage-h', { hasText: 'demo' })).toBeVisible();
   await expect(page.locator('#crm-list .crm-row', { hasText: 'Pilot ' + R })).toContainText('USD 12,000');
-  const deals = await api(page, 'GET', '/deals');
-  const deal = deals.body.find((d: any) => d.title === 'Pilot ' + R);
-  expect(deal.stage).toBe('demo');
+  // The save is still in flight here, and the heading above can be another test's deal.
+  const pilot = async () => (await api(page, 'GET', '/deals')).body.find((d: any) => d.title === 'Pilot ' + R);
+  await expect.poll(async () => (await pilot()).stage).toBe('demo');
+  const deal = await pilot();
   expect(deal.account_name).toBe(company);
 
   // A follow-up due today shows under Follow-ups.

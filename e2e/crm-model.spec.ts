@@ -61,7 +61,7 @@ test('a list is a board, a field is a column, a filter is a view', async ({ page
   await rec.getByLabel('Tier ' + R).selectOption('Gold');
   await expect(rec.getByText(/^set by you/).first()).toBeVisible();
   await expect(rec.getByText('No connection')).toBeVisible();
-  await expect(rec.getByRole('button', { name: 'Partners ' + R })).toBeVisible();
+  await expect(rec.getByRole('button', { name: 'Partners ' + R, exact: true })).toBeVisible();
   await rec.getByRole('button', { name: 'Close' }).click();
   const slug = ('tier ' + R).toLowerCase().replace(/[^a-z0-9]+/g, '_');
   await api(page, 'POST', '/views', { name: 'x' + R, target: list, query: { columns: [slug] } });
@@ -73,8 +73,10 @@ test('a list is a board, a field is a column, a filter is a view', async ({ page
   await expect(page.locator('.crm-grid tbody tr')).toHaveCount(1);
   await expect(page.locator('.crm-grid tbody tr')).toContainText('Ada ' + R);
   await page.screenshot({ path: info.outputPath('table.png') });
+  // Save and + New stay on the screen with a filter on.
+  for (const b of [page.locator('#crm-list').getByRole('button', { name: 'Save as view' }), ...(info.project.name === 'desktop' ? [page.locator('.crm-new')] : [])]) await expect(b).toBeInViewport({ ratio: 1 });
   expect(await wide(page)).toBeLessThanOrEqual(1);
-  await page.locator('#crm-chips').getByRole('button', { name: 'Save as view' }).click();
+  await page.locator('#crm-list').getByRole('button', { name: 'Save as view' }).click();
   await page.locator('#modal-prompt-input').fill('Gold ' + R);
   await page.locator('#modal-prompt-input').press('Enter');
   await expect(page.getByLabel('List or view').locator('option:checked')).toHaveText('Gold ' + R);
@@ -113,6 +115,7 @@ test('a sequence tests two texts, holds colleagues, and pauses one person', asyn
   await rec.locator('#crm-seq-save').click();
   await expect(rec.locator('#crm-seq-save')).toHaveText('Steps saved');
   expect((await api(page, 'GET', '/sequences/' + seq)).body.steps[0].variants[0].key).toBe('B');
+  await expect(rec.locator('.crm-sstep-row')).toContainText('2 texts');
   await page.screenshot({ path: info.outputPath('variants.png') });
 
   await rec.getByRole('tab', { name: 'Settings' }).click();
@@ -122,7 +125,7 @@ test('a sequence tests two texts, holds colleagues, and pauses one person', asyn
   // Enroll the list: each text goes to one of the two.
   await rec.getByRole('tab', { name: 'People' }).click();
   await rec.getByLabel('List or view to enroll from').selectOption(list);
-  await rec.getByRole('button', { name: 'Enroll from it' }).click();
+  await rec.getByRole('button', { name: 'Preview and add' }).click();
   await page.getByRole('button', { name: 'Enroll 2' }).click();
   await expect(rec.locator('.crm-sperson')).toHaveCount(2);
   const prog = (await api(page, 'GET', `/sequences/${seq}/progress`)).body.people;
@@ -133,6 +136,7 @@ test('a sequence tests two texts, holds colleagues, and pauses one person', asyn
   await rec.getByRole('button', { name: 'Pause them' }).click();
   await page.locator('#modal-prompt-input').press('Enter');
   await expect(rec.getByText('Paused until resumed')).toBeVisible();
+  await expect(rec.locator('.crm-swho .cx-pill')).toHaveText('paused');
   await page.screenshot({ path: info.outputPath('paused.png') });
   await rec.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(rec.getByRole('button', { name: 'Pause them' })).toBeVisible();

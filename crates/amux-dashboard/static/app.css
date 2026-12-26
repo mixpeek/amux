@@ -12650,6 +12650,8 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 }
 .crm-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 0 0 auto; }
 .crm-bar::-webkit-scrollbar { display: none; }
+/* With a mouse there is no swipe to reach what runs off the bar, so it wraps. */
+@media (min-width: 601px) { .crm-bar { flex-wrap: wrap; overflow-x: visible; } }
 .crm-q { flex: 0 0 200px; min-width: 120px; }
 /* A sequence, opened: its steps as a numbered timeline, its From chips, its stats. */
 .crm-seq-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
