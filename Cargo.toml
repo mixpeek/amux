@@ -168,3 +168,11 @@ codegen-units = 256
 # left one text symbol. "debuginfo" drops the DWARF but keeps function names,
 # so the next RCA can attribute the server's time to code.
 strip = "debuginfo"
+
+# More units than the server has (2013 on 2026-12-26), so rustc merges none. At 256 it merges
+# them by size on every build, one edit moves the boundaries, and unrelated code is compiled
+# again: 160 to 212 of 256 units in four of six real commits, against 17 to 91 of 2013 here.
+# 1,831 s became 1,348 over the six. Requests are as fast; a start takes 0.28 s longer.
+# Changing this makes the next build of the server cold.
+[profile.deploy.package.amux-server]
+codegen-units = 4096
