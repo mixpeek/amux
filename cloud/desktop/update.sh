@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Keep a standalone amux host (amux Cloud, cloud/start) on the newest CI-built amux, with no one
-# touching it. Run as root by amux-update.timer (bootstrap.sh installs it): hourly, and 5 minutes
-# after boot.
+# Keep a standalone amux host (amux Cloud, cloud/start) on the newest tested amux, with no one
+# touching it. Run as root by amux-update.timer (bootstrap.sh installs it): every two minutes, and 5
+# minutes after boot.
 #
 #   1. Fast-forward the amux checkout (the bash CLI, this script, the unit templates).
-#   2. Compare ghcr.io/mixpeek/amux:main with the digest installed last time. :main is built from
-#      every push to main (.github/workflows/cloud-image-main.yml), so a server is on main's newest
-#      build minutes after it lands (owner, 2026-10-27: "all amux cloud instances always immediately
-#      get the latest as they come out from main"). :latest, built only once all of CI passes
-#      (deploy-cloud.yml), is the fallback, and AMUX_IMAGE_TAG=latest keeps a server on it.
+#   2. Compare ghcr.io/mixpeek/amux:latest with the digest installed last time. :latest is built only
+#      from a commit whose `rust` run passed (deploy-cloud.yml), so customers wait for the tests
+#      (owner, 2026-12-26; before that they followed :main, every push, untested). It is installed
+#      only when it comes after the build already running (image-order.sh): never a step back.
+#      Urgent fix while main is red: `gh workflow run deploy-cloud.yml` publishes :latest by hand.
+#      AMUX_IMAGE_TAG=main puts one server back on every push. Step 1 still follows main.
 #   3. New digest: copy its binaries in by rename, restart the server, and require /health to answer
 #      within 120 s. Otherwise put the previous binaries back and restart again.
 #   4. Make sure the server and Caddy are running even when nothing changed (crash recovery).
@@ -443,7 +444,7 @@ if as_user test -s "$CS" && ! as_user jq -e '.env.DISABLE_AUTOUPDATER == "1"' "$
     && say "verdict=claude_self_update_off the agent CLIs are updated by this script"
 fi
 
-# 2. Newest image of main. A source-mode server (bootstrap.sh AMUX_UPDATES=source, which sets
+# 2. Newest tested image. A source-mode server (bootstrap.sh AMUX_UPDATES=source, which sets
 # AMUX_REPO_DIR) builds main itself with rust-auto-build.sh and has no image to follow; this script
 # still keeps its checkout, door, Caddy snippets and agent CLIs current (sandbox, 2026-10-27: the
 # public-links Caddy change never reached it because nothing ran this script there).
@@ -456,13 +457,37 @@ digest_of() {
     -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
     "https://ghcr.io/v2/$IMAGE_REPO/manifests/$1" 2>/dev/null | awk 'tolower($1)=="docker-content-digest:"{print $2}' | tr -d '\r'
 }
-TAG="${AMUX_IMAGE_TAG:-main}"
+TAG="${AMUX_IMAGE_TAG:-latest}"
 LATEST=$(digest_of "$TAG")
 if [[ -z "$LATEST" && "$TAG" != latest ]]; then TAG=latest; LATEST=$(digest_of latest); fi
 CURRENT=$(cat "$STATE/digest" 2>/dev/null || true)
 # An image that failed /health is not tried again (every two minutes it would restart the server
-# each time); the next image of main is.
+# each time); the next one is.
 FAILED=$(cat "$STATE/failed_digest" 2>/dev/null || true)
+# What runs now, kept for the runs in which the server is down and cannot say.
+RUNNING=$(commit_of)
+if [[ -n "$RUNNING" ]]; then echo "$RUNNING" > "$STATE/running_commit"; else RUNNING=$(cat "$STATE/running_commit" 2>/dev/null || true); fi
+# The commit an image was built from (its revision label), read once per image: a held image is
+# looked at every two minutes and must not be downloaded each time. "none" for one without a label.
+image_commit() {
+  local ref="ghcr.io/$IMAGE_REPO@$1" d="" c=""
+  read -r d c 2>/dev/null < "$STATE/image_commit"
+  if [[ "$d" != "$1" ]]; then
+    docker pull -q "$ref" >/dev/null || return 1
+    c=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null)
+    [[ "$c" =~ ^[0-9a-f]{40}$ ]] || c=none
+    echo "$1 $c" > "$STATE/image_commit"
+  fi
+  echo "$c"
+}
+ORDER=""; IMG_COMMIT=""
+if [[ -n "$LATEST" && "$LATEST" != "$CURRENT" && "$LATEST" != "$FAILED" ]]; then
+  if IMG_COMMIT=$(image_commit "$LATEST"); then
+    # shellcheck source=/dev/null
+    . "$(dirname "$(readlink -f "$0")")/image-order.sh"
+    ORDER=$(image_order "$RUNNING" "$IMG_COMMIT" as_user git -C "$SRC")
+  else ORDER=nopull; fi
+fi
 
 if [[ -z "$LATEST" ]]; then
   VERDICT="failed_registry"; DETAIL="could not read the $TAG image digest from ghcr.io"
@@ -470,6 +495,18 @@ elif [[ "$LATEST" == "$CURRENT" ]]; then
   VERDICT="current"; DETAIL="already on the newest $TAG image"
 elif [[ "$LATEST" == "$FAILED" ]]; then
   VERDICT="held_failed_image"; DETAIL="${LATEST:7:12} failed /health before; waiting for a newer $TAG image"
+elif [[ "$ORDER" == nopull ]]; then
+  VERDICT="failed_pull"; DETAIL="docker could not pull ${LATEST:7:12}"
+elif [[ "$ORDER" == same ]]; then
+  echo "$LATEST" > "$STATE/digest"
+  VERDICT="current"; DETAIL="already on the commit the newest $TAG image was built from"
+elif [[ "$ORDER" != newer ]]; then
+  docker image rm "ghcr.io/$IMAGE_REPO@$LATEST" >/dev/null 2>&1
+  if [[ "$ORDER" == older ]]; then
+    VERDICT="held_older_image"; DETAIL="the newest $TAG image (${IMG_COMMIT:0:9}) is not after the running build (${RUNNING:0:9}); waiting for the next one"
+  else
+    VERDICT="held_unordered_image"; DETAIL="could not tell whether the $TAG image (${IMG_COMMIT:0:9}) is after the running build (${RUNNING:0:9}); not installed"
+  fi
 else
   # 2b. Is this image one CI built and signed? (security review 2026-12-14 #5: an image at the tag
   # went to root on every server unverified.) The images are signed keylessly by the two image

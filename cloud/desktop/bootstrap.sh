@@ -1053,7 +1053,7 @@ elif [[ -f "$EDGE_SH" ]]; then bash "$EDGE_SH" | while read -r l; do log "$l"; d
 
 # ── Self-updates for a standalone host (amux Cloud, cloud/start) ──
 # No control plane reaches these servers, so each one keeps itself current: every two minutes it
-# follows main's newest image and the checkout, rolls back (and holds) a build that fails /health,
+# follows the newest tested image and main's checkout, rolls back (and holds) a build that fails /health,
 # and restarts a dead server (cloud/desktop/update.sh). AMUX_AUTO_UPDATE=0 turns it off.
 # Source mode too: its server is built by the builder, but the door, Caddy snippets and CLIs come
 # from this script, so a source-mode host left without it never got their fixes.
@@ -1089,7 +1089,7 @@ TimeoutStartSec=900
 UNIT
   cat > /etc/systemd/system/amux-update.timer <<'UNIT'
 [Unit]
-Description=amux: follow main every two minutes, and health check
+Description=amux: follow the newest tested build, checked every two minutes, and health check
 [Timer]
 OnBootSec=5min
 OnUnitActiveSec=2min
