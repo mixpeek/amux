@@ -85,8 +85,12 @@ fn referenced_vars(cfg: &Value) -> Vec<String> {
 }
 
 fn env_keys() -> Vec<String> {
+    // A key set to nothing is not a credential: `gdocs` read ready with three
+    // blank keys while it failed in every worker (2026-12-25).
     let mut v: Vec<String> = crate::config::parse_env_file(&env_path())
-        .into_keys()
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, _)| k)
         .collect();
     v.sort();
     v

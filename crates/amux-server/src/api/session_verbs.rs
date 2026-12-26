@@ -5311,41 +5311,6 @@ fn codex_allow_sandbox_network(opts: &mut String) {
     }
 }
 
-/// The amux Craft tools for a Codex worker, as one `-c` override.
-///
-/// Codex reads its own config and never `~/.amux/mcp.json`, so Claude workers
-/// had Craft and Codex workers did not (owner, 2026-12-19: every worker uses
-/// Craft, "it can choose whatever amux craft tools it wants"). Only `craft` is
-/// passed: the registry's other servers carry sign-ins, which do not belong in
-/// a command line. Codex gives a tool server almost no environment, so the
-/// variables the proxy reads (its name, its folders) are forwarded by name.
-/// Its calls are pre-approved, for this server only: workers launch with
-/// `-a never`, where Codex refuses any tool call that would ask (measured
-/// 2026-12-19, "requires approval, but approval policy is never"). The proxy
-/// confines each app to the worker's folder and the folders the owner set.
-/// Empty when the owner removed Craft from the registry or CC_MCP is off.
-fn codex_craft_opt(registry: &str, cc_mcp: &str) -> String {
-    if matches!(cc_mcp.trim().to_lowercase().as_str(), "off" | "none" | "0") {
-        return String::new();
-    }
-    let Ok(reg) = serde_json::from_str::<Value>(registry) else {
-        tracing::warn!(verdict = "codex_craft_registry_unreadable", measured = false,
-            "~/.amux/mcp.json is not JSON, so a Codex worker starts without the Craft tools");
-        return String::new();
-    };
-    let Some(craft) = reg.pointer("/mcpServers/craft") else { return String::new() };
-    let Some(command) = craft["command"].as_str() else { return String::new() };
-    let args: Vec<&str> = craft["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    // A JSON string is a valid TOML basic string.
-    let cfg = format!(
-        "mcp_servers.craft={{command={},args={},env_vars={},tool_timeout_sec=600,default_tools_approval_mode=\"approve\"}}",
-        json!(command), json!(args),
-        json!(["AMUX_SESSION", "AMUX_HOME", "AMUX_CRAFT_DIR", "AMUX_CRAFT_ROOTS", "AMUX_TOOLS_ROOT",
-               "AMUX_TOOLS_IDLE_S", "AMUX_TOOLS_CALL_TIMEOUT_S", "TMPDIR"]),
-    );
-    format!(" -c {}", sh_quote(&cfg))
-}
-
 pub(crate) fn transcript_evidence(name: &str) -> (Option<String>, Option<u64>) {
     // BEFORE the cache and before any IO, because this function parses one
     // vendor's file format and a worker that does not write it has no evidence
@@ -17520,17 +17485,6 @@ pub(crate) fn note_project_env_ignored(name: &str, cfg: &EnvFile) -> bool {
 // ported minus provider trust/memory side effects (gaps named). herdr: 501.
 // ---------------------------------------------------------------------------
 
-fn mcp_registry_path() -> Option<PathBuf> {
-    // py:24151 — ~/.amux/mcp.json, seeded by Python from the repo. The rust
-    // origin only CONSUMES an existing registry; seeding stays Python's.
-    let p = home().join("mcp.json");
-    if p.exists() {
-        Some(p)
-    } else {
-        None
-    }
-}
-
 fn user_shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())
 }
@@ -17980,6 +17934,7 @@ fn shell_line_args<'a>(pt: &'a str, line: &'a str) -> [&'a str; 10] {
 }
 
 fn build_claude_cmd(
+    name: &str,
     cfg: &EnvFile,
     flags: &str,
     default_flags: &str,
@@ -18010,21 +17965,15 @@ fn build_claude_cmd(
     if !extra_flags.is_empty() {
         cmd = format!("{cmd} {}", shell_quote_flags(extra_flags));
     }
-    // ISOLATED (AMUX-3232): a raw agent gets no MCP servers injected. The
-    // whole harness is stripped, and `--mcp-config` is part of it. Guarded on
-    // the worker's own env, the same map CC_MCP itself lives in.
-    if !env_flag_on(cfg.get("CC_ISOLATED")) {
-        let mcp_val = cfg.get_or("CC_MCP", "").trim().to_lowercase();
-        if !matches!(mcp_val.as_str(), "off" | "none" | "0") {
-            if let Some(reg) = mcp_registry_path() {
-                cmd = format!("{cmd} --mcp-config {}", sh_quote(&reg.to_string_lossy()));
-            }
-        }
-        if mcp_val == "chrome" {
-            let chrome = home().join("mcp-chrome.json");
-            if chrome.exists() {
-                cmd = format!("{cmd} --mcp-config {}", sh_quote(&chrome.to_string_lossy()));
-            }
+    // Who gets amux's servers, and which: mcp_inherit.rs. A raw isolated agent
+    // (AMUX-3232) gets none unless its own CC_MCP asks.
+    if let Some(reg) = super::mcp_inherit::claude_config(name, cfg, cfg.get_or("CC_DIR", ""), &Default::default()) {
+        cmd = format!("{cmd} --mcp-config {}", sh_quote(&reg.to_string_lossy()));
+    }
+    if !env_flag_on(cfg.get("CC_ISOLATED")) && cfg.get_or("CC_MCP", "").trim().eq_ignore_ascii_case("chrome") {
+        let chrome = home().join("mcp-chrome.json");
+        if chrome.exists() {
+            cmd = format!("{cmd} --mcp-config {}", sh_quote(&chrome.to_string_lossy()));
         }
     }
     if !cmd.contains("--model") {
@@ -19404,9 +19353,8 @@ async fn start_session_inner(
             }
             roots.extend(codex_repository_write_dirs(&work_dir).await.iter().map(|p| p.to_string_lossy().into_owned()));
             opts += &codex_write_roots_opt(&opts, &roots);
-            if !isolated {
-                let registry = mcp_registry_path().and_then(|p| std::fs::read_to_string(p).ok());
-                opts += &codex_craft_opt(registry.as_deref().unwrap_or("{}"), cfg.get_or("CC_MCP", ""));
+            for v in super::mcp_inherit::codex_overrides(name, &cfg, &work_dir, &Default::default()) {
+                opts += &format!(" -c {}", sh_quote(&v));
             }
             opts += &rules_opts;
             let ctx_prompt = if isolated {
@@ -19663,7 +19611,7 @@ async fn start_session_inner(
             format!("{base_bin}{}", opencode_launch_opts(&flags, extra_flags))
         }
         // `--` ends the options, so a list-valued one cannot swallow the prompt.
-        _ => build_claude_cmd(&cfg, &flags, &default_flags, &session_flag, extra_flags) + &rules_opts + &sandbox_opts
+        _ => build_claude_cmd(name, &cfg, &flags, &default_flags, &session_flag, extra_flags) + &rules_opts + &sandbox_opts
             + &(if launch_prompt.is_empty() { String::new() } else { format!(" -- {}", sh_quote(&launch_prompt)) }),
     };
 
@@ -20380,7 +20328,7 @@ async fn start_session_inner(
     let mut launched = false;
     if one_step {
         let fresh = session_flag.contains("--resume").then(|| {
-            let inner = format!("{observer_prefix}{otel_prefix}{}", build_claude_cmd(&cfg, &flags, &default_flags, &format!("--name {}", sh_quote(name)), extra_flags)
+            let inner = format!("{observer_prefix}{otel_prefix}{}", build_claude_cmd(name, &cfg, &flags, &default_flags, &format!("--name {}", sh_quote(name)), extra_flags)
                 + &rules_opts + &sandbox_opts + &(if launch_prompt.is_empty() { String::new() } else { format!(" -- {}", sh_quote(&launch_prompt)) }));
             super::customer_isolation::wrap(&home(), name, std::path::Path::new(&work_dir), &inner)
                 .map(|w| provider_command_in_workspace(&work_dir, &w.unwrap_or(inner), isolated.then_some(name)))
@@ -20521,7 +20469,7 @@ async fn start_session_inner(
             let fresh_flag = format!("--name {}", sh_quote(name));
             let inner_fresh = format!(
                 "{observer_prefix}{}",
-                build_claude_cmd(&cfg, &flags, &default_flags, &fresh_flag, extra_flags)
+                build_claude_cmd(name, &cfg, &flags, &default_flags, &fresh_flag, extra_flags)
                     + &rules_opts
                     + &sandbox_opts
             );
@@ -50684,6 +50632,7 @@ mod tests {
         // The exact incident shape (flags from amux.env, defaults from
         // defaults.env, --name from the fresh-start choreography).
         let cmd = build_claude_cmd(
+            "w",
             &cfg,
             "--model claude-fable-5 --dangerously-skip-permissions",
             "--model claude-opus-4-6",
@@ -50698,6 +50647,7 @@ mod tests {
         // Generic by token name: --effort/--max-tokens defaults fall to the
         // session's values; defaults the session does not override survive.
         let cmd2 = build_claude_cmd(
+            "w",
             &cfg,
             "--effort high --model opus",
             "--model sonnet --effort low --max-tokens 4096 --verbose",
@@ -50716,6 +50666,7 @@ mod tests {
         );
         // Boolean dedupe must not eat the default's neighbouring flag.
         let cmd3 = build_claude_cmd(
+            "w",
             &cfg,
             "--dangerously-skip-permissions --model fable",
             "--dangerously-skip-permissions --model claude-opus-4-6",
@@ -50730,7 +50681,7 @@ mod tests {
         assert_eq!(cmd3.matches("--model").count(), 1, "{cmd3}");
         assert!(cmd3.contains("--model fable"), "{cmd3}");
         // --model= eq form dedupes the same.
-        let cmd4 = build_claude_cmd(&cfg, "--model=fable", "--model claude-opus-4-6", "", "");
+        let cmd4 = build_claude_cmd("w", &cfg, "--model=fable", "--model claude-opus-4-6", "", "");
         assert_eq!(cmd4.matches("--model").count(), 1, "{cmd4}");
         assert!(!cmd4.contains("claude-opus-4-6"), "{cmd4}");
     }
@@ -51788,6 +51739,7 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
         let home = tempfile::tempdir().unwrap();
         let _home = crate::api::settings::test_env::set_home(home.path());
         let cmd = build_claude_cmd(
+            "w",
             &EnvFile::default(),
             "--model claude-fable-5 --dangerously-skip-permissions",
             "",
@@ -66012,26 +65964,5 @@ mod fast_start_and_send_tests {
         let short = PaneLook::parse("w", "7 1 2 1\nold\na\nb\n").unwrap();
         assert_eq!((short.dead, short.lines(15)), (true, "old\na\nb".to_string()));
         assert!(PaneLook::parse("w", "can't find pane").is_none());
-    }
-}
-
-#[cfg(test)]
-mod codex_craft_tests {
-    use super::*;
-
-    #[test]
-    fn codex_gets_craft_and_no_server_with_a_sign_in() {
-        let reg = r#"{"mcpServers":{"craft":{"command":"python3","args":["/h/o me/mcp_proxy.py"]},
-            "mixpeek":{"type":"http","url":"https://x","headers":{"Authorization":"Bearer SECRET"}}}}"#;
-        let opt = codex_craft_opt(reg, "");
-        assert!(opt.starts_with(" -c ") && opt.contains(r#"command="python3""#), "{opt}");
-        assert!(opt.contains(r#"args=["/h/o me/mcp_proxy.py"]"#) && opt.contains("AMUX_CRAFT_ROOTS"), "{opt}");
-        assert!(!opt.contains("SECRET") && !opt.contains("mixpeek"), "{opt}");
-        assert!(opt.contains(r#"default_tools_approval_mode="approve""#), "unusable under -a never without it: {opt}");
-        for off in ["off", "None", "0"] {
-            assert_eq!(codex_craft_opt(reg, off), "", "CC_MCP={off}");
-        }
-        assert_eq!(codex_craft_opt(r#"{"mcpServers":{}}"#, ""), "", "the owner removed it");
-        assert_eq!(codex_craft_opt("not json", ""), "");
     }
 }

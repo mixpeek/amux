@@ -205,6 +205,7 @@ pub mod map;
 pub mod models;
 pub mod map_store;
 pub mod mcp;
+mod mcp_inherit;
 pub mod mdai;
 pub mod legacy_routes;
 pub mod measured;

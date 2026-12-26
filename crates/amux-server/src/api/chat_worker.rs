@@ -2135,7 +2135,23 @@ async fn execute(
             super::vault_secrets::Delivery { values: Vec::new(), manifest: Default::default() }
         });
     let (vault_env, vault_line) = super::vault_secrets::staged_env(&vault.values);
-    let prelude = format!("{prelude}{vault_line}");
+    let prelude = format!("{prelude}{vault_line}{}", super::mcp_inherit::CHAT_CONNECT_LIMIT);
+    // amux's servers, as the worker's terminal gets them (mcp_inherit.rs). The
+    // terminal adds them outside CC_FLAGS, so passthrough_flags never saw them
+    // and a Chat tab had none.
+    {
+        let owner = companion_parent(name).unwrap_or(name);
+        let owner_cfg = super::session_verbs::parse_env(owner);
+        let blank = super::mcp_inherit::blank_vars(owner, |k| vault.manifest.contains_key(k));
+        if provider == "codex" {
+            let servers = super::mcp_inherit::codex_overrides(owner, &owner_cfg, &work_dir, &blank);
+            args.splice(1..1, servers.into_iter().flat_map(|v| ["-c".to_string(), v]));
+        } else if !args.iter().any(|a| a == "--strict-mcp-config") {
+            if let Some(f) = super::mcp_inherit::claude_config(owner, &owner_cfg, &work_dir, &blank) {
+                args.push(format!("--mcp-config={}", f.to_string_lossy()));
+            }
+        }
+    }
     // The companion context is computed before the spawn: the prompt reaches
     // the provider through the turn's stdin file.
     let companion_of = cfg.get_or("CC_COMPANION_OF", "").trim().to_string();
