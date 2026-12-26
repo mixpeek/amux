@@ -1,40 +1,21 @@
 name: land-runner-image
-# Builds ghcr.io/mixpeek/amux-land-runner, the image of the amux-land runner scale set on Mixpeek's
-# GKE (scripts/land-runner/Dockerfile, docs/design/land-runner-pool.md). GitHub-hosted: no
-# self-hosted runner takes this.
 on:
-  push:
-    branches: [main]
-    paths:
-      - scripts/land-runner/Dockerfile
-      - scripts/land-runner/job-started.sh
-      - rust-toolchain.toml
-      - .github/workflows/land-runner-image.yml
   workflow_dispatch:
-env:
-  IMAGE: ghcr.io/mixpeek/amux-land-runner
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+  get:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    env: { GH_TOKEN: '${{ github.token }}' }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: scripts/land-runner/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:main
-            ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mac-server-exp-warm&per_page=5" --jq '[.artifacts[]|select(.expired|not)]|.[0].id'); echo "artifact $id"
+          loc() { curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"; }
+          url=$(loc); size=$(curl -s -r 0-0 -D - -o /dev/null "$url" | tr -d '\r' | sed -nE 's/^[Cc]ontent-[Rr]ange:.*\///p'); echo "RESULT size $size"
+          for n in 1 8 16; do
+            t=$(date +%s%N); url=$(loc); part=$(( size / n + 1 )); rm -f p.*
+            for i in $(seq 0 $((n-1))); do curl -sf --retry 3 -r $((i*part))-$(( (i+1)*part-1 )) -o p.$(printf %02d $i) "$url" & done; wait
+            cat p.* > a.zip; [ "$(stat -c %s a.zip)" = "$size" ] && ok=yes || ok=no
+            echo "RESULT streams=$n ms=$(( ($(date +%s%N) - t) / 1000000 )) complete=$ok"
+          done
+          t=$(date +%s); mkdir w; unzip -q a.zip -d w; echo "RESULT unzip secs=$(( $(date +%s) - t ))"; ls -la w
