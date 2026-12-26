@@ -1,0 +1,15 @@
+name: slot-trial
+on:
+  push:
+    branches: ["land-ci/hosted-delta*"]
+permissions:
+  contents: read
+jobs:
+  delta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git clone -q --no-checkout "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/r" && python3 scripts/delta.py "$RUNNER_TEMP/r"
+          cd "$RUNNER_TEMP"; /usr/bin/time -f 'worktree add %es' git -C r worktree add -q --detach t origin/main; find t -type f | wc -l; find t -type d | wc -l; du -sm t
