@@ -11,6 +11,12 @@ prompt containing "long answer" streams long enough to press Stop.
 import json, os, sys, time
 
 PROMPT = sys.stdin.read()
+# A provider booted while the message was typed gets it as one JSON line, or
+# nothing at all when it was never used (api/chat_worker/warm.rs).
+if "--input-format" in sys.argv:
+    if not PROMPT.strip():
+        sys.exit(0)
+    PROMPT = json.loads(PROMPT)["message"]["content"]
 DELAY = int(os.environ.get("FAKE_CLAUDE_DELAY_MS", "45")) / 1000.0
 SID = "0f0e0d0c-0b0a-4908-8706-050403020100"
 

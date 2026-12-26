@@ -135,6 +135,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_CAPTURE_DEDUP_WINDOW_S", PO, "window for prompt-capture dedupe"),
     k("AMUX_CAPTURE_RECONCILE", SF, "reconcile captured prompts against the board"),
     k("AMUX_CHAT_MODEL", SO, "model a chat worker runs"),
+    k("AMUX_CHAT_WARM_MAX", PO, "chats that may keep a provider booted while you type; 0 turns it off"),
     k("AMUX_CLAUDE_CMD", PO, "custom Claude Code launch command"),
     k("AMUX_COMMAND_LIFECYCLE", SF, "file owner prompts as board cards"),
     k("AMUX_COMMIT_GUARD", PO, "commit guard mode"),

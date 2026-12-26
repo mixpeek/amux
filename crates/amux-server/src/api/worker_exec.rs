@@ -141,6 +141,7 @@ pub fn routes() -> Router<AppState> {
             "/api/sessions/{name}/chat/interrupt",
             post(super::chat_worker::interrupt_route),
         )
+        .route("/api/sessions/{name}/chat/warm", post(super::chat_worker::warm_route))
         .route(
             "/api/sessions/{name}/chat/terminal",
             post(super::chat_worker::terminal_route),

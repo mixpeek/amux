@@ -119,7 +119,7 @@ export const RUST_ONLY_WALKERS = [
   'bulk_migrate_attribution',
   'tmux_target_audit',
   // read_dir over a temp dir the test made, not the repository:
-  'chat_delegate', 'chat_threads', 'restart_persistence', 'worker_integration_e2e', 'rt_yjs',
+  'chat_delegate', 'chat_threads', 'chat_warm_and_background', 'restart_persistence', 'worker_integration_e2e', 'rt_yjs',
   'app_cicd',
 ];
 

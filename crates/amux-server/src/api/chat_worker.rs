@@ -52,6 +52,12 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::broadcast;
 
+mod background;
+mod git_facts;
+mod warm;
+pub(crate) use warm::{ask as warm_ask, warm_route};
+use warm::Warm;
+
 /// The `session_events.type` every chat message is stored under.
 pub(crate) const CHAT_EVENT: &str = "chat.message";
 const SOURCE: &str = "chat-adapter";
@@ -371,7 +377,7 @@ const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(900);
 /// mxp-gs12@chat: the reply was complete and a 30-minute retry loop held the
 /// Chat tab on "responding…" with a message queued behind it, and the idle
 /// timeout would then have killed the loop along with the turn.
-const RESULT_EXIT_GRACE: Duration = Duration::from_secs(3);
+const RESULT_EXIT_GRACE: Duration = Duration::from_secs(5);
 /// The same grace while a Claude turn's suggested next prompt is still due.
 /// Claude Code writes `prompt_suggestion` after `result` and exits right after
 /// it (measured 2026-12-23: 1.6 s after the result on haiku); a CLI that
@@ -432,6 +438,11 @@ async fn claude_takes_suggestions(prelude: &str) -> bool {
 /// How often a running turn re-asserts `active` (well under the 120s the
 /// status projection trusts a native report for).
 const HEARTBEAT: Duration = Duration::from_secs(45);
+/// How often a turn's output file is read: while it is being written, and once
+/// it has been quiet for `FOLLOW_LIVE_FOR`.
+const FOLLOW_LIVE: Duration = Duration::from_millis(16);
+const FOLLOW_QUIET: Duration = Duration::from_millis(80);
+const FOLLOW_LIVE_FOR: Duration = Duration::from_secs(4);
 
 /// Queue a finished chat delegate's answer into a Chat (AMUX-5432), as a
 /// message with origin `delegate`, so the Chat relays it to the owner. Only a
@@ -635,6 +646,10 @@ struct Lane {
     /// The worker's Terminal tab holds the conversation (see TERMINAL TAB).
     /// Set and read under the `queue` lock where it races a delivery.
     terminal: AtomicBool,
+    /// A provider already booted for this lane's next turn (see PREWARM).
+    warm: Mutex<Option<Warm>>,
+    /// One prewarm at a time.
+    warming: AtomicBool,
 }
 
 impl Lane {
@@ -677,6 +692,8 @@ fn lane(name: &str) -> Arc<Lane> {
                 interrupt: AtomicBool::new(false),
                 status_seq: AtomicU64::new(0),
                 terminal: AtomicBool::new(false),
+                warm: Mutex::new(None),
+                warming: AtomicBool::new(false),
             })
         })
         .clone()
@@ -829,6 +846,7 @@ impl ExecutionAdapter for ChatAdapter {
     }
 
     async fn stop(&self, name: &str) -> Dispatch<(bool, String)> {
+        warm::drop_warm(name, "stopped");
         let lane = lane(name);
         let dropped = {
             let mut q = lane.queue.lock().unwrap();
@@ -969,6 +987,32 @@ struct TurnOutcome {
     asm: Assembly,
     conversation_id: String,
     model: String,
+    timing: Timing,
+    /// The provider is still up: what it says next is followed (`background`).
+    /// Its process group, and how many `result` lines this reply covers.
+    lingering: Option<(u32, u32)>,
+}
+
+/// Where a turn's time went, in ms from the moment it started. Stored on the
+/// reply (`timing`) and logged, so the next slowdown names its own phase.
+#[derive(Default, Clone, Copy, serde::Serialize)]
+struct Timing {
+    /// The provider was already booted (see `warm`).
+    warm: bool,
+    /// The prompt was ready (a Chat tab's includes its worker's context).
+    prompt_ms: Option<u64>,
+    /// The provider was running and had the prompt.
+    started_ms: Option<u64>,
+    /// The first thinking, tool call or text.
+    first_ms: Option<u64>,
+    /// The first word of the answer.
+    first_text_ms: Option<u64>,
+    /// The provider said the answer is complete. The rest is its exit.
+    answered_ms: Option<u64>,
+}
+
+fn ms(t0: std::time::Instant) -> Option<u64> {
+    Some(t0.elapsed().as_millis() as u64)
 }
 
 impl TurnOutcome {
@@ -977,6 +1021,8 @@ impl TurnOutcome {
             asm: Assembly::new(turn_id),
             conversation_id: String::new(),
             model: String::new(),
+            timing: Timing::default(),
+            lingering: None,
         }
     }
     fn failed(turn_id: &str, why: String) -> Self {
@@ -1159,7 +1205,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
     report_state(state, name, "active", "UserPromptSubmit", &turn_id).await;
     update_meta(name, &[("last_send", json!(crate::config::now_f64() as i64))]);
 
-    let mut out = execute(state, name, &provider, &q.text, lane, &turn_id, false).await;
+    let mut out = execute(state, name, &provider, &q.text, lane, &turn_id, false, started).await;
     // A resume id the provider no longer has, or a conversation stuck in a
     // state the headless adapter cannot satisfy (deferred tool, stale marker):
     // start a fresh conversation once rather than failing forever.
@@ -1191,7 +1237,12 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
         // The failed attempt's error must not linger in the live view.
         lane.publish(json!({"type": "retry", "turn_id": turn_id}));
         TurnFiles::new(&turn_id, 0).remove();
-        out = execute(state, name, &provider, &q.text, lane, &turn_id, true).await;
+        // One that ran on a provider booted ahead has files of its own name.
+        let stem = meta_str(&load_meta(name), "chat_inflight_files");
+        if !stem.is_empty() {
+            TurnFiles::from_stem(&stem).remove();
+        }
+        out = execute(state, name, &provider, &q.text, lane, &turn_id, true, started).await;
     }
     let duration_ms = started.elapsed().as_millis() as u64;
     // The reply target comes from the message in hand: the meta copy can be
@@ -1260,6 +1311,7 @@ async fn finish_turn(
         "limit": if limited { a.limit.clone() } else { Value::Null },
         "cost_usd": a.usage["cost_usd"],
         "duration_ms": duration_ms,
+        "timing": out.timing,
         "error": error,
         "interrupted": interrupted,
         "conversation_id": out.conversation_id,
@@ -1310,19 +1362,27 @@ async fn finish_turn(
     // restart between the two can still re-attach and record it. By turn id as
     // well as the marker: a worker deleted mid-turn has no meta left to name
     // them (seen live 2026-10-01: the stopped turn's files stayed behind).
-    if !stem.is_empty() {
-        TurnFiles::from_stem(&stem).remove();
-    }
-    for attempt in 0..=1 {
-        TurnFiles::new(&turn_id, attempt).remove();
+    let kept = out.lingering.filter(|_| !stem.is_empty()).map(|l| (TurnFiles::from_stem(&stem), l));
+    if kept.is_none() {
+        if !stem.is_empty() {
+            TurnFiles::from_stem(&stem).remove();
+        }
+        for attempt in 0..=1 {
+            TurnFiles::new(&turn_id, attempt).remove();
+        }
     }
     lane.publish(json!({"type": "done", "turn_id": turn_id, "message": msg}));
+    if let Some((files, (pgid, results))) = kept {
+        background::follow(state, name, provider, &turn_id, &files, pgid, results);
+    }
     if let Some(id) = thread_id(name) {
         super::chat_threads::turn_finished(id, &msg, error.as_deref());
     }
     match &error {
         None => tracing::info!(session = %name, turn = %turn_id, duration_ms,
-            chars = a.text.len(), tools = a.tools.len(), interrupted, measured = true,
+            chars = a.text.len(), tools = a.tools.len(), interrupted, warm = out.timing.warm,
+            prompt_ms = out.timing.prompt_ms, started_ms = out.timing.started_ms, first_ms = out.timing.first_ms,
+            first_text_ms = out.timing.first_text_ms, answered_ms = out.timing.answered_ms, measured = true,
             n_considered = 1, verdict = if interrupted { "chat_turn_interrupted_by_owner" } else { "chat_turn_completed" },
             "chat turn completed"),
         Some(e) => tracing::warn!(session = %name, turn = %turn_id, duration_ms, error = %e,
@@ -1480,7 +1540,8 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
             super::chat_threads::RICH_ANSWERS
         ));
     }
-    let running = super::session_verbs::is_running(worker).await;
+    // Read together: one after another these took 2 to 28 s of every message
+    // (2026-12-25), nearly all of it waiting on git and the terminal.
     let paused = super::session_verbs::lane_is_paused(worker);
     let w = worker.to_string();
     let board = state
@@ -1504,13 +1565,11 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
                 .collect::<Vec<_>>();
             let trend = crate::runtime_jobs::board_drain::lane_trend(c, &w, chrono::Utc::now().timestamp());
             Ok((counts, cards, trend))
-        })
-        .await
-        .ok();
+        });
     // Recent activity log: last N prompts/messages the worker received, with
     // timestamps and origin, so the companion knows what the worker was told.
     let w2 = worker.to_string();
-    let activity_log: Vec<(f64, String, String, String)> = state
+    let activity = state
         .store
         .read_async(move |c| {
             let mut st = c.prepare(
@@ -1529,41 +1588,26 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
                 .flatten()
                 .collect::<Vec<_>>();
             Ok(rows)
-        })
-        .await
-        .unwrap_or_default();
+        });
 
-    let git = |args: &[&str]| {
-        let mut a: Vec<String> = vec!["-C".into(), dir.clone()];
-        a.extend(args.iter().map(|s| s.to_string()));
-        a
-    };
-    let run = |a: Vec<String>| async move {
-        tokio::time::timeout(std::time::Duration::from_secs(5), tokio::process::Command::new("git").args(&a).kill_on_drop(true).output())
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
-    let (branch, dirty, last_commit, behind) = if dir.is_empty() {
-        (None, None, None, None)
-    } else {
-        (
-            run(git(&["rev-parse", "--abbrev-ref", "HEAD"])).await,
-            run(git(&["status", "--porcelain", "--untracked-files=no"])).await.map(|s| s.lines().count()),
-            run(git(&["log", "-1", "--format=%h %s (%cr)"])).await,
-            run(git(&["rev-list", "--count", "HEAD..origin/main"])).await.and_then(|s| s.parse::<u64>().ok()),
-        )
-    };
     let w3 = worker.to_string();
-    let owner_said = state.store.read_async(move |c| Ok(owner_words(c, &w3, 12)?)).await.unwrap_or_default();
+    let owner_said = state.store.read_async(move |c| Ok(owner_words(c, &w3, 12)?));
     // A fresh conversation (first turn, rotation, reset) carries the last
     // exchanges of this Chat tab over verbatim.
     let carried: Vec<Value> = if fresh { read_messages(state, lane, 8, None) } else { Vec::new() };
-    let last = super::session_verbs::last_assistant_message(worker, 1500);
-    let (prompt_state, background) = background_context(state, worker, running, &last).await;
-    let touched = touched_cards(state, worker, &last, &activity_log).await;
+    let w4 = worker.to_string();
+    // Up to 5 MB of transcript is parsed, so not on an async thread.
+    let last = tokio::task::spawn_blocking(move || super::session_verbs::last_assistant_message(&w4, 1500));
+    let (running, board, activity, owner_said, last, git, fleet) = tokio::join!(
+        super::session_verbs::is_running(worker), board, activity, owner_said, last, git_facts::read(&dir), hub_fleet_section(state, worker),
+    );
+    let (board, last) = (board.ok(), last.unwrap_or_default());
+    let activity_log: Vec<(f64, String, String, String)> = activity.unwrap_or_default();
+    let owner_said = owner_said.unwrap_or_default();
+    let ((prompt_state, background), touched) = tokio::join!(
+        background_context(state, worker, running, &last),
+        touched_cards(state, worker, &last, &activity_log),
+    );
     out.push_str(&format!("[context: {worker}, {}]\n", chrono::Local::now().format("%Y-%m-%d %H:%M")));
     out.push_str(&format!("- worker directory: {dir}\n"));
     let isolated = super::session_verbs::env_flag_on(wenv.get("CC_ISOLATED"));
@@ -1627,24 +1671,34 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
             verdict = "chat_context_background_work",
             "Chat context: the prompt is idle but the worker has background work; the companion is told to name it");
     }
-    if let Some(b) = branch {
-        out.push_str(&format!("- git: branch {b}, {} changed file(s) uncommitted", dirty.unwrap_or(0)));
+    let behind = git.as_ref().and_then(|(_, g)| g.behind);
+    let git_pending = git.is_none() && !dir.is_empty();
+    if let Some((age, git_facts::GitFacts { branch: Some(b), dirty, last_commit, .. })) = git {
+        out.push_str(&format!("- git: branch {b}, {}", match dirty {
+            Some(n) => format!("{n} changed file(s) uncommitted"),
+            None => "uncommitted files not counted (git was too slow)".to_string(),
+        }));
         if let Some(l) = last_commit {
             out.push_str(&format!(", last commit {l}"));
         }
         if let Some(n) = behind {
             out.push_str(&format!(", {n} commit(s) behind origin/main"));
         }
+        if age.as_secs() >= 60 {
+            out.push_str(&format!(" (read {} min ago)", age.as_secs() / 60));
+        }
         out.push('\n');
         // mxp-gs12@chat, 2026-10-19: the directory was 756 commits behind with
         // 121 files of other lanes' uncommitted edits.
-        if behind.unwrap_or(0) > 0 || dirty.unwrap_or(0) > 0 {
+        if behind.unwrap_or(0) > 0 || dirty != Some(0) {
             out.push_str(&format!(
                 "- that directory is a working copy, not main: a file opened there can be stale or another lane's \
                  draft. Read committed bytes with `git -C {dir} show origin/main:<path>` (`git -C {dir} fetch -q origin` \
                  first for the latest).\n"
             ));
         }
+    } else if git_pending {
+        out.push_str(&format!("- git: still being read; `git -C {dir} status` has it if it matters\n"));
     }
     if !owner_said.is_empty() {
         out.push_str("- the owner's own words to this worker, newest first (quote these for what the owner decided):\n");
@@ -1679,7 +1733,7 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
     if !last.trim().is_empty() {
         out.push_str(&format!("- its last reply (may be cut): {}\n", clip(last.trim(), 1500)));
     }
-    if let Some(fleet) = hub_fleet_section(state, worker).await {
+    if let Some(fleet) = fleet {
         out.push_str(&fleet);
     }
     out.push_str(
@@ -1827,14 +1881,20 @@ async fn touched_cards(
 /// nobody reports to.
 async fn hub_fleet_section(state: &AppState, worker: &str) -> Option<String> {
     let home = home();
-    let lanes: Vec<String> = super::session_verbs::all_lane_names()
-        .into_iter()
-        .filter(|l| l != worker)
-        .filter(|l| {
-            crate::api::contract::lane_setting(&home, l, "AMUX_CONTRACT_HUB")
-                .is_some_and(|h| h.trim().trim_matches('"') == worker)
-        })
-        .collect();
+    // Every lane's settings files are read, so not on an async thread.
+    let (h, w) = (home.clone(), worker.to_string());
+    let lanes: Vec<String> = tokio::task::spawn_blocking(move || {
+        super::session_verbs::all_lane_names()
+            .into_iter()
+            .filter(|l| *l != w)
+            .filter(|l| {
+                crate::api::contract::lane_setting(&h, l, "AMUX_CONTRACT_HUB")
+                    .is_some_and(|hub| hub.trim().trim_matches('"') == w)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     let pace = std::fs::read_to_string(home.join("logs").join(format!("orch-pace-{worker}.jsonl")))
         .ok()
         .and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(str::to_string))
@@ -2002,16 +2062,23 @@ fn codex_conversation(thread: String, force_fresh: bool) -> (String, bool) {
     (thread, fresh)
 }
 
-/// Spawn one provider turn and stream its output.
-async fn execute(
-    state: &AppState,
-    name: &str,
-    provider: &str,
-    text: &str,
-    lane: &Lane,
-    turn_id: &str,
-    force_fresh: bool,
-) -> TurnOutcome {
+/// What one turn runs, decided the same way for a turn and for the provider
+/// booted ahead of it (`warm`).
+struct TurnSpec {
+    provider: String,
+    work_dir: String,
+    /// The provider conversation, and whether this turn starts it.
+    conv: String,
+    fresh: bool,
+    args: Vec<String>,
+    prelude: String,
+    vault_env: Vec<(String, String)>,
+    asked_model: Option<String>,
+    /// The worker this lane is the Chat tab of, or "".
+    companion_of: String,
+}
+
+async fn turn_spec(state: &AppState, name: &str, provider: &str, force_fresh: bool) -> TurnSpec {
     let cfg = parse_env(name);
     let flags = cfg.get_or("CC_FLAGS", "").to_string();
     let cc_model = cfg.get_or("CC_MODEL", "").to_string();
@@ -2071,14 +2138,6 @@ async fn execute(
     } else {
         (conv, fresh)
     };
-    if provider != "codex" && fresh {
-        // Recorded BEFORE the turn: the transcript readers resolve the
-        // conversation file from this id while the turn is still running.
-        update_meta(
-            name,
-            &[("chat_conversation_id", json!(conv)), ("cc_conversation_id", json!(conv))],
-        );
-    }
     if provider == "codex" && model_flag(&flags).is_none() && cc_model.trim().is_empty() {
         tracing::info!(session = %name, provider, model = %super::session_verbs::default_model_for_provider(provider),
             measured = true, n_considered = 1, verdict = "chat_model_terminal_default",
@@ -2152,40 +2211,70 @@ async fn execute(
             }
         }
     }
-    // The companion context is computed before the spawn: the prompt reaches
-    // the provider through the turn's stdin file.
+    let suggests = provider != "codex" && suggestions_on(name) && claude_takes_suggestions(&prelude).await;
+    if suggests {
+        args.extend(["--prompt-suggestions".to_string(), "true".to_string()]);
+    }
     let companion_of = cfg.get_or("CC_COMPANION_OF", "").trim().to_string();
+    TurnSpec { provider: provider.to_string(), work_dir, conv, fresh, args, prelude, vault_env, asked_model, companion_of }
+}
+
+/// Run one provider turn and stream its output.
+#[allow(clippy::too_many_arguments)]
+async fn execute(
+    state: &AppState,
+    name: &str,
+    provider: &str,
+    text: &str,
+    lane: &Lane,
+    turn_id: &str,
+    force_fresh: bool,
+    t0: std::time::Instant,
+) -> TurnOutcome {
+    let spec = turn_spec(state, name, provider, force_fresh).await;
+    // The companion context is computed before the spawn: the prompt reaches
+    // the provider through the turn's stdin.
     let mut text: String = if let Some(id) = thread_id(name) {
-        super::chat_threads::turn_prompt(id, fresh, text)
-    } else if companion_of.is_empty() {
+        super::chat_threads::turn_prompt(id, spec.fresh, text)
+    } else if spec.companion_of.is_empty() {
         text.to_string()
     } else {
-        companion_prompt_for(state, name, &companion_of, fresh, text).await
+        companion_prompt_for(state, name, &spec.companion_of, spec.fresh, text).await
     };
-    if suggestions_on(name) {
-        if provider == "codex" {
-            text.push_str(&codex_next_instruction());
-        } else if claude_takes_suggestions(&prelude).await {
-            args.extend(["--prompt-suggestions".to_string(), "true".to_string()]);
-        }
+    if provider == "codex" && suggestions_on(name) {
+        text.push_str(&codex_next_instruction());
     }
     if let Some(why) = super::customer_isolation::unsealed_refusal(name, "a chat") {
         lane.publish(json!({"type": "error", "turn_id": turn_id, "text": why}));
         return TurnOutcome::failed(turn_id, why);
     }
-    let files = TurnFiles::new(turn_id, u32::from(force_fresh));
-    // Recorded BEFORE the spawn: a restart can only find this turn's files if
-    // it knows their name, and the provider's output file is created by the
-    // launcher, so a stem with no `out` file means the provider never started.
-    update_meta(name, &[("chat_inflight_files", json!(files.stem.to_string_lossy()))]);
-    let pgid = match spawn_detached(&files, &prelude, provider, &args, &work_dir, &text, &vault_env).await {
-        Ok(p) => p,
-        Err(why) => {
-            files.remove();
-            lane.publish(json!({"type": "error", "turn_id": turn_id, "text": why}));
-            return TurnOutcome::failed(turn_id, why);
+    let prompt_ms = ms(t0);
+    let warmed = if force_fresh { None } else { warm::take(name, &spec, &text).await };
+    let warm = warmed.is_some();
+    let conv = warmed.as_ref().map_or(&spec.conv, |w| &w.2);
+    if provider != "codex" && spec.fresh {
+        // Recorded BEFORE the turn: the transcript readers resolve the
+        // conversation file from this id while the turn is still running.
+        update_meta(name, &[("chat_conversation_id", json!(conv)), ("cc_conversation_id", json!(conv))]);
+    }
+    let (files, pgid) = if let Some((files, pgid, _)) = warmed {
+        (files, pgid)
+    } else {
+        let files = TurnFiles::new(turn_id, u32::from(force_fresh));
+        // Recorded BEFORE the spawn: a restart can only find this turn's files if
+        // it knows their name, and the provider's output file is created by the
+        // launcher, so a stem with no `out` file means the provider never started.
+        update_meta(name, &[("chat_inflight_files", json!(files.stem.to_string_lossy()))]);
+        match spawn_detached(&files, &spec.prelude, provider, &spec.args, &spec.work_dir, Feed::File(&text), &spec.vault_env).await {
+            Ok(p) => (files, p),
+            Err(why) => {
+                files.remove();
+                lane.publish(json!({"type": "error", "turn_id": turn_id, "text": why}));
+                return TurnOutcome::failed(turn_id, why);
+            }
         }
     };
+    let started_ms = ms(t0);
     // What a restarted server needs to re-attach to this turn (see recover).
     update_meta(
         name,
@@ -2194,11 +2283,12 @@ async fn execute(
             ("chat_inflight_provider", json!(provider)),
         ],
     );
-    let mut out = follow_turn(state, name, provider, lane, turn_id, &files, pgid).await;
+    let mut out = follow_turn(state, name, provider, lane, turn_id, &files, pgid, t0).await;
+    out.timing = Timing { warm, prompt_ms, started_ms, ..out.timing };
     // Codex's stream does not name its model: record the one it was asked to
     // run, so every Chat reply says which model wrote it.
     if out.model.is_empty() {
-        out.model = asked_model.unwrap_or_default();
+        out.model = spec.asked_model.unwrap_or_default();
     }
     out
 }
@@ -2274,7 +2364,7 @@ impl TurnFiles {
         std::fs::read_to_string(self.path("exit")).ok().and_then(|t| t.trim().parse().ok())
     }
     fn remove(&self) {
-        for ext in ["in", "out", "err", "exit", "exit.tmp"] {
+        for ext in ["in", "out", "wout", "err", "exit", "exit.tmp"] {
             let _ = std::fs::remove_file(self.path(ext));
         }
     }
@@ -2303,6 +2393,16 @@ pub(crate) fn signal_turn(pgid: u32) {
     }
 }
 
+/// Where a detached turn reads its prompt from.
+enum Feed<'a> {
+    /// The prompt itself, written to the turn's `in` file.
+    File(&'a str),
+    /// A FIFO at `in` that the message is written to later (`warm`). Through
+    /// `cat`, so the provider reads an ordinary pipe; its output goes to `wout`
+    /// until it is given a message.
+    Fifo,
+}
+
 /// Start the provider detached: a launcher shell in a NEW process group starts
 /// the turn in the background and exits at once, so the turn is reparented away
 /// from the server and survives its restart. Returns the process group id.
@@ -2312,11 +2412,24 @@ async fn spawn_detached(
     provider: &str,
     args: &[String],
     work_dir: &str,
-    prompt: &str,
+    feed: Feed<'_>,
     env: &[(String, String)],
 ) -> Result<u32, String> {
     std::fs::create_dir_all(turns_dir()).map_err(|e| format!("could not start {provider}: {e}"))?;
-    std::fs::write(files.path("in"), prompt).map_err(|e| format!("could not start {provider}: {e}"))?;
+    let (read, out) = match feed {
+        Feed::File(prompt) => {
+            std::fs::write(files.path("in"), prompt).map_err(|e| format!("could not start {provider}: {e}"))?;
+            ("", "out")
+        }
+        Feed::Fifo => {
+            let path = std::ffi::CString::new(files.path("in").to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+            // SAFETY: a valid NUL-terminated path; the mode is the owner's alone.
+            if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } != 0 {
+                return Err(format!("could not start {provider}: {}", std::io::Error::last_os_error()));
+            }
+            ("cat", "wout")
+        }
+    };
     let q = |ext: &str| sh_quote(&files.path(ext).to_string_lossy());
     let inner = format!(
         "{prelude}{} \"$@\"; ec=$?; printf '%s' \"$ec\" > {tmp} && mv {tmp} {exit}",
@@ -2324,13 +2437,12 @@ async fn spawn_detached(
         tmp = q("exit.tmp"),
         exit = q("exit"),
     );
-    let launcher = format!(
-        "bash -c {} amux-chat \"$@\" < {} > {} 2> {} & echo $!",
-        sh_quote(&inner),
-        q("in"),
-        q("out"),
-        q("err"),
-    );
+    let run = format!("bash -c {} amux-chat \"$@\"", sh_quote(&inner));
+    let launcher = if read.is_empty() {
+        format!("{run} < {} > {} 2> {} & echo $!", q("in"), q(out), q("err"))
+    } else {
+        format!("{read} {} 2>/dev/null | {run} > {} 2> {} & echo $!", q("in"), q(out), q("err"))
+    };
     let mut cmd = tokio::process::Command::new("bash");
     cmd.arg("-c")
         .arg(&launcher)
@@ -2364,6 +2476,7 @@ async fn spawn_detached(
 /// Follow a running (or already finished) detached turn from its files:
 /// parse its output into the same events and assembly a piped turn produced,
 /// report heartbeats and tool lifecycle, and enforce the idle timeout.
+#[allow(clippy::too_many_arguments)]
 async fn follow_turn(
     state: &AppState,
     name: &str,
@@ -2372,18 +2485,19 @@ async fn follow_turn(
     turn_id: &str,
     files: &TurnFiles,
     pgid: u32,
+    t0: std::time::Instant,
 ) -> TurnOutcome {
     let mut out = TurnOutcome::new(turn_id);
     let mut parser = Parser::new(provider);
     *lane.pid.lock().unwrap() = Some(pgid);
     // The background shell creates `.out` a moment after the launcher returns.
     let mut file = None;
-    for _ in 0..100 {
+    for _ in 0..250 {
         if let Ok(f) = tokio::fs::File::open(files.path("out")).await {
             file = Some(f);
             break;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let Some(file) = file else {
         *lane.pid.lock().unwrap() = None;
@@ -2399,14 +2513,13 @@ async fn follow_turn(
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     beat.tick().await;
-    let mut poll = tokio::time::interval(Duration::from_millis(100));
-    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Draining: the turn has ended; read what is left, then stop.
     let mut draining = false;
     let mut lost = false;
     // Set when the final result arrived and the process is still running.
     let mut ended_at: Option<std::time::Instant> = None;
     let mut lingering = false;
+    let mut results = 0u32;
     loop {
         let mut buf = String::new();
         match reader.read_line(&mut buf).await {
@@ -2440,7 +2553,7 @@ async fn follow_turn(
                     tracing::warn!(session = %name, turn = %turn_id, pgid, measured = true, n_considered = 1,
                         grace_s = RESULT_EXIT_GRACE.as_secs(), verdict = "chat_turn_ended_before_exit",
                         "the provider reported its final result but is still running (a background command); \
-                         the turn is recorded now and the process is left to finish");
+                         the turn is recorded now and what it says later is followed");
                     break;
                 }
                 if last_output.elapsed() >= TURN_IDLE_TIMEOUT {
@@ -2451,7 +2564,10 @@ async fn follow_turn(
                     break;
                 }
                 tokio::select! {
-                    _ = poll.tick() => {}
+                    // Text is on the page within a frame or two of the provider
+                    // writing it (a flat 100 ms made a stream arrive in steps);
+                    // a long silent tool call is looked at less often.
+                    _ = tokio::time::sleep(if last_output.elapsed() < FOLLOW_LIVE_FOR { FOLLOW_LIVE } else { FOLLOW_QUIET }) => {}
                     _ = beat.tick() => {
                         report_state_with(state, name, "active", "Heartbeat", turn_id,
                             json!({"silent_s": last_output.elapsed().as_secs()})).await;
@@ -2466,8 +2582,28 @@ async fn follow_turn(
                 }
                 let line = std::mem::take(&mut pending);
                 last_output = std::time::Instant::now();
-                for mut ev in parser.line(line.trim_end_matches(['\n', '\r'])) {
+                // It is writing again: the wait for it to leave starts over.
+                ended_at = None;
+                let had_ended = parser.turn_ended;
+                let evs = parser.line(line.trim_end_matches(['\n', '\r']));
+                // The answer is complete. The provider takes another 1.6 to 3.7 s
+                // to write its suggestion and exit (2026-12-25), and the page said
+                // "responding" for all of it.
+                let answered = parser.turn_ended && !had_ended;
+                results += u32::from(answered);
+                if answered {
+                    out.timing.answered_ms = ms(t0);
+                }
+                for mut ev in evs.into_iter().chain(answered.then(|| json!({"type": "phase", "phase": "answered"}))) {
                     ev["turn_id"] = json!(turn_id);
+                    match ev["type"].as_str() {
+                        Some("delta") => {
+                            out.timing.first_text_ms = out.timing.first_text_ms.or_else(|| ms(t0));
+                            out.timing.first_ms = out.timing.first_ms.or_else(|| ms(t0));
+                        }
+                        Some("thinking" | "tool_start") => out.timing.first_ms = out.timing.first_ms.or_else(|| ms(t0)),
+                        _ => {}
+                    }
                     out.asm.apply(&ev);
                     // Hooks-equivalent tool lifecycle, so the fleet sees a
                     // chat worker's tool activity the way a terminal
@@ -2500,6 +2636,7 @@ async fn follow_turn(
     *lane.pid.lock().unwrap() = None;
     out.conversation_id = parser.conversation_id.clone();
     out.model = parser.model.clone();
+    out.lingering = lingering.then_some((pgid, results));
     let err_text = std::fs::read_to_string(files.path("err")).unwrap_or_default();
     let code = files.exit_code();
     if lane.interrupt.load(Ordering::SeqCst) {
@@ -2543,7 +2680,7 @@ async fn reattach_turn(state: &AppState, name: &str, turn_id: &str, files: TurnF
         "origin": meta_str(&meta, "chat_inflight_origin"), "ts": started_at, "waiting": 0, "resumed": true,
     }));
     report_state(state, name, "active", "UserPromptSubmit", turn_id).await;
-    let out = follow_turn(state, name, &provider, &lane, turn_id, &files, pgid).await;
+    let out = follow_turn(state, name, &provider, &lane, turn_id, &files, pgid, std::time::Instant::now()).await;
     let duration_ms = if started_at > 0.0 {
         ((crate::config::now_f64() - started_at).max(0.0) * 1000.0) as u64
     } else {
@@ -2598,6 +2735,9 @@ fn clear_inflight(name: &str) {
 /// started, so they run (after a re-attached turn).
 /// Returns (interrupted turns reported, queued messages resumed).
 pub async fn recover(state: &AppState, name: &str) -> (usize, usize) {
+    // Before anything else: a message already running here does not change that
+    // an earlier turn's background job still has something to say.
+    background::resume(state, name);
     // Recovery runs a few seconds after boot, and a message sent in that
     // window has already started a turn IN THIS PROCESS. Measured 2026-09-26
     // (AMUX-5263 e2e): that live turn was reported as "cut off by a server
@@ -3099,6 +3239,8 @@ pub(crate) async fn terminal_start(state: &AppState, name: &str) -> (StatusCode,
         }
         lane.terminal.store(true, Ordering::SeqCst);
     }
+    // NO TWO WRITERS: a provider booted for the next turn holds this conversation.
+    warm::drop_warm(name, "terminal_opened");
     let provider = provider_of(name);
     let cfg = parse_env(name);
     let flags = cfg.get_or("CC_FLAGS", "").to_string();
@@ -3225,7 +3367,10 @@ pub(crate) fn read_messages_conn(
 ) -> Vec<Value> {
     let before = before.unwrap_or(i64::MAX);
     let Ok(mut st) = conn.prepare(
-        "SELECT id, ts, data FROM session_events WHERE session=?1 AND type=?2 AND id<?3 \
+        // `+type` keeps the planner off idx_sev_type, which it picked for the
+        // ORDER BY: that walked every chat message in the fleet to find one
+        // lane's (2026-12-25: 9 ms warm, 1.8 s cold, against 0.2 ms by lane).
+        "SELECT id, ts, data FROM session_events WHERE session=?1 AND +type=?2 AND id<?3 \
          ORDER BY id DESC LIMIT ?4",
     ) else {
         return vec![];
@@ -3359,6 +3504,8 @@ pub(crate) async fn history_route(
         "streaming": live.map(|a| json!(a)).unwrap_or(Value::Null),
         "cursor": cursor,
         "stream_ring": ring,
+        // Turns that said "waiting on ..." and whose answer is still to come.
+        "background": background::waiting(&name),
         "conversation_id": meta_str(&load_meta(&name), "chat_conversation_id"),
         // The Terminal tab holds the conversation: sends go to its pane.
         "terminal_open": lane.terminal.load(Ordering::SeqCst),
@@ -3488,9 +3635,15 @@ pub(crate) fn lane_busy(name: &str) -> bool {
     lane.busy.load(Ordering::SeqCst) || !lane.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
+/// Did a finished turn leave work running whose answer is still to come?
+pub(crate) fn lane_waiting(name: &str) -> bool {
+    !background::waiting(name).is_empty()
+}
+
 /// Stop a lane with nobody left to read it (a Converse conversation ended): drop what is queued,
 /// interrupt the running turn. True when there was one.
 pub(crate) fn stop_lane(name: &str) -> bool {
+    warm::drop_warm(name, "lane_stopped");
     let dropped = std::mem::take(&mut *lane(name).queue.lock().unwrap_or_else(|e| e.into_inner())).len();
     let (stopped, _) = interrupt_turn(name);
     if dropped > 0 {

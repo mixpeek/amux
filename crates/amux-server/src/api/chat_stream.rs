@@ -201,7 +201,9 @@ impl Parser {
                 let idx = ev["index"].as_i64();
                 match ev["type"].as_str().unwrap_or("") {
                     "message_start" => {
-                        // New message: its block indexes restart at 0.
+                        // New message: its block indexes restart at 0. One after
+                        // a `result` is the CLI going on by itself.
+                        self.turn_ended = false;
                         self.text_block = -1;
                         self.tool_blocks.clear();
                     }

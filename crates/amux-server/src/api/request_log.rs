@@ -2815,6 +2815,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "POST"],
     },
     RouteEntry {
+        path: "/api/chats/warm",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/chats/{id}",
         methods: &["GET", "PATCH", "DELETE"],
     },
@@ -4101,6 +4105,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/sessions/{name}/chat/interrupt",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/sessions/{name}/chat/warm",
         methods: &["POST"],
     },
     RouteEntry {

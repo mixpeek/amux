@@ -19,6 +19,9 @@
 //!                                     `?archived=1` lists archived ones
 //!   POST   /api/chats                 {title?, provider?, model?, dir?} -> create; `dir` is the folder its
 //!                                     turns run in, fixed for its life (default: the neutral chat folder)
+//!   POST   /api/chats/warm            {provider?, model?, dir?} -> {draft}: the owner is typing a new chat's
+//!                                     first message, so its provider boots now. A create that names the
+//!                                     `draft` with the same choices becomes that chat; else it goes away
 //!   GET    /api/chats/{id}            one record
 //!   PATCH  /api/chats/{id}            {title?, pinned?, archived?, shared?, provider?, model?}
 //!   DELETE /api/chats/{id}            the record, its messages and its transcript file
@@ -361,7 +364,8 @@ fn view(id: &str, m: &Map<String, Value>) -> Value {
         out.entry(k).or_insert(json!(false));
     }
     out.entry("pushes").or_insert(json!([]));
-    out.insert("busy".into(), json!(super::chat_worker::lane_busy(&thread_key(id))));
+    // Waiting on a background job is still working: its answer is on the way.
+    out.insert("busy".into(), json!(super::chat_worker::lane_busy(&thread_key(id)) || super::chat_worker::lane_waiting(&thread_key(id))));
     Value::Object(out)
 }
 
@@ -369,7 +373,82 @@ fn all() -> Vec<(String, Map<String, Value>)> {
     keys().into_iter().filter_map(|k| thread_id(&k).map(str::to_string)).map(|id| {
         let m = load(&id);
         (id, m)
-    }).collect()
+    }).filter(|(_, m)| !is_draft(m)).collect()
+}
+
+/// A chat nobody has started: made while its first message is typed, so the
+/// provider can boot under the id it will have. Never listed.
+fn is_draft(m: &Map<String, Value>) -> bool {
+    m.get("draft").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Forget a chat that was never started. One that was is left alone.
+pub(crate) fn drop_draft(id: &str) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if is_draft(&load(id)) {
+        remove_quietly(&record_path(id), "draft");
+    }
+}
+
+/// `POST /api/chats/warm`: see the module doc.
+pub async fn warm(State(state): State<AppState>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
+    if !is_owner(&headers) {
+        return refused(&headers, "", "warm");
+    }
+    let body = body.map(|Json(v)| v).unwrap_or(Value::Null);
+    let mut m = match choices(&body) {
+        Ok(m) => m,
+        Err(e) => return bad(StatusCode::BAD_REQUEST, &e),
+    };
+    // Drafts a restart left behind: their provider ended with the server.
+    let now = crate::config::now_f64();
+    let mut same = None;
+    for k in keys() {
+        let Some(id) = thread_id(&k) else { continue };
+        let d = load(id);
+        if !is_draft(&d) {
+            continue;
+        }
+        if now - ts(&d, "created") > 600.0 && !super::chat_worker::lane_busy(&k) {
+            drop_draft(id);
+        } else if same_choices(&d, &m) {
+            same = Some(id.to_string());
+        }
+    }
+    let id = same.unwrap_or_else(|| ulid::Ulid::new().to_string().to_lowercase());
+    m.insert("draft".into(), json!(true));
+    m.insert("created".into(), json!(now));
+    if !exists(&id) {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !write(&id, &m) {
+            return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not save the draft");
+        }
+    }
+    let warm = super::chat_worker::warm_ask(&state, &thread_key(&id));
+    if matches!(warm, "off" | "unsupported") {
+        drop_draft(&id);
+        return Json(json!({"ok": true, "warm": warm})).into_response();
+    }
+    Json(json!({"ok": true, "warm": warm, "draft": id})).into_response()
+}
+
+/// The record keys a new chat's provider, model and folder choices set.
+fn choices(body: &Value) -> Result<Map<String, Value>, String> {
+    let mut m = Map::new();
+    if body["provider"].as_str().unwrap_or("").trim().eq_ignore_ascii_case("codex") {
+        m.insert("provider".into(), json!("codex"));
+    }
+    if let Some(model) = body["model"].as_str().map(str::trim).filter(|s| !s.is_empty() && valid_model(s)) {
+        m.insert("model".into(), json!(model));
+    }
+    if let Some(d) = super::work::picked_dir(body)? {
+        m.insert("dir".into(), json!(d));
+    }
+    Ok(m)
+}
+
+fn same_choices(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    ["provider", "model", "dir"].iter().all(|k| a.get(*k) == b.get(*k))
 }
 
 fn ts(m: &Map<String, Value>, k: &str) -> f64 {
@@ -470,6 +549,17 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Q
     Json(json!({"chats": chats, "measured": true, "n_considered": n_considered, "q": q.q.unwrap_or_default()})).into_response()
 }
 
+/// A chat's name from its first message, without the files that message carried
+/// (`@/Users/.../.amux/uploads/bde02...` filled the title, owner 2026-12-25).
+fn first_title(text: &str) -> String {
+    let is_path = |w: &str| {
+        let p = w.strip_prefix('@').unwrap_or(w);
+        (p.starts_with('/') || p.starts_with("~/")) && p.matches('/').count() > 1
+    };
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !is_path(w)).collect();
+    if words.is_empty() { "Attached files".into() } else { words.join(" ").chars().take(60).collect() }
+}
+
 fn clean_title(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect()
 }
@@ -479,24 +569,12 @@ pub async fn create(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
         return refused(&headers, "", "create");
     }
     let body = body.map(|Json(v)| v).unwrap_or(Value::Null);
-    let id = ulid::Ulid::new().to_string().to_lowercase();
     let now = crate::config::now_f64();
-    let mut m = Map::new();
-    m.insert("title".into(), json!(clean_title(body["title"].as_str().unwrap_or(""))));
-    let provider = body["provider"].as_str().unwrap_or("").trim().to_lowercase();
-    if provider == "codex" {
-        m.insert("provider".into(), json!("codex"));
-    }
-    if let Some(model) = body["model"].as_str().map(str::trim).filter(|s| !s.is_empty() && valid_model(s)) {
-        m.insert("model".into(), json!(model));
-    }
-    match super::work::picked_dir(&body) {
-        Ok(Some(d)) => {
-            m.insert("dir".into(), json!(d));
-        }
-        Ok(None) => {}
+    let mut m = match choices(&body) {
+        Ok(m) => m,
         Err(e) => return bad(StatusCode::BAD_REQUEST, &e),
-    }
+    };
+    m.insert("title".into(), json!(clean_title(body["title"].as_str().unwrap_or(""))));
     if let Some(r) = body["recording"].as_str() {
         if !super::recordings::valid_id(r) {
             return bad(StatusCode::BAD_REQUEST, "recording is not a recording's id");
@@ -507,12 +585,19 @@ pub async fn create(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     m.insert("updated".into(), json!(now));
     let made = super::attribution::origin();
     m.insert("created_by".into(), made.clone());
-    {
+    let id = {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // The draft this message was typed into, when the choices still match:
+        // its provider has booted under that id. Checked and taken under the lock.
+        let id = body["draft"].as_str().filter(|d| {
+            let held = load(d);
+            is_draft(&held) && same_choices(&held, &m)
+        }).map_or_else(|| ulid::Ulid::new().to_string().to_lowercase(), str::to_string);
         if !write(&id, &m) {
             return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not save the chat");
         }
-    }
+        id
+    };
     if let Some(store) = super::crm_email::store() {
         super::attribution::note(&store, "chat", &id, "created", made["by"].as_str().unwrap_or(""), None).await;
     }
@@ -778,8 +863,7 @@ pub(crate) async fn session_route(
     let mut up: Vec<(&str, Value)> = vec![("updated", json!(crate::config::now_f64()))];
     // An untitled chat is named by its first message (computed, no model call).
     if meta_str(&m, "title").trim().is_empty() {
-        let first: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
-        up.push(("title", json!(first)));
+        up.push(("title", json!(first_title(&raw_text))));
     }
     update(&id, &up);
     tracing::info!(chat = %id, chars = text.len(), measured = true, n_considered = 1, verdict = "chat_thread_send",
@@ -907,6 +991,7 @@ pub async fn push(State(state): State<AppState>, AxPath(id): AxPath<String>, hea
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/chats", get(list).post(create))
+        .route("/api/chats/warm", post(warm))
         .route("/api/chats/{id}", get(get_one).patch(patch).delete(delete))
         .route("/api/chats/{id}/push", post(push))
 }
@@ -914,6 +999,13 @@ pub fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_is_named_by_its_words_not_by_the_files_it_carried() {
+        assert_eq!(first_title("What is this in the board? @/Users/o/.amux/uploads/bde0-image.png"), "What is this in the board?");
+        assert_eq!(first_title("@/Users/o/.amux/uploads/bde0-image.png"), "Attached files");
+        assert_eq!(first_title("ask @worker about and/or  /slop"), "ask @worker about and/or /slop");
+    }
 
     #[test]
     fn a_chat_key_is_never_a_worker_name_and_round_trips() {

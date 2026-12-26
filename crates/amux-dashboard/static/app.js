@@ -16366,7 +16366,7 @@ function _homeRenderList() {
       attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"', menu: _homeMore('outcome', o.id) };
   }).concat(_chatx.list.map(c => {
     const at = (c.updated || 0) * 1000, sub = String(c.preview || '').replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
-    return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: c.title || 'New chat', by: c.created_by, find: c.preview || '',
+    return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: _chatTitle(c.title), by: c.created_by, find: (c.title || '') + ' ' + (c.preview || ''),
       line: c.busy ? 'Working since ' + _homeDay(at) : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id) };
   }));
   _homeListHtml(_homeGroupedHtml(items, 'outcomesAll', '_homeRenderList()'));
@@ -16611,20 +16611,26 @@ function _workOpen(name) {
   _homeTerm(name);
 }
 function _homeTerm(name) {
-  const f = document.getElementById('home-term');
   if (name) _home.starting = '';
   if ((_home.term || '') !== name) {
     _home.term = name;
-    const url = name ? '/?peekEmbed=' + encodeURIComponent(name) + '&peekWork=' + encodeURIComponent((_workRows().find(s => s.name === name) || {}).work_title || name) : 'about:blank';
-    // Setting src on a loaded frame adds an entry to the page's own history,
-    // so Back and Forward walked the frame instead of Home (Forward from the
-    // Work list never reopened the worker). replace() swaps the frame's page
-    // without one; the first load (no document yet) still uses src.
-    let swapped = false;
-    try { if (f.contentWindow && f.getAttribute('src')) { f.contentWindow.location.replace(url); swapped = true; } } catch (e) { console.warn('[home] the worker frame was not swapped in place', e); }
-    if (!swapped) f.src = url;
+    _homeTermLoad(name);
   }
   _homePaint();
+}
+// Point the terminal's frame at a worker's page, unless it is already there.
+function _homeTermLoad(name, title) {
+  const f = document.getElementById('home-term');
+  if ((_home.termLoaded || '') === name) return;
+  _home.termLoaded = name;
+  const url = name ? '/?peekEmbed=' + encodeURIComponent(name) + '&peekWork=' + encodeURIComponent(title || (_workRows().find(s => s.name === name) || {}).work_title || name) : 'about:blank';
+  // Setting src on a loaded frame adds an entry to the page's own history,
+  // so Back and Forward walked the frame instead of Home (Forward from the
+  // Work list never reopened the worker). replace() swaps the frame's page
+  // without one; the first load (no document yet) still uses src.
+  let swapped = false;
+  try { if (f.contentWindow && f.getAttribute('src')) { f.contentWindow.location.replace(url); swapped = true; } } catch (e) { console.warn('[home] the worker frame was not swapped in place', e); }
+  if (!swapped) f.src = url;
 }
 function _workMenu(e, name) {
   const s = _workRows().find(x => x.name === name); if (!s) return;
@@ -16865,11 +16871,13 @@ async function _workStartRun(st) {
   }
   live.say = 'Starting ' + ((st.engine || {}).provider ? _PROVIDER_LABELS[st.engine.provider] || st.engine.provider : 'Claude Code'); live.name = name;
   _homeRenderWork();
-  // Shown once Claude Code is up, not while its shell is still loading.
-  for (let n = 0; n < 45; n++) {
+  // The terminal's page loads behind the notice while Claude Code starts, so the
+  // two waits overlap. Shown once Claude Code is up, not while its shell is loading.
+  if (_home.starting === st.id && !_home.term && !window.matchMedia('(max-width: 760px)').matches) _homeTermLoad(name, title);
+  for (let n = 0; n < 150; n++) {
     const s = await _homeJson('/api/work/' + encodeURIComponent(name) + '?tail=0');
     if (s.ok && s.v.status && s.v.status !== 'starting') { title = s.v.title || title; break; }
-    await new Promise(res => setTimeout(res, 1000));
+    await new Promise(res => setTimeout(res, 300));
   }
   _workStartsSave(_workStarts().filter(x => x.id !== st.id));
   delete _workStartLive[st.id];
@@ -16894,7 +16902,7 @@ function _workStartPane() {
   const el = document.getElementById('home-chat-body');
   if (!st) { if (_home.mode === 'work' && el.innerHTML) el.innerHTML = ''; return false; }
   const live = _workStartLive[st.id] || {}, id = escJs(st.id);
-  const html = '<div class="home-starting" role="status">' + (st.text ? '<div class="chat-msg chat-user"><div class="chat-bubble">' + esc(st.text) + '</div></div>' : '')
+  const html = '<div class="home-starting" role="status">' + (st.text ? _chatBubble('user', _chatAttached(st.text).html + esc(_chatAttached(st.text).text)) : '')
     + (live.failed ? '<div class="home-starting-say failed">Not started: ' + esc(live.failed) + '</div><div class="home-card-actions"><button type="button" class="btn primary" onclick="_workStartRun(_workStarts().find(x=>x.id===\'' + id + '\'))">Try again</button><button type="button" class="btn" onclick="_workStartCancel(\'' + id + '\')">Edit it</button></div>'
       : '<div class="home-starting-say">' + _amuxLoader('sm') + esc(live.say || 'Opening a terminal') + '</div>') + '</div>';
   if (el.innerHTML !== html) el.innerHTML = html;
@@ -18560,7 +18568,7 @@ function _draftSave(session, text) {
   _draftPersist(session, record);
   _draftSyncInputs(session, text);
   _draftRoomPush(session, text);
-  if (previous.t !== text) _typingPing(session, !!text);
+  if (previous.t !== text) { _typingPing(session, !!text); if (text) _chatWarm(session); }
   return record.rev;
 }
 
@@ -23533,6 +23541,8 @@ const _chat = { name: null, host: 'peek-body', es: null, messages: [], streaming
 // conversation is now saved as `chat_<name>` under the same index, cap and
 // eviction, and painted from the cache when the server cannot be reached.
 const _CHAT_CACHE_MSGS = 200;
+// A chat opens on its newest messages; earlier ones load as you scroll up to them.
+const _CHAT_PAGE = 60;
 async function _chatCacheSave(name, messages) {
   if (!name || !Array.isArray(messages)) return;
   const kept = messages.slice(-_CHAT_CACHE_MSGS);
@@ -23890,7 +23900,8 @@ function _chatUnmount(onlyHost) {
   _chat.onRelease = null; _chat.holdUntil = 0;
   _chat.es = null; _chat.name = null; _chat.messages = []; _chat.streaming = null; _chat.gen++;
   _chat.cursor = ''; _chat.stick = true; _chat.unseen = false; _chat.raf = 0; _chat.onScroll = null; _chat.live = null;
-  _chat.loadedAt = 0; _chat.offlineNote = ''; _chat.pendingShown = 0; _chat.renderedHtml = '';
+  _chat.loadedAt = 0; _chat.offlineNote = ''; _chat.pendingShown = 0; _chat.parts = null; _chat.foot = '';
+  _chat.more = undefined; _chat.loadingEarlier = false; _chat.background = []; _chat.shown = undefined; _chat.painting = false;
   clearTimeout(_chat.retryTimer); clearTimeout(_chat.graceTimer);
   _chat.retryTimer = 0; _chat.graceTimer = 0; _chat.downSince = 0; _chat.attempts = 0;
   if (_peekChatPaintSkips && typeof _peekPollBeacon === 'function') {
@@ -23916,7 +23927,7 @@ async function _chatLoad(name) {
   const gen = _chat.gen;
   let d;
   try {
-    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/chat?limit=200');
+    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/chat?limit=' + _CHAT_PAGE);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     d = await r.json();
   } catch (e) {
@@ -23934,17 +23945,52 @@ async function _chatLoad(name) {
   // (_chatRecovered on its first message) or reschedules it (onerror).
   clearTimeout(_chat.retryTimer); _chat.retryTimer = 0;
   _chat.offlineNote = '';
-  _chat.messages = d.messages || [];
+  _chatTakeHistory(d);
   _chatCacheSave(name, _chat.messages);
   _chat.busy = !!d.busy; _chat.queued = d.queued || 0; _chat.terminalOpen = !!d.terminal_open;
   _chat.queue = Array.isArray(d.queue) ? d.queue : [];
   _chat.streaming = d.streaming && d.streaming.turn_id ? _chatNewTurn(d.streaming) : null;
+  _chat.shown = _chat.streaming ? _chat.streaming.text.length : 0;   // what is already written shows at once
   _chat.loadedAt = Date.now();
   // The snapshot matches this cursor exactly; the stream resumes from it.
   const reconnect = !_chat.es || d.cursor !== _chat.cursor;
   _chat.cursor = d.cursor || '';
   _chatRender();
   if (reconnect) _chatConnect(name);
+}
+
+// The newest page, with earlier messages already on the page kept above it when the
+// two meet. A message that did not change stays the same object, so its bubble is kept.
+function _chatTakeHistory(d) {
+  const fresh = d.messages || [], had = new Map(_chat.messages.filter(m => m.id).map(m => [m.id, m]));
+  const first = fresh.length ? fresh[0].id : 0;
+  const older = first && had.has(first) ? _chat.messages.filter(m => m.id && m.id < first) : [];
+  if (!older.length || _chat.more === undefined) _chat.more = !!d.has_more;
+  _chat.messages = older.concat(fresh.map(m => {
+    const was = had.get(m.id);
+    return was && was.role === m.role && was.text === m.text && was.error === m.error ? was : m;
+  }));
+  _chat.background = d.background || [];
+}
+async function _chatEarlier() {
+  const name = _chat.name, first = _chat.messages.find(m => m.id);
+  if (!name || !_chat.more || _chat.loadingEarlier || !first) return;
+  _chat.loadingEarlier = true;
+  try {
+    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/chat?limit=' + _CHAT_PAGE + '&before=' + first.id);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (_chat.name !== name) return;
+    const body = _chatBody(), below = body ? body.scrollHeight - body.scrollTop : 0;
+    const have = new Set(_chat.messages.map(m => m.id));
+    _chat.messages = (d.messages || []).filter(m => !have.has(m.id)).concat(_chat.messages);
+    _chat.more = !!d.has_more;
+    _chatRender();
+    // What you were reading stays where it was; the page grew above it.
+    if (body && !_chat.stick) body.scrollTop = body.scrollHeight - below;
+  } catch (e) {
+    if (_chat.name === name) showToast('Earlier messages did not load: ' + e.message, 'error');
+  } finally { _chat.loadingEarlier = false; }
 }
 
 // A live turn in the server's Assembly shape (a snapshot, or a fresh turn).
@@ -23978,31 +24024,69 @@ function _chatApply(a, ev) {
   }
 }
 
+// ONE WAY TO LISTEN TO A CHAT. Every surface that follows a chat lane (the worker
+// Chat tab, Home's chats, a chat worker, Converse) opens its stream here.
+// `h.cursor()` is asked at open; `h.live(es)` says whether the caller still wants it.
+function _chatStream(key, h) {
+  const at = h.cursor();
+  const es = new EventSource(_authUrl(API + '/api/sessions/' + encodeURIComponent(key) + '/chat/stream' + (at ? '?after=' + encodeURIComponent(at) : '')));
+  es.onmessage = ev => {
+    if (!h.live(es)) return;
+    let m; try { m = JSON.parse(ev.data); } catch (e) { console.warn('[chat] a stream event was not JSON', e); return; }
+    h.event(m);
+  };
+  es.onerror = () => {
+    if (!h.live(es)) return;
+    try { es.close(); } catch (e) {}
+    h.down();
+  };
+  return es;
+}
+
+// THE NEXT TURN STARTS WHILE YOU TYPE (server: api/chat_worker/warm.rs). Starting
+// the provider is most of the wait for a first word, so the first keystroke in a
+// chat's box asks for it. Asked again at most every 30 s of typing; the server ends
+// one nobody used. A new Home chat has no id yet, so the server makes one for it.
+const _chatWarmAt = {};
+function _chatWarm(target, now) {
+  let key = String(target || ''), fresh = false;
+  if (key.startsWith(_HOME_FILES)) {
+    if (_home.mode === 'work' || _home.open) return;
+    key = _chatx.open ? _chatxKey(_chatx.open) : ''; fresh = !key;
+  } else if (!/@(chat|converse|thread)$/.test(key) && _workerRenderer(key) !== 'chat') return;
+  const parts = fresh ? { ..._homeEngineParts(), ..._homeDirParts() } : null;
+  const slot = key || 'new:' + JSON.stringify(parts);
+  if (!now && Date.now() - (_chatWarmAt[slot] || 0) < 30000) return;
+  if (navigator.onLine === false) return;
+  _chatWarmAt[slot] = Date.now();
+  fetch(API + (fresh ? '/api/chats/warm' : '/api/sessions/' + encodeURIComponent(key) + '/chat/warm'), { method: 'POST',
+    headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(parts || {}), _skipOutbox: true, _background: true })
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      if (d && d.draft) _chatx.draft = d.draft;
+      if (d && d.warm === 'busy') _chatWarmAt[slot] = 0;   // asked again once its reply is done
+    }).catch(e => console.warn('[chat] the next turn was not started early', e));
+}
+
 let _chatRetries = 0;
 let _chatLastData = 0;
 let _chatWatchdog = 0;
 function _chatConnect(name) {
   if (_chat.es) { try { _chat.es.close(); } catch (e) {} }
   _chat.es = null;
-  const q = _chat.cursor ? '?after=' + encodeURIComponent(_chat.cursor) : '';
-  const es = new EventSource(_authUrl(API + '/api/sessions/' + encodeURIComponent(name) + '/chat/stream' + q));
-  _chat.es = es;
   _chatLastData = Date.now();
   _chatStartWatchdog(name);
-  es.onmessage = (ev) => {
-    if (_chat.es !== es || _chat.name !== name) return;
-    _chatLastData = Date.now();
-    if (_chat.downSince) _chatRecovered(name);
-    _chatRetries = 0;
-    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-    _chatOnEvent(name, m);
-  };
-  es.onerror = () => {
-    if (_chat.es !== es || _chat.name !== name) return;
-    try { es.close(); } catch (e) {}
-    if (_chat.es === es) _chat.es = null;
-    _chatScheduleReconnect(name, 'stream_error');
-  };
+  _chat.es = _chatStream(name, {
+    cursor: () => _chat.cursor,
+    live: es => _chat.es === es && _chat.name === name,
+    event: m => {
+      _chatLastData = Date.now();
+      if (_chat.downSince) _chatRecovered(name);
+      _chatRetries = 0;
+      _chatOnEvent(name, m);
+    },
+    down: () => { _chat.es = null; _chatScheduleReconnect(name, 'stream_error'); },
+  });
 }
 
 // INTERMITTENT CONNECTIVITY (owner, 2026-11-27: "We need better handling of
@@ -24107,6 +24191,7 @@ function _chatOnEvent(name, m) {
     if (!_chat.messages.some(x => x.turn_id === m.turn_id && x.role === 'user'))
       _chat.messages.push({ role: 'user', text: m.text, turn_id: m.turn_id, origin: m.origin, ts: m.ts, msg_id: m.msg_id });
     _chat.streaming = _chatNewTurn({ turn_id: m.turn_id });
+    _chat.shown = 0;
     _chat.busy = true;
     _chat.queued = m.waiting || 0;
     _chatQueueApply(m);
@@ -24120,8 +24205,21 @@ function _chatOnEvent(name, m) {
     _chatCacheSave(name, _chat.messages);
     _chatRender();
     _chatxTurnEnded(name);
+    const box = document.getElementById('peek-cmd-input');
+    if (box && box.value.trim() && !(_chat.queue || []).length) _chatWarm(name, true);   // typed while it answered
     return;
   }
+  // More from a turn that had ended: a background job it was waiting on finished
+  // (server: api/chat_worker/background.rs).
+  if (m.type === 'followup') {
+    if (m.message && !_chat.messages.some(x => x.turn_id === m.message.turn_id && x.role === 'assistant'))
+      _chat.messages.push(Object.assign({ ts: Date.now() / 1000 }, m.message));
+    _chatCacheSave(name, _chat.messages);
+    _chatRender();
+    _chatxTurnEnded(name);
+    return;
+  }
+  if (m.type === 'background') { _chat.background = m.turns || []; _chatRender(); _chatxTurnEnded(name); return; }
   if (m.type === 'queued') { _chat.queued = m.waiting || 0; _chatQueueApply(m); _chatRender(); return; }
   if (m.type === 'terminal') { _chat.terminalOpen = !!m.open; _chatRender(); return; }
   if (m.type === 'stopped') { _chat.streaming = null; _chat.busy = false; _chat.queued = 0; _chat.queue = []; _chatRender(); _chatxTurnEnded(name); return; }
@@ -24181,6 +24279,7 @@ function _chatMount(name, host) {
         return;
       }
       _chat.stick = atBottom;
+      if (body.scrollTop < 300 && !atBottom) _chatEarlier();
       if (atBottom && _chat.unseen) { _chat.unseen = false; _chatJumpPill(); }
     };
     body.addEventListener('scroll', _chat.onScroll, { passive: true });
@@ -24200,6 +24299,9 @@ function _chatRefresh(name) {
   // During an outage the reconnect timer owns the retries. Loading here too
   // repainted the chat on every poll tick, so Retry now moved under the tap.
   if (_chat.downSince) return Promise.resolve();
+  // A stream that is up (it pings every 10 s) already brought everything; reading the
+  // whole conversation again every 15 s only cost the phone its battery.
+  if (_chat.es && !_chat.terminalOpen && Date.now() - _chatLastData < 12000) return Promise.resolve();
   if (Date.now() - _chat.loadedAt > 15000 && !_chat.streaming) return _chatLoad(name);
   return Promise.resolve();
 }
@@ -24640,6 +24742,32 @@ function _chatLimitHtml(limit) {
   return '<div class="chat-limit">Usage limit reached' + esc(at) + '. amux resumes this worker when it resets.</div>';
 }
 
+// Attached files ride a message as `@/…/.amux/uploads/<id>-name`. You see the
+// picture, or the file's card, and your words without the path (the model still
+// gets it). A kind with no card keeps its link in the text.
+const _CHAT_UPLOAD_RE = /(^|\s)@?((?:~|\/)\S*\/\.amux\/uploads\/\S+)/g;
+function _chatAttached(text) {
+  const shown = [], cards = [];
+  const rest = String(text || '').replace(_CHAT_UPLOAD_RE, (all, pre, path) => {
+    if (_cvImageRefs('@' + path).length) { shown.push('@' + path); return pre; }
+    if (_richKind(path)) { cards.push(path); return pre; }
+    return all;
+  });
+  if (!shown.length && !cards.length) return { html: '', text };
+  let html = shown.length ? _cvThumbsHtml(shown.join(' ')) : '';
+  if (cards.length) {
+    const t = document.createElement('template');
+    t.innerHTML = cards.map(p => '<span class="file-link" data-path="' + esc(p) + '"></span>').join('');
+    html += _richFilesHtml(t.content);
+  }
+  return html ? { html, text: rest.trim() } : { html: '', text };
+}
+// A chat named by its first message reads without the paths that message carried.
+function _chatTitle(title, none) {
+  const t = String(title || '').replace(/(^|\s)@?(?:~|\/(?:Users|home|private|var|tmp))\/\S*/g, '$1').replace(/\s+/g, ' ').trim();
+  return t || (title ? 'Attached files' : none || 'New chat');
+}
+
 function _chatMessageHtml(m) {
   if (m.role === 'user') {
     // A chat delegate's answer arrives as its own message (AMUX-5432).
@@ -24649,11 +24777,11 @@ function _chatMessageHtml(m) {
     const shown = _hasSendTimeStamp(m.text) ? (m.text || '').replace(/^\[[^\]]*\]\s/, '') : (m.text || '');
     // Your own message needs no name; one from amux or a job says who sent it.
     // With several people in one chat, each message says whose it is.
-    const people = new Set(_chat.messages.map(x => x.by && x.by.human).filter(Boolean));
-    const person = who === 'you' && people.size > 1 && m.by ? _madeByText(m.by) : '';
-    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), (who === 'you' ? (person ? esc(person) + ' · ' : '') : esc(who) + ' · ') + _chatTime(m.ts)
+    const files = _chatAttached(shown);
+    const person = who === 'you' && _chatPeople() > 1 && m.by ? _madeByText(m.by) : '';
+    return _chatBubble('user', files.html + (files.text ? _chatLinkify(esc(files.text)).replace(/\n/g, '<br>') : ''), (who === 'you' ? (person ? esc(person) + ' · ' : '') : esc(who) + ' · ') + _chatTime(m.ts)
       + (who === 'you' ? _chatCardChip(shown) : ''),
-      who === 'you' ? 'is-settled' : 'is-relayed');
+      (who === 'you' ? 'is-settled' : 'is-relayed') + (files.html && !files.text ? ' is-files' : ''));
   }
   const head = _chatWorkHtml(m);
   if (m.error) {
@@ -24747,22 +24875,23 @@ function _chatRender(errorText) {
   _bindMdFileLinks(body);
   const s = sessions.find(x => x.name === _chat.name) || {};
   const chatOf = _chatCompanionOf(_chat.name);
-  let html = '';
+  // One entry per child of the log, so only what changed is touched.
+  const parts = [];
   const down = _chat.downSince && !_chat.es && Date.now() - _chat.downSince >= _CHAT_DOWN_GRACE_MS;
   if (down) {
     // One line for the whole outage, in place of the saved-copy note: the
     // conversation below is still the saved one, and it says so.
     const offline = (typeof online !== 'undefined' && !online) || navigator.onLine === false;
-    html += '<div class="chat-offline-note chat-reconnecting" role="status">'
+    parts.push('<div class="chat-offline-note chat-reconnecting" role="status">'
       + (offline ? 'Offline. The chat reconnects when the connection is back.' : 'Connection lost. Reconnecting…')
-      + ' <button type="button" class="chat-retry-now" onclick="_chatReconnect()">Retry now</button></div>';
-  } else if (_chat.offlineNote) html += '<div class="chat-offline-note" role="status">' + esc(_chat.offlineNote) + '</div>';
+      + ' <button type="button" class="chat-retry-now" onclick="_chatReconnect()">Retry now</button></div>');
+  } else if (_chat.offlineNote) parts.push('<div class="chat-offline-note" role="status">' + esc(_chat.offlineNote) + '</div>');
   // NO TWO WRITERS (chat_worker.rs TERMINAL TAB): while the Terminal tab is
   // open it is the worker, and what you send goes to its pane.
-  if (_chat.terminalOpen) html += '<div class="chat-offline-note" role="status">The Terminal tab has this conversation open. '
-    + 'Messages go to the terminal until it exits; then the chat picks it up again.</div>';
-  if (errorText && !_chat.downSince) html += '<div class="chat-empty">' + esc(errorText)
-    + ' <button class="btn btn-sm" style="margin-top:var(--space-2);" onclick="_chatReconnect()">Retry now</button></div>';
+  if (_chat.terminalOpen) parts.push('<div class="chat-offline-note" role="status">The Terminal tab has this conversation open. '
+    + 'Messages go to the terminal until it exits; then the chat picks it up again.</div>');
+  if (errorText && !_chat.downSince) parts.push('<div class="chat-empty">' + esc(errorText)
+    + ' <button class="btn btn-sm" style="margin-top:var(--space-2);" onclick="_chatReconnect()">Retry now</button></div>');
   // A pending send the server has already recorded is the SAME message: drop
   // it BY msg_id (never by text). The outbox entry outlives the server's copy
   // while its response is in flight or awaiting a receipt, and the Chat tab
@@ -24772,70 +24901,126 @@ function _chatRender(errorText) {
   for (const q of _chat.queue || []) if (q && q.msg_id) recordedIds.add(q.msg_id);
   const pendingSends = _pendingSendsFor(_chat.name).filter(p => !p.msg_id || !recordedIds.has(p.msg_id));
   if (!_chat.messages.length && !_chat.streaming && !errorText && !pendingSends.length && !(_chat.queue || []).length && !_chat.downSince) {
-    html += '<div class="chat-empty">' + (/@thread$/.test(_chat.name || '') || chatOf || s.running
+    parts.push('<div class="chat-empty">' + (/@thread$/.test(_chat.name || '') || chatOf || s.running
       ? '<div class="chat-empty-title">What should we work on?</div>' : '') + (/@thread$/.test(_chat.name || '')
       ? 'Ask anything. Mention a worker with @name; attach files with the clip.'
       : chatOf
       ? 'Ask anything about ' + esc(chatOf) + '\u2019s work below.'
       : s.running
       ? 'No messages yet. Say something below.'
-      : 'This chat worker is stopped. Sending a message starts it.') + '</div>';
+      : 'This chat worker is stopped. Sending a message starts it.') + '</div>');
   }
-  for (const m of _chat.messages) html += _chatMessageHtml(m);
+  if (_chat.more) parts.push('<div class="chat-earlier"><button type="button" class="btn btn-sm" onclick="_chatEarlier()">Earlier messages</button></div>');
+  for (const m of _chat.messages) parts.push(_chatMessageKept(m));
+  if ((_chat.background || []).length) parts.push('<div class="chat-background" role="status"><span class="chat-tool-icon" aria-hidden="true"></span>Still working in the background. The rest of the answer will appear here.</div>');
   // Messages sent while offline, shown in the conversation where they will
   // land (a coding worker shows them only in the pending pill).
-  for (const p of pendingSends) html += _chatPendingBubble(p);
-  const full = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
-    + '<div class="chat-queued-slot">' + (_chat.queued > 0 ? '<div class="chat-queued">' + _chat.queued + ' message'
-      + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml() + '</div>' + _chatSuggestHtml() + '</div>'
-    + '<button type="button" class="chat-jump" hidden onclick="_chatJumpToLatest()">Latest &#x2193;</button>';
+  for (const p of pendingSends) parts.push(_chatPendingBubble(p));
+  const foot = (_chat.queued > 0 ? '<div class="chat-queued">' + _chat.queued + ' message' + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml();
+  const suggest = _chatSuggestHtml();
   // THE THREAD STAYS WHERE THE READER LEFT IT (owner, 2026-12-20: "Worker Chat
-  // gets buggy it scrolls up for some reason"). The 15 s re-sync and every
-  // queued, terminal or retry event rebuilt the whole thread, which closed any
-  // tool card or thought the reader had opened, so the page under them got
-  // shorter and the view moved. An unchanged thread is now left alone; a
-  // changed one keeps the open cards open and the scroll position unless the
-  // reader is following the bottom.
+  // gets buggy it scrolls up for some reason"). Every event used to rebuild the
+  // whole thread, which closed any tool card the reader had opened and moved the
+  // page under them, and cost a full Markdown pass over every message. Now a
+  // message whose HTML did not change keeps its element, open cards and all.
   const log = body.querySelector(':scope > .chat-log');
-  if (log && _chat.renderedHtml === full) {
-    _chatSuggestSync();
-    if (_chat.streaming && !_chat.live) _chatPaintLive();
-    if (_chat.stick) body.scrollTop = body.scrollHeight;
-    return;
-  }
-  const settledDetails = () => [...body.querySelectorAll('.chat-log details')].filter(d => !d.closest('.chat-live-slot'));
-  const open = log ? settledDetails().map(d => d.open) : [];
-  const top = body.scrollTop;
-  // A work row opened while the reply was being written stays open when the
-  // reply is done, and through a re-render in the middle of it.
+  const kept = _chat.parts, top = body.scrollTop;
   const liveRow = body.querySelector('.chat-live-slot .chat-work[open]');
   const liveTurn = liveRow ? liveRow.dataset.turn : '';
-  body.innerHTML = full;
-  _chat.renderedHtml = full;
-  if (open.some(Boolean)) settledDetails().forEach((d, i) => { if (open[i]) d.open = true; });
-  _chat.live = null;
+  const sameLive = !!_chat.live && !!_chat.streaming && _chat.live.turn_id === _chat.streaming.turn_id && document.contains(_chat.live.root);
+  let changed = false;
+  if (log && kept && log.children.length >= kept.length + 2 && log.children[kept.length].classList.contains('chat-live-slot')) {
+    let a = 0, z = 0;
+    while (a < kept.length && a < parts.length && kept[a] === parts[a]) a++;
+    while (z < kept.length - a && z < parts.length - a && kept[kept.length - 1 - z] === parts[parts.length - 1 - z]) z++;
+    changed = a + z < Math.max(kept.length, parts.length);
+    if (changed) {
+      const at = log.children[kept.length - z], gone = [...log.children].slice(a, kept.length - z);
+      const t = document.createElement('template');
+      t.innerHTML = parts.slice(a, parts.length - z).join('');
+      gone.forEach(e => e.remove());
+      log.insertBefore(t.content, at);
+    }
+    const slot = log.querySelector(':scope > .chat-live-slot'), queue = log.querySelector(':scope > .chat-queued-slot');
+    if (!sameLive && slot.firstChild) { slot.innerHTML = ''; changed = true; }
+    if (_chat.foot !== foot) { queue.innerHTML = foot; changed = true; }
+    const chips = log.querySelector(':scope > .chat-suggest');
+    if ((_chat.suggest || '') !== suggest) { if (chips) chips.remove(); if (suggest) log.insertAdjacentHTML('beforeend', suggest); changed = true; }
+  } else {
+    body.innerHTML = '<div class="chat-log">' + parts.join('') + '<div class="chat-live-slot"></div><div class="chat-queued-slot">' + foot + '</div>' + suggest + '</div>'
+      + '<button type="button" class="chat-jump" hidden onclick="_chatJumpToLatest()">Latest &#x2193;</button>';
+    changed = true;
+  }
+  _chat.parts = parts; _chat.foot = foot; _chat.suggest = suggest;
+  if (!sameLive) _chat.live = null;
   _chatSuggestSync();
-  if (_chat.streaming) _chatPaintLive();
+  if (_chat.streaming && !_chat.live) _chatPaintLive();
+  // A work row opened while the reply was being written stays open when it is done.
   if (liveTurn) for (const w of body.querySelectorAll('.chat-work')) if (w.dataset.turn === liveTurn) w.open = true;
   if (_chat.stick) body.scrollTop = body.scrollHeight;
-  else if (log) {
+  else if (log && changed) {
     body.scrollTop = top;
     const moved = Math.round(body.scrollTop - top);
     if (moved && typeof _peekPollBeacon === 'function') _peekPollBeacon('chat-rerender-moved', _chat.name, {
       moved_px: moved, verdict: 'chat_rerender_moved_reader', measured: true, n_considered: 1 });
   }
 }
+// A message's HTML, made again only when something it is drawn from changed: the
+// message itself, or what turns names, cards and paths in it into links.
+const _chatHtmlKept = new WeakMap();
+// How many people wrote in this chat, counted once per change to its messages.
+function _chatPeople() {
+  const n = _chat.messages.length;
+  if (_chat.peopleOf !== _chat.messages || _chat.peopleN !== n) {
+    _chat.people = new Set(_chat.messages.map(x => x.by && x.by.human).filter(Boolean)).size;
+    _chat.peopleOf = _chat.messages; _chat.peopleN = n;
+  }
+  return _chat.people;
+}
+function _chatMessageKept(m) {
+  const sig = [m.text ? m.text.length : 0, m.ts, m.error || '', typeof peekSessionDir === 'string' ? peekSessionDir : '', (sessions || []).length,
+    (typeof boardItems !== 'undefined' && boardItems || []).length, m.role === 'user' ? (_cmdHistory || []).length + '/' + _chatPeople() : _chatReadPhase(_chatReadKey(m))].join('|');
+  const was = _chatHtmlKept.get(m);
+  if (was && was.sig === sig) return was.html;
+  const html = _chatMessageHtml(m);
+  _chatHtmlKept.set(m, { sig, html });
+  return html;
+}
 
 // One paint per frame. A slow device (or a busy one) gets breathing room:
 // when the last paint cost more than two frames, the next waits about twice
 // that long, so scrolling and typing stay responsive while text still flows.
+//
+// TEXT FLOWS, IT DOES NOT JUMP. A model's words arrive in bursts of 20 to 200
+// characters, so painting each burst as it came moved the page in steps. Each frame
+// now shows a share of what has arrived and is not on the page yet (`_chat.shown`),
+// so a burst is spread over about a fifth of a second and the page never falls
+// further behind than that. Reduced motion, and a page in the background, show it all.
+const _CHAT_REVEAL_MS = 90;
+function _chatRevealStep(dt) {
+  const st = _chat.streaming;
+  if (!st) return false;
+  const len = st.text.length;
+  if (_chat.shown === undefined || _chat.shown > len || document.hidden || _chatCalm.matches) { _chat.shown = len; return false; }
+  const left = len - _chat.shown;
+  if (left <= 0) return false;
+  let to = _chat.shown + Math.max(2, Math.ceil(left * (1 - Math.exp(-dt / _CHAT_REVEAL_MS))));
+  if (to < len && /[\ud800-\udbff]/.test(st.text[to - 1])) to++;   // never half an emoji
+  _chat.shown = Math.min(len, to);
+  return _chat.shown < len;
+}
+const _chatCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
 function _chatScheduleLive() {
   if (_chat.raf) return;
   const run = () => requestAnimationFrame(() => {
     _chat.raf = 0;
-    const t = performance.now();
-    _chatPaintLive();
+    const t = performance.now(), dt = Math.min(250, t - (_chat.paintedAt || t - 16));
+    const more = _chatRevealStep(dt);
+    _chat.painting = true;
+    try { _chatPaintLive(); } finally { _chat.painting = false; }
     _chat.paintCost = performance.now() - t;
+    _chat.paintedAt = more ? t : 0;
+    if (more) _chatScheduleLive();
   });
   const cost = _chat.paintCost || 0;
   if (cost > 32) _chat.raf = setTimeout(run, Math.min(cost * 2, 250));
@@ -24979,7 +25164,8 @@ function _chatPaintLive() {
     }
   }
   // Text: freeze newly settled blocks, re-render only the tail.
-  const rest = st.text.slice(L.settledLen);
+  const text = _chat.painting && _chat.shown !== undefined ? st.text.slice(0, Math.max(_chat.shown, L.settledLen)) : st.text;
+  const rest = text.slice(L.settledLen);
   const split = _chatSplitSettled(rest);
   for (const raw of split.settled) {
     const div = document.createElement('div');
@@ -24988,15 +25174,18 @@ function _chatPaintLive() {
     L.md.appendChild(div);   // fades in via CSS: this path runs per block, Motion is kept for per-turn entrances
   }
   if (split.used) L.settledLen += split.used;
-  const tailRaw = st.text.slice(L.settledLen);
+  const tailRaw = text.slice(L.settledLen);
   // remend closes an unfinished fence, link or emphasis for this frame only
   // (Streamdown's healing step), so raw markup never flashes.
   const healed = _chatHoldPartialTable((typeof remend === 'function') ? remend(tailRaw) : tailRaw);
   if (L.tailRaw !== tailRaw) { L.tail.innerHTML = healed ? _chatMarkdown(healed, { live: true }) : ''; L.tailRaw = tailRaw; }
   _chatLiveWork();
-  L.typing.hidden = !!st.text || !L.work.hidden;
-  L.root.classList.toggle('has-text', !!st.text);
-  const phase = st.interrupted ? 'stopping…' : st.phase === 'thinking' ? 'thinking…' : st.phase === 'tool' ? 'running a tool…' : 'responding…';
+  // The answer is complete; only the provider's exit is left (chat_worker.rs).
+  const answered = st.phase === 'answered';
+  L.typing.hidden = !!text || answered || !L.work.hidden;
+  L.root.classList.toggle('has-text', !!text);
+  L.root.classList.toggle('is-answered', answered && text.length === st.text.length);
+  const phase = st.interrupted ? 'stopping…' : st.phase === 'thinking' ? 'thinking…' : st.phase === 'tool' ? 'running a tool…' : answered ? '' : 'responding…';
   if (L.status.textContent !== phase) L.status.textContent = phase;
   if (st.error) { L.err.hidden = false; L.err.textContent = st.error; }
   const lim = _chatLimitHtml(st.limit);
@@ -53106,8 +53295,10 @@ function _mdaiDiffHtml(before, after) {
   });
   return { html: '<div class="mdai-diff mdai-code" role="region" aria-label="Changed lines">' + h + '</div>', add, del };
 }
+// The chat's own bubble (_chatBubble): one look for every conversation in amux.
+function _mdaiBubble(role, html, meta, cls) { return _chatBubble(role, html, meta, 'mdai-msg ' + (role === 'user' ? 'me' : 'ai') + (cls ? ' ' + cls : '')); }
 function _mdaiChatHtml() {
-  let h = '<div class="mdai-chat" id="mdai-chat-log" aria-live="polite">';
+  let h = '<div class="mdai-chat chat-log" id="mdai-chat-log" aria-live="polite">';
   if (_mdaiChatLoadErr) h += '<div class="mdai-err" role="alert">' + esc(_mdaiChatLoadErr) + '</div>';
   if (!_mdaiChat.length && !_mdaiChatBusy) {
     h += '<div class="mdai-empty"><div class="mdai-empty-title">Talk to this node</div><div>Say what you want the output to show. The model rewrites the instruction (and adds a source if it needs one), you see the changed lines, and the node runs again.</div>'
@@ -53115,14 +53306,14 @@ function _mdaiChatHtml() {
   }
   const lastApplied = (() => { for (let k = _mdaiChat.length - 1; k >= 0; k--) if (_mdaiChat[k].changed) return k; return -1; })();
   _mdaiChat.forEach((t, i) => {
-    h += '<div class="mdai-msg me"><div class="mdai-bubble">' + esc(t.message || '') + '</div><div class="mdai-msg-meta">' + (t.ts ? timeAgo(Math.floor(t.ts / 1000)) : '') + '</div></div>';
+    h += _mdaiBubble('user', esc(t.message || ''), t.ts ? timeAgo(Math.floor(t.ts / 1000)) : '');
     if (t.error) {
-      h += '<div class="mdai-msg ai"><div class="mdai-bubble bad" role="alert"><b>Not changed.</b> ' + esc(t.error) + '</div></div>';
+      h += _mdaiBubble('assistant', '<span class="chat-error" role="alert"><b>Not changed.</b> ' + esc(t.error) + '</span>', '', 'is-error');
       return;
     }
     const d = t.changed && !t.truncated ? _mdaiDiffHtml(t.before, t.after) : null;
     const what = [t.body_changed ? 'instruction' : '', t.sources_changed ? 'sources' : ''].filter(Boolean).join(' and ');
-    h += '<div class="mdai-msg ai"><div class="mdai-bubble">' + esc(t.reply || '')
+    h += _mdaiBubble('assistant', _chatMarkdown(t.reply || '')
       + '<div class="mdai-msg-meta">'
       + (t.changed ? '<span class="mdai-pill ok">' + (t.undone ? 'undone' : 'changed ' + esc(what || 'file')) + '</span>' : '<span class="mdai-pill">no change</span>')
       + (d && d.html ? ' <span class="mdai-dim">+' + d.add + ' / -' + d.del + ' lines</span>' : '')
@@ -53132,12 +53323,11 @@ function _mdaiChatHtml() {
       + (i === lastApplied && !t.undone ? '<div class="mdai-row-end mdai-chat-acts">'
         + '<button type="button" class="btn" onclick="_mdaiSetTab(\'preview\')">See output</button>'
         + (_mdaiRunning ? '' : '<button type="button" class="btn" onclick="_mdaiRun({show:true})">Run again</button>')
-        + (t.truncated ? '' : '<button type="button" class="btn" onclick="_mdaiChatUndo(' + i + ')">Undo</button>') + '</div>' : '')
-      + '</div></div>';
+        + (t.truncated ? '' : '<button type="button" class="btn" onclick="_mdaiChatUndo(' + i + ')">Undo</button>') + '</div>' : ''), '');
   });
   if (_mdaiChatBusy) {
-    h += '<div class="mdai-msg me"><div class="mdai-bubble">' + esc(_mdaiChatPending || '') + '</div></div>'
-      + '<div class="mdai-msg ai"><div class="mdai-bubble mdai-chat-wait" role="status"><span class="mdai-spin"></span> Rewriting the node. This can take a minute.</div></div>';
+    h += _mdaiBubble('user', esc(_mdaiChatPending || ''), '')
+      + _mdaiBubble('assistant', '<span class="mdai-chat-wait" role="status"><span class="mdai-spin"></span> Rewriting the node. This can take a minute.</span>', '');
   }
   if (_mdaiChatErr && !(_mdaiChat.length && _mdaiChat[_mdaiChat.length - 1].error === _mdaiChatErr)) h += '<div class="mdai-err" role="alert">' + esc(_mdaiChatErr) + '</div>';
   h += '</div><label class="mdai-check mdai-chat-opt"><input type="checkbox" id="mdai-chat-autorun"' + (_mdaiChatAutoRun() ? ' checked' : '') + ' onchange="_mdaiChatSetAutoRun(this.checked)"> Run the node after each change</label>';
@@ -58813,7 +59003,7 @@ function _chatxRenderHead() {
   if (activeView === 'home') _homeEnginePaint();
   const c = _chatxCur();
   const t = document.getElementById('chatx-title');
-  if (t) { t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open'); t.title = c ? _madeByTitle(c.created_by) : ''; }
+  if (t) { t.textContent = c ? _chatTitle(c.title) : (_chatx.open ? 'Chat' : 'No chat open'); t.title = c ? _madeByTitle(c.created_by) : ''; }
   const pushes = document.getElementById('chatx-pushes');
   if (pushes) {
     const p = (c && c.pushes) || [];
@@ -58843,7 +59033,7 @@ function _chatxOpen(id, quiet) {
   _chatxRenderHead();
   _chatMount(_chatxKey(id), 'chatx-body');
   _chatxFetchCur();
-  if (!quiet) _navVisit('chat', id, (_chatxCur() || {}).title || 'Chat');
+  if (!quiet) _navVisit('chat', id, _chatTitle((_chatxCur() || {}).title, 'Chat'));
   if (window.innerWidth > 760) _homeInput()?.focus({ preventScroll: true });
 }
 // Phone: back from the conversation to the list.
@@ -58852,7 +59042,8 @@ function _chatxBack() {
 }
 async function _chatxNew() {
   try {
-    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ ..._homeEngineParts(), ..._homeDirParts() }), _skipOutbox: true });
+    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ ..._homeEngineParts(), ..._homeDirParts(), draft: _chatx.draft || undefined }), _skipOutbox: true });
+    _chatx.draft = '';
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
     _homeDirUsed(_homeDir());
@@ -95900,11 +96091,11 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     + '</div><button type="button" class="cv-more" aria-label="More actions" onclick="_cvMore(this)">&#x22EF;</button>' : '';
   if (plain) {
     const name = opts.name || p.author_name || '';
-    return '<div class="cv-post' + (p.pending ? ' pending' : '') + '" data-id="' + esc(String(p.id)) + '"' + (opts.from ? ' data-from="' + esc(opts.from) + '"' : '') + '>'
-      + _cvAvatar(name, false, null)
-      + '<div class="cv-post-main"><div class="cv-post-head"><span class="cv-post-who">' + esc(name) + '</span>'
-      + '<span class="cv-post-ts" title="' + esc(t.toLocaleString()) + '">' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</span></div>'
-      + body + '</div></div>';
+    // The chat's bubble, so a request in Home reads like any other chat there.
+    const you = opts.from === 'you';
+    return _chatBubble(you ? 'user' : 'assistant', body, (you ? '' : '<span class="cv-post-who">' + esc(name) + '</span> · ')
+      + '<span class="cv-post-ts" title="' + esc(t.toLocaleString()) + '">' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</span>',
+      'cv-post is-plain' + (p.pending ? ' pending' : ''), ' data-id="' + esc(String(p.id)) + '"' + (opts.from ? ' data-from="' + esc(opts.from) + '"' : ''));
   }
   return '<div class="cv-post' + (p.pending ? ' pending' : '') + '" data-id="' + esc(String(p.id)) + '">' + _cvAvatar(p.author_name, worker, p.author_key) + '<div class="cv-post-main"><div class="cv-post-head">' +
     '<span class="cv-post-who">' + esc(p.author_name) + (mine ? ' <span style="color:var(--dim);font-weight:400">(you)</span>' : '') + '</span>' +
@@ -98330,22 +98521,20 @@ function _vxChatKey(w) { return w + '@converse'; }
 function _vxLinkOpen() {
   const id = _vx.id, key = _vxChatKey(_vx.worker);
   const L = _vx.link = _vx.link || { cursor: '', waiters: {}, byTurn: {}, es: null };
-  const url = API + '/api/sessions/' + encodeURIComponent(key) + '/chat/stream' + (L.cursor ? '?after=' + encodeURIComponent(L.cursor) : '');
-  let es;
-  try { es = new EventSource(_authUrl(url)); } catch (e) { _vxTrack('converse_chat_stream_failed', { error: String(e && e.message || e) }); return; }
-  L.es = es;
-  es.onmessage = ev => {
-    if (_vx.id !== id || L.es !== es) return;
-    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-    if (m.seq && m.epoch) L.cursor = m.epoch + ':' + m.seq;
-    _vxLinkEvent(L, m);
-  };
-  es.onerror = () => {
-    if (L.es !== es) return;
-    try { es.close(); } catch (e) {}
-    L.es = null;
-    if (_vx.id === id && _vx.active) setTimeout(() => { if (_vx.id === id && _vx.active && !L.es) _vxLinkOpen(); }, 1000);
-  };
+  try {
+    L.es = _chatStream(key, {
+      cursor: () => L.cursor,
+      live: es => _vx.id === id && L.es === es,
+      event: m => {
+        if (m.seq && m.epoch) L.cursor = m.epoch + ':' + m.seq;
+        _vxLinkEvent(L, m);
+      },
+      down: () => {
+        L.es = null;
+        if (_vx.active) setTimeout(() => { if (_vx.id === id && _vx.active && !L.es) _vxLinkOpen(); }, 1000);
+      },
+    });
+  } catch (e) { _vxTrack('converse_chat_stream_failed', { error: String(e && e.message || e) }); }
 }
 function _vxLinkEvent(L, m) {
   if (m.type === 'user') {

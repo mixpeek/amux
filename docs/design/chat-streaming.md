@@ -47,7 +47,7 @@ Every event carries `type`, `turn_id`, `seq`, `epoch`. The SSE `id` is
 |---|---|---|
 | `user` | text, origin, ts, waiting | turn start |
 | `meta` | model | claude init |
-| `phase` | phase (`requesting`) | claude status, codex turn.started |
+| `phase` | phase (`requesting`, `answered`) | claude status, codex turn.started; `answered` is the provider's final result |
 | `thinking` | text | thinking_delta, codex reasoning |
 | `delta` | text | text_delta, codex agent_message |
 | `tool_start` | id, name | tool_use block start, codex item.started |
@@ -60,6 +60,8 @@ Every event carries `type`, `turn_id`, `seq`, `epoch`. The SSE `id` is
 | `interrupted` | | owner pressed Stop |
 | `retry` | | stale conversation reset, live view restarts |
 | `done` | message (the persisted row) | turn end |
+| `followup` | message (`follows` names the turn) | a later `result`, once a background job ended (`chat_worker/background.rs`) |
+| `background` | turns | which finished turns are still being waited on |
 | `queued`, `stopped` | | queue and worker lifecycle |
 
 **Resume.** `GET /api/sessions/{name}/chat` returns the live `Assembly` and the
@@ -77,6 +79,10 @@ the UI shows it.
 **One assembler.** `Assembly::apply` (Rust) builds the live snapshot and the
 persisted message; `_chatApply` (app.js) mirrors it. The persisted message holds
 `text`, `thinking`, `tool_calls`, `usage`, `limit`, `interrupted`.
+
+**Starting early.** `POST /api/sessions/{name}/chat/warm` (and `/api/chats/warm` for a chat not
+yet created) boots the next turn's provider while the owner types; see `chat_worker/warm.rs`.
+`AMUX_CHAT_WARM_MAX=0` turns it off.
 
 ## UI
 

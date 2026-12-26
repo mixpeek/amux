@@ -681,8 +681,8 @@
   #peek-body.peek-chat {
     background: var(--bg) !important; color: var(--text) !important;
     font-family: var(--font-ui);
-    white-space: normal; font-size: var(--fs-xl); line-height: 1.5;
-    padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
+    white-space: normal; font-size: var(--fs-2xl); line-height: 1.5;
+    padding: var(--space-4) clamp(var(--space-3), 2vw, var(--space-4)) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
   /* A chat body is not terminal output: in light mode it gets the light palette
      back. body.light .overlay-body keeps the dark palette for ANSI output, so
@@ -700,7 +700,7 @@
      FULL WIDTH (owner, 2026-12-22: "make the chat full width"): the column is
      the whole pane, as the terminal is. */
   .chat-log, .chatx-row-input, .chatx-attach { --chat-column: none; }
-  .chat-log { display: flex; flex-direction: column; gap: var(--space-4); max-width: var(--chat-column); margin: 0 auto; padding-top: var(--space-2); }
+  .chat-log { display: flex; flex-direction: column; gap: var(--space-5); max-width: var(--chat-column); margin: 0 auto; padding-top: var(--space-2); }
   /* The live-reply and queued slots stay in the DOM for the renderer; empty, each still took a 16px flex gap, and on a phone the 32px sat as a blank band under the last reply (owner screenshot, 2026-12-22). */
   .chat-live-slot:empty, .chat-queued-slot:empty { display: none; }
   /* Suggested next message under the newest reply (docs/design/chat-next-suggestion.md): your next words, so they sit on your side; a long one wraps. */
@@ -712,14 +712,33 @@
   .chat-msg { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
   .chat-msg.chat-user { align-self: flex-end; align-items: flex-end; max-width: 75%; }
   .chat-msg.chat-assistant { align-self: stretch; }
-  .chat-bubble { overflow-wrap: anywhere; min-width: 0; max-width: 100%; color: var(--text); line-height: 1.625; }
-  .chat-user .chat-bubble { padding: var(--space-2-5) var(--space-4); border-radius: var(--radius-3xl);
+  /* READING RHYTHM (owner, 2026-12-25: "chat ux with formatting, padding etc. look at
+     how chatgpt/claude do it"). As they set it: 16px text on a 1.65 line, a clear
+     gap between paragraphs, headings that stand off what is above them and sit close
+     to what they name, list items with air, tables ruled only between rows. The same
+     rules draw a reply while it streams and after, so nothing moves when it ends. */
+  .chat-bubble { overflow-wrap: anywhere; min-width: 0; max-width: 100%; color: var(--text); font-size: var(--fs-2xl); line-height: 1.65; }
+  .chat-user .chat-bubble { padding: var(--space-2-5) var(--space-4); border-radius: var(--radius-3xl); line-height: 1.5;
     background: color-mix(in srgb, var(--text) 7%, var(--bg)); border: 1px solid transparent; }
   /* A worker's name sits on its own tint over the bubble's, which left the accent at 4.0 to 1. */
   .chat-user .chat-bubble .md-worker-link { color: color-mix(in srgb, var(--accent) 75%, var(--text)); }
-  .chat-bubble p { margin: 0 0 var(--space-2); } .chat-bubble p:last-child { margin-bottom: 0; }
+  .chat-bubble p { margin: 0 0 var(--space-3-5); } .chat-bubble > p:last-child, .chat-bubble :is(li, blockquote) > p:last-child { margin-bottom: 0; }
+  .chat-bubble blockquote { margin: 0 0 var(--space-3-5); padding: 0 0 0 var(--space-4); border-left: 3px solid var(--border); color: var(--dim); }
+  .chat-bubble hr { border: none; border-top: 1px solid var(--border); margin: var(--space-6) 0; }
+  .chat-bubble strong { font-weight: 600; }
   .chat-bubble pre { overflow-x: auto; max-width: 100%; white-space: pre; }
-  .chat-bubble ol, .chat-bubble ul { padding-left: 1.5em; margin: var(--space-1) 0 var(--space-2); }
+  .chat-bubble ol, .chat-bubble ul { padding-left: 1.625em; margin: 0 0 var(--space-3-5); }
+  .chat-bubble li { margin: var(--space-1) 0; padding-left: var(--space-0-5); } .chat-bubble li::marker { color: var(--dim); }
+  .chat-bubble li > :is(ul, ol) { margin: var(--space-1) 0; }
+  .chat-bubble > :is(ul, ol):last-child { margin-bottom: 0; }
+  /* What you attached, above your words. */
+  .chat-user .chat-bubble .cv-thumbs { margin: 0 0 var(--space-2); justify-content: flex-end; }
+  .chat-user .chat-bubble .rich-files { margin: 0 0 var(--space-2); }
+  .chat-user.is-files .chat-bubble { background: none; padding: 0; } .chat-user.is-files .chat-bubble > * { margin: 0; }
+  .chat-earlier { align-self: center; }
+  /* A reply whose background job is still running. */
+  .chat-background { display: flex; align-items: center; gap: var(--space-2); color: var(--dim); font-size: var(--fs-lg); }
+  .chat-background .chat-tool-icon { background: none; border: 2px solid var(--accent); border-right-color: transparent; animation: chat-spin 0.8s linear infinite; }
   .chat-meta { font-size: var(--fs-xs); color: var(--dim); margin-top: var(--space-1); min-height: 22px; display: flex; align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
   .chat-user .chat-meta { padding: 0 var(--space-1); }
   .chat-meta-more { white-space: pre; }
@@ -731,7 +750,7 @@
   }
   .chat-msg.is-error .chat-bubble { border: 1px solid var(--red); border-radius: var(--radius-xl); padding: var(--space-2) var(--space-3); }
   /* What a reply did, on one line. */
-  .chat-work { margin-bottom: var(--space-2); font-size: var(--fs-md); color: var(--dim); min-width: 0; }
+  .chat-work { margin-bottom: var(--space-2-5); font-size: var(--fs-lg); color: var(--dim); min-width: 0; }
   .chat-work[hidden] { display: none; }
   .chat-work > summary { display: flex; align-items: center; gap: var(--space-1-5); min-height: 28px; cursor: pointer; list-style: none; min-width: 0; }
   .chat-work > summary::-webkit-details-marker { display: none; }
@@ -756,6 +775,7 @@
     display: flex; align-items: center; gap: var(--space-1-5); min-height: 44px; padding: 0 var(--space-2-5); cursor: pointer;
     list-style: none; font-size: var(--fs-base); color: var(--dim); min-width: 0;
   }
+  @media (hover: hover) and (pointer: fine) { .chat-tool > summary { min-height: var(--space-8); } }
   .chat-tool > summary::-webkit-details-marker { display: none; }
   .chat-tool-name { font-weight: 600; color: var(--text); flex-shrink: 0; }
   .chat-tool-sum { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -786,11 +806,14 @@
     content: ''; display: inline-block; width: 0.45em; height: 1em; margin-left: var(--space-0-5); vertical-align: text-bottom;
     background: var(--accent); border-radius: 1px; animation: chat-caret 1s steps(2, start) infinite;
   }
+  .is-streaming.is-answered .md-tail *::after, .is-streaming.is-answered .md-tail::after { content: none !important; }
+  .is-streaming.is-answered .chat-stop { visibility: hidden; }
   .is-streaming.has-text .chat-typing { display: none; }
   .chat-typing[hidden] { display: none; }
   @keyframes chat-caret { to { visibility: hidden; } }
-  .md-blk > :last-child, .md-tail > :last-child { margin-bottom: 0; }
-  .md-blk { margin-bottom: var(--space-2); animation: chat-blk-in 0.25s ease-out; }
+  /* A finished block keeps its own margins, the ones it has once the reply is done. */
+  .md-tail > :last-child, .md-settled:has(+ .md-tail:empty) > .md-blk:last-child > :last-child { margin-bottom: 0; }
+  .md-blk { animation: chat-blk-in 0.25s ease-out; }
   @keyframes chat-blk-in { from { opacity: 0.35; } to { opacity: 1; } }
   .chat-meta .chat-stop {
     margin-left: var(--space-1-5); min-height: 32px; padding: 0 var(--space-3); border-radius: var(--radius-3xl); border: 1px solid var(--border);
@@ -805,6 +828,7 @@
   .chat-jump[hidden] { display: none; }
   @media (prefers-reduced-motion: reduce) {
     .chat-tool.is-running .chat-tool-icon, .chat-thinking.is-live > summary, .chat-work.is-live .chat-work-label,
+    .chat-background .chat-tool-icon,
     .is-streaming.has-text .md-tail *::after, .is-streaming.has-text .md-tail::after, .md-blk { animation: none; }
   }
   .chat-empty, /* Chat offline parity: the saved-conversation note and offline sends. */
@@ -820,7 +844,7 @@
   .chat-typing i { width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--dim); animation: chat-dot 1.2s infinite ease-in-out; }
   .chat-typing i:nth-child(2) { animation-delay: 0.15s; } .chat-typing i:nth-child(3) { animation-delay: 0.3s; }
   @keyframes chat-dot { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
-  @media (max-width: 600px) { .chat-msg.chat-user { max-width: 88%; } .chat-work > summary { min-height: 44px; } .chat-meta-more { display: none; } #peek-body.peek-chat { padding: var(--space-2-5) var(--space-2); } }
+  @media (max-width: 600px) { .chat-msg.chat-user { max-width: 88%; } .chat-work > summary { min-height: 44px; } .chat-meta-more { display: none; } #peek-body.peek-chat { padding: var(--space-3); } }
   /* Mobile hit area: expanded to ~32px, NOT the 44px the css-mobile rule asks
      for, and that is a deliberate deviation rather than an oversight. 44px-tall
      pills would push the task label and preview below the fold on a 375px card,
@@ -9091,19 +9115,21 @@ select.input { height:var(--control-height); }
 .chat-bubble pre { max-width: 100%; overflow-x: auto; }
 .chat-bubble .table-scroll { max-width: 100%; overflow-x: auto; }
 .chat-bubble a[href^="streamdown:"], .chat-bubble a:not([href]) { color: inherit; text-decoration: none; pointer-events: none; }
-.chat-bubble pre { background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 12%, transparent); border-radius: var(--radius-md); padding: var(--space-2) var(--space-2-5); font-size: var(--fs-md); line-height: 1.45; }
-.chat-bubble :not(pre) > code { background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 14%, transparent); border-radius: var(--radius-sm); padding: 1px var(--space-1); font-size: 0.88em; }
-.chat-bubble table { border-collapse: collapse; margin: var(--space-1-5) 0; font-size: var(--fs-lg); }
-.chat-bubble th, .chat-bubble td { border: 1px solid var(--border); padding: var(--space-1) var(--space-2); text-align: left; vertical-align: top; }
+.chat-bubble pre { background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 12%, transparent); border-radius: var(--radius-lg); padding: var(--space-3); margin: 0 0 var(--space-3-5); font-size: var(--fs-lg); line-height: 1.55; }
+.chat-bubble :not(pre) > code { background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 14%, transparent); border-radius: var(--radius-md); padding: 0.12em 0.36em; font-size: 0.875em; }
+.chat-bubble table { border-collapse: collapse; margin: var(--space-1) 0 var(--space-3-5); font-size: var(--fs-xl); line-height: 1.5; }
+.chat-bubble th, .chat-bubble td { border: none; border-bottom: 1px solid var(--border); padding: var(--space-2) var(--space-6) var(--space-2) 0; text-align: left; vertical-align: top; }
+.chat-bubble tr > :last-child { padding-right: 0; } .chat-bubble tbody tr:last-child td { border-bottom: none; }
 /* The bubble wraps with overflow-wrap:anywhere, which lets a table cell's
    minimum width fall to one character: on a phone a table's first column came
    out one letter wide ("W o r k er", 2026-09-29). Cells break only between
    words; a table wider than the bubble scrolls sideways in .table-scroll. */
 .chat-bubble th, .chat-bubble td { overflow-wrap: normal; word-break: normal; min-width: 4ch; }
 .chat-bubble .table-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.chat-bubble th { background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 8%, transparent); }
-.chat-bubble h1, .chat-bubble h2, .chat-bubble h3 { margin: var(--space-1) 0 var(--space-1-5); line-height: 1.25; }
-.chat-bubble h1 { font-size: var(--fs-3xl); } .chat-bubble h2 { font-size: var(--fs-3xl); } .chat-bubble h3 { font-size: var(--fs-2xl); }
+.chat-bubble th { font-weight: 600; border-bottom-color: color-mix(in srgb, var(--text) 25%, var(--border)); }
+.chat-bubble :is(h1, h2, h3, h4) { margin: var(--space-6) 0 var(--space-2); line-height: 1.3; font-weight: 600; }
+.chat-bubble h1 { font-size: var(--fs-5xl); } .chat-bubble h2 { font-size: var(--fs-4xl); } .chat-bubble h3 { font-size: var(--fs-3xl); margin-top: var(--space-5); } .chat-bubble h4 { font-size: var(--fs-2xl); margin-top: var(--space-4); }
+.chat-bubble > :is(h1, h2, h3, h4):first-child, .chat-work + :is(h1, h2, h3, h4), .chat-live-md > .md-settled > .md-blk:first-child > :is(h1, h2, h3, h4):first-child, .md-settled:empty + .md-tail > :is(h1, h2, h3, h4):first-child { margin-top: 0; }
 
 /* Worker Shell tab: shell schedules run on this machine; their output streams here. */
 .peek-shell-panel { padding: var(--space-2-5) var(--space-3); gap: var(--space-2-5); overflow-y: auto; }
@@ -9491,9 +9517,9 @@ body.light .bd-answer-head { color: var(--orange); }
 
 /* Chat copy buttons (owner, 2026-10-08) and room below a code block for its
    scrollbar, which sat on the next paragraph's first line. */
-.chat-code { position:relative; margin:var(--space-1-5) 0 var(--space-3); border:1px solid var(--border); border-radius:var(--radius-lg); overflow:hidden; background:color-mix(in srgb, var(--text) 4%, transparent); }
-.chat-code pre, .chat-bubble .chat-code pre { margin:0; padding:var(--space-2-5) var(--space-3) var(--space-3); border-radius:0; background:none; overflow-x:auto; }
-.chat-code-head { display:flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-1) 0 var(--space-3); min-height:28px; }
+.chat-code { position:relative; margin:var(--space-1) 0 var(--space-4); border:1px solid var(--border); border-radius:var(--radius-lg); overflow:hidden; background:color-mix(in srgb, var(--text) 4%, transparent); }
+.chat-code pre, .chat-bubble .chat-code pre { margin:0; padding:var(--space-2) var(--space-4) var(--space-4); border-radius:0; background:none; overflow-x:auto; }
+.chat-code-head { display:flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-1-5) 0 var(--space-4); min-height:var(--space-8); }
 .chat-code-lang { flex:1; min-width:0; font-size:var(--fs-xs); color:var(--dim); }
 /* The theme's own colours: the file viewer's palette is for its dark page only. */
 .chat-code code.hljs { color:var(--text); background:none; padding:0; }
@@ -11130,14 +11156,8 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .mdai-chatbar[hidden] { display: none; }
 .mdai-chatbar textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; line-height: 1.4; font-size: var(--fs-xl); }
 .mdai-chatbar .btn { min-height: 44px; min-width: 64px; }
-.mdai-chat { display: flex; flex-direction: column; gap: var(--space-2-5); }
-.mdai-msg { display: flex; flex-direction: column; gap: var(--space-0-5); max-width: 92%; }
-.mdai-msg.me { align-self: flex-end; align-items: flex-end; }
-.mdai-msg.ai { align-self: flex-start; align-items: stretch; width: 92%; }
-.mdai-bubble { border: 1px solid var(--border); border-radius: var(--radius-2xl); padding: var(--space-2) var(--space-3); font-size: var(--fs-lg); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; background: var(--bg); display: flex; flex-direction: column; gap: var(--space-1-5); }
-.mdai-msg.me .mdai-bubble { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-.mdai-bubble.bad { color: var(--red); border-color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); display: block; }
-.mdai-chat-wait { flex-direction: row; align-items: center; color: var(--dim); }
+.mdai-msg .chat-bubble { font-size: var(--fs-xl); }
+.mdai-chat-wait { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--dim); }
 .mdai-msg-meta { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; font-size: var(--fs-xs); color: var(--dim); white-space: normal; }
 .mdai-diff-wrap > summary { cursor: pointer; font-size: var(--fs-base); color: var(--accent); min-height: 32px; display: flex; align-items: center; }
 .mdai-diff { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; font-size: var(--fs-sm); line-height: 1.5; max-height: 360px; overflow-y: auto; white-space: pre-wrap; }
@@ -11150,8 +11170,6 @@ details.settings-fold:not([open]) > summary { margin-bottom: 0; }
 .mdai-chat-opt { font-size: var(--fs-base); color: var(--dim); min-height: 44px; }
 @media (max-width: 600px) {
   .mdai-chatbar { padding: var(--space-1-5) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom)); }
-  .mdai-msg, .mdai-msg.ai { max-width: 100%; width: 100%; }
-  .mdai-msg.me { width: auto; max-width: 92%; }
   .mdai-chat-acts .btn { min-height: 44px; }
 }
 /* A short window keeps its height for the node; the composer shows on the Chat tab only. */
@@ -12873,7 +12891,9 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-thread-title { font-weight: 600; font-size: var(--fs-3xl); min-width: 0; overflow-wrap: anywhere; }
 .home-receipt { color: var(--dim); font-size: var(--fs-lg); margin-bottom: var(--space-3); line-height: 1.6; }
 .home-link { background: none; border: none; padding: var(--space-1) 0; color: var(--accent); font: inherit; cursor: pointer; min-height: 32px; }
-.home-msgs { display: flex; flex-direction: column; gap: var(--space-3); }
+.home-msgs { display: flex; flex-direction: column; gap: var(--space-5); }
+.cv-post.is-plain { display: flex; padding: 0; margin: 0; } .cv-post.is-plain:hover { background: none; }
+.cv-post.is-plain .cv-post-body { font-size: inherit; line-height: inherit; margin: 0; }
 .home-typing { color: var(--dim); }
 .home-typing span { animation: home-dot 1.2s infinite; } .home-typing span:nth-child(2) { animation-delay: .2s; } .home-typing span:nth-child(3) { animation-delay: .4s; }
 @keyframes home-dot { 0%, 60%, 100% { opacity: .2; } 30% { opacity: 1; } }
@@ -14454,8 +14474,8 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .chatx-more-wrap { position: relative; flex-shrink: 0; }
 .chatx-more-menu { top: calc(100% + 6px); bottom: auto; }
 .chatx-more-menu button[hidden] { display: none; }
-.chatx-body { flex: 1; min-height: 0; overflow-y: auto; font-family: var(--font-ui); white-space: normal; font-size: var(--fs-xl); line-height: 1.5;
-  padding: var(--space-3); background: var(--bg); color: var(--text); }
+.chatx-body { flex: 1; min-height: 0; overflow-y: auto; font-family: var(--font-ui); white-space: normal; font-size: var(--fs-2xl); line-height: 1.5;
+  padding: var(--space-4) clamp(var(--space-3), 2vw, var(--space-4)); background: var(--bg); color: var(--text); }
 .chatx-composer { position: relative; padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); }
 .chatx-row-input { display: flex; align-items: flex-end; gap: var(--space-1-5); }
 .chatx-input { flex: 1; min-width: 0; margin: 0; resize: none; max-height: 40vh; min-height: 44px; font-size: var(--fs-lg); }
@@ -14484,7 +14504,7 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .home-dir > span { display: none; }   /* the search box keeps its room; the folder is in the label */
   .home-dir.set { border-color: var(--accent); color: var(--accent); }
   .chatx-pushes { display: none; }
-  .chatx-body { padding: var(--space-2-5) var(--space-2); }
+  .chatx-body { padding: var(--space-3); }
   .chatx-input { font-size: var(--fs-2xl); }
 }
 

@@ -628,8 +628,8 @@ test('MDAI chat: the page shows the exchange and the changed lines, runs again, 
     await ta.fill(ASK);
     await send.click();
     await expect(page.locator('#mdai-overlay .mdai-tab[data-tab=chat]')).toHaveClass(/active/);
-    await expect(page.locator('#mdai-chat-log .mdai-msg.me .mdai-bubble').first()).toHaveText(ASK);
-    await expect(page.locator('#mdai-chat-log .mdai-msg.ai .mdai-bubble').first()).toContainText('Added a Lifecycle column');
+    await expect(page.locator('#mdai-chat-log .mdai-msg.me .chat-bubble').first()).toHaveText(ASK);
+    await expect(page.locator('#mdai-chat-log .mdai-msg.ai .chat-bubble').first()).toContainText('Added a Lifecycle column');
     expect(posts[0].message).toBe(ASK);
     expect(typeof posts[0].base_mtime_ms, 'the edit is pinned to the version on screen').toBe('number');
     await expect(ta, 'the box clears after a send').toHaveValue('');
@@ -670,7 +670,7 @@ test('MDAI chat: the page shows the exchange and the changed lines, runs again, 
     refuse = true;
     await ta.fill('add the board as a source');
     await ta.press('Enter');
-    await expect(page.locator('#mdai-chat-log .mdai-bubble.bad')).toContainText('cannot hold');
+    await expect(page.locator('#mdai-chat-log .mdai-msg.is-error .chat-bubble')).toContainText('cannot hold');
     await expect(ta, 'a failed message can be sent again').toHaveValue('add the board as a source');
     expect(runs, 'a refused edit does not start a run').toBe(1);
     expect(await readFile(s.file, 'utf8')).toBe(NODE);
@@ -704,10 +704,10 @@ test('MDAI chat: a reply slower than the 15s write bound still lands, once, with
     await page.locator('#mdai-chat-input').fill(ASK);
     await page.locator('#mdai-chat-send').click();
     await expect(page.locator('#mdai-chat-send')).toHaveText('Working…');
-    await expect(page.locator('#mdai-chat-log .mdai-msg.ai .mdai-bubble').first()).toContainText('already covers lifecycle work', { timeout: 30_000 });
+    await expect(page.locator('#mdai-chat-log .mdai-msg.ai .chat-bubble').first()).toContainText('already covers lifecycle work', { timeout: 30_000 });
     await expect(page.locator('#mdai-overlay')).not.toContainText('could not be reached');
     // Turn times are milliseconds; read as seconds every turn said "just now".
-    await expect(page.locator('#mdai-chat-log .mdai-msg.me .mdai-msg-meta').first()).toHaveText('2h ago');
+    await expect(page.locator('#mdai-chat-log .mdai-msg.me .chat-meta').first()).toHaveText('2h ago');
     const queued = await page.evaluate(() => JSON.parse(localStorage.getItem('amux_offline_queue') || '[]')
       .filter((q: any) => String(q.url || '').includes('/api/mdai/chat')).length);
     expect(queued, 'no chat left in the offline outbox').toBe(0);
@@ -775,7 +775,7 @@ test('MDAI chat: a real server edits the file through the model and the next run
     await openNode(page, s.file);
     await page.locator('#mdai-chat-input').fill(ASK);
     await page.locator('#mdai-chat-send').click();
-    await expect(page.locator('#mdai-chat-log .mdai-msg.ai .mdai-bubble').first()).toContainText('Added a Lifecycle column', { timeout: 60_000 });
+    await expect(page.locator('#mdai-chat-log .mdai-msg.ai .chat-bubble').first()).toContainText('Added a Lifecycle column', { timeout: 60_000 });
 
     // The model saw the file and the request, and the server wrote a file the engine reads.
     expect(api.chatPrompts.length).toBe(1);
@@ -804,7 +804,7 @@ test('MDAI chat: a real server edits the file through the model and the next run
     // The conversation is kept: a reload reads it back from the server.
     await openNode(page, s.file);
     await page.locator('#mdai-overlay .mdai-tab[data-tab=chat]').click();
-    await expect(page.locator('#mdai-chat-log .mdai-msg.me .mdai-bubble').first()).toHaveText(ASK);
+    await expect(page.locator('#mdai-chat-log .mdai-msg.me .chat-bubble').first()).toHaveText(ASK);
     await page.screenshot({ path: info.outputPath('mdai-chat-real.png') });
   } finally {
     await cleanup('restore MDAI prefs', () => Promise.all([s.pref('mdai_root', s.prior[0]), s.pref('mdai_api_base', s.prior[1])]), info);

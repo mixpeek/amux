@@ -625,7 +625,9 @@ async fn read(State(state): State<AppState>, headers: HeaderMap, Path(name): Pat
         return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
     }
     let tail: usize = q.get("tail").and_then(|t| t.parse().ok()).unwrap_or(4000).min(200_000);
-    let text = sv::plain_transcript(&name).await;
+    // `tail=0` asks for the state alone (a page waiting for its start does, over
+    // and over), so the conversation is not rendered to be thrown away.
+    let text = if tail == 0 { String::new() } else { sv::plain_transcript(&name).await };
     let skip = text.chars().count().saturating_sub(tail);
     let signals = sv::boundary_signals(&state, Some(&name)).await;
     let mut v = row(&state, &name, &env, signals.as_ref());

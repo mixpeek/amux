@@ -1200,6 +1200,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_chatEarlier": {
+      "kind": "command._chatEarlier",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_chatInterrupt": {
       "kind": "command._chatInterrupt",
       "feedback_required": true,
@@ -1298,6 +1304,12 @@
     },
     "_chatUnmount": {
       "kind": "command._chatUnmount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatWarm": {
+      "kind": "command._chatWarm",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
