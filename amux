@@ -11404,6 +11404,16 @@ _land_slot_scan() {
 #     stopped and its ticket left unjudged (land_precheck_released_bound). Bound 3
 #     still applies, and the slot is not given back. With no slot held the
 #     variable is unset.
+#  5. A precheck that runs out of time does not come back ahead of the line
+#     (mixpeek-cicd, 2026-12-26: timeouts took 76% of the slots' time at 11Z and
+#     12Z, and each went back in as a recheck ahead of every first precheck). After
+#     one timeout (rc 142, or 145 after a release) a commit waits behind every
+#     ticket that has had none, for AMUX_LAND_UNJUDGED_MAX_S at most. A second one
+#     is final: the ticket goes on unjudged at once (land_precheck_timeout_final).
+#     Every run is a line in ~/.amux/locks/precheck-runs, kept about a day, so the
+#     count outlives a re-exec and a second land of the same commit. When timeouts
+#     took over half of the slots' last hour, one line an hour says so
+#     (land_precheck_livelock).
 # The holder's batch precheck runs while it holds main, so it takes no slot
 # and waits on no memory (that would stall the whole queue); bound 3 applies.
 _land_guard_level() { # ok | strained | critical | unknown, from the installed guard
@@ -11425,6 +11435,38 @@ print(g.classify(g.host_sample(), (b or {}).get('resources') or {})[0] if b else
 PY
 }
 
+_land_pc_runs() { printf '%s\n' "$HOME/.amux/locks/precheck-runs"; }
+_land_pc_timeouts() { # <sha>: how many of its prechecks timed out in the last day
+  local _f; _f="$(_land_pc_runs)"
+  [ -n "$1" ] && [ -f "$_f" ] || { echo 0; return 0; }
+  awk -v s="$1" -v c="$(( $(date +%s) - 86400 ))" '$5 == s && $3 == 1 && $1 >= c { n++ } END { print n + 0 }' "$_f" 2>/dev/null || echo 0
+}
+# _land_pc_record <me> <log> <sha> <seconds a slot was held> <seconds since it was
+# given back> <1 when it timed out>
+_land_pc_record() {
+  local _f _now _n="${AMUX_LAND_PRECHECK_SLOTS:-3}" _r _s _mark _last _late _used _k
+  _f="$(_land_pc_runs)"; _now=$(date +%s)
+  mkdir -p "${_f%/*}" 2>/dev/null || return 0
+  printf '%s %s %s %s %s\n' "$(( _now - $5 ))" "$4" "$6" "$1" "$3" >> "$_f" 2>/dev/null || return 0
+  if [ "$(wc -l < "$_f")" -gt 4000 ]; then tail -n 2000 "$_f" > "$_f.$$" && mv -f -- "$_f.$$" "$_f"; fi
+  case "$_n" in ''|*[!0-9]*) _n=3 ;; esac
+  [ "$6" = 1 ] && [ "$_n" -gt 0 ] || return 0
+  # Share of what the slots could give in the hour, so a quiet hour with one slow
+  # check is no livelock. Runs still going are not in it yet.
+  _r="$(awk -v now="$_now" -v n="$_n" '{ a = $1 - $2; if (a < now - 3600) a = now - 3600; d = $1 - a; if (d <= 0) next
+      used += d; if ($3 == 1) { late += d; k++ } } END { printf "%d %d %d %d\n", 100 * late / (n * 3600), late, used, k }' "$_f" 2>/dev/null)" || return 0
+  _s="${_r%% *}"; [ "${_s:-0}" -gt 50 ] || return 0
+  _mark="${_f%/*}/precheck-livelock"; _last="$(readlink "$_mark" 2>/dev/null || echo 0)"
+  [ $(( _now - _last )) -ge 3600 ] || return 0
+  if [ -L "$_mark" ]; then mv -f -- "$_mark" "$_mark.$$" 2>/dev/null && rm -f -- "$_mark.$$" || return 0; fi
+  ln -s "$_now" "$_mark" 2>/dev/null || return 0
+  read -r _s _late _used _k <<< "$_r"
+  _land_pc_say "$2" "$1" "WARN prechecks that ran out of time took ${_s}% of the last hour of the $_n precheck slots: $_k run(s), ${_late}s of the ${_used}s in use (verdict=land_precheck_livelock share_pct=$_s timeouts=$_k timeout_s=$_late used_s=$_used)"
+}
+_land_pc_final() { # <me> <log> <phase> <sha> <timeouts>: no more tries; the ticket goes on unjudged
+  _LAND_PC_FINAL=1; AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED
+  _land_pc_say "$2" "$1" "WARN the precheck of $(git rev-parse --short "$4") has timed out $5 times, so it is not tried again and the ticket goes on unjudged ($3, verdict=land_precheck_timeout_final timeouts=$5)"
+}
 _land_pc_slot_dir() { printf '%s\n' "$HOME/.amux/locks/precheck-slots"; }
 # _land_pc_is_head: 0 when this process is a queued waiter whose ticket heads
 # its queue (cmd_land's q and tname, read through bash's dynamic scope). The
@@ -11495,11 +11537,12 @@ _land_pc_say() {
   printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$2" "$3" >> "$1"
   printf 'amux land: %s\n' "$3" >&2
 }
-# _land_precheck_admit <me> <log> <phase>: wait out a critical machine (to a
+# _land_precheck_admit <me> <log> <phase> [<sha>]: wait out a critical machine (to a
 # bound), then take one of the machine's precheck slots. Sets _LAND_PC_SLOT.
 # rc 3: new land code was installed while it waited; the caller leaves the
 # precheck unmeasured so the waiter's poll re-execs (verdict=
-# land_precheck_wait_upgraded). The waits poll every AMUX_LAND_PRECHECK_POLL_S
+# land_precheck_wait_upgraded). rc 4: a commit that timed out before waited behind
+# first prechecks for its whole bound; it too stays unmeasured. The waits poll every AMUX_LAND_PRECHECK_POLL_S
 # (default 30): each poll forks a dozen times and the guard read starts a
 # python, and at 5 s some 40 waiting prechecks were a share of the 255 forks a
 # second and 69% system CPU on 12-07 (desktop cpu RCA 20261207-143710). The
@@ -11584,6 +11627,10 @@ _land_precheck_admit() {
   # A priority ticket is wait--<ts>-<pid>: the second '-' sorts below the '0'
   # of both other forms, so it is first in line; priorities keep arrival order.
   [ "$_prio" = 1 ] && _pfx="wait--"
+  # '9' sorts behind the '0' every first precheck's time starts with: a commit that
+  # has timed out goes behind them, whoever sent it (PRECHECK BOUNDS 5).
+  local _late=0 _dl=$(( ${_uj_since:-$t0} + ${AMUX_LAND_UNJUDGED_MAX_S:-3600} ))
+  if [ "$(_land_pc_timeouts "${4:-}")" -gt 0 ]; then _late=1; _pfx="wait-9-"; fi
   # WORKER PRIORITY (owner, 2026-12-25), the same bounded head start as the line for main.
   # On 2026-12-26 a High worker's lands stood here in arrival order, one for 66 minutes, so
   # its place in the line for main never mattered.
@@ -11616,8 +11663,8 @@ _land_precheck_admit() {
         [ ! -L "$f" ] || continue
         if ln -s "$mine" "$f" 2>/dev/null; then
           _LAND_PC_SLOT="$f"; _land_pc_wait_drop
-          [ -z "$said" ] || _land_pc_say "$log" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck') (verdict=land_precheck_slot_taken)"
-          [ "$_prio" != 1 ] || _land_pc_say "$log" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s as a granted --priority land, ahead of every other waiter (verdict=land_precheck_priority_first)"
+          [ -z "$said" ] || _land_pc_say "$log" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck'; [ "$_late" = 0 ] || printf ', behind first prechecks after a timeout') (verdict=land_precheck_slot_taken)"
+          [ "$_prio" != 1 ] || [ "$_late" = 1 ] || _land_pc_say "$log" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s as a granted --priority land, ahead of every other waiter (verdict=land_precheck_priority_first)"
           return 0
         fi
       done
@@ -11629,6 +11676,10 @@ _land_precheck_admit() {
     if _land_pc_upgraded; then
       _land_pc_say "$log" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)"
       _land_pc_wait_drop; return 3
+    fi
+    if [ "$_late" = 1 ] && [ "$(date +%s)" -ge "$_dl" ]; then
+      _land_pc_say "$log" "$me" "$phase precheck stops waiting: it timed out before, and no slot came free of first prechecks in time; this run stays unmeasured (verdict=land_precheck_late_gives_up)"
+      _land_pc_wait_drop; return 4
     fi
     [ "$said" = "$place/$live_w" ] || _land_pc_say "$log" "$me" "$phase precheck waits at place $place of $live_w in line: $free of $n precheck slot(s) free, held by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done)$([ -n "$said" ] || printf '; amux land --status lists the line') (verdict=land_precheck_slot_wait)"
     said="$place/$live_w"; sleep "$poll"
@@ -11721,6 +11772,7 @@ _land_precheck() {
   local remote="$1" branch="$2" tip="$3" me="$4" log="$5" phase="${6:-enqueue}" chk top out rc t0 full budget="${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}"
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
   git fetch -q "$remote" "$branch" 2>/dev/null || true
+  _LAND_PC_FINAL=""
   local _pc_chk _pc_tmp
   _land_precheck_resolve "$remote/$branch"
   chk="$_pc_chk"
@@ -11741,12 +11793,22 @@ _land_precheck() {
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "WARN $phase precheck unmeasured: the range $(git rev-parse --short "$_pc_base")..$(git rev-parse --short "$_pc_tip") is $_pc_n commits (over ${AMUX_LAND_PRECHECK_MAX_RANGE:-300}); the base is suspect, so nothing is refused on it and the gate still runs" >> "$log"
     return 0
   fi
-  local _adm=0
-  _land_precheck_admit "$me" "$log" "$phase" || _adm=$?
-  if [ "$_adm" = 3 ]; then
-    AMUX_LAND_UNJUDGED="unmeasured: new land code installed while it waited"; export AMUX_LAND_UNJUDGED
+  local _adm=0 _to _held=0 _back=0 _slot=0 _late=0
+  _to="$(_land_pc_timeouts "$_pc_tip")"
+  if [ "$_to" -ge 2 ]; then
+    [ -z "$_pc_tmp" ] || rm -rf -- "${_pc_tmp:?}"
+    _land_pc_final "$me" "$log" "$phase" "$_pc_tip" "$_to"; return 0
+  fi
+  _land_precheck_admit "$me" "$log" "$phase" "$_pc_tip" || _adm=$?
+  if [ "$_adm" = 3 ] || [ "$_adm" = 4 ]; then
+    [ -z "$_pc_tmp" ] || rm -rf -- "${_pc_tmp:?}"
+    AMUX_LAND_UNJUDGED="unmeasured: new land code installed while it waited"
+    [ "$_adm" = 3 ] || AMUX_LAND_UNJUDGED="unmeasured: timed out before, then no precheck slot in time"
+    [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" != 0 ] || AMUX_LAND_UNJUDGED=""
+    export AMUX_LAND_UNJUDGED
     return 0
   fi
+  [ -z "${_LAND_PC_SLOT:-}" ] || _slot=1
   t0=$(date +%s); rc=0
   _LAND_PC_REL=""
   [ -z "${_LAND_PC_SLOT:-}" ] || _LAND_PC_REL="$(mktemp -d "${TMPDIR:-/tmp}/amux-pc-slot.XXXXXX" 2>/dev/null)" || _LAND_PC_REL=""
@@ -11754,6 +11816,12 @@ _land_precheck() {
     _AMUX_PC_SLOT="${_LAND_PC_REL:+$_LAND_PC_SLOT}" _AMUX_PC_OWNER="$(readlink "${_LAND_PC_SLOT:-/dev/null}" 2>/dev/null)" _AMUX_PC_SAY="$log" _AMUX_PC_WHO="$me" _AMUX_PC_PHASE="$phase" _AMUX_PC_T0="$t0" \
     AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
   _land_precheck_release
+  if [ "$_slot" = 1 ]; then
+    _held=$(( $(date +%s) - t0 )); local _re='land_precheck_slot_released lane=[^ ]* held_s=([0-9]+)'
+    if [[ "$out" =~ $_re ]]; then _back=$(( _held - BASH_REMATCH[1] )); _held="${BASH_REMATCH[1]}"; fi
+  fi
+  case "$rc" in 142|145) [ "$(_land_precheck_verdict "$rc" "$out")" != unmeasured ] || _late=1 ;; esac
+  _land_pc_record "$me" "$log" "$_pc_tip" "$_held" "$_back" "$_late" || true
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
   # A plain grep for the line: _grep_all prints nothing, so until 2026-12-26 a
   # memory stop reached land.log as a line with no words.
@@ -11785,6 +11853,11 @@ _land_precheck() {
       if [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" = 0 ]; then
         AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); queued anyway, the gate still runs every leg. Output: $full" >> "$log"; return 0
+      fi
+      _to="$(_land_pc_timeouts "$_pc_tip")"
+      if [ "$_late" = 1 ] && [ "$_to" -ge 2 ]; then
+        printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out). Output: $full" >> "$log"
+        _land_pc_final "$me" "$log" "$phase" "$_pc_tip" "$_to"; return 0
       fi
       AMUX_LAND_UNJUDGED="unmeasured: rc $rc after $(( $(date +%s) - t0 ))s"; export AMUX_LAND_UNJUDGED
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); the ticket waits out of batches until a recheck judges it (verdict=land_precheck_unjudged). Output: $full" >> "$log"; return 0 ;;
@@ -12996,7 +13069,7 @@ _land_status_precheck_line() {
   while read -r w; do
     [ -n "$w" ] || continue
     k=$((k + 1)); pid="${w##*-}"; ts="${w%-*}"; ts="${ts: -12}"
-    case "$w" in wait--*) kind="priority" ;; wait-0-*) kind="recheck" ;; *) kind="first precheck" ;; esac
+    case "$w" in wait--*) kind="priority" ;; wait-0-*) kind="recheck" ;; wait-9-*) kind="recheck after a timeout" ;; *) kind="first precheck" ;; esac
     lane="$(_land_pid_lane "$pid")"
     printf '%3d  %-24s waiting %s min for a precheck slot (pid %s, %s)%s\n' "$k" "$lane" "$(( (now - 10#$ts) / 60 ))" "$pid" "$kind" "$([ "$lane" = "$me" ] && printf '  <- you')"
   done <<< "$waits"
@@ -13475,7 +13548,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-26.88"
+LAND_BEHAVIOR_VERSION="2026-12-26.89"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -18640,6 +18713,7 @@ p.communicate(msg.encode())
   # leads and joins batches from its old place. A refusal takes it out of the
   # queue unlanded (rc 1). Past AMUX_LAND_UNJUDGED_MAX_S (default 3600) it
   # rides unjudged, logged, so a box too loaded to judge never parks a lane.
+  # A commit whose precheck timed out twice rides at once (PRECHECK BOUNDS 5).
   #
   # A QUEUE NOBODY CAN LEAD (mixpeek-meta-worker, 12-07): at load 80 every
   # precheck ran past its budget (rc 142 after ~940 s), so every ticket was
@@ -18698,6 +18772,11 @@ p.communicate(msg.encode())
     done
     return 1
   }
+  _land_uj_final() { # 0 when the recheck just run was the last this commit gets
+    [ -n "${_LAND_PC_FINAL:-}" ] || return 1
+    _land_log "WARN no land precheck judged $(git rev-parse --short "$1") in $_uj_n recheck(s) over $(( $(date +%s) - _uj_since ))s ($_was, then a second timeout); it leads and joins batches unjudged verdict=land_unjudged_rides"
+    _land_ticket; _uj_since=""; _uj_idle_since=""
+  }
   _land_recheck_unjudged() {
     local _s _t0 _was="${AMUX_LAND_UNJUDGED:-}" _gmax="${AMUX_LAND_UNJUDGED_RECHECK_MAX_S:-900}"
     local _rb="${AMUX_LAND_RECHECK_TIMEOUT_S:-}" _skip="${LAND_PRECHECK_SKIP:-}" _rc=0 _lift
@@ -18741,6 +18820,7 @@ p.communicate(msg.encode())
       LAND_PRECHECK_SKIP="$_skip"; export LAND_PRECHECK_SKIP
       _land_skip_slot drop
       _uj_last=$(date +%s)
+      ! _land_uj_final "$_s" || return 0
       if [ "$_rc" != 0 ]; then
         _uj_keep_skip="$_s"
         AMUX_LAND_UNJUDGED="$_was"; export AMUX_LAND_UNJUDGED
@@ -18765,6 +18845,7 @@ p.communicate(msg.encode())
     if AMUX_LAND_PRECHECK_TIMEOUT_S="$_rb" \
          _land_precheck "$remote" "$branch" "$_s" "$me" "$log" recheck; then
       _uj_last=$(date +%s)
+      ! _land_uj_final "$_s" || return 0
       if [ -z "${AMUX_LAND_UNJUDGED:-}" ]; then
         _land_log "the recheck judged $(git rev-parse --short "$_s") in $(( _uj_last - _t0 ))s (recheck $_uj_n, $(( _uj_last - _uj_since ))s after it queued with $_was); it leads and joins batches from its place verdict=land_unjudged_rechecked result=pass"
         _uj_since=""
