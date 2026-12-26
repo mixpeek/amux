@@ -7206,6 +7206,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pipeOpenAt": {
+      "kind": "command._pipeOpenAt",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pipePageLoad": {
       "kind": "command._pipePageLoad",
       "feedback_required": true,
@@ -7214,6 +7220,12 @@
     },
     "_pipePart": {
       "kind": "command._pipePart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pipePrioSet": {
+      "kind": "command._pipePrioSet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

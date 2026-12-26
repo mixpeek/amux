@@ -105,6 +105,48 @@ under its releases.
 
 **Not recorded:** past generated titles, and which part of a message a task covers.
 
+## Priority: one change, from message to production
+
+A change is First, High, Normal or Low, set on its row, its page or its message. **It changes order
+and nothing else.** No check, review, approval or freeze reads it.
+
+One record, the `release_priority` table, keyed by what a rebase leaves alone: the request a commit
+cites, else its patch-id. `~/.amux/pipelines/priority.json` is its copy, for the land scripts. A setting on `MSG-7` covers every commit and land that cites it.
+A place is the arrival less a head start, in `api/pipelines_priority.rs` and
+`scripts/release_priority.py`, held together by `scripts/release-priority-cases.json`.
+
+| | Head start | In words |
+|---|---|---|
+| First | ten years | ahead of everything that waits |
+| High | 6 h | ahead of what arrived in the last 6 hours |
+| Normal | 0 | in order of arrival |
+| Low | -6 h | what arrives in the next 6 hours goes first, and nothing after it, so it cannot starve |
+
+With nothing set on the change, its worker's own priority decides (`docs/design/worker-priority.md`).
+
+| Where it is | What a setting does |
+|---|---|
+| Asked, no commit | the page sends the worker one message for each change of setting |
+| The gate line | read when the change joins. A change already in it is not moved |
+| Waiting for a runner | read on every poll, so it moves at once (`pool_order`, `land_gate.py`) |
+| The queue for main | the server leaves `.place-<pid>` and the waiter renames its own ticket: seconds, no restart. A ticket in a batch that is landing now moves when that batch ends, because the push hook reads consent from it by name. A setting is the grant, so `amux land --priority` is not needed |
+| On main | everything there goes live together. First and High make the builder look at once, and it still waits for main's required checks. Low has no effect |
+
+**Who.** The owner and an admin of the workspace set anything. A worker can lower its own change and
+never raise it, and undoing Low is raising. Each change is logged with who, when, old, new and why
+(`GET /api/pipelines/priority`, `verdict=release_priority_set`).
+
+**A raise needs the server's word.** A worker runs as the same macOS user and can edit the copy or
+leave a marker. So a runner or a waiter for main applies First or High only after
+`GET /api/pipelines/priority?keys=` confirms it, once for each setting. With no answer, or another
+one, it keeps its arrival order and logs it (`land_pool_priority_mismatch`,
+`land_queue_priority_mismatch`, `land_queue_priority_unconfirmed`). Low and Normal need no word. The
+server puts an edited copy back within 10 s (`release_priority_copy_mismatch`). What is left: a
+process that writes the server's database, or `amux land --to-head`, which is open to every worker
+today.
+
+**Not built:** drag to reorder. A place among four words is what the queues can keep.
+
 ## An answer at once
 
 The endpoint gives its last good answer when a new one takes longer than 0.6 s, and reads the new

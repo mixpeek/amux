@@ -1,0 +1,27 @@
+{
+  "why": "Answered the same by scripts/release_priority.py and crates/amux-server/src/api/pipelines_priority.rs.",
+  "settings": {
+    "MSG-1": {"state": "high", "at": 100, "by": "owner"},
+    "MSG-2": {"state": "low", "at": 200, "by": "owner"},
+    "MSG-3": {"state": "first", "at": 50, "by": "owner"},
+    "MSG-4": {"state": "normal", "at": 300, "by": "owner"},
+    "MSG-5": {"state": "loud", "at": 900, "by": "owner"},
+    "abc123": {"state": "high", "at": 10, "by": "owner"}
+  },
+  "cases": [
+    {"keys": [], "state": null},
+    {"keys": ["MSG-9"], "state": null},
+    {"keys": ["MSG-1"], "state": "high", "head_start": 21600},
+    {"keys": ["MSG-1", "MSG-2"], "state": "low", "head_start": -21600, "why": "the newest setting counts"},
+    {"keys": ["MSG-3", "MSG-1"], "state": "high", "head_start": 21600},
+    {"keys": ["MSG-3"], "state": "first", "head_start": 315360000},
+    {"keys": ["MSG-4", "MSG-1"], "state": "normal", "head_start": 0, "why": "normal set by hand is a setting"},
+    {"keys": ["MSG-5"], "state": null, "why": "an unknown word sets nothing"},
+    {"keys": ["abc123"], "state": "high", "head_start": 21600}
+  ],
+  "order": {
+    "why": "arrival in seconds and keys, in the order they are served",
+    "waiting": [["old", 1000, []], ["low", 0, ["MSG-2"]], ["high", 5000, ["MSG-1"]], ["first", 9000, ["MSG-3"]], ["late", 21599, []], ["later", 21601, []]],
+    "served": ["first", "high", "old", "late", "low", "later"]
+  }
+}
