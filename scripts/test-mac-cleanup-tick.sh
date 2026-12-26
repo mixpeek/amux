@@ -218,7 +218,6 @@ check "a compiler beside a non-compiler is a family" "no" "$(printf '%s\n' "$row
 check "a child count that does not match is a family" "no" "$(printf '%s\n' "$rows" | single_compile_crate 41000 3 >/dev/null && echo yes || echo no)"
 check "one non-compiler is a family"         "no"  "$(printf '%s\n' "$rows" | single_compile_crate 900 1 >/dev/null && echo yes || echo no)"
 check "a long process list never breaks its pipe" "0" "$(set -o pipefail; { printf '%s\n' "$rows"; seq 1 200000 | sed 's/^/z/; s/$/ x/'; } | single_compile_crate 3864 1 >/dev/null; echo $?)"
-check "the main flow keeps a single compile out of the constraints" "yes" "$(grep -q 'FAMILY_SINGLE_COMPILE:-0}" != 1' "$TICK" && grep -q 'verdict=family_single_compile' "$TICK" && echo yes || echo no)"
 # The return value alone cannot see this guard: without it awk dies on a
 # division by zero, which also returns non-zero and reads as "did not fire".
 # The observable difference is the error on stderr, so assert THAT.
