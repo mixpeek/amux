@@ -1,0 +1,27 @@
+name: slot-trial
+on:
+  push:
+    branches: ["land-ci/hosted-missed-rust*"]
+permissions:
+  contents: read
+jobs:
+  missed:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        kind: [lib, tests]
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo fallocate -l 12G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2
+          mkdir -p ~/.cargo/bin && curl -LsSf https://get.nexte.st/latest/linux-arm | tar zxf - -C ~/.cargo/bin
+          python3 scripts/missed.py
