@@ -16969,7 +16969,7 @@ own_cpu_group() {
 _land_review_ahead() {
   local d
   [ "$1/$2" = origin/main ] || return 0
-  git show "$1/$2:scripts/land_review.py" 2>/dev/null | grep -q -- '"--ahead"' || return 0
+  git show "$1/$2:scripts/land_review.py" 2>/dev/null | _grep_all -q -- '"--ahead"' || return 0
   d="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-ahead.XXXXXX")" || return 0
   if git archive "$1/$2" scripts 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
     python3 "$d/scripts/land_review.py" --ahead </dev/null 2>/dev/null | sed 's/^/amux land: /' >&2 \

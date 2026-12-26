@@ -26,7 +26,6 @@ use super::AppState;
 
 pub(crate) type No = (StatusCode, String);
 
-const SCRIPT: &str = include_str!("../../../amux-dashboard/static/artifact.js");
 /// The most an app's page is handed at once: the bytes pass through the browser's memory.
 const PAGE_MAX: u64 = 40 * 1024 * 1024;
 
@@ -52,9 +51,12 @@ fn parse(script: &str) -> Option<Kinds> {
 }
 
 static KINDS: LazyLock<Kinds> = LazyLock::new(|| {
-    parse(SCRIPT).unwrap_or_else(|| {
+    // Read as the page is, at run time: compiled in, an edit to the dashboard would
+    // rebuild the server, and a server given another dashboard folder would disagree with it.
+    let script = amux_dashboard::asset("artifact.js").unwrap_or_default();
+    parse(&String::from_utf8_lossy(&script)).unwrap_or_else(|| {
         tracing::error!(verdict = "artifact_kinds_unreadable", measured = true, n_considered = 1,
-            "the kinds table in artifact.js does not parse; no file is an artifact");
+            "artifact.js is missing or its kinds table does not parse; no file is an artifact");
         Kinds { by_ext: HashMap::new(), view: HashMap::new() }
     })
 });

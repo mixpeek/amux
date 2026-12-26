@@ -1505,6 +1505,14 @@ def compose_survives_a_killed_gate(tmp):
             time.sleep(0.1)
         (os.killpg if whole_group else os.kill)(p.pid, sig)
         p.wait()
+        # The gate's gits hold its claim too, and wait() is for the gate alone: until the
+        # last of the group is gone the checkout is rightly taken (main's CI, 2026-12-26).
+        for _ in range(100 if whole_group else 0):
+            try:
+                os.killpg(p.pid, 0)
+            except (ProcessLookupError, PermissionError):
+                break
+            time.sleep(0.1)
         return p.pid
     saved = lg.LOG, os.environ.get("AMUX_LAND_GATE_TREES"), list(lg._held)
     lg.LOG = os.path.join(tmp, "killed.log")
