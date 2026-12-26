@@ -1267,8 +1267,8 @@ def main():
     # ~4.4s, which is not worth paying on every push when it can only change
     # its answer if the push touches a harness, the workflow that wires them,
     # or the baseline that records them.
+    _touch, _touch_read = [], False
     try:
-        _touch = []
         for _line in stdin_text.splitlines():
             _p = _line.split()
             if len(_p) < 4:
@@ -1282,6 +1282,7 @@ def main():
             _r = subprocess.run(["git", "log", "--name-only", "--format="] + _rng,
                                 capture_output=True, text=True, timeout=30)
             _touch.extend(x for x in _r.stdout.splitlines() if x.strip())
+        _touch_read = True
         _relevant = [
             x for x in _touch
             if (x.startswith("scripts/test-") and x.endswith(".sh"))
@@ -1329,12 +1330,15 @@ def main():
             if len(_p) < 4 or _p[1].strip("0") == "":
                 continue
             _heads.append(_p[1])
+            if _touch_read:   # read above, for the harness check; seconds each on a busy Mac
+                continue
             _rng = [_p[1], "--not", "--remotes=origin"]
             if _p[3] != ZERO:
                 _rng.append(_p[3])
             _r = subprocess.run(["git", "log", "--name-only", "--format="] + _rng,
                                 capture_output=True, text=True, timeout=30)
             _touch2.extend(x for x in _r.stdout.splitlines() if x.strip())
+        _touch2 = _touch if _touch_read else _touch2
         _root = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                                capture_output=True, text=True, timeout=10).stdout.strip()
         _skip = lambda k: os.environ.get(k, "").strip().lower() in ("1", "true", "yes", "on")

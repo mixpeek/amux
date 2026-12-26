@@ -54,14 +54,16 @@ for f in scripts/git-hooks/*; do [ -f "$f" ] && strip_comments < "$f" >> "$refs"
 
 unwired=""
 n_total=0
+names=""
 for h in scripts/test-*.sh scripts/test-*.py scripts/test-*.mjs; do
   [ -e "$h" ] || continue
   n_total=$((n_total+1))
-  b=$(basename "$h")
-  grep -qF "$b" "$refs" || unwired="$unwired$b
+  names="$names${h##*/}
 "
 done
-unwired=$(printf '%s' "$unwired" | sed '/^$/d' | sort)
+# One search for all the names. One basename and one grep each was 714 processes, 7 to 14 s
+# on a busy Mac (2026-12-26), inside the push hook while a land held main.
+unwired=$(comm -23 <(printf '%s' "$names" | sort -u) <(LC_ALL=C grep -oE 'test-[A-Za-z0-9_.-]+\.(sh|py|mjs)' "$refs" | sort -u))
 
 [ -f "$BASELINE" ] || : > "$BASELINE"
 known=$(grep -vE '^\s*(#|$)' "$BASELINE" | awk '{print $1}' | sort)
