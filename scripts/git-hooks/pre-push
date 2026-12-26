@@ -962,10 +962,31 @@ def _run_and_end_group(argv, cwd, env, timeout):
         return rc, "".join(text)
 
 
+_LEFTOVERS_KEEPER = []
+
+
+def _keep_leftovers():
+    """Start origin/main's scripts/gate-leftovers.py beside this run, once. It outlives a kill, removes the copies
+    this run left and sweeps those of dead ones."""
+    if _LEFTOVERS_KEEPER:
+        return
+    _LEFTOVERS_KEEPER.append(True)
+    code = _git_show("origin/main", "scripts/gate-leftovers.py")
+    if not code:
+        return
+    try:
+        p = subprocess.Popen([sys.executable, "-", "run", str(os.getpid()), "amux-script-tests-%d-*" % os.getpid()],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, cwd="/")
+        p.communicate(code, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        _audit("script_tests", "verdict=gate_leftovers_not_started why=%s" % type(e).__name__)
+
+
 def _run_script_test(sha, t):
     """One test on a copy of `sha`'s tree: (failure or None, its seconds), with
     no seconds when the tree does not hold it. None: no copy could be made."""
-    tmp = tempfile.mkdtemp(prefix="amux-script-tests-")
+    _keep_leftovers()
+    tmp = tempfile.mkdtemp(prefix="amux-script-tests-%d-" % os.getpid())
     try:
         # On a runner the copy is a checkout, as main's checks have: a repository with its tags,
         # an identity and node_modules. Without them three tests failed here and passed there.

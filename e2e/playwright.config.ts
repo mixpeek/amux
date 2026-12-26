@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import { spawn } from 'child_process';
 import { E2E_ANTHROPIC_KEY, geminiStubPort } from './test-env';
 import { reapStaleTmp } from './tmp-reap';
 
@@ -120,6 +121,14 @@ const homes: Record<string, string> = inheritedHomes
     TARGETS.map((t) => [t.name, fs.mkdtempSync(path.join(os.tmpdir(), `amux-e2e-${t.name}-`))]),
   );
 process.env.AMUX_E2E_HOMES = JSON.stringify(homes);
+// The homes go when this run ends, however it ends: a process of its own waits for that
+// (scripts/gate-leftovers.py). AMUX_E2E_KEEP=1 keeps them to read afterwards.
+if (!inheritedHomes && process.env.AMUX_E2E_KEEP !== '1') {
+  const names = Object.values(homes).flatMap((h) => [path.basename(h), `${path.basename(h)}-user`]);
+  const keeper = spawn('python3', [path.join(__dirname, '..', 'scripts', 'gate-leftovers.py'), 'run', String(process.pid), ...names], { detached: true, stdio: 'ignore' });
+  keeper.on('error', (e) => console.log(`[e2e] this run's temp homes will be left behind: ${e.message} (verdict=gate_leftovers_not_started)`));
+  keeper.unref();
+}
 // Seeded once, by the runner: a worker rewriting server.env would undo what a
 // running spec wrote there.
 for (const home of inheritedHomes ? [] : Object.values(homes)) {

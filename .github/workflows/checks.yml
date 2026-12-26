@@ -456,6 +456,8 @@ jobs:
           ./scripts/test-land-batch-consent.sh
           ./scripts/test-land-no-receipt.sh
           ./scripts/test-land-race.sh
+      - name: a killed gate run's temp folders go, and nobody else's do
+        run: python3 scripts/test-gate-leftovers.py
       - name: amux review names its worker and counts only the exact version
         run: |
           set -uo pipefail
