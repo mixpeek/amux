@@ -537,8 +537,9 @@ if [ "${AMUX_SKIP_RUST_GATE:-}" = "1" ] && echo "$STAGED" | grep -qE '^(crates/.
 # ON A CRITICAL HOST THE COMMIT DOES NOT WAIT FOR A WORKSPACE CLIPPY (2026-12-23,
 # docs/design/set-and-forget-landing.md). That day one commit of three Rust
 # files sat 45 min in this hook: safe-cargo yielded its clippy to land gates at
-# load 88 to 130. The land gate and CI's rust.yml run the same lints and block
-# the land on them, so the commit records the deferral and goes through.
+# load 88 to 130. CI's rust.yml runs the same lints on main, after the
+# land: the land gate compiles and tests but does not lint, so a denial found there turns
+# main red. The commit records the deferral and goes through.
 # AMUX_PRECOMMIT_RUST_AT_CRITICAL=run keeps the local run; AMUX_PRECOMMIT_PRESSURE
 # pins the reading (tests). An unreadable pressure runs the check as before.
 elif echo "$STAGED" | grep -qE '^(crates/.*\.rs|Cargo\.(toml|lock))$' \
@@ -550,7 +551,7 @@ try:
     print(p.get("level", "") if p.get("measured") else "")
 except Exception:
     print("")' 2>/dev/null)}" = critical ]; then
-  echo "amux: the host is critical, so this commit's cargo clippy is left to the land gate and CI, which block the land on it (verdict=precommit_rust_deferred_critical). AMUX_PRECOMMIT_RUST_AT_CRITICAL=run runs it here." >&2
+  echo "amux: the host is critical, so this commit's cargo clippy does not run here. The land gate does not run it either: main's rust workflow does, after the land (verdict=precommit_rust_deferred_critical). AMUX_PRECOMMIT_RUST_AT_CRITICAL=run runs it here." >&2
   mkdir -p "$HOME/.amux/logs" 2>/dev/null && printf '%s verdict=precommit_rust_deferred_critical session=%s files=%s\n' \
     "$(date -u +%FT%TZ)" "${AMUX_SESSION:-?}" "$(echo "$STAGED" | grep -cE '^(crates/.*\.rs|Cargo\.(toml|lock))$')" >> "$HOME/.amux/logs/precommit.log" 2>/dev/null || true
 # NOR BEHIND A LONG BUILD LINE (owner, 2026-12-26: "remove all blockers"). That
