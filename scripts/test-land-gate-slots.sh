@@ -222,24 +222,24 @@ unset AMUX_LAND_GATE_SLOTS
 # 7. What counts as light, judged by the gate's own rules.
 WT="$(cd "$(dirname "$AM")" && pwd)"
 w() { (cd "$WT" && AMUX_LAND_GATE_PRESSURE="${PRESSURE:-ok}" AMUX_LAND_GATE_PREBUILT_SERVER="${SRV:-/bin/sh}" python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
-for f in e2e/a.spec.ts docs/no-such-note.md scripts/no-such-script.sh .github/workflows/checks.yml; do
+for f in e2e/no-test-names-this.spec.ts docs/no-such-note.md scripts/no-such-script.sh .github/workflows/checks.yml; do
   [ "$(w "$f")" = light ] && ok "light: $f" || bad "$f reads $(w "$f")"
 done
 # amux and scripts/land_gate.py are read by Rust tests, and frustrations.md is compiled
 # into the server, so their gate builds.
 for f in amux scripts/land_gate.py frustrations.md crates/amux-server/src/api/board.rs crates/amux-dashboard/static/app.js crates/amux-server/migrations/1.sql Cargo.lock .cargo/config.toml rust-toolchain.toml; do
-  [ "$(w e2e/a.spec.ts "$f")" = build ] && ok "build: a test beside $f" || bad "$f reads $(w e2e/a.spec.ts "$f")"
+  [ "$(w e2e/no-test-names-this.spec.ts "$f")" = build ] && ok "build: a test beside $f" || bad "$f reads $(w e2e/no-test-names-this.spec.ts "$f")"
 done
 [ "$(w)" = build ] && ok "build: no files to judge" || bad "no files read light"
 [ "$(SRV=/nonexistent w docs/x.md)" = build ] && ok "build: no built server to borrow" || bad "light with no server"
 # 7b. The CI line (docs/design/set-and-forget-landing.md): at critical load a
 # gate that would compile compiles nothing here, and a light one stays light.
 [ "$(PRESSURE=critical w crates/amux-server/src/api/board.rs)" = ci ] && ok "ci: a crate change on a critical host" || bad "critical crate reads $(PRESSURE=critical w crates/amux-server/src/api/board.rs)"
-[ "$(PRESSURE=critical w e2e/a.spec.ts)" = light ] && ok "ci: a light change stays light on a critical host" || bad "critical light reads $(PRESSURE=critical w e2e/a.spec.ts)"
+[ "$(PRESSURE=critical w e2e/no-test-names-this.spec.ts)" = light ] && ok "ci: a light change stays light on a critical host" || bad "critical light reads $(PRESSURE=critical w e2e/no-test-names-this.spec.ts)"
 [ "$(PRESSURE=strained w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: strained is not critical" || bad "strained reads $(PRESSURE=strained w crates/amux-server/src/api/board.rs)"
 [ "$(PRESSURE=critical AMUX_LAND_GATE_CI_RUST=off w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: AMUX_LAND_GATE_CI_RUST=off keeps it a build" || bad "ci off reads ci"
 [ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w crates/amux-server/src/api/board.rs)" = ci ] && ok "ci: always sends a crate change to CI on a calm host" || bad "always on a calm host does not read ci"
-[ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w e2e/a.spec.ts)" = light ] && ok "ci: always leaves a light change light" || bad "always moved a light change"
+[ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w e2e/no-test-names-this.spec.ts)" = light ] && ok "ci: always leaves a light change light" || bad "always moved a light change"
 [ "$(PRESSURE=ok AMUX_LAND_GATE_CI_RUST=always w crates/amux-server/src/api/auth.rs)" = build ] && ok "ci: always leaves an owner-tier change here, since the pool refuses it" || bad "an owner-tier change did not read build under always"
 # 7c. A missing Revert: trailer is refused before the line, by the gate's own rule.
 V="$H/revert"; git init -q -b main "$V"
@@ -255,7 +255,7 @@ v commit -q --amend -m "deep, with it" -m "Revert: git revert"
 mkdir -p "$H/arch/scripts" "$H/arch/crates/amux-server"
 cp "$WT/scripts/land_gate.py" "$WT/scripts/land_gate_weight.py" "$H/arch/scripts/"; cp "$WT/crates/amux-server/Cargo.toml" "$H/arch/crates/amux-server/"
 a() { (cd "$H/arch" && GIT_CEILING_DIRECTORIES="$H" AMUX_LAND_GATE_PRESSURE=ok AMUX_LAND_GATE_PREBUILT_SERVER=/bin/sh python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
-[ "$(a e2e/a.spec.ts)" = light ] && ok "outside git: a test reads light" || bad "outside git: $(a e2e/a.spec.ts)"
+[ "$(a e2e/no-test-names-this.spec.ts)" = light ] && ok "outside git: a test reads light" || bad "outside git: $(a e2e/no-test-names-this.spec.ts)"
 [ "$(a crates/amux-server/src/api/board.rs)" = build ] && ok "outside git: a crate change reads build" || bad "outside git crate: $(a crates/amux-server/src/api/board.rs)"
 rm -f "$H/arch/crates/amux-server/Cargo.toml"
 [ "$(a crates/amux-dashboard/static/app.js)" = build ] && ok "no crate list: any crates/ file reads build" || bad "no crate list: $(a crates/amux-dashboard/static/app.js)"
