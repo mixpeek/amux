@@ -185,8 +185,8 @@ class Light(unittest.TestCase):
 class Check(unittest.TestCase):
     """light_check against a GitHub made of dicts, on a clock that only sleep moves."""
 
-    def run_check(self, jobs, answer=None, ends_at=100, dispatch=0, push=True, listed_at=2, critical=lambda t: False):
-        now, calls = [0.0], []
+    def run_check(self, jobs, answer=None, ends_at=100, dispatch=0, push=True, listed_at=2, critical=lambda t: False, check=None, down=lambda t: False, slow=0, jobs_say=None):
+        now, calls, ended = [0.0], [], []
         self.addCleanup(setattr, g, "host_critical", g.host_critical)
         self.addCleanup(g._host_read.clear)
         g.host_critical = lambda: ("load 6.10 per core over 5 min", 6.1) if critical(now[0]) else ("", 0.5)
@@ -194,6 +194,9 @@ class Check(unittest.TestCase):
 
         def gh(args):
             calls.append(args)
+            if args[-1].endswith("cancel"):
+                ended.append(1)
+                return 0, "", ""
             if args[0] == "workflow":
                 return dispatch, "", "HTTP 422: refused"
             if args[:2] == ["run", "download"]:
@@ -202,21 +205,28 @@ class Check(unittest.TestCase):
                 with open(os.path.join(args[args.index("-D") + 1], "land-verdict.json"), "w") as f:
                     json.dump(good, f)
                 return 0, "", ""
-            if args[:2] == ["run", "cancel"]:
-                return 0, "", ""
             path = args[1]
-            row = {"id": 7, "head_sha": HEAD, "html_url": "u", "status": "completed" if now[0] >= ends_at else "in_progress"}
+            if "/jobs" in path and down(now[0]):
+                now[0] += slow
+                return 1, "", "TLS handshake timeout"
+            row = {"id": 7, "head_sha": HEAD, "html_url": "u", "status": "completed" if now[0] >= ends_at or ended else "in_progress"}
             if "/jobs" in path:
-                return 0, json.dumps({"jobs": [{"status": s if now[0] >= t else "queued"} for s, t in jobs]}), ""
+                looks.append(now[0])
+                # As GitHub answers: a job in the queue has a started_at, the time it was asked for, and no runner.
+                said = [dict({"status": s, "runner_name": "GitHub Actions 1"} if now[0] >= t else {"status": "queued", "runner_name": ""},
+                             started_at="2026-12-26T22:37:44Z") for s, t in jobs]
+                now[0] += slow   # the answer is this old when it is read
+                return 0, json.dumps({"jobs": said if jobs_say is None else jobs_say(looks, said)}), ""
             if "/workflows/" in path:
                 return 0, json.dumps({"workflow_runs": [row] if now[0] >= listed_at else []}), ""
             return 0, json.dumps(row), ""
+        looks = []
         for k, f in {"ci_gh": gh, "ci_push": lambda r, s: (calls.append(["push", s]) or push, "no"), "ci_slug": lambda r: "o/r"}.items():
             self.addCleanup(setattr, g, k, getattr(g, k))
             setattr(g, k, f)
-        got = g.light_check(".", BASE, HEAD, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        got = (check or g.light_check)(".", BASE, HEAD, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
         self.assertFalse(push and not any(c[0] == "push" and c[1].startswith(":refs/heads/land-ci/") for c in calls), "the branch is deleted")
-        return got, now[0], [c for c in calls if c[:2] == ["run", "cancel"]]
+        return got, now[0], [c for c in calls if c[-1].endswith("cancel")]
 
     BOTH = [("in_progress", 5), ("in_progress", 9)]
 
@@ -237,6 +247,47 @@ class Check(unittest.TestCase):
             self.assertIn("verdict=land_light_check result=not_started", f.read())
         got, _, _ = self.run_check([], listed_at=9999)
         self.assertEqual(got["verdict"], "pool_fallback", "a run GitHub never listed")
+
+    def test_a_rust_land_waits_five_minutes_for_its_machines(self):
+        def check(*a, **k):
+            return g.hosted_check(*a, "land-hosted.yml", "hosted", g.HOSTED_WAIT_S, start_s=g.HOSTED_START_S, **k)
+        self.assertEqual(g.HOSTED_START_S, 300)
+        got, t, cancelled = self.run_check([("in_progress", 5), ("in_progress", 280)], ends_at=600, check=check)
+        self.assertEqual((got["verdict"], t, cancelled), ("pool_pass", 600, []))
+        got, t, cancelled = self.run_check([("in_progress", 5), ("in_progress", 9999)], ends_at=10**6, check=check)
+        self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", 300, 1))
+        got, t, _ = self.run_check([("in_progress", 200)], ends_at=200 + g.HOSTED_WAIT_S - 10, check=check)
+        self.assertEqual(got["verdict"], "pool_pass", "the wait for a machine is not the check's own time")
+
+    @staticmethod
+    def rust(*a, **k):
+        return g.hosted_check(*a, "land-hosted.yml", "hosted", g.HOSTED_WAIT_S, start_s=g.HOSTED_START_S, **k)
+
+    def test_a_queued_job_is_not_started_though_github_gives_it_a_start_time(self):
+        self.assertFalse(g.has_machine({"status": "queued", "started_at": "2026-12-26T22:37:44Z", "runner_name": ""}))
+        self.assertTrue(g.has_machine({"status": "in_progress", "started_at": "2026-12-26T22:37:44Z"}))
+        self.assertTrue(g.has_machine({"status": "queued", "runner_name": "GitHub Actions 1000292718"}), "a machine has it")
+        got, t, _ = self.run_check([("in_progress", 9999)] * 3, ends_at=10**6, check=self.rust)
+        self.assertEqual((got["verdict"], t), ("pool_fallback", 300))
+
+    def test_no_answer_is_not_a_job_that_has_not_started(self):
+        got, _, cancelled = self.run_check(self.BOTH, ends_at=700, check=self.rust, down=lambda t: t < 420)
+        self.assertEqual((got["verdict"], cancelled), ("pool_pass", []), "GitHub was silent until 420 s, and its jobs ran")
+        got, t, cancelled = self.run_check(self.BOTH, ends_at=10**6, check=self.rust, down=lambda t: True)
+        self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", 300 + g.START_UNREAD_S, 1), "and it has an end")
+        with open(g.LOG) as f:
+            self.assertIn("verdict=land_hosted_check result=start_unread", f.read())
+
+    def test_an_answer_asked_for_before_the_time_was_up_is_old(self):
+        got, _, cancelled = self.run_check([("in_progress", 5), ("in_progress", 299)], ends_at=700, check=self.rust, slow=20)
+        self.assertEqual((got["verdict"], cancelled), ("pool_pass", []))
+
+    def test_it_looks_once_more_before_it_drops_a_start(self):
+        # Every job gets its machine between the last look of the loop and the cancel.
+        def say(looks, said):
+            return [{"status": "in_progress"}] * 2 if looks[-1] >= 300 and looks.count(looks[-1]) > 1 else said
+        got, _, cancelled = self.run_check([("in_progress", 9999)] * 2, ends_at=700, check=self.rust, jobs_say=say)
+        self.assertEqual((got["verdict"], cancelled), ("pool_pass", []))
 
     def test_on_a_critical_host_it_waits_for_its_machines(self):
         late = [("in_progress", 5), ("in_progress", 1200)]
@@ -270,6 +321,40 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_check(self.BOTH, push=False)[0]["verdict"], "pool_fallback")
         got, t, cancelled = self.run_check(self.BOTH, ends_at=10**6)
         self.assertEqual((got["verdict"], t, len(cancelled)), ("pool_fallback", g.LIGHT_WAIT_S, 1))
+
+
+class Cancel(unittest.TestCase):
+    """A run nobody waits for is ended, and GitHub says so."""
+
+    def end(self, ends_after, listed=True, answers=True):
+        now, posts, d = [0.0], [], tempfile.mkdtemp()
+
+        def gh(args):
+            if "POST" in args:
+                posts.append((now[0], args[-1].rsplit("/", 1)[1]))
+                return 0, "", ""
+            if not answers:
+                return 1, "", "timed out"
+            over = now[0] >= ends_after
+            return 0, json.dumps({"id": 7, "status": "completed" if over else "in_progress", "conclusion": "cancelled" if over else None}), ""
+        for k, v in {"ci_gh": gh, "LOG": os.path.join(d, "log")}.items():
+            self.addCleanup(setattr, g, k, getattr(g, k))
+            setattr(g, k, v)
+        g.cancel_for_certain("o/r", lambda: {"id": 7} if listed and now[0] >= 10 else {}, {}, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        with open(g.LOG) as f:
+            return posts, now[0], re.search(r"land_hosted_cancel result=(\w+) run=\S+ state=(\w+)", f.read()).groups()
+
+    def test_it_is_read_back(self):
+        posts, t, said = self.end(20)
+        self.assertEqual((t, said), (20, ("ended", "cancelled")))
+        self.assertEqual(posts[0], (10, "cancel"), "one that was listed late is found")
+
+    def test_one_that_does_not_end_is_forced_and_then_named(self):
+        posts, t, said = self.end(10**6)
+        self.assertEqual((t, said), (g.CANCEL_S, ("not_confirmed", "in_progress")))
+        self.assertIn("force-cancel", [p[1] for p in posts])
+        self.assertEqual(self.end(0, answers=False)[2], ("not_confirmed", "unread"))
+        self.assertEqual(self.end(0, listed=False)[2], ("never_listed", "unread"))
 
 
 class Dispatch(unittest.TestCase):

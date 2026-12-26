@@ -246,7 +246,7 @@ class Overflow(unittest.TestCase):
                 self.fail("claimed a runner for a land that had left the line")
             return (self.t >= runner_at, 1, "busy")
 
-        def hosted(repo, base, composed, workflow, tag, wait_s, inputs, leave, began, sleep, clock):
+        def hosted(repo, base, composed, workflow, tag, wait_s, inputs, leave, began, start_s, sleep, clock):
             attempts.append(self.t)
             self.assertEqual((workflow, inputs), ("land-hosted.yml", ("warm=5",)))
             t0 = self.t
@@ -259,7 +259,7 @@ class Overflow(unittest.TestCase):
                     return {"verdict": answer, "secs": takes, "why": "lost"}
                 if leave():
                     return {"verdict": "pool_fallback", "why": "pool_first"}
-                if self.t - t0 >= 45:
+                if self.t - t0 >= start_s:
                     return {"verdict": "pool_fallback", "why": "not started"}
                 self.t += 5
         for k, v in {"pool_claim": claim, "hosted_check": hosted}.items():
@@ -274,6 +274,13 @@ class Overflow(unittest.TestCase):
         v, _ = self.land(runner_at=2000, start_at=20)
         self.assertEqual((v["verdict"], self.started, v["queue_s"]), ("pool_pass", ["hosted"], 20))
 
+    def test_it_waits_five_minutes_for_its_machines(self):
+        v, attempts = self.land(runner_at=2000, start_at=280)
+        self.assertEqual((v["verdict"], self.started, attempts, v["queue_s"]), ("pool_pass", ["hosted"], [0], 280))
+        self.started.clear()
+        self.land(runner_at=200, start_at=280)
+        self.assertEqual(self.started, ["pool"], "a runner that comes free meanwhile is taken")
+
     def test_a_runner_comes_first(self):
         self.land(runner_at=10, start_at=30)
         self.assertEqual(self.started, ["pool"])
@@ -284,7 +291,7 @@ class Overflow(unittest.TestCase):
     def test_nothing_starts_and_it_asks_again_later(self):
         _, attempts = self.land(runner_at=1000, start_at=5000)
         self.assertEqual(self.started, ["pool"])
-        self.assertEqual(len(attempts), 3)
+        self.assertEqual(attempts, [0, 600])
         self.assertGreaterEqual(attempts[1] - attempts[0], g.HOSTED_RETRY_S)
 
     def test_a_hosted_run_that_gives_no_answer_goes_back_to_its_place_and_does_not_try_again(self):

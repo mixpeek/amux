@@ -2427,11 +2427,50 @@ def light_check(repo, base, composed, sleep=time.sleep, clock=time.time):
                         sleep=sleep, clock=clock)
 
 
-def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=None, began=None, patient=None, sleep=time.sleep, clock=time.time):
+CANCEL_S = 60
+START_UNREAD_S = 300
+
+
+def has_machine(job):
+    """Whether a job left GitHub's queue: its status and its runner say so. Never its started_at, which GitHub
+    fills with the time it was asked for: jobs cancelled in the queue all read as started 0 s later."""
+    return job.get("status") not in CI_QUEUED or bool(job.get("runner_name"))
+
+
+def cancel_for_certain(slug, find, run, sleep=time.sleep, clock=time.time):
+    """End a run this gate gave up on, and read back that it ended. GitHub answers a cancel before it acts on
+    it, and a cancel that timed out here did nothing: a run left alone takes three machines for up to 25 min.
+    `find()` looks for one that was asked for and never listed. After half the time GitHub is asked to force it."""
+    t0, n, state = clock(), 0, "unread"
+    while True:
+        run = run if run.get("id") else find()
+        if run.get("id"):
+            n += 1
+            force = clock() - t0 >= CANCEL_S / 2
+            ci_gh(["api", "-X", "POST", "repos/%s/actions/runs/%s/%s" % (slug, run["id"], "force-cancel" if force else "cancel")])
+            rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s" % (slug, run["id"])])
+            try:
+                now = json.loads(body) if rc == 0 else {}
+            except ValueError:
+                now = {}
+            state = now.get("conclusion") or now.get("status") or "unread"
+            if now.get("status") == "completed":
+                break
+        if clock() - t0 >= CANCEL_S:
+            break
+        sleep(5)
+    ended = state not in ("unread", "queued", "in_progress", "waiting", "pending", "requested")
+    log("verdict=land_hosted_cancel result=%s run=%s state=%s tries=%d secs=%d lane=%s" % (
+        "ended" if ended else "not_confirmed" if run.get("id") else "never_listed", run.get("id") or "-", state, n, clock() - t0, lane() or "human"))
+
+
+def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=None, began=None, patient=None, start_s=None,
+                 sleep=time.sleep, clock=time.time):
     """One check on GitHub's own machines. While its jobs wait for one, `leave()` is asked at every poll
-    whether to give the request up, and past LIGHT_START_S `patient()` whether to go on waiting, up to
+    whether to give the request up, and past `start_s` (LIGHT_START_S) `patient()` whether to go on waiting, up to
     LIGHT_CRITICAL_START_S; `began()` is called once, when every job has started."""
     slug, t0 = ci_slug(repo), clock()
+    start_s = LIGHT_START_S if start_s is None else start_s
     lid = "%s-%d-%s" % (composed[:12], os.getpid(), tag)
     ref, run, over = "land-ci/" + lid, {}, False
     out = {"via": tag, "pool_id": lid, "ci_commit": composed, "ci_base": base}
@@ -2444,6 +2483,20 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
             print("land gate: GitHub's machines gave no answer (%s: %s); %s" % (
                 result, why, "testing here" if tag == "light" and not host_critical()[0] else "the runner pool decides"), flush=True)
         return out
+
+    def machines():
+        """(whether every job has a machine, whether GitHub answered)."""
+        nonlocal run
+        if not run.get("id"):
+            run, heard = started_run(slug, workflow, ref, composed)
+            if not run:
+                return False, heard
+        rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=20" % (slug, run["id"])])
+        try:
+            jobs = json.loads(body)["jobs"] if rc == 0 else None
+        except (ValueError, KeyError, TypeError):
+            jobs = None
+        return bool(jobs) and all(map(has_machine, jobs)), jobs is not None
 
     def find():
         # Not one that was cancelled: a land that tries again uses the same branch, and read its first try's run.
@@ -2474,19 +2527,28 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
             if run.get("status") == "completed":
                 over = True
                 break
-            if not started and run.get("id"):
-                jobs = ask("runs/%s/jobs?per_page=20" % run["id"]).get("jobs") or []
-                started = bool(jobs) and all(j.get("status") not in CI_QUEUED for j in jobs)
+            if not started:
+                started, _ = machines()
                 if started and began:
                     began()
             if not started and leave and leave():
                 return done("pool_fallback", "pool_first", "a pool runner came free before its jobs had started")
             waited = clock() - t_sub
             if not started:
-                queued = max(0, waited - LIGHT_START_S)   # a patient wait for a machine is not the check's time
-            if not started and waited >= LIGHT_START_S and not (patient and waited < LIGHT_CRITICAL_START_S and patient()):
-                return done("pool_fallback", "not_started", "a job had not started after %ds" % waited)
-            if waited - (queued if patient else 0) >= wait_s:
+                queued = waited if start_s > LIGHT_START_S else max(0, waited - LIGHT_START_S)   # a wait for a machine is not the check's time
+            if not started and waited >= start_s and not (patient and waited < LIGHT_CRITICAL_START_S and patient()):
+                # Under load one question takes 10 to 20 s, so the look above may have been asked before the time was
+                # up. Only a look asked now, and answered, says that a job has not started.
+                started, heard = machines()
+                if started:
+                    if began:
+                        began()
+                    continue
+                if heard:
+                    return done("pool_fallback", "not_started", "a job had not started after %ds" % waited)
+                if waited >= start_s + START_UNREAD_S:
+                    return done("pool_fallback", "start_unread", "GitHub did not say in %ds whether its jobs had started" % waited)
+            if waited - queued >= wait_s:
                 return done("pool_fallback", "no_verdict", "no answer in %ds" % waited)
             sleep(LIGHT_POLL_S)
         v = pool_artifact(slug, run["id"], sleep, clock)
@@ -2504,9 +2566,8 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
             return done("pool_fail", "fail", **kept)
         return done("pool_fallback", "unmeasured", "; ".join(map(str, v.get("failing") or [])) or str(v.get("verdict")))
     finally:
-        run = run if over or run.get("id") else find()   # it can be listed later than it was asked for
-        if not over and run.get("id"):
-            ci_gh(["run", "cancel", str(run["id"]), "--repo", slug])
+        if not over:
+            cancel_for_certain(slug, find, run, sleep, clock)
         slot_ci_wait(ref, False)
         dropped, _ = ci_push(repo, ":refs/heads/%s" % ref)
         if not dropped:
@@ -2526,6 +2587,10 @@ def hosted_check(repo, base, composed, workflow, tag, wait_s, inputs=(), leave=N
 HOSTED_KEY = "AMUX_LAND_GATE_HOSTED_RUST"
 HOSTED_WORKFLOW, WARM_WORKFLOW = "land-hosted.yml", "land-warm.yml"
 HOSTED_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_HOSTED_WAIT_S", "1500"))
+# How long a land's three jobs may wait for a machine. Of 50 jobs nobody gives up on, 70% had one within 45 s and
+# all within 279 s (2026-12-26 15:29 to 17:32); 13 of 26 lands gave up at 45 s, and each start they dropped was
+# asked for again. The land keeps its place in the pool's line meanwhile, and whichever starts first runs it.
+HOSTED_START_S = int(os.environ.get("AMUX_LAND_GATE_HOSTED_START_S", "300"))
 HOSTED_RETRY_S = int(os.environ.get("AMUX_LAND_GATE_HOSTED_RETRY_S", "300"))
 # Three machines a land. Two lands leave the rest of the 20 to main's own runs and the light lands.
 HOSTED_MAX = int(os.environ.get("AMUX_LAND_GATE_HOSTED_MAX", "2"))
@@ -2588,7 +2653,7 @@ def hosted_try(repo, base, composed, claim, withdraw, sleep=time.sleep, clock=ti
                 got.append(1)
             return bool(got)
         v = hosted_check(repo, base, composed, HOSTED_WORKFLOW, "hosted", HOSTED_WAIT_S, inputs=("warm=" + warm,), leave=leave,
-                         began=lambda: (began.append(1), withdraw()), sleep=sleep, clock=clock)
+                         began=lambda: (began.append(1), withdraw()), start_s=HOSTED_START_S, sleep=sleep, clock=clock)
         if got:
             return "claimed", None
         if v["verdict"] != "pool_fallback":
