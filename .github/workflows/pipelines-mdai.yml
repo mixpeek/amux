@@ -1,0 +1,42 @@
+name: pipelines-mdai
+on:
+  push:
+    branches: ['land-ci/pipelines-mdai-*']
+permissions: { contents: read }
+jobs:
+  mdai:
+    strategy:
+      fail-fast: false
+      matrix: { side: [17d3a4bb0, 2d45bd1e6] }
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git checkout --detach ${{ matrix.side }} && git log --oneline -1
+      - run: sudo fallocate -l 12G /swp && sudo chmod 600 /swp && sudo mkswap /swp >/dev/null && sudo swapon /swp
+      - uses: Swatinem/rust-cache@v2
+        with: { save-if: false, shared-key: server-bin }
+      - run: cargo build -p amux-server
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.23.5' }
+      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium && sudo apt-get install -y --no-install-recommends tmux lsof unzip rsync
+      - name: Ten runs, a fresh server each, three specs' worth of load beside every second one
+        shell: bash
+        run: |
+          export AMUX_E2E_SERVER_BIN=$PWD/target/debug/amux-server AMUX_E2E_WORKING_TREE=1
+          mkdir -p results-logs; pass=0; lpass=0
+          for i in $(seq 20); do
+            load=""; hogs=""
+            # Runs 11 to 20 share the machine with four busy processes, as the land runner's did with other specs.
+            if [ "$i" -gt 10 ]; then load=loaded; for h in 1 2 3 4; do (while :; do :; done) & hogs="$hogs $!"; done; fi
+            if npx playwright test --config e2e/playwright.config.ts --project=mobile --workers=1 --retries=0 --output=results-$i mdai-pages -g "create and configure a node" > results-logs/$i.log 2>&1
+            then r=pass; if [ -n "$load" ]; then lpass=$((lpass+1)); else pass=$((pass+1)); fi; else r=FAIL; fi
+            [ -z "$hogs" ] || kill $hogs
+            echo "RESULT ${{ matrix.side }} run $i ${load:-alone} $r $(grep -m1 -oE 'mdai-pages.spec.ts:[0-9]+:[0-9]+$|spec.ts:(26|28|27)[0-9]' results-logs/$i.log) $(grep -m1 -E 'Received:|not found' results-logs/$i.log | tr -d '\033')"
+          done
+          echo "TOTAL ${{ matrix.side }} alone $pass/10 loaded $lpass/10"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "mdai-${{ matrix.side }}", path: "results-*", if-no-files-found: ignore }
