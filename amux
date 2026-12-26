@@ -2177,7 +2177,7 @@ cmd_attach() {
   name=$(resolve_session "${1:-}" follow)
   if [[ "$(session_backend "$name")" == "herdr" ]]; then
     need_herdr
-    is_running "$name" || die "worker '$name' is not running. Start with: amux start $name"
+    _attach_wait "$name" || die "worker '$name' is not running. Start with: amux start $name"
     local agent
     agent=$(herdr_agent_of "$name")
     if [[ -n "$agent" ]]; then
@@ -2188,8 +2188,29 @@ cmd_attach() {
   need_tmux
   local tname
   tname=$(tmux_name "$name")
-  is_running "$name" || die "worker '$name' is not running. Start with: amux start $name"
+  _attach_wait "$name" || die "worker '$name' is not running. Start with: amux start $name"
   tmux attach-session -t "=$tname"
+}
+
+# A worker just started (`amux exec`, POST /api/work, the Mac app's Scratch > in iTerm)
+# answers before its terminal is up, and an attach right after it found nothing:
+# "started scratch-6506: starting" then "is not running" (owner, 2026-12-26). Wait for
+# it, up to AMUX_ATTACH_WAIT_S seconds (default 45; 0 waits not at all).
+_attach_wait() {
+  local name="$1" waited=0 limit="${AMUX_ATTACH_WAIT_S:-45}"
+  is_running "$name" && return 0
+  [[ "$limit" =~ ^[0-9]+$ ]] || limit=45
+  (( limit > 0 )) || return 1
+  printf '%s\n' "waiting for $name to start..." >&2
+  while (( waited < limit )); do
+    sleep 1; waited=$((waited + 1))
+    if is_running "$name"; then
+      printf '%s\n' "$name is up after ${waited}s" >&2
+      return 0
+    fi
+  done
+  printf '%s\n' "$name did not start within ${limit}s (AMUX_ATTACH_WAIT_S)" >&2
+  return 1
 }
 
 cmd_peek() {
