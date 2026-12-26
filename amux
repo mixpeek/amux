@@ -20664,7 +20664,28 @@ $f"
           _mq_chk="$(_land_cfg --get amux.landMergeQueueNoCodeCheck 2>/dev/null || true)"
           _mq_v="direct - -"
           if [ -n "$_mq_chk" ]; then
-            if ! _mq_chk_out="$(AMUX_LAND_BASE="$_mq_base" AMUX_LAND_TIP="$stack_tip" bash -c "$_mq_chk" 2>&1)"; then
+            # A script the check names that this checkout does not hold (a sparse
+            # set without it) runs from the stack tip's bytes, not "No such file"
+            # refusing the whole stack (mvs-infra, 2026-12-26: rc 6 three times on
+            # server/scripts/ci/secret_scan.sh with a .githooks + research set).
+            _mq_tmp="" _mq_run="$_mq_chk"
+            for _mq_t in $_mq_chk; do
+              case "$_mq_t" in -*|*'$'*|*'"'*|*"'"*) continue ;; */*) ;; *) continue ;; esac
+              [ -e "$_mq_t" ] && continue
+              git cat-file -e "$stack_tip:$_mq_t" 2>/dev/null || continue
+              [ -n "$_mq_tmp" ] || _mq_tmp="$(mktemp -d "${TMPDIR:-/tmp}/amux-mqchk.XXXXXX")"
+              mkdir -p "$_mq_tmp/$(dirname "$_mq_t")" && git show "$stack_tip:$_mq_t" > "$_mq_tmp/$_mq_t" || continue
+              _mq_run="${_mq_run//"$_mq_t"/$_mq_tmp/$_mq_t}"
+              _land_log "merge queue: the no-code check's $_mq_t is not in this checkout (sparse?); running it from $(git rev-parse --short "$stack_tip")'s bytes (verdict=mq_check_from_commit)"
+            done
+            _mq_chk_ok=1
+            _mq_chk_out="$(AMUX_LAND_BASE="$_mq_base" AMUX_LAND_TIP="$stack_tip" bash -c "$_mq_run" 2>&1)" || _mq_chk_ok=0
+            [ -n "$_mq_tmp" ] && rm -rf -- "${_mq_tmp:?}"
+            if [ "$_mq_chk_ok" = 0 ] && printf '%s' "$_mq_chk_out" | grep -q 'No such file or directory'; then
+              _mq_chk_out="$_mq_chk_out
+(a file the check needs is missing from this checkout: widen its sparse set, e.g. git sparse-checkout add <dir>) verdict=mq_check_file_missing"
+            fi
+            if [ "$_mq_chk_ok" = 0 ]; then
               if [ -n "$lanes" ]; then
                 _land_log "merge queue: no-code batch with ${lanes} refused by its check; landing this lane alone next, the waiters keep their places"
                 solo=1; continue

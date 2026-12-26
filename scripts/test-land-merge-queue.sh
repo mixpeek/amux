@@ -577,6 +577,15 @@ land; rc=$?
 { [ "$rc" = 0 ] && [ "$(dispatches)" = 1 ]; } && ok "no-code: code renamed under a no-code path still gets a candidate" || bad "rename rc=$rc dispatches=$(dispatches)"
 done_case
 
+# A check script this checkout does not hold (a sparse set without it) runs from the
+# stack tip's bytes (mvs-infra, 2026-12-26: secret_scan.sh missing refused the stack, rc 6).
+setup; queue_on; nocode; mkdir -p ci; printf 'exit 0\n' > ci/scan.sh; git add ci/scan.sh; git commit -qm scan; git push -q origin HEAD:main
+git config amux.landMergeQueueNoCodeCheck 'bash ci/scan.sh'; rm ci/scan.sh; git update-index --skip-worktree ci/scan.sh; commit_file research/notes.md x
+land; rc=$?
+{ [ "$rc" = 0 ] && main_has research/notes.md && grep -q 'verdict=mq_check_from_commit' "$H/.amux/logs/land.log"; } \
+  && ok "no-code: a check script missing from the checkout runs from the tip's bytes" || bad "sparse check rc=$rc"
+done_case
+
 # The check refuses a waiter's file: the holder still lands, alone, and the waiter keeps its place.
 setup; queue_on; nocode; git config amux.landMergeQueueNoCodeCheck '! git cat-file -e "$AMUX_LAND_TIP:research/planted.md"'; commit_file research/notes.md x
 key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
