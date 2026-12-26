@@ -27,8 +27,8 @@
 //!    withheld and logged.
 //!
 //! Gemini has no flag for a server list, and ignores a system settings file root
-//! does not own. An extension can carry servers, and Gemini puts the user's own
-//! settings above it, so a Gemini worker gets the registry as one ([`gemini_launch`]).
+//! does not own, so its settings carry the registry switched off, and a worker's
+//! launch switches it on ([`gemini_launch`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -356,88 +356,110 @@ fn codex_server(name: &str, server: &Value) -> Result<String, String> {
     Ok(format!("mcp_servers.{name}={{{}}}", f.join(",")))
 }
 
-/// The extension that carries the registry to Gemini.
-const GEMINI_EXTENSION: &str = "amux-mcp";
+/// How every variable that switches one of amux's Gemini servers on begins.
+const GEMINI_SWITCH: &str = "AMUX_MCP_";
 
-/// One registry entry as Gemini writes it: a plain `url` there means SSE.
-fn gemini_server(server: &Value) -> Value {
-    let mut out = server.clone();
-    let Some(o) = out.as_object_mut() else { return out };
-    let sse = o.remove("type").is_some_and(|t| t == "sse");
-    if !sse {
-        if let Some(url) = o.remove("url") {
-            o.insert("httpUrl".into(), url);
-        }
-    }
-    out
-}
-
-/// Whether Gemini has an extension on in `dir`: its own rule, where the last
-/// line that matches the folder wins and no match means on.
-fn gemini_extension_on(rules: &Value, dir: &str) -> bool {
-    let dir = format!("{}/", dir.trim_end_matches('/'));
-    rules["overrides"].as_array().into_iter().flatten().filter_map(Value::as_str).fold(true, |on, rule| {
-        let (off, path) = rule.strip_prefix('!').map_or((false, rule), |r| (true, r));
-        let hit = match path.strip_suffix('*') {
-            Some(top) => dir.starts_with(top),
-            None => dir == path,
-        };
-        if hit { !off } else { on }
+fn gemini_switch(server: &str) -> String {
+    server.chars().fold(GEMINI_SWITCH.to_string(), |out, c| match c {
+        c if c.is_ascii_alphanumeric() => format!("{out}{c}"),
+        '-' => out + "_",
+        c => format!("{out}_{:X}", c as u32),
     })
 }
 
-/// What a Gemini launch needs for the registry: a prefix for its command line
-/// (empty once the extension is installed; if it fails, Gemini starts without the
-/// servers) and the flags.
+/// Whether amux wrote this entry of Gemini's settings.
+fn gemini_ours(server: &Value) -> bool {
+    let ours = format!("${{{GEMINI_SWITCH}");
+    ["httpUrl", "url", "command"].iter().any(|k| server[*k].as_str().is_some_and(|v| v.starts_with(&ours)))
+}
+
+/// One registry entry as Gemini writes it (a plain `url` there means SSE), with
+/// its address or command behind `switch`, and the value that turns it on.
+fn gemini_server(server: &Value, switch: &str) -> Result<(Value, String), String> {
+    let mut o = server.as_object().cloned().ok_or("it is not an object")?;
+    let sse = o.remove("type").is_some_and(|t| t == "sse");
+    let (from, to) = match (o.contains_key("url"), sse) {
+        (true, true) => ("url", "url"),
+        (true, false) => ("url", "httpUrl"),
+        (false, _) => ("command", "command"),
+    };
+    let on = match o.remove(from) {
+        Some(Value::String(v)) if !v.is_empty() => v,
+        _ => return Err("it has neither a url nor a command".into()),
+    };
+    if on.contains("${") || (from == "url" && (on.contains('?') || on.contains('@'))) {
+        return Err("its address may carry a sign-in, which would show in the process list".into());
+    }
+    o.insert(to.into(), json!(format!("${{{switch}:-}}")));
+    Ok((Value::Object(o), on))
+}
+
+/// Gemini's settings, or why amux must leave them alone. Gemini allows comments,
+/// which a rewrite would lose, so a file that is not plain JSON is not touched.
+fn gemini_settings(file: &Path) -> Result<Value, String> {
+    let text = match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        read => read.map_err(|e| e.to_string())?,
+    };
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let servers = v.get("mcpServers");
+    if v.is_object() && servers.is_none_or(Value::is_object) {
+        Ok(v)
+    } else {
+        Err("not the shape Gemini documents".into())
+    }
+}
+
+/// The registry in the user's Gemini settings, switched on for this launch by
+/// the exports returned (a prefix for its command line). `None` when it gets none.
 ///
-/// Gemini loads only an extension its own command installed, so the first launch
-/// links it (13s, measured 2026-12-26) and turns it off, and `-e` turns it on for
-/// this run: a Gemini the user starts in their home is unchanged. The link is
-/// live, so a later registry edit needs no second install. `-e` also turns off
-/// every extension it does not name, so the user's own are named with it.
-pub(crate) fn gemini_launch(session: &str, cfg: &EnvFile, gemini_dir: &Path, dir: &str) -> Option<(String, String)> {
+/// Gemini has no flag for a server list. It skips a server with an empty address
+/// without a word, so each entry reads `${AMUX_MCP_x:-}`: nothing in a Gemini the
+/// user starts, the server in one amux starts. The user's own entry keeps its name.
+///
+/// The first version was an extension. Gemini signs those with a key from the
+/// keychain, or from a file when the keychain takes over 2s. On a Mac at load 75
+/// it took 2.2 to 4.1s, so the key changed and Gemini dropped the extension
+/// (2026-12-26). `mcp.excluded` is no switch either: it also denies the tools.
+pub(crate) fn gemini_launch(session: &str, cfg: &EnvFile, gemini_dir: &Path, blank: &BTreeSet<String>) -> Option<String> {
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let servers = registry();
     if !wanted(cfg) || servers.is_empty() {
         return None;
     }
-    let source = home().join("gemini").join(GEMINI_EXTENSION);
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let count = servers.len();
-    let body = json!({
-        "name": GEMINI_EXTENSION,
-        "version": "1.0.0",
-        "mcpServers": servers.iter().map(|(n, s)| (n.clone(), gemini_server(s))).collect::<Map<_, _>>(),
-    });
-    if let Err(error) = write_private(&source.join("gemini-extension.json"), &body.to_string()) {
-        tracing::warn!(session, %error, measured = true, n_considered = count, verdict = "mcp_resolved_unwritten",
-            "Gemini's copy of the MCP registry could not be written; this worker starts without amux's servers");
-        return None;
-    }
-    let installed = gemini_dir.join("extensions");
-    let rules = read_json(&installed.join("extension-enablement.json"));
-    let mut flags = format!(" -e {GEMINI_EXTENSION}");
-    let mut own: Vec<String> = std::fs::read_dir(&installed)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n != GEMINI_EXTENSION && !n.starts_with('.') && gemini_extension_on(&rules[n.as_str()], dir))
-        .collect();
-    own.sort();
-    for n in &own {
-        flags += &format!(" -e {}", sh_quote(n));
-    }
-    let setup = if installed.join(GEMINI_EXTENSION).exists() {
-        String::new()
-    } else {
-        let gemini = "perl -e 'alarm 60; exec @ARGV' gemini extensions";
-        format!(
-            "{{ {{ {gemini} link {} --consent && {gemini} disable {GEMINI_EXTENSION} --scope user; }} </dev/null >/dev/null 2>&1 || true; }} && ",
-            sh_quote(&source.to_string_lossy())
-        )
+    let unusable = |error: String| {
+        tracing::warn!(session, %error, measured = true, n_considered = count, verdict = "mcp_gemini_settings_unusable",
+            "Gemini's settings could not take the MCP registry; this worker starts without amux's servers");
     };
-    report(session, "gemini", count, &[]);
-    Some((setup, flags))
+    let file = gemini_dir.join("settings.json");
+    let mut settings = gemini_settings(&file).map_err(unusable).ok()?;
+    let before = settings["mcpServers"].as_object().cloned().unwrap_or_default();
+    let mut after = before.clone();
+    after.retain(|_, s| !gemini_ours(s));
+    let native: BTreeSet<String> = after.keys().cloned().collect();
+    let (on, mut left) = resolve(servers.clone(), &native, blank);
+    let mut exports = Vec::new();
+    for (name, server) in servers.iter().filter(|(n, _)| !native.contains(*n)) {
+        let switch = gemini_switch(name);
+        match gemini_server(server, &switch) {
+            Ok((entry, value)) => {
+                after.insert(name.clone(), entry);
+                if on.contains_key(name) {
+                    exports.push(format!("{switch}={}", sh_quote(&value)));
+                }
+            }
+            Err(why) if on.contains_key(name) => left.push((name.clone(), why)),
+            Err(_) => {}
+        }
+    }
+    if after != before {
+        settings["mcpServers"] = Value::Object(after);
+        super::native_status::write_settings(&file, &settings).map_err(|e| unusable(e.to_string())).ok()?;
+    }
+    report(session, "gemini", exports.len(), &left);
+    (!exports.is_empty()).then(|| format!("export {} && ", exports.join(" ")))
 }
 
 #[cfg(test)]
@@ -537,35 +559,56 @@ mod tests {
     }
 
     #[test]
-    fn gemini_gets_the_registry_as_an_extension_and_keeps_the_users_own() {
+    fn gemini_settings_hold_the_registry_switched_off() {
         let t = tempfile::tempdir().unwrap();
         let _home = crate::api::settings::test_env::set_home(t.path());
-        let (cfg, g) = (EnvFile::default(), t.path().join("g"));
-        assert_eq!(gemini_launch("w", &cfg, &g, "/u/me/repo"), None, "no registry, nothing to add");
+        let (cfg, g, none) = (EnvFile::default(), t.path().join("g"), set(&[]));
+        let file = g.join("settings.json");
+        assert_eq!(gemini_launch("w", &cfg, &g, &none), None, "no registry, nothing to add");
         let mut servers = reg();
         servers.insert("old".into(), json!({"type": "sse", "url": "https://x/sse"}));
-        std::fs::write(t.path().join("mcp.json"), json!({"mcpServers": servers}).to_string()).unwrap();
-        for d in ["mine", "off", "off here"] {
-            std::fs::create_dir_all(g.join("extensions").join(d)).unwrap();
-        }
-        let rules = json!({"mine": {"overrides": ["!/u/me/*", "/u/me/repo/"]}, "off": {"overrides": ["!/u/me/*"]},
-            "off here": {"overrides": ["/u/*", "!/u/me/repo/"]}});
-        std::fs::write(g.join("extensions/extension-enablement.json"), rules.to_string()).unwrap();
-        let (setup, flags) = gemini_launch("w", &cfg, &g, "/u/me/repo").unwrap();
-        assert!(setup.contains("link") && setup.contains("disable amux-mcp --scope user"), "{setup}");
-        assert_eq!(flags, " -e amux-mcp -e mine", "what the user has on stays on, and nothing else");
-        assert_eq!(gemini_launch("w", &cfg, &g, "/elsewhere").unwrap().1.matches(" -e ").count(), 4);
-        let got = read_json(&t.path().join("gemini/amux-mcp/gemini-extension.json"));
-        assert_eq!(got["mcpServers"]["mixpeek"]["httpUrl"], "https://mcp.mixpeek.com/mcp");
-        assert_eq!(got["mcpServers"]["mixpeek"]["headers"]["Authorization"], "Bearer ${MIXPEEK_API_KEY}");
-        assert_eq!(got["mcpServers"]["old"], json!({"url": "https://x/sse"}));
-        assert_eq!(got["mcpServers"]["craft"]["command"], "python3");
-        std::fs::create_dir_all(g.join("extensions/amux-mcp")).unwrap();
-        let again = gemini_launch("w", &cfg, &g, "/u/me/repo").unwrap();
-        assert_eq!(again, (String::new(), flags), "installed once, and named once");
+        servers.insert("mine".into(), json!({"command": "amux"}));
+        servers.insert("secret".into(), json!({"url": "https://x/?key=SECRET"}));
+        let write = |s: &Map<String, Value>| {
+            std::fs::write(t.path().join("mcp.json"), json!({"mcpServers": s}).to_string()).unwrap()
+        };
+        write(&servers);
+        std::fs::create_dir_all(&g).unwrap();
+        std::fs::write(&file, r#"{"theme":"x","mcpServers":{"mine":{"command":"my own"}}}"#).unwrap();
+
+        let on = gemini_launch("w", &cfg, &g, &set(&["G_ID"])).unwrap();
+        assert!(on.starts_with("export ") && on.ends_with(" && "), "{on}");
+        assert!(on.contains("AMUX_MCP_mixpeek=") && on.contains("https://mcp.mixpeek.com/mcp"), "{on}");
+        assert!(!on.contains("AMUX_MCP_gdocs"), "a blank key is not started: {on}");
+        assert!(!on.contains("SECRET") && !on.contains("AMUX_MCP_mine"), "{on}");
+        let got = read_json(&file);
+        assert_eq!(got["theme"], "x");
+        let m = &got["mcpServers"];
+        assert_eq!(m["mine"], json!({"command": "my own"}), "the user's own server keeps its name");
+        assert_eq!(m["mixpeek"]["httpUrl"], "${AMUX_MCP_mixpeek:-}", "empty, so skipped, in a Gemini the user starts");
+        assert_eq!(m["mixpeek"]["headers"]["Authorization"], "Bearer ${MIXPEEK_API_KEY}");
+        assert_eq!(m["craft"], json!({"command": "${AMUX_MCP_craft:-}", "args": ["/h/o me/mcp_proxy.py"]}));
+        assert_eq!(m["old"], json!({"url": "${AMUX_MCP_old:-}"}));
+        assert!(m["secret"].is_null() && !m["gdocs"].is_null(), "{m}");
+
+        let at = || std::fs::metadata(&file).unwrap().modified().unwrap();
+        let first = at();
+        gemini_launch("w", &cfg, &g, &none).unwrap();
+        assert_eq!(at(), first, "nothing new, nothing written");
+        servers.remove("old");
+        write(&servers);
+        gemini_launch("w", &cfg, &g, &none).unwrap();
+        let m = read_json(&file)["mcpServers"].clone();
+        assert!(m["old"].is_null() && !m["mine"].is_null(), "only amux's own entry goes with the registry's: {m}");
+
+        let commented = "{ // mine\n}";
+        std::fs::write(&file, commented).unwrap();
+        assert_eq!(gemini_launch("w", &cfg, &g, &none), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), commented, "a file amux cannot read is left alone");
         let mut off = EnvFile::default();
         off.set("CC_MCP", "off");
-        assert_eq!(gemini_launch("w", &off, &g, "/u/me/repo"), None);
+        assert_eq!(gemini_launch("w", &off, &g, &none), None);
+        assert_ne!(gemini_switch("a.b"), gemini_switch("a-b"));
     }
 
     #[test]

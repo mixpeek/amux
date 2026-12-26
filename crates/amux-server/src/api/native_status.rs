@@ -130,7 +130,7 @@ pub(crate) fn ensure_claude_hooks(settings: &Path, python: &str, script: &Path) 
 }
 
 /// Replace Claude's settings file in one step, keeping its mode.
-fn write_settings(settings: &Path, data: &Value) -> std::io::Result<()> {
+pub(crate) fn write_settings(settings: &Path, data: &Value) -> std::io::Result<()> {
     if let Some(dir) = settings.parent() {
         std::fs::create_dir_all(dir)?;
     }

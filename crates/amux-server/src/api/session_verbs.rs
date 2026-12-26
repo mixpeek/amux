@@ -19597,7 +19597,7 @@ async fn start_session_inner(
     // invariant also reads (RR-0043 / AMUX-3153). The arms below build from it
     // so the check and the launcher cannot disagree about what gets run.
     let base_bin = launch_base_binary(&provider);
-    // Runs in the launch line, ahead of Gemini, once per machine (mcp_inherit.rs).
+    // Runs in the launch line, ahead of Gemini (mcp_inherit.rs).
     let mut gemini_setup = String::new();
     let rules_opts = worker_rules_shell(name, &provider, isolated);
     // The CLI's own sandbox, written from the worker's capabilities (governance
@@ -19735,10 +19735,11 @@ async fn start_session_inner(
                 " --include-directories {}",
                 sh_quote(&uploads.to_string_lossy())
             );
-            let gemini_dir = gemini_trusted_folders_path().parent().map(Path::to_path_buf).unwrap_or_default();
-            if let Some((setup, servers)) = super::mcp_inherit::gemini_launch(name, &cfg, &gemini_dir, &work_dir) {
-                opts += &servers;
-                gemini_setup = setup;
+            // A server on another AMUX_HOME (a test) must not write the user's settings.
+            if crate::config::amux_home_is_default() {
+                let gemini_dir = gemini_trusted_folders_path().parent().map(Path::to_path_buf).unwrap_or_default();
+                let blank = super::mcp_inherit::blank_vars(name, |_| false);
+                gemini_setup = super::mcp_inherit::gemini_launch(name, &cfg, &gemini_dir, &blank).unwrap_or_default();
             }
             let session = gemini_session_flag(&mut meta, skip_conv_id);
             format!("{base_bin}{opts} {session}")
