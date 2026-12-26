@@ -217,11 +217,7 @@ class People:
             self.member(e, scope)
             if e.split("@")[1] not in self.config()[1]:
                 pw = one_time()
-                if self.own(e):
-                    self.fresh(e, pw)
-                else:
-                    self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, MessageAction="SUPPRESS",
-                                             UserAttributes=[{"Name": "email", "Value": e}, {"Name": "email_verified", "Value": "true"}])
+                self.fresh(e, pw)
         except Exception:   # nobody saw a password, so nobody was added: the same request can be made again
             self.door({k: v for k, v in self.tokens().items() if k != e})
             raise
@@ -230,13 +226,14 @@ class People:
         return {"email": e, "how": "password" if pw else "company", **({"one_time_password": pw, "days": 7} if pw else {})}
 
     def fresh(self, e, pw):
-        """A one-time password and no authenticator: the next sign-in asks for both to be set again."""
+        """A sign-in made anew: a password that works once, and no authenticator. Cognito goes on asking for one that was
+        ever confirmed, even with the setting for it off, so a lost phone can only be answered by a new sign-in. Who they
+        are here is their address, and that stays."""
         for u in self.own(e):
-            n = u["Username"]
-            self.c.admin_enable_user(UserPoolId=self.pool, Username=n)
-            self.c.admin_set_user_mfa_preference(UserPoolId=self.pool, Username=n, SoftwareTokenMfaSettings={"Enabled": False, "PreferredMfa": False})
-            self.c.admin_set_user_password(UserPoolId=self.pool, Username=n, Password=pw, Permanent=False)
-            self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=n)
+            self.c.admin_user_global_sign_out(UserPoolId=self.pool, Username=u["Username"])
+            self.c.admin_delete_user(UserPoolId=self.pool, Username=u["Username"])
+        self.c.admin_create_user(UserPoolId=self.pool, Username=e, TemporaryPassword=pw, MessageAction="SUPPRESS",
+                                 UserAttributes=[{"Name": "email", "Value": e}, {"Name": "email_verified", "Value": "true"}])
 
     def end(self, e):
         """Everything that lets them in, each step on its own: one that AWS refuses must not spare the ones after it.
@@ -301,8 +298,10 @@ class People:
 
     def reset(self, d):
         e, by = self.check(d)
-        if not self.own(e):
+        if e.split("@")[1] in self.config()[1] and not self.own(e):
             raise No("%s signs in with the company's account: their company resets it" % e)
+        if e == self.support:   # support.tf made it, and its alarm knows it by its id
+            raise No("amux makes the sign-in of its own support person, and resets it")
         if self.book()["people"].get(e, {}).get("off"):
             raise No("turn them on first")
         pw = one_time()

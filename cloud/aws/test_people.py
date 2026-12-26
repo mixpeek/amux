@@ -19,8 +19,7 @@ class Cognito:
         self.add(Username, Username, "FORCE_CHANGE_PASSWORD")
     def admin_enable_user(self, UserPoolId, Username): self.u[Username]["Enabled"] = True
     def admin_disable_user(self, UserPoolId, Username): self.u[Username]["Enabled"] = False
-    def admin_set_user_password(self, UserPoolId, Username, Password, Permanent): assert Permanent is False; self.u[Username]["UserStatus"] = "FORCE_CHANGE_PASSWORD"
-    def admin_set_user_mfa_preference(self, UserPoolId, Username, SoftwareTokenMfaSettings): self.calls.append(("mfa off", Username))
+    def admin_delete_user(self, UserPoolId, Username): del self.u[Username]; self.calls.append(("gone", Username))
     def admin_user_global_sign_out(self, UserPoolId, Username): self.calls.append(("out", Username))
 
 
@@ -72,7 +71,7 @@ class Tests(unittest.TestCase):
     def test_a_lost_phone_means_a_new_password_and_a_new_authenticator(self):
         self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); self.c.u["sam@broker.example"]["UserStatus"] = "CONFIRMED"; self.assertEqual(self.state("sam@broker.example"), "active")
         self.assertEqual(len(self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})["one_time_password"]), 20)
-        self.assertIn(("mfa off", "sam@broker.example"), self.c.calls); self.assertIn(("out", "sam@broker.example"), self.c.calls); self.assertEqual(self.state("sam@broker.example"), "invited")
+        self.assertEqual(self.c.calls, [("out", "sam@broker.example"), ("gone", "sam@broker.example")]); self.assertEqual(self.state("sam@broker.example"), "invited")
 
     def test_access_changes_and_someone_the_setup_added_comes_back_with_theirs(self):
         self.p.answer({"op": "off", "email": "old@other.example", "by": "boss"}); self.no("turn them on first", op="access", email="old@other.example", scope="global", by="boss")
@@ -117,6 +116,11 @@ class Tests(unittest.TestCase):
     def test_someone_is_turned_off_while_amux_does_not_answer(self):
         ok, self.p.call = self.p.call, lambda *a: (0, {})
         self.p.answer({"op": "off", "email": "old@other.example", "by": "boss"}); self.assertEqual(self.door(), {}); self.p.call = ok
+
+    def test_a_reset_that_stopped_half_way_can_be_made_again(self):
+        self.p.answer({"op": "add", "email": "sam@broker.example", "scope": "group:ops", "by": "boss"}); real, self.c.admin_create_user = self.c.admin_create_user, lambda **k: (_ for _ in ()).throw(OSError("network"))
+        with self.assertRaises(OSError): self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})
+        self.c.admin_create_user = real; self.assertEqual(self.p.answer({"op": "reset", "email": "sam@broker.example", "by": "boss"})["how"], "password")
 
     def test_a_failed_add_can_be_made_again(self):
         real, self.c.admin_create_user = self.c.admin_create_user, lambda **k: (_ for _ in ()).throw(OSError("network"))

@@ -77970,7 +77970,7 @@ function _peopleHtml(people, spend) {
       usd > 0 ? '$' + usd.toFixed(2) + ' in 30 days' : ''].filter(Boolean).join(' · ');
     const b = (op, label, cls) => `<button class="btn btn-sm${cls || ''}" data-person="${esc(p.email)}" data-op="${op}" onclick="personDo(this)">${label}</button>`;
     return `<div class="person-row${p.state === 'off' ? ' is-off' : ''}"><div class="person-who">${_cvAvatar(p.email, false, p.email)}<div><div class="person-name">${esc(p.email)}</div><div class="person-sub">${esc(sub)}</div></div></div>`
-      + `<div class="person-acts">${p.owner ? '' : p.state === 'off' ? b('on', 'Turn on') : b('access', 'Change access') + (p.how === 'password' ? b('reset', 'New password') : '') + b('off', 'Turn off', ' danger')}</div></div>`;
+      + `<div class="person-acts">${p.owner ? '' : p.state === 'off' ? b('on', 'Turn on') : b('access', 'Change access') + (p.how === 'password' && !p.support ? b('reset', 'New password') : '') + b('off', 'Turn off', ' danger')}</div></div>`;
   }).join('');
 }
 // True when this server has such a sign-in, and then the list is drawn here.

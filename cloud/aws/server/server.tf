@@ -23,7 +23,7 @@ data "aws_iam_policy_document" "server" {
   }
   statement {
     sid       = "LookAfterItsPeople" # for people.py: add, turn off, reset. It can't change the pool, or make a sign-in for anyone
-    actions   = ["cognito-idp:ListUsers", "cognito-idp:AdminCreateUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminSetUserMFAPreference", "cognito-idp:AdminUserGlobalSignOut"]
+    actions   = ["cognito-idp:ListUsers", "cognito-idp:AdminCreateUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminUserGlobalSignOut"]
     resources = [aws_cognito_user_pool.people.arn]
   }
   dynamic "statement" { # it can put AWS's "deny everything" on the two support roles and take it off again. Nothing else, on nothing else
