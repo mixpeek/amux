@@ -107499,6 +107499,11 @@ function _pipeFindClear(kind) { const p = _pipe[kind]; p.finding = false; p.foun
 function _pipeFindGo(kind, q) { const p = _pipe[kind]; p.finding = true; _pipeFindSet(p, q); _pipeFindUsed(p); }
 // A picked suggestion takes the place of the word being typed.
 function _pipeFindPut(kind, put) { const p = _pipe[kind]; _pipeFindSet(p, (p.q || '').replace(/\S*$/, '') + put + (put.endsWith(':') ? '' : ' ')); _pipeFindInput(p)?.focus(); }
+// Two of one filter can be typed (worker:a worker:b, either), and each has its own chip to take off.
+function _pipeFindDrop(kind, key, v) {
+  const p = _pipe[kind];
+  _pipeFindSet(p, (p.q || '').replace(_PIPE_FIND_TOK, (m, a, k, x) => (k.toLowerCase() === key && x.replace(/"/g, '') === v ? a : m)).replace(/\s+/g, ' ').trim());
+}
 function _pipeFindTok(kind, key, v) {
   const p = _pipe[kind], rest = (p.q || '').replace(new RegExp('(^|\\s)' + key + ':("[^"]*"|\\S+)', 'gi'), '$1').replace(/\s+/g, ' ').trim();
   p.finding = true;
@@ -107579,7 +107584,7 @@ function _pipeFindChips(p) {
   const named = { stage: (d.stages || []).map(s => [s.stage, s.label]), in: (d.parts || []).map(w => [w.in, w.name]), where: _pipePlaces(p).slice(1), priority: _PIPE_PRIO.map(x => [x[0], x[1]]) };
   const choices = k => _PIPE_FIND_CHIPS[k]?.[1] || named[k] || (people[k] || []).map(x => [x, x]);
   const word = (k, v) => (choices(k).find(o => o[0] === v) || [v, v])[1];
-  return '<div class="cv-sq-chips pipe-find-chips" role="toolbar" aria-label="Filters">' + on.map(([k, v]) => '<button type="button" class="cv-sq-chip on" data-k="' + esc(k) + '" aria-label="Remove the filter ' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + '" onclick="_pipeFindTok(\'' + p.kind + '\',this.dataset.k,\'\')">' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + ' ×</button>').join('')
+  return '<div class="cv-sq-chips pipe-find-chips" role="toolbar" aria-label="Filters">' + on.map(([k, v]) => '<button type="button" class="cv-sq-chip on" data-k="' + esc(k) + '" aria-label="Remove the filter ' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + '" data-v="' + esc(v) + '" onclick="_pipeFindDrop(\'' + p.kind + '\',this.dataset.k,this.dataset.v)">' + esc((_PIPE_FIND_CHIPS[k]?.[0] || k) + ': ' + word(k, v)) + ' ×</button>').join('')
     + Object.entries(_PIPE_FIND_CHIPS).filter(([k]) => !(k === 'priority' && _pipePrioOff(p)) && !on.some(o => o[0] === k) && !['in', 'worker', 'group', 'repo', 'where'].includes(k)).map(([k, [name]]) => {
       const rows = choices(k);
       return rows.length ? '<select class="input pipe-filter" aria-label="Filter by ' + esc(name.toLowerCase()) + '" onchange="_pipeFindTok(\'' + p.kind + '\',\'' + k + '\',this.value)"><option value="">' + esc(name) + '</option>' + rows.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + '</option>').join('') + '</select>' : '';
@@ -107663,8 +107668,8 @@ function _pipeFindRender(p) {
   const notes = [...(d.errors || []), ...(d.unknown || []).map(u => u + ' is not a filter here, so it was left out')].map(t => '<div class="pipe-why" role="alert">' + esc(t) + '.</div>').join('');
   const head = '<div class="pipe-relbar"><h3 role="status" aria-live="polite">' + (search ? (d.total === 1 ? '1 result' : d.total.toLocaleString() + ' results') : { upcoming: 'Upcoming releases', released: 'Released', lands: 'Changes' }[p.tab] + ' <span class="pol-count">' + d.total.toLocaleString() + '</span>') + '</h3>' + _pipeOrder(p) + (!search ? '</div>' : '<button type="button" class="btn" aria-pressed="' + saved.includes(q) + '" onclick="_pipeFindSave(\'' + p.kind + '\')">' + (saved.includes(q) ? 'Saved' : 'Save this search') + '</button></div>');
   // What the words matched, each count a tap that lists exactly those.
-  const way = [...(p.q || '').matchAll(_PIPE_FIND_TOK)].find(m => m[2].toLowerCase() === 'in')?.[3] || '', how = d.ways || [];
-  const ways = search && (how.length || way) ? '<div class="pipe-by pipe-ways" role="group" aria-label="What the words matched"><span class="pipe-dim">Matched in</span>' + how.map(w => '<button type="button" class="btn" aria-pressed="' + (way === w.in) + '" onclick="_pipeFindTok(\'' + p.kind + '\',\'in\',\'' + (way === w.in ? '' : w.in) + '\')">' + esc(w.name) + ' <span class="pol-count">' + w.n.toLocaleString() + '</span></button>').join('') + '</div>' : '';
+  const way = [...(p.q || '').matchAll(_PIPE_FIND_TOK)].filter(m => m[2].toLowerCase() === 'in').map(m => m[3]), how = d.ways || [];
+  const ways = search && (how.length || way.length) ? '<div class="pipe-by pipe-ways" role="group" aria-label="What the words matched"><span class="pipe-dim">Matched in</span>' + how.map(w => '<button type="button" class="btn" aria-pressed="' + way.includes(w.in) + '" onclick="' + (way.includes(w.in) ? '_pipeFindDrop' : '_pipeFindTok') + '(\'' + p.kind + '\',\'in\',\'' + w.in + '\')">' + esc(w.name) + ' <span class="pol-count">' + w.n.toLocaleString() + '</span></button>').join('') + '</div>' : '';
   if (!d.total) {
     const c = d.closest, m = c?.rows?.[0];
     return chips + notes + head + ways + '<div class="pol-empty"><b>No change found.</b> ' + (m?.kind === 'message' ? 'Your message ' + esc(m.id) + ' mentions it: ' + esc(_pipeSits(m)) + '.' : m ? 'The closest is below.' : 'Nothing close to it either.') + (c?.left_out?.length ? ' Left out: ' + esc(c.left_out.join(', ')) + '.' : '') + '</div>'

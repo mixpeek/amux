@@ -675,6 +675,24 @@ fn passes(d: &Doc, k: &str, v: &str, x: &Look) -> Result<bool, String> {
     })
 }
 
+/// What one change has one of, or is asked for by one of. Two of these typed mean either, since
+/// both would never match: `worker:a worker:b`, `in:title in:message`. Two files, failing checks or
+/// reasons mean both, and so do two times and two `is:`.
+const EITHER: [&str; 13] = ["in", "stage", "worker", "group", "repo", "by", "reviewer", "priority", "where", "app", "pr", "msg", "sha"];
+
+/// Whether a thing passes what was typed, and all that the page it is on holds the search to:
+/// typing another worker on a worker's page widens nothing.
+fn fits(d: &Doc, (typed, held): (&[Pair], &[Pair]), x: &Look, say: &mut dyn FnMut(String)) -> bool {
+    let mut ok = |k: &str, v: &str| passes(d, k, v, x).unwrap_or_else(|e| { say(e); false });
+    typed.iter().enumerate().all(|(i, (k, v))| {
+        if !EITHER.contains(&k.as_str()) {
+            return ok(k, v);
+        }
+        // Judged once, at the first of them.
+        typed[..i].iter().any(|(p, _)| p == k) || typed[i..].iter().filter(|(p, _)| p == k).fold(false, |had, (k, v)| ok(k, v) || had)
+    }) && held.iter().all(|(k, v)| ok(k, v))
+}
+
 struct Look<'a> {
     now: i64,
     exact: bool,
@@ -805,18 +823,17 @@ pub(crate) fn search(x: &Index, who: &Who, q: &str, fixed: &[(String, String)], 
     let whole = who.viewer.is_owner();
     let sees: HashMap<&str, bool> = x.docs.iter().map(|d| d.worker.as_str()).collect::<HashSet<_>>().into_iter().map(|w| (w, who.viewer.sees(who.workers, w))).collect();
     let mine: Vec<&Doc> = x.docs.iter().filter(|d| sees.get(d.worker.as_str()).copied().unwrap_or(false)).collect();
-    let mut filters = ask.filters.clone();
-    filters.extend(fixed.iter().cloned());
+    let mut on_page = fixed.to_vec();
     if !how.base.is_empty() {
-        filters.push(("is".into(), how.base.clone()));
+        on_page.push(("is".into(), how.base.clone()));
     }
-    let filters = settle(filters, now);
-    let exact = filters.iter().filter(|(k, _)| k == "worker").all(|(_, v)| sees.iter().any(|(w, s)| *s && w.eq_ignore_ascii_case(v)));
+    let (typed, on_page) = (settle(ask.filters.clone(), now), settle(on_page, now));
+    let exact = typed.iter().chain(&on_page).filter(|(k, _)| k == "worker").all(|(_, v)| sees.iter().any(|(w, s)| *s && w.eq_ignore_ascii_case(v)));
     let look = Look { now, exact, priority: who.priority };
     let words: Vec<Word> = ask.words.iter().filter_map(|t| Some(Word { text: t.clone(), find: regex::Regex::new(&regex::escape(t)).ok()? })).collect();
     let end = |d: &Doc| if whole { d.text.len() } else { d.starts[ELSEWHERE] as usize };
     let mut errors: Vec<String> = Vec::new();
-    let mut keep = |d: &Doc, f: &[(String, String)]| f.iter().all(|(k, v)| passes(d, k, v, &look).unwrap_or_else(|e| { if !errors.contains(&e) { errors.push(e); } false }));
+    let mut keep = |d: &Doc| fits(d, (&typed, &on_page), &look, &mut |e| if !errors.contains(&e) { errors.push(e) });
     // Words first when there are any: they cut the most.
     let mut found: Vec<(i32, &Doc)> = Vec::new();
     // Counted before `in:` narrows, so each count is what choosing it would list.
@@ -827,10 +844,10 @@ pub(crate) fn search(x: &Index, who: &Who, q: &str, fixed: &[(String, String)], 
         for d in &mine {
             // The least telling word decides how it matched: two words, one only in a path, is a path.
             let score = words.iter().try_fold((0, i32::MAX, 0), |(sum, low, part), w| hit(d, w, end(d)).map(|h| if h.0 < low { (sum + h.0, h.0, h.1) } else { (sum + h.0, low, part) }));
-            let Some((score, _, part)) = score.filter(|_| keep(d, &filters)) else { continue };
+            let Some((score, _, part)) = score.filter(|_| keep(d)) else { continue };
             if !words.is_empty() {
                 ways[way(part)] += 1;
-                if only.iter().any(|v| *v != WAYS[way(part)].0) {
+                if !only.is_empty() && !only.contains(&WAYS[way(part)].0) {
                     continue;
                 }
             }
@@ -858,8 +875,8 @@ pub(crate) fn search(x: &Index, who: &Who, q: &str, fixed: &[(String, String)], 
     });
     // The strip counts the same things the search behind each count lists.
     let held = settle(fixed.to_vec(), now);
-    let within: Vec<&&Doc> = mine.iter().filter(|d| held.iter().all(|(k, v)| passes(d, k, v, &look).unwrap_or(false))).collect();
-    let count = |q: &str| { let f = settle(parse_ask(q).filters, now); within.iter().filter(|d| f.iter().all(|(k, v)| passes(d, k, v, &look).unwrap_or(false))).count() };
+    let within: Vec<&&Doc> = mine.iter().filter(|d| fits(d, (&[], &held), &look, &mut |_| ())).collect();
+    let count = |q: &str| { let f = settle(parse_ask(q).filters, now); within.iter().filter(|d| fits(d, (&f, &[]), &look, &mut |_| ())).count() };
     out["strip"] = json!(STRIP.map(|(name, q)| json!({"name": name, "q": q, "n": count(q)})));
     if let Some(n) = how.flat {
         found.sort_by_key(|(s, d)| rank(*s, d));
@@ -908,15 +925,15 @@ pub(crate) fn search(x: &Index, who: &Who, q: &str, fixed: &[(String, String)], 
         json!({"stage": key, "label": label, "n": v.len(), "rows": v.iter().take(most).map(|(_, d)| row(d)).collect::<Vec<_>>()})
     }).collect::<Vec<_>>());
     if out["total"] == json!(0) {
-        out["closest"] = closest(&mine, &words, (&filters, &ask.filters), &look, &end, &row);
+        out["closest"] = closest(&mine, &words, (&typed, &on_page), &look, &end, &row);
     }
     out
 }
 
 /// Nothing matched all of it: what matches the most of it, and what was left out to get there.
-fn closest(mine: &[&Doc], words: &[Word], (filters, typed): (&[Pair], &[Pair]), look: &Look, end: &dyn Fn(&Doc) -> usize, row: &dyn Fn(&Doc) -> Value) -> Value {
-    let ok = |d: &Doc| filters.iter().all(|(k, v)| passes(d, k, v, look).unwrap_or(false));
-    if !filters.is_empty() && !words.is_empty() {
+fn closest(mine: &[&Doc], words: &[Word], (typed, held): (&[Pair], &[Pair]), look: &Look, end: &dyn Fn(&Doc) -> usize, row: &dyn Fn(&Doc) -> Value) -> Value {
+    let ok = |d: &Doc| fits(d, (typed, held), look, &mut |_| ());
+    if !(typed.is_empty() && held.is_empty()) && !words.is_empty() {
         let n: Vec<&&Doc> = mine.iter().filter(|d| words.iter().all(|w| hit(d, w, end(d)).is_some())).collect();
         if !n.is_empty() {
             let mut best = n.clone();
@@ -1333,6 +1350,30 @@ mod tests {
         // A title, a message and a worker lead a path, whatever is newer.
         let score = |q: &str, id: &str| { let w = Word { text: q.into(), find: regex::Regex::new(q).unwrap() }; x.docs.iter().find(|d| d.id.contains(id)).and_then(|d| hit(d, &w, d.text.len())).map_or(0, |h| h.0 / 20) };
         assert!(score("sheet", "abc2").min(score("kanban", "abc1")).min(score("cloud", "abc1")) > score("index", "abc2"));
+    }
+
+    #[test]
+    fn two_of_what_a_change_has_one_of_mean_either() {
+        let (x, me) = (sample(), Viewer::everyone());
+        let n = |q: &str| ask_as(&x, &me, q)["total"].as_u64().unwrap_or(0);
+        // Each key with two values this sample has: together they find what either finds.
+        for (a, b) in [("worker:cloud", "worker:mobile-app"), ("stage:live", "stage:stopped"), ("group:infra", "group:apps"), ("sha:00000000abc1", "sha:00000000abc2"), ("msg:7", "msg:10"), ("repo:widgets", "repo:nowhere")] {
+            let (one, two, both) = (n(a), n(b), n(&format!("{a} {b}")));
+            assert!(one > 0 && both == one + two, "{a} {b}: {one} + {two}, got {both}");
+        }
+        let parts: u64 = ["title", "worker"].iter().map(|p| n(&format!("cloud in:{p}"))).sum();
+        assert_eq!((n("cloud in:title in:worker"), parts > 0), (parts, true));
+        // Both, where a change can have several, and across keys.
+        assert_eq!((n("file:board.rs file:board.md"), n("file:board.rs file:nowhere")), (1, 0));
+        assert_eq!(n("worker:cloud worker:mobile-app stage:nowhere"), 0);
+        assert!(n("worker:cloud worker:mobile-app stage:live") < n("worker:cloud worker:mobile-app"));
+        // A page's own filter is not widened by what is typed in its box.
+        let (w, set) = (workers(), Map::new());
+        let on = |q: &str| search(&x, &Who { viewer: &me, workers: &w, priority: &set }, q, &[("worker".to_string(), "cloud".to_string())], &How::default(), NOW)["total"].as_u64().unwrap_or(0);
+        assert_eq!(on("worker:mobile-app"), 0);
+        assert_eq!(on("worker:cloud worker:mobile-app"), n("worker:cloud"));
+        // A bad value is still named beside a good one.
+        assert!(ask_as(&x, &me, "stage:live stage:nowhere")["errors"][0].as_str().is_some_and(|e| e.contains("stage:nowhere")));
     }
 
     #[test]
