@@ -369,6 +369,11 @@ sends any violation to the lane that wrote it. That review blocks nothing.
 - **Every app composable.** Whatever app a knowledge worker uses, it reads and writes the same
   artifacts, so work moves between apps and people without export, and each app improves from how
   it is used (A18 to A20).
+- **Reusable, parameterized UI components.** Modals, buttons, search bars, worker inputs, chat
+  inputs: each is one component used everywhere, configured by its context. A search bar in
+  Schedules and a search bar on the home page share the same rendering, the same chip pattern and
+  the same keyboard behavior; only the filters differ. Consistency compounds: every new surface
+  gets better inputs for free, and a fix to the component reaches every place at once.
 
 ## Values
 

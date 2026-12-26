@@ -1308,6 +1308,10 @@ let logSearchMode = false;
 let _logMatches = {}, _logMore = {};   // name -> its newest matching lines; how many more passages match
 let _logSearchTimer = null;
 let _logSearchAbort = null;
+let msgSearchMode = false;
+let _msgMatches = {};   // name -> [{text, snip, id, ts}]
+let _msgSearchTimer = null;
+let _msgSearchAbort = null;
 // Filters modal facets (session list). Multi-select within a facet.
 let filterProviders = new Set();   // 'claude' | 'codex' | 'gemini' | 'iterm2' | 'ollama' | 'grok' | 'muse'
 let filterStatuses = new Set();    // 'working' | 'blocked' | 'waiting' | 'idle' | 'stopped'
@@ -1447,7 +1451,7 @@ let _listViewSaved = '';
 function _listViewSnapshot() {
   return JSON.stringify({ tag: activeTag || '', hidden: [...hiddenTags].sort(),
     providers: [...filterProviders].sort(), models: [...filterModels].sort(),
-    statuses: [...filterStatuses].sort(), q: searchQuery || '', logs: !!logSearchMode });
+    statuses: [...filterStatuses].sort(), q: searchQuery || '', logs: !!logSearchMode, msgs: !!msgSearchMode });
 }
 // The filters a new tab inherits: tag, hidden tags, providers, models, statuses.
 // Search text and logs mode stay with the tab that set them.
@@ -1510,6 +1514,7 @@ function _applyListView(v) {
   filterStatuses = new Set(arr(v.statuses));
   searchQuery = typeof v.q === 'string' ? v.q : '';
   logSearchMode = !!v.logs;
+  msgSearchMode = !!v.msgs;
   _listViewSaved = _listViewSnapshot();
 }
 function _saveListView() {
@@ -1534,6 +1539,7 @@ function _takeTabListView(id) {
   const wrap = document.getElementById('search-wrap');
   if (wrap) wrap.classList.toggle('has-value', !!searchQuery);
   setLogSearchMode(logSearchMode);   // placeholder, button, chips, and a render
+  setMsgSearchMode(msgSearchMode);
 }
 // The search box is in the static shell; fill it once the DOM exists.
 function _applyRestoredSearchInput() {
@@ -1542,7 +1548,8 @@ function _applyRestoredSearchInput() {
   inp.value = searchQuery;
   const wrap = document.getElementById('search-wrap');
   if (wrap) wrap.classList.add('has-value');
-  if (logSearchMode) inp.placeholder = 'Search worker logs...';
+  if (msgSearchMode) inp.placeholder = 'Search messages across all workers...';
+  else if (logSearchMode) inp.placeholder = 'Search worker logs...';
 }
 _restoreListView();
 // A tab keeps ?_tab= in its address (see _chromeTabIdentity above). Here, past
@@ -12060,6 +12067,12 @@ function _renderSessionCard(s) {
         `<div class="card-log-hit" onclick="event.stopPropagation();_peekOpenLogAt('${s.name}',${parseInt(h.line, 10) || 0},'${sq}')"><span class="log-hit-loc">${esc(s.name)}:${h.line}</span> <span class="log-hit-text">${esc(h.text.slice(0, 80))}</span></div>`
       ).join('') + (_logMore[s.name] ? `<div class="card-log-hit" style="color:var(--dim);font-style:italic;" onclick="event.stopPropagation();openPeek('${s.name}',{query:'${sq}'})">+${_logMore[s.name].toLocaleString()} more matches</div>` : '');
     })() : ''}
+    ${msgSearchMode && _msgMatches[s.name] ? (() => {
+      const hits = _msgMatches[s.name];
+      return hits.slice(0, 2).map(h =>
+        `<div class="card-log-hit card-msg-hit" onclick="event.stopPropagation();openPeek('${escJs(s.name)}',{tab:'messages'})"><span class="log-hit-loc">${esc(h.kind || 'msg')}</span> <span class="log-hit-text">${h.snip || esc((h.text || '').slice(0, 100))}</span></div>`
+      ).join('') + (hits.length > 2 ? `<div class="card-log-hit" style="color:var(--dim);font-style:italic;" onclick="event.stopPropagation();openPeek('${escJs(s.name)}',{tab:'messages'})">+${(hits.length - 2)} more</div>` : '');
+    })() : ''}
     ${(s.tags||[]).length || model ? `<div class="card-key">
         ${(s.tags||[]).map(g => `<span class="grp-chip" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
         ${model ? `<span class="badge model" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Change model">${esc(_modelChangePending(s) && s.active_model ? s.active_model : model)}</span>` : ''}
@@ -12304,7 +12317,8 @@ function render() {
     (s.task_name || '').toLowerCase().includes(q) ||
     _runtimeBoardPresentation(s).cardId.toLowerCase().includes(q) ||
     (s.tags || []).some(t => t.toLowerCase().includes(q)) ||
-    (logSearchMode && s.name in _logMatches)
+    (logSearchMode && s.name in _logMatches) ||
+    (msgSearchMode && s.name in _msgMatches)
   ) : list;
   // Filters modal: provider + model-type facets (multi-select, AND across facets)
   if (filterStatuses.size) filtered = filtered.filter(s => filterStatuses.has(_sessStatusKey(s)));
@@ -40602,11 +40616,182 @@ function toggleTagGroup(tag) {
   localStorage.setItem('amux_status_collapsed', JSON.stringify(_tagGroupCollapsed));
   render();
 }
+// ── Reusable search bar ──────────────────────────────────────────────────────
+// amuxSearch: a parameterized search bar with context-specific filter chips.
+//
+// Usage:
+//   const sb = amuxSearch('workers', {
+//     placeholder: 'Search name, description, task...',
+//     filters: [
+//       { id: 'logs', label: 'Logs search', type: 'toggle' },
+//       { id: 'msgs', label: 'Messages search', type: 'toggle' },
+//       { id: 'status', label: 'Status', type: 'chips', options: () => [...], labels: {...} },
+//     ],
+//     onQuery: (q) => { ... },     // debounced text change
+//     debounceMs: 200,
+//   });
+//   container.innerHTML = sb.renderBar();     // the input + clear button
+//   chipsEl.innerHTML = sb.renderChips();     // active filter chips row
+//
+// Each search bar instance is registered in _amuxSearchBars[id] for cross-access.
+const _amuxSearchBars = {};
+
+function amuxSearch(id, config) {
+  const sb = {
+    id,
+    query: '',
+    filters: {},
+    _timers: {},
+    _aborts: {},
+    config,
+  };
+  (config.filters || []).forEach(f => {
+    if (f.type === 'toggle') sb.filters[f.id] = false;
+    else if (f.type === 'chips') sb.filters[f.id] = new Set();
+  });
+  _amuxSearchBars[id] = sb;
+
+  sb.setQuery = function(q, skipRender) {
+    sb.query = q;
+    const inp = document.getElementById('as-' + id);
+    if (inp && inp.value !== q) inp.value = q;
+    const wrap = document.getElementById('as-wrap-' + id);
+    if (wrap) wrap.classList.toggle('has-value', !!q);
+    sb._updatePlaceholder();
+    if (!skipRender && config.onQuery) config.onQuery(q);
+    sb._runFilterSearches();
+  };
+
+  sb.clear = function() {
+    sb.setQuery('');
+    (config.filters || []).forEach(f => {
+      if (f.type === 'toggle' && f.onClear) { sb.filters[f.id] = false; f.onClear(); }
+    });
+    if (config.onQuery) config.onQuery('');
+  };
+
+  sb.onInput = function() {
+    const inp = document.getElementById('as-' + id);
+    if (!inp) return;
+    sb.query = inp.value;
+    const wrap = document.getElementById('as-wrap-' + id);
+    if (wrap) wrap.classList.toggle('has-value', !!sb.query);
+    if (config.onQuery) config.onQuery(sb.query);
+    sb._runFilterSearches();
+  };
+
+  sb._runFilterSearches = function() {
+    (config.filters || []).forEach(f => {
+      if (f.type === 'toggle' && f.serverSearch && sb.filters[f.id]) {
+        clearTimeout(sb._timers[f.id]);
+        sb._timers[f.id] = setTimeout(() => f.serverSearch(sb.query), config.debounceMs || 400);
+      }
+    });
+  };
+
+  sb.setFilter = function(filterId, value) {
+    const f = (config.filters || []).find(x => x.id === filterId);
+    if (!f) return;
+    if (f.type === 'toggle') {
+      sb.filters[filterId] = !!value;
+      const cb = document.getElementById('as-f-' + id + '-' + filterId);
+      if (cb) cb.checked = !!value;
+      sb._updatePlaceholder();
+      if (f.onChange) f.onChange(!!value, sb);
+      if (f.serverSearch && value && sb.query) {
+        clearTimeout(sb._timers[filterId]);
+        sb._timers[filterId] = setTimeout(() => f.serverSearch(sb.query), 100);
+      }
+    } else if (f.type === 'chips') {
+      sb.filters[filterId] = value instanceof Set ? value : new Set(value);
+      if (f.onChange) f.onChange(sb.filters[filterId], sb);
+    }
+  };
+
+  sb.toggleChip = function(filterId, val) {
+    const s = sb.filters[filterId];
+    if (!(s instanceof Set)) return;
+    if (s.has(val)) s.delete(val); else s.add(val);
+    const f = (config.filters || []).find(x => x.id === filterId);
+    if (f && f.onChange) f.onChange(s, sb);
+  };
+
+  sb.activeFilterCount = function() {
+    let n = 0;
+    (config.filters || []).forEach(f => {
+      if (f.type === 'toggle' && sb.filters[f.id]) n++;
+      else if (f.type === 'chips' && sb.filters[f.id].size) n += sb.filters[f.id].size;
+    });
+    return n;
+  };
+
+  sb._updatePlaceholder = function() {
+    const inp = document.getElementById('as-' + id);
+    if (!inp) return;
+    const active = (config.filters || []).find(f => f.type === 'toggle' && sb.filters[f.id] && f.placeholder);
+    inp.placeholder = active ? active.placeholder : (config.placeholder || 'Search...');
+  };
+
+  sb.renderBar = function() {
+    return `<div class="search-wrap" id="as-wrap-${id}">
+      <input class="search-input" id="as-${id}" type="text" placeholder="${esc(config.placeholder || 'Search...')}"
+        autocomplete="off" autocorrect="off" spellcheck="false"
+        oninput="_amuxSearchBars['${id}'].onInput()"
+        aria-label="${esc(config.ariaLabel || config.placeholder || 'Search')}">
+      <button class="search-clear" aria-label="Clear search" onclick="_amuxSearchBars['${id}'].clear()">
+        ${_icon('x')}
+      </button>
+    </div>`;
+  };
+
+  sb.renderChips = function() {
+    const chips = [];
+    (config.filters || []).forEach(f => {
+      if (f.type === 'toggle' && sb.filters[f.id]) {
+        chips.push(`<span class="active-filter-chip" onclick="_amuxSearchBars['${id}'].setFilter('${f.id}',false);${f.onChipRemove || ''}">${esc(f.label)}<span class="afx">${_icon('x')}</span></span>`);
+      } else if (f.type === 'chips') {
+        sb.filters[f.id].forEach(v => {
+          const label = (f.labels && f.labels[v]) || v;
+          chips.push(`<span class="active-filter-chip" onclick="_amuxSearchBars['${id}'].toggleChip('${f.id}','${escJs(v)}');${f.onChipRemove || ''}">${esc(label)}<span class="afx">${_icon('x')}</span></span>`);
+        });
+      }
+    });
+    if (chips.length) chips.push(`<span class="active-filter-clear" onclick="_amuxSearchBars['${id}'].clearAllFilters()">Clear all</span>`);
+    return chips.join('');
+  };
+
+  sb.clearAllFilters = function() {
+    (config.filters || []).forEach(f => {
+      if (f.type === 'toggle') { sb.filters[f.id] = false; if (f.onClear) f.onClear(); }
+      else if (f.type === 'chips') { sb.filters[f.id].clear(); if (f.onClear) f.onClear(); }
+      const cb = document.getElementById('as-f-' + id + '-' + f.id);
+      if (cb) cb.checked = false;
+    });
+    sb._updatePlaceholder();
+    if (config.onFiltersChange) config.onFiltersChange(sb);
+  };
+
+  sb.renderFilterToggles = function() {
+    return (config.filters || []).filter(f => f.type === 'toggle').map(f =>
+      `<label class="filter-toggle-row">
+        <input type="checkbox" id="as-f-${id}-${f.id}" ${sb.filters[f.id] ? 'checked' : ''}
+          onchange="_amuxSearchBars['${id}'].setFilter('${f.id}',this.checked)">
+        <span>${esc(f.label)}</span>
+      </label>
+      ${f.hint ? `<div class="filter-hint">${esc(f.hint)}</div>` : ''}`
+    ).join('');
+  };
+
+  return sb;
+}
+
+// ── Workers search (using amuxSearch) ────────────────────────────────────────
 function clearSearch() {
   const inp = document.getElementById('search-input');
-  inp.value = '';
+  if (inp) { inp.value = ''; }
   searchQuery = '';
   _logMatches = {};
+  _msgMatches = {};
   document.getElementById('search-wrap').classList.remove('has-value');
   render();
 }
@@ -40619,14 +40804,24 @@ function onSearchInput() {
     clearTimeout(_logSearchTimer);
     _logSearchTimer = setTimeout(_runLogSearch, 400);
   }
+  if (msgSearchMode) {
+    clearTimeout(_msgSearchTimer);
+    _msgSearchTimer = setTimeout(_runMsgSearch, 400);
+  }
 }
 
+function _updateSearchPlaceholder() {
+  const si = document.getElementById('search-input');
+  if (!si) return;
+  if (msgSearchMode) si.placeholder = 'Search messages across all workers...';
+  else if (logSearchMode) si.placeholder = 'Search worker logs...';
+  else si.placeholder = 'Search name, description, task...';
+}
 function setLogSearchMode(on) {
   logSearchMode = !!on;
-  const btn = document.getElementById('log-search-btn');   // legacy toolbar button (may be absent)
+  const btn = document.getElementById('log-search-btn');
   if (btn) btn.classList.toggle('active', logSearchMode);
-  const si = document.getElementById('search-input');
-  if (si) si.placeholder = logSearchMode ? 'Search worker logs...' : 'Search name, description, task...';
+  _updateSearchPlaceholder();
   _logMatches = {};
   if (logSearchMode && searchQuery) {
     clearTimeout(_logSearchTimer);
@@ -40637,13 +40832,28 @@ function setLogSearchMode(on) {
 }
 function toggleLogSearch() { setLogSearchMode(!logSearchMode); }
 
+function setMsgSearchMode(on) {
+  msgSearchMode = !!on;
+  _updateSearchPlaceholder();
+  _msgMatches = {};
+  if (msgSearchMode && searchQuery) {
+    clearTimeout(_msgSearchTimer);
+    _msgSearchTimer = setTimeout(_runMsgSearch, 100);
+  }
+  render();
+  renderActiveFilters();
+}
+function toggleMsgSearch() { setMsgSearchMode(!msgSearchMode); }
+
 // ── Filters modal (session list) ─────────────────────────────────────────────
 function _activeFilterCount() {
-  return filterProviders.size + filterModels.size + filterStatuses.size + (logSearchMode ? 1 : 0);
+  return filterProviders.size + filterModels.size + filterStatuses.size + (logSearchMode ? 1 : 0) + (msgSearchMode ? 1 : 0);
 }
 function openFiltersModal() {
   const cb = document.getElementById('filter-logsearch');
   if (cb) cb.checked = logSearchMode;
+  const mcb = document.getElementById('filter-msgsearch');
+  if (mcb) mcb.checked = msgSearchMode;
   renderFilterOptions();
   const m = document.getElementById('filters-modal');
   if (m) m.classList.add('active');
@@ -40732,8 +40942,12 @@ function renderListDefault() {
 }
 function clearAllFilters() {
   filterProviders.clear(); filterModels.clear(); filterStatuses.clear();
-  if (logSearchMode) setLogSearchMode(false); else { render(); }
+  let needRender = false;
+  if (logSearchMode) { setLogSearchMode(false); needRender = true; }
+  if (msgSearchMode) { setMsgSearchMode(false); needRender = true; }
+  if (!needRender) render();
   const cb = document.getElementById('filter-logsearch'); if (cb) cb.checked = false;
+  const mcb = document.getElementById('filter-msgsearch'); if (mcb) mcb.checked = false;
   renderFilterOptions(); renderActiveFilters();
 }
 // Preview chips on the sessions page + the Filters-button count badge.
@@ -40747,6 +40961,7 @@ function renderActiveFilters() {
   if (!el) return;
   const chips = [];
   if (logSearchMode) chips.push(`<span class="active-filter-chip" onclick="setLogSearchMode(false)">Logs search<span class="afx">${_icon('x')}</span></span>`);
+  if (msgSearchMode) chips.push(`<span class="active-filter-chip" onclick="setMsgSearchMode(false)">Messages search<span class="afx">${_icon('x')}</span></span>`);
   filterProviders.forEach(p => chips.push(`<span class="active-filter-chip" onclick="toggleProviderFilter('${escJs(p)}')">${esc(_PROVIDER_LABELS[p]||p)}<span class="afx">${_icon('x')}</span></span>`));
   filterModels.forEach(m => chips.push(`<span class="active-filter-chip" onclick="toggleModelFilter('${escJs(m)}')">${esc(_mLabel(m))}<span class="afx">${_icon('x')}</span></span>`));
   filterStatuses.forEach(k => chips.push(`<span class="active-filter-chip" onclick="toggleStatusFilter('${k}')">${_STATUS_LABELS[k]||k}<span class="afx">${_icon('x')}</span></span>`));
@@ -40770,6 +40985,31 @@ async function _runLogSearch() {
     render();
   } catch (e) {
     if (e.name !== 'AbortError') { _logMatches = {}; render(); }
+  }
+}
+async function _runMsgSearch() {
+  const q = searchQuery.trim();
+  if (!q || !msgSearchMode) { _msgMatches = {}; render(); return; }
+  if (_msgSearchAbort) _msgSearchAbort.abort();
+  _msgSearchAbort = new AbortController();
+  const sig = _msgSearchAbort.signal;
+  try {
+    const r = await fetch(API + '/api/search?q=' + encodeURIComponent(q) + '&types=history&limit=50', { signal: sig });
+    if (sig.aborted) return;
+    const d = await r.json();
+    const bySession = {};
+    for (const hit of (d.hits || [])) {
+      const sess = hit.worker_id || hit.scope || '';
+      if (!sess) continue;
+      if (!bySession[sess]) bySession[sess] = [];
+      const raw = hit.snippet || hit.title || '';
+      const safe = raw.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\x01/g, '<b>').replace(/\x02/g, '</b>');
+      bySession[sess].push({ text: hit.title || '', snip: safe, kind: (hit.meta && hit.meta.type) || 'msg', id: hit.id });
+    }
+    _msgMatches = bySession;
+    render();
+  } catch (e) {
+    if (e.name !== 'AbortError') { _msgMatches = {}; render(); }
   }
 }
 function clearPeekSearch() {
@@ -65940,8 +66180,37 @@ function _sxRenderWorkerFilter(scope) {
   if (cur && (names.includes(cur) || cur === '__none')) sel.value = cur; else { sel.value = ''; _sxFilters.worker = ''; }
 }
 
+function _sxRenderChips() {
+  const el = document.getElementById('sched-active-filters');
+  if (!el) return;
+  const chips = [];
+  const labels = { tmux: 'Trigger a worker', shell: 'Run a command', event: 'When something happens',
+    running: 'Running', scheduled: 'Scheduled', failing: 'Failing', overdue: 'Overdue', paused: 'Paused', unparsed: 'Unparsed' };
+  if (_sxFilters.worker) chips.push(`<span class="active-filter-chip" onclick="document.getElementById('sched-f-worker').value='';_sxFilters.worker='';_sxRenderChips();renderScheduler()">${esc(_sxFilters.worker === '__none' ? 'No worker' : _sxFilters.worker)}<span class="afx">${_icon('x')}</span></span>`);
+  if (_sxFilters.type) chips.push(`<span class="active-filter-chip" onclick="document.getElementById('sched-f-type').value='';_sxFilters.type='';_sxRenderChips();renderScheduler()">${esc(labels[_sxFilters.type] || _sxFilters.type)}<span class="afx">${_icon('x')}</span></span>`);
+  if (_sxFilters.status) chips.push(`<span class="active-filter-chip" onclick="document.getElementById('sched-f-status').value='';_sxFilters.status='';_sxRenderChips();renderScheduler()">${esc(labels[_sxFilters.status] || _sxFilters.status)}<span class="afx">${_icon('x')}</span></span>`);
+  if (chips.length) chips.push(`<span class="active-filter-clear" onclick="_sxFilters.worker='';_sxFilters.type='';_sxFilters.status='';document.getElementById('sched-f-worker').value='';document.getElementById('sched-f-type').value='';document.getElementById('sched-f-status').value='';_sxRenderChips();renderScheduler()">Clear all</span>`);
+  el.innerHTML = chips.join('');
+  el.style.display = chips.length ? 'flex' : 'none';
+}
+
+function _sxInitSearchBar() {
+  const slot = document.getElementById('sched-search-slot');
+  if (!slot || slot.dataset.init) return;
+  slot.dataset.init = '1';
+  const sb = amuxSearch('sched', {
+    placeholder: 'Search schedules...',
+    ariaLabel: 'Search schedules by title, worker, command, cadence or id',
+    onQuery: function(q) { schedSearchQuery = q; renderScheduler(); },
+    debounceMs: 200,
+    filters: [],
+  });
+  slot.innerHTML = sb.renderBar();
+}
+
 function renderScheduler(opts) {
   opts = opts || {};
+  _sxInitSearchBar();
   const listEl = document.getElementById(opts.listId || 'scheduler-list');
   const runsEl = document.getElementById(opts.runsId || 'scheduler-runs');
   const statsEl = document.getElementById(opts.statsId || 'sched-stats');

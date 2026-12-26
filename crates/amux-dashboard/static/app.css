@@ -2438,6 +2438,8 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .card-log-hit:hover { opacity: 0.8; }
+  .card-msg-hit .log-hit-loc { color: var(--green, #22c55e); }
+  .card-msg-hit .log-hit-text b { color: var(--text); font-weight: 600; }
   .log-hit-loc { color: var(--accent); font-weight: 600; font-family: var(--font-mono); flex-shrink: 0; margin-right: var(--space-1-5); }
   .log-hit-text { color: var(--dim); }
   .log-search-btn { width: auto; padding: 0 var(--space-2); gap: var(--space-1); font-size: var(--fs-sm); white-space: nowrap; }

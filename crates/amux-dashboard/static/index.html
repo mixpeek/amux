@@ -1145,19 +1145,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        _sxRenderPills so the counts come from the same predicate the groups use. -->
   <div class="sx-pills" id="sched-pills" role="tablist" aria-label="Schedule groups"></div>
   <div class="sx-toolbar">
-    <div class="search-wrap sx-search" id="sched-search-wrap">
-      <input class="search-input" id="sched-search" type="text" placeholder="Search schedules..." autocomplete="off" aria-label="Search schedules by title, worker, command, cadence or id"
-        oninput="schedSearchQuery=this.value;document.getElementById('sched-search-wrap').classList.toggle('has-value',!!this.value);renderScheduler()">
-      <button class="search-clear" aria-label="Clear search" onclick="document.getElementById('sched-search').value='';schedSearchQuery='';document.getElementById('sched-search-wrap').classList.remove('has-value');renderScheduler()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-    </div>
-    <select id="sched-f-worker" class="input sx-filter" aria-label="Filter by worker" onchange="_sxFilters.worker=this.value;renderScheduler()"><option value="">All workers</option></select>
-    <select id="sched-f-type" class="input sx-filter" aria-label="Filter by type" onchange="_sxFilters.type=this.value;renderScheduler()">
+    <div id="sched-search-slot" class="sx-search" style="flex:1;"></div>
+    <select id="sched-f-worker" class="input sx-filter" aria-label="Filter by worker" onchange="_sxFilters.worker=this.value;_sxRenderChips();renderScheduler()"><option value="">All workers</option></select>
+    <select id="sched-f-type" class="input sx-filter" aria-label="Filter by type" onchange="_sxFilters.type=this.value;_sxRenderChips();renderScheduler()">
       <option value="">All types</option>
       <option value="tmux">Trigger a worker</option>
       <option value="shell">Run a command</option>
       <option value="event">When something happens</option>
     </select>
-    <select id="sched-f-status" class="input sx-filter" aria-label="Filter by status" onchange="_sxFilters.status=this.value;renderScheduler()">
+    <select id="sched-f-status" class="input sx-filter" aria-label="Filter by status" onchange="_sxFilters.status=this.value;_sxRenderChips();renderScheduler()">
       <option value="">All statuses</option>
       <option value="running">Running</option>
       <option value="scheduled">Scheduled</option>
@@ -1167,6 +1163,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <option value="unparsed">Unparsed</option>
     </select>
   </div>
+  <div id="sched-active-filters" class="active-filters" style="display:none;"></div>
   <!-- Bulk bar: appears when rows are selected. Every action here is the
        same per-row endpoint, called once per selected schedule. -->
   <div class="sx-bulk" id="sched-bulk" hidden>
@@ -4761,6 +4758,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <span>Search inside worker logs</span>
         </label>
         <div class="filter-hint">When on, the search box on the workers page matches text inside each worker's output, not just its name.</div>
+        <label class="filter-toggle-row" style="margin-top:var(--space-2);">
+          <input type="checkbox" id="filter-msgsearch" onchange="setMsgSearchMode(this.checked)">
+          <span>Search messages across all workers</span>
+        </label>
+        <div class="filter-hint">Full text search across every worker's message history (sent, received, board notes).</div>
       </div>
       <div class="filter-section">
         <div class="filter-section-title">Status</div>

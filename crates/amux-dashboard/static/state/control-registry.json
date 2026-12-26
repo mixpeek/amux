@@ -8772,6 +8772,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_runMsgSearch": {
+      "kind": "command._runMsgSearch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_runScheduleNowOnce": {
       "kind": "command._runScheduleNowOnce",
       "feedback_required": true,
@@ -12222,6 +12228,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "setMsgSearchMode": {
+      "kind": "command.setMsgSearchMode",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "setOnline": {
       "kind": "command.setOnline",
       "feedback_required": true,
@@ -12458,6 +12470,12 @@
     },
     "toggleModelFilter": {
       "kind": "command.toggleModelFilter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "toggleMsgSearch": {
+      "kind": "command.toggleMsgSearch",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
